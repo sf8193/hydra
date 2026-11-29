@@ -77,19 +77,7 @@ export const RULES: readonly Rule[] = [
     owners: [],
     // Tier 0 (shared/, config/, routing/): what the tiers above build on, so it stays pure. Every other tier may do I/O.
     scope: path => tierOf(path) === 0,
-    allowed: [
-      // config/: admit and append write hydra.toml, and sessions/access.ts, which other work in progress holds, imports them.
-      "admit.ts: from 'fs'",
-      "append.ts: from 'fs'",
-      // routing/: the guard runs the operator's guard command.
-      "guard.ts: from 'child_process'",
-      // shared/: atomic-write moves with config/append, which uses it. main-record's importers are sessions/main.ts and
-      // cli/lifecycle.ts, and sessions/ has other work in progress. socket-supervisor's fetch is the default of its
-      // injected one.
-      "atomic-write.ts: from 'fs'",
-      "main-record.ts: from 'fs'",
-      "socket-supervisor.ts: fetch(",
-    ],
+    allowed: [],
     fix: 'move the I/O to infra/ (tier 1), keeping the pure part (types, parsing, rules) in tier 0, or have the caller pass in what was read',
   },
 ]

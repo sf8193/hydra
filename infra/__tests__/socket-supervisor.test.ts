@@ -3,7 +3,7 @@ import {
   SocketSupervisor, type SocketEmitter, type SocketSupervisorOpts,
   STALE_THRESHOLD_MS, HEALTH_CHECK_MS, HEALTH_CHECK_FAST_MS, MAX_RECONNECT_ATTEMPTS, RECONNECT_BACKOFF_BASE_MS, RECONNECT_BACKOFF_CAP_MS, OUTAGE_GAP_MS, HEARTBEAT_WRITE_THROTTLE_MS, DROP_LOG_SPACING_MS,
 } from '../socket-supervisor.js'
-import { createResumeDetector } from '../resume.js'
+import { createResumeDetector } from '../../shared/resume.js'
 
 /** A Socket Mode client stand-in: tests fire its lifecycle events by name. */
 class FakeClient implements SocketEmitter {

@@ -1,6 +1,6 @@
 import { PLATFORM, STATE_DIR } from '../infra/config.js'
 import { byteTmuxName } from '../shared/constants.js'
-import { readMainRecord } from '../shared/main-record.js'
+import { readMainRecord } from '../infra/main-record.js'
 import { tmuxSync } from '../infra/tmux.js'
 import { claudeEngine } from './engine-instances.js'
 import type { InboundMessage } from '../gateways/gateway.js'
@@ -8,7 +8,7 @@ import type { InboundMessage } from '../gateways/gateway.js'
 // Main (the byte) is launched by `hydra up`, not spawned by the daemon, so it has no registry record,
 // and a registered one would run every registry loop's thread/lifecycle logic on it. These are the few
 // questions the features that opt in (usage, peek, alerts, handoff) ask about it, answered from its
-// tmux pane and the record `hydra up` wrote when it launched main (shared/main-record.ts). Main is always
+// tmux pane and the record `hydra up` wrote when it launched main (infra/main-record.ts). Main is always
 // Claude, so it is asked through ClaudeSubject: no forged SessionInfo. The recorded model lets usage() read
 // main's transcript on the same scale as every other session's; with none, it falls back to the pane footer.
 export const mainTmux = (): string => byteTmuxName(PLATFORM)

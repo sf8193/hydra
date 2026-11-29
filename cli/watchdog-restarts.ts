@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { WATCHDOG_ALERT_FILE } from '../shared/constants.js'
-import { atomicWriteFileSync } from '../shared/atomic-write.js'
+import { atomicWriteFileSync } from '../infra/atomic-write.js'
 
 export const RESTART_ALERT_COUNT = 3
 export const RESTART_ALERT_WINDOW_S = 3600

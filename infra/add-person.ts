@@ -3,7 +3,7 @@
 // the result loads. Removing someone is an edit to an existing table, which the operator (or the access skill) makes.
 
 import { readFileSync } from 'fs'
-import { withHydraTomlLock, writeIfUnchanged } from '../config/append.js'
+import { withHydraTomlLock, writeIfUnchanged } from './append.js'
 import { join } from 'path'
 import { formatIssues, loadHydraConfig, normalizeAddress } from '../config/load.js'
 import { hydraTomlInUse } from './migrate.js'

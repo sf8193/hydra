@@ -1,6 +1,6 @@
 // hydra.toml as a document: merge partial docs (people by address), write tables as TOML, and append to an operator's
 // file without changing a byte of it. Pure; reading and writing the file is the callers' (infra/migrate.ts,
-// infra/add-fragment.ts, infra/add-person.ts, config/admit.ts).
+// infra/add-fragment.ts, infra/add-person.ts, infra/admit.ts).
 
 export const HYDRA_TOML = 'hydra.toml'
 

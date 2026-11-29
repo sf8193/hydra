@@ -4,9 +4,9 @@
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { withHydraTomlLock, writeIfUnchanged } from './append.js'
-import { formatIssues, loadHydraConfig } from './load.js'
-import { appendText, HYDRA_TOML } from './toml-doc.js'
-import type { LoadEnv } from './types.js'
+import { formatIssues, loadHydraConfig } from '../config/load.js'
+import { appendText, HYDRA_TOML } from '../config/toml-doc.js'
+import type { LoadEnv } from '../config/types.js'
 
 export type AdmitResult = { ok: true } | { ok: false; error: string }
 

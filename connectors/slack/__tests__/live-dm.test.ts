@@ -9,7 +9,7 @@ import { hydra as load, view } from './slack-config.js'
 import { ConnectedApps } from '../apps.js'
 import { SlackListener, type SlackAppLike, type RawEvent } from '../listener.js'
 import type { SlackApi } from '../catchup.js'
-import type { SocketEmitter } from '../../../shared/socket-supervisor.js'
+import type { SocketEmitter } from '../../../infra/socket-supervisor.js'
 import { createResumeDetector } from '../../../shared/resume.js'
 import { LANDED } from './outcomes.js'
 
