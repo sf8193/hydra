@@ -1,3 +1,4 @@
+// One accepted Slack message as an `Item`, and how a batch of them is rendered and packed for delivery to a session.
 import { randomBytes } from 'crypto'
 import { attr, fence, oneLine, quoteBody, UNTRUSTED_TEXT_MAX_CHARS } from '../../shared/untrusted-text.js'
 import { archiveUrl, conversationId, TOP_LEVEL } from '../../shared/slack-conversation.js'

@@ -1,3 +1,4 @@
+// Where a Slack channel sits in hydra.toml: its places, whether a place is named or a DM is heard, and who listens there. Pure reads of the config and directory; nothing is stored.
 import { DEFAULT_SLACK_APP, isChannelName, optionsAt, optionsOf, placeCovers, placeKey, placeOf, type Address, type HydraConfig, type Place, type PlaceOptions, type SlackApp } from '../../config/types.js'
 import { appKey } from './app.js'
 import { appOfEntry } from '../../shared/slack-conversation.js'

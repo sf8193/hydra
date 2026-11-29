@@ -1,3 +1,4 @@
+// What a Slack conversation is made of: its entry, the config and deps the table runs on, the limits, and the outcome and drop names. Types plus the constants that go with them; the table itself is watch.ts.
 import type { Guard, HydraConfig } from '../../config/types.js'
 import type { Apps } from './app.js'
 import type { GuardInput, GuardVerdict } from '../../infra/guard.js'
