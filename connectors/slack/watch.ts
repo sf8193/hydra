@@ -1,26 +1,24 @@
 import { readFileSync, existsSync, statSync, readdirSync, rmSync } from 'fs'
 import { join, basename } from 'path'
-import { randomBytes } from 'crypto'
 import { STATE_DIR } from '../../infra/config.js'
 import { atomicWriteFileSync } from '../../infra/util.js'
 import { recordEvent } from '../../infra/events.js'
 import { HYDRA_ACTOR, type BindReason, type UnbindReason } from '../../shared/events.js'
-import { DEFAULT_SLACK_APP, isChannelName, isDmPlace, optionsAt, optionsOf, placeCovers, placeKey, placeOf, type Address, type HydraConfig, type Place, type PlaceOptions, type SlackApp } from '../../config/types.js'
-import { appKey, appName, type Apps } from './app.js'
-import { attr, fence, oneLine, quoteBody, UNTRUSTED_TEXT_MAX_CHARS } from '../../shared/untrusted-text.js'
+import { DEFAULT_SLACK_APP, isDmPlace, type HydraConfig } from '../../config/types.js'
+import { appKey, appName } from './app.js'
+import { oneLine } from '../../shared/untrusted-text.js'
 import { archiveUrl, conversationId, appOfEntry, appPrefix, scopeKey, unscopeKey, TOP_LEVEL } from '../../shared/slack-conversation.js'
 import { hearsApp } from '../../config/hears.js'
-import { reachableBy, route, owningApp, refusal, notServedBy, identify, currentId, isLive, isSessionThread, withoutFallbacks, routerOf, MAIN } from '../../routing/route.js'
+import { route, owningApp, refusal, notServedBy, identify, currentId, isLive, isSessionThread, withoutFallbacks, routerOf, MAIN } from '../../routing/route.js'
 
-export { conversationId, appOfEntry, TOP_LEVEL }
-
-/** Where a delivery goes: a specialist (or `main`), and the conversation it is for, so a per-conversation specialist can give it its own session. */
-export type RouteTarget = { to: string; conversation?: string }
 import { runGuard, type GuardInput, type GuardVerdict } from '../../infra/guard.js'
 import type { Guard } from '../../config/types.js'
 import type { DeliverOutcome } from '../../app/targets.js'
 import { spelledBare } from '../../shared/target-kind.js'
-import { receivedLine, type LinePoster } from './lines.js'
+import { receivedLine } from './lines.js'
+import { BOUND_BY, type RouteTarget, type BoundBy, type FileRef, type SlackActions, type ConversationConfig, SLACK_LIMITS, type ConversationEntry, type SlackReactionEvent, type ReactionOutcome, type SlackMessageEvent, type ConversationDeps, type HandleOutcome, type DropKind, type LateOwed, type ConversationStats, REFUSED_REACTION, ROUTED_REACTION } from './conversation-types.js'
+import { isDm, placesOf, placeName, routedChannels, namedPlace, hearsDms, addressOf, placeOptions, cantRead, listenerOf } from './places.js'
+import { type Item, BATCH_MAX_BYTES, EXTERNAL_AUDIENCE_NOTE, formatDelivery, NEW_TO_MAIN_NOTE, boundSessionFacts, BOUND_NOTE_ROOM, boundSessionNote, packItems } from './items.js'
 
 /**
  * Slack conversations: the Slack connector's side of routing (routing/route.ts).
@@ -40,329 +38,10 @@ import { receivedLine, type LinePoster } from './lines.js'
  * `delivered` is remembered exactly, so replaying history never delivers twice.
  */
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
-/** An attachment as an event carries it. */
-export type SlackFile = { id: string; name: string; size?: number; url?: string }
-/** An attachment as the session reads it: where it was saved, or why it was not. */
-export type FileRef = { name: string; size?: number; path?: string; note?: string }
-
-/** What the watcher may do in Slack, through one app: react (the ack, and 🚫 on a refused or unrouted mention or DM) and download the files it reads. */
-export type SlackActions = {
-  download: (url: string, dest: string, maxBytes: number) => Promise<void>
-  react: (channel: string, ts: string, name: string) => Promise<void>
-}
-
-/** Who is on the other end of a DM channel: the bot, or a Slack user. */
-export type DmOtherParty = 'bot' | { user: string }
-
-/**
- * Slack channel names, from conversations.list: id → name (without `#`) and back. Empty without channels:read or groups:read.
- * The DM questions are asked only of an app with the operator's user token, which hears DMs between the operator and others:
- * `otherPartyOf` is who a DM channel is with (undefined: not known, so the DM names no place), and `isGroupDm` whether a channel
- * is a group DM (its id looks like a channel's; the event said so). Without `otherPartyOf`, every DM is the bot's.
- */
-export type SlackDirectory = {
-  nameOf(id: string): string | undefined
-  idOf(name: string): string | undefined
-  otherPartyOf?(dm: string): DmOtherParty | undefined
-  isGroupDm?(channel: string): boolean
-}
-export const NO_DIRECTORY: SlackDirectory = { nameOf: () => undefined, idOf: () => undefined }
-
-/**
- * What the watcher reads for one app: `hydra.toml`, plus what that app's Slack connection learned (its own ids, the
- * workspace, channel names). Read per event, so an edit applies without a restart.
- */
-export type ConversationConfig = {
-  hydra: HydraConfig
-  /** The app this connection is. Absent: the app named `default`. */
-  app?: string
-  /** Every connected app's bot ids, by app id (each connection's auth.test): `<@id>` of any of them in a text is a tag of that app. Absent: only this app. */
-  identities?: Record<string, { botUserId: string; botId?: string }>
-  /** The apps whose bot is in this channel (this one included), read from a cache the connections share; Absent: only this app. */
-  heardBy?: (channel: string) => string[]
-  /** Of these apps, the ones whose membership in this channel was never read. Absent: none. */
-  unread?: (channel: string, apps: string[]) => string[]
-  /** The apps with a live connection. A tagged app with none will catch the message up itself, so no other answers it. Absent: all. */
-  connected?: () => string[]
-  /** The owning app of a message, fixed by whichever connection asks first, so the other connections' copies agree. Absent (one app): decided on the spot. */
-  decideOwningApp?: (channel: string, ts: string, decide: () => string) => string
-  /** The bot's Slack user id: `<@id>` in a message text is a tag. From auth.test. */
-  botUserId: string
-  /** Its bot id (`B…`), for message events that carry no `user`. From auth.test. */
-  botId?: string
-  /** `https://<workspace>.slack.com`, for permalinks in deliveries. From auth.test. */
-  workspaceUrl?: string
-  directory: SlackDirectory
-  idleExpiryMs: number
-  /** Replies arriving within this window of each other are delivered as one message. */
-  coalesceMs: number
-  /** Upper bound on conversations: a tag from anyone creates one. */
-  maxConversations: number
-  /** Tags one person may land in ten minutes before the rest are dropped. */
-  maxMentionsPer10Min: number
-  /** Reactions one person may land in ten minutes before the rest are dropped. */
-  maxReactionsPer10Min: number
-}
-
-/** The limits hydra.toml has no key for. */
-export const SLACK_LIMITS = { idleExpiryMs: 7 * 86_400_000, coalesceMs: 4000, maxConversations: 50, maxMentionsPer10Min: 10, maxReactionsPer10Min: 30 } as const
-
-/**
- * A conversation: a Slack thread (or a DM's top level) and the specialist it is bound to. The binding is fixed when
- * its first message arrives; a config change re-routes only new conversations, and `bind_conversation` moves one.
- */
-export type ConversationEntry = {
-  /** The app that heard it, so every reply, reaction and reread goes through that app. Absent: the app named `default` (every entry stored before apps existed). */
-  app?: string
-  channel: string
-  threadTs: string
-  /** Where this conversation is bound: a specialist, main, or a session's own thread id. Absent only in a store written before bindings: its next message binds it. */
-  specialist?: string
-  /** Who opened it: the tagger's user id, `tool`, `home`, `cli` or `router` when a bind opened it, nothing for the bot's own post. Never changes. */
-  mentionedBy?: string
-  createdAt: number
-  /** Last matching event, delivered or not: the idle clock. */
-  lastEventAt: number
-  /** ts of messages already delivered (recent ones, oldest dropped): the exact dedupe. */
-  delivered?: string[]
-  /** ts of messages accepted but not yet delivered. Persisted before sending; tells catch-up where to look. */
-  owed?: string[]
-  /** Opened by untagged chatter where `messages = "all"`: while owed or answered, such conversations take at most half the table; they idle out in a day. */
-  ambient?: true
-  /** Who holds it by hand (`BOUND_BY`): a session's tool, a reply's thread, the operator's CLI, a router's hand-off. Every bind by hand
-   *  overwrites it; a binding moved by routing (a tag taking a thread from a session) clears it. Absent: routing's alone. Held: never evicted,
-   *  and a session's (`tool`, `home`) counts toward its `TOOL_BIND_MAX` (`heldBySession`). */
-  boundBy?: BoundBy
-  /** When the last message delivered to its specialist went, while no reply has followed (`touch` clears it): within `REPLY_WAIT_MS` the conversation is busy, not quiet, and is not let go. Not kept for chatter, which a specialist may rightly leave unanswered. */
-  unansweredAt?: number
-  /** When the guard first said deferred (exit 75) to an owed ts: `owed_max` counts from here. */
-  deferredSince?: Record<string, number>
-  /** `deferredSince`'s two older names, in a store written before the rename: read by `readOldNames`, never written. */
-  heldSince?: Record<string, number>
-  notNowSince?: Record<string, number>
-  /** Since when it has waited for a session of its own (its specialist at `max_sessions`): its owed messages don't expire meanwhile, and the oldest waiter takes the next freed place. */
-  waitingSince?: number
-  /** Since when no session has been in the session thread this is bound to (see `VACANT_RELEASE_MS`). Set once, kept across restarts, cleared when a session is there again; a conversation bound to an empty thread starts its clock at the next reconcile (a session's death, or the hourly sweep). */
-  vacantSince?: number
-  /** Read with the operator's user token, because the bot is not in the channel: heard live through the app's events as the operator, and reread by every deep catch-up. Absent: the bot reads it. */
-  via?: 'user'
-  /** `<message ts>:<reaction>:<user>` of the reactions already delivered (recent ones, oldest dropped): the exact dedupe, so Slack sending an event again, or a person adding it twice, delivers once. Never in `delivered`: that is built from messages, and a catch-up cursor follows it. */
-  reacted?: string[]
-  /** ts of the bot's own messages in this conversation (recent ones, oldest dropped), kept only where the place hears reactions: Slack's reaction event names the message, not its thread, so this is how a reaction on the bot's reply is found. */
-  ours?: string[]
-}
-
-/** The fields of a Slack `reaction_added` event this module reads. */
-export type SlackReactionEvent = {
-  /** The app whose connection delivered it. Absent: `default`. */
-  app?: string
-  channel: string
-  /** The message reacted to. */
-  itemTs: string
-  /** Who wrote that message, when Slack says. */
-  itemUser?: string
-  /** The emoji's name, as Slack gives it (`white_check_mark`). */
-  reaction: string
-  /** Who reacted. */
-  user: string
-  /** When they reacted: unique per reaction, and ordered with messages. */
-  eventTs: string
-}
-
-/** `accepted`: it will be delivered to the conversation's session. `ignored`: it is nobody's, silently. */
-export type ReactionOutcome = 'accepted' | 'ignored'
-
-/** The fields of a Slack `message` event this module reads. */
-export type SlackMessageEvent = {
-  /** The app whose connection delivered it. Absent: `default`. */
-  app?: string
-  channel: string
-  ts: string
-  threadTs?: string
-  user?: string
-  botId?: string
-  subtype?: string
-  text?: string
-  files?: SlackFile[]
-}
-
-export type ConversationDeps = {
-  now: () => number
-  /**
-   * The delivery's outcome as targets.ts gives it. A refusal that is `permanent` (it can never be delivered: too large) is dropped,
-   * never retried. Exit 8 (the binding names no such specialist, or, `malformed`, a target hydra cannot read) is kept owed, since a
-   * fixed config delivers it, and alerted. `wait` (its specialist runs `max_sessions` conversation sessions already) is kept owed,
-   * and never expires while it waits.
-   */
-  deliver: (target: RouteTarget, message: string, idempotencyKey: string) => Promise<DeliverOutcome>
-  /** One app's view, read per event so edits apply without a restart. Null: that app isn't connected, nothing is heard through it. Absent `app`: `default`. */
-  config: (app?: string) => ConversationConfig | null
-  /** Every app hydra.toml declares now, to name one in a message. Absent: each is named by its id. */
-  apps?: () => Apps
-  file: string
-  log: (line: string) => void
-  /** Slack user id to display name (users.info). Optional; deliveries carry the id either way. */
-  resolveName?: (userId: string) => Promise<string | undefined>
-  /** Where downloaded attachments go: `<dir>/<channel>/<file id>-<name>` for the app `default`, `<dir>/<app>/<channel>/<file id>-<name>` for any other. */
-  filesDir?: string
-  /**
-   * For a file downloaded for the specialist `to`: when `to` reads only its own folder (a write-confined specialist: the state folder, where `filesDir` is, is denied to it),
-   * copies the downloaded `src` into its inbox and returns the new path, which the delivery then carries instead. Returns undefined for any other specialist (the download's path stands);
-   * throws when the inbox refuses the file (a link in its place, full), and the file is listed with why.
-   */
-  placeFile?: (to: string, src: string, name: string) => string | undefined
-  /** Runs the guard. Defaults to the real subprocess; tests pass a fake. */
-  guard?: (g: Guard, input: GuardInput) => Promise<GuardVerdict>
-  /** A plain message to a person (not a session turn): how a drop is surfaced. `to`: the specialist it concerns, whose `home_place` should hear it. */
-  alert?: (text: string, to?: string, app?: string) => void
-  hosted?: (threadId: string) => boolean
-  /** Whether the session in this thread may speak in a conversation bound to it (a plain session). Absent, or no session there: it only listens. */
-  speaksIn?: (threadId: string) => boolean
-  /** Shows a line in a session's own thread (connectors/slack/lines.ts). Absent: no lines. Given the thread of a session that hosts the conversation. */
-  line?: LinePoster
-}
-
-/** `refused`: `reachable_by` does not admit the sender. `unrouted`: a mention or DM no specialist hears. */
-export type HandleOutcome = 'mention' | 'follow-up' | 'dm' | 'subscribed' | 'refused' | 'unrouted' | 'ignored'
-
-/** Why an accepted (or would-be accepted) message will never be delivered. */
-/** `refused` / `unrouted`: accepted and owed, then `reachable_by` or the config changed so it can no longer go anywhere. `unbound`: owed when its conversation was let go. */
-export type DropKind = 'reaction-cap' | 'expired' | 'owed-full' | 'too-large' | 'tag-cap' | 'table-full' | 'guard' | 'catch-up-gap' | 'refused' | 'unrouted' | 'unbound'
-
-/** An owed message that has waited past the health threshold: the conversation, who it is for, how many, how long, and why (with what to do). */
-export type LateOwed = { conversation: string; to?: string; count: number; oldestAgeMin: number; cause: string }
-export type ConversationStats = { refused: number; refusedBy: Record<string, number>; unrouted: number; dropped: Partial<Record<DropKind, number>> }
-
-/** The reaction on a refused or unrouted mention or DM. Hydra's notices are reactions, never prose. */
-export const REFUSED_REACTION = 'no_entry_sign'
-/** The reaction on a tag that reaches the router: seen at once, before the router (a session that may have to start) has read it. */
-export const ROUTED_REACTION = 'eyes'
-
-// ---------------------------------------------------------------------------
-// Places
-// ---------------------------------------------------------------------------
-
 export const slackWatchesPath = () => join(STATE_DIR, 'slack-watches.json')
-
-/** Slack DM channel ids start with D, in events and in history alike. */
-export const isDm = (channel: string): boolean => /^D[A-Z0-9]+$/.test(channel)
-
-/**
- * Every name a Slack channel goes by, most specific first, and the one place that turns a channel into places:
- *  - a channel: `slack:C0ABC`, then `slack:#help` once its name is known;
- *  - a DM with this app's bot: `slack:app-dm:<app>`;
- *  - a DM with a person in `[people]`: `slack:person-dm:<person>`;
- *  - a group DM: `slack:C0ABC` (and its name), then `slack:group-dm:<id>`.
- * A rule or `[places]` entry written with `*` (`slack:app-dm:*`, `slack:group-dm:*`) names every place of its kind, so it matches these (`placeCovers`).
- * A DM with someone not in `[people]`, or one whose other party is not known yet, goes by no name: nothing can name it, so it is dropped.
- */
-export function placesOf(cfg: Pick<ConversationConfig, 'hydra' | 'directory' | 'app'>, channel: string): Place[] {
-  const d = cfg.directory
-  if (isDm(channel)) {
-    const other: DmOtherParty | undefined = d.otherPartyOf ? d.otherPartyOf(channel) : 'bot'
-    if (other === 'bot') return [placeOf('slack', 'app-dm', cfg.app ?? DEFAULT_SLACK_APP)]
-    const who = other && Object.values(cfg.hydra.people).find(p => p.addresses.includes(`slack:${other.user}`))
-    return who ? [placeOf('slack', 'person-dm', who.id)] : []
-  }
-  const name = d.nameOf(channel)
-  return [placeOf('slack', 'channel', channel), ...(name ? [placeOf('slack', 'channel', `#${name}`)] : []), ...(d.isGroupDm?.(channel) ? [placeOf('slack', 'group-dm', channel)] : [])]
-}
-
-/** How a place reads to a person (the string hydra.toml writes it as): by name when known. */
-export const placeName = (cfg: Pick<ConversationConfig, 'hydra' | 'directory' | 'app'>, channel: string): string => placeKey(placesOf(cfg, channel).at(-1) ?? placeOf('slack', 'channel', channel))
-
-/**
- * The Slack channels hydra.toml names in `[[rules]]` (those with a `place`), as written: channels only, to be read by id
- * (not DMs, and not `namedPlace`, which asks whether one event's place is named at all). For one `app`: only those it
- * can deliver to (`reachableBy`), so an app is not asked to read a channel it has nothing to do in.
- */
-export function namedChannels(h: HydraConfig, app?: string): Place[] {
-  const r = reachableBy(h, app)
-  return [...new Map(r.rules.flatMap(x => x.place && x.place.platform === 'slack' && x.place.kind === 'channel' ? [[placeKey(x.place), x.place] as const] : [])).values()]
-}
-
-const channelIdOf = (cfg: Pick<ConversationConfig, 'directory'>, place: Place): string | undefined =>
-  isChannelName(place) ? cfg.directory.idOf(place.ref.slice(1)) : place.ref
-
-/** The channels hydra.toml names that this config's app can reach, by id: what catch-up scans and the listener holds. A `#name` not yet resolved is left out. */
-export function routedChannels(cfg: Pick<ConversationConfig, 'hydra' | 'directory' | 'app'> | null | undefined): string[] {
-  if (!cfg) return []
-  return [...new Set(namedChannels(cfg.hydra, cfg.app).flatMap(p => channelIdOf(cfg, p) ?? []))]
-}
-
-/** `#name` places no channel answers to: the bot isn't in it, it was renamed, or names can't be read (no channels:read). */
-export function unresolvedPlaces(cfg: Pick<ConversationConfig, 'hydra' | 'directory' | 'app'>): Place[] {
-  return namedChannels(cfg.hydra, cfg.app).filter(p => !channelIdOf(cfg, p))
-}
-
-/** Whether a rule that app (none: the app named `default`) serves names a DM with its bot (`slack:app-dm:<app>` or `slack:app-dm:*`): DMs someone declared they want, as opposed to the operator's own. */
-export function dmsDeclared(cfg: Pick<ConversationConfig, 'hydra' | 'app'>): boolean {
-  const r = reachableBy(cfg.hydra, cfg.app)
-  const mine = placeOf('slack', 'app-dm', cfg.app ?? DEFAULT_SLACK_APP)
-  return r.rules.some(x => x.place !== undefined && placeCovers(x.place, mine))
-}
-
-/**
- * Whether one event's places (`placesOf`) are named: by a rule this app delivers to, or by a `[places]` entry
- * (an option set for the place is a name too, wider than `namedChannels`). The early gate asks it of every kind of place.
- */
-export function namedPlace(cfg: Pick<ConversationConfig, 'hydra' | 'app'>, at: Place[], app?: string): boolean {
-  const r = reachableBy(cfg.hydra, app ?? cfg.app)
-  return at.some(p => optionsOf(cfg.hydra.places, p) !== undefined || r.rules.some(x => x.place !== undefined && placeCovers(x.place, p)))
-}
-
-/**
- * Whether DMs are heard: some specialist or rule names a DM with the bot (`dmsDeclared`), or the operator has a Slack address (their DMs
- * reach `main` through any app: pins don't bind `main`).
- */
-export function hearsDms(cfg: Pick<ConversationConfig, 'hydra' | 'app'> | null | undefined): boolean {
-  if (!cfg) return false
-  const h = cfg.hydra
-  return dmsDeclared({ hydra: h, app: cfg.app }) || (!!h.operator && !!h.people[h.operator]?.addresses.some(a => a.startsWith('slack:')))
-}
-
-/** A Slack user, as hydra.toml addresses them. */
-export const addressOf = (user: string | undefined): Address | undefined => user ? `slack:${user}` : undefined
-
-/** The `[places]` options that apply to a channel: a specific entry before one with `*`, then the most specific name that has any. */
-export function placeOptions(cfg: Pick<ConversationConfig, 'hydra' | 'directory' | 'app'>, channel: string): PlaceOptions | undefined {
-  return optionsAt(cfg.hydra.places, placesOf(cfg, channel))
-}
-
-/** Slack's answer when the bot is not in a channel: the operator's token may still read it. */
-export const NOT_A_MEMBER = /not_in_channel|channel_not_found/
-
-/**
- * Why a thread can't be heard, and what to do: one sentence, so the bind's refusal and the later alert say the same.
- * Only the operator can act on it; a session can only pass it on.
- */
-export function cantRead(apps: Readonly<Record<string, SlackApp>>, appId: string, place: string, why: string, botUserId?: string, then: 'bind' | 'tag' = 'bind'): string {
-  const app = Object.hasOwn(apps, appId) ? apps[appId] : undefined
-  if (!NOT_A_MEMBER.test(why)) return `it can't be read (${why})`
-  const bot = botUserId ? `the bot (<@${botUserId}>)` : 'the bot'
-  // A session binds again; a specialist's conversation opens again on a tag.
-  const after = then === 'bind' ? 'then bind again' : 'then a tag in the thread opens it again'
-  return app?.operatorTokenEnv
-    ? `neither ${bot} nor the operator is in ${place} (${why}). Ask the operator to invite the bot or join ${place}, ${after}`
-    : `${bot} isn't in ${place} (${why}). Ask the operator to invite it, or to set the ${appKey(apps, appId, 'operator_token_env')}, ${after}`
-}
-
-/** How a refused operator token is said, so catch-up can tell it from a thread that is gone. */
-export const OPERATOR_TOKEN_REFUSED = "the operator's Slack token was refused"
 
 /** Slack's answers that close a whole channel, not one thread. */
 const CHANNEL_GONE = /not_in_channel|channel_not_found|is_archived/
-
-/** The specialist that would answer a new conversation here, whoever asks: where an alert about this channel goes. */
-export function listenerOf(cfg: ConversationConfig | null | undefined, channel: string): string | undefined {
-  if (!cfg) return undefined
-  const d = route(cfg.hydra, { at: placesOf(cfg, channel), addressed: true, app: appOfEntry(cfg), ...(cfg.hydra.operator && { from: cfg.hydra.people[cfg.hydra.operator]?.addresses[0] }) })
-  return d.fate === 'deliver' || d.fate === 'refused' ? d.to : undefined
-}
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -390,9 +69,6 @@ const AMBIENT_IDLE_MS = 86_400_000
 const EVICT_QUIET_MS = 3600_000
 /** How long a message delivered and not yet answered keeps its conversation from being let go: a session may work on one for hours. Bounded, so a specialist that never answers does not hold a place for the week. */
 const REPLY_WAIT_MS = 24 * 3600_000
-/** Who binds by hand, not by routing: a session's tool, a reply's thread (`home`: a post to its `home_place`), the operator's CLI, a router's hand-off. */
-export const BOUND_BY = ['tool', 'home', 'cli', 'router'] as const
-export type BoundBy = typeof BOUND_BY[number]
 const isBoundBy = (x: unknown): x is BoundBy => (BOUND_BY as readonly unknown[]).includes(x)
 /** Opened by a bind (`mentionedBy` names who), not by a message: its history starts at the bind. */
 export const openedByBind = (e: ConversationEntry): boolean => isBoundBy(e.mentionedBy)
@@ -518,124 +194,6 @@ const insertTs = (list: string[] | undefined, ts: string, keep: number): string[
 
 // Event subtypes that are ordinary messages. Edits, deletes, joins and the rest are not.
 const PLAIN_SUBTYPES = new Set([undefined, 'thread_broadcast', 'file_share', 'bot_message'])
-
-/**
- * Who sent a message in a thread bound to a session's thread, as that session weighs it: the operator, someone declared in hydra.toml's `[people]` (approved),
- * or anyone else.
- */
-export type SenderStanding = 'operator' | 'approved' | 'other'
-
-/**
- * One message. `person`, `roles` and `operator` are who hydra.toml says sent it, filled in at delivery. `tagged` and `from` are set only on a
- * delivery to the session the conversation is bound to (`boundSessionFacts`).
- */
-export type Item = {
-  ts: string; user?: string; name?: string; person?: string; roles?: string[]; operator?: boolean
-  kind: 'mention' | 'follow-up' | 'dm' | 'reaction'; text: string; files?: SlackFile[]; saved?: FileRef[]
-  tagged?: boolean; from?: SenderStanding
-  /** How routing took it, kept for the event written when its delivery settles: `via` is what chose the place, `tagged` whether the text tags the bot. */
-  routed?: { via: string; tagged: boolean }
-}
-
-export const ITEM_TEXT_MAX_CHARS = UNTRUSTED_TEXT_MAX_CHARS
-export const BATCH_MAX_BYTES = 8000
-
-/**
- * One message, as the specialist reads it. Who sent it rides as attributes on its header line, never as prose, and the
- * words are quoted line by line so they cannot pose as a header.
- */
-export function renderItem(i: Item): string {
-  const name = oneLine(i.name, 60)
-  const who = [
-    `person=${i.person ? attr(i.person) : 'null'}`,
-    `roles=${attr((i.roles ?? ['anyone']).join(','))}`,
-    `operator=${i.operator ? 'true' : 'false'}`,
-    ...(i.user ? [`address=${attr(`slack:${i.user}`)}`] : []),
-    ...(name ? [`name=${attr(name)}`] : []),
-    ...(i.from ? [`tagged=${i.tagged ? 'true' : 'false'}`, `from=${i.from}`] : []),
-  ]
-  // File names are the sender's words too: one line each, cleaned, and never at the start of a line where they could pose as an item.
-  const files = (i.saved ?? []).map(f => `  file: ${oneLine(f.name, 120) || '(unnamed)'}${f.size !== undefined ? ` (${formatBytes(f.size)})` : ''}${f.path ? ` → ${f.path}` : `: ${f.note}`}`)
-  return [`[${i.kind} ts=${attr(i.ts)} ${who.join(' ')}]`, quoteBody(i.text), ...files].join('\n')
-}
-
-const formatBytes = (n: number): string => n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`
-
-/**
- * hydra's line in every delivery from a Slack conversation: its audience is outside hydra, so what a session says there is about their ask and
- * nothing of hydra's own. Fixed text: no sender line can change or imitate it (it sits outside the quoted words).
- */
-export const EXTERNAL_AUDIENCE_NOTE = "hydra: this conversation's audience is outside hydra. Reply only about their ask, and never post links to Discord, hydra or private Slack conversations, or internal session names."
-
-/**
- * What the specialist's occupant reads. The Slack text is other people's words, so it sits inside the untrusted
- * envelope: markers carrying a one-off nonce the text cannot forge. Where it was said rides on the opening marker.
- */
-export function formatDelivery(
-  entry: Pick<ConversationEntry, 'channel' | 'threadTs'>,
-  items: Item[],
-  where: { place: string; workspaceUrl?: string; note?: string },
-  nonce: string = randomBytes(6).toString('hex'),
-): string {
-  const dm = isDm(entry.channel)
-  const link = where.workspaceUrl ? archiveUrl(where.workspaceUrl, entry.channel, dm || entry.threadTs === TOP_LEVEL ? undefined : entry.threadTs) : undefined
-  const attrs = [`place=${attr(where.place)}`, `conversation=${attr(conversationId(entry))}`, ...(link ? [`link=${attr(link)}`] : [])]
-  // hydra's own line, unquoted, ahead of the items: every line of a sender's words is quoted, so none can pose as it.
-  return fence('SLACK-UNTRUSTED', nonce, attrs, [EXTERNAL_AUDIENCE_NOTE, ...(where.note ? [where.note] : []), items.map(renderItem).join('\n\n')])
-}
-
-/**
- * What main is told with the first messages of a channel thread new to it: main answers it, or hands it to a session. The bind sends
- * the notice to that session's own thread, never into the Slack thread.
- */
-export const NEW_TO_MAIN_NOTE = 'hydra: this Slack thread is new to main. Answer it (reply with the conversation above as chat_id), or hand it to a session: '
-  + 'one already on this work, or one you spawn for it, with `hydra conversations bind <conversation> thread:<thread id> --why "<one line>"`. '
-  + 'The bind posts nothing in the Slack thread: the notice (which session took it, a link to its thread, and the reason) goes to that session\'s own thread. Later messages in the Slack thread go to that session, which answers there about the ask.'
-
-/**
- * A delivery's items as the session the conversation is bound to reads them: whether the app that heard the thread was tagged in each (the connector's
- * own tag detection, `kind`), and who sent it. Approved is declared in `[people]`, the roster: the default a specialist's `reachable_by` admits.
- */
-export const boundSessionFacts = (items: Item[]): Item[] => items.map(i => ({ ...i, tagged: i.kind === 'mention', from: i.operator ? 'operator' : i.person ? 'approved' : 'other' }))
-
-/** Whether a message likely asks the session its conversation is bound to: the app was tagged in it by the operator or an approved person. */
-export const asksBoundSession = (i: Item): boolean => i.tagged === true && (i.from === 'operator' || i.from === 'approved')
-
-/** How many asking messages the line names; past that it counts them, so the line stays within the room packing leaves for it. */
-const ASKED_NAMED_MAX = 5
-/** Room a delivery to a session's thread keeps for the line and the facts it adds beyond what `packItems` counts. */
-const BOUND_NOTE_ROOM = 700 + EXTERNAL_AUDIENCE_NOTE.length
-
-/**
- * The hydra line the session a conversation is bound to reads with each delivery: the default its items' facts suggest, which the session applies with
- * judgment. A tag from the operator or an approved person likely asks something; anything else is for listening. A session that may not speak
- * there (restricted or write-confined: `speaks` false) is told it only listens.
- */
-export function boundSessionNote(items: Item[], app: string, speaks: boolean): string {
-  if (!speaks) return 'hydra: this Slack thread is bound to you to listen to: this session does not speak in Slack here (reply would be refused), so take it in and stay quiet.'
-  const asking = items.filter(asksBoundSession).map(i => `ts=${i.ts}`)
-  const asked = asking.length > ASKED_NAMED_MAX ? [...asking.slice(0, ASKED_NAMED_MAX), `${asking.length - ASKED_NAMED_MAX} more`] : asking
-  if (!asked.length) return `hydra: this Slack thread is bound to you, and you are listening: nothing here tags ${app} from the operator or an approved person (from=operator or from=approved). Stay quiet in Slack.`
-  return `hydra: this Slack thread is bound to you, and the operator or an approved person tagged ${app} in ${asked.join(', ')}: you are likely being asked. `
-    + 'Answer in the thread (reply with the conversation above as chat_id) if it asks or needs something from you; a pure cc needs no reply.'
-    + (asking.length < items.length ? ' The other messages here are for listening.' : '')
-}
-
-/** Split a burst into deliveries that each fit under the cap. */
-export function packItems(items: Item[], maxBytes: number = BATCH_MAX_BYTES): Item[][] {
-  const overhead = 700 // header, permalink, markers
-  const batches: Item[][] = []
-  let current: Item[] = []
-  let size = overhead
-  for (const item of items) {
-    const bytes = Buffer.byteLength(renderItem(item)) + 2
-    if (current.length && size + bytes > maxBytes) { batches.push(current); current = []; size = overhead }
-    current.push(item)
-    size += bytes
-  }
-  if (current.length) batches.push(current)
-  return batches
-}
 
 // ---------------------------------------------------------------------------
 // The watcher

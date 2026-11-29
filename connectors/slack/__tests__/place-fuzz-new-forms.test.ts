@@ -12,7 +12,7 @@ import { scopesNeeded } from '../listener.js'
 import * as before from './fixtures/places-before-typed-place.js'
 import * as routeBefore from '../../../routing/__tests__/fixtures/route-before-typed-place.js'
 import * as routeNow from '../../../routing/route.js'
-import { dmsDeclared, namedChannels, namedPlace, placeOptions, placesOf, routedChannels, unresolvedPlaces } from '../watch.js'
+import { dmsDeclared, namedChannels, namedPlace, placeOptions, placesOf, routedChannels, unresolvedPlaces } from '../places.js'
 import { linkPreviewsOff } from '../../../shared/link-previews.js'
 
 function rng(seed: number) {

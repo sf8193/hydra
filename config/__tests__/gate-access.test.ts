@@ -1,7 +1,7 @@
 // The gate's end state in hydra.toml: [places."<id>".access] admits a channel, [gateways.<platform>] holds platform-wide gate settings.
 import { describe, expect, test } from 'bun:test'
 import { loadHydraConfig } from '../load.js'
-import { namedPlace } from '../../connectors/slack/watch.js'
+import { namedPlace } from '../../connectors/slack/places.js'
 import { placeOf } from '../types.js'
 import { testLoadEnv } from './load-env.js'
 

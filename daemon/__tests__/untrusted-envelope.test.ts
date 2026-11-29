@@ -4,7 +4,7 @@
 // Part 2 shows what renderItem's header cannot say for this use, run against renderItem itself: that is why the envelope has its own
 // header and shares only the primitives.
 import { describe, expect, test } from 'bun:test'
-import { renderItem, formatDelivery, type Item } from '../../connectors/slack/watch.js'
+import { renderItem, formatDelivery, type Item } from '../../connectors/slack/items.js'
 import { renderSend } from '../../app/sends-to.js'
 import { attr, quoteBody } from '../../shared/untrusted-text.js'
 

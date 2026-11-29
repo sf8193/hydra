@@ -3,7 +3,9 @@
 // thread bound to its own thread (lines 377 and 460-511 there, verbatim but for `export` and the imports). bound-speak-fuzz.test.ts runs it
 // beside the current rule on generated cases. Do not edit it to follow runtime.ts.
 import { parseConversation } from '../../../../shared/slack-conversation.js'
-import { appOfEntry, conversationId, isDm, TOP_LEVEL, type ConversationEntry } from '../../watch.js'
+import { appOfEntry, conversationId, TOP_LEVEL } from '../../../../shared/slack-conversation.js'
+import { isDm } from '../../places.js'
+import { type ConversationEntry } from '../../conversation-types.js'
 import { getConversationTable } from '../../runtime.js'
 import { conversationSpecialistOf, boundAs } from '../../../../sessions/specialists.js'
 import { conversationSessionName } from '../../../../app/targets.js'
