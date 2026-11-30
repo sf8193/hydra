@@ -8,7 +8,7 @@ import { keyOf, scoped, watchKey } from './entries.js'
 /** What the notices need of the table: its deps, the apps' Slack actions, and what an app is called. */
 export type NoticesHost = {
   deps: ConversationDeps
-  actions: Map<string, SlackActions>
+  actions: ReadonlyMap<string, SlackActions>
   appName(app: string | undefined): string
 }
 

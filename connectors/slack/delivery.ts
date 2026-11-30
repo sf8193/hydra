@@ -22,8 +22,8 @@ type PendingBatch = { items: Item[]; timer: ReturnType<typeof setTimeout> }
 /** What delivery needs of the table: the entries it reads and writes (the table is their owner), and the two table calls and three notices it makes. */
 export type DeliveryHost = {
   deps: ConversationDeps
-  entries: Map<string, ConversationEntry>
-  actions: Map<string, SlackActions>
+  entries: ReadonlyMap<string, ConversationEntry>
+  actions: ReadonlyMap<string, SlackActions>
   persist(): void
   unwatch(channel: string, threadTs: string, app: string | undefined, quiet: boolean, who: Removal): boolean
   notices: Pick<Notices, 'drop' | 'alertOnce' | 'reactAs'>

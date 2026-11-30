@@ -14,9 +14,9 @@ import type { Delivery } from './delivery.js'
 /** What intake needs of the table: its entries by lookup, the cursor state a heard message moves, the shared state it reads, and the table calls it makes. */
 export type IntakeHost = {
   deps: ConversationDeps
-  held: Set<string>
-  botIds: Map<string, string>
-  actions: Map<string, SlackActions>
+  held: ReadonlySet<string>
+  botIds: ReadonlyMap<string, string>
+  actions: ReadonlyMap<string, SlackActions>
   get(channel: string, threadTs: string, app?: string): ConversationEntry | undefined
   list(): ConversationEntry[]
   watch(channel: string, threadTs: string, specialist: string, mentionedBy?: string, app?: string, evict?: false | 'any' | 'ambient', ambientCap?: number): ConversationEntry | undefined
