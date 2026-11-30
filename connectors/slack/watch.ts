@@ -11,9 +11,9 @@ import { isLive, isSessionThread } from '../../routing/route.js'
 import { spelledBare } from '../../shared/target-kind.js'
 import { BOUND_BY, type BoundBy, type SlackActions, SLACK_LIMITS, type ConversationEntry, type ConversationDeps, type BindingEvent, type Removal, type SlackMessageEvent, type SlackReactionEvent, type HandleOutcome, type ReactionOutcome, type LateOwed, type ConversationStats } from './conversation-types.js'
 import { isDm, placeName, routedChannels, hearsDms, cantRead, listenerOf } from './places.js'
-import { cmpTs, insertTs, keyOf, watchKey, scoped, oneOff, TS_RE, DELIVERED_KEEP } from './entries.js'
+import { cmpTs, insertTs, keyOf, watchKey, scoped, oneOff, DELIVERED_KEEP } from './entries.js'
 import { Notices } from './notices.js'
-import { Delivery, type PendingBatch } from './delivery.js'
+import { Delivery } from './delivery.js'
 import { Intake } from './intake.js'
 
 /**
@@ -51,10 +51,6 @@ const isBoundBy = (x: unknown): x is BoundBy => (BOUND_BY as readonly unknown[])
 export const openedByBind = (e: ConversationEntry): boolean => isBoundBy(e.mentionedBy)
 /** A conversation a session holds by its own hand: what `TOOL_BIND_MAX` counts. */
 export const heldBySession = (e: ConversationEntry): boolean => e.boundBy === 'tool' || e.boundBy === 'home'
-/** The time of a tag in a store that kept none: older than any. */
-const UNKNOWN_TS = '0.000000'
-/** How many channels no rule names catch-up reads for an app, the ones it was tagged in most recently: the bound on the extra history reads. */
-export const TAGGED_CHANNELS_MAX = 20
 /** The longest a conversation waits for a session of its own before its messages are dropped, alerted. */
 const WAIT_MAX_MS = 3 * 86_400_000
 const OWED_MAX_AGE_S = 24 * 3600
@@ -101,24 +97,14 @@ type Store = { entries: ConversationEntry[]; channelCursors: Record<string, stri
 export class ConversationTable {
   private readonly entries = new Map<string, ConversationEntry>()
   private channelCursors: Record<string, string> = {}
-  /** Scoped channel key to the ts of the last tag of the app there. Not the channel cursor, which means "last read": a quiet channel read in full moves it to now. */
-  private taggedIn = new Map<string, string>()
-  private readonly pending = new Map<string, PendingBatch>()
-  // Handed to the delivery chain but not yet settled. A replay of one of these (a catch-up pass fires on every reconnect, and a refill can take a while) would otherwise open a second batch and deliver it twice.
-  private readonly inflight = new Map<string, Set<string>>()
-  // Each thread's flushes run in order, but the work before sending (names, beforeDeliver) runs beside other threads': one slow guard holds back only its own thread.
-  private readonly threadRuns = new Map<string, Promise<void>>()
   private dirty = false
   private persistTimer: ReturnType<typeof setTimeout> | undefined
   private readonly botIds = new Map<string, string>()
   // Channels a catch-up pass has yet to read. Live events never move these cursors: a cursor moved past a gap the pass
   // has not read would leave that gap unread for good. A pass releases each channel as it finishes reading it.
   private readonly held = new Set<string>()
-  // Why each conversation's last delivery failed, until one lands or nothing is owed: what `lateOwed` says. Pruned in `sweep`.
-  private readonly failing = new Map<string, string>()
 
-  // What each app's connection offered: its display names, and its reactions and downloads. Keyed by app id.
-  private readonly resolvers = new Map<string, NonNullable<ConversationDeps['resolveName']>>()
+  // What each app's connection offered: its reactions and downloads. Keyed by app id.
   private readonly actions = new Map<string, SlackActions>()
 
   private readonly notices: Notices
@@ -126,14 +112,13 @@ export class ConversationTable {
   private readonly intake: Intake
 
   constructor(private readonly deps: ConversationDeps) {
-    if (deps.resolveName) this.resolvers.set(DEFAULT_SLACK_APP, deps.resolveName)
     this.notices = new Notices({ deps, actions: this.actions, appName: app => this.appName(app) })
     this.delivery = new Delivery({
-      deps, entries: this.entries, pending: this.pending, inflight: this.inflight, threadRuns: this.threadRuns, failing: this.failing, resolvers: this.resolvers, actions: this.actions,
+      deps, entries: this.entries, actions: this.actions,
       persist: () => this.persist(), unwatch: (channel, threadTs, app, quiet, who) => this.unwatch(channel, threadTs, app, quiet, who), notices: this.notices,
     })
     this.intake = new Intake({
-      deps, taggedIn: this.taggedIn, held: this.held, inflight: this.inflight, botIds: this.botIds, actions: this.actions,
+      deps, held: this.held, botIds: this.botIds, actions: this.actions,
       get: (channel, threadTs, app) => this.get(channel, threadTs, app), list: () => this.list(),
       watch: (channel, threadTs, specialist, mentionedBy, app, evict, ambientCap) => this.watch(channel, threadTs, specialist, mentionedBy, app, evict, ambientCap),
       setBinding: (entry, to, hand, event) => this.setBinding(entry, to, hand, event), isHosted: (channel, threadTs) => this.isHosted(channel, threadTs),
@@ -154,9 +139,7 @@ export class ConversationTable {
       if (!raw.holds && this.entries.size) this.dirty = true
       this.channelCursors = raw.channelCursors ?? {}
       // A store from before the times were kept holds keys alone; a damaged one holds neither shape: what cannot be read is left out, the rest loads.
-      const t: unknown = raw.taggedIn
-      if (Array.isArray(t)) for (const k of t) { if (typeof k === "string") this.taggedIn.set(k, UNKNOWN_TS) }
-      else if (t && typeof t === "object") for (const [k, v] of Object.entries(t)) if (typeof v === "string" && TS_RE.test(v)) this.taggedIn.set(k, v)
+      this.intake.loadTagged(raw.taggedIn)
     } catch (err) {
       this.deps.log(`daemon: slack connector: load failed: ${err}\n`)
     }
@@ -175,7 +158,7 @@ export class ConversationTable {
     if (!this.dirty) return
     this.dirty = false
     try {
-      const store: Store = { entries: [...this.entries.values()], channelCursors: this.channelCursors, taggedIn: Object.fromEntries(this.taggedIn), holds: true }
+      const store: Store = { entries: [...this.entries.values()], channelCursors: this.channelCursors, taggedIn: this.intake.taggedSnapshot(), holds: true }
       atomicWriteFileSync(this.deps.file, JSON.stringify(store, null, 2) + '\n')
     } catch (err) {
       this.dirty = true
@@ -203,7 +186,7 @@ export class ConversationTable {
           : e.waitingSince !== undefined ? `waiting for a session: its specialist is at max_sessions; end one, or raise max_sessions`
           : e.deferredSince && Object.keys(e.deferredSince).length ? 'the guard keeps saying deferred (exit 75): check the guard'
           : e.specialist && !isLive(h, e.specialist) ? `its specialist ${e.specialist} is not declared in hydra.toml: declare it, or bind the conversation elsewhere`
-          : this.failing.has(key) ? `delivery failing: ${this.failing.get(key)}`
+          : this.delivery.failureOf(key) !== undefined ? `delivery failing: ${this.delivery.failureOf(key)}`
           : 'not delivered yet and no failure recorded: the next catch-up pass replays it';
         out.push({ conversation: conversationId(e), ...(e.specialist && { to: spelledBare(e.specialist) }), count: e.owed!.length, oldestAgeMin: Math.round(ageMs / 60_000), cause })
       }
@@ -225,7 +208,7 @@ export class ConversationTable {
 
   setBotId(id: string | undefined, app?: string): void { if (id) this.botIds.set(appOfEntry({ app }), id); else this.botIds.delete(appOfEntry({ app })) }
   /** Supplied once an app's listener has a Slack client: display names for the senders in its deliveries. */
-  setNameResolver(fn: ConversationDeps['resolveName'], app?: string): void { if (fn) this.resolvers.set(appOfEntry({ app }), fn); else this.resolvers.delete(appOfEntry({ app })) }
+  setNameResolver(fn: ConversationDeps['resolveName'], app?: string): void { this.delivery.setResolver(app, fn) }
   /** Supplied once an app's listener is connected: file downloads and the ack reaction, through that app. */
   setSlackActions(actions: SlackActions | undefined, app?: string): void { if (actions) this.actions.set(appOfEntry({ app }), actions); else this.actions.delete(appOfEntry({ app })) }
   /** One app's side of the watcher: the same calls with the app filled in, which is what its listener and its catch-up pass use. */
@@ -277,7 +260,7 @@ export class ConversationTable {
     const victims = held.filter(e => {
       const key = keyOf(e)
       return !e.boundBy && (!onlyAmbient || !!e.ambient)
-        && !e.owed?.length && e.waitingSince === undefined && !this.pending.has(key) && !this.inflight.get(key)?.size && now - e.lastEventAt >= EVICT_QUIET_MS
+        && !e.owed?.length && e.waitingSince === undefined && !this.delivery.isBusy(key) && now - e.lastEventAt >= EVICT_QUIET_MS
         && !(e.unansweredAt !== undefined && now - e.unansweredAt < REPLY_WAIT_MS)
     }).sort((a, b) => a.lastEventAt - b.lastEventAt).slice(0, n)
     if (victims.length < n) return false
@@ -364,8 +347,7 @@ export class ConversationTable {
   /** Unbind a conversation. What it still owed will never be delivered now: a drop, surfaced (`quiet`: counted and logged only, for a caller that says it itself). */
   unwatch(channel: string, threadTs: string, app?: string, quiet = false, who: Removal = { by: 'operator' }): boolean {
     const key = watchKey(app, channel, threadTs)
-    const pending = this.pending.get(key)
-    if (pending) { clearTimeout(pending.timer); this.pending.delete(key) }
+    this.delivery.cancel(key)
     const entry = this.entries.get(key)
     if (!entry) return false
     if (entry.owed?.length) this.notices.drop('unbound', entry, entry.owed, 'its conversation was unbound before they were delivered', !quiet)
@@ -400,18 +382,18 @@ export class ConversationTable {
       // Chatter's conversations are cheap to open again: they go after a day, so a busy place frees its half of the table.
       const ambientCutoff = now - Math.min(idle, AMBIENT_IDLE_MS)
       // A session thread nobody has been in for VACANT_RELEASE_MS lets go of its conversations, and what they owed.
-      if (vacancy && e.vacantSince !== undefined && e.specialist && isSessionThread(e.specialist) && now - e.vacantSince >= VACANT_RELEASE_MS && !this.pending.has(key)) {
+      if (vacancy && e.vacantSince !== undefined && e.specialist && isSessionThread(e.specialist) && now - e.vacantSince >= VACANT_RELEASE_MS && !this.delivery.hasPending(key)) {
         note(e, 'vacant', idle, e.owed?.length ?? 0)
         this.unwatch(e.channel, e.threadTs, e.app, true, { by: HYDRA_ACTOR, reason: 'vacant' })
         n++
         continue
       }
       // An entry still owed messages is not idle: its owed ts expire first (and are alerted), then it goes.
-      if (e.lastEventAt < (e.ambient ? ambientCutoff : cutoff) && !this.pending.has(key) && !e.owed?.length) { note(e, 'idle', idle, 0); this.remove(e, { by: HYDRA_ACTOR, reason: 'idle' }); n++; continue }
+      if (e.lastEventAt < (e.ambient ? ambientCutoff : cutoff) && !this.delivery.hasPending(key) && !e.owed?.length) { note(e, 'idle', idle, 0); this.remove(e, { by: HYDRA_ACTOR, reason: 'idle' }); n++; continue }
       // Owed to a specialist hydra.toml no longer declares, at a place catch-up no longer reads: no replay will come to
       // route it anew, so it is lost now, not a day from now. (Where catch-up still reads, the replay routes it as its
       // sender: delivered anew, or dropped then.) Not while a batch for it waits in the window: that delivery decides.
-      if (e.owed?.length && cfg && e.specialist && !isLive(cfg.hydra, e.specialist) && !this.pending.has(key)
+      if (e.owed?.length && cfg && e.specialist && !isLive(cfg.hydra, e.specialist) && !this.delivery.hasPending(key)
         && (isDm(e.channel) ? !hearsDms(cfg) : !routedChannels(cfg).includes(e.channel))) {
         this.notices.drop('unrouted', e, e.owed, 'it was accepted, but its specialist is gone and no specialist hears this place now')
         delete e.owed
@@ -427,7 +409,7 @@ export class ConversationTable {
         continue
       }
       if (e.owed?.length && e.waitingSince === undefined) {
-        const kept = e.owed.filter(ts => cmpTs(ts, owedFloor) >= 0 || this.pending.get(key)?.items.some(i => i.ts === ts))
+        const kept = e.owed.filter(ts => cmpTs(ts, owedFloor) >= 0 || this.delivery.pendingHas(key, ts))
         if (kept.length !== e.owed.length) {
           this.notices.drop('expired', e, e.owed.filter(ts => !kept.includes(ts)), `still undelivered after ${OWED_MAX_AGE_S / 3600}h`)
           if (kept.length) e.owed = kept; else delete e.owed
@@ -435,7 +417,7 @@ export class ConversationTable {
         }
       }
     }
-    for (const k of [...this.failing.keys()]) if (!this.entries.get(k)?.owed?.length) this.failing.delete(k)
+    this.delivery.pruneFailures(k => !!this.entries.get(k)?.owed?.length)
     if (n) this.persist()
     for (const g of letGo.values()) {
       const list = g.names.join(', ')
@@ -565,17 +547,8 @@ export class ConversationTable {
     return [...new Set([...this.list().filter(e => appOfEntry(e) === id).map(e => e.channel), ...cursors].filter(c => isDm(c) && bots(c)))]
   }
 
-  /**
-   * The channels no rule names where this app was tagged, the most recent `TAGGED_CHANNELS_MAX`: catch-up reads them too, so a tag of
-   * the app missed while it was down gets the fate a live one would. A channel is known only by a tag heard in it: one never heard live is not read.
-   */
-  taggedChannels(app?: string): string[] {
-    const id = appOfEntry({ app })
-    const routed = new Set(routedChannels(this.deps.config(app)))
-    return [...this.taggedIn]
-      .flatMap(([k, ts]) => { const u = unscopeKey(k); return appOfEntry(u) === id && !routed.has(u.rest) ? [{ channel: u.rest, ts }] : [] })
-      .sort((a, b) => cmpTs(b.ts, a.ts)).slice(0, TAGGED_CHANNELS_MAX).map(x => x.channel)
-  }
+  /** The channels no rule names where this app was tagged, for catch-up to read too (`Intake.taggedChannels`). */
+  taggedChannels(app?: string): string[] { return this.intake.taggedChannels(app) }
 
   /** Downloaded attachments are kept a week: long enough for the session to read them, not forever. Walks `<dir>/<channel>` and each other app's `<dir>/<app>/<channel>`. */
   private sweepFiles(now: number): void {
@@ -602,16 +575,9 @@ export class ConversationTable {
     }
   }
 
-  /** Forget the channels no rule names beyond the newest `TAGGED_CHANNELS_MAX` per app, and their cursors, so the store stays bounded. An app not connected is left alone: its routed channels cannot be told apart now. */
+  /** Forget the cursors of the tagged channels intake let go, so the store stays bounded. */
   private pruneTaggedCursors(): void {
-    for (const key of [...this.taggedIn.keys()]) {
-      const { app, rest: ch } = unscopeKey(key)
-      const cfg = this.deps.config(app)
-      if (!cfg || routedChannels(cfg).includes(ch) || this.taggedChannels(app).includes(ch)) continue
-      this.taggedIn.delete(key)
-      delete this.channelCursors[key]
-      this.persist()
-    }
+    for (const key of this.intake.pruneTagged()) { delete this.channelCursors[key]; this.persist() }
   }
 
   /** Deliver everything waiting now and write the store, then resolve once deliveries settle. For shutdown and tests. */
@@ -622,8 +588,7 @@ export class ConversationTable {
 
   /** Stop timers without delivering: what is waiting stays owed in the store. */
   close(): void {
-    for (const b of this.pending.values()) clearTimeout(b.timer)
-    this.pending.clear()
+    this.delivery.cancelAll()
     this.persistNow()
   }
 }

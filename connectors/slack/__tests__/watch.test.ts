@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync, writeFileSync, utimesSync, readFileSync, mkdirSync
 import { tmpdir } from 'os'
 import { join, dirname } from 'path'
 import { ConversationTable, heldBySession } from '../watch.js'
-import { cmpTs } from '../entries.js'
+import { cmpTs, keyOf } from '../entries.js'
+import type { Delivery } from '../delivery.js'
 import { EXTERNAL_AUDIENCE_NOTE, formatDelivery, renderItem, packItems, ITEM_TEXT_MAX_CHARS, BATCH_MAX_BYTES, type Item } from '../items.js'
 import { placesOf, routedChannels, hearsDms, unresolvedPlaces } from '../places.js'
 import { REFUSED_REACTION, type ConversationConfig, type SlackMessageEvent, type ConversationDeps, type SlackActions, type SlackFile } from '../conversation-types.js'
@@ -2584,7 +2585,7 @@ describe('what hydra health says about owed messages and deliveries (#669)', () 
     s.w.handle(ev({ ts: tsAgo(s, 30), text: mention }))
     await s.w.flush()
     expect(s.w.lateOwed(20 * MIN)).toEqual([])
-    expect((s.w as unknown as { failing: Map<string, string> }).failing.size).toBe(0)
+    expect((s.w as unknown as { delivery: Delivery }).delivery.failureOf(keyOf(s.w.get(CH, tsAgo(s, 30))!))).toBeUndefined()
     const broken = new ConversationTable({ now: s.now, file: s.file, log: () => {}, config: () => { throw new Error('boom') }, alert: () => {}, deliver: async () => LANDED })
     expect(() => broken.lateOwed(20 * MIN)).not.toThrow()
   })

@@ -1,4 +1,4 @@
-import { appOfEntry, archiveUrl, conversationId, TOP_LEVEL } from '../../shared/slack-conversation.js'
+import { appOfEntry, archiveUrl, conversationId, unscopeKey, TOP_LEVEL } from '../../shared/slack-conversation.js'
 import { isDmPlace } from '../../config/types.js'
 import { HYDRA_ACTOR } from '../../shared/events.js'
 import { hearsApp } from '../../config/hears.js'
@@ -14,9 +14,7 @@ import type { Delivery } from './delivery.js'
 /** What intake needs of the table: its entries by lookup, the cursor state a heard message moves, the shared state it reads, and the table calls it makes. */
 export type IntakeHost = {
   deps: ConversationDeps
-  taggedIn: Map<string, string>
   held: Set<string>
-  inflight: Map<string, Set<string>>
   botIds: Map<string, string>
   actions: Map<string, SlackActions>
   get(channel: string, threadTs: string, app?: string): ConversationEntry | undefined
@@ -28,7 +26,7 @@ export type IntakeHost = {
   persist(): void
   advance(channel: string, ts: string, app?: string): void
   notices: Pick<Notices, 'drop' | 'noRoute' | 'refuse' | 'turnedAway' | 'reactAs' | 'droppedOnce' | 'guessedOnce'>
-  delivery: Pick<Delivery, 'enqueue' | 'enqueueReaction' | 'settle'>
+  delivery: Pick<Delivery, 'enqueue' | 'enqueueReaction' | 'settle' | 'inflightHas'>
 }
 
 /** A reaction's name as Slack gives it: an emoji, and for a skin tone `+1::skin-tone-3`. */
@@ -36,6 +34,11 @@ const REACTION_NAME = /^[A-Za-z0-9_+'-]{1,100}(::skin-tone-[2-6])?$/
 /** How many delivered reactions, and how many of its own messages, a conversation remembers. */
 const REACTED_KEEP = 300
 const OURS_KEEP = 300
+
+/** The time of a tag in a store that kept none: older than any. */
+const UNKNOWN_TS = '0.000000'
+/** How many channels no rule names catch-up reads for an app, the ones it was tagged in most recently: the bound on the extra history reads. */
+export const TAGGED_CHANNELS_MAX = 20
 
 // Event subtypes that are ordinary messages. Edits, deletes, joins and the rest are not.
 const PLAIN_SUBTYPES = new Set([undefined, 'thread_broadcast', 'file_share', 'bot_message'])
@@ -47,8 +50,44 @@ const PLAIN_SUBTYPES = new Set([undefined, 'thread_broadcast', 'file_share', 'bo
 export class Intake {
   private readonly mentionTimes = new Map<string, number[]>()
   private readonly reactionTimes = new Map<string, number[]>()
+  /** Scoped channel key to the ts of the last tag of the app there. Not the channel cursor, which means "last read": a quiet channel read in full moves it to now. */
+  private readonly taggedIn = new Map<string, string>()
 
   constructor(private readonly host: IntakeHost) {}
+
+  /** Reads the store's `taggedIn`: keys alone (an older store, their time unknown) or key to ts. A damaged one is left out where it cannot be read, the rest loads. */
+  loadTagged(raw: unknown): void {
+    if (Array.isArray(raw)) for (const k of raw) { if (typeof k === "string") this.taggedIn.set(k, UNKNOWN_TS) }
+    else if (raw && typeof raw === "object") for (const [k, v] of Object.entries(raw)) if (typeof v === "string" && TS_RE.test(v)) this.taggedIn.set(k, v)
+  }
+
+  /** What the store keeps of `taggedIn`. */
+  taggedSnapshot(): Record<string, string> { return Object.fromEntries(this.taggedIn) }
+
+  /**
+   * The channels no rule names where this app was tagged, the most recent `TAGGED_CHANNELS_MAX`: catch-up reads them too, so a tag of
+   * the app missed while it was down gets the fate a live one would. A channel is known only by a tag heard in it: one never heard live is not read.
+   */
+  taggedChannels(app?: string): string[] {
+    const id = appOfEntry({ app })
+    const routed = new Set(routedChannels(this.host.deps.config(app)))
+    return [...this.taggedIn]
+      .flatMap(([k, ts]) => { const u = unscopeKey(k); return appOfEntry(u) === id && !routed.has(u.rest) ? [{ channel: u.rest, ts }] : [] })
+      .sort((a, b) => cmpTs(b.ts, a.ts)).slice(0, TAGGED_CHANNELS_MAX).map(x => x.channel)
+  }
+
+  /** Forgets the tagged channels no rule names beyond the newest `TAGGED_CHANNELS_MAX` per app; returns their keys. An app not connected is left alone: its routed channels cannot be told apart now. */
+  pruneTagged(): string[] {
+    const gone: string[] = []
+    for (const key of [...this.taggedIn.keys()]) {
+      const { app, rest: ch } = unscopeKey(key)
+      const cfg = this.host.deps.config(app)
+      if (!cfg || routedChannels(cfg).includes(ch) || this.taggedChannels(app).includes(ch)) continue
+      this.taggedIn.delete(key)
+      gone.push(key)
+    }
+    return gone
+  }
 
   /**
    * One Slack `message` event. Returns what it meant; delivery, if any, happens
@@ -68,8 +107,8 @@ export class Intake {
     const scanned = isDm(ev.channel) ? outcome === 'dm' && placesOf(cfg, ev.channel).some(isDmPlace) : tagHeard || routedChannels(cfg).includes(ev.channel)
     if (tagHeard) {
       const key = scoped(ev.app, ev.channel)
-      const last = this.host.taggedIn.get(key)
-      if (!last || cmpTs(ev.ts, last) > 0) { this.host.taggedIn.set(key, ev.ts); this.host.persist() }
+      const last = this.taggedIn.get(key)
+      if (!last || cmpTs(ev.ts, last) > 0) { this.taggedIn.set(key, ev.ts); this.host.persist() }
     }
     if (scanned && !this.host.held.has(scoped(ev.app, ev.channel))) this.host.advance(ev.channel, ev.ts, ev.app)
     return outcome
@@ -192,7 +231,7 @@ export class Intake {
     const inNoBotDm = dm && !at.some(isDmPlace)
     // An ask of the bot: a tag, or a DM with it. One turned away is recorded (`noRoute`) and gets the 🚫; chatter, and anything in a DM the bot is not part of, is neither.
     const asksBot = (tagged || dm) && !inNoBotDm
-    if (this.host.inflight.get(watchKey(app, ev.channel, threadTs))?.has(ev.ts)) return skip(() => `it is in flight already`)
+    if (this.host.delivery.inflightHas(watchKey(app, ev.channel, threadTs), ev.ts)) return skip(() => `it is in flight already`)
     if (own) this.noteOwn(cfg, ev, threadTs, app)
     if (dm && own) return skip(() => `it is the bot's own message in a DM`)
     const existing = this.host.get(ev.channel, threadTs, app)

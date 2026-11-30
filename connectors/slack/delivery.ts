@@ -17,18 +17,12 @@ import { type Item, BATCH_MAX_BYTES, EXTERNAL_AUDIENCE_NOTE, formatDelivery, NEW
 import { cmpTs, insertTs, keyOf, DELIVERED_KEEP } from './entries.js'
 import type { Notices } from './notices.js'
 
-export type PendingBatch = { items: Item[]; timer: ReturnType<typeof setTimeout> }
+type PendingBatch = { items: Item[]; timer: ReturnType<typeof setTimeout> }
 
-/** What delivery needs of the table: the shared state it reads and writes (the table is its owner), and the two table calls and three notices it makes. */
+/** What delivery needs of the table: the entries it reads and writes (the table is their owner), and the two table calls and three notices it makes. */
 export type DeliveryHost = {
   deps: ConversationDeps
   entries: Map<string, ConversationEntry>
-  pending: Map<string, PendingBatch>
-  // Handed to the delivery chain but not yet settled. A replay of one of these (a catch-up pass fires on every reconnect, and a refill can take a while) would otherwise open a second batch and deliver it twice.
-  inflight: Map<string, Set<string>>
-  threadRuns: Map<string, Promise<void>>
-  failing: Map<string, string>
-  resolvers: Map<string, NonNullable<ConversationDeps['resolveName']>>
   actions: Map<string, SlackActions>
   persist(): void
   unwatch(channel: string, threadTs: string, app: string | undefined, quiet: boolean, who: Removal): boolean
@@ -87,7 +81,44 @@ export class Delivery {
   private readonly nameFlights = new Map<string, Promise<string | undefined>>()
   private readonly downloads = new Map<string, Promise<void>>()
 
-  constructor(private readonly host: DeliveryHost) {}
+  private readonly pending = new Map<string, PendingBatch>()
+  // Handed to the delivery chain but not yet settled. A replay of one of these (a catch-up pass fires on every reconnect, and a refill can take a while) would otherwise open a second batch and deliver it twice.
+  private readonly inflight = new Map<string, Set<string>>()
+  // Each thread's flushes run in order, but the work before sending (names, beforeDeliver) runs beside other threads': one slow guard holds back only its own thread.
+  private readonly threadRuns = new Map<string, Promise<void>>()
+  // Why each conversation's last delivery failed, until one lands or nothing is owed: what `lateOwed` says.
+  private readonly failing = new Map<string, string>()
+  // What each app's connection offered for display names, keyed by app id.
+  private readonly resolvers = new Map<string, NonNullable<ConversationDeps['resolveName']>>()
+
+  constructor(private readonly host: DeliveryHost) {
+    if (host.deps.resolveName) this.resolvers.set(DEFAULT_SLACK_APP, host.deps.resolveName)
+  }
+
+  /** Supplied once an app's listener has a Slack client: display names for the senders in its deliveries. */
+  setResolver(app: string | undefined, fn: ConversationDeps['resolveName']): void { if (fn) this.resolvers.set(appOfEntry({ app }), fn); else this.resolvers.delete(appOfEntry({ app })) }
+  /** A batch for the thread waits in the coalescing window. */
+  hasPending(key: string): boolean { return this.pending.has(key) }
+  /** A batch waits in the window, or is handed to the chain and not yet settled. */
+  isBusy(key: string): boolean { return this.pending.has(key) || !!this.inflight.get(key)?.size }
+  /** The waiting batch holds the message at `ts`. */
+  pendingHas(key: string, ts: string): boolean { return !!this.pending.get(key)?.items.some(i => i.ts === ts) }
+  /** The message at `ts` is handed to the chain and not yet settled. */
+  inflightHas(key: string, ts: string): boolean { return !!this.inflight.get(key)?.has(ts) }
+  /** Why the thread's last delivery failed, if it did. */
+  failureOf(key: string): string | undefined { return this.failing.get(key) }
+  /** Forget the failure text of every thread `owed` says has nothing owed. */
+  pruneFailures(owed: (key: string) => boolean): void { for (const k of [...this.failing.keys()]) if (!owed(k)) this.failing.delete(k) }
+  /** Drop the thread's waiting batch without delivering it. */
+  cancel(key: string): void {
+    const pending = this.pending.get(key)
+    if (pending) { clearTimeout(pending.timer); this.pending.delete(key) }
+  }
+  /** Stop every waiting batch's timer without delivering. */
+  cancelAll(): void {
+    for (const b of this.pending.values()) clearTimeout(b.timer)
+    this.pending.clear()
+  }
 
   /** A reaction that did not land is forgotten, so Slack sending it again (or the person adding it again) delivers it. */
   private undo(entry: ConversationEntry, mark: string): void {
@@ -134,23 +165,23 @@ export class Delivery {
     entry.owed = insertTs([...before], item.ts, OWED_KEEP)
     this.host.persist()
     const key = keyOf(entry)
-    const batch = this.host.pending.get(key)
+    const batch = this.pending.get(key)
     if (batch) {
       if (!batch.items.some(i => i.ts === item.ts)) batch.items.push(item)
     } else {
       const timer = setTimeout(() => this.flushKey(key, cfg), cfg.coalesceMs)
       ;(timer as { unref?: () => void }).unref?.()
-      this.host.pending.set(key, { items: [item], timer })
+      this.pending.set(key, { items: [item], timer })
     }
     // Cut from owed but still in the window or in flight: that delivery may yet land, and a failure there is counted then.
-    const live = new Set([...(this.host.pending.get(key)?.items.map(i => i.ts) ?? []), ...(this.host.inflight.get(key) ?? [])])
+    const live = new Set([...(this.pending.get(key)?.items.map(i => i.ts) ?? []), ...(this.inflight.get(key) ?? [])])
     const lost = [...before, item.ts].filter(ts => !entry.owed!.includes(ts) && !live.has(ts))
     if (lost.length) this.host.notices.drop('owed-full', entry, lost, OWED_FULL_WHY)
   }
 
   /** Display name for a user id, cached. A slow or failing lookup yields no name, never a delay. */
   private async nameOf(userId: string, app: string): Promise<string | undefined> {
-    const resolve = this.host.resolvers.get(app)
+    const resolve = this.resolvers.get(app)
     if (!resolve) return undefined
     const now = this.host.deps.now()
     const id = scopeKey(app, userId)
@@ -175,16 +206,16 @@ export class Delivery {
   }
 
   private flushKey(key: string, cfg: ConversationConfig): void {
-    const batch = this.host.pending.get(key)
+    const batch = this.pending.get(key)
     if (!batch) return
     clearTimeout(batch.timer)
-    this.host.pending.delete(key)
+    this.pending.delete(key)
     const entry = this.host.entries.get(key)
     if (!entry) return
     const items = [...batch.items].sort((a, b) => cmpTs(a.ts, b.ts))
-    const flying = this.host.inflight.get(key) ?? new Set<string>()
+    const flying = this.inflight.get(key) ?? new Set<string>()
     for (const i of items) flying.add(i.ts)
-    this.host.inflight.set(key, flying)
+    this.inflight.set(key, flying)
     this.onThread(key, () => this.deliverItems(key, entry, items, cfg), err => this.host.deps.log(`daemon: slack connector: delivering ${key} failed: ${err instanceof Error ? err.stack ?? err.message : err}\n`))
   }
 
@@ -196,18 +227,18 @@ export class Delivery {
 
   /** The one rule for a thread's order: a step runs after the previous one in that thread has settled. A step that throws goes to `failed`, so it never holds up the next. */
   private onThread(key: string, step: () => Promise<void>, failed: (err: unknown) => void): void {
-    const run = (this.host.threadRuns.get(key) ?? Promise.resolve()).then(step).catch(failed)
-    this.host.threadRuns.set(key, run)
-    void run.finally(() => { if (this.host.threadRuns.get(key) === run) this.host.threadRuns.delete(key) })
+    const run = (this.threadRuns.get(key) ?? Promise.resolve()).then(step).catch(failed)
+    this.threadRuns.set(key, run)
+    void run.finally(() => { if (this.threadRuns.get(key) === run) this.threadRuns.delete(key) })
   }
 
   private async deliverItems(key: string, entry: ConversationEntry, items: Item[], cfg: ConversationConfig): Promise<void> {
     try {
       await this.deliverBatches(key, entry, items, cfg)
     } finally {
-      const flying = this.host.inflight.get(key)
+      const flying = this.inflight.get(key)
       for (const i of items) flying?.delete(i.ts)
-      if (flying && flying.size === 0) this.host.inflight.delete(key)
+      if (flying && flying.size === 0) this.inflight.delete(key)
     }
   }
 
@@ -442,7 +473,7 @@ export class Delivery {
       if (!result.ok && !result.permanent) {
         // Still owed: it stays in `owed`, so the catch-up pass fetches it again. Unless the owed list was full and cut it.
         this.host.deps.log(`daemon: slack connector: delivery to ${spelledBare(target.to)} failed for ${key} (${first}..${last}): ${result.reason}\n`)
-        this.host.failing.set(key, oneLine(result.reason, 200))
+        this.failing.set(key, oneLine(result.reason, 200))
         if (result.exit === 8 && fallback) {
           this.host.deps.log(`daemon: slack connector: the guard redirected ${key} (${first}..${last}) to ${target.to}, which has no session record; delivering to ${fallback}\n`)
           this.host.notices.alertOnce(`guard-redirect:${target.to}`, fallback, `⚠️ The guard redirected a Slack message in ${placeName(cfg, entry.channel)} to "${target.to}", which has no session record (${result.reason}), so it went to ${fallback} instead.`, appOfEntry(entry))
@@ -456,7 +487,7 @@ export class Delivery {
       }
       if (!result.ok) this.host.notices.drop('too-large', entry, batch.map(i => i.ts), `it can never be delivered: ${result.reason}`)
       else {
-        this.host.failing.delete(key)
+        this.failing.delete(key)
         // Every landed delivery names its target, whoever it is (main, a specialist, a thread).
         this.host.deps.log(`daemon: slack connector: delivered ${key} (${first}..${last}) to ${spelledBare(target.to)}${result.duplicate ? ' (already delivered)' : ''}\n`)
         this.ack(entry, batch, cfg)
@@ -501,8 +532,8 @@ export class Delivery {
 
   /** Deliver everything waiting now, then resolve once deliveries settle. The first half of the table's `flush`. */
   async drain(): Promise<void> {
-    for (const key of [...this.host.pending.keys()]) { const cfg = this.host.deps.config(this.host.entries.get(key)?.app); if (cfg) this.flushKey(key, cfg) }
-    while (this.host.threadRuns.size) await Promise.all([...this.host.threadRuns.values()])
+    for (const key of [...this.pending.keys()]) { const cfg = this.host.deps.config(this.host.entries.get(key)?.app); if (cfg) this.flushKey(key, cfg) }
+    while (this.threadRuns.size) await Promise.all([...this.threadRuns.values()])
     await this.chain
   }
 }

@@ -2,7 +2,8 @@ import { describe, test, expect, afterEach } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { ConversationTable, TAGGED_CHANNELS_MAX } from '../watch.js'
+import { ConversationTable } from '../watch.js'
+import { TAGGED_CHANNELS_MAX } from '../intake.js'
 import { type ConversationConfig } from '../conversation-types.js'
 import { catchUp, toEvent, _resetCatchUpLogs, type SlackApi, type RawMessage, type Page } from '../catchup.js'
 
@@ -505,6 +506,14 @@ describe("tagged channels: when the app was tagged, not when the channel was las
     expect(w.channelCursor(name(TAGGED_CHANNELS_MAX))).toBeDefined()
     expect(w.taggedChannels()).not.toContain(name(0))
     expect(w.channelCursor(name(0))).toBeUndefined()
+  })
+
+  test("a tagged channel is remembered across a restart", async () => {
+    const { w } = setup()
+    w.handle({ channel: name(1), ts: "1000.000001", user: "UA", text: mention })
+    await w.flush()
+    const restarted = new ConversationTable({ now: () => 1_793_000_000_000, file: join(dirs[dirs.length - 1], "w.json"), log: () => {}, config: () => cfg, deliver: async () => LANDED })
+    expect(restarted.taggedChannels()).toEqual([name(1)])
   })
 
   test("channels are ranked by their last tag; a later tag moves one up", () => {
