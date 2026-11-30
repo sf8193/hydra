@@ -133,7 +133,7 @@ export class ConversationTable {
       persist: () => this.persist(), unwatch: (channel, threadTs, app, quiet, who) => this.unwatch(channel, threadTs, app, quiet, who), notices: this.notices,
     })
     this.intake = new Intake({
-      deps, taggedIn: this.taggedIn, held: this.held, inflight: this.inflight, threadRuns: this.threadRuns, botIds: this.botIds, actions: this.actions,
+      deps, taggedIn: this.taggedIn, held: this.held, inflight: this.inflight, botIds: this.botIds, actions: this.actions,
       get: (channel, threadTs, app) => this.get(channel, threadTs, app), list: () => this.list(),
       watch: (channel, threadTs, specialist, mentionedBy, app, evict, ambientCap) => this.watch(channel, threadTs, specialist, mentionedBy, app, evict, ambientCap),
       setBinding: (entry, to, hand, event) => this.setBinding(entry, to, hand, event), isHosted: (channel, threadTs) => this.isHosted(channel, threadTs),

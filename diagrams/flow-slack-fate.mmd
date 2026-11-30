@@ -1,6 +1,6 @@
 %%{init: {"theme":"base","themeVariables":{"background":"#ffffff","primaryColor":"#ffffff","primaryBorderColor":"#6b7280","primaryTextColor":"#1f2937","lineColor":"#374151","clusterBkg":"#ffffff","clusterBorder":"#d1d5db"},"flowchart":{"wrappingWidth":420,"useMaxWidth":false}}}%%
 %% What does the Slack connector do with each Fate routing returns?
-%% Intake.classify after route(), connectors/slack/intake.ts:256-293; Notices.refuse, connectors/slack/notices.ts:55; Delivery.enqueue, connectors/slack/delivery.ts:131.
+%% Intake.classify after route(), connectors/slack/intake.ts:250-287; Notices.refuse, connectors/slack/notices.ts:60; Delivery.enqueue, connectors/slack/delivery.ts:131.
 %% Before: flow-route. Next: flow-slack-deliver.
 flowchart TD
   in(["the <b>Fate</b> routing returns<br/>flow-route"])

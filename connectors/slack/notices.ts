@@ -25,7 +25,7 @@ const NOTED_KEEP = 10_000
 export class Notices {
   // Refusals and drops already logged, so a catch-up replay neither logs nor counts them twice. Insertion-ordered; oldest go first.
   // Two sets, so a flood of refusals cannot evict the drops (and re-count them on replay).
-  readonly noted = { refused: new Set<string>(), dropped: new Set<string>(), guessed: new Set<string>() }
+  private readonly noted = { refused: new Set<string>(), dropped: new Set<string>(), guessed: new Set<string>() }
   // Channels where an app's bot answered a reaction with "not in channel", by app and channel: no reaction is tried there again until the time here has passed.
   private readonly cannotReact = new Map<string, number>()
   private readonly stats_: ConversationStats = { refused: 0, refusedBy: {}, unrouted: 0, dropped: {} }
@@ -37,8 +37,13 @@ export class Notices {
   /** Refusals and drops since the daemon started: what `hydra conversations` and `hydra health` count. */
   stats(): ConversationStats { return structuredClone(this.stats_) }
 
-  /** True the first time a fact is seen: a replay of the same message is neither logged nor counted again. */
-  firstTime(set: Set<string>, fact: string): boolean {
+  /** True the first time a drop is told of for this fact: a replay of the same message is neither logged nor counted again. */
+  droppedOnce(fact: string): boolean { return this.firstTime(this.noted.dropped, fact) }
+
+  /** True the first time a guessed app is told of for this fact. */
+  guessedOnce(fact: string): boolean { return this.firstTime(this.noted.guessed, fact) }
+
+  private firstTime(set: Set<string>, fact: string): boolean {
     if (set.has(fact)) return false
     set.add(fact)
     if (set.size > NOTED_KEEP) set.delete(set.values().next().value!)

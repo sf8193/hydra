@@ -17,7 +17,6 @@ export type IntakeHost = {
   taggedIn: Map<string, string>
   held: Set<string>
   inflight: Map<string, Set<string>>
-  threadRuns: Map<string, Promise<void>>
   botIds: Map<string, string>
   actions: Map<string, SlackActions>
   get(channel: string, threadTs: string, app?: string): ConversationEntry | undefined
@@ -28,8 +27,8 @@ export type IntakeHost = {
   appName(app: string | undefined): string
   persist(): void
   advance(channel: string, ts: string, app?: string): void
-  notices: Pick<Notices, 'drop' | 'noRoute' | 'refuse' | 'turnedAway' | 'reactAs' | 'firstTime' | 'noted'>
-  delivery: Pick<Delivery, 'enqueue' | 'settle' | 'undo' | 'deliverReaction'>
+  notices: Pick<Notices, 'drop' | 'noRoute' | 'refuse' | 'turnedAway' | 'reactAs' | 'droppedOnce' | 'guessedOnce'>
+  delivery: Pick<Delivery, 'enqueue' | 'enqueueReaction' | 'settle'>
 }
 
 /** A reaction's name as Slack gives it: an emoji, and for a skin tone `+1::skin-tone-3`. */
@@ -114,12 +113,7 @@ export class Intake {
     const link = cfg.workspaceUrl ? archiveUrl(cfg.workspaceUrl, ev.channel, ev.itemTs, entry.threadTs !== TOP_LEVEL && entry.threadTs !== ev.itemTs ? entry.threadTs : undefined) : `message ${ev.itemTs} in ${placeName(cfg, ev.channel)}`
     const [emoji, tone] = ev.reaction.split('::skin-tone-')
     const item: Item = { ts: ev.eventTs, user: ev.user, kind: 'reaction', text: `reacted :${emoji}:${tone ? ` (skin tone ${tone})` : ''} to ${link}` }
-    const key = keyOf(entry)
-    const run = (this.host.threadRuns.get(key) ?? Promise.resolve())
-      .then(() => this.host.delivery.deliverReaction(key, entry, item, mark, cfg))
-      .catch(err => { this.host.delivery.undo(entry, mark); this.host.deps.log(`daemon: slack connector: delivering a reaction in ${key} failed: ${err instanceof Error ? err.stack ?? err.message : err}\n`) })
-    this.host.threadRuns.set(key, run)
-    void run.finally(() => { if (this.host.threadRuns.get(key) === run) this.host.threadRuns.delete(key) })
+    this.host.delivery.enqueueReaction(entry, item, mark, cfg)
     return 'accepted'
   }
 
@@ -171,7 +165,7 @@ export class Intake {
         this.host.delivery.settle(keyOf(held), held, [ev.ts])
         return 'refused'
       }
-      return skip(() => `it is from another app that hydra.toml does not declare`, (!!held || (!!ev.text && tagRe(cfg.botUserId).test(ev.text))) && this.host.notices.firstTime(this.host.notices.noted.dropped, `app:${scoped(app, ev.channel)}:${ev.ts}`))
+      return skip(() => `it is from another app that hydra.toml does not declare`, (!!held || (!!ev.text && tagRe(cfg.botUserId).test(ev.text))) && this.host.notices.droppedOnce(`app:${scoped(app, ev.channel)}:${ev.ts}`))
     }
     const tagged = !own && !!ev.text && tagRe(cfg.botUserId).test(ev.text)
     // The apps the text tags, first tag first: what decides which of several apps in a channel answers.
@@ -251,7 +245,7 @@ export class Intake {
     const decide = () => owningApp(cfg.hydra, { app, heardBy, mentioned, ...(boundApp && { boundApp }), at })?.app ?? app
     const owning = dm ? app : cfg.decideOwningApp ? cfg.decideOwningApp(ev.channel, ev.ts, decide) : decide()
     // Standing down for a tagged app that was only guessed to hear it: if its bot is not in the channel, nobody answers. Said once per app and channel.
-    if (owning !== app && guessed.includes(owning) && this.host.notices.firstTime(this.host.notices.noted.guessed, `${scoped(owning, ev.channel)}`)) this.host.deps.log(`daemon: slack connector: a tag of ${this.host.appName(owning)} in ${ev.channel} is left to it, but whether its bot is in the channel could not be read; if it is not, nobody answers. Add channels:read and groups:read to that app and reinstall it\n`)
+    if (owning !== app && guessed.includes(owning) && this.host.notices.guessedOnce(`${scoped(owning, ev.channel)}`)) this.host.deps.log(`daemon: slack connector: a tag of ${this.host.appName(owning)} in ${ev.channel} is left to it, but whether its bot is in the channel could not be read; if it is not, nobody answers. Add channels:read and groups:read to that app and reinstall it\n`)
     if (owning !== app) return skip(() => `another app is the owning app`)
     const d = route(cfg.hydra, { from: addressOf(ev.user), at, addressed, ...(tagged && !dm && { tagged }), app, ...(existing?.specialist && { bound: existing.specialist }) })
     if (d.fate === 'ignored') {

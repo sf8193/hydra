@@ -90,7 +90,7 @@ export class Delivery {
   constructor(private readonly host: DeliveryHost) {}
 
   /** A reaction that did not land is forgotten, so Slack sending it again (or the person adding it again) delivers it. */
-  undo(entry: ConversationEntry, mark: string): void {
+  private undo(entry: ConversationEntry, mark: string): void {
     if (this.host.entries.get(keyOf(entry)) !== entry || !entry.reacted?.includes(mark)) return
     entry.reacted = entry.reacted.filter(m => m !== mark)
     if (!entry.reacted.length) delete entry.reacted
@@ -111,7 +111,7 @@ export class Delivery {
    * One reaction, sent as a message would be: to the conversation's binding, if it still admits the person, after the guard, named as the
    * roster names them. It is never owed: Slack does not replay it, and a message's retry (catch-up reading the thread again) would not find it.
    */
-  async deliverReaction(key: string, entry: ConversationEntry, item: Item, mark: string, enqueuedCfg: ConversationConfig): Promise<void> {
+  private async deliverReaction(key: string, entry: ConversationEntry, item: Item, mark: string, enqueuedCfg: ConversationConfig): Promise<void> {
     if (this.releasedByHost(key, entry)) return
     const cfg = this.host.deps.config(entry.app) ?? enqueuedCfg
     const to = entry.specialist ? currentId(cfg.hydra, entry.specialist) : undefined
@@ -185,9 +185,18 @@ export class Delivery {
     const flying = this.host.inflight.get(key) ?? new Set<string>()
     for (const i of items) flying.add(i.ts)
     this.host.inflight.set(key, flying)
-    const run = (this.host.threadRuns.get(key) ?? Promise.resolve())
-      .then(() => this.deliverItems(key, entry, items, cfg))
-      .catch(err => this.host.deps.log(`daemon: slack connector: delivering ${key} failed: ${err instanceof Error ? err.stack ?? err.message : err}\n`))
+    this.onThread(key, () => this.deliverItems(key, entry, items, cfg), err => this.host.deps.log(`daemon: slack connector: delivering ${key} failed: ${err instanceof Error ? err.stack ?? err.message : err}\n`))
+  }
+
+  /** A reaction on a thread's message, delivered in its turn: after what is already in flight in that thread, and undone if the delivery throws. */
+  enqueueReaction(entry: ConversationEntry, item: Item, mark: string, cfg: ConversationConfig): void {
+    const key = keyOf(entry)
+    this.onThread(key, () => this.deliverReaction(key, entry, item, mark, cfg), err => { this.undo(entry, mark); this.host.deps.log(`daemon: slack connector: delivering a reaction in ${key} failed: ${err instanceof Error ? err.stack ?? err.message : err}\n`) })
+  }
+
+  /** The one rule for a thread's order: a step runs after the previous one in that thread has settled. A step that throws goes to `failed`, so it never holds up the next. */
+  private onThread(key: string, step: () => Promise<void>, failed: (err: unknown) => void): void {
+    const run = (this.host.threadRuns.get(key) ?? Promise.resolve()).then(step).catch(failed)
     this.host.threadRuns.set(key, run)
     void run.finally(() => { if (this.host.threadRuns.get(key) === run) this.host.threadRuns.delete(key) })
   }
