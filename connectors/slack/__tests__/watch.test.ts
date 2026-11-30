@@ -1918,7 +1918,7 @@ roles = ["finance"]
     let calls = 0
     const s = setup({ toml: GUARDED(), coalesceMs: 5 }, undefined, undefined, async () => { if (calls++ === 0) await gate; return { verdict: 'deliver' } })
     s.w.handle(ev({ ts: '1.000001', text: mention }))
-    await Bun.sleep(20)
+    while (calls < 1) await Bun.sleep(1) // the first batch has left its window and is held in its guard
     s.w.handle(ev({ ts: '2.000001', threadTs: '1.000001', text: 'and then?' }))
     await Bun.sleep(40)
     expect(s.sent).toHaveLength(0)
