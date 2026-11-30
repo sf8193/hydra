@@ -40,6 +40,7 @@ import { isRestrictedSession, isToolAllowed, isWriteConfinedSession, predecessor
 import { deliveryRefusal } from './restricted.js'
 import { parseRateLimits, reportUsage } from './usage-alerts.js'
 import { markYourTurn } from '../infra/home-status.js'
+import { assertPostable, pinOrUnpin } from './pin-tool.js'
 
 const SEND_RETRY_ATTEMPTS = 3
 const SEND_RETRY_BASE_MS = 1_000
@@ -229,20 +230,6 @@ export function ownPlaceRefusal(callerSessionId: string, name: string, args: Rec
   // A Slack conversation: the one rule (assertOwnConversation) says whether it is this session's, and why not.
   const why = ownConversationRefusal(callerSessionId, target, PLACE_USE[name])
   return why && `${refusal} (${why})`
-}
-
-/** Throws unless the bot may post in this chat-gateway channel: the operator's DM, or a channel or thread hydra.toml admits. `reply` and the pin tools share it. */
-async function assertPostable(chatId: string): Promise<void> {
-  const ch = await gateway.fetchChannel(chatId)
-  if (ch.isDM) {
-    if (!operatorIds().includes(ch.recipientId)) {
-      throw new Error(`channel ${chatId} is not allowlisted (DM recipient ${ch.recipientId || 'unknown'})`)
-    }
-  } else {
-    if (!channelPolicy({ isDM: false, channelId: ch.id, parentChannelId: ch.parentId })) {
-      throw new Error(`channel ${chatId} is not allowlisted`)
-    }
-  }
 }
 
 /** `fetch_messages`' answer: one line per message, oldest first. */
@@ -441,19 +428,8 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
       }
 
       case 'pin_message':
-      case 'unpin_message': {
-        const { chat_id, message_id } = call.args
-        const pin = call.name === 'pin_message'
-        if (chat_id.startsWith('slack:')) throw new Error(`${call.name}: pinning is not available in a Slack conversation`)
-        const act = pin ? gateway.pin : gateway.unpin
-        if (!act || !gateway.messageAuthorId) throw new Error(`${call.name}: pinning is not available on ${gatewayProfile(gateway.platform).label}`)
-        await assertPostable(chat_id)
-        // Only the bot's own message: a session pins what it said, never someone else's words.
-        const author = await gateway.messageAuthorId(chat_id, message_id)
-        if (!gateway.botId || author !== gateway.botId) throw new Error(`${call.name}: message ${message_id} was not sent by this bot; a session pins only the bot's own messages`)
-        await retrySend(() => act.call(gateway, chat_id, message_id))
-        return { content: [{ type: 'text', text: `${pin ? 'pinned' : 'unpinned'} (id: ${message_id})` }] }
-      }
+      case 'unpin_message':
+        return { content: [{ type: 'text', text: await pinOrUnpin(call.name, call.args.chat_id, call.args.message_id, retrySend) }] }
 
       case 'create_thread': {
         const threadName = call.args.name.slice(0, 100)

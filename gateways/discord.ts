@@ -396,39 +396,37 @@ export class DiscordGateway implements ChatGateway {
     if (!channel.isThread()) throw new Error('channel is not a thread')
     await channel.delete()
   }
+  private async fetchMessage(channelId: string, messageId: string) {
+    return (await this.fetchTextChannel(channelId)).messages.fetch(messageId)
+  }
+
   async delete(channelId: string, messageId: string): Promise<void> {
-    const ch = await this.fetchTextChannel(channelId)
-    const msg = await ch.messages.fetch(messageId)
+    const msg = await this.fetchMessage(channelId, messageId)
     await msg.delete()
   }
 
   async pin(channelId: string, messageId: string): Promise<void> {
-    const ch = await this.fetchTextChannel(channelId)
-    const msg = await ch.messages.fetch(messageId)
+    const msg = await this.fetchMessage(channelId, messageId)
     await msg.pin()
   }
 
   async unpin(channelId: string, messageId: string): Promise<void> {
-    const ch = await this.fetchTextChannel(channelId)
-    const msg = await ch.messages.fetch(messageId)
+    const msg = await this.fetchMessage(channelId, messageId)
     await msg.unpin()
   }
 
   async messageAuthorId(channelId: string, messageId: string): Promise<string> {
-    const ch = await this.fetchTextChannel(channelId)
-    const msg = await ch.messages.fetch(messageId)
+    const msg = await this.fetchMessage(channelId, messageId)
     return msg.author.id
   }
 
   async react(channelId: string, messageId: string, emoji: string): Promise<void> {
-    const ch = await this.fetchTextChannel(channelId)
-    const msg = await ch.messages.fetch(messageId)
+    const msg = await this.fetchMessage(channelId, messageId)
     await msg.react(emoji)
   }
 
   async unreact(channelId: string, messageId: string, emoji: string): Promise<void> {
-    const ch = await this.fetchTextChannel(channelId)
-    const msg = await ch.messages.fetch(messageId)
+    const msg = await this.fetchMessage(channelId, messageId)
     const botReaction = msg.reactions.cache.find(r => r.emoji.name === emoji)
     if (botReaction) await botReaction.users.remove(this.client.user!.id)
   }
@@ -533,8 +531,7 @@ export class DiscordGateway implements ChatGateway {
   }
 
   async downloadAttachments(channelId: string, messageId: string, inboxDir: string, limits?: InboxLimits): Promise<DownloadedFile[]> {
-    const ch = await this.fetchTextChannel(channelId)
-    const msg = await ch.messages.fetch(messageId)
+    const msg = await this.fetchMessage(channelId, messageId)
     if (msg.attachments.size === 0) return []
 
     const results: DownloadedFile[] = []
@@ -586,8 +583,7 @@ export class DiscordGateway implements ChatGateway {
 
   async isMentioned(msg: InboundMessage, extraPatterns?: string[]): Promise<boolean> {
     // Check @mention of bot
-    const ch = await this.fetchTextChannel(msg.channelId)
-    const discordMsg = await ch.messages.fetch(msg.id)
+    const discordMsg = await this.fetchMessage(msg.channelId, msg.id)
     if (this.client.user && discordMsg.mentions.has(this.client.user)) return true
 
     // Check reply-to one of our messages
@@ -774,8 +770,7 @@ export class DiscordGateway implements ChatGateway {
   /** The message a Discord Reply points at: its author and text. A forward is not a reply; a deleted original keeps its id. */
   async getReplyContext(msg: InboundMessage): Promise<ReplyContext | null> {
     if (!msg.referenceMessageId) return null
-    const ch = await this.fetchTextChannel(msg.channelId)
-    const discordMsg = await ch.messages.fetch(msg.id)
+    const discordMsg = await this.fetchMessage(msg.channelId, msg.id)
     if (discordMsg.reference?.type === MessageReferenceType.Forward) return null
     try {
       const ref = await discordMsg.fetchReference()
