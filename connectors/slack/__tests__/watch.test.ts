@@ -1912,6 +1912,21 @@ roles = ["finance"]
     expect(s.sent).toHaveLength(2)
   })
 
+  test("a thread's later message waits for its earlier one, even when its guard is quicker", async () => {
+    let release!: () => void
+    const gate = new Promise<void>(r => { release = r })
+    let calls = 0
+    const s = setup({ toml: GUARDED(), coalesceMs: 5 }, undefined, undefined, async () => { if (calls++ === 0) await gate; return { verdict: 'deliver' } })
+    s.w.handle(ev({ ts: '1.000001', text: mention }))
+    await Bun.sleep(20)
+    s.w.handle(ev({ ts: '2.000001', threadTs: '1.000001', text: 'and then?' }))
+    await Bun.sleep(40)
+    expect(s.sent).toHaveLength(0)
+    release()
+    await s.w.flush()
+    expect(s.sent.map(x => x.msg.includes('and then?'))).toEqual([false, true])
+  })
+
   test('at most four guards run at once for a burst', async () => {
     let running = 0
     let peak = 0
