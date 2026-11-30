@@ -1,6 +1,6 @@
 %%{init: {"theme":"base","themeVariables":{"background":"#ffffff","primaryColor":"#ffffff","primaryBorderColor":"#6b7280","primaryTextColor":"#1f2937","lineColor":"#374151","clusterBkg":"#ffffff","clusterBorder":"#d1d5db"},"flowchart":{"wrappingWidth":420,"useMaxWidth":false}}}%%
 %% How long may a Slack message stay owed, and what ends it?
-%% enqueue, connectors/slack/watch.ts:1033; the guard's exit 75, :1266; deliverGroup, :1427; sweep, :483.
+%% Delivery.enqueue, connectors/slack/delivery.ts:131; the guard's exit 75, :257; deliverGroup, :418; ConversationTable.sweep, connectors/slack/watch.ts:384.
 flowchart TD
   owed(["<b>Owed</b>: saved to disk,<br/>replayed by each <b>Catch-up</b> pass"])
   done(["delivered: flow-slack-deliver"])

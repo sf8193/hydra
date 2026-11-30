@@ -3,7 +3,8 @@ import { placeKey } from '../../../config/types.js'
 import { mkdtempSync, rmSync, writeFileSync, utimesSync, readFileSync, mkdirSync, statSync, existsSync, chmodSync } from 'fs'
 import { tmpdir } from 'os'
 import { join, dirname } from 'path'
-import { ConversationTable, cmpTs, heldBySession } from '../watch.js'
+import { ConversationTable, heldBySession } from '../watch.js'
+import { cmpTs } from '../entries.js'
 import { EXTERNAL_AUDIENCE_NOTE, formatDelivery, renderItem, packItems, ITEM_TEXT_MAX_CHARS, BATCH_MAX_BYTES, type Item } from '../items.js'
 import { placesOf, routedChannels, hearsDms, unresolvedPlaces } from '../places.js'
 import { REFUSED_REACTION, type ConversationConfig, type SlackMessageEvent, type ConversationDeps, type SlackActions, type SlackFile } from '../conversation-types.js'
@@ -2518,7 +2519,7 @@ describe('a bot that was not in a channel is tried again once it joins', () => {
     expect(tries).toEqual(['C0ELSE:1.000001', 'C0ELSE:3.000001'])
     // a flood of channels: each tried once, the memory does not grow past its cap
     for (let i = 0; i < 700; i++) { s.w.handle(ev({ channel: `C1X${i}`, ts: `${10 + i}.000001`, text: mention })); await Bun.sleep(0) }
-    expect((s.w as unknown as { cannotReact: Map<string, number> }).cannotReact.size).toBeLessThanOrEqual(500)
+    expect((s.w as unknown as { notices: { cannotReact: Map<string, number> } }).notices.cannotReact.size).toBeLessThanOrEqual(500)
   })
 })
 
