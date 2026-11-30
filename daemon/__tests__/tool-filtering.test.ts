@@ -95,9 +95,9 @@ describe('computeToolsForSession', () => {
   })
 
   test('BASE_TOOLS sizes match design spec', () => {
-    expect(BASE_TOOLS.master_orchestrator.size).toBe(17)
-    expect(BASE_TOOLS.thread_owner.size).toBe(16)
-    expect(BASE_TOOLS.thread_guest.size).toBe(8)
+    expect(BASE_TOOLS.master_orchestrator.size).toBe(19)
+    expect(BASE_TOOLS.thread_owner.size).toBe(18)
+    expect(BASE_TOOLS.thread_guest.size).toBe(10)
   })
 
   test('thread_guest base set includes advance and extend_phase', () => {
@@ -107,7 +107,7 @@ describe('computeToolsForSession', () => {
     expect(names).toContain('extend_phase')
     expect(names).toContain('reply')
     expect(names).not.toContain('spawn_session')
-    expect(tools).toHaveLength(8)
+    expect(tools).toHaveLength(10)
   })
 
   test('description overrides apply to matching tools', () => {

@@ -1304,7 +1304,7 @@ describe('dynamic tool scoping', () => {
     expect(extendPhase!.description).toBe('extend...')
   })
 
-  test('thread_guest base set restricts to 8 tools', () => {
+  test('thread_guest base set restricts to 10 tools', () => {
     const tools = computeToolsForSession('thread_guest', new Set())
     const names = tools.map(t => t.name)
     expect(names).toContain('advance')
@@ -1312,7 +1312,7 @@ describe('dynamic tool scoping', () => {
     expect(names).toContain('reply')
     expect(names).not.toContain('spawn_session')
     expect(names).not.toContain('factory_build')
-    expect(tools).toHaveLength(8)
+    expect(tools).toHaveLength(10)
   })
 
   test('thread_owner with protocol_context gets owner tools plus protocol tools', () => {
@@ -1434,7 +1434,7 @@ describe('tools_update on phase transition', () => {
     const latest = toolsUpdates[toolsUpdates.length - 1]
     const tools = latest.tools as Array<{ name: string }>
     expect(tools.some(t => t.name === 'advance')).toBe(false)
-    expect(tools).toHaveLength(16)
+    expect(tools).toHaveLength(18)
   })
 })
 

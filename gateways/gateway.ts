@@ -226,6 +226,8 @@ export interface ChatGateway {
   delete(channelId: string, messageId: string): Promise<void>
   pin?(channelId: string, messageId: string): Promise<void>
   unpin?(channelId: string, messageId: string): Promise<void>
+  /** Optional: who wrote a message (compare with `botId`). The daemon asks before it pins or unpins, so a session pins only the bot's own. */
+  messageAuthorId?(channelId: string, messageId: string): Promise<string>
   react(channelId: string, messageId: string, emoji: string): Promise<void>
   unreact(channelId: string, messageId: string, emoji: string): Promise<void>
   typing(channelId: string): Promise<void>

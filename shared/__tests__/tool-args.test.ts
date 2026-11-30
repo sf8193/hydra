@@ -9,6 +9,8 @@ describe('parseToolCall', () => {
       react: { chat_id: 'c1', message_id: 'm1', emoji: '👍' },
       edit_message: { chat_id: 'c1', message_id: 'm1', text: 'new' },
       delete_message: { chat_id: 'c1', message_id: 'm1' },
+      pin_message: { chat_id: 'c1', message_id: 'm1' },
+      unpin_message: { chat_id: 'c1', message_id: 'm1' },
       download_attachment: { chat_id: 'c1', message_id: 'm1' },
       create_thread: { chat_id: 'c1', name: 't', message_id: 'm1', text: 'body', auto_archive_minutes: 60, files: ['/a'] },
       fetch_messages: { channel: 'c1', limit: 25 },

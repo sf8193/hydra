@@ -4,7 +4,7 @@ import { gateway, STATE_DIR } from '../infra/config.js'
 import { isParentOf, parentSessionOf, registry, threadRegistry, type Predecessor, type SessionInfo, type ThreadSessionEntry } from '../sessions/registry.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { callerRefusal, endedDestroyRefusal, destroyDeclinedText, destroyThreadById, killThenDestroy } from './destroy.js'
-import { operatorIds, maxChunkLimit, channelPolicy } from '../sessions/access.js'
+import { maxChunkLimit } from '../sessions/access.js'
 import { partyLink, quietSend, shouldQuiet } from '../infra/quiet-send.js'
 import { routeThreadId } from '../sessions/thread-route.js'
 import { beginMainHandoff } from './main-handoff.js'
@@ -40,6 +40,8 @@ import { isRestrictedSession, isToolAllowed, isWriteConfinedSession, predecessor
 import { deliveryRefusal } from './restricted.js'
 import { parseRateLimits, reportUsage } from './usage-alerts.js'
 import { markYourTurn } from '../infra/home-status.js'
+import { assertPostable } from './postable.js'
+import { pinOrUnpin } from './pin-message.js'
 
 const SEND_RETRY_ATTEMPTS = 3
 const SEND_RETRY_BASE_MS = 1_000
@@ -199,10 +201,10 @@ const askingPredecessor = new Set<string>()  // session ids with an ask_predeces
 
 /** The argument that names where a tool acts, by tool. */
 const PLACE_ARG: Readonly<Record<string, string>> = {
-  reply: 'chat_id', send_to_thread: 'chat_id', react: 'chat_id', edit_message: 'chat_id', delete_message: 'chat_id', download_attachment: 'chat_id', fetch_messages: 'channel',
+  reply: 'chat_id', send_to_thread: 'chat_id', react: 'chat_id', edit_message: 'chat_id', delete_message: 'chat_id', pin_message: 'chat_id', unpin_message: 'chat_id', download_attachment: 'chat_id', fetch_messages: 'channel',
 }
 /** What a tool does in a Slack conversation, as the one ownership rule (assertOwnConversation) names it: a read is held to more than a reply. */
-export const PLACE_USE: Readonly<Record<string, OwnUse>> = { fetch_messages: 'a read', edit_message: 'an edit', delete_message: 'a delete', react: 'a reaction', download_attachment: 'a download' }
+export const PLACE_USE: Readonly<Record<string, OwnUse>> = { fetch_messages: 'a read', edit_message: 'an edit', delete_message: 'a delete', react: 'a reaction', pin_message: 'a pin', unpin_message: 'an unpin', download_attachment: 'a download' }
 
 /**
  * Why a restricted session may not make this call, or undefined. The tools it keeps work only where it speaks: its own session
@@ -300,16 +302,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           return { content: [{ type: 'text', text: await replyInConversation(callerSessionId, chat_id, text, files, reply_to) }] }
         }
 
-        const ch = await gateway.fetchChannel(chat_id)
-        if (ch.isDM) {
-          if (!operatorIds().includes(ch.recipientId)) {
-            throw new Error(`channel ${chat_id} is not allowlisted (DM recipient ${ch.recipientId || 'unknown'})`)
-          }
-        } else {
-          if (!channelPolicy({ isDM: false, channelId: ch.id, parentChannelId: ch.parentId })) {
-            throw new Error(`channel ${chat_id} is not allowlisted`)
-          }
-        }
+        await assertPostable(chat_id)
 
         checkSendable(files, gateway.maxAttachments)
 
@@ -434,6 +427,10 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         await gateway.delete(chat_id, message_id)
         return { content: [{ type: 'text', text: 'deleted' }] }
       }
+
+      case 'pin_message':
+      case 'unpin_message':
+        return { content: [{ type: 'text', text: await pinOrUnpin(call.name, call.args.chat_id, call.args.message_id, retrySend) }] }
 
       case 'create_thread': {
         const threadName = call.args.name.slice(0, 100)
