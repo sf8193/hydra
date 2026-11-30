@@ -5,7 +5,7 @@ import { hearsApp } from '../../config/hears.js'
 import { route, owningApp, isSessionThread, withoutFallbacks, routerOf, MAIN } from '../../routing/route.js'
 import { spelledBare } from '../../shared/target-kind.js'
 import { ROUTED_REACTION, MENTION_WINDOW_MS, type BindingEvent, type ConversationConfig, type ConversationDeps, type ConversationEntry, type HandleOutcome, type ReactionOutcome, type SlackActions, type SlackMessageEvent, type SlackReactionEvent } from './conversation-types.js'
-import { placesOf, placeName, routedChannels, namedPlace, addressOf, placeOptions, listenerOf, isDm } from './places.js'
+import { placesOf, placeName, routedChannels, namedPlace, addressOf, placeOptions, listenerOf, isDm, mentionedApps, tagRe } from './places.js'
 import type { Item } from './items.js'
 import { DELIVERED_KEEP, TS_RE, insertTs, keyOf, oneOff, scoped, watchKey, cmpTs } from './entries.js'
 import type { Notices } from './notices.js'
@@ -40,13 +40,6 @@ const OURS_KEEP = 300
 
 // Event subtypes that are ordinary messages. Edits, deletes, joins and the rest are not.
 const PLAIN_SUBTYPES = new Set([undefined, 'thread_broadcast', 'file_share', 'bot_message'])
-
-/** The apps whose bot a text tags, first tag first. `identities` is every known app's bot ids. */
-export function mentionedApps(identities: Record<string, { botUserId: string }>, text: string | undefined): string[] {
-  if (!text) return []
-  return Object.entries(identities).flatMap(([a, i]) => { const m = tagRe(i.botUserId).exec(text); return m ? [{ a, at: m.index }] : [] }).sort((x, y) => x.at - y.at).map(x => x.a)
-}
-export const tagRe = (botUserId: string) => new RegExp(`<@${botUserId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\|[^>]*)?>`)
 
 /**
  * What the table does with a Slack event: which app hears it, what it means (a tag, a DM, a follow-up, a reaction), whether the sender may be heard,

@@ -18,7 +18,7 @@ export const TIGHTEN_STEP = 50
 export const ALLOWED: Readonly<Record<string, number>> = {
   'config/load.ts': 1293,
   'app/router.ts': 1188,
-  'connectors/slack/listener.ts': 1067,
+  'connectors/slack/listener.ts': 1066,
   'gateways/slack.ts': 1034,
   'connectors/slack/runtime.ts': 1007,
   'engines/codex-engine.ts': 980,
