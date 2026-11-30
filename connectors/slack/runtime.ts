@@ -574,7 +574,7 @@ export const editInConversation = (callerSessionId: string | undefined, conversa
 export const deleteInConversation = (callerSessionId: string | undefined, conversation: unknown, messageId: unknown): Promise<string> => amendInConversation(callerSessionId, conversation, messageId, undefined)
 
 /**
- * `fetch_messages` with a conversation id as its channel: the conversation's newest `limit` messages, oldest first, read through the app the id
+ * `fetch_messages` with a conversation id as its chat_id: the conversation's newest `limit` messages, oldest first, read through the app the id
  * names (`default` when it names none), as `reply` posts through it. Who may read is the dispatcher's: a restricted or write-confined session is
  * held there to its own conversations (assertOwnConversation, before this runs); any other session (and main) reads what that app's bot can read.
  * The operator's token, which also reads the operator's own DMs and groups, reads only a conversation hydra holds (in the conversation table), the
