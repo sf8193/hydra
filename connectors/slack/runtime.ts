@@ -517,8 +517,8 @@ function mayAnswerConversation(h: HydraConfig, caller: SessionInfo | undefined, 
 }
 
 /** What a session does in a conversation it must answer: the one rule below holds each, and names it in a refusal. */
-export type OwnUse = 'a reply' | 'a read' | 'an edit' | 'a delete' | 'a reaction' | 'a download'
-const OWN_VERB: Readonly<Record<OwnUse, string>> = { 'a reply': 'answer', 'a read': 'read', 'an edit': 'edit', 'a delete': 'delete', 'a reaction': 'react to', 'a download': 'download' }
+export type OwnUse = 'a reply' | 'a read' | 'an edit' | 'a delete' | 'a reaction' | 'a pin' | 'an unpin' | 'a download'
+const OWN_VERB: Readonly<Record<OwnUse, string>> = { 'a reply': 'answer', 'a read': 'read', 'an edit': 'edit', 'a delete': 'delete', 'a reaction': 'react to', 'a pin': 'pin', 'an unpin': 'unpin', 'a download': 'download' }
 
 /**
  * Why `conversation` is not one the caller may use as `use` (assertOwnConversation), or undefined when it is. Never throws: an id that parses

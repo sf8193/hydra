@@ -9,8 +9,8 @@ import { registry } from '../../../sessions/registry.js'
 import { _setHydraConfigForTesting } from '../../../infra/hydra-config.js'
 import { noteDeclaredRestrictions } from '../../../sessions/tool-surface.js'
 import { setSpecialistThread } from '../../../sessions/specialists.js'
-import { getConversationTable, ownConversationRefusal, slackRuntimeDeps, type OwnUse } from '../runtime.js'
-import { ownConversationRefusal as beforeRefusal } from './fixtures/own-conversation-before-bound-speak.js'
+import { getConversationTable, ownConversationRefusal, slackRuntimeDeps } from '../runtime.js'
+import { ownConversationRefusal as beforeRefusal, type OwnUse as BeforeUse } from './fixtures/own-conversation-before-bound-speak.js'
 import { TOP_LEVEL } from '../watch.js'
 import { conversationSessionName } from '../../../app/targets.js'
 import { TWO_APPS, hydra, view } from './slack-config.js'
@@ -75,7 +75,8 @@ const KINDS: Kind[] = [
 const BINDINGS: (string | undefined)[] = ['food', 'deals', 'desk', 'vault', 'main', ...Object.values(T), undefined]
 const APPS = ['default', 'sales']
 const TAGGED = [true, false]
-const USES: OwnUse[] = ['a reply', 'a read', 'an edit', 'a delete', 'a reaction', 'a download']
+// The uses the frozen rule knows (a pin and an unpin came later, and are held to the same rule).
+const USES: BeforeUse[] = ['a reply', 'a read', 'an edit', 'a delete', 'a reaction', 'a download']
 const SHAPES = [{ channel: 'C0ELSE', threadTs: '1700000000.000100' }, { channel: 'D0DM00001', threadTs: TOP_LEVEL }]
 
 const conversation = (app: string, s: { channel: string; threadTs: string }) =>

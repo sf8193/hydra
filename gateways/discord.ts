@@ -389,15 +389,11 @@ export class DiscordGateway implements ChatGateway {
     return edited.id
   }
 
-
   async deleteThread(threadId: string): Promise<void> {
     const channel = await this.client.channels.fetch(threadId)
     if (!channel) throw new Error('channel not found')
     if (!channel.isThread()) throw new Error('channel is not a thread')
     await channel.delete()
-  }
-  private async fetchMessage(channelId: string, messageId: string) {
-    return (await this.fetchTextChannel(channelId)).messages.fetch(messageId)
   }
 
   async delete(channelId: string, messageId: string): Promise<void> {
@@ -838,6 +834,10 @@ export class DiscordGateway implements ChatGateway {
       throw new Error(`channel ${id} not found or not text-based`)
     }
     return ch
+  }
+
+  private async fetchMessage(channelId: string, messageId: string) {
+    return (await this.fetchTextChannel(channelId)).messages.fetch(messageId)
   }
 
   private normalizeMessage(msg: Message): InboundMessage {

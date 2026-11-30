@@ -12,7 +12,7 @@ import { setHydra } from './test-hydra.js'
 const g = gateway as any
 const saved = { pin: g.pin, unpin: g.unpin, author: g.messageAuthorId, botId: Object.getOwnPropertyDescriptor(g, 'botId'), stderr: process.stderr.write }
 const calls: string[] = []
-let authors: Record<string, string> = {}
+let authors: Record<string, string | null> = {}
 let spies: { mockRestore(): void }[] = []
 
 function session(id: string, policy?: object) {
@@ -30,7 +30,7 @@ beforeEach(() => {
   Object.defineProperty(g, 'botId', { value: 'bot-1', configurable: true })
   g.pin = async (ch: string, id: string) => { calls.push(`pin ${ch} ${id}`) }
   g.unpin = async (ch: string, id: string) => { calls.push(`unpin ${ch} ${id}`) }
-  g.messageAuthorId = async (_ch: string, id: string) => authors[id] ?? 'nobody'
+  g.messageAuthorId = async (_ch: string, id: string) => id in authors ? authors[id] : 'nobody'   // null comes back as null: the no-bot-id test needs it
   spies = [
     spyOn(gateway, 'fetchChannel').mockImplementation((async (id: string) => id === 'elsewhere'
       ? { id, isThread: false, isDM: false, parentId: null }
@@ -67,10 +67,25 @@ describe('pin_message and unpin_message', () => {
     expect(calls).toEqual([])
   })
 
-  test('a channel the daemon is not in is refused', async () => {
-    const r = await executeTool('pin_message', { chat_id: 'elsewhere', message_id: 'mine' }, 'pin-owner')
+  test('unpin_message: a message the bot did not write is refused and nothing is unpinned', async () => {
+    const r = await executeTool('unpin_message', { chat_id: 'pin-owner-thread', message_id: 'theirs' }, 'pin-owner')
+    expect(r.isError).toBe(true)
+    expect(r.content[0]!.text).toContain('unpin_message: message theirs was not sent by this bot')
+    expect(calls).toEqual([])
+  })
+
+  test.each(['pin_message', 'unpin_message'] as const)('%s: a channel the daemon is not in is refused', async (tool) => {
+    const r = await executeTool(tool, { chat_id: 'elsewhere', message_id: 'mine' }, 'pin-owner')
     expect(r.isError).toBe(true)
     expect(r.content[0]!.text).toContain('channel elsewhere is not allowlisted')
+    expect(calls).toEqual([])
+  })
+
+  test('when the author cannot be read, the pin is refused and nothing is pinned', async () => {
+    g.messageAuthorId = async () => { throw new Error('Unknown Message') }
+    const r = await executeTool('pin_message', { chat_id: 'pin-owner-thread', message_id: 'mine' }, 'pin-owner')
+    expect(r.isError).toBe(true)
+    expect(r.content[0]!.text).toContain('Unknown Message')
     expect(calls).toEqual([])
   })
 
@@ -81,6 +96,13 @@ describe('pin_message and unpin_message', () => {
     const own = await executeTool('pin_message', { chat_id: 'pin-restricted-thread', message_id: 'mine' }, 'pin-restricted')
     expect(own.isError).toBeUndefined()
     expect(calls).toEqual(['pin pin-restricted-thread mine'])
+  })
+
+  test.each([['pin_message', 'pin'], ['unpin_message', 'unpin']] as const)('%s: a restricted session in a Slack conversation that is not its own is told it cannot %s there', async (tool, verb) => {
+    const r = await executeTool(tool, { chat_id: 'slack:C0NONE:1793732224.093059', message_id: '1793732224.093059' }, 'pin-restricted')
+    expect(r.isError).toBe(true)
+    expect(r.content[0]!.text).toContain(`is not an open conversation, so there is nothing there to ${verb}`)
+    expect(calls).toEqual([])
   })
 
   test('a gateway that cannot pin says so and does nothing', async () => {
@@ -99,7 +121,7 @@ describe('pin_message and unpin_message', () => {
 
   test('with no bot id known, nothing counts as the bot\'s own', async () => {
     Object.defineProperty(g, 'botId', { value: null, configurable: true })
-    authors.mine = null as any
+    authors.mine = null   // the author is unknown too: only the guard on botId refuses, not a mismatch
     const r = await executeTool('pin_message', { chat_id: 'pin-owner-thread', message_id: 'mine' }, 'pin-owner')
     expect(r.isError).toBe(true)
     expect(calls).toEqual([])

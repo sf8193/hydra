@@ -40,7 +40,8 @@ import { isRestrictedSession, isToolAllowed, isWriteConfinedSession, predecessor
 import { deliveryRefusal } from './restricted.js'
 import { parseRateLimits, reportUsage } from './usage-alerts.js'
 import { markYourTurn } from '../infra/home-status.js'
-import { assertPostable, pinOrUnpin } from './pin-tool.js'
+import { assertPostable } from './postable.js'
+import { pinOrUnpin } from './pin-message.js'
 
 const SEND_RETRY_ATTEMPTS = 3
 const SEND_RETRY_BASE_MS = 1_000
@@ -203,7 +204,7 @@ const PLACE_ARG: Readonly<Record<string, string>> = {
   reply: 'chat_id', send_to_thread: 'chat_id', react: 'chat_id', edit_message: 'chat_id', delete_message: 'chat_id', pin_message: 'chat_id', unpin_message: 'chat_id', download_attachment: 'chat_id', fetch_messages: 'channel',
 }
 /** What a tool does in a Slack conversation, as the one ownership rule (assertOwnConversation) names it: a read is held to more than a reply. */
-export const PLACE_USE: Readonly<Record<string, OwnUse>> = { fetch_messages: 'a read', edit_message: 'an edit', delete_message: 'a delete', react: 'a reaction', download_attachment: 'a download' }
+export const PLACE_USE: Readonly<Record<string, OwnUse>> = { fetch_messages: 'a read', edit_message: 'an edit', delete_message: 'a delete', react: 'a reaction', pin_message: 'a pin', unpin_message: 'an unpin', download_attachment: 'a download' }
 
 /**
  * Why a restricted session may not make this call, or undefined. The tools it keeps work only where it speaks: its own session
