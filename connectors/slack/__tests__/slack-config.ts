@@ -1,7 +1,7 @@
 // Test helper: a Slack view of a hydra.toml, as the listener would build it once connected.
 import { loadHydraConfig } from '../../../config/load.js'
 import type { HydraConfig, LoadEnv } from '../../../config/types.js'
-import { SLACK_LIMITS, type SlackDirectory, type ConversationConfig } from '../watch.js'
+import { SLACK_LIMITS, type SlackDirectory, type ConversationConfig } from '../conversation-types.js'
 import { testLoadEnv } from '../../../config/__tests__/load-env.js'
 
 export const BOT = 'UBOT'

@@ -3,11 +3,10 @@ import { placeKey } from '../../../config/types.js'
 import { mkdtempSync, rmSync, writeFileSync, utimesSync, readFileSync, mkdirSync, statSync, existsSync, chmodSync } from 'fs'
 import { tmpdir } from 'os'
 import { join, dirname } from 'path'
-import {
-  ConversationTable, EXTERNAL_AUDIENCE_NOTE, formatDelivery, renderItem, packItems, cmpTs, placesOf, routedChannels, hearsDms, unresolvedPlaces,
-  ITEM_TEXT_MAX_CHARS, BATCH_MAX_BYTES, REFUSED_REACTION, heldBySession,
-  type ConversationConfig, type SlackMessageEvent, type Item, type ConversationDeps, type SlackActions, type SlackFile,
-} from '../watch.js'
+import { ConversationTable, cmpTs, heldBySession } from '../watch.js'
+import { EXTERNAL_AUDIENCE_NOTE, formatDelivery, renderItem, packItems, ITEM_TEXT_MAX_CHARS, BATCH_MAX_BYTES, type Item } from '../items.js'
+import { placesOf, routedChannels, hearsDms, unresolvedPlaces } from '../places.js'
+import { REFUSED_REACTION, type ConversationConfig, type SlackMessageEvent, type ConversationDeps, type SlackActions, type SlackFile } from '../conversation-types.js'
 import type { GuardInput, GuardVerdict } from '../../../infra/guard.js'
 import { BASE, BOT, firstRules, oneListener, view, directory, TWO_APPS, type ViewOver } from './slack-config.js'
 import { LANDED, refused } from './outcomes.js'

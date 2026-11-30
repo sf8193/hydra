@@ -2,7 +2,7 @@ import { describe, test, expect } from 'bun:test'
 import { mustParsePlace as P, placeKey } from '../../../config/types.js'
 import { hydra, TWO_APPS } from './slack-config.js'
 import { reachableBy, slackSpecialistsOf, reachesAnyone } from '../../../routing/route.js'
-import { namedChannels, hearsDms, dmsDeclared } from '../watch.js'
+import { namedChannels, hearsDms, dmsDeclared } from '../places.js'
 import { scopesNeeded } from '../listener.js'
 import { SLACK_APP_NEEDS } from '../app.js'
 

@@ -1,6 +1,9 @@
 import { route } from '../../routing/route.js'
 import { DEFAULT_SLACK_APP, placeOf } from '../../config/types.js'
-import { cmpTs, tagRe, openedByBind, routedChannels, hearsDms, addressOf, TOP_LEVEL, OPERATOR_TOKEN_REFUSED, NOT_A_MEMBER, type SlackFile, type SlackMessageEvent, type ConversationConfig, type CatchUpConversations } from './watch.js'
+import { cmpTs, tagRe, openedByBind, type CatchUpConversations } from './watch.js'
+import { routedChannels, hearsDms, addressOf, OPERATOR_TOKEN_REFUSED } from './places.js'
+import { TOP_LEVEL } from '../../shared/slack-conversation.js'
+import { type SlackFile, type SlackMessageEvent, type ConversationConfig } from './conversation-types.js'
 
 /** Slack's clock and ours differ a little: a thread is read from this long before its bind, so a reply just after it is not passed over. */
 export const BIND_SKEW_S = 10
