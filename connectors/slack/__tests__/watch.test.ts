@@ -8,7 +8,7 @@ import {
   ITEM_TEXT_MAX_CHARS, BATCH_MAX_BYTES, REFUSED_REACTION, heldBySession,
   type ConversationConfig, type SlackMessageEvent, type Item, type ConversationDeps, type SlackActions, type SlackFile,
 } from '../watch.js'
-import type { GuardInput, GuardVerdict } from '../../../routing/guard.js'
+import type { GuardInput, GuardVerdict } from '../../../infra/guard.js'
 import { BASE, BOT, firstRules, oneListener, view, directory, TWO_APPS, type ViewOver } from './slack-config.js'
 import { LANDED, refused } from './outcomes.js'
 import type { DeliverOutcome } from '../../../app/targets.js'

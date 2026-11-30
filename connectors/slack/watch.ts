@@ -16,7 +16,7 @@ export { conversationId, appOfEntry, TOP_LEVEL }
 
 /** Where a delivery goes: a specialist (or `main`), and the conversation it is for, so a per-conversation specialist can give it its own session. */
 export type RouteTarget = { to: string; conversation?: string }
-import { runGuard, type GuardInput, type GuardVerdict } from '../../routing/guard.js'
+import { runGuard, type GuardInput, type GuardVerdict } from '../../infra/guard.js'
 import type { Guard } from '../../config/types.js'
 import type { DeliverOutcome } from '../../app/targets.js'
 import { spelledBare } from '../../shared/target-kind.js'

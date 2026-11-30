@@ -12,8 +12,8 @@
  * keeps trying, because a dead Slack token must not take the Discord daemon with it.
  */
 
-import { awakeSince, suspendedSince, describeCause, span, type ResumeDetector } from './resume.js'
-import { LOOP_RECENT_MS, recentWorstLagMs } from './loop-watch.js'
+import { awakeSince, suspendedSince, describeCause, span, type ResumeDetector } from '../shared/resume.js'
+import { LOOP_RECENT_MS, recentWorstLagMs } from '../shared/loop-watch.js'
 
 export const HEALTH_CHECK_MS = 60_000
 export const HEALTH_CHECK_FAST_MS = 10_000

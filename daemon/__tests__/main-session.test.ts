@@ -5,7 +5,7 @@ import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 delete process.env.BYTE_SESSION_NAME
 const { gateway, STATE_DIR } = await import('../../infra/config.js')
-const { writeMainRecord } = await import('../../shared/main-record.js')
+const { writeMainRecord } = await import('../../infra/main-record.js')
 const { handleUsageIntercept } = await import('../../app/commands/status.js')
 const { handlePeekIntercept } = await import('../../app/commands/thread.js')
 const { mainAlive, mainContext, mainLaunchModel } = await import('../../sessions/main.js')

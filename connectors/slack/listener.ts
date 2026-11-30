@@ -1,6 +1,6 @@
 import { LogLevel } from '@slack/bolt'
 import { WebClient } from '@slack/web-api'
-import { SocketSupervisor, START_TIMEOUT_MS, type SocketEmitter } from '../../shared/socket-supervisor.js'
+import { SocketSupervisor, START_TIMEOUT_MS, type SocketEmitter } from '../../infra/socket-supervisor.js'
 import { catchUp, toEvent, BIND_SKEW_S, type CatchUpResult, type Page, type RawMessage, type SlackApi } from './catchup.js'
 import { downloadSlackFile, uploadSlackFiles, UPLOAD_TIMEOUT_MS, type Upload, type UploadResult } from './files.js'
 import { linkPreviewsOff } from '../../shared/link-previews.js'

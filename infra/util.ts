@@ -5,7 +5,7 @@ import { isUnder } from './path-containment.js'
 import type { ButtonDef, Outbound } from '../gateways/gateway.js'
 import { MAX_ATTACHMENT_BYTES, parseSessionLabel, type SessionLabel } from '../shared/constants.js'
 
-import { atomicWriteFileSync as writeAtomically } from '../shared/atomic-write.js'
+import { atomicWriteFileSync as writeAtomically } from './atomic-write.js'
 
 /**
  * Every daemon-module write of its state goes through here. A process that doesn't own the state (STATE_WRITABLE:

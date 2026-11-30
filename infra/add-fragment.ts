@@ -6,7 +6,7 @@
 
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { withHydraTomlLock, writeIfUnchanged } from '../config/append.js'
+import { withHydraTomlLock, writeIfUnchanged } from './append.js'
 import { formatIssues, loadHydraConfig, RESTRICTION_KEYS } from '../config/load.js'
 import { hydraTomlInUse } from './migrate.js'
 import { appendOnly, appendText, HYDRA_TOML, isTable, toToml, type Doc } from '../config/toml-doc.js'

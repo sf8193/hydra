@@ -16,7 +16,7 @@ import { noteRestart } from './watchdog-restarts.js'
 import { bootRefusal } from '../infra/migrate.js'
 import { noteBootRefusal } from './boot-refusal.js'
 import { alertOperatorOnce } from './boot-refusal-alert.js'
-import { clearMainRecord, writeMainRecord } from '../shared/main-record.js'
+import { clearMainRecord, writeMainRecord } from '../infra/main-record.js'
 import { bridgePluginCache, isLinkedTo, syncHydraBridge, type BridgeSyncResult } from '../infra/plugin-manifest.js'
 
 // ---------------------------------------------------------------------------
