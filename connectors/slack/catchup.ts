@@ -1,7 +1,7 @@
 import { route } from '../../routing/route.js'
 import { DEFAULT_SLACK_APP, placeOf } from '../../config/types.js'
 import { cmpTs, tagRe, openedByBind, type CatchUpConversations } from './watch.js'
-import { routedChannels, hearsDms, addressOf, OPERATOR_TOKEN_REFUSED, NOT_A_MEMBER } from './places.js'
+import { routedChannels, hearsDms, addressOf, OPERATOR_TOKEN_REFUSED } from './places.js'
 import { TOP_LEVEL } from '../../shared/slack-conversation.js'
 import { type SlackFile, type SlackMessageEvent, type ConversationConfig } from './conversation-types.js'
 
