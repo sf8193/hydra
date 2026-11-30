@@ -36,6 +36,14 @@ export type ToolArgsMap = {
     /** Expanded and deleted before parseToolCall; kept here to reject non-string link values. */
     link?: string
   }
+  pin_message: {
+    chat_id: string
+    message_id: string
+  }
+  unpin_message: {
+    chat_id: string
+    message_id: string
+  }
   download_attachment: {
     chat_id: string
     message_id: string
@@ -185,6 +193,14 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
     chat_id: 'string',
     message_id: 'unknown',
     link: 'string',
+  },
+  pin_message: {
+    chat_id: { kind: 'string', required: true },
+    message_id: { kind: 'string', required: true },
+  },
+  unpin_message: {
+    chat_id: { kind: 'string', required: true },
+    message_id: { kind: 'string', required: true },
   },
   download_attachment: {
     chat_id: { kind: 'string', required: true },

@@ -414,6 +414,12 @@ export class DiscordGateway implements ChatGateway {
     await msg.unpin()
   }
 
+  async messageAuthorId(channelId: string, messageId: string): Promise<string> {
+    const ch = await this.fetchTextChannel(channelId)
+    const msg = await ch.messages.fetch(messageId)
+    return msg.author.id
+  }
+
   async react(channelId: string, messageId: string, emoji: string): Promise<void> {
     const ch = await this.fetchTextChannel(channelId)
     const msg = await ch.messages.fetch(messageId)

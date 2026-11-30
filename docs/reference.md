@@ -41,7 +41,7 @@ The daemon transcribes inbound audio attachments (Discord voice notes, Slack cli
 
 ## Tools
 
-The MCP tools a session has: `reply` (`chat_id` + `text`; `reply_to`, `files` up to 10 × 25 MB; long text is chunked), `react`, `edit_message`, `fetch_messages` (up to 100), `download_attachment`, `create_thread`, and `spawn_session`, `list_sessions` and `kill_session` for a thread owner (`kill_session` ends only sessions it spawned; main may end any; `destroy: true` also deletes the thread). Restricted specialists have a smaller set ([specialists.md](specialists.md)).
+The MCP tools a session has: `reply` (`chat_id` + `text`; `reply_to`, `files` up to 10 × 25 MB; long text is chunked), `react`, `edit_message`, `pin_message` and `unpin_message` (the bot's own messages, Discord only), `fetch_messages` (up to 100), `download_attachment`, `create_thread`, and `spawn_session`, `list_sessions` and `kill_session` for a thread owner (`kill_session` ends only sessions it spawned; main may end any; `destroy: true` also deletes the thread). Restricted specialists have a smaller set ([specialists.md](specialists.md)).
 
 ## Sessions
 
