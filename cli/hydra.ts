@@ -415,7 +415,7 @@ async function main(): Promise<void> {
         process.exit(1)
       }
       if (readThreadLimit > 0 && channel) {
-        prompt = `Read the recent history in this channel for context: fetch_messages(channel="${channel}", limit=${readThreadLimit}). Then continue with the task below.\n\n${prompt}`
+        prompt = `Read the recent history in this channel for context: fetch_messages(chat_id="${channel}", limit=${readThreadLimit}). Then continue with the task below.\n\n${prompt}`
       }
       const response = await sendRequest(socketPath(), {
         type: 'cli',

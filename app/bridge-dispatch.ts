@@ -31,7 +31,7 @@ import { refreshDashboard } from './dashboard.js'
 import { extractArtifactLinks, mergeArtifacts, sanitizeArtifacts, cachePrTitle } from '../infra/artifacts.js'
 import { fetchPrTitle, parsePrUrl } from '../connectors/github/pr-watch.js'
 import { SEND_TYPES, type SendType } from '../shared/tool-definitions.js'
-import { parseToolCall } from '../shared/tool-args.js'
+import { currentArgNames, parseToolCall } from '../shared/tool-args.js'
 import { onRunExtend } from './protocol-runner.js'
 import { ASK_PREDECESSOR_TIMEOUT_MS, engineOfModel, normalizeReviewRounds } from '../shared/constants.js'
 import { ENGINE_PROFILES, type EngineName } from '../shared/engines/index.js'
@@ -201,7 +201,7 @@ const askingPredecessor = new Set<string>()  // session ids with an ask_predeces
 
 /** The argument that names where a tool acts, by tool. */
 const PLACE_ARG: Readonly<Record<string, string>> = {
-  reply: 'chat_id', send_to_thread: 'chat_id', react: 'chat_id', edit_message: 'chat_id', delete_message: 'chat_id', pin_message: 'chat_id', unpin_message: 'chat_id', download_attachment: 'chat_id', fetch_messages: 'channel',
+  reply: 'chat_id', send_to_thread: 'chat_id', react: 'chat_id', edit_message: 'chat_id', delete_message: 'chat_id', pin_message: 'chat_id', unpin_message: 'chat_id', download_attachment: 'chat_id', fetch_messages: 'chat_id',
 }
 /** What a tool does in a Slack conversation, as the one ownership rule (assertOwnConversation) names it: a read is held to more than a reply. */
 export const PLACE_USE: Readonly<Record<string, OwnUse>> = { fetch_messages: 'a read', edit_message: 'an edit', delete_message: 'a delete', react: 'a reaction', pin_message: 'a pin', unpin_message: 'an unpin', download_attachment: 'a download' }
@@ -225,7 +225,7 @@ export function ownPlaceRefusal(callerSessionId: string, name: string, args: Rec
   const target = arg ? args[arg] : undefined
   const own = registry.get(callerSessionId)
   if (typeof target === 'string' && !!own && target === own.threadId) return undefined
-  if (typeof target !== 'string' || !target) return `${name}: ${arg ?? 'chat_id'} is required: pass the ${arg ?? 'chat_id'} of ${arg === 'channel' ? 'the conversation you are reading' : 'the message you are answering'}`
+  if (typeof target !== 'string' || !target) return `${name}: ${arg ?? 'chat_id'} is required: pass the ${arg ?? 'chat_id'} of ${name === 'fetch_messages' ? 'the conversation you are reading' : 'the message you are answering'}`
   const refusal = `${name}: ${arg} ${target} is not this session's own conversation; ${who} acts only in its own thread or in a Slack conversation bound to its specialist`
   if (!target.startsWith('slack:')) return refusal
   // A Slack conversation: the one rule (assertOwnConversation) says whether it is this session's, and why not.
@@ -249,6 +249,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
       args = { ...args, chat_id: conversationId({ channel: archive.channel, threadTs: archive.threadTs ?? TOP_LEVEL }), message_id: archive.ts }
       delete args.link
     }
+    args = currentArgNames(name, args)  // an argument's old name is read as its current one, once, before any check
     // A Slack conversation id is read once, trimmed, before any check: the check below and the routing in each tool see the same id
     // (`" slack:…"` would pass a check that trims and be routed, untrimmed, to the chat gateway).
     const placeArg = PLACE_ARG[name]
@@ -375,7 +376,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
       }
 
       case 'fetch_messages': {
-        const channelId = call.args.channel
+        const channelId = call.args.chat_id
         const asked = call.args.limit ?? 20
         if (typeof asked !== 'number' || !Number.isFinite(asked) || asked < 1) throw new Error(`fetch_messages: limit ${JSON.stringify(asked)} is not a number of messages: pass a whole number from 1 to 100 (20 when left out)`)
         const limit = Math.min(Math.floor(asked), 100)
@@ -498,7 +499,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           const spawnerInfo = callerSessionId ? registry.get(callerSessionId) : undefined
           const parentThread = spawnerInfo?.threadId
           if (parentThread) {
-            readThreadPrefix = `Read the history of your parent thread for context before starting work:\n  fetch_messages(channel="${parentThread}", limit=${limit})\n\n`
+            readThreadPrefix = `Read the history of your parent thread for context before starting work:\n  fetch_messages(chat_id="${parentThread}", limit=${limit})\n\n`
           } else {
             process.stderr.write(`daemon: spawn_session read_thread requested by ${spawnerName} but spawner has no thread — ignoring\n`)
           }

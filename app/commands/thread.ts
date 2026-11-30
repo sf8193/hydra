@@ -109,7 +109,7 @@ export async function handleForkIntercept(msg: InboundMessage, description?: str
         engine: targetEngine,
         inheritedLabel: info.label,
         ephemeral: opts?.ephemeral,
-        promptPrefix: `Read the parent thread for context using fetch_messages(channel="${parentThreadId}", limit=50). Reconstruct what was discussed there, then continue the work in YOUR thread.${ephemeralSuffix}`,
+        promptPrefix: `Read the parent thread for context using fetch_messages(chat_id="${parentThreadId}", limit=50). Reconstruct what was discussed there, then continue the work in YOUR thread.${ephemeralSuffix}`,
       })
       const e = emojiOfName(result.name)
       const reason = targetEngine !== sourceEngine
@@ -169,7 +169,7 @@ export async function handleForkIntercept(msg: InboundMessage, description?: str
       const result = await currentRecoveryDeps().doSpawnSession(forkTopic, baseChatId, undefined, {
         resurrectFrom: parentName,
         parentId: info.sessionId,  // a human fork answers to its source
-        promptPrefix: `Read the parent thread for context using fetch_messages(channel="${info.threadId}", limit=50), then continue in your own thread.`,
+        promptPrefix: `Read the parent thread for context using fetch_messages(chat_id="${info.threadId}", limit=50), then continue in your own thread.`,
         model: forkModel,
         engine: targetEngine,
         inheritedLabel: info.label,
