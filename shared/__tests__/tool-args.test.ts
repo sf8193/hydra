@@ -150,6 +150,13 @@ describe('currentArgNames', () => {
   test('reads fetch_messages\' old `channel` as chat_id, and the current name wins when both are sent', () => {
     expect(currentArgNames('fetch_messages', { channel: 'c1', limit: 5 })).toEqual({ chat_id: 'c1', limit: 5 })
     expect(currentArgNames('fetch_messages', { chat_id: 'new', channel: 'old' })).toEqual({ chat_id: 'new' })
+    expect(currentArgNames('fetch_messages', { chat_id: null, channel: 'old' })).toEqual({ chat_id: 'old' })
+  })
+  test('tells onRenamed each old name that was sent, and nothing when none was', () => {
+    const seen: string[] = []
+    currentArgNames('fetch_messages', { channel: 'c1' }, old => seen.push(old))
+    currentArgNames('fetch_messages', { chat_id: 'c1' }, old => seen.push(old))
+    expect(seen).toEqual(['channel'])
   })
   test('leaves every other tool\'s arguments as they are', () => {
     const args = { channel: 'c1', text: 'x' }

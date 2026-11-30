@@ -249,7 +249,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
       args = { ...args, chat_id: conversationId({ channel: archive.channel, threadTs: archive.threadTs ?? TOP_LEVEL }), message_id: archive.ts }
       delete args.link
     }
-    args = currentArgNames(name, args)  // an argument's old name is read as its current one, once, before any check
+    args = currentArgNames(name, args, old => process.stderr.write(`daemon: ${name}: argument \`${old}\` is an old name, sent by ${callerSessionId ?? 'a caller with no session'}\n`))  // read as its current name, once, before any check
     // A Slack conversation id is read once, trimmed, before any check: the check below and the routing in each tool see the same id
     // (`" slack:…"` would pass a check that trims and be routed, untrimmed, to the chat gateway).
     const placeArg = PLACE_ARG[name]

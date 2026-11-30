@@ -315,13 +315,18 @@ const RENAMED_ARGS: Readonly<Record<string, Readonly<Record<string, string>>>> =
   fetch_messages: { channel: 'chat_id' },
 }
 
-/** `args` with each old argument name read as its current one (the current name wins when both are sent). Pure; call before any check that reads an argument by name. */
-export function currentArgNames(name: string, args: Record<string, unknown>): Record<string, unknown> {
+/**
+ * `args` with each old argument name read as its current one (the current name wins when both are sent; a null current name counts as not sent, as parseToolCall counts it).
+ * Pure; call before any check that reads an argument by name. `onRenamed` is told each old name that was sent, so the caller can log it and see when the row can go.
+ */
+export function currentArgNames(name: string, args: Record<string, unknown>, onRenamed?: (old: string) => void): Record<string, unknown> {
   const renamed = RENAMED_ARGS[name]
   if (!renamed) return args
   const out = { ...args }
   for (const [old, current] of Object.entries(renamed)) {
-    if (old in out && out[current] === undefined) out[current] = out[old]
+    if (!(old in out)) continue
+    onRenamed?.(old)
+    if (out[current] == null) out[current] = out[old]
     delete out[old]
   }
   return out
