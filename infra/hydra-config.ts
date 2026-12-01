@@ -4,7 +4,7 @@
 
 import { join } from 'path'
 import { CLAUDE_CONFIG, STATE_DIR, PLATFORM } from './config.js'
-import { SESSION_NAMES } from '../shared/session-catalog.js'
+import { RESERVED_SESSION_NAMES } from '../shared/session-catalog.js'
 import { EMPTY_CONFIG, formatIssues } from '../config/load.js'
 import { systemEnv } from './load-env.js'
 import { scrubTokenVarsNamedIn, tokenEnvNames } from '../config/token-vars.js'
@@ -74,7 +74,7 @@ export function startHydraConfig(opts: { alert?: Send; env?: LoadEnv; intervalMs
   if (watch) return watch.initial
   send = opts.alert
   inUse = false
-  loadEnvInUse = opts.env ?? systemEnv(SESSION_NAMES, STATE_DIR, PLATFORM, CLAUDE_CONFIG)
+  loadEnvInUse = opts.env ?? systemEnv(RESERVED_SESSION_NAMES, STATE_DIR, PLATFORM, CLAUDE_CONFIG)
   watch = watchHydraConfig({
     path: hydraConfigPath(),
     env: loadEnvInUse,
@@ -111,7 +111,7 @@ export function startHydraConfig(opts: { alert?: Send; env?: LoadEnv; intervalMs
 
 /** The probes the daemon loads hydra.toml with: what a restricted launch checks the workdir with again. */
 export function hydraLoadEnv(): LoadEnv {
-  return loadEnvInUse ?? systemEnv(SESSION_NAMES, STATE_DIR, PLATFORM, CLAUDE_CONFIG)
+  return loadEnvInUse ?? systemEnv(RESERVED_SESSION_NAMES, STATE_DIR, PLATFORM, CLAUDE_CONFIG)
 }
 let loadEnvInUse: LoadEnv | undefined
 

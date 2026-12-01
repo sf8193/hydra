@@ -12,7 +12,7 @@ import { join } from 'path'
 import { resolveConfig, statePlatform } from './helpers.js'
 import { loadHydraConfig, formatIssues } from '../config/load.js'
 import { nearestRealpath, systemEnv } from '../infra/load-env.js'
-import { SESSION_NAMES } from '../shared/session-catalog.js'
+import { RESERVED_SESSION_NAMES } from '../shared/session-catalog.js'
 import { browserDownloadDir, browserProfileDir, browserProfileProblem, canonicalFolder, fillProfile } from '../config/write-confinement.js'
 import type { HydraConfig } from '../config/types.js'
 
@@ -104,7 +104,7 @@ export async function browserMain(args: string[], stateDirOpt: string | undefine
   const stateDir = stateDirOpt ?? cfg!.stateDir
   const path = join(stateDir, 'hydra.toml')
   if (!existsSync(path)) { console.error(`error: ${path} does not exist`); return 1 }
-  const r = loadHydraConfig(readFileSync(path, 'utf8'), systemEnv(SESSION_NAMES, stateDir, statePlatform(stateDir, undefined, cfg?.platform), cfg?.configDir))
+  const r = loadHydraConfig(readFileSync(path, 'utf8'), systemEnv(RESERVED_SESSION_NAMES, stateDir, statePlatform(stateDir, undefined, cfg?.platform), cfg?.configDir))
   if (!r.ok) { console.error(`error: ${path} doesn't load:\n${formatIssues(r.errors)}`); return 1 }
   return browserCommand(args, {
     config: r.config,

@@ -1,5 +1,5 @@
 // The Slack home-tab dashboard shows each live session with its emoji (app/dashboard.ts `getActiveSessions`): a session born for a specialist with
-// `emoji = "🔐"` wears it there, and an ordinary session, a specialist with no emoji, and a name outside the catalog keep their catalog glyph (🔣, 🔣, 🔹).
+// `emoji = "🔐"` wears it there, and an ordinary session, a specialist with no emoji, and a name outside the catalog keep their catalog prism (🌈, 🌈, 🔹).
 // The dashboard publishes only on the Slack platform, a module-load constant, so this file is its own: it sets CHAT_PLATFORM before the first daemon import
 // (the suite runs each file isolated) and drives `refreshDashboardNow` into a stubbed `publishHomeTab`.
 import { describe, test, expect, afterAll } from 'bun:test'
@@ -42,10 +42,10 @@ describe('dashboard.ts rows', () => {
       specialists: { ops: decl('ops', { emoji: '🔐' }), plain: decl('plain') },
     } as any)
     const kinds = [
-      { name: 'glyph', specialist: 'ops', glyph: '🔐' },     // born for a specialist with an emoji
-      { name: 'glyph', glyph: '🔣' },                        // ordinary
-      { name: 'glyph', specialist: 'plain', glyph: '🔣' },   // a specialist with no emoji
-      { name: 'not-in-the-catalog', glyph: '🔹' },           // outside the catalog
+      { name: 'prism', specialist: 'ops', prism: '🔐' },     // born for a specialist with an emoji
+      { name: 'prism', prism: '🌈' },                        // ordinary
+      { name: 'prism', specialist: 'plain', prism: '🌈' },   // a specialist with no emoji
+      { name: 'not-in-the-catalog', prism: '🔹' },           // outside the catalog
     ]
     for (const k of kinds) {
       const id = `eve-dash-${++n}`
@@ -56,7 +56,7 @@ describe('dashboard.ts rows', () => {
       } as any)
       try {
         const tab = await published()
-        expect(tab).toContain(`${k.glyph} *${k.name}* — fixing auth middleware`)
+        expect(tab).toContain(`${k.prism} *${k.name}* — fixing auth middleware`)
       } finally { registry.delete(id) }
     }
   })
