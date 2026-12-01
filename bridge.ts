@@ -378,6 +378,7 @@ const INITIAL_INSTRUCTIONS = buildSessionInstructions({
   platform: parseChatPlatform(process.env.CHAT_PLATFORM),
   // Write-confined sessions can attach files (checked via snapshotConfinedFiles); only restricted sessions are refused.
   replyAcceptsFiles: process.env.HYDRA_RESTRICTED !== '1',
+  engine: 'claude',
 })
 
 const mcp = new Server(

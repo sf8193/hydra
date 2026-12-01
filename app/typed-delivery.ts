@@ -6,7 +6,8 @@
 // to an IDLE session is passed through bare, with its metadata and no warning. Text typed
 // into the pane mid-turn is framed as "The user sent a new message while you were working",
 // also with no warning. The wrapper is compiled into the binary, so delivery is the only
-// place to avoid it. Two strategies, selected by HYDRA_TYPED_DELIVERY_MODE:
+// place to remove it; a Claude session's instructions only say the operator's wrapped
+// message is late, not suspect. Two strategies, selected by HYDRA_TYPED_DELIVERY_MODE:
 //   paste: working session -> type into the pane; idle -> channel.
 //   hold:  working session -> keep the message and send it through the channel once the
 //          session is idle; past a max hold it is pasted instead.
