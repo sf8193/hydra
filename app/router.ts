@@ -424,10 +424,8 @@ export function bindRouter(): void {
       const thumb = thumbOf(event.emoji)
       if (thumb !== undefined) {
         const who = operatorIds().includes(event.userId) && channelAllowed(event) ? decide(event.messageId, thumb) : undefined
-        if (who && thumb) threadRegistry.allowSenders(who.threadId, [who.senderId])
+        if (who && thumb) { threadRegistry.allowSenders(who.threadId, [who.senderId]); void onInbound(who.msg) }   // replay the dropped first message
         if (who) void safeSend(who.threadId, `${thumb ? 'Listening to' : 'Ignoring'} <@${who.senderId}> in this thread.`)
-        // The stranger's first message was dropped; now that they are allowed, it takes the normal path.
-        if (who && thumb) void onInbound(who.msg)
         return
       }
       if (!isDeleteReaction(event.emoji)) return
@@ -442,8 +440,8 @@ export function bindRouter(): void {
     })
   }
 
-  // Inbound message routing
-  const onInbound = async (inbound: InboundMessage): Promise<void> => {
+  gateway.onMessage(onInbound)   // inbound message routing
+  async function onInbound(inbound: InboundMessage): Promise<void> {
     if (inbound.isBot && await droppedApp(inbound)) return   // another app is heard only when hydra.toml declares it as a person
 
     // The one chokepoint: nothing below, operator command or not, acts in a place this daemon is not allowed in.
@@ -1187,5 +1185,4 @@ export function bindRouter(): void {
     if (targetSessionId === 'main' && !msg.isThread) noteMainChannel(msg.channelId)
     await enqueueUserMessage(msg, targetSessionId, effectiveChatId)
   }
-  gateway.onMessage(onInbound)
 }
