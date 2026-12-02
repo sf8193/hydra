@@ -59,25 +59,25 @@ describe('resolveListenStatePure', () => {
   })
 })
 
-// A first spawn into a thread the thread registry has no record of yet (a specialist started by a channel rule) knows its
+// A first spawn into a thread the thread registry has no record of yet (one a human made, or one given by id) knows its
 // channel only from the spawn itself.
 describe('resolveListenState', () => {
   test('a thread with no registry record takes the spawn\'s anchor channel', () => {
     setHydra({ channels: { 'home-ch': { listen: true } } })
-    expect(resolveListenState('unseen-thread', 'unseen-thread')).toBe(false)
-    expect(resolveListenState('unseen-thread', 'unseen-thread', undefined, 'home-ch')).toBe(true)
+    expect(resolveListenState({ threadId: 'unseen-thread', chatId: 'unseen-thread' })).toBe(false)
+    expect(resolveListenState({ threadId: 'unseen-thread', chatId: 'unseen-thread', anchorChannelId: 'home-ch' })).toBe(true)
   })
 
   test('the spawn\'s parent channel works too, and ranks above its anchor', () => {
-    setHydra({ channels: { 'parent-ch': { listen: false }, 'anchor-ch': { listen: true } } })
-    expect(resolveListenState('unseen-thread', 'unseen-thread', 'parent-ch', 'anchor-ch')).toBe(false)
+    setHydra({ channels: { 'parent-ch': { listen: true }, 'anchor-ch': { listen: false } } })
+    expect(resolveListenState({ threadId: 'unseen-thread', chatId: 'unseen-thread', parentChannelId: 'parent-ch', anchorChannelId: 'anchor-ch' })).toBe(true)
   })
 
-  test('the thread registry\'s own record wins over what the spawn passes', () => {
+  test('a field the thread record has wins over the spawn\'s', () => {
     setHydra({ channels: { 'record-ch': { listen: false }, 'spawn-ch': { listen: true } } })
     threadRegistry.set('known-thread', { threadId: 'known-thread', anchorChannelId: 'record-ch' } as any)
     try {
-      expect(resolveListenState('known-thread', 'known-thread', undefined, 'spawn-ch')).toBe(false)
+      expect(resolveListenState({ threadId: 'known-thread', chatId: 'known-thread', anchorChannelId: 'spawn-ch' })).toBe(false)
     } finally {
       threadRegistry.delete('known-thread')
     }
