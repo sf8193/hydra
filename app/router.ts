@@ -426,6 +426,8 @@ export function bindRouter(): void {
         const who = operatorIds().includes(event.userId) && channelAllowed(event) ? decide(event.messageId, thumb) : undefined
         if (who && thumb) threadRegistry.allowSenders(who.threadId, [who.senderId])
         if (who) void safeSend(who.threadId, `${thumb ? 'Listening to' : 'Ignoring'} <@${who.senderId}> in this thread.`)
+        // The stranger's first message was dropped; now that they are allowed, it takes the normal path.
+        if (who && thumb) void onInbound(who.msg)
         return
       }
       if (!isDeleteReaction(event.emoji)) return
@@ -441,7 +443,7 @@ export function bindRouter(): void {
   }
 
   // Inbound message routing
-  gateway.onMessage(async (inbound: InboundMessage) => {
+  const onInbound = async (inbound: InboundMessage): Promise<void> => {
     if (inbound.isBot && await droppedApp(inbound)) return   // another app is heard only when hydra.toml declares it as a person
 
     // The one chokepoint: nothing below, operator command or not, acts in a place this daemon is not allowed in.
@@ -1099,7 +1101,7 @@ export function bindRouter(): void {
 
     if (result.action === 'drop') {
       if (strangerThread && registry.getByThread(strangerThread) && flagStranger(strangerThread, senderId)) {
-        void safeSend(strangerThread, `Stranger danger: <@${senderId}> is not the operator. <@${operatorIds()[0]}>, react 👍 to this message and I'll listen to them in this thread, or 👎 to ignore them.`, { replyTo: msg.id }).then(ids => { for (const id of ids) notePrompt(id, strangerThread, senderId) })
+        void safeSend(strangerThread, `Stranger danger: <@${senderId}> is not the operator. <@${operatorIds()[0]}>, react 👍 to this message and I'll listen to them in this thread, or 👎 to ignore them.`, { replyTo: msg.id }).then(ids => { for (const id of ids) notePrompt(id, strangerThread, senderId, msg) })
       }
       return
     }
@@ -1184,5 +1186,6 @@ export function bindRouter(): void {
     }
     if (targetSessionId === 'main' && !msg.isThread) noteMainChannel(msg.channelId)
     await enqueueUserMessage(msg, targetSessionId, effectiveChatId)
-  })
+  }
+  gateway.onMessage(onInbound)
 }
