@@ -89,6 +89,27 @@ export type CLIPostParams = {
   to?: string
   key?: string
   text?: string
+  /** Absolute paths of files to share in the thread after the text. */
+  files?: string[]
+}
+
+/**
+ * What `hydra post` answers (connectors/slack/operator-post.ts), and `--json` prints: the first message, its link, whether it was there already (its
+ * text was not posted this time), and each file asked for in exactly one list: `files`, sent with it (Slack's ids, matched by name); `unknown`, sent
+ * once with no clear answer from Slack (it may be there, and is never sent again under the key; `why` when it was this call); `failed`, did not attach
+ * this time (a retry with the key sends it). `files_known: false`: the post was found by its key in the thread (or stored before hydra kept its files),
+ * so which files went is not known, and none were sent. `text_known: false`: the same, for whether all of its text landed (a post that stopped partway
+ * is refused, but only when hydra knew it).
+ */
+export type CLIPostResult = {
+  ts: string
+  permalink: string
+  reused: boolean
+  files: { name: string; id?: string }[]
+  unknown: { name: string; why?: string }[]
+  failed: { name: string; why: string }[]
+  files_known: boolean
+  text_known: boolean
 }
 
 /** What `hydra route` asks. The app lists are comma-separated apps, each `app:<id>`. */
@@ -273,7 +294,7 @@ const COMMAND_SPECS: CommandSpecs = {
     mentioned: 'string',
     boundApp: 'string',
   },
-  post: { as: 'string', to: 'string', key: 'string', text: 'string' },
+  post: { as: 'string', to: 'string', key: 'string', text: 'string', files: 'unknown' },
   'jobs-run': { name: 'string' },
   'jobs-mark-done': { name: 'string' },
   'jobs-sync': {},

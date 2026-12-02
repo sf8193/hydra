@@ -38,8 +38,8 @@ import { registerSlackChannelNames } from '../../shared/link-previews.js'
 import { bareOf, readTarget } from '../../shared/target-kind.js'
 import { placeInInbox } from '../../infra/confined-inbox.js'
 import { oneLine } from '../../shared/untrusted-text.js'
-import { checkUploads, uploadLine, type Upload, type UploadResult } from './files.js'
-import { keyedReply, type KeyedDeps } from './reply-once.js'
+import { checkUploads, type Upload, type UploadResult, type PostedFile } from './files.js'
+import { keyedReply, type KeyedDeps, type KeyedFiles } from './reply-once.js'
 import type { SlackApi } from './catchup.js'
 import { outcomeUnknown } from './outcome.js'
 
@@ -62,10 +62,10 @@ export const slackRuntimeDeps = {
   },
   /** Slack's read calls through one app (a keyed reply's search for its key); null while it is not connected. */
   api: (app: string = DEFAULT_SLACK_APP): SlackApi | null => connections.listener(app)?.api ?? null,
-  /** A reply's checked files, shared into a conversation after its text, through one app. */
-  upload: (channel: string, threadTs: string | undefined, files: readonly Upload[], app: string = DEFAULT_SLACK_APP): Promise<UploadResult> => {
+  /** A reply's checked files, shared into a conversation after its text, through one app; `shared` hears of each as Slack takes it. */
+  upload: (channel: string, threadTs: string | undefined, files: readonly Upload[], app: string = DEFAULT_SLACK_APP, shared?: (f: PostedFile) => void): Promise<UploadResult> => {
     const l = connections.listener(app)
-    return l ? l.upload(channel, threadTs, files) : Promise.reject(new Error(notConnected(hydraConfig().slackApps, app)))
+    return l ? l.upload(channel, threadTs, files, shared) : Promise.reject(new Error(notConnected(hydraConfig().slackApps, app)))
   },
   /** Whose a message is, to one app: its own bot's, the operator's, or someone else's. Read from Slack. */
   author: (channel: string, ts: string, threadTs: string | undefined, app: string = DEFAULT_SLACK_APP): Promise<MessageAuthor> => {
@@ -683,7 +683,7 @@ export const keyedDeps: KeyedDeps = { api: app => slackRuntimeDeps.api(app), wor
  * `reply` with a conversation id as its chat_id: the specialist answers a Slack conversation. Hydra posts the text
  * as given, and only into a conversation bound to the caller's specialist (with `replyTo`, in a DM, into the thread of that message, bound to the caller): a reply goes back where its question came from. A thread
  * bound to a session's own thread is that session's to answer when it is a plain session (assertOwnConversation); when the bot isn't in its channel,
- * the answer goes to the operator's DM with a link, as main's does. With `key`, it is posted once per key and thread (reply-once.ts): a repeat posts nothing and returns the first post's link.
+ * the answer goes to the operator's DM with a link, as main's does. With `key`, it is posted once per key and thread (reply-once.ts): a repeat posts nothing and returns the first post's link; a keyed thread reply never goes to the DM (its thread is read as the bot first, and a bot not in the channel is refused: invite it).
  */
 export async function replyInConversation(callerSessionId: string | undefined, conversation: unknown, text: string, files: string[] = [], replyTo?: string, key?: string): Promise<string> {
   if (!text.trim()) throw new Error('nothing to post: the text is empty')
@@ -705,10 +705,9 @@ export async function replyInConversation(callerSessionId: string | undefined, c
     const stillHome = () => homePlaceChannel(hydraConfig(), me!, speaks) === homePlaceId
     const uploads = checkUploads(files)
     return keyedReply(keyedDeps, key, { app: speaks!, channel: homePlaceId }, callerSessionId ?? MAIN, async landed => {
-      const { first } = await postParts(speaks!, homePlaceId, undefined, text, where, true, stillHome, ts => { landed(ts); bindThread(ts) }, key)
-      const filed = await attachFiles(uploads, speaks!, homePlaceId, first, stillHome)
-      return unbound ? `posted to ${where}${filed}, but its thread is not bound to ${me}: ${unbound}` : `posted to ${where}${filed}; replies in its thread come back to ${me}`
-    })
+      await postParts(speaks!, homePlaceId, undefined, text, where, true, stillHome, ts => { landed(ts); bindThread(ts) }, key)
+      return unbound ? `posted to ${where}, but its thread is not bound to ${me}: ${unbound}` : `posted to ${where}; replies in its thread come back to ${me}`
+    }, replyFiles(uploads, speaks!, stillHome, true))
   }
   // Who it is bound to, which `stillMine` holds it to before every part.
   const { c, app, id, caller, bound, plain } = assertOwnConversation(h, callerSessionId, conversation, 'a reply')
@@ -748,7 +747,7 @@ export async function replyInConversation(callerSessionId: string | undefined, c
     } catch (err) {
       // A restricted specialist's words go only where its conversation is: never to the operator's DM in its place.
       if (!(err instanceof NotInChannel) || (me !== MAIN && h.specialists[me ?? '']?.restricted)) throw err
-      return `${await toOperatorDm(app, id, err.message, text, stillMine, `From ${me === MAIN ? 'main' : me && isSessionThread(me) ? sessionNameIn(me) ?? `the session in thread ${me}` : me ?? 'a session'}`)}${uploads.length ? '; the files were not attached anywhere' : ''}`
+      return `${await toOperatorDm(app, id, err.message, text, stillMine, `From ${me === MAIN ? 'main' : me && isSessionThread(me) ? sessionNameIn(me) ?? `the session in thread ${me}` : me ?? 'a session'}`)}`
     }
     if (posted) {
       getConversationTable().touch(c.channel, c.threadTs, app)
@@ -757,17 +756,16 @@ export async function replyInConversation(callerSessionId: string | undefined, c
       const link = slackConversationLink(id)
       if (own) showLine(own, emoji => postedLine(emoji, link, text))
     }
-    const said = `posted ${posted} message${posted === 1 ? '' : 's'} to ${id}${how}${await attachFiles(uploads, app, c.channel, thread, stillMine)}`
+    const said = `posted ${posted} message${posted === 1 ? '' : 's'} to ${id}${how}`
     return opened ? (unbound ? `${said}; its thread is not bound to ${me}: ${unbound}, so replies in it go to whoever the rules name here` : `${said}; replies in it come back to ${me}`) : said
-  })
+  }, replyFiles(uploads, app, stillMine, false))
 }
 
-/** A reply's files (checked before its text), shared after it into the same place while `allowed()` holds: the result's part for them. A failed file never takes the text with it. */
-async function attachFiles(uploads: readonly Upload[], app: string, channel: string, thread: string | undefined, allowed: () => boolean): Promise<string> {
-  if (!uploads.length) return ''
-  if (!allowed()) return '; the files were not attached: it is no longer yours to answer'
-  return `; ${await slackRuntimeDeps.upload(channel, thread, uploads, app).then(uploadLine, (err: unknown) => `the files did not attach: ${oneLine(err instanceof Error ? err.message : String(err), 300)}`)}`
-}
+/** A post's files (checked before its text), shared after it while `allowed()` holds: in its thread, or with `opens` in the thread its first message opens. A failed file never takes the text with it. */
+export const replyFiles = (uploads: readonly Upload[], app: string, allowed: () => boolean, opens: boolean): KeyedFiles => ({ uploads, send: async (files, posted, shared) => {
+  const failed = (why: string): UploadResult => ({ shared: [], failed: files.map(f => ({ name: f.name, why, unknown: false })) })
+  return allowed() ? slackRuntimeDeps.upload(posted.channel, opens ? posted.ts : posted.threadTs, files, app, shared).catch((err: unknown) => failed(oneLine(err instanceof Error ? err.message : String(err), 300))) : failed('it is no longer yours to answer')
+} })
 
 /**
  * A thread this session opened by answering under a message is a conversation bound to it, counted with the ones it binds by hand so a loop
@@ -845,7 +843,7 @@ async function toOperatorDm(app: string, id: string, why: string, text: string, 
 /**
  * The text as written, split under Slack's limit, posted part by part while `allowed()` still holds. `thread` undefined:
  * the first part at the top level, and with `threadRest` the others in its thread. Posting never retries on its own, so
- * a part either landed, failed, or (past the deadline) is unknown: said as such, so a resend is the caller's choice.
+ * a part either landed, failed, or (past the deadline) is unknown: said as such, so a resend is the caller's choice. It checks nothing else: whether this caller may post here is its callers' to decide first.
  */
 export async function postParts(app: string, channel: string, thread: string | undefined, text: string, where: string, threadRest: boolean, allowed: () => boolean, onFirst?: (ts: string) => void, key?: string): Promise<{ first: string; posted: number }> {
   const parts = chunk(text, SLACK_CHUNK, 'markdown')

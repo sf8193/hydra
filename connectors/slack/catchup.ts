@@ -44,7 +44,7 @@ export type RawMessage = {
   text?: string
   reply_count?: number
   files?: { id?: string; name?: string; size?: number; url_private_download?: string }[]
-  /** An app's message metadata (read with include_all_metadata): a keyed reply's `hydra_reply` (reply-once.ts). */
+  /** An app's message metadata (read with include_all_metadata): a keyed reply's `hydra_idem` (reply-once.ts). */
   metadata?: { event_type?: string; event_payload?: Record<string, unknown> }
 }
 

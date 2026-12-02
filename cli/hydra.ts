@@ -138,10 +138,16 @@ Routing (hydra.toml):
                                        To thread:<id>, the notice (session, its link, the reason, the conversation's permalink) goes to that
                                        session's own thread; nothing is posted in the Slack thread
   hydra conversations unbind <conversation>
-  hydra post --as app:<id> --to slack:<channel id>:<thread ts> --key <key> --text-file <path> [--json]
+  hydra post --as app:<id> --to slack:<channel id>:<thread ts> --key <key> --text-file <path> [--file <path>]... [--json]
                                        Post the file's text into a Slack thread as that app's bot, once per key and thread: a retry with the
                                        same key posts nothing and gives the first post back (the key is kept 30 days, and stamped in the
-                                       message's Slack metadata as hydra_idem). --json prints {"ts","permalink","reused"}. Operator's shell only
+                                       message's Slack metadata as hydra_idem). Each --file (up to 10) goes into the thread after the text;
+                                       a retry sends only the files that did not go (matched by name). --json prints {"ts","permalink",
+                                       "reused","files","unknown","failed","files_known","text_known"}: each file in one list. A file that did
+                                       not attach exits 2 (a retry sends it); one Slack gave no clear answer for, or a post found by its key
+                                       (files_known, text_known false), is a note on stderr and exits 0, as a retry cannot change it.
+                                       A repeat of a post whose text stopped partway is refused (exit 1). The operator's shell only: a
+                                       cooperative gate, which keeps a session to reply, not a process set on looking like the operator
   hydra [--state-dir <dir>] events [--kind route|bind|unbind] [--since <dur>] [--conversation <id>] [--by <actor>] [--to <place>] [--limit <n>] [--json]
                                        What the daemon decided, from its event stream (<state dir>/events/<day>.jsonl): where messages were
                                        delivered (or that a tag found no one), binds and unbinds with their reasons. Slack routing only for now.

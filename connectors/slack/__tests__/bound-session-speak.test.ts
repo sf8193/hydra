@@ -142,7 +142,7 @@ describe("reply in a thread bound to a session's own thread", () => {
       writeFileSync(pdf, '%PDF')
       const out = await replyInConversation('sw-mine', CONV, 'on it', [pdf])
       expect(out).toStartWith(`not posted to ${CONV}: the bot isn't in that channel`)
-      expect(out).toEndWith('; the files were not attached anywhere')
+      expect(out).toEndWith('; the files were not attached anywhere: the text did not land where it was meant to')
       expect(posts).toHaveLength(1)
       expect(uploads).toEqual([])
     } finally { rmSync(dir, { recursive: true, force: true }) }

@@ -259,7 +259,8 @@ function handleHealth(req: CLIRequestFor<'health'>): CLIResponse {
   return respond(req, true, {
     sessions: { total: sessions.length, connected, disconnected },
     tmux: tmuxServerState(),
-    idempotency: { active: listIdempotencyEntries().length },
+    // Keys still guarding a spawn or a delivery: a keyed Slack post's record is kept 30 days and is not one.
+    idempotency: { active: listIdempotencyEntries().filter(e => !e.posted).length },
     ...loopHealth(),
     ...(refused.length ? { refusedLaunches: refused } : {}),
     ...(macosGate ? { macosGate } : {}),
@@ -488,9 +489,10 @@ async function handleConversations(req: CLIRequestFor<'conversations'>): Promise
 async function handlePost(req: CLIRequestFor<'post'>): Promise<CLIResponse> {
   const caller = cliCaller(req)
   if (caller.kind !== 'operator') return respond(req, false, `hydra post is the operator's: a session posts into its conversations with reply (idempotency_key), so nothing was posted${caller.kind === 'unverified' ? ` (${caller.why})` : ''}`)
-  const { as, to, key, text } = req.params
+  const { as, to, key, text, files = [] } = req.params
   if (!as || !to || !key || text === undefined) return respond(req, false, 'hydra post needs --as, --to, --key and --text-file')
-  try { return respond(req, true, await operatorPost(as, to, key, text)) } catch (err) { return respond(req, false, err instanceof Error ? err.message : String(err)) }
+  if (!Array.isArray(files) || !files.every(f => typeof f === 'string')) return respond(req, false, 'hydra post: files must be a list of paths')
+  try { return respond(req, true, await operatorPost(as, to, key, text, files)) } catch (err) { return respond(req, false, err instanceof Error ? err.message : String(err)) }
 }
 
 function handleRoute(req: CLIRequestFor<'route'>): CLIResponse {
