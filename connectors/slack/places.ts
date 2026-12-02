@@ -1,4 +1,4 @@
-// Where a Slack channel sits in hydra.toml: its places, whether a place is named or a DM is heard, and who listens there. Pure reads of the config and directory; nothing is stored.
+// Where a Slack channel sits in hydra.toml: its places, whether a place is named or a DM is heard, who listens there, and which apps a text tags. Pure reads of the config and directory; nothing is stored.
 import { DEFAULT_SLACK_APP, isChannelName, optionsAt, optionsOf, placeCovers, placeKey, placeOf, type Address, type HydraConfig, type Place, type PlaceOptions, type SlackApp } from '../../config/types.js'
 import { appKey } from './app.js'
 import { appOfEntry } from '../../shared/slack-conversation.js'
@@ -117,6 +117,13 @@ export function listenerOf(cfg: ConversationConfig | null | undefined, channel: 
   const d = route(cfg.hydra, { at: placesOf(cfg, channel), addressed: true, app: appOfEntry(cfg), ...(cfg.hydra.operator && { from: cfg.hydra.people[cfg.hydra.operator]?.addresses[0] }) })
   return d.fate === 'deliver' || d.fate === 'refused' ? d.to : undefined
 }
+
+/** The apps whose bot a text tags, first tag first. `identities` is every known app's bot ids. */
+export function mentionedApps(identities: Record<string, { botUserId: string }>, text: string | undefined): string[] {
+  if (!text) return []
+  return Object.entries(identities).flatMap(([a, i]) => { const m = tagRe(i.botUserId).exec(text); return m ? [{ a, at: m.index }] : [] }).sort((x, y) => x.at - y.at).map(x => x.a)
+}
+export const tagRe = (botUserId: string) => new RegExp(`<@${botUserId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\|[^>]*)?>`)
 
 /** For `hydra route`: the names a place goes by, most specific first, as the watcher would see them through `v`'s channel names. */
 export function aliasesOf(v: Pick<ConversationConfig, 'directory'>, place: Place): Place[] {

@@ -483,7 +483,7 @@ export type Rule = {
 /**
  * A rule that sends every place to `main` (no `place`): a catch-all. It takes what nothing else holds or claims, and claims no place itself:
  * routing tries it after every other rule wherever it is written, it never makes its app the owning app of a channel's untagged messages,
- * and it never takes back a thread a session holds (connectors/slack/watch.ts). The loader reads rule order the same way.
+ * and it never takes back a thread a session holds (connectors/slack/intake.ts). The loader reads rule order the same way.
  * Read for one release more: `router = "main"` on the app (`routerOf`) says the same, and the loader names it.
  */
 export const isCatchAll = (r: Pick<Rule, 'place' | 'target'>): boolean => r.place === undefined && r.target === 'main'

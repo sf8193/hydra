@@ -3,7 +3,9 @@ import { placeKey } from '../../../config/types.js'
 import { mkdtempSync, rmSync, writeFileSync, utimesSync, readFileSync, mkdirSync, statSync, existsSync, chmodSync } from 'fs'
 import { tmpdir } from 'os'
 import { join, dirname } from 'path'
-import { ConversationTable, cmpTs, heldBySession } from '../watch.js'
+import { ConversationTable, heldBySession } from '../watch.js'
+import { cmpTs, keyOf } from '../entries.js'
+import type { Delivery } from '../delivery.js'
 import { EXTERNAL_AUDIENCE_NOTE, formatDelivery, renderItem, packItems, ITEM_TEXT_MAX_CHARS, BATCH_MAX_BYTES, type Item } from '../items.js'
 import { placesOf, routedChannels, hearsDms, unresolvedPlaces } from '../places.js'
 import { REFUSED_REACTION, type ConversationConfig, type SlackMessageEvent, type ConversationDeps, type SlackActions, type SlackFile } from '../conversation-types.js'
@@ -1910,6 +1912,21 @@ roles = ["finance"]
     expect(s.sent).toHaveLength(2)
   })
 
+  test("a thread's later message waits for its earlier one, even when its guard is quicker", async () => {
+    let release!: () => void
+    const gate = new Promise<void>(r => { release = r })
+    let calls = 0
+    const s = setup({ toml: GUARDED(), coalesceMs: 5 }, undefined, undefined, async () => { if (calls++ === 0) await gate; return { verdict: 'deliver' } })
+    s.w.handle(ev({ ts: '1.000001', text: mention }))
+    while (calls < 1) await Bun.sleep(1) // the first batch has left its window and is held in its guard
+    s.w.handle(ev({ ts: '2.000001', threadTs: '1.000001', text: 'and then?' }))
+    await Bun.sleep(40)
+    expect(s.sent).toHaveLength(0)
+    release()
+    await s.w.flush()
+    expect(s.sent.map(x => x.msg.includes('and then?'))).toEqual([false, true])
+  })
+
   test('at most four guards run at once for a burst', async () => {
     let running = 0
     let peak = 0
@@ -2518,7 +2535,7 @@ describe('a bot that was not in a channel is tried again once it joins', () => {
     expect(tries).toEqual(['C0ELSE:1.000001', 'C0ELSE:3.000001'])
     // a flood of channels: each tried once, the memory does not grow past its cap
     for (let i = 0; i < 700; i++) { s.w.handle(ev({ channel: `C1X${i}`, ts: `${10 + i}.000001`, text: mention })); await Bun.sleep(0) }
-    expect((s.w as unknown as { cannotReact: Map<string, number> }).cannotReact.size).toBeLessThanOrEqual(500)
+    expect((s.w as unknown as { notices: { cannotReact: Map<string, number> } }).notices.cannotReact.size).toBeLessThanOrEqual(500)
   })
 })
 
@@ -2583,7 +2600,7 @@ describe('what hydra health says about owed messages and deliveries (#669)', () 
     s.w.handle(ev({ ts: tsAgo(s, 30), text: mention }))
     await s.w.flush()
     expect(s.w.lateOwed(20 * MIN)).toEqual([])
-    expect((s.w as unknown as { failing: Map<string, string> }).failing.size).toBe(0)
+    expect((s.w as unknown as { delivery: Delivery }).delivery.failureOf(keyOf(s.w.get(CH, tsAgo(s, 30))!))).toBeUndefined()
     const broken = new ConversationTable({ now: s.now, file: s.file, log: () => {}, config: () => { throw new Error('boom') }, alert: () => {}, deliver: async () => LANDED })
     expect(() => broken.lateOwed(20 * MIN)).not.toThrow()
   })

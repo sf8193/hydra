@@ -1,9 +1,10 @@
-// What a Slack conversation is made of: its entry, the config and deps the table runs on, the limits, and the outcome and drop names. Types plus the constants that go with them; the table itself is watch.ts.
+// What a Slack conversation is made of: its entry, the config and deps the table runs on, the limits, and the outcome and drop names. Types plus the constants that go with them; the table is watch.ts, and its verbs are intake.ts, delivery.ts and notices.ts.
 import type { Guard, HydraConfig } from '../../config/types.js'
 import type { Apps } from './app.js'
 import type { GuardInput, GuardVerdict } from '../../infra/guard.js'
 import type { DeliverOutcome } from '../../app/targets.js'
 import type { LinePoster } from './lines.js'
+import type { BindReason, UnbindReason } from '../../shared/events.js'
 
 /** Where a delivery goes: a specialist (or `main`), and the conversation it is for, so a per-conversation specialist can give it its own session. */
 export type RouteTarget = { to: string; conversation?: string }
@@ -78,6 +79,8 @@ export type ConversationConfig = {
 
 /** The limits hydra.toml has no key for. */
 export const SLACK_LIMITS = { idleExpiryMs: 7 * 86_400_000, coalesceMs: 4000, maxConversations: 50, maxMentionsPer10Min: 10, maxReactionsPer10Min: 30 } as const
+/** The window the per-10-minute limits count in. */
+export const MENTION_WINDOW_MS = 10 * 60_000
 
 /**
  * A conversation: a Slack thread (or a DM's top level) and the specialist it is bound to. The binding is fixed when
@@ -209,3 +212,8 @@ export type ConversationStats = { refused: number; refusedBy: Record<string, num
 export const REFUSED_REACTION = 'no_entry_sign'
 /** The reaction on a tag that reaches the router: seen at once, before the router (a session that may have to start) has read it. */
 export const ROUTED_REACTION = 'eyes'
+
+/** Who changed a binding, for the event: a person or session (`by`, and the `why` they gave), or hydra itself (`by` is `hydra`, with a `reason`). */
+export type BindingEvent = { by: string; why?: string; reason?: BindReason }
+/** Who let a conversation go, for the event. */
+export type Removal = { by: string; reason?: UnbindReason }
