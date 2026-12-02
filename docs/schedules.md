@@ -1,6 +1,6 @@
 # Schedules
 
-A schedule is a clock that sends a message to a specialist. It is declared in `<state>/hydra.toml` under `[schedules.<id>]`: `cron` (5 fields, local time or the schedule's `timezone`), `target` (`specialist:<name>` or `main`), `message`, and an optional `check` script whose output is appended (empty output sends nothing). A schedule's message carries the operator's authority, and a failure alerts the operator. A run to a `sessions = "per-conversation"` specialist opens a fresh session in a new thread each time. Every key is in [`hydra.example.toml`](../hydra.example.toml).
+A schedule is a clock that sends a message to a specialist, to `main`, or to a fresh session each run. It is declared in `<state>/hydra.toml` under `[schedules.<id>]`: `cron` (5 fields, local time or the schedule's `timezone`), `target` (`specialist:<name>` or `main`) or `spawn = { idle, model }` (a fresh session each run), `message`, and an optional `check` script whose output is appended (empty output sends nothing). A schedule's message carries the operator's authority, and a failure alerts the operator. A run to a `sessions = "per-conversation"` specialist opens a fresh session in a new thread each time. Every key is in [`hydra.example.toml`](../hydra.example.toml).
 
 ```toml
 [schedules.ledger-review]
