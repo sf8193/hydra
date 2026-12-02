@@ -78,6 +78,7 @@ export class AgyEngine implements EngineAdapter {
       const instructions = buildSessionInstructions({
         tools: initialToolsForBridgeEnv({ sessionType: input.sessionType }),
         platform: parseChatPlatform(PLATFORM),
+        engine: 'agy',
       })
       promptFile = writeSpawnPrompt(tmuxName, sessionId, `${instructions}\n\n${input.prompt}`)
       if (input.sessionToken) tokenFile = writeSessionToken(tmuxName, sessionId, input.sessionToken)
