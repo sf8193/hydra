@@ -184,7 +184,7 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
     registry.set(sessionId, {
       sessionId, topic, threadId: thread.threadId, anchorMessageId: thread.anchorMessageId, anchorChannelId: thread.anchorChannelId,
       createdAt: now, lastActive: now,
-      tmuxName, listening: resolveListenState(thread.threadId, thread.chatId), originType, originFrom, sessionMetadata,
+      tmuxName, listening: resolveListenState(thread.threadId, thread.chatId, thread.anchorChannelId, thread.parentChannelId), originType, originFrom, sessionMetadata,
       sessionType: spawnType,
       ...(policy && { policy }),
       ...(kickoffHash !== undefined && { kickoffHash }),

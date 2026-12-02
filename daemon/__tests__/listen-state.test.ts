@@ -1,5 +1,6 @@
 import { afterEach, describe, test, expect } from 'bun:test'
-import { resolveListenStatePure } from '../../app/session-lifecycle.js'
+import { resolveListenState, resolveListenStatePure } from '../../app/session-lifecycle.js'
+import { threadRegistry } from '../../sessions/registry.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import { setHydra } from './test-hydra.js'
 
@@ -55,5 +56,30 @@ describe('resolveListenStatePure', () => {
   test('full priority chain: channelId > parentChannelId > anchorChannelId', () => {
     setHydra({ channels: { ch: { listen: false }, 'parent-ch': { listen: true }, 'anchor-ch': { listen: true } } })
     expect(resolveListenStatePure('ch', undefined, 'parent-ch', 'anchor-ch')).toBe(false)
+  })
+})
+
+// A first spawn into a thread the thread registry has no record of yet (a specialist started by a channel rule) knows its
+// channel only from the spawn itself.
+describe('resolveListenState', () => {
+  test('a thread with no registry record takes the spawn\'s anchor channel', () => {
+    setHydra({ channels: { 'home-ch': { listen: true } } })
+    expect(resolveListenState('unseen-thread', 'unseen-thread')).toBe(false)
+    expect(resolveListenState('unseen-thread', 'unseen-thread', 'home-ch')).toBe(true)
+  })
+
+  test('the spawn\'s parent channel works too, and ranks above its anchor', () => {
+    setHydra({ channels: { 'parent-ch': { listen: false }, 'anchor-ch': { listen: true } } })
+    expect(resolveListenState('unseen-thread', 'unseen-thread', 'anchor-ch', 'parent-ch')).toBe(false)
+  })
+
+  test('the thread registry\'s own record wins over what the spawn passes', () => {
+    setHydra({ channels: { 'record-ch': { listen: false }, 'spawn-ch': { listen: true } } })
+    threadRegistry.set('known-thread', { threadId: 'known-thread', anchorChannelId: 'record-ch' } as any)
+    try {
+      expect(resolveListenState('known-thread', 'known-thread', 'spawn-ch')).toBe(false)
+    } finally {
+      threadRegistry.delete('known-thread')
+    }
   })
 })

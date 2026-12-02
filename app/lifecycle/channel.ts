@@ -140,9 +140,13 @@ export function spawnToolNames(adapter: EngineAdapter, spawnType: ToolBase): str
   return adapter.channel === 'bridge' ? computeToolsForSession(spawnType, new Set()).map(t => t.name) : []
 }
 
-export function resolveListenState(threadId: string, channelId?: string): boolean {
+/**
+ * `anchorChannelId` / `parentChannelId` are the channel the thread lives in, as the spawn knows it: a first spawn into a thread the
+ * thread registry has no record of yet (a specialist started from a channel rule) has no record to read them from.
+ */
+export function resolveListenState(threadId: string, channelId?: string, anchorChannelId?: string, parentChannelId?: string): boolean {
   const thread = threadRegistry.get(threadId)
-  return resolveListenStatePure(channelId, thread?.listenOverride, thread?.parentChannelId, thread?.anchorChannelId)
+  return resolveListenStatePure(channelId, thread?.listenOverride, thread?.parentChannelId ?? parentChannelId, thread?.anchorChannelId ?? anchorChannelId)
 }
 
 export function resolveListenStatePure(
