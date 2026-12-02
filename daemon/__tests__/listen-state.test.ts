@@ -65,19 +65,19 @@ describe('resolveListenState', () => {
   test('a thread with no registry record takes the spawn\'s anchor channel', () => {
     setHydra({ channels: { 'home-ch': { listen: true } } })
     expect(resolveListenState('unseen-thread', 'unseen-thread')).toBe(false)
-    expect(resolveListenState('unseen-thread', 'unseen-thread', 'home-ch')).toBe(true)
+    expect(resolveListenState('unseen-thread', 'unseen-thread', undefined, 'home-ch')).toBe(true)
   })
 
   test('the spawn\'s parent channel works too, and ranks above its anchor', () => {
     setHydra({ channels: { 'parent-ch': { listen: false }, 'anchor-ch': { listen: true } } })
-    expect(resolveListenState('unseen-thread', 'unseen-thread', 'anchor-ch', 'parent-ch')).toBe(false)
+    expect(resolveListenState('unseen-thread', 'unseen-thread', 'parent-ch', 'anchor-ch')).toBe(false)
   })
 
   test('the thread registry\'s own record wins over what the spawn passes', () => {
     setHydra({ channels: { 'record-ch': { listen: false }, 'spawn-ch': { listen: true } } })
     threadRegistry.set('known-thread', { threadId: 'known-thread', anchorChannelId: 'record-ch' } as any)
     try {
-      expect(resolveListenState('known-thread', 'known-thread', 'spawn-ch')).toBe(false)
+      expect(resolveListenState('known-thread', 'known-thread', undefined, 'spawn-ch')).toBe(false)
     } finally {
       threadRegistry.delete('known-thread')
     }

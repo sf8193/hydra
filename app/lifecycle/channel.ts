@@ -141,10 +141,10 @@ export function spawnToolNames(adapter: EngineAdapter, spawnType: ToolBase): str
 }
 
 /**
- * `anchorChannelId` / `parentChannelId` are the channel the thread lives in, as the spawn knows it: a first spawn into a thread the
+ * `parentChannelId` / `anchorChannelId` are the channel the thread lives in, as the spawn knows it: a first spawn into a thread the
  * thread registry has no record of yet (a specialist started from a channel rule) has no record to read them from.
  */
-export function resolveListenState(threadId: string, channelId?: string, anchorChannelId?: string, parentChannelId?: string): boolean {
+export function resolveListenState(threadId: string, channelId?: string, parentChannelId?: string, anchorChannelId?: string): boolean {
   const thread = threadRegistry.get(threadId)
   return resolveListenStatePure(channelId, thread?.listenOverride, thread?.parentChannelId ?? parentChannelId, thread?.anchorChannelId ?? anchorChannelId)
 }
