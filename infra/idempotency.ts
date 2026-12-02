@@ -6,7 +6,7 @@ import { atomicWriteFileSync } from './util.js'
 export type IdempotencyEntry = {
   key: string
   sessionId: string
-  /** A keyed Slack post: `partial` while its text has landed only in part (and stays so if it stopped there), then `completed`. */
+  /** A keyed Slack post: `partial` from its first part landing until its last (and for good, if it stopped there), then `completed`. */
   status: 'pending' | 'spawned' | 'completed' | 'failed' | 'timed_out' | 'partial'
   createdAt: number
   expiresAt: number
@@ -16,10 +16,14 @@ export type IdempotencyEntry = {
 
 /**
  * Where a keyed Slack reply's first message is: its channel, its thread when it was posted in one, its ts, and a link to it when the workspace's address is known.
- * `files`: the files hydra has sent with it so far, matched by name; absent when they are not known (the post was found by its key in Slack, not here).
- * Whether its text landed whole is its entry's `status` (`partial` or `completed`).
+ * `files`: the files hydra has sent with it so far, matched by name. Present when hydra recorded the post as its first part landed, and then the entry's
+ * status says whether all of its text did; absent when the post was found by its key in Slack, or recorded by an older build: then neither its files
+ * nor whether its text is whole is known.
  */
 export type PostedReply = { channel: string; threadTs?: string; ts: string; permalink?: string; files?: PostedFile[] }
+
+/** Whether all of a keyed post's text landed: `unknown` when hydra did not see it post (its `files` are not known either). */
+export type PostedText = 'complete' | 'partial' | 'unknown'
 
 /** A file a keyed post sent: its name, and Slack's id for it (when Slack gave one); `unknown` when Slack gave no clear answer (it may be there: never sent again). */
 export type PostedFile = { name: string; id?: string; unknown?: true }
@@ -85,27 +89,38 @@ export function registerIdempotency(key: string, sessionId: string, ttlMs?: numb
   persist()
 }
 
-/** A keyed reply's first part landed (`partial`), or it was found whole: remembered for REPLY_IDEMPOTENCY_TTL_MS. */
-export function recordPostedReply(key: string, sessionId: string, posted: PostedReply, status: 'partial' | 'completed' = 'completed'): void {
+/**
+ * A keyed reply's first part landed (`partial`, with `files: []`), or it was found in Slack (`completed`, with no `files`: nothing more is posted
+ * under the key, and its text is not known): remembered for REPLY_IDEMPOTENCY_TTL_MS.
+ */
+export function recordPostedReply(key: string, sessionId: string, posted: PostedReply, status: 'partial' | 'completed'): void {
   const now = Date.now()
-  entries.set(key, { key, sessionId, status, createdAt: now, expiresAt: now + REPLY_IDEMPOTENCY_TTL_MS, posted })
+  entries.set(key, { key, sessionId, status, createdAt: now, expiresAt: now + REPLY_IDEMPOTENCY_TTL_MS, posted: structuredClone(posted) })
   persist()
 }
 
-/** A keyed reply's record changed (a file sent, its text finished), keeping who posted it and when it expires. */
-export function updatePostedReply(key: string, posted: PostedReply, status?: 'completed'): void {
+/** All of a keyed reply's text landed. Who posted it and when it expires stay as they were. */
+export function completePostedReply(key: string): void {
   const entry = entries.get(key)
-  if (!entry) return
-  entry.posted = posted
-  if (status) entry.status = status
+  if (entry?.status !== 'partial') return
+  entry.status = 'completed'
   persist()
 }
 
-/** The reply a key already posted, while it is remembered, and whether its text landed whole. */
-export function postedReply(key: string): { posted: PostedReply; partial: boolean } | undefined {
+/** A keyed reply's file went (or may have: `unknown`), on a reply whose files are known. Who posted it and when it expires stay as they were. */
+export function addPostedFile(key: string, file: PostedFile): void {
+  const files = entries.get(key)?.posted?.files
+  if (!files) return
+  files.push({ ...file })
+  persist()
+}
+
+/** The reply a key already posted, while it is remembered, and whether all of its text landed: a copy, so only the functions above change it. */
+export function postedReply(key: string): { posted: PostedReply; text: PostedText } | undefined {
   prune()
   const e = entries.get(key)
-  return e?.posted && { posted: e.posted, partial: e.status === 'partial' }
+  if (!e?.posted) return undefined
+  return { posted: structuredClone(e.posted), text: !e.posted.files ? 'unknown' : e.status === 'partial' ? 'partial' : 'complete' }
 }
 
 export function updateIdempotency(key: string, update: Partial<Pick<IdempotencyEntry, 'status' | 'sessionId'>>): void {

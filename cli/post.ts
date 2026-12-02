@@ -1,12 +1,13 @@
 // `hydra post --as app:<id> --to slack:<channel>:<thread ts> --key <key> --text-file <path> [--file <path>]… [--json]`: a keyed post into a Slack
 // thread as one app's bot, through the daemon (connectors/slack/operator-post.ts), with its files after the text. Posted once per key and thread:
 // a retry with the same key posts nothing, sends only the files that did not go, and gives the first post back. Files are matched by name.
-// With --json, stdout is one line {"ts","permalink","reused","files":[{"name","id"}],"files_known","failed":[{"name","why"}]}, printed whenever the text
+// With --json, stdout is one line {"ts","permalink","reused","files":[{"name","id"}],"unknown":[{"name","why"}],"failed":[{"name","why"}],"files_known","text_known"}, printed whenever the text
 // is there; a file that did not attach exits 2 with what to do on stderr; any other failure exits 1 with its reason on stderr.
 import { readFileSync } from 'fs'
 import { resolve } from 'path'
 import { randomUUID } from 'crypto'
 import { sendRequest } from './helpers.js'
+import { POST_FILES_FAILED } from '../shared/exit-codes.js'
 import type { CLIPostResult } from '../shared/cli-protocol.js'
 import { SLACK_UPLOAD_BACKSTOP_MS } from '../shared/constants.js'
 
@@ -51,24 +52,20 @@ export async function postCommand(args: string[], socketPath: string, json: bool
   return out.code
 }
 
-/** Exit code when the text is posted (or was already) but a file did not attach: what went is still printed. */
-export const POST_FILES_FAILED_EXIT = 2
-
 /**
- * What a post prints, and its exit code: the post (JSON with --json, its link otherwise) on stdout, always; on stderr each file that did not attach,
- * with what to do, and that no files were sent when the post's files are not known. 0, or POST_FILES_FAILED_EXIT when a file failed.
+ * What a post prints, and its exit code: the post (JSON with --json, its link otherwise) on stdout, always. On stderr, an `error:` for each file that did
+ * not attach, with what to do: exit POST_FILES_FAILED (shared/exit-codes.ts), as a retry with the key sends it. And a `note:` for what a retry cannot
+ * change, so it exits 0: a file Slack gave no clear answer for (never sent again), and, on a post found by its key, that which files went or whether all
+ * of its text landed is not known.
  */
 export function postOutput(d: CLIPostResult, json: boolean, askedFiles: boolean): { stdout: string; stderr: string; code: number } {
-  const files = d.files.map(f => ({ name: f.name, ...(f.id && { id: f.id }), ...(f.unknown && { unknown: true }) }))
-  const failed = d.failed.map(f => ({ name: f.name, why: f.why, ...(f.unknown && { unknown: true }) }))
-  const stdout = json ? JSON.stringify({ ts: d.ts, permalink: d.permalink, reused: d.reused, files, files_known: d.files_known, failed })
-    : `${d.reused ? 'already posted (its text not posted again)' : 'posted'}: ${d.permalink}${files.length ? ` with ${files.map(f => f.unknown ? `${f.name} (no clear answer from Slack)` : f.id ? `${f.name} ${f.id}` : f.name).join(', ')}` : ''}`
-  const lines: string[] = []
-  for (const f of d.failed) {
-    lines.push(f.unknown ? `${f.name} may have attached (no clear answer from Slack: ${f.why}): check the thread; it is not sent again under this key`
-      : /files:write|missing_scope/.test(f.why) ? `${f.name} did not attach: ${f.why}. Add the files:write bot scope to the app and reinstall it, then retry with the same --key`
-      : `${f.name} did not attach: ${f.why}. Retry with the same --key: only the files that did not go are sent`)
-  }
-  if (askedFiles && !d.files_known) lines.push('no files were sent: the post was found by its key in the thread, so which of its files went is not known')
-  return { stdout, stderr: lines.map(l => `error: ${l}`).join('\n'), code: d.failed.length ? POST_FILES_FAILED_EXIT : 0 }
+  const stdout = json ? JSON.stringify({ ts: d.ts, permalink: d.permalink, reused: d.reused, files: d.files, unknown: d.unknown, failed: d.failed, files_known: d.files_known, text_known: d.text_known })
+    : `${d.reused ? 'already posted (its text not posted again)' : 'posted'}: ${d.permalink}${d.files.length ? ` with ${d.files.map(f => f.id ? `${f.name} ${f.id}` : f.name).join(', ')}` : ''}`
+  const lines = d.failed.map(f => `error: ${f.name} did not attach: ${f.why}. ` + (/files:write|missing_scope/.test(f.why)
+    ? 'Add the files:write bot scope to the app and reinstall it, then retry with the same --key'
+    : 'Retry with the same --key: only the files that did not go are sent'))
+  for (const f of d.unknown) lines.push(`note: ${f.name} may have attached (no clear answer from Slack${f.why ? `: ${f.why}` : ''}): check the thread; it is not sent again under this key`)
+  if (askedFiles && !d.files_known) lines.push('note: no files were sent: which of its files went is not known (the post was found by its key in the thread, or stored before hydra kept its files)')
+  if (!d.text_known) lines.push('note: whether all of its text landed is not known (the post was found by its key in the thread, or stored before hydra kept that): check the thread')
+  return { stdout, stderr: lines.join('\n'), code: d.failed.length ? POST_FILES_FAILED : 0 }
 }

@@ -32,3 +32,6 @@ export function deliverWord(exit: number, error?: string): DeliverWord {
   if (exit === 5 && error?.startsWith(STUCK_PREFIX)) return 'failed'
   return (DELIVER_WORD as Record<number, DeliverWord>)[exit] ?? 'failed'
 }
+
+/** `hydra post`: the text is posted (or was already) but a file did not attach, and a retry with the key sends it. What went is still printed (with --json, `failed` names the rest). */
+export const POST_FILES_FAILED = 2

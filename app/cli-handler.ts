@@ -259,7 +259,8 @@ function handleHealth(req: CLIRequestFor<'health'>): CLIResponse {
   return respond(req, true, {
     sessions: { total: sessions.length, connected, disconnected },
     tmux: tmuxServerState(),
-    idempotency: { active: listIdempotencyEntries().length },
+    // Keys still guarding a spawn or a delivery: a keyed Slack post's record is kept 30 days and is not one.
+    idempotency: { active: listIdempotencyEntries().filter(e => !e.posted).length },
     ...loopHealth(),
     ...(refused.length ? { refusedLaunches: refused } : {}),
     ...(macosGate ? { macosGate } : {}),

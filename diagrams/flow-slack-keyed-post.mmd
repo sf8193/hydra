@@ -1,10 +1,10 @@
 %% A Slack post with an idempotency key lands once per key and thread. Two ways in: a session's reply with
-%% idempotency_key (held to its own conversation first), and the operator's `hydra post` (operator's shell only).
+%% idempotency_key (held to its own conversation first), and the operator's `hydra post` (operator's shell only, a cooperative gate).
 %% Both go through postKeyed in connectors/slack/reply-once.ts: one store, one metadata stamp, one queue per key.
-%% A top-level post (no thread) is stored but never searched for in Slack. Files go after the text, matched by name,
-%% each stored with its Slack id as it lands (or as unknown when Slack gave no clear answer); a repeat sends only
-%% the ones not stored, and none when the post was found by its metadata. A post whose text stopped partway is
-%% refused on a repeat. "caller" is runtime.ts for a reply and operator-post.ts for hydra post: each result goes back to it.
+%% A top-level post (no thread) is stored but never searched for in Slack. The entry is stored `partial` when the first part
+%% lands, and `completed` once the last has; one found in Slack has no files, so neither its files nor its text is known. Files go after all of the text, matched by name, each stored with its Slack id as it
+%% lands (or as unknown when Slack gave no clear answer); a repeat sends only the ones not stored, and none when its files are
+%% not known. "caller" is runtime.ts for a reply and operator-post.ts for hydra post: each result goes back to it.
 
 sequenceDiagram
     participant s as session (reply tool)
@@ -20,41 +20,41 @@ sequenceDiagram
         s->>disp: executeTool reply
         Note over disp: a Discord chat_id with a key: refused
         disp->>caller: replyInConversation(…, key)
-        Note over caller: assertOwnConversation, files checked (one name each), thread picked
+        Note over caller: assertOwnConversation first, then checkUploads, thread picked
     else hydra post --as app:<id> --to slack:C:ts --key --text-file [--file]…
         cli->>ch: post {as, to, key, text, files}
-        Note over ch: cliCaller must be the operator (a cooperative gate)
+        Note over ch: cliCaller must be the operator
         ch->>caller: operatorPost
-        Note over caller: declared app, --to a thread, files checked (one name each), link known
+        Note over caller: declared app, --to a thread, checkUploads, link known
     end
-    caller->>once: keyedReply / postKeyed
-    Note over once: the same key waits for the one before it
+    caller->>once: keyedReply / postKeyed, with replyFiles (how its files are sent)
+    Note over once: two files with one name: refused, nothing posted. The same key waits for the one before it
     once->>store: postedReply(key)
-    alt stored, stopped partway
-        once-->>caller: refused: nothing posted, where its start is
+    alt stored, partial
+        once-->>caller: refused: nothing posted again, no files sent, where its start is
     else stored
-        once->>li: upload the files not stored with it (if any)
-        once->>store: updatePostedReply (each file, owner and 30 days kept)
-        once-->>caller: reused: the first post's ts, link and files
+        once->>li: replyFiles: upload the files not stored with it (none when its files are not known)
+        once->>store: addPostedFile (each, as Slack takes it, owner and 30 days kept)
+        once-->>caller: reused: the first post's link, its files, and the files sent now
     else not stored, in a thread: read it as the bot
-        once->>li: api.replies (include_all_metadata, at most 5 pages)
+        once->>li: api.replies (botOnly, include_all_metadata, at most 5 pages)
         alt hydra_idem {key} found
-            once->>store: recordPostedReply (files not known)
+            once->>store: recordPostedReply (completed, no files: its text and files not known)
             once-->>caller: reused, no files sent
-        else read failed, past 5 pages, or not connected
+        else read failed (not in the channel: invite the bot), past 5 pages, or not connected
             once-->>caller: refused, nothing posted
+        else not found: post
+            once->>caller: post(landed)
+            caller->>li: postParts → first part with hydra_idem {key}
+            caller->>once: landed(ts)
+            once->>store: recordPostedReply (partial, no files yet, 30 days)
+            Note over caller: the other parts. One that fails leaves it not complete, and no files are sent
+            once->>store: completePostedReply (status completed)
+            once->>li: replyFiles: upload each file into the thread
+            once->>store: addPostedFile (each, as Slack takes it, an unclear one as unknown)
+            once-->>caller: posted, with its link, its files, and the files that failed
         end
-    else not found (or top-level): post
-        once->>caller: post(landed)
-        caller->>li: postParts → post(first part with hydra_idem {key})
-        li-->>caller: ts
-        caller->>once: landed(ts)
-        once->>store: recordPostedReply (partial, 30 days)
-        Note over caller: rest of the parts (one that fails leaves the entry partial)
-        once->>store: updatePostedReply (text done)
-        once->>li: upload each file into the thread
-        li-->>once: shared(file, Slack id)
-        once->>store: updatePostedReply (file added, unclear ones as unknown)
-        once-->>caller: posted, with its link, files, and the files that failed
+    else top-level (no thread): post as above, never searched for
+        once->>caller: post(landed), then the files
     end
-    Note over cli: hydra post prints the JSON whenever the text is there, a failed file exits 2
+    Note over cli: hydra post prints the post whenever its text is there. A failed file exits 2 (POST_FILES_FAILED)

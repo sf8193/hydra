@@ -683,7 +683,7 @@ export const keyedDeps: KeyedDeps = { api: app => slackRuntimeDeps.api(app), wor
  * `reply` with a conversation id as its chat_id: the specialist answers a Slack conversation. Hydra posts the text
  * as given, and only into a conversation bound to the caller's specialist (with `replyTo`, in a DM, into the thread of that message, bound to the caller): a reply goes back where its question came from. A thread
  * bound to a session's own thread is that session's to answer when it is a plain session (assertOwnConversation); when the bot isn't in its channel,
- * the answer goes to the operator's DM with a link, as main's does. With `key`, it is posted once per key and thread (reply-once.ts): a repeat posts nothing and returns the first post's link.
+ * the answer goes to the operator's DM with a link, as main's does. With `key`, it is posted once per key and thread (reply-once.ts): a repeat posts nothing and returns the first post's link; a keyed thread reply never goes to the DM (its thread is read as the bot first, and a bot not in the channel is refused: invite it).
  */
 export async function replyInConversation(callerSessionId: string | undefined, conversation: unknown, text: string, files: string[] = [], replyTo?: string, key?: string): Promise<string> {
   if (!text.trim()) throw new Error('nothing to post: the text is empty')

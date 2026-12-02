@@ -1036,7 +1036,7 @@ export function boltApp(tokens: { app: string; bot: string; user?: string }): Sl
       return r.user?.profile?.display_name || r.user?.real_name || r.user?.name || undefined
     },
     api: {
-      history: async a => page(await client.conversations.history({ token: tokens.bot, channel: a.channel, oldest: a.oldest, limit: 200, include_all_metadata: true, ...(a.cursor && { cursor: a.cursor }) }).catch(e => { throw explainSlackError(e) })),
+      history: async a => page(await client.conversations.history({ token: tokens.bot, channel: a.channel, oldest: a.oldest, limit: 200, ...(a.cursor && { cursor: a.cursor }) }).catch(e => { throw explainSlackError(e) })),
       dms: async () => {
         const out: { channel: string; user?: string }[] = []
         let cursor: string | undefined

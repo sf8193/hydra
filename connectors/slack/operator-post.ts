@@ -25,5 +25,12 @@ export async function operatorPost(as: string, to: string, key: string, text: st
     postParts(app, c.channel, c.threadTs, text, to, false, () => true, landed, key), replyFiles(uploads, app, () => true, false))
   // A post that returned landed its first part (postParts throws otherwise); its link is known, as the workspace address was checked above.
   const p = r.posted!
-  return { ts: p.ts, permalink: postedAt(p), reused: r.reused, files: p.files ?? [], files_known: !!p.files, failed: r.sent?.failed ?? [] }
+  const now = r.sent?.failed ?? []
+  return {
+    ts: p.ts, permalink: postedAt(p), reused: r.reused,
+    files: (p.files ?? []).filter(f => !f.unknown).map(f => ({ name: f.name, ...(f.id && { id: f.id }) })),
+    unknown: (p.files ?? []).filter(f => f.unknown).map(f => { const why = now.find(n => n.name === f.name)?.why; return { name: f.name, ...(why && { why }) } }),
+    failed: now.filter(f => !f.unknown).map(f => ({ name: f.name, why: f.why })),
+    files_known: !!p.files, text_known: !r.reused || r.text === 'complete',
+  }
 }
