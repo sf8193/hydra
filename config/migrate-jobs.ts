@@ -32,7 +32,7 @@ export type ScheduleTable = {
 }
 
 export type SpecialistTable = {
-  workdir: string; home_place: string; sessions: 'per-conversation'; idle: string; kickoff?: string; kickoff_file?: string; model?: string
+  workdir: string; home_place?: string; sessions: 'per-conversation'; idle: string; kickoff?: string; kickoff_file?: string; model?: string
 }
 
 export type JobsMigration = {
@@ -103,7 +103,7 @@ export function migrateJobs(text: string, opts: JobsMigrationOpts): JobsMigratio
       const kickoff = r.kickoff !== undefined || r.kickoffFile !== undefined
       out.specialists[j.name] = {
         workdir,
-        home_place: r.channel,
+        ...(r.channel !== undefined && { home_place: r.channel }),
         sessions: 'per-conversation',
         idle: r.idle ?? SPAWN_IDLE,
         ...(r.kickoff !== undefined && { kickoff: r.kickoff }),
