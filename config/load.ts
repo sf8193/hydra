@@ -5,9 +5,10 @@
 import { isAbsolute, join, resolve } from 'path'
 import { EVENTS_KEEP_DAYS_MAX } from '../shared/events.js'
 import { isZone, parseCron } from '../shared/cron-local.js'
-import { DEFAULT_IDLE_TTL_MS, DISCORD_GATEWAY_TOKEN_ENV, engineOfModel, parseIdleTtl, SLACK_GATEWAY_TOKEN_ENVS } from '../shared/constants.js'
+import { DISCORD_GATEWAY_TOKEN_ENV, engineOfModel, parseIdleTtl, SLACK_GATEWAY_TOKEN_ENVS } from '../shared/constants.js'
 import { ENV_NAME_RE, tokenVarRefusal } from '../shared/spawn-env.js'
 import { offLimitRoots, workdirRestrictionIssues } from './restricted-workdir.js'
+import { readSpawn } from './schedule-spawn.js'
 import { ALLOW_UNPROVEN_MACOS, macosGateIssue, sandboxIssues, unquotablePath } from './server-sandbox.js'
 import { ENGINES, ENGINE_PROFILES, engineLabel, engineLimitsAccess } from '../shared/engines/index.js'
 import { CAN_ONLY_WRITE_TO_VALUES, KNOWN_BUILTIN_TOOLS, browserDownloadDir, browserProfileDir, browserProfileProblem, browserProfilesOverlap, canonicalFolder, confinementWarning, hasPlaceholder, managedMcpNameClashes, readDenyRoots, unknownPlaceholders, unreadableWorkdir } from './write-confinement.js'
@@ -882,21 +883,8 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
     const target = targetRaw === undefined ? undefined : targetOf(targetRaw, `${path}.target`, 'schedule')
     const message = t.message === '' ? '' : str(t, 'message', path) ?? ''
     const check = str(t, 'check', path)
-    const spawnT = table(t.spawn, `${path}.spawn`)
-    let spawn: Schedule['spawn']
-    if (spawnT) {
-      unknownKeys(spawnT, ['model', 'idle'], `${path}.spawn`)
-      if (t.target !== undefined) error(`${path}.spawn`, 'a schedule has a target or a spawn, not both')
-      if (message === '') error(`${path}.message`, 'a spawn schedule needs a message: it is the session\'s first words')
-      const idleRaw = str(spawnT, 'idle', `${path}.spawn`)
-      const idleMs = idleRaw === undefined ? DEFAULT_IDLE_TTL_MS : checkIdle(idleRaw, `${path}.spawn.idle`)
-      const model = str(spawnT, 'model', `${path}.spawn`)
-      if (idleMs !== undefined) spawn = { ...(model !== undefined && { model }), idleMs }
-    }
     // No `target` and no `spawn`: a sensor. It sends nothing, so it needs a check and takes no message.
-    const sensor = t.target === undefined && t.spawn === undefined
-    if (sensor && check === undefined) error(`${path}.target`, 'is required unless there is a check (a sensor): specialist:<name>, main, or a spawn = { … } table')
-    if (sensor && message !== '') error(`${path}.message`, 'a schedule with no target sends nothing, so it takes no message')
+    if (t.target === undefined && t.spawn === undefined) { if (check === undefined) error(`${path}.target`, 'is required unless there is a check (a sensor): specialist:<name>, main, or a spawn = { … } table'); if (message !== '') error(`${path}.message`, 'a schedule with no target sends nothing, so it takes no message') }
     const workdirRaw = str(t, 'workdir', path)
     const workdir = workdirRaw === undefined ? undefined : expand(workdirRaw)
     if (workdir !== undefined && !isAbsolute(workdir)) error(`${path}.workdir`, `"${workdirRaw}" must be an absolute path or start with ~`)
@@ -919,8 +907,7 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
       id, cron: cron ?? '', message, runner,
       ...(paused && { paused: true as const }),
       ...(timezone !== undefined && { timezone }),
-      ...(target !== undefined && { target }),
-      ...(spawn && { spawn }),
+      ...(target !== undefined && { target }), ...(t.spawn !== undefined && { spawn: readSpawn(t, path, message, error) }),
       ...(needs?.length && { needs: [...new Set(needs)] as Need[] }),
       ...(alertAfterMs !== undefined && { alertAfterMs }),
       ...(check !== undefined && { check }),
