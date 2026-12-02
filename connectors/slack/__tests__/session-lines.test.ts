@@ -153,7 +153,7 @@ describe('📤: a reply into a Slack conversation, shown in the replying session
     setSpecialistThread('desk', '1552619225032425999')
     getConversationTable().bind(ELSEWHERE, '5000.000001', 'desk', 'cli')
     const said = await replyInConversation('ln-desk', `slack:${ELSEWHERE}:5000.000001`, 'hello')
-    expect(said).toBe(`posted 1 message to slack:${ELSEWHERE}:5000.000001`)
+    expect(said).toBe(`posted 1 message to slack:${ELSEWHERE}:5000.000001; its link: https://x.slack.com/archives/${ELSEWHERE}/p1000001?thread_ts=5000.000001`)
     await settle()
     registry.delete('ln-desk')
     expect(shown).toEqual([])
@@ -167,7 +167,7 @@ describe('📤: a reply into a Slack conversation, shown in the replying session
 
   test('a line that cannot be posted never fails the reply', async () => {
     ;(gateway as any).send = async () => { throw new Error('thread archived') }
-    expect(await replyInConversation('ln-mine', CONV, 'hi')).toBe(`posted 1 message to ${CONV}`)
+    expect(await replyInConversation('ln-mine', CONV, 'hi')).toBe(`posted 1 message to ${CONV}; its link: https://x.slack.com/archives/C0ELSE/p1000001?thread_ts=1000.000001`)
     await settle()
   })
 

@@ -21,6 +21,7 @@ export type ToolArgsMap = {
     chat_id: string
     message_id: string
     emoji: string
+    remove?: boolean
   }
   edit_message: {
     chat_id?: string
@@ -184,6 +185,7 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
     chat_id: { kind: 'string', required: true },
     message_id: { kind: 'string', required: true },
     emoji: { kind: 'string', required: true },
+    remove: 'boolean',
   },
   edit_message: {
     chat_id: 'string',

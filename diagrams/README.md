@@ -111,6 +111,7 @@ A bold name in these pictures is one of the [core abstractions](../docs/concepts
 |---------|--------------|
 | `flow-tool-scoping` | **Three-tier tool model** + runtime `tools/list_changed` re-push. Why `advance` appears and disappears between protocol phases. |
 | `flow-bridge-lifecycle` | Bridge registration, tool delivery, disconnect handling, reconnect, death detection |
+| `flow-react-in-conversation` | `react` (add, or `remove`): a Slack conversation's message through the app that heard it, held to reply's rule (one read, one reaction); any other through the gateway |
 
 ### Structural
 | Diagram | What it shows |

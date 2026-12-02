@@ -19,7 +19,7 @@ export const SLACK_APP_NEEDS = {
     dmCatchUp: { option: 'catching up DMs opened while disconnected', any: ['im:read'] },
     groupDms: { option: 'group dms (slack:group-dm:…)', any: ['mpim:history'] },
     files: { option: 'files', any: ['files:read'] },
-    reactions: { option: 'ack and 🚫 reactions', any: ['reactions:write'] },
+    reactions: { option: 'ack and 🚫 reactions, and the react tool', any: ['reactions:write'] },
     reactionsRead: { option: 'reactions (a place with reactions on)', any: ['reactions:read'] },
     replies: { option: 'replies', any: ['chat:write'] },
     replyFiles: { option: 'reply attachments', any: ['files:write'] },

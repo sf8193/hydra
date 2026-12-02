@@ -14,7 +14,7 @@ import { SLACK_APP_NEEDS, NO_SLACK_APP, appKey, appName, appSuffix, type Apps, t
 import { ConnectedApps } from './apps.js'
 import { timed } from '../../shared/loop-watch.js'
 import { awakeSince, suspendedSince, describeCause, type ResumeDetector } from '../../shared/resume.js'
-import { buildSocketApp, messageBody, parseAuth, unfurlFields } from '../../shared/slack-client.js'
+import { buildSocketApp, messageBody, parseAuth, setReaction, unfurlFields } from '../../shared/slack-client.js'
 
 /**
  * The Slack connector for one app: one Socket Mode connection that feeds `message` events to the watcher, and the catch-up pass
@@ -145,8 +145,8 @@ export type SlackAppLike = {
   remove?(channel: string, ts: string, as: Writer): Promise<void>
   /** The operator's own user id (auth.test with the user token); undefined with no user token. */
   operatorUserId?(): Promise<string | undefined>
-  /** Reactions (the ack, and 🚫). */
-  react(channel: string, ts: string, name: string): Promise<void>
+  /** Reactions (the ack, and 🚫, and a specialist's own), added or with `remove` taken off. */
+  react(channel: string, ts: string, name: string, remove?: boolean): Promise<void>
   /** A file's bytes, to `dest` at mode 0600 (its directory 0700). Throws past `maxBytes`. */
   download(url: string, dest: string, maxBytes: number): Promise<void>
   /** Shares checked files into a channel (in a thread when `threadTs` is given), as the bot. Absent: not offered. */
@@ -654,7 +654,7 @@ export class SlackListener {
       this.alertMissingScopes(missing.filter(n => !implicit.includes(n.option)))
     }
     this.w.setNameResolver(id => app.userName(id))
-    this.w.setSlackActions({ react: (c, ts, name) => app.react(c, ts, name), download: (url, dest, max) => app.download(url, dest, max) })
+    this.w.setSlackActions({ react: (c, ts, name, remove) => app.react(c, ts, name, remove), download: (url, dest, max) => app.download(url, dest, max) })
     this.sup!.touch()
   }
 
@@ -1023,7 +1023,7 @@ export function boltApp(tokens: { app: string; bot: string; user?: string }): Sl
       // Kept once known; a failed read is asked again next time.
       return operator ? operatorId ??= operator.auth.test().then(r => r.user_id, e => { operatorId = undefined; throw explainSlackError(e) }) : Promise.resolve(undefined)
     },
-    react: async (channel, ts, name) => { await client.reactions.add({ token: tokens.bot, channel, timestamp: ts, name }) },
+    react: (channel, ts, name, remove) => setReaction(client, tokens.bot, channel, ts, name, remove),
     post: async (channel, threadTs, text, opts) => {
       const r = await poster.chat.postMessage(postPayload(channel, threadTs, text, opts)).catch(e => { throw explainSlackError(e) })
       if (!r.ts) throw new Error('Slack accepted the message but returned no ts')

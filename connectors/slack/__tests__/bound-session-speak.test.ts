@@ -69,7 +69,7 @@ describe("reply in a thread bound to a session's own thread", () => {
   test('the plain session it is bound to posts there, as the bot of the app the conversation names', async () => {
     session('sw-mine', MINE)
     getConversationTable().bind(ELSEWHERE, TS, MINE, 'cli', 'sales')
-    expect(await replyInConversation('sw-mine', SALES_CONV, 'on it')).toBe(`posted 1 message to ${SALES_CONV}`)
+    expect(await replyInConversation('sw-mine', SALES_CONV, 'on it')).toBe(`posted 1 message to ${SALES_CONV}; its link: https://x.slack.com/archives/C0ELSE/p1000001?thread_ts=1000.000001`)
     expect(posts).toEqual([`sales|${ELSEWHERE}|${TS}|on it`])
   })
 
@@ -77,7 +77,7 @@ describe("reply in a thread bound to a session's own thread", () => {
     session('sw-mine', MINE)
     getConversationTable().bind(ELSEWHERE, TS, MINE, 'cli')
     const out = await executeTool('reply', { chat_id: CONV, text: 'looking' }, 'sw-mine')
-    expect(out.content[0].text).toBe(`posted 1 message to ${CONV}`)
+    expect(out.content[0].text).toBe(`posted 1 message to ${CONV}; its link: https://x.slack.com/archives/C0ELSE/p1000001?thread_ts=1000.000001`)
     expect(posts).toEqual([`default|${ELSEWHERE}|${TS}|looking`])
   })
 
@@ -87,7 +87,7 @@ describe("reply in a thread bound to a session's own thread", () => {
     const bound = await bindConversation({ threadId: MINE }, CONV)
     expect(bound).toContain('is bound to this session')
     expect(bound).toContain('Answer in it with reply')
-    expect(await replyInConversation('sw-mine', CONV, 'hi')).toBe(`posted 1 message to ${CONV}`)
+    expect(await replyInConversation('sw-mine', CONV, 'hi')).toBe(`posted 1 message to ${CONV}; its link: https://x.slack.com/archives/C0ELSE/p1000001?thread_ts=1000.000001`)
   })
 
   test('no one else posts there: main, another session, a specialist, a guest in that session\'s thread, or a caller with no record', async () => {

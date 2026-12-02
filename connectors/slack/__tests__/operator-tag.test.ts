@@ -229,7 +229,7 @@ describe("main's answer, and the bind's notice: in the thread where the bot is a
 
   test('where the bot is a member, main\'s answer goes in the thread', async () => {
     slack(new Set([ELSEWHERE]))
-    expect(await replyInConversation('main', CONV, 'on it')).toBe(`posted 1 message to ${CONV}`)
+    expect(await replyInConversation('main', CONV, 'on it')).toBe(`posted 1 message to ${CONV}; its link: https://x.slack.com/archives/C0ELSE/p1000001?thread_ts=1000.000001`)
     expect(posts).toEqual([`${ELSEWHERE}|1000.000001|on it`])
   })
 

@@ -209,6 +209,8 @@ export class ConversationTable {
   setNameResolver(fn: ConversationDeps['resolveName'], app?: string): void { this.delivery.setResolver(app, fn) }
   /** Supplied once an app's listener is connected: file downloads and the ack reaction, through that app. */
   setSlackActions(actions: SlackActions | undefined, app?: string): void { if (actions) this.actions.set(appOfEntry({ app }), actions); else this.actions.delete(appOfEntry({ app })) }
+  /** One app's connection's actions, while it is connected (a specialist's `react` goes through them). */
+  slackActions(app?: string): SlackActions | undefined { return this.actions.get(appOfEntry({ app })) }
   /** One app's side of the watcher: the same calls with the app filled in, which is what its listener and its catch-up pass use. */
   forApp(app: string): AppConversations { return new AppConversations(this, app) }
 

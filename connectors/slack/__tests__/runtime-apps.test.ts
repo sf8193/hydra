@@ -84,8 +84,8 @@ describe('replies leave through the app that heard the conversation', () => {
   test('a conversation of app sales posts with sales’s client, and one of `default` with `default`’s', async () => {
     getConversationTable().bind('C1', '5.000001', DEALS, 'tool', 'sales')
     getConversationTable().bind('C1', '6.000001', CRM, 'tool')
-    expect(await replyInConversation('deals-session', 'slack:sales:C1:5.000001', 'a quote')).toBe('posted 1 message to slack:sales:C1:5.000001')
-    expect(await replyInConversation('crm-session', 'slack:C1:6.000001', 'a call')).toBe('posted 1 message to slack:C1:6.000001')
+    expect(await replyInConversation('deals-session', 'slack:sales:C1:5.000001', 'a quote')).toBe('posted 1 message to slack:sales:C1:5.000001; its link: https://x.slack.com/archives/C1/p77000001?thread_ts=5.000001')
+    expect(await replyInConversation('crm-session', 'slack:C1:6.000001', 'a call')).toBe('posted 1 message to slack:C1:6.000001; its link: https://x.slack.com/archives/C1/p77000001?thread_ts=6.000001')
     expect(posts).toEqual([
       { channel: 'C1', thread: '5.000001', text: 'a quote', app: 'sales' },
       { channel: 'C1', thread: '6.000001', text: 'a call', app: 'default' },
