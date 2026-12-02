@@ -74,8 +74,12 @@ describe('SESSION_CATALOG', () => {
     expect([...RESERVED_SESSION_NAMES]).toEqual(ORIGINAL_32)
   })
 
+  // spark and shark: spark is an original name the operator keeps. This list only shrinks.
+  const KNOWN_ONE_APART = ['spark/shark']
+
   test('no two names are one letter apart', () => {
-    expect(SESSION_NAMES.flatMap((a, i) => SESSION_NAMES.slice(i + 1).filter(b => oneApart(a, b)).map(b => `${a}/${b}`))).toEqual([])
+    expect(SESSION_NAMES.flatMap((a, i) => SESSION_NAMES.slice(i + 1).filter(b => oneApart(a, b)).map(b => `${a}/${b}`)))
+      .toEqual(KNOWN_ONE_APART)
   })
 
   test('names are unique, 3 to 6 lowercase letters, and none is a prefix of another', () => {
@@ -103,10 +107,13 @@ describe('SESSION_CATALOG', () => {
     expect(dupes).toEqual([])
   })
 
+  // Original names the operator keeps although their emoji double as a mark (he chose to overload them). This list only shrinks.
+  const KNOWN_MARK_OVERLAP = ['spark ⚡', 'nova 💥', 'ember 🔥']
+
   test('no emoji is one of hydra\'s marks', () => {
     const code = markCode()
     expect(code).toContain('🔹')  // the scan reads the fallback's file
-    expect(SESSION_CATALOG.filter(s => code.includes(bare(s.emoji))).map(s => `${s.name} ${s.emoji}`)).toEqual([])
+    expect(SESSION_CATALOG.filter(s => code.includes(bare(s.emoji))).map(s => `${s.name} ${s.emoji}`)).toEqual(KNOWN_MARK_OVERLAP)
   })
 })
 
