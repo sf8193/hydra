@@ -32,7 +32,7 @@ export type ScheduleTable = {
 }
 
 export type SpecialistTable = {
-  workdir: string; home_place?: string; sessions: 'per-conversation'; idle: string; kickoff?: string; kickoff_file?: string; model?: string
+  workdir: string; home_place: string; sessions: 'per-conversation'; idle: string; kickoff?: string; kickoff_file?: string; model?: string
 }
 
 export type JobsMigration = {
@@ -103,7 +103,7 @@ export function migrateJobs(text: string, opts: JobsMigrationOpts): JobsMigratio
       const kickoff = r.kickoff !== undefined || r.kickoffFile !== undefined
       out.specialists[j.name] = {
         workdir,
-        ...(r.channel !== undefined && { home_place: r.channel }),
+        home_place: r.channel!,   // jobs.toml's loader refuses a spawn with no channel (shared/jobs.ts parseJobs); only a hydra.toml schedule has none
         sessions: 'per-conversation',
         idle: r.idle ?? SPAWN_IDLE,
         ...(r.kickoff !== undefined && { kickoff: r.kickoff }),
