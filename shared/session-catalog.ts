@@ -26,7 +26,6 @@ export const SESSION_CATALOG: Array<{ name: string; emoji: string }> = [
   { name: 'tide',  emoji: '🌙' },
   { name: 'vale',  emoji: '🏞️' },
   { name: 'wren',  emoji: '🐦' },
-  { name: 'crisp', emoji: '❄️' },
   { name: 'maple', emoji: '🍁' },
   { name: 'acorn', emoji: '🌰' },
   { name: 'rose',  emoji: '🌹' },
