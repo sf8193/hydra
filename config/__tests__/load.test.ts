@@ -275,10 +275,11 @@ addresses = ["github:alice"]
     const { config } = ok(`${BASE}\n[schedules.once]\ncron = "@daily"\nmessage = "Do it. Post [done] when finished."\nspawn = { idle = "5m", model = "sonnet" }\n`)
     expect(config.schedules.once.spawn).toEqual({ model: 'sonnet', idleMs: 5 * 60_000 })
     expect(ok(`${BASE}\n[schedules.once]\ncron = "@daily"\nmessage = "x"\nspawn = {}\n`).config.schedules.once.spawn).toEqual({ idleMs: 30 * 60_000 })
-    expect(errorsOf(`${BASE}\n[schedules.a]\ncron = "@daily"\ntarget = "main"\nmessage = "x"\nspawn = {}\n[schedules.b]\ncron = "@daily"\nspawn = {}\n[schedules.c]\ncron = "@daily"\nmessage = "x"\nspawn = { idle = "soon" }\n`)).toEqual([
+    expect(errorsOf(`${BASE}\n[schedules.a]\ncron = "@daily"\ntarget = "main"\nmessage = "x"\nspawn = {}\n[schedules.b]\ncron = "@daily"\nspawn = {}\n[schedules.c]\ncron = "@daily"\nmessage = "x"\nspawn = { idle = "soon" }\n[schedules.d]\ncron = "@daily"\nmessage = "x"\nspawn = { channel = "x" }\n`)).toEqual([
       'schedules.a.spawn: a schedule has a target or a spawn, not both',
       "schedules.b.message: a spawn schedule needs a message: it is the session's first words",
       'schedules.c.spawn.idle: "soon" must be a duration like 90m, 12h or 4d, at most 7d',
+      'schedules.d.spawn.channel: unknown key "channel"',
     ])
   })
 

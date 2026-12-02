@@ -11,7 +11,7 @@ export function readSpawn(t: Record<string, unknown>, path: string, message: str
   if (typeof sp !== 'object' || sp === null || Array.isArray(sp)) return report(`${path}.spawn`, 'must be a table: spawn = { idle = "5m", model = "sonnet" }'), undefined
   const here = `${path}.spawn`
   const t2 = sp as Record<string, unknown>
-  for (const k of Object.keys(t2)) if (k !== 'idle' && k !== 'model') report(here, `unknown key "${k}" (known: idle, model)`)
+  for (const k of Object.keys(t2)) if (k !== 'idle' && k !== 'model') report(`${here}.${k}`, `unknown key "${k}"`)
   if (t.target !== undefined) report(here, 'a schedule has a target or a spawn, not both')
   if (message === '') report(`${path}.message`, 'a spawn schedule needs a message: it is the session\'s first words')
   if (t2.model !== undefined && typeof t2.model !== 'string') report(`${here}.model`, 'must be a string')
