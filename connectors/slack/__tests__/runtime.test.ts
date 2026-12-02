@@ -11,10 +11,10 @@ import {
   getConversationTable, TOOL_BIND_MAX, bindConversation, unbindConversation, formatConversations, formatConversationsFor, operatorBind, slackConversationHealth, slackRuntimeDeps, placeFileFor, parseConversation, replyInConversation, targetFor, startConversationTable, stopConversationTable,
 } from '../runtime.js'
 import { heldBySession } from '../watch.js'
-import type { UploadResult } from '../files.js'
+import { NOT_CONFIRMED_HOLD_MS, type OneMessage } from '../post-once.js'
 import { slackTokens } from '../connections.js'
 import { readEvents } from '../../../cli/events.js'
-import { listIdempotencyEntries, clearIdempotency, recordPostedReply } from '../../../infra/idempotency.js'
+
 import { sessionCapabilities, isSpecialistOccupant, isToolAllowed, advertiseTools } from '../../../sessions/tool-surface.js'
 import { emit } from '../../../infra/event-bus.js'
 import { transport } from '../../../sessions/bridge-transport.js'
@@ -574,7 +574,7 @@ describe('replies: posted only into the conversation they answer', () => {
       writeFileSync(pdf, '%PDF')
       slackRuntimeDeps.post = async () => '300.000001'
       let into = ''
-      slackRuntimeDeps.upload = async (channel, thread, files) => { into = `${channel}|${thread}|${files.map(f => f.name)}`; return { shared: [{ name: 'weekly.pdf', id: 'F1' }], failed: [] } }
+      slackRuntimeDeps.upload = async (channel, thread, files) => { into = `${channel}|${thread}|${files.map(f => f.name)}`; return { uploaded: [{ name: 'weekly.pdf', id: 'F1' }], failed: [] } }
       expect(await replyInConversation('r-food', 'slack:C7', 'the weekly report', [pdf])).toBe(`posted to ${FOOD}'s home_place (slack:C7); replies in its thread come back to ${FOOD}; attached 1 file (weekly.pdf F1); its link: https://x.slack.com/archives/C7/p300000001`)
       expect(into).toBe('C7|300.000001|weekly.pdf')
     } finally { rmSync(dir, { recursive: true, force: true }) }
@@ -665,7 +665,7 @@ describe('replies: posted only into the conversation they answer', () => {
       const order: string[] = []
       const realPostNow = slackRuntimeDeps.post
       slackRuntimeDeps.post = async (...a) => { order.push('text'); return realPostNow(...a) }
-      slackRuntimeDeps.upload = async (channel, thread, files) => { order.push(`files ${channel}|${thread}|${files.map(f => f.name).join(',')}`); return { shared: [{ name: 'report.pdf', id: 'F1' }], failed: [{ name: 'chart.png', why: 'An API error occurred: missing_scope (the app needs the files:write bot scope)', unknown: false }] } }
+      slackRuntimeDeps.upload = async (channel, thread, files) => { order.push(`files ${channel}|${thread}|${files.map(f => f.name).join(',')}`); return { uploaded: [{ name: 'report.pdf', id: 'F1' }], failed: [{ name: 'chart.png', why: 'An API error occurred: missing_scope (the app needs the files:write bot scope)', unknown: false }] } }
       expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'see files', [pdf, png])).toBe('posted 1 message to slack:C1:9.000001; attached 1 file (report.pdf F1); chart.png did not attach: An API error occurred: missing_scope (the app needs the files:write bot scope); its link: https://x.slack.com/archives/C1/p1000001?thread_ts=9.000001')
       expect(order).toEqual(['text', 'files C1|9.000001|report.pdf,chart.png'])
       // Slack down for the files: the text still stands, and the result says so in one line.
@@ -693,7 +693,7 @@ describe('replies: posted only into the conversation they answer', () => {
       writeFileSync(pdf, '%PDF')
       slackRuntimeDeps.post = async () => { getConversationTable().bind('C1', '14.000001', OPS); return '1.000001' }
       let uploaded = false
-      slackRuntimeDeps.upload = async () => { uploaded = true; return { shared: [{ name: 'report.pdf' }], failed: [] } }
+      slackRuntimeDeps.upload = async () => { uploaded = true; return { uploaded: [{ name: 'report.pdf' }], failed: [] } }
       expect(await replyInConversation('r-food', 'slack:C1:14.000001', 'here', [pdf])).toBe('posted 1 message to slack:C1:14.000001; report.pdf did not attach: it is no longer yours to answer; its link: https://x.slack.com/archives/C1/p1000001?thread_ts=14.000001')
       expect(uploaded).toBe(false)
     } finally { rmSync(dir, { recursive: true, force: true }) }
@@ -1125,7 +1125,7 @@ describe('reply_to answers in the thread of one message', () => {
       writeFileSync(pdf, '%PDF')
       fakePost()
       const into: string[] = []
-      slackRuntimeDeps.upload = async (channel, thread, files) => { into.push(`${channel}|${thread ?? '-'}|${files.map(f => f.name)}`); return { shared: [{ name: 'a.pdf' }], failed: [] } }
+      slackRuntimeDeps.upload = async (channel, thread, files) => { into.push(`${channel}|${thread ?? '-'}|${files.map(f => f.name)}`); return { uploaded: [{ name: 'a.pdf' }], failed: [] } }
       getConversationTable().bind('D0OP', '0.000000', 'main')
       expect(await replyInConversation('main', DM, 'in thread', [pdf], MSG)).toBe(`posted 1 message to ${DM}, in the thread of message ${MSG}; replies in it come back to main; attached 1 file (a.pdf); its link: https://x.slack.com/archives/D0OP/p1000001?thread_ts=1793000001.000100`)
       expect(await replyInConversation('main', DM, 'top level', [pdf])).toBe(`posted 1 message to ${DM}; attached 1 file (a.pdf); its link: https://x.slack.com/archives/D0OP/p2000001`)
@@ -1245,329 +1245,117 @@ describe('placeFileFor (a download for a specialist that reads only its own fold
   })
 })
 
-describe('reply with an idempotency_key', () => {
+describe('reply and hydra post with an idempotency_key: one message, through post-once.ts', () => {
   const realApi = slackRuntimeDeps.api
-  // A thread as Slack keeps it: each post lands with its metadata, and the thread can be read back with it.
-  let thread: { ts: string; text: string; root?: string; under?: string; metadata?: { event_type: string; event_payload: { key: string } } }[] = []
-  let reads = 0
-  const keyedSlack = () => {
-    thread = []; reads = 0
+  // A thread as Slack keeps it: each post lands with its blocks and metadata, as the bot, and the thread reads back root first.
+  // 9.000002 is a reply in 9.000001's thread; any other ts is a root.
+  type Landed = { ts: string; root?: string; text: string; message?: OneMessage; user: string }
+  let thread: Landed[] = []
+  let reads = 0, uploads: string[] = []
+  const rootOf = (ts: string) => ts === '9.000002' ? '9.000001' : ts
+  beforeEach(() => {
+    session('r-food', FOOD_THREAD); getConversationTable().bind('C1', '9.000001', FOOD)
+    thread = []; reads = 0; uploads = []
     let n = 0
-    // 9.000002 is a reply in 9.000001's thread: Slack posts a reply to it into 9.000001's thread, and reading from it starts with it.
-    // Any other ts is a root (a message with no replies yet, until a post lands in its thread).
-    const rootOf = (ts: string) => ts === '9.000002' ? '9.000001' : ts
-    slackRuntimeDeps.post = async (_c, t, text, _app, key) => { const ts = `${500 + ++n}.000001`; thread.push({ ts, text, ...(t && { root: rootOf(t), under: t }), ...(key && { metadata: { event_type: 'hydra_idem', event_payload: { key } } }) }); return ts }
+    slackRuntimeDeps.post = async (_c, t, text, _app, message) => { const ts = `${500 + ++n}.000001`; thread.push({ ts, ...(t && { root: rootOf(t) }), text, ...(message && { message }), user: 'UBOT' }); return ts }
     slackRuntimeDeps.api = () => ({ history: async () => ({ messages: [] }), replies: async a => {
       reads++
       const root = rootOf(a.ts)
-      const first = a.ts === '9.000002' ? { ts: '9.000002', thread_ts: root } : { ts: a.ts }
-      return { messages: [first, ...thread.filter(m => m.root === root).map(m => ({ ...m, thread_ts: root }))] }
+      return { messages: [{ ts: root, ...(root !== a.ts || thread.some(m => m.root === root) ? { thread_ts: root } : {}) }, ...thread.filter(m => m.root === root).map(m => ({ ts: m.ts, thread_ts: root, user: m.user, ...(m.message && { metadata: m.message.metadata }) }))] }
     } })
-  }
-  const forget = () => { for (const e of listIdempotencyEntries()) clearIdempotency(e.key) }
-  beforeEach(() => { session('r-food', FOOD_THREAD); getConversationTable().bind('C1', '9.000001', FOOD); keyedSlack() })
-  afterEach(() => { slackRuntimeDeps.api = realApi; forget() })
+    slackRuntimeDeps.upload = async (c, t, files) => { uploads.push(`${c ?? '-'}|${t ?? '-'}|${files.map(f => f.name)}`); return { uploaded: files.map(f => ({ name: f.name, id: `F_${f.name}` })), failed: [] } }
+  })
+  // The hold after a post not confirmed (30 s) is 10 ms here; a test that retries waits it out.
+  const realTimeout = globalThis.setTimeout
+  beforeEach(() => { globalThis.setTimeout = ((fn: () => void, ms?: number) => realTimeout(fn, ms === NOT_CONFIRMED_HOLD_MS ? 10 : ms)) as typeof setTimeout })
+  afterEach(() => { slackRuntimeDeps.api = realApi; globalThis.setTimeout = realTimeout })
+  const LINK = 'https://x.slack.com/archives/C1/p501000001?thread_ts=9.000001'
+  const cliPost = (params: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => handleCLIRequest({ ...req('post', { as: 'app:default', to: 'slack:C1:9.000001', key: 'job-9:v1', text: 'team wording', ...params }), ...extra })
 
-  test('posted twice with one key: one message, and the same link back', async () => {
-    const first = await replyInConversation('r-food', 'slack:C1:9.000001', 'the answer', [], undefined, 'job-113:v2')
-    expect(first).toBe('posted 1 message to slack:C1:9.000001; its link: https://x.slack.com/archives/C1/p501000001?thread_ts=9.000001')
-    const again = await replyInConversation('r-food', 'slack:C1:9.000001', 'the answer', [], undefined, 'job-113:v2')
-    expect(again).toBe('already posted with idempotency_key job-113:v2: https://x.slack.com/archives/C1/p501000001?thread_ts=9.000001. Nothing was posted again')
-    expect(thread.map(m => m.text)).toEqual(['the answer'])
-    // Only the first part carries the key; another key is another post.
-    expect(thread[0]!.metadata).toEqual({ event_type: 'hydra_idem', event_payload: { key: 'job-113:v2' } })
-    expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'v3', [], undefined, 'job-113:v3')).toContain('posted 1 message')
-    expect(thread).toHaveLength(2)
-    // A post's record is no key still guarding a spawn or a delivery: health does not count it as active.
+  test('reply: one message with the key in its metadata and the link back; a repeat finds it and posts nothing', async () => {
+    expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'the answer', [], undefined, 'job-113:v2')).toBe(`posted to slack:C1:9.000001: ${LINK}`)
+    expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'the answer', [], undefined, 'job-113:v2')).toBe(`already posted with idempotency_key job-113:v2: ${LINK}; nothing was posted again`)
+    expect(thread).toHaveLength(1)
+    expect(thread[0]!.message).toEqual({ text: 'the answer', blocks: [{ type: 'markdown', text: 'the answer' }], metadata: { event_type: 'hydra_idem', event_payload: { key: 'job-113:v2' } } })
+    expect(reads).toBe(2)
+    // Nothing is stored: health counts only the keys guarding a spawn or a delivery.
     expect(((await handleCLIRequest(req('health', {}))).data as { idempotency: unknown }).idempotency).toEqual({ active: 0 })
   })
 
-  test('a lost store: the message is found in the thread by its metadata, and not posted again', async () => {
-    await replyInConversation('r-food', 'slack:C1:9.000001', 'para one\n\n'.repeat(800), [], undefined, 'job-7:v1')
-    expect(thread).toHaveLength(3)
-    expect(thread.slice(1).every(m => !m.metadata)).toBe(true)
-    forget()   // hydra died after Slack took the post and before the key was stored
-    expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'para one\n\n'.repeat(800), [], undefined, 'job-7:v1')).toBe('already posted with idempotency_key job-7:v1: https://x.slack.com/archives/C1/p501000001?thread_ts=9.000001. Nothing was posted again (whether all of its text landed is not known: check the thread)')
-    expect(thread).toHaveLength(3)
-    // Found once, then stored under its root: a repeat naming the root does not read the thread, so it holds with Slack unreachable.
-    const before = reads
-    await replyInConversation('r-food', 'slack:C1:9.000001', 'x', [], undefined, 'job-7:v1')
-    expect(reads).toBe(before)
-    slackRuntimeDeps.api = () => null
-    expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'x', [], undefined, 'job-7:v1')).toContain('Nothing was posted again')
-  })
-
-  test('two calls with one key at once: the second waits, and posts nothing', async () => {
-    const [a, b] = await Promise.all([1, 2].map(() => replyInConversation('r-food', 'slack:C1:9.000001', 'once', [], undefined, 'race')))
-    expect(a).toContain('posted 1 message')
-    expect(b).toContain('Nothing was posted again')
+  test('hydra post answers exactly {ts, permalink, reused}; reply and hydra post with one key in one thread are one post', async () => {
+    expect(await cliPost()).toMatchObject({ ok: true, data: { ts: '501.000001', permalink: LINK, reused: false } })
+    const again = await cliPost()
+    expect(again.data).toEqual({ ts: '501.000001', permalink: LINK, reused: true })
+    expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'team wording', [], undefined, 'job-9:v1')).toContain('nothing was posted again')
     expect(thread).toHaveLength(1)
   })
 
-  test('a thread hydra cannot read refuses before posting; a bad key is refused; no key posts as before', async () => {
-    slackRuntimeDeps.api = () => ({ history: async () => ({ messages: [] }), replies: async () => { throw new Error('An API error occurred: missing_scope') } })
-    await expect(replyInConversation('r-food', 'slack:C1:9.000001', 'x', [], undefined, 'k1')).rejects.toThrow('nothing was posted: hydra could not read the thread of 9.000001 to check for an earlier post with this idempotency_key (An API error occurred: missing_scope)')
-    slackRuntimeDeps.api = () => null
-    await expect(replyInConversation('r-food', 'slack:C1:9.000001', 'x', [], undefined, 'k1')).rejects.toThrow('nothing was posted: Slack is not connected')
-    await expect(replyInConversation('r-food', 'slack:C1:9.000001', 'x', [], undefined, ' k ')).rejects.toThrow('idempotency_key must be one line')
+  test('the guards come before the read: an unbound caller, a session calling hydra post, a Discord chat_id are refused with nothing read or posted', async () => {
+    session('r-ops', 'C0OPS:1.000001')
+    await expect(replyInConversation('r-ops', 'slack:C1:9.000001', 'x', [], undefined, 'k1')).rejects.toThrow('a reply goes only to a conversation bound to your specialist')
+    expect(await cliPost({}, { caller: { inSession: true } })).toMatchObject({ ok: false, error: expect.stringContaining("hydra post is the operator's") })
+    const r = await executeTool('reply', { chat_id: '123456789012345678', text: 'x', idempotency_key: 'k' }, undefined)
+    expect((r.content[0] as { text: string }).text).toContain('idempotency_key is for Slack conversations only: nothing was posted')
+    expect([reads, thread.length]).toEqual([0, 0])
+  })
+
+  test('a keyed post at the top level is refused: a home_place post, a DM with no reply_to, hydra post --to a channel', async () => {
+    getConversationTable().bind('D0OP', '0.000000', 'main')
+    await expect(replyInConversation('main', 'slack:D0OP', 'hi', [], undefined, 'top')).rejects.toThrow('nothing was posted: a post with an idempotency_key goes into a thread')
+    expect(await cliPost({ to: 'slack:C1' })).toMatchObject({ ok: false, error: expect.stringContaining('(--to must be slack:<channel>:<thread root ts>)') })
+    configure(TOML.replace(`workdir = "/w/food"`, `workdir = "/w/food"\nhome_place = "slack:C7"`))
+    await expect(replyInConversation('r-food', 'slack:C7', 'the weekly', [], undefined, 'weekly:1')).rejects.toThrow('nothing was posted: a post with an idempotency_key goes into a thread')
+    expect([reads, thread.length]).toEqual([0, 0])
+  })
+
+  test('a thread named by a reply inside it is refused, naming the root: hydra post --to a reply, a keyed DM reply_to a reply; reply_to the root posts and binds the thread it opens', async () => {
+    expect(await cliPost({ to: 'slack:C1:9.000002' })).toMatchObject({ ok: false, error: "nothing was posted: 9.000002 is a reply inside the thread of 9.000001; give the thread's root ts (9.000001)" })
+    configure(TOML, { maxConversations: 10 })
+    getConversationTable().bind('D0OP', '0.000000', 'main')
+    await expect(replyInConversation('main', 'slack:D0OP', 'in the thread', [], '9.000002', 'job-62:v1')).rejects.toThrow('nothing was posted: 9.000002 is a reply inside the thread of 9.000001; answer with reply_to 9.000001')
     expect(thread).toEqual([])
-    expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'plain')).toBe('posted 1 message to slack:C1:9.000001; its link: https://x.slack.com/archives/C1/p501000001?thread_ts=9.000001')
-    expect(thread[0]!.metadata).toBeUndefined()
+    expect(await replyInConversation('main', 'slack:D0OP', 'in the thread', [], '9.000001', 'job-62:v1')).toBe('posted to slack:D0OP, in the thread of message 9.000001: https://x.slack.com/archives/D0OP/p501000001?thread_ts=9.000001; replies in it come back to main')
+    expect(getConversationTable().get('D0OP', '9.000001', 'default')?.specialist).toBe('main')
   })
 
-  test('a top-level post is stored but never searched for: with its store lost, a repeat posts again', async () => {
+  test('a keyed DM reply_to whose first call was not confirmed: the retry finds the post and still binds the thread it opened', async () => {
+    configure(TOML, { maxConversations: 10 })
     getConversationTable().bind('D0OP', '0.000000', 'main')
-    const first = await replyInConversation('main', 'slack:D0OP', 'hi', [], undefined, 'top')
-    expect(first).toContain('its link: https://x.slack.com/archives/D0OP/p501000001')
-    expect(await replyInConversation('main', 'slack:D0OP', 'hi', [], undefined, 'top')).toContain('Nothing was posted again')
-    forget()
-    expect(await replyInConversation('main', 'slack:D0OP', 'hi', [], undefined, 'top')).toContain('posted 1 message')
-    expect(reads).toBe(0)
-  })
-
-  test('hydra post: twice with one key gives one message and the same permalink, reused the second time', async () => {
-    const post = (extra: Record<string, unknown> = {}) => handleCLIRequest({ ...req('post', { as: 'app:default', to: 'slack:C1:9.000001', key: 'job-9:v1', text: 'team wording' }), ...extra })
-    const first = await post()
-    expect(first).toMatchObject({ ok: true, data: { ts: '501.000001', permalink: 'https://x.slack.com/archives/C1/p501000001?thread_ts=9.000001', reused: false } })
-    expect(await post()).toMatchObject({ ok: true, data: { ts: '501.000001', permalink: 'https://x.slack.com/archives/C1/p501000001?thread_ts=9.000001', reused: true } })
-    expect(thread.map(m => m.text)).toEqual(['team wording'])
-    expect(thread[0]!.metadata).toEqual({ event_type: 'hydra_idem', event_payload: { key: 'job-9:v1' } })
-    // The same key, through reply into the same thread, is the same post.
-    expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'team wording', [], undefined, 'job-9:v1')).toContain('Nothing was posted again')
-    // A lost store: found in the thread by its metadata.
-    forget()
-    expect(await post()).toMatchObject({ ok: true, data: { ts: '501.000001', reused: true } })
-    expect(thread).toHaveLength(1)
-    // Only from the operator's shell: a session's call is refused before anything is read or posted.
-    const fromSession = await handleCLIRequest({ ...req('post', { as: 'app:default', to: 'slack:C1:9.000001', key: 'k2', text: 'x' }), caller: { inSession: true } })
-    expect(fromSession).toMatchObject({ ok: false, error: expect.stringContaining("hydra post is the operator's") })
+    const realPostNow = slackRuntimeDeps.post
+    slackRuntimeDeps.post = async (...a) => { await realPostNow(...a); throw new Error('A request error occurred: timeout') }
+    await expect(replyInConversation('main', 'slack:D0OP', 'in the thread', [], '9.000001', 'job-64:v1')).rejects.toThrow('not confirmed: Slack may have posted it')
+    expect(getConversationTable().get('D0OP', '9.000001', 'default')).toBeUndefined()
+    slackRuntimeDeps.post = realPostNow
+    expect(await replyInConversation('main', 'slack:D0OP', 'in the thread', [], '9.000001', 'job-64:v1')).toBe('already posted with idempotency_key job-64:v1: https://x.slack.com/archives/D0OP/p501000001?thread_ts=9.000001; nothing was posted again; replies in it come back to main')
+    expect(getConversationTable().get('D0OP', '9.000001', 'default')?.specialist).toBe('main')
     expect(thread).toHaveLength(1)
   })
 
-  test("--to a reply's ts: one read gives the root, and the post is keyed, linked and answered by it; the reply's ts and the root are one key", async () => {
-    const post = (to: string) => handleCLIRequest(req('post', { as: 'app:default', to, key: 'job-61:v1', text: 'answer' }))
-    expect(await post('slack:C1:9.000002')).toMatchObject({ ok: true, data: { reused: false, thread_ts: '9.000001', permalink: 'https://x.slack.com/archives/C1/p501000001?thread_ts=9.000001' } })
-    expect(reads).toBe(1)
-    expect(thread.map(m => m.under)).toEqual(['9.000001'])   // posted into the root's thread, never under the reply
-    expect(await post('slack:C1:9.000001')).toMatchObject({ ok: true, data: { reused: true, thread_ts: '9.000001' } })
-    expect(await post('slack:C1:9.000002')).toMatchObject({ ok: true, data: { reused: true, thread_ts: '9.000001' } })
-    // A reply keyed in a conversation bound by the reply's ts is the same post as well.
-    getConversationTable().bind('C1', '9.000002', FOOD)
-    expect(await replyInConversation('r-food', 'slack:C1:9.000002', 'answer', [], undefined, 'job-61:v1')).toContain('Nothing was posted again')
-    // After a lost store, found by its key in the root's thread whichever message --to names.
-    forget()
-    expect(await post('slack:C1:9.000002')).toMatchObject({ ok: true, data: { reused: true, thread_ts: '9.000001', files_known: false } })
-    expect(thread).toHaveLength(1)
-    // A message with no replies is its own root.
-    expect(await post('slack:C1:8.000001')).toMatchObject({ ok: true, data: { reused: false, thread_ts: '8.000001' } })
-    // A new key in the conversation bound by the reply's ts posts into the root's thread too.
-    expect(await replyInConversation('r-food', 'slack:C1:9.000002', 'more', [], undefined, 'job-61:v2')).toContain('its link: https://x.slack.com/archives/C1/p503000001?thread_ts=9.000001')
-    expect(thread.at(-1)!.under).toBe('9.000001')
-  })
-
-  test("a keyed DM reply_to naming a reply inside a thread is refused before posting (its thread would never hear an answer); naming the root posts there", async () => {
-    getConversationTable().bind('D0OP', '0.000000', 'main')
-    await expect(replyInConversation('main', 'slack:D0OP', 'in the thread', [], '9.000002', 'job-62:v1')).rejects.toThrow('reply_to 9.000002 is a reply inside the thread of message 9.000001: nothing was posted. Answer that thread with reply_to 9.000001')
-    expect(thread).toEqual([])
-    expect(getConversationTable().get('D0OP', '9.000002', 'default')).toBeUndefined()
-    expect(await replyInConversation('main', 'slack:D0OP', 'in the thread', [], '9.000001', 'job-62:v1')).toContain('its link: https://x.slack.com/archives/D0OP/p501000001?thread_ts=9.000001')
-    expect(thread.map(m => m.under)).toEqual(['9.000001'])
-  })
-
-  test('the reply_to refusal comes before the store: a key already posted to the root is refused, not reused, through a reply\'s ts, and no file goes', async () => {
-    getConversationTable().bind('D0OP', '0.000000', 'main')
-    const dir = mkdtempSync(join(tmpdir(), 'slack-keyed-dm-'))
+  test('pictures go up shared nowhere and into the one message; a file that is not an image is refused before anything is read', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'slack-keyed-'))
     try {
-      const pdf = join(dir, 'a.pdf'); writeFileSync(pdf, '%PDF')
-      const sent: string[] = []
-      slackRuntimeDeps.upload = async (_c, t, fs, _app, shared) => { for (const x of fs) { sent.push(`${t}|${x.name}`); shared?.({ name: x.name, id: 'F1' }) } return { shared: fs.map(x => ({ name: x.name, id: 'F1' })), failed: [] } }
-      expect(await replyInConversation('main', 'slack:D0OP', 'in the thread', [], '9.000001', 'job-63:v1')).toContain('posted 1 message')
-      await expect(replyInConversation('main', 'slack:D0OP', 'in the thread', [pdf], '9.000002', 'job-63:v1')).rejects.toThrow('reply_to 9.000002 is a reply inside the thread of message 9.000001: nothing was posted')
-      expect(sent).toEqual([])
-      expect(thread).toHaveLength(1)
+      const png = join(dir, 'step1.png'), pdf = join(dir, 'notes.pdf')
+      writeFileSync(png, 'png'); writeFileSync(pdf, '%PDF')
+      expect(await cliPost({ files: [pdf] })).toMatchObject({ ok: false, error: expect.stringContaining('nothing was posted: notes.pdf is not an image') })
+      expect([reads, uploads]).toEqual([0, []])
+      expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'see the steps', [png], undefined, 'job-5:v1')).toBe(`posted to slack:C1:9.000001: ${LINK}`)
+      expect(uploads).toEqual(['-|-|step1.png'])
+      expect(thread[0]!.message!.blocks).toEqual([{ type: 'markdown', text: 'see the steps' }, { type: 'image', slack_file: { id: 'F_step1.png' }, alt_text: 'step1.png' }])
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
-  test('hydra post refuses before posting: no thread, another app in --to, an app hydra.toml does not declare, a bad --as', async () => {
-    const post = (params: Record<string, unknown>) => handleCLIRequest(req('post', { as: 'app:default', to: 'slack:C1:9.000001', key: 'k', text: 'x', ...params }))
-    expect(await post({ to: 'slack:C1' })).toMatchObject({ ok: false, error: expect.stringContaining('--to must be a thread') })
-    expect(await post({ to: 'slack:sales:C1:9.000001' })).toMatchObject({ ok: false, error: expect.stringContaining('--to names app sales') })
-    expect(await post({ as: 'app:nope' })).toMatchObject({ ok: false })
-    expect(await post({ as: 'default' })).toMatchObject({ ok: false, error: expect.stringContaining('--as must be app:<id>') })
-    expect(await post({ text: '  ' })).toMatchObject({ ok: false, error: expect.stringContaining('the text is empty') })
-    expect(thread).toEqual([])
-  })
-
-  describe('files under the key', () => {
-    let dir = '', a = '', b = ''
-    // Files as Slack takes them: each lands in the thread with an id, except one named in `refuse` (true: Slack gave no clear answer).
-    let uploaded: string[] = []
-    let refuse = new Map<string, boolean>()
-    beforeEach(() => {
-      dir = mkdtempSync(join(tmpdir(), 'slack-keyed-files-'))
-      a = join(dir, 'step1.png'); b = join(dir, 'step2.png')
-      writeFileSync(a, 'png1'); writeFileSync(b, 'png2')
-      uploaded = []; refuse = new Map()
-      let id = 0
-      slackRuntimeDeps.upload = async (_c, t, files, _app, shared) => {
-        const out: UploadResult = { shared: [], failed: [] }
-        for (const f of files) {
-          if (refuse.has(f.name)) { const unknown = refuse.get(f.name)!; out.failed.push({ name: f.name, why: unknown ? 'A request error occurred: timeout' : 'An API error occurred: ratelimited', unknown }); if (unknown) shared?.({ name: f.name, unknown: true }); continue }
-          const done = { name: f.name, id: `F${++id}` }
-          uploaded.push(`${t}|${f.name}`); out.shared.push(done); shared?.(done)
-        }
-        return out
-      }
-    })
-    afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
-
-    test('posted twice with one key: the files go once, and the repeat names them with their ids', async () => {
-      expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'see the steps', [a, b], undefined, 'job-5:v1'))
-        .toBe('posted 1 message to slack:C1:9.000001; attached 2 files (step1.png F1, step2.png F2); its link: https://x.slack.com/archives/C1/p501000001?thread_ts=9.000001')
-      expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'see the steps', [a, b], undefined, 'job-5:v1'))
-        .toBe('already posted with idempotency_key job-5:v1: https://x.slack.com/archives/C1/p501000001?thread_ts=9.000001, with step1.png F1, step2.png F2. Nothing was posted again')
-      expect(uploaded).toEqual(['9.000001|step1.png', '9.000001|step2.png'])
-      expect(thread).toHaveLength(1)
-    })
-
-    test('a file that failed is sent by the repeat, and only it; the entry keeps its owner and its 30 days', async () => {
-      refuse.set('step2.png', false)
-      expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'see the steps', [a, b], undefined, 'job-6:v1'))
-        .toContain('attached 1 file (step1.png F1); step2.png did not attach: An API error occurred: ratelimited')
-      const entry = { ...listIdempotencyEntries()[0]! }
-      refuse.clear()
-      await Bun.sleep(2)
-      expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'see the steps', [a, b], undefined, 'job-6:v1'))
-        .toBe('already posted with idempotency_key job-6:v1: https://x.slack.com/archives/C1/p501000001?thread_ts=9.000001, with step1.png F1. Its text was not posted again; the files that had not gone: attached 1 file (step2.png F2)')
-      expect(uploaded).toEqual(['9.000001|step1.png', '9.000001|step2.png'])
-      expect(thread).toHaveLength(1)
-      expect(listIdempotencyEntries()[0]).toMatchObject({ sessionId: entry.sessionId, createdAt: entry.createdAt, expiresAt: entry.expiresAt })
-    })
-
-    test('a file Slack gave no clear answer for is stored as unknown and never sent again under the key', async () => {
-      refuse.set('step2.png', true)
-      expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'see the steps', [a, b], undefined, 'job-7:v1')).toContain('step2.png may have attached')
-      refuse.clear()
-      expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'see the steps', [a, b], undefined, 'job-7:v1'))
-        .toBe('already posted with idempotency_key job-7:v1: https://x.slack.com/archives/C1/p501000001?thread_ts=9.000001, with step1.png F1, step2.png (no clear answer from Slack: it may be there). Nothing was posted again')
-      expect(uploaded).toEqual(['9.000001|step1.png'])
-    })
-
-    test('two files with one name are refused before anything posts with a key, and sent as they are without one', async () => {
-      mkdirSync(join(dir, 'other'))
-      const twin = join(dir, 'other', 'step1.png')
-      writeFileSync(twin, 'png3')
-      await expect(replyInConversation('r-food', 'slack:C1:9.000001', 'x', [a, twin], undefined, 'job-9:v1')).rejects.toThrow('nothing was posted: two files are named step1.png')
-      expect(await handleCLIRequest(req('post', { as: 'app:default', to: 'slack:C1:9.000001', key: 'job-9:v2', text: 'x', files: [a, twin] }))).toMatchObject({ ok: false, error: expect.stringContaining('two files are named step1.png') })
-      expect(thread).toEqual([])
-      expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'x', [a, twin])).toContain('attached 2 files (step1.png F1, step1.png F2)')
-    })
-
-    test('found by its metadata after a lost store: which files went is not known, so none are sent', async () => {
-      await replyInConversation('r-food', 'slack:C1:9.000001', 'see the steps', [a], undefined, 'job-8:v1')
-      forget()
-      expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'see the steps', [a, b], undefined, 'job-8:v1'))
-        .toContain('Nothing was posted again (whether all of its text landed is not known: check the thread); no files were sent: which of its files went is not known (the post was found by its key in the thread, or stored before hydra kept its files)')
-      expect(uploaded).toEqual(['9.000001|step1.png'])
-    })
-
-    test('two calls with one key at once: the files go once', async () => {
-      await Promise.all([1, 2].map(() => replyInConversation('r-food', 'slack:C1:9.000001', 'once', [a, b], undefined, 'race-files')))
-      expect(uploaded).toEqual(['9.000001|step1.png', '9.000001|step2.png'])
-    })
-
-
-    test('a post whose text stopped partway: its files are not sent, and a repeat is refused, never counted as posted or posted again', async () => {
-      let n = 0
-      const realPostNow = slackRuntimeDeps.post
-      slackRuntimeDeps.post = async (...a) => { if (++n === 2) throw new Error('An API error occurred: ratelimited'); return realPostNow(...a) }
-      await expect(replyInConversation('r-food', 'slack:C1:9.000001', 'para one\n\n'.repeat(800), [a], undefined, 'job-11:v1')).rejects.toThrow(/^reply failed after 1 of 3 .*; its files were not sent$/)
-      slackRuntimeDeps.post = realPostNow
-      const refused = 'already posted with idempotency_key job-11:v1, but it stopped partway: only its start landed (https://x.slack.com/archives/C1/p501000001?thread_ts=9.000001). Nothing was posted again and no files were sent; send the rest under a new key'
-      await expect(replyInConversation('r-food', 'slack:C1:9.000001', 'para one\n\n'.repeat(800), [a], undefined, 'job-11:v1')).rejects.toThrow(refused)
-      // hydra post: refused too, so it exits 1.
-      expect(await handleCLIRequest(req('post', { as: 'app:default', to: 'slack:C1:9.000001', key: 'job-11:v1', text: 'x', files: [a] }))).toEqual(expect.objectContaining({ ok: false, error: refused }))
-      expect(thread).toHaveLength(1)
-      expect(uploaded).toEqual([])
-      // One fact, one field: the entry's status says so, and check-key reports it.
-      expect(await handleCLIRequest(req('check-key', { key: 'slack-post:C1:9.000001:job-11:v1' }))).toMatchObject({ ok: true, data: { status: 'partial' } })
-    })
-
-    test('an entry stored before hydra kept completeness or files (or found in Slack): reused as posted, and no files sent', async () => {
-      recordPostedReply('slack-post:C1:9.000001:job-14:v1', 'r-food', { channel: 'C1', threadTs: '9.000001', ts: '400.000001', permalink: 'https://x.slack.com/archives/C1/p400000001?thread_ts=9.000001' }, 'completed')
-      expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'x', [a], undefined, 'job-14:v1'))
-        .toBe('already posted with idempotency_key job-14:v1: https://x.slack.com/archives/C1/p400000001?thread_ts=9.000001. Nothing was posted again (whether all of its text landed is not known: check the thread); no files were sent: which of its files went is not known (the post was found by its key in the thread, or stored before hydra kept its files)')
-      expect(thread).toEqual([])
-      expect(uploaded).toEqual([])
-    })
-
-    test('hydra post: a file Slack gave no clear answer for is in `unknown` only, never in `files` or `failed`, and a retry does not send it', async () => {
-      const post = () => handleCLIRequest(req('post', { as: 'app:default', to: 'slack:C1:9.000001', key: 'job-15:v1', text: 'wording', files: [a, b] }))
-      refuse.set('step2.png', true)
-      const first = await post()
-      expect(first).toMatchObject({ ok: true, data: { files: [{ name: 'step1.png', id: 'F1' }], unknown: [{ name: 'step2.png', why: 'A request error occurred: timeout' }], failed: [] } })
-      expect(JSON.stringify((first.data as { files: unknown }).files)).not.toContain('step2.png')
-      refuse.clear()
-      expect(await post()).toMatchObject({ ok: true, data: { reused: true, files: [{ name: 'step1.png', id: 'F1' }], unknown: [{ name: 'step2.png' }], failed: [] } })
-      expect(uploaded).toEqual(['9.000001|step1.png'])
-    })
-    test('hydra post --file: the ids come back, and the ones that failed; the retry with the key sends only those', async () => {
-      const post = (files = [a, b]) => handleCLIRequest(req('post', { as: 'app:default', to: 'slack:C1:9.000001', key: 'job-10:v1', text: 'wording', files }))
-      refuse.set('step2.png', false)
-      expect(await post()).toMatchObject({ ok: true, data: { reused: false, files: [{ name: 'step1.png', id: 'F1' }], files_known: true, failed: [{ name: 'step2.png', why: 'An API error occurred: ratelimited' }], unknown: [], text_known: true } })
-      refuse.clear()
-      expect(await post()).toMatchObject({ ok: true, data: { ts: '501.000001', reused: true, files: [{ name: 'step1.png', id: 'F1' }, { name: 'step2.png', id: 'F2' }], failed: [] } })
-      expect(await post()).toMatchObject({ ok: true, data: { reused: true, files: [{ name: 'step1.png', id: 'F1' }, { name: 'step2.png', id: 'F2' }], failed: [] } })
-      expect(uploaded).toEqual(['9.000001|step1.png', '9.000001|step2.png'])
-      expect(thread).toHaveLength(1)
-      // A lost store: the post is found, its files are not known, and nothing is sent.
-      forget()
-      expect(await post()).toMatchObject({ ok: true, data: { reused: true, files: [], files_known: false, failed: [] } })
-      expect(uploaded).toHaveLength(2)
-      // Files are checked before anything posts.
-      expect(await handleCLIRequest(req('post', { as: 'app:default', to: 'slack:C1:9.000001', key: 'k-bad', text: 'x', files: ['step1.png'] }))).toMatchObject({ ok: false, error: expect.stringContaining('nothing was posted: step1.png is not an absolute path') })
-      expect(await handleCLIRequest(req('post', { as: 'app:default', to: 'slack:C1:9.000001', key: 'k-bad', text: 'x', files: 'step1.png' }))).toMatchObject({ ok: false, error: expect.stringContaining('files must be a list of paths') })
-      expect(thread).toHaveLength(1)
-    })
-  })
-
-
-
-  test('hydra post: a first part that landed with no answer leaves no record; the retry finds it by its key, and says whether all of its text landed is not known', async () => {
+  test('hydra post sent with no clear answer is not confirmed, exit 75; the retry finds it', async () => {
     const realPostNow = slackRuntimeDeps.post
     slackRuntimeDeps.post = async (...a) => { await realPostNow(...a); throw new Error('A request error occurred: timeout') }
-    const post = () => handleCLIRequest(req('post', { as: 'app:default', to: 'slack:C1:9.000001', key: 'job-16:v1', text: 'para one\n\n'.repeat(800) }))
-    expect(await post()).toMatchObject({ ok: false, error: expect.stringContaining("part 1's outcome is unknown") })
+    expect(await cliPost()).toMatchObject({ ok: false, exitCode: 75, error: expect.stringContaining('not confirmed: Slack may have posted it') })
     slackRuntimeDeps.post = realPostNow
-    expect(await post()).toMatchObject({ ok: true, data: { reused: true, ts: '501.000001', text_known: false } })
-    expect(thread).toHaveLength(1)
-    // A post hydra saw through to its last part is known whole.
-    expect(await handleCLIRequest(req('post', { as: 'app:default', to: 'slack:C1:9.000001', key: 'job-17:v1', text: 'x' }))).toMatchObject({ ok: true, data: { reused: false, text_known: true } })
-  })
-
-  test('a post in several parts is stored, and linked, by its first part', async () => {
-    expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'para one\n\n'.repeat(800), [], undefined, 'job-18:v1')).toBe('posted 3 messages to slack:C1:9.000001; its link: https://x.slack.com/archives/C1/p501000001?thread_ts=9.000001')
-    expect(listIdempotencyEntries()[0]).toMatchObject({ status: 'completed', posted: { ts: '501.000001', permalink: 'https://x.slack.com/archives/C1/p501000001?thread_ts=9.000001' } })
-  })
-  test("a caller the conversation is not bound to is refused by the guard, even with a key another caller stored", async () => {
-    await replyInConversation('r-food', 'slack:C1:9.000001', 'mine', [], undefined, 'job-12:v1')
-    session('r-ops', 'C0OPS:1.000001')
-    await expect(replyInConversation('r-ops', 'slack:C1:9.000001', 'mine', [], undefined, 'job-12:v1')).rejects.toThrow('a reply goes only to a conversation bound to your specialist')
+    expect((await cliPost()).data).toEqual({ ts: '501.000001', permalink: LINK, reused: true })
     expect(thread).toHaveLength(1)
   })
 
-  test('a thread the bot is not in says to invite it; a thread past what hydra reads is refused, not taken as "not there"', async () => {
-    slackRuntimeDeps.api = () => ({ history: async () => ({ messages: [] }), replies: async () => { throw new Error('An API error occurred: not_in_channel') } })
-    await expect(replyInConversation('r-food', 'slack:C1:9.000001', 'x', [], undefined, 'k2')).rejects.toThrow('(An API error occurred: not_in_channel: invite the bot to the channel)')
-    slackRuntimeDeps.api = () => ({ history: async () => ({ messages: [] }), replies: async () => ({ messages: [{ ts: '9.000001' }], next: 'more' }) })
-    await expect(replyInConversation('r-food', 'slack:C1:9.000001', 'x', [], undefined, 'k2')).rejects.toThrow('the thread is longer than the 1000 messages hydra reads for a key')
-    expect(thread).toEqual([])
-  })
-
-  test('a Discord reply with a key is refused, not posted without it', async () => {
-    const r = await executeTool('reply', { chat_id: '123456789012345678', text: 'x', idempotency_key: 'k' }, undefined)
-    expect(r.isError).toBe(true)
-    expect((r.content[0] as { text: string }).text).toContain('idempotency_key is for Slack conversations only: nothing was posted')
+  test('a reply with no key posts as before: no metadata, no read', async () => {
+    expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'plain')).toBe(`posted 1 message to slack:C1:9.000001; its link: ${LINK}`)
+    expect([reads, thread[0]!.message]).toEqual([0, undefined])
   })
 })
 

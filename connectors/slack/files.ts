@@ -1,13 +1,12 @@
 // Files in and out of Slack, through one app's bot: the download of a file a message carries, and the files a specialist's reply attaches,
-// uploaded as the gateway uploads its own (shared/slack-client.ts uploadFile).
+// uploaded as the gateway uploads its own (shared/slack-client.ts uploadFile): into a conversation, or shared nowhere (a keyed post's pictures, post-once.ts).
 import { mkdirSync, openSync, writeSync, closeSync, renameSync, rmSync, readFileSync } from 'fs'
 import { basename, dirname } from 'path'
 import { assertSendable, checkSendable } from '../../infra/util.js'
 import { uploadFile } from '../../shared/slack-client.js'
+import { archiveUrl } from '../../shared/slack-conversation.js'
 import { MAX_ATTACHMENT_BYTES, SLACK_UPLOAD_BACKSTOP_MS } from '../../shared/constants.js'
-import { outcomeUnknown } from './outcome.js'
-import type { PostedFile } from '../../infra/idempotency.js'
-export type { PostedFile }
+import { outcomeUnknown, deadline } from './outcome.js'
 /** The uploading client's deadline (shared/constants.ts), for the connection that makes it. */
 export { SLACK_UPLOAD_TIMEOUT_MS } from '../../shared/constants.js'
 import type { WebClient } from '@slack/web-api'
@@ -66,18 +65,21 @@ export function checkUploads(files: readonly string[]): Upload[] {
   } catch (err) { throw new Error(`nothing was posted: ${err instanceof Error ? err.message : String(err)}`) }
 }
 
-/** How each file of a reply ended: shared into the conversation, or why not in one line, and whether it may have been shared all the same. */
-export type UploadResult = { shared: PostedFile[]; failed: { name: string; why: string; unknown: boolean }[] }
+/** A file Slack took: its name, and Slack's id for it when Slack gave one. */
+export type UploadedFile = { name: string; id?: string }
+
+/** How each file ended: uploaded (into the conversation when one was given), or why not in one line, and whether it may have been uploaded all the same. */
+export type UploadResult = { uploaded: UploadedFile[]; failed: { name: string; why: string; unknown: boolean }[] }
 
 const why = (err: unknown) => (err instanceof Error ? err.message : String(err)).split('\n')[0]!
 
 /**
- * Uploads `files` one by one into `channel` (in `threadTs`'s thread when given). One that fails is listed with why, in one line, and the rest still go.
- * Nothing is retried: a retry after an unknown outcome could share a file twice. A file read again is checked again (its path may lead elsewhere by now).
- * `shared` hears of each file the moment Slack takes it, and of each Slack gave no clear answer for (`unknown`).
+ * Uploads `files` one by one into `channel` (in `threadTs`'s thread when given), or, with no channel, shared nowhere. One that fails is listed with
+ * why, in one line, and the rest still go. Nothing is retried: a retry after an unknown outcome could share a file twice. A file read again is
+ * checked again (its path may lead elsewhere by now).
  */
-export async function uploadSlackFiles(client: Pick<WebClient, 'files'>, channel: string, threadTs: string | undefined, files: readonly Upload[], shared: (f: PostedFile) => void = () => {}): Promise<UploadResult> {
-  const out: UploadResult = { shared: [], failed: [] }
+export async function uploadSlackFiles(client: Pick<WebClient, 'files'>, channel: string | undefined, threadTs: string | undefined, files: readonly Upload[]): Promise<UploadResult> {
+  const out: UploadResult = { uploaded: [], failed: [] }
   for (const f of files) {
     let bytes: Buffer
     try {
@@ -85,36 +87,49 @@ export async function uploadSlackFiles(client: Pick<WebClient, 'files'>, channel
       bytes = readFileSync(f.path)
       if (bytes.length > MAX_ATTACHMENT_BYTES) throw new Error(`it grew past ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB after it was checked`)
     } catch (err) { out.failed.push({ name: f.name, why: why(err), unknown: false }); continue }
-    let timer: ReturnType<typeof setTimeout> | undefined
     let id: string | undefined
     try {
-      id = await Promise.race([
-        uploadFile(client, channel, threadTs, bytes, f.name),
-        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), SLACK_UPLOAD_BACKSTOP_MS) }),
-      ]).finally(() => clearTimeout(timer))
+      id = await deadline(uploadFile(client, channel, threadTs, bytes, f.name), SLACK_UPLOAD_BACKSTOP_MS)
     } catch (err) {
       const w = why(err)
-      const unknown = outcomeUnknown(w)
-      out.failed.push({ name: f.name, why: /missing_scope/.test(w) ? `${w} (the app needs the files:write bot scope)` : w, unknown })
-      // It may be in the conversation: the caller hears of it as it hears of one Slack took, the moment it is known.
-      if (unknown) try { shared({ name: f.name, unknown: true }) } catch {}
+      out.failed.push({ name: f.name, why: /missing_scope/.test(w) ? `${w} (the app needs the files:write bot scope)` : w, unknown: outcomeUnknown(w) })
       continue
     }
-    // Slack took it: shared, whatever becomes of the caller's record of it (a failed write there is no reason to call the file failed and send it again).
-    const done = { name: f.name, ...(id && { id }) }
-    out.shared.push(done)
-    try { shared(done) } catch {}
+    out.uploaded.push({ name: f.name, ...(id && { id }) })
   }
   return out
 }
 
-/** A sent file as a result names it: its name, then Slack's id, or that Slack gave no clear answer for it. */
-export const fileName = (f: PostedFile) => f.unknown ? `${f.name} (no clear answer from Slack: it may be there)` : f.id ? `${f.name} ${f.id}` : f.name
-
 /** The result's line for the files: what was shared (with Slack's ids), and each failure with why; one Slack gave no clear answer for may be in the conversation already. */
 export function uploadLine(r: UploadResult): string {
   const parts: string[] = []
-  if (r.shared.length) parts.push(`attached ${r.shared.length} file${r.shared.length === 1 ? '' : 's'} (${r.shared.map(fileName).join(', ')})`)
+  if (r.uploaded.length) parts.push(`attached ${r.uploaded.length} file${r.uploaded.length === 1 ? '' : 's'} (${r.uploaded.map(f => f.id ? `${f.name} ${f.id}` : f.name).join(', ')})`)
   for (const f of r.failed) parts.push(f.unknown ? `${f.name} may have attached (no clear answer from Slack: ${f.why}); check before resending it` : `${f.name} did not attach: ${f.why}`)
   return parts.join('; ')
+}
+
+/** Where a reply's first message landed: its channel, its thread when it was posted in one, its ts, and its link when the workspace's address is known. */
+export type Landed = { channel: string; threadTs?: string; ts: string; permalink?: string }
+
+/** Where a post's first message `ts` is: in `channel`, in `thread` when there is one, with its link when the workspace's address is known. */
+const placedAt = (workspaceUrl: string | undefined, channel: string, thread: string | undefined, ts: string): Landed =>
+  ({ channel, ...(thread && { threadTs: thread }), ts, ...(workspaceUrl && { permalink: archiveUrl(workspaceUrl, channel, ts, thread) }) })
+
+/** A link to the post, or where it is when the workspace's address is not known. */
+const postedAt = (p: Landed): string => p.permalink ?? `message ${p.ts} in ${p.channel}${p.threadTs ? `, thread ${p.threadTs}` : ''}`
+
+/** A reply's files: checked before its text, and how to send them after it, where its first message landed. */
+export type ReplyFiles = { uploads: readonly Upload[]; send: (files: readonly Upload[], landed: Landed) => Promise<UploadResult> }
+
+/**
+ * A reply with no idempotency_key: `post` (which calls `landed` with its first message's ts), then its files where that landed. The result is the
+ * post's, the files' line, and its first message's link when it landed where it was meant to (edit_message and delete_message take the link, so a
+ * caller can change or take back what it posted). A post that throws says its files were not sent (they go only after the text).
+ */
+export async function postThenFiles(workspaceUrl: string | undefined, channel: string, thread: string | undefined, post: (landed: (ts: string) => void) => Promise<string>, files: ReplyFiles): Promise<string> {
+  let landed: Landed | undefined
+  const posting = post(ts => { landed ??= placedAt(workspaceUrl, channel, thread, ts) })
+  const said = await (files.uploads.length ? posting.catch((err: unknown) => { throw new Error(`${err instanceof Error ? err.message : String(err)}; its files were not sent`) }) : posting)
+  const filesLine = !files.uploads.length ? '' : !landed ? '; the files were not attached anywhere: the text did not land where it was meant to' : `; ${uploadLine(await files.send(files.uploads, landed))}`
+  return `${said}${filesLine}${landed ? `; its link: ${postedAt(landed)}` : ''}`
 }

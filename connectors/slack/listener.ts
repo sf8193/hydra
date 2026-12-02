@@ -2,8 +2,9 @@ import { LogLevel } from '@slack/bolt'
 import { WebClient } from '@slack/web-api'
 import { SocketSupervisor, START_TIMEOUT_MS, type SocketEmitter } from '../../infra/socket-supervisor.js'
 import { catchUp, toEvent, BIND_SKEW_S, type CatchUpResult, type Page, type RawMessage, type SlackApi } from './catchup.js'
-import { downloadSlackFile, uploadSlackFiles, SLACK_UPLOAD_TIMEOUT_MS, type Upload, type UploadResult, type PostedFile } from './files.js'
-import { idemMetadata } from './reply-once.js'
+import { downloadSlackFile, uploadSlackFiles, SLACK_UPLOAD_TIMEOUT_MS, type Upload, type UploadResult } from './files.js'
+import type { OneMessage } from './post-once.js'
+import { POST_TIMEOUT_MS } from './outcome.js'
 import { linkPreviewsOff } from '../../shared/link-previews.js'
 import { routedChannels, hearsDms, dmsDeclared, namedChannels, unresolvedPlaces, isDm, NOT_A_MEMBER, OPERATOR_TOKEN_REFUSED, mentionedApps } from './places.js'
 import { type SlackReactionEvent, NO_DIRECTORY, SLACK_LIMITS, type DmOtherParty, type SlackDirectory, type ConversationConfig } from './conversation-types.js'
@@ -82,8 +83,7 @@ export type ReadMessage = { ts: string; author: string; mine: boolean; text: str
 /** Pages of a thread read to reach its newest messages (Slack lists a thread oldest first, 200 a page): past them a read is refused, never cut short. */
 export const READ_MAX_PAGES = 10
 
-/** One post's deadline. Past it the post's outcome is unknown: it may have landed. */
-export const POST_TIMEOUT_MS = 30_000
+
 export const CATCH_UP_INTERVAL_MS = 10 * 60_000
 export const CATCH_UP_RETRY_MS = 60_000
 export const ALERT_CHECK_MS = 60_000
@@ -105,17 +105,17 @@ export const EVENTS_OFF_AFTER_PASSES = 3
 export const MEMBERSHIP_WAIT_MS = 5_000
 
 /** What the Slack SDK offers the listener, narrowed so the rest is testable without it. */
-/** `unfurl: false` posts without link previews (a place's `link_previews = false`, or `"single"` and 2+ links); absent, Slack's own default. */
-export type PostOptions = { unfurl?: false; key?: string }
+/** `unfurl: false` posts without link previews (a place's `link_previews = false`, or `"single"` and 2+ links); absent, Slack's own default. `message`: a keyed post's blocks and metadata, sent in place of the text. */
+export type PostOptions = { unfurl?: false; message?: OneMessage }
 
-/** The chat.postMessage arguments for one reply: the body `messageBody` picks (shared with the gateway), the thread when there is one, unfurling off exactly when asked, and a keyed post's metadata. */
+/** The chat.postMessage arguments for one reply: the body `messageBody` picks (shared with the gateway) or a keyed post's blocks and metadata, the thread when there is one, and unfurling off exactly when asked. */
 export function postPayload(
   channel: string,
   threadTs: string | undefined,
   text: string,
   opts?: PostOptions,
-): { channel: string; thread_ts?: string; unfurl_links?: false; unfurl_media?: false; metadata?: ReturnType<typeof idemMetadata> } & ({ text: string } | { markdown_text: string }) {
-  return { channel, ...messageBody(text), ...(threadTs && { thread_ts: threadTs }), ...unfurlFields(opts?.unfurl === false), ...(opts?.key && { metadata: idemMetadata(opts.key) }) }
+): { channel: string; thread_ts?: string; unfurl_links?: false; unfurl_media?: false } & ({ text: string } | { markdown_text: string } | OneMessage) {
+  return { channel, ...(opts?.message ?? messageBody(text)), ...(threadTs && { thread_ts: threadTs }), ...unfurlFields(opts?.unfurl === false) }
 }
 
 export type SlackAppLike = {
@@ -149,8 +149,8 @@ export type SlackAppLike = {
   react(channel: string, ts: string, name: string, remove?: boolean): Promise<void>
   /** A file's bytes, to `dest` at mode 0600 (its directory 0700). Throws past `maxBytes`. */
   download(url: string, dest: string, maxBytes: number): Promise<void>
-  /** Shares checked files into a channel (in a thread when `threadTs` is given), as the bot. Absent: not offered. */
-  upload?(channel: string, threadTs: string | undefined, files: readonly Upload[], shared?: (f: PostedFile) => void): Promise<UploadResult>
+  /** Uploads checked files into a channel (in a thread when `threadTs` is given), or with no channel shared nowhere, as the bot. Absent: not offered. */
+  upload?(channel: string | undefined, threadTs: string | undefined, files: readonly Upload[]): Promise<UploadResult>
   api: SlackApi
 }
 
@@ -408,19 +408,19 @@ export class SlackListener {
   /** Slack's read calls, for a check outside catch-up (bind_conversation's). Null before the first connect attempt. */
   get api(): SlackApi | null { return this.app?.api ?? null }
 
-  /** A specialist's reply, into its conversation. Throws when Slack isn't connected. */
-  async post(channel: string, threadTs: string | undefined, text: string, key?: string): Promise<string> {
+  /** A specialist's reply, into its conversation; with `message`, a keyed post's blocks in place of the text (which still decides link previews). Throws when Slack isn't connected. */
+  async post(channel: string, threadTs: string | undefined, text: string, message?: OneMessage): Promise<string> {
     if (!this.app || !this.sup?.state.connected) throw new Error(`Slack is not connected${this.appSuffix()}; try again once it is (hydra health shows the slack connector)`)
     // The same predicate the gateway asks (shared/link-previews.ts), with this app's own view of hydra.toml and channel names.
     const unfurl = linkPreviewsOff('slack', [channel], { config: this.d.hydra(), slackName: id => this.directory.nameOf(id), app: this.id }, text) ? { unfurl: false as const } : undefined
-    return this.app.post(channel, threadTs, text, unfurl || key ? { ...unfurl, ...(key && { key }) } : undefined)
+    return this.app.post(channel, threadTs, text, unfurl || message ? { ...unfurl, ...(message && { message }) } : undefined)
   }
 
-  /** A specialist's reply's files, into its conversation after its text. Throws when Slack isn't connected. */
-  async upload(channel: string, threadTs: string | undefined, files: readonly Upload[], shared?: (f: PostedFile) => void): Promise<UploadResult> {
+  /** A specialist's reply's files, into its conversation after its text (or, with no channel, a keyed post's pictures, shared nowhere). Throws when Slack isn't connected. */
+  async upload(channel: string | undefined, threadTs: string | undefined, files: readonly Upload[]): Promise<UploadResult> {
     const app = this.live()
     if (!app.upload) throw new Error(`files are not posted through this Slack connection${this.appSuffix()}`)
-    return app.upload(channel, threadTs, files, shared)
+    return app.upload(channel, threadTs, files)
   }
 
   private live(): SlackAppLike {
@@ -1030,7 +1030,7 @@ export function boltApp(tokens: { app: string; bot: string; user?: string }): Sl
       return r.ts
     },
     download: (url, dest, maxBytes) => downloadSlackFile(tokens.bot, url, dest, maxBytes),
-    upload: (channel, threadTs, files, shared) => uploadSlackFiles(uploader, channel, threadTs, files, shared),
+    upload: (channel, threadTs, files) => uploadSlackFiles(uploader, channel, threadTs, files),
     userName: async id => {
       const r = await client.users.info({ token: tokens.bot, user: id })
       return r.user?.profile?.display_name || r.user?.real_name || r.user?.name || undefined

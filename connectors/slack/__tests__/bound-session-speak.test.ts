@@ -135,7 +135,7 @@ describe("reply in a thread bound to a session's own thread", () => {
     getConversationTable().bind(ELSEWHERE, TS, MINE, 'cli')
     slack(new Set())
     const uploads: string[] = []
-    slackRuntimeDeps.upload = async c => { uploads.push(c); return { shared: [], failed: [] } }
+    slackRuntimeDeps.upload = async c => { uploads.push(c ?? '-'); return { uploaded: [], failed: [] } }
     const dir = mkdtempSync(join(tmpdir(), 'bound-files-'))
     try {
       const pdf = join(dir, 'r.pdf')

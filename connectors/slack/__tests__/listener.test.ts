@@ -100,7 +100,7 @@ function setup(over: { tokens?: { app?: string; bot?: string }; toml?: string | 
         operatorUserId: async () => over.operatorId,
         post: async (c, thread, text, opts) => { rec.apiCalls.push(`post:${c}:${thread ?? '-'}:${text}${opts ? `:${JSON.stringify(opts)}` : ''}`); return '9999.000001' },
         download: async (url, dest) => { rec.apiCalls.push(`download:${url}`); mkdirSync(dirname(dest), { recursive: true }); writeFileSync(dest, 'bytes', { mode: 0o600 }) },
-        ...(over.upload && { upload: async (c: string, thread: string | undefined, files: readonly { name: string }[]) => { rec.apiCalls.push(`upload:${c}:${thread ?? '-'}:${files.map(f => f.name)}`); return { shared: files.map(f => ({ name: f.name })), failed: [] } } }),
+        ...(over.upload && { upload: async (c: string | undefined, thread: string | undefined, files: readonly { name: string }[]) => { rec.apiCalls.push(`upload:${c}:${thread ?? '-'}:${files.map(f => f.name)}`); return { uploaded: files.map(f => ({ name: f.name })), failed: [] } } }),
         api,
       } as SlackAppLike
     },
@@ -330,8 +330,8 @@ describe('posting', () => {
     const t = setup({ upload: true })
     await expect(t.listener.upload(CH, '1.000001', files)).rejects.toThrow('Slack is not connected')
     await t.listener.start()
-    expect(await t.listener.upload(CH, '1.000001', files)).toEqual({ shared: [{ name: 'a.pdf' }], failed: [] })
-    expect(await t.listener.upload('D0A', undefined, files)).toEqual({ shared: [{ name: 'a.pdf' }], failed: [] })
+    expect(await t.listener.upload(CH, '1.000001', files)).toEqual({ uploaded: [{ name: 'a.pdf' }], failed: [] })
+    expect(await t.listener.upload('D0A', undefined, files)).toEqual({ uploaded: [{ name: 'a.pdf' }], failed: [] })
     expect(t.apps[0].apiCalls.filter(c => c.startsWith('upload:'))).toEqual([`upload:${CH}:1.000001:a.pdf`, 'upload:D0A:-:a.pdf'])
     const none = setup()
     await none.listener.start()
@@ -364,8 +364,9 @@ describe('posting where link previews are off', () => {
   test('the Slack arguments: unfurl_links and unfurl_media false with the option, and exactly today\'s arguments without it', () => {
     expect(postPayload('C1', '1.0', 'hi', { unfurl: false })).toEqual({ channel: 'C1', markdown_text: 'hi', thread_ts: '1.0', unfurl_links: false, unfurl_media: false })
     expect(postPayload('C1', undefined, 'hi')).toEqual({ channel: 'C1', markdown_text: 'hi' })
-    // A keyed post carries its key in the message's metadata (reply-once.ts), for a repeat to find.
-    expect(postPayload('C1', '1.0', 'hi', { key: 'job-113:v2' })).toEqual({ channel: 'C1', markdown_text: 'hi', thread_ts: '1.0', metadata: { event_type: 'hydra_idem', event_payload: { key: 'job-113:v2' } } })
+    // A keyed post's one message (post-once.ts): its blocks and metadata in place of the text, the unfurl rule as for any post.
+    const message = { text: 'hi', blocks: [{ type: 'markdown' as const, text: 'hi' }], metadata: { event_type: 'hydra_idem', event_payload: { key: 'job-113:v2' } } }
+    expect(postPayload('C1', '1.0', 'hi', { message, unfurl: false })).toEqual({ channel: 'C1', ...message, thread_ts: '1.0', unfurl_links: false, unfurl_media: false })
     expect(postPayload('C1', '1.0', 'hi', {})).toEqual({ channel: 'C1', markdown_text: 'hi', thread_ts: '1.0' })
   })
   test('a reply renders as markdown whatever it holds: a tag, a labelled link or a channel link is no exception, and past the cap it goes as classic text', () => {

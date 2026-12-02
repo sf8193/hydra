@@ -5,7 +5,10 @@
 
 import type { Result } from './jobs.js'
 
-/** deferred for the scripts an operator writes: a guard's verdict and a schedule `check`'s result. `jobs run` exits with it too. */
+/**
+ * deferred for the scripts an operator writes: a guard's verdict and a schedule `check`'s result. `jobs run` exits with it too, and `hydra post`
+ * when its post is not confirmed (sent with no clear answer from Slack): a retry with the same key finds it or posts once.
+ */
 export const EX_TEMPFAIL = 75
 
 /** What `hydra deliver` reports, as a word. */
@@ -33,5 +36,3 @@ export function deliverWord(exit: number, error?: string): DeliverWord {
   return (DELIVER_WORD as Record<number, DeliverWord>)[exit] ?? 'failed'
 }
 
-/** `hydra post`: the text is posted (or was already) but a file did not attach, and a retry with the key sends it. What went is still printed (with --json, `failed` names the rest). */
-export const POST_FILES_FAILED = 2

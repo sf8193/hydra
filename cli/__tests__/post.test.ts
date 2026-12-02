@@ -1,7 +1,10 @@
 import { describe, test, expect } from 'bun:test'
-import { resolve } from 'path'
-import { postFlags, postOutput, POST_USAGE } from '../post.js'
-import { POST_FILES_FAILED } from '../../shared/exit-codes.js'
+import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { createServer } from 'net'
+import { tmpdir } from 'os'
+import { join, resolve } from 'path'
+import { postCommand, postFlags, postOutput, POST_USAGE } from '../post.js'
+import { EX_TEMPFAIL } from '../../shared/exit-codes.js'
 
 describe('hydra post flags', () => {
   test('all four, in any order', () => {
@@ -21,35 +24,46 @@ describe('hydra post flags', () => {
   })
 })
 
-describe('hydra post output', () => {
-  const base = { ts: '5.000001', permalink: 'https://x.slack.com/archives/C1/p5000001?thread_ts=1.000001', reused: false, thread_ts: '1.000001', files: [{ name: 'a.png', id: 'F1' }], unknown: [], failed: [], files_known: true, text_known: true }
-  const NOT_KNOWN_TEXT = 'note: whether all of its text landed is not known (the post was found by its key in the thread, or stored before hydra kept that): check the thread'
-  test('the post, as one JSON line, exit 0', () => {
-    expect(postOutput(base, true, true)).toEqual({ stdout: JSON.stringify({ ts: '5.000001', permalink: base.permalink, reused: false, thread_ts: '1.000001', files: [{ name: 'a.png', id: 'F1' }], unknown: [], failed: [], files_known: true, text_known: true }), stderr: '', code: 0 })
+describe('hydra post output and exit codes', () => {
+  const d = { ts: '5.000001', permalink: 'https://x.slack.com/archives/C1/p5000001?thread_ts=1.000001', reused: false }
+  test('--json prints exactly {ts, permalink, reused}; text mode says posted or found, with the link', () => {
+    expect(postOutput({ ...d, extra: 1 } as typeof d, true)).toBe(JSON.stringify(d))
+    expect(postOutput(d, false)).toBe(`posted: ${d.permalink}`)
+    expect(postOutput({ ...d, reused: true }, false)).toBe(`already posted (found by its key, nothing posted again): ${d.permalink}`)
   })
-  test('a file that did not attach is an error, exit 2 (a retry sends it); one Slack gave no clear answer for is a note (a retry never sends it)', () => {
-    const d = { ...base, failed: [
-      { name: 'b.png', why: 'An API error occurred: ratelimited' },
-      { name: 'c.png', why: 'An API error occurred: missing_scope (the app needs the files:write bot scope)' },
-    ], unknown: [{ name: 'd.png', why: 'A request error occurred: timeout' }] }
-    const out = postOutput(d, true, true)
-    expect(JSON.parse(out.stdout)).toMatchObject({ files: [{ name: 'a.png', id: 'F1' }], unknown: [{ name: 'd.png', why: 'A request error occurred: timeout' }] })
-    expect(JSON.parse(out.stdout).failed.map((f: { name: string }) => f.name)).toEqual(['b.png', 'c.png'])
-    expect(out.stderr.split('\n')).toEqual([
-      'error: b.png did not attach: An API error occurred: ratelimited. Retry with the same --key: only the files that did not go are sent',
-      'error: c.png did not attach: An API error occurred: missing_scope (the app needs the files:write bot scope). Add the files:write bot scope to the app and reinstall it, then retry with the same --key',
-      'note: d.png may have attached (no clear answer from Slack: A request error occurred: timeout): check the thread; it is not sent again under this key',
-    ])
-    expect(out.code).toBe(POST_FILES_FAILED)
-    // Only a file of unknown outcome: nothing a retry could send, so exit 0.
-    expect(postOutput({ ...base, unknown: [{ name: 'd.png' }] }, true, true)).toMatchObject({ stderr: 'note: d.png may have attached (no clear answer from Slack): check the thread; it is not sent again under this key', code: 0 })
+
+  /** A daemon on a socket that answers each request with `answer` (or closes it unanswered), and the exit code and output of one `hydra post`. */
+  async function run(answer: ((id: string) => object) | null): Promise<{ code: number; out: string; err: string }> {
+    const dir = mkdtempSync(join(tmpdir(), 'post-cli-'))
+    const sock = join(dir, 's.sock'), text = join(dir, 't.md')
+    writeFileSync(text, 'hi')
+    const server = createServer(c => c.on('data', b => { if (!answer) return c.end(); c.end(JSON.stringify({ type: 'cli-response', command: 'post', ...answer(JSON.parse(b.toString()).id) }) + '\n') }))
+    await new Promise<void>(r => server.listen(sock, r))
+    const out: string[] = [], err: string[] = []
+    const [log, error] = [console.log, console.error]
+    console.log = (s: string) => { out.push(s) }; console.error = (s: string) => { err.push(s) }
+    try {
+      const code = await postCommand(['--as', 'app:default', '--to', 'slack:C1:1.000001', '--key', 'k', '--text-file', text], sock, true)
+      return { code, out: out.join('\n'), err: err.join('\n') }
+    } finally { console.log = log; console.error = error; server.close(); rmSync(dir, { recursive: true, force: true }) }
+  }
+
+  test('exit 0 with the post; 1 when nothing was posted; 75 (EX_TEMPFAIL) when the daemon says not confirmed, or the request went and no answer came', async () => {
+    expect(await run(id => ({ id, ok: true, data: d }))).toEqual({ code: 0, out: JSON.stringify(d), err: '' })
+    expect(await run(id => ({ id, ok: false, error: 'nothing was posted: x' }))).toEqual({ code: 1, out: '', err: 'error: nothing was posted: x' })
+    expect(await run(id => ({ id, ok: false, error: 'not confirmed: y', exitCode: EX_TEMPFAIL }))).toMatchObject({ code: EX_TEMPFAIL, out: '' })
+    const lost = await run(null)
+    expect(lost.code).toBe(EX_TEMPFAIL)
+    expect(lost.err).toStartWith('error: not confirmed: no answer from the daemon')
   })
-  test('a post found by its key: files_known and text_known false, each with a note; exit 0, as a retry cannot change either', () => {
-    const out = postOutput({ ...base, reused: true, files: [], files_known: false, text_known: false }, true, true)
-    expect(JSON.parse(out.stdout)).toMatchObject({ reused: true, files: [], files_known: false, text_known: false })
-    expect(out.stderr.split('\n')).toEqual(['note: no files were sent: which of its files went is not known (the post was found by its key in the thread, or stored before hydra kept its files)', NOT_KNOWN_TEXT])
-    expect(out.code).toBe(0)
-    // No files asked for: only the text's note.
-    expect(postOutput({ ...base, reused: true, files: [], files_known: false, text_known: false }, false, false)).toEqual({ stdout: `already posted (its text not posted again): ${base.permalink}`, stderr: NOT_KNOWN_TEXT, code: 0 })
+
+  test('no daemon to connect to: the request never went, so nothing was posted (exit 1)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'post-cli-'))
+    const text = join(dir, 't.md'); writeFileSync(text, 'hi')
+    const error = console.error; const err: string[] = []; console.error = (s: string) => { err.push(s) }
+    try {
+      expect(await postCommand(['--as', 'app:default', '--to', 'slack:C1:1.000001', '--key', 'k', '--text-file', text], join(dir, 'none.sock'), true)).toBe(1)
+      expect(err[0]).toStartWith('error: nothing was posted: the daemon could not be reached')
+    } finally { console.error = error; rmSync(dir, { recursive: true, force: true }) }
   })
 })

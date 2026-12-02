@@ -43,10 +43,10 @@ With `--json`, a refusal's `data` carries its flags: `permanent` (it can never b
 | | 1 | `failed`; also superseded, no daemon, or no answer in time. |
 | | 75 | `deferred`, printed as `<name>: deferred: <reason>`. |
 | | 130 | SIGINT (Ctrl-C), or a cancelled run that ended deferred. |
-| `hydra post` | 0 | Posted, or already posted, and no file is left that a retry would send. A `note:` on stderr names what a retry cannot change: a file Slack gave no clear answer for (`unknown`), and, on a post found by its key, which files went (`files_known: false`) or whether all of its text landed (`text_known: false`). |
-| | 1 | `error: ...`: nothing was posted, or a repeat found the post stopped partway (nothing posted again). With `--json`, no JSON. |
-| | 2 | The text is there but a file did not attach: the post is still printed (with `--json`, `failed` names each file and why), and a retry with the key sends only those. |
+| `hydra post` | 0 | The message is in the thread: posted now, or found by its key (`reused`). With `--json`, `{"ts","permalink","reused"}`. |
+| | 1 | `error: nothing was posted: ...`. With `--json`, no JSON. |
+| | 75 | `error: not confirmed: ...` (the code scripts read as deferred). No clear answer came, from Slack or from the daemon, so the message may be in the thread now or later. A retry with the same key finds it once Slack has it: wait a minute to be sure (the daemon holds the next call with that key for 30 seconds itself). |
 | every other `hydra` command | 0 / 1 | Success / `error: ...`. |
 | the daemon at boot | 78 | `hydra.toml` was refused; `hydra health` shows why. |
 
-`--json` (except on `hydra post`) exits 0 whenever the daemon answers, even when the command failed: read `ok` and `exitCode` in the JSON. If the daemon does not answer, it exits 1 with `fatal: ...` and no JSON (no word; `hydra jobs` treats that as deferred). Text mode exits with the code.
+`--json` (except on `hydra post`) exits 0 whenever the daemon answers, even when the command failed: read `ok` and `exitCode` in the JSON. If the daemon does not answer, it exits 1 with `fatal: ...` and no JSON (no word; `hydra jobs` treats that as deferred); `hydra post` instead exits 75 (not confirmed) when its request reached the daemon, and 1 when it never did. Text mode exits with the code.
