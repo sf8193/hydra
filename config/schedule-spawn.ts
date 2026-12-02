@@ -21,7 +21,7 @@ export function readSpawn(t: Record<string, unknown>, path: string, message: str
   return { ...(typeof t2.model === 'string' && { model: t2.model }), idleMs }
 }
 
-/** No `target` and no `spawn`: a sensor. It sends nothing, so it needs a check and takes no message. */
+/** No `target` and no `spawn`: a sensor. It sends nothing, so it needs a check and takes no message. A schedule with both is refused in `readSpawn`. */
 export function checkSensor(t: Record<string, unknown>, path: string, check: string | undefined, message: string, report: (path: string, message: string) => void): void {
   if (t.target !== undefined || t.spawn !== undefined) return
   if (check === undefined) report(`${path}.target`, 'is required unless there is a check (a sensor): specialist:<name>, main, or a spawn = { … } table')

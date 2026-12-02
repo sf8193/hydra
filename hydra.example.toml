@@ -262,7 +262,7 @@ cron = "0 9 * * MON"
 target = "main"
 message = "Weekly digest."
 paused = true
-# A fresh session each run, no specialist: `message` is its first words, and it ends when it posts `[done]` (so say so in the message) or after `idle` of quiet (default 30m, at most 7d). It opens in the home channel. `spawn` and `target` are exclusive.
+# A fresh session each run, no specialist; it ends on `[done]` (say so in the message) or after `idle` (docs/schedules.md).
 [schedules.weekly-signup]
 cron = "0 10 * * MON"
 message = "Sign Sam up for a massage slot. Post [done] when finished."

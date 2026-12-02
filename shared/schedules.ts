@@ -15,6 +15,8 @@ export function jobsFromSchedules(cfg: Pick<HydraConfig, 'schedules' | 'speciali
     const { runner, runnerFrom, alertAfterMs, notes } = jobRunner(s.cron, s.runner, 'job', s.alertAfterMs ?? DEFAULT_ALERT_AFTER_MS)
     const to = s.target || undefined
     const perConversation = to !== undefined && cfg.specialists[to]?.sessions === 'per-conversation'
+    // The idle time is whole minutes, so this is exact (only m, h and d parse).
+    const spawnTarget = s.spawn && { spawn: { idle: `${s.spawn.idleMs / 60_000}m`, ...(s.spawn.model && { model: s.spawn.model }) } }
     return {
       name: s.id,
       schedule: s.cron,
@@ -24,7 +26,7 @@ export function jobsFromSchedules(cfg: Pick<HydraConfig, 'schedules' | 'speciali
       ...(s.paused && { paused: true as const }),
       ...(s.timezone && { timezone: s.timezone }),
       ...(to && { target: { to, ...(perConversation && { conversation: true as const }) } }),
-      ...(s.spawn && { target: { spawn: { idle: `${s.spawn.idleMs / 60_000}m`, ...(s.spawn.model && { model: s.spawn.model }) } } }),
+      ...(spawnTarget && { target: spawnTarget }),
       ...(s.message && { prompt: s.message }),
       ...(s.check !== undefined && { check: s.check }),
       ...(s.workdir !== undefined && { cwd: s.workdir }),
