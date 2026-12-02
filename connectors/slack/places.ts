@@ -117,3 +117,18 @@ export function listenerOf(cfg: ConversationConfig | null | undefined, channel: 
   const d = route(cfg.hydra, { at: placesOf(cfg, channel), addressed: true, app: appOfEntry(cfg), ...(cfg.hydra.operator && { from: cfg.hydra.people[cfg.hydra.operator]?.addresses[0] }) })
   return d.fate === 'deliver' || d.fate === 'refused' ? d.to : undefined
 }
+
+/** For `hydra route`: the names a place goes by, most specific first, as the watcher would see them through `v`'s channel names. */
+export function aliasesOf(v: Pick<ConversationConfig, 'directory'>, place: Place): Place[] {
+  if (place.platform !== 'slack') return [place]
+  if (place.kind === 'channel' && isChannelName(place)) {
+    const id = v.directory.idOf(place.ref.slice(1))
+    return id ? [placeOf('slack', 'channel', id), place] : [place]
+  }
+  // A group DM is also a channel by its id, and by its name when it has one (`placesOf`).
+  const id = place.kind === 'channel' || place.kind === 'group-dm' ? place.ref : undefined
+  const name = id && id !== '*' ? v.directory.nameOf(id) : undefined
+  const byName = name ? [placeOf('slack', 'channel', `#${name}`)] : []
+  if (place.kind === 'group-dm' && id !== '*') return [placeOf('slack', 'channel', id!), ...byName, place]
+  return [place, ...byName]
+}
