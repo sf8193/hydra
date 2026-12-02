@@ -1245,7 +1245,7 @@ describe('placeFileFor (a download for a specialist that reads only its own fold
   })
 })
 
-describe('reply and hydra post with an idempotency_key: one message, through post-once.ts', () => {
+describe('reply with an idempotency_key, and hydra deliver to a Slack conversation: one message, through post-once.ts', () => {
   const realApi = slackRuntimeDeps.api
   // A thread as Slack keeps it: each post lands with its blocks and metadata, as the bot, and the thread reads back root first.
   // 9.000002 is a reply in 9.000001's thread; any other ts is a root.
@@ -1270,7 +1270,7 @@ describe('reply and hydra post with an idempotency_key: one message, through pos
   beforeEach(() => { globalThis.setTimeout = ((fn: () => void, ms?: number) => realTimeout(fn, ms === NOT_CONFIRMED_HOLD_MS ? 10 : ms)) as typeof setTimeout })
   afterEach(() => { slackRuntimeDeps.api = realApi; globalThis.setTimeout = realTimeout })
   const LINK = 'https://x.slack.com/archives/C1/p501000001?thread_ts=9.000001'
-  const cliPost = (params: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => handleCLIRequest({ ...req('post', { as: 'app:default', to: 'slack:C1:9.000001', key: 'job-9:v1', text: 'team wording', ...params }), ...extra })
+  const cliPost = (params: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => handleCLIRequest({ ...req('deliver', { to: 'slack:C1:9.000001', idempotencyKey: 'job-9:v1', message: 'team wording', initiator: 'op', ...params }), ...extra })
 
   test('reply: one message with the key in its metadata and the link back; a repeat finds it and posts nothing', async () => {
     expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'the answer', [], undefined, 'job-113:v2')).toBe(`posted to slack:C1:9.000001: ${LINK}`)
@@ -1282,33 +1282,34 @@ describe('reply and hydra post with an idempotency_key: one message, through pos
     expect(((await handleCLIRequest(req('health', {}))).data as { idempotency: unknown }).idempotency).toEqual({ active: 0 })
   })
 
-  test('hydra post answers exactly {ts, permalink, reused}; reply and hydra post with one key in one thread are one post', async () => {
-    expect(await cliPost()).toMatchObject({ ok: true, data: { ts: '501.000001', permalink: LINK, reused: false } })
+  test('hydra deliver to a conversation answers {ts, permalink, reused}; the key already in the thread is exit 2 (done) with the link; reply and deliver with one key in one thread are one post', async () => {
+    expect(await cliPost()).toMatchObject({ ok: true, result: 'done', data: { ts: '501.000001', permalink: LINK, reused: false } })
     const again = await cliPost()
+    expect(again).toMatchObject({ ok: false, exitCode: 2, result: 'done', error: `already delivered with key "job-9:v1": ${LINK}; nothing was posted again` })
     expect(again.data).toEqual({ ts: '501.000001', permalink: LINK, reused: true })
     expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'team wording', [], undefined, 'job-9:v1')).toContain('nothing was posted again')
     expect(thread).toHaveLength(1)
   })
 
-  test('the guards come before the read: an unbound caller, a session calling hydra post, a Discord chat_id are refused with nothing read or posted', async () => {
+  test('the guards come before the read: an unbound caller, a session delivering to a conversation, a Discord chat_id are refused with nothing read or posted', async () => {
     session('r-ops', 'C0OPS:1.000001')
     await expect(replyInConversation('r-ops', 'slack:C1:9.000001', 'x', [], undefined, 'k1')).rejects.toThrow('a reply goes only to a conversation bound to your specialist')
-    expect(await cliPost({}, { caller: { inSession: true } })).toMatchObject({ ok: false, error: expect.stringContaining("hydra post is the operator's") })
+    expect(await cliPost({}, { caller: { inSession: true } })).toMatchObject({ ok: false, error: expect.stringContaining("nothing was posted: hydra deliver to a Slack conversation is the operator's") })
     const r = await executeTool('reply', { chat_id: '123456789012345678', text: 'x', idempotency_key: 'k' }, undefined)
     expect((r.content[0] as { text: string }).text).toContain('idempotency_key is for Slack conversations only: nothing was posted')
     expect([reads, thread.length]).toEqual([0, 0])
   })
 
-  test('a keyed post at the top level is refused: a home_place post, a DM with no reply_to, hydra post --to a channel', async () => {
+  test('a keyed post at the top level is refused: a home_place post, a DM with no reply_to, hydra deliver --to a channel', async () => {
     getConversationTable().bind('D0OP', '0.000000', 'main')
     await expect(replyInConversation('main', 'slack:D0OP', 'hi', [], undefined, 'top')).rejects.toThrow('nothing was posted: a post with an idempotency_key goes into a thread')
-    expect(await cliPost({ to: 'slack:C1' })).toMatchObject({ ok: false, error: expect.stringContaining('(--to must be slack:<channel>:<thread root ts>)') })
+    expect(await cliPost({ to: 'slack:C1' })).toMatchObject({ ok: false, error: expect.stringContaining('(--to must be slack:[<app>:]<channel>:<thread root ts>)') })
     configure(TOML.replace(`workdir = "/w/food"`, `workdir = "/w/food"\nhome_place = "slack:C7"`))
     await expect(replyInConversation('r-food', 'slack:C7', 'the weekly', [], undefined, 'weekly:1')).rejects.toThrow('nothing was posted: a post with an idempotency_key goes into a thread')
     expect([reads, thread.length]).toEqual([0, 0])
   })
 
-  test('a thread named by a reply inside it is refused, naming the root: hydra post --to a reply, a keyed DM reply_to a reply; reply_to the root posts and binds the thread it opens', async () => {
+  test('a thread named by a reply inside it is refused, naming the root: hydra deliver --to a reply, a keyed DM reply_to a reply; reply_to the root posts and binds the thread it opens', async () => {
     expect(await cliPost({ to: 'slack:C1:9.000002' })).toMatchObject({ ok: false, error: "nothing was posted: 9.000002 is a reply inside the thread of 9.000001; give the thread's root ts (9.000001)" })
     configure(TOML, { maxConversations: 10 })
     getConversationTable().bind('D0OP', '0.000000', 'main')
@@ -1344,13 +1345,61 @@ describe('reply and hydra post with an idempotency_key: one message, through pos
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
-  test('hydra post sent with no clear answer is not confirmed, exit 75; the retry finds it', async () => {
+  test('hydra deliver to a conversation sent with no clear answer is not confirmed, exit 75 (deferred); the retry finds it', async () => {
     const realPostNow = slackRuntimeDeps.post
     slackRuntimeDeps.post = async (...a) => { await realPostNow(...a); throw new Error('A request error occurred: timeout') }
-    expect(await cliPost()).toMatchObject({ ok: false, exitCode: 75, error: expect.stringContaining('not confirmed: Slack may have posted it') })
+    expect(await cliPost()).toMatchObject({ ok: false, exitCode: 75, result: 'deferred', error: expect.stringContaining('not confirmed: Slack may have posted it') })
     slackRuntimeDeps.post = realPostNow
-    expect((await cliPost()).data).toEqual({ ts: '501.000001', permalink: LINK, reused: true })
+    expect(await cliPost()).toMatchObject({ exitCode: 2, data: { ts: '501.000001', permalink: LINK, reused: true } })
     expect(thread).toHaveLength(1)
+  })
+
+  test('refused with nothing read or posted: no key, --idempotency-ttl (the key lives in the thread), a session\'s flags, a conversation through an app hydra.toml does not declare', async () => {
+    const refused = async (params: Record<string, unknown>, why: string) => expect(await cliPost(params)).toMatchObject({ ok: false, error: expect.stringContaining(why) })
+    await refused({ idempotencyKey: undefined }, 'nothing was posted: a post into a Slack conversation needs --idempotency-key')
+    await refused({ idempotencyTtl: '24h' }, 'nothing was posted: --idempotency-ttl is for a session\'s key')
+    await refused({ queue: true, revive: true }, 'nothing was posted: --queue, --revive are for a session')
+    await refused({ conversation: 'slack:C1:9.000001' }, 'nothing was posted: --conversation is for a session')
+    await refused({ session: 's', specialist: OPS }, 'nothing was posted: --session, --specialist are for a session')
+    await refused({ to: 'slack:sales:C1:9.000001' }, 'sales')
+    await refused({ to: 'slack:c1:9.000001' }, 'conversation must look like')
+    expect([reads, thread.length]).toEqual([0, 0])
+  })
+
+  test('--file and --bind go only with a conversation: to a session they are refused, never dropped', async () => {
+    expect(await handleCLIRequest(req('deliver', { to: 'main', message: 'x', files: ['/a.png'] }))).toMatchObject({ ok: false, error: expect.stringContaining('--file and --bind go with --to a Slack conversation') })
+    expect(await handleCLIRequest(req('deliver', { to: `specialist:${OPS}`, message: 'x', bind: 'main' }))).toMatchObject({ ok: false, error: expect.stringContaining('--file and --bind go with --to a Slack conversation') })
+  })
+
+  test('--bind binds the conversation once the post is in the thread; a bind it would refuse refuses the post first; not confirmed binds nothing, and the retry that finds the post binds', async () => {
+    const boundTo = () => getConversationTable().get('C1', '9.000001', 'default')?.specialist
+    // Refused before anything is read: a target with no kind, a specialist hydra.toml does not declare.
+    for (const bind of ['ops', 'specialist:nobody']) expect(await cliPost({ bind })).toMatchObject({ ok: false, error: expect.stringContaining(`nothing was posted: --bind ${bind}: `) })
+    expect([reads, thread.length, boundTo()]).toEqual([0, 0, FOOD])
+    // Not confirmed: there may be no post yet, so no bind.
+    const realPostNow = slackRuntimeDeps.post
+    slackRuntimeDeps.post = async (...a) => { await realPostNow(...a); throw new Error('A request error occurred: timeout') }
+    expect(await cliPost({ bind: `specialist:${OPS}` })).toMatchObject({ ok: false, exitCode: 75 })
+    expect(boundTo()).toBe(FOOD)
+    slackRuntimeDeps.post = realPostNow
+    // The retry finds the post (exit 2) and binds.
+    expect(await cliPost({ bind: `specialist:${OPS}` })).toMatchObject({ exitCode: 2, error: `already delivered with key "job-9:v1": ${LINK}; nothing was posted again; bound: slack:C1:9.000001 → ${OPS}`, data: { permalink: LINK, reused: true, bound: `slack:C1:9.000001 → ${OPS}` } })
+    expect(boundTo()).toBe(OPS)
+    // A fresh post binds too (exit 0).
+    expect(await cliPost({ idempotencyKey: 'job-10:v1', bind: 'main' })).toMatchObject({ ok: true, data: { reused: false, bound: 'slack:C1:9.000001 → main' } })
+    expect([boundTo(), thread.length]).toEqual(['main', 2])
+  })
+
+  test('a bind that fails after the post (the table full) is exit 1 saying it posted, with the link; the retry with the same key finds the post and binds (exit 2)', async () => {
+    const LINK7 = 'https://x.slack.com/archives/C1/p501000001?thread_ts=7.000001'
+    configure(TOML, { maxConversations: getConversationTable().list().length })   // room for no new conversation
+    const failed = await cliPost({ to: 'slack:C1:7.000001', bind: 'main' })
+    expect(failed).toMatchObject({ ok: false, result: 'failed', error: `posted: ${LINK7}, but not bound to main: the conversation table is full; a retry with the same key finds the post and binds it`, data: { permalink: LINK7, reused: false } })
+    expect(failed.exitCode).toBeUndefined()   // exit 1
+    expect([thread.length, getConversationTable().get('C1', '7.000001', 'default')]).toEqual([1, undefined])
+    configure(TOML, { maxConversations: 10 })
+    expect(await cliPost({ to: 'slack:C1:7.000001', bind: 'main' })).toMatchObject({ exitCode: 2, data: { permalink: LINK7, reused: true, bound: 'slack:C1:7.000001 → main' } })
+    expect([thread.length, getConversationTable().get('C1', '7.000001', 'default')?.specialist]).toEqual([1, 'main'])
   })
 
   test('a reply with no key posts as before: no metadata, no read', async () => {

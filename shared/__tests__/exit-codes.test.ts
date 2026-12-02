@@ -2,8 +2,8 @@ import { describe, test, expect } from 'bun:test'
 import { DELIVER_WORD, EX_TEMPFAIL, STUCK_PREFIX, deliverWord } from '../exit-codes.js'
 
 describe('the deliver exit-to-word table', () => {
-  test('it names a word for every code 0-8, and no other', () => {
-    expect(Object.keys(DELIVER_WORD).map(Number)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8])
+  test('it names a word for every code 0-8 and 75, and no other', () => {
+    expect(Object.keys(DELIVER_WORD).map(Number)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, EX_TEMPFAIL])
     for (let code = 0; code <= 8; code++) expect(['done', 'failed', 'deferred']).toContain(deliverWord(code))
   })
 
@@ -17,9 +17,9 @@ describe('the deliver exit-to-word table', () => {
     expect(deliverWord(7, `${STUCK_PREFIX} x`)).toBe('deferred')   // only exit 5 reads the prefix
   })
 
-  test('a code outside 0-8 is failed, and 75 is the scripts\' deferred, not a deliver code', () => {
+  test('75 is deferred: a post into a Slack conversation that is not confirmed, which a retry with the same key finds or posts once; any other code is failed', () => {
     expect(deliverWord(9)).toBe('failed')
-    expect(deliverWord(EX_TEMPFAIL)).toBe('failed')
+    expect(deliverWord(EX_TEMPFAIL)).toBe('deferred')
     expect(EX_TEMPFAIL).toBe(75)
   })
 })

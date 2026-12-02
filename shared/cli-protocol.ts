@@ -52,6 +52,7 @@ export type CLICheckKeyParams = {
 }
 
 export type CLIDeliverParams = {
+  /** A target (`main`, `specialist:<name>`, `thread:<id>`), or a Slack conversation (`slack:[<app>:]<channel>:<thread root ts>`): a keyed post into that thread. */
   to?: string
   conversation?: string
   thread?: string
@@ -63,6 +64,10 @@ export type CLIDeliverParams = {
   idempotencyTtl?: string
   queue?: boolean
   revive?: boolean
+  /** To a conversation only: absolute paths of the pictures the message shows (images only). */
+  files?: string[]
+  /** To a conversation only: the target the conversation is bound to once the post is in the thread (`operatorBind`). */
+  bind?: string
 }
 
 export type CLISpecialistParams = {
@@ -83,18 +88,11 @@ export type CLIConversationsParams = {
   why?: string
 }
 
-/** What `hydra post` asks: a keyed post into a Slack thread as one app's bot (`as` is `app:<id>`; `to` is slack:<channel>:<thread ts>). */
-export type CLIPostParams = {
-  as?: string
-  to?: string
-  key?: string
-  text?: string
-  /** Absolute paths of the pictures the message shows (images only). */
-  files?: string[]
-}
-
-/** What `hydra post` answers (connectors/slack/post-once.ts), and `--json` prints: the message in the thread, its link, and whether it was found by its key (posted earlier) rather than posted now. */
-export type CLIPostResult = { ts: string; permalink: string; reused: boolean }
+/**
+ * What `hydra deliver --to <conversation>` answers in `data` (connectors/slack/post-once.ts), and `hydra post --json` prints: the message in the
+ * thread, its link, and whether it was found by its key (posted earlier) rather than posted now. `bound`: what `--bind` did.
+ */
+export type CLIConversationPost = { ts: string; permalink: string; reused: boolean; bound?: string }
 
 /** What `hydra route` asks. The app lists are comma-separated apps, each `app:<id>`. */
 export type CLIRouteParams = {
@@ -129,7 +127,6 @@ export type CLICommandMap = {
   specialist: CLISpecialistParams
   conversations: CLIConversationsParams
   route: CLIRouteParams
-  post: CLIPostParams
   'jobs-run': CLIJobsRunParams
   'jobs-mark-done': CLIJobsMarkDoneParams
   'jobs-sync': CLIJobsSyncParams
@@ -252,6 +249,8 @@ const COMMAND_SPECS: CommandSpecs = {
     idempotencyTtl: 'string',
     queue: 'boolean',
     revive: 'boolean',
+    files: 'unknown',
+    bind: 'string',
   },
   specialist: {
     action: 'string',
@@ -278,7 +277,6 @@ const COMMAND_SPECS: CommandSpecs = {
     mentioned: 'string',
     boundApp: 'string',
   },
-  post: { as: 'string', to: 'string', key: 'string', text: 'string', files: 'unknown' },
   'jobs-run': { name: 'string' },
   'jobs-mark-done': { name: 'string' },
   'jobs-sync': {},

@@ -3,7 +3,7 @@
 import { spawnSync } from 'child_process'
 import { randomUUID } from 'crypto'
 import { join, resolve } from 'path'
-import { resolveConfig, resolveSocket, sendRequest, printResponse } from './helpers.js'
+import { resolveConfig, resolveSocket, sendRequest, printResponse, SPAWNING_REQUEST_TIMEOUT_MS } from './helpers.js'
 import type { CLIResponse } from '../shared/cli-protocol.js'
 import {
   lifecycleUp, lifecycleDown, lifecycleRestart,
@@ -21,18 +21,17 @@ import { configCheckCommand } from './config-check.js'
 import { slackCommand } from './slack.js'
 import { eventsCommand } from './events.js'
 import { postCommand } from './post.js'
+import { deliverCommand } from './deliver.js'
 import { readBootRefusal } from './boot-refusal.js'
 import { bootRefusal } from '../infra/migrate.js'
 import { isPlatform, jobsAttempt, jobsLaunchdRun, jobsList, jobsMarkDone, jobsRun, jobsSync } from './jobs.js'
 import { parseAttemptArgs } from '../shared/jobs.js'
-import { ENGINE_ALIAS_ENTRIES, parseIdempotencyTtl } from '../shared/constants.js'
+import { ENGINE_ALIAS_ENTRIES } from '../shared/constants.js'
 
 // ---------------------------------------------------------------------------
 // CLI entry point
 // ---------------------------------------------------------------------------
 
-/** A request that may spawn a session (creating a thread and a tmux session) outlasts the 10 s default. */
-const SPAWNING_REQUEST_TIMEOUT_MS = 60_000
 /** A bind to a session's thread posts its notice before answering: two Slack posts at most (the thread, then the operator's DM), each up to 35 s. */
 const BIND_REQUEST_TIMEOUT_MS = 120_000
 
@@ -77,19 +76,33 @@ Session management:
   hydra clear-key <key>                Clear a stuck idempotency key
   hydra check-key <key>                Check if an idempotency key exists
 
-Deliver (whisper channel — message to session context, not thread):
+Deliver (whisper channel — message to session context, not thread; or, to a Slack conversation, a post in its thread):
   hydra deliver --to <main|specialist:name|thread:id> --message "..." [--revive]
                                        the target says its kind: main, specialist:<name> (declared), thread:<id>.
                                        anything else is exit 8 (no such specialist). A specialist always revives.
   hydra deliver --session <name> --message "..."
   hydra deliver --thread <id> --message "..."
   hydra deliver --specialist <name> --message "..."
+  hydra deliver --to slack:[<app>:]<channel id>:<thread root ts> --message "..." | --message-file <path> --idempotency-key <key>
+                [--file <image>]... [--bind <main|specialist:name|thread:id>]
+                                       Post one message into that Slack thread, as the app the conversation names (default when it names
+                                       none), once per key: the key rides in the message, and one read of the thread finds it, so a retry
+                                       posts nothing and gives the link back. The text splits into blocks past 3,000 characters (at most
+                                       12,000); each --file is a picture (png, jpg, jpeg or gif, up to 10). The ts is the thread's root.
+                                       The operator's shell only (a cooperative gate; a session posts with reply); --idempotency-ttl, --queue, --revive and
+                                       --conversation are refused. --bind binds the conversation, as hydra conversations bind does, once
+                                       the post is in the thread (exit 0 or 2), so replies under it reach that target; a bind it would
+                                       refuse refuses the post first. Exit 0: posted (--json data: {"ts","permalink","reused"}, and
+                                       "bound"). 2: already delivered, found by its key, with the link. 1: nothing was posted (or, with
+                                       --bind, posted but not bound: the error says so, and a retry binds). 75 (deferred):
+                                       not confirmed, Slack may have posted it; a retry with the same key finds it (wait a minute to be sure)
     --session <name>                   Target session by name (primary)
     --thread <id>                      Target session by thread ID (alternative)
     --specialist <name>                      Target a specialist: its occupant, spawned from the specialist's kickoff if vacant (always queues)
-    --message <text>                   Message to deliver (required)
+    --message <text>                   Message to deliver (this or --message-file is required)
+    --message-file <path>              The message is this file's text, read here
     --initiator <who>                  Who sent this (default: $USER)
-    --idempotency-key <key>            Prevent duplicate delivery (optional; remembered 15m)
+    --idempotency-key <key>            Prevent duplicate delivery (optional to a session, remembered 15m; required to a Slack conversation)
     --idempotency-ttl <dur>            How long the key is remembered: 1m to 7d, e.g. 24h (default 15m)
     --queue                            Queue if bridge disconnected (default: fail)
     --conversation <key>               With --to specialist:<name> that runs per-conversation sessions: that conversation's own
@@ -139,15 +152,10 @@ Routing (hydra.toml):
                                        session's own thread; nothing is posted in the Slack thread
   hydra conversations unbind <conversation>
   hydra post --as app:<id> --to slack:<channel id>:<thread root ts> --key <key> --text-file <path> [--file <image>]... [--json]
-                                       Post one message into a Slack thread as that app's bot: the file's text (split into blocks past
-                                       3,000 characters, at most 12,000) and each --file as a picture (png, jpg, jpeg or gif, up to 10).
-                                       Once per key and thread: the key rides in the message's Slack metadata (hydra_idem), and one read
-                                       of the thread finds it, so a retry with the same key posts nothing and gives the message back.
-                                       --to is the thread's root (a reply's ts is refused). Exit 0: the message is in the thread; --json
-                                       prints {"ts","permalink","reused"}. Exit 1: nothing was posted. Exit 75: not confirmed (Slack may
-                                       have posted it): a retry with the same key finds it once Slack has it (wait a minute to be sure).
-                                       The operator's shell only: a cooperative gate,
-                                       which keeps a session to reply, not a process set on looking like the operator
+                                       Deprecated: hydra deliver --to slack:<app>:<channel id>:<thread root ts> --idempotency-key <key>
+                                       --message-file <path> does the same. Kept for one release with its flags, output and exit codes:
+                                       0 the message is in the thread, posted now or found by its key (--json prints
+                                       {"ts","permalink","reused"}); 1 nothing was posted; 75 not confirmed
   hydra [--state-dir <dir>] events [--kind route|bind|unbind] [--since <dur>] [--conversation <id>] [--by <actor>] [--to <place>] [--limit <n>] [--json]
                                        What the daemon decided, from its event stream (<state dir>/events/<day>.jsonl): where messages were
                                        delivered (or that a tag found no one), binds and unbinds with their reasons. Slack routing only for now.
@@ -527,77 +535,7 @@ async function main(): Promise<void> {
     }
 
     case 'deliver': {
-      let to: string | undefined
-      let thread: string | undefined
-      let session: string | undefined
-      let specialist: string | undefined
-      let message: string | undefined
-      let initiator: string | undefined
-      let idempotencyKey: string | undefined
-      let idempotencyTtl: string | undefined
-      let conversation: string | undefined
-      let queue = false
-      let revive = false
-
-      for (let i = 1; i < filtered.length; i++) {
-        if (filtered[i] === '--to' && i + 1 < filtered.length) {
-          to = filtered[++i]
-        } else if (filtered[i] === '--thread' && i + 1 < filtered.length) {
-          thread = filtered[++i]
-        } else if (filtered[i] === '--session' && i + 1 < filtered.length) {
-          session = filtered[++i]
-        } else if (filtered[i] === '--specialist' && i + 1 < filtered.length) {
-          specialist = filtered[++i]
-        } else if (filtered[i] === '--message' && i + 1 < filtered.length) {
-          message = filtered[++i]
-        } else if (filtered[i] === '--initiator' && i + 1 < filtered.length) {
-          initiator = filtered[++i]
-        } else if (filtered[i] === '--idempotency-key' && i + 1 < filtered.length) {
-          idempotencyKey = filtered[++i]
-        } else if (filtered[i] === '--idempotency-ttl') {
-          idempotencyTtl = filtered[++i] ?? ''   // given with no value: refused below, never silently dropped
-        } else if (filtered[i] === '--conversation') {
-          conversation = filtered[++i] ?? ''   // with no value: the daemon refuses it
-        } else if (filtered[i] === '--queue') {
-          queue = true
-        } else if (filtered[i] === '--revive') {
-          revive = true
-        }
-      }
-
-      if (!message) {
-        console.error('error: --message is required')
-        process.exit(1)
-      }
-      if (!to && !thread && !session && !specialist) {
-        console.error('error: --to, --session, --thread or --specialist is required')
-        process.exit(1)
-      }
-      if (idempotencyTtl !== undefined && (!idempotencyKey || parseIdempotencyTtl(idempotencyTtl) === null)) {
-        console.error(idempotencyKey ? `error: --idempotency-ttl "${idempotencyTtl}" must be a duration like 90m, 12h or 2d, at most 7d` : 'error: --idempotency-ttl needs --idempotency-key')
-        process.exit(1)
-      }
-
-      if (!initiator) initiator = process.env.USER ?? 'unknown'
-
-      const response = await sendRequest(socketPath(), {
-        type: 'cli', command: 'deliver', id: randomUUID(),
-        params: {
-          ...(to && { to }),
-          ...(thread && { thread }),
-          ...(session && { session }),
-          ...(specialist && { specialist }),
-          message,
-          initiator,
-          ...(idempotencyKey && { idempotencyKey }),
-          ...(idempotencyTtl !== undefined && { idempotencyTtl }),
-          ...(conversation !== undefined && { conversation }),
-          ...(queue && { queue }),
-          ...(revive && { revive }),
-        },
-      }, to || specialist || revive ? SPAWNING_REQUEST_TIMEOUT_MS : undefined)
-      printResponse(response, json)
-      break
+      process.exit(await deliverCommand(filtered.slice(1), socketPath(), json))
     }
 
     case 'specialist': {

@@ -1,6 +1,6 @@
 # Exit codes and result words
 
-One word means "try again later, nothing is wrong": **`deferred`**. A schedule's result, a guard's verdict, `hydra schedules run` and `hydra deliver` all use it. The codes differ by who is speaking. **75 is deferred for the scripts you write** (a guard, a schedule `check`). **`hydra deliver` reports its own codes, 2 to 8**, where 5 and 7 are deferred.
+One word means "try again later, nothing is wrong": **`deferred`**. A schedule's result, a guard's verdict, `hydra schedules run` and `hydra deliver` all use it. The codes differ by who is speaking. **75 is deferred for the scripts you write** (a guard, a schedule `check`). **`hydra deliver` reports its own codes, 2 to 8**, where 5 and 7 are deferred, and 75 (deferred) for a post into a Slack conversation that is not confirmed.
 
 **A script you write, and what hydra does with its exit code**
 
@@ -23,14 +23,15 @@ One word means "try again later, nothing is wrong": **`deferred`**. A schedule's
 | Exit | `result` | Meaning |
 |---|---|---|
 | 0 | `done` | Delivered or queued. |
-| 1 | `failed` | Bad request, or a delivery the daemon rejected. |
-| 2 | `done` | Already delivered with this key. |
+| 1 | `failed` | Bad request, or a delivery the daemon rejected. To a Slack conversation: nothing was posted, or, with `--bind`, posted but not bound (the error says so, `data` has the link, and a retry with the same key binds). |
+| 2 | `done` | Already delivered with this key. To a Slack conversation: found in its thread by its key, nothing posted again; `data` has the link, as on 0. |
 | 3 | `failed` | Gone or refused: a dead thread, a withdrawn sender, a message too large. |
 | 4 | `failed` | Running, but its bridge is not connected (or `main` is not). |
 | 5 | `deferred` | Booting, busy (a session the engine refused a message as transient, such as a codex turn that will not take a steer), or a per-conversation specialist at `max_sessions`. A session stuck on a dialog (`stuck: <kind>`) is `failed`: waiting does not clear it. |
 | 6 | `failed` | Starting failed or is backing off, the session died during delivery, or the outcome is unknown. |
 | 7 | `deferred` | A delivery with this key is still in flight. |
 | 8 | `failed` | No such specialist, or a target with no kind. |
+| 75 | `deferred` | To a Slack conversation: not confirmed. An unknown outcome like 6, but deferred, unlike 6 (`failed`): the key is in the thread, so a retry with it finds the post or posts once. Slack may have posted it; a retry with the same key finds it once Slack has it (wait a minute to be sure). Nothing was bound. Also when the request reached the daemon and no answer came. |
 | none | no word | The daemon does not answer: exit 1 with `fatal: ...`, and no JSON. `hydra jobs` treats it as deferred. |
 
 With `--json`, a refusal's `data` carries its flags: `permanent` (it can never be delivered, such as a message too large: drop it, never retry), `wait` (exit 5: a per-conversation specialist has no place for this conversation yet) and `malformed` (exit 8: hydra cannot read the target).
@@ -43,10 +44,10 @@ With `--json`, a refusal's `data` carries its flags: `permanent` (it can never b
 | | 1 | `failed`; also superseded, no daemon, or no answer in time. |
 | | 75 | `deferred`, printed as `<name>: deferred: <reason>`. |
 | | 130 | SIGINT (Ctrl-C), or a cancelled run that ended deferred. |
-| `hydra post` | 0 | The message is in the thread: posted now, or found by its key (`reused`). With `--json`, `{"ts","permalink","reused"}`. |
+| `hydra post` (deprecated: `hydra deliver --to slack:…`) | 0 | The message is in the thread: posted now, or found by its key (`reused`). With `--json`, `{"ts","permalink","reused"}`. |
 | | 1 | `error: nothing was posted: ...`. With `--json`, no JSON. |
 | | 75 | `error: not confirmed: ...` (the code scripts read as deferred). No clear answer came, from Slack or from the daemon, so the message may be in the thread now or later. A retry with the same key finds it once Slack has it: wait a minute to be sure (the daemon holds the next call with that key for 30 seconds itself). |
 | every other `hydra` command | 0 / 1 | Success / `error: ...`. |
 | the daemon at boot | 78 | `hydra.toml` was refused; `hydra health` shows why. |
 
-`--json` (except on `hydra post`) exits 0 whenever the daemon answers, even when the command failed: read `ok` and `exitCode` in the JSON. If the daemon does not answer, it exits 1 with `fatal: ...` and no JSON (no word; `hydra jobs` treats that as deferred); `hydra post` instead exits 75 (not confirmed) when its request reached the daemon, and 1 when it never did. Text mode exits with the code.
+`--json` (except on `hydra post`) exits 0 whenever the daemon answers, even when the command failed: read `ok` and `exitCode` in the JSON. If the daemon does not answer, it exits 1 with `fatal: ...` and no JSON (no word; `hydra jobs` treats that as deferred); `hydra post` and `hydra deliver` to a Slack conversation instead exit 75 (not confirmed) when the request reached the daemon, and 1 when it never did. Text mode exits with the code.

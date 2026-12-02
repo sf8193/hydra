@@ -1,16 +1,17 @@
 %%{init: {"theme": "default", "themeVariables": {"background": "#ffffff"}, "sequence": {"wrap": true, "width": 220}}}%%
 %% A Slack post with an idempotency key is one message, posted once per key and thread. Two doors, each with its own guards first:
 %% a session's reply with idempotency_key (runtime.ts replyInConversation: assertOwnConversation, reply_to, a thread or refused) and the
-%% operator's hydra post (app/cli-handler.ts: cliCaller, a cooperative gate; operator-post.ts: a declared app, --to a thread). Both then call
+%% operator's hydra deliver --to a Slack conversation (app/cli-handler.ts deliverToConversation: cliCaller, a cooperative gate, and --bind's
+%% checkBind; operator-post.ts: a declared app, a thread). hydra post (cli/post.ts) is a deprecated wrapper over it. Both doors then call
 %% postOnce in connectors/slack/post-once.ts, through onceSlack (one app's reads, uploads and post). Nothing is stored: the key rides in the
 %% message's metadata, and one read of the thread finds it. "refused" = nothing was posted; "not confirmed" = Slack may have posted it.
 
 sequenceDiagram
     participant s as session (reply tool)
-    participant cli as cli/post.ts
+    participant cli as cli/deliver.ts (cli/post.ts wraps it)
     participant disp as app/bridge-dispatch.ts
     participant ch as app/cli-handler.ts
-    participant door as runtime.ts (reply) or operator-post.ts (hydra post)
+    participant door as runtime.ts (reply) or operator-post.ts (hydra deliver)
     participant once as connectors/slack/post-once.ts
     participant li as connectors/slack/listener.ts
 
@@ -19,11 +20,11 @@ sequenceDiagram
         Note over disp: a Discord chat_id with a key: refused
         disp->>door: replyInConversation(…, key)
         Note over door: assertOwnConversation, reply_to. No thread (home_place, a DM's top level): refused (KEYED_TOP_LEVEL)
-    else hydra post --as app:<id> --to slack:C:root --key --text-file [--file]…
-        cli->>ch: post {as, to, key, text, files}
-        Note over ch: cliCaller must be the operator
+    else hydra deliver --to slack:[app:]C:root --idempotency-key --message[-file] [--file]… [--bind target]
+        cli->>ch: deliver {to, idempotencyKey, message, files, bind}
+        Note over ch: cliCaller must be the operator, a key, no --idempotency-ttl or session flags, and --bind passes checkBind: else refused
         ch->>door: operatorPost
-        Note over door: declared app, --to a thread (else KEYED_TOP_LEVEL), same app
+        Note over door: declared app, a thread (else KEYED_TOP_LEVEL)
     end
     door->>once: postOnce(onceSlack(app), {channel, root, key, text, files}, allowed)
     Note over door: onceSlack: the app not connected, or no workspace address: refused
@@ -48,4 +49,8 @@ sequenceDiagram
             once-->>door: NotConfirmed: the next call with the key waits NOT_CONFIRMED_HOLD_MS, then reads
         end
     end
-    Note over cli: exit 0 = in the thread, and --json prints {ts, permalink, reused}. exit 1 = refused. exit 75 (EX_TEMPFAIL) = not confirmed
+    opt hydra deliver --bind, the post in the thread (posted or found)
+        ch->>ch: operatorBind(conversation, target)
+    end
+    Note over cli: deliver: exit 0 = posted now, 2 = already delivered (found by its key), with the link either way. 1 = refused. 75 (EX_TEMPFAIL) = not confirmed, nothing bound
+    Note over cli: hydra post: 2 reads as 0 with reused: true, and --json prints {ts, permalink, reused}

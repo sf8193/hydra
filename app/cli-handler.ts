@@ -5,7 +5,8 @@ import { doSpawnSession, killSession, refusedLaunches } from './session-lifecycl
 import { macosGateHealth } from './restricted.js'
 import { callerRefusal, endedDestroyRefusal, destroyDeclinedText, destroyThreadById, killThenDestroy } from './destroy.js'
 import { cliCaller } from '../sessions/cli-caller.js'
-import { operatorPost } from '../connectors/slack/operator-post.js'
+import { namesConversation, operatorPost } from '../connectors/slack/operator-post.js'
+import { checkBind } from '../connectors/slack/bind-check.js'
 import { NotConfirmed } from '../connectors/slack/post-once.js'
 import { UNVERIFIED_SESSION } from '../sessions/lineage.js'
 import { fallbackDescription, formatDuration, safeSend } from '../infra/util.js'
@@ -19,13 +20,13 @@ import { existsSync } from 'fs'
 import { checkIdempotency, registerIdempotency, updateIdempotency, getBySessionId, clearIdempotency, listIdempotencyEntries } from '../infra/idempotency.js'
 import { spawnSpecialist, specialistStatus, SpecialistError } from './specialist-deliver.js'
 import { declaredInToml, getSpecialist, listSpecialists, removeSpecialist, setSpecialist, setSpecialistThread, withTargetLock, type Specialist } from '../sessions/specialists.js'
-import { slackConversationHealth, formatConversations, operatorBind, operatorUnbind, placeAliases } from '../connectors/slack/runtime.js'
+import { getConversationTable, slackConversationHealth, formatConversations, operatorBind, operatorUnbind, placeAliases } from '../connectors/slack/runtime.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { routeFor } from '../routing/route-request.js'
 import { deliverToTarget, deliverVia, sessionByName, toSession, toThread, type DeliverOutcome } from './targets.js'
 import { readTarget, spelled } from '../shared/target-kind.js'
 import { deliverWord, EX_TEMPFAIL } from '../shared/exit-codes.js'
-import { parseCLIRequest, type CLIRequest, type CLIRequestFor, type CLIResponse } from '../shared/cli-protocol.js'
+import { parseCLIRequest, type CLIConversationPost, type CLIRequest, type CLIRequestFor, type CLIResponse } from '../shared/cli-protocol.js'
 import { gateway } from '../infra/config.js'
 import { operatorIds } from '../sessions/access.js'
 import { on } from '../infra/event-bus.js'
@@ -321,9 +322,12 @@ function handleCheckKey(req: CLIRequestFor<'check-key'>): CLIResponse {
 
 
 async function handleDeliver(req: CLIRequestFor<'deliver'>): Promise<CLIResponse> {
-  const { to, thread, session, specialist, message, initiator, idempotencyKey, idempotencyTtl, queue, revive, conversation } = req.params
+  const { to, thread, session, specialist, message, initiator, idempotencyKey, idempotencyTtl, queue, revive, conversation, files, bind } = req.params
 
   if (!message) return respond(req, false, 'message is required')
+  // A Slack conversation is not a target: the connector posts into it (below). Read before any target reading, which would call it malformed.
+  if (to && namesConversation(to)) return deliverToConversation(req, to)
+  if (files !== undefined || bind !== undefined) return respond(req, false, '--file and --bind go with --to a Slack conversation (slack:[<app>:]<channel>:<thread root ts>); a session takes a message only')
   const idempotencyTtlMs = idempotencyTtl === undefined ? undefined : parseIdempotencyTtl(idempotencyTtl)
   if (idempotencyTtlMs === null) return respond(req, false, `--idempotency-ttl "${idempotencyTtl}" must be a duration like 90m, 12h or 2d, at most 7d`)
   if (idempotencyTtl !== undefined && !idempotencyKey) return respond(req, false, '--idempotency-ttl needs --idempotency-key')
@@ -381,6 +385,37 @@ async function handleDeliver(req: CLIRequestFor<'deliver'>): Promise<CLIResponse
     ...(revive && { revived: r.revived }),
   })
 }
+
+/**
+ * `hydra deliver --to <Slack conversation>`: a keyed post into that thread, the operator's only (a session posts into its conversations with
+ * `reply`). Every refusal comes before anything is read or posted, `--bind`'s included. Exit 0: posted now; 2: already delivered (found by its key,
+ * nothing posted again), with the link in `data` as on 0; 75 (EX_TEMPFAIL): not confirmed, Slack may have posted it; 1: nothing was posted.
+ * `--bind` binds the conversation once the post is in the thread (0 or 2), never on 75: there may be nothing to bind yet. A bind that fails after
+ * the post (the table full, or changed since `checkBind`) is 1 too, saying it posted, with the link in `data`: a retry finds the post and binds.
+ */
+async function deliverToConversation(req: CLIRequestFor<'deliver'>, to: string): Promise<CLIResponse> {
+  const { message, idempotencyKey: key, idempotencyTtl, thread, session, specialist, queue, revive, conversation, files = [], bind } = req.params
+  const nothing = (why: string) => respond(req, false, `nothing was posted: ${why}`)
+  const caller = cliCaller(req)
+  if (caller.kind !== 'operator') return nothing(`hydra deliver to a Slack conversation is the operator's: a session posts into its conversations with reply (idempotency_key)${caller.kind === 'unverified' ? ` (${caller.why})` : ''}`)
+  if (idempotencyTtl !== undefined) return nothing('--idempotency-ttl is for a session\'s key, which the daemon remembers; a post\'s key lives in its thread, for as long as the thread does')
+  const extra = [thread && '--thread', session && '--session', specialist && '--specialist', queue && '--queue', revive && '--revive', conversation !== undefined && '--conversation'].filter(Boolean)
+  if (extra.length) return nothing(`${extra.join(', ')} ${extra.length === 1 ? 'is' : 'are'} for a session; a Slack conversation takes --idempotency-key, --file and --bind`)
+  if (!key) return nothing('a post into a Slack conversation needs --idempotency-key: the key rides in the message, so a retry finds it instead of posting again')
+  if (!Array.isArray(files) || !files.every(f => typeof f === 'string')) return nothing('files must be a list of paths')
+  if (bind !== undefined) { try { checkBind(currentHydraConfig(), to, bind, undefined, (channel, ts) => getConversationTable().isHosted(channel, ts)) } catch (err) { return nothing(`--bind ${bind}: ${errText(err)}`) } }
+  let posted: CLIConversationPost
+  try { posted = await operatorPost(to, key, message!, files) } catch (err) { return respond(req, false, errText(err), undefined, err instanceof NotConfirmed ? EX_TEMPFAIL : undefined) }
+  if (bind !== undefined) {
+    try { posted = { ...posted, bound: await operatorBind(to, bind) } } catch (err) {
+      return respond(req, false, `${posted.reused ? 'already delivered' : 'posted'}: ${posted.permalink}, but not bound to ${bind}: ${errText(err)}; a retry with the same key finds the post and binds it`, posted)
+    }
+  }
+  // Exit 2 is an `error:` line in text mode: it says what --bind did too, or the operator would not see it.
+  return posted.reused ? respond(req, false, `already delivered with key "${key}": ${posted.permalink}; nothing was posted again${posted.bound ? `; bound: ${posted.bound}` : ''}`, posted, 2) : respond(req, true, posted)
+}
+
+const errText = (err: unknown): string => err instanceof Error ? err.message : String(err)
 
 // ---------------------------------------------------------------------------
 // Specialists — named, refillable addresses (see specialists.ts)
@@ -486,17 +521,6 @@ async function handleConversations(req: CLIRequestFor<'conversations'>): Promise
   } catch (err) { return respond(req, false, err instanceof Error ? err.message : String(err)) }
 }
 
-/** `hydra post`: the operator's only (a session posts with `reply`, held to its own conversations). */
-async function handlePost(req: CLIRequestFor<'post'>): Promise<CLIResponse> {
-  const caller = cliCaller(req)
-  if (caller.kind !== 'operator') return respond(req, false, `hydra post is the operator's: a session posts into its conversations with reply (idempotency_key), so nothing was posted${caller.kind === 'unverified' ? ` (${caller.why})` : ''}`)
-  const { as, to, key, text, files = [] } = req.params
-  if (!as || !to || !key || text === undefined) return respond(req, false, 'hydra post needs --as, --to, --key and --text-file')
-  if (!Array.isArray(files) || !files.every(f => typeof f === 'string')) return respond(req, false, 'hydra post: files must be a list of paths')
-  // Sent, with no clear answer: EX_TEMPFAIL (a retry with the key finds it or posts once). Any other failure posted nothing.
-  try { return respond(req, true, await operatorPost(as, to, key, text, files)) } catch (err) { return respond(req, false, err instanceof Error ? err.message : String(err), undefined, err instanceof NotConfirmed ? EX_TEMPFAIL : undefined) }
-}
-
 function handleRoute(req: CLIRequestFor<'route'>): CLIResponse {
   const r = routeFor(currentHydraConfig(), req.params, placeAliases)
   return r.ok ? respond(req, true, { fate: r.fate, ...(r.to && { to: r.to }), report: r.report }) : respond(req, false, r.error)
@@ -528,7 +552,6 @@ export async function handleCLIRequest(raw: unknown): Promise<CLIResponse> {
       case 'specialist': response = await handleSpecialist(req); break
       case 'conversations': response = await handleConversations(req); break
       case 'route': response = handleRoute(req); break
-      case 'post': response = await handlePost(req); break
       case 'jobs-run': response = handleJobsRun(req); break
       case 'jobs-mark-done': response = handleJobsMarkDone(req); break
       case 'jobs-sync': response = await handleJobsSync(req); break
