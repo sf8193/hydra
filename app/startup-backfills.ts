@@ -3,7 +3,7 @@ import { registry } from '../sessions/registry.js'
 import { extractArtifactLinks, mergeArtifacts, sanitizeArtifacts, cachePrTitle } from '../infra/artifacts.js'
 import { backfillTitles, fetchPrTitle, parsePrUrl } from '../connectors/github/pr-watch.js'
 import { refreshDashboardNow } from './dashboard.js'
-import { warmContextLink } from './router.js'
+import { warmContextLink } from './context-links.js'
 
 /** Gives each session the id of its last reply, for threads recorded before replies were tracked. Awaited by the boot chain once the gateway is up. */
 export async function backfillLastReplyIds(): Promise<void> {

@@ -17,7 +17,7 @@ export const TIGHTEN_STEP = 50
 /** Existing oversized production files and their line-count ceilings (sorted descending). Only shrinks. */
 export const ALLOWED: Readonly<Record<string, number>> = {
   'config/load.ts': 1293,
-  'app/router.ts': 1188,
+  'app/router.ts': 1007,
   'connectors/slack/listener.ts': 1066,
   'gateways/slack.ts': 1034,
   'connectors/slack/runtime.ts': 1002,

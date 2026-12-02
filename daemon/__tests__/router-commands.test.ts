@@ -5,8 +5,9 @@ import { listModifierKeys } from '../../protocols/modifiers.js'
 import {
   SPAWN_RE, SPAWN_WT_RE, KILL_RE, LIST_RE, RESTART_RE, HEALTH_RE, RECONNECT_RE, COMMANDS_RE,
   THREAD_KILL_RE, DESTROY_RE, USAGE_RE, LISTEN_RE, PAUSE_RE, FORK_RE, FORKS_RE, REVIEW_RE, BUILD_RE, misplacedModelHint,
-  KEYS_RE, resolveTmuxKey, fetchSlackThreadSummary, warmContextLink, extractContextLinks, ENGINE_ALIAS_FORMS,
-} from '../../app/router.js'
+  KEYS_RE, resolveTmuxKey, ENGINE_ALIAS_FORMS,
+} from '../../app/command-patterns.js'
+import { fetchSlackThreadSummary, warmContextLink, extractContextLinks } from '../../app/context-links.js'
 
 // Suppress stderr
 process.stderr.write = (() => true) as any
