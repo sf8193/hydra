@@ -387,7 +387,7 @@ export function stopConversationTable(): void {
 export { parseConversation }
 
 /** The app a conversation went through, checked against hydra.toml: its name, or why there is no such app. */
-function declaredApp(h: HydraConfig, app: string): void {
+export function declaredApp(h: HydraConfig, app: string): void {
   if (!Object.hasOwn(h.slackApps, app)) throw new Error(noSuchApp(app, Object.keys(h.slackApps)))
 }
 
@@ -678,7 +678,7 @@ async function amendInConversation(callerSessionId: string | undefined, conversa
 }
 
 /** A keyed reply's reads (the thread it searches for its key) and links, through the app it posts as. */
-const keyedDeps: KeyedDeps = { api: app => slackRuntimeDeps.api(app), workspaceUrl: app => config(app)?.workspaceUrl }
+export const keyedDeps: KeyedDeps = { api: app => slackRuntimeDeps.api(app), workspaceUrl: app => config(app)?.workspaceUrl }
 
 /**
  * `reply` with a conversation id as its chat_id: the specialist answers a Slack conversation. Hydra posts the text
@@ -848,7 +848,7 @@ async function toOperatorDm(app: string, id: string, why: string, text: string, 
  * the first part at the top level, and with `threadRest` the others in its thread. Posting never retries on its own, so
  * a part either landed, failed, or (past the deadline) is unknown: said as such, so a resend is the caller's choice.
  */
-async function postParts(app: string, channel: string, thread: string | undefined, text: string, where: string, threadRest: boolean, allowed: () => boolean, onFirst?: (ts: string) => void, key?: string): Promise<{ first: string; posted: number }> {
+export async function postParts(app: string, channel: string, thread: string | undefined, text: string, where: string, threadRest: boolean, allowed: () => boolean, onFirst?: (ts: string) => void, key?: string): Promise<{ first: string; posted: number }> {
   const parts = chunk(text, SLACK_CHUNK, 'markdown')
   let posted = 0
   let first: string | undefined

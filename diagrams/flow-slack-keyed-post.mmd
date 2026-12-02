@@ -1,0 +1,49 @@
+%% A Slack post with an idempotency key lands once per key and thread. Two ways in: a session's reply with
+%% idempotency_key (held to its own conversation first), and the operator's `hydra post` (operator's shell only).
+%% Both go through postKeyed in connectors/slack/reply-once.ts: one store, one metadata stamp, one queue per key.
+%% A top-level post (no thread) is stored but never searched for in Slack.
+
+sequenceDiagram
+    participant s as session (reply tool)
+    participant cli as cli/post.ts
+    participant disp as app/bridge-dispatch.ts
+    participant ch as app/cli-handler.ts
+    participant rt as connectors/slack/runtime.ts
+    participant op as connectors/slack/operator-post.ts
+    participant once as connectors/slack/reply-once.ts
+    participant store as infra/idempotency.ts
+    participant li as connectors/slack/listener.ts
+
+    alt reply {chat_id: slack:…, idempotency_key}
+        s->>disp: executeTool reply
+        Note over disp: a Discord chat_id with a key: refused
+        disp->>rt: replyInConversation(…, key)
+        Note over rt: assertOwnConversation, files checked, thread picked
+        rt->>once: keyedReply → postKeyed
+    else hydra post --as app:<id> --to slack:C:ts --key --text-file
+        cli->>ch: post {as, to, key, text}
+        Note over ch: cliCaller must be the operator
+        ch->>op: operatorPost
+        Note over op: declared app, --to a thread, link known
+        op->>once: postKeyed
+    end
+    Note over once: the same key waits for the one before it
+    once->>store: postedReply(key)
+    alt stored
+        once-->>rt: reused: the first post's ts and link
+    else not stored, in a thread
+        once->>li: api.replies (bot, include_all_metadata)
+        alt hydra_idem {key} found
+            once->>store: recordPostedReply
+            once-->>rt: reused
+        else read failed or not connected
+            once-->>rt: refused, nothing posted
+        end
+    end
+    once->>rt: post(landed)
+    rt->>li: postParts → post(first part with hydra_idem {key})
+    li-->>rt: ts
+    rt->>once: landed(ts)
+    once->>store: recordPostedReply (30 days)
+    Note over rt: rest of the parts, then files
+    once-->>rt: posted, with its link

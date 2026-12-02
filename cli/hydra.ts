@@ -20,6 +20,7 @@ import { configAddCommand } from './config-add.js'
 import { configCheckCommand } from './config-check.js'
 import { slackCommand } from './slack.js'
 import { eventsCommand } from './events.js'
+import { postCommand } from './post.js'
 import { readBootRefusal } from './boot-refusal.js'
 import { bootRefusal } from '../infra/migrate.js'
 import { isPlatform, jobsAttempt, jobsLaunchdRun, jobsList, jobsMarkDone, jobsRun, jobsSync } from './jobs.js'
@@ -137,6 +138,10 @@ Routing (hydra.toml):
                                        To thread:<id>, the notice (session, its link, the reason, the conversation's permalink) goes to that
                                        session's own thread; nothing is posted in the Slack thread
   hydra conversations unbind <conversation>
+  hydra post --as app:<id> --to slack:<channel id>:<thread ts> --key <key> --text-file <path> [--json]
+                                       Post the file's text into a Slack thread as that app's bot, once per key and thread: a retry with the
+                                       same key posts nothing and gives the first post back (the key is kept 30 days, and stamped in the
+                                       message's Slack metadata as hydra_idem). --json prints {"ts","permalink","reused"}. Operator's shell only
   hydra [--state-dir <dir>] events [--kind route|bind|unbind] [--since <dur>] [--conversation <id>] [--by <actor>] [--to <place>] [--limit <n>] [--json]
                                        What the daemon decided, from its event stream (<state dir>/events/<day>.jsonl): where messages were
                                        delivered (or that a tag found no one), binds and unbinds with their reasons. Slack routing only for now.
@@ -639,6 +644,10 @@ async function main(): Promise<void> {
       }, action === 'bind' ? BIND_REQUEST_TIMEOUT_MS : undefined)
       printResponse(response, json)
       break
+    }
+
+    case 'post': {
+      process.exit(await postCommand(filtered.slice(1), socketPath(), json))
     }
 
     case 'route': {
