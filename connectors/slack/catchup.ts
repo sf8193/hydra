@@ -43,6 +43,8 @@ export type RawMessage = {
   text?: string
   reply_count?: number
   files?: { id?: string; name?: string; size?: number; url_private_download?: string }[]
+  /** An app's message metadata (read with include_all_metadata): a keyed reply's `hydra_reply` (reply-once.ts). */
+  metadata?: { event_type?: string; event_payload?: Record<string, unknown> }
 }
 
 /** `via`: read with the operator's user token, because the bot is not in the channel. */

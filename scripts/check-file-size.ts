@@ -21,7 +21,7 @@ export const ALLOWED: Readonly<Record<string, number>> = {
   'app/router.ts': 1188,
   'connectors/slack/listener.ts': 1066,
   'gateways/slack.ts': 1034,
-  'connectors/slack/runtime.ts': 1007,
+  'connectors/slack/runtime.ts': 1005,
   'engines/codex-engine.ts': 980,
   'app/bridge-dispatch.ts': 979,
   'connectors/github/pr-watch.ts': 960,

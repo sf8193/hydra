@@ -364,6 +364,8 @@ describe('posting where link previews are off', () => {
   test('the Slack arguments: unfurl_links and unfurl_media false with the option, and exactly today\'s arguments without it', () => {
     expect(postPayload('C1', '1.0', 'hi', { unfurl: false })).toEqual({ channel: 'C1', markdown_text: 'hi', thread_ts: '1.0', unfurl_links: false, unfurl_media: false })
     expect(postPayload('C1', undefined, 'hi')).toEqual({ channel: 'C1', markdown_text: 'hi' })
+    // A keyed post carries its key in the message's metadata (reply-once.ts), for a repeat to find.
+    expect(postPayload('C1', '1.0', 'hi', { key: 'td:BOTS-113:v2' })).toEqual({ channel: 'C1', markdown_text: 'hi', thread_ts: '1.0', metadata: { event_type: 'hydra_idem', event_payload: { key: 'td:BOTS-113:v2' } } })
     expect(postPayload('C1', '1.0', 'hi', {})).toEqual({ channel: 'C1', markdown_text: 'hi', thread_ts: '1.0' })
   })
   test('a reply renders as markdown whatever it holds: a tag, a labelled link or a channel link is no exception, and past the cap it goes as classic text', () => {
