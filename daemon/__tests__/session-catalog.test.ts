@@ -37,15 +37,30 @@ const NOT_A_NAME = [
 /** Where hydra writes its marks: the files whose emoji mean something. */
 const MARK_SOURCES = [
   'gateways/discord.ts', 'gateways/slack.ts',   // thread-state marks (formatThreadName): killed, crashed, paused
+  'gateways/gateway.ts',                         // the count emoji
   'sessions/anchor-state.ts',                    // design-phase badges and the protocol state line
   'sessions/registry.ts',                        // the fallback emoji for a name not in the catalog
+  'shared/constants.ts',                         // the delete reaction and the approval reactions
   'protocols/',                                  // each protocol's emoji
   'app/commands/',                               // the reaction each command answers with
-  'app/lifecycle/handoff.ts', 'app/main-handoff.ts', 'app/pane-probe.ts', 'app/recovery.ts', 'app/router.ts', 'app/session-health.ts',
-  'infra/util.ts', 'connectors/slack/watch.ts',  // the other reactions and line markers hydra posts
+  // The other reactions and line markers hydra posts:
+  'app/lifecycle/handoff.ts', 'app/lifecycle/revive.ts', 'app/main-handoff.ts', 'app/pane-probe.ts', 'app/recovery.ts', 'app/router.ts',
+  'app/session-health.ts', 'app/auto-handoff.ts', 'app/bridge-dispatch.ts', 'app/bridge-server.ts', 'app/permission.ts', 'app/protocol/transitions.ts',
+  'infra/util.ts', 'infra/quiet-send.ts', 'infra/artifacts.ts', 'infra/host-health.ts', 'infra/cpu-spin.ts',
+  'sessions/observability.ts', 'shared/slack-lines.ts', 'shared/prompts/review-summary.ts', 'routing/route.ts',
+  'connectors/slack/watch.ts', 'connectors/slack/app.ts', 'connectors/slack/listener.ts', 'connectors/github/pr-watch.ts',
 ]
 
 const bare = (emoji: string) => emoji.replace(/\u{FE0F}/gu, '')
+
+/** Whether two names are one letter apart: one changed, added or dropped (dusk and duck, sail and snail). */
+function oneApart(a: string, b: string): boolean {
+  if (a === b || Math.abs(a.length - b.length) > 1) return false
+  const [s, l] = a.length <= b.length ? [a, b] : [b, a]
+  let i = 0
+  while (i < s.length && s[i] === l[i]) i++
+  return s.length === l.length ? s.slice(i + 1) === l.slice(i + 1) : s.slice(i) === l.slice(i + 1)
+}
 
 /** The code (comment lines dropped) of every non-test .ts file under MARK_SOURCES. */
 function markCode(): string {
@@ -57,6 +72,10 @@ function markCode(): string {
 describe('SESSION_CATALOG', () => {
   test('the names no specialist may take are exactly the original 32', () => {
     expect([...RESERVED_SESSION_NAMES]).toEqual(ORIGINAL_32)
+  })
+
+  test('no two names are one letter apart', () => {
+    expect(SESSION_NAMES.flatMap((a, i) => SESSION_NAMES.slice(i + 1).filter(b => oneApart(a, b)).map(b => `${a}/${b}`))).toEqual([])
   })
 
   test('names are unique, 3 to 6 lowercase letters, and none is a prefix of another', () => {
@@ -112,5 +131,12 @@ describe('a specialist named after a catalog name', () => {
     const reg = new SessionRegistry()
     expect(reg.pickSessionName(undefined, new Map())).toBe(SESSION_NAMES[0])
     expect(reg.pickSessionName(undefined, new Map(), [SESSION_NAMES[0], later])).toBe(SESSION_NAMES[1])
+  })
+
+  test('a recovered session\'s old name is not given back once a specialist declares it', () => {
+    const reg = new SessionRegistry()
+    reg.set('sid-dead', { sessionId: 'sid-dead', tmuxName: later, deadAt: 1 } as never)
+    expect(reg.pickSessionName({ name: later, replacing: 'sid-dead' }, new Map())).toBe(later)
+    expect(reg.pickSessionName({ name: later, replacing: 'sid-dead' }, new Map(), [later])).toBe(SESSION_NAMES[0])
   })
 })
