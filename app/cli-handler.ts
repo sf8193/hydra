@@ -5,6 +5,7 @@ import { doSpawnSession, killSession, refusedLaunches } from './session-lifecycl
 import { macosGateHealth } from './restricted.js'
 import { callerRefusal, endedDestroyRefusal, destroyDeclinedText, destroyThreadById, killThenDestroy } from './destroy.js'
 import { cliCaller } from '../sessions/cli-caller.js'
+import { operatorPost } from '../connectors/slack/operator-post.js'
 import { UNVERIFIED_SESSION } from '../sessions/lineage.js'
 import { fallbackDescription, formatDuration, safeSend } from '../infra/util.js'
 import { tmuxServerState, tmuxSessionState } from '../infra/tmux.js'
@@ -483,6 +484,15 @@ async function handleConversations(req: CLIRequestFor<'conversations'>): Promise
   } catch (err) { return respond(req, false, err instanceof Error ? err.message : String(err)) }
 }
 
+/** `hydra post`: the operator's only (a session posts with `reply`, held to its own conversations). */
+async function handlePost(req: CLIRequestFor<'post'>): Promise<CLIResponse> {
+  const caller = cliCaller(req)
+  if (caller.kind !== 'operator') return respond(req, false, `hydra post is the operator's: a session posts into its conversations with reply (idempotency_key), so nothing was posted${caller.kind === 'unverified' ? ` (${caller.why})` : ''}`)
+  const { as, to, key, text } = req.params
+  if (!as || !to || !key || text === undefined) return respond(req, false, 'hydra post needs --as, --to, --key and --text-file')
+  try { return respond(req, true, await operatorPost(as, to, key, text)) } catch (err) { return respond(req, false, err instanceof Error ? err.message : String(err)) }
+}
+
 function handleRoute(req: CLIRequestFor<'route'>): CLIResponse {
   const r = routeFor(currentHydraConfig(), req.params, placeAliases)
   return r.ok ? respond(req, true, { fate: r.fate, ...(r.to && { to: r.to }), report: r.report }) : respond(req, false, r.error)
@@ -514,6 +524,7 @@ export async function handleCLIRequest(raw: unknown): Promise<CLIResponse> {
       case 'specialist': response = await handleSpecialist(req); break
       case 'conversations': response = await handleConversations(req); break
       case 'route': response = handleRoute(req); break
+      case 'post': response = await handlePost(req); break
       case 'jobs-run': response = handleJobsRun(req); break
       case 'jobs-mark-done': response = handleJobsMarkDone(req); break
       case 'jobs-sync': response = await handleJobsSync(req); break
