@@ -7,7 +7,7 @@ import {
   THREAD_KILL_RE, DESTROY_RE, USAGE_RE, LISTEN_RE, PAUSE_RE, FORK_RE, FORKS_RE, REVIEW_RE, BUILD_RE, misplacedModelHint,
   KEYS_RE, resolveTmuxKey, ENGINE_ALIAS_FORMS,
 } from '../../app/command-patterns.js'
-import { fetchSlackThreadSummary, warmContextLink, extractContextLinks } from '../../app/router.js'
+import { fetchSlackThreadSummary, warmContextLink, extractContextLinks } from '../../app/context-links.js'
 
 // Suppress stderr
 process.stderr.write = (() => true) as any
