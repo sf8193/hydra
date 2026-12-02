@@ -2,6 +2,9 @@
 // Where the first message landed is stored (infra/idempotency.ts) the moment Slack accepts it, and the key rides in that message's Slack metadata,
 // so a repeat into a thread after hydra lost its store (a crash between Slack's answer and the write) still finds it there before posting again.
 // A top-level post is not searched for: with no stored entry it posts (keys insure retries, and a channel's history is no place to scan).
+// A thread is known by its root (its first message), whichever of its messages the caller named: the store's key, the search, the post
+// (Slack asks for the parent's ts as thread_ts, never a reply's) and the link are the root's. One read of the thread gives the root and the
+// search's first page; a post stored under the ts the caller named (a root) is found without it.
 // The entry is stored `partial`; it is `completed` once all of the text has landed. A repeat of one still partial (its text stopped partway)
 // is refused with where its start is: never reported as posted, never posted again, and its files never sent.
 // Its files go after its text, matched by name (no two may share one), each stored as Slack takes it, or as unknown when Slack gave no clear answer.
@@ -26,28 +29,43 @@ export function checkKey(key: unknown): string {
   return key
 }
 
-/** Where a keyed post goes: the app it posts through, the channel, and the thread (none: a new message at the top level). */
+/** Where a keyed post goes: the app it posts through, the channel, and the thread, by any of its messages (none: a new message at the top level). */
 export type KeyedPlace = { app: string; channel: string; thread?: string }
 
-/** The store's key: one key means one post per place, whoever sends it (a `reply` and a CLI post to one thread share it). */
-const storeKey = (p: KeyedPlace, key: string) => `slack-post:${p.channel}:${p.thread ?? '-'}:${key}`
+/** The store's key: one key means one post per channel, thread root and key, whoever sends it (a `reply` and a CLI post to one thread share it). */
+const storeKey = (channel: string, root: string | undefined, key: string) => `slack-post:${channel}:${root ?? '-'}:${key}`
 
-/** The ts of the message in thread `thread` whose metadata carries `key`, read as the bot. Throws past SEARCH_PAGES: not found there is not "not there". */
-export async function findKeyed(api: SlackApi, channel: string, thread: string, key: string): Promise<string | undefined> {
-  let cursor: string | undefined
-  for (let i = 0; i < SEARCH_PAGES; i++) {
-    const page = await api.replies({ channel, ts: thread, oldest: thread, inclusive: true, botOnly: true, ...(cursor && { cursor }) })
-    const ts = page.messages.find((m: RawMessage) => m.metadata?.event_type === IDEM_EVENT && m.metadata.event_payload?.key === key)?.ts
-    if (ts || !page.next) return ts
-    cursor = page.next
+/** A thread as one read of it from its start gives it: its root, and a search for a key that goes on from that page. */
+export type ReadThread = { root: string; find: (key: string) => Promise<string | undefined> }
+
+/**
+ * Reads the thread `ts` is in (any of its messages: conversations.replies takes either) from its start, as the bot: its root is the `thread_ts`
+ * every message of a thread carries (a message with no thread is its own root). `find` looks for the message whose metadata carries the key,
+ * in that page and the next ones, and throws past SEARCH_PAGES: not found there is not "not there".
+ */
+export async function readThread(api: SlackApi, channel: string, ts: string): Promise<ReadThread> {
+  const read = (cursor?: string) => api.replies({ channel, ts, oldest: '0', inclusive: true, botOnly: true, ...(cursor && { cursor }) })
+  const first = await read()
+  const m = first.messages[0]
+  if (!m?.ts) throw new Error(`message ${ts} is not in ${channel}`)
+  return {
+    root: m.thread_ts ?? m.ts,
+    find: async key => {
+      let page = first
+      for (let i = 0; i < SEARCH_PAGES; i++) {
+        const found = page.messages.find((x: RawMessage) => x.metadata?.event_type === IDEM_EVENT && x.metadata.event_payload?.key === key)?.ts
+        if (found || !page.next) return found
+        if (i + 1 < SEARCH_PAGES) page = await read(page.next)
+      }
+      throw new Error(`the thread is longer than the ${SEARCH_PAGES * 200} messages hydra reads for a key`)
+    },
   }
-  throw new Error(`the thread is longer than the ${SEARCH_PAGES * 200} messages hydra reads for a key`)
 }
 
 /** What a keyed post needs from the connector: Slack's read calls for the app, and the workspace's address for links. */
 export type KeyedDeps = { api: (app: string) => SlackApi | null | undefined; workspaceUrl: (app: string) => string | undefined }
 
-/** The outcome of a keyed post: the first message, whether it was there already (its text was not posted this time, and `text` says whether all of it landed), and the files sent this time. */
+/** The outcome of a keyed post: the first message (its `threadTs` is the thread's root), whether it was there already (its text was not posted this time, and `text` says whether all of it landed), and the files sent this time. */
 export type Keyed<T> = ({ reused: true; posted: PostedReply; text: PostedText } | { reused: false; posted?: PostedReply; result: T }) & { sent?: UploadResult }
 
 /** A post's files: checked before anything is posted, and how to send some of them after its text (`posted`), telling `shared` of each as Slack takes it, or gives no clear answer for it (`unknown`). */
@@ -67,42 +85,55 @@ const sayingFiles = <T>(posting: Promise<T>, files: KeyedFiles | undefined): Pro
 
 /**
  * Posts once per key and place. A key already stored, or found in the thread by its metadata, is `reused` and `post` is not called. Otherwise `post` runs,
- * given `landed` to call with the first message's ts as soon as Slack accepts it (that stores it, `partial`), and must put `idemMetadata(key)` on
- * that message; the entry is `completed` once `post` returns. A stored post still `partial` (its text stopped partway, or hydra stopped mid-post) is
- * refused, never reused. Two calls with one key run one after the other, so the second sees the first's post. Reading Slack fails closed: nothing is posted.
- * `files` go after the text; on a repeat, those not stored with the post (by name) are sent, unless its files are not known.
+ * given `landed` to call with the first message's ts as soon as Slack accepts it (that stores it, `partial`); it must put `idemMetadata(key)` on that first message. The entry is `completed` once `post` returns. A stored post
+ * still `partial` (its text stopped partway, or hydra stopped mid-post) is refused, never reused. Two calls with one key in one channel run one after
+ * the other, so the second sees the first's post. Reading Slack fails closed: nothing is posted. `files` go after the text; on a repeat, those not
+ * stored with the post (by name) are sent, unless its files are not known.
+ * In a thread, a call reads it once (its root decides the store's key), unless the post is stored under the ts it was named by: a root's.
  */
 export async function postKeyed<T>(deps: KeyedDeps, p: KeyedPlace, key: string, sessionId: string, post: (landed: (ts: string) => void) => Promise<T>, files?: KeyedFiles): Promise<Keyed<T>> {
   // Its files are known by name (which went, which to send again): two with one name could not be told apart.
   const twice = files?.uploads.find((f, i) => files.uploads.findIndex(g => g.name === f.name) !== i)
   if (twice) throw new Error(`nothing was posted: two files are named ${twice.name}, and a post with an idempotency_key knows its files by name; give each file its own name`)
-  const k = storeKey(p, key)
-  // The entry this call wrote or read: it cannot be gone mid-call (it is kept 30 days), and is never made up in its place.
-  const storedNow = (): PostedReply => { const s = postedReply(k); if (!s) throw new Error(`hydra lost its record of idempotency_key ${key} mid-post`); return s.posted }
-  // The files not stored with the post, sent; each stored the moment Slack takes it, or gives no clear answer for it (then as unknown: never sent again).
-  const sendMissing = async (posted: PostedReply): Promise<{ posted: PostedReply; sent?: UploadResult }> => {
-    const have = posted.files
-    const missing = have && files ? files.uploads.filter(u => !have.some(f => f.name === u.name)) : []
-    if (!missing.length) return { posted }
-    const sent = await files!.send(missing, posted, f => addPostedFile(k, f))
-    return { posted: storedNow(), sent }
-  }
-  const before = inflight.get(k) ?? Promise.resolve()
+  // One queue per channel and key: two calls naming the thread by different messages are one thread, known only after the read.
+  const q = `${p.channel}:${key}`
+  const before = inflight.get(q) ?? Promise.resolve()
   const run = before.catch(() => {}).then(async (): Promise<Keyed<T>> => {
+    // Named by its root (as a bound conversation or a caller holding the root names it), a stored post needs no read: a repeat holds through a
+    // Slack outage. Named by a reply's ts, its root is known only from Slack.
+    let root = p.thread
+    let thread: ReadThread | undefined
+    if (p.thread && !postedReply(storeKey(p.channel, p.thread, key))) {
+      const api = deps.api(p.app)
+      if (!api) throw new Error('nothing was posted: Slack is not connected, so hydra cannot read the thread to check for an earlier post with this idempotency_key; try again once it is')
+      try { thread = await readThread(api, p.channel, p.thread) } catch (err) {
+        throw new Error(`nothing was posted: hydra could not read the thread of ${p.thread} to check for an earlier post with this idempotency_key (${readWhy(err)})`)
+      }
+      root = thread.root
+    }
+    const k = storeKey(p.channel, root, key)
+    // The entry this call wrote or read: it cannot be gone mid-call (it is kept 30 days), and is never made up in its place.
+    const storedNow = (): PostedReply => { const s = postedReply(k); if (!s) throw new Error(`hydra lost its record of idempotency_key ${key} mid-post`); return s.posted }
+    // The files not stored with the post, sent; each stored the moment Slack takes it, or gives no clear answer for it (then as unknown: never sent again).
+    const sendMissing = async (posted: PostedReply): Promise<{ posted: PostedReply; sent?: UploadResult }> => {
+      const have = posted.files
+      const missing = have && files ? files.uploads.filter(u => !have.some(f => f.name === u.name)) : []
+      if (!missing.length) return { posted }
+      const sent = await files!.send(missing, posted, f => addPostedFile(k, f))
+      return { posted: storedNow(), sent }
+    }
     const stored = postedReply(k)
     if (stored?.text === 'partial') throw new Error(`already posted with idempotency_key ${key}, but it stopped partway: only its start landed (${postedAt(stored.posted)}). Nothing was posted again and no files were sent; send the rest under a new key`)
     if (stored) return { reused: true, text: stored.text, ...await sendMissing(stored.posted) }
     let found: string | undefined
-    if (p.thread) {
-      const api = deps.api(p.app)
-      if (!api) throw new Error('nothing was posted: Slack is not connected, so hydra cannot check the thread for an earlier post with this idempotency_key; try again once it is')
-      try { found = await findKeyed(api, p.channel, p.thread, key) } catch (err) {
-        throw new Error(`nothing was posted: hydra could not read the thread to check for an earlier post with this idempotency_key (${readWhy(err)})`)
+    if (thread) {
+      try { found = await thread.find(key) } catch (err) {
+        throw new Error(`nothing was posted: hydra could not read the thread of ${p.thread} to check for an earlier post with this idempotency_key (${readWhy(err)})`)
       }
     }
     const at = (ts: string): PostedReply => {
       const url = deps.workspaceUrl(p.app)
-      return { channel: p.channel, ...(p.thread && { threadTs: p.thread }), ts, ...(url && { permalink: archiveUrl(url, p.channel, ts, p.thread) }) }
+      return { channel: p.channel, ...(root && { threadTs: root }), ts, ...(url && { permalink: archiveUrl(url, p.channel, ts, root) }) }
     }
     if (found) {
       const posted = at(found)
@@ -115,8 +146,8 @@ export async function postKeyed<T>(deps: KeyedDeps, p: KeyedPlace, key: string, 
     completePostedReply(k)
     return { reused: false, result, ...await sendMissing(storedNow()) }
   })
-  inflight.set(k, run)
-  try { return await run } finally { if (inflight.get(k) === run) inflight.delete(k) }
+  inflight.set(q, run)
+  try { return await run } finally { if (inflight.get(q) === run) inflight.delete(q) }
 }
 
 /** A link to the post, or where it is when the workspace's address is not known. */

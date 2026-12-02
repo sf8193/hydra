@@ -105,6 +105,8 @@ export type CLIPostResult = {
   ts: string
   permalink: string
   reused: boolean
+  /** The thread's root, whichever of its messages --to named. */
+  thread_ts: string
   files: { name: string; id?: string }[]
   unknown: { name: string; why?: string }[]
   failed: { name: string; why: string }[]

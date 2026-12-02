@@ -27,7 +27,7 @@ export async function operatorPost(as: string, to: string, key: string, text: st
   const p = r.posted!
   const now = r.sent?.failed ?? []
   return {
-    ts: p.ts, permalink: postedAt(p), reused: r.reused,
+    ts: p.ts, permalink: postedAt(p), reused: r.reused, thread_ts: p.threadTs!,
     files: (p.files ?? []).filter(f => !f.unknown).map(f => ({ name: f.name, ...(f.id && { id: f.id }) })),
     unknown: (p.files ?? []).filter(f => f.unknown).map(f => { const why = now.find(n => n.name === f.name)?.why; return { name: f.name, ...(why && { why }) } }),
     failed: now.filter(f => !f.unknown).map(f => ({ name: f.name, why: f.why })),

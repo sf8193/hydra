@@ -22,10 +22,10 @@ describe('hydra post flags', () => {
 })
 
 describe('hydra post output', () => {
-  const base = { ts: '5.000001', permalink: 'https://x.slack.com/archives/C1/p5000001?thread_ts=1.000001', reused: false, files: [{ name: 'a.png', id: 'F1' }], unknown: [], failed: [], files_known: true, text_known: true }
+  const base = { ts: '5.000001', permalink: 'https://x.slack.com/archives/C1/p5000001?thread_ts=1.000001', reused: false, thread_ts: '1.000001', files: [{ name: 'a.png', id: 'F1' }], unknown: [], failed: [], files_known: true, text_known: true }
   const NOT_KNOWN_TEXT = 'note: whether all of its text landed is not known (the post was found by its key in the thread, or stored before hydra kept that): check the thread'
   test('the post, as one JSON line, exit 0', () => {
-    expect(postOutput(base, true, true)).toEqual({ stdout: JSON.stringify({ ts: '5.000001', permalink: base.permalink, reused: false, files: [{ name: 'a.png', id: 'F1' }], unknown: [], failed: [], files_known: true, text_known: true }), stderr: '', code: 0 })
+    expect(postOutput(base, true, true)).toEqual({ stdout: JSON.stringify({ ts: '5.000001', permalink: base.permalink, reused: false, thread_ts: '1.000001', files: [{ name: 'a.png', id: 'F1' }], unknown: [], failed: [], files_known: true, text_known: true }), stderr: '', code: 0 })
   })
   test('a file that did not attach is an error, exit 2 (a retry sends it); one Slack gave no clear answer for is a note (a retry never sends it)', () => {
     const d = { ...base, failed: [
