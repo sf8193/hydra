@@ -58,7 +58,7 @@ export type ToolArgsMap = {
     files?: string[]
   }
   fetch_messages: {
-    channel: string
+    chat_id: string
     /** Validated by bridge-dispatch with its own bespoke message. */
     limit?: unknown
   }
@@ -217,7 +217,7 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
     files: 'string[]',
   },
   fetch_messages: {
-    channel: { kind: 'string', required: true },
+    chat_id: { kind: 'string', required: true },
     limit: 'unknown',
   },
   spawn_session: {
@@ -310,6 +310,28 @@ function matchesKind(val: unknown, kind: ArgKind): boolean {
     case 'unknown':
       return true
   }
+}
+
+/** Argument names a tool used to take, by tool: still read, as the current name, until no running session sends them. */
+const RENAMED_ARGS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  fetch_messages: { channel: 'chat_id' },
+}
+
+/**
+ * `args` with each old argument name read as its current one (the current name wins when both are sent; a null current name counts as not sent, as parseToolCall counts it).
+ * Pure apart from `onRenamed`; call before any check that reads an argument by name. `onRenamed` is told each old name that was sent, so the caller can log it and see when the row can go.
+ */
+export function currentArgNames(name: string, args: Record<string, unknown>, onRenamed?: (old: string) => void): Record<string, unknown> {
+  const renamed = RENAMED_ARGS[name]
+  if (!renamed) return args
+  const out = { ...args }
+  for (const [old, current] of Object.entries(renamed)) {
+    if (!(old in out)) continue
+    onRenamed?.(old)
+    if (out[current] == null) out[current] = out[old]
+    delete out[old]
+  }
+  return out
 }
 
 export type ParseToolCallResult =

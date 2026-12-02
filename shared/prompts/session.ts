@@ -29,7 +29,7 @@ export function buildSpawnPrompt(p: PromptParams): string {
     ``,
     `Your chat thread chat_id is ${p.threadId}. Your session_id is ${p.sessionId}.`,
     `Read your memory files for context.`,
-    `To read prior conversation in your thread, use fetch_messages(channel="${p.threadId}") — this is your thread's history. Do NOT fetch from the parent channel ID alone, only from your full thread chat_id.`,
+    `To read prior conversation in your thread, use fetch_messages(chat_id="${p.threadId}") — this is your thread's history. Do NOT fetch from the parent channel ID alone, only from your full thread chat_id.`,
     `Send a greeting to your thread using reply(chat_id=${p.threadId}).`,
     `After orienting, ${DESCRIPTION_INSTRUCTION(p.sessionId)}`,
   ].join('\n')
@@ -85,7 +85,7 @@ export function buildResurrectPrompt(p: PromptParams & { topicIsKickoff?: boolea
     ``,
     `Your chat thread chat_id is ${p.threadId}. Your session_id is ${p.sessionId}.`,
     `Read your memory files for context.`,
-    `Use fetch_messages(channel="${p.threadId}", limit=50) to read the thread history.`,
+    `Use fetch_messages(chat_id="${p.threadId}", limit=50) to read the thread history.`,
     `Reconstruct context and continue from where the previous session left off.`,
     `Post a summary of what you found and what you're picking up using reply(chat_id=${p.threadId}).`,
     `Then ${DESCRIPTION_INSTRUCTION(p.sessionId)}`,

@@ -57,10 +57,12 @@ describe('what the settings give its shell', () => {
 
 describe('what it keeps is used in its own conversation only', () => {
   test('fetch_messages of its own thread works; of another conversation is refused and reads nothing', async () => {
-    expect((await executeTool('fetch_messages', { channel: 'th-ct-confined' }, 'ct-confined')).isError).toBeFalsy()
-    const r = await executeTool('fetch_messages', { channel: 'th-someone-else' }, 'ct-confined')
+    expect((await executeTool('fetch_messages', { chat_id: 'th-ct-confined' }, 'ct-confined')).isError).toBeFalsy()
+    const r = await executeTool('fetch_messages', { chat_id: 'th-someone-else' }, 'ct-confined')
     expect(r.isError).toBe(true)
     expect(r.content[0].text).toContain("not this session's own conversation")
+    const old = await executeTool('fetch_messages', { channel: 'th-someone-else' }, 'ct-confined')   // the older argument name is held to the same rule
+    expect(old.isError).toBe(true)
     expect(fetched).toEqual(['th-ct-confined'])
   })
   test.each(['react', 'edit_message', 'delete_message', 'download_attachment'])('%s in another conversation is refused', async tool => {
@@ -77,6 +79,6 @@ describe('what it keeps is used in its own conversation only', () => {
     expect(r.content[0].text).toContain("not this session's own conversation")
   })
   test('a session without write confinement may still read another channel', async () => {
-    expect((await executeTool('fetch_messages', { channel: 'th-someone-else' }, 'ct-plain')).isError).toBeFalsy()
+    expect((await executeTool('fetch_messages', { chat_id: 'th-someone-else' }, 'ct-plain')).isError).toBeFalsy()
   })
 })

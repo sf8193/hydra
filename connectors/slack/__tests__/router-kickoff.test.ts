@@ -18,7 +18,7 @@ describe('the example router kickoff', () => {
   test('every tool it calls exists, with the arguments it passes', () => {
     for (const [name, args] of [
       ['list_sessions', ['include_ended']], ['send_to_thread', ['target', 'type', 'text']], ['bind_conversation', ['conversation', 'target', 'why']],
-      ['spawn_session', ['topic']], ['fetch_messages', ['channel']],
+      ['spawn_session', ['topic']], ['fetch_messages', ['chat_id']],
     ] as const) {
       const t = tool(name)
       expect(t, `${name} is not a tool`).toBeDefined()

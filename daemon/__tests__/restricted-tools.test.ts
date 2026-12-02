@@ -89,17 +89,17 @@ describe('an unknown or unregistered caller is never handed thread_owner tools w
 
 describe('a kept tool works only in the session\'s own conversation', () => {
   const own = (id: string) => registry.get(id)!.threadId
-  test.each([['reply', 'chat_id'], ['react', 'chat_id'], ['edit_message', 'chat_id'], ['delete_message', 'chat_id'], ['pin_message', 'chat_id'], ['unpin_message', 'chat_id'], ['download_attachment', 'chat_id'], ['fetch_messages', 'channel']])('%s outside its own conversation is refused', async (tool, key) => {
+  test.each([['reply', 'chat_id'], ['react', 'chat_id'], ['edit_message', 'chat_id'], ['delete_message', 'chat_id'], ['pin_message', 'chat_id'], ['unpin_message', 'chat_id'], ['download_attachment', 'chat_id'], ['fetch_messages', 'chat_id']])('%s outside its own conversation is refused', async (tool, key) => {
     const id = restricted()
     for (const other of ['th-someone-else', '123456789', 'slack:C0OTHER:1.0', 'slack:app-dm:*', '']) {
-      expect(restrictedRefusal(id, tool, { [key]: other, text: 'x', message_id: 'm', emoji: 'x' })).toBe(other ? `${tool}: ${key} ${other} is not this session's own conversation; a restricted session acts only in its own thread or in a Slack conversation bound to its specialist${other.startsWith('slack:') ? ` (${ownConversationRefusal(id, other, PLACE_USE[tool])})` : ''}` : `${tool}: ${key} is required: pass the ${key} of ${key === 'chat_id' ? 'the message you are answering' : 'the conversation you are reading'}`)
+      expect(restrictedRefusal(id, tool, { [key]: other, text: 'x', message_id: 'm', emoji: 'x' })).toBe(other ? `${tool}: ${key} ${other} is not this session's own conversation; a restricted session acts only in its own thread or in a Slack conversation bound to its specialist${other.startsWith('slack:') ? ` (${ownConversationRefusal(id, other, PLACE_USE[tool])})` : ''}` : `${tool}: ${key} is required: pass the ${key} of ${tool === 'fetch_messages' ? 'the conversation you are reading' : 'the message you are answering'}`)
     }
-    expect(restrictedRefusal(id, tool, { text: 'x' })).toBe(key === 'chat_id' ? `${tool}: chat_id is required: pass the chat_id of the message you are answering` : `${tool}: channel is required: pass the channel of the conversation you are reading`)   // no place named at all
+    expect(restrictedRefusal(id, tool, { text: 'x' })).toBe(`${tool}: chat_id is required: pass the chat_id of ${tool === 'fetch_messages' ? 'the conversation you are reading' : 'the message you are answering'}`)   // no place named at all
     const r = await executeTool(tool, { [key]: 'th-someone-else', text: 'x', message_id: 'm', emoji: 'x' }, id)
     expect(r.isError).toBe(true)
     expect(r.content[0].text).toContain("not this session's own conversation")
   })
-  test.each([['reply', 'chat_id'], ['react', 'chat_id'], ['edit_message', 'chat_id'], ['delete_message', 'chat_id'], ['pin_message', 'chat_id'], ['unpin_message', 'chat_id'], ['download_attachment', 'chat_id'], ['fetch_messages', 'channel']])('%s in its own session thread passes the scope check', (tool, key) => {
+  test.each([['reply', 'chat_id'], ['react', 'chat_id'], ['edit_message', 'chat_id'], ['delete_message', 'chat_id'], ['pin_message', 'chat_id'], ['unpin_message', 'chat_id'], ['download_attachment', 'chat_id'], ['fetch_messages', 'chat_id']])('%s in its own session thread passes the scope check', (tool, key) => {
     const id = restricted()
     expect(restrictedRefusal(id, tool, { [key]: own(id), text: 'x' })).toBeUndefined()
   })

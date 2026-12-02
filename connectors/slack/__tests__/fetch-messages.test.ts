@@ -80,7 +80,7 @@ afterEach(() => {
 
 describe('fetch_messages on a Slack conversation reads it through the app that heard it', () => {
   test('a conversation of a second app is read through that app, not the chat gateway', async () => {
-    const r = await executeTool('fetch_messages', { channel: 'slack:sales:C1:5.000001', limit: 30 }, 'deals-session')
+    const r = await executeTool('fetch_messages', { chat_id: 'slack:sales:C1:5.000001', limit: 30 }, 'deals-session')
     expect(r.isError).toBeUndefined()
     expect(reads).toEqual([{ channel: 'C1', threadTs: '5.000001', limit: 30, app: 'sales', asOperator: true }])
     expect(discord).toEqual([])
@@ -91,20 +91,40 @@ describe('fetch_messages on a Slack conversation reads it through the app that h
   })
 
   test('a conversation of the default app is read through the default app', async () => {
-    await executeTool('fetch_messages', { channel: 'slack:C1:6.000001' }, 'crm-session')
+    await executeTool('fetch_messages', { chat_id: 'slack:C1:6.000001' }, 'crm-session')
     expect(reads).toEqual([{ channel: 'C1', threadTs: '6.000001', limit: 20, app: 'default', asOperator: true }])
     expect(discord).toEqual([])
+  })
+
+  test('an old argument name is logged with the tool and the caller, and a current one is not', async () => {
+    const quiet = process.stderr.write
+    const lines: string[] = []
+    process.stderr.write = ((l: string) => { lines.push(l); return true }) as typeof process.stderr.write
+    try {
+      await executeTool('fetch_messages', { channel: 'slack:C1:6.000001' }, 'crm-session')
+      await executeTool('fetch_messages', { chat_id: 'slack:C1:6.000001' }, 'crm-session')
+    } finally { process.stderr.write = quiet }
+    expect(lines.filter(l => l.includes('is an old name'))).toEqual(['daemon: fetch_messages: argument `channel` is an old name, sent by crm-session\n'])
+  })
+
+  test('the older argument name `channel` is read as the chat id, before the ownership check', async () => {
+    await executeTool('fetch_messages', { channel: 'slack:C1:6.000001' }, 'crm-session')
+    expect(reads).toEqual([{ channel: 'C1', threadTs: '6.000001', limit: 20, app: 'default', asOperator: true }])
+    const refused = await executeTool('fetch_messages', { channel: 'slack:sales:C1:5.000001' }, 'crm-session')
+    expect(refused.isError).toBe(true)
+    expect(refused.content[0].text).toContain("is not this session's own conversation")
+    expect(reads).toHaveLength(1)
   })
 
   test('a conversation not bound to the session is refused before Slack is asked', async () => {
     // Another specialist's; and the same thread named without its app, which is a different (unbound) conversation.
     for (const [channel, who] of [['slack:sales:C1:5.000001', 'crm-session'], ['slack:C1:5.000001', 'deals-session'], ['slack:C1:9.000001', 'crm-session']]) {
-      const r = await executeTool('fetch_messages', { channel }, who)
+      const r = await executeTool('fetch_messages', { chat_id: channel }, who)
       expect(r.isError).toBe(true)
       expect(r.content[0].text).toContain("is not this session's own conversation")
     }
     // A read's refusal names why, and offers no home_place way in, as a reply's once did.
-    const why = (await executeTool('fetch_messages', { channel: 'slack:sales:C1:5.000001' }, 'crm-session')).content[0].text
+    const why = (await executeTool('fetch_messages', { chat_id: 'slack:sales:C1:5.000001' }, 'crm-session')).content[0].text
     expect(why).toContain(`is bound to ${DEALS}, not ${CRM}: a read goes only to a conversation bound to your specialist`)
     expect(why).not.toContain('home_place')
     expect(reads).toEqual([])
@@ -113,8 +133,8 @@ describe('fetch_messages on a Slack conversation reads it through the app that h
 
   test('a channel or DM conversation (no thread) is read at its top level', async () => {
     getConversationTable().bind('D1', TOP_LEVEL, CRM, 'tool')
-    await executeTool('fetch_messages', { channel: 'slack:D1' }, 'crm-session')
-    await executeTool('fetch_messages', { channel: 'slack:sales:C9', limit: 500 }, 'worker-session')
+    await executeTool('fetch_messages', { chat_id: 'slack:D1' }, 'crm-session')
+    await executeTool('fetch_messages', { chat_id: 'slack:sales:C9', limit: 500 }, 'worker-session')
     expect(reads).toEqual([
       { channel: 'D1', threadTs: undefined, limit: 20, app: 'default', asOperator: true },
       { channel: 'C9', threadTs: undefined, limit: 100, app: 'sales', asOperator: false },
@@ -122,24 +142,24 @@ describe('fetch_messages on a Slack conversation reads it through the app that h
   })
 
   test('a session that is not a restricted specialist, and main, read any conversation of a declared app; an undeclared app is refused', async () => {
-    await executeTool('fetch_messages', { channel: 'slack:sales:C9:3.000001' }, 'worker-session')
-    await executeTool('fetch_messages', { channel: 'slack:C1:5.000001' }, 'main')
+    await executeTool('fetch_messages', { chat_id: 'slack:sales:C9:3.000001' }, 'worker-session')
+    await executeTool('fetch_messages', { chat_id: 'slack:C1:5.000001' }, 'main')
     expect(reads.map(r => r.app)).toEqual(['sales', 'default'])
-    const r = await executeTool('fetch_messages', { channel: 'slack:nope:C9:3.000001' }, 'worker-session')
+    const r = await executeTool('fetch_messages', { chat_id: 'slack:nope:C9:3.000001' }, 'worker-session')
     expect(r.isError).toBe(true)
     expect(reads).toHaveLength(2)
   })
 
   test('Slack’s refusal is named with the conversation and the app', async () => {
     slackRuntimeDeps.read = async () => { throw new Error('An API error occurred: not_in_channel') }
-    const r = await executeTool('fetch_messages', { channel: 'slack:sales:C1:5.000001' }, 'deals-session')
+    const r = await executeTool('fetch_messages', { chat_id: 'slack:sales:C1:5.000001' }, 'deals-session')
     expect(r.isError).toBe(true)
     expect(r.content[0].text).toContain('fetch_messages failed for slack:sales:C1:5.000001 through')
     expect(r.content[0].text).toContain('not_in_channel')
   })
 
   test('a Discord channel id still goes to the chat gateway', async () => {
-    await executeTool('fetch_messages', { channel: '1234567890123456789', limit: 5 }, 'worker-session')
+    await executeTool('fetch_messages', { chat_id: '1234567890123456789', limit: 5 }, 'worker-session')
     expect(discord).toEqual(['1234567890123456789'])
     expect(reads).toEqual([])
   })
@@ -156,17 +176,17 @@ describe('a session held to its own conversations reads only them', () => {
   test('a specialist bound to slack:C1 cannot read a C1 message tagged for another specialist, through any id form', async () => {
     const forms = ['slack:C1', 'slack:default:C1', ' slack:C1', 'slack:C1 ', `slack:C1:${OTHERS}`, `slack:default:C1:${OTHERS}`, ` slack:C1:${OTHERS}`, `slack:sales:C1:${OTHERS}`, 'slack:sales:C1', `slack:C1:${OTHERS} `]
     for (const who of ['crm-session', 'crm-confined']) for (const channel of forms) {
-      const r = await executeTool('fetch_messages', { channel }, who)
+      const r = await executeTool('fetch_messages', { chat_id: channel }, who)
       expect([who, channel, r.isError]).toEqual([who, channel, true])
     }
-    expect((await executeTool('fetch_messages', { channel: 'slack:C1' }, 'crm-session')).content[0].text).toContain("(slack:C1 is a channel's top level, which holds every top-level message there, others' too: a read goes only to a thread bound to your specialist (slack:C1:<thread ts>) or a DM")
+    expect((await executeTool('fetch_messages', { chat_id: 'slack:C1' }, 'crm-session')).content[0].text).toContain("(slack:C1 is a channel's top level, which holds every top-level message there, others' too: a read goes only to a thread bound to your specialist (slack:C1:<thread ts>) or a DM")
     expect(reads).toEqual([])
     expect(discord).toEqual([])
   })
 
   test('a caller with no record that did not declare itself restricted is held as a restricted one is', async () => {
     for (const channel of ['slack:C1', `slack:sales:C1:${OTHERS}`, 'slack:C1:6.000001']) {
-      const r = await executeTool('fetch_messages', { channel }, 'stray-bridge')
+      const r = await executeTool('fetch_messages', { chat_id: channel }, 'stray-bridge')
       expect([channel, r.isError]).toEqual([channel, true])
     }
     expect(reads).toEqual([])
@@ -175,10 +195,10 @@ describe('a session held to its own conversations reads only them', () => {
   test('its own thread and a DM’s top level stay readable; a session not held reads a channel’s top level', async () => {
     getConversationTable().watch('D1', TOP_LEVEL, CRM, 'dm')
     for (const who of ['crm-session', 'crm-confined']) {
-      expect((await executeTool('fetch_messages', { channel: 'slack:C1:6.000001' }, who)).isError).toBeUndefined()
-      expect((await executeTool('fetch_messages', { channel: 'slack:D1' }, who)).isError).toBeUndefined()
+      expect((await executeTool('fetch_messages', { chat_id: 'slack:C1:6.000001' }, who)).isError).toBeUndefined()
+      expect((await executeTool('fetch_messages', { chat_id: 'slack:D1' }, who)).isError).toBeUndefined()
     }
-    expect((await executeTool('fetch_messages', { channel: 'slack:C1' }, 'worker-session')).isError).toBeUndefined()
+    expect((await executeTool('fetch_messages', { chat_id: 'slack:C1' }, 'worker-session')).isError).toBeUndefined()
     expect(reads.map(r => [r.channel, r.threadTs])).toEqual([['C1', '6.000001'], ['D1', undefined], ['C1', '6.000001'], ['D1', undefined], ['C1', undefined]])
   })
 })
@@ -194,21 +214,21 @@ describe('the operator’s token reads only a conversation hydra holds', () => {
   })
 
   test('a bound thread the bot is not in is read as the operator', async () => {
-    const r = await executeTool('fetch_messages', { channel: 'slack:sales:C1:5.000001' }, 'worker-session')
+    const r = await executeTool('fetch_messages', { chat_id: 'slack:sales:C1:5.000001' }, 'worker-session')
     expect(r.isError).toBeUndefined()
     expect(reads).toEqual([{ channel: 'C1', threadTs: '5.000001', limit: 20, app: 'sales', asOperator: true }])
   })
 
   test('an unbound thread the bot is not in is refused; the operator’s token is never offered', async () => {
     // With no operator token, binding can't help: the operator is asked to invite the bot.
-    const r = await executeTool('fetch_messages', { channel: 'slack:sales:G9:3.000001' }, 'worker-session')
+    const r = await executeTool('fetch_messages', { chat_id: 'slack:sales:G9:3.000001' }, 'worker-session')
     expect(r.isError).toBe(true)
     expect(r.content[0].text).toContain("its bot isn't in")
     expect(r.content[0].text).toContain("the operator's token reads only a conversation hydra holds. Ask the operator to invite the bot to")
     expect(r.content[0].text).not.toContain('bind_conversation')
     // With one, the refusal says how to bind it, and what binding brings.
     _setHydraConfigForTesting(hydra(TOML.replace('socket_token_env = "SALES_SLACK_APP_TOKEN"', 'socket_token_env = "SALES_SLACK_APP_TOKEN"\noperator_token_env = "SALES_USER"')))
-    const bindable = await executeTool('fetch_messages', { channel: 'slack:sales:G9:3.000001' }, 'worker-session')
+    const bindable = await executeTool('fetch_messages', { chat_id: 'slack:sales:G9:3.000001' }, 'worker-session')
     expect(bindable.content[0].text).toContain('Bind it first (bind_conversation(conversation="slack:sales:G9:3.000001")), then read it: a bound thread is read as the operator, and its new messages are delivered to this session until it is idle a week')
     expect(reads.map(r => r.asOperator)).toEqual([false, false])
   })
@@ -234,7 +254,7 @@ describe('a slack: id is routed as it is checked', () => {
   test('with a leading space, fetch_messages, reply, edit_message and delete_message all go to Slack, never the chat gateway', async () => {
     const id = ' slack:C1:6.000001'
     for (const [tool, args] of [
-      ['fetch_messages', { channel: id }],
+      ['fetch_messages', { chat_id: id }],
       ['reply', { chat_id: id, text: 'hello' }],
       ['edit_message', { chat_id: id, message_id: '9.000001', text: 'new' }],
       ['delete_message', { chat_id: id, message_id: '9.000001' }],
@@ -258,16 +278,16 @@ describe('a slack: id is routed as it is checked', () => {
 describe('fetch_messages’ limit', () => {
   test('a limit that is not a number of messages is refused before anything is read; a large one is cut to 100', async () => {
     for (const limit of ['abc', '30', 0, -5, Number.NaN, Infinity]) {
-      const r = await executeTool('fetch_messages', { channel: 'slack:C1:6.000001', limit }, 'crm-session')
+      const r = await executeTool('fetch_messages', { chat_id: 'slack:C1:6.000001', limit }, 'crm-session')
       expect(r.isError).toBe(true)
       expect(r.content[0].text).toContain('is not a number of messages: pass a whole number from 1 to 100 (20 when left out)')
     }
-    const d = await executeTool('fetch_messages', { channel: '1234567890123456789', limit: 'abc' }, 'worker-session')
+    const d = await executeTool('fetch_messages', { chat_id: '1234567890123456789', limit: 'abc' }, 'worker-session')
     expect(d.isError).toBe(true)
     expect(reads).toEqual([])
     expect(discord).toEqual([])
-    await executeTool('fetch_messages', { channel: 'slack:C1:6.000001', limit: 2.7 }, 'crm-session')
-    await executeTool('fetch_messages', { channel: 'slack:C1:6.000001', limit: 1000 }, 'crm-session')
+    await executeTool('fetch_messages', { chat_id: 'slack:C1:6.000001', limit: 2.7 }, 'crm-session')
+    await executeTool('fetch_messages', { chat_id: 'slack:C1:6.000001', limit: 1000 }, 'crm-session')
     expect(reads.map(r => r.limit)).toEqual([2, 100])
   })
 })

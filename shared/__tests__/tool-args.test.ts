@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { parseToolCall } from '../tool-args.js'
+import { currentArgNames, parseToolCall } from '../tool-args.js'
 import { UNIVERSAL_TOOLS } from '../tool-definitions.js'
 
 describe('parseToolCall', () => {
@@ -13,7 +13,7 @@ describe('parseToolCall', () => {
       unpin_message: { chat_id: 'c1', message_id: 'm1' },
       download_attachment: { chat_id: 'c1', message_id: 'm1' },
       create_thread: { chat_id: 'c1', name: 't', message_id: 'm1', text: 'body', auto_archive_minutes: 60, files: ['/a'] },
-      fetch_messages: { channel: 'c1', limit: 25 },
+      fetch_messages: { chat_id: 'c1', limit: 25 },
       spawn_session: { topic: 'work', chat_id: 'c1', message_id: 'm1', worktree: 'hydra', model: 'opus', phase_budget: '10m', read_thread: 30, fork_from: 'sage', read_only: true },
       list_sessions: { include_ended: true, ended_within_days: 7 },
       send_to_thread: { target: 'cedar', type: 'progress', text: 'ok', files: ['/a'], visibility: 'public', summary: 's', chat_id: 'slack:C1:1.0' },
@@ -119,7 +119,7 @@ describe('parseToolCall', () => {
     expect(parseToolCall('react', { chat_id: 'c1', message_id: 'm1' })).toEqual({ ok: false, error: 'emoji is required' })
     expect(parseToolCall('download_attachment', { chat_id: 'c1' })).toEqual({ ok: false, error: 'message_id is required' })
     expect(parseToolCall('create_thread', { chat_id: 'c1' })).toEqual({ ok: false, error: 'name is required' })
-    expect(parseToolCall('fetch_messages', {})).toEqual({ ok: false, error: 'channel is required' })
+    expect(parseToolCall('fetch_messages', {})).toEqual({ ok: false, error: 'chat_id is required' })
     expect(parseToolCall('spawn_session', {})).toEqual({ ok: false, error: 'topic is required' })
     expect(parseToolCall('unwatch_pr', {})).toEqual({ ok: false, error: 'pr_url is required' })
 
@@ -143,5 +143,23 @@ describe('parseToolCall', () => {
       ok: false,
       error: 'invalid argument "destroy": expected boolean',
     })
+  })
+})
+
+describe('currentArgNames', () => {
+  test('reads fetch_messages\' old `channel` as chat_id, and the current name wins when both are sent', () => {
+    expect(currentArgNames('fetch_messages', { channel: 'c1', limit: 5 })).toEqual({ chat_id: 'c1', limit: 5 })
+    expect(currentArgNames('fetch_messages', { chat_id: 'new', channel: 'old' })).toEqual({ chat_id: 'new' })
+    expect(currentArgNames('fetch_messages', { chat_id: null, channel: 'old' })).toEqual({ chat_id: 'old' })
+  })
+  test('tells onRenamed each old name that was sent, and nothing when none was', () => {
+    const seen: string[] = []
+    currentArgNames('fetch_messages', { channel: 'c1' }, old => seen.push(old))
+    currentArgNames('fetch_messages', { chat_id: 'c1' }, old => seen.push(old))
+    expect(seen).toEqual(['channel'])
+  })
+  test('leaves every other tool\'s arguments as they are', () => {
+    const args = { channel: 'c1', text: 'x' }
+    expect(currentArgNames('reply', args)).toBe(args)
   })
 })
