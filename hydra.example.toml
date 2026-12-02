@@ -262,6 +262,12 @@ cron = "0 9 * * MON"
 target = "main"
 message = "Weekly digest."
 paused = true
+# A fresh session each run, no specialist; it ends on `[done]` (say so in the message) or after `idle` (docs/schedules.md).
+[schedules.weekly-signup]
+cron = "0 10 * * MON"
+message = "Sign Sam up for a massage slot. Post [done] when finished."
+spawn = { idle = "5m" }   # model = "sonnet" is optional
+
 # A schedule for another region: `timezone` makes `cron` that zone's wall-clock time, so it stays put when either side's clocks change.
 [schedules.morning-brief]
 cron = "0 9 * * 1-5"                  # 09:00 on weekdays in Dubai, whatever zone this Mac is in

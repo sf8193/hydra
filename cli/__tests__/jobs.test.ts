@@ -499,6 +499,16 @@ describe('runWork', () => {
     expect(calls).toEqual([])
   })
 
+  test('a spawn schedule with no channel spawns in the home channel: no --channel, the message is the prompt', async () => {
+    const { jobsFromSchedules } = await import('../../shared/schedules.js')
+    const [job] = jobsFromSchedules({ specialists: {}, schedules: { s: { id: 's', cron: '0 10 * * 1', message: 'Sign up. Post [done].', runner: 'launchd', spawn: { idleMs: 300_000 } } } })
+    await runWork(job, dir, 'k')
+    expect(calls[0]).toEqual(['spawn', '--initiator', 'jobs:s', '--idempotency-key', 'k', '--ephemeral', '--idle-ttl', '5m', '--', 'Sign up. Post [done].'])
+    const [withModel] = jobsFromSchedules({ specialists: {}, schedules: { m: { id: 'm', cron: '0 10 * * 1', message: 'Go.', runner: 'launchd', spawn: { idleMs: 3_600_000, model: 'sonnet' } } } })
+    await runWork(withModel, dir, 'k')
+    expect(calls[1]).toEqual(['spawn', '--initiator', 'jobs:m', '--idempotency-key', 'k', '--ephemeral', '--idle-ttl', '60m', '--model', 'sonnet', '--', 'Go.'])
+  })
+
   test('spawn: kickoff, then prompt, then check output; kickoff_file is read at each run', async () => {
     checkResult = { code: 0, out: 'CVE-1', err: '' }
     const [inline, file] = parseJobs(`[s]\nschedule="0 6 * * *"\ncheck="s.sh"\nprompt="Triage."\nspawn={ channel="c", kickoff="You are the scanner.", model="haiku", idle="4h" }

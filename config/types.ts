@@ -444,6 +444,8 @@ export type Schedule = {
   cron: string
   /** A specialist or `main`. Absent: a sensor. Its check runs and its result is recorded; a failure alerts the operator. */
   target?: string
+  /** Instead of `target`: a fresh session each run (docs/schedules.md). */
+  spawn?: { model?: string; idleMs: number }
   /** What is sent each run (after a check's output, when there is one). */
   message: string
   /** A script run first: empty output sends nothing; its output is appended. */

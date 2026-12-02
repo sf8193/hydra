@@ -44,7 +44,7 @@ describe('C: people and platform', () => {
     loads(`${SPECIALIST}[schedules.s]\ncron = "@daily"\ntarget = "specialist:ops"\nmessage = "m"\nworkdir = "/home/op"\n[slack.apps.sales]\nbot_token_env = "S_BOT"\nsocket_token_env = "S_APP"\noperator_token_env = "S_OP"\ndisplay_name = "Sales"\ndescription = "d"\n`)
     refuses('[people.al]\nids = ["slack:U0A"]\n', 'people.al.ids: unknown key "ids"', 'people.al.addresses: is required: at least one address, like "slack:U0TEST" or "github:alice"')
     refuses(`${SPECIALIST}[schedules.s]\ncron = "@daily"\nto = "main"\nprompt = "m"\ncwd = "/home/op"\n`,
-      'schedules.s.to: unknown key "to"', 'schedules.s.prompt: unknown key "prompt"', 'schedules.s.cwd: unknown key "cwd"', 'schedules.s.target: is required unless there is a check (a sensor): specialist:<name>, or main')
+      'schedules.s.to: unknown key "to"', 'schedules.s.prompt: unknown key "prompt"', 'schedules.s.cwd: unknown key "cwd"', 'schedules.s.target: is required unless there is a check (a sensor): specialist:<name>, main, or a spawn = { … } table')
     refuses('[slack.apps.sales]\nbot_token_env = "S_BOT"\napp_token_env = "S_APP"\nuser_token_env = "S_OP"\n', 'slack.apps.sales.app_token_env: unknown key "app_token_env"', 'slack.apps.sales.user_token_env: unknown key "user_token_env"')
     refuses('[connectors.slack]\nbot_token_env = "X_BOT"\n', 'connectors.slack: unknown key "slack"')
   })

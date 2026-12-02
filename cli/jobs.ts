@@ -21,7 +21,7 @@ import { cliSchedules, schedulesAreSource } from '../infra/schedule-source.js'
 import { latestSlot, nextSlot } from '../shared/cron-local.js'
 import { readTarget, spelledTo } from '../shared/target-kind.js'
 import { EX_TEMPFAIL, deliverWord } from '../shared/exit-codes.js'
-import { ACTION_TIMEOUT_MS, ATTEMPT_DEADLINE_MS, runWaitMs, CHECK_TIMEOUT_MS, STALE_TICK_MS, backoffUntil, jobInitiator, jobsDir, jobsToml, owedSlot, parseJobsConfig, attemptEnv, awakeTimeout, isSpawn, jobFromWire, targetLabel, parseEnvFile, tccFolder, externalFile, logFile, runnerLabel, resultFile, resultsDir, type AttemptArgs, type AttemptResult, type ExternalResult, type Job, type Outcome } from '../shared/jobs.js'
+import { ACTION_TIMEOUT_MS, ATTEMPT_DEADLINE_MS, runWaitMs, CHECK_TIMEOUT_MS, STALE_TICK_MS, backoffUntil, jobInitiator, jobsDir, jobsToml, owedSlot, parseJobsConfig, attemptEnv, awakeTimeout, isSpawn, jobFromWire, targetLabel, parseEnvFile, tccFolder, externalFile, logFile, runnerLabel, resultFile, resultsDir, type AttemptArgs, type AttemptResult, type ExternalResult, type Job, type Outcome, type Recipe } from '../shared/jobs.js'
 import { externalResults, readDaemonState, readJobState, writeAtomic } from '../infra/job-files.js'
 import { lstartOf } from '../infra/processes.js'
 
@@ -164,9 +164,10 @@ export async function runAction(job: Job, stateDir: string, key: string, output:
     shown = `${head}\n[truncated ${output.length - head.length} chars; full output in ${file}]`
   }
   const message = [lead, shown && `Check output:\n${shown}`].filter(Boolean).join('\n\n')
+  // A spawn target with no channel opens its session in the home channel, so it passes no --channel.
+  const spawnFlags = (r: Recipe) => [...(r.channel ? ['--channel', r.channel] : []), '--ephemeral', ...(r.idle ? ['--idle-ttl', r.idle] : []), ...(r.model ? ['--model', r.model] : [])]
   const args = isSpawn(target)
-    ? ['spawn', '--initiator', initiator, '--idempotency-key', key, '--channel', target.spawn.channel, '--ephemeral',
-      ...(target.spawn.idle ? ['--idle-ttl', target.spawn.idle] : []), ...(target.spawn.model ? ['--model', target.spawn.model] : []), '--', message]
+    ? ['spawn', '--initiator', initiator, '--idempotency-key', key, ...spawnFlags(target.spawn), '--', message]
     // --queue for main only: a specialist and a revive queue anyway, and a plain thread's orphaned session must
     // answer 4, not take a message nobody will read until someone resumes it.
     // A per-conversation specialist: each run is its own conversation (a fresh session in a new thread), keyed like the run.

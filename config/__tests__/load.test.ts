@@ -255,7 +255,7 @@ addresses = ["github:alice"]
     expect(ok(`${BASE}\n[schedules.keepalive]\ncron = "*/5 * * * *"\ncheck = "~/ensure.sh"\n`).config.schedules.keepalive)
       .toEqual({ id: 'keepalive', cron: '*/5 * * * *', message: '', check: '~/ensure.sh', runner: 'launchd' })
     expect(errorsOf(`${BASE}\n[schedules.a]\ncron = "@daily"\n[schedules.b]\ncron = "@daily"\ncheck = "c.sh"\nmessage = "hi"\n`)).toEqual([
-      'schedules.a.target: is required unless there is a check (a sensor): specialist:<name>, or main',
+      'schedules.a.target: is required unless there is a check (a sensor): specialist:<name>, main, or a spawn = { … } table',
       'schedules.b.message: a schedule with no target sends nothing, so it takes no message',
     ])
   })
@@ -268,6 +268,18 @@ addresses = ["github:alice"]
       'schedules.a.alert_after: needs runner = "daemon"',
       'schedules.b.needs[0]: unknown precondition "power" (known: internet)',
       'schedules.b.alert_after: "31d" must be a duration like 90s, 5m or 2h, at most 30d',
+    ])
+  })
+
+  test('spawn: a fresh session each run, in place of a target', () => {
+    const { config } = ok(`${BASE}\n[schedules.once]\ncron = "@daily"\nmessage = "Do it. Post [done] when finished."\nspawn = { idle = "5m", model = "sonnet" }\n`)
+    expect(config.schedules.once.spawn).toEqual({ model: 'sonnet', idleMs: 5 * 60_000 })
+    expect(ok(`${BASE}\n[schedules.once]\ncron = "@daily"\nmessage = "x"\nspawn = {}\n`).config.schedules.once.spawn).toEqual({ idleMs: 30 * 60_000 })
+    expect(errorsOf(`${BASE}\n[schedules.a]\ncron = "@daily"\ntarget = "main"\nmessage = "x"\nspawn = {}\n[schedules.b]\ncron = "@daily"\nspawn = {}\n[schedules.c]\ncron = "@daily"\nmessage = "x"\nspawn = { idle = "soon" }\n[schedules.d]\ncron = "@daily"\nmessage = "x"\nspawn = { channel = "x" }\n`)).toEqual([
+      'schedules.a.spawn: a schedule has a target or a spawn, not both',
+      "schedules.b.message: a spawn schedule needs a message: it is the session's first words",
+      'schedules.c.spawn.idle: "soon" must be a duration like 90m, 12h or 4d, at most 7d',
+      'schedules.d.spawn.channel: unknown key "channel"',
     ])
   })
 

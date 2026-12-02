@@ -1,6 +1,6 @@
 # Schedules
 
-A schedule is a clock that sends a message to a specialist. It is declared in `<state>/hydra.toml` under `[schedules.<id>]`: `cron` (5 fields, local time or the schedule's `timezone`), `target` (`specialist:<name>` or `main`), `message`, and an optional `check` script whose output is appended (empty output sends nothing). A schedule's message carries the operator's authority, and a failure alerts the operator. A run to a `sessions = "per-conversation"` specialist opens a fresh session in a new thread each time. Every key is in [`hydra.example.toml`](../hydra.example.toml).
+A schedule is a clock that sends a message to a specialist, to `main`, or to a fresh session each run. It is declared in `<state>/hydra.toml` under `[schedules.<id>]`: `cron` (5 fields, local time or the schedule's `timezone`), `target` (`specialist:<name>` or `main`) or `spawn = { idle, model }` (a fresh session each run), `message`, and an optional `check` script whose output is appended (empty output sends nothing). A schedule's message carries the operator's authority, and a failure alerts the operator. A run to a `sessions = "per-conversation"` specialist opens a fresh session in a new thread each time. Every key is in [`hydra.example.toml`](../hydra.example.toml).
 
 ```toml
 [schedules.ledger-review]
@@ -15,6 +15,7 @@ target = "specialist:ledger-review"    # a per-conversation specialist: each run
 
 **Commands.** `hydra schedules sync <platform>` loads them now and registers launchd ones (the daemon also does this whenever hydra.toml changes). `schedules list` shows each one's runner, next run and last result; `schedules run <platform> <name>` runs one now; `schedules mark-done` covers a daemon schedule's slot without running it.
 
+- **Fresh session per run:** `spawn = { idle = "5m", model = "sonnet" }` in place of `target` opens a new session in the home channel each run, with `message` as its first words. It ends when it posts `[done]` or after `idle` of quiet (default 30m). Use it for one-off work that needs no standing specialist. The session runs where hydra's sessions run (`SPAWN_CWD`); the schedule's `workdir` is only its `check`'s folder. A run that ends only on `idle` (no `[done]`) stays alive that long, and an overlapping run is not skipped, so a frequent schedule with a long `idle` keeps about `idle` divided by the interval sessions alive.
 - **Pausing:** `paused = true` keeps the table, validated, without it ever firing. Unpausing starts at the next slot and never runs one missed while paused.
 - **Time zone:** `timezone = "Asia/Dubai"` (an IANA name) makes `cron` that zone's wall-clock time. It needs `runner = "daemon"`. A time that does not exist (spring forward) runs just after the gap; one that happens twice runs once.
 

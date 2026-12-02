@@ -103,7 +103,7 @@ export function migrateJobs(text: string, opts: JobsMigrationOpts): JobsMigratio
       const kickoff = r.kickoff !== undefined || r.kickoffFile !== undefined
       out.specialists[j.name] = {
         workdir,
-        home_place: r.channel,
+        home_place: r.channel!,   // jobs.toml's loader refuses a spawn with no channel (shared/jobs.ts parseJobs); only a hydra.toml schedule has none
         sessions: 'per-conversation',
         idle: r.idle ?? SPAWN_IDLE,
         ...(r.kickoff !== undefined && { kickoff: r.kickoff }),
