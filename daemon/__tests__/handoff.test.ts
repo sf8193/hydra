@@ -302,7 +302,7 @@ test('successor prompt: with arriving.md and a predecessor, the fork recipe stay
 })
 
 test('parseHandoffCommand: a note needs a separator; a chat line that starts with "handoff" is not a command', async () => {
-  const { parseHandoffCommand } = await import('../../app/router.js')
+  const { parseHandoffCommand } = await import('../../app/command-patterns.js')
   expect(parseHandoffCommand('handoff')).toEqual({})
   expect(parseHandoffCommand('/handoff opus')).toEqual({ model: 'opus' })
   expect(parseHandoffCommand('handoff: So next session can listen to each of these PRs')).toEqual({ note: 'So next session can listen to each of these PRs' })
@@ -373,7 +373,7 @@ test('handoff note: carried to the successor spawn, quoted in its prompt, and fi
 })
 
 test('isHandoffNearMiss: an attempted note that did not parse is flagged; chat and real commands are not', async () => {
-  const { isHandoffNearMiss } = await import('../../app/router.js')
+  const { isHandoffNearMiss } = await import('../../app/command-patterns.js')
   for (const t of ['handoff -- note', 'handoff -note', 'handoff- note', 'handoff status: is it done?', 'handoff status - is it done?'])
     expect([t, isHandoffNearMiss(t)]).toEqual([t, true])
   for (const t of ['handoff: note', 'handoff opus: note', 'handoff neon: note', 'handoff omp-sonnet: note', 'handoff - note', 'handoff opus - note', 'handoff neon - note', 'handoff', 'handoff opus', 'handoff neon', 'handoff-related bug', 'handoff looks broken', 'handoffs are slow', 'please handoff: x'])

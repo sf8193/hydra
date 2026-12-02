@@ -10,12 +10,12 @@ import { transport } from '../sessions/bridge-transport.js'
 import { operatorIds, gate, channelAllowed, channelPolicy, admitTaggedChannel, ackReactionOf, mentionsUs, droppedApp } from '../sessions/access.js'
 import type { DownloadedFile } from '../gateways/gateway.js'
 import type { InboundMessage } from '../gateways/gateway.js'
+import { COMMAND_RE, withoutLeadingTag, SPAWN_MODEL_RE, SPAWN_CODEX_RE, ENGINE_ALIAS_FORMS, SPAWN_WT_MODEL_RE, FORK_MODEL_RE, BARE_ALIAS_RE, BARE_CODEX_RE, SPAWN_RE, SPAWN_WT_RE, KILL_RE, LIST_RE, RESTART_RE, HEALTH_RE, RECONNECT_RE, COMMANDS_RE, THREAD_KILL_RE, DESTROY_RE, USAGE_RE, FORK_RE, FORKS_RE, REVIEW_RE, BUILD_RE, misplacedModelHint, LISTEN_RE, PAUSE_RE, KEYS_RE, TMUX_KEY_MAP, resolveTmuxKey, parseHandoffCommand, isHandoffNearMiss } from './command-patterns.js'
 import { transcribeDownloads, mergeTranscripts } from '../infra/transcription.js'
 
 import { handleSpawnIntercept, handleTemplateSpawn, handleKillIntercept, handleRestartIntercept, handleReconnectIntercept, handleCommandsIntercept } from './commands/global.js'
 import { handleRecoverIntercept } from './recovery.js'
-import { resolveModelAlias, resolveEngineAlias, resolveAnyEngineAlias, engineAliasPattern, extractModelPrefix, isDeleteReaction, thumbOf, MODEL_ALIAS_PATTERN, ENGINE_ALIAS_KEYS, ALL_ENGINE_ALIAS_PATTERN, DEFAULT_REVIEW_ROUNDS } from '../shared/constants.js'
-import { ENGINES } from '../shared/engines/index.js'
+import { resolveModelAlias, resolveEngineAlias, resolveAnyEngineAlias, isDeleteReaction, thumbOf, ENGINE_ALIAS_KEYS, DEFAULT_REVIEW_ROUNDS } from '../shared/constants.js'
 import { isForMain, noteMainChannel } from '../sessions/main.js'
 import { handleMainHandoffIntercept } from './main-handoff.js'
 import { handleThreadKillIntercept, handleHandoffIntercept, handleDestroyIntercept, handleForkIntercept, handleForksIntercept, handleResumeIntercept, handleRespawnIntercept, handlePeekIntercept } from './commands/thread.js'
@@ -46,126 +46,8 @@ import { markUserMessaged } from '../infra/home-status.js'
 import { specialistForThread } from '../sessions/specialists.js'
 import { holdForSpecialist, holdingFor, setHeldDelivery } from './specialist-thread.js'
 
-// Global command prefixes — gated on the operator (operatorIds). Thread-scoped
-// commands (fork, watch, build, respawn, resume) are excluded: those are
-// gated on session ownership, not on the operator, so other users
-// can never trigger them.
-const COMMAND_PREFIXES = [
-  'new session:', 'spawn:', '/spawn', 'spawn-wt:', '/spawn-wt',
-  ...ENGINE_ALIAS_KEYS.flatMap(a => [`spawn ${a}:`, `new session ${a}:`, `spawn-wt ${a}:`]),
-  'kill session:', 'kill:', '/kill',
-  '/sessions', 'list sessions',
-  '/restart', 'restart daemon', 'restart',
-  '/health', 'health', 'status',
-  '/protocols', 'protocols',
-  '/reconnect', 'reconnect',
-  '/recover', 'recover',
-  '/commands', 'commands', '/help', 'help',
-  '/usage', 'usage',
-  '/history', 'history',
-]
-const COMMAND_RE = new RegExp(
-  `^(?:${COMMAND_PREFIXES.map(p => p.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&')).join('|')})(?:\\s|$)`, 'i',
-)
-/** `@bot spawn: x` is the command `spawn: x`: the bot's own leading tag is dropped before commands are matched. */
-function withoutLeadingTag(content: string, botId: string | null): string {
-  if (!botId) return content
-  return content.replace(new RegExp(`^<@!?${botId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}>\\s*`), '')
-}
-const SPAWN_MODEL_RE = new RegExp(`^(?:new session|spawn)\\s+(${MODEL_ALIAS_PATTERN}):\\s*([\\s\\S]+)`, 'i')
-const SPAWN_CODEX_RE = /^(?:new session|spawn)\s+codex(?:\s+(\S+))?:\s*([\s\S]+)/i
-// An alias of Codex, omp or agy selects both the model and the engine. It takes three chat forms: `spawn <alias>: topic`, `spawn-wt <alias>: repo topic`,
-// and a bare `<alias>` with no topic (answered with a hint). They are made for every engine in the list but Claude, whose aliases take the older forms below;
-// no alias is in two engines' profiles (shared/__tests__/constants.test.ts), so the order decides nothing. Exported for tests.
-const aliasForms = (pattern: string) => ({
-  spawn: new RegExp(`^(?:new session|spawn)\\s+(${pattern}):\\s*([\\s\\S]+)`, 'i'),
-  spawnWt: new RegExp(`^(?:spawn-wt|/spawn-wt)\\s+(${pattern}):\\s*(\\S+)\\s+([\\s\\S]+)`, 'i'),
-  bare: new RegExp(`^(${pattern}):?$`, 'i'),
-})
-export const ENGINE_ALIAS_FORMS = ENGINES.filter(e => e !== 'claude').map(engine => ({ engine, ...aliasForms(engineAliasPattern(engine)) }))
-const SPAWN_WT_MODEL_RE = new RegExp(`^(?:spawn-wt|/spawn-wt)\\s+(${MODEL_ALIAS_PATTERN}):\\s*(\\S+)\\s+([\\s\\S]+)`, 'i')
-const FORK_MODEL_RE = new RegExp(`^(?:fork|/fork)\\s+(${ALL_ENGINE_ALIAS_PATTERN}):\\s*([\\s\\S]+)`, 'i')
-const BARE_ALIAS_RE = new RegExp(`^(${MODEL_ALIAS_PATTERN}):?$`, 'i')
-const BARE_CODEX_RE = /^codex:?\s*$/i
-
-// Chat command patterns, matched in routeMessage. Exported for tests.
-export const SPAWN_RE = /^(?:new session:|spawn:|\/spawn)\s*([\s\S]+)/i
-export const SPAWN_WT_RE = /^(?:spawn-wt:|\/spawn-wt)\s*(\S+)\s+([\s\S]+)/i
-export const KILL_RE = /^(?:kill session:|kill:|\/kill)(?!\s*(?:!|--cascade)?(?:\s*\+(?:d|destroy))?\s*$)\s*(.+)/i
-export const LIST_RE = /^(?:\/sessions|list sessions)\s*$/i
-export const RESTART_RE = /^(?:\/restart|restart daemon|restart)\s*$/i
-export const HEALTH_RE = /^(?:\/health|health|status)\s*$/i
-export const RECONNECT_RE = /^(?:\/reconnect|reconnect)\s*$/i
-export const COMMANDS_RE = /^(?:\/commands|commands|list commands|show commands|\/help|help)\s*$/i
-export const THREAD_KILL_RE = /^(?:kill|\/kill)(!|\s+--cascade)?(?:\s*\+(d|destroy))?\s*$/i
-export const DESTROY_RE = /^(?:destroy|\/destroy)\s*$/i
-export const USAGE_RE = /^(?:\/usage|usage)\s*$/i
-export const FORK_RE = /^(?:fork|\/fork)(?::\s*([\s\S]+))?$/i
-export const FORKS_RE = /^(?:forks|\/forks)\s*$/i
-export const REVIEW_RE = /^(?:\/review_v2|review_v2|\/review|review)\s*(?:(\S+?):\s+)?(\d+)?\s*(?:(\S+?):\s+)?([\s\S]+)?$/i
-export const BUILD_RE = /^(?:\/build_v2|build_v2|\/build|build)\s*(?:(\S+?):\s+)?(\d+)?\s*(?:(\S+?):\s+)?([\s\S]+)?$/i
-
-/** A model the sender put in the topic instead of before the colon, so the command would run the default model with the alias as part of the topic. Returns the hint to send, or undefined for a topic that merely starts with a word that is also an alias ("opus is slow"). Refused: an alias then a count (`fable 3 topic`), an alias then a spaced dash (`fable - topic`), or a versioned alias such as `fable-5-2` (the form that is easy to type in place of `fable-5-2:`; a task that opens by naming a versioned model is refused too, and is retyped). The separator is a space or tab, so a list or number on the alias's next line is not read as one. */
-export function misplacedModelHint(command: 'review' | 'build', topic: string): string | undefined {
-  const counted = topic.match(/^(\S+)[ \t]+(\d+)(?=\s|$)/)
-  const known = (w: string) => resolveAnyEngineAlias(w)
-  if (counted && known(counted[1])) {
-    return `_Model syntax: \`/${command} ${counted[2]} ${counted[1]}: topic\` or \`/${command} ${counted[1]}: ${counted[2]} topic\`_`
-  }
-  const lead = topic.match(/^(\S+)([ \t]+[-\u2013\u2014](?=\s))?/)
-  if (lead && known(lead[1]) && (lead[2] || lead[1].includes('-'))) {
-    return `_Model syntax: \`${command} ${lead[1].toLowerCase()}: topic\`_`
-  }
-  return undefined
-}
-
-export const LISTEN_RE = /^(listen|unlisten)\s*$/i
-export const PAUSE_RE = /^(pause|unpause)\s*$/i
-export const KEYS_RE = /^(?:\/keys|keys)\s+([\s\S]+)/i
-
-// Map lowercase → canonical tmux key name (tmux is case-sensitive)
-export const TMUX_KEY_MAP = new Map<string, string>()
-for (const k of [
-  'Enter', 'Escape', 'Tab', 'BTab', 'Space', 'BSpace', 'Delete', 'DC',
-  'Up', 'Down', 'Left', 'Right', 'Home', 'End', 'PageUp', 'PageDown',
-  'PPage', 'NPage', 'IC',
-  'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12',
-  'C-a', 'C-b', 'C-c', 'C-d', 'C-e', 'C-f', 'C-g', 'C-h', 'C-i', 'C-j',
-  'C-k', 'C-l', 'C-m', 'C-n', 'C-o', 'C-p', 'C-q', 'C-r', 'C-s', 'C-t',
-  'C-u', 'C-v', 'C-w', 'C-x', 'C-y', 'C-z',
-]) TMUX_KEY_MAP.set(k.toLowerCase(), k)
-// Single characters or recognized key names → raw mode
-export function resolveTmuxKey(t: string): string | null {
-  if (t.length === 1) return t
-  return TMUX_KEY_MAP.get(t.toLowerCase()) ?? null
-}
-
 type ProtocolModelSelection = { model: string; engine: ProviderId }
 
-/**
- * `handoff [model][: note]`. The note follows a colon (or a spaced `-`, `–` or `—`), so chat that merely starts with
- * the word ("handoff looks broken?", "handoff-related bug") is never a command. With a note, the
- * word before it must be a known model; otherwise ("handoff status: is it done?") the line is chat.
- */
-export function parseHandoffCommand(content: string): { model?: string; note?: string } | null {
-  const m = content.match(/^\/?handoff(?:\s+([a-z][\w.-]*))?(?:(?::\s*|\s+[-–—]\s+)([\s\S]*?))?\s*$/i)
-  if (!m) return null
-  const [, model, rawNote] = m
-  if (model && rawNote !== undefined && !resolveAnyEngineAlias(model)) return null
-  const note = rawNote?.trim()
-  return { ...(model ? { model } : {}), ...(note ? { note } : {}) }
-}
-
-/**
- * A line that looks like an attempted `handoff: note` but didn't parse: a separator (`-`, `--`,
- * `–`, `—`, `:`) right after `handoff [word]`, spaced on at least one side. Hyphenated words
- * ("handoff-related") don't count. The line still goes to the session as chat; the requester is
- * told how to write the command, so a lost note is never silent.
- */
-export function isHandoffNearMiss(content: string): boolean {
-  if (parseHandoffCommand(content)) return false
-  return /^\/?handoff(?:\s+[a-z][\w.-]*)?(?:\s+(?:--?|[–—:])|\s*(?:--?|[–—:])\s)/i.test(content)
-}
 
 function resolveProtocolModel(alias: string | undefined, channelId: string, replyTo: string): ProtocolModelSelection | undefined | false {
   if (!alias) return undefined
