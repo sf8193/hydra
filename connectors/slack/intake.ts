@@ -1,4 +1,4 @@
-import { appOfEntry, archiveUrl, conversationId, unscopeKey, TOP_LEVEL } from '../../shared/slack-conversation.js'
+import { appOfEntry, archiveUrl, conversationId, TOP_LEVEL } from '../../shared/slack-conversation.js'
 import { isDmPlace } from '../../config/types.js'
 import { HYDRA_ACTOR } from '../../shared/events.js'
 import { hearsApp } from '../../config/hears.js'
@@ -7,14 +7,15 @@ import { spelledBare } from '../../shared/target-kind.js'
 import { ROUTED_REACTION, MENTION_WINDOW_MS, type BindingEvent, type ConversationConfig, type ConversationDeps, type ConversationEntry, type HandleOutcome, type ReactionOutcome, type SlackActions, type SlackMessageEvent, type SlackReactionEvent } from './conversation-types.js'
 import { placesOf, placeName, routedChannels, namedPlace, addressOf, placeOptions, listenerOf, isDm, mentionedApps, tagRe } from './places.js'
 import type { Item } from './items.js'
-import { DELIVERED_KEEP, TS_RE, insertTs, keyOf, oneOff, scoped, watchKey, cmpTs } from './entries.js'
+import { TS_RE, keyOf, markSeen, oneOff, scoped, watchKey } from './entries.js'
+import type { Cursors } from './cursors.js'
 import type { Notices } from './notices.js'
 import type { Delivery } from './delivery.js'
 
 /** What intake needs of the table: its entries by lookup, the cursor state a heard message moves, the shared state it reads, and the table calls it makes. */
 export type IntakeHost = {
   deps: ConversationDeps
-  held: ReadonlySet<string>
+  cursors: Pick<Cursors, 'noteTagged' | 'isHeld' | 'advance'>
   botIds: ReadonlyMap<string, string>
   actions: ReadonlyMap<string, SlackActions>
   get(channel: string, threadTs: string, app?: string): ConversationEntry | undefined
@@ -24,7 +25,6 @@ export type IntakeHost = {
   isHosted(channel: string, threadTs: string): boolean
   appName(app: string | undefined): string
   persist(): void
-  advance(channel: string, ts: string, app?: string): void
   notices: Pick<Notices, 'drop' | 'noRoute' | 'refuse' | 'turnedAway' | 'reactAs' | 'droppedOnce' | 'guessedOnce'>
   delivery: Pick<Delivery, 'enqueue' | 'enqueueReaction' | 'settle' | 'inflightHas'>
 }
@@ -34,11 +34,6 @@ const REACTION_NAME = /^[A-Za-z0-9_+'-]{1,100}(::skin-tone-[2-6])?$/
 /** How many delivered reactions, and how many of its own messages, a conversation remembers. */
 const REACTED_KEEP = 300
 const OURS_KEEP = 300
-
-/** The time of a tag in a store that kept none: older than any. */
-const UNKNOWN_TS = '0.000000'
-/** How many channels no rule names catch-up reads for an app, the ones it was tagged in most recently: the bound on the extra history reads. */
-export const TAGGED_CHANNELS_MAX = 20
 
 // Event subtypes that are ordinary messages. Edits, deletes, joins and the rest are not.
 const PLAIN_SUBTYPES = new Set([undefined, 'thread_broadcast', 'file_share', 'bot_message'])
@@ -50,44 +45,7 @@ const PLAIN_SUBTYPES = new Set([undefined, 'thread_broadcast', 'file_share', 'bo
 export class Intake {
   private readonly mentionTimes = new Map<string, number[]>()
   private readonly reactionTimes = new Map<string, number[]>()
-  /** Scoped channel key to the ts of the last tag of the app there. Not the channel cursor, which means "last read": a quiet channel read in full moves it to now. */
-  private readonly taggedIn = new Map<string, string>()
-
   constructor(private readonly host: IntakeHost) {}
-
-  /** Reads the store's `taggedIn`: keys alone (an older store, their time unknown) or key to ts. A damaged one is left out where it cannot be read, the rest loads. */
-  loadTagged(raw: unknown): void {
-    if (Array.isArray(raw)) for (const k of raw) { if (typeof k === "string") this.taggedIn.set(k, UNKNOWN_TS) }
-    else if (raw && typeof raw === "object") for (const [k, v] of Object.entries(raw)) if (typeof v === "string" && TS_RE.test(v)) this.taggedIn.set(k, v)
-  }
-
-  /** What the store keeps of `taggedIn`. */
-  taggedSnapshot(): Record<string, string> { return Object.fromEntries(this.taggedIn) }
-
-  /**
-   * The channels no rule names where this app was tagged, the most recent `TAGGED_CHANNELS_MAX`: catch-up reads them too, so a tag of
-   * the app missed while it was down gets the fate a live one would. A channel is known only by a tag heard in it: one never heard live is not read.
-   */
-  taggedChannels(app?: string): string[] {
-    const id = appOfEntry({ app })
-    const routed = new Set(routedChannels(this.host.deps.config(app)))
-    return [...this.taggedIn]
-      .flatMap(([k, ts]) => { const u = unscopeKey(k); return appOfEntry(u) === id && !routed.has(u.rest) ? [{ channel: u.rest, ts }] : [] })
-      .sort((a, b) => cmpTs(b.ts, a.ts)).slice(0, TAGGED_CHANNELS_MAX).map(x => x.channel)
-  }
-
-  /** Forgets the tagged channels no rule names beyond the newest `TAGGED_CHANNELS_MAX` per app; returns their keys. An app not connected is left alone: its routed channels cannot be told apart now. */
-  pruneTagged(): string[] {
-    const gone: string[] = []
-    for (const key of [...this.taggedIn.keys()]) {
-      const { app, rest: ch } = unscopeKey(key)
-      const cfg = this.host.deps.config(app)
-      if (!cfg || routedChannels(cfg).includes(ch) || this.taggedChannels(app).includes(ch)) continue
-      this.taggedIn.delete(key)
-      gone.push(key)
-    }
-    return gone
-  }
 
   /**
    * One Slack `message` event. Returns what it meant; delivery, if any, happens
@@ -106,11 +64,9 @@ export class Intake {
     const tagHeard = outcome !== 'ignored' && !isDm(ev.channel) && !cfg.directory.isGroupDm?.(ev.channel) && ev.user !== cfg.botUserId && !!ev.text && tagRe(cfg.botUserId).test(ev.text)
     const scanned = isDm(ev.channel) ? outcome === 'dm' && placesOf(cfg, ev.channel).some(isDmPlace) : tagHeard || routedChannels(cfg).includes(ev.channel)
     if (tagHeard) {
-      const key = scoped(ev.app, ev.channel)
-      const last = this.taggedIn.get(key)
-      if (!last || cmpTs(ev.ts, last) > 0) { this.taggedIn.set(key, ev.ts); this.host.persist() }
+      this.host.cursors.noteTagged(ev.channel, ev.ts, ev.app)
     }
-    if (scanned && !this.host.held.has(scoped(ev.app, ev.channel))) this.host.advance(ev.channel, ev.ts, ev.app)
+    if (scanned && !this.host.cursors.isHeld(ev.channel, ev.app)) this.host.cursors.advance(ev.channel, ev.ts, ev.app)
     return outcome
   }
 
@@ -257,7 +213,7 @@ export class Intake {
         this.host.notices.drop('table-full', { app, channel: ev.channel, threadTs, specialist: to }, [ev.ts], `the conversation table is full (${cfg.maxConversations}), so the bot's own post opens no conversation and replies to it will not be delivered`)
         return 'ignored'
       }
-      entry.delivered = insertTs(entry.delivered, ev.ts, DELIVERED_KEEP) // its own words are never owed to the specialist
+      markSeen(entry, ev.ts) // its own words are never owed to the specialist
       this.host.persist()
       return 'subscribed'
     }

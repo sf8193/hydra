@@ -6,15 +6,16 @@ import { recordEvent } from '../../infra/events.js'
 import { HYDRA_ACTOR } from '../../shared/events.js'
 import { DEFAULT_SLACK_APP } from '../../config/types.js'
 import { appKey, appName } from './app.js'
-import { conversationId, appOfEntry, unscopeKey, TOP_LEVEL } from '../../shared/slack-conversation.js'
+import { conversationId, appOfEntry, TOP_LEVEL } from '../../shared/slack-conversation.js'
 import { isLive, isSessionThread } from '../../routing/route.js'
 import { spelledBare } from '../../shared/target-kind.js'
 import { BOUND_BY, type BoundBy, type SlackActions, SLACK_LIMITS, type ConversationEntry, type ConversationDeps, type BindingEvent, type Removal, type SlackMessageEvent, type SlackReactionEvent, type HandleOutcome, type ReactionOutcome, type LateOwed, type ConversationStats } from './conversation-types.js'
 import { isDm, placeName, routedChannels, hearsDms, cantRead, listenerOf } from './places.js'
-import { cmpTs, insertTs, keyOf, watchKey, scoped, oneOff, DELIVERED_KEEP } from './entries.js'
+import { cmpTs, keyOf, markSeen, watchKey, oneOff } from './entries.js'
 import { Notices } from './notices.js'
 import { Delivery } from './delivery.js'
 import { Intake } from './intake.js'
+import { Cursors } from './cursors.js'
 
 /**
  * Slack conversations: the Slack connector's side of routing (routing/route.ts).
@@ -96,13 +97,10 @@ type Store = { entries: ConversationEntry[]; channelCursors: Record<string, stri
 
 export class ConversationTable {
   private readonly entries = new Map<string, ConversationEntry>()
-  private channelCursors: Record<string, string> = {}
   private dirty = false
   private persistTimer: ReturnType<typeof setTimeout> | undefined
   private readonly botIds = new Map<string, string>()
-  // Channels a catch-up pass has yet to read. Live events never move these cursors: a cursor moved past a gap the pass
-  // has not read would leave that gap unread for good. A pass releases each channel as it finishes reading it.
-  private readonly held = new Set<string>()
+  private readonly cursors: Cursors
 
   // What each app's connection offered: its reactions and downloads. Keyed by app id.
   private readonly actions = new Map<string, SlackActions>()
@@ -112,17 +110,18 @@ export class ConversationTable {
   private readonly intake: Intake
 
   constructor(private readonly deps: ConversationDeps) {
+    this.cursors = new Cursors({ deps, persist: () => this.persist(), list: () => this.list() })
     this.notices = new Notices({ deps, actions: this.actions, appName: app => this.appName(app) })
     this.delivery = new Delivery({
       deps, entries: this.entries, actions: this.actions,
       persist: () => this.persist(), unwatch: (channel, threadTs, app, quiet, who) => this.unwatch(channel, threadTs, app, quiet, who), notices: this.notices,
     })
     this.intake = new Intake({
-      deps, held: this.held, botIds: this.botIds, actions: this.actions,
+      deps, cursors: this.cursors, botIds: this.botIds, actions: this.actions,
       get: (channel, threadTs, app) => this.get(channel, threadTs, app), list: () => this.list(),
       watch: (channel, threadTs, specialist, mentionedBy, app, evict, ambientCap) => this.watch(channel, threadTs, specialist, mentionedBy, app, evict, ambientCap),
       setBinding: (entry, to, hand, event) => this.setBinding(entry, to, hand, event), isHosted: (channel, threadTs) => this.isHosted(channel, threadTs),
-      appName: app => this.appName(app), persist: () => this.persist(), advance: (channel, ts, app) => this.advance(channel, ts, app),
+      appName: app => this.appName(app), persist: () => this.persist(),
       notices: this.notices, delivery: this.delivery,
     })
     this.load()
@@ -137,9 +136,8 @@ export class ConversationTable {
       // An entry with no `app` is the app named `default`'s: every store written before apps existed loads as it is, and is not rewritten.
       for (const e of raw.entries ?? []) { readOldNames(e); if (!raw.holds) holdsFromOpener(e); this.entries.set(keyOf(e), e) }
       if (!raw.holds && this.entries.size) this.dirty = true
-      this.channelCursors = raw.channelCursors ?? {}
       // A store from before the times were kept holds keys alone; a damaged one holds neither shape: what cannot be read is left out, the rest loads.
-      this.intake.loadTagged(raw.taggedIn)
+      this.cursors.load(raw.channelCursors, raw.taggedIn)
     } catch (err) {
       this.deps.log(`daemon: slack connector: load failed: ${err}\n`)
     }
@@ -158,7 +156,7 @@ export class ConversationTable {
     if (!this.dirty) return
     this.dirty = false
     try {
-      const store: Store = { entries: [...this.entries.values()], channelCursors: this.channelCursors, taggedIn: this.intake.taggedSnapshot(), holds: true }
+      const store: Store = { entries: [...this.entries.values()], ...this.cursors.snapshot(), holds: true }
       atomicWriteFileSync(this.deps.file, JSON.stringify(store, null, 2) + '\n')
     } catch (err) {
       this.dirty = true
@@ -325,7 +323,7 @@ export class ConversationTable {
     const seenParent = opened && (by === 'tool' || by === 'home')
     const entry = this.watch(channel, threadTs, specialist, by, app)
     if (!entry) return undefined
-    if (seenParent && threadTs !== TOP_LEVEL) { entry.delivered = insertTs(entry.delivered, threadTs, DELIVERED_KEEP); this.persist() }
+    if (seenParent && threadTs !== TOP_LEVEL) { markSeen(entry, threadTs); this.persist() }
     if (entry.specialist !== specialist) {
       this.deps.log(`daemon: slack connector: ${conversationId(entry)} moved from ${entry.specialist} to ${specialist}\n`)
       this.setBinding(entry, specialist, by, who)
@@ -427,8 +425,8 @@ export class ConversationTable {
         : `ℹ️ ${list} had no message for ${spanText(g.idleMs)}, so hydra let go of it. Bind again with \`bind_conversation\` to listen.`
       this.deps.alert?.(text, g.thread, g.app)
     }
-    this.pruneDmCursors(now, idleExpiryMs)
-    this.pruneTaggedCursors()
+    this.cursors.pruneDmCursors(now, idleExpiryMs)
+    this.cursors.pruneTagged()
     this.sweepFiles(now)
     return n
   }
@@ -452,7 +450,7 @@ export class ConversationTable {
   // -- catch-up support (the listener drives this) ---------------------------
 
   /** Newest ts seen in a channel before the current gap; where a catch-up scan starts. */
-  channelCursor(channel: string, app?: string): string | undefined { return this.channelCursors[scoped(app, channel)] }
+  channelCursor(channel: string, app?: string): string | undefined { return this.cursors.channelCursor(channel, app) }
 
   /** Where each thread with owed messages needs refetching from. Waiters first, the oldest first: it takes the next freed place. Of one app's, when given. */
   owedHints(app?: string): { channel: string; threadTs: string; fromTs: string }[] {
@@ -508,24 +506,14 @@ export class ConversationTable {
   }
 
   /** While catching up, live events must not move the cursor past the gap being filled. */
-  beginCatchUp(channels: string[], app?: string): void { for (const c of channels) this.held.add(scoped(app, c)) }
-  endCatchUp(channel: string, newestTs?: string, app?: string): void {
-    this.held.delete(scoped(app, channel))
-    if (newestTs) this.advance(channel, newestTs, app)
-  }
+  beginCatchUp(channels: string[], app?: string): void { this.cursors.beginCatchUp(channels, app) }
+  endCatchUp(channel: string, newestTs?: string, app?: string): void { this.cursors.endCatchUp(channel, newestTs, app) }
 
   /** Catch-up read only the newest `read` messages since `cursor` and moved on: counted and alerted like a drop (notices.ts). */
   catchUpGap(channel: string, cursor: string, oldestRead: string | undefined, read: number, app?: string): void { this.notices.catchUpGap(channel, cursor, oldestRead, read, app) }
 
   /** A conversation catch-up has read in full and found empty: its cursor can move at once, whatever the rest of the pass does. */
-  markRead(channel: string, ts: string, app?: string): void { this.held.delete(scoped(app, channel)); this.advance(channel, ts, app) }
-
-  /** Cursors are kept per app: the app `default`'s under the bare channel id, as they always were, any other's under `<app>:<channel>`. */
-  private advance(channel: string, ts: string, app?: string): void {
-    const key = scoped(app, channel)
-    const cur = this.channelCursors[key]
-    if (!cur || cmpTs(ts, cur) > 0) { this.channelCursors[key] = ts; this.persist() }
-  }
+  markRead(channel: string, ts: string, app?: string): void { this.cursors.markRead(channel, ts, app) }
 
   // -- events --------------------------------------------------------------
 
@@ -539,16 +527,10 @@ export class ConversationTable {
   reactionsMayWork(channel: string): void { this.notices.reactionsMayWork(channel) }
 
   /** The DM conversations an app knows of: catch-up scans their history, since no config lists them. A DM channel belongs to one app's bot. A DM with a person is not one: its history is not the bot's to read. */
-  dmChannels(app?: string): string[] {
-    const id = appOfEntry({ app })
-    const cursors = Object.keys(this.channelCursors).flatMap(k => { const u = unscopeKey(k); return appOfEntry(u) === id ? [u.rest] : [] })
-    const cfg = this.deps.config(app)
-    const bots = (c: string) => !cfg?.directory.otherPartyOf || cfg.directory.otherPartyOf(c) === 'bot'
-    return [...new Set([...this.list().filter(e => appOfEntry(e) === id).map(e => e.channel), ...cursors].filter(c => isDm(c) && bots(c)))]
-  }
+  dmChannels(app?: string): string[] { return this.cursors.dmChannels(app) }
 
-  /** The channels no rule names where this app was tagged, for catch-up to read too (`Intake.taggedChannels`). */
-  taggedChannels(app?: string): string[] { return this.intake.taggedChannels(app) }
+  /** The channels no rule names where this app was tagged, for catch-up to read too (`Cursors.taggedChannels`). */
+  taggedChannels(app?: string): string[] { return this.cursors.taggedChannels(app) }
 
   /** Downloaded attachments are kept a week: long enough for the session to read them, not forever. Walks `<dir>/<channel>` and each other app's `<dir>/<app>/<channel>`. */
   private sweepFiles(now: number): void {
@@ -564,20 +546,6 @@ export class ConversationTable {
     try { walk(dir) } catch (err) {
       this.deps.log(`daemon: slack connector: sweeping ${dir} failed: ${err}\n`)
     }
-  }
-
-  /** Forget DM conversations quiet for longer than the idle expiry: catch-up stops scanning them. The next DM brings one back. */
-  private pruneDmCursors(now: number, idleMs: number): void {
-    const floor = `${Math.floor((now - idleMs) / 1000)}.000000`
-    for (const [key, ts] of Object.entries(this.channelCursors)) {
-      const { app, rest: ch } = unscopeKey(key)
-      if (isDm(ch) && cmpTs(ts, floor) < 0 && !this.list().some(e => e.channel === ch && appOfEntry(e) === appOfEntry({ app }))) { delete this.channelCursors[key]; this.persist() }
-    }
-  }
-
-  /** Forget the cursors of the tagged channels intake let go, so the store stays bounded. */
-  private pruneTaggedCursors(): void {
-    for (const key of this.intake.pruneTagged()) { delete this.channelCursors[key]; this.persist() }
   }
 
   /** Deliver everything waiting now and write the store, then resolve once deliveries settle. For shutdown and tests. */

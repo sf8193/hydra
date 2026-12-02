@@ -32,3 +32,6 @@ export const insertTs = (list: string[] | undefined, ts: string, keep: number): 
   out.sort(cmpTs)
   return out.length > keep ? out.slice(out.length - keep) : out
 }
+
+/** A message the specialist must not be owed: recorded as seen without being delivered. */
+export const markSeen = (entry: ConversationEntry, ts: string): void => { entry.delivered = insertTs(entry.delivered, ts, DELIVERED_KEEP) }

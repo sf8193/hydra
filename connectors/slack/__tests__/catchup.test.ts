@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { ConversationTable } from '../watch.js'
-import { TAGGED_CHANNELS_MAX } from '../intake.js'
+import { TAGGED_CHANNELS_MAX } from '../cursors.js'
 import { type ConversationConfig } from '../conversation-types.js'
 import { catchUp, toEvent, _resetCatchUpLogs, type SlackApi, type RawMessage, type Page } from '../catchup.js'
 
