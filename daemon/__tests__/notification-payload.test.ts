@@ -3,6 +3,9 @@ import type { InboundMessage } from '../../gateways/gateway.js'
 import { gateway } from '../../infra/config.js'
 import { INBOX_DIR } from '../../infra/config.js'
 import { buildNotificationPayload } from '../../app/router.js'
+import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
+import { PLATFORM } from '../../infra/config.js'
+import type { HydraConfig } from '../../config/types.js'
 
 const CHANNEL = 'D0BE3RB4Y00'
 const THREAD_TS = '1789186105.789699'
@@ -122,5 +125,32 @@ describe('buildNotificationPayload reply context', () => {
     gateway.getReplyContext = undefined
     const { meta } = await buildNotificationPayload(inbound({ attachments: [], referenceMessageId: THREAD_TS }), CHANNEL)
     expect(Object.keys(meta).filter(k => k.startsWith('in_reply_to'))).toEqual([])
+  })
+})
+
+describe('buildNotificationPayload operator stamp', () => {
+  afterEach(() => _setHydraConfigForTesting(undefined))
+  const configure = (operator?: string) => _setHydraConfigForTesting({
+    ...(operator && { operator }), connectors: {}, gateways: {}, slackApps: {}, places: {}, schedules: {}, rules: [], specialists: {},
+    people: { op: { id: 'op', addresses: [`${PLATFORM}:U0OP`], roles: [], name: 'op' }, pat: { id: 'pat', addresses: [`${PLATFORM}:U0PAT`], roles: [], name: 'pat' } },
+  } as HydraConfig)
+
+  test('the operator\'s message carries operator="true", read from hydra.toml at delivery', async () => {
+    configure('op')
+    expect((await buildNotificationPayload(inbound({ authorId: 'U0OP', attachments: [] }), CHANNEL)).meta.operator).toBe('true')
+  })
+
+  test('anyone else, or anyone at all when hydra.toml names no operator, carries no stamp', async () => {
+    configure('op')
+    expect((await buildNotificationPayload(inbound({ authorId: 'U0PAT', attachments: [] }), CHANNEL)).meta).not.toHaveProperty('operator')
+    configure()
+    expect((await buildNotificationPayload(inbound({ authorId: 'U0OP', attachments: [] }), CHANNEL)).meta).not.toHaveProperty('operator')
+  })
+
+  test('an operator change applies to the next message, with no respawn', async () => {
+    configure('op')
+    expect((await buildNotificationPayload(inbound({ authorId: 'U0PAT', attachments: [] }), CHANNEL)).meta).not.toHaveProperty('operator')
+    configure('pat')
+    expect((await buildNotificationPayload(inbound({ authorId: 'U0PAT', attachments: [] }), CHANNEL)).meta.operator).toBe('true')
   })
 })

@@ -210,10 +210,9 @@ export async function buildNotificationPayload(
         return `${att.name} (${att.contentType ?? 'unknown'}, ${kb}KB)${notSaved}`
       })
 
-  // Voice dictation: transcribe any audio attachments so Claude reads the
-  // spoken prompt as text. The original audio file stays in downloaded_files,
-  // so Claude can still inspect it if needed. No-op unless transcription is
-  // enabled and an audio file is present.
+  // Voice dictation: transcribe any audio attachments so Claude reads the spoken prompt as text. The original
+  // audio file stays in downloaded_files, so Claude can still inspect it if needed. No-op unless transcription
+  // is enabled and an audio file is present.
   const transcripts = downloadedFiles.length > 0
     ? await transcribeDownloads(downloadedFiles)
     : []
@@ -243,6 +242,7 @@ export async function buildNotificationPayload(
     message_id: msg.id,
     user: msg.authorUsername,
     user_id: msg.authorId,
+    ...(operatorIds().includes(msg.authorId) && { operator: 'true' }),
     ts: msg.createdAt.toISOString(),
     ...(atts.length > 0 ? { attachment_count: String(atts.length), attachments: atts.join('; ') } : {}),
     ...(downloadedFiles.length > 0 ? { downloaded_files: downloadedFiles.map(f => f.path).join('; ') } : {}),
