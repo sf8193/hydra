@@ -12,7 +12,7 @@ import {
 import { awakeTimeout, jobFromWire, parseEnvFile, tccFolder, externalFile, runnerLabel, resultFile, stateFile, daemonFile, attemptArgv, parseAttemptArgs, parseAlertAfter, runWaitMs, type AttemptArgs, type Job } from '../../shared/jobs.js'
 import { writeAtomic, readJobState } from '../../infra/job-files.js'
 import { parseLegacyTitle } from '../../shared/jobs-launchd.js'
-import { deliverWord } from '../../shared/exit-codes.js'
+import { deliverWord, EX_TEMPFAIL } from '../../shared/exit-codes.js'
 
 const repo = join(import.meta.dir, '..', '..')
 /** The zone this file started in, captured once: restoring by name (an older bun ignores an unset TZ), never from a
@@ -476,7 +476,8 @@ describe('runWork', () => {
       code === 7 || (code === 5 && !error.startsWith('stuck:')) ? 'deferred' : code === 2 ? 'done' : 'failed'
     const fake = jobsIO.hydra
     try {
-      for (const code of [1, 2, 3, 4, 5, 6, 7, 8, 9, 75]) {
+      // 75 is left out: its word changed on purpose (below).
+      for (const code of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
         for (const error of ['boom', 'stuck: unknown_dialog', 'x still booting']) {
           const run = async (reply: object) => {
             jobsIO.hydra = async () => ({ code: 0, err: '', out: JSON.stringify(reply) })
@@ -487,6 +488,10 @@ describe('runWork', () => {
           expect([code, error, await run({ ok: false, exitCode: code, error, result: deliverWord(code, error) })]).toEqual([code, error, want])   // one that sends it
         }
       }
+      // 75 is deliver's not-confirmed post into a Slack conversation: deferred, as a retry with its key is safe. A schedule's target is never a
+      // conversation, so the runner never meets it from deliver; if it did, it would retry, not fail.
+      jobsIO.hydra = async () => ({ code: 0, err: '', out: JSON.stringify({ ok: false, exitCode: EX_TEMPFAIL, error: 'not confirmed: x' }) })
+      expect([before(EX_TEMPFAIL, 'x'), (await runWork(toJob(), dir, 'k')).result]).toEqual(['failed', 'deferred'])
       // The word is what the runner reads: a daemon that says deferred is deferred, whatever the code.
       jobsIO.hydra = async () => ({ code: 0, err: '', out: JSON.stringify({ ok: false, exitCode: 6, error: 'x', result: 'deferred' }) })
       expect((await runWork(toJob(), dir, 'k')).result).toBe('deferred')

@@ -38,6 +38,12 @@ const CONVERSATION_RE = /^slack:(?:([a-z][a-z0-9_-]{0,34}):)?([CGD][A-Z0-9]+)(?:
 export const CONVERSATION_FORMAT = 'slack:<channel id>[:<thread ts>], with the app first outside `default` (slack:<app>:<channel id>[:<thread ts>]), e.g. slack:C0ABC:1793732224.093059 or slack:sales:C0ABC:1793732224.093059'
 
 /**
+ * Whether a value names a Slack conversation (`slack:…`) rather than a session target (`main`, `specialist:<name>`, `thread:<id>`): `hydra deliver
+ * --to` reads it so. Its prefix only: a malformed conversation still answers true, and `parseConversation` then refuses it with the form it needs.
+ */
+export const namesConversation = (value: string): boolean => value.trim().startsWith('slack:')
+
+/**
  * A conversation id as `hydra conversations` prints it. `app` is left out for `default`, as a stored entry leaves it out:
  * the old form (no app) and `slack:default:C0ABC` are the same conversation.
  */

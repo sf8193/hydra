@@ -433,6 +433,9 @@ export function resolveSocket(daemonName?: string): string {
   }
 }
 
+/** A request that may spawn a session (creating a thread and a tmux session) outlasts the 10 s default. */
+export const SPAWNING_REQUEST_TIMEOUT_MS = 60_000
+
 /**
  * `timeoutMs`: how long to wait for the reply; a request that spawns a session needs more than the default.
  * Every request says who is calling (shared/caller.ts): the session's token, a session's environment without one, or nothing (the operator's shell).
@@ -588,7 +591,13 @@ export function printResponse(response: CLIResponseView, json: boolean): void {
       return
     }
     case 'deliver': {
-      const data = rawData as { status?: string; sessionName?: string; proof?: string; target?: string }
+      const data = rawData as { status?: string; sessionName?: string; proof?: string; target?: string; permalink?: string; bound?: string }
+      // Into a Slack conversation: the post's link (posted now; a post found by its key is exit 2), and what --bind did.
+      if (data.permalink) {
+        console.log(`posted: ${data.permalink}`)
+        if (data.bound) console.log(`bound: ${data.bound}`)
+        return
+      }
       console.log(`${data.status}: ${data.sessionName} (${data.proof})`)
       if (data.target) console.log(`delivers to ${data.target}`)
       return

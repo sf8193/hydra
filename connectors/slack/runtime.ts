@@ -31,15 +31,15 @@ import { MAIN, currentId, isSessionThread, slackSpecialistsOf, notServedBy } fro
 import { resolveLineEmoji, postedLine } from './lines.js'
 import { routeThreadId } from '../../sessions/thread-route.js'
 import { DEFAULT_SLACK_APP, coversAny, homePlaceOf, isChannelName, isRouter, routerOf, placeKey, placeOf, placesAnsweredBy, samePlace, slackConfigured, type Place, type HydraConfig } from '../../config/types.js'
-import { speaksAsOf, noSuchApp } from '../../config/pins.js'
+import { speaksAsOf } from '../../config/pins.js'
 import { NO_SLACK_APP, SLACK_APP_NEEDS, appName, notConnected } from './app.js'
 import { timed } from '../../shared/loop-watch.js'
 import { registerSlackChannelNames } from '../../shared/link-previews.js'
-import { bareOf, readTarget } from '../../shared/target-kind.js'
 import { placeInInbox } from '../../infra/confined-inbox.js'
 import { oneLine } from '../../shared/untrusted-text.js'
 import { checkUploads, postThenFiles, type Upload, type UploadResult, type ReplyFiles } from './files.js'
 import { KEYED_TOP_LEVEL, onceSlack, postOnce, reusedLine, type OneMessage } from './post-once.js'
+import { checkBind, declaredApp } from './bind-check.js'
 import type { SlackApi } from './catchup.js'
 import { outcomeUnknown, deadline, POST_BACKSTOP_MS } from './outcome.js'
 
@@ -384,11 +384,6 @@ export function stopConversationTable(): void {
 // -- conversations: what the bridge tools and the CLI do ---------------------------
 
 export { parseConversation }
-
-/** The app a conversation went through, checked against hydra.toml: its name, or why there is no such app. */
-export function declaredApp(h: HydraConfig, app: string): void {
-  if (!Object.hasOwn(h.slackApps, app)) throw new Error(noSuchApp(app, Object.keys(h.slackApps)))
-}
 
 /** Whether this session is one conversation's own session, rather than a specialist's shared one. */
 const isConversationSession = (caller: Partial<Pick<SessionInfo, 'tmuxName'>> | undefined): boolean => !!conversationSpecialistOf(caller?.tmuxName)
@@ -881,24 +876,10 @@ export async function postParts(app: string, channel: string, thread: string | u
  * conversation's permalink) goes to that thread, privately: nothing is posted in the Slack conversation, whose audience is outside hydra. The bind holds if the notice fails; the result says so.
  */
 export async function operatorBind(conversation: string, target: string, why?: string, by = 'operator', hand: BoundBy = 'cli'): Promise<string> {
-  const h = hydraConfig()
-  // The target must say its kind (a bare `ops` is an error); a binding stores the bare form.
-  const ref = readTarget(target, id => Object.hasOwn(h.specialists, id))
-  if (!ref.ok) throw new Error(ref.error ?? `no specialist "${ref.undeclared}" in hydra.toml (or a session's thread id)`)
-  if (why !== undefined && ref.ref.kind !== 'thread') throw new Error(`--why gives the reason in the notice that a bind to a session's thread (thread:<id>) posts in that thread; a bind to ${target} posts no notice`)
-  const to = bareOf(ref.ref)
-  const c = parseConversation(conversation)
-  const app = appOfEntry(c)
-  declaredApp(h, app)
-  // A specialist pinned to other apps can't be reached through this one (`main` and a session's thread are exempt).
-  const apart = notServedBy(h, to, app, 'this conversation is through')
-  if (apart) throw new Error(`${conversationId(c)} can't be bound to ${to}: ${apart}`)
-  // A channel has no top-level conversation: every one is a thread (a DM's top level is one, and may be moved).
-  if (!isDm(c.channel) && c.threadTs === TOP_LEVEL) throw new Error(`${conversationId(c)} names a channel, not a conversation: add the thread's ts`)
-  if (getConversationTable().isHosted(c.channel, c.threadTs)) throw new Error(`${conversationId(c)} is a hydra session's own thread: nothing new can be bound to it`)
+  const { c, app, to, ref } = checkBind(hydraConfig(), conversation, target, why, (channel, ts) => getConversationTable().isHosted(channel, ts))
   if (!getConversationTable().bind(c.channel, c.threadTs, to, hand, app, { by, ...(why?.trim() && { why: why.trim() }) })) throw new Error('the conversation table is full')
   const bound = `${conversationId(c)} → ${to}`
-  if (ref.ref.kind !== 'thread') return bound
+  if (ref.kind !== 'thread') return bound
   return `${bound}; ${await bindNotice(c, to, why)}`
 }
 

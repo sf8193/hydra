@@ -15,7 +15,7 @@ Twenty-three names carry the design. Each answers one question.
 | Inbound | What arrived? | One thing that arrived, as routing sees it: who sent it, where, why it counts. |
 | Place | Where did it happen? | A channel, a DM or a repository, named `slack:#ops`, `github:owner/repo`. |
 | Person, roles | Who sent it? | A name from `[people]`, and the roles it holds. Written with their kind: `person:alice`, `role:finance`. |
-| Conversation | Which exchange? | An app, a channel and a thread; what a binding attaches to. |
+| Conversation | Which exchange? | An app, a channel and a thread; what a binding attaches to. Named `slack:[<app>:]<channel>[:<thread ts>]`. Not a target: `hydra deliver --to` a conversation in a thread is the operator's keyed post into it (`--bind` then binds it). |
 | Trigger | Why does it count? | The reason an inbound is heard: addressed (a tag or a DM), `messages = "all"`, or bound. |
 | Reaction | A person's emoji on a message. | Heard only where the place says `reactions = "bot-messages"` or `"all"` (default `"off"`): then it is delivered, once, to the session that owns the conversation it is in, from a person the rules admit as for a message. |
 | Rule | Which inbound goes to which target? | `place`, `person`, then `target`; the first match wins. |

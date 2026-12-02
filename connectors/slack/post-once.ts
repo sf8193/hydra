@@ -1,6 +1,6 @@
 // A Slack post sent with an idempotency key is one message, and a retry finds it instead of posting again. The key is the caller's own,
 // opaque to hydra (e.g. `job-42:v2`). Two doors use this one path, each after its own guards: a session's `reply` with `idempotency_key`
-// (runtime.ts) and the operator's `hydra post` (operator-post.ts).
+// (runtime.ts) and the operator's `hydra deliver` to a Slack conversation (operator-post.ts), which `hydra post` wraps.
 // Nothing is stored: the key rides in the message's metadata, and one read of the thread finds it. In order:
 //   1. one read of the thread at the given ts, as the bot: it proves the ts is the thread's root, and looks for this app's bot's message carrying the key;
 //   2. the pictures uploaded and shared nowhere (images only, checked with the block budget before anything is read or uploaded);
