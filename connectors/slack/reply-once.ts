@@ -85,13 +85,15 @@ const sayingFiles = <T>(posting: Promise<T>, files: KeyedFiles | undefined): Pro
 
 /**
  * Posts once per key and place. A key already stored, or found in the thread by its metadata, is `reused` and `post` is not called. Otherwise `post` runs,
- * given `landed` to call with the first message's ts as soon as Slack accepts it (that stores it, `partial`); it must put `idemMetadata(key)` on that first message. The entry is `completed` once `post` returns. A stored post
+ * given `landed` to call with the first message's ts as soon as Slack accepts it (that stores it, `partial`), and the thread to post in (its root, so
+ * nothing is posted under a reply); it must put `idemMetadata(key)` on that first message. The entry is `completed` once `post` returns. A stored post
  * still `partial` (its text stopped partway, or hydra stopped mid-post) is refused, never reused. Two calls with one key in one channel run one after
  * the other, so the second sees the first's post. Reading Slack fails closed: nothing is posted. `files` go after the text; on a repeat, those not
  * stored with the post (by name) are sent, unless its files are not known.
- * In a thread, a call reads it once (its root decides the store's key), unless the post is stored under the ts it was named by: a root's.
+ * In a thread, a call reads it once (its root decides the store's key), unless the post is stored under the ts it was named by: a root's. `check`
+ * sees the root before the store is asked, on every path: a throw there refuses the call.
  */
-export async function postKeyed<T>(deps: KeyedDeps, p: KeyedPlace, key: string, sessionId: string, post: (landed: (ts: string) => void) => Promise<T>, files?: KeyedFiles): Promise<Keyed<T>> {
+export async function postKeyed<T>(deps: KeyedDeps, p: KeyedPlace, key: string, sessionId: string, post: (landed: (ts: string) => void, thread: string | undefined) => Promise<T>, files?: KeyedFiles, check?: (root: string | undefined) => void): Promise<Keyed<T>> {
   // Its files are known by name (which went, which to send again): two with one name could not be told apart.
   const twice = files?.uploads.find((f, i) => files.uploads.findIndex(g => g.name === f.name) !== i)
   if (twice) throw new Error(`nothing was posted: two files are named ${twice.name}, and a post with an idempotency_key knows its files by name; give each file its own name`)
@@ -111,6 +113,7 @@ export async function postKeyed<T>(deps: KeyedDeps, p: KeyedPlace, key: string, 
       }
       root = thread.root
     }
+    check?.(root)
     const k = storeKey(p.channel, root, key)
     // The entry this call wrote or read: it cannot be gone mid-call (it is kept 30 days), and is never made up in its place.
     const storedNow = (): PostedReply => { const s = postedReply(k); if (!s) throw new Error(`hydra lost its record of idempotency_key ${key} mid-post`); return s.posted }
@@ -141,7 +144,7 @@ export async function postKeyed<T>(deps: KeyedDeps, p: KeyedPlace, key: string, 
       return { reused: true, text: 'unknown', posted }
     }
     let landedAt: string | undefined
-    const result = await sayingFiles(post(ts => { landedAt = ts; recordPostedReply(k, sessionId, { ...at(ts), files: [] }, 'partial') }), files)
+    const result = await sayingFiles(post(ts => { landedAt = ts; recordPostedReply(k, sessionId, { ...at(ts), files: [] }, 'partial') }, root), files)
     if (landedAt === undefined) return { reused: false, result }
     completePostedReply(k)
     return { reused: false, result, ...await sendMissing(storedNow()) }
@@ -174,14 +177,14 @@ function filesPart(files: KeyedFiles | undefined, posted: PostedReply | undefine
 }
 
 /** A reply's `post` and then its files, once per key (none: posted as it is): its result, with the post's link on a first post, or the repeat's line. */
-export async function keyedReply(deps: KeyedDeps, key: string | undefined, p: KeyedPlace, sessionId: string, post: (landed: (ts: string) => void) => Promise<string>, files?: KeyedFiles): Promise<string> {
+export async function keyedReply(deps: KeyedDeps, key: string | undefined, p: KeyedPlace, sessionId: string, post: (landed: (ts: string) => void, thread: string | undefined) => Promise<string>, files?: KeyedFiles, check?: (root: string | undefined) => void): Promise<string> {
   if (key === undefined) {
     let posted: PostedReply | undefined
-    const said = await sayingFiles(post(ts => { posted ??= { channel: p.channel, ...(p.thread && { threadTs: p.thread }), ts } }), files)
+    const said = await sayingFiles(post(ts => { posted ??= { channel: p.channel, ...(p.thread && { threadTs: p.thread }), ts } }, p.thread), files)
     const sent = posted && files?.uploads.length ? await files.send(files.uploads, posted, () => {}) : undefined
     return `${said}${filesPart(files, posted && { ...posted, files: [] }, sent)}`
   }
-  const r = await postKeyed(deps, p, checkKey(key), sessionId, post, files)
+  const r = await postKeyed(deps, p, checkKey(key), sessionId, post, files, check)
   if (r.reused) return `${reusedLine(key, r.posted, r.text, r.sent)}${r.sent ? '' : filesPart(files, r.posted, undefined)}`
   return r.posted ? `${r.result}${filesPart(files, r.posted, r.sent)}; its link: ${postedAt(r.posted)}` : `${r.result}${filesPart(files, undefined, undefined)}; idempotency_key ${key} was not recorded: nothing landed where it was meant to`
 }

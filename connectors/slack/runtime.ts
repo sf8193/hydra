@@ -683,7 +683,7 @@ export const keyedDeps: KeyedDeps = { api: app => slackRuntimeDeps.api(app), wor
  * `reply` with a conversation id as its chat_id: the specialist answers a Slack conversation. Hydra posts the text
  * as given, and only into a conversation bound to the caller's specialist (with `replyTo`, in a DM, into the thread of that message, bound to the caller): a reply goes back where its question came from. A thread
  * bound to a session's own thread is that session's to answer when it is a plain session (assertOwnConversation); when the bot isn't in its channel,
- * the answer goes to the operator's DM with a link, as main's does. With `key`, it is posted once per key and thread (reply-once.ts): a repeat posts nothing and returns the first post's link; a keyed thread reply never goes to the DM (its thread is read as the bot first, and a bot not in the channel is refused: invite it).
+ * the answer goes to the operator's DM with a link, as main's does. With `key`, it is posted once per key and thread, known by its root whichever message names it (reply-once.ts): a repeat posts nothing and returns the first post's link; a keyed thread reply never goes to the DM (its thread is read as the bot first, and a bot not in the channel is refused: invite it).
  */
 export async function replyInConversation(callerSessionId: string | undefined, conversation: unknown, text: string, files: string[] = [], replyTo?: string, key?: string): Promise<string> {
   if (!text.trim()) throw new Error('nothing to post: the text is empty')
@@ -738,12 +738,11 @@ export async function replyInConversation(callerSessionId: string | undefined, c
   const nestedBound = nested?.specialist ? currentId(h, nested.specialist) : undefined
   const stillMine = () => stillBound(c.channel, c.threadTs, bound) && (!nested || stillBound(nested.channel, nested.threadTs, nestedBound))
   // Through the app that heard the conversation, and no other. A thread opened under a message is bound to the replier as its first part lands,
-  // so the person's answer in it comes back to the session that asked, not to whoever the rules name for that place.
-  return keyedReply(keyedDeps, key, { app, channel: c.channel, thread }, callerSessionId ?? MAIN, async landed => {
-    let unbound: string | undefined
-    let posted: number
+  // so the person's answer in it comes back to the session that asked, not to whoever the rules name for that place. A keyed post goes into its thread's root; with reply_to naming a reply inside a thread it is refused, as the thread it would open and bind (the reply's) never hears an answer.
+  return keyedReply(keyedDeps, key, { app, channel: c.channel, thread }, callerSessionId ?? MAIN, async (landed, root = thread) => {
+    let unbound: string | undefined, posted: number
     try {
-      ({ posted } = await postParts(app, c.channel, thread, text, id, false, stillMine, ts => { landed(ts); if (opened) unbound = bindOpenedThread(h, me!, c.channel, opened, app, `reply in the thread of message ${opened}`, 'tool') }, key))
+      ({ posted } = await postParts(app, c.channel, root, text, id, false, stillMine, ts => { landed(ts); if (opened) unbound = bindOpenedThread(h, me!, c.channel, opened, app, `reply in the thread of message ${opened}`, 'tool') }, key))
     } catch (err) {
       // A restricted specialist's words go only where its conversation is: never to the operator's DM in its place.
       if (!(err instanceof NotInChannel) || (me !== MAIN && h.specialists[me ?? '']?.restricted)) throw err
@@ -758,7 +757,7 @@ export async function replyInConversation(callerSessionId: string | undefined, c
     }
     const said = `posted ${posted} message${posted === 1 ? '' : 's'} to ${id}${how}`
     return opened ? (unbound ? `${said}; its thread is not bound to ${me}: ${unbound}, so replies in it go to whoever the rules name here` : `${said}; replies in it come back to ${me}`) : said
-  }, replyFiles(uploads, app, stillMine, false))
+  }, replyFiles(uploads, app, stillMine, false), root => { if (replyTo && c.threadTs === TOP_LEVEL && root !== thread) throw new Error(`reply_to ${thread} is a reply inside the thread of message ${root}: nothing was posted. Answer that thread with reply_to ${root}`) })
 }
 
 /** A post's files (checked before its text), shared after it while `allowed()` holds: in its thread, or with `opens` in the thread its first message opens. A failed file never takes the text with it. */

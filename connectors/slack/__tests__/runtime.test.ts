@@ -1247,7 +1247,7 @@ describe('placeFileFor (a download for a specialist that reads only its own fold
 describe('reply with an idempotency_key', () => {
   const realApi = slackRuntimeDeps.api
   // A thread as Slack keeps it: each post lands with its metadata, and the thread can be read back with it.
-  let thread: { ts: string; text: string; root?: string; metadata?: { event_type: string; event_payload: { key: string } } }[] = []
+  let thread: { ts: string; text: string; root?: string; under?: string; metadata?: { event_type: string; event_payload: { key: string } } }[] = []
   let reads = 0
   const keyedSlack = () => {
     thread = []; reads = 0
@@ -1255,7 +1255,7 @@ describe('reply with an idempotency_key', () => {
     // 9.000002 is a reply in 9.000001's thread: Slack posts a reply to it into 9.000001's thread, and reading from it starts with it.
     // Any other ts is a root (a message with no replies yet, until a post lands in its thread).
     const rootOf = (ts: string) => ts === '9.000002' ? '9.000001' : ts
-    slackRuntimeDeps.post = async (_c, t, text, _app, key) => { const ts = `${500 + ++n}.000001`; thread.push({ ts, text, ...(t && { root: rootOf(t) }), ...(key && { metadata: { event_type: 'hydra_idem', event_payload: { key } } }) }); return ts }
+    slackRuntimeDeps.post = async (_c, t, text, _app, key) => { const ts = `${500 + ++n}.000001`; thread.push({ ts, text, ...(t && { root: rootOf(t), under: t }), ...(key && { metadata: { event_type: 'hydra_idem', event_payload: { key } } }) }); return ts }
     slackRuntimeDeps.api = () => ({ history: async () => ({ messages: [] }), replies: async a => {
       reads++
       const root = rootOf(a.ts)
@@ -1347,7 +1347,7 @@ describe('reply with an idempotency_key', () => {
     const post = (to: string) => handleCLIRequest(req('post', { as: 'app:default', to, key: 'job-61:v1', text: 'answer' }))
     expect(await post('slack:C1:9.000002')).toMatchObject({ ok: true, data: { reused: false, thread_ts: '9.000001', permalink: 'https://x.slack.com/archives/C1/p501000001?thread_ts=9.000001' } })
     expect(reads).toBe(1)
-    expect(thread.map(m => m.root)).toEqual(['9.000001'])
+    expect(thread.map(m => m.under)).toEqual(['9.000001'])   // posted into the root's thread, never under the reply
     expect(await post('slack:C1:9.000001')).toMatchObject({ ok: true, data: { reused: true, thread_ts: '9.000001' } })
     expect(await post('slack:C1:9.000002')).toMatchObject({ ok: true, data: { reused: true, thread_ts: '9.000001' } })
     // A reply keyed in a conversation bound by the reply's ts is the same post as well.
@@ -1359,6 +1359,32 @@ describe('reply with an idempotency_key', () => {
     expect(thread).toHaveLength(1)
     // A message with no replies is its own root.
     expect(await post('slack:C1:8.000001')).toMatchObject({ ok: true, data: { reused: false, thread_ts: '8.000001' } })
+    // A new key in the conversation bound by the reply's ts posts into the root's thread too.
+    expect(await replyInConversation('r-food', 'slack:C1:9.000002', 'more', [], undefined, 'job-61:v2')).toContain('its link: https://x.slack.com/archives/C1/p503000001?thread_ts=9.000001')
+    expect(thread.at(-1)!.under).toBe('9.000001')
+  })
+
+  test("a keyed DM reply_to naming a reply inside a thread is refused before posting (its thread would never hear an answer); naming the root posts there", async () => {
+    getConversationTable().bind('D0OP', '0.000000', 'main')
+    await expect(replyInConversation('main', 'slack:D0OP', 'in the thread', [], '9.000002', 'job-62:v1')).rejects.toThrow('reply_to 9.000002 is a reply inside the thread of message 9.000001: nothing was posted. Answer that thread with reply_to 9.000001')
+    expect(thread).toEqual([])
+    expect(getConversationTable().get('D0OP', '9.000002', 'default')).toBeUndefined()
+    expect(await replyInConversation('main', 'slack:D0OP', 'in the thread', [], '9.000001', 'job-62:v1')).toContain('its link: https://x.slack.com/archives/D0OP/p501000001?thread_ts=9.000001')
+    expect(thread.map(m => m.under)).toEqual(['9.000001'])
+  })
+
+  test('the reply_to refusal comes before the store: a key already posted to the root is refused, not reused, through a reply\'s ts, and no file goes', async () => {
+    getConversationTable().bind('D0OP', '0.000000', 'main')
+    const dir = mkdtempSync(join(tmpdir(), 'slack-keyed-dm-'))
+    try {
+      const pdf = join(dir, 'a.pdf'); writeFileSync(pdf, '%PDF')
+      const sent: string[] = []
+      slackRuntimeDeps.upload = async (_c, t, fs, _app, shared) => { for (const x of fs) { sent.push(`${t}|${x.name}`); shared?.({ name: x.name, id: 'F1' }) } return { shared: fs.map(x => ({ name: x.name, id: 'F1' })), failed: [] } }
+      expect(await replyInConversation('main', 'slack:D0OP', 'in the thread', [], '9.000001', 'job-63:v1')).toContain('posted 1 message')
+      await expect(replyInConversation('main', 'slack:D0OP', 'in the thread', [pdf], '9.000002', 'job-63:v1')).rejects.toThrow('reply_to 9.000002 is a reply inside the thread of message 9.000001: nothing was posted')
+      expect(sent).toEqual([])
+      expect(thread).toHaveLength(1)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
   test('hydra post refuses before posting: no thread, another app in --to, an app hydra.toml does not declare, a bad --as', async () => {
