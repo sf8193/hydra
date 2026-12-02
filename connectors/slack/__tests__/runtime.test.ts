@@ -27,6 +27,7 @@ import { registerSpawnVars } from '../../../shared/spawn-env.js'
 import { fakeAdapter } from '../../../daemon/__tests__/test-harness.js'
 import * as slackTargets from '../../../app/targets.js'
 import { bindSlackDelivery } from '../runtime.js'
+import { reactionDeps } from '../reactions.js'
 import '../../../daemon/__tests__/arm-gate.js'
 import { bindToolSurface } from '../../../sessions/tool-surface.js'
 bindToolSurface()
@@ -382,7 +383,7 @@ describe('any session listens to a Slack thread: bound to its own thread', () =>
     await bindConversation({ threadId: MINE }, 'slack:C9:3.000001')
     fakePost()
     await expect(replyInConversation('sw-other', 'slack:C9:3.000001', 'me too')).rejects.toThrow(`is bound to ${MINE}, not ${OTHER}`)
-    expect(await replyInConversation('sw-mine', 'slack:C9:3.000001', 'on it')).toBe('posted 1 message to slack:C9:3.000001')
+    expect(await replyInConversation('sw-mine', 'slack:C9:3.000001', 'on it')).toBe('posted 1 message to slack:C9:3.000001; its link: https://x.slack.com/archives/C9/p1000001?thread_ts=3.000001')
     expect(posts).toEqual(['C9|3.000001|on it'])
   })
 })
@@ -489,7 +490,7 @@ describe('replies: posted only into the conversation they answer', () => {
     fakePost()
     session('r-food', FOOD_THREAD)
     getConversationTable().bind('C1', '5.000001', FOOD)
-    expect(await replyInConversation('r-food', 'slack:C1:5.000001', 'Void it from *Invoices* → ⋯')).toBe('posted 1 message to slack:C1:5.000001')
+    expect(await replyInConversation('r-food', 'slack:C1:5.000001', 'Void it from *Invoices* → ⋯')).toBe('posted 1 message to slack:C1:5.000001; its link: https://x.slack.com/archives/C1/p1000001?thread_ts=5.000001')
     expect(posts).toEqual(['C1|5.000001|Void it from *Invoices* → ⋯'])
   })
 
@@ -517,7 +518,7 @@ describe('replies: posted only into the conversation they answer', () => {
     session('r-food', FOOD_THREAD)
     session('r-ops', OPS_THREAD)
     configure(TOML.replace(`workdir = "/w/food"`, `workdir = "/w/food"\nhome_place = "slack:#food-home"`), { names: { C7: 'food-home' } })
-    expect(await replyInConversation('r-food', 'slack:#food-home', 'nightly summary')).toBe(`posted to ${FOOD}'s home_place (slack:#food-home); replies in its thread come back to ${FOOD}`)
+    expect(await replyInConversation('r-food', 'slack:#food-home', 'nightly summary')).toBe(`posted to ${FOOD}'s home_place (slack:#food-home); replies in its thread come back to ${FOOD}; its link: https://x.slack.com/archives/C7/p1000001`)
     expect(posts).toEqual(['C7|-|nightly summary'])
     expect(getConversationTable().get('C7', '1.000001')).toMatchObject({ specialist: FOOD })
     expect(await replyInConversation('r-food', 'slack:C7', 'by id too')).toContain('home_place')
@@ -574,7 +575,7 @@ describe('replies: posted only into the conversation they answer', () => {
       slackRuntimeDeps.post = async () => '300.000001'
       let into = ''
       slackRuntimeDeps.upload = async (channel, thread, files) => { into = `${channel}|${thread}|${files.map(f => f.name)}`; return { shared: [{ name: 'weekly.pdf', id: 'F1' }], failed: [] } }
-      expect(await replyInConversation('r-food', 'slack:C7', 'the weekly report', [pdf])).toBe(`posted to ${FOOD}'s home_place (slack:C7); replies in its thread come back to ${FOOD}; attached 1 file (weekly.pdf F1)`)
+      expect(await replyInConversation('r-food', 'slack:C7', 'the weekly report', [pdf])).toBe(`posted to ${FOOD}'s home_place (slack:C7); replies in its thread come back to ${FOOD}; attached 1 file (weekly.pdf F1); its link: https://x.slack.com/archives/C7/p300000001`)
       expect(into).toBe('C7|300.000001|weekly.pdf')
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
@@ -646,7 +647,7 @@ describe('replies: posted only into the conversation they answer', () => {
     session('r-food', FOOD_THREAD)
     getConversationTable().bind('C1', '9.000001', FOOD)
     fakePost()
-    expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'para one\n\n'.repeat(800))).toBe('posted 3 messages to slack:C1:9.000001')
+    expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'para one\n\n'.repeat(800))).toBe('posted 3 messages to slack:C1:9.000001; its link: https://x.slack.com/archives/C1/p1000001?thread_ts=9.000001')
     expect(posts.every(p => p.length < 4000)).toBe(true)
     fakePost(2)
     await expect(replyInConversation('r-food', 'slack:C1:9.000001', 'para one\n\n'.repeat(800))).rejects.toThrow('reply failed after 1 of 3 message(s) posted to slack:C1:9.000001: ratelimited. Part 2 did not post; send from there.')
@@ -665,11 +666,11 @@ describe('replies: posted only into the conversation they answer', () => {
       const realPostNow = slackRuntimeDeps.post
       slackRuntimeDeps.post = async (...a) => { order.push('text'); return realPostNow(...a) }
       slackRuntimeDeps.upload = async (channel, thread, files) => { order.push(`files ${channel}|${thread}|${files.map(f => f.name).join(',')}`); return { shared: [{ name: 'report.pdf', id: 'F1' }], failed: [{ name: 'chart.png', why: 'An API error occurred: missing_scope (the app needs the files:write bot scope)', unknown: false }] } }
-      expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'see files', [pdf, png])).toBe('posted 1 message to slack:C1:9.000001; attached 1 file (report.pdf F1); chart.png did not attach: An API error occurred: missing_scope (the app needs the files:write bot scope)')
+      expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'see files', [pdf, png])).toBe('posted 1 message to slack:C1:9.000001; attached 1 file (report.pdf F1); chart.png did not attach: An API error occurred: missing_scope (the app needs the files:write bot scope); its link: https://x.slack.com/archives/C1/p1000001?thread_ts=9.000001')
       expect(order).toEqual(['text', 'files C1|9.000001|report.pdf,chart.png'])
       // Slack down for the files: the text still stands, and the result says so in one line.
       slackRuntimeDeps.upload = async () => { throw new Error('Slack is not connected\nretry later') }
-      expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'again', [pdf])).toBe('posted 1 message to slack:C1:9.000001; report.pdf did not attach: Slack is not connected retry later')
+      expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'again', [pdf])).toBe('posted 1 message to slack:C1:9.000001; report.pdf did not attach: Slack is not connected retry later; its link: https://x.slack.com/archives/C1/p2000001?thread_ts=9.000001')
       // Checked before anything posts: too many, a relative path, a folder, a missing file, hydra's own state.
       posts.length = 0
       await expect(replyInConversation('r-food', 'slack:C1:9.000001', 'x', Array(11).fill(pdf))).rejects.toThrow('nothing was posted: max 10 attachments per message')
@@ -693,7 +694,7 @@ describe('replies: posted only into the conversation they answer', () => {
       slackRuntimeDeps.post = async () => { getConversationTable().bind('C1', '14.000001', OPS); return '1.000001' }
       let uploaded = false
       slackRuntimeDeps.upload = async () => { uploaded = true; return { shared: [{ name: 'report.pdf' }], failed: [] } }
-      expect(await replyInConversation('r-food', 'slack:C1:14.000001', 'here', [pdf])).toBe('posted 1 message to slack:C1:14.000001; report.pdf did not attach: it is no longer yours to answer')
+      expect(await replyInConversation('r-food', 'slack:C1:14.000001', 'here', [pdf])).toBe('posted 1 message to slack:C1:14.000001; report.pdf did not attach: it is no longer yours to answer; its link: https://x.slack.com/archives/C1/p1000001?thread_ts=14.000001')
       expect(uploaded).toBe(false)
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
@@ -709,7 +710,7 @@ describe('replies: posted only into the conversation they answer', () => {
     session('r-tool', FOOD_THREAD)
     getConversationTable().bind('C1', '10.000001', FOOD)
     const out = await executeTool('reply', { chat_id: 'slack:C1:10.000001', text: 'done' }, 'r-tool')
-    expect((out.content[0] as { text: string }).text).toBe('posted 1 message to slack:C1:10.000001')
+    expect((out.content[0] as { text: string }).text).toBe('posted 1 message to slack:C1:10.000001; its link: https://x.slack.com/archives/C1/p1000001?thread_ts=10.000001')
     expect(posts).toEqual(['C1|10.000001|done'])
   })
 })
@@ -1099,7 +1100,7 @@ describe('reply_to answers in the thread of one message', () => {
     getConversationTable().bind('D0OP', '0.000000', 'main')
     const out = await replyInConversation('main', DM, 'in thread', [], MSG)
     expect(posts).toEqual([`D0OP|${MSG}|in thread`])
-    expect(out).toBe(`posted 1 message to ${DM}, in the thread of message ${MSG}; replies in it come back to main`)
+    expect(out).toBe(`posted 1 message to ${DM}, in the thread of message ${MSG}; replies in it come back to main; its link: https://x.slack.com/archives/D0OP/p1000001?thread_ts=1793000001.000100`)
     expect(getConversationTable().get('D0OP', MSG)).toMatchObject({ specialist: 'main' })
   })
 
@@ -1126,8 +1127,8 @@ describe('reply_to answers in the thread of one message', () => {
       const into: string[] = []
       slackRuntimeDeps.upload = async (channel, thread, files) => { into.push(`${channel}|${thread ?? '-'}|${files.map(f => f.name)}`); return { shared: [{ name: 'a.pdf' }], failed: [] } }
       getConversationTable().bind('D0OP', '0.000000', 'main')
-      expect(await replyInConversation('main', DM, 'in thread', [pdf], MSG)).toBe(`posted 1 message to ${DM}, in the thread of message ${MSG}; replies in it come back to main; attached 1 file (a.pdf)`)
-      expect(await replyInConversation('main', DM, 'top level', [pdf])).toBe(`posted 1 message to ${DM}; attached 1 file (a.pdf)`)
+      expect(await replyInConversation('main', DM, 'in thread', [pdf], MSG)).toBe(`posted 1 message to ${DM}, in the thread of message ${MSG}; replies in it come back to main; attached 1 file (a.pdf); its link: https://x.slack.com/archives/D0OP/p1000001?thread_ts=1793000001.000100`)
+      expect(await replyInConversation('main', DM, 'top level', [pdf])).toBe(`posted 1 message to ${DM}; attached 1 file (a.pdf); its link: https://x.slack.com/archives/D0OP/p2000001`)
       expect(posts).toEqual([`D0OP|${MSG}|in thread`, 'D0OP|-|top level'])
       expect(into).toEqual([`D0OP|${MSG}|a.pdf`, 'D0OP|-|a.pdf'])
     } finally { rmSync(dir, { recursive: true, force: true }) }
@@ -1171,7 +1172,7 @@ describe('reply_to answers in the thread of one message', () => {
     fakePost()
     session('r-food', FOOD_THREAD)
     getConversationTable().bind('C1', '5.000001', FOOD)
-    expect(await replyInConversation('r-food', 'slack:C1:5.000001', 'a', [], '5.000001')).toBe('posted 1 message to slack:C1:5.000001')
+    expect(await replyInConversation('r-food', 'slack:C1:5.000001', 'a', [], '5.000001')).toBe('posted 1 message to slack:C1:5.000001; its link: https://x.slack.com/archives/C1/p1000001?thread_ts=5.000001')
     const out = await replyInConversation('r-food', 'slack:C1:5.000001', 'b', [], MSG)
     expect(out).toContain(`reply_to ${MSG} is not this thread's first message`)
     expect(out).toContain('posted to the thread as a whole')
@@ -1195,7 +1196,7 @@ describe('reply_to answers in the thread of one message', () => {
     fakePost()
     getConversationTable().bind('D0OP', '0.000000', 'main')
     getConversationTable().bind('D0OP', MSG, 'main')
-    expect(await replyInConversation('main', DM, 'again', [], MSG)).toBe(`posted 1 message to ${DM}, in the thread of message ${MSG}`)
+    expect(await replyInConversation('main', DM, 'again', [], MSG)).toBe(`posted 1 message to ${DM}, in the thread of message ${MSG}; its link: https://x.slack.com/archives/D0OP/p1000001?thread_ts=${MSG}`)
     expect(posts).toEqual([`D0OP|${MSG}|again`])
   })
 
@@ -1310,7 +1311,7 @@ describe('reply with an idempotency_key', () => {
     await expect(replyInConversation('r-food', 'slack:C1:9.000001', 'x', [], undefined, 'k1')).rejects.toThrow('nothing was posted: Slack is not connected')
     await expect(replyInConversation('r-food', 'slack:C1:9.000001', 'x', [], undefined, ' k ')).rejects.toThrow('idempotency_key must be one line')
     expect(thread).toEqual([])
-    expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'plain')).toBe('posted 1 message to slack:C1:9.000001')
+    expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'plain')).toBe('posted 1 message to slack:C1:9.000001; its link: https://x.slack.com/archives/C1/p501000001?thread_ts=9.000001')
     expect(thread[0]!.metadata).toBeUndefined()
   })
 
@@ -1567,5 +1568,75 @@ describe('reply with an idempotency_key', () => {
     const r = await executeTool('reply', { chat_id: '123456789012345678', text: 'x', idempotency_key: 'k' }, undefined)
     expect(r.isError).toBe(true)
     expect((r.content[0] as { text: string }).text).toContain('idempotency_key is for Slack conversations only: nothing was posted')
+  })
+})
+
+describe('react in a Slack conversation, and the link reply returns', () => {
+  const realReact = reactionDeps.react
+  const realAuthor = slackRuntimeDeps.author
+  const realEdit = slackRuntimeDeps.edit
+  let reacted: unknown[][] = []
+  let reads = 0
+  beforeEach(() => {
+    session('r-food', FOOD_THREAD); session('r-ops', OPS_THREAD)
+    getConversationTable().bind('C1', '9.000001', FOOD)
+    reacted = []; reads = 0
+    reactionDeps.react = async (...a) => { reacted.push(a) }
+    // A message of thread 9.000001 is found in it; any other is not (as Slack's read of the thread says).
+    slackRuntimeDeps.author = async (_c, ts, thread) => { reads++; if (thread !== '9.000001' || !ts.startsWith('9.')) throw new Error(`message ${ts} was not found in C1`); return 'other' }
+  })
+  afterEach(() => { reactionDeps.react = realReact; slackRuntimeDeps.author = realAuthor; slackRuntimeDeps.edit = realEdit })
+  const react = (args: Record<string, unknown>, who = 'r-food') => executeTool('react', { chat_id: 'slack:C1:9.000001', message_id: '9.000002', emoji: 'hourglass_flowing_sand', ...args }, who)
+  const text = (r: Awaited<ReturnType<typeof executeTool>>) => (r.content[0] as { text: string }).text
+
+  test("adds a reaction, and with remove takes the bot's own off: through the app that heard the conversation, one read and one reaction each", async () => {
+    expect(text(await react({}))).toBe('added :hourglass_flowing_sand: on 9.000002 in slack:C1:9.000001')
+    expect(text(await react({ remove: true }))).toBe('removed :hourglass_flowing_sand: from 9.000002 in slack:C1:9.000001')
+    expect(text(await react({ emoji: ':white_check_mark:' }))).toBe('added :white_check_mark: on 9.000002 in slack:C1:9.000001')
+    expect(reacted).toEqual([
+      ['C1', '9.000002', 'hourglass_flowing_sand', 'default', false],
+      ['C1', '9.000002', 'hourglass_flowing_sand', 'default', true],
+      ['C1', '9.000002', 'white_check_mark', 'default', false],
+    ])
+    expect(reads).toBe(3)
+  })
+
+  test('refused before any reaction: a conversation not the caller\'s, a message outside it, an emoji that is not a Slack name, a ts that is not one', async () => {
+    const refused = async (r: Promise<Awaited<ReturnType<typeof executeTool>>>, why: string) => { const out = await r; expect(out.isError).toBe(true); expect(text(out)).toContain(why) }
+    await refused(react({}, 'r-ops'), 'a reaction goes only to a conversation bound to your specialist')
+    await refused(react({ message_id: '7.000001' }), 'message 7.000001 was not found in C1')
+    await refused(react({ emoji: '✅' }), 'is not a Slack emoji name')
+    await refused(react({ message_id: '9.2' }), 'is not a Slack message ts')
+    // A channel's top level holds every top-level message there, others' too: refused even when it is the caller's conversation (a DM's is the DM's own).
+    getConversationTable().bind('C1', '0.000000', FOOD)
+    const before = reads
+    await refused(react({ chat_id: 'slack:C1', message_id: '1793000001.000100' }), "slack:C1 is a channel's top level")
+    expect(reads).toBe(before)
+    expect(reacted).toEqual([])
+  })
+
+  test('a reaction already there, or already gone, is the state asked for, and said as such; any other refusal from Slack is said', async () => {
+    reactionDeps.react = async (_c, _t, _n, _a, remove) => { throw new Error(remove ? 'An API error occurred: no_reaction' : 'An API error occurred: already_reacted') }
+    expect(text(await react({}))).toBe(':hourglass_flowing_sand: was already on 9.000002 in slack:C1:9.000001: nothing changed')
+    expect(text(await react({ remove: true }))).toBe(':hourglass_flowing_sand: was not on 9.000002 in slack:C1:9.000001: nothing changed')
+    reactionDeps.react = async () => { throw new Error('An API error occurred: missing_scope') }
+    const r = await react({})
+    expect(r.isError).toBe(true)
+    expect(text(r)).toContain('react failed: An API error occurred: missing_scope')
+    // The app's connection is down: refused, as hydra's own ack goes through that same connection.
+    reactionDeps.react = realReact
+    expect(text(await react({}))).toContain('react failed: Slack is not connected for app default')
+  })
+
+  test("a reply with no key gives its first message's link, and edit_message takes that link: a status line the bot can change or take back", async () => {
+    slackRuntimeDeps.post = async () => '1793000001.000200'   // a ts as Slack writes one: ten digits, then six
+    const said = await replyInConversation('r-food', 'slack:C1:9.000001', '_Checking…_')
+    expect(said).toBe('posted 1 message to slack:C1:9.000001; its link: https://x.slack.com/archives/C1/p1793000001000200?thread_ts=9.000001')
+    const link = said.slice(said.indexOf('https://'))
+    slackRuntimeDeps.author = async () => 'app'
+    const edits: string[] = []
+    slackRuntimeDeps.edit = async (c, ts, t) => { edits.push(`${c}|${ts}|${t}`) }
+    expect(text(await executeTool('edit_message', { link, text: '_Checking again…_' }, 'r-food'))).toBe('edited 1793000001.000200 in slack:C1:9.000001')
+    expect(edits).toEqual(['C1|1793000001.000200|_Checking again…_'])
   })
 })

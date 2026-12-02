@@ -48,6 +48,12 @@ export async function uploadFile(client: Pick<WebClient, 'files'>, channel: stri
   return r.files?.[0]?.files?.[0]?.id
 }
 
+/** A reaction on one message as the token's bot: reactions.add, or with `remove` reactions.remove (which takes off only that bot's own). */
+export async function setReaction(client: Pick<WebClient, 'reactions'>, token: string, channel: string, ts: string, name: string, remove = false): Promise<void> {
+  const r = { token, channel, timestamp: ts, name }
+  await (remove ? client.reactions.remove(r) : client.reactions.add(r))
+}
+
 /** The bot's identity in an auth.test response; a field Slack left out is absent. */
 export function parseAuth(auth: { bot_id?: string; user_id?: string; url?: string }): { botId?: string; userId?: string; url?: string } {
   return { ...(auth.bot_id !== undefined && { botId: auth.bot_id }), ...(auth.user_id !== undefined && { userId: auth.user_id }), ...(auth.url && { url: auth.url }) }

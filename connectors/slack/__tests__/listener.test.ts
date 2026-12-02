@@ -209,9 +209,9 @@ describe('diagnosing a refused token', () => {
     const t = setup({ toml: oneListener('#food', 'helper', '["role:anyone"]', `[places."slack:#food"]\nfiles = true\nack = "eyes"\n`), scopes: ['channels:history', 'users:read', 'im:history'] })
     await t.listener.start()
     const log = t.logs.join()
-    expect(log).toContain('enabled options need: channels → channels:history or groups:history; channel names (slack:#name) → channels:read or groups:read; sender names → users:read; dms → im:history; catching up DMs opened while disconnected → im:read; files → files:read; ack and 🚫 reactions → reactions:write; replies → chat:write')
+    expect(log).toContain('enabled options need: channels → channels:history or groups:history; channel names (slack:#name) → channels:read or groups:read; sender names → users:read; dms → im:history; catching up DMs opened while disconnected → im:read; files → files:read; ack and 🚫 reactions, and the react tool → reactions:write; replies → chat:write')
     expect(log).toContain('WARN files needs files:read')
-    expect(log).toContain('WARN ack and 🚫 reactions needs reactions:write')
+    expect(log).toContain('WARN ack and 🚫 reactions, and the react tool needs reactions:write')
     expect(log).not.toContain('WARN dms')
   })
 

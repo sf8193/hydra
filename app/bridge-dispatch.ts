@@ -25,6 +25,7 @@ import { fileArgTools, snapshotConfinedFiles } from '../engines/write-confinemen
 import { attachmentTarget } from './attachment-target.js'
 import { fileRefusal } from '../config/write-confinement.js'
 import { bindConversation, unbindConversation, formatConversationsFor, replyInConversation, editInConversation, deleteInConversation, fetchInConversation, ownConversationRefusal, type OwnUse } from '../connectors/slack/runtime.js'
+import { reactOrUnreact } from './react-message.js'
 import { parseArchiveUrl, conversationId, TOP_LEVEL } from '../shared/slack-conversation.js'
 import { refreshSessionVisual, emojiOf, emojiOfName } from '../sessions/anchor-state.js'
 import { refreshDashboard } from './dashboard.js'
@@ -35,7 +36,6 @@ import { currentArgNames, parseToolCall } from '../shared/tool-args.js'
 import { onRunExtend } from './protocol-runner.js'
 import { ASK_PREDECESSOR_TIMEOUT_MS, engineOfModel, normalizeReviewRounds } from '../shared/constants.js'
 import { ENGINE_PROFILES, type EngineName } from '../shared/engines/index.js'
-import { gatewayProfile } from '../shared/gateways/index.js'
 import { isRestrictedSession, isToolAllowed, isWriteConfinedSession, predecessorAsker, refusalText } from '../sessions/tool-surface.js'
 import { deliveryRefusal } from './restricted.js'
 import { parseRateLimits, reportUsage } from './usage-alerts.js'
@@ -395,12 +395,8 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         return { content: [{ type: 'text', text: fetchedText(msgs.map(m => ({ at: m.createdAt, who: m.authorId === botId ? 'me' : m.authorUsername, text: m.content, id: m.id, files: m.attachmentCount }))) }] }
       }
 
-      case 'react': {
-        if (!gateway.postsReactions) return { content: [{ type: 'text', text: `no-op on ${gatewayProfile(gateway.platform).label} (reactions disabled)` }] }
-        const { chat_id, message_id, emoji } = call.args
-        await retrySend(() => gateway.react(chat_id, message_id, emoji))
-        return { content: [{ type: 'text', text: 'reacted' }] }
-      }
+      case 'react':
+        return { content: [{ type: 'text', text: await reactOrUnreact(callerSessionId, call.args, retrySend) }] }
 
       case 'edit_message': {
         const { chat_id, message_id, text } = call.args

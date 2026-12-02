@@ -134,10 +134,7 @@ export async function postKeyed<T>(deps: KeyedDeps, p: KeyedPlace, key: string, 
         throw new Error(`nothing was posted: hydra could not read the thread of ${p.thread} to check for an earlier post with this idempotency_key (${readWhy(err)})`)
       }
     }
-    const at = (ts: string): PostedReply => {
-      const url = deps.workspaceUrl(p.app)
-      return { channel: p.channel, ...(root && { threadTs: root }), ts, ...(url && { permalink: archiveUrl(url, p.channel, ts, root) }) }
-    }
+    const at = (ts: string) => placedAt(deps, p, ts, root)
     if (found) {
       const posted = at(found)
       recordPostedReply(k, sessionId, posted, 'completed')
@@ -176,13 +173,22 @@ function filesPart(files: KeyedFiles | undefined, posted: PostedReply | undefine
   return sent ? `; ${uploadLine(sent)}` : ''
 }
 
-/** A reply's `post` and then its files, once per key (none: posted as it is): its result, with the post's link on a first post, or the repeat's line. */
+/** Where a post's first message `ts` is: in `p`'s channel, in `thread` when there is one, with its link when the workspace's address is known. */
+const placedAt = (deps: KeyedDeps, p: KeyedPlace, ts: string, thread: string | undefined): PostedReply => {
+  const url = deps.workspaceUrl(p.app)
+  return { channel: p.channel, ...(thread && { threadTs: thread }), ts, ...(url && { permalink: archiveUrl(url, p.channel, ts, thread) }) }
+}
+
+/**
+ * A reply's `post` and then its files, once per key (none: posted as it is): its result, with its first message's link when it landed where it was meant
+ * to (with a key or without: edit_message and delete_message take the link, so a caller can change or take back what it posted), or the repeat's line.
+ */
 export async function keyedReply(deps: KeyedDeps, key: string | undefined, p: KeyedPlace, sessionId: string, post: (landed: (ts: string) => void, thread: string | undefined) => Promise<string>, files?: KeyedFiles, check?: (root: string | undefined) => void): Promise<string> {
   if (key === undefined) {
     let posted: PostedReply | undefined
-    const said = await sayingFiles(post(ts => { posted ??= { channel: p.channel, ...(p.thread && { threadTs: p.thread }), ts } }, p.thread), files)
+    const said = await sayingFiles(post(ts => { posted ??= placedAt(deps, p, ts, p.thread) }, p.thread), files)
     const sent = posted && files?.uploads.length ? await files.send(files.uploads, posted, () => {}) : undefined
-    return `${said}${filesPart(files, posted && { ...posted, files: [] }, sent)}`
+    return `${said}${filesPart(files, posted && { ...posted, files: [] }, sent)}${posted ? `; its link: ${postedAt(posted)}` : ''}`
   }
   const r = await postKeyed(deps, p, checkKey(key), sessionId, post, files, check)
   if (r.reused) return `${reusedLine(key, r.posted, r.text, r.sent)}${r.sent ? '' : filesPart(files, r.posted, undefined)}`

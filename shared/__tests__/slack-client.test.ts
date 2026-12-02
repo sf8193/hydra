@@ -6,7 +6,7 @@ import { SLACK_CLIENT_PING_TIMEOUT_MS } from '../constants.js'
 const built: { token: string; receiver: unknown; socketMode: boolean; logLevel: unknown }[] = []
 class FakeApp { receiver: unknown; constructor(opts: (typeof built)[number]) { built.push(opts); this.receiver = opts.receiver } }
 mock.module('@slack/bolt', () => ({ ...bolt, App: FakeApp }))
-const { buildSocketApp, messageBody, MARKDOWN_TEXT_MAX, parseAuth, unfurlFields } = await import('../slack-client.js')
+const { buildSocketApp, messageBody, MARKDOWN_TEXT_MAX, parseAuth, setReaction, unfurlFields } = await import('../slack-client.js')
 
 describe('buildSocketApp', () => {
   test('builds a Socket Mode receiver with the keepalive headroom and an App on it', () => {
@@ -51,5 +51,18 @@ describe('parseAuth', () => {
   test('a field Slack left out is absent, not undefined', () => {
     expect(parseAuth({})).toEqual({})
     expect(Object.keys(parseAuth({ user_id: 'U1' }))).toEqual(['userId'])
+  })
+})
+
+describe('setReaction', () => {
+  test("adds with reactions.add, and with remove takes the bot's own off with reactions.remove; never the other", async () => {
+    const calls: [string, unknown][] = []
+    const client = { reactions: { add: async (a: unknown) => { calls.push(['add', a]); return { ok: true } }, remove: async (a: unknown) => { calls.push(['remove', a]); return { ok: true } } } }
+    await setReaction(client as never, 'xoxb', 'C1', '1.000001', 'eyes')
+    await setReaction(client as never, 'xoxb', 'C1', '1.000001', 'eyes', true)
+    expect(calls).toEqual([
+      ['add', { token: 'xoxb', channel: 'C1', timestamp: '1.000001', name: 'eyes' }],
+      ['remove', { token: 'xoxb', channel: 'C1', timestamp: '1.000001', name: 'eyes' }],
+    ])
   })
 })

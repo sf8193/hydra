@@ -21,7 +21,8 @@ export type FileRef = { name: string; size?: number; path?: string; note?: strin
 /** What the watcher may do in Slack, through one app: react (the ack, and 🚫 on a refused or unrouted mention or DM) and download the files it reads. */
 export type SlackActions = {
   download: (url: string, dest: string, maxBytes: number) => Promise<void>
-  react: (channel: string, ts: string, name: string) => Promise<void>
+  /** A reaction as the bot; with `remove`, the bot's own taken off. */
+  react: (channel: string, ts: string, name: string, remove?: boolean) => Promise<void>
 }
 
 /** Who is on the other end of a DM channel: the bot, or a Slack user. */

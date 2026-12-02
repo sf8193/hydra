@@ -1,0 +1,31 @@
+%% `react` (add, or with remove: true take the bot's own off). A Slack conversation's chat_id goes through the
+%% app that heard the conversation, held to reply's rule; any other chat_id goes through the gateway.
+%% Two Slack calls per reaction: one read that finds the message in the conversation, and the reaction.
+
+sequenceDiagram
+    participant s as session (react tool)
+    participant disp as app/bridge-dispatch.ts
+    participant rm as app/react-message.ts
+    participant rx as connectors/slack/reactions.ts
+    participant rt as connectors/slack/runtime.ts
+    participant w as connectors/slack/watch.ts
+    participant li as connectors/slack/listener.ts
+    participant gw as gateway (Discord)
+
+    s->>disp: executeTool react {chat_id, message_id, emoji, remove?}
+    Note over disp: a restricted or write-confined session: ownPlaceRefusal ('a reaction')
+    disp->>rm: reactOrUnreact
+    alt chat_id slack:…
+        rm->>rx: reactInConversation
+        rx->>rt: ownConversationRefusal (reply's rule)
+        Note over rx: never a channel's top level (a DM's is the DM's own), message_id a Slack ts, emoji a Slack name (:name: read as name)
+        rx->>rt: slackRuntimeDeps.author: the message is in this conversation (1 read)
+        rx->>w: slackActions(app)
+        w-->>rx: the connection's actions (none: not connected, refused)
+        rx->>li: react(channel, ts, name, remove) → setReaction: reactions.add or reactions.remove
+        Note over rx: already_reacted on add, no_reaction on remove: the state asked for holds, said as was already / was not
+        rx-->>s: added / removed :name: on ts in conversation
+    else any other chat_id
+        rm->>gw: react, or with remove unreact (when the gateway posts reactions)
+        gw-->>s: reacted / unreacted
+    end
