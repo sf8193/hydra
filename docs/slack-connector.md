@@ -130,6 +130,18 @@ Replies leave through the app that heard the message. A post that answers no mes
 
 A reply may attach files: at most 10, each an absolute path to a plain file of at most 25 MB. They are checked before anything posts, so a refused file posts nothing, then sent after the text into the same place: the conversation's thread, the thread a `home_place` post or `reply_to` opens, or a DM's top level. A reply needs its text: files alone are refused. Uploading needs the bot scope `files:write`: an app installed without it still posts the text, each file's line says why it did not attach, and health lists the scope (`hydra slack manifest <app>`, reinstall) without alerting. A file Slack gave no clear answer for (a timeout, a 5xx) may be there already, and its line says to check before sending it again. When the bot is not in the channel and the answer goes to the operator's DM, the text goes alone. A restricted session sends no files; a write-confined one sends daemon-owned copies of files it may read.
 
+### Posts with an idempotency key
+
+A `reply` with `idempotency_key`, and `hydra post`, send one message into a thread, once per key: the key rides in the message's metadata (`hydra_idem`), and before posting, hydra reads the thread once, as the bot, for this app's message carrying it. A retry with the same key finds that message and posts nothing. Nothing is stored in hydra. The rules:
+
+- **A thread's root.** The ts given must be the thread's first message: a reply's ts is refused, naming the root. A top-level post (a `home_place` post, a DM without `reply_to`, `--to` a channel) is refused, as finding it again would mean scanning a channel.
+- **Images only.** Files are pictures in the message (png, jpg, jpeg, gif, at most 10). They are uploaded shared nowhere and shown in image blocks; any other type is refused before anything is read or uploaded.
+- **One message.** The text goes in markdown blocks, split past 3,000 characters, at most 12,000 in all (Slack's cap), and at most 50 blocks with the pictures. Its start is the notification's fallback text.
+- **The read is bounded.** It reads at most 5 pages of the thread (up to 200 messages a page; fewer where Slack limits an app), each within 20 seconds; a longer thread, a slow or failed read, or a bot not in the channel (invite it) refuses with nothing posted. A keyed post costs one `conversations.replies` read, which Slack rate-limits (as low as one call a minute for some apps).
+- **Outcomes.** Posted or found: the link comes back. Refused: nothing was posted. Not confirmed (sent, no clear answer): Slack may have posted it, and a retry with the same key finds it once Slack has it (wait a minute to be sure). The daemon holds the next call with that key for 30 seconds, so a quick retry does not read before a late post lands; a call from another process, or after a restart, is not held. A refusal after the pictures uploaded leaves them uploaded but shared nowhere, and a retry uploads them again: harmless.
+
+A post made before keyed posts were one message carries the same metadata on its first message, so it is found and reused as it is.
+
 ### Slack lines in a session's thread
 
 A session bound to a Slack conversation shows its Slack traffic in its own chat thread as one quiet line, never posted into Slack: `📨 from <emoji> [sam](<permalink>) → <summary>` when someone in `[people]` tags the app, and `📤 to <emoji> [thread](<permalink>) → <summary>` when the session replies. `[slack] line_emoji` sets the emoji (default 💬).

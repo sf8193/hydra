@@ -6,6 +6,7 @@ import { macosGateHealth } from './restricted.js'
 import { callerRefusal, endedDestroyRefusal, destroyDeclinedText, destroyThreadById, killThenDestroy } from './destroy.js'
 import { cliCaller } from '../sessions/cli-caller.js'
 import { operatorPost } from '../connectors/slack/operator-post.js'
+import { NotConfirmed } from '../connectors/slack/post-once.js'
 import { UNVERIFIED_SESSION } from '../sessions/lineage.js'
 import { fallbackDescription, formatDuration, safeSend } from '../infra/util.js'
 import { tmuxServerState, tmuxSessionState } from '../infra/tmux.js'
@@ -23,7 +24,7 @@ import { currentHydraConfig } from '../infra/hydra-config.js'
 import { routeFor } from '../routing/route-request.js'
 import { deliverToTarget, deliverVia, sessionByName, toSession, toThread, type DeliverOutcome } from './targets.js'
 import { readTarget, spelled } from '../shared/target-kind.js'
-import { deliverWord } from '../shared/exit-codes.js'
+import { deliverWord, EX_TEMPFAIL } from '../shared/exit-codes.js'
 import { parseCLIRequest, type CLIRequest, type CLIRequestFor, type CLIResponse } from '../shared/cli-protocol.js'
 import { gateway } from '../infra/config.js'
 import { operatorIds } from '../sessions/access.js'
@@ -259,8 +260,8 @@ function handleHealth(req: CLIRequestFor<'health'>): CLIResponse {
   return respond(req, true, {
     sessions: { total: sessions.length, connected, disconnected },
     tmux: tmuxServerState(),
-    // Keys still guarding a spawn or a delivery: a keyed Slack post's record is kept 30 days and is not one.
-    idempotency: { active: listIdempotencyEntries().filter(e => !e.posted).length },
+    // Keys still guarding a spawn or a delivery.
+    idempotency: { active: listIdempotencyEntries().length },
     ...loopHealth(),
     ...(refused.length ? { refusedLaunches: refused } : {}),
     ...(macosGate ? { macosGate } : {}),
@@ -492,7 +493,8 @@ async function handlePost(req: CLIRequestFor<'post'>): Promise<CLIResponse> {
   const { as, to, key, text, files = [] } = req.params
   if (!as || !to || !key || text === undefined) return respond(req, false, 'hydra post needs --as, --to, --key and --text-file')
   if (!Array.isArray(files) || !files.every(f => typeof f === 'string')) return respond(req, false, 'hydra post: files must be a list of paths')
-  try { return respond(req, true, await operatorPost(as, to, key, text, files)) } catch (err) { return respond(req, false, err instanceof Error ? err.message : String(err)) }
+  // Sent, with no clear answer: EX_TEMPFAIL (a retry with the key finds it or posts once). Any other failure posted nothing.
+  try { return respond(req, true, await operatorPost(as, to, key, text, files)) } catch (err) { return respond(req, false, err instanceof Error ? err.message : String(err), undefined, err instanceof NotConfirmed ? EX_TEMPFAIL : undefined) }
 }
 
 function handleRoute(req: CLIRequestFor<'route'>): CLIResponse {

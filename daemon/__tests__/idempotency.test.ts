@@ -1,5 +1,8 @@
 import { describe, test, expect, beforeEach } from 'bun:test'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { join } from 'path'
 import { checkIdempotency, registerIdempotency, updateIdempotency, clearIdempotency, getIdempotencyEntry, listIdempotencyEntries } from '../../infra/idempotency.js'
+import { STATE_DIR } from '../../infra/config.js'
 
 // Note: these tests operate on the live idempotency registry.
 // We use unique keys per test to avoid cross-test interference.
@@ -87,5 +90,20 @@ describe('idempotency', () => {
     await Bun.sleep(5)
     const result = checkIdempotency(key)
     expect(result.blocked).toBe(false)
+  })
+
+  test("an older build's keyed Slack post records (`posted`) are not read, so health counts only the keys guarding a spawn or a delivery, and are kept on disk for a build put back", async () => {
+    const path = join(STATE_DIR, 'idempotency.json')
+    const before = existsSync(path) ? readFileSync(path, 'utf8') : undefined
+    const now = Date.now()
+    const deliver = { key: `${PREFIX}deliver`, sessionId: 's', status: 'completed', createdAt: now, expiresAt: now + 60_000 }
+    const oldPost = { key: 'slack-post:C1:9.000001:job-1:v1', sessionId: 'cli', status: 'partial', createdAt: now, expiresAt: now + 60_000, posted: { channel: 'C1', threadTs: '9.000001', ts: '9.000002', files: [] } }
+    writeFileSync(path, JSON.stringify([deliver, oldPost]))
+    try {
+      const fresh = await import(`../../infra/idempotency.js?load=${now}`) as typeof import('../../infra/idempotency.js')
+      expect(fresh.listIdempotencyEntries().map(e => e.key)).toEqual([deliver.key])
+      fresh.registerIdempotency(`${PREFIX}after`, 's')
+      expect(JSON.parse(readFileSync(path, 'utf8')).map((e: { key: string }) => e.key)).toEqual([deliver.key, `${PREFIX}after`, oldPost.key])
+    } finally { if (before === undefined) rmSync(path, { force: true }); else writeFileSync(path, before) }
   })
 })

@@ -1,0 +1,254 @@
+import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { postOnce, onceSlack, textBlocks, checkKey, idemMetadata, NotConfirmed, NOT_CONFIRMED_HOLD_MS, READ_PAGES, READ_PAGE_MS, BLOCKS_MAX, MARKDOWN_BLOCK_CHARS, type OnceSlack, type OneMessage } from '../post-once.js'
+import type { Page, RawMessage } from '../catchup.js'
+import type { UploadResult } from '../files.js'
+
+const BOT = { user: 'UBOT', bot_id: 'BBOT' }
+const ROOT = '9.000001'
+
+/** A thread as Slack keeps it, through a fake app: each call is recorded, and a post lands in the thread with its metadata. */
+function slack(over: { thread?: RawMessage[]; pages?: (cursor?: string) => Page; replies?: () => Promise<Page>; upload?: (names: string[]) => UploadResult; post?: () => Promise<string> } = {}) {
+  const thread: RawMessage[] = over.thread ?? [{ ts: ROOT, user: 'UPERSON' }]
+  const calls: string[] = []
+  const posts: { channel: string; root: string; text: string; message: OneMessage }[] = []
+  let n = 0
+  const s: OnceSlack = {
+    workspaceUrl: 'https://x.slack.com',
+    replies: async (channel, ts, cursor) => {
+      calls.push(`read:${channel}:${ts}${cursor ? `:${cursor}` : ''}`)
+      if (over.replies) return over.replies()
+      return over.pages ? over.pages(cursor) : { messages: thread }
+    },
+    mine: m => m.user === BOT.user || m.bot_id === BOT.bot_id,
+    upload: async images => {
+      calls.push(`upload:${images.map(f => f.name).join(',')}`)
+      return over.upload ? over.upload(images.map(f => f.name)) : { uploaded: images.map(f => ({ name: f.name, id: `F_${f.name}` })), failed: [] }
+    },
+    post: async (channel, root, text, message) => {
+      calls.push(`post:${channel}:${root}`)
+      if (over.post) return over.post()
+      const ts = `${500 + ++n}.000001`
+      posts.push({ channel, root, text, message })
+      thread.push({ ts, thread_ts: root, ...BOT, metadata: message.metadata })
+      return ts
+    },
+  }
+  return { s, calls, posts, thread }
+}
+
+let dir = ''
+const file = (name: string) => { const p = join(dir, name); writeFileSync(p, 'bytes'); return p }
+// The hold after a post not confirmed is 30 s: 1 ms here, so a test's NotConfirmed does not hold the next test's call with the same key.
+const realTimeout = globalThis.setTimeout
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'post-once-'))
+  globalThis.setTimeout = ((fn: () => void, ms?: number) => realTimeout(fn, ms === NOT_CONFIRMED_HOLD_MS ? 1 : ms)) as typeof setTimeout
+})
+afterEach(() => { rmSync(dir, { recursive: true, force: true }); globalThis.setTimeout = realTimeout })
+
+const post = (s: OnceSlack, over: Partial<Parameters<typeof postOnce>[1]> = {}, allowed?: () => boolean) =>
+  postOnce(s, { channel: 'C1', root: ROOT, key: 'job-1:v1', text: 'the update', files: [], ...over }, allowed)
+
+describe('a keyed post is one message', () => {
+  test('one chat.postMessage into the root: the text in a markdown block, an image block per picture (its file id, its name as alt text), the key in the metadata', async () => {
+    const t = slack()
+    const r = await post(t.s, { files: [file('step1.png'), file('step2.jpg')] })
+    expect(r).toEqual({ ts: '501.000001', permalink: 'https://x.slack.com/archives/C1/p501000001?thread_ts=9.000001', reused: false })
+    expect(t.calls).toEqual([`read:C1:${ROOT}`, 'upload:step1.png,step2.jpg', `post:C1:${ROOT}`])
+    expect(t.posts).toHaveLength(1)
+    expect(t.posts[0]!.message).toEqual({
+      text: 'the update',
+      blocks: [
+        { type: 'markdown', text: 'the update' },
+        { type: 'image', slack_file: { id: 'F_step1.png' }, alt_text: 'step1.png' },
+        { type: 'image', slack_file: { id: 'F_step2.jpg' }, alt_text: 'step2.jpg' },
+      ],
+      metadata: { event_type: 'hydra_idem', event_payload: { key: 'job-1:v1' } },
+    })
+  })
+
+  test('text over 3,000 characters goes on in more markdown blocks of the same message', async () => {
+    const t = slack()
+    const text = 'para one.\n\n'.repeat(700)   // 7,700 characters
+    await post(t.s, { text })
+    const blocks = t.posts[0]!.message.blocks
+    expect(blocks.length).toBeGreaterThanOrEqual(3)
+    expect(blocks.every(b => b.type === 'markdown' && b.text.length <= MARKDOWN_BLOCK_CHARS)).toBe(true)
+    expect(t.calls.filter(c => c.startsWith('post:'))).toHaveLength(1)
+    // The notification's fallback is the text's start, cut by code points (an emoji is never split).
+    expect(t.posts[0]!.message.text).toBe(`${text.slice(0, 149)}…`)
+    await post(t.s, { key: 'job-1:v9', text: '🙂'.repeat(200) })
+    expect(t.posts[1]!.message.text).toBe(`${'🙂'.repeat(149)}…`)
+  })
+
+  test('the block budget: past 12,000 characters of text, or past 50 blocks with the pictures, is refused before anything is read', async () => {
+    expect(textBlocks('x', BLOCKS_MAX - 1)).toEqual(['x'])
+    expect(() => textBlocks('x', BLOCKS_MAX)).toThrow('nothing was posted: 1 text blocks and 50 pictures are over the 50 blocks of one message')
+    expect(() => textBlocks('para.\n\n'.repeat(1800), 0)).toThrow(/^nothing was posted: the text is \d+ characters in markdown blocks, over the 12000 Slack takes in one message$/)
+    expect(() => textBlocks('  ', 0)).toThrow('nothing was posted: the text is empty')
+    const t = slack()
+    await expect(post(t.s, { text: 'para.\n\n'.repeat(1800) })).rejects.toThrow('over the 12000')
+    expect(t.calls).toEqual([])
+  })
+
+  test('a file that is not an image is refused before anything is read or uploaded', async () => {
+    const t = slack()
+    await expect(post(t.s, { files: [file('step1.png'), file('notes.pdf')] })).rejects.toThrow('nothing was posted: notes.pdf is not an image (.png, .jpg, .jpeg, .gif)')
+    expect(t.calls).toEqual([])
+    // Case does not matter.
+    await post(t.s, { files: [file('SHOT.PNG')] })
+    expect(t.calls).toContain('upload:SHOT.PNG')
+  })
+
+  test('a picture that does not upload refuses the post: nothing posted, and the result says a retry uploads again', async () => {
+    const t = slack({ upload: names => ({ uploaded: [{ name: names[0]! , id: 'F1' }], failed: [{ name: names[1]!, why: 'An API error occurred: missing_scope', unknown: false }] }) })
+    await expect(post(t.s, { files: [file('a.png'), file('b.png')] })).rejects.toThrow('nothing was posted: b.png (An API error occurred: missing_scope) did not upload; what did upload is shared nowhere, and a retry uploads every picture again')
+    expect(t.posts).toEqual([])
+  })
+
+  test('the conversation moved away while the pictures uploaded: refused, nothing posted', async () => {
+    const t = slack()
+    await expect(post(t.s, {}, () => false)).rejects.toThrow('nothing was posted: the conversation is no longer yours to answer')
+    expect(t.posts).toEqual([])
+  })
+})
+
+describe('the one read of the thread', () => {
+  test('the ts must be the thread root: a reply inside a thread is refused, naming the root, and nothing is uploaded or posted', async () => {
+    // Slack lists the root first, whichever message of the thread is asked for.
+    const t = slack({ thread: [{ ts: ROOT, thread_ts: ROOT }, { ts: '9.000002', thread_ts: ROOT }] })
+    await expect(post(t.s, { root: '9.000002', files: [file('a.png')] })).rejects.toThrow("nothing was posted: 9.000002 is a reply inside the thread of 9.000001; give the thread's root ts (9.000001)")
+    // A reply returned first (any other shape) is refused the same way.
+    const odd = slack({ thread: [{ ts: '9.000002', thread_ts: ROOT }] })
+    await expect(post(odd.s, { root: '9.000002' })).rejects.toThrow('9.000002 is a reply inside the thread of 9.000001')
+    for (const x of [t, odd]) expect(x.calls.filter(c => !c.startsWith('read:'))).toEqual([])
+    // A root with replies, and one with none, are roots.
+    expect((await post(slack({ thread: [{ ts: ROOT, thread_ts: ROOT }] }).s)).reused).toBe(false)
+    expect((await post(slack({ thread: [{ ts: ROOT }] }).s)).reused).toBe(false)
+    await expect(post(slack({ thread: [] }).s)).rejects.toThrow(`nothing was posted: message ${ROOT} is not in C1`)
+  })
+
+  test('found by its key on this app\'s bot\'s message: reused, nothing uploaded or posted, the same link back', async () => {
+    const t = slack()
+    const first = await post(t.s, { files: [file('a.png')] })
+    const again = await post(t.s, { files: [file('a.png')] })
+    expect(again).toEqual({ ...first, reused: true })
+    expect(t.calls.filter(c => !c.startsWith('read:'))).toEqual(['upload:a.png', `post:C1:${ROOT}`])
+    // Another key is another post.
+    expect((await post(t.s, { key: 'job-1:v2' })).reused).toBe(false)
+  })
+
+  test('the key on someone else\'s message, or in another event type, is not this post', async () => {
+    const t = slack({ thread: [
+      { ts: ROOT },
+      { ts: '9.000005', thread_ts: ROOT, user: 'UOTHER', bot_id: 'BOTHER', metadata: idemMetadata('job-1:v1') },
+      { ts: '9.000006', thread_ts: ROOT, ...BOT, metadata: { event_type: 'other', event_payload: { key: 'job-1:v1' } } },
+    ] })
+    expect((await post(t.s)).reused).toBe(false)
+  })
+
+  test('a read that cannot finish refuses with nothing posted: past the pages it reads, an error, a bot not in the channel (invite it)', async () => {
+    const long = slack({ pages: cursor => ({ messages: cursor ? [{ ts: '9.000009', thread_ts: ROOT }] : [{ ts: ROOT, thread_ts: ROOT }], next: 'more' }) })
+    await expect(post(long.s)).rejects.toThrow(`nothing was posted: the thread of ${ROOT} is longer than the ${READ_PAGES} pages hydra reads for a key`)
+    expect(long.calls).toHaveLength(READ_PAGES)
+    const err = slack({ replies: () => Promise.reject(new Error('An API error occurred: ratelimited')) })
+    await expect(post(err.s)).rejects.toThrow(`nothing was posted: hydra could not read the thread of ${ROOT} to look for an earlier post with this idempotency_key (An API error occurred: ratelimited)`)
+    const out = slack({ replies: () => Promise.reject(new Error('An API error occurred: not_in_channel')) })
+    await expect(post(out.s)).rejects.toThrow('(An API error occurred: not_in_channel: invite the bot to the channel)')
+    for (const x of [long, err, out]) expect(x.calls.filter(c => !c.startsWith('read:'))).toEqual([])
+  })
+
+  test('a read that does not answer in time (the reading client waits out rate limits) is refused, so nothing waits on it to post', async () => {
+    const realSetTimeout = realTimeout
+    globalThis.setTimeout = ((fn: () => void, ms?: number) => realSetTimeout(fn, ms === READ_PAGE_MS ? 1 : ms)) as typeof setTimeout
+    try {
+      const slow = slack({ replies: () => new Promise<Page>(r => realSetTimeout(() => r({ messages: [{ ts: ROOT }] }), 200)) })
+      await expect(post(slow.s)).rejects.toThrow(`nothing was posted: hydra could not read the thread of ${ROOT} to look for an earlier post with this idempotency_key (timeout)`)
+      expect(slow.posts).toEqual([])
+    } finally { globalThis.setTimeout = realSetTimeout }
+  })
+
+  test('the key found on a later page', async () => {
+    const t = slack({ pages: cursor => cursor ? { messages: [{ ts: '9.000300', thread_ts: ROOT, ...BOT, metadata: idemMetadata('job-1:v1') }] } : { messages: [{ ts: ROOT, thread_ts: ROOT }], next: 'p2' } })
+    expect(await post(t.s)).toMatchObject({ ts: '9.000300', reused: true })
+    expect(t.calls).toEqual([`read:C1:${ROOT}`, `read:C1:${ROOT}:p2`])
+  })
+
+  test('a post made by the code this replaces (its first part keyed, more parts and files after) is found by its first part and reused as it is', async () => {
+    const t = slack({ thread: [
+      { ts: ROOT, thread_ts: ROOT, user: 'UPERSON' },
+      { ts: '400.000001', thread_ts: ROOT, ...BOT, text: 'part one', metadata: { event_type: 'hydra_idem', event_payload: { key: 'job-1:v1' } } },
+      { ts: '400.000002', thread_ts: ROOT, ...BOT, text: 'part two' },
+      { ts: '400.000003', thread_ts: ROOT, ...BOT, files: [{ id: 'F9', name: 'step1.png' }] },
+    ] })
+    expect(await post(t.s, { files: [file('step1.png')] })).toEqual({ ts: '400.000001', permalink: 'https://x.slack.com/archives/C1/p400000001?thread_ts=9.000001', reused: true })
+    expect(t.posts).toEqual([])
+  })
+})
+
+describe('outcomes', () => {
+  test('two calls with one key at once: the second waits for the first, reads its post, and posts nothing', async () => {
+    const t = slack()
+    const [a, b] = await Promise.all([post(t.s), post(t.s)])
+    expect([a.reused, b.reused].sort()).toEqual([false, true])
+    expect(t.posts).toHaveLength(1)
+  })
+
+  test('the post sent with no clear answer (a timeout) is not confirmed; a refusal Slack gave is "nothing was posted"', async () => {
+    const lost = slack({ post: () => Promise.reject(new Error('timeout')) })
+    const err = await post(lost.s).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(NotConfirmed)
+    expect((err as Error).message).toBe('not confirmed: Slack may have posted it (timeout); a retry with the same idempotency_key finds it once Slack has it (wait a minute to be sure)')
+    const refused = slack({ post: () => Promise.reject(new Error('An API error occurred: invalid_blocks')) })
+    const r = await post(refused.s).catch((e: unknown) => e)
+    expect(r).not.toBeInstanceOf(NotConfirmed)
+    expect((r as Error).message).toBe('nothing was posted: Slack refused the post (An API error occurred: invalid_blocks)')
+  })
+
+  test('a post not confirmed that Slack takes a moment later: the next call with its key waits before it reads, finds it, and posts nothing', async () => {
+    const realSetTimeout = realTimeout
+    globalThis.setTimeout = ((fn: () => void, ms?: number) => realSetTimeout(fn, ms === NOT_CONFIRMED_HOLD_MS ? 100 : ms)) as typeof setTimeout
+    try {
+      let n = 0
+      const t: ReturnType<typeof slack> = slack({ post: () => {
+        const ts = `${500 + ++n}.000001`
+        const late = { ts, thread_ts: ROOT, ...BOT, metadata: idemMetadata('job-1:v1') }
+        if (n === 1) { realSetTimeout(() => t.thread.push(late), 50); return Promise.reject(new Error('timeout')) }
+        t.thread.push(late); return Promise.resolve(ts)
+      } })
+      const [a, b] = await Promise.allSettled([post(t.s), post(t.s)])
+      expect(a.status === 'rejected' && a.reason).toBeInstanceOf(NotConfirmed)
+      expect(b).toEqual({ status: 'fulfilled', value: { ts: '501.000001', permalink: 'https://x.slack.com/archives/C1/p501000001?thread_ts=9.000001', reused: true } })
+      expect(t.thread.filter(m => m.metadata)).toHaveLength(1)
+    } finally { globalThis.setTimeout = realSetTimeout }
+  })
+
+  test('the key: one line, trimmed, at most 200 characters', () => {
+    expect(checkKey('job-113:v2')).toBe('job-113:v2')
+    for (const bad of ['', ' k', 'k ', 'a\nb', 'x'.repeat(201), 7]) expect(() => checkKey(bad)).toThrow('nothing was posted: idempotency_key must be one line')
+  })
+})
+
+describe("one app's Slack, for a keyed post", () => {
+  const calls: unknown[] = []
+  const d = (view: { botUserId: string; botId?: string; workspaceUrl?: string } | null, connected = true) => ({
+    view: () => view,
+    api: () => connected ? { history: async () => ({ messages: [] }), replies: async (a: unknown) => { calls.push(a); return { messages: [] } } } : null,
+    upload: async () => ({ uploaded: [], failed: [] }),
+    post: async () => '1.000001',
+  })
+  test('reads as the bot only, from the root, with its metadata; its bot is known by user or bot id; refused while not connected or with no workspace address', async () => {
+    const s = onceSlack(d({ botUserId: 'UBOT', botId: 'BBOT', workspaceUrl: 'https://x.slack.com' }), 'default')
+    await s.replies('C1', ROOT, 'c2')
+    expect(calls).toEqual([{ channel: 'C1', ts: ROOT, oldest: ROOT, inclusive: true, botOnly: true, cursor: 'c2' }])
+    expect([s.mine({ user: 'UBOT' }), s.mine({ bot_id: 'BBOT' }), s.mine({ user: 'UOTHER', bot_id: 'BOTHER' }), s.mine({})]).toEqual([true, true, false, false])
+    // With no bot id known, a message with no bot id is not taken for its bot's.
+    expect(onceSlack(d({ botUserId: 'UBOT', workspaceUrl: 'https://x.slack.com' }), 'default').mine({ user: 'UPERSON' })).toBe(false)
+    expect(() => onceSlack(d(null), 'sales')).toThrow('nothing was posted: Slack is not connected for app sales')
+    expect(() => onceSlack(d({ botUserId: 'U' }, false), 'sales')).toThrow('nothing was posted: Slack is not connected for app sales')
+    expect(() => onceSlack(d({ botUserId: 'U' }), 'sales')).toThrow('nothing was posted: Slack gave app sales no workspace address')
+  })
+})

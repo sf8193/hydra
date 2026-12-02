@@ -138,17 +138,16 @@ Routing (hydra.toml):
                                        To thread:<id>, the notice (session, its link, the reason, the conversation's permalink) goes to that
                                        session's own thread; nothing is posted in the Slack thread
   hydra conversations unbind <conversation>
-  hydra post --as app:<id> --to slack:<channel id>:<thread ts> --key <key> --text-file <path> [--file <path>]... [--json]
-                                       Post the file's text into a Slack thread as that app's bot, once per key and thread: a retry with the
-                                       same key posts nothing and gives the first post back (the key is kept 30 days, and stamped in the
-                                       message's Slack metadata as hydra_idem). Each --file (up to 10) goes into the thread after the text;
-                                       a retry sends only the files that did not go (matched by name). --json prints {"ts","permalink",
-                                       "reused","thread_ts","files","unknown","failed","files_known","text_known"}: each file in one list. A file that did
-                                       not attach exits 2 (a retry sends it); one Slack gave no clear answer for, or a post found by its key
-                                       (files_known, text_known false), is a note on stderr and exits 0, as a retry cannot change it.
-                                       --to may name any message of the thread: the key, the link and thread_ts are its root's.
-                                       A repeat of a post whose text stopped partway is refused (exit 1). The operator's shell only: a
-                                       cooperative gate, which keeps a session to reply, not a process set on looking like the operator
+  hydra post --as app:<id> --to slack:<channel id>:<thread root ts> --key <key> --text-file <path> [--file <image>]... [--json]
+                                       Post one message into a Slack thread as that app's bot: the file's text (split into blocks past
+                                       3,000 characters, at most 12,000) and each --file as a picture (png, jpg, jpeg or gif, up to 10).
+                                       Once per key and thread: the key rides in the message's Slack metadata (hydra_idem), and one read
+                                       of the thread finds it, so a retry with the same key posts nothing and gives the message back.
+                                       --to is the thread's root (a reply's ts is refused). Exit 0: the message is in the thread; --json
+                                       prints {"ts","permalink","reused"}. Exit 1: nothing was posted. Exit 75: not confirmed (Slack may
+                                       have posted it): a retry with the same key finds it once Slack has it (wait a minute to be sure).
+                                       The operator's shell only: a cooperative gate,
+                                       which keeps a session to reply, not a process set on looking like the operator
   hydra [--state-dir <dir>] events [--kind route|bind|unbind] [--since <dur>] [--conversation <id>] [--by <actor>] [--to <place>] [--limit <n>] [--json]
                                        What the daemon decided, from its event stream (<state dir>/events/<day>.jsonl): where messages were
                                        delivered (or that a tag found no one), binds and unbinds with their reasons. Slack routing only for now.
