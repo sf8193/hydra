@@ -1311,6 +1311,35 @@ describe('reply with an idempotency_key', () => {
     expect(reads).toBe(0)
   })
 
+  test('hydra post: twice with one key gives one message and the same permalink, reused the second time', async () => {
+    const post = (extra: Record<string, unknown> = {}) => handleCLIRequest({ ...req('post', { as: 'app:default', to: 'slack:C1:9.000001', key: 'td:BOTS-9:v1', text: 'team wording' }), ...extra })
+    const first = await post()
+    expect(first).toMatchObject({ ok: true, data: { ts: '501.000001', permalink: 'https://x.slack.com/archives/C1/p501000001?thread_ts=9.000001', reused: false } })
+    expect(await post()).toMatchObject({ ok: true, data: { ts: '501.000001', permalink: 'https://x.slack.com/archives/C1/p501000001?thread_ts=9.000001', reused: true } })
+    expect(thread.map(m => m.text)).toEqual(['team wording'])
+    expect(thread[0]!.metadata).toEqual({ event_type: 'hydra_idem', event_payload: { key: 'td:BOTS-9:v1' } })
+    // The same key, through reply into the same thread, is the same post.
+    expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'team wording', [], undefined, 'td:BOTS-9:v1')).toContain('Nothing was posted again')
+    // A lost store: found in the thread by its metadata.
+    forget()
+    expect(await post()).toMatchObject({ ok: true, data: { ts: '501.000001', reused: true } })
+    expect(thread).toHaveLength(1)
+    // Only from the operator's shell: a session's call is refused before anything is read or posted.
+    const fromSession = await handleCLIRequest({ ...req('post', { as: 'app:default', to: 'slack:C1:9.000001', key: 'k2', text: 'x' }), caller: { inSession: true } })
+    expect(fromSession).toMatchObject({ ok: false, error: expect.stringContaining("hydra post is the operator's") })
+    expect(thread).toHaveLength(1)
+  })
+
+  test('hydra post refuses before posting: no thread, another app in --to, an app hydra.toml does not declare, a bad --as', async () => {
+    const post = (params: Record<string, unknown>) => handleCLIRequest(req('post', { as: 'app:default', to: 'slack:C1:9.000001', key: 'k', text: 'x', ...params }))
+    expect(await post({ to: 'slack:C1' })).toMatchObject({ ok: false, error: expect.stringContaining('--to must be a thread') })
+    expect(await post({ to: 'slack:sales:C1:9.000001' })).toMatchObject({ ok: false, error: expect.stringContaining('--to names app sales') })
+    expect(await post({ as: 'app:nope' })).toMatchObject({ ok: false })
+    expect(await post({ as: 'default' })).toMatchObject({ ok: false, error: expect.stringContaining('--as must be app:<id>') })
+    expect(await post({ text: '  ' })).toMatchObject({ ok: false, error: expect.stringContaining('the text is empty') })
+    expect(thread).toEqual([])
+  })
+
   test('a Discord reply with a key is refused, not posted without it', async () => {
     const r = await executeTool('reply', { chat_id: '123456789012345678', text: 'x', idempotency_key: 'k' }, undefined)
     expect(r.isError).toBe(true)
