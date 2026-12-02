@@ -1,27 +1,34 @@
-// `hydra post --as app:<id> --to slack:<channel>:<thread ts> --key <key> --text-file <path> [--json]`: a keyed post into a Slack thread as one
-// app's bot, through the daemon (connectors/slack/operator-post.ts). Posted once per key and thread: a retry with the same key posts nothing and
-// gives the first post back. With --json, stdout is one line {"ts","permalink","reused"}; a failure exits non-zero with its reason on stderr.
+// `hydra post --as app:<id> --to slack:<channel>:<thread ts> --key <key> --text-file <path> [--file <path>]… [--json]`: a keyed post into a Slack
+// thread as one app's bot, through the daemon (connectors/slack/operator-post.ts), with its files after the text. Posted once per key and thread:
+// a retry with the same key posts nothing, sends only the files that did not go, and gives the first post back. Files are matched by name.
+// With --json, stdout is one line {"ts","permalink","reused","files":[{"name","id"}],"files_known","failed":[{"name","why"}]}, printed whenever the text
+// is there; a file that did not attach exits 2 with what to do on stderr; any other failure exits 1 with its reason on stderr.
 import { readFileSync } from 'fs'
+import { resolve } from 'path'
 import { randomUUID } from 'crypto'
 import { sendRequest } from './helpers.js'
+import type { CLIPostResult } from '../shared/cli-protocol.js'
+import { SLACK_UPLOAD_BACKSTOP_MS } from '../shared/constants.js'
 
-export const POST_USAGE = 'usage: hydra post --as app:<id> --to slack:<channel id>:<thread ts> --key <key> --text-file <path> [--json]'
-/** Long text goes in parts, each under its own deadline: room for several. */
-const POST_REQUEST_TIMEOUT_MS = 120_000
+export const POST_USAGE = 'usage: hydra post --as app:<id> --to slack:<channel id>:<thread ts> --key <key> --text-file <path> [--file <path>]... [--json]'
+/** Long text goes in parts, each under its own deadline: room for several; then each file, which can take up to SLACK_UPLOAD_BACKSTOP_MS. */
+const postTimeoutMs = (files: number) => 120_000 + files * SLACK_UPLOAD_BACKSTOP_MS
 
-/** The flags, or why they are not usable. */
-export function postFlags(args: string[]): { as: string; to: string; key: string; textFile: string } | { error: string } {
+/** The flags, or why they are not usable. `--file` may repeat; each is made absolute here (the daemon reads it from its own directory). */
+export function postFlags(args: string[]): { as: string; to: string; key: string; textFile: string; files: string[] } | { error: string } {
   const out: Record<string, string> = {}
-  const names: Record<string, string> = { '--as': 'as', '--to': 'to', '--key': 'key', '--text-file': 'textFile' }
+  const files: string[] = []
+  const names: Record<string, string> = { '--as': 'as', '--to': 'to', '--key': 'key', '--text-file': 'textFile', '--file': 'file' }
   for (let i = 0; i < args.length; i++) {
     const name = names[args[i]!]
     const value = args[i + 1]
     if (!name || value === undefined || out[name] !== undefined) return { error: POST_USAGE }
-    out[name] = value
+    if (name === 'file') files.push(resolve(value))
+    else out[name] = value
     i++
   }
   const { as, to, key, textFile } = out
-  return as && to && key && textFile ? { as, to, key, textFile } : { error: POST_USAGE }
+  return as && to && key && textFile ? { as, to, key, textFile, files } : { error: POST_USAGE }
 }
 
 export async function postCommand(args: string[], socketPath: string, json: boolean): Promise<number> {
@@ -31,14 +38,37 @@ export async function postCommand(args: string[], socketPath: string, json: bool
   try { text = readFileSync(flags.textFile, 'utf8') } catch (err) { console.error(`error: cannot read --text-file ${flags.textFile}: ${err instanceof Error ? err.message : String(err)}`); return 1 }
   let r
   try {
-    r = await sendRequest(socketPath, { type: 'cli', command: 'post', id: randomUUID(), params: { as: flags.as, to: flags.to, key: flags.key, text } }, POST_REQUEST_TIMEOUT_MS)
+    r = await sendRequest(socketPath, { type: 'cli', command: 'post', id: randomUUID(), params: { as: flags.as, to: flags.to, key: flags.key, text, ...(flags.files.length && { files: flags.files }) } }, postTimeoutMs(flags.files.length))
   } catch (err) {
-    // No answer: the post may have landed. A retry with the same key is safe; it finds it.
-    console.error(`error: no answer from the daemon (${err instanceof Error ? err.message : String(err)}); the post may have landed: retry with the same --key`)
+    // No answer: the post may have landed, and its files may still be going. A retry with the same key is safe: it waits for that one, then finds it.
+    console.error(`error: no answer from the daemon (${err instanceof Error ? err.message : String(err)}); the post may have landed${flags.files.length ? ' and its files may still be uploading' : ''}: retry with the same --key (it waits for any post still in progress under it)`)
     return 1
   }
   if (!r.ok) { console.error(`error: ${r.error}`); return 1 }
-  const d = r.data as { ts: string; permalink: string; reused: boolean }
-  console.log(json ? JSON.stringify({ ts: d.ts, permalink: d.permalink, reused: d.reused }) : `${d.reused ? 'already posted (nothing posted again)' : 'posted'}: ${d.permalink}`)
-  return 0
+  const out = postOutput(r.data as CLIPostResult, json, flags.files.length > 0)
+  if (out.stdout) console.log(out.stdout)
+  if (out.stderr) console.error(out.stderr)
+  return out.code
+}
+
+/** Exit code when the text is posted (or was already) but a file did not attach: what went is still printed. */
+export const POST_FILES_FAILED_EXIT = 2
+
+/**
+ * What a post prints, and its exit code: the post (JSON with --json, its link otherwise) on stdout, always; on stderr each file that did not attach,
+ * with what to do, and that no files were sent when the post's files are not known. 0, or POST_FILES_FAILED_EXIT when a file failed.
+ */
+export function postOutput(d: CLIPostResult, json: boolean, askedFiles: boolean): { stdout: string; stderr: string; code: number } {
+  const files = d.files.map(f => ({ name: f.name, ...(f.id && { id: f.id }), ...(f.unknown && { unknown: true }) }))
+  const failed = d.failed.map(f => ({ name: f.name, why: f.why, ...(f.unknown && { unknown: true }) }))
+  const stdout = json ? JSON.stringify({ ts: d.ts, permalink: d.permalink, reused: d.reused, files, files_known: d.files_known, failed })
+    : `${d.reused ? 'already posted (its text not posted again)' : 'posted'}: ${d.permalink}${files.length ? ` with ${files.map(f => f.unknown ? `${f.name} (no clear answer from Slack)` : f.id ? `${f.name} ${f.id}` : f.name).join(', ')}` : ''}`
+  const lines: string[] = []
+  for (const f of d.failed) {
+    lines.push(f.unknown ? `${f.name} may have attached (no clear answer from Slack: ${f.why}): check the thread; it is not sent again under this key`
+      : /files:write|missing_scope/.test(f.why) ? `${f.name} did not attach: ${f.why}. Add the files:write bot scope to the app and reinstall it, then retry with the same --key`
+      : `${f.name} did not attach: ${f.why}. Retry with the same --key: only the files that did not go are sent`)
+  }
+  if (askedFiles && !d.files_known) lines.push('no files were sent: the post was found by its key in the thread, so which of its files went is not known')
+  return { stdout, stderr: lines.map(l => `error: ${l}`).join('\n'), code: d.failed.length ? POST_FILES_FAILED_EXIT : 0 }
 }

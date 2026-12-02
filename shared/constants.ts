@@ -386,3 +386,8 @@ export const DISCORD_GATEWAY_TOKEN_ENV = 'DISCORD_BOT_TOKEN'
 
 /** The largest file hydra takes in or sends on a session's behalf: attachments in, and a confined session's inbox. */
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+
+/** The Slack uploading client's deadline for each of its requests: the bytes' one is up to 25 MB, about 100 s at 2 Mbit/s. */
+export const SLACK_UPLOAD_TIMEOUT_MS = 120_000
+/** The most one Slack upload can take: a backstop past that client's own deadlines (it neither retries nor waits longer), as an upload is three requests in a row. */
+export const SLACK_UPLOAD_BACKSTOP_MS = 3 * SLACK_UPLOAD_TIMEOUT_MS + 5_000

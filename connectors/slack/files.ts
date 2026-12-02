@@ -4,16 +4,16 @@ import { mkdirSync, openSync, writeSync, closeSync, renameSync, rmSync, readFile
 import { basename, dirname } from 'path'
 import { assertSendable, checkSendable } from '../../infra/util.js'
 import { uploadFile } from '../../shared/slack-client.js'
-import { MAX_ATTACHMENT_BYTES } from '../../shared/constants.js'
+import { MAX_ATTACHMENT_BYTES, SLACK_UPLOAD_BACKSTOP_MS } from '../../shared/constants.js'
 import { outcomeUnknown } from './outcome.js'
+import type { PostedFile } from '../../infra/idempotency.js'
+export type { PostedFile }
+/** The uploading client's deadline (shared/constants.ts), for the connection that makes it. */
+export { SLACK_UPLOAD_TIMEOUT_MS } from '../../shared/constants.js'
 import type { WebClient } from '@slack/web-api'
 
 /** At most this many files on one reply: as many as the Slack gateway attaches to a message. */
 export const UPLOAD_MAX_FILES = 10
-/** The uploading client's deadline for each of its requests: the bytes' one is up to 25 MB, about 100 s at 2 Mbit/s. */
-export const UPLOAD_TIMEOUT_MS = 120_000
-/** A backstop past that client's own deadlines (it neither retries nor waits longer): an upload is three requests in a row. */
-const UPLOAD_BACKSTOP_MS = 3 * UPLOAD_TIMEOUT_MS + 5_000
 
 /** Only Slack's own hosts ever get the bot token or a file's bytes, including across redirects. */
 const slackHost = (u: string) => { try { const h = new URL(u); return h.protocol === 'https:' && (h.hostname === 'slack.com' || h.hostname.endsWith('.slack.com')) } catch { return false } }
@@ -67,15 +67,16 @@ export function checkUploads(files: readonly string[]): Upload[] {
 }
 
 /** How each file of a reply ended: shared into the conversation, or why not in one line, and whether it may have been shared all the same. */
-export type UploadResult = { shared: string[]; failed: { name: string; why: string; unknown: boolean }[] }
+export type UploadResult = { shared: PostedFile[]; failed: { name: string; why: string; unknown: boolean }[] }
 
 const why = (err: unknown) => (err instanceof Error ? err.message : String(err)).split('\n')[0]!
 
 /**
  * Uploads `files` one by one into `channel` (in `threadTs`'s thread when given). One that fails is listed with why, in one line, and the rest still go.
  * Nothing is retried: a retry after an unknown outcome could share a file twice. A file read again is checked again (its path may lead elsewhere by now).
+ * `shared` hears of each file the moment Slack takes it, and of each Slack gave no clear answer for (`unknown`).
  */
-export async function uploadSlackFiles(client: Pick<WebClient, 'files'>, channel: string, threadTs: string | undefined, files: readonly Upload[]): Promise<UploadResult> {
+export async function uploadSlackFiles(client: Pick<WebClient, 'files'>, channel: string, threadTs: string | undefined, files: readonly Upload[], shared: (f: PostedFile) => void = () => {}): Promise<UploadResult> {
   const out: UploadResult = { shared: [], failed: [] }
   for (const f of files) {
     let bytes: Buffer
@@ -85,24 +86,35 @@ export async function uploadSlackFiles(client: Pick<WebClient, 'files'>, channel
       if (bytes.length > MAX_ATTACHMENT_BYTES) throw new Error(`it grew past ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB after it was checked`)
     } catch (err) { out.failed.push({ name: f.name, why: why(err), unknown: false }); continue }
     let timer: ReturnType<typeof setTimeout> | undefined
+    let id: string | undefined
     try {
-      await Promise.race([
+      id = await Promise.race([
         uploadFile(client, channel, threadTs, bytes, f.name),
-        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), UPLOAD_BACKSTOP_MS) }),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), SLACK_UPLOAD_BACKSTOP_MS) }),
       ]).finally(() => clearTimeout(timer))
-      out.shared.push(f.name)
     } catch (err) {
       const w = why(err)
-      out.failed.push({ name: f.name, why: /missing_scope/.test(w) ? `${w} (the app needs the files:write bot scope)` : w, unknown: outcomeUnknown(w) })
+      const unknown = outcomeUnknown(w)
+      out.failed.push({ name: f.name, why: /missing_scope/.test(w) ? `${w} (the app needs the files:write bot scope)` : w, unknown })
+      // It may be in the conversation: the caller hears of it as it hears of one Slack took, the moment it is known.
+      if (unknown) try { shared({ name: f.name, unknown: true }) } catch {}
+      continue
     }
+    // Slack took it: shared, whatever becomes of the caller's record of it (a failed write there is no reason to call the file failed and send it again).
+    const done = { name: f.name, ...(id && { id }) }
+    out.shared.push(done)
+    try { shared(done) } catch {}
   }
   return out
 }
 
-/** The result's line for the files: what was shared, and each failure with why; one Slack gave no clear answer for may be in the conversation already. */
+/** A sent file as a result names it: its name, then Slack's id, or that Slack gave no clear answer for it. */
+export const fileName = (f: PostedFile) => f.unknown ? `${f.name} (no clear answer from Slack: it may be there)` : f.id ? `${f.name} ${f.id}` : f.name
+
+/** The result's line for the files: what was shared (with Slack's ids), and each failure with why; one Slack gave no clear answer for may be in the conversation already. */
 export function uploadLine(r: UploadResult): string {
   const parts: string[] = []
-  if (r.shared.length) parts.push(`attached ${r.shared.length} file${r.shared.length === 1 ? '' : 's'} (${r.shared.join(', ')})`)
+  if (r.shared.length) parts.push(`attached ${r.shared.length} file${r.shared.length === 1 ? '' : 's'} (${r.shared.map(fileName).join(', ')})`)
   for (const f of r.failed) parts.push(f.unknown ? `${f.name} may have attached (no clear answer from Slack: ${f.why}); check before resending it` : `${f.name} did not attach: ${f.why}`)
   return parts.join('; ')
 }

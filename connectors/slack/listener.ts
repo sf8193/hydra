@@ -2,7 +2,7 @@ import { LogLevel } from '@slack/bolt'
 import { WebClient } from '@slack/web-api'
 import { SocketSupervisor, START_TIMEOUT_MS, type SocketEmitter } from '../../infra/socket-supervisor.js'
 import { catchUp, toEvent, BIND_SKEW_S, type CatchUpResult, type Page, type RawMessage, type SlackApi } from './catchup.js'
-import { downloadSlackFile, uploadSlackFiles, UPLOAD_TIMEOUT_MS, type Upload, type UploadResult } from './files.js'
+import { downloadSlackFile, uploadSlackFiles, SLACK_UPLOAD_TIMEOUT_MS, type Upload, type UploadResult, type PostedFile } from './files.js'
 import { idemMetadata } from './reply-once.js'
 import { linkPreviewsOff } from '../../shared/link-previews.js'
 import { routedChannels, hearsDms, dmsDeclared, namedChannels, unresolvedPlaces, isDm, NOT_A_MEMBER, OPERATOR_TOKEN_REFUSED, mentionedApps } from './places.js'
@@ -150,7 +150,7 @@ export type SlackAppLike = {
   /** A file's bytes, to `dest` at mode 0600 (its directory 0700). Throws past `maxBytes`. */
   download(url: string, dest: string, maxBytes: number): Promise<void>
   /** Shares checked files into a channel (in a thread when `threadTs` is given), as the bot. Absent: not offered. */
-  upload?(channel: string, threadTs: string | undefined, files: readonly Upload[]): Promise<UploadResult>
+  upload?(channel: string, threadTs: string | undefined, files: readonly Upload[], shared?: (f: PostedFile) => void): Promise<UploadResult>
   api: SlackApi
 }
 
@@ -417,10 +417,10 @@ export class SlackListener {
   }
 
   /** A specialist's reply's files, into its conversation after its text. Throws when Slack isn't connected. */
-  async upload(channel: string, threadTs: string | undefined, files: readonly Upload[]): Promise<UploadResult> {
+  async upload(channel: string, threadTs: string | undefined, files: readonly Upload[], shared?: (f: PostedFile) => void): Promise<UploadResult> {
     const app = this.live()
     if (!app.upload) throw new Error(`files are not posted through this Slack connection${this.appSuffix()}`)
-    return app.upload(channel, threadTs, files)
+    return app.upload(channel, threadTs, files, shared)
   }
 
   private live(): SlackAppLike {
@@ -962,7 +962,7 @@ export function boltApp(tokens: { app: string; bot: string; user?: string }): Sl
   // Posting and uploading never retry behind the caller's back, and give up at a hard deadline: a retry landing after the caller
   // was told "unknown" would post twice. Reading keeps the SDK's patient retries. An upload's deadline is longer: its bytes are up to 25 MB.
   const poster = new WebClient(tokens.bot, { retryConfig: { retries: 0 }, timeout: POST_TIMEOUT_MS, logLevel: LogLevel.ERROR })
-  const uploader = new WebClient(tokens.bot, { retryConfig: { retries: 0 }, timeout: UPLOAD_TIMEOUT_MS, logLevel: LogLevel.ERROR })
+  const uploader = new WebClient(tokens.bot, { retryConfig: { retries: 0 }, timeout: SLACK_UPLOAD_TIMEOUT_MS, logLevel: LogLevel.ERROR })
   // The operator writes (edit, delete) only through this one: reading with the user token stays in `readReplies`, and nothing posts with it.
   const operator = tokens.user ? new WebClient(tokens.user, { retryConfig: { retries: 0 }, timeout: POST_TIMEOUT_MS, logLevel: LogLevel.ERROR }) : undefined
   const writer = (as: Writer): WebClient => { const w = as === 'operator' ? operator : poster; if (!w) throw new Error('this app has no operator token (operator_token_env)'); return w }
@@ -1030,7 +1030,7 @@ export function boltApp(tokens: { app: string; bot: string; user?: string }): Sl
       return r.ts
     },
     download: (url, dest, maxBytes) => downloadSlackFile(tokens.bot, url, dest, maxBytes),
-    upload: (channel, threadTs, files) => uploadSlackFiles(uploader, channel, threadTs, files),
+    upload: (channel, threadTs, files, shared) => uploadSlackFiles(uploader, channel, threadTs, files, shared),
     userName: async id => {
       const r = await client.users.info({ token: tokens.bot, user: id })
       return r.user?.profile?.display_name || r.user?.real_name || r.user?.name || undefined

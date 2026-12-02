@@ -6,15 +6,23 @@ import { atomicWriteFileSync } from './util.js'
 export type IdempotencyEntry = {
   key: string
   sessionId: string
-  status: 'pending' | 'spawned' | 'completed' | 'failed' | 'timed_out'
+  /** A keyed Slack post: `partial` while its text has landed only in part (and stays so if it stopped there), then `completed`. */
+  status: 'pending' | 'spawned' | 'completed' | 'failed' | 'timed_out' | 'partial'
   createdAt: number
   expiresAt: number
   /** A Slack reply sent with an `idempotency_key`: where its first message landed, so a repeat returns this instead of posting again. */
   posted?: PostedReply
 }
 
-/** Where a keyed Slack reply's first message is: its channel, its thread when it was posted in one, its ts, and a link to it when the workspace's address is known. */
-export type PostedReply = { channel: string; threadTs?: string; ts: string; permalink?: string }
+/**
+ * Where a keyed Slack reply's first message is: its channel, its thread when it was posted in one, its ts, and a link to it when the workspace's address is known.
+ * `files`: the files hydra has sent with it so far, matched by name; absent when they are not known (the post was found by its key in Slack, not here).
+ * Whether its text landed whole is its entry's `status` (`partial` or `completed`).
+ */
+export type PostedReply = { channel: string; threadTs?: string; ts: string; permalink?: string; files?: PostedFile[] }
+
+/** A file a keyed post sent: its name, and Slack's id for it (when Slack gave one); `unknown` when Slack gave no clear answer (it may be there: never sent again). */
+export type PostedFile = { name: string; id?: string; unknown?: true }
 
 const REGISTRY_PATH = join(STATE_DIR, 'idempotency.json')
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000
@@ -77,17 +85,27 @@ export function registerIdempotency(key: string, sessionId: string, ttlMs?: numb
   persist()
 }
 
-/** A keyed reply landed: remembered for REPLY_IDEMPOTENCY_TTL_MS, as `completed`. */
-export function recordPostedReply(key: string, sessionId: string, posted: PostedReply): void {
+/** A keyed reply's first part landed (`partial`), or it was found whole: remembered for REPLY_IDEMPOTENCY_TTL_MS. */
+export function recordPostedReply(key: string, sessionId: string, posted: PostedReply, status: 'partial' | 'completed' = 'completed'): void {
   const now = Date.now()
-  entries.set(key, { key, sessionId, status: 'completed', createdAt: now, expiresAt: now + REPLY_IDEMPOTENCY_TTL_MS, posted })
+  entries.set(key, { key, sessionId, status, createdAt: now, expiresAt: now + REPLY_IDEMPOTENCY_TTL_MS, posted })
   persist()
 }
 
-/** The reply a key already posted, while it is remembered. */
-export function postedReply(key: string): PostedReply | undefined {
+/** A keyed reply's record changed (a file sent, its text finished), keeping who posted it and when it expires. */
+export function updatePostedReply(key: string, posted: PostedReply, status?: 'completed'): void {
+  const entry = entries.get(key)
+  if (!entry) return
+  entry.posted = posted
+  if (status) entry.status = status
+  persist()
+}
+
+/** The reply a key already posted, while it is remembered, and whether its text landed whole. */
+export function postedReply(key: string): { posted: PostedReply; partial: boolean } | undefined {
   prune()
-  return entries.get(key)?.posted
+  const e = entries.get(key)
+  return e?.posted && { posted: e.posted, partial: e.status === 'partial' }
 }
 
 export function updateIdempotency(key: string, update: Partial<Pick<IdempotencyEntry, 'status' | 'sessionId'>>): void {

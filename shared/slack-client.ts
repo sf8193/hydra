@@ -41,10 +41,11 @@ export function messageBody(text: string, mrkdwn = false): { text: string } | { 
 /**
  * One file into a conversation, in `threadTs`'s thread when given, as the client's bot: files.uploadV2, which is Slack's external upload
  * (files.getUploadURLExternal, the bytes to the URL it gives, files.completeUploadExternal) and needs files:write. It takes the bytes, not a path:
- * which files may be read is the caller's to decide.
+ * which files may be read is the caller's to decide. Resolves to Slack's id for the file.
  */
-export async function uploadFile(client: Pick<WebClient, 'files'>, channel: string, threadTs: string | undefined, file: Buffer, filename: string): Promise<void> {
-  await client.files.uploadV2(threadTs ? { channel_id: channel, file, filename, thread_ts: threadTs } : { channel_id: channel, file, filename })
+export async function uploadFile(client: Pick<WebClient, 'files'>, channel: string, threadTs: string | undefined, file: Buffer, filename: string): Promise<string | undefined> {
+  const r = await client.files.uploadV2(threadTs ? { channel_id: channel, file, filename, thread_ts: threadTs } : { channel_id: channel, file, filename }) as { files?: { files?: { id?: string }[] }[] }
+  return r.files?.[0]?.files?.[0]?.id
 }
 
 /** The bot's identity in an auth.test response; a field Slack left out is absent. */
