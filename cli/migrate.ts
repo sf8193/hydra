@@ -8,7 +8,7 @@ import { watchdogLoaded } from './lifecycle.js'
 import { applyMigrate, finishMigrate, MIGRATE_JOURNAL, planMigrate } from '../infra/migrate.js'
 import { formatIssues } from '../config/load.js'
 import { systemEnv } from '../infra/load-env.js'
-import { SESSION_NAMES } from '../shared/session-catalog.js'
+import { RESERVED_SESSION_NAMES } from '../shared/session-catalog.js'
 import { existsSync } from 'fs'
 
 /** A daemon answers on the state dir's socket. */
@@ -63,7 +63,7 @@ export async function migrateCommand(opts: { platform?: string; stateDir?: strin
     return 0
   }
 
-  const plan = planMigrate({ stateDir, env: systemEnv(SESSION_NAMES, stateDir, platform, cfg.configDir), spawnCwd, platform, daemonCwd: cfg.hydraDir, ...(opts.operator !== undefined && { operator: opts.operator }) })
+  const plan = planMigrate({ stateDir, env: systemEnv(RESERVED_SESSION_NAMES, stateDir, platform, cfg.configDir), spawnCwd, platform, daemonCwd: cfg.hydraDir, ...(opts.operator !== undefined && { operator: opts.operator }) })
   if (!plan.ok) {
     for (const e of plan.errors) console.error(`error: ${e}`)
     console.error('nothing was written')

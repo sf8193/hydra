@@ -5,7 +5,7 @@ import { resolve } from 'path'
 import { resolveConfig, statePlatform } from './helpers.js'
 import { addFragment } from '../infra/add-fragment.js'
 import { systemEnv } from '../infra/load-env.js'
-import { SESSION_NAMES } from '../shared/session-catalog.js'
+import { RESERVED_SESSION_NAMES } from '../shared/session-catalog.js'
 
 export function configAddCommand(args: string[], stateDirOpt: string | undefined): number {
   const files = args.filter(a => a !== '--dry-run')
@@ -20,7 +20,7 @@ export function configAddCommand(args: string[], stateDirOpt: string | undefined
   const cfg = stateDirOpt ? undefined : resolveConfig()
   const stateDir = stateDirOpt ?? cfg!.stateDir
   const dryRun = args.includes('--dry-run')
-  const plan = addFragment(stateDir, systemEnv(SESSION_NAMES, stateDir, statePlatform(stateDir, undefined, cfg?.platform), cfg?.configDir), text, file, { dryRun })
+  const plan = addFragment(stateDir, systemEnv(RESERVED_SESSION_NAMES, stateDir, statePlatform(stateDir, undefined, cfg?.platform), cfg?.configDir), text, file, { dryRun })
   if (!plan.ok) { console.error(`error: ${plan.error}`); console.error('hydra.toml was not changed'); return 1 }
   const already = plan.already.length ? `already there: ${plan.already.join(', ')}` : ''
   if (!plan.added.length) { console.log(`${already}; hydra.toml was not changed`); return 0 }

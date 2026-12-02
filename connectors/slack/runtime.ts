@@ -1,6 +1,6 @@
 import { cmpTs } from './entries.js'
 import { ConversationTable, slackWatchesPath, heldBySession } from './watch.js'
-import { namedChannels, cantRead, NOT_A_MEMBER, unresolvedPlaces, placeName, isDm } from './places.js'
+import { namedChannels, cantRead, NOT_A_MEMBER, unresolvedPlaces, placeName, isDm, aliasesOf } from './places.js'
 import { NO_DIRECTORY, SLACK_LIMITS, type BoundBy, type ConversationConfig, type ConversationEntry, type ConversationStats, type LateOwed, type RouteTarget } from './conversation-types.js'
 import { archiveUrl, parseConversation, THREAD_TS, conversationId, appOfEntry, TOP_LEVEL } from '../../shared/slack-conversation.js'
 import { ConnectedApps, type AppIdentity } from './apps.js'
@@ -39,6 +39,8 @@ import { bareOf, readTarget } from '../../shared/target-kind.js'
 import { placeInInbox } from '../../infra/confined-inbox.js'
 import { oneLine } from '../../shared/untrusted-text.js'
 import { checkUploads, uploadLine, type Upload, type UploadResult } from './files.js'
+import { keyedReply, type KeyedDeps } from './reply-once.js'
+import type { SlackApi } from './catchup.js'
 import { outcomeUnknown } from './outcome.js'
 
 const log = (line: string) => { process.stderr.write(line) }
@@ -52,11 +54,14 @@ export const slackRuntimeDeps = {
   view: (app: string = DEFAULT_SLACK_APP): ConversationConfig | null => connections.listener(app)?.view() ?? null,
   /** A place freed under max: catch-up refetches what waits, the oldest waiter first, through the apps that have waiters. */
   wake: (apps?: string[], why = 'a place freed'): void => { for (const [id, l] of connections.listeners()) if (!apps || apps.includes(id)) void l.runCatchUp(false, why) },
-  post: (channel: string, threadTs: string | undefined, text: string, app: string = DEFAULT_SLACK_APP): Promise<string> => {
+  /** With `key`, the message carries it in its metadata (reply-once.ts). */
+  post: (channel: string, threadTs: string | undefined, text: string, app: string = DEFAULT_SLACK_APP, key?: string): Promise<string> => {
     const l = connections.listener(app)
     if (!l) return Promise.reject(new Error(notConnected(hydraConfig().slackApps, app)))
-    return l.post(channel, threadTs, text)
+    return l.post(channel, threadTs, text, key)
   },
+  /** Slack's read calls through one app (a keyed reply's search for its key); null while it is not connected. */
+  api: (app: string = DEFAULT_SLACK_APP): SlackApi | null => connections.listener(app)?.api ?? null,
   /** A reply's checked files, shared into a conversation after its text, through one app. */
   upload: (channel: string, threadTs: string | undefined, files: readonly Upload[], app: string = DEFAULT_SLACK_APP): Promise<UploadResult> => {
     const l = connections.listener(app)
@@ -381,7 +386,7 @@ export function stopConversationTable(): void {
 export { parseConversation }
 
 /** The app a conversation went through, checked against hydra.toml: its name, or why there is no such app. */
-function declaredApp(h: HydraConfig, app: string): void {
+export function declaredApp(h: HydraConfig, app: string): void {
   if (!Object.hasOwn(h.slackApps, app)) throw new Error(noSuchApp(app, Object.keys(h.slackApps)))
 }
 
@@ -671,13 +676,16 @@ async function amendInConversation(callerSessionId: string | undefined, conversa
   return `${done} ${ts} in ${id}`
 }
 
+/** A keyed reply's reads (the thread it searches for its key) and links, through the app it posts as. */
+export const keyedDeps: KeyedDeps = { api: app => slackRuntimeDeps.api(app), workspaceUrl: app => config(app)?.workspaceUrl }
+
 /**
  * `reply` with a conversation id as its chat_id: the specialist answers a Slack conversation. Hydra posts the text
  * as given, and only into a conversation bound to the caller's specialist (with `replyTo`, in a DM, into the thread of that message, bound to the caller): a reply goes back where its question came from. A thread
  * bound to a session's own thread is that session's to answer when it is a plain session (assertOwnConversation); when the bot isn't in its channel,
- * the answer goes to the operator's DM with a link, as main's does.
+ * the answer goes to the operator's DM with a link, as main's does. With `key`, it is posted once per key and thread (reply-once.ts): a repeat posts nothing and returns the first post's link.
  */
-export async function replyInConversation(callerSessionId: string | undefined, conversation: unknown, text: string, files: string[] = [], replyTo?: string): Promise<string> {
+export async function replyInConversation(callerSessionId: string | undefined, conversation: unknown, text: string, files: string[] = [], replyTo?: string, key?: string): Promise<string> {
   if (!text.trim()) throw new Error('nothing to post: the text is empty')
   const h = hydraConfig()
   const me = callerSessionId === 'main' ? MAIN : boundAs(callerSessionId ? registry.get(callerSessionId) : undefined, h)
@@ -696,9 +704,11 @@ export async function replyInConversation(callerSessionId: string | undefined, c
     const bindThread = (ts: string) => { unbound = bindOpenedThread(h, me!, homePlaceId, ts, speaks, 'post to its home_place', 'home') }
     const stillHome = () => homePlaceChannel(hydraConfig(), me!, speaks) === homePlaceId
     const uploads = checkUploads(files)
-    const { first } = await postParts(speaks!, homePlaceId, undefined, text, where, true, stillHome, bindThread)
-    const filed = await attachFiles(uploads, speaks!, homePlaceId, first, stillHome)
-    return unbound ? `posted to ${where}${filed}, but its thread is not bound to ${me}: ${unbound}` : `posted to ${where}${filed}; replies in its thread come back to ${me}`
+    return keyedReply(keyedDeps, key, { app: speaks!, channel: homePlaceId }, callerSessionId ?? MAIN, async landed => {
+      const { first } = await postParts(speaks!, homePlaceId, undefined, text, where, true, stillHome, ts => { landed(ts); bindThread(ts) }, key)
+      const filed = await attachFiles(uploads, speaks!, homePlaceId, first, stillHome)
+      return unbound ? `posted to ${where}${filed}, but its thread is not bound to ${me}: ${unbound}` : `posted to ${where}${filed}; replies in its thread come back to ${me}`
+    })
   }
   // Who it is bound to, which `stillMine` holds it to before every part.
   const { c, app, id, caller, bound, plain } = assertOwnConversation(h, callerSessionId, conversation, 'a reply')
@@ -730,24 +740,26 @@ export async function replyInConversation(callerSessionId: string | undefined, c
   const stillMine = () => stillBound(c.channel, c.threadTs, bound) && (!nested || stillBound(nested.channel, nested.threadTs, nestedBound))
   // Through the app that heard the conversation, and no other. A thread opened under a message is bound to the replier as its first part lands,
   // so the person's answer in it comes back to the session that asked, not to whoever the rules name for that place.
-  let unbound: string | undefined
-  let posted: number
-  try {
-    ({ posted } = await postParts(app, c.channel, thread, text, id, false, stillMine, opened ? () => { unbound = bindOpenedThread(h, me!, c.channel, opened!, app, `reply in the thread of message ${opened}`, 'tool') } : undefined))
-  } catch (err) {
-    // A restricted specialist's words go only where its conversation is: never to the operator's DM in its place.
-    if (!(err instanceof NotInChannel) || (me !== MAIN && h.specialists[me ?? '']?.restricted)) throw err
-    return `${await toOperatorDm(app, id, err.message, text, stillMine, `From ${me === MAIN ? 'main' : me && isSessionThread(me) ? sessionNameIn(me) ?? `the session in thread ${me}` : me ?? 'a session'}`)}${uploads.length ? '; the files were not attached anywhere' : ''}`
-  }
-  if (posted) {
-    getConversationTable().touch(c.channel, c.threadTs, app)
-    // 📤 in the replier's own thread, where 📨 is shown: a conversation bound to a plain session's own thread (a specialist's conversation gets neither).
-    const own = plain && bound && isSessionThread(bound) && caller ? routeThreadId(caller) : undefined
-    const link = slackConversationLink(id)
-    if (own) showLine(own, emoji => postedLine(emoji, link, text))
-  }
-  const said = `posted ${posted} message${posted === 1 ? '' : 's'} to ${id}${how}${await attachFiles(uploads, app, c.channel, thread, stillMine)}`
-  return opened ? (unbound ? `${said}; its thread is not bound to ${me}: ${unbound}, so replies in it go to whoever the rules name here` : `${said}; replies in it come back to ${me}`) : said
+  return keyedReply(keyedDeps, key, { app, channel: c.channel, thread }, callerSessionId ?? MAIN, async landed => {
+    let unbound: string | undefined
+    let posted: number
+    try {
+      ({ posted } = await postParts(app, c.channel, thread, text, id, false, stillMine, ts => { landed(ts); if (opened) unbound = bindOpenedThread(h, me!, c.channel, opened, app, `reply in the thread of message ${opened}`, 'tool') }, key))
+    } catch (err) {
+      // A restricted specialist's words go only where its conversation is: never to the operator's DM in its place.
+      if (!(err instanceof NotInChannel) || (me !== MAIN && h.specialists[me ?? '']?.restricted)) throw err
+      return `${await toOperatorDm(app, id, err.message, text, stillMine, `From ${me === MAIN ? 'main' : me && isSessionThread(me) ? sessionNameIn(me) ?? `the session in thread ${me}` : me ?? 'a session'}`)}${uploads.length ? '; the files were not attached anywhere' : ''}`
+    }
+    if (posted) {
+      getConversationTable().touch(c.channel, c.threadTs, app)
+      // 📤 in the replier's own thread, where 📨 is shown: a conversation bound to a plain session's own thread (a specialist's conversation gets neither).
+      const own = plain && bound && isSessionThread(bound) && caller ? routeThreadId(caller) : undefined
+      const link = slackConversationLink(id)
+      if (own) showLine(own, emoji => postedLine(emoji, link, text))
+    }
+    const said = `posted ${posted} message${posted === 1 ? '' : 's'} to ${id}${how}${await attachFiles(uploads, app, c.channel, thread, stillMine)}`
+    return opened ? (unbound ? `${said}; its thread is not bound to ${me}: ${unbound}, so replies in it go to whoever the rules name here` : `${said}; replies in it come back to ${me}`) : said
+  })
 }
 
 /** A reply's files (checked before its text), shared after it into the same place while `allowed()` holds: the result's part for them. A failed file never takes the text with it. */
@@ -802,8 +814,8 @@ const errText = (err: unknown): string => err instanceof Error ? err.message : S
  * threads in channels its bot is not in: Slack's refusal there is `NotInChannel`, so the caller can take the words to the operator instead.
  * An app without the token is a member wherever it hears, so its refusal stands as Slack gave it.
  */
-async function postPart(app: string, channel: string, thread: string | undefined, part: string): Promise<string> {
-  try { return await slackRuntimeDeps.post(channel, thread, part, app) } catch (err) {
+async function postPart(app: string, channel: string, thread: string | undefined, part: string, key?: string): Promise<string> {
+  try { return await slackRuntimeDeps.post(channel, thread, part, app, key) } catch (err) {
     // A DM or a group DM between people never takes a bot's post: that refusal is not a channel the bot could be invited to.
     if (NOT_A_MEMBER.test(errText(err)) && !isDm(channel) && !config(app)?.directory.isGroupDm?.(channel) && hydraConfig().slackApps[app]?.operatorTokenEnv) throw new NotInChannel(`the bot isn't in that channel (${errText(err)}); invite it to the channel to post there`)
     throw err
@@ -835,7 +847,7 @@ async function toOperatorDm(app: string, id: string, why: string, text: string, 
  * the first part at the top level, and with `threadRest` the others in its thread. Posting never retries on its own, so
  * a part either landed, failed, or (past the deadline) is unknown: said as such, so a resend is the caller's choice.
  */
-async function postParts(app: string, channel: string, thread: string | undefined, text: string, where: string, threadRest: boolean, allowed: () => boolean, onFirst?: (ts: string) => void): Promise<{ first: string; posted: number }> {
+export async function postParts(app: string, channel: string, thread: string | undefined, text: string, where: string, threadRest: boolean, allowed: () => boolean, onFirst?: (ts: string) => void, key?: string): Promise<{ first: string; posted: number }> {
   const parts = chunk(text, SLACK_CHUNK, 'markdown')
   let posted = 0
   let first: string | undefined
@@ -845,7 +857,7 @@ async function postParts(app: string, channel: string, thread: string | undefine
     let ts: string
     try {
       ts = await Promise.race([
-        postPart(app, channel, thread, part),
+        postPart(app, channel, thread, part, first === undefined ? key : undefined),
         new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), POST_BACKSTOP_MS) }),
       ]).finally(() => clearTimeout(timer))
     } catch (err) {
@@ -988,19 +1000,5 @@ export function slackConversationHealth(now = Date.now()): ({ places: { place: s
   }
 }
 
-/** For `hydra route`: the names a place goes by, most specific first, as the watcher would see them. */
-export function placeAliases(place: Place, app?: string): Place[] {
-  const v = offlineView(app)
-  if (place.platform !== 'slack') return [place]
-  if (place.kind === 'channel' && isChannelName(place)) {
-    const id = v.directory.idOf(place.ref.slice(1))
-    return id ? [placeOf('slack', 'channel', id), place] : [place]
-  }
-  // A group DM is also a channel by its id, and by its name when it has one (`placesOf`).
-  const id = place.kind === 'channel' || place.kind === 'group-dm' ? place.ref : undefined
-  const name = id && id !== '*' ? v.directory.nameOf(id) : undefined
-  const byName = name ? [placeOf('slack', 'channel', `#${name}`)] : []
-  if (place.kind === 'group-dm' && id !== '*') return [placeOf('slack', 'channel', id!), ...byName, place]
-  return [place, ...byName]
-}
-
+/** For `hydra route`: the names a place goes by (places.ts `aliasesOf`), through the app's view of channel names. */
+export const placeAliases = (place: Place, app?: string): Place[] => aliasesOf(offlineView(app), place)

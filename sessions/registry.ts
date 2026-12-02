@@ -486,10 +486,12 @@ export class SessionRegistry {
   /**
    * The catalog name no live session holds that was used least recently: a name never used comes first (catalog order), then the name whose
    * last session ended longest ago (`lastUsed`, from the thread history, which the registry cannot see). `reuse`: a recovered session's old
-   * name, kept unless something other than the record it replaces holds it. Only when every catalog name is held is the name `session-<hex>`.
+   * name, kept unless something other than the record it replaces holds it. `specialists`: the declared specialist ids, never handed
+   * out (a specialist's session claims its own name). Only when every catalog name is held is the name `session-<hex>`.
    */
-  pickSessionName(reuse?: { name: string; replacing: string }, lastUsed: ReadonlyMap<string, number> = new Map()): string {
+  pickSessionName(reuse?: { name: string; replacing: string }, lastUsed: ReadonlyMap<string, number> = new Map(), specialists: Iterable<string> = []): string {
     const used = this.usedNames(reuse?.replacing, reuse?.name)
+    for (const id of specialists) used.add(id)
     if (reuse && !used.has(reuse.name)) return reuse.name
     const free = SESSION_NAMES.filter(name => !used.has(name))
     // A stable sort: names with the same last use (or none) stay in catalog order.

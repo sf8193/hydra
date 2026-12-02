@@ -53,7 +53,7 @@ test('launch runs agy on the model, trusting only its folder, approving tools, w
 test('the first prompt is hydra\'s reply rules, then the spawn prompt', async () => {
   const cmd = await launchCommand('say hi')
   const file = /cat '([^']+\.prompt)'/.exec(cmd)![1]
-  expect(readFileSync(file, 'utf8')).toBe(`${buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'discord' })}\n\nsay hi`)
+  expect(readFileSync(file, 'utf8')).toBe(`${buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'discord', engine: 'agy' })}\n\nsay hi`)
 })
 
 test('the spawn env names the session, its thread and type, empty when unknown', async () => {

@@ -83,6 +83,14 @@ export type CLIConversationsParams = {
   why?: string
 }
 
+/** What `hydra post` asks: a keyed post into a Slack thread as one app's bot (`as` is `app:<id>`; `to` is slack:<channel>:<thread ts>). */
+export type CLIPostParams = {
+  as?: string
+  to?: string
+  key?: string
+  text?: string
+}
+
 /** What `hydra route` asks. The app lists are comma-separated apps, each `app:<id>`. */
 export type CLIRouteParams = {
   person?: string
@@ -116,6 +124,7 @@ export type CLICommandMap = {
   specialist: CLISpecialistParams
   conversations: CLIConversationsParams
   route: CLIRouteParams
+  post: CLIPostParams
   'jobs-run': CLIJobsRunParams
   'jobs-mark-done': CLIJobsMarkDoneParams
   'jobs-sync': CLIJobsSyncParams
@@ -264,6 +273,7 @@ const COMMAND_SPECS: CommandSpecs = {
     mentioned: 'string',
     boundApp: 'string',
   },
+  post: { as: 'string', to: 'string', key: 'string', text: 'string' },
   'jobs-run': { name: 'string' },
   'jobs-mark-done': { name: 'string' },
   'jobs-sync': {},

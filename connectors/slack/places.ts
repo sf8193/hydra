@@ -124,3 +124,18 @@ export function mentionedApps(identities: Record<string, { botUserId: string }>,
   return Object.entries(identities).flatMap(([a, i]) => { const m = tagRe(i.botUserId).exec(text); return m ? [{ a, at: m.index }] : [] }).sort((x, y) => x.at - y.at).map(x => x.a)
 }
 export const tagRe = (botUserId: string) => new RegExp(`<@${botUserId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\|[^>]*)?>`)
+
+/** For `hydra route`: the names a place goes by, most specific first, as the watcher would see them through `v`'s channel names. */
+export function aliasesOf(v: Pick<ConversationConfig, 'directory'>, place: Place): Place[] {
+  if (place.platform !== 'slack') return [place]
+  if (place.kind === 'channel' && isChannelName(place)) {
+    const id = v.directory.idOf(place.ref.slice(1))
+    return id ? [placeOf('slack', 'channel', id), place] : [place]
+  }
+  // A group DM is also a channel by its id, and by its name when it has one (`placesOf`).
+  const id = place.kind === 'channel' || place.kind === 'group-dm' ? place.ref : undefined
+  const name = id && id !== '*' ? v.directory.nameOf(id) : undefined
+  const byName = name ? [placeOf('slack', 'channel', `#${name}`)] : []
+  if (place.kind === 'group-dm' && id !== '*') return [placeOf('slack', 'channel', id!), ...byName, place]
+  return [place, ...byName]
+}

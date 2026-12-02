@@ -140,7 +140,7 @@ export default function (pi: ExtensionAPI) {
   pi.on('session_start', async () => { started = true; flush() })
   // Claude gets these rules as MCP instructions; omp has no such channel, so they go in the system prompt each turn.
   pi.on('before_agent_start', async (e) => ({
-    systemPrompt: [...e.systemPrompt, buildSessionInstructions({ tools: liveTools, platform: activePlatform })],
+    systemPrompt: [...e.systemPrompt, buildSessionInstructions({ tools: liveTools, platform: activePlatform, engine: 'omp' })],
   }))
   connectSocket()
 }
