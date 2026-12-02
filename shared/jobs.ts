@@ -16,7 +16,7 @@ import type { LoopClock } from './loop-watch.js'
 // ---------------------------------------------------------------------------
 
 /** How a job's spawned session starts: the same recipe shape as a specialist's (specialists-and-targets §3). */
-export type Recipe = { channel: string; kickoff?: string; kickoffFile?: string; model?: string; idle?: string }
+export type Recipe = { channel?: string; kickoff?: string; kickoffFile?: string; model?: string; idle?: string }
 
 /**
  * Where a job's message goes: a specialist, `main` or a thread id; or a fresh session each time. `conversation`: the

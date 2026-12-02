@@ -15,6 +15,7 @@ target = "specialist:ledger-review"    # a per-conversation specialist: each run
 
 **Commands.** `hydra schedules sync <platform>` loads them now and registers launchd ones (the daemon also does this whenever hydra.toml changes). `schedules list` shows each one's runner, next run and last result; `schedules run <platform> <name>` runs one now; `schedules mark-done` covers a daemon schedule's slot without running it.
 
+- **Fresh session per run:** `spawn = { idle = "5m", model = "sonnet" }` in place of `target` opens a new session in the home channel each run, with `message` as its first words. It ends when it posts `[done]` or after `idle` of quiet (default 30m). Use it for one-off work that needs no standing specialist.
 - **Pausing:** `paused = true` keeps the table, validated, without it ever firing. Unpausing starts at the next slot and never runs one missed while paused.
 - **Time zone:** `timezone = "Asia/Dubai"` (an IANA name) makes `cron` that zone's wall-clock time. It needs `runner = "daemon"`. A time that does not exist (spring forward) runs just after the gap; one that happens twice runs once.
 

@@ -165,7 +165,7 @@ export async function runAction(job: Job, stateDir: string, key: string, output:
   }
   const message = [lead, shown && `Check output:\n${shown}`].filter(Boolean).join('\n\n')
   const args = isSpawn(target)
-    ? ['spawn', '--initiator', initiator, '--idempotency-key', key, '--channel', target.spawn.channel, '--ephemeral',
+    ? ['spawn', '--initiator', initiator, '--idempotency-key', key, ...(target.spawn.channel ? ['--channel', target.spawn.channel] : []), '--ephemeral',
       ...(target.spawn.idle ? ['--idle-ttl', target.spawn.idle] : []), ...(target.spawn.model ? ['--model', target.spawn.model] : []), '--', message]
     // --queue for main only: a specialist and a revive queue anyway, and a plain thread's orphaned session must
     // answer 4, not take a message nobody will read until someone resumes it.

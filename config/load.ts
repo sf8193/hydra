@@ -5,7 +5,7 @@
 import { isAbsolute, join, resolve } from 'path'
 import { EVENTS_KEEP_DAYS_MAX } from '../shared/events.js'
 import { isZone, parseCron } from '../shared/cron-local.js'
-import { DISCORD_GATEWAY_TOKEN_ENV, engineOfModel, parseIdleTtl, SLACK_GATEWAY_TOKEN_ENVS } from '../shared/constants.js'
+import { DEFAULT_IDLE_TTL_MS, DISCORD_GATEWAY_TOKEN_ENV, engineOfModel, parseIdleTtl, SLACK_GATEWAY_TOKEN_ENVS } from '../shared/constants.js'
 import { ENV_NAME_RE, tokenVarRefusal } from '../shared/spawn-env.js'
 import { offLimitRoots, workdirRestrictionIssues } from './restricted-workdir.js'
 import { ALLOW_UNPROVEN_MACOS, macosGateIssue, sandboxIssues, unquotablePath } from './server-sandbox.js'
@@ -872,7 +872,7 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
     if (!ID_RE.test(id)) error(path, 'a schedule\'s id must be lowercase letters, digits and dashes')
     const t = table(raw, path)
     if (!t) continue
-    unknownKeys(t, ['cron', 'target', 'message', 'check', 'workdir', 'env_file', 'runner', 'needs', 'alert_after', 'paused', 'timezone'], path)
+    unknownKeys(t, ['cron', 'target', 'spawn', 'message', 'check', 'workdir', 'env_file', 'runner', 'needs', 'alert_after', 'paused', 'timezone'], path)
     const cron = str(t, 'cron', path)
     if (t.cron === undefined) error(`${path}.cron`, 'is required: 5 fields, in local time (or the schedule\'s `timezone`)')
     else if (cron !== undefined) {
@@ -882,9 +882,21 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
     const target = targetRaw === undefined ? undefined : targetOf(targetRaw, `${path}.target`, 'schedule')
     const message = t.message === '' ? '' : str(t, 'message', path) ?? ''
     const check = str(t, 'check', path)
-    // No `target`: a sensor. It sends nothing, so it needs a check and takes no message.
-    if (t.target === undefined && check === undefined) error(`${path}.target`, 'is required unless there is a check (a sensor): specialist:<name>, or main')
-    if (t.target === undefined && message !== '') error(`${path}.message`, 'a schedule with no target sends nothing, so it takes no message')
+    const spawnT = table(t.spawn, `${path}.spawn`)
+    let spawn: Schedule['spawn']
+    if (spawnT) {
+      unknownKeys(spawnT, ['model', 'idle'], `${path}.spawn`)
+      if (t.target !== undefined) error(`${path}.spawn`, 'a schedule has a target or a spawn, not both')
+      if (message === '') error(`${path}.message`, 'a spawn schedule needs a message: it is the session\'s first words')
+      const idleRaw = str(spawnT, 'idle', `${path}.spawn`)
+      const idleMs = idleRaw === undefined ? DEFAULT_IDLE_TTL_MS : checkIdle(idleRaw, `${path}.spawn.idle`)
+      const model = str(spawnT, 'model', `${path}.spawn`)
+      if (idleMs !== undefined) spawn = { ...(model !== undefined && { model }), idleMs }
+    }
+    // No `target` and no `spawn`: a sensor. It sends nothing, so it needs a check and takes no message.
+    const sensor = t.target === undefined && t.spawn === undefined
+    if (sensor && check === undefined) error(`${path}.target`, 'is required unless there is a check (a sensor): specialist:<name>, main, or a spawn = { … } table')
+    if (sensor && message !== '') error(`${path}.message`, 'a schedule with no target sends nothing, so it takes no message')
     const workdirRaw = str(t, 'workdir', path)
     const workdir = workdirRaw === undefined ? undefined : expand(workdirRaw)
     if (workdir !== undefined && !isAbsolute(workdir)) error(`${path}.workdir`, `"${workdirRaw}" must be an absolute path or start with ~`)
@@ -908,6 +920,7 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
       ...(paused && { paused: true as const }),
       ...(timezone !== undefined && { timezone }),
       ...(target !== undefined && { target }),
+      ...(spawn && { spawn }),
       ...(needs?.length && { needs: [...new Set(needs)] as Need[] }),
       ...(alertAfterMs !== undefined && { alertAfterMs }),
       ...(check !== undefined && { check }),
