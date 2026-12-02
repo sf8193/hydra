@@ -346,9 +346,9 @@ describe('ensureSessionType', () => {
 
 describe('sessionEmoji', () => {
   test('known names return correct emoji', () => {
-    expect(sessionEmoji('spark')).toBe('\u26A1')     // lightning
+    expect(sessionEmoji('drift')).toBe('\uD83C\uDF0A') // wave
     expect(sessionEmoji('flint')).toBe('\uD83E\uDEA8') // rock
-    expect(sessionEmoji('ember')).toBe('\uD83D\uDD25') // fire
+    expect(sessionEmoji('bloom')).toBe('\uD83C\uDF38') // blossom
   })
 
   test('unknown name returns default', () => {

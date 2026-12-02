@@ -122,7 +122,7 @@ export function buildSessionInstructions(opts: SessionInstructionsOptions): stri
       mgmtParts.push(`Use ${joinList(inspectKill)}.`)
     }
     mgmtParts.push(
-      'IMPORTANT: After spawning, reply with the session name AND the thread mention from the result: write "Spawned session **spark** — " followed by the result\'s mention exactly as the result gives it, character for character (a mention is already written as a link, so do not add or remove any brackets); where the result has no mention, use its url the same way. When the user asks for a worktree session or mentions working in an isolated branch, pass the worktree parameter with the repo subdirectory name (e.g. worktree: "options_bot").',
+      'IMPORTANT: After spawning, reply with the session name AND the thread mention from the result: write "Spawned session **otter** — " followed by the result\'s mention exactly as the result gives it, character for character (a mention is already written as a link, so do not add or remove any brackets); where the result has no mention, use its url the same way. When the user asks for a worktree session or mentions working in an isolated branch, pass the worktree parameter with the repo subdirectory name (e.g. worktree: "options_bot").',
     )
     paragraphs.push(mgmtParts.join(' '))
   }

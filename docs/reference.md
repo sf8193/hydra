@@ -54,7 +54,7 @@ The MCP tools a session has: `reply` (`chat_id` + `text`; `reply_to`, `files` up
 | `watch [pr-url]` | Watch a PR (polled every 3 minutes); review feedback and CI failures arrive in the thread, and `+green` also posts when CI passes. `unwatch <pr-url>` stops, `watches` lists |
 | `help` | All commands |
 
-Sessions get names (spark, pixel, nova…), run in their own tmux sessions, and survive daemon restarts.
+Sessions get names (otter, pixel, maple…), run in their own tmux sessions, and survive daemon restarts.
 
 - **Idle reaping:** an ephemeral session (`hydra spawn --ephemeral`, every `jobs.toml` spawn) is nudged after 30 minutes with no one posting and ended 5 minutes later. `HYDRA_IDLE_REAP_DAYS=<days>` in `.env` does the same for every other spawned session, except specialists' and protocol runs'; it is off by default. Only that idle reap keeps the record and worktree, so `resume` in its thread continues it; an ephemeral session's worktree is destroyed.
 - **Usage alerts:** account-wide Claude rate-limit alerts go to the default channel (5-hour window at 80% and 95%, weekly at 80%, 90% and 95%, once per threshold).

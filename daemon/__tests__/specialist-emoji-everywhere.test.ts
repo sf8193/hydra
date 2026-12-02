@@ -1,7 +1,7 @@
-// A specialist's `emoji` is the glyph its sessions wear wherever hydra shows a session, not only in thread names (sf8193/hydra#685). Every site that used to
-// print the catalog glyph (`sessionEmoji`) asks `emojiOfName` instead; one test per site drives that site through its real function and checks both halves:
+// A specialist's `emoji` is the prism its sessions wear wherever hydra shows a session, not only in thread names (sf8193/hydra#685). Every site that used to
+// print the catalog prism (`sessionEmoji`) asks `emojiOfName` instead; one test per site drives that site through its real function and checks both halves:
 //   (a) a session born for a specialist with `emoji = "🔐"` shows 🔐 there, and
-//   (b) an ordinary session, a specialist with no emoji, and a name outside the catalog show what they always did (🔣, 🔣, 🔹), byte for byte.
+//   (b) an ordinary session, a specialist with no emoji, and a name outside the catalog show what they always did (🌈, 🌈, 🔹), byte for byte.
 // Not driven here, so each is pinned by a source assertion at the bottom ("the spawn-time sites"): the spawn announcement in daemon.ts (the top-level home spawn
 // handler) and the spawn line in doSpawnSession (it runs after a real launch); and the dashboard rows, which need the Slack platform at module load, are in
 // specialist-emoji-dashboard.test.ts.
@@ -43,13 +43,13 @@ const configure = (...specialists: ReturnType<typeof decl>[]) => _setHydraConfig
   specialists: Object.fromEntries(specialists.map(s => [s.id, s])),
 } as any)
 
-/** The four sessions every site is shown: what each wears, and for whom. 'glyph' is a catalog name (🔣); the last is outside it (🔹). */
-type Kind = { what: string; name: string; specialist?: string; glyph: string }
+/** The four sessions every site is shown: what each wears, and for whom. 'prism' is a catalog name (🌈); the last is outside it (🔹). */
+type Kind = { what: string; name: string; specialist?: string; prism: string }
 const KINDS: Kind[] = [
-  { what: 'a session born for a specialist with an emoji', name: 'glyph', specialist: 'ops', glyph: '🔐' },
-  { what: 'an ordinary session', name: 'glyph', glyph: '🔣' },
-  { what: 'a session born for a specialist with no emoji', name: 'glyph', specialist: 'plain', glyph: '🔣' },
-  { what: 'a name outside the catalog', name: 'not-in-the-catalog', glyph: '🔹' },
+  { what: 'a session born for a specialist with an emoji', name: 'prism', specialist: 'ops', prism: '🔐' },
+  { what: 'an ordinary session', name: 'prism', prism: '🌈' },
+  { what: 'a session born for a specialist with no emoji', name: 'prism', specialist: 'plain', prism: '🌈' },
+  { what: 'a name outside the catalog', name: 'not-in-the-catalog', prism: '🔹' },
 ]
 const born = (k: Kind) => k.specialist ? { policy: { specialist: k.specialist, restricted: false } } : {}
 
@@ -113,20 +113,20 @@ afterEach(() => {
 
 describe('emojiOfName', () => {
   test('the defaults are the catalog glyphs the sites always showed', () => {
-    expect(sessionEmoji('glyph')).toBe('🔣')
+    expect(sessionEmoji('prism')).toBe('🌈')
     expect(sessionEmoji('not-in-the-catalog')).toBe('🔹')
   })
 
-  test('by name and by record agree, for every kind, and a name with no record is its catalog glyph', () => {
+  test('by name and by record agree, for every kind, and a name with no record is its catalog prism', () => {
     for (const k of KINDS) {
       const s = mk(k.name, born(k))
       try {
-        expect(emojiOf(s)).toBe(k.glyph)
+        expect(emojiOf(s)).toBe(k.prism)
         expect(emojiOfName(s.tmuxName)).toBe(emojiOf(s))
       } finally { rm(s) }
     }
     expect(emojiOfName('no-such-session')).toBe('🔹')
-    expect(emojiOfName('glyph')).toBe('🔣')
+    expect(emojiOfName('prism')).toBe('🌈')
   })
 })
 
@@ -139,14 +139,14 @@ describe('status.ts', () => {
     await eachKind(async (s, k) => {
       await handleListIntercept({ id: 'm1', channelId: 'chan' } as any)
       // not connected, so the row carries the ⚠️ badge
-      expect(lines()).toContain(`${k.glyph} \`${s.tmuxName}\` ⚠️`)
+      expect(lines()).toContain(`${k.prism} \`${s.tmuxName}\` ⚠️`)
     })
   })
 
   test('`usage` in a thread: the session line, and the parent a fork or handoff came from', async () => {
     await eachKind(async (s, k) => {
       await handleUsageIntercept({ id: 'm1', channelId: s.threadId, isThread: true } as any)
-      expect(lines()[0]).toBe(`${k.glyph} \`${s.tmuxName}\` — fixing auth middleware`)
+      expect(lines()[0]).toBe(`${k.prism} \`${s.tmuxName}\` — fixing auth middleware`)
 
       for (const [originType, line] of [['fork', '🍴 forked from'], ['handoff', '🤝 handed off from']] as const) {
         sent.length = 0
@@ -154,13 +154,13 @@ describe('status.ts', () => {
         try {
           await handleUsageIntercept({ id: 'm2', channelId: kid.threadId, isThread: true } as any)
           expect(lines()[0]).toBe('🔹 `kid-x` — fixing auth middleware')
-          expect(lines()).toContain(`    ◦ ${line} ${k.glyph} \`${s.tmuxName}\``)
+          expect(lines()).toContain(`    ◦ ${line} ${k.prism} \`${s.tmuxName}\``)
         } finally { rm(kid) }
       }
     })
   })
 
-  test('`usage` for the main session: main has no record, so no specialist: its default glyph, whatever hydra.toml says', async () => {
+  test('`usage` for the main session: main has no record, so no specialist: its default prism, whatever hydra.toml says', async () => {
     const tmux = withFakeTmux()
     try {
       const byte = mainTmux()
@@ -206,7 +206,7 @@ describe('thread.ts', () => {
       spawn = async () => spawned(kid)
       try {
         await handleForkIntercept(at(parent))
-        expect(texts().some(t => t.startsWith(`🔹 \`kid-x\` — forked from ${k.glyph} \`${parent.tmuxName}\``))).toBe(true)
+        expect(texts().some(t => t.startsWith(`🔹 \`kid-x\` — forked from ${k.prism} \`${parent.tmuxName}\``))).toBe(true)
       } finally { rm(kid) }
     })
     // the other direction: the kind is the child
@@ -216,7 +216,7 @@ describe('thread.ts', () => {
       spawn = async () => spawned(kid)
       try {
         await handleForkIntercept(at(par))
-        expect(texts().some(t => t.startsWith(`${k.glyph} \`${k.name}\` — forked from 🔹 \`par-x\``))).toBe(true)
+        expect(texts().some(t => t.startsWith(`${k.prism} \`${k.name}\` — forked from 🔹 \`par-x\``))).toBe(true)
       } finally { rm(par); rm(kid) }
     }
   })
@@ -228,7 +228,7 @@ describe('thread.ts', () => {
       spawn = async () => spawned(kid)
       try {
         await handleForkIntercept(at(par))
-        expect(texts().some(t => t.startsWith(`${k.glyph} \`${k.name}\` spawned (session not forkable yet — reading thread from **par-x**)`))).toBe(true)
+        expect(texts().some(t => t.startsWith(`${k.prism} \`${k.name}\` spawned (session not forkable yet — reading thread from **par-x**)`))).toBe(true)
       } finally { rm(par); rm(kid) }
     }
   })
@@ -241,7 +241,7 @@ describe('thread.ts', () => {
       spawn = async () => { if (++calls === 1) throw new Error('fork failed'); return spawned(kid) }
       try {
         await handleForkIntercept(at(par))
-        expect(texts().some(t => t.startsWith(`${k.glyph} \`${k.name}\` spawned (reading thread from **par-x**)`))).toBe(true)
+        expect(texts().some(t => t.startsWith(`${k.prism} \`${k.name}\` spawned (reading thread from **par-x**)`))).toBe(true)
       } finally { rm(par); rm(kid) }
     }
   })
@@ -249,7 +249,7 @@ describe('thread.ts', () => {
   test('forks: "No forks from" names the parent', async () => {
     await eachKind(async (parent, k) => {
       await handleForksIntercept(at(parent))
-      expect(texts()).toEqual([`No forks from ${k.glyph} \`${parent.tmuxName}\`.`])
+      expect(texts()).toEqual([`No forks from ${k.prism} \`${parent.tmuxName}\`.`])
     })
   })
 
@@ -258,7 +258,7 @@ describe('thread.ts', () => {
       const kid = mk('kid-x', { originType: 'fork', originFrom: parent.tmuxName })
       try {
         await handleForksIntercept(at(parent))
-        expect(lines()[0]).toBe(`Forks from ${k.glyph} \`${parent.tmuxName}\``)
+        expect(lines()[0]).toBe(`Forks from ${k.prism} \`${parent.tmuxName}\``)
       } finally { rm(kid) }
     })
   })
@@ -269,7 +269,7 @@ describe('thread.ts', () => {
       const par = mk('par-x'); const kid = mk(k.name, { ...born(k), originType: 'fork', originFrom: 'par-x' })
       try {
         await handleForksIntercept(at(par))
-        expect(lines().some(l => l.startsWith(`╰ ${k.glyph} \`${k.name}\` — `))).toBe(true)
+        expect(lines().some(l => l.startsWith(`╰ ${k.prism} \`${k.name}\` — `))).toBe(true)
       } finally { rm(par); rm(kid) }
     }
   })
@@ -291,7 +291,7 @@ describe('thread.ts', () => {
       spawn = async () => spawned(kid)
       try {
         await handleResumeIntercept(inThread('eve-resume-thread'))
-        expect(texts().some(t => t.startsWith(`⏯️ ${k.glyph} \`${k.name}\` resumed — full context restored`))).toBe(true)
+        expect(texts().some(t => t.startsWith(`⏯️ ${k.prism} \`${k.name}\` resumed — full context restored`))).toBe(true)
       } finally { rm(kid) }
     }
   })
@@ -303,7 +303,7 @@ describe('thread.ts', () => {
       spawn = async () => spawned(kid)
       try {
         await handleRespawnIntercept(inThread('eve-respawn-thread'))
-        expect(texts().some(t => t.startsWith(`🔁 ${k.glyph} \`${k.name}\` respawned`))).toBe(true)
+        expect(texts().some(t => t.startsWith(`🔁 ${k.prism} \`${k.name}\` respawned`))).toBe(true)
       } finally { rm(kid) }
     }
   })
@@ -335,7 +335,7 @@ describe('global.ts spawn announcements', () => {
       result = mk(k.name, born(k))
       try {
         await spawnFrom(true)
-        expect(lines()).toContain(`Spawned ${k.glyph} \`${k.name}\``)
+        expect(lines()).toContain(`Spawned ${k.prism} \`${k.name}\``)
       } finally { rm(result) }
     }
   })
@@ -346,7 +346,7 @@ describe('global.ts spawn announcements', () => {
       result = mk(k.name, born(k))
       try {
         await spawnFrom(false)
-        expect(toMain).toEqual([`[system] Spawned ${k.glyph} \`${k.name}\` for: a topic`])
+        expect(toMain).toEqual([`[system] Spawned ${k.prism} \`${k.name}\` for: a topic`])
       } finally { rm(result) }
     }
   })
@@ -363,7 +363,7 @@ describe('session-lifecycle.ts', () => {
       const parent = mk('par-x'); const child = mk(k.name, { ...born(k), originType: 'fork', originFrom: 'par-x', parentId: parent.sessionId })
       try {
         await killSession(child, 'session ended')
-        expect(sent).toContainEqual({ to: parent.threadId, text: `${k.glyph} \`${k.name}\` died — _session ended_ (4 msgs)` })
+        expect(sent).toContainEqual({ to: parent.threadId, text: `${k.prism} \`${k.name}\` died — _session ended_ (4 msgs)` })
       } finally { rm(parent); rm(child) }
     }
   })
@@ -375,7 +375,7 @@ describe('session-lifecycle.ts', () => {
       try {
         await killSession(guest, 'session ended')
         expect(edited).toHaveLength(1)
-        expect(edited[0].text).toStartWith(`> ⚡ spawned [ ${k.glyph} ${k.name} ] · model \`unknown\` · by spawn from tester`)
+        expect(edited[0].text).toStartWith(`> ⚡ spawned [ ${k.prism} ${k.name} ] · model \`unknown\` · by spawn from tester`)
       } finally { rm(guest) }
     }
   })
@@ -395,7 +395,7 @@ describe('recovery.ts', () => {
         _setRecoveryDeps({ tryResume: (async () => ({ name: back.tmuxName, sessionId: back.sessionId, threadId: back.threadId })) as any })
         try {
           await handleRecoverIntercept({ channelId: 'ch', id: 'm1' } as any, 'dead-x')
-          expect(sent).toContainEqual({ to: dead.threadId, text: `${k.glyph} \`${k.name}\` recovered (resumed)` })
+          expect(sent).toContainEqual({ to: dead.threadId, text: `${k.prism} \`${k.name}\` recovered (resumed)` })
         } finally { rm(back); rm(dead); threadRegistry.threads.delete(dead.threadId) }
       }
     } finally { tmux.restore() }
@@ -444,7 +444,7 @@ describe('protocol-runner.ts', () => {
       try {
         const r = await onRunAdvance('emoji-critic', 'Your code is bad.')
         expect(r.ok).toBe(true)
-        expect(run.statusHistory.some((l: string) => l.endsWith(`— ${k.glyph} ${k.name} (The Owner) is working...`))).toBe(true)
+        expect(run.statusHistory.some((l: string) => l.endsWith(`— ${k.prism} ${k.name} (The Owner) is working...`))).toBe(true)
       } finally { rm(owner); if (run.timeout) clearTimeout(run.timeout); runs.clear(); threadToRun.clear(); sessionToRun.clear() }
     }
   })
@@ -467,17 +467,17 @@ describe('bridge-dispatch.ts: the line a session-to-session send posts in each t
       const a = mk(k.name, born(k)); const b = mk('kid-x')
       try {
         await send(a.sessionId, b.tmuxName)
-        expect(sent.find(s => s.to === b.threadId)!.text).toMatch(new RegExp(`^📨 from ${k.glyph} ${k.name} →`))
+        expect(sent.find(s => s.to === b.threadId)!.text).toMatch(new RegExp(`^📨 from ${k.prism} ${k.name} →`))
         expect(sent.find(s => s.to === a.threadId)!.text).toMatch(/^📤 to 🔹 kid-x →/)
         sent.length = 0
         await send(b.sessionId, a.tmuxName)
         expect(sent.find(s => s.to === a.threadId)!.text).toMatch(/^📨 from 🔹 kid-x →/)
-        expect(sent.find(s => s.to === b.threadId)!.text).toMatch(new RegExp(`^📤 to ${k.glyph} ${k.name} →`))
+        expect(sent.find(s => s.to === b.threadId)!.text).toMatch(new RegExp(`^📤 to ${k.prism} ${k.name} →`))
       } finally { rm(a); rm(b) }
     }
   })
 
-  test('a sender with no record (main) is named with its default glyph', async () => {
+  test('a sender with no record (main) is named with its default prism', async () => {
     const b = mk('kid-x')
     try {
       await send('main', b.tmuxName)
@@ -513,21 +513,21 @@ describe('sends-to.ts: the note a restricted specialist\'s hand-off leaves in th
     expect(await asSpecialist('ops')).toMatch(/^📨 from 🔐 ops/)
   })
 
-  test('a specialist with no emoji, and one whose id is a catalog name, keep their default glyph', async () => {
-    configure(decl('ops', { emoji: '🔐' }), decl('plain'), decl('glyph'))
+  test('a specialist with no emoji, and one whose id is a catalog name, keep their default prism', async () => {
+    configure(decl('ops', { emoji: '🔐' }), decl('plain'), decl('prism'))
     expect(await asSpecialist('plain')).toMatch(/^📨 from 🔹 plain/)
-    expect(await asSpecialist('glyph')).toMatch(/^📨 from 🔣 glyph/)
+    expect(await asSpecialist('prism')).toMatch(/^📨 from 🌈 prism/)
   })
 })
 
 // ---------------------------------------------------------------------------
-// One function answers: no site reads the catalog glyph directly
+// One function answers: no site reads the catalog prism directly
 // ---------------------------------------------------------------------------
 
 const root = resolve(import.meta.dir, '..', '..')
 const read = (file: string) => readFileSync(join(root, file), 'utf8')
 
-describe('no site reads the catalog glyph', () => {
+describe('no site reads the catalog prism', () => {
   test('only the definition (sessions/registry.ts) and the fallback (sessions/anchor-state.ts) reference sessionEmoji', () => {
     const files: string[] = []
     const walk = (dir: string) => {
@@ -547,7 +547,7 @@ describe('no site reads the catalog glyph', () => {
 })
 
 // The spawn-time sites cannot be driven without a live launch (a real tmux session and bridge) or the gateway's top-level wiring, so, like the thread name at spawn
-// (specialist-emoji-thread-name.test.ts), they are pinned to take their glyph from emojiOfName.
+// (specialist-emoji-thread-name.test.ts), they are pinned to take their prism from emojiOfName.
 describe('the spawn-time sites (source-pinned)', () => {
   test('the spawn line doSpawnSession posts in the new session\'s thread', () => {
     const src = read('app/lifecycle/spawn-stages.ts')
@@ -565,21 +565,21 @@ describe('a name is resolved to the right record', () => {
 
   test('an older record holding the name (a dead predecessor) does not hide its successor', () => {
     configure(decl('ops', { emoji: '🔐' }))
-    mk('glyph', { createdAt: Date.now() - 90_000 })
-    mk('glyph', { ...own, createdAt: Date.now() - 1000 })
-    expect(emojiOfName('glyph')).toBe('🔐')
+    mk('prism', { createdAt: Date.now() - 90_000 })
+    mk('prism', { ...own, createdAt: Date.now() - 1000 })
+    expect(emojiOfName('prism')).toBe('🔐')
   })
 
-  test('a record alone still answers, and no record at all is the catalog glyph', () => {
+  test('a record alone still answers, and no record at all is the catalog prism', () => {
     configure(decl('ops', { emoji: '🔐' }))
-    mk('glyph', own)
-    expect(emojiOfName('glyph')).toBe('🔐')
+    mk('prism', own)
+    expect(emojiOfName('prism')).toBe('🔐')
     expect(emojiOfName('not-in-the-catalog')).toBe('🔹')
   })
 
   test('contentEmoji outranks the specialist, which outranks the catalog', () => {
     configure(decl('ops', { emoji: '🔐' }))
-    expect(emojiOf({ tmuxName: 'glyph', contentEmoji: '🧪', ...own } as any)).toBe('🧪')
-    expect(emojiOf({ tmuxName: 'glyph', ...own } as any)).toBe('🔐')
+    expect(emojiOf({ tmuxName: 'prism', contentEmoji: '🧪', ...own } as any)).toBe('🧪')
+    expect(emojiOf({ tmuxName: 'prism', ...own } as any)).toBe('🔐')
   })
 })

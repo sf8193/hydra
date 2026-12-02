@@ -9,7 +9,7 @@ import { systemEnv } from '../infra/load-env.js'
 import { slackManifest } from '../connectors/slack/app.js'
 import { scanTokenEnvNames } from '../config/token-vars.js'
 import { tokenVarRefusal } from '../shared/spawn-env.js'
-import { SESSION_NAMES } from '../shared/session-catalog.js'
+import { RESERVED_SESSION_NAMES } from '../shared/session-catalog.js'
 
 export function slackCommand(args: string[], stateDirOpt: string | undefined): number {
   // Hidden, for `scrub-secrets.sh`: the token variables hydra.toml names (any app's, the gateway's, any server's), one per line, so a shell entrypoint unsets a custom one too.
@@ -34,7 +34,7 @@ export function slackCommand(args: string[], stateDirOpt: string | undefined): n
     process.stdout.write(slackManifest(undefined))
     return 0
   }
-  const r = loadHydraConfig(readFileSync(path, 'utf8'), systemEnv(SESSION_NAMES, stateDir, statePlatform(stateDir, undefined, cfg?.platform), cfg?.configDir))
+  const r = loadHydraConfig(readFileSync(path, 'utf8'), systemEnv(RESERVED_SESSION_NAMES, stateDir, statePlatform(stateDir, undefined, cfg?.platform), cfg?.configDir))
   if (!r.ok) {
     console.error(`${path}: doesn't load, so no manifest\n${formatIssues(r.errors)}`)
     return 1

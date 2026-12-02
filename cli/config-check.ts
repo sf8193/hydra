@@ -6,7 +6,7 @@ import { resolveConfig, statePlatform } from './helpers.js'
 import { formatIssues, loadHydraConfig } from '../config/load.js'
 import { systemEnv } from '../infra/load-env.js'
 import { answersLines } from '../routing/route.js'
-import { SESSION_NAMES } from '../shared/session-catalog.js'
+import { RESERVED_SESSION_NAMES } from '../shared/session-catalog.js'
 import { isKnownModel, resolveLaunchModel } from '../shared/constants.js'
 
 export function configCheckCommand(platformArg: string | undefined, stateDirOpt: string | undefined): number {
@@ -16,7 +16,7 @@ export function configCheckCommand(platformArg: string | undefined, stateDirOpt:
   const platform = statePlatform(stateDir, platformArg, cfg.platform)
   const path = join(stateDir, 'hydra.toml')
   if (!existsSync(path)) { console.log(`${path}: none: no operator, so every DM is dropped (hydra migrate ${platform} --operator <your user id>)`); return 0 }
-  const r = loadHydraConfig(readFileSync(path, 'utf8'), systemEnv(SESSION_NAMES, stateDir, platform, cfg.configDir))
+  const r = loadHydraConfig(readFileSync(path, 'utf8'), systemEnv(RESERVED_SESSION_NAMES, stateDir, platform, cfg.configDir))
   if (!r.ok) {
     console.log(`${path}: doesn't load; a running daemon keeps its last good config\n${formatIssues(r.errors)}`)
     if (r.warnings.length) console.log(formatIssues(r.warnings))

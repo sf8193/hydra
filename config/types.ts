@@ -585,7 +585,7 @@ export type LoadEnv = {
   isDir(path: string): boolean
   /** A path to an executable file, or a name found on PATH. */
   isCommand(command: string): boolean
-  /** The daemon's default session names, which no specialist may take. */
+  /** The session names no specialist may take (RESERVED_SESSION_NAMES in shared/session-catalog.ts). */
   sessionNames: readonly string[]
   // What a restricted check needs. All required: a load on a machine that cannot answer is not one that skips the question,
   // so `hydra config check` and `hydra config add` pass the same real probes the daemon does (systemEnv).

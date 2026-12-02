@@ -13,7 +13,7 @@ import { parseEnvLine } from '../shared/env-parse.js'
 import { sourceEnvFiles } from '../infra/env-files.js'
 import { formatIssues, loadHydraConfig } from '../config/load.js'
 import { systemEnv } from '../infra/load-env.js'
-import { SESSION_NAMES } from '../shared/session-catalog.js'
+import { RESERVED_SESSION_NAMES } from '../shared/session-catalog.js'
 import { macosGateIssue } from '../config/server-sandbox.js'
 
 // ---------------------------------------------------------------------------
@@ -174,7 +174,7 @@ export function byteModel(cfg: Pick<HydraConfig, 'stateDir' | 'platform' | 'conf
     ({ model: spawnModel(), from: process.env.HYDRA_MODEL?.trim() ? 'HYDRA_MODEL' : 'the default', ...(problem && { problem }) })
   let text: string
   try { text = readFileSync(join(cfg.stateDir, 'hydra.toml'), 'utf8') } catch { return fallback() }
-  const r = loadHydraConfig(text, systemEnv(SESSION_NAMES, cfg.stateDir, statePlatform(cfg.stateDir, undefined, cfg.platform), cfg.configDir))
+  const r = loadHydraConfig(text, systemEnv(RESERVED_SESSION_NAMES, cfg.stateDir, statePlatform(cfg.stateDir, undefined, cfg.platform), cfg.configDir))
   if (!r.ok) {
     let doc: Record<string, unknown> | undefined
     try { doc = Bun.TOML.parse(text) as Record<string, unknown> } catch { /* not TOML at all */ }

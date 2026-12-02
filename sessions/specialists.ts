@@ -3,7 +3,8 @@ import { readFileSync, existsSync } from 'fs'
 import { join } from 'path'
 import { STATE_DIR, PLATFORM, DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { atomicWriteFileSync } from '../infra/util.js'
-import { SESSION_NAMES, type SessionInfo } from './registry.js'
+import type { SessionInfo } from './registry.js'
+import { RESERVED_SESSION_NAMES } from '../shared/session-catalog.js'
 import { clearBackoff } from '../infra/recovery-backoff.js'
 import { SPECIALIST_NAME_RE, invalidSpecialistName as invalidName, isSessionThread } from '../shared/specialist-name.js'
 import { currentHydraConfig, hydraConfigInUse, onHydraConfigLoad } from '../infra/hydra-config.js'
@@ -48,7 +49,7 @@ export const declaredEngineOf = (s: Pick<Specialist, 'engine' | 'model'>): Engin
 export { SPECIALIST_NAME_RE }
 
 /** Why a name can't be a specialist's, or undefined (the rule is in shared/specialist-name.ts). */
-export const invalidSpecialistName = (name: string): string | undefined => invalidName(name, SESSION_NAMES)
+export const invalidSpecialistName = (name: string): string | undefined => invalidName(name, RESERVED_SESSION_NAMES)
 
 const specialistsPath = () => join(STATE_DIR, 'specialists.json')
 const threadsPath = () => join(STATE_DIR, SPECIALIST_THREADS)

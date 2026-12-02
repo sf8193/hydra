@@ -7,6 +7,7 @@ import { doSpawnSession, handOff, handoffIO, predecessorOf } from '../../app/ses
 import { isParentOf, registry, SESSION_NAMES, SessionRegistry, threadRegistry } from '../../sessions/registry.js'
 import type { SessionInfo, ThreadSessionEntry } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
+import { removeSpecialist, setSpecialist } from '../../sessions/specialists.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { ClaudeEngine } from '../../engines/claude-engine.js'
 import { executeTool } from '../../app/bridge-dispatch.js'
@@ -241,6 +242,15 @@ describe('predecessor through doSpawnSession and the recovery cascades', () => {
       SESSION_NAMES.slice(1).forEach((n, i) => ended(n, 3_600_000 * (i + 2)))
       // Every name is used now: the last in the catalog ended longest ago.
       expect(await spawnNew()).toBe(SESSION_NAMES[SESSION_NAMES.length - 1])
+    })
+
+    test('a name a specialist declares is never given to a new session', async () => {
+      // The one name never used would be picked first; declared as a specialist, it is passed over.
+      const id = SESSION_NAMES[SESSION_NAMES.length - 1]
+      SESSION_NAMES.slice(0, -1).forEach((n, i) => ended(n, 3_600_000 * (i + 2)))
+      setSpecialist(id, { workdir: '/tmp' })
+      try { expect(await spawnNew()).toBe(SESSION_NAMES[SESSION_NAMES.length - 2]) } finally { removeSpecialist(id) }
+      expect(await spawnNew()).toBe(id)
     })
 
     test('a handoff keeps its predecessor\'s name, a name just used or not', async () => {
