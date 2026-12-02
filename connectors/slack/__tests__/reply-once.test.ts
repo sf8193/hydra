@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test'
-import { findKeyed, checkKey, idemMetadata } from '../reply-once.js'
+import { readThread, checkKey, idemMetadata } from '../reply-once.js'
 import { recordPostedReply, postedReply, completePostedReply, addPostedFile, listIdempotencyEntries, clearIdempotency, REPLY_IDEMPOTENCY_TTL_MS } from '../../../infra/idempotency.js'
 import type { SlackApi, Page } from '../catchup.js'
 
@@ -8,26 +8,36 @@ const api = (pages: Page[]): SlackApi & { calls: unknown[] } => {
   return { calls, history: async () => ({ messages: [] }), replies: async a => { calls.push(a); return pages[calls.length - 1] ?? { messages: [] } } }
 }
 
-describe('finding a keyed post in its thread', () => {
-  test('reads the thread as the bot, page by page, until the key is found', async () => {
+describe('reading a thread for a key', () => {
+  test('one read from the start, as the bot, gives the root and the first page; the search goes on page by page until the key is found', async () => {
     const a = api([
-      { messages: [{ ts: '1.000001' }, { ts: '2.000001', metadata: idemMetadata('other') }], next: 'c2' },
-      { messages: [{ ts: '3.000001', metadata: idemMetadata('job-1:v1') }], next: 'c3' },
+      { messages: [{ ts: '1.000001' }, { ts: '2.000001', thread_ts: '1.000001', metadata: idemMetadata('other') }], next: 'c2' },
+      { messages: [{ ts: '3.000001', thread_ts: '1.000001', metadata: idemMetadata('job-1:v1') }], next: 'c3' },
     ])
-    expect(await findKeyed(a, 'C1', '1.000001', 'job-1:v1')).toBe('3.000001')
+    const t = await readThread(a, 'C1', '2.000001')
+    expect(t.root).toBe('1.000001')
+    expect(a.calls).toHaveLength(1)
+    expect(await t.find('job-1:v1')).toBe('3.000001')
     expect(a.calls).toEqual([
-      { channel: 'C1', ts: '1.000001', oldest: '1.000001', inclusive: true, botOnly: true },
-      { channel: 'C1', ts: '1.000001', oldest: '1.000001', inclusive: true, botOnly: true, cursor: 'c2' },
+      { channel: 'C1', ts: '2.000001', oldest: '0', inclusive: true, botOnly: true },
+      { channel: 'C1', ts: '2.000001', oldest: '0', inclusive: true, botOnly: true, cursor: 'c2' },
     ])
+  })
+
+  test('the root is the thread_ts any message carries, whichever comes first; a message with no thread is its own root', async () => {
+    expect((await readThread(api([{ messages: [{ ts: '2.000001', thread_ts: '1.000001' }] }]), 'C1', '2.000001')).root).toBe('1.000001')
+    expect((await readThread(api([{ messages: [{ ts: '8.000001' }] }]), 'C1', '8.000001')).root).toBe('8.000001')
+    await expect(readThread(api([{ messages: [] }]), 'C1', '9.000001')).rejects.toThrow('message 9.000001 is not in C1')
   })
 
   test('a key only in some other event type, or nowhere, is not found', async () => {
-    expect(await findKeyed(api([{ messages: [{ ts: '2.000001', metadata: { event_type: 'other', event_payload: { key: 'k' } } }] }]), 'C1', '1.000001', 'k')).toBeUndefined()
+    const t = await readThread(api([{ messages: [{ ts: '1.000001' }, { ts: '2.000001', thread_ts: '1.000001', metadata: { event_type: 'other', event_payload: { key: 'k' } } }] }]), 'C1', '1.000001')
+    expect(await t.find('k')).toBeUndefined()
   })
 
   test('a thread longer than the pages it reads is refused, not taken as "not there"', async () => {
-    const a = api(Array(6).fill({ messages: [{ ts: '2.000001' }], next: 'more' }))
-    await expect(findKeyed(a, 'C1', '1.000001', 'k')).rejects.toThrow('the thread is longer than the 1000 messages hydra reads for a key')
+    const a = api(Array(6).fill({ messages: [{ ts: '2.000001', thread_ts: '1.000001' }], next: 'more' }))
+    await expect((await readThread(a, 'C1', '1.000001')).find('k')).rejects.toThrow('the thread is longer than the 1000 messages hydra reads for a key')
     expect(a.calls).toHaveLength(5)
   })
 })

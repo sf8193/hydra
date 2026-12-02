@@ -143,9 +143,10 @@ Routing (hydra.toml):
                                        same key posts nothing and gives the first post back (the key is kept 30 days, and stamped in the
                                        message's Slack metadata as hydra_idem). Each --file (up to 10) goes into the thread after the text;
                                        a retry sends only the files that did not go (matched by name). --json prints {"ts","permalink",
-                                       "reused","files","unknown","failed","files_known","text_known"}: each file in one list. A file that did
+                                       "reused","thread_ts","files","unknown","failed","files_known","text_known"}: each file in one list. A file that did
                                        not attach exits 2 (a retry sends it); one Slack gave no clear answer for, or a post found by its key
                                        (files_known, text_known false), is a note on stderr and exits 0, as a retry cannot change it.
+                                       --to may name any message of the thread: the key, the link and thread_ts are its root's.
                                        A repeat of a post whose text stopped partway is refused (exit 1). The operator's shell only: a
                                        cooperative gate, which keeps a session to reply, not a process set on looking like the operator
   hydra [--state-dir <dir>] events [--kind route|bind|unbind] [--since <dur>] [--conversation <id>] [--by <actor>] [--to <place>] [--limit <n>] [--json]

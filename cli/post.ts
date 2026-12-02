@@ -1,7 +1,7 @@
 // `hydra post --as app:<id> --to slack:<channel>:<thread ts> --key <key> --text-file <path> [--file <path>]… [--json]`: a keyed post into a Slack
 // thread as one app's bot, through the daemon (connectors/slack/operator-post.ts), with its files after the text. Posted once per key and thread:
 // a retry with the same key posts nothing, sends only the files that did not go, and gives the first post back. Files are matched by name.
-// With --json, stdout is one line {"ts","permalink","reused","files":[{"name","id"}],"unknown":[{"name","why"}],"failed":[{"name","why"}],"files_known","text_known"}, printed whenever the text
+// With --json, stdout is one line {"ts","permalink","reused","thread_ts" (the thread's root, whichever of its messages --to named),"files":[{"name","id"}],"unknown":[{"name","why"}],"failed":[{"name","why"}],"files_known","text_known"}, printed whenever the text
 // is there; a file that did not attach exits 2 with what to do on stderr; any other failure exits 1 with its reason on stderr.
 import { readFileSync } from 'fs'
 import { resolve } from 'path'
@@ -59,7 +59,7 @@ export async function postCommand(args: string[], socketPath: string, json: bool
  * of its text landed is not known.
  */
 export function postOutput(d: CLIPostResult, json: boolean, askedFiles: boolean): { stdout: string; stderr: string; code: number } {
-  const stdout = json ? JSON.stringify({ ts: d.ts, permalink: d.permalink, reused: d.reused, files: d.files, unknown: d.unknown, failed: d.failed, files_known: d.files_known, text_known: d.text_known })
+  const stdout = json ? JSON.stringify({ ts: d.ts, permalink: d.permalink, reused: d.reused, thread_ts: d.thread_ts, files: d.files, unknown: d.unknown, failed: d.failed, files_known: d.files_known, text_known: d.text_known })
     : `${d.reused ? 'already posted (its text not posted again)' : 'posted'}: ${d.permalink}${d.files.length ? ` with ${d.files.map(f => f.id ? `${f.name} ${f.id}` : f.name).join(', ')}` : ''}`
   const lines = d.failed.map(f => `error: ${f.name} did not attach: ${f.why}. ` + (/files:write|missing_scope/.test(f.why)
     ? 'Add the files:write bot scope to the app and reinstall it, then retry with the same --key'

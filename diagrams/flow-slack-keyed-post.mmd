@@ -4,7 +4,10 @@
 %% A top-level post (no thread) is stored but never searched for in Slack. The entry is stored `partial` when the first part
 %% lands, and `completed` once the last has; one found in Slack has no files, so neither its files nor its text is known. Files go after all of the text, matched by name, each stored with its Slack id as it
 %% lands (or as unknown when Slack gave no clear answer); a repeat sends only the ones not stored, and none when its files are
-%% not known. "caller" is runtime.ts for a reply and operator-post.ts for hydra post: each result goes back to it.
+%% not known. A thread is known by its root, whichever of its messages the caller names: one read gives the root and the search's first
+%% page, so the store's key, the search, the post, the link and the files are the root's; a post stored under the ts it is named by (a root's)
+%% needs no read. A keyed DM reply_to naming a reply inside a thread is refused by check(root), before the store is asked.
+%% "caller" is runtime.ts for a reply and operator-post.ts for hydra post: each result goes back to it.
 
 sequenceDiagram
     participant s as session (reply tool)
@@ -27,28 +30,33 @@ sequenceDiagram
         ch->>caller: operatorPost
         Note over caller: declared app, --to a thread, checkUploads, link known
     end
-    caller->>once: keyedReply / postKeyed, with replyFiles (how its files are sent)
-    Note over once: two files with one name: refused, nothing posted. The same key waits for the one before it
-    once->>store: postedReply(key)
+    caller->>once: keyedReply / postKeyed, with replyFiles (how its files are sent) and check (the reply's refusal)
+    Note over once: two files with one name: refused, nothing posted. The same channel and key waits for the one before it
+    opt in a thread, and not stored under the ts it is named by
+        once->>li: api.replies from the start (botOnly, include_all_metadata): the root (thread_ts ?? ts) and the first page
+        Note over once: read failed (not in the channel: invite the bot) or not connected: refused, nothing posted
+    end
+    once->>caller: check(root): a DM reply_to naming a reply inside a thread is refused here, before the store
+    once->>store: postedReply(channel, root, key)
     alt stored, partial
         once-->>caller: refused: nothing posted again, no files sent, where its start is
     else stored
         once->>li: replyFiles: upload the files not stored with it (none when its files are not known)
         once->>store: addPostedFile (each, as Slack takes it, owner and 30 days kept)
         once-->>caller: reused: the first post's link, its files, and the files sent now
-    else not stored, in a thread: read it as the bot
-        once->>li: api.replies (botOnly, include_all_metadata, at most 5 pages)
+    else not stored, in a thread
+        once->>li: search that page for hydra_idem {key}, then the next ones (at most 5 pages)
         alt hydra_idem {key} found
             once->>store: recordPostedReply (completed, no files: its text and files not known)
             once-->>caller: reused, no files sent
-        else read failed (not in the channel: invite the bot), past 5 pages, or not connected
+        else a later page failed, or past 5 pages
             once-->>caller: refused, nothing posted
         else not found: post
-            once->>caller: post(landed)
-            caller->>li: postParts → first part with hydra_idem {key}
+            once->>caller: post(landed, root)
+            caller->>li: postParts into the root's thread, first part with hydra_idem {key}
             caller->>once: landed(ts)
             once->>store: recordPostedReply (partial, no files yet, 30 days)
-            Note over caller: the other parts. One that fails leaves it not complete, and no files are sent
+            Note over caller: the other parts. One that fails leaves it partial, and no files are sent
             once->>store: completePostedReply (status completed)
             once->>li: replyFiles: upload each file into the thread
             once->>store: addPostedFile (each, as Slack takes it, an unclear one as unknown)
@@ -57,4 +65,4 @@ sequenceDiagram
     else top-level (no thread): post as above, never searched for
         once->>caller: post(landed), then the files
     end
-    Note over cli: hydra post prints the post whenever its text is there. A failed file exits 2 (POST_FILES_FAILED)
+    Note over cli: hydra post prints the post whenever its text is there. A failed file exits 2 (POST_FILES_FAILED). An unknown file, or files_known or text_known false, is a note: exit 0
