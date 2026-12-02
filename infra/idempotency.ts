@@ -9,10 +9,17 @@ export type IdempotencyEntry = {
   status: 'pending' | 'spawned' | 'completed' | 'failed' | 'timed_out'
   createdAt: number
   expiresAt: number
+  /** A Slack reply sent with an `idempotency_key`: where its first message landed, so a repeat returns this instead of posting again. */
+  posted?: PostedReply
 }
+
+/** Where a keyed Slack reply's first message is: its channel, its thread when it was posted in one, its ts, and a link to it when the workspace's address is known. */
+export type PostedReply = { channel: string; threadTs?: string; ts: string; permalink?: string }
 
 const REGISTRY_PATH = join(STATE_DIR, 'idempotency.json')
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000
+/** How long a `reply`'s `idempotency_key` is remembered. */
+export const REPLY_IDEMPOTENCY_TTL_MS = 30 * 24 * 60 * 60 * 1000
 /** How long a `hydra deliver` key is remembered, unless the sender says (`--idempotency-ttl`). */
 export const DELIVER_IDEMPOTENCY_TTL_MS = 15 * 60 * 1000
 
@@ -68,6 +75,19 @@ export function registerIdempotency(key: string, sessionId: string, ttlMs?: numb
     expiresAt: now + (ttlMs ?? DEFAULT_TTL_MS),
   })
   persist()
+}
+
+/** A keyed reply landed: remembered for REPLY_IDEMPOTENCY_TTL_MS, as `completed`. */
+export function recordPostedReply(key: string, sessionId: string, posted: PostedReply): void {
+  const now = Date.now()
+  entries.set(key, { key, sessionId, status: 'completed', createdAt: now, expiresAt: now + REPLY_IDEMPOTENCY_TTL_MS, posted })
+  persist()
+}
+
+/** The reply a key already posted, while it is remembered. */
+export function postedReply(key: string): PostedReply | undefined {
+  prune()
+  return entries.get(key)?.posted
 }
 
 export function updateIdempotency(key: string, update: Partial<Pick<IdempotencyEntry, 'status' | 'sessionId'>>): void {

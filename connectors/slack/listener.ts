@@ -3,6 +3,7 @@ import { WebClient } from '@slack/web-api'
 import { SocketSupervisor, START_TIMEOUT_MS, type SocketEmitter } from '../../infra/socket-supervisor.js'
 import { catchUp, toEvent, BIND_SKEW_S, type CatchUpResult, type Page, type RawMessage, type SlackApi } from './catchup.js'
 import { downloadSlackFile, uploadSlackFiles, UPLOAD_TIMEOUT_MS, type Upload, type UploadResult } from './files.js'
+import { idemMetadata } from './reply-once.js'
 import { linkPreviewsOff } from '../../shared/link-previews.js'
 import { routedChannels, hearsDms, dmsDeclared, namedChannels, unresolvedPlaces, isDm, NOT_A_MEMBER, OPERATOR_TOKEN_REFUSED } from './places.js'
 import { type SlackReactionEvent, NO_DIRECTORY, SLACK_LIMITS, type DmOtherParty, type SlackDirectory, type ConversationConfig } from './conversation-types.js'
@@ -105,16 +106,16 @@ export const MEMBERSHIP_WAIT_MS = 5_000
 
 /** What the Slack SDK offers the listener, narrowed so the rest is testable without it. */
 /** `unfurl: false` posts without link previews (a place's `link_previews = false`, or `"single"` and 2+ links); absent, Slack's own default. */
-export type PostOptions = { unfurl?: false }
+export type PostOptions = { unfurl?: false; key?: string }
 
-/** The chat.postMessage arguments for one reply: the body `messageBody` picks (shared with the gateway), the thread when there is one, and unfurling off exactly when asked. */
+/** The chat.postMessage arguments for one reply: the body `messageBody` picks (shared with the gateway), the thread when there is one, unfurling off exactly when asked, and a keyed post's metadata. */
 export function postPayload(
   channel: string,
   threadTs: string | undefined,
   text: string,
   opts?: PostOptions,
-): { channel: string; thread_ts?: string; unfurl_links?: false; unfurl_media?: false } & ({ text: string } | { markdown_text: string }) {
-  return { channel, ...messageBody(text), ...(threadTs && { thread_ts: threadTs }), ...unfurlFields(opts?.unfurl === false) }
+): { channel: string; thread_ts?: string; unfurl_links?: false; unfurl_media?: false; metadata?: ReturnType<typeof idemMetadata> } & ({ text: string } | { markdown_text: string }) {
+  return { channel, ...messageBody(text), ...(threadTs && { thread_ts: threadTs }), ...unfurlFields(opts?.unfurl === false), ...(opts?.key && { metadata: idemMetadata(opts.key) }) }
 }
 
 export type SlackAppLike = {
@@ -408,11 +409,11 @@ export class SlackListener {
   get api(): SlackApi | null { return this.app?.api ?? null }
 
   /** A specialist's reply, into its conversation. Throws when Slack isn't connected. */
-  async post(channel: string, threadTs: string | undefined, text: string): Promise<string> {
+  async post(channel: string, threadTs: string | undefined, text: string, key?: string): Promise<string> {
     if (!this.app || !this.sup?.state.connected) throw new Error(`Slack is not connected${this.appSuffix()}; try again once it is (hydra health shows the slack connector)`)
     // The same predicate the gateway asks (shared/link-previews.ts), with this app's own view of hydra.toml and channel names.
     const unfurl = linkPreviewsOff('slack', [channel], { config: this.d.hydra(), slackName: id => this.directory.nameOf(id), app: this.id }, text) ? { unfurl: false as const } : undefined
-    return this.app.post(channel, threadTs, text, unfurl)
+    return this.app.post(channel, threadTs, text, unfurl || key ? { ...unfurl, ...(key && { key }) } : undefined)
   }
 
   /** A specialist's reply's files, into its conversation after its text. Throws when Slack isn't connected. */
@@ -1019,9 +1020,8 @@ export function boltApp(tokens: { app: string; bot: string; user?: string }): Sl
     edit: async (channel, ts, text, as) => { await writer(as).chat.update({ channel, ts, ...messageBody(text) }).catch(e => { throw explainSlackError(e) }) },
     remove: async (channel, ts, as) => { await writer(as).chat.delete({ channel, ts }).catch(e => { throw explainSlackError(e) }) },
     operatorUserId: () => {
-      if (!operator) return Promise.resolve(undefined)
       // Kept once known; a failed read is asked again next time.
-      return operatorId ??= operator.auth.test().then(r => r.user_id, e => { operatorId = undefined; throw explainSlackError(e) })
+      return operator ? operatorId ??= operator.auth.test().then(r => r.user_id, e => { operatorId = undefined; throw explainSlackError(e) }) : Promise.resolve(undefined)
     },
     react: async (channel, ts, name) => { await client.reactions.add({ token: tokens.bot, channel, timestamp: ts, name }) },
     post: async (channel, threadTs, text, opts) => {
@@ -1036,7 +1036,7 @@ export function boltApp(tokens: { app: string; bot: string; user?: string }): Sl
       return r.user?.profile?.display_name || r.user?.real_name || r.user?.name || undefined
     },
     api: {
-      history: async a => page(await client.conversations.history({ token: tokens.bot, channel: a.channel, oldest: a.oldest, limit: 200, ...(a.cursor && { cursor: a.cursor }) }).catch(e => { throw explainSlackError(e) })),
+      history: async a => page(await client.conversations.history({ token: tokens.bot, channel: a.channel, oldest: a.oldest, limit: 200, include_all_metadata: true, ...(a.cursor && { cursor: a.cursor }) }).catch(e => { throw explainSlackError(e) })),
       dms: async () => {
         const out: { channel: string; user?: string }[] = []
         let cursor: string | undefined
@@ -1059,7 +1059,7 @@ export function boltApp(tokens: { app: string; bot: string; user?: string }): Sl
         }
         return out
       } }),
-      replies: a => readReplies(token => client.conversations.replies({ token, channel: a.channel, ts: a.ts, oldest: a.oldest, inclusive: a.inclusive, limit: a.limit ?? 200, ...(a.cursor && { cursor: a.cursor }) })
+      replies: a => readReplies(token => client.conversations.replies({ token, channel: a.channel, ts: a.ts, oldest: a.oldest, inclusive: a.inclusive, limit: a.limit ?? 200, include_all_metadata: true, ...(a.cursor && { cursor: a.cursor }) })
         .then(page, e => { throw explainSlackError(e) }), a.botOnly ? { bot: tokens.bot } : tokens),
     },
   }

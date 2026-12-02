@@ -54,7 +54,7 @@ describe('the surface of a restricted session', () => {
   })
   test('reply is advertised without files', () => {
     const reply = getToolsForSession(restricted()).find(t => t.name === 'reply')! as { inputSchema: { properties: Record<string, unknown> } }
-    expect(Object.keys(reply.inputSchema.properties).sort()).toEqual(['chat_id', 'reply_to', 'text'])
+    expect(Object.keys(reply.inputSchema.properties).sort()).toEqual(['chat_id', 'idempotency_key', 'reply_to', 'text'])
   })
 })
 
