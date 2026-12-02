@@ -317,7 +317,7 @@ const RENAMED_ARGS: Readonly<Record<string, Readonly<Record<string, string>>>> =
 
 /**
  * `args` with each old argument name read as its current one (the current name wins when both are sent; a null current name counts as not sent, as parseToolCall counts it).
- * Pure; call before any check that reads an argument by name. `onRenamed` is told each old name that was sent, so the caller can log it and see when the row can go.
+ * Pure apart from `onRenamed`; call before any check that reads an argument by name. `onRenamed` is told each old name that was sent, so the caller can log it and see when the row can go.
  */
 export function currentArgNames(name: string, args: Record<string, unknown>, onRenamed?: (old: string) => void): Record<string, unknown> {
   const renamed = RENAMED_ARGS[name]

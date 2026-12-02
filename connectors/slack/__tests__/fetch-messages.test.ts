@@ -96,6 +96,17 @@ describe('fetch_messages on a Slack conversation reads it through the app that h
     expect(discord).toEqual([])
   })
 
+  test('an old argument name is logged with the tool and the caller, and a current one is not', async () => {
+    const quiet = process.stderr.write
+    const lines: string[] = []
+    process.stderr.write = ((l: string) => { lines.push(l); return true }) as typeof process.stderr.write
+    try {
+      await executeTool('fetch_messages', { channel: 'slack:C1:6.000001' }, 'crm-session')
+      await executeTool('fetch_messages', { chat_id: 'slack:C1:6.000001' }, 'crm-session')
+    } finally { process.stderr.write = quiet }
+    expect(lines.filter(l => l.includes('is an old name'))).toEqual(['daemon: fetch_messages: argument `channel` is an old name, sent by crm-session\n'])
+  })
+
   test('the older argument name `channel` is read as the chat id, before the ownership check', async () => {
     await executeTool('fetch_messages', { channel: 'slack:C1:6.000001' }, 'crm-session')
     expect(reads).toEqual([{ channel: 'C1', threadTs: '6.000001', limit: 20, app: 'default', asOperator: true }])
