@@ -85,6 +85,8 @@ export type SessionInfo = {
   debugLogPath?: string    // CC --debug-file output: internal diagnostics, written throughout session lifetime
   spawnPrompt?: string     // first-turn prompt, kept until the first turn is known to have run (pane-probe resends it after a login-expired first turn)
   channelNote?: string     // LaunchResult.channelNote: appended to the bridgeless warnings (orphan, resume-without-bridge)
+  // No bridge has registered for this launch and its one automatic resume is unspent (session-health.ts orphanRemedy). Set at birth (spawn.ts), cleared on first register or when spent; absent on older records.
+  resumeIfNoBridge?: true
   engine: ProviderId  // which backend runs this session
   adapter: EngineAdapter // runtime instance, not persisted — reattached on load
   codexThreadId?: string       // persisted codex thread ID for resume on daemon restart
@@ -324,6 +326,7 @@ export type SpawnOpts = {
   sessionType?: SessionType  // declared at spawn — its role in its thread (a restricted specialist is a thread_owner whose policy says `restricted`)
   kickoffHash?: string        // a fresh start's prompt is the specialist's kickoff: the hash stored with the conversation it begins (a resume or fork keeps its own, through carryOver)
   specialist?: string        // the specialist a caller names as the one this session acts for (a fill, a conversation's own session); its launch policy is decided from hydra.toml at birth (restricted.ts)
+  byNoBridgeResume?: true         // started by the health poll's automatic resume of a launch whose bridge never registered: gets no automatic resume of its own
   worktree?: string           // git repo subdirectory to create a worktree from (structural alternative to topic prefix)
   worktreeBranchSuffix?: string // appended to `wt/<name>` to avoid branch collisions between same-named builders
   preserveWorktree?: boolean  // recovery: reuse the dead session's on-disk worktree instead of destroying+recreating it (keeps unpushed work + lets --resume find the transcript)

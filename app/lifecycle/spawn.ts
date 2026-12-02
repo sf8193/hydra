@@ -3,6 +3,7 @@ import { existsSync } from 'fs'
 import { gateway, PLATFORM } from '../../infra/config.js'
 import { parseSpawnTopic, resolveSpawnLabel } from '../../infra/util.js'
 import { occupancy } from '../../sessions/session-reachability.js'
+import { transport } from '../../sessions/bridge-transport.js'
 import { RESTRICTED_PREAMBLE, startVerifying } from '../restricted.js'
 import { PolicyRefusal } from '../../shared/launch-policy.js'
 import { markDead, registry, threadRegistry } from '../../sessions/registry.js'
@@ -200,6 +201,9 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
       ...(launched.stderrLogPath ? { stderrLogPath: launched.stderrLogPath } : {}),
       ...(launched.debugLogPath ? { debugLogPath: launched.debugLogPath } : {}),
       ...(launched.channelNote ? { channelNote: launched.channelNote } : {}),
+      // One automatic resume if its bridge never registers (session-health.ts): only where a bridge is the channel, on a thread's own
+      // session (not a member that joined it), that is not itself that resume, and whose bridge has not already registered ahead of this record.
+      ...(adapter.channel === 'bridge' && !isJoin && !opts?.byNoBridgeResume && !transport.has(sessionId) && { resumeIfNoBridge: true as const }),
       ...(engineProfile(engine).losesFirstTurnToExpiredLogin ? { spawnPrompt: prompt } : {}),
       initiator: carry.initiator,
       sessionTokenHash: issued.hash,

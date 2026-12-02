@@ -81,6 +81,10 @@ export type ReviveRequest = {
   backoffKey?: string
   /** An operator asking by hand: not held back by the back-off (a failure still counts). */
   ignoreBackoff?: boolean
+  /** The health poll's automatic resume of a launch whose bridge never registered: the session it starts, on any tier, gets none of its own. */
+  byNoBridgeResume?: true
+  /** What a resumed conversation (tier 1, any engine) is told first, in place of the recovery default. */
+  resumeNotice?: string
 }
 
 /** Why a revive was refused for its worktree: `unavailable`, the folder could not be put back just now (its branch is still
@@ -196,7 +200,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   // another policy refused, in one place: doSpawnSession. A resume or fork that policy refuses fails there, and the cascade moves on
   // to the respawn tier, which is a new birth.
   const acting = req.specialist !== undefined ? { specialist: req.specialist } : {}
-  const origin = { ...(req.initiator && { initiator: req.initiator }), ...(req.trigger && { trigger: req.trigger }) }
+  const origin = { ...(req.initiator && { initiator: req.initiator }), ...(req.trigger && { trigger: req.trigger }), ...(req.byNoBridgeResume && { byNoBridgeResume: req.byNoBridgeResume }) }
 
   // Hold the worktree branch's base name for the whole cascade, so a concurrent spawn can't pick it (freed when
   // the dead record is replaced) and `branch -D` the branch this revive preserves. The branch's BASE name is the
@@ -240,7 +244,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
       codexHomeName: entry?.codexHomeName ?? dead?.codexHomeName,
       sessionId: entry?.sessionId,
     })
-    const prefix = req.promptPrefix ?? RECOVERY_REVERIFY_GUARD
+    const prefix = req.resumeNotice ?? req.promptPrefix ?? RECOVERY_REVERIFY_GUARD
     // The `respawn` command hands the dead session's bucket down (a template or a flag on the topic wins); a revive keeps it.
     const shared = { engine, ...(req.respawnOnly ? { inheritedLabel: label } : { label }), ...(carriedOut && { carryOver: carriedOut }), ...keep, ...named, ...acting, ...origin }
     const common = { model, ...shared }
@@ -254,7 +258,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
       if (r?.kind === 'await-bridge') {
         result = await recoveryDeps.tryResume({
           topic: thread.topic, threadId: thread.threadId, claudeSessionId: r.resumeFrom, threadUrl: thread.threadUrl, model, label,
-          ...(req.reuseName && { reuseName: lastTmuxName }), ...named, ...acting,
+          ...(req.reuseName && { reuseName: lastTmuxName }), ...named, ...acting, ...(req.byNoBridgeResume && { byNoBridgeResume: req.byNoBridgeResume }), ...(req.resumeNotice && { notice: req.resumeNotice }),
           ...(worktree && { worktree, preserveWorktree: true }), ...(carriedOut && { carryOver: carriedOut }),
         })
       } else if (r && 'resumeSession' in r) {

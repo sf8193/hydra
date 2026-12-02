@@ -16,6 +16,7 @@ flowchart TD
 
   subgraph B["(b) back into an existing thread"]
     CH["chat resume / respawn"] --> HELD{"threadLockHeld?"}
+    AUTO["health poll: orphan whose launch never had a bridge,<br/>idle (resumeIfNoBridge, once; byNoBridgeResume)"] -- "lock free?" --> TL
     HELD -- yes --> BUSYMSG["'already in progress'"]
     HELD -- no --> TL["withThreadLock(targetKeyForThread)"]
     TL --> CO{"occupancy"}

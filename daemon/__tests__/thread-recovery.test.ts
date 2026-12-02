@@ -15,6 +15,7 @@ import { gateway } from '../../infra/config.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
 import { pollSessionsOnce } from '../../app/session-health.js'
+import { reviveThread } from '../../app/recovery.js'
 import { _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
 import { getWatchesBySession, listWatches, unwatchPr } from '../../connectors/github/pr-watch.js'
 import { seedPrWatch } from './test-harness.js'
@@ -224,6 +225,43 @@ describe('resume tier matrix — Claude', () => {
     expect(logged()).toContain(TIER1_FAIL)
     expect(logged()).toContain(TIER2_FAIL)
     expect(respawnArgs()[4]).toEqual({ engine: 'claude', label: 'build', carryOver: expect.any(Object) })
+  })
+})
+
+// The health poll's automatic resume of a launch whose bridge never registered runs reviveThread, as `resume` does. Every launch it
+// starts, on any tier, is marked so it gets no automatic resume of its own (no loop), and a resumed conversation is told first what
+// its notice says. A resume by hand carries neither (the matrix above pins its exact arguments).
+describe('an automatic resume marks the launch it starts, on every tier, and tells a resumed conversation its notice', () => {
+  const auto = { byNoBridgeResume: true as const, resumeNotice: 'NOTICE' }
+  const revive = () => reviveThread({ thread: threadRegistry.get(THREAD)!, ...auto })
+
+  test('tier 1: tryResume, with the notice in place of the restart notice', async () => {
+    seedHistory({ claudeSessionId: 'C-1' }, { engine: 'claude' })
+    await revive()
+    expect(fns()).toEqual(['tryResume'])
+    expect(calls[0].args[0]).toMatchObject({ byNoBridgeResume: true, notice: 'NOTICE' })
+  })
+
+  test('tier 2: fork', async () => {
+    resumeOutcome = 'null'
+    seedHistory({ claudeSessionId: 'C-1' })
+    await revive()
+    expect(fns()).toEqual(['tryResume', 'spawn:fork'])
+    expect(opts(0).byNoBridgeResume).toBe(true)
+  })
+
+  test('tier 3: respawn', async () => {
+    seedHistory({})
+    await revive()
+    expect(fns()).toEqual(['tryRespawn'])
+    expect(respawnArgs()[4].byNoBridgeResume).toBe(true)
+  })
+
+  test('tier 1 on an engine that resumes at launch (omp): the notice is its prompt', async () => {
+    seedHistory({ engine: 'omp' })
+    await revive()
+    expect(fns()).toEqual(['spawn:resume'])
+    expect(opts(0)).toMatchObject({ byNoBridgeResume: true, promptPrefix: 'NOTICE' })
   })
 })
 

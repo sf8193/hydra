@@ -310,6 +310,8 @@ function handleBridgeMessage(conn: BridgeConn, raw: string): void {
       // Only a registration that was accepted may declare: a refused newcomer must not narrow the session it was refused for.
       noteDeclaredRestrictions(sessionId, msg)
       transport.set(sessionId, conn)
+      // Its bridge came up once: a later loss is the disconnect handler's, never the health poll's automatic resume.
+      if (info?.resumeIfNoBridge) { delete info.resumeIfNoBridge; registry.persist() }
       const tools = advertiseTools(sessionId)
       transport.sendToBridge(conn, {
         type: 'registered',

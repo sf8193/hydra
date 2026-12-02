@@ -876,6 +876,10 @@
     ],
     [
       "app_lifecycle_spawn",
+      "sessions_bridge-transport"
+    ],
+    [
+      "app_lifecycle_spawn",
       "sessions_registry"
     ],
     [
@@ -1381,6 +1385,10 @@
     [
       "app_session-health",
       "app_auto-handoff"
+    ],
+    [
+      "app_session-health",
+      "app_recovery"
     ],
     [
       "app_auto-handoff",

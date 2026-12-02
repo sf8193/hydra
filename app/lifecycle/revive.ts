@@ -57,6 +57,9 @@ export async function tryResume(dead: {
   preserveWorktree?: boolean
   /** What the resumed session keeps off the one it continues, whose record may already be gone (an orphan torn down). */
   carryOver?: SpawnOpts['carryOver']
+  byNoBridgeResume?: SpawnOpts['byNoBridgeResume']
+  /** What the resumed session is told when its bridge registers. Default: it was recovered after a restart. */
+  notice?: string
 }): Promise<(SpawnResult & { bridgeOrphan?: boolean }) | null> {
   if (!dead.claudeSessionId) return null
   try {
@@ -71,6 +74,7 @@ export async function tryResume(dead: {
       preserveWorktree: dead.preserveWorktree,
       reuseWorktree: dead.preserveWorktree ? dead.worktree : undefined,
       ...(dead.carryOver && { carryOver: dead.carryOver }),
+      ...(dead.byNoBridgeResume && { byNoBridgeResume: dead.byNoBridgeResume }),
     })
 
     // Queue the recovery notification before checking bridge health — sendOrQueue
@@ -79,7 +83,7 @@ export async function tryResume(dead: {
     // was recovered.
     transport.sendOrQueue(result.sessionId, {
       type: 'notification',
-      content: `[system] You were recovered automatically after a system restart with full conversation context. ${RECOVERY_REVERIFY_GUARD}`,
+      content: dead.notice ?? `[system] You were recovered automatically after a system restart with full conversation context. ${RECOVERY_REVERIFY_GUARD}`,
       meta: { chat_id: dead.threadId, message_id: '', user: 'system', user_id: 'system', ts: new Date().toISOString() },
     })
 

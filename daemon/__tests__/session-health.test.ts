@@ -10,7 +10,10 @@ import { engines } from '../../sessions/engine-instances.js'
 import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach } from 'bun:test'
 import { rmSync, writeFileSync, mkdirSync } from 'fs'
 import { join } from 'path'
-import { pollSessionsOnce } from '../../app/session-health.js'
+import { NO_BRIDGE_RESUME_NOTICE, NO_BRIDGE_RESUME_WAIT_MS, noBridgeResumeIO, orphanRemedy, pollSessionsOnce } from '../../app/session-health.js'
+import type { ReviveOutcome, ReviveRequest } from '../../app/recovery.js'
+import { targetKeyForThread, withThreadLock } from '../../sessions/specialists.js'
+import { clearBackoff, recordFailure } from '../../infra/recovery-backoff.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
@@ -399,6 +402,210 @@ describe('orphan detection', () => {
 
     pollSessionsOnce(NOW)
     expect(to(guest, '⚠️')).toHaveLength(0)
+  })
+})
+
+describe('the automatic resume of a launch whose bridge never registered', () => {
+  let revived: ReviveRequest[] = []
+  let outcome: ReviveOutcome
+  let working = false
+  let persists = 0
+  const origIO = { ...noBridgeResumeIO }
+  let origPersist: any
+  // The resume runs async under the thread lock: let it, the notice and the announcement finish.
+  const settle = () => new Promise(r => setTimeout(r, 10))
+
+  beforeEach(() => {
+    revived = []; persists = 0; working = false
+    outcome = { ok: true, method: 'resumed', lastTmuxName: 'x', result: { name: 'resumed-name', sessionId: 's-resumed', threadId: 'x' } as any }
+    noBridgeResumeIO.revive = async req => { revived.push(req); return outcome }
+    noBridgeResumeIO.working = () => working
+    origPersist = registry.persist
+    ;(registry as any).persist = () => { persists++ }
+  })
+  afterEach(() => {
+    Object.assign(noBridgeResumeIO, origIO)
+    ;(registry as any).persist = origPersist
+    for (const id of seededSessions) { const t = registry.get(id)?.threadId; if (t && registry.getByThread(t) === id) registry.deleteThread(t) }
+  })
+
+  /** A seeded session that is its thread's own, as a spawn leaves it. */
+  const owning = (extra: Partial<SessionInfo> & { ageMs: number }) => {
+    const info = seed(extra)
+    registry.setThread(info.threadId, info.sessionId)
+    tmux.alive(info.tmuxName)
+    return info
+  }
+  const neverConnected = (extra: Partial<SessionInfo> = {}) => owning({ ageMs: OLD, claudeSessionId: 'known', resumeIfNoBridge: true, ...extra })
+
+  test('idle: resumed once through reviveThread, after a notice that says why, and the outcome answers the notice; no ⚠️', async () => {
+    const info = neverConnected()
+    pollSessionsOnce(NOW)
+    await settle()
+
+    expect(revived).toHaveLength(1)
+    expect(revived[0]).toMatchObject({ orphan: { info }, backoffKey: info.threadId, byNoBridgeResume: true, resumeNotice: NO_BRIDGE_RESUME_NOTICE })
+    expect(revived[0].ignoreBackoff).toBeUndefined()
+    expect(to(info, '⏯️')[0].text).toBe(`⏯️ **${info.tmuxName}** started, but its bridge never connected, so it could not see or answer this thread. Resuming it automatically; if its bridge still does not connect, this thread will be told.`)
+    expect(to(info, '`resumed-name` resumed — full context restored')).toHaveLength(1)
+    expect(to(info, '⚠️')).toHaveLength(0)
+    expect(stderr.join('')).toContain(`daemon: orphan ${info.tmuxName}: its bridge never registered`)
+    // Spent before it runs, and on disk: a daemon restart does not try it again.
+    expect(info.resumeIfNoBridge).toBeUndefined()
+    expect(persists).toBe(1)
+  })
+
+  test('mid-turn: neither resumed nor alerted, and the resume stays unspent; the first idle poll resumes it', async () => {
+    const info = neverConnected()
+    working = true
+    pollSessionsOnce(NOW)
+    await settle()
+    expect(revived).toHaveLength(0)
+    expect(to(info, '⏯️')).toHaveLength(0)
+    expect(to(info, '⚠️')).toHaveLength(0)
+    expect(info.resumeIfNoBridge).toBe(true)
+    expect(stderr.join('')).toContain('mid-turn')
+
+    working = false
+    pollSessionsOnce(NOW + 5 * 60_000)
+    await settle()
+    expect(revived).toHaveLength(1)
+    expect(to(info, '⚠️')).toHaveLength(0)
+  })
+
+  test('still mid-turn past the wait: ⚠️ as today, never killed mid-turn', async () => {
+    const info = neverConnected({ createdAt: NOW - NO_BRIDGE_RESUME_WAIT_MS - 1 } as any)
+    working = true
+    pollSessionsOnce(NOW)
+    await settle()
+    expect(revived).toHaveLength(0)
+    expect(to(info, '⚠️')).toHaveLength(1)
+  })
+
+  test('a recovery of the thread already running: nothing posted, nothing spent; a later poll resumes it', async () => {
+    const info = neverConnected()
+    let release!: () => void
+    const held = withThreadLock(info.threadId, () => new Promise<void>(r => { release = r }))
+    pollSessionsOnce(NOW)
+    await settle()
+    expect(revived).toHaveLength(0)
+    expect(sent.filter(m => m.threadId === info.threadId)).toHaveLength(0)
+    expect(info.resumeIfNoBridge).toBe(true)
+
+    release(); await held; await settle()
+    expect(revived).toHaveLength(0)   // it did not queue behind the lock: it left the resume to a later poll
+    pollSessionsOnce(NOW + 1000)
+    await settle()
+    expect(revived).toHaveLength(1)
+  })
+
+  test('its bridge registers before the lock is taken: nothing posted, nothing revived', async () => {
+    const info = neverConnected()
+    let release!: () => void
+    // A lock taken after the poll's check queues the resume behind it, as a person's resume would.
+    const gate = new Promise<void>(r => { release = r })
+    pollSessionsOnce(NOW)
+    void withThreadLock(info.threadId, () => gate)
+    transport.bridges.set(info.sessionId, {} as any)
+    delete info.resumeIfNoBridge   // what the register handler does
+    release()
+    await settle()
+    expect(revived).toHaveLength(0)
+    expect(sent.filter(m => m.threadId === info.threadId)).toHaveLength(0)
+  })
+
+  test("backing off (a recent revive of the thread failed): nothing posted, nothing spent", async () => {
+    const info = neverConnected()
+    recordFailure(targetKeyForThread(info.threadId), 'earlier failure')
+    try {
+      pollSessionsOnce(NOW)
+      await settle()
+      expect(revived).toHaveLength(0)
+      expect(sent.filter(m => m.threadId === info.threadId)).toHaveLength(0)
+      expect(info.resumeIfNoBridge).toBe(true)
+    } finally { clearBackoff(targetKeyForThread(info.threadId)) }
+  })
+
+  test('still orphaned at the next poll (the revive failed before its teardown): the failure answers the notice, then ⚠️; no second resume', async () => {
+    outcome = { ok: false, reason: 'all recovery methods failed', lastTmuxName: 'x' }
+    const info = neverConnected()
+    pollSessionsOnce(NOW)
+    await settle()
+    expect(to(info, 'all recovery methods failed')).toHaveLength(1)
+    pollSessionsOnce(NOW + 1000)
+    await settle()
+
+    expect(revived).toHaveLength(1)
+    expect(to(info, '⚠️')).toHaveLength(1)
+  })
+
+  test('a second orphan episode after it (its bridge came, then went) is alerted, not resumed again', async () => {
+    const info = neverConnected()
+    pollSessionsOnce(NOW)
+    await settle()
+    transport.bridges.set(info.sessionId, {} as any)
+    pollSessionsOnce(NOW + 1000)
+    transport.bridges.delete(info.sessionId)
+    pollSessionsOnce(NOW + 2000)
+    await settle()
+
+    expect(revived).toHaveLength(1)
+    expect(to(info, '⚠️')).toHaveLength(1)
+  })
+
+  test("the automatic resume's own launch (born without the flag) that also never gets a bridge is alerted, as today", async () => {
+    const relaunch = owning({ ageMs: OLD, claudeSessionId: 'known' })
+    pollSessionsOnce(NOW)
+    await settle()
+    expect(revived).toHaveLength(0)
+    expect(to(relaunch, '⚠️')).toHaveLength(1)
+  })
+
+  test("a session that is not its thread's own (a member that joined it) is alerted: the resume acts on the owner", async () => {
+    const member = seed({ ageMs: OLD, claudeSessionId: 'known', resumeIfNoBridge: true })
+    tmux.alive(member.tmuxName)
+    pollSessionsOnce(NOW)
+    await settle()
+    expect(revived).toHaveLength(0)
+    expect(to(member, '⚠️')).toHaveLength(1)
+  })
+
+  test('nothing to resume (no id, none discovered): ⚠️ as today, and no resume', async () => {
+    const info = owning({ ageMs: OLD, resumeIfNoBridge: true })
+    pollSessionsOnce(NOW)
+    await settle()
+    expect(revived).toHaveLength(0)
+    expect(to(info, '⚠️')).toHaveLength(1)
+    expect(to(info, '⏯️')).toHaveLength(0)
+  })
+
+  test('an id the poll discovers on the same pass is resumable', async () => {
+    const info = owning({ ageMs: OLD, resumeIfNoBridge: true })
+    tmux.pid(info.tmuxName, PID); tmux.seedClaudeSession(PID, SID)
+    pollSessionsOnce(NOW)
+    await settle()
+    expect(info.claudeSessionId).toBe(SID)
+    expect(revived).toHaveLength(1)
+  })
+
+  test('a session still inside its grace window is left to boot', async () => {
+    const info = owning({ ageMs: 1000, claudeSessionId: 'known', resumeIfNoBridge: true })
+    pollSessionsOnce(NOW)
+    await settle()
+    expect(revived).toHaveLength(0)
+    expect(info.resumeIfNoBridge).toBe(true)
+  })
+
+  test('orphanRemedy: resume when idle, wait mid-turn up to the cap, else alert', () => {
+    const resume = { kind: 'await-bridge' as const, resumeFrom: 'c' }
+    const at = (o: Partial<{ ownsThread: boolean; waitedMs: number; working: boolean }> = {}) =>
+      ({ ownsThread: o.ownsThread ?? true, waitedMs: o.waitedMs ?? 0, working: () => o.working ?? false })
+    expect(orphanRemedy({ resumeIfNoBridge: true }, { resume }, at())).toBe('resume')
+    expect(orphanRemedy({ resumeIfNoBridge: true }, { resume }, at({ working: true }))).toBe('wait')
+    expect(orphanRemedy({ resumeIfNoBridge: true }, { resume }, at({ working: true, waitedMs: NO_BRIDGE_RESUME_WAIT_MS }))).toBe('alert')
+    expect(orphanRemedy({ resumeIfNoBridge: true }, { resume: null }, at())).toBe('alert')
+    expect(orphanRemedy({}, { resume }, at())).toBe('alert')
+    expect(orphanRemedy({ resumeIfNoBridge: true }, { resume }, at({ ownsThread: false }))).toBe('alert')
   })
 })
 

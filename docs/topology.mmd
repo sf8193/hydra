@@ -201,6 +201,7 @@ graph TD
   app_session-lifecycle --> app_lifecycle_revive
   app_lifecycle_spawn --> infra_config
   app_lifecycle_spawn --> infra_util
+  app_lifecycle_spawn --> sessions_bridge-transport
   app_lifecycle_spawn --> sessions_registry
   app_lifecycle_spawn --> sessions_phase-budget
   app_lifecycle_spawn --> sessions_idle-limit
@@ -328,6 +329,7 @@ graph TD
   app_session-health --> sessions_anchor-state
   app_session-health --> sessions_access
   app_session-health --> app_auto-handoff
+  app_session-health --> app_recovery
   app_auto-handoff --> sessions_registry
   app_auto-handoff --> sessions_tool-surface
   app_auto-handoff --> infra_config

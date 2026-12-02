@@ -9,6 +9,7 @@ import { notifyParentOfEnd } from '../parent-notice.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 import { COUNT_EMOJI, emojiOf, emojiOfName } from '../../sessions/anchor-state.js'
 import { debouncedRefreshListDisplay } from './status.js'
+import { announceResume, type RecoveryAnchor } from '../revive-announce.js'
 import { fallbackDescription, formatDuration, reportError, safeSend } from '../../infra/util.js'
 import { hasFreeze, paneScreenshot, tmuxHasSession, tmuxSync } from '../../infra/tmux.js'
 import { destroyThread } from '../destroy.js'
@@ -216,38 +217,10 @@ export async function handleForksIntercept(msg: InboundMessage): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// Recovery announcement helper — shared by all resume tiers
-// ---------------------------------------------------------------------------
-
-async function announceRecovery(
-  msg: RecoveryAnchor,
-  result: { name: string },
-  thread: { respawnCount: number; threadId?: string },
-  method: string,
-  emoji: string,
-  lastTmuxName: string,
-): Promise<void> {
-  const e = emojiOfName(result.name)
-  const count = thread.respawnCount
-  const countLabel = count > 0 ? ` ${COUNT_EMOJI[Math.min(count - 1, COUNT_EMOJI.length - 1)]}` : ''
-  const [sentId] = await safeSend(msg.channelId, `${emoji} ${e} \`${result.name}\` ${method}${countLabel}.\nView in any terminal: \`tmux attach -t ${result.name}\``, { replyTo: msg.id })
-  if (count > 0 && sentId) void gateway.react(msg.channelId, sentId, '🧟').catch(() => {})
-  const mainBridge = transport.get('main')
-  if (mainBridge) {
-    transport.sendToBridge(mainBridge, {
-      type: 'notification',
-      content: `[system] ${emoji} ${e} \`${result.name}\` ${method} in thread (was ${lastTmuxName})`,
-      meta: { chat_id: msg.channelId, message_id: msg.id, user: 'system', user_id: 'system', ts: new Date().toISOString() },
-    })
-  }
-  debouncedRefreshListDisplay()
-}
-
-// ---------------------------------------------------------------------------
 // Resume / Respawn
 // ---------------------------------------------------------------------------
 
-export type RecoveryAnchor = Pick<InboundMessage, 'id' | 'channelId' | 'isThread' | 'effectiveThreadId'>
+export type { RecoveryAnchor }
 
 // A person asking by hand is not held back by the target's back-off, and a success clears it.
 const byHand = (threadId: string) => ({ backoffKey: targetKeyForThread(threadId), ignoreBackoff: true })
@@ -316,22 +289,7 @@ async function resumeThread(msg: RecoveryAnchor, claudeSessionIdArg?: string): P
   void gateway.react(msg.channelId, msg.id, '⏯️').catch(() => {})
 
   const outcome = await reviveThread({ thread, entry, orphan, ...byHand(threadId) })
-  if (outcome.ok) {
-    const { result } = outcome
-    const note = result.bridgeOrphan ? registry.get(result.sessionId)?.channelNote : undefined
-    const [method, emoji] = outcome.method === 'resumed'
-      ? [result.bridgeOrphan
-        ? `resumed — context restored, but bridge not yet connected (may need a moment)${note ? `. ${note}` : ''}`
-        : 'resumed — full context restored', '⏯️']
-      : outcome.method === 'forked'
-        ? ['resumed (forked from dead session — transcript preserved)', '⏯️']
-        : ['respawned (resume unavailable — reading thread history)', '🔁']
-    await announceRecovery(msg, result, thread, method, emoji, outcome.lastTmuxName)
-  } else if (outcome.busy) {
-    await safeSend(msg.channelId, `⏳ A resume of this session is already in progress.`, { replyTo: msg.id })
-  } else {
-    await reportError(msg.channelId, msg.id, 'resume', outcome.worktree ? outcome.reason : 'all recovery methods failed')
-  }
+  await announceResume(msg, outcome, thread)
 }
 
 export async function handleRespawnIntercept(msg: InboundMessage, topic?: string, templateName?: string, selection?: { model: string; engine: ProviderId }): Promise<void> {
