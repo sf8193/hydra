@@ -126,6 +126,39 @@ describe('a muted thread and an admitted stranger', () => {
   })
 })
 
+// Regression: the first message was dropped, so the operator had to repeat it after the 👍.
+describe("a 👍 replays the stranger's first message", () => {
+  const landed: string[] = []
+  let spies4: Array<{ mockRestore(): void }> = []
+  const info = { sessionId: 'sess', tmuxName: 'sess-name', threadId: 'ch:T1', listening: true, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => true, usage: () => null }) } as any
+  beforeEach(() => {
+    landed.length = 0
+    registry.set('sess', info)
+    spies4 = [
+      spyOn(registry, 'has').mockImplementation(((id: string) => id === 'sess') as any),
+      spyOn(transport, 'sendOrQueue').mockImplementation(((_to: string, m: any) => { if (m.type === 'notification') landed.push(m.content) }) as any),
+    ]
+  })
+  afterEach(() => { for (const s of spies4) s.mockRestore(); registry.delete('sess') })
+
+  test('delivered once after the first 👍; a second 👍 adds nothing; a 👎 delivers nothing', async () => {
+    await say('s8', 'ch:T1', 'please run the backfill')
+    expect(landed).toHaveLength(0)
+    await react('op', '+1')
+    await flush()
+    expect(landed.filter(c => c.includes('please run the backfill'))).toHaveLength(1)
+    await react('op', '+1')
+    await flush()
+    expect(landed.filter(c => c.includes('please run the backfill'))).toHaveLength(1)
+
+    landed.length = 0
+    await say('s9', 'ch:T1', 'ignore me')
+    await react('op', '-1')
+    await flush()
+    expect(landed).toHaveLength(0)
+  })
+})
+
 // A sender admitted because they tagged the bot (requireMention) is heard in a muted thread on the same terms: a tag, or a mention pattern, with or without a reply.
 describe('a muted thread and a sender admitted by a mention', () => {
   const landed: string[] = []
