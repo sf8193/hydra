@@ -7,6 +7,13 @@
 import type { SessionInfo, SpawnOpts } from '../sessions/registry.js'
 import type { LaunchPolicy, RestrictedPolicy } from '../shared/launch-policy.js'
 import type { EngineName } from '../shared/engines/index.js'
+/**
+ * The last turn ended on the engine's auth failure (its login expired). `didWork`: a tool ran in that turn before it
+ * failed, so running its prompt again could repeat work. `messageId`: the channel message the turn answered, when it
+ * was one; null for a typed or scheduled prompt. `id` names this failure (its transcript entry), so a later one is told apart.
+ */
+export type LoginFailedTurn = { id: string; didWork: boolean; messageId: string | null }
+
 export type BlockingKind = 'plan_mode' | 'login_required' | 'resume_prompt' | 'usage_limit' | 'unknown_dialog'
 
 export type LoginStage = 'expiring' | 'login-blocked' | 'oauth_url' | 'success'
@@ -249,6 +256,8 @@ export interface EngineAdapter {
 
   // Probe — detect and resolve blocking TUI states
   detectBlockingState(info: SessionInfo, tailText: string): BlockingState | null
+  /** The session's last turn ended on the engine's auth failure (its login expired), from the engine's own record. Absent: the engine cannot say. */
+  loginFailedTurn?(info: SessionInfo): LoginFailedTurn | null
 
   // Native continuation of a gone session. Pure: spawns nothing; respawn is the
   // neutral last tier. resume.kind says how a resume is confirmed, so callers

@@ -6,7 +6,7 @@
 import type { ConversationForensics } from './conversation-forensics.js'
 import type { TurnOutcome } from './engine-adapter.js'
 import { liveStateOf, type ClaudeLiveStatus } from './claude-status.js'
-import type { LiveState } from './engine-adapter.js'
+import type { LiveState, LoginFailedTurn } from './engine-adapter.js'
 
 // The two transcript sources a turn outcome reads — injected so tests can fake them.
 export type TranscriptSources = {
@@ -73,5 +73,78 @@ export function claudeTurnOutcome(info: TurnInfo, sinceMs: number, src: Transcri
       return !!f() && answerFrom(f(), sinceMs) !== null && settledAfterConsume(f()!)
     },
     answer: () => answerFrom(f(), sinceMs),
+  }
+}
+
+// ---------------------------------------------------------------------------
+// A turn that failed on login
+// ---------------------------------------------------------------------------
+
+export type { LoginFailedTurn }
+
+type Entry = {
+  type?: string; isSidechain?: boolean; uuid?: string; timestamp?: string
+  isApiErrorMessage?: boolean; error?: string
+  message?: { content?: unknown }
+}
+
+const blocks = (e: Entry): Array<{ type?: string; text?: unknown }> =>
+  Array.isArray(e.message?.content) ? e.message!.content as Array<{ type?: string; text?: unknown }> : []
+
+// A prompt: a user entry that is not a tool result (a channel message, a typed line, a scheduled prompt).
+function promptText(e: Entry): string | null {
+  if (e.type !== 'user') return null
+  const c = e.message?.content
+  if (typeof c === 'string') return c
+  const bs = blocks(e)
+  if (!bs.length || bs.some(b => b.type === 'tool_result')) return null
+  return bs.map(b => typeof b.text === 'string' ? b.text : '').join('\n')
+}
+
+// Claude writes the failure as a synthetic assistant entry: isApiErrorMessage, error "authentication_failed"
+// (its text is the screen's "Login reached its time limit · Please run /login").
+const isLoginFailure = (e: Entry) => e.type === 'assistant' && e.isApiErrorMessage === true && e.error === 'authentication_failed'
+
+/**
+ * From a transcript's lines, oldest first: the login failure that the session's last assistant entry is, or null when it
+ * is anything else. A prompt after the failure does not clear it: until something answers, the session has not moved
+ * on (a new prompt under an expired login fails the same way).
+ */
+export function loginFailedTurn(lines: readonly string[]): LoginFailedTurn | null {
+  return scanLoginFailure(lines).turn
+}
+
+// `complete` is false when the lines start too late to show the last assistant entry or the failed turn's prompt.
+function scanLoginFailure(lines: readonly string[]): { turn: LoginFailedTurn | null; complete: boolean } {
+  const entries: Entry[] = []
+  for (const l of lines) { try { const e = JSON.parse(l) as Entry; if (e && !e.isSidechain) entries.push(e) } catch {} }
+  let i = entries.length - 1
+  while (i >= 0 && entries[i].type !== 'assistant') i--
+  if (i < 0) return { turn: null, complete: false }
+  if (!isLoginFailure(entries[i])) return { turn: null, complete: true }
+  const failure = entries[i]
+  let didWork = false
+  let prompt: string | null = null
+  for (let j = i - 1; j >= 0 && prompt === null; j--) {
+    const e = entries[j]
+    if (e.type === 'assistant' && blocks(e).some(b => b.type === 'tool_use')) didWork = true
+    prompt = promptText(e)
+  }
+  const messageId = prompt?.match(/^<channel [^>]*\bmessage_id="([^"]+)"/m)?.[1] ?? null
+  return { turn: { id: failure.uuid ?? failure.timestamp ?? '', didWork, messageId }, complete: prompt !== null }
+}
+
+// Most transcripts end well inside the first read; a long turn of tool output doubles it, up to the cap.
+const LOGIN_TAIL_BYTES = 64 * 1024
+const LOGIN_TAIL_MAX_BYTES = 4 * 1024 * 1024
+
+/** The transcript's last-turn login failure; null when there is none or the file cannot be read. */
+export function readLoginFailedTurn(transcriptPath: string, readTail: (path: string, bytes: number) => string | null): LoginFailedTurn | null {
+  for (let bytes = LOGIN_TAIL_BYTES; ; bytes *= 2) {
+    const text = readTail(transcriptPath, bytes)
+    if (text === null) return null
+    const { turn, complete } = scanLoginFailure(text.split('\n'))
+    // A read shorter than asked for is the whole file: nothing further back to find.
+    if (complete || Buffer.byteLength(text) < bytes || bytes >= LOGIN_TAIL_MAX_BYTES) return turn
   }
 }

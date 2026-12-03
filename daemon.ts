@@ -54,9 +54,10 @@ import { startHydraConfig, stopHydraConfig, retryHydraConfigAlert, currentHydraC
 import { jobsFromSchedules } from './shared/schedules.js'
 import { schedulesAreSource } from './infra/schedule-source.js'
 import { readDaemonState } from './infra/job-files.js'
-import { pollActivityOnce } from './app/reply-guard.js'
+import { pollActivityOnce, notePendingReply, clearPendingReply } from './app/reply-guard.js'
 import { flushAllHeld } from './app/typed-delivery.js'
-import { probeAllSessions, mainStuckCause, confirmedStuckState } from './app/pane-probe.js'
+import { probeAllSessions, mainStuckCause, confirmedStuckState, paneProbeSeams } from './app/pane-probe.js'
+import { bindProbeSeams, bindReplyGuard } from './app/login-outage.js'
 import { safeSend } from './infra/util.js'
 import { startSessionHealthPoll } from './app/session-health.js'
 
@@ -326,7 +327,9 @@ export async function boot(): Promise<void> {
   }), 20_000)
 
   // Pane probe: detect CC sessions stuck on interactive prompts (plan mode, login).
-  // Lower cadence than reply guard — these stalls are minutes-scale.
+  // Lower cadence than reply guard — these stalls are minutes-scale. The login outage acts through its panes.
+  bindProbeSeams(paneProbeSeams)
+  bindReplyGuard({ notePendingReply, clearPendingReply })
   setInterval(() => timed('pane-probe', () => { probeAllSessions().catch(err => process.stderr.write(`daemon: pane-probe error: ${err}\n`)) }), 60_000)
 
   // Jobs clock: runs jobs.toml's jobs, or once migrate has moved them, hydra.toml's [schedules], as detached attempts and

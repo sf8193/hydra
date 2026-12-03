@@ -40,6 +40,15 @@ export function readRange(path: string, from: number, length: number): Buffer {
   } finally { closeSync(fd) }
 }
 
+/** The last `bytes` of a file as text (the whole file when smaller), or null when it cannot be read. The first line may be partial. */
+export function readTail(path: string, bytes: number): string | null {
+  try {
+    const size = statSync(path).size
+    const from = Math.max(0, size - bytes)
+    return readRange(path, from, size - from).toString('utf8')
+  } catch { return null }
+}
+
 // The latest model turn's context: its input plus both cache counters (output is not in the next prompt), and the model that
 // served it. Skips synthetic (`<...>` model) and sidechain lines. The tail read doubles until it finds one or has read the whole
 // file, so a turn line of any length is found: null means the transcript has no model turn, never "too long to read".

@@ -35,6 +35,7 @@ import { notePendingReply } from './reply-guard.js'
 import { deliverUserMessage } from './typed-delivery.js'
 import { replyContextMeta, resolveReplyContext } from '../shared/reply-context.js'
 import { getThreadIntercept } from './pane-probe.js'
+import { takeLoginWord } from './login-outage.js'
 import { reportError, safeSend } from '../infra/util.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
@@ -280,13 +281,10 @@ export function bindRouter(): void {
       // Pane-probe intercept for non-thread messages (byte plan-mode posts to root channel)
       if (!msg.isThread) {
         const intercept = getThreadIntercept(msg.channelId)
-        if (intercept) {
-          const lower = msg.content.trim().toLowerCase()
-          if (intercept.kind === 'plan_mode' && (lower === 'approve' || lower === 'reject')) {
-            void intercept.handler(msg.content, msg.channelId, msg.id)
-            return
-          }
-        }
+        const lower = msg.content.trim().toLowerCase()
+        if (intercept?.kind === 'plan_mode' && (lower === 'approve' || lower === 'reject')) { void intercept.handler(msg.content, msg.channelId, msg.id); return }
+        // "login" in main answers an open login alert: hydra renews the login for every session.
+        if (takeLoginWord(msg.channelId, msg.content, emoji => { void gateway.react(msg.channelId, msg.id, emoji).catch(() => {}) })) return
       }
 
       // "spawn codex: topic" / "spawn codex gpt-5.5: topic" — codex engine with optional model

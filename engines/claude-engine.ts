@@ -20,8 +20,8 @@ import type { BridgeTransport } from '../sessions/bridge-transport.js'
 import { parseContextFooter, safeSend, type ContextFooter } from '../infra/util.js'
 import { tmuxCreateSession, tmuxHasSession, tmuxSessionState, tmuxSync, tmuxTimedOut, tmuxWindowActivity } from '../infra/tmux.js'
 import { claudeConfigDir, contextWindowOf, isKnownModel } from '../shared/constants.js'
-import { projectDirName, projectsRoot, transcriptContext, transcriptPathFor } from '../infra/usage.js'
-import { claudeTurnOutcome } from './claude-transcript.js'
+import { projectDirName, projectsRoot, readTail, transcriptContext, transcriptPathFor } from '../infra/usage.js'
+import { claudeTurnOutcome, readLoginFailedTurn, type LoginFailedTurn } from './claude-transcript.js'
 import { readClaudeStatus } from './claude-status.js'
 import { defaultTurnSources } from './codex-observation.js'
 import { CLAUDE_CONFIG, SOCK_PATH, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR } from '../infra/config.js'
@@ -617,8 +617,21 @@ export class ClaudeEngine implements EngineAdapter {
     Bun.spawn(['tmux', 'send-keys', '-t', info.tmuxName, 'Escape'], { stdio: ['pipe', 'pipe', 'pipe'] })
   }
 
-  detectBlockingState(_info: ClaudeSubject, tailText: string): BlockingState | null {
-    return detectBlockingStateFn(tailText)
+  // The transcript says whether the last turn failed on login; the pane's wording answers only when it cannot be read.
+  detectBlockingState(info: ClaudeSubject, tailText: string): BlockingState | null {
+    const path = this.transcriptOf(info)
+    return detectBlockingStateFn(tailText, { turnFailedOnLogin: path ? !!readLoginFailedTurn(path, readTail) : null })
+  }
+
+  loginFailedTurn(info: ClaudeSubject): LoginFailedTurn | null {
+    const path = this.transcriptOf(info)
+    return path ? readLoginFailedTurn(path, readTail) : null
+  }
+
+  // The status file's transcript id follows /clear; the registry's is the fallback (as claudeTurnOutcome reads it).
+  private transcriptOf(info: ClaudeSubject): string | undefined {
+    const id = readClaudeStatus(info.tmuxName)?.sessionId ?? info.claudeSessionId
+    return id ? transcriptPathFor(id) : undefined
   }
 
   async reconnect(_info: SessionInfo): Promise<boolean> {

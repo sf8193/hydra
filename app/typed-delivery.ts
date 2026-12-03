@@ -17,6 +17,7 @@ import { typedDeliveryUserIds, typedDeliveryMode, typedDeliveryHoldMaxMs, PLATFO
 import { occupancy } from '../sessions/session-reachability.js'
 import { deliverable, type Occupancy } from '../sessions/occupancy.js'
 import { pasteTypedInput } from './pane-probe.js'
+import { noteDelivered } from './login-outage.js'
 import { isSessionWorkingAsync } from '../sessions/session-activity.js'
 import { registry } from '../sessions/registry.js'
 import { on } from '../infra/event-bus.js'
@@ -149,6 +150,7 @@ export async function deliverUserMessage(
   meta: Record<string, string>,
   channel: () => void,
 ): Promise<DeliveryOutcome> {
+  noteDelivered(sessionId, { content, meta })   // kept so a turn lost to an expired login can be delivered again
   const info = deps.getSession(sessionId)
   const mode = typedDeliveryMode()
   const trusted = !!meta.user_id && typedDeliveryUserIds().has(meta.user_id)
