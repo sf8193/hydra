@@ -33,6 +33,22 @@ export const MARKDOWN_TOTAL_CHARS = 12000
 /** What an image block shows. */
 export const IMAGE_TYPES = ['.png', '.jpg', '.jpeg', '.gif'] as const
 
+/**
+ * The notification's fallback: the text as written when it fits, else its start, cut by code points (an emoji is never split), with its links
+ * as their words so the cut keeps what they say. Slack reads it as mrkdwn, so the cut never leaves one of Slack's tags (`<@…>`, `<#…>`, `<!…>`, a link)
+ * open: an open tag and what follows it go, or Slack stores the rest escaped. A `<` in prose is not a tag, and stays.
+ */
+export function fallbackText(text: string): string {
+  if (Array.from(text).length <= FALLBACK_CHARS) return text
+  const url = String.raw`(?:https?|mailto):(?:[^()\s|>]|\([^()\s]*\))*`
+  const plain = text.replace(new RegExp(`<${url}\\|([^>]+)>`, 'g'), '$1').replace(new RegExp(`<(${url})>`, 'g'), '$1').replace(new RegExp(`(?<!!)\\[([^\\]]+)\\]\\(${url}\\)`, 'g'), '$1')
+  const cps = Array.from(plain)
+  if (cps.length <= FALLBACK_CHARS) return plain
+  const cut = cps.slice(0, FALLBACK_CHARS - 1).join('')
+  const open = cut.search(/<(?=[@#!]|https?:|mailto:|$)[^>]*$/)
+  return `${open >= 0 ? cut.slice(0, open).trimEnd() : cut}…`
+}
+
 /** The Slack metadata of a keyed post. */
 export const idemMetadata = (key: string) => ({ event_type: IDEM_EVENT, event_payload: { key } })
 
@@ -179,7 +195,7 @@ export async function postOnce(slack: OnceSlack, p: OncePost, allowed: () => boo
     }
     if (!allowed()) throw refuse('the conversation is no longer yours to answer')
     const message: OneMessage = {
-      text: Array.from(p.text).length > FALLBACK_CHARS ? `${Array.from(p.text).slice(0, FALLBACK_CHARS - 1).join('')}…` : p.text,
+      text: fallbackText(p.text),
       blocks: [...parts.map(text => ({ type: 'markdown' as const, text })), ...pictures],
       metadata: idemMetadata(p.key),
     }
