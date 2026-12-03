@@ -67,6 +67,13 @@ export const isRestrictedSession = (sessionId: string): boolean => {
   return isRestricted(registry.get(sessionId))
 }
 
+/**
+ * The mark hydra puts on a message sent by a live session to another: set here from hydra's own session list, never from message text.
+ * A restricted session is never marked or marked to, since hydra quotes and cuts what goes into or out of one (sends-to.ts).
+ */
+export const validatedMeta = (senderId: string | undefined, recipientId: string): { validated?: 'true' } =>
+  senderId && !isRestrictedSession(senderId) && !isRestrictedSession(recipientId) ? { validated: 'true' } : {}
+
 /** Whether this session's record says its writes are confined (`can_only_write_to`), or its bridge declared it: it holds CONFINED_TOOLS and nothing a capability would add. */
 export const isWriteConfinedSession = (sessionId: string): boolean => sessionId !== 'main' && (declaredConfined.has(sessionId) || !!registry.get(sessionId)?.policy?.canOnlyWriteTo)
 

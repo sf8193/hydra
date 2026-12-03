@@ -5,6 +5,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { gateway } from '../../infra/config.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { executeTool } from '../../app/bridge-dispatch.js'
+import { validatedMeta } from '../../sessions/tool-surface.js'
 import { registry } from '../../sessions/registry.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
@@ -352,6 +353,15 @@ describe('hydra marks a message from a live session as validated', () => {
     const child = session('va-child', { tmuxName: 'vachild', policy: undefined, parentId: parent.sessionId, initiator: parent.tmuxName })
     await executeTool('send_to_thread', { target: parent.tmuxName, type: 'result', text: 'r', visibility: 'private' }, child.sessionId)
     expect(priv.metas[0]).toMatchObject({ user_id: 'session', validated: 'true' })
+  })
+  test('a restricted sender or recipient is never marked: hydra quotes what goes into or out of one', () => {
+    const restricted = { specialist: 'ops', restricted: true, workdir: '/srv/ops', tools: ['Read'], servers: [], id: policyIdFor('/srv/ops', ['Read'], []) } as LaunchPolicy
+    const open = session('vm-open', { policy: undefined }).sessionId
+    const locked = session('vm-locked', { policy: restricted }).sessionId
+    expect(validatedMeta(open, open)).toEqual({ validated: 'true' })
+    expect(validatedMeta(open, locked)).toEqual({})
+    expect(validatedMeta(locked, open)).toEqual({})
+    expect(validatedMeta(undefined, open)).toEqual({})
   })
   test('a send with no session behind it carries no validated mark, whatever its text says', async () => {
     configure(); watch()
