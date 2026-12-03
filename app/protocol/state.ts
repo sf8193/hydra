@@ -52,6 +52,17 @@ export type ProtocolRun = StatusLineState & {
   // completion, to label the CompletionEvent — the phase itself can't say it,
   // since a completed run has already moved on to a terminal phase.
   _enteredFallback?: boolean
+  // What a prelude hands the roles spawned after it: the latest prelude
+  // advance's attachment when its phase declares one, else its post
+  // (ProtocolSpec.preludes). A revision replaces it.
+  preludeBrief?: string
+  // The operator's replies while the run awaited them, oldest first: their
+  // own words, which reach the roles spawned after the prelude.
+  operatorReplies?: string[]
+  // The operator's words that arrived while an advance was posting, taken once it returns.
+  heldOperatorWords?: Array<{ said: string; ack?: (emoji: string) => void }>
+  // Set once beginRun has started the run proper; a second call is a no-op.
+  _begun?: boolean
   _healthMonitor?: ReturnType<typeof setInterval>
   _nudged?: boolean
   _escalated?: boolean

@@ -158,6 +158,22 @@ export function listModifierKeys(): string[] {
   return [...registry.keys(), ...localLenses().flatMap(l => [l.name, ...l.aliases])]
 }
 
+/**
+ * Pick the `+name` modifiers out of a command's topic. Names come from the live
+ * registry (and local lenses), so a modifier registered anywhere is one the
+ * router can parse. A colon right after the modifiers (`review +op: topic`) is
+ * punctuation, not topic.
+ */
+export function extractModifiers(topic: string): { modifiers: string[]; topic?: string } {
+  const modKeys = listModifierKeys()
+  if (modKeys.length === 0) return { modifiers: [], topic }
+  // Case-insensitive, as modifiersLast is; a colon right after a modifier goes with it (`x +op: y` → `x y`).
+  const modRe = new RegExp(`\\+(${modKeys.map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b:?`, 'gi')
+  const modifiers = [...topic.matchAll(modRe)].map(m => m[1].toLowerCase())
+  if (modifiers.length === 0) return { modifiers, topic }
+  return { modifiers, topic: topic.replace(modRe, '').replace(/\s{2,}/g, ' ').trim().replace(/^:\s*/, '') || undefined }
+}
+
 // Split resolved modifiers into the run params their flags set and the
 // modifiers that survive into the run. Flags are consumed here so a protocol
 // run never carries one: `+subagent` means "start in subagent review", not "add
@@ -304,3 +320,25 @@ register({
   aliases: ['np'],
   param: 'noPonytail',
 })
+
+// `review +owner-prompted` — before any critic exists, the owner posts what it
+// understood the operator to want and the prompt the critic will start from;
+// the operator has a short window to correct it (review.ts, owner_prompts).
+register({
+  type: 'flag',
+  name: 'owner-prompted',
+  aliases: ['op'],
+  param: 'ownerPrompted',
+})
+
+/**
+ * `review +op +s: 3 opus: topic` reads as `review 3 opus: topic +op +s`: the
+ * known modifiers right after the command move to its end, so a round count
+ * and a model after them parse as they do without them.
+ */
+export function modifiersLast(content: string): string {
+  const keys = listModifierKeys().map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+  if (!keys) return content
+  const m = content.match(new RegExp(`^(\\/?review(?:_v2)?)\\s+((?:\\+(?:${keys})\\b\\s*)+):?\\s*([\\s\\S]*)$`, 'i'))
+  return m ? `${m[1]} ${m[3]} ${m[2].trim()}` : content
+}

@@ -1,11 +1,11 @@
 import { describe, test, expect, spyOn } from 'bun:test'
 import { PERMISSION_REPLY_RE, gateway } from '../../infra/config.js'
 import { renderContextLink } from '../../infra/artifacts.js'
-import { listModifierKeys } from '../../protocols/modifiers.js'
+import { extractModifiers, modifiersLast } from '../../protocols/modifiers.js'
 import {
   SPAWN_RE, SPAWN_WT_RE, KILL_RE, LIST_RE, RESTART_RE, HEALTH_RE, RECONNECT_RE, COMMANDS_RE,
   THREAD_KILL_RE, DESTROY_RE, USAGE_RE, LISTEN_RE, PAUSE_RE, FORK_RE, FORKS_RE, REVIEW_RE, BUILD_RE, misplacedModelHint,
-  KEYS_RE, resolveTmuxKey, ENGINE_ALIAS_FORMS,
+  KEYS_RE, resolveTmuxKey, ENGINE_ALIAS_FORMS, isProtocolProse,
 } from '../../app/command-patterns.js'
 import { fetchSlackThreadSummary, warmContextLink, extractContextLinks } from '../../app/context-links.js'
 
@@ -316,18 +316,31 @@ describe('review command', () => {
   test('review without slash', () => {
     expect('review'.match(REVIEW_RE)).not.toBeNull()
   })
-})
 
-// The router builds its `+name` matcher from the live registry, so a modifier
-// registered anywhere is a modifier the router can parse. Mirrors the
-// construction in router.ts; the key list is the real one.
-function extractModifiers(topic: string): { modifiers: string[]; topic?: string } {
-  const modKeys = listModifierKeys()
-  const modRe = new RegExp(`\\+(${modKeys.map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b`, 'g')
-  const modifiers = [...topic.matchAll(modRe)].map(m => m[1])
-  if (modifiers.length === 0) return { modifiers, topic }
-  return { modifiers, topic: topic.replace(modRe, '').replace(/\s{2,}/g, ' ').trim() || undefined }
-}
+  test('a +modifier followed by a colon is not read as a model alias', () => {
+    for (const text of ['review +owner-prompted: tighten the parser', 'review +op: tighten the parser']) {
+      const m = text.match(REVIEW_RE)!
+      expect(m[1]).toBeUndefined()
+      expect(m[3]).toBeUndefined()
+      expect(extractModifiers(m[4]!)).toEqual({ modifiers: [text.includes('+op') ? 'op' : 'owner-prompted'], topic: 'tighten the parser' })
+    }
+    // A model alias still parses before or after the count, with the flag after it.
+    const m = 'review opus: 2 +op: the parser'.match(REVIEW_RE)!
+    expect(m[1]).toBe('opus')
+    expect(m[2]).toBe('2')
+    expect(extractModifiers(m[4]!)).toEqual({ modifiers: ['op'], topic: 'the parser' })
+  })
+
+  test('modifiers right after the command leave a count and a model to parse as without them', () => {
+    const m = modifiersLast('review +op: 3 opus: the parser').match(REVIEW_RE)!
+    expect([m[2], m[3]]).toEqual(['3', 'opus'])
+    expect(extractModifiers(m[4]!)).toEqual({ modifiers: ['op'], topic: 'the parser' })
+    expect(modifiersLast('review +op +s opus: the parser').match(REVIEW_RE)![1]).toBe('opus')
+    // Only known modifiers move; anything else is left as typed.
+    expect(modifiersLast('review +bogus: 3 the parser')).toBe('review +bogus: 3 the parser')
+    expect(modifiersLast('review the parser +op')).toBe('review the parser +op')
+  })
+})
 
 describe('review modifier extraction', () => {
   test('+subagent and its alias are picked out of the topic', () => {

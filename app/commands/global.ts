@@ -284,7 +284,7 @@ export async function handleCommandsIntercept(msg: InboundMessage): Promise<void
     '**Multi-agent** (thread):',
     '• 🔨 `build [N] [model:] [task]` — implement + review cycle',
     '• ⚔️ `review [N] [model:] [+mods] [topic]` — verdict-driven review, up to N rounds (default/max 20)',
-    '   ↳ private lenses are automatic (including `/ponytail review`); force: `+readability`/`+r` · `+security`/`+s` · `+ponytail`; opt out: `+no-ponytail`/`+np` · `+no-lenses`/`+nl`; `+subagent` skips the critic · `+no-fallback` cancels on critic death',
+    '   ↳ private lenses are automatic (including `/ponytail review`); force: `+readability`/`+r` · `+security`/`+s` · `+ponytail`; opt out: `+no-ponytail`/`+np` · `+no-lenses`/`+nl`; `+subagent` skips the critic · `+no-fallback` cancels on critic death · `+owner-prompted`/`+op` the owner first posts its reading, with the reviewer\'s prompt attached (reply to change it, `approve`, `cancel`, or it starts in 5 min)',
     '• 🔬 `spike [topic]` — single-agent deep investigation (checkpoints → decide done → report)',
     '• 🚫 `kill build` / `kill review` / `kill spike`',
     '',

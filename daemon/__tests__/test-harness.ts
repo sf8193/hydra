@@ -1,4 +1,5 @@
 import { jest } from 'bun:test'
+import { readFileSync } from 'fs'
 import { onRunReply, onRunAdvance, onRunDisconnect, onRunReconnect, onRunExtend, protocolEvents, cancelRun, startProtocolRun, __test } from '../../app/protocol-runner.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { gateway } from '../../infra/config.js'
@@ -48,6 +49,8 @@ export class TestHarness {
   private msgCounter = 0
 
   readonly threadMessages: Array<{ text: string; opts?: Record<string, unknown> }> = []
+  /** Files attached to thread posts, read while sending (a sender may remove them after). */
+  readonly attachedFiles: Array<{ name: string; content: string }> = []
   readonly completionEvents: CompletionEvent[] = []
   readonly killedSessions: string[] = []
   private lifecycleOverridden = false
@@ -71,6 +74,7 @@ export class TestHarness {
     const harness = this
     ;(gateway as any).send = async (_channelId: string, text: string, sendOpts?: Record<string, unknown>) => {
       harness.threadMessages.push({ text, opts: sendOpts })
+      for (const f of (sendOpts?.files as string[] | undefined) ?? []) harness.attachedFiles.push({ name: f.split('/').pop()!, content: readFileSync(f, 'utf8') })
       return { id: `msg-${++harness.msgCounter}` }
     }
     ;(gateway as any).delete = async () => {}
@@ -218,7 +222,8 @@ export class TestHarness {
   get isTerminated(): boolean { return !runs.has(this.run.id) }
 
   sessionId(role: string): string {
-    const sid = this.sessionIds.get(role)
+    // A role spawned after start (a prelude's hand-off) is found on the run.
+    const sid = this.sessionIds.get(role) ?? this._run?.participants.get(role)
     if (!sid) throw new Error(`unknown role: ${role}`)
     return sid
   }

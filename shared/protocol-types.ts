@@ -16,6 +16,10 @@ export type RunState = {
   readonly statusHistory: string[]
   /** Set once a participant loss moves the run onto its declared fallback path. */
   _enteredFallback?: boolean
+  /** What the run's prelude hands the roles spawned after it: its attachment, else its post (ProtocolSpec.preludes). */
+  preludeBrief?: string
+  /** The operator's replies while the run awaited them, oldest first. */
+  operatorReplies?: string[]
 }
 
 export type BehaviorContext = {
