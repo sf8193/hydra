@@ -37,10 +37,10 @@ describe('what a failed read leaves of what is known', () => {
 
   test('an error with nothing known is "unknown": the app is not counted, and the operator is told once, naming the app and the scopes', async () => {
     const t = make()
-    t.answers.b.C1 = new Error('missing_scope: the token needs groups:read')
+    t.answers.b.C1 = new Error('An API error occurred: missing_scope (the token needs groups:read)')
     await t.apps.ensure('C1', 'a')
     await t.apps.ensure('C2', 'a')
-    t.answers.b.C2 = new Error('missing_scope: the token needs groups:read')
+    t.answers.b.C2 = new Error('An API error occurred: missing_scope (the token needs groups:read)')
     expect(t.apps.heardBy('C1', 'a')).toEqual(['a'])
     expect(t.alerts).toHaveLength(1)
     expect(t.alerts[0]).toContain('which channels b is in')
@@ -166,7 +166,7 @@ describe('the owning app of a message', () => {
 describe('which apps have never been read: the ones a tag may still reach', () => {
   test('an app whose membership cannot be read is unread, and is not counted in heardBy', async () => {
     const t = make()
-    t.answers.b.C1 = new Error('missing_scope: the token needs groups:read')
+    t.answers.b.C1 = new Error('An API error occurred: missing_scope (the token needs groups:read)')
     await t.apps.ensure('C1', 'a', ['b'])
     expect(t.apps.unread('C1', ['b'])).toEqual(['b'])
     expect(t.apps.heardBy('C1', 'a')).toEqual(['a'])
@@ -196,24 +196,24 @@ describe('which apps have never been read: the ones a tag may still reach', () =
 describe('why a membership read failed', () => {
   test('the kind of channel comes from the scope Slack names; with none named, no kind is claimed', async () => {
     const t = make()
-    t.answers.b.C1 = new Error('missing_scope: the token needs groups:read and has chat:write')
+    t.answers.b.C1 = new Error('An API error occurred: missing_scope (the token needs groups:read and has chat:write)')
     t.answers.b.C2 = new Error('ratelimited')
     await t.apps.ensure('C1', 'a')
-    expect(t.apps.probeError('b')).toBe('private channel: missing_scope: the token needs groups:read and has chat:write')
+    expect(t.apps.probeError('b')).toBe('private channel: An API error occurred: missing_scope (the token needs groups:read and has chat:write)')
     await t.apps.ensure('C2', 'a')
-    expect(t.apps.probeError('b')).toBe('private channel: missing_scope: the token needs groups:read and has chat:write; ratelimited')
+    expect(t.apps.probeError('b')).toBe('private channel: An API error occurred: missing_scope (the token needs groups:read and has chat:write); ratelimited')
     expect(t.apps.probeError('a')).toBeUndefined()
   })
 
   test('a read of the channel that works clears its own failure and no other', async () => {
     const t = make()
-    t.answers.b.C1 = new Error('missing_scope: the token needs groups:read')
-    t.answers.b.C2 = new Error('missing_scope: the token needs channels:read')
+    t.answers.b.C1 = new Error('An API error occurred: missing_scope (the token needs groups:read)')
+    t.answers.b.C2 = new Error('An API error occurred: missing_scope (the token needs channels:read)')
     await t.apps.ensure('C1', 'a')
     await t.apps.ensure('C2', 'a')
     t.answers.b.C1 = true
     t.tick(NOT_MEMBER_TTL_MS + PROBE_RETRY_MS + 1)
     await t.apps.ensure('C1', 'a')
-    expect(t.apps.probeError('b')).toBe('public channel: missing_scope: the token needs channels:read')
+    expect(t.apps.probeError('b')).toBe('public channel: An API error occurred: missing_scope (the token needs channels:read)')
   })
 })

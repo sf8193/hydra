@@ -27,6 +27,7 @@ class FakeWeb {
 mock.module('@slack/bolt', () => ({ ...bolt, App: FakeApp }))
 mock.module('@slack/web-api', () => ({ ...web, WebClient: FakeWeb }))
 const { boltApp } = await import('../listener.js')
+const { outcomeUnknown } = await import('../outcome.js')
 
 const TOKENS = { app: 'xapp-1', bot: 'xoxb-BOT', user: 'xoxp-OPERATOR' }
 
@@ -78,8 +79,16 @@ describe('the real client writes with the token of whoever wrote the message', (
   test('a missing scope is said with the scope Slack named', async () => {
     refusals['xoxp-OPERATOR:chat.update'] = { error: 'missing_scope', needed: 'chat:write', provided: 'channels:history,im:read' }
     const a = boltApp(TOKENS)
-    await expect(a.edit!('C1', '6.000001', 'x', 'operator')).rejects.toThrow('missing_scope: the token needs chat:write and has channels:history,im:read')
+    await expect(a.edit!('C1', '6.000001', 'x', 'operator')).rejects.toThrow('An API error occurred: missing_scope (the token needs chat:write and has channels:history,im:read)')
     delete refusals['xoxp-OPERATOR:chat.update']
+  })
+
+  test('a post refused for a missing scope comes out of the real client as a refusal, never as an unknown outcome', async () => {
+    refusals['xoxb-BOT:chat.postMessage'] = { error: 'missing_scope', needed: 'chat:write', provided: 'channels:history' }
+    const err = await boltApp(TOKENS).post('C1', '5.000001', 'hi').then(() => new Error('posted'), (e: Error) => e)
+    delete refusals['xoxb-BOT:chat.postMessage']
+    expect(err.message).toBe('An API error occurred: missing_scope (the token needs chat:write and has channels:history)')
+    expect(outcomeUnknown(err.message)).toBe(false)
   })
 })
 
