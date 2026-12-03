@@ -71,8 +71,6 @@ export type ReviveRequest = {
    *  where their transcript was made, and a kept worktree wins. */
   cwd?: string
   promptPrefix?: string
-  /** On the resume tier, keep the dead session's name (boot recovery). */
-  reuseName?: boolean
   initiator?: string
   trigger?: string
   /** The specialist the revived session acts for (its id): its scope decides whether the old conversation may be resumed. Absent: the dead session's, else the one whose thread this is. */
@@ -218,7 +216,9 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
 
   if (revived) {
     if (kickoffChanged && !req.newThreadIn && revived.method === 'respawned') await safeSend(revived.result.threadId, kickoffRestartNotice(specialistId!))
-    if (dead) repointChildren(dead, revived.result.sessionId)
+    // A kill deleted the record; the history entry still names the session whose children these are.
+    const old = dead ?? (entry && { sessionId: entry.sessionId, tmuxName: entry.tmuxName, createdAt: entry.startedAt })
+    if (old) repointChildren(old, revived.result.sessionId)
     if (req.backoffKey) clearBackoff(req.backoffKey)
     return revived
   }
@@ -254,7 +254,8 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
       if (r?.kind === 'await-bridge') {
         result = await recoveryDeps.tryResume({
           topic: thread.topic, threadId: thread.threadId, claudeSessionId: r.resumeFrom, threadUrl: thread.threadUrl, model, label,
-          ...(req.reuseName && { reuseName: lastTmuxName }), ...named, ...acting,
+          // The same session continuing keeps its name when nothing else holds it.
+          reuseName: lastTmuxName, ...named, ...acting,
           ...(worktree && { worktree, preserveWorktree: true }), ...(carriedOut && { carryOver: carriedOut }),
         })
       } else if (r && 'resumeSession' in r) {
@@ -447,7 +448,7 @@ async function recoverOne(dead: { sessionId?: string; thread: ThreadMetadata; cl
   const deadInfo = (dead.sessionId ? registry.get(dead.sessionId) : undefined)
     ?? registry.get(registry.getByThread(thread.threadId) ?? '')
   const outcome = await reviveThread({
-    thread, dead: deadInfo, model, promptPrefix: dead.promptPrefix ?? RECOVERY_REVERIFY_GUARD, reuseName: true,
+    thread, dead: deadInfo, model, promptPrefix: dead.promptPrefix ?? RECOVERY_REVERIFY_GUARD,
     backoffKey: targetKeyForThread(thread.threadId), ignoreBackoff: true,
   })
   if (!outcome.ok && outcome.worktree === 'gone' && deadInfo) {

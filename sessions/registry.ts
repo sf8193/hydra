@@ -489,7 +489,7 @@ export class SessionRegistry {
    * name, kept unless something other than the record it replaces holds it. `specialists`: the declared specialist ids, never handed
    * out (a specialist's session claims its own name). Only when every catalog name is held is the name `session-<hex>`.
    */
-  pickSessionName(reuse?: { name: string; replacing: string }, lastUsed: ReadonlyMap<string, number> = new Map(), specialists: Iterable<string> = []): string {
+  pickSessionName(reuse?: { name: string; replacing?: string }, lastUsed: ReadonlyMap<string, number> = new Map(), specialists: Iterable<string> = []): string {
     const used = this.usedNames(reuse?.replacing, reuse?.name)
     for (const id of specialists) used.add(id)
     if (reuse && !used.has(reuse.name)) return reuse.name

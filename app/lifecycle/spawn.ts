@@ -82,7 +82,7 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
   const replacing = opts?.existingThreadId ? registry.getByThread(opts.existingThreadId) : undefined
   const tmuxName = opts?.handedOffFrom ?? (opts?.name
     ? registry.claimSessionName(opts.name, replacing, s => occupancy(s) === 'dead')
-    : registry.pickSessionName(opts?.reuseName && replacing ? { name: opts.reuseName, replacing } : undefined, threadRegistry.lastUsedByName(), listSpecialists().map(([id]) => id)))
+    : registry.pickSessionName(opts?.reuseName ? { name: opts.reuseName, replacing } : undefined, threadRegistry.lastUsedByName(), listSpecialists().map(([id]) => id)))
   // NOTE: the freshly-picked name is intentionally NOT held in registry.reservedNames.
   // The pick→registry.set window is short (recoverOne resolves slow worktree ops up front,
   // so nothing lengthy runs here) and shorter than the recovery wave's STAGGER, so same-wave

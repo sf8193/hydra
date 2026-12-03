@@ -225,9 +225,9 @@ describe('every launch shape is restricted', () => {
     expect(restrictedInput(launches[0])).toEqual(RESTRICTED)
   })
 
-  test('boot recovery (a dead record, nobody naming the specialist, the name reused): restricted from the record', async () => {
+  test('boot recovery (a dead record, nobody naming the specialist): restricted from the record', async () => {
     seedDead({ policy: opsPolicy(), tmuxName: 'ops' })
-    const r = await revive({ reuseName: true })
+    const r = await revive()
     expect(r).toMatchObject({ ok: true, method: 'resumed' })
     expect(restrictedInput(launches[0])).toEqual(RESTRICTED)
   })
@@ -398,7 +398,7 @@ describe('a kickoff change starts fresh', () => {
     ran({ policy: undefined })
     setSpecialistThread('ops', THREAD)
     try {
-      expect(await reviveThread({ thread: threadRegistry.get(THREAD)!, reuseName: true })).toMatchObject({ ok: true, method: 'respawned' })
+      expect(await reviveThread({ thread: threadRegistry.get(THREAD)! })).toMatchObject({ ok: true, method: 'respawned' })
       resumedNothing()
       expect(launches[0].prompt).toContain(NEW)
     } finally { rmSync(join(STATE_DIR, 'specialist-threads.json'), { force: true }); _reloadSpecialists() }
@@ -696,7 +696,7 @@ describe('a launch path that passes nothing for a specialist session: restricted
       ['reviveThread with the fork tier reached (resume fails)', async () => { failResume = true; return revive() }],
       ['the `respawn` command (respawnOnly)', () => revive({ respawnOnly: true })],
       ['a respawn into a new thread (the thread is gone)', () => revive({ newThreadIn: PARENT })],
-      ['boot recovery (the name reused)', () => revive({ reuseName: true })],
+      ['boot recovery', () => revive()],
       ['the `resume` command (a named history entry)', () => revive({ entry: threadRegistry.get(THREAD)!.sessionHistory[0] })],
       ['deliver --revive to the thread id', () => toThread(THREAD, 'hi', { initiator: 'x' }, true)],
     ]

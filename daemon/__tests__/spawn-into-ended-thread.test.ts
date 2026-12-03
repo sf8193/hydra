@@ -198,6 +198,15 @@ describe('hydra\'s own starts in a thread continue it', () => {
     expect(r.threadId).toBe(KID_T)
     expect(lastEntry(KID_T).hydraMade).toBe(true)
   })
+  test('a revive keeps its old name after a kill left no record, unless a live session holds it', async () => {
+    threadRegistry.threads.set(KID_T, { threadId: KID_T, topic: 't', respawnCount: 0, createdAt: 1, lastActive: 1, totalMessages: 0, sessionHistory: [] })
+    const kept = await doSpawnSession('t', undefined, undefined, { existingThreadId: KID_T, reuseName: 'kid' })
+    expect(registry.get(kept.sessionId)!.tmuxName).toBe('kid')
+    registry.delete(kept.sessionId); registry.deleteThread(KID_T)
+    live('kid', STR_T)
+    const other = await doSpawnSession('t', undefined, undefined, { existingThreadId: KID_T, reuseName: 'kid' })
+    expect(registry.get(other.sessionId)!.tmuxName).not.toBe('kid')
+  })
   test('...and a start that continues a session main spawned in keeps its false', async () => {
     endedChild(PM_T)
     const into = await spawnInto(undefined)
