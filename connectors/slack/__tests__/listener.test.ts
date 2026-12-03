@@ -8,6 +8,7 @@ import { type SlackReactionEvent } from '../conversation-types.js'
 import { alsoHeard, hydra as load, hydra, oneListener, view, BASE } from './slack-config.js'
 import { EMPTY_CONFIG } from '../../../config/load.js'
 import { mustParsePlace, type HydraConfig } from '../../../config/types.js'
+import { outcomeUnknown } from '../outcome.js'
 import { SlackListener, DM_LIST_BACKOFF_MS, postPayload, DOWN_ALERT_AFTER_MS, implicitScopeOptions, scopesNeeded, type ToldScopes, CATCH_UP_STALE_AFTER_MS, EVENTS_OFF_AFTER_PASSES, explainSlackError, readReplies, READ_MAX_PAGES, type SlackAppLike, type RawEvent } from '../listener.js'
 import type { SlackApi, RawMessage } from '../catchup.js'
 import type { SocketEmitter } from '../../../infra/socket-supervisor.js'
@@ -216,10 +217,10 @@ describe('diagnosing a refused token', () => {
   })
 
   test('a refusal a retry cannot fix is alerted once, at once, with what to do; a good pass re-arms it', async () => {
-    const t = setup({ historyError: 'missing_scope: the token needs groups:history and has chat:write' })
+    const t = setup({ historyError: 'An API error occurred: missing_scope (the token needs groups:history and has chat:write)' })
     await t.listener.start()
     expect(t.alerts).toHaveLength(1)
-    expect(t.alerts[0]).toContain('missing_scope: the token needs groups:history and has chat:write')
+    expect(t.alerts[0]).toContain('An API error occurred: missing_scope (the token needs groups:history and has chat:write)')
     expect(t.alerts[0]).toContain('`bot_token_env` of hydra (`[slack.apps.default]`)')
     await t.listener.runCatchUp(true, 'retry')
     expect(t.alerts).toHaveLength(1) // not again for the same cause
@@ -238,9 +239,11 @@ describe('diagnosing a refused token', () => {
     expect(t.alerts).toHaveLength(0)
   })
 
-  test("Slack's missing_scope names the scope it needed and the ones the token has", () => {
+  test("Slack's missing_scope names the scope it needed and the ones the token has, and still reads as a refusal", () => {
     const sdkError = Object.assign(new Error('An API error occurred: missing_scope'), { data: { ok: false, error: 'missing_scope', needed: 'groups:history', provided: 'chat:write,reactions:write' } })
-    expect(explainSlackError(sdkError).message).toBe('missing_scope: the token needs groups:history and has chat:write,reactions:write')
+    expect(explainSlackError(sdkError).message).toBe('An API error occurred: missing_scope (the token needs groups:history and has chat:write,reactions:write)')
+    // Still a refusal: a write it explains did not happen, and is never said to be "not confirmed".
+    expect(outcomeUnknown(explainSlackError(sdkError).message)).toBe(false)
     const other = new Error('boom')
     expect(explainSlackError(other)).toBe(other)
     expect(explainSlackError('plain').message).toBe('plain')
@@ -306,7 +309,7 @@ describe('starting', () => {
   })
 
   test('channel names that cannot be read are said once, naming the scopes and the places that hear nothing', async () => {
-    const t = setup({ toml: oneListener('#food'), channelsError: 'missing_scope: the token needs channels:read and has chat:write' })
+    const t = setup({ toml: oneListener('#food'), channelsError: 'An API error occurred: missing_scope (the token needs channels:read and has chat:write)' })
     await t.listener.start()
     await t.listener.runCatchUp(true, 'retry')
     const warns = t.logs.filter(l => l.includes("channel names can't be read"))
@@ -726,7 +729,7 @@ describe('readReplies: the bot first, the operator where the bot is not a member
   })
 
   test("a refused operator token is said as such: catch-up skips the thread and keeps it", async () => {
-    for (const why of ['token_revoked', 'invalid_auth', 'missing_scope: the token needs groups:history']) {
+    for (const why of ['token_revoked', 'invalid_auth', 'An API error occurred: missing_scope (the token needs groups:history)']) {
       const s = script({ xoxb: fail('An API error occurred: not_in_channel'), xoxp: fail(`An API error occurred: ${why}`) })
       const err = await readReplies(s.read, { bot: 'xoxb', user: 'xoxp' }).then(() => new Error('read'), (e: Error) => e)
       expect(err.message).toBe(`the operator's Slack token was refused (An API error occurred: ${why})`)

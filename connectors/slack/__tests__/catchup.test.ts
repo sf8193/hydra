@@ -687,7 +687,7 @@ describe('catch-up for DMs and files', () => {
     w.handle({ channel: CH, ts: '1792999000.000001', user: 'UA', text: 'chat' })
     const logs: string[] = []
     const { api } = fakeApi({ [CH]: [] })
-    api.dms = async () => { throw new Error('missing_scope: the token needs im:read') }
+    api.dms = async () => { throw new Error('An API error occurred: missing_scope (the token needs im:read)') }
     let now = 1_793_000_000_000
     const o = () => opts({ log: (l: string) => logs.push(l), now: () => now })
     expect(await catchUp(w, api, dmCfg, o())).toMatchObject({ complete: true })

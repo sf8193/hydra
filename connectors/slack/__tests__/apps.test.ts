@@ -242,7 +242,7 @@ describe('two apps in one channel: exactly one answers', () => {
   })
 
   test('a tag reaches the tagged app even when its membership cannot be read: the tagged app is the owning app, whichever copy is decided first', async () => {
-    const t = setup(sharedChannel(CH), { members: BOTH, probeError: { [SALES]: 'missing_scope: the token needs groups:read' } })
+    const t = setup(sharedChannel(CH), { members: BOTH, probeError: { [SALES]: 'An API error occurred: missing_scope (the token needs groups:read)' } })
     await t.start()
     t.say({ ts: '1200.000001', text: `<@${SALES_BOT}> a quote` }, ['default'])   // the other app's copy decides first
     await t.settle()
@@ -285,7 +285,7 @@ describe('two apps in one channel: exactly one answers', () => {
   })
 
   test('a guess never outranks a known hearer: with two apps tagged, the first an unreadable app and the second the app that heard it, the second answers', async () => {
-    const t = setup(sharedChannel(CH), { members: BOTH, probeError: { [SALES]: 'missing_scope: the token needs groups:read' } })
+    const t = setup(sharedChannel(CH), { members: BOTH, probeError: { [SALES]: 'An API error occurred: missing_scope (the token needs groups:read)' } })
     await t.start()
     t.say({ ts: '1200.000001', text: `<@${SALES_BOT}> <@${BOT}> both of you` }, ['default'])
     await t.settle()
@@ -293,7 +293,7 @@ describe('two apps in one channel: exactly one answers', () => {
   })
 
   test('a tag of an app whose membership was never read, in a thread bound through another app, reaches the tagged app, though the bound app decides first', async () => {
-    const t = setup(sharedChannel(CH), { members: { default: [], [SALES]: [] }, probeError: { default: 'missing_scope: the token needs groups:read' } })
+    const t = setup(sharedChannel(CH), { members: { default: [], [SALES]: [] }, probeError: { default: 'An API error occurred: missing_scope (the token needs groups:read)' } })
     await t.start()
     t.watcher.bind(CH, '1200.000001', 'deals', 'tool', SALES)
     const tag = { ts: '1201.000001', thread_ts: '1200.000001', user: 'UC', text: `<@${BOT}> over to you` }
@@ -305,7 +305,7 @@ describe('two apps in one channel: exactly one answers', () => {
   })
 
   test('the same thread, an untagged follow-up: it still goes to the bound app', async () => {
-    const t = setup(sharedChannel(CH), { members: { default: [], [SALES]: [] }, probeError: { default: 'missing_scope: the token needs groups:read' } })
+    const t = setup(sharedChannel(CH), { members: { default: [], [SALES]: [] }, probeError: { default: 'An API error occurred: missing_scope (the token needs groups:read)' } })
     await t.start()
     t.watcher.bind(CH, '1200.000001', 'deals', 'tool', SALES)
     t.say({ ts: '1202.000001', thread_ts: '1200.000001', user: 'UC', text: 'and another' }, [SALES, 'default'])
@@ -314,7 +314,7 @@ describe('two apps in one channel: exactly one answers', () => {
   })
 
   test('the tagged app is the one the thread is bound through: unchanged, it answers', async () => {
-    const t = setup(sharedChannel(CH), { members: BOTH, probeError: { default: 'missing_scope: the token needs groups:read' } })
+    const t = setup(sharedChannel(CH), { members: BOTH, probeError: { default: 'An API error occurred: missing_scope (the token needs groups:read)' } })
     await t.start()
     t.watcher.bind(CH, '1200.000001', 'deals', 'tool', SALES)
     t.say({ ts: '1201.000001', thread_ts: '1200.000001', user: 'UC', text: `<@${SALES_BOT}> again` })
@@ -332,7 +332,7 @@ describe('two apps in one channel: exactly one answers', () => {
   })
 
   test('in a thread bound to the app that heard it, a tag of an unreadable app goes to the tagged app; if that app never receives it, the log says so once', async () => {
-    const t = setup(sharedChannel(CH), { members: BOTH, probeError: { [SALES]: 'missing_scope: the token needs groups:read' } })
+    const t = setup(sharedChannel(CH), { members: BOTH, probeError: { [SALES]: 'An API error occurred: missing_scope (the token needs groups:read)' } })
     await t.start()
     t.watcher.bind(CH, '1200.000001', 'crm', 'tool', 'default')
     const tag = (ts: string) => ({ ts, thread_ts: '1200.000001', user: 'UC', text: `<@${SALES_BOT}> over to you` })
@@ -347,7 +347,7 @@ describe('two apps in one channel: exactly one answers', () => {
   })
 
   test('a top-level tag left to an app that cannot be shown to hear it is said once, naming the app and the scopes', async () => {
-    const t = setup(sharedChannel(CH), { members: { default: [CH], [SALES]: [] }, probeError: { [SALES]: 'missing_scope: the token needs groups:read' } })
+    const t = setup(sharedChannel(CH), { members: { default: [CH], [SALES]: [] }, probeError: { [SALES]: 'An API error occurred: missing_scope (the token needs groups:read)' } })
     await t.start()
     t.say({ ts: '1200.000001', text: `<@${SALES_BOT}> a quote` }, ['default'])
     t.say({ ts: '1201.000001', text: `<@${SALES_BOT}> another` }, ['default'])
@@ -359,7 +359,7 @@ describe('two apps in one channel: exactly one answers', () => {
   })
 
   test('an untagged message with an unreadable app is answered as before: by the app that can be counted', async () => {
-    const t = setup(sharedChannel(CH, LISTEN_ALL), { members: BOTH, probeError: { [SALES]: 'missing_scope: the token needs groups:read' } })
+    const t = setup(sharedChannel(CH, LISTEN_ALL), { members: BOTH, probeError: { [SALES]: 'An API error occurred: missing_scope (the token needs groups:read)' } })
     await t.start()
     t.say({ ts: '1100.000001' })
     await t.settle()
@@ -435,7 +435,7 @@ describe('membership', () => {
   })
 
   test('when membership can’t be read, each app answers what it receives, and the operator is told once, with the fix', async () => {
-    const t = setup(sharedChannel(CH, LISTEN_ALL), { members: BOTH, probeError: { default: 'missing_scope: the token needs channels:read', [SALES]: 'missing_scope: the token needs channels:read' } })
+    const t = setup(sharedChannel(CH, LISTEN_ALL), { members: BOTH, probeError: { default: 'An API error occurred: missing_scope (the token needs channels:read)', [SALES]: 'An API error occurred: missing_scope (the token needs channels:read)' } })
     await t.start()
     t.say({ ts: '1100.000001' })
     t.say({ ts: '1101.000001', text: `<@${SALES_BOT}> ping` })
@@ -510,7 +510,7 @@ describe('apps that are still connecting', () => {
 
 describe('a tag of an app whose membership cannot be read', () => {
   test('a catch-up pass gives it to the tagged app as a live copy does', async () => {
-    const t = setup(sharedChannel(CH), { members: BOTH, probeError: { [SALES]: 'missing_scope: the token needs groups:read' }, cursors: { [CH]: '1000.000001', [`${SALES}:${CH}`]: '1000.000001' } })
+    const t = setup(sharedChannel(CH), { members: BOTH, probeError: { [SALES]: 'An API error occurred: missing_scope (the token needs groups:read)' }, cursors: { [CH]: '1000.000001', [`${SALES}:${CH}`]: '1000.000001' } })
     const said = { ts: '1050.000001', user: 'UB', text: `<@${SALES_BOT}> sent while down` }
     await t.start()   // nothing to read yet: the boot pass finds the history empty
     t.fakes.default.history = [said]
@@ -524,7 +524,7 @@ describe('a tag of an app whose membership cannot be read', () => {
 
 describe('a tag missed while the tagged app was down', () => {
   test('the other app leaves it, and the tagged app answers it in its catch-up pass once it is up, though its membership cannot be read', async () => {
-    const t = setup(sharedChannel(CH), { members: BOTH, probeError: { [SALES]: 'missing_scope: the token needs groups:read' }, seed: { [SALES]: { botUserId: SALES_BOT } }, cursors: { [CH]: '1000.000001', [`${SALES}:${CH}`]: '1000.000001' } })
+    const t = setup(sharedChannel(CH), { members: BOTH, probeError: { [SALES]: 'An API error occurred: missing_scope (the token needs groups:read)' }, seed: { [SALES]: { botUserId: SALES_BOT } }, cursors: { [CH]: '1000.000001', [`${SALES}:${CH}`]: '1000.000001' } })
     await t.listeners.default.start()   // `sales` is down
     t.fakes.default.handler({ channel: CH, user: 'UB', ts: '1100.000001', text: `<@${SALES_BOT}> a quote` })
     await t.settle()
@@ -946,7 +946,7 @@ describe('health is per app: catch-up', () => {
   })
 
   test('a permanent refusal on one app is alerted for that app alone, and the other app’s cursor still advances', async () => {
-    const t = setup(sharedChannel(CH), { members: BOTH, historyError: { [SALES]: 'missing_scope: the token needs channels:history' }, cursors: { [CH]: '1000.000001', [`${SALES}:${CH}`]: '1000.000001' } })
+    const t = setup(sharedChannel(CH), { members: BOTH, historyError: { [SALES]: 'An API error occurred: missing_scope (the token needs channels:history)' }, cursors: { [CH]: '1000.000001', [`${SALES}:${CH}`]: '1000.000001' } })
     t.fakes.default.history = [{ ts: '1060.000001', user: 'UB', text: 'chatter' }]
     await t.start()
     const refused = t.alerts.filter(a => a.includes('Slack refused the catch-up read'))
@@ -1049,13 +1049,13 @@ describe('alerts name an app by its display_name', () => {
   })
 
   test('golden: a missing scope and an unreadable membership say the name, then the one place to edit', async () => {
-    const t = setup(NAMED, { members: BOTH, scopes: { default: ALL_SCOPES, [SALES]: ALL_SCOPES.filter(s => s !== 'chat:write') }, probeError: { [SALES]: 'missing_scope: the token needs channels:read' } })
+    const t = setup(NAMED, { members: BOTH, scopes: { default: ALL_SCOPES, [SALES]: ALL_SCOPES.filter(s => s !== 'chat:write') }, probeError: { [SALES]: 'An API error occurred: missing_scope (the token needs channels:read)' } })
     await t.start()
     t.say({ ts: '1101.000001', text: `<@${SALES_BOT}> ping` })
     await t.settle()
     await t.listeners[SALES].runCatchUp(true, 'again')
     expect(t.alerts.find(a => a.includes('bot token'))).toBe("⚠️ The Slack bot token for Sales desk lacks chat:write (replies). Add it to the app (`hydra slack manifest sales` prints the full list), reinstall it, put the new bot token in the variable the `bot_token_env` of Sales desk (`[slack.apps.sales]`) names (in `.env`), and restart the daemon.")
-    expect(t.alerts.find(a => a.includes("can't tell which channels"))).toContain("Hydra can't tell which channels Sales desk is in (missing_scope: the token needs channels:read)")
+    expect(t.alerts.find(a => a.includes("can't tell which channels"))).toContain("Hydra can't tell which channels Sales desk is in (An API error occurred: missing_scope (the token needs channels:read))")
     expect(t.alerts.join('\n')).not.toContain('app named')
   })
 })

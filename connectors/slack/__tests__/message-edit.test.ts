@@ -211,7 +211,7 @@ describe('the operator’s own messages: a restricted specialist never touches t
   })
 
   test('a token without the write scope is refused naming the scope, and that the app must be reinstalled', async () => {
-    state.refuse = 'missing_scope: the token needs chat:write and has channels:history,im:read'
+    state.refuse = 'An API error occurred: missing_scope (the token needs chat:write and has channels:history,im:read)'
     const err = await editInConversation('main', 'slack:C1:7.000001', '8.000001', 'x').then(() => new Error('resolved'), (e: Error) => e)
     expect(err.message).toContain('lacks the user scope chat:write')
     expect(err.message).toContain('reinstall the app')
@@ -221,8 +221,8 @@ describe('the operator’s own messages: a restricted specialist never touches t
 
   test('the same refusal from the bot’s own token is not mistaken for the operator’s scope', async () => {
     state.author = 'app'
-    state.refuse = 'missing_scope: the token needs chat:write and has channels:history'
-    await expect(editInConversation('main', 'slack:C1:7.000001', '8.000001', 'x')).rejects.toThrow('edit failed: missing_scope')
+    state.refuse = 'An API error occurred: missing_scope (the token needs chat:write and has channels:history)'
+    await expect(editInConversation('main', 'slack:C1:7.000001', '8.000001', 'x')).rejects.toThrow('edit failed: An API error occurred: missing_scope (the token needs chat:write')
   })
 })
 
