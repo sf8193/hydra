@@ -7,6 +7,36 @@
 import type { SessionInfo, SpawnOpts } from '../sessions/registry.js'
 import type { LaunchPolicy, RestrictedPolicy } from '../shared/launch-policy.js'
 import type { EngineName } from '../shared/engines/index.js'
+/**
+ * The last turn ended on the engine's auth failure (its login expired). `didWork`: a tool ran in that turn before it
+ * failed, so running its prompt again could repeat work. `messageId`: the channel message the turn answered, when it
+ * was one; null for a typed or scheduled prompt. `id` names this failure (its transcript entry), so a later one is told
+ * apart; `at` is when it happened (ISO), null when the record does not say.
+ */
+export type LoginFailedTurn = { id: string; at: string | null; didWork: boolean; messageId: string | null }
+
+/**
+ * How hydra renews an engine's login from inside one of its sessions. Every session of the engine shares the one
+ * credential, so one renewal covers them all: a lapsed login is one outage per engine. The screen readers are given the
+ * pane's tail and read only its bottom, the current screen, never scrollback.
+ */
+export type LoginRenewal = {
+  /** The engine's name in alerts and notices: its profile's label. */
+  readonly name: string
+  /** Typed at an idle prompt to start a renewal. */
+  readonly keys: readonly string[]
+  /** A live input prompt with no dialog open: keys typed now land in the input box. */
+  readyForKeys(tail: string): boolean
+  /** Any screen of the renewal flow (method menu, sign-in URL, code box, success). */
+  onLoginScreen(tail: string): boolean
+  /** A menu of sign-in methods; Enter takes its highlighted one. */
+  methodMenu(tail: string): boolean
+  /** The flow finished and waits for Enter. */
+  succeeded(tail: string): boolean
+  /** The sign-in URL shown for when the browser did not open. */
+  signInUrl(tail: string): string | null
+}
+
 export type BlockingKind = 'plan_mode' | 'login_required' | 'resume_prompt' | 'usage_limit' | 'unknown_dialog'
 
 export type LoginStage = 'expiring' | 'login-blocked' | 'oauth_url' | 'success'
@@ -249,6 +279,10 @@ export interface EngineAdapter {
 
   // Probe — detect and resolve blocking TUI states
   detectBlockingState(info: SessionInfo, tailText: string): BlockingState | null
+  /** The session's last turn ended on the engine's auth failure (its login expired), from the engine's own record. Absent: the engine cannot say. */
+  loginFailedTurn?(info: SessionInfo): LoginFailedTurn | null
+  /** How a lapsed login is renewed from inside a session. Absent: hydra does not renew this engine's login. */
+  readonly login?: LoginRenewal
 
   // Native continuation of a gone session. Pure: spawns nothing; respawn is the
   // neutral last tier. resume.kind says how a resume is confirmed, so callers

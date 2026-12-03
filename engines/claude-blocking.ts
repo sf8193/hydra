@@ -1,7 +1,8 @@
 // Claude Code's blocking screens (plan mode, login, resume prompt, usage limit, unknown dialog) read off the pane tail: pure text matching, no I/O.
 // CC-specific and coupled to its terminal strings; app/pane-probe.ts probes the panes and acts on what this finds.
 
-import type { BlockingKind, BlockingState, LoginStage } from './engine-adapter.js'
+import type { BlockingKind, BlockingState, LoginRenewal, LoginStage } from './engine-adapter.js'
+import { claude } from '../shared/engines/claude.js'
 
 // ---------------------------------------------------------------------------
 // Detection patterns — anchored to the pane TAIL where the prompt renders.
@@ -44,7 +45,8 @@ export const LOGIN_BLOCKED_PATTERNS = [
 // Stage 3 — mid-flow: browser didn't open, OAuth URL shown:
 //   "Browser didn't open? Use the url below to sign in"
 const LOGIN_URL_RE = /Browser didn't open/
-export const OAUTH_URL_RE = /https:\/\/claude\.com\/cai\/oauth\/authorize\S+/
+// CC 2.1.33x prints claude.ai/oauth/authorize; earlier builds printed claude.com/cai/oauth/authorize.
+export const OAUTH_URL_RE = /https:\/\/(?:claude\.com\/cai|claude\.ai)\/oauth\/authorize\S+/
 // Stage 4 — success, needs Enter to dismiss:
 //   "Login successful. Press Enter to continue…"
 // Require the full prompt, not bare "Login successful" — the short phrase
@@ -53,6 +55,13 @@ export const LOGIN_SUCCESS_RE = /Login successful\.? Press Enter to continue/
 // Stage 5 — expired (past tense, session was resumed after expiry):
 //   "● Login expired · Please run /login"
 export const LOGIN_EXPIRED_RE = /Login expired/
+// Stage 5b — the turn itself failed on auth (CC 2.1.33x, seen 2026-12-03): the REPL prompt stays live and
+// the turn's answer is the error line, so this is not gated on a live prompt:
+//   "⏺ Login reached its time limit · Please run /login"
+// The transcript says the same thing exactly (an API-error entry, error "authentication_failed"); a Claude
+// adapter that can read it passes its verdict as turnFailedOnLogin and the pane wording is only a fallback.
+// Anchored to the answer bullet, so prose that quotes the line is not read as the failure.
+export const LOGIN_TURN_FAILED_RE = /^\s*[⏺●]\s*Login reached its time limit/m
 
 // A live CC REPL renders a bare prompt caret alone on a line and a "ctx: N%"
 // footer line. Either alone means the session is at a working input prompt, so a
@@ -91,7 +100,19 @@ export const RESUME_OPTION_C = /Don't ask me again/
 // Detection (pure — operates on tail text only)
 // ---------------------------------------------------------------------------
 
-export function detectBlockingState(tailText: string): BlockingState | null {
+/** What the transcript says about the last turn: true it failed on login, false it did not, null unknown (no transcript). */
+export type DetectOpts = { turnFailedOnLogin?: boolean | null }
+
+const LOGIN_BLOCKED: BlockingState = { kind: 'login_required', planPath: null, loginStage: 'login-blocked', oauthUrl: null }
+
+// The pane fallback for a failed turn: the error line in the tail, with no later "Login successful" (the /login that renews
+// it echoes "⎿ Login successful" under the prompt, while the old error line can still sit above it).
+function paneTurnFailedOnLogin(tail: string): boolean {
+  const failedAt = tail.search(LOGIN_TURN_FAILED_RE)
+  return failedAt >= 0 && !/Login successful/.test(tail.slice(failedAt))
+}
+
+export function detectBlockingState(tailText: string, opts: DetectOpts = {}): BlockingState | null {
   const planOptionCount = [PLAN_OPTION_A, PLAN_OPTION_B, PLAN_OPTION_C]
     .filter(re => re.test(tailText)).length
   if (planOptionCount >= 2) {
@@ -127,7 +148,12 @@ export function detectBlockingState(tailText: string): BlockingState | null {
   // Gated on liveRepl too: a genuine expiry freezes the pane (no working prompt);
   // the banner above a live `❯` is stale scrollback from a resumed session.
   if (!liveRepl && LOGIN_EXPIRED_RE.test(tailText)) {
-    return { kind: 'login_required', planPath: null, loginStage: 'login-blocked', oauthUrl: null }
+    return { ...LOGIN_BLOCKED }
+  }
+  // A turn that failed on login leaves a live prompt, so this is not gated on liveRepl. The transcript's verdict, when
+  // there is one, decides; the pane wording answers only when there is none.
+  if (opts.turnFailedOnLogin ?? paneTurnFailedOnLogin(tailText)) {
+    return { ...LOGIN_BLOCKED }
   }
   // Expiring is a footer warning that co-renders WITH the working prompt, so it
   // is intentionally not gated on liveRepl — the latch below bounds its spam.
@@ -140,6 +166,28 @@ export function detectBlockingState(tailText: string): BlockingState | null {
     return { kind: 'unknown_dialog', planPath: null, loginStage: null, oauthUrl: null, escEndsSession: ESC_ENDS_SESSION_RE.test(tailText) }
   }
   return null
+}
+
+// ---------------------------------------------------------------------------
+// Renewing the login from a session (the login outage drives these; engine-adapter's LoginRenewal)
+// ---------------------------------------------------------------------------
+
+// The current screen: the bottom of the tail. A login screen higher up is scrollback, never the active screen.
+const screen = (tail: string) => tail.split('\n').slice(-14).join('\n')
+const LOGIN_FLOW_RE = /Select login method:|Browser didn't open|Paste code here|Login successful\.? Press Enter/
+// A dialog that typed keys would answer by accident.
+const KEYS_DIALOG_RE = /Esc to cancel|Do you want to /
+
+export const CLAUDE_LOGIN: LoginRenewal = {
+  name: claude.label,
+  keys: ['/login', 'Enter'],
+  readyForKeys: (tail) => hasLiveReplPrompt(screen(tail)) && !KEYS_DIALOG_RE.test(screen(tail)),
+  // The flow's screens replace the input box, so a live prompt means the flow is not what is showing.
+  onLoginScreen: (tail) => LOGIN_FLOW_RE.test(screen(tail)) && !hasLiveReplPrompt(screen(tail)),
+  methodMenu: (tail) => /Select login method:/.test(screen(tail)) && !hasLiveReplPrompt(screen(tail)),
+  succeeded: (tail) => LOGIN_SUCCESS_RE.test(screen(tail)) && !hasLiveReplPrompt(screen(tail)),
+  // The whole tail: the URL is long and sits above the code box. Read only while hydra drives the flow.
+  signInUrl: (tail) => tail.match(OAUTH_URL_RE)?.[0] ?? null,
 }
 
 export function isUsageLimitOnScreen(tail: string): boolean {

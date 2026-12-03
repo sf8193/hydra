@@ -32,12 +32,39 @@ export function transcriptPathFor(claudeSessionId: string | undefined): string |
   return undefined
 }
 
+/** Every transcript under the projects root modified after `sinceMs`; [] when the root cannot be read. */
+export function transcriptsModifiedSince(sinceMs: number): string[] {
+  const root = projectsRoot()
+  const out: string[] = []
+  let dirs: string[]
+  try { dirs = projectDirNames() } catch { return out }
+  for (const dir of dirs) {
+    let files: string[]
+    try { files = readdirSync(join(root, dir)) } catch { continue }
+    for (const file of files) {
+      if (!file.endsWith('.jsonl')) continue
+      const p = join(root, dir, file)
+      try { if (statSync(p).mtimeMs > sinceMs) out.push(p) } catch {}
+    }
+  }
+  return out
+}
+
 export function readRange(path: string, from: number, length: number): Buffer {
   const fd = openSync(path, 'r')
   try {
     const buf = Buffer.alloc(length)
     return buf.subarray(0, readSync(fd, buf, 0, length, from))
   } finally { closeSync(fd) }
+}
+
+/** The last `bytes` of a file as text (the whole file when smaller), or null when it cannot be read. The first line may be partial. */
+export function readTail(path: string, bytes: number): string | null {
+  try {
+    const size = statSync(path).size
+    const from = Math.max(0, size - bytes)
+    return readRange(path, from, size - from).toString('utf8')
+  } catch { return null }
 }
 
 // The latest model turn's context: its input plus both cache counters (output is not in the next prompt), and the model that

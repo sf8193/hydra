@@ -7,7 +7,7 @@ import { spawn } from 'child_process'
 import { existsSync, mkdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import type { SessionInfo, SessionMetadata } from '../sessions/registry.js'
-import { detectBlockingState as detectBlockingStateFn } from './claude-blocking.js'
+import { CLAUDE_LOGIN, detectBlockingState as detectBlockingStateFn } from './claude-blocking.js'
 import type { BlockingState } from './engine-adapter.js'
 import type {
   EngineAdapter, ForkPlan, LaunchInput, LaunchResult,
@@ -20,8 +20,8 @@ import type { BridgeTransport } from '../sessions/bridge-transport.js'
 import { parseContextFooter, safeSend, type ContextFooter } from '../infra/util.js'
 import { tmuxCreateSession, tmuxHasSession, tmuxSessionState, tmuxSync, tmuxTimedOut, tmuxWindowActivity } from '../infra/tmux.js'
 import { claudeConfigDir, contextWindowOf, isKnownModel } from '../shared/constants.js'
-import { projectDirName, projectsRoot, transcriptContext, transcriptPathFor } from '../infra/usage.js'
-import { claudeTurnOutcome } from './claude-transcript.js'
+import { projectDirName, projectsRoot, readTail, transcriptContext, transcriptPathFor, transcriptsModifiedSince } from '../infra/usage.js'
+import { answeredSince, claudeTurnOutcome, readLoginFailedTurn, type LoginFailedTurn } from './claude-transcript.js'
 import { readClaudeStatus } from './claude-status.js'
 import { defaultTurnSources } from './codex-observation.js'
 import { CLAUDE_CONFIG, SOCK_PATH, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR } from '../infra/config.js'
@@ -284,6 +284,27 @@ function runFork(args: string[], cwd: string, timeoutMs: number): Promise<string
 }
 
 // The pane is read for the transcript cross-check at most this often per session; only a `ctx:` footer is compared.
+// A failed turn stops the session only while the login is still lapsed: once any session has answered since the
+// failure, the login is back (renewed anywhere, by anyone) and the failure is history. A failure known to be history
+// stays so; a check that found it still lapsed is reused for a short while, as every probe of every stopped session asks.
+const loginBackAfter = new Set<string>()
+const stillLapsedCheckedAt = new Map<string, number>()
+const STILL_LAPSED_REUSE_MS = 15_000
+export function stillFailedOnLogin(turn: LoginFailedTurn | null, now = Date.now()): boolean {
+  if (!turn) return false
+  if (!turn.at) return true
+  if (loginBackAfter.has(turn.at)) return false
+  const checked = stillLapsedCheckedAt.get(turn.at)
+  if (checked !== undefined && now - checked < STILL_LAPSED_REUSE_MS) return true
+  if (answeredSince(turn.at, transcriptsModifiedSince(Date.parse(turn.at)), readTail)) {
+    loginBackAfter.add(turn.at)
+    stillLapsedCheckedAt.delete(turn.at)
+    return false
+  }
+  stillLapsedCheckedAt.set(turn.at, now)
+  return true
+}
+
 const CONTEXT_CHECK_EVERY_MS = 10 * 60_000
 const lastContextCheckAt = new Map<string, number>()
 
@@ -293,6 +314,7 @@ export const CLAUDE_WORKING_SILENCE_S = 10 * 60
 export class ClaudeEngine implements EngineAdapter {
   readonly provider = 'claude' as const
   readonly channel = 'bridge' as const
+  readonly login = CLAUDE_LOGIN
   constructor(private readonly transport: BridgeTransport) {}
 
   // Resume relaunches with --resume and is confirmed when the bridge registers.
@@ -617,8 +639,22 @@ export class ClaudeEngine implements EngineAdapter {
     Bun.spawn(['tmux', 'send-keys', '-t', info.tmuxName, 'Escape'], { stdio: ['pipe', 'pipe', 'pipe'] })
   }
 
-  detectBlockingState(_info: ClaudeSubject, tailText: string): BlockingState | null {
-    return detectBlockingStateFn(tailText)
+  // The transcript says whether the last turn failed on a login that is still lapsed; the pane's wording answers only
+  // when the transcript cannot be read.
+  detectBlockingState(info: ClaudeSubject, tailText: string): BlockingState | null {
+    const path = this.transcriptOf(info)
+    return detectBlockingStateFn(tailText, { turnFailedOnLogin: path ? stillFailedOnLogin(readLoginFailedTurn(path, readTail)) : null })
+  }
+
+  loginFailedTurn(info: ClaudeSubject): LoginFailedTurn | null {
+    const path = this.transcriptOf(info)
+    return path ? readLoginFailedTurn(path, readTail) : null
+  }
+
+  // The status file's transcript id follows /clear; the registry's is the fallback (as claudeTurnOutcome reads it).
+  private transcriptOf(info: ClaudeSubject): string | undefined {
+    const id = readClaudeStatus(info.tmuxName)?.sessionId ?? info.claudeSessionId
+    return id ? transcriptPathFor(id) : undefined
   }
 
   async reconnect(_info: SessionInfo): Promise<boolean> {

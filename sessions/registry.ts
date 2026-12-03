@@ -83,7 +83,7 @@ export type SessionInfo = {
   exitFilePath?: string    // exit marker file: exit code, wall clock, signal — written by spawn command on exit
   stderrLogPath?: string   // stderr redirect: separate file for spawn's stderr output
   debugLogPath?: string    // CC --debug-file output: internal diagnostics, written throughout session lifetime
-  spawnPrompt?: string     // first-turn prompt, kept until the first turn is known to have run (pane-probe resends it after a login-expired first turn)
+  spawnPrompt?: string     // first-turn prompt, kept until the first turn is known to have run (pane-probe resends it after a "Login expired" first turn; a turn lost under the login outage is told to continue instead)
   channelNote?: string     // LaunchResult.channelNote: appended to the bridgeless warnings (orphan, resume-without-bridge)
   engine: ProviderId  // which backend runs this session
   adapter: EngineAdapter // runtime instance, not persisted — reattached on load

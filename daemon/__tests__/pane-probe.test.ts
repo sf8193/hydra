@@ -16,6 +16,7 @@ const registryEntries = new Map<string, any>()
 const transportMessages: Array<{ sessionId: string; msg: any }> = []
 const connectedSessions = new Set<string>()
 
+import { _setLoginOutageIO, _resetLoginOutageIO, bindProbeSeams } from '../../app/login-outage.js'
 import { reportUsage, _setUsageAlertsIO, _resetUsageAlertsIO, type UsageReading } from '../../app/usage-alerts.js'
 import {
   probeAllSessions,
@@ -38,8 +39,10 @@ import {
   mainStuckCause,
   sessionVerdict,
   type PaneProbeIO,
+  paneProbeSeams,
 } from '../../app/pane-probe.js'
-import { detectBlockingState } from '../../engines/claude-blocking.js'
+bindProbeSeams(paneProbeSeams)
+import { CLAUDE_LOGIN, detectBlockingState } from '../../engines/claude-blocking.js'
 import type { BlockingState } from '../../engines/engine-adapter.js'
 import type { Occupancy } from '../../sessions/occupancy.js'
 // Liveness is occupancy()'s answer, set per record; a stand-in's stamp (`deadAt`) is not consulted: a stamped record may still run.
@@ -232,6 +235,13 @@ const fileContents = new Map<string, string>()
 
 const firstTurns = new Map<string, string>()
 const pasted: Array<{ tmuxName: string; text: string }> = []
+const edits: Array<{ channelId: string; messageId: string; text: string }> = []
+// The login alert in main: its first post, as edited since.
+const loginAlert = () => {
+  const i = sentMessages.findIndex(m => m.channelId === 'root-channel-123' && m.text.includes('Claude login'))
+  if (i < 0) return null
+  return edits.filter(e => e.messageId === `msg-${i + 1}`).at(-1)?.text ?? sentMessages[i].text
+}
 
 function makeTestIO(): PaneProbeIO {
   return {
@@ -248,7 +258,7 @@ function makeTestIO(): PaneProbeIO {
     readFile(path) {
       return fileContents.get(path) ?? null
     },
-    firstAssistantText: info => firstTurns.get(info.sessionId) ?? null,
+    lastAssistantText: info => firstTurns.get(info.sessionId) ?? null,
     async pastePrompt(tmuxName, text) { pasted.push({ tmuxName, text }); return true },
     now: () => T0,
     async safeSend(channelId: string, text: string) {
@@ -258,6 +268,7 @@ function makeTestIO(): PaneProbeIO {
     async react(channelId: string, messageId: string, emoji: string) {
       reactions.push({ channelId, messageId, emoji })
     },
+    async editMessage(channelId: string, messageId: string, text: string) { edits.push({ channelId, messageId, text }) },
     getSessions: () => registryEntries.values(),
     transportHas: (sessionId: string) => connectedSessions.has(sessionId),
     occupancy: occupancyOf,
@@ -268,7 +279,7 @@ function makeTestIO(): PaneProbeIO {
 }
 
 // Records carry an adapter, as in production (SessionInfo.adapter is required).
-const claudeAdapter = { channel: 'bridge', detectBlockingState: (_i: unknown, tail: string) => detectBlockingState(tail) } as any
+const claudeAdapter = { channel: 'bridge', login: CLAUDE_LOGIN, detectBlockingState: (_i: unknown, tail: string) => detectBlockingState(tail) } as any
 const codexAdapter = { channel: 'engine', detectBlockingState: () => null } as any
 function addSession(sessionId: string, opts: { tmuxName: string; threadId: string; deadAt?: number; engine?: string; threadUrl?: string }) {
   const adapter = opts.engine === 'codex' ? codexAdapter : claudeAdapter
@@ -428,18 +439,21 @@ describe('probeAllSessions', () => {
     paneTails.clear()
     windowActivity.clear()
     keysSent.length = 0
+    edits.length = 0
     fileContents.clear()
     transportMessages.length = 0
     _setIO(makeTestIO())
+    _setLoginOutageIO({ sleep: async () => {} })
     setHydra({ operators: ['user-123'] })
   })
 
   afterEach(() => {
     _resetIO()
+    _resetLoginOutageIO()
     _setHydraConfigForTesting(undefined)
   })
 
-  it('warns when a spawn\'s first turn was "Login expired" under a live prompt, and resends its prompt after login', async () => {
+  it('alerts when a spawn\'s first turn was "Login expired" under a live prompt; a /login it runs itself closes the alert', async () => {
     addSession('s1', { tmuxName: 'vale', threadId: 'thread-1' })
     registryEntries.get('s1').spawnPrompt = 'You are vale. Topic: replay'
     firstTurns.set('s1', 'Login expired · Please run /login')
@@ -450,7 +464,8 @@ describe('probeAllSessions', () => {
     await probeAllSessions(T0)
     await probeAllSessions(T0 + 60_000)
     await flush()
-    expect(sentMessages.some(m => m.channelId === 'thread-1' && m.text.includes('needs authentication'))).toBe(true)
+    expect(loginAlert()).toContain('paused: **vale**')
+    expect(sentMessages.some(m => m.channelId === 'thread-1')).toBe(false)
     expect(stuckKind('vale')).toBeNull()
 
     paneTails.set('vale', LOGIN_SUCCESS_TAIL)
@@ -458,10 +473,46 @@ describe('probeAllSessions', () => {
     await flush()
     expect(pasted).toHaveLength(0) // still on the success screen
 
+    expect(loginAlert()).toContain('Claude login renewed (in **vale**)')
+
+    // The session that ran /login retries its own turn, so its kickoff is never typed a second time.
     paneTails.set('vale', 'Welcome back\n❯\n  ctx: 1%')
     await probeAllSessions(T0 + 180_000)
-    expect(pasted).toEqual([{ tmuxName: 'vale', text: 'You are vale. Topic: replay' }])
-    expect(registryEntries.get('s1').spawnPrompt).toBeUndefined()
+    expect(pasted).toHaveLength(0)
+  })
+
+  it('a turn that failed on login under a live prompt is told at first sight, once, in main for both sessions', async () => {
+    const failedTail = '⏺ Login reached its time limit · Please run /login\n\n────\n❯\n────\n  ctx: 26%'
+    addSession('s1', { tmuxName: 'vale', threadId: 'thread-1' })
+    addSession('s2', { tmuxName: 'comet', threadId: 'thread-2' })
+    for (const n of ['vale', 'comet']) { paneTails.set(n, failedTail); windowActivity.set(n, Math.floor(T0 / 1000) - 60) }
+    windowActivity.set('discord-byte', Math.floor(T0 / 1000) - 5)
+
+    await probeAllSessions(T0)
+    await flush()
+    expect(sentMessages.filter(m => m.channelId === 'root-channel-123')).toHaveLength(1)
+    expect(loginAlert()).toContain('paused: **vale**, **comet**')
+    expect(sentMessages.some(m => m.channelId.startsWith('thread-'))).toBe(false)
+
+    await probeAllSessions(T0 + 60_000)
+    await probeAllSessions(T0 + _NOTIFY_COOLDOWN_MS + 120_000)
+    await flush()
+    expect(sentMessages.filter(m => m.channelId === 'root-channel-123')).toHaveLength(1)
+  })
+
+  it("main is read through its engine's record: an error line the login has since recovered from posts nothing", async () => {
+    const failedTail = '⏺ Login reached its time limit · Please run /login\n\n────\n❯\n────\n  ctx: 26%'
+    const asked: string[] = []
+    // The record says main's failure is history (another session answered after it), so the stale pane line is not read.
+    _setIO({ ...makeTestIO(), main: { detect: (tail) => { asked.push(tail); return null }, login: CLAUDE_LOGIN, lostTurn: () => null } })
+    paneTails.set('discord-byte', failedTail)
+    windowActivity.set('discord-byte', Math.floor(T0 / 1000) - 60)
+    await probeAllSessions(T0)
+    await probeAllSessions(T0 + 60_000)
+    await flush()
+    expect(asked.length).toBeGreaterThan(0)
+    expect(sentMessages).toHaveLength(0)
+    expect(stuckKind('discord-byte')).toBeNull()
   })
 
   it('drops the kept spawn prompt once the first turn ran normally', async () => {
@@ -774,14 +825,13 @@ describe('probeAllSessions', () => {
       await probeAllSessions(T0 + 60_000)
       await flush()
 
-      const loginKey = keysSent.find(k => k.tmuxName === 'bloom')
-      expect(loginKey).not.toBeUndefined()
-      expect(loginKey!.keys).toContain('/login')
+      // The login menu is already up, so the renewal takes its selected method rather than typing /login again.
+      // Nobody signs in here, so it times out; hydra did not open this menu, so it does not back out of it.
+      expect(keysSent.filter(k => k.tmuxName === 'bloom')).toEqual([{ tmuxName: 'bloom', keys: 'Enter' }])
       expect(stuckKind('bloom')).toBeNull()
 
-      const loginMsg = sentMessages.find(m => m.channelId === 'thread-1')
-      expect(loginMsg).not.toBeUndefined()
-      expect(loginMsg!.text).toContain('authentication')
+      expect(loginAlert()).toContain('**bloom**')
+      expect(sentMessages.some(m => m.channelId === 'thread-1')).toBe(false)
     } finally {
       if (origEnv !== undefined) process.env.HYDRA_AUTO_LOGIN = origEnv
       else delete process.env.HYDRA_AUTO_LOGIN
@@ -804,10 +854,9 @@ describe('probeAllSessions', () => {
       const loginKey = keysSent.find(k => k.tmuxName === 'bloom' && k.keys.includes('/login'))
       expect(loginKey).toBeUndefined()
 
-      // Should still notify
-      const loginMsg = sentMessages.find(m => m.channelId === 'thread-1')
-      expect(loginMsg).not.toBeUndefined()
-      expect(loginMsg!.text).toContain('authentication')
+      // Should still alert, once, in main
+      expect(loginAlert()).toContain('paused: **bloom**')
+      expect(loginAlert()).toContain('Reply `login`')
     } finally {
       if (origEnv !== undefined) process.env.HYDRA_AUTO_LOGIN = origEnv
     }
@@ -824,7 +873,7 @@ describe('probeAllSessions', () => {
     const byteMsg = sentMessages.find(m => m.channelId === 'root-channel-123')
     expect(byteMsg).not.toBeUndefined()
     expect(byteMsg!.text).toContain('<@user-123>')
-    expect(byteMsg!.text).toContain('all message processing is paused')
+    expect(byteMsg!.text).toContain('paused: **discord-byte**')
   })
 
   it('dismisses byte\'s usage-limit dialog with Esc and says so, without HYDRA_AUTO_LOGIN', async () => {
@@ -915,6 +964,7 @@ describe('probeAllSessions', () => {
     expect(homePosts().map(m => m.text)).toEqual([expect.stringContaining('dialog is still open: `tmux attach -t dusk`')])
     expect(sentMessages.find(m => m.channelId === 'thread-dusk')?.text).toContain('is stuck on the usage-limit dialog')
     _setIO(makeTestIO())
+    _setLoginOutageIO({ sleep: async () => {} })
     await usageEpisode('dusk', SPEND_LIMIT_TAIL, T0 + 30 * 60_000)
     expect(homePosts()[1]?.text).toContain('Its work is stopped')
   })
@@ -948,6 +998,7 @@ describe('probeAllSessions', () => {
     expect(homePosts()[0]?.text).toContain(`[its thread](https://chat/thread-jade/msg-${threadPost + 1})`)
 
     _setIO(makeTestIO())
+    _setLoginOutageIO({ sleep: async () => {} })
     addSession('s-dusk', { tmuxName: 'dusk', threadId: 'thread-dusk', threadUrl: 'https://chat/thread-dusk' })
     await usageEpisode('dusk', SPEND_LIMIT_TAIL, T0)
     expect(homePosts()[1]?.text).toContain('[its thread](https://chat/thread-dusk)')
@@ -1208,15 +1259,17 @@ describe('probeAllSessions', () => {
       await probeAllSessions(T0)
       await probeAllSessions(T0 + 60_000)
       await flush()
+      expect(loginAlert()).toContain('expires soon (seen in **bloom**)')
       const afterExpiring = sentMessages.filter(m => m.channelId === 'thread-1').length
-      expect(afterExpiring).toBe(1)
+      expect(afterExpiring).toBe(0)
 
       // Stage 2: success (stage change)
       paneTails.set('bloom', LOGIN_SUCCESS_TAIL)
       await probeAllSessions(T0 + 120_000)
       await flush()
       const afterSuccess = sentMessages.filter(m => m.channelId === 'thread-1').length
-      expect(afterSuccess).toBe(2) // must fire despite prior notifyCount
+      expect(afterSuccess).toBe(1) // must fire despite prior notifyCount
+      expect(loginAlert()).toContain('✅ Claude login renewed (in **bloom**)')
 
       // No repeat of success after cooldown
       await probeAllSessions(T0 + _NOTIFY_COOLDOWN_MS + 180_000)
@@ -1261,7 +1314,8 @@ describe('probeAllSessions', () => {
       await probeAllSessions(T0)
       await probeAllSessions(T0 + 60_000)
       await flush()
-      expect(sentMessages.filter(m => m.channelId === 'thread-1')).toHaveLength(1)
+      const alerts = () => sentMessages.filter(m => m.channelId === 'root-channel-123' && m.text.includes('expires soon'))
+      expect(alerts()).toHaveLength(1)
 
       // Session goes ACTIVE (idle 5s) — pane not captured; latch must survive.
       windowActivity.set('comet', Math.floor((T0 + 120_000) / 1000) - 5)
@@ -1272,14 +1326,15 @@ describe('probeAllSessions', () => {
       windowActivity.set('comet', Math.floor((T0 + 180_000) / 1000) - 60)
       await probeAllSessions(T0 + 180_000)
       await flush()
-      expect(sentMessages.filter(m => m.channelId === 'thread-1')).toHaveLength(1)
+      expect(alerts()).toHaveLength(1)
 
       // Even past the cooldown — expiring is one-shot per state-entry.
       const late = T0 + _NOTIFY_COOLDOWN_MS + 240_000
       windowActivity.set('comet', Math.floor(late / 1000) - 60)
       await probeAllSessions(late)
       await flush()
-      expect(sentMessages.filter(m => m.channelId === 'thread-1')).toHaveLength(1)
+      expect(alerts()).toHaveLength(1)
+      expect(sentMessages.filter(m => m.channelId === 'thread-1')).toHaveLength(0)
     } finally {
       if (origEnv !== undefined) process.env.HYDRA_AUTO_LOGIN = origEnv
     }
@@ -1519,12 +1574,15 @@ describe('intercept handler', () => {
     paneTails.clear()
     windowActivity.clear()
     keysSent.length = 0
+    edits.length = 0
     fileContents.clear()
     _setIO(makeTestIO())
+    _setLoginOutageIO({ sleep: async () => {} })
   })
 
   afterEach(() => {
     _resetIO()
+    _resetLoginOutageIO()
   })
 
   it('approve re-confirms plan is on screen before sending Enter', async () => {
@@ -1604,6 +1662,7 @@ describe('probeByteTmuxName', () => {
 
   afterEach(() => {
     _resetIO()
+    _resetLoginOutageIO()
     if (saved === undefined) delete process.env.BYTE_SESSION_NAME
     else process.env.BYTE_SESSION_NAME = saved
   })
@@ -1627,6 +1686,7 @@ describe('mainStuckCause: what an alert for main reads before choosing where to 
     registryEntries.clear()
     occupancies.clear()
     _setIO(makeTestIO())
+    _setLoginOutageIO({ sleep: async () => {} })
   })
   afterEach(() => { _resetIO() })
 
@@ -1678,8 +1738,10 @@ describe('resolveStuckFromHome', () => {
     paneTails.clear()
     windowActivity.clear()
     keysSent.length = 0
+    edits.length = 0
     delete process.env.HYDRA_AUTO_LOGIN
     _setIO(makeTestIO())
+    _setLoginOutageIO({ sleep: async () => {} })
     addSession('s1', { tmuxName: 'vale', threadId: 'thread-1' })
     windowActivity.set('vale', Math.floor(T0 / 1000) - 60)
     windowActivity.set('discord-byte', Math.floor(T0 / 1000) - 5)
@@ -1687,6 +1749,7 @@ describe('resolveStuckFromHome', () => {
 
   afterEach(() => {
     _resetIO()
+    _resetLoginOutageIO()
     if (origEnv === undefined) delete process.env.HYDRA_AUTO_LOGIN
     else process.env.HYDRA_AUTO_LOGIN = origEnv
   })
@@ -1696,6 +1759,7 @@ describe('resolveStuckFromHome', () => {
     for (const dt of [0, 60_000, 120_000]) await probeAllSessions(T0 + dt)
     await flush()
     keysSent.length = 0
+    edits.length = 0
     sentMessages.length = 0
     transportMessages.length = 0
   }
@@ -1813,6 +1877,7 @@ describe('sessionVerdict: what the jobs clock reads for overlap', () => {
     windowActivity.clear()
     sentMessages.length = 0
     _setIO(makeTestIO())
+    _setLoginOutageIO({ sleep: async () => {} })
   })
   afterEach(() => { _resetIO() })
   const idle = (name: string) => windowActivity.set(name, Math.floor(T0 / 1000) - 120)

@@ -18,14 +18,17 @@ import { registry } from '../sessions/registry.js'
 import type { SessionInfo } from '../sessions/registry.js'
 import { gateway, PLATFORM, DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { operatorIds } from '../sessions/access.js'
-import { safeSend } from '../infra/util.js'
+import { safeEdit, safeSend } from '../infra/util.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { byteTmuxName, claudeConfigDir } from '../shared/constants.js'
-import type { BlockingKind, BlockingState } from '../engines/engine-adapter.js'
-import { detectBlockingState, hasLiveReplPrompt, LOGIN_BLOCKED_PATTERNS, LOGIN_EXPIRED_RE, LOGIN_EXPIRING_PATTERNS, LOGIN_SUCCESS_RE, OAUTH_URL_RE, PLAN_OPTION_A, PLAN_OPTION_B, PLAN_OPTION_C, USAGE_LIMIT_NAME_RE, USAGE_RESUME_AT_RE, isResumePromptOnScreen, isUsageLimitOnScreen } from '../engines/claude-blocking.js'
+import type { BlockingKind, BlockingState, LoginFailedTurn, LoginRenewal } from '../engines/engine-adapter.js'
+import { CLAUDE_LOGIN, detectBlockingState, LOGIN_EXPIRED_RE, OAUTH_URL_RE, PLAN_OPTION_A, PLAN_OPTION_B, PLAN_OPTION_C, USAGE_LIMIT_NAME_RE, USAGE_RESUME_AT_RE, isResumePromptOnScreen, isUsageLimitOnScreen } from '../engines/claude-blocking.js'
 import { blockedReason, readClaudeStatus, type ClaudeLiveStatus } from '../engines/claude-status.js'
 import { reportUsage, type UsageReading } from './usage-alerts.js'
 import { transcriptPathFor } from '../infra/usage.js'
+import { _resetLoginOutageForTesting, type ProbeSeams, isRenewing, noteLoginClear, noteLoginExpiring, noteLoginLost, noteLoginRenewedElsewhere, renewLogin } from './login-outage.js'
+import { claudeEngine } from '../sessions/engine-instances.js'
+import { mainSubject } from '../sessions/main.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -66,8 +69,8 @@ export type PaneProbeIO = {
   getWindowActivity: (tmuxName: string) => Promise<number | null>
   sendKeys: (tmuxName: string, ...keys: string[]) => Promise<boolean>
   readFile: (path: string) => string | null
-  // Text of the first assistant turn in a Claude session's transcript; null until there is one.
-  firstAssistantText: (info: SessionInfo) => string | null
+  // Text of the latest assistant turn in a Claude session's transcript; null until there is one.
+  lastAssistantText: (info: SessionInfo) => string | null
   // Paste text into the pane's input box and submit it.
   // opts.buffer names the tmux paste buffer (default 'hydra-resend'); concurrent callers use distinct names.
   pastePrompt: (tmuxName: string, text: string, opts?: { buffer?: string }) => Promise<boolean>
@@ -86,6 +89,10 @@ export type PaneProbeIO = {
   claudeStatus?: (tmuxName: string) => ClaudeLiveStatus | null
   // Link to a sent message, '' when the platform has none; optional so tests need not fake it.
   getMessageUrl?: (channelId: string, messageId: string) => string
+  // Edit a sent message; optional so tests need not fake it (the login alert grows by edits).
+  editMessage?: (channelId: string, messageId: string, text: string) => Promise<void>
+  // Main's engine, read through its record as main-handoff reads it; optional: tests without it read main's pane alone.
+  main?: { detect: (tail: string) => BlockingState | null; login: LoginRenewal; lostTurn: () => LoginFailedTurn | null }
 }
 
 const defaultIO: PaneProbeIO = {
@@ -120,10 +127,10 @@ const defaultIO: PaneProbeIO = {
     try { return readFileSync(path, 'utf8') } catch { return null }
   },
 
-  firstAssistantText(info) {
+  lastAssistantText(info) {
     const path = transcriptPathFor(info.claudeSessionId)
     const raw = path ? this.readFile(path) : null
-    const line = raw?.split('\n').find(l => l.includes('"type":"assistant"'))
+    const line = raw?.split('\n').findLast(l => l.includes('"type":"assistant"'))
     if (!line) return null
     const content = (JSON.parse(line) as { message?: { content?: unknown } } | null)?.message?.content
     if (!Array.isArray(content)) return ''
@@ -153,12 +160,29 @@ const defaultIO: PaneProbeIO = {
   claudeStatus: (tmuxName) => readClaudeStatus(tmuxName),
   getMessageUrl: (channelId, messageId) => gateway.getMessageUrl(channelId, messageId),
   get defaultChannel() { return DEFAULT_SESSION_CHANNEL },
+  main: { detect: (tail) => claudeEngine.detectBlockingState(mainSubject(), tail), login: claudeEngine.login, lostTurn: () => claudeEngine.loginFailedTurn(mainSubject()) },
+}
+const mainEngine = () => io.main ?? { detect: (tail: string) => detectBlockingState(tail), login: CLAUDE_LOGIN, lostTurn: () => null }
+// The session's engine renewal and lost-turn reader; null for an engine whose login hydra does not renew.
+function loginOf(entry: ProbeEntry): { login: LoginRenewal; lostTurn: () => LoginFailedTurn | null } | null {
+  if (entry.isMain) return mainEngine()
+  const info = findSession(entry.tmuxName)
+  return info?.adapter.login ? { login: info.adapter.login, lostTurn: () => info.adapter.loginFailedTurn?.(info) ?? null } : null
 }
 
 let io: PaneProbeIO = defaultIO
 
 export function _setIO(custom: PaneProbeIO): void { io = custom }
 export function _resetIO(): void { io = defaultIO }
+
+// The login outage reads and types through these seams (bound at daemon start: login-outage cannot import this module,
+// which reaches it back through the reply guard), so a probe test's fakes cover it too.
+export const paneProbeSeams: ProbeSeams = {
+  capturePaneTail: (name, lines) => io.capturePaneTail(name, lines), sendKeys: (name, ...keys) => press(name, ...keys),
+  idleSeconds: async (name) => { const at = await io.getWindowActivity(name); return at === null ? null : Math.floor(io.now() / 1000) - at },
+  send: (channelId, text) => io.safeSend(channelId, text), edit: (channelId, messageId, text) => io.editMessage ? io.editMessage(channelId, messageId, text) : safeEdit(channelId, messageId, text).then(() => {}),
+  findSession: (name) => findSession(name), defaultChannel: () => io.defaultChannel, now: () => io.now(),
+}
 
 // A permission/confirmation dialog the blocking-state table does not name still
 // says "Esc to cancel" or asks "Do you want to ..." in the tail. Typed input
@@ -210,8 +234,6 @@ function setVerdict(key: string, v: SessionVerdict, at: number): void {
   lastVerdictAt.set(key, at)
 }
 
-// Sessions whose login just succeeded while their spawn prompt is still unanswered.
-const resendAfterLogin = new Set<string>()
 const homeUsageAlerts = new Map<string, { key: string; at: number }>()
 const findSession = (tmuxName: string) => [...io.getSessions()].find(s => s.tmuxName === tmuxName && io.occupancy(s) !== 'dead')
 
@@ -363,28 +385,9 @@ function autoLoginEnabled(): boolean {
   return v === '1' || v === 'true' || v === 'claude'
 }
 
-async function confirmAndSendLogin(tmuxName: string): Promise<boolean> {
-  if (!autoLoginEnabled()) return false
-  const tail = await io.capturePaneTail(tmuxName, PANE_TAIL_LINES)
-  if (!tail) return false
-  if (isResumePromptOnScreen(tail)) return false
-  // Mirror detectBlockingState: a live prompt means blocked/expired banners are
-  // stale scrollback, so don't fire /login into a working REPL. expiring is a
-  // footer that co-renders with the prompt, so it stays ungated.
-  const live = hasLiveReplPrompt(tail)
-  const blocked = !live && LOGIN_BLOCKED_PATTERNS.some(p => p.test(tail))
-  const expired = !live && LOGIN_EXPIRED_RE.test(tail)
-  const expiring = LOGIN_EXPIRING_PATTERNS.some(p => p.test(tail))
-  if (!blocked && !expired && !expiring) return false
-  return press(tmuxName, '/login', 'Enter')
-}
-
 async function confirmAndDismissLoginSuccess(tmuxName: string): Promise<boolean> {
-  if (!autoLoginEnabled()) return false
-  const tail = await io.capturePaneTail(tmuxName, PANE_TAIL_LINES)
-  if (!tail) return false
-  if (hasLiveReplPrompt(tail) || !LOGIN_SUCCESS_RE.test(tail)) return false
-  return press(tmuxName, 'Enter')
+  const tail = autoLoginEnabled() ? await io.capturePaneTail(tmuxName, PANE_TAIL_LINES) : null
+  return !!tail && CLAUDE_LOGIN.succeeded(tail) && press(tmuxName, 'Enter')
 }
 
 function describeUsageLimit(tail: string): { limit: string; resetsAt: string | null } {
@@ -624,10 +627,24 @@ async function notifyLoginRequired(entry: ProbeEntry, now: number): Promise<void
 
     let lines: string[]
 
+    // The login outage owns a lost or expiring login (one alert in main for every session, and the renewal), and the
+    // screens of a /login it is driving.
+    if (isRenewing(name) || stage === 'login-blocked' || stage === 'expiring') {
+      entry.notifiedAt = now
+      entry.notifyCount++
+      const engine = loginOf(entry)
+      if (isRenewing(name) || !engine) return
+      const sessionId = entry.isMain ? 'main' : findSession(name)?.sessionId
+      if (stage === 'expiring') await noteLoginExpiring(name, engine.login)
+      else if (sessionId) await noteLoginLost({ tmuxName: name, sessionId, threadId: channelId, isMain: entry.isMain, ...engine })
+      if (autoLoginEnabled()) void renewLogin(engine.login)
+      return
+    }
+
     if (stage === 'success') {
-      // Login succeeded — if the spawn's first turn was lost to the expiry, resend it once the pane is clear
-      if (findSession(name)?.spawnPrompt) resendAfterLogin.add(name)
-      // dismiss with Enter
+      // A login finished by hand renews every session of the engine (this one retries its own turn).
+      const engine = loginOf(entry)
+      if (engine) await noteLoginRenewedElsewhere(name, engine.login)
       const dismissed = await confirmAndDismissLoginSuccess(name)
       lines = [
         `> ✅ **${name}** — login successful.`,
@@ -642,23 +659,8 @@ async function notifyLoginRequired(entry: ProbeEntry, now: number): Promise<void
         `> 🔗 ${mention}**${name}** — authenticate here:`,
         url ? `> ${url}` : `> _Could not extract URL. Run: \`tmux attach -t ${name}\`_`,
       ]
-    } else if (stage === 'expiring') {
-      const loginSent = await confirmAndSendLogin(name)
-      lines = [
-        `> 🔑 ${mention}**${name}** — login expiring soon.`,
-        loginSent
-          ? `> Sent \`/login\` to renew. If a browser auth URL appears, click it.`
-          : `> Run: \`tmux attach -t ${name}\` then type \`/login\``,
-      ]
     } else {
-      // blocked — "Select login method:" prompt
-      const loginSent = await confirmAndSendLogin(name)
-      lines = [
-        `> ⚠️ ${mention}**${name}** needs authentication${entry.isMain ? ' — all message processing is paused' : ''}.`,
-        loginSent
-          ? `> Sent \`/login\` automatically. If a browser auth URL appears, click it to authenticate.`
-          : `> Run: \`tmux attach -t ${name}\` then type \`/login\``,
-      ]
+      return
     }
 
     await io.safeSend(channelId, lines.join('\n'))
@@ -783,24 +785,20 @@ export async function probeAllSessions(now?: number): Promise<void> {
     const sessionInfo = [...io.getSessions()].find(s => s.tmuxName === target.tmuxName && io.occupancy(s) !== 'dead')
     let detected = sessionInfo?.adapter
       ? sessionInfo.adapter.detectBlockingState(sessionInfo, tailText)
-      : detectBlockingState(tailText)
+      : target.isMain ? mainEngine().detect(tailText) : detectBlockingState(tailText)
     const onScreen = !!detected
 
-    // A spawn whose first turn was "Login expired" sits at a live prompt, so the pane
-    // gate above reads the banner as stale. The transcript says it is not.
+    // A spawn whose first turn was "Login expired" sits at a live prompt, so the pane gate above reads the banner as
+    // stale. The transcript says it is not, until the session answers anything else (then its first turn has run).
     if (!detected && sessionInfo?.spawnPrompt) {
-      if (resendAfterLogin.delete(key)) {
-        if (await io.pastePrompt(key, sessionInfo.spawnPrompt)) delete sessionInfo.spawnPrompt
-        process.stderr.write(`daemon: pane-probe: ${key} login done, resent spawn prompt, ${sessionInfo.spawnPrompt ? 'FAILED' : 'ok'}\n`)
-      } else {
-        const first = io.firstAssistantText(sessionInfo)
-        if (first === null) { /* no turn yet */ }
-        else if (LOGIN_EXPIRED_RE.test(first)) detected = { kind: 'login_required', planPath: null, loginStage: 'login-blocked', oauthUrl: null }
-        else delete sessionInfo.spawnPrompt // first turn ran
-      }
+      const last = io.lastAssistantText(sessionInfo)
+      if (last === null) { /* no turn yet */ }
+      else if (LOGIN_EXPIRED_RE.test(last)) detected = { kind: 'login_required', planPath: null, loginStage: 'login-blocked', oauthUrl: null }
+      else delete sessionInfo.spawnPrompt
     }
 
     if (!detected) {
+      noteLoginClear(key)
       clearState(key, t, 'cleared') // no detection — genuine leave; reset latch
       setVerdict(key, { verdict: 'clean' }, t)
       continue
@@ -869,6 +867,8 @@ export async function probeAllSessions(now?: number): Promise<void> {
         notifyCount: 0,
         notifying: false,
       })
+      // A lost login is told at first sight: one alert covers all sessions, and waiting lets the reply guard relay it.
+      if (detected.kind === 'login_required' && detected.loginStage === 'login-blocked') void notifyLoginRequired(probeEntries.get(key)!, t)
     }
   }
   // A detection is stuck once confirmed. Two never confirm, by design, and must still read as something:
@@ -927,8 +927,8 @@ export function _resetForTesting(): void {
   lastVerdictAt.clear()
   probingSince = null
   threadIntercepts.clear()
-  resendAfterLogin.clear()
   homeUsageAlerts.clear()
+  _resetLoginOutageForTesting()
 }
 
 export const _CONFIRM_PROBES = CONFIRM_PROBES
