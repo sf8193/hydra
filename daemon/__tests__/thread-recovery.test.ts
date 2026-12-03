@@ -141,7 +141,7 @@ describe('resume tier matrix — Claude', () => {
     seedHistory({ claudeSessionId: 'C-1' }, { engine: 'claude' })
     await handleResumeIntercept(msg())
     expect(fns()).toEqual(['tryResume'])
-    expect(calls[0].args[0]).toEqual({ topic: TOPIC, threadId: THREAD, claudeSessionId: 'C-1', threadUrl: URL, model: 'dead-model', label: 'build', carryOver: expect.any(Object) })
+    expect(calls[0].args[0]).toEqual({ topic: TOPIC, threadId: THREAD, claudeSessionId: 'C-1', threadUrl: URL, model: 'dead-model', label: 'build', reuseName: expect.any(String), carryOver: expect.any(Object) })
     expect(sent.some(s => s.includes('`resumed-name` resumed — full context restored'))).toBe(true)
     expect(logged()).not.toContain(TIER1_FAIL)
   })
@@ -321,6 +321,16 @@ describe('resume stamps a gone live record dead (Z5)', () => {
       expect(listWatches().find(w => w.prUrl === 'https://github.com/o/r/pull/11')?.to).toBe(THREAD)
       expect(registry.get('h1-child')!.parentId).toBe('s-h1')
     } finally { unwatchPr('https://github.com/o/r/pull/11'); rmSync(wt, { recursive: true, force: true }) }
+  })
+
+  test('a resume by hand after a kill (no record) keeps the name and hands the dead session\'s children to the successor', async () => {
+    const e = seedHistory({ claudeSessionId: 'C-k' })
+    registry.set('k-child', { sessionId: 'k-child', tmuxName: 'kc', topic: 't', threadId: 'k-child-t', createdAt: 2, lastActive: 2, listening: false,
+      parentId: e.sessionId, sessionType: 'thread_owner', adapter: engines.claude } as any)
+    seeded.add('k-child')
+    await handleResumeIntercept(msg())
+    expect(calls[0].args[0]).toMatchObject({ reuseName: e.tmuxName })
+    expect(registry.get('k-child')!.parentId).toBe('s-new')
   })
 
   test('Claude: an old record with no bridge right after a daemon restart is left alone, not torn down', async () => {
