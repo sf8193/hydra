@@ -1,7 +1,8 @@
 // Claude Code's blocking screens (plan mode, login, resume prompt, usage limit, unknown dialog) read off the pane tail: pure text matching, no I/O.
 // CC-specific and coupled to its terminal strings; app/pane-probe.ts probes the panes and acts on what this finds.
 
-import type { BlockingKind, BlockingState, LoginStage } from './engine-adapter.js'
+import type { BlockingKind, BlockingState, LoginRenewal, LoginStage } from './engine-adapter.js'
+import { claude } from '../shared/engines/claude.js'
 
 // ---------------------------------------------------------------------------
 // Detection patterns — anchored to the pane TAIL where the prompt renders.
@@ -165,6 +166,28 @@ export function detectBlockingState(tailText: string, opts: DetectOpts = {}): Bl
     return { kind: 'unknown_dialog', planPath: null, loginStage: null, oauthUrl: null, escEndsSession: ESC_ENDS_SESSION_RE.test(tailText) }
   }
   return null
+}
+
+// ---------------------------------------------------------------------------
+// Renewing the login from a session (the login outage drives these; engine-adapter's LoginRenewal)
+// ---------------------------------------------------------------------------
+
+// The current screen: the bottom of the tail. A login screen higher up is scrollback, never the active screen.
+const screen = (tail: string) => tail.split('\n').slice(-14).join('\n')
+const LOGIN_FLOW_RE = /Select login method:|Browser didn't open|Paste code here|Login successful\.? Press Enter/
+// A dialog that typed keys would answer by accident.
+const KEYS_DIALOG_RE = /Esc to cancel|Do you want to /
+
+export const CLAUDE_LOGIN: LoginRenewal = {
+  name: claude.label,
+  keys: ['/login', 'Enter'],
+  readyForKeys: (tail) => hasLiveReplPrompt(screen(tail)) && !KEYS_DIALOG_RE.test(screen(tail)),
+  // The flow's screens replace the input box, so a live prompt means the flow is not what is showing.
+  onLoginScreen: (tail) => LOGIN_FLOW_RE.test(screen(tail)) && !hasLiveReplPrompt(screen(tail)),
+  methodMenu: (tail) => /Select login method:/.test(screen(tail)) && !hasLiveReplPrompt(screen(tail)),
+  succeeded: (tail) => LOGIN_SUCCESS_RE.test(screen(tail)) && !hasLiveReplPrompt(screen(tail)),
+  // The whole tail: the URL is long and sits above the code box. Read only while hydra drives the flow.
+  signInUrl: (tail) => tail.match(OAUTH_URL_RE)?.[0] ?? null,
 }
 
 export function isUsageLimitOnScreen(tail: string): boolean {

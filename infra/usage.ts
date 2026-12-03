@@ -32,6 +32,24 @@ export function transcriptPathFor(claudeSessionId: string | undefined): string |
   return undefined
 }
 
+/** Every transcript under the projects root modified after `sinceMs`; [] when the root cannot be read. */
+export function transcriptsModifiedSince(sinceMs: number): string[] {
+  const root = projectsRoot()
+  const out: string[] = []
+  let dirs: string[]
+  try { dirs = projectDirNames() } catch { return out }
+  for (const dir of dirs) {
+    let files: string[]
+    try { files = readdirSync(join(root, dir)) } catch { continue }
+    for (const file of files) {
+      if (!file.endsWith('.jsonl')) continue
+      const p = join(root, dir, file)
+      try { if (statSync(p).mtimeMs > sinceMs) out.push(p) } catch {}
+    }
+  }
+  return out
+}
+
 export function readRange(path: string, from: number, length: number): Buffer {
   const fd = openSync(path, 'r')
   try {

@@ -42,7 +42,7 @@ import {
   paneProbeSeams,
 } from '../../app/pane-probe.js'
 bindProbeSeams(paneProbeSeams)
-import { detectBlockingState } from '../../engines/claude-blocking.js'
+import { CLAUDE_LOGIN, detectBlockingState } from '../../engines/claude-blocking.js'
 import type { BlockingState } from '../../engines/engine-adapter.js'
 import type { Occupancy } from '../../sessions/occupancy.js'
 // Liveness is occupancy()'s answer, set per record; a stand-in's stamp (`deadAt`) is not consulted: a stamped record may still run.
@@ -258,7 +258,7 @@ function makeTestIO(): PaneProbeIO {
     readFile(path) {
       return fileContents.get(path) ?? null
     },
-    firstAssistantText: info => firstTurns.get(info.sessionId) ?? null,
+    lastAssistantText: info => firstTurns.get(info.sessionId) ?? null,
     async pastePrompt(tmuxName, text) { pasted.push({ tmuxName, text }); return true },
     now: () => T0,
     async safeSend(channelId: string, text: string) {
@@ -279,7 +279,7 @@ function makeTestIO(): PaneProbeIO {
 }
 
 // Records carry an adapter, as in production (SessionInfo.adapter is required).
-const claudeAdapter = { channel: 'bridge', detectBlockingState: (_i: unknown, tail: string) => detectBlockingState(tail) } as any
+const claudeAdapter = { channel: 'bridge', login: CLAUDE_LOGIN, detectBlockingState: (_i: unknown, tail: string) => detectBlockingState(tail) } as any
 const codexAdapter = { channel: 'engine', detectBlockingState: () => null } as any
 function addSession(sessionId: string, opts: { tmuxName: string; threadId: string; deadAt?: number; engine?: string; threadUrl?: string }) {
   const adapter = opts.engine === 'codex' ? codexAdapter : claudeAdapter
@@ -498,6 +498,21 @@ describe('probeAllSessions', () => {
     await probeAllSessions(T0 + _NOTIFY_COOLDOWN_MS + 120_000)
     await flush()
     expect(sentMessages.filter(m => m.channelId === 'root-channel-123')).toHaveLength(1)
+  })
+
+  it("main is read through its engine's record: an error line the login has since recovered from posts nothing", async () => {
+    const failedTail = '⏺ Login reached its time limit · Please run /login\n\n────\n❯\n────\n  ctx: 26%'
+    const asked: string[] = []
+    // The record says main's failure is history (another session answered after it), so the stale pane line is not read.
+    _setIO({ ...makeTestIO(), main: { detect: (tail) => { asked.push(tail); return null }, login: CLAUDE_LOGIN, lostTurn: () => null } })
+    paneTails.set('discord-byte', failedTail)
+    windowActivity.set('discord-byte', Math.floor(T0 / 1000) - 60)
+    await probeAllSessions(T0)
+    await probeAllSessions(T0 + 60_000)
+    await flush()
+    expect(asked.length).toBeGreaterThan(0)
+    expect(sentMessages).toHaveLength(0)
+    expect(stuckKind('discord-byte')).toBeNull()
   })
 
   it('drops the kept spawn prompt once the first turn ran normally', async () => {
@@ -810,11 +825,9 @@ describe('probeAllSessions', () => {
       await probeAllSessions(T0 + 60_000)
       await flush()
 
-      // The login menu is already up, so the renewal takes its selected method rather than typing /login again;
-      // nobody signs in here, so it times out and backs out of the login screen.
-      expect(keysSent.filter(k => k.tmuxName === 'bloom')).toEqual([
-        { tmuxName: 'bloom', keys: 'Enter' }, { tmuxName: 'bloom', keys: 'Escape' },
-      ])
+      // The login menu is already up, so the renewal takes its selected method rather than typing /login again.
+      // Nobody signs in here, so it times out; hydra did not open this menu, so it does not back out of it.
+      expect(keysSent.filter(k => k.tmuxName === 'bloom')).toEqual([{ tmuxName: 'bloom', keys: 'Enter' }])
       expect(stuckKind('bloom')).toBeNull()
 
       expect(loginAlert()).toContain('**bloom**')

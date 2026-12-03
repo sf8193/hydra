@@ -131,7 +131,7 @@ function scanLoginFailure(lines: readonly string[]): { turn: LoginFailedTurn | n
     prompt = promptText(e)
   }
   const messageId = prompt?.match(/^<channel [^>]*\bmessage_id="([^"]+)"/m)?.[1] ?? null
-  return { turn: { id: failure.uuid ?? failure.timestamp ?? '', didWork, messageId }, complete: prompt !== null }
+  return { turn: { id: failure.uuid ?? failure.timestamp ?? '', at: failure.timestamp ?? null, didWork, messageId }, complete: prompt !== null }
 }
 
 // Most transcripts end well inside the first read; a long turn of tool output doubles it, up to the cap.
@@ -147,4 +147,19 @@ export function readLoginFailedTurn(transcriptPath: string, readTail: (path: str
     // A read shorter than asked for is the whole file: nothing further back to find.
     if (complete || Buffer.byteLength(text) < bytes || bytes >= LOGIN_TAIL_MAX_BYTES) return turn
   }
+}
+
+/**
+ * Whether the login worked after `sinceIso`: any transcript has a model answer (an assistant entry that is not an API
+ * error) newer than it. The credential is shared, so an answer in any session proves it is back, however the login was
+ * renewed. `paths` are the transcripts written since then; only their tails are read, where newer entries are.
+ */
+export function answeredSince(sinceIso: string, paths: readonly string[], readTail: (path: string, bytes: number) => string | null): boolean {
+  const since = Date.parse(sinceIso)
+  if (Number.isNaN(since)) return false
+  return paths.some(p => (readTail(p, LOGIN_TAIL_BYTES) ?? '').split('\n').some(l => {
+    let e: Entry
+    try { e = JSON.parse(l) as Entry } catch { return false }
+    return e?.type === 'assistant' && !e.isApiErrorMessage && !!e.timestamp && Date.parse(e.timestamp) > since
+  }))
 }

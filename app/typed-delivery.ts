@@ -17,7 +17,7 @@ import { typedDeliveryUserIds, typedDeliveryMode, typedDeliveryHoldMaxMs, PLATFO
 import { occupancy } from '../sessions/session-reachability.js'
 import { deliverable, type Occupancy } from '../sessions/occupancy.js'
 import { pasteTypedInput } from './pane-probe.js'
-import { noteDelivered } from './login-outage.js'
+import { forgetDelivered, noteDelivered } from './login-outage.js'
 import { isSessionWorkingAsync } from '../sessions/session-activity.js'
 import { registry } from '../sessions/registry.js'
 import { on } from '../infra/event-bus.js'
@@ -228,7 +228,8 @@ export async function flushAllHeld(): Promise<void> {
   }
 }
 
-// A dead session takes its queue through the channel path (which queues for the bridge) so nothing is lost.
+// A dead session takes its queue through the channel path (which queues for the bridge) so nothing is lost, and its
+// last delivery (kept for a login outage) is dropped.
 export function bindTypedDeliveryFlush(): void {
-  on('session:death', ({ sessionId }) => { void flushHeld(sessionId, true) }, 'typed-delivery:flush-on-death')
+  on('session:death', ({ sessionId }) => { void flushHeld(sessionId, true); forgetDelivered(sessionId) }, 'typed-delivery:flush-on-death')
 }
