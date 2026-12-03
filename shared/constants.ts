@@ -391,3 +391,7 @@ export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
 export const SLACK_UPLOAD_TIMEOUT_MS = 120_000
 /** The most one Slack upload can take: a backstop past that client's own deadlines (it neither retries nor waits longer), as an upload is three requests in a row. */
 export const SLACK_UPLOAD_BACKSTOP_MS = 3 * SLACK_UPLOAD_TIMEOUT_MS + 5_000
+/** The waits before each new try of a keyed post Slack refused because it had not finished reading its pictures: at most 15 s in all, and five posts, every refused one posting nothing. */
+export const PICTURE_WAITS_MS = [1000, 2000, 4000, 8000] as const
+/** Those waits together: the longest a keyed post with pictures waits on Slack. */
+export const PICTURE_WAITS_TOTAL_MS = PICTURE_WAITS_MS.reduce((a, b) => a + b, 0)

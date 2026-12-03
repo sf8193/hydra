@@ -9,7 +9,8 @@ import { alsoHeard, hydra as load, hydra, oneListener, view, BASE } from './slac
 import { EMPTY_CONFIG } from '../../../config/load.js'
 import { mustParsePlace, type HydraConfig } from '../../../config/types.js'
 import { outcomeUnknown } from '../outcome.js'
-import { SlackListener, DM_LIST_BACKOFF_MS, postPayload, DOWN_ALERT_AFTER_MS, implicitScopeOptions, scopesNeeded, type ToldScopes, CATCH_UP_STALE_AFTER_MS, EVENTS_OFF_AFTER_PASSES, explainSlackError, readReplies, READ_MAX_PAGES, type SlackAppLike, type RawEvent } from '../listener.js'
+import { explainSlackError } from '../../../shared/slack-client.js'
+import { SlackListener, DM_LIST_BACKOFF_MS, postPayload, DOWN_ALERT_AFTER_MS, implicitScopeOptions, scopesNeeded, type ToldScopes, CATCH_UP_STALE_AFTER_MS, EVENTS_OFF_AFTER_PASSES, readReplies, READ_MAX_PAGES, type SlackAppLike, type RawEvent } from '../listener.js'
 import type { SlackApi, RawMessage } from '../catchup.js'
 import type { SocketEmitter } from '../../../infra/socket-supervisor.js'
 import { createResumeDetector, type LastSleep } from '../../../shared/resume.js'
@@ -247,6 +248,9 @@ describe('diagnosing a refused token', () => {
     const other = new Error('boom')
     expect(explainSlackError(other)).toBe(other)
     expect(explainSlackError('plain').message).toBe('plain')
+    // invalid_blocks names the block that was wrong only in Slack's messages.
+    const blocks = Object.assign(new Error('An API error occurred: invalid_blocks'), { data: { ok: false, error: 'invalid_blocks', response_metadata: { messages: ['[ERROR] invalid slack file [json-pointer:/blocks/1/slack_file.id/slack_file]'] } } })
+    expect(explainSlackError(blocks).message).toBe('An API error occurred: invalid_blocks ([ERROR] invalid slack file [json-pointer:/blocks/1/slack_file.id/slack_file])')
   })
 })
 

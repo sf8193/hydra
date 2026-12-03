@@ -2,7 +2,8 @@ import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { postOnce, onceSlack, textBlocks, checkKey, idemMetadata, NotConfirmed, NOT_CONFIRMED_HOLD_MS, READ_PAGES, READ_PAGE_MS, BLOCKS_MAX, MARKDOWN_BLOCK_CHARS, type OnceSlack, type OneMessage } from '../post-once.js'
+import { PICTURE_WAITS_MS } from '../../../shared/constants.js'
+import { postOnce, onceSlack, textBlocks, fallbackText, checkKey, idemMetadata, NotConfirmed, NOT_CONFIRMED_HOLD_MS, READ_PAGES, READ_PAGE_MS, BLOCKS_MAX, MARKDOWN_BLOCK_CHARS, type OnceSlack, type OneMessage } from '../post-once.js'
 import type { Page, RawMessage } from '../catchup.js'
 import type { UploadResult } from '../files.js'
 
@@ -41,11 +42,11 @@ function slack(over: { thread?: RawMessage[]; pages?: (cursor?: string) => Page;
 
 let dir = ''
 const file = (name: string) => { const p = join(dir, name); writeFileSync(p, 'bytes'); return p }
-// The hold after a post not confirmed is 30 s: 1 ms here, so a test's NotConfirmed does not hold the next test's call with the same key.
+// The hold after a post not confirmed is 30 s, and the waits for a picture Slack has not read are seconds: 1 ms here, so a test's NotConfirmed does not hold the next test's call with the same key.
 const realTimeout = globalThis.setTimeout
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'post-once-'))
-  globalThis.setTimeout = ((fn: () => void, ms?: number) => realTimeout(fn, ms === NOT_CONFIRMED_HOLD_MS ? 1 : ms)) as typeof setTimeout
+  globalThis.setTimeout = ((fn: () => void, ms?: number) => realTimeout(fn, ms === NOT_CONFIRMED_HOLD_MS || (PICTURE_WAITS_MS as readonly unknown[]).includes(ms) ? 1 : ms)) as typeof setTimeout
 })
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); globalThis.setTimeout = realTimeout })
 
@@ -82,6 +83,61 @@ describe('a keyed post is one message', () => {
     expect(t.posts[0]!.message.text).toBe(`${text.slice(0, 149)}…`)
     await post(t.s, { key: 'job-1:v9', text: '🙂'.repeat(200) })
     expect(t.posts[1]!.message.text).toBe(`${'🙂'.repeat(149)}…`)
+  })
+
+  test('a fallback that is cut never ends inside a link or a mention: links become their words, and a tag the cut leaves open goes', async () => {
+    // A link past the cut: cut through, it left `<` open and Slack stored `&lt;<https://…%7Cthe> test pa…`.
+    const sent = '**A correction:** **Bill 2606 has 14 pieces, not 12.** This is a live test of design B, version 2.\nDetails: <https://example.com/design-b|the test page>.'
+    expect(fallbackText(sent)).toBe('**A correction:** **Bill 2606 has 14 pieces, not 12.** This is a live test of design B, version 2.\nDetails: the test page.')
+    expect(fallbackText(`see [the page](https://example.com/p) now ${'m'.repeat(150)}`)).toStartWith('see the page now m')
+    // A mention keeps its form whole, or goes whole.
+    const before = 'x'.repeat(140)
+    expect(fallbackText(`${before} <@U0123456789> thanks`)).toBe(`${before}…`)
+    expect(fallbackText(`${'y'.repeat(130)} <@U0123456789> thanks, all good here`)).toBe(`${'y'.repeat(130)} <@U0123456789> tha…`)
+    const t = slack()
+    await post(t.s, { text: `${'z'.repeat(140)} <https://example.com/a-very-long-path-that-has-no-label>` })
+    expect(t.posts[0]!.message.text).toBe(`${'z'.repeat(140)} https://…`)
+  })
+
+  test('the fallback keeps what fits as written, a `<` in prose, and a link with brackets in its address', () => {
+    // A post that fits goes out unchanged: its link comes back on a read of `text` (fetch_messages).
+    expect(fallbackText('PR ready: <https://github.com/o/r/pull/1|#1>')).toBe('PR ready: <https://github.com/o/r/pull/1|#1>')
+    // Only Slack's tags are cut back: a `<` in prose stays.
+    const prose = `p99 latency < 5 ms on every node ${'n'.repeat(140)}`
+    expect(fallbackText(prose)).toBe(`${Array.from(prose).slice(0, 149).join('')}…`)
+    expect(fallbackText(`see [Foo](https://en.wikipedia.org/wiki/Foo_(bar)) ${'w'.repeat(150)}`)).toStartWith('see Foo w')
+    // A cut that ends on the `<` of a mention drops it too; an image's markdown is not read as a link.
+    expect(fallbackText(`${'a'.repeat(148)}<@U1234567> hi`)).toBe(`${'a'.repeat(148)}…`)
+    expect(fallbackText(`![a chart](https://example.com/c.png) ${'q'.repeat(150)}`)).toStartWith('![a chart](https://example.com/c.png) q')
+    // A bare link past the cut is its address, cut as words are: never a fallback of just "…".
+    const bare = `<https://example.com/${'p'.repeat(200)}>`
+    expect(fallbackText(bare)).toBe(`${`https://example.com/${'p'.repeat(200)}`.slice(0, 149)}…`)
+  })
+
+  test('a picture Slack has not finished reading: the post is sent again after each wait, and refused with why once the waits run out', async () => {
+    const NOT_READY = 'An API error occurred: invalid_blocks ([ERROR] invalid slack file [json-pointer:/blocks/1/slack_file.id/slack_file])'
+    let refusals = 2
+    const t = slack()
+    const real = t.s.post
+    t.s.post = async (...a) => { if (refusals-- > 0) { t.calls.push('refused'); throw new Error(NOT_READY) } return real(...a) }
+    let asked = 0
+    const r = await post(t.s, { files: [file('step1.png')] }, () => { asked++; return true })
+    expect(r.reused).toBe(false)
+    expect(t.calls).toEqual([`read:C1:${ROOT}`, 'upload:step1.png', 'refused', 'refused', `post:C1:${ROOT}`])
+    expect(asked).toBe(3)   // the conversation is asked about before every try
+    // Five posts at most (four waits, 15 s), each refused one posting nothing.
+    const never = slack({ post: async () => { throw new Error(NOT_READY) } })
+    await expect(post(never.s, { key: 'job-1:v2', files: [file('step1.png')] })).rejects.toThrow(`nothing was posted: Slack refused the post (${NOT_READY}); Slack may not have finished reading the pictures after 15 s`)
+    expect(never.calls.filter(c => c.startsWith('post:'))).toHaveLength(PICTURE_WAITS_MS.length + 1)
+    // Without a picture, or with another refusal, nothing is sent again.
+    const once = slack({ post: async () => { throw new Error(NOT_READY) } })
+    await expect(post(once.s, { key: 'job-1:v3' })).rejects.toThrow('nothing was posted')
+    const other = slack({ post: async () => { throw new Error('An API error occurred: invalid_blocks ([ERROR] must be more than 0 characters)') } })
+    await expect(post(other.s, { key: 'job-1:v4', files: [file('step1.png')] })).rejects.toThrow('nothing was posted')
+    // An answer that is not a clean refusal may have posted: never sent again, whatever its words.
+    const unclear = slack({ post: async () => { throw new Error('A request error occurred: invalid slack file') } })
+    await expect(post(unclear.s, { key: 'job-1:v5', files: [file('step1.png')] })).rejects.toBeInstanceOf(NotConfirmed)
+    expect([once, other, unclear].map(x => x.calls.filter(c => c.startsWith('post:')).length)).toEqual([1, 1, 1])
   })
 
   test('the block budget: past 12,000 characters of text, or past 50 blocks with the pictures, is refused before anything is read', async () => {

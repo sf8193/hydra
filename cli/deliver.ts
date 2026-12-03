@@ -7,7 +7,7 @@ import { randomUUID } from 'crypto'
 import { printResponse, sendRequest, SPAWNING_REQUEST_TIMEOUT_MS } from './helpers.js'
 import { EX_TEMPFAIL } from '../shared/exit-codes.js'
 import { namesConversation } from '../shared/slack-conversation.js'
-import { parseIdempotencyTtl, SLACK_UPLOAD_BACKSTOP_MS } from '../shared/constants.js'
+import { parseIdempotencyTtl, PICTURE_WAITS_TOTAL_MS, SLACK_UPLOAD_BACKSTOP_MS } from '../shared/constants.js'
 import type { CLIDeliverParams, CLIResponse } from '../shared/cli-protocol.js'
 
 export type DeliverFlags = {
@@ -72,10 +72,10 @@ export function deliverRequest(f: DeliverFlags, read: (path: string) => string =
 }
 
 /**
- * A post's read and post, with room; then each picture's upload, which can take up to SLACK_UPLOAD_BACKSTOP_MS; then a bind's notice (two Slack
+ * A post's read and post, with room; then each picture's upload, which can take up to SLACK_UPLOAD_BACKSTOP_MS, and the waits for Slack to read them; then a bind's notice (two Slack
  * posts at most, each up to 35 s), when it binds to a session's thread.
  */
-export const postTimeoutMs = (files: number, bind = false): number => 120_000 + files * SLACK_UPLOAD_BACKSTOP_MS + (bind ? 70_000 : 0)
+export const postTimeoutMs = (files: number, bind = false): number => 120_000 + files * SLACK_UPLOAD_BACKSTOP_MS + (files ? PICTURE_WAITS_TOTAL_MS : 0) + (bind ? 70_000 : 0)
 
 /**
  * Sends a deliver request. To a session, a request that gets no answer throws (the CLI's `fatal:`, exit 1). To a Slack conversation, it returns the

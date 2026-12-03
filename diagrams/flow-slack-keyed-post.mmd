@@ -40,7 +40,10 @@ sequenceDiagram
     else not found
         once->>li: upload the pictures, no channel (shared nowhere)
         Note over once: a picture that did not upload, or allowed() false: refused
-        once->>li: one chat.postMessage into the root: markdown blocks, image blocks (slack_file id), metadata hydra_idem {key}
+        once->>li: one chat.postMessage into the root: markdown blocks, image blocks (slack_file id), metadata hydra_idem {key}, its fallback text the text as written, or when cut its start with links as their words and no tag left open
+        opt refused with invalid slack file (Slack has not finished reading an upload, nothing posted)
+            Note over once: wait 1, 2, 4, then 8 s, asking allowed() each time, and post again: at most 5 posts, then refused with why. Only a clean refusal is sent again
+        end
         alt Slack took it
             once-->>door: {ts, permalink, reused: false}
         else Slack refused it

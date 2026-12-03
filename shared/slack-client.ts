@@ -55,6 +55,16 @@ export async function setReaction(client: Pick<WebClient, 'reactions'>, token: s
   await (remove ? client.reactions.remove(r) : client.reactions.add(r))
 }
 
+/** Slack's `missing_scope` names the scope it needed and the ones the token has, and `invalid_blocks` comes with what was wrong; the SDK's message drops both. Its words stay first: outcome.ts reads them as a refusal. */
+export function explainSlackError(err: unknown): Error {
+  const data = (err as { data?: { error?: string; needed?: string; provided?: string } } | null)?.data
+  if (data?.error === 'missing_scope' && err instanceof Error) return new Error(`${err.message} (the token needs ${data.needed ?? '(unnamed)'} and has ${data.provided ?? '(unknown)'})`)
+  // invalid_blocks alone does not say which block: Slack's messages do (`[ERROR] invalid slack file [json-pointer:/blocks/1/…]`).
+  const said = (err as { data?: { response_metadata?: { messages?: unknown } } } | null)?.data?.response_metadata?.messages
+  if (data?.error === 'invalid_blocks' && err instanceof Error && Array.isArray(said) && said.length) return new Error(`${err.message} (${said.map(String).join('; ')})`)
+  return err instanceof Error ? err : new Error(String(err))
+}
+
 /** The bot's identity in an auth.test response; a field Slack left out is absent. */
 export function parseAuth(auth: { bot_id?: string; user_id?: string; url?: string }): { botId?: string; userId?: string; url?: string } {
   return { ...(auth.bot_id !== undefined && { botId: auth.bot_id }), ...(auth.user_id !== undefined && { userId: auth.user_id }), ...(auth.url && { url: auth.url }) }
