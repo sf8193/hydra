@@ -802,7 +802,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           const lateNote = await landed(target, transport.deliver(targetSession.sessionId, {
             type: 'notification',
             content: `[private ${msgType} from ${sender.tmuxName}] ${privateText}`,
-            meta: { chat_id: threadId, message_id: '', user: sender.tmuxName, user_id: 'session', ts: new Date().toISOString() },
+            meta: { chat_id: threadId, message_id: '', user: sender.tmuxName, user_id: 'session', validated: 'true', ts: new Date().toISOString() },
           }), 'nothing',
             // Recorded as the child's result only once the parent's session took it: a refused or rejected one never reached the parent.
             () => { if (msgType === 'result') registerProtocolChildResult(callerSessionId!, targetSession.sessionId, privateText) })
@@ -880,7 +880,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
             chat_id: threadId,
             message_id: sentIds[0] ?? '',
             user: senderName,
-            user_id: 'session',
+            user_id: 'session', ...(caller && !intoRestricted && { validated: 'true' }), // hydra's own mark: a live session sent it; never for a restricted recipient
             ts: new Date().toISOString(),
           },
         }), quiet ? 'note' : 'text',
