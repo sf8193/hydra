@@ -426,3 +426,17 @@ describe('migrate with --state-dir: a platform watchdog guards only that platfor
     expect(watchdogCovers(platformStateDir('slack'), 'discord')).toBe(false)
   })
 })
+
+test('`hydra conversations` without --json prints the lines and health as before: the entries are for --json', () => {
+  const view = { conversations: ['slack:C1:1.000001 (slack:C1) → food · idle 2h'], health: { conversations: 1 } }
+  const entries = [{ conversation: 'slack:C1:1.000001', place: 'slack:C1', target: 'specialist:food', session: null, idle_s: 7200, owed: 0, bound_by: null, read_as_operator: false }]
+  const print = (json: boolean): string => {
+    const lines: string[] = []
+    const real = console.log
+    console.log = (...args: unknown[]) => { lines.push(args.join(' ')) }
+    try { printResponse({ ok: true, command: 'conversations', data: { ...view, entries } }, json) } finally { console.log = real }
+    return lines.join('\n')
+  }
+  expect(print(false)).toBe(JSON.stringify(view, null, 2))
+  expect(JSON.parse(print(true)).data.entries).toEqual(entries)
+})

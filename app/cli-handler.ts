@@ -20,7 +20,7 @@ import { existsSync } from 'fs'
 import { checkIdempotency, registerIdempotency, updateIdempotency, getBySessionId, clearIdempotency, listIdempotencyEntries } from '../infra/idempotency.js'
 import { spawnSpecialist, specialistStatus, SpecialistError } from './specialist-deliver.js'
 import { declaredInToml, getSpecialist, listSpecialists, removeSpecialist, setSpecialist, setSpecialistThread, withTargetLock, type Specialist } from '../sessions/specialists.js'
-import { getConversationTable, slackConversationHealth, formatConversations, operatorBind, operatorUnbind, placeAliases } from '../connectors/slack/runtime.js'
+import { getConversationTable, slackConversationHealth, formatConversations, conversationRows, operatorBind, operatorUnbind, placeAliases } from '../connectors/slack/runtime.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { routeFor } from '../routing/route-request.js'
 import { deliverToTarget, deliverVia, sessionByName, toSession, toThread, type DeliverOutcome } from './targets.js'
@@ -509,7 +509,7 @@ async function handleConversations(req: CLIRequestFor<'conversations'>): Promise
   const p = req.params
   try {
     switch (p.action ?? 'list') {
-      case 'list': return respond(req, true, { conversations: formatConversations(), health: slackConversationHealth() })
+      case 'list': return respond(req, true, { conversations: formatConversations(), entries: conversationRows(), health: slackConversationHealth() })
       case 'bind':
         if (!p.conversation || !p.to) return respond(req, false, 'a conversation and a specialist are required')
         return respond(req, true, { bound: await operatorBind(p.conversation, p.to, p.why) })

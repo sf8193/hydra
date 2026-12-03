@@ -8,7 +8,7 @@ import { registry } from '../../../sessions/registry.js'
 import { setSpecialistThread, _reloadSpecialists } from '../../../sessions/specialists.js'
 import { _setHydraConfigForTesting } from '../../../infra/hydra-config.js'
 import {
-  getConversationTable, TOOL_BIND_MAX, bindConversation, unbindConversation, formatConversations, formatConversationsFor, operatorBind, slackConversationHealth, slackRuntimeDeps, placeFileFor, parseConversation, replyInConversation, targetFor, startConversationTable, stopConversationTable,
+  getConversationTable, TOOL_BIND_MAX, bindConversation, unbindConversation, formatConversations, conversationRows, type ConversationRow, formatConversationsFor, operatorBind, slackConversationHealth, slackRuntimeDeps, placeFileFor, parseConversation, replyInConversation, targetFor, startConversationTable, stopConversationTable,
 } from '../runtime.js'
 import { heldBySession } from '../watch.js'
 import { NOT_CONFIRMED_HOLD_MS, type OneMessage } from '../post-once.js'
@@ -395,6 +395,48 @@ describe('bind_conversation / unbind_conversation', () => {
     expect(formatConversations()[0]).toContain(`slack:C1:1793732224.093059 (slack:C1) → ${FOOD}`)
     expect(unbindConversation(food, 'slack:C1:1793732224.093059')).toBe('slack:C1:1793732224.093059 is unbound')
     expect(unbindConversation(food, 'slack:C1:1793732224.093059')).toContain('was not bound')
+  })
+
+  test('the operator view as fields: each conversation with its place, target (spelled with its kind), session, idle seconds, owed count and who holds it, in the lines\' order', async () => {
+    const THREAD = '1552619225032425525'
+    configure(TOML, { maxConversations: 50 })
+    await bindConversation(food, 'slack:C1:1793732224.093059')
+    getConversationTable().watch('C1', '1793732225.000001', FOOD)
+    getConversationTable().bind('C1', '1793732226.000001', THREAD, 'cli')
+    const unbound = getConversationTable().bind('C1', '1793732227.000001', FOOD)!
+    const routed = getConversationTable().get('C1', '1793732225.000001')!
+    routed.owed = ['1793732226.000002', '1793732227.000002']
+    getConversationTable().setVia('C1', '1793732225.000001', 'user')
+    delete unbound.specialist; delete unbound.boundBy   // as a store written before bindings holds it: its next message binds it
+    const t0 = routed.lastEventAt
+    for (const e of getConversationTable().list()) e.lastEventAt = t0
+    session('sw-named', THREAD)
+    const now = t0 + 7_200_000
+    expect(conversationRows(now)).toEqual([
+      { conversation: 'slack:C1:1793732224.093059', place: 'slack:C1', target: `specialist:${FOOD}`, session: null, idle_s: 7200, owed: 0, bound_by: 'tool', read_as_operator: false },
+      { conversation: 'slack:C1:1793732225.000001', place: 'slack:C1', target: `specialist:${FOOD}`, session: null, idle_s: 7200, owed: 2, bound_by: null, read_as_operator: true },
+      { conversation: 'slack:C1:1793732226.000001', place: 'slack:C1', target: `thread:${THREAD}`, session: 'sw-named', idle_s: 7200, owed: 0, bound_by: 'cli', read_as_operator: false },
+      { conversation: 'slack:C1:1793732227.000001', place: 'slack:C1', target: null, session: null, idle_s: 7200, owed: 0, bound_by: null, read_as_operator: false },
+    ])
+    expect(formatConversations(now).map(l => l.split(' ')[0])).toEqual(conversationRows(now).map(r => r.conversation))
+    expect(formatConversations(now).slice(1)).toEqual([
+      `slack:C1:1793732225.000001 (slack:C1) → ${FOOD} · idle 2h · 2 owed · read as the operator`,
+      `slack:C1:1793732226.000001 (slack:C1) → sw-named (its thread ${THREAD}) · idle 2h`,
+      'slack:C1:1793732227.000001 (slack:C1) → (unbound: its next message binds it) · idle 2h',
+    ])
+    // The session ends: the line says so, and so does the row.
+    ;(registry.get('sw-named') as any).deadAt = 1
+    expect(conversationRows(now)[2]).toMatchObject({ target: `thread:${THREAD}`, session: null })
+    expect(formatConversations(now)[2]).toBe(`slack:C1:1793732226.000001 (slack:C1) → no session (its thread ${THREAD}) · idle 2h`)
+    // Rounded once, from milliseconds: 1 h 29 min 59.6 s reads 1h, not 2h (rounding to seconds first would carry it over).
+    expect(formatConversations(t0 + 5_399_600)[1]).toContain('· idle 1h ·')
+    // A row's target is what `hydra conversations bind` takes back.
+    expect(await operatorBind('slack:C1:1793732225.000001', conversationRows(now)[0]!.target!)).toBe(`slack:C1:1793732225.000001 → ${FOOD}`)
+    // ...and `hydra conversations list --json` carries them as data.entries, beside the lines.
+    const r = await handleCLIRequest({ type: 'cli', command: 'conversations', id: 'rows-1', params: { action: 'list' } })
+    const data = r.data as { conversations: string[]; entries: ConversationRow[] }
+    expect(data.entries.map(({ idle_s: _, ...rest }) => rest)).toEqual(conversationRows().map(({ idle_s: _, ...rest }) => rest))
+    expect(data.conversations).toHaveLength(4)
   })
 
   test("another session, a place it doesn't hear, another specialist's conversation, a malformed id, and a full table are all refused", async () => {
