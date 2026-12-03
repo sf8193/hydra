@@ -9,7 +9,7 @@ import { transport } from '../sessions/bridge-transport.js'
 import { operatorIds, gate, channelAllowed, channelPolicy, admitTaggedChannel, ackReactionOf, mentionsUs, droppedApp } from '../sessions/access.js'
 import type { DownloadedFile } from '../gateways/gateway.js'
 import type { InboundMessage } from '../gateways/gateway.js'
-import { COMMAND_RE, withoutLeadingTag, SPAWN_MODEL_RE, SPAWN_CODEX_RE, ENGINE_ALIAS_FORMS, SPAWN_WT_MODEL_RE, FORK_MODEL_RE, BARE_ALIAS_RE, BARE_CODEX_RE, SPAWN_RE, SPAWN_WT_RE, KILL_RE, LIST_RE, RESTART_RE, HEALTH_RE, RECONNECT_RE, COMMANDS_RE, THREAD_KILL_RE, DESTROY_RE, USAGE_RE, FORK_RE, FORKS_RE, REVIEW_RE, BUILD_RE, misplacedModelHint, LISTEN_RE, PAUSE_RE, KEYS_RE, TMUX_KEY_MAP, resolveTmuxKey, parseHandoffCommand, isHandoffNearMiss } from './command-patterns.js'
+import { COMMAND_RE, withoutLeadingTag, SPAWN_MODEL_RE, SPAWN_CODEX_RE, ENGINE_ALIAS_FORMS, SPAWN_WT_MODEL_RE, FORK_MODEL_RE, BARE_ALIAS_RE, BARE_CODEX_RE, SPAWN_RE, SPAWN_WT_RE, KILL_RE, LIST_RE, RESTART_RE, HEALTH_RE, RECONNECT_RE, COMMANDS_RE, THREAD_KILL_RE, DESTROY_RE, KILL_REVIEW_RE, isProtocolProse, USAGE_RE, FORK_RE, FORKS_RE, REVIEW_RE, BUILD_RE, misplacedModelHint, LISTEN_RE, PAUSE_RE, KEYS_RE, TMUX_KEY_MAP, resolveTmuxKey, parseHandoffCommand, isHandoffNearMiss } from './command-patterns.js'
 import { transcribeDownloads, mergeTranscripts } from '../infra/transcription.js'
 
 import { handleSpawnIntercept, handleTemplateSpawn, handleKillIntercept, handleRestartIntercept, handleReconnectIntercept, handleCommandsIntercept } from './commands/global.js'
@@ -22,9 +22,9 @@ import { handleReviewIntercept, handleCancelReviewIntercept } from './commands/r
 import { handleBuildIntercept, handleCancelBuildIntercept } from './commands/build.js'
 import { handleDelegatedBuildIntercept } from './commands/delegated-build.js'
 import { handleSpikeIntercept, handleCancelSpikeIntercept } from './commands/spike.js'
-import { listModifierKeys, partitionSpawnModifiers } from '../protocols/modifiers.js'
+import { extractModifiers, modifiersLast, partitionSpawnModifiers } from '../protocols/modifiers.js'
 import { isThreadOccupied } from '../sessions/protocol-registry.js'
-import { getRunByThread, cancelRun } from './protocol-runner.js'
+import { getRunByThread, cancelRun, takeOperatorAnswer } from './protocol-runner.js'
 import { refreshSessionVisual } from '../sessions/anchor-state.js'
 import { handleListIntercept, handleUsageIntercept, handleHealthIntercept, handleProtocolsIntercept, handleHistoryIntercept } from './commands/status.js'
 import { handleWatchIntercept, handleUnwatchIntercept, handleWatchesIntercept, parseWatchCommand } from './commands/watch.js'
@@ -278,6 +278,8 @@ export function bindRouter(): void {
     }
 
     if (isAllowed) {
+      // A run in its prelude (`review +owner-prompted`) takes the operator's prose; every command still goes to its handler.
+      const takenByRun = async () => !!(await takeOperatorAnswer(registry.resolveThreadId(msg), bare, emoji => { void gateway.react(msg.channelId, msg.id, emoji).catch(() => {}) }))
       // Pane-probe intercept for non-thread messages (byte plan-mode posts to root channel)
       if (!msg.isThread) {
         const intercept = getThreadIntercept(msg.channelId)
@@ -594,10 +596,13 @@ export function bindRouter(): void {
           return
         }
 
+        // "review the timeout path too" is prose, not a second review: only the exact command form is a command here.
+        if (isProtocolProse(msg.content) && await takenByRun()) return
+
         // One review command — `review` / `/review` (with the `review_v2` suffix
         // still accepted for backwards compat). Parses an optional model alias,
         // round count, topic, and `+modifier` lenses (e.g. `+s` for security).
-        const reviewMatch = msg.content.match(REVIEW_RE)
+        const reviewMatch = modifiersLast(msg.content).match(REVIEW_RE)
         if (reviewMatch) {
           const preModel = resolveProtocolModel(reviewMatch[1]?.toLowerCase(), msg.channelId, msg.id)
           if (preModel === false) return
@@ -613,20 +618,13 @@ export function bindRouter(): void {
               return
             }
           }
-          const modKeys = listModifierKeys()
-          let modifiers: string[] = []
-          if (modKeys.length > 0 && topic) {
-            const modRe = new RegExp(`\\+(${modKeys.map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b`, 'g')
-            modifiers = [...topic.matchAll(modRe)].map(m => m[1])
-            if (modifiers.length > 0) {
-              topic = topic.replace(modRe, '').replace(/\s{2,}/g, ' ').trim() || undefined
-            }
-          }
+          const { modifiers, topic: rest } = topic ? extractModifiers(topic) : { modifiers: [] as string[], topic }
+          topic = rest
           void handleReviewIntercept(msg, rounds, topic, selection?.model, modifiers.length > 0 ? modifiers : undefined, selection?.engine)
           return
         }
 
-        const cancelReviewMatch = msg.content.match(/^(?:kill review|kill review_v2)\s*$/i)
+        const cancelReviewMatch = msg.content.match(KILL_REVIEW_RE)
         if (cancelReviewMatch) {
           void handleCancelReviewIntercept(msg)
           return
@@ -896,6 +894,7 @@ export function bindRouter(): void {
               }
             }
 
+            if (await takenByRun()) return
             if (heardWithoutAsking(info, msg) || await mentionsUs(msg)) {
               info.lastActive = Date.now()
               registry.debouncedPersist()
@@ -906,6 +905,7 @@ export function bindRouter(): void {
             return
           }
         }
+        if (await takenByRun()) return   // the owner is away: the run still hears the operator
       }
     }
 

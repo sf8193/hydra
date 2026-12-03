@@ -43,6 +43,7 @@ describe('flag modifiers', () => {
       [['no-fallback', 'nf'], 'noFallback'],
       [['no-lenses', 'nl'], 'noAutoLenses'],
       [['no-ponytail', 'np'], 'noPonytail'],
+      [['owner-prompted', 'op'], 'ownerPrompted'],
     ] as const) {
       for (const name of names) {
         const mod = resolveModifier(name)
@@ -55,7 +56,7 @@ describe('flag modifiers', () => {
 
   test('flag names reach listModifierKeys — that is what the router regex is built from', () => {
     const keys = listModifierKeys()
-    for (const key of ['subagent', 'sa', 'no-fallback', 'nf', 'no-lenses', 'nl', 'no-ponytail', 'np']) expect(keys).toContain(key)
+    for (const key of ['subagent', 'sa', 'no-fallback', 'nf', 'no-lenses', 'nl', 'no-ponytail', 'np', 'owner-prompted', 'op']) expect(keys).toContain(key)
   })
 
   test('partitionFlagModifiers turns flags into params and leaves lens modifiers alone', () => {

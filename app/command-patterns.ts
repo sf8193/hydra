@@ -54,10 +54,22 @@ export const RECONNECT_RE = /^(?:\/reconnect|reconnect)\s*$/i
 export const COMMANDS_RE = /^(?:\/commands|commands|list commands|show commands|\/help|help)\s*$/i
 export const THREAD_KILL_RE = /^(?:kill|\/kill)(!|\s+--cascade)?(?:\s*\+(d|destroy))?\s*$/i
 export const DESTROY_RE = /^(?:destroy|\/destroy)\s*$/i
+export const KILL_REVIEW_RE = /^(?:kill review|kill review_v2)\s*$/i
+/**
+ * A message that starts with a protocol word but is prose, not the command:
+ * "review the timeout path too", "reviewer should…". The command form is the
+ * word, then counts, `+modifiers` and `model:` aliases, then a colon or the
+ * end (`review`, `review 3`, `review +op: x`, `review opus: x`).
+ */
+export function isProtocolProse(content: string): boolean {
+  return /^\/?(?:review|build|delegate|spike)/i.test(content)
+    && !/^\/?(?:review|build|delegate!?|spike)(?:_v2)?(?:\s+(?:\d+|\+[\w-]+|[^\s:+]+(?=:)))*\s*(?::|$)/i.test(content)
+}
 export const USAGE_RE = /^(?:\/usage|usage)\s*$/i
 export const FORK_RE = /^(?:fork|\/fork)(?::\s*([\s\S]+))?$/i
 export const FORKS_RE = /^(?:forks|\/forks)\s*$/i
-export const REVIEW_RE = /^(?:\/review_v2|review_v2|\/review|review)\s*(?:(\S+?):\s+)?(\d+)?\s*(?:(\S+?):\s+)?([\s\S]+)?$/i
+// A model alias never starts with `+`: `review +op: topic` is a modifier, then the topic.
+export const REVIEW_RE = /^(?:\/review_v2|review_v2|\/review|review)\s*(?:([^\s+]\S*?):\s+)?(\d+)?\s*(?:([^\s+]\S*?):\s+)?([\s\S]+)?$/i
 export const BUILD_RE = /^(?:\/build_v2|build_v2|\/build|build)\s*(?:(\S+?):\s+)?(\d+)?\s*(?:(\S+?):\s+)?([\s\S]+)?$/i
 
 /** A model the sender put in the topic instead of before the colon, so the command would run the default model with the alias as part of the topic. Returns the hint to send, or undefined for a topic that merely starts with a word that is also an alias ("opus is slow"). Refused: an alias then a count (`fable 3 topic`), an alias then a spaced dash (`fable - topic`), or a versioned alias such as `fable-5-2` (the form that is easy to type in place of `fable-5-2:`; a task that opens by naming a versioned model is refused too, and is retyped). The separator is a space or tab, so a list or number on the alias's next line is not read as one. */

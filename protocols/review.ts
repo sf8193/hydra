@@ -1,12 +1,119 @@
 import { protocol, protocolSeed } from './dsl.js'
 import { NATIVE_SUBAGENT } from './modifiers.js'
 import { request } from '../shared/prompts/request.js'
+import { parseDuration } from '../infra/util.js'
+
+// `review +owner-prompted`: before any reviewer exists, the owner (the
+// thread's session, which holds the context) shows the operator it understood
+// them and writes the prompt the reviewer will start from. Then the run awaits
+// the operator for a short window (operator_checks): a reply asks for a
+// revision, `approve` or silence lets it run.
+const CHECK_WINDOW = '5m'
+const checkMinutes = () => Math.round((parseDuration(CHECK_WINDOW) ?? 0) / 60_000)
+
+export const REVIEWER_PROMPT_FILE = 'reviewer-prompt.md'
+
+/** The shape of the owner's post in `owner_prompts`, exported so a test can pin it. hydra adds the operator's choices under it. */
+export function ownerPromptTemplate(): string {
+  return [
+    `🧭 **What I understand you want reviewed**`,
+    `<one or two sentences: the target and what "excellent" means here, specific enough to be rejected>`,
+    `> <only the operator's own words that set the bar, verbatim>`,
+    `I took "<terse word>" to mean <reading>.`,
+    ``,
+    `✳️ **I'd add** *(mine, strike any)*`,
+    `<scope or questions of your own; never verdicts>`,
+    ``,
+    `📎 **The prompt I propose sending the reviewer** *(attached)*`,
+    `tl;dr: <N> questions · reads <X> first · leaves <Y> alone`,
+  ].join('\n')
+}
+
+/** The shape of the attached reviewer prompt, exported so a test can pin it: real markdown, one bold label per field. */
+export function reviewerPromptTemplate(): string {
+  return [
+    `**Goal, in the operator's words**`,
+    `> <their words, verbatim>`,
+    ``,
+    `**Target**`,
+    `<the exact files, PR or paths>`,
+    ``,
+    `**Read first**`,
+    `- <skill, lens or file>: <one line on why>`,
+    ``,
+    `**Constraints**`,
+    `- <the operator's constraints>`,
+    ``,
+    `**Questions**`,
+    `1. <a question the review must answer>`,
+    ``,
+    `**Leave alone**`,
+    `<what the reviewer must not touch>`,
+  ].join('\n')
+}
+
+/** The owner's instructions for owner_prompts. `direct`: `+subagent`, so the reviewers are the owner's own fresh subagents. */
+export function ownerPromptsInstructions(topic: string | undefined, direct = false): string {
+  const reviewer = direct ? 'your fresh review subagents' : 'the critic'
+  return [
+    `[system] **Adversarial Review, owner-prompted.** No reviewer has started yet. You are **The Owner**: first show the operator you understood them, and write the prompt ${reviewer} will start from.`,
+    ``,
+    topic
+      ? `The operator's words: ${request(topic)}`
+      : `The operator gave no topic; their ask is in the thread's recent messages.`,
+    ``,
+    `Call \`advance({ content: "..." })\` once, with the post, then a line \`--- ${REVIEWER_PROMPT_FILE} ---\`, then the prompt file. hydra posts the post with the file attached. The post, in your own voice, in exactly this shape:`,
+    ``,
+    '```',
+    ownerPromptTemplate(),
+    '```',
+    ``,
+    `- 🧭: the one or two sentences are what the operator checks; make them specific enough to be rejected. Weave every layer of what they said: the explicit ask, the aim under it, the small gestures. The quote holds only their own words that set the bar, verbatim, so their words stand apart from your reading. Add an "I took … to mean …" line only where they were terse or vague, right under the quote (no blank line). A reflection that only echoes their words proves nothing.`,
+    `- ✳️: your own scope or questions, marked as yours so they can strike them. "Nothing." when you have none.`,
+    `- 📎: one tl;dr line about the attached prompt.`,
+    ``,
+    `The file, \`${REVIEWER_PROMPT_FILE}\`, is the prompt ${reviewer} will start from, built from 🧭 plus whatever of ✳️ stands. Real markdown, so it renders: each field a bold label on its own line, its content below, a blank line between fields, lists as \`-\` or \`1.\`, fields in this order:`,
+    ``,
+    '```',
+    reviewerPromptTemplate(),
+    '```',
+    ``,
+    `No output format or verdict vocabulary in it: the reviewer's own instructions carry those.`,
+    ``,
+    `**Carry the work, never your opinion of it.** Nowhere write a verdict, a finding you have already reached, or how good you think the work is: the reviewer must judge independently, and a prompt written by the work's owner is exactly where anchoring creeps in. Scope and questions, not conclusions.`,
+    ``,
+    `It is a chat message the operator answers with "right" or "change it": no headings beyond the three, no filler, no account of how you worked, nothing they do not need to decide.`,
+    ``,
+    `After you post, hydra adds the operator's choices under it, and they have ${checkMinutes()} min: a reply from them comes back to you to revise, \`approve\` starts at once, and silence starts it when the time is up.`,
+  ].join('\n')
+}
+
+export function ownerPromptsRevision(reply: string): string {
+  return [
+    `[system] The operator replied to your prompt:`,
+    ``,
+    reply.split('\n').map(line => `> ${line}`).join('\n'),
+    ``,
+    `Revise and repost with \`advance({ content: "..." })\`: the post, then \`--- ${REVIEWER_PROMPT_FILE} ---\`, then the file, in the same shapes. Change only what their reply moved; keep the rest as it was. The ${checkMinutes()} min window starts over when you post.`,
+  ].join('\n')
+}
+
+/** The operator's own words for a role spawned after the prelude: the topic, then each reply, oldest first. */
+function operatorWords(topic: string | undefined, replies: string[]): string {
+  const lines = [
+    ...(topic ? [`- At the start: ${request(topic)}`] : []),
+    ...replies.map((r, i) => `- Reply ${i + 1}: ${request(r)}`),
+  ]
+  return lines.length ? `**The operator's own words**, oldest first:\n${lines.join('\n')}\nWhere the owner's prompt and the operator's words differ, the operator's latest word wins.\n\n` : ''
+}
 
 export default protocol('review', {
   emoji: '⚔️',
   display: 'Adversarial Review',
 
   owner: 'owner',
+  initialPhase: 'critic_turn',
+  preludes: { ownerPrompted: 'owner_prompts' },
   cleanupPhase: 'cleanup',
   cancelPhase: 'cancelled',
 
@@ -36,6 +143,22 @@ export default protocol('review', {
     // timeout → cancelled (not complete): unlike cleanup, hitting the window here
     // means the review never produced a result, so it's a failure, not a success.
     subagent_review: { actor: 'owner', half: 'top', capabilities: ['protocol_spawn'], privateChildren: true, on: { summary_posted: 'complete', timeout: 'cancelled', cancel: 'cancelled' }, advanceEvent: 'summary_posted' },
+    // `+owner-prompted` opens here: the owner posts what it understood and the
+    // prompt the reviewer will start from, then the run awaits the operator.
+    // A reply sends it back for a revision; `approve` or silence starts the
+    // run proper (critic_turn, where the critic is spawned).
+    owner_prompts: {
+      actor: 'owner', half: 'top', prelude: true, attachment: REVIEWER_PROMPT_FILE,
+      on: { prompt_posted: 'operator_checks', timeout: 'cancelled', cancel: 'cancelled' }, advanceEvent: 'prompt_posted',
+      onEnter: [async (run, prev, content, ctx) => {
+        if (prev !== 'operator_checks') return false
+        ctx.sendToActor(run, ownerPromptsRevision(content))
+        await ctx.postStatusLine(run)
+        ctx.resetTimeout(run)
+        return true
+      }],
+    },
+    operator_checks: { half: 'top', prelude: true, awaitsOperator: true, on: { lapsed: 'critic_turn', approved: 'critic_turn', revision_requested: 'owner_prompts', cancel: 'cancelled' } },
     complete:    { actor: 'owner',  half: 'top',    on: {} },
     unresolved:  { actor: 'owner',  half: 'top',    on: {} },
     cancelled:   { actor: 'owner',  half: 'top',    on: {} },
@@ -50,6 +173,8 @@ export default protocol('review', {
     // so the default fits the work rather than forcing extend_phase. The
     // unconditional backstop is 3x this (135m).
     subagent_review: '45m',
+    owner_prompts: '15m',
+    operator_checks: CHECK_WINDOW,
   },
 
   grace: {
@@ -92,12 +217,14 @@ export default protocol('review', {
     onKickoff: {
       owner: (run) => {
         const topic = run.params.topic as string | undefined
+        if (run.phase === 'owner_prompts') return ownerPromptsInstructions(topic, run.params.directSubagent === true)
         const lines = [
           `[system] **Adversarial Review** — up to ${run.rounds} critic round${run.rounds > 1 ? 's' : ''}; approval may close early`,
           ``,
           `You are **The Owner**. The Critic was spawned and is reading the thread to orient.`,
         ]
-        if (topic) lines.push(`The Critic was given the following prompt: '${topic}'`)
+        if (run.preludeBrief !== undefined) lines.push(`The Critic was given your \`${REVIEWER_PROMPT_FILE}\`, after the operator's own words.`)
+        else if (topic) lines.push(`The Critic was given the following prompt: '${topic}'`)
         lines.push(``, `When their critique is ready, you'll be notified with the full post and instructions on how to respond.`)
         return lines.join('\n')
       },
@@ -166,6 +293,12 @@ export default protocol('review', {
           ? `3. **Synthesize** their findings yourself — resolve conflicts, drop the noise, keep what's real.`
           : `3. **Post your own findings** after checking the material directly.`,
         topic ? `\n**Focus:** ${topic} — weight your lens choices toward this.` : '',
+        // `+owner-prompted`: the prompt the operator let stand is the brief.
+        run.preludeBrief !== undefined
+          ? helpersAllowed
+            ? `\n**Brief each subagent with your \`${REVIEWER_PROMPT_FILE}\`** (the operator had the chance to correct it), adding only the review material. Your own conclusions stay out of it: independence is the point.`
+            : `\n**Review against your \`${REVIEWER_PROMPT_FILE}\`** (the operator had the chance to correct it): its questions are your checklist.`
+          : '',
         ...lensBlock,
         ``,
         `When done, post your closing \`advance({ content: "..." })\` using the review summary format.`,
@@ -193,8 +326,13 @@ export default protocol('review', {
 - Move to the next stage only when the current stage's pass is clean — and when it is, run the next stage in the same turn (don't spend a round on a clean stage); post when a stage has findings or stage 3 is clean. You track the current stage; the \`Stage N:\` line in each critique records it. After a ⬆ architectural fix, go back to stage 1. Run subagents in parallel where a stage has several; wait for their answers; do not poll other sessions' panes.
 - Each critique: your verification of the owner's fixes, the pass's findings under a \`+<lens>:\` section per lens it ran, a line \`Stage N: clean\` or \`Stage N: <k> findings\`, and the updated **Settled** list.
 - \`approve\` only after \`Stage 3: clean\` with no code change since, or — when the last round was debate only — \`No code changed since last clean pass\`. Every required lens must have had its section in some round. \`advance()\` enforces both.`
+      const preludeBrief = ctx.preludeBrief as string | undefined
       return protocolSeed(ctx.protocol, 'critic', ctx)
-      + '\n\n' + (ctx.topic
+      + '\n\n' + (preludeBrief !== undefined
+        ? operatorWords(ctx.topic, (ctx.operatorReplies as string[] | undefined) ?? [])
+          + `**Your prompt**, written by the owner (who holds this thread's context) before you were spawned; the operator had the chance to correct it:\n\n${preludeBrief}\n\n`
+          + `The prompt frames the work; it is not evidence about it. Verify every claim yourself. Find weaknesses, challenge assumptions, and identify risks — be specific: cite code lines, data, or logical gaps.`
+        : ctx.topic
         ? `**Your focus:** ${request(ctx.topic)}\nFind weaknesses, challenge assumptions, and identify risks related to this focus. Be specific — cite code lines, data, or logical gaps.`
         : `**Your mandate:** Find weaknesses, challenge assumptions, identify risks, and argue AGAINST the design.\nBe specific — cite code lines, data, or logical gaps. Concede strong points but push hard on weak ones.`
       ) + `\n\n${helperPolicy}${helperInstructions}`

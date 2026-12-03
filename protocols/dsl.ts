@@ -21,7 +21,8 @@ export type PhaseBehavior = PhaseBehaviorName | PhaseBehaviorFn
 type PhaseDef = {
   // Singular: one actor per phase. Fan-out (parallel actors) requires actor: string | string[]
   // with concurrent token tracking — the flat FSM becomes a Petri net. Known ceiling.
-  actor: string
+  // Absent only on a phase that awaits the operator: there, no session acts.
+  actor?: string
   half?: 'top' | 'bottom'
   on: PhaseTransitions
   advanceEvent?: string
@@ -31,8 +32,31 @@ type PhaseDef = {
   capabilities?: readonly Capability[]
   /** Children spawned in this phase must report via send_to_thread(visibility="private"). */
   privateChildren?: boolean
+  /**
+   * Runs before the run proper, with the owner alone (see ProtocolSpec.preludes);
+   * its actor is the owner, or none in a phase that awaits the operator.
+   * Its transitions lead only to other prelude phases, initialPhase or the
+   * cancelPhase; reaching initialPhase from here is what spawns the other roles.
+   */
+  prelude?: boolean
+  /**
+   * No session acts (the phase has no actor); the run waits on the operator for
+   * the phase's window. Their `approve` fires `approved`, `cancel` cancels, any
+   * other message from them fires `revision_requested` (carrying their words to
+   * the next actor), and a window that passes with no word fires `lapsed`.
+   */
+  awaitsOperator?: boolean
+  /**
+   * A file the actor's advance() carries beside its post: the content is the
+   * post, then a line `--- <name> ---`, then the file. The runner posts the
+   * text with the file attached, and refuses an advance without it.
+   */
+  attachment?: string
   onEnter?: PhaseBehavior[]
 }
+
+/** The events a phase that awaits the operator answers to, besides `cancel`. */
+export const OPERATOR_ANSWER_EVENTS = ['lapsed', 'approved', 'revision_requested'] as const
 
 type WindowDef = Record<string, string>
 type GraceDef = Record<string, string>
@@ -82,6 +106,16 @@ export type ProtocolSpec<
   initialPhase?: keyof Phases & string
   /** Phase that marks the start of a new round when transitioned TO. Defaults to initialPhase. */
   roundPhase?: keyof Phases & string
+  /**
+   * Optional openings before initialPhase, each switched on by a run param set
+   * to `true` and naming the prelude phase the run starts in:
+   * `{ ownerPrompted: 'owner_prompts' }`. While the run is in prelude phases
+   * only the owner exists; when it reaches initialPhase the other roles are
+   * spawned (or the direct fallback entered), with the owner's last prelude
+   * brief in their seed as `preludeBrief` (the attachment of a phase that
+   * declares one, else the post). Not a round.
+   */
+  preludes?: Record<string, keyof Phases & string>
   cleanupPhase?: keyof Phases & string
   cancelPhase?: keyof Phases & string
   // What a protocol gives up when the fallback path runs instead of the normal
@@ -161,6 +195,11 @@ export type Protocol<
   phases: Record<string, PhaseDef>
   initialPhase: Phase
   roundPhase: Phase
+  /** Run param → prelude phase (see ProtocolSpec.preludes). */
+  preludes: Readonly<Record<string, string>>
+  /** The prelude a run's params switch on, if any. */
+  preludeFor: (params: Record<string, unknown>) => string | undefined
+  isPrelude: (phase: string) => boolean
   cleanupPhase?: string
   cancelPhase?: string
   fallbackDegradation?: string
@@ -200,7 +239,9 @@ export function protocol<
 
   // Validate actors reference real roles
   for (const [phaseName, phase] of Object.entries(spec.phases)) {
-    if (!roleNames.includes(phase.actor)) {
+    if (phase.awaitsOperator) {
+      if (phase.actor) throw new Error(`protocol "${name}": phase "${phaseName}" awaits the operator, so it has no actor (has "${phase.actor}")`)
+    } else if (!phase.actor || !roleNames.includes(phase.actor)) {
       throw new Error(`protocol "${name}": phase "${phaseName}" actor "${phase.actor}" is not a declared role`)
     }
     for (const [event, target] of Object.entries(phase.on)) {
@@ -307,6 +348,36 @@ export function protocol<
   const roundPhase = (spec.roundPhase as string) ?? initialPhase
   if (!phaseNames.includes(roundPhase)) throw new Error(`protocol "${name}": roundPhase "${roundPhase}" is not a declared phase`)
 
+  // Prelude phases are the owner's alone, and lead only onward to the run
+  // proper (initialPhase), to each other, or to cancel: the runner spawns the
+  // other roles exactly when a prelude phase reaches initialPhase, so any other
+  // exit would leave a run whose roles were never started.
+  const allPhases = spec.phases as Record<string, PhaseDef>
+  const preludePhases = new Set(phaseNames.filter(p => allPhases[p]!.prelude))
+  for (const phaseName of preludePhases) {
+    const def = allPhases[phaseName]!
+    if (phaseName === initialPhase) throw new Error(`protocol "${name}": initialPhase "${initialPhase}" cannot be a prelude`)
+    if (def.actor !== undefined && def.actor !== ownerRole) throw new Error(`protocol "${name}": prelude phase "${phaseName}" actor "${def.actor}" is not the owner "${ownerRole}"`)
+    for (const [event, target] of Object.entries(def.on)) {
+      if (target !== initialPhase && target !== spec.cancelPhase && !preludePhases.has(target)) {
+        throw new Error(`protocol "${name}": prelude phase "${phaseName}" event "${event}" → "${target}" leaves the prelude other than by initialPhase or cancel`)
+      }
+    }
+  }
+  const preludes: Record<string, string> = { ...(spec.preludes ?? {}) }
+  for (const [param, phaseName] of Object.entries(preludes)) {
+    if (!preludePhases.has(phaseName)) throw new Error(`protocol "${name}": prelude "${param}" names "${phaseName}", which is not a phase marked prelude`)
+  }
+  for (const [phaseName, def] of Object.entries(allPhases)) {
+    if (def.attachment !== undefined && !/^[\w-]+(\.[\w-]+)+$/.test(def.attachment)) throw new Error(`protocol "${name}": phase "${phaseName}" attachment "${def.attachment}" is not a plain file name`)
+    if (!def.awaitsOperator) continue
+    const events = Object.keys(def.on).sort()
+    const want = [...OPERATOR_ANSWER_EVENTS, 'cancel'].sort()
+    if (events.join() !== want.join()) throw new Error(`protocol "${name}": phase "${phaseName}" awaits the operator, so it must answer exactly ${want.join(', ')} (has ${events.join(', ')})`)
+    if (def.advanceEvent) throw new Error(`protocol "${name}": phase "${phaseName}" awaits the operator: no session acts, so it takes no advance()`)
+    if (!spec.windows[phaseName]) throw new Error(`protocol "${name}": phase "${phaseName}" awaits the operator and needs a window`)
+  }
+
   if (spec.cleanupPhase && !phaseNames.includes(spec.cleanupPhase as string)) {
     throw new Error(`protocol "${name}": cleanupPhase "${spec.cleanupPhase}" is not a declared phase`)
   }
@@ -361,6 +432,9 @@ export function protocol<
     phases: spec.phases as Record<string, PhaseDef>,
     initialPhase,
     roundPhase,
+    preludes: Object.freeze(preludes),
+    preludeFor: (params) => Object.entries(preludes).find(([param]) => params[param] === true)?.[1],
+    isPrelude: (phase) => preludePhases.has(phase),
     cleanupPhase: spec.cleanupPhase as string | undefined,
     cancelPhase: spec.cancelPhase as string | undefined,
     fallbackDegradation: spec.fallbackDegradation,

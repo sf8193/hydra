@@ -12,8 +12,7 @@ import { refreshSessionVisual, formatStateLine } from '../../sessions/anchor-sta
 import { dumpTranscript } from '../../infra/transcript-dump.js'
 import type { FallbackCause } from '../../protocols/dsl.js'
 import type { BehaviorContext, CompletionEvent } from '../../shared/protocol-types.js'
-import { formatContextPercent, type ProviderId } from '../../engines/engine-adapter.js'
-import type { Modifier, SeedModifier } from '../../protocols/modifiers.js'
+import { formatContextPercent } from '../../engines/engine-adapter.js'
 import { timed } from '../../shared/loop-watch.js'
 import {
   cancellingRuns, clearPhaseTimers, clearTimers, completedRoundsOf, completionVia,
@@ -21,12 +20,14 @@ import {
   IDLE_NUDGE_MS, isTerminal, protocolEvents, runnerLifecycle, runs, sessionToRun,
   TOTAL_PHASE_CAP_FACTOR, WARNING_BEFORE_TIMEOUT_MS, type ProtocolRun,
 } from './state.js'
+import { armDeferredFallback, canDeferFallback, canFallbackOnDeath } from './fallback-rules.js'
+import { spawnRole } from './spawn-role.js'
 import {
   advancePhase, cleanupRun, clearProtocolTools, registerParticipant,
   setRunTools,
 } from './tools.js'
 import {
-  notifyActorOfTimeout, notifyDisconnect, notifyExit, notifyNextActor, notifyParticipant,
+  notifyActorOfTimeout, notifyDisconnect, notifyExit, notifyKickoff, notifyNextActor, notifyParticipant,
   notifyPhaseChange, postStatusLine,
 } from './notify.js'
 
@@ -94,55 +95,8 @@ export function startGraceTimer(run: ProtocolRun, role: string, sessionId: strin
   }, graceMs))
 }
 
-// ---------------------------------------------------------------------------
-// Participant-death fallback — when a non-owner dies and auto-resume is
-// exhausted, a protocol can hand the work to the owner instead of cancelling.
-// Fully DSL-driven: a protocol opts in by declaring an `on.fallback` transition
-// out of the actor phases plus a `notifications.onFallback` hook for the owner
-// instructions. The engine names no protocol (review is currently the only one
-// that opts in). Never fires for a dead owner — the fallback asks the owner to
-// work, which is meaningless when the owner is the one who vanished, and never
-// when the caller passed `noFallback` (`+no-fallback`), which says an
-// adversarial review or nothing.
-//
-// The same phase is also reachable without a death, via enterDirectSubagentPhase
-// (`+subagent`) — see startProtocolRun.
-// ---------------------------------------------------------------------------
-
-export function canFallbackOnDeath(run: ProtocolRun, deadRole: string): boolean {
-  return !run.params.noFallback
-    && deadRole !== run.protocol.ownerRole
-    && !isTerminal(run)
-    && !!run.protocol.phases[run.phase]?.on?.fallback
-    && !!run.protocol.notifications.onFallback
-}
-
-// Deferred fallback: the current phase has no on.fallback (e.g. owner_turn, where
-// firing fallback mid-composition would let the owner's pending advance() land on
-// subagent_review and turn the defense into the review summary), but the protocol
-// does support fallback from some other phase. Rather than cancel, remember the
-// dead role and re-check once the owner advances into a fallback-eligible phase
-// (see the _pendingFallback handling in onRunAdvance).
-export function canDeferFallback(run: ProtocolRun, deadRole: string): boolean {
-  if (run.params.noFallback) return false
-  if (deadRole === run.protocol.ownerRole) return false
-  if (isTerminal(run)) return false
-  if (!run.protocol.notifications.onFallback) return false
-  // The current phase doesn't have on.fallback, but some phase does
-  return Object.values(run.protocol.phases).some(p => !!p.on?.fallback)
-}
-
-// Arm a deferred fallback. A fallback hands the ENTIRE review to the owner
-// regardless of which role died, so a single marker covers every dead non-owner
-// role: first write wins, and a second non-owner death in the same fallback-less
-// phase is subsumed by the same deferred fallback rather than clobbering the
-// first (which would drop a dead participant silently). Whichever role armed it
-// gets named in the notification; the rest are retired at completion like any
-// non-owner participant. Only relevant to a future multi-non-owner protocol —
-// review has a single critic — but the engine is generic, so guard it here.
-export function armDeferredFallback(run: ProtocolRun, deadRole: string): void {
-  if (!run._pendingFallback) run._pendingFallback = deadRole
-}
+// Participant-death fallback: when it may fire is in fallback-rules.ts; how the run enters it is below.
+// The same phase is also reachable without a death, via enterDirectSubagentPhase (`+subagent`).
 
 export async function enterFallbackPhase(run: ProtocolRun, deadRole: string, cause: FallbackCause = 'death'): Promise<void> {
   if (isTerminal(run)) return
@@ -539,6 +493,29 @@ export async function afterTransition(run: ProtocolRun, prevPhase: string, conte
     phase: run.phase,
   })
 
+  // Leaving the prelude: the run proper starts now. Nobody but the owner
+  // exists to hand the turn to; beginRun spawns them from the owner's prelude
+  // post and sends the kickoff that would otherwise have gone out at start.
+  if (run.protocol.isPrelude(prevPhase) && run.phase === run.protocol.initialPhase) {
+    try {
+      await beginRun(run)
+    } catch (err) {
+      // beginRun cancelled the run and said why in the thread.
+      process.stderr.write(`daemon: ${run.protocol.name} run: start after prelude failed: ${err}\n`)
+    }
+    return
+  }
+
+  // Awaiting the operator: no session's turn. Tell the operator in the
+  // daemon's own words what answers it, and arm its window (resetTimeout).
+  if (run.protocol.phases[run.phase]?.awaitsOperator) {
+    const minutes = Math.round((run.protocol.windowMs(run.phase) ?? 0) / 60_000)
+    const ids = await safeSend(run.threadId, `Reply to change it · \`approve\` starts now · \`cancel\` · starts on its own in ${minutes} min`, { subtext: true })
+    run.messageIds.push(...ids)
+    if (!isTerminal(run)) resetTimeout(run)
+    return
+  }
+
   const ctx = makeBehaviorCtx(run)
   const phase = run.protocol.phases[run.phase]
   let handled = false
@@ -566,36 +543,66 @@ export async function afterTransition(run: ProtocolRun, prevPhase: string, conte
 }
 
 
-export async function spawnRole(run: ProtocolRun, role: string, params: Record<string, unknown>): Promise<void> {
-  const ctx = {
-    name: '', // filled after spawn
-    sessionId: '',
-    threadId: run.threadId,
-    rounds: run.rounds,
-    ...params,
+// Start the run proper: spawn the non-owner roles (or, for `+subagent`, enter
+// the owner-run fallback phase), then status, timer and kickoff. Called once
+// per run — from startProtocolRun, or from afterTransition as the run leaves
+// its prelude for initialPhase. A start that cannot
+// finish cancels the run and rethrows, so no half-live run holds the thread.
+export async function beginRun(run: ProtocolRun): Promise<void> {
+  if (run._begun) return
+  run._begun = true
+  const proto = run.protocol
+  const params = run.params
+  const ownerRole = proto.ownerRole
+
+  // `+subagent`: the caller asked for the owner-run fallback phase up front, so
+  // there is no participant to spawn and no kickoff to send — the kickoff's job
+  // is to tell the owner that a critic is orienting. It reaches that phase
+  // through the protocol's own `fallback` transition rather than by staging a
+  // death, so a protocol that declares no fallback path simply cannot be asked
+  // for one.
+  // Same shape as the spawn loop below: a start that cannot finish must not
+  // leave a half-live run holding the thread. Cancel, then let the caller report.
+  if (params.directSubagent) {
+    try {
+      if (!(await enterDirectSubagentPhase(run))) {
+        throw new Error(`${proto.display} does not support +subagent`)
+      }
+    } catch (err) {
+      process.stderr.write(`daemon: ${proto.name} run: direct subagent start failed: ${err}\n`)
+      await cancelRun(run, 'direct subagent start failed')
+      throw err
+    }
+    return
   }
 
-  const model = (params.model as string) ?? undefined
-  const engine = (params.engine as ProviderId | undefined) ?? undefined
-  const result = await runnerLifecycle.doSpawnSession(`${run.protocol.display} ${run.protocol.roles[role]} (${run.rounds} rounds)`, undefined, undefined, {
-    trigger: run.protocol.name,
-    joinThread: run.threadId,
-    sessionType: 'thread_guest',
-    model,
-    inheritedLabel: registry.get(run.ownerSessionId)?.label,
-    ...(engine && { engine }),
-    promptBuilder: (sessionId, tmuxName) => {
-      let seed = run.protocol.seed(role, { ...ctx, name: tmuxName, sessionId, protocol: run.protocol }) ?? `You are ${tmuxName}, the ${role}.`
-      const seedMods = ((run.params.modifiers as Modifier[] | undefined) ?? [])
-        .filter((m): m is SeedModifier => m.type === 'seed' && m.target === role)
-      for (const mod of seedMods) {
-        seed += `\n\n---\n**+${mod.name}:**\n${mod.instructions}`
-      }
-      return seed
-    },
-  })
+  try {
+    for (const [role] of Object.entries(proto.roles)) {
+      if (role === ownerRole) continue
+      await spawnRole(run, role, run.preludeBrief === undefined ? params : { ...params, preludeBrief: run.preludeBrief, operatorReplies: run.operatorReplies ?? [] })
+    }
+  } catch (err) {
+    process.stderr.write(`daemon: ${proto.name} run: spawn failed: ${err}\n`)
+    await cancelRun(run, 'spawn failed')
+    throw err
+  }
 
-  registerParticipant(run, role, result.sessionId)
+  // Cancelled while a spawn was in flight (`kill review` during a prelude's
+  // hand-off): cancelRun already retired the participants it knew of, so the
+  // ones registered since are ours to end.
+  if (isTerminal(run)) {
+    for (const [role, sid] of run.participants) {
+      if (role === ownerRole) continue
+      sessionToRun.delete(sid)
+      const info = registry.get(sid)
+      if (info && !killsInProgress.has(sid)) await runnerLifecycle.killSession(info, 'run cancelled during start', { ended: 'killed by hydra' }).catch(() => {})
+    }
+    return
+  }
+
+  await postStatusLine(run)
+  resetTimeout(run)
+  notifyKickoff(run)
 }
 
 export async function fireTransition(run: ProtocolRun, event: string, content: string, reason: string): Promise<void> {
@@ -627,6 +634,19 @@ export function resetTimeout(run: ProtocolRun): void {
   const windowMs: number = ms // hoisted sendWarning() below doesn't see the narrowing on `ms`
 
   const phase = run.phase
+
+  // A window awaiting the operator is theirs: when it passes with no word
+  // from them, the run goes on (`lapsed`). No session acts, so no warning, no
+  // deferral for a busy one, and no backstop: the window is the cap.
+  if (run.protocol.phases[phase]?.awaitsOperator) {
+    run.timeout = setTimeout(() => {
+      if (run.phase !== phase) return
+      process.stderr.write(`daemon: ${run.protocol.name} run: "${phase}" lapsed with no word from the operator — going on\n`)
+      void fireTransition(run, 'lapsed', '', 'could not go on after the operator\'s window')
+    }, windowMs)
+    return
+  }
+
   const actorRole = run.protocol.phases[phase]?.actor
   const actorSessionId = actorRole ? run.participants.get(actorRole) : undefined
 

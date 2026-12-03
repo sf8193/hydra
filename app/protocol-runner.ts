@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
 import { registry } from '../sessions/registry.js'
 import { safeSend } from '../infra/util.js'
 import { formatRoundBadge, refreshSessionVisual } from '../sessions/anchor-state.js'
@@ -21,8 +24,8 @@ import {
   notifyActorOfTimeout, notifyKickoff, notifyNextActor, notifyParticipant, postStatusLine,
 } from './protocol/notify.js'
 import {
-  afterTransition, cancelRun, enterDirectSubagentPhase, enterFallbackPhase, onRunDisconnect,
-  resetTimeout, runHealthCheck, spawnRole, startHealthMonitor,
+  afterTransition, beginRun, cancelRun, enterFallbackPhase, fireTransition, onRunDisconnect,
+  resetTimeout, runHealthCheck, startHealthMonitor,
 } from './protocol/transitions.js'
 
 export type { ProtocolRun } from './protocol/state.js'
@@ -40,13 +43,14 @@ export async function startProtocolRun(
 
   const id = crypto.randomUUID()
   const rounds = (params.rounds as number) ?? 3
+  const prelude = proto.preludeFor(params)
 
   const run: ProtocolRun = {
     id,
     protocol: proto,
     threadId,
     ownerSessionId,
-    phase: params.skipClarify && proto.roundPhase !== proto.initialPhase ? proto.roundPhase : proto.initialPhase,
+    phase: prelude ?? (params.skipClarify && proto.roundPhase !== proto.initialPhase ? proto.roundPhase : proto.initialPhase),
     currentRound: 1,
     rounds,
     startedAt: Date.now(),
@@ -86,42 +90,17 @@ export async function startProtocolRun(
   const annIds = await safeSend(threadId, `**${displayName}** — ${scale}${topicLine}`)
   run.messageIds.push(...annIds)
 
-  // `+subagent`: the caller asked for the owner-run fallback phase up front, so
-  // there is no participant to spawn and no kickoff to send — the kickoff's job
-  // is to tell the owner that a critic is orienting. It reaches that phase
-  // through the protocol's own `fallback` transition rather than by staging a
-  // death, so a protocol that declares no fallback path simply cannot be asked
-  // for one.
-  // Same shape as the spawn loop below: a start that cannot finish must not
-  // leave a half-live run holding the thread. Cancel, then let the caller report.
-  if (params.directSubagent) {
-    try {
-      if (!(await enterDirectSubagentPhase(run))) {
-        throw new Error(`${proto.display} does not support +subagent`)
-      }
-    } catch (err) {
-      process.stderr.write(`daemon: ${proto.name} run: direct subagent start failed: ${err}\n`)
-      await cancelRun(run, 'direct subagent start failed')
-      throw err
-    }
+  // A prelude runs with the owner alone. Nobody else is spawned yet: the
+  // owner's prelude post is what they start from (beginRun, once the run
+  // reaches initialPhase — see afterTransition).
+  if (prelude) {
+    await postStatusLine(run)
+    resetTimeout(run)
+    notifyKickoff(run)
     return run
   }
 
-  try {
-    for (const [role] of Object.entries(proto.roles)) {
-      if (role === ownerRole) continue
-      await spawnRole(run, role, params)
-    }
-  } catch (err) {
-    process.stderr.write(`daemon: ${proto.name} run: spawn failed: ${err}\n`)
-    await cancelRun(run, 'spawn failed')
-    throw err
-  }
-
-  await postStatusLine(run)
-  resetTimeout(run)
-  notifyKickoff(run)
-
+  await beginRun(run)
   return run
 }
 
@@ -144,6 +123,7 @@ export async function onRunAdvance(sessionId: string, content: string, verdict?:
   const phaseDef = run.protocol.phases[run.phase]
   if (!phaseDef) return { ok: false, reason: `unknown phase "${run.phase}"` }
 
+  if (phaseDef.awaitsOperator) return { ok: false, reason: `the operator is checking ("${run.phase}"): wait for their answer` }
   if (phaseDef.actor !== role) {
     return { ok: false, reason: `not your turn (current actor: ${phaseDef.actor}, caller: ${role})` }
   }
@@ -160,6 +140,15 @@ export async function onRunAdvance(sessionId: string, content: string, verdict?:
 
   const ia = run.protocol.phaseInteraction(run.phase)
   if (!ia) return { ok: false, reason: `phase "${run.phase}" does not accept advance()` }
+
+  // A phase that carries a file: split it off the post before anything moves.
+  let post = content
+  let attachment: string | undefined
+  if (phaseDef.attachment) {
+    const split = splitAttachment(content, phaseDef.attachment)
+    if (!split) return { ok: false, reason: `phase "${run.phase}" needs its file: after your post, a line \`--- ${phaseDef.attachment} ---\`, then the file's content` }
+    ;({ post, attachment } = split)
+  }
 
   // Validate verdict against phase constraint
   if (verdict) {
@@ -196,13 +185,20 @@ export async function onRunAdvance(sessionId: string, content: string, verdict?:
       run.decisions.push({ phase: advancePhaseFrom, role, value: verdict, because: content })
     }
 
-    if (result.to === run.protocol.roundPhase && advancePhaseFrom !== run.protocol.roundPhase && advancePhaseFrom !== run.protocol.initialPhase) {
+    if (result.to === run.protocol.roundPhase && advancePhaseFrom !== run.protocol.roundPhase && advancePhaseFrom !== run.protocol.initialPhase && !run.protocol.isPrelude(advancePhaseFrom)) {
       run.currentRound++
     }
 
+    // The owner's latest prelude brief (a revision replaces the last) is what
+    // the roles spawned after the prelude start from. Set before the post's
+    // send, which can take several chunks.
+    if (run.protocol.isPrelude(advancePhaseFrom)) run.preludeBrief = attachment ?? post
+
     // Post content to thread — after state advance so a safeSend failure
     // doesn't leave the agent thinking advance failed when state moved.
-    const sentIds = await safeSend(run.threadId, content)
+    const sentIds = attachment === undefined
+      ? await safeSend(run.threadId, post)
+      : await sendWithFile(run.threadId, post, phaseDef.attachment!, attachment)
     // Capture the closing summary whenever the owner advances INTO terminal
     // completion, not only from the cleanup phase — the subagent_review phase
     // also ends at `complete` and its summary must reach CompletionEvent.summary
@@ -250,6 +246,30 @@ export async function onRunAdvance(sessionId: string, content: string, verdict?:
     return { ok: true, sentIds }
   } finally {
     transitioningRuns.delete(run.id)
+    // The operator's words that came while this advance was posting, in order, after it returns.
+    if (run.heldOperatorWords) takeHeldOperatorWords(run)
+  }
+}
+
+/** Split an advance's content into its post and the file after a `--- <name> ---` line; undefined when the file is missing or empty. */
+export function splitAttachment(content: string, name: string): { post: string; attachment: string } | undefined {
+  const marker = new RegExp(`^---[ \\t]*${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[ \\t]*---[ \\t]*$`, 'm')
+  const m = marker.exec(content)
+  if (!m) return undefined
+  const post = content.slice(0, m.index).trim()
+  const attachment = content.slice(m.index + m[0].length).trim()
+  return post && attachment ? { post, attachment: attachment + '\n' } : undefined
+}
+
+// Post text with one file attached, written to a private temp dir for the send.
+async function sendWithFile(threadId: string, text: string, name: string, body: string): Promise<string[]> {
+  const dir = mkdtempSync(join(tmpdir(), 'hydra-attach-'))
+  try {
+    const path = join(dir, name)
+    writeFileSync(path, body)
+    return await safeSend(threadId, text, { files: [path] })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 }
 
@@ -278,6 +298,93 @@ export function onRunExtend(sessionId: string, reason: string, minutes: number):
   process.stderr.write(`daemon: ${run.protocol.name} run: ${name} extended phase "${run.phase}" +${minutes}m (${run._extensions}/${MAX_EXTENSIONS_PER_PHASE}): ${reason}\n`)
 
   return { ok: true }
+}
+
+// ---------------------------------------------------------------------------
+// The operator's answer to a phase that awaits them
+// ---------------------------------------------------------------------------
+
+export type OperatorAnswer = 'approved' | 'cancelled' | 'revision_requested' | 'noted'
+const ACK: Record<OperatorAnswer, string> = { approved: '✅', cancelled: '🛑', revision_requested: '📝', noted: '📝' }
+
+/**
+ * The operator's message in a thread whose run is in its prelude. While the
+ * run awaits them (`awaitsOperator`): `approve`, `cancel`, or anything else as
+ * a revision. While the owner writes or revises: `cancel` cancels, and their
+ * other words are kept and handed to the owner at once. While the owner's post
+ * is still sending, the word is held, and taken in order once it has landed.
+ * `ack` is called with an emoji when the word is acted on. Returns what it did
+ * ('noted' for a held word too), or undefined when the run is not listening:
+ * the message then goes on as usual. The caller has already checked the
+ * sender is the operator and taken any leading mention off.
+ */
+export async function takeOperatorAnswer(threadId: string, text: string, ack?: (emoji: string) => void): Promise<OperatorAnswer | undefined> {
+  const run = getRunByThread(threadId)
+  const said = text.trim()
+  if (!run || !said) return undefined
+  const inPrelude = run.protocol.isPrelude(run.phase)
+  // The phase moves inside the owner's advance(), before its post has finished
+  // sending: until it has, and until the words held meanwhile are taken, a word waits its turn.
+  if ((inPrelude && transitioningRuns.has(run.id)) || run.heldOperatorWords) {
+    ;(run.heldOperatorWords ??= []).push({ said, ack })
+    return 'noted'
+  }
+  return inPrelude ? actOnOperatorWord(run, said, ack) : undefined
+}
+
+/** Takes the words held during an advance, oldest first; a word that arrives meanwhile joins the end. */
+function takeHeldOperatorWords(run: ProtocolRun): void {
+  void (async () => {
+    await Promise.resolve()   // after the advance has returned to the owner
+    for (let held = run.heldOperatorWords?.shift(); held; held = run.heldOperatorWords?.shift()) {
+      await actOnOperatorWord(run, held.said, held.ack).catch(err => process.stderr.write(`protocol-runner: a held operator word failed: ${err}\n`))
+    }
+    run.heldOperatorWords = undefined
+  })()
+}
+
+async function actOnOperatorWord(run: ProtocolRun, said: string, ack?: (emoji: string) => void): Promise<OperatorAnswer | undefined> {
+  if (getRunByThread(run.threadId) !== run) return undefined
+  const answer = run.protocol.isPrelude(run.phase) ? await answerOperator(run, said) : await afterPrelude(run, said)
+  if (answer) ack?.(ACK[answer])
+  return answer
+}
+
+/** A word held behind one that ended the prelude (an `approve`): `cancel` still cancels, anything else reaches the owner. */
+async function afterPrelude(run: ProtocolRun, said: string): Promise<OperatorAnswer | undefined> {
+  if (said.toLowerCase().replace(/[.!]+$/, '') === 'cancel') {
+    await cancelRun(run, 'cancelled by user')
+    return 'cancelled'
+  }
+  const owner = run.participants.get(run.protocol.ownerRole)
+  if (!owner) return undefined
+  notifyParticipant(run, owner, `[system] The operator said, as the run started:\n\n${said.split('\n').map(l => `> ${l}`).join('\n')}`)
+  return 'noted'
+}
+
+async function answerOperator(run: ProtocolRun, said: string): Promise<OperatorAnswer | undefined> {
+  const word = said.toLowerCase().replace(/[.!]+$/, '')
+  if (word === 'cancel') {
+    await cancelRun(run, 'cancelled by user')
+    return 'cancelled'
+  }
+  if (!run.protocol.phases[run.phase].awaitsOperator) {
+    // The owner is writing: there is nothing to approve yet.
+    if (word === 'approve') return undefined
+    ;(run.operatorReplies ??= []).push(said)
+    const owner = run.participants.get(run.protocol.ownerRole)
+    if (owner) notifyParticipant(run, owner, `[system] The operator added, while you write:\n\n${said.split('\n').map(l => `> ${l}`).join('\n')}\n\nFold it into what you post.`)
+    return 'noted'
+  }
+  if (word === 'approve') {
+    await fireTransition(run, 'approved', '', 'approve could not start the run')
+    return 'approved'
+  }
+  // Anything else asks for a revision: their words go to the next actor, and
+  // are kept for the roles spawned once the prelude ends.
+  ;(run.operatorReplies ??= []).push(said)
+  await fireTransition(run, 'revision_requested', said, 'revision could not reach the owner')
+  return 'revision_requested'
 }
 
 // ---------------------------------------------------------------------------
