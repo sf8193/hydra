@@ -28,6 +28,7 @@ import { currentHydraConfig, onHydraConfigLoad } from '../../infra/hydra-config.
 import { isRestricted } from '../../shared/policy-record.js'
 import { isRestrictedSession, isWriteConfinedSession } from '../../sessions/tool-surface.js'
 import { MAIN, currentId, isSessionThread, slackSpecialistsOf, notServedBy } from '../../routing/route.js'
+import { spelledBare } from '../../shared/target-kind.js'
 import { resolveLineEmoji, postedLine } from './lines.js'
 import { routeThreadId } from '../../sessions/thread-route.js'
 import { DEFAULT_SLACK_APP, coversAny, homePlaceOf, isChannelName, isRouter, routerOf, placeKey, placeOf, placesAnsweredBy, samePlace, slackConfigured, type Place, type HydraConfig } from '../../config/types.js'
@@ -920,17 +921,33 @@ export function operatorUnbind(conversation: string): string {
 /** The live session in a thread, by name. */
 const sessionNameIn = (threadId: string): string | undefined => [...registry.values()].find(s => s.threadId === threadId && s.deadAt === undefined)?.tmuxName
 
-const line = (v: Pick<ConversationConfig, 'hydra' | 'directory'>, e: ConversationEntry, now: number): string => {
-  const idle = Math.max(0, Math.round((now - e.lastEventAt) / 3_600_000))
-  const owed = e.owed?.length ? ` · ${e.owed.length} owed` : ''
-  const via = e.via === 'user' ? ' · read as the operator' : ''
-  const to = e.specialist && isSessionThread(e.specialist) ? `${sessionNameIn(e.specialist) ?? 'no session'} (its thread ${e.specialist})` : e.specialist
-  return `${conversationId(e)} (${placeName(v, e.channel)}) → ${to ?? '(unbound: its next message binds it)'} · idle ${idle}h${owed}${via}`
+/**
+ * One conversation as `hydra conversations list --json` gives it (`entries`). `target`: where it is bound, as a target value says it (`main`, `specialist:<name>`,
+ * `thread:<id>`; what `hydra conversations bind` takes), null while its next message binds it. `session`: the live session in a `thread:` target, null when it has
+ * none or the target is not a thread. `bound_by`: who holds it by hand (`BOUND_BY`), null while routing's alone. `read_as_operator`: read with the operator's token.
+ */
+export type ConversationRow = { conversation: string; place: string; target: string | null; session: string | null; idle_s: number; owed: number; bound_by: BoundBy | null; read_as_operator: boolean }
+
+const row = (e: ConversationEntry, now: number): ConversationRow => ({
+  conversation: conversationId(e), place: placeName(offlineView(appOfEntry(e)), e.channel), target: e.specialist ? spelledBare(e.specialist) : null,
+  session: e.specialist && isSessionThread(e.specialist) ? sessionNameIn(e.specialist) ?? null : null,
+  idle_s: Math.max(0, Math.round((now - e.lastEventAt) / 1000)), owed: e.owed?.length ?? 0, bound_by: e.boundBy ?? null, read_as_operator: e.via === 'user',
+})
+
+// Idle hours round from the entry's milliseconds, not from idle_s: rounding twice moves the half-hour boundary.
+const line = (r: ConversationRow, e: ConversationEntry, now: number): string => {
+  const to = e.specialist && isSessionThread(e.specialist) ? `${r.session ?? 'no session'} (its thread ${e.specialist})` : e.specialist
+  return `${r.conversation} (${r.place}) → ${to ?? '(unbound: its next message binds it)'} · idle ${Math.max(0, Math.round((now - e.lastEventAt) / 3_600_000))}h${r.owed ? ` · ${r.owed} owed` : ''}${r.read_as_operator ? ' · read as the operator' : ''}`
 }
 
 /** The operator's view: every conversation. */
 export function formatConversations(now = Date.now(), only?: (e: ConversationEntry) => boolean): string[] {
-  return getConversationTable().list().filter(e => !only || only(e)).map(e => line(offlineView(appOfEntry(e)), e, now))
+  return getConversationTable().list().filter(e => !only || only(e)).map(e => line(row(e, now), e, now))
+}
+
+/** The operator's view as fields, in formatConversations' order. */
+export function conversationRows(now = Date.now()): ConversationRow[] {
+  return getConversationTable().list().map(e => row(e, now))
 }
 
 /** The conversations a session may see: those bound to it (boundAs). One session never reads another's. */

@@ -602,6 +602,12 @@ export function printResponse(response: CLIResponseView, json: boolean): void {
       if (data.target) console.log(`delivers to ${data.target}`)
       return
     }
+    case 'conversations': {
+      // `entries` are the lines as fields, for --json: the text view stays the lines and health.
+      const { entries: _, ...view } = rawData as Record<string, unknown>
+      console.log(JSON.stringify(view, null, 2))
+      return
+    }
     default:
       console.log(JSON.stringify(rawData, null, 2))
   }

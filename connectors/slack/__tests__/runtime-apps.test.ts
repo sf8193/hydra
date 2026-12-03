@@ -6,7 +6,7 @@ import { registry } from '../../../sessions/registry.js'
 import { setSpecialistThread, _reloadSpecialists } from '../../../sessions/specialists.js'
 import { _setHydraConfigForTesting } from '../../../infra/hydra-config.js'
 import {
-  getConversationTable, slackConversationHealth, bindConversation, formatConversations, operatorBind, operatorUnbind, slackRuntimeDeps, replyInConversation, startSlackListener, stopSlackListener,
+  getConversationTable, slackConversationHealth, bindConversation, formatConversations, conversationRows, operatorBind, operatorUnbind, slackRuntimeDeps, replyInConversation, startSlackListener, stopSlackListener,
 } from '../runtime.js'
 import { slackSpecialistsOf } from '../../../routing/route.js'
 import { sessionCapabilities } from '../../../sessions/tool-surface.js'
@@ -167,6 +167,7 @@ describe('a pinned specialist cannot be reached through another app', () => {
     const lines = formatConversations()
     expect(lines[0]).toStartWith(`slack:sales:C1:5.000001 (slack:C1) → ${DEALS}`)
     expect(lines[1]).toStartWith(`slack:C1:6.000001 (slack:C1) → ${CRM}`)
+    expect(conversationRows().map(r => [r.conversation, r.place, r.target])).toEqual([['slack:sales:C1:5.000001', 'slack:C1', `specialist:${DEALS}`], ['slack:C1:6.000001', 'slack:C1', `specialist:${CRM}`]])
   })
 })
 
