@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { createServer } from 'net'
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
+import { PICTURE_WAITS_TOTAL_MS, SLACK_UPLOAD_BACKSTOP_MS } from '../../shared/constants.js'
 import { deliverFlags, deliverRequest, postTimeoutMs, sendDeliver } from '../deliver.js'
 import { postCommand, postConversation } from '../post.js'
 import { SPAWNING_REQUEST_TIMEOUT_MS } from '../helpers.js'
@@ -38,6 +39,8 @@ describe('hydra deliver request', () => {
     const r = deliverRequest(flags({ to: CONV, message: 'x', idempotencyKey: 'k', files: ['/a.png', '/b.png'], bind: 'thread:123' }))
     expect(r).toMatchObject({ params: { to: CONV, files: ['/a.png', '/b.png'], bind: 'thread:123' }, toConversation: true, timeoutMs: postTimeoutMs(2, true) })
     expect(postTimeoutMs(2, true)).toBeGreaterThan(postTimeoutMs(2))
+    // With pictures, the waits for Slack to read them are in the budget too.
+    expect(postTimeoutMs(1) - postTimeoutMs(0)).toBe(SLACK_UPLOAD_BACKSTOP_MS + PICTURE_WAITS_TOTAL_MS)
   })
   test('to a session: as before, and not a conversation', () => {
     expect(deliverRequest(flags({ to: 'main', message: 'x' }))).toMatchObject({ params: { to: 'main', message: 'x' }, toConversation: false, timeoutMs: SPAWNING_REQUEST_TIMEOUT_MS })

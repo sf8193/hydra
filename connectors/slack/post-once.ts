@@ -9,6 +9,7 @@
 // waits NOT_CONFIRMED_HOLD_MS before it reads, so a late post is found rather than posted again.
 import { extname } from 'path'
 import { archiveUrl } from '../../shared/slack-conversation.js'
+import { PICTURE_WAITS_MS, PICTURE_WAITS_TOTAL_MS } from '../../shared/constants.js'
 import { chunk } from '../../infra/util.js'
 import { checkUploads, type Upload, type UploadResult } from './files.js'
 import { outcomeUnknown, deadline, POST_BACKSTOP_MS, POST_TIMEOUT_MS } from './outcome.js'
@@ -49,6 +50,8 @@ export function fallbackText(text: string): string {
   return `${open >= 0 ? cut.slice(0, open).trimEnd() : cut}…`
 }
 
+/** Slack's refusal of an image block whose upload it has not finished reading. It matches the messages explainSlackError (shared/slack-client.ts) adds to an invalid_blocks error: without them it never matches. */
+const PICTURE_NOT_READY = /invalid slack file/
 /** The Slack metadata of a keyed post. */
 export const idemMetadata = (key: string) => ({ event_type: IDEM_EVENT, event_payload: { key } })
 
@@ -193,18 +196,20 @@ export async function postOnce(slack: OnceSlack, p: OncePost, allowed: () => boo
       if (bad.length) throw refuse(`${bad.join(', ')} did not upload; what did upload is shared nowhere, and a retry uploads every picture again`)
       for (const f of r.uploaded) pictures.push({ type: 'image', slack_file: { id: f.id! }, alt_text: f.name })
     }
-    if (!allowed()) throw refuse('the conversation is no longer yours to answer')
     const message: OneMessage = {
       text: fallbackText(p.text),
       blocks: [...parts.map(text => ({ type: 'markdown' as const, text })), ...pictures],
       metadata: idemMetadata(p.key),
     }
-    let ts: string
-    try { ts = await slack.post(p.channel, p.root, p.text, message) } catch (err) {
-      if (!outcomeUnknown(why(err))) throw refuse(`Slack refused the post (${why(err)})`)
-      throw new NotConfirmed(`not confirmed: Slack may have posted it (${why(err)}); a retry with the same idempotency_key finds it once Slack has it (wait a minute to be sure)`)
+    // Slack reads an upload after taking it: until then an image block naming it is refused (nothing posted), so the post is sent again after each wait.
+    for (let tries = 0; ; tries++) {
+      if (!allowed()) throw refuse('the conversation is no longer yours to answer')
+      try { return at(await slack.post(p.channel, p.root, p.text, message), false) } catch (err) {
+        if (pictures.length && !outcomeUnknown(why(err)) && PICTURE_NOT_READY.test(why(err)) && tries < PICTURE_WAITS_MS.length) { await new Promise(r => setTimeout(r, PICTURE_WAITS_MS[tries])); continue }
+        if (!outcomeUnknown(why(err))) throw refuse(`Slack refused the post (${why(err)})${PICTURE_NOT_READY.test(why(err)) ? `; Slack may not have finished reading the pictures after ${PICTURE_WAITS_TOTAL_MS / 1000} s` : ''}`)
+        throw new NotConfirmed(`not confirmed: Slack may have posted it (${why(err)}); a retry with the same idempotency_key finds it once Slack has it (wait a minute to be sure)`)
+      }
     }
-    return at(ts, false)
   })
   // The queue's turn ends when this call does, or NOT_CONFIRMED_HOLD_MS later when its post is not confirmed.
   const turn = run.then(() => {}, (err: unknown) => err instanceof NotConfirmed ? new Promise<void>(r => setTimeout(r, NOT_CONFIRMED_HOLD_MS)) : undefined)

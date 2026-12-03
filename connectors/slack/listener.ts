@@ -15,7 +15,7 @@ import { SLACK_APP_NEEDS, NO_SLACK_APP, appKey, appName, appSuffix, type Apps, t
 import { ConnectedApps } from './apps.js'
 import { timed } from '../../shared/loop-watch.js'
 import { awakeSince, suspendedSince, describeCause, type ResumeDetector } from '../../shared/resume.js'
-import { buildSocketApp, messageBody, parseAuth, setReaction, unfurlFields } from '../../shared/slack-client.js'
+import { buildSocketApp, explainSlackError, messageBody, parseAuth, setReaction, unfurlFields } from '../../shared/slack-client.js'
 
 /**
  * The Slack connector for one app: one Socket Mode connection that feeds `message` events to the watcher, and the catch-up pass
@@ -42,13 +42,6 @@ export const permanentSlackErrors = (apps: Apps, app: string): [RegExp, string][
   [/invalid_auth|not_authed|token_revoked|token_expired|account_inactive/, 'Slack does not accept the bot token. Put a valid bot token in the variable the ' + appKey(apps, app, 'bot_token_env') + ' names (in `.env`), and restart the daemon.'],
   [/not_in_channel|channel_not_found/, 'the bot cannot see a channel hydra.toml names. Invite the bot to the channel named above, or correct the place in hydra.toml.'],
 ]
-
-/** Slack's `missing_scope` names the scope it needed and the ones the token has; the SDK's message drops both. Its words stay first: outcome.ts reads them as a refusal. */
-export function explainSlackError(err: unknown): Error {
-  const data = (err as { data?: { error?: string; needed?: string; provided?: string } } | null)?.data
-  if (data?.error === 'missing_scope' && err instanceof Error) return new Error(`${err.message} (the token needs ${data.needed ?? '(unnamed)'} and has ${data.provided ?? '(unknown)'})`)
-  return err instanceof Error ? err : new Error(String(err))
-}
 
 /** The operator can't read the thread either: settled, as gone. */
 const OPERATOR_CANT = /not_in_channel|channel_not_found|thread_not_found|message_not_found/
