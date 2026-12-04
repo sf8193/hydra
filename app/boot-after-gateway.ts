@@ -1,6 +1,7 @@
 // What the daemon does once its gateway is up: the answers held when it last stopped, the Slack connector, the backfills and boot
-// recovery. The held answers are read back first, before anything can hold a new one: a hold rewrites held-for-specialist.json
-// from memory (app/specialist-thread.ts persist), so one taken before the file is read would drop every answer in it. Slack connects next and does not wait for recovery (4 Dec: 43 sessions took about 3 minutes to revive
+// recovery. The held answers are read back first, before Slack connects and before recovery starts: a hold rewrites
+// held-for-specialist.json from memory (app/specialist-thread.ts persist), so one taken before the file is read drops every answer in
+// it. A Discord message can still be held in the short gap between the gateway starting and this step. Slack connects next and does not wait for recovery (4 Dec: 43 sessions took about 3 minutes to revive
 // while every Slack bot was deaf). A message for a session recovery has not reached yet does not race it: the delivery fills its
 // specialist (app/specialist-deliver.ts ensureSpecialist) under the thread's target lock, and recovery revives a thread
 // only under that same lock and only while nobody is home (app/recovery.ts recoverLocked), so while the specialist still owns
