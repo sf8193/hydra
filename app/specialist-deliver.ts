@@ -2,12 +2,12 @@ import { registry, repointChildren, threadRegistry } from '../sessions/registry.
 import type { SessionInfo } from '../sessions/registry.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { backoffRefusal, reviveDeps, reviveThread, threadStub } from './recovery.js'
-import { lastThreadOf } from './revive-identity.js'
+import { contestedReason, lastThreadOf } from './revive-identity.js'
 import { backoffClock, getBackoff } from '../infra/recovery-backoff.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
 import { pushToolSurface } from '../sessions/tool-surface.js'
-import { conversationSpecialistOf, getSpecialist, setSpecialistThread, readKickoff, declaredInToml, specialistOf, declaredEngineOf, withTargetLock, type Specialist } from '../sessions/specialists.js'
+import { actsFor, conversationSpecialistOf, getSpecialist, setSpecialistThread, readKickoff, declaredInToml, specialistOf, declaredEngineOf, withTargetLock, type Specialist } from '../sessions/specialists.js'
 import { safeSend } from '../infra/util.js'
 import { parseIdleTtl } from '../shared/constants.js'
 import { endForFreshStart } from './session-lifecycle.js'
@@ -83,7 +83,7 @@ async function fill(name: string, specialist: Specialist, initiator: string | un
     initiator: initiator ?? `specialist:${name}`, trigger: `specialist:${name}`,
     backoffKey: key, ignoreBackoff: opts.ignoreBackoff,
   })
-  if (!outcome.ok) throw new SpecialistError(`specialist "${name}": ${outcome.reason}`, outcome.heldIn ? 3 : outcome.busy ? 5 : 6)
+  if (!outcome.ok) throw new SpecialistError(`specialist "${name}": ${outcome.reason}`, outcome.heldIn || outcome.contested ? 3 : outcome.busy ? 5 : 6)
   const result = outcome.result
 
   if (!opts.unstored && result.threadId !== specialist.threadId) {
@@ -147,7 +147,16 @@ export async function ensureSpecialist(name: string, initiator?: string, unstore
     const specialist = unstored ? { ...unstored, threadId: lastThreadOf(name) ?? unstored.threadId } : getSpecialist(name)
     if (!specialist) throw new SpecialistError(`no such specialist: ${name}`, 8)
     const live = liveOccupant(specialist.threadId)
-    if (live) return { info: live, spawned: false }
+    if (live) {
+      // Whoever is home must act for this specialist: one that acts for another (its thread was pointed here while it ran, or it was
+      // revived here before that was refused) would answer this specialist's messages with the other's access.
+      const own = conversationSpecialistOf(name) ?? name
+      const actual = actsFor(live)
+      if (actual !== undefined && actual !== own) {
+        throw new SpecialistError(`specialist "${name}": ${contestedReason({ session: live.tmuxName, own: actual, thread: own }, `nothing was delivered to it for ${own}`)}`, 3)
+      }
+      return { info: live, spawned: false }
+    }
     const { info } = await fill(name, specialist, initiator, { unstored: !!unstored, key })
     return { info, spawned: true }
   })

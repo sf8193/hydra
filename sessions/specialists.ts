@@ -325,6 +325,16 @@ export function specialistOf(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmu
   return Object.keys(h.specialists).find(id => getSpecialist(id)?.threadId === caller.threadId)
 }
 
+/**
+ * The specialist a session acts for, in the order resolvePolicy and the delivery gate read it: the one its stored policy was
+ * born for (by its current id, `renamed_from` followed), else specialistOf (its conversation's, else its thread's).
+ */
+export function actsFor(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'policy'>> | undefined, h: HydraConfig = currentHydraConfig()): string | undefined {
+  const born = caller?.policy?.specialist
+  if (born !== undefined) return declaredSpecialist(h, born)?.id ?? born
+  return specialistOf(caller, h)
+}
+
 /** The specialists a session's specialist may send to (its `sends_to`, read from the live hydra.toml config); none for a session that fills no specialist. */
 export function sendsToOf(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName'>> | undefined, h: HydraConfig = currentHydraConfig()): readonly string[] {
   const id = specialistOf(caller, h)

@@ -29,7 +29,7 @@ import { conversationSpecialistOf, currentKickoff, getSpecialist, kickoffHash, s
 import { resumeIdleLimit } from '../sessions/idle-limit.js'
 import { leftIdleLines, leftIdleNote, markListed, seedHeard, splitIdle, type LeftIdle } from './recover-idle.js'
 import { PolicyRefusal } from '../shared/launch-policy.js'
-import { heldElsewhere, reviveIdentity } from './revive-identity.js'
+import { contestedReason, heldElsewhere, reviveIdentity } from './revive-identity.js'
 import { isPlainWorker } from '../shared/policy-record.js'
 import type { InboundMessage } from '../gateways/gateway.js'
 
@@ -156,10 +156,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   const idleMs = req.idleMs ?? (declared?.idle ? parseIdleTtl(declared.idle) : null)
 
   // One specialist's session is never revived into another's thread: refuse once, with both names and the fix, before anything starts.
-  if (identity.contested) {
-    const { own, thread: other } = identity.contested
-    return { ok: false, lastTmuxName, contested: true, reason: `${lastTmuxName} acts for specialist ${own}, and this thread is now specialist ${other}'s, so it was not revived here (it would answer ${other}'s messages with ${own}'s access). To start ${other} here, send it a message or run \`hydra spawn --specialist ${other}\`; to bring back ${lastTmuxName}, first point ${other} at another thread with \`hydra specialist set ${other} --thread <thread>\`, then \`recover ${lastTmuxName}\`` }
-  }
+  if (identity.contested) return { ok: false, lastTmuxName, contested: true, reason: contestedReason(identity.contested, 'it was not revived here') }
 
   // The name is claimed on every tier, so a session holding it elsewhere would fail each one: refuse once, with the fix, and do not
   // count it toward the back-off (a session started under the name before only the specialist claimed it, or a pointer write that failed).

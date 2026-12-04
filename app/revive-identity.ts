@@ -10,12 +10,26 @@ import { currentHydraConfig } from '../infra/hydra-config.js'
 import { declaredSpecialist } from '../config/types.js'
 
 /** Who a revived session is: the specialist it acts for, and its name: one it claims (`name`, refused if held), its own old name
- *  kept if still free (`reuseName`), or neither (a catalog name). `contested`: the session is its own specialist's and the thread
- *  is now another's, so it is not revived (reviveThread refuses before anything starts). */
-export type ReviveIdentity = { specialist?: string; name?: string; reuseName?: string; contested?: { own: string; thread: string } }
+ *  kept if still free (`reuseName`), or neither (a catalog name). `contested`: the session (`session`) is its own specialist's and
+ *  the thread is now another's, so it is not revived (reviveThread refuses before anything starts). */
+export type ReviveIdentity = { specialist?: string; name?: string; reuseName?: string; contested?: Contest }
+
+/** One specialist's session meeting another specialist's thread. */
+export type Contest = { session: string; own: string; thread: string }
 
 /**
- * Who a revived session is, decided once for every tier and every caller. A fill names both. Otherwise, in resolvePolicy's order:
+ * Why one specialist's session is not put in, or delivered to in, another specialist's thread: it would answer the other's
+ * messages with its own access. `what` says what was not done; the rest names both specialists and the fix.
+ */
+export function contestedReason(c: Contest, what: string): string {
+  return `${c.session} acts for specialist ${c.own}, and this thread is now specialist ${c.thread}'s, so ${what} (it would answer ${c.thread}'s messages with ${c.own}'s access). `
+    + `To start ${c.thread} here, end ${c.session} if it runs, then send ${c.thread} a message or run \`hydra spawn --specialist ${c.thread}\`; `
+    + `to keep ${c.session}, point ${c.thread} at another thread with \`hydra specialist set ${c.thread} --thread <thread>\``
+}
+
+/**
+ * Who a revived session is, decided once for every tier and every caller. A fill names both, and is contested when the thread it
+ * fills is another specialist's (a per-conversation fill into its last thread, since pointed elsewhere). Otherwise, in resolvePolicy's order:
  * the specialist its stored policy was born for (`bornFor`), else the conversation's for a per-conversation session (`<id>_<key>`),
  * else the one whose thread this is. A session that is its own specialist's, in a thread another specialist now points at, is
  * contested: reviving it would put one specialist's session in the other's thread, where the other's messages reach it with the
@@ -26,14 +40,19 @@ export type ReviveIdentity = { specialist?: string; name?: string; reuseName?: s
  * catalog name. A session in a thread no specialist points at keeps its old name when nothing else holds it.
  */
 export function reviveIdentity(req: { name?: string; specialist?: string }, threadId: string, lastTmuxName: string, bornFor?: string): ReviveIdentity {
-  if (req.name) return { name: req.name, ...(req.specialist !== undefined && { specialist: req.specialist }) }
   const pointed = specialistForThread(threadId)
+  if (req.name) {
+    if (req.specialist !== undefined && pointed !== undefined && req.specialist !== pointed) {
+      return { specialist: req.specialist, contested: { session: req.name, own: req.specialist, thread: pointed } }
+    }
+    return { name: req.name, ...(req.specialist !== undefined && { specialist: req.specialist }) }
+  }
   const conversation = conversationSpecialistOf(lastTmuxName)
   // A stored policy names the id the session was born under: read it as the specialist's id now (renamed_from followed).
   const born = bornFor === undefined ? undefined : declaredSpecialist(currentHydraConfig(), bornFor)?.id ?? bornFor
   const ownSpecialist = born ?? conversation
   if (req.specialist === undefined && ownSpecialist !== undefined && pointed !== undefined && ownSpecialist !== pointed) {
-    return { specialist: ownSpecialist, contested: { own: ownSpecialist, thread: pointed } }
+    return { specialist: ownSpecialist, contested: { session: lastTmuxName, own: ownSpecialist, thread: pointed } }
   }
   const specialist = req.specialist ?? ownSpecialist ?? pointed
   const own = conversation === undefined && !isSpecialistName(lastTmuxName) ? { reuseName: lastTmuxName } : {}

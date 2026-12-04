@@ -7,6 +7,9 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { handleRecoverIntercept, reviveThread, _setRecoveryDeps, _resetRecoveryDeps } from '../../app/recovery.js'
 import { gateway } from '../../infra/config.js'
+import { ensureSpecialist, specialistDeps, SpecialistError } from '../../app/specialist-deliver.js'
+import { handleCLIRequest } from '../../app/cli-handler.js'
+import type { Specialist } from '../../sessions/specialists.js'
 import { doSpawnSession } from '../../app/session-lifecycle.js'
 import { bornPolicy, resolvePolicy } from '../../app/restricted.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
@@ -265,6 +268,63 @@ describe('a revived specialist keeps its name (#1052)', () => {
     const { opts } = await revive(OLD, 'resume')
     expect(opts.reuseName).toBe('otter')
     expect(opts.name).toBeUndefined()
+  })
+})
+
+// The same meeting reached without a revive by hand: a conversation's fill into its last thread, a delivery to a specialist whose
+// thread a session acting for another holds, and moving a pointer onto such a thread.
+describe("one specialist's session never answers in another specialist's thread", () => {
+  const CHAT_C1 = `${OPEN_CONVERSATIONAL}_c1`
+  const realThreadExists = specialistDeps.threadExists
+  beforeEach(() => { specialistDeps.threadExists = async () => true })
+  afterEach(() => { specialistDeps.threadExists = realThreadExists })
+  const recipe = { kickoff: 'be the helper', workdir, channel: '555', updatedAt: 0 } as unknown as Specialist
+  const live = (sessionId: string, tmuxName: string, threadId: string, specialist?: string) => {
+    const policy = specialist && bornPolicy(specialist)
+    registry.set(sessionId, { sessionId, tmuxName, threadId, engine: 'claude', createdAt: 3, lastActive: 3, sessionType: 'thread_owner',
+      adapter: fakeAdapter({ isAlive: () => true }), ...(policy && { policy }) } as unknown as SessionInfo)
+    registry.threadToSession.set(threadId, sessionId)
+    threads.add(threadId)
+    seeded.push(sessionId)
+  }
+  const refusal = async (p: Promise<unknown>) => { try { await p } catch (e) { return e as SpecialistError } throw new Error('not refused') }
+
+  test("a conversation's fill into its last thread, now a restricted specialist's, is refused, and nothing starts", async () => {
+    deadIn(W, CHAT_C1, OPEN_CONVERSATIONAL)
+    const err = await refusal(ensureSpecialist(CHAT_C1, 'tester', recipe))
+    expect(err).toBeInstanceOf(SpecialistError)
+    expect(err.exit).toBe(3)
+    expect(err.message).toContain(`${CHAT_C1} acts for specialist ${OPEN_CONVERSATIONAL}, and this thread is now specialist ${RESTRICTED}'s`)
+    expect(asked).toHaveLength(0)
+  })
+
+  test("a delivery to a specialist whose thread a session acting for another holds live is refused, not delivered to it", async () => {
+    live('live-chat', CHAT_C1, W, OPEN_CONVERSATIONAL)
+    const err = await refusal(ensureSpecialist(RESTRICTED, 'tester'))
+    expect(err.exit).toBe(3)
+    expect(err.message).toContain(`${CHAT_C1} acts for specialist ${OPEN_CONVERSATIONAL}, and this thread is now specialist ${RESTRICTED}'s, so nothing was delivered to it for ${RESTRICTED}`)
+    // Its own conversation still reaches it.
+    expect((await ensureSpecialist(CHAT_C1, 'tester', recipe)).info.sessionId).toBe('live-chat')
+  })
+
+  const set = (name: string, thread: string) => handleCLIRequest({ type: 'cli', command: 'specialist', id: `set-${thread}`, params: { action: 'set', name, thread } } as any)
+
+  test("a pointer is not moved onto another specialist's thread", async () => {
+    const out = await set(RESTRICTED, T)
+    expect(out).toMatchObject({ ok: false, exitCode: 3 })
+    expect((out as any).error).toContain(`thread ${T} is specialist ${SHARED}'s`)
+  })
+
+  test('a pointer is not moved onto a thread where a session acting for another specialist runs', async () => {
+    live('live-chat-2', CHAT_C1, 'thread-rid-free', OPEN_CONVERSATIONAL)
+    const out = await set(RESTRICTED, 'thread-rid-free')
+    expect(out).toMatchObject({ ok: false, exitCode: 3 })
+    expect((out as any).error).toContain(`${CHAT_C1} is running in thread thread-rid-free and acts for specialist ${OPEN_CONVERSATIONAL}`)
+  })
+
+  test('a pointer still moves onto a thread whose running session acts for no specialist', async () => {
+    live('live-otter', 'otter', 'thread-rid-plain')
+    expect(await set(RESTRICTED, 'thread-rid-plain')).toMatchObject({ ok: true })
   })
 })
 
