@@ -294,6 +294,8 @@ async function resumeThread(msg: RecoveryAnchor, claudeSessionIdArg?: string): P
         void gateway.react(msg.channelId, msg.id, '⏯️').catch(() => {})
         const note = occ === 'starting'
           ? `Session **${liveInfo.tmuxName}** is still starting up — give its bridge a moment to connect.`
+          : occ === 'stuck'
+          ? `Session **${liveInfo.tmuxName}** is starting, but waiting on a dialog — answer it in its pane (\`tmux attach -t ${liveInfo.tmuxName}\`) and it connects on its own.`
           : `Session **${liveInfo.tmuxName}** is already running.${surfaceReady ? '' : ' Its interactive surface is unavailable; the server is alive and may still be reconnecting.'}`
         await safeSend(msg.channelId, note, { replyTo: msg.id })
         return

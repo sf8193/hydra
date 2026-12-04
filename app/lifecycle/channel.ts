@@ -1,5 +1,5 @@
-import { existsSync, openSync, readFileSync, readSync, closeSync } from 'fs'
-import { basename, dirname, join } from 'path'
+import { existsSync, openSync, readFileSync, readSync, closeSync, realpathSync } from 'fs'
+import { basename, dirname, join, resolve } from 'path'
 import { homedir } from 'os'
 import { CLAUDE_CONFIG, gateway } from '../../infra/config.js'
 import { atomicWriteFileSync } from '../../infra/util.js'
@@ -249,8 +249,29 @@ export function handoffArrival(opts: SpawnOpts, vars: { from: string; session: s
 }
 
 /**
+ * The `projects` keys Claude Code looks a folder's trust up under. Claude takes its folder from getcwd(), which gives the
+ * case on disk, and matches keys case-sensitively, so a path spelled in another case (a case-insensitive volume opens both)
+ * never matches: the on-disk spelling is written beside the given one. From its folder Claude walks up to the git
+ * repository's root and takes the first trusted key it meets, so the folder's own key is enough; the root is never
+ * written, since trusting it would trust every session started anywhere in the repository. Never a whole home folder or
+ * the disk: trusting those would cover everything.
+ */
+export function claudeTrustKeys(path: string, home = homedir(), onDisk: (p: string) => string = onDiskSpelling): string[] {
+  const broad = new Set(['/', resolve(home), onDisk(resolve(home))])
+  const real = onDisk(resolve(path))
+  if (broad.has(real)) return []
+  return [...new Set([resolve(path), real])].filter(k => !broad.has(k))
+}
+
+/** The path as the disk spells it (case and links resolved), or the path itself when it cannot be read. */
+function onDiskSpelling(p: string): string {
+  try { return realpathSync.native(p) } catch { return p }
+}
+
+/**
  * Marks folders as trusted in Claude's config, so a session launched there doesn't wait on the trust dialog.
- * For folders hydra chose (a worktree it made) or the operator declared (a specialist's workdir). Never fatal.
+ * For folders hydra chose (a worktree it made) or the operator declared (a specialist's workdir). Each is written under
+ * every key Claude may look it up by (claudeTrustKeys). Never fatal.
  */
 export function preApproveClaudeTrust(paths: string[], what: string): void {
   // Atomic: a running Claude reads this file too, and must never see half of it.
@@ -270,17 +291,20 @@ export function preApproveClaudeTrust(paths: string[], what: string): void {
       hasCompletedProjectOnboarding: true,
       projectOnboardingSeenCount: 0,
     }
-    let changed = false
-    for (const p of paths) {
-      const existing = claudeJson.projects[p]
-      if (!existing || !existing.hasClaudeMdExternalIncludesApproved) {
-        claudeJson.projects[p] = { ...existing, ...trustEntry }
-        changed = true
+    const written: string[] = []
+    for (const key of new Set(paths.flatMap(p => claudeTrustKeys(p)))) {
+      const existing = claudeJson.projects[key]
+      if (!existing?.hasTrustDialogAccepted || !existing.hasClaudeMdExternalIncludesApproved) {
+        // A folder Claude already knows keeps its own tools and servers: only the approvals are added.
+        claudeJson.projects[key] = existing
+          ? { ...existing, hasTrustDialogAccepted: true, hasClaudeMdExternalIncludesApproved: true, hasClaudeMdExternalIncludesWarningShown: true }
+          : trustEntry
+        written.push(key)
       }
     }
-    if (changed) {
+    if (written.length) {
       atomicWriteFileSync(claudeJsonPath, JSON.stringify(claudeJson, null, 2) + '\n')
-      process.stderr.write(`daemon: pre-approved trust for ${what}\n`)
+      process.stderr.write(`daemon: pre-approved trust for ${what} (${written.join(', ')})\n`)
     }
   } catch (err) {
     process.stderr.write(`daemon: trust pre-approval failed (non-fatal): ${err instanceof Error ? err.message : String(err)}\n`)

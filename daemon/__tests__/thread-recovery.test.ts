@@ -15,7 +15,7 @@ import { gateway } from '../../infra/config.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
 import { pollSessionsOnce } from '../../app/session-health.js'
-import { _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
+import { _setDaemonStartedAtForTesting, paneProbe } from '../../sessions/occupancy.js'
 import { getWatchesBySession, listWatches, unwatchPr } from '../../connectors/github/pr-watch.js'
 import { seedPrWatch } from './test-harness.js'
 import { mkdtempSync } from 'fs'
@@ -303,6 +303,20 @@ describe('resume stamps a gone live record dead (Z5)', () => {
     expect(sent.some(s => s.includes('still starting up'))).toBe(false)
     expect(info.deadAt).toBeNumber()
     expect(calls.some(c => c.fn === 'tryResume')).toBe(true)
+  })
+
+  test('Claude: an old record with no bridge that a dialog holds is left alone: resume says to answer the dialog, and tears nothing down', async () => {
+    _setDaemonStartedAtForTesting(0)
+    const info = goneLive('claude', { claudeSessionId: 'C-z5d' })
+    tmux.alive(info.tmuxName)
+    const was = paneProbe.stuckState
+    paneProbe.stuckState = name => name === info.tmuxName ? { kind: 'unknown_dialog', planPath: null, loginStage: null, oauthUrl: null } : null
+    try {
+      await handleResumeIntercept(msg())
+      expect(sent.some(s => s.includes('is starting, but waiting on a dialog') && s.includes(`tmux attach -t ${info.tmuxName}`))).toBe(true)
+      expect(info.deadAt).toBeUndefined()
+      expect(calls.some(c => c.fn === 'tryResume')).toBe(false)
+    } finally { paneProbe.stuckState = was }
   })
 
   test('H1: an orphan torn down for a resume still hands over its worktree and children, and keeps its thread\'s PR watches', async () => {

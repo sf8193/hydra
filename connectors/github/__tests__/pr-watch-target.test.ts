@@ -6,7 +6,8 @@ import {
   prWatchDeps, listWatches, unwatchPr, unwatchBySession, retargetWatches, getWatchesBySession, parsePersistedWatches,
   _pollForTesting, _pollAllForTesting, _setPortsForTesting, _setWatchForTesting, type WatchEntry,
 } from '../pr-watch.js'
-import { deliverToSession, outcomeOf, targetDeps, type DeliverOutcome } from '../../../app/targets.js'
+import { deliverToSession, outcomeOf, type DeliverOutcome } from '../../../app/targets.js'
+import { paneProbe } from '../../../sessions/occupancy.js'
 import { registry, type SessionInfo } from '../../../sessions/registry.js'
 import { transport } from '../../../sessions/bridge-transport.js'
 import { setSpecialist, removeSpecialist } from '../../../sessions/specialists.js'
@@ -315,11 +316,11 @@ test('a low-priority delivery reaches the engine as low priority (Codex may hold
     adapter: { isAlive: () => true, isConnected: () => true, deliver: async (_i: any, m: any) => { seen.push(m); return { status: 'accepted' } } },
   } as unknown as Partial<SessionInfo>)
   const has = transport.has
-  const stuck = targetDeps.stuckState
+  const stuck = paneProbe.stuckState
   ;(transport as any).has = (id: string) => id === info.sessionId
-  targetDeps.stuckState = () => null
+  paneProbe.stuckState = () => null
   try {
     expect((await deliverToSession(info, 'x', { lowPriority: true })).ok).toBe(true)
     expect(seen[0].lowPriority).toBe(true)
-  } finally { (transport as any).has = has; targetDeps.stuckState = stuck }
+  } finally { (transport as any).has = has; paneProbe.stuckState = stuck }
 })

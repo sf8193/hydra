@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 
 import { occupancy } from '../../sessions/session-reachability.js'
-import { ORPHAN_GRACE_MS, _setDaemonStartedAtForTesting, blocksRecovery, bridgeWaitMs, classifyOccupancy, daemonPastOrphanGrace, occupied } from '../../sessions/occupancy.js'
+import { ORPHAN_GRACE_MS, _setDaemonStartedAtForTesting, blocksRecovery, bridgeWaitMs, classifyOccupancy, daemonPastOrphanGrace, deliverable, occupied, paneProbe, senderRefusal } from '../../sessions/occupancy.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { markDead, registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
@@ -46,6 +46,17 @@ describe('classifyOccupancy', () => {
 
   it('a session given up on that is still running is orphaned at once, not starting', () => {
     expect(classify({ connected: false, waitMs: 0, givenUp: true })).toBe('orphaned')
+  })
+
+  it('a start a dialog holds is stuck, however long it has waited: not orphaned, not starting', () => {
+    expect(classify({ connected: false, waitMs: old, heldAtStart: true })).toBe('stuck')
+    expect(classify({ connected: false, waitMs: fresh, heldAtStart: true })).toBe('stuck')
+  })
+
+  it('a dialog never outranks a connected bridge, a gone process or a record given up on', () => {
+    expect(classify({ connected: true, heldAtStart: true })).toBe('connected')
+    expect(classify({ running: false, connected: false, heldAtStart: true })).toBe('dead')
+    expect(classify({ connected: false, waitMs: 0, givenUp: true, heldAtStart: true })).toBe('orphaned')
   })
 })
 
@@ -104,6 +115,42 @@ describe('occupancy of a record', () => {
     } finally { tmux.restore() }
   })
 
+  it('a running session with no bridge is stuck while its screen shows a dialog, and orphaned past the window once it does not', () => {
+    const tmux = withFakeTmux()
+    const was = paneProbe.stuckState
+    try {
+      const info = rec()
+      tmux.alive(info.tmuxName)
+      _setDaemonStartedAtForTesting(0)
+      paneProbe.stuckState = name => name === info.tmuxName ? { kind: 'unknown_dialog', planPath: null, loginStage: null, oauthUrl: null, escEndsSession: true } : null
+      expect(occupancy(info)).toBe('stuck')
+      expect(occupied('stuck')).toBe(true)
+      expect(deliverable('stuck')).toEqual({ ok: true })
+      expect(senderRefusal(info, 'stuck')).toEqual({ exit: 5, reason: `stuck: unknown_dialog — ${info.tmuxName} is starting, but waiting on a dialog: answer it in its pane or as its thread says; it connects on its own; do not kill it` })
+      paneProbe.stuckState = () => null
+      expect(occupancy(info)).toBe('orphaned')
+      expect(senderRefusal(info, 'orphaned')?.exit).toBe(4)
+      expect(senderRefusal(info, 'starting')).toBeUndefined()
+      const why = deliverable('orphaned')
+      expect(why.ok).toBe(false)
+      if (!why.ok) expect(why.reason.indexOf('resume')).toBeLessThan(why.reason.indexOf('kill'))
+    } finally { tmux.restore(); paneProbe.stuckState = was; _setDaemonStartedAtForTesting(undefined) }
+  })
+
+  it('a bridge that connected and dropped stays orphaned with a dialog on screen: answering it would not bring the bridge back', () => {
+    const tmux = withFakeTmux()
+    const was = paneProbe.stuckState
+    try {
+      _setDaemonStartedAtForTesting(0)
+      const info = rec()
+      tmux.alive(info.tmuxName)
+      paneProbe.stuckState = name => name === info.tmuxName ? { kind: 'plan_mode', planPath: null, loginStage: null, oauthUrl: null } : null
+      transport.bridges.set(info.sessionId, {} as any)
+      transport.delete(info.sessionId)   // the drop, as the transport records it
+      expect(occupancy(info, Date.now() + ORPHAN_GRACE_MS * 2)).toBe('orphaned')
+    } finally { tmux.restore(); paneProbe.stuckState = was; _setDaemonStartedAtForTesting(undefined) }
+  })
+
   it('a connected bridge answers without asking tmux: occupancy sits on per-message paths', () => {
     const tmux = withFakeTmux()
     try {
@@ -139,9 +186,10 @@ describe('markDead', () => {
 })
 
 describe('blocksRecovery', () => {
-  it('refuses recovery for sessions that are fine or still booting', () => {
+  it('refuses recovery for sessions that are fine, still booting, or waiting on a dialog', () => {
     expect(blocksRecovery('connected')).toBe(true)
     expect(blocksRecovery('starting')).toBe(true)
+    expect(blocksRecovery('stuck')).toBe(true)
   })
 
   it('lets recovery proceed for orphaned and dead sessions', () => {

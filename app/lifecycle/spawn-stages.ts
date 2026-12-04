@@ -1,6 +1,5 @@
 import { existsSync, mkdirSync, writeFileSync } from 'fs'
-import { homedir } from 'os'
-import { basename, dirname, join, resolve as resolvePath } from 'path'
+import { basename, dirname, join } from 'path'
 import { oneLine } from '../../shared/untrusted-text.js'
 import { DEFAULT_SESSION_CHANNEL, ENV_FILE, gateway, PLATFORM } from '../../infra/config.js'
 import { formatSpawnLine, safeSend } from '../../infra/util.js'
@@ -514,9 +513,8 @@ export async function prepareSpawnWorkspace(params: {
     effectiveCwd = opts.cwd
     launchCwd = opts.cwd
     // The operator chose this folder in hydra.toml; without this a first launch there waits on Claude's trust dialog.
-    // Never a whole home folder or the disk: trusting those would cover everything (the loader warns about them).
-    const broad = [homedir(), '/'].map(p => resolvePath(p)).includes(resolvePath(opts.cwd))
-    if (!broad) preApproveClaudeTrust([opts.cwd], `workdir ${opts.cwd}`)
+    // Never a whole home folder or the disk (claudeTrustKeys skips them; the loader warns about them).
+    preApproveClaudeTrust([opts.cwd], `workdir ${opts.cwd}`)
   }
 
   return { spawnCwd, effectiveCwd, launchCwd, worktree }

@@ -18,7 +18,7 @@ import { gateway, envPercent } from '../../infra/config.js'
 import { setHydra } from './test-hydra.js'
 import { noteMainChannel } from '../../sessions/main.js'
 import { occupancy } from '../../sessions/session-reachability.js'
-import { ORPHAN_GRACE_MS, _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
+import { ORPHAN_GRACE_MS, _setDaemonStartedAtForTesting, paneProbe } from '../../sessions/occupancy.js'
 import { createResumeDetector, installResumeDetector } from '../../shared/resume.js'
 import { requestHandoff } from '../../app/session-lifecycle.js'
 import { pendingPermissions } from '../../app/permission.js'
@@ -155,6 +155,21 @@ describe('orphan detection', () => {
       expect(to(info, '⚠️')).toHaveLength(0)
       expect(occupancy(info, NOW + ORPHAN_GRACE_MS)).toBe('orphaned') // its grace runs on, awake
     } finally { installResumeDetector(undefined) }
+  })
+
+  test('a session that never connected because a dialog holds it gets no orphan alert ("resume or respawn"); once the dialog is gone, it does', () => {
+    const info = seed({ ageMs: OLD, claudeSessionId: 'known' })
+    tmux.alive(info.tmuxName)
+    const was = paneProbe.stuckState
+    try {
+      paneProbe.stuckState = name => name === info.tmuxName ? { kind: 'unknown_dialog', planPath: null, loginStage: null, oauthUrl: null } : null
+      pollSessionsOnce(NOW)
+      expect(to(info, '⚠️')).toHaveLength(0)
+      expect(stderr.join('')).not.toContain(`orphan detected: ${info.tmuxName}`)
+      paneProbe.stuckState = () => null
+      pollSessionsOnce(NOW + 1000)
+      expect(to(info, '⚠️')).toHaveLength(1)
+    } finally { paneProbe.stuckState = was }
   })
 
   test('a record stamped dead whose tmux is still alive is alerted as an orphan, not left silent', () => {

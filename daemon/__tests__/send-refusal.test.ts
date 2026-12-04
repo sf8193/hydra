@@ -18,6 +18,7 @@ import { bindCodexRuntime } from '../../app/codex-runtime.js'
 import { codexAdapter } from './codex-adapter.js'
 import './arm-gate.js'
 import { bindDeliveryNotice } from '../../sessions/delivery-notice.js'
+import { _setDaemonStartedAtForTesting, paneProbe } from '../../sessions/occupancy.js'
 
 process.stderr.write = (() => true) as any
 
@@ -412,5 +413,28 @@ describe('a send whose text links an operator message', () => {
     const locked = session('oq-locked', { verified: true, policy: { specialist: 'ops', restricted: true, workdir: '/srv/ops', tools: ['Read'], servers: [], id: policyIdFor('/srv/ops', ['Read'], []) } })
     await say(locked.tmuxName, sender('oq-from5'), URL)
     expect(asked).toEqual([])
+  })
+})
+
+// A session that has not connected because a dialog holds it (Claude's trust dialog on a first start) is waiting on a
+// person, not dead: the sender hears that, never "orphaned" or "kill it", and nothing reaches the thread or the queue.
+describe('a session waiting on a dialog before it connects', () => {
+  test('send_to_thread is refused as stuck, names the dialog, and says not to kill it; with the screen clear it is orphaned again', async () => {
+    configure(); watch()
+    _setDaemonStartedAtForTesting(0)
+    const target = session('held', { createdAt: Date.now() - 10 * 60_000 })   // no bridge, past the grace window
+    const was = paneProbe.stuckState
+    try {
+      paneProbe.stuckState = name => name === target.tmuxName ? { kind: 'unknown_dialog', planPath: null, loginStage: null, oauthUrl: null } : null
+      const r = await send(target.tmuxName, sender('held-from'))
+      expect(r.isError).toBe(true)
+      expect(textOf(r)).toContain(`nothing was posted or sent. stuck: unknown_dialog — ${target.tmuxName} is starting, but waiting on a dialog`)
+      expect(textOf(r)).toContain('do not kill it')
+      expect(textOf(r)).not.toContain('orphaned')
+      expect(toThread(target.threadId)).toEqual([])
+      expect(transport.messageQueues.get(target.sessionId) ?? []).toHaveLength(0)
+      paneProbe.stuckState = () => null
+      expect(textOf(await send(target.tmuxName, sender('held-from2')))).toContain(`${target.tmuxName} is orphaned`)
+    } finally { paneProbe.stuckState = was; _setDaemonStartedAtForTesting(undefined) }
   })
 })

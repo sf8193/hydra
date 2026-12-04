@@ -2,12 +2,12 @@ import { expect, test } from 'bun:test'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 
-// Two lower layers hold a default that does nothing until daemon.ts sets it: app/targets.ts `targetDeps.stuckState` (no stuck dialog seen) and the Slack
+// Two lower layers hold a default that does nothing until daemon.ts sets it: sessions/occupancy.ts `paneProbe.stuckState` (no stuck dialog seen) and the Slack
 // gateway's `operators` (nobody is an operator). The daemon is the only runtime entry that sets them, so a dropped line would fail open without an error.
 const daemon = readFileSync(join(import.meta.dir, '..', '..', 'daemon.ts'), 'utf8')
 
-test('daemon.ts hands the specialist delivery its stuck-state lookup', () => {
-  expect(daemon).toMatch(/^  targetDeps\.stuckState = confirmedStuckState$/m)
+test('daemon.ts hands occupancy and delivery the stuck-state lookup', () => {
+  expect(daemon).toMatch(/^  paneProbe\.stuckState = currentStuckState$/m)
 })
 
 test('daemon.ts starts the Codex boot sweep', () => {

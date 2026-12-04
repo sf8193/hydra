@@ -7,6 +7,13 @@
  * connected session must be left alone, and an orphaned one must be torn down
  * before it can be resumed — never revived over, or two sessions race.
  *
+ * A session that has not connected yet because a dialog on its screen holds it
+ * (the trust dialog on a first start, a login screen) is neither: it is stuck,
+ * waiting on a person. Answered, it connects on its own; torn down, it loses its
+ * start. The clock cannot tell it from an orphan, so its screen is asked
+ * (`paneProbe`). A bridge that connected and dropped does not come back when a
+ * dialog is answered, so that session stays orphaned, dialog or not.
+ *
  * `deadAt` is history (when it was given up on), not a veto: a record stamped
  * dead whose execution is still running is orphaned.
  *
@@ -16,9 +23,18 @@
 import { registry } from './registry.js'
 import { tmuxHasSession } from '../infra/tmux.js'
 import { awakeSince } from '../shared/resume.js'
+import { STUCK_PREFIX } from '../shared/exit-codes.js'
+import type { BlockingKind, BlockingState } from '../engines/engine-adapter.js'
 
 /** The one grace window: how long a running session may go without a bridge before it counts as orphaned. */
 export const ORPHAN_GRACE_MS = 90_000
+
+/**
+ * What the pane probe has confirmed on a session's screen, while that reading is current: the dialog or prompt it is
+ * stuck on, or null. Null until the daemon wires the probe in (daemon.ts), so a process without a probe judges by the
+ * clock alone.
+ */
+export const paneProbe: { stuckState: (tmuxName: string) => BlockingState | null } = { stuckState: () => null }
 
 let daemonStartedAtOverride: number | undefined
 
@@ -43,7 +59,13 @@ export type Occupancy =
   | 'starting'
   /** Bridge connected. Messages get through, and a bridge is a child of the session, so it is running. */
   | 'connected'
-  /** Running, no bridge past the grace window (or after it was given up on). Recoverable only after teardown. */
+  /**
+   * Running, not connected since it started, and a dialog or prompt on its screen holds it. Waiting on a person:
+   * answered, it connects on its own. Never torn down for being late. (A connected session on a dialog is still
+   * `connected`: its bridge is home, and delivery asks `paneProbe` itself.)
+   */
+  | 'stuck'
+  /** Running, no bridge past the grace window (or after it was given up on), and no stuck start. Recoverable only after teardown. */
   | 'orphaned'
   /** Not running, or replaced: a successor holds its name (see nameHeldByAnother). Nothing of its own to tear down. */
   | 'dead'
@@ -64,14 +86,17 @@ export function classifyOccupancy(input: {
   connected: boolean
   waitMs: number
   givenUp?: boolean
+  /** Not connected since it started, and a dialog or prompt on its screen (the pane probe confirmed it). */
+  heldAtStart?: boolean
 }): Exclude<Occupancy, 'none'> {
   if (input.connected) return 'connected'
   if (!input.running) return 'dead'
+  if (input.heldAtStart && !input.givenUp) return 'stuck'
   return input.givenUp || input.waitMs > ORPHAN_GRACE_MS ? 'orphaned' : 'starting'
 }
 
 /**
- * The occupancy of a record, given its bridge. A bridge that dropped seconds ago (it retries after a few) is as much "starting" as a
+ * The occupancy of a record, given its bridge and its screen. A bridge that dropped seconds ago (it retries after a few) is as much "starting" as a
  * new session: the grace window runs from the later of the record's start, the daemon's start and the last drop. The execution is the adapter's call (Claude: tmux; Codex: the
  * app-server socket, since its tmux is a replaceable anchor). A connected bridge answers first, with no fork.
  */
@@ -84,11 +109,14 @@ export function occupancyOf(
   if (!info) return 'none'
   if (bridge.connected) return 'connected'
   if (nameHeldByAnother(info, records)) return 'dead'
+  const running = info.adapter ? info.adapter.isAlive(info as never) : tmuxHasSession(info.tmuxName)
   return classifyOccupancy({
-    running: info.adapter ? info.adapter.isAlive(info as never) : tmuxHasSession(info.tmuxName),
+    running,
     connected: false,
     waitMs: bridgeWaitMs(Math.max(info.createdAt, bridge.droppedAt ?? 0), now),
     givenUp: !!info.deadAt,
+    // A drop is known for this daemon's run only: after a restart, a session that had connected reads as never having done so.
+    heldAtStart: running && bridge.droppedAt === undefined && !!paneProbe.stuckState(info.tmuxName),
   })
 }
 
@@ -100,23 +128,23 @@ export function nameHeldByAnother(info: OccupancySubject, records: Iterable<Occu
   return false
 }
 
-/** Someone is home (booting, connected or orphaned): a new session here would race it. */
-export function occupied(o: Occupancy): o is 'starting' | 'connected' | 'orphaned' {
-  return o === 'starting' || o === 'connected' || o === 'orphaned'
+/** Someone is home (booting, connected, stuck or orphaned): a new session here would race it. */
+export function occupied(o: Occupancy): o is 'starting' | 'connected' | 'stuck' | 'orphaned' {
+  return o === 'starting' || o === 'connected' || o === 'stuck' || o === 'orphaned'
 }
 
 export function daemonPastOrphanGrace(uptimeMs = awakeSince(daemonStartedAt())): boolean {
   return uptimeMs > ORPHAN_GRACE_MS
 }
 
-/** A recovery command refuses a session that is fine, or still booting (tearing it down would race its own startup). */
+/** A recovery command refuses a session that is fine, still booting, or waiting on a dialog (tearing it down would race its own startup). */
 export function blocksRecovery(o: Occupancy): boolean {
-  return o === 'connected' || o === 'starting'
+  return o === 'connected' || o === 'starting' || o === 'stuck'
 }
 
 /**
  * Can this session take a message now? The one answer, asked by the transport before any engine's `deliver` and by `deliver`'s
- * own exits. A booting session takes it: its bridge flushes the queue on connect. An orphaned or dead one does not: nothing will
+ * own exits. A booting or stuck session takes it: its bridge flushes the queue on connect. An orphaned or dead one does not: nothing will
  * ever read the queue, so the sender is told (`why`) instead. An engine reports whether it is alive; it never decides this.
  */
 export type Deliverability =
@@ -126,10 +154,33 @@ export type Deliverability =
 export function deliverable(o: Occupancy): Deliverability {
   switch (o) {
     case 'connected':
-    case 'starting': return { ok: true }
-    case 'orphaned': return { ok: false, why: 'orphaned', reason: 'orphaned (running, bridge not connected) — resume it in its thread, or kill it to restart' }
+    case 'starting':
+    case 'stuck': return { ok: true }
+    case 'orphaned': return { ok: false, why: 'orphaned', reason: 'orphaned (running, bridge not connected) — resume it in its thread; kill it only if that fails' }
     case 'dead': return { ok: false, why: 'dead', reason: 'gone — revive it (deliver --revive, or resume in its thread)' }
     case 'none': return { ok: false, why: 'none', reason: 'gone — revive it (deliver --revive, or resume in its thread)' }
     default: { const unreachable: never = o; return unreachable }
   }
+}
+
+/**
+ * What a sender (`hydra deliver`, `send_to_thread`) is told before anything is sent, or undefined when it may send: a
+ * session that cannot take a message (`deliverable`) is exit 3 (gone) or 4 (orphaned). A stuck one could (the queue holds
+ * it), but the sender is told it waits on a person, not a timer: exit 5, `stuck:`, and never "kill it".
+ */
+export function senderRefusal(info: { tmuxName: string }, o: Occupancy): { exit: 3 | 4 | 5; reason: string } | undefined {
+  const can = deliverable(o)
+  if (!can.ok) return { exit: can.why === 'orphaned' ? 4 : 3, reason: `${info.tmuxName} is ${can.reason}` }
+  if (o !== 'stuck') return undefined
+  const kind = paneProbe.stuckState(info.tmuxName)?.kind ?? 'unknown_dialog'
+  return { exit: 5, reason: `${STUCK_PREFIX} ${kind} — ${info.tmuxName} is starting, but waiting on ${WAITING_ON[kind]}: answer it in its pane or as its thread says; it connects on its own; do not kill it` }
+}
+
+/** What a stuck session waits on, in words. */
+const WAITING_ON: Record<BlockingKind, string> = {
+  unknown_dialog: 'a dialog',
+  login_required: 'a login screen',
+  plan_mode: 'plan approval',
+  resume_prompt: 'a resume prompt',
+  usage_limit: 'the usage-limit dialog',
 }
