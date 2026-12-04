@@ -7,7 +7,7 @@ import { gateway, STATE_DIR } from '../../infra/config.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
 import { emitSessionDeath, killSession } from '../../app/session-lifecycle.js'
 import { removeSpecialist, setSpecialist } from '../../sessions/specialists.js'
-import { bindSpecialistThreadDrop, _forgetMemory, _resetHeld, heldCount, holdForSpecialist, restoreHeld, setHeldDelivery, specialistThreadDeps } from '../../app/specialist-thread.js'
+import { bindSpecialistThreadDrop, _forgetMemory, _resetHeld, heldCount, holdForSpecialist, _restoreHeldForTesting, setHeldDelivery, specialistThreadDeps } from '../../app/specialist-thread.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 bindSpecialistThreadDrop()
 
@@ -95,7 +95,7 @@ test('a refill that kills the old record while a message is being delivered does
 test('a restart keeps them (the kill rule is about the session, not the daemon)', async () => {
   await waiting()
   _forgetMemory(); timers.length = 0
-  expect(restoreHeld()).toBe(2)
+  expect(_restoreHeldForTesting()).toBe(2)
   await settle()
   expect(heldCount('kt1')).toBe(2)
   expect(said.filter(t => t.includes('ended on purpose'))).toHaveLength(0)

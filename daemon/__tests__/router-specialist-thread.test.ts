@@ -9,7 +9,7 @@ import { _setRecoveryDeps, _resetRecoveryDeps, reviveDeps } from '../../app/reco
 import { _resetBackoff } from '../../infra/recovery-backoff.js'
 import { _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
 import { setSpecialistThread } from '../../sessions/specialists.js'
-import { _forgetMemory, _resetHeld, heldCount, MAX_HOLD_MS, restoreHeld, RETRY_MS, specialistThreadDeps } from '../../app/specialist-thread.js'
+import { _forgetMemory, _resetHeld, drainRestored, heldCount, loadHeld, MAX_HOLD_MS, _restoreHeldForTesting, RETRY_MS, specialistThreadDeps } from '../../app/specialist-thread.js'
 import { fakeAdapter } from './test-harness.js'
 import { setHydra } from './test-hydra.js'
 
@@ -258,16 +258,35 @@ test('restart: what was held during a failed start is restored and delivered onc
   expect(heldCount('st-thread-10')).toBe(0)
   failSpawn = undefined
   _resetBackoff()
-  expect(restoreHeld()).toBe(2)         // boot
+  expect(_restoreHeldForTesting()).toBe(2)         // boot
   await settle()
   expect(heldCount('st-thread-10')).toBe(0)
   expect(landed.map(l => ['one', 'two'].find(w => l.content.includes(w)))).toEqual(['one', 'two'])
   expect(toMain()).toHaveLength(0)
 
   _forgetMemory()                       // a second restart finds nothing left to deliver
-  expect(restoreHeld()).toBe(0)
+  expect(_restoreHeldForTesting()).toBe(0)
   await settle()
   expect(landed).toHaveLength(2)
+})
+
+test('restart: a message held between the gateway coming up and the drain joins what was restored; nothing is lost or started twice', async () => {
+  specialist('st-thread-15')
+  failSpawn = 'no seat'
+  await say('st-thread-15', 'one')
+  await settle()
+  _forgetMemory(); timers.length = 0
+  failSpawn = undefined
+  _resetBackoff()
+  expect(loadHeld()).toBe(1)            // boot, before the gateway starts
+  await settle()
+  expect(spawns).toHaveLength(1)        // nothing started yet: the failed try before the restart only
+  await say('st-thread-15', 'two')      // the gateway is up and a message arrives before the drain
+  drainRestored()
+  await settle()
+  expect(landed.map(l => ['one', 'two'].find(w => l.content.includes(w)))).toEqual(['one', 'two'])
+  expect(spawns).toHaveLength(2)
+  expect(toMain()).toHaveLength(0)
 })
 
 test('restart: a held message that cannot start yet is still there, retried on the stored schedule', async () => {
@@ -276,7 +295,7 @@ test('restart: a held message that cannot start yet is still there, retried on t
   await say('st-thread-11', 'wait for me')
   await settle()
   _forgetMemory(); timers.length = 0
-  expect(restoreHeld()).toBe(1)
+  expect(_restoreHeldForTesting()).toBe(1)
   await settle()
   expect(heldCount('st-thread-11')).toBe(1)
   expect(timers).toHaveLength(1)        // still failing: the retry is scheduled again
@@ -291,12 +310,12 @@ test('restart: expiry runs from the stored time, not from the restart', async ()
   await settle()
   _forgetMemory(); timers.length = 0
   clock += MAX_HOLD_MS + 1              // the daemon was down for more than the hold
-  restoreHeld()
+  _restoreHeldForTesting()
   await settle()
   expect(heldCount('st-thread-12')).toBe(0)
   expect(landed).toHaveLength(0)
   expect(said.at(-1)!.text).toContain('did not start within 60 minutes')
   expect(said.at(-1)!.text).toContain('1 message was not delivered')
   _forgetMemory()
-  expect(restoreHeld()).toBe(0)         // said once; not restored again
+  expect(_restoreHeldForTesting()).toBe(0)         // said once; not restored again
 })

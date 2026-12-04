@@ -46,7 +46,7 @@ import { createResumeDetector, installResumeDetector } from './shared/resume.js'
 import { sysctlLastSleep } from './infra/last-sleep.js'
 import { startVitalsSnapshots } from './sessions/observability.js'
 import { refreshDashboard, refreshDashboardNow, startDashboardTimers } from './app/dashboard.js'
-import { restoreHeld } from './app/specialist-thread.js'
+import { drainRestored, loadHeld } from './app/specialist-thread.js'
 import { startPrWatcher } from './connectors/github/pr-watch.js'
 import { startConversationTable, stopConversationTable, startSlackListener, bindSlackDelivery } from './connectors/slack/runtime.js'
 import { pruneEvents } from './infra/events.js'
@@ -60,6 +60,7 @@ import { probeAllSessions, mainStuckCause, confirmedStuckState, paneProbeSeams }
 import { bindProbeSeams, bindReplyGuard } from './app/login-outage.js'
 import { safeSend } from './infra/util.js'
 import { startSessionHealthPoll } from './app/session-health.js'
+import { afterGatewayUp } from './app/boot-after-gateway.js'
 
 const OUTAGE_THRESHOLD_MS = 10 * 60_000
 const GATEWAY_RETRY_INTERVAL_MS = 10_000
@@ -287,21 +288,18 @@ export async function boot(): Promise<void> {
   // Gateway start & post-connect startup tasks
   // ---------------------------------------------------------------------------
 
-  void startGateway(startupGapMs).then(async () => {
-    await backfillLastReplyIds()
-    await backfillArtifacts(tmuxHasSession)
-    // Opt-in (HYDRA_AUTO_RECOVER=1): revive dead workers after a reboot. Runs after
-    // the gateway is up (respawns post to their threads). No-op otherwise.
-    await autoRecoverAfterBoot(startupGapMs ?? undefined).catch(err =>
-      process.stderr.write(`daemon: auto-recovery failed: ${err instanceof Error ? err.message : err}\n`),
-    )
-    // After recovery, so a specialist refill never races it: answers held for a specialist when the daemon last stopped.
-    restoreHeld()
-    // After recovery, so a specialist refill never races it. Never throws, never blocks the boot.
-    void startSlackListener().catch(err =>
-      process.stderr.write(`daemon: slack connector failed to start: ${err instanceof Error ? err.message : err}\n`),
-    )
-  })
+  // Before the gateway: a message held once it is up rewrites held-for-specialist.json from memory, which must already hold the file.
+  loadHeld()
+  void startGateway(startupGapMs).then(() => afterGatewayUp({
+    startSlack: startSlackListener,
+    backfills: async () => {
+      await backfillLastReplyIds()
+      await backfillArtifacts(tmuxHasSession)
+    },
+    recover: () => autoRecoverAfterBoot(startupGapMs ?? undefined),
+    drainRestored,
+    log: line => process.stderr.write(line),
+  }))
 
   // ---------------------------------------------------------------------------
   // Background watchers, timers, and schedules
