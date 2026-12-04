@@ -2,7 +2,7 @@
 // holding nothing to lose (clean, every commit on a remote).
 
 import { describe, test, expect, afterAll, spyOn } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { cleanScratchWorktrees, createWorktree, destroyWorktree, sessionScratchpads } from '../../infra/worktree-manager.js'
 import * as worktreeManager from '../../infra/worktree-manager.js'
@@ -48,6 +48,32 @@ describe('scratchpad worktree cleanup', () => {
     ]))
     expect(existsSync(dirty) && existsSync(ahead)).toBe(true)
     expect(git(repo, 'worktree', 'list')).not.toContain(clean)
+  })
+
+  // Regression: a repo's bin/dev/on-worktree-remove.sh (treasury: drops the worktree's databases and
+  // docker stack) must run for every worktree hydra removes, and name the worktree by its directory,
+  // not by the branch tail the old call passed.
+  test('runs the repo cleanup hook with no argument for both a destroyed and a scratch worktree', async () => {
+    const repo = repoWithRemote()
+    const marker = join(root, 'hook-calls.txt')
+    mkdirSync(join(repo, 'bin', 'dev'), { recursive: true })
+    const hook = join(repo, 'bin', 'dev', 'on-worktree-remove.sh')
+    writeFileSync(hook, `#!/bin/sh\necho "$(basename "$(cd "$(dirname "$0")/../.." && pwd)") args=$#" >> ${marker}\n`, { mode: 0o755 })
+    git(repo, 'add', '.')
+    gitCommit(repo, 'hook')
+    git(repo, 'push', '-q', 'origin', 'main')
+
+    const destroyed = join(root, 'proj-dir-name')
+    git(repo, 'worktree', 'add', '-q', '-b', 'sf/branch-tail', destroyed, 'origin/main')
+    git(repo, 'branch', '-q', '-u', 'origin/main', 'sf/branch-tail')
+    expect(await destroyWorktree(repo, destroyed, 'sf/branch-tail')).toBeNull()
+
+    const scratch = join(root, 'proj', 'sess-hook', 'scratchpad')
+    mkdirSync(scratch, { recursive: true })
+    git(repo, 'worktree', 'add', '-q', '--detach', join(scratch, 'scratch-dir-name'), 'origin/main')
+    await cleanScratchWorktrees(sessionScratchpads('sess-hook', root))
+
+    expect(readFileSync(marker, 'utf8').trim().split('\n')).toEqual(['proj-dir-name args=0', 'scratch-dir-name args=0'])
   })
 
   test('force=true removes a dirty/unpushed scratch worktree that would otherwise be kept', async () => {
