@@ -8,7 +8,7 @@ import type { Predecessor, SessionInfo, SpawnOpts } from '../../sessions/registr
 import { reportUnaddressableThreads } from '../../sessions/thread-route.js'
 import { computeToolsForSession } from '../../engines/bridge-tools.js'
 import { resolveEngine } from '../../sessions/engine-instances.js'
-import type { EngineAdapter } from '../../engines/engine-adapter.js'
+import type { EngineAdapter, ResumeContinuation } from '../../engines/engine-adapter.js'
 import type { ToolBase } from '../../shared/constants.js'
 import { readHandoffTemplate } from '../handoff-templates.js'
 import { projectDirName, transcriptPathFor } from '../../infra/usage.js'
@@ -162,11 +162,17 @@ export function resolveListenStatePure(
 }
 
 
-/** Resume count for a new session resuming `resumeFrom`: the most recently
+/** Whether `s` holds the conversation `resume` continues: Claude's by its session id, Codex's by its thread, agy's and omp's by the hydra session itself. */
+const holdsConversation = (s: SessionInfo, resume: ResumeContinuation): boolean =>
+  resume.kind === 'resume-claude' ? s.claudeSessionId === resume.claudeSessionId
+    : resume.kind === 'resume-codex' ? s.codexThreadId === resume.threadId
+      : s.sessionId === resume.fromSessionId
+
+/** Resume count for a new session resuming a conversation: the most recently
  *  dead session on that conversation's count + 1, or 0 when there is none. */
-export function nextResumeCount(sessions: Iterable<SessionInfo>, resumeFrom: string): number {
+export function nextResumeCount(sessions: Iterable<SessionInfo>, resume: ResumeContinuation): number {
   const predecessor = [...sessions]
-    .filter(s => s.claudeSessionId === resumeFrom && s.deadAt)
+    .filter(s => holdsConversation(s, resume) && s.deadAt)
     .sort((a, b) => (b.deadAt ?? 0) - (a.deadAt ?? 0))[0]
   return predecessor ? (predecessor.resumeCount ?? 0) + 1 : 0
 }

@@ -268,7 +268,6 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
       codexHomeName: entry?.codexHomeName ?? dead?.codexHomeName,
       sessionId: entry?.sessionId,
     })
-    const prefix = req.promptPrefix ?? RECOVERY_REVERIFY_GUARD
     // The `respawn` command hands the dead session's bucket down (a template or a flag on the topic wins); a revive keeps it.
     const shared = { engine, ...(req.respawnOnly ? { inheritedLabel: label } : { label }), ...(carriedOut && { carryOver: carriedOut }), ...keep, ...named, ...acting, ...origin }
     const common = { model, ...shared }
@@ -279,6 +278,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
     if (!req.respawnOnly && !freshOnly && !kickoffChanged && !restartedFresh && (claudeSessionId || entry?.codexThreadId || dead?.codexThreadId || plan.resume)) {
       let result: (SpawnResult & { bridgeOrphan?: boolean }) | null = null
       const r = plan.resume
+      // Every resume keeps the dead session's name and is told only that it was restarted (buildResumedNotice): the caller's promptPrefix is for a new start.
       if (r?.kind === 'await-bridge') {
         result = await recoveryDeps.tryResume({
           topic: thread.topic, threadId: thread.threadId, claudeSessionId: r.resumeFrom, threadUrl: thread.threadUrl, model, label,
@@ -292,7 +292,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
         const held = reserve(from)
         try {
           result = await recoveryDeps.doSpawnSession(thread.topic, undefined, undefined, {
-            ...common, existingThreadId: thread.threadId, resumeSession: r.resumeSession, preserveWorktree: true, promptPrefix: prefix,
+            ...common, existingThreadId: thread.threadId, resumeSession: r.resumeSession, preserveWorktree: true, reuseName: lastTmuxName,
           })
         } catch (err) {
           process.stderr.write(`daemon: ${engine} resume of session ${from} failed: ${err}\n`)
@@ -308,7 +308,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
         const held = reserve(home)
         try {
           result = await recoveryDeps.doSpawnSession(thread.topic, undefined, undefined, {
-            ...common, existingThreadId: thread.threadId, resumeCodex: r.resumeCodex, promptPrefix: prefix,
+            ...common, existingThreadId: thread.threadId, resumeCodex: r.resumeCodex, reuseName: lastTmuxName,
           })
         } catch (err) {
           process.stderr.write(`daemon: codex resume of ${r.resumeCodex.threadId} in home ${home} failed: ${err}\n`)
@@ -446,7 +446,7 @@ const STAGGER_MS = 5_000
 // Dead, recoverable sessions for the manual `recover` command. Broader than the
 // auto-recover filter (which is thread_owner-only + excludes parked/ephemeral):
 // a user may deliberately recover any non-guest session whose occupancy is dead and that the
-// recoverOne cascade may act on (recoveryPlan().generic: not Codex, which it would relaunch as Claude).
+// recoverOne cascade may act on (recoveryPlan().generic: every engine but Codex, whose live records its runtime reconnects and whose dead ones wait for `resume`).
 // An orphan (running, stamped dead or not) is never a candidate: a revive would race it. resume and
 // respawn tear it down first.
 function findDeadSessions(): SessionInfo[] {
@@ -661,7 +661,7 @@ async function postAutoRecoverySummary(
 
 /**
  * A dead record boot recovery takes up (deadAt: loadPersisted stamps every tmux-gone non-guest session at boot): a plain worker the
- * generic cascade may act on (not Codex, whose runtime reconnects it), not ephemeral, not set aside (`suppressAutoRecover`, or left
+ * generic cascade may act on (any engine but Codex, whose runtime reconnects its live records), not ephemeral, not set aside (`suppressAutoRecover`, or left
  * dead as idle and listed), in a known thread. The daemon's outage report reads it too, to know whether recovery will carry the gap.
  */
 export const bootRecoveryCandidate = (info: SessionInfo): boolean =>

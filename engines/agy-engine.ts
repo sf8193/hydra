@@ -180,8 +180,8 @@ export class AgyEngine implements EngineAdapter {
     return used === null || !window ? null : { usedTokens: used, contextWindow: window, percent: Math.min(100, Math.round(used * 100 / window)) }
   }
   detectBlockingState(): BlockingState | null { return null }
-  // Resume continues the dead session's conversation (`launch` finds its id in the dead session's record). Not `generic`: boot recovery and the `recover` list skip agy (they would relaunch it as Claude). No fork.
+  // Resume continues the dead session's conversation (`launch` finds its id in the dead session's record). `generic`: boot recovery and `recover` revive agy as they do Claude (reviveThread keeps the engine from the thread's history). No fork.
   recoveryPlan(src: RecoverySource): RecoveryPlan {
-    return { generic: false, resume: src.sessionId ? { kind: 'at-launch', resumeSession: { fromSessionId: src.sessionId } } : null, fork: null }
+    return { generic: true, resume: src.sessionId ? { kind: 'at-launch', resumeSession: { fromSessionId: src.sessionId } } : null, fork: null }
   }
 }

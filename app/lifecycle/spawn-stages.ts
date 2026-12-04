@@ -25,9 +25,9 @@ import { resumeIdleLimit } from '../../sessions/idle-limit.js'
 import type { SessionLabel } from '../../shared/constants.js'
 import { isRestricted, isRestrictedPolicy } from '../../shared/policy-record.js'
 import { engineLimitsAccess, engineProfile } from '../../shared/engines/index.js'
-import type { EngineAdapter, LaunchResult, ProviderId } from '../../engines/engine-adapter.js'
+import type { EngineAdapter, LaunchResult, ProviderId, ResumeContinuation } from '../../engines/engine-adapter.js'
 import { resumeHomeOwner } from '../../engines/codex-engine-adapter.js'
-import { buildForkPrompt, buildHandoffPrompt, buildResurrectPrompt, buildSpawnPrompt } from '../../shared/prompts/session.js'
+import { buildForkPrompt, buildHandoffPrompt, buildResurrectPrompt, buildSpawnPrompt, buildResumedNotice } from '../../shared/prompts/session.js'
 import { hydraPrompt } from '../../shared/prompts/request.js'
 import { emojiOf, emojiOfName, refreshSessionVisual } from '../../sessions/anchor-state.js'
 import { createWorktree } from '../../infra/worktree-manager.js'
@@ -148,13 +148,15 @@ export async function resolveOrCreateThread(
     originFrom?: string
     worktreeTarget?: string
     isJoin: boolean
-    isResume: boolean
+    /** The conversation this start continues, when it is a resume. */
+    resume?: ResumeContinuation
   },
   carry: SpawnCarry,
   opts: SpawnOpts | undefined,
 ): Promise<ResolvedThread> {
   let { chatId } = params
-  const { messageId, tmuxName, threadName, originType, originFrom, worktreeTarget, isJoin, isResume } = params
+  const { messageId, tmuxName, threadName, originType, originFrom, worktreeTarget, isJoin, resume } = params
+  const isResume = !!resume
   let threadId: string | undefined
   let anchorMessageId: string | undefined
   let anchorChannelId: string | undefined
@@ -172,7 +174,7 @@ export async function resolveOrCreateThread(
   }
 
   let respawnCount = 0
-  const resumeCount = isResume ? nextResumeCount(registry.values(), opts!.resumeFrom!) : 0
+  const resumeCount = resume ? nextResumeCount(registry.values(), resume) : 0
   if (isJoin) {
     // Nothing is made yet, and nothing can be: a guest cannot join a thread the gateway cannot address.
     if (!gateway.isThreadId(opts!.joinThread!)) throw new Error(notAThreadId(opts!.joinThread!))
@@ -549,10 +551,14 @@ export function buildInitialPrompt(params: {
     prompt = buildForkPrompt({ ...promptParams, originFrom: originFrom! })
   } else if (isResurrect) {
     prompt = buildResurrectPrompt({ ...promptParams, topicIsKickoff: opts?.kickoffHash !== undefined })
+  } else if (isResume) {
+    // The conversation is already there, its greeting with it. An engine that takes a prompt at launch (Codex, agy, omp) gets this;
+    // Claude's --resume takes none and is sent the same words once its bridge is up (tryResume).
+    prompt = buildResumedNotice({ sessionId, threadId })
   } else {
     prompt = buildSpawnPrompt(promptParams)
     // Only a new thread's spawn is a user request; recovery and respawn reuse a thread (and a stale anchor).
-    armFirstReply = !isResume && !opts?.resumeCodex && !opts?.existingThreadId
+    armFirstReply = !opts?.existingThreadId
   }
 
   if (opts?.promptPrefix) {

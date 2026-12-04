@@ -76,7 +76,7 @@ const ALLOWED: Record<string, { why: string; lines: string[] }> = {
   'app/lifecycle/channel.ts': {
     why: 'the resume count of the latest death',
     lines: [
-      ".filter(s => s.claudeSessionId === resumeFrom && s.deadAt)",
+      ".filter(s => holdsConversation(s, resume) && s.deadAt)",
       ".sort((a, b) => (b.deadAt ?? 0) - (a.deadAt ?? 0))[0]",
     ],
   },

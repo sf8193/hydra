@@ -8,7 +8,7 @@ import { rmSync } from 'fs'
 import { join } from 'path'
 import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach } from 'bun:test'
 import { handleResumeIntercept, handleRespawnIntercept, handleForkIntercept, _setRecoveryDeps, _resetRecoveryDeps } from '../../app/commands/thread.js'
-import { RECOVERY_REVERIFY_GUARD, killSession } from '../../app/session-lifecycle.js'
+import { killSession } from '../../app/session-lifecycle.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
 import type { SessionInfo, ThreadSessionEntry } from '../../sessions/registry.js'
 import { gateway } from '../../infra/config.js'
@@ -344,36 +344,36 @@ describe('resume stamps a gone live record dead (Z5)', () => {
 })
 
 // ---------------------------------------------------------------------------
-// handleResumeIntercept — Codex
+// handleResumeIntercept — omp and agy (a launch that continues the dead session's own conversation)
 // ---------------------------------------------------------------------------
 
-describe('resume tier matrix — omp', () => {
-  test('history engine omp → spawn with the dead session id + reverify guard, holding the reservation', async () => {
-    const e = seedHistory({ engine: 'omp' })
+for (const engine of ['omp', 'agy'] as const) describe(`resume tier matrix — ${engine}`, () => {
+  test(`history engine ${engine} → spawn with the dead session id under its own name, holding the reservation`, async () => {
+    const e = seedHistory({ engine })
     await handleResumeIntercept(msg())
     expect(fns()).toEqual(['spawn:resume'])
     expect(opts(0)).toEqual({ existingThreadId: THREAD, resumeSession: { fromSessionId: e.sessionId }, preserveWorktree: true,
-      promptPrefix: RECOVERY_REVERIFY_GUARD, model: 'dead-model', engine: 'omp', label: 'build' })
+      reuseName: e.tmuxName, model: 'dead-model', engine, label: 'build' })
     expect(reservedDuringSpawn).toEqual([true])
     expect(registry.reservedNames.has(e.sessionId)).toBe(false)
     expect(sent.some(s => s.includes('`resume-name` resumed — full context restored'))).toBe(true)
   })
 
   test('a resume already in progress on the dead session → bail, nothing spawned or respawned', async () => {
-    const e = seedHistory({ engine: 'omp' })
+    const e = seedHistory({ engine })
     registry.reservedNames.add(e.sessionId)
     try { await handleResumeIntercept(msg()) } finally { registry.reservedNames.delete(e.sessionId) }
     expect(calls).toEqual([])
     expect(sent.some(s => s.includes('A resume of this session is already in progress.'))).toBe(true)
   })
 
-  test('the resume launch fails (no session directory) → no fork exists, respawn as omp; reservation released', async () => {
+  test(`the resume launch fails (nothing to continue) → no fork exists, respawn as ${engine}; reservation released`, async () => {
     spawnFails = ['resume']
-    const e = seedHistory({ engine: 'omp' })
+    const e = seedHistory({ engine })
     await handleResumeIntercept(msg())
     expect(fns()).toEqual(['spawn:resume', 'tryRespawn'])
-    expect(respawnArgs()[4]).toMatchObject({ engine: 'omp', label: 'build' })
-    expect(logged()).toContain(`omp resume of session ${e.sessionId} failed`)
+    expect(respawnArgs()[4]).toMatchObject({ engine, label: 'build' })
+    expect(logged()).toContain(`${engine} resume of session ${e.sessionId} failed`)
     expect(logged()).toContain(TIER1_FAIL)
     expect(logged()).toContain(TIER2_FAIL)
     expect(registry.reservedNames.has(e.sessionId)).toBe(false)
@@ -381,15 +381,19 @@ describe('resume tier matrix — omp', () => {
   })
 })
 
+// ---------------------------------------------------------------------------
+// handleResumeIntercept — Codex
+// ---------------------------------------------------------------------------
+
 describe('resume tier matrix — Codex', () => {
-  test('thread → spawn with resumeCodex + reverify guard, holding the home reservation', async () => {
-    seedHistory({ codexThreadId: 'T-1', codexHomeName: 'home1' }, { engine: 'codex' })
+  test('thread → spawn with resumeCodex under its own name, holding the home reservation', async () => {
+    const e = seedHistory({ codexThreadId: 'T-1', codexHomeName: 'home1' }, { engine: 'codex' })
     await handleResumeIntercept(msg())
     expect(fns()).toEqual(['spawn:resume'])
     const [topic, chatId, messageId, o] = calls[0].args
     expect([topic, chatId, messageId]).toEqual([TOPIC, undefined, undefined])
     expect(o).toEqual({ existingThreadId: THREAD, resumeCodex: { threadId: 'T-1', homeName: 'home1' }, carryOver: expect.any(Object),
-      promptPrefix: RECOVERY_REVERIFY_GUARD, model: 'dead-model', engine: 'codex', label: 'build' })
+      reuseName: e.tmuxName, model: 'dead-model', engine: 'codex', label: 'build' })
     expect(reservedDuringSpawn).toEqual([true])
     expect(registry.reservedNames.has('home1')).toBe(false)
     expect(sent.some(s => s.includes('`resume-name` resumed — full context restored'))).toBe(true)
