@@ -1,6 +1,10 @@
 // The worktrees a session made itself follow it into the session that replaces it: a recovery that carries the dead record
 // explicitly (`carryOver`), and a resume or respawn that keeps the folders (`preserveWorktree`). Real doSpawnSession, fake engine.
-import { afterAll, beforeAll, afterEach, expect, test } from 'bun:test'
+import { afterAll, beforeAll, afterEach, expect, spyOn, test } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync } from 'fs'
+import { join } from 'path'
+import * as worktreeManager from '../../infra/worktree-manager.js'
+import { fixtureRoot, git, gitCommit, gitInit } from './git-fixture.js'
 import { gateway } from '../../infra/config.js'
 import { doSpawnSession } from '../../app/session-lifecycle.js'
 import { registry, threadRegistry, type SessionInfo, type SessionWorktree } from '../../sessions/registry.js'
@@ -66,4 +70,30 @@ test('a resume that preserves the worktree carries the dead record\'s list', asy
 
   const r = await doSpawnSession('t', undefined, undefined, { existingThreadId: THREAD, preserveWorktree: true })
   expect(registry.get(r.sessionId)?.adoptedWorktrees).toEqual(MADE)
+})
+
+// Regression: a resume or recovery of a session with a made worktree and none of its own removed the folder in the kill
+// that replaces the record, while the successor still carried the list.
+test('a resume of a session with a made worktree and no own worktree keeps the folder and carries the list', async () => {
+  const { path: root, cleanup } = fixtureRoot('carry-wt')
+  const remote = join(root, 'remote.git'), repo = join(root, 'repo'), path = join(root, '.worktrees', 'made')
+  gitInit(remote, '--bare'); gitInit(repo, '-b', 'main'); gitCommit(repo, 'init', '--allow-empty')
+  git(repo, 'remote', 'add', 'origin', remote); git(repo, 'push', '-q', '-u', 'origin', 'main')
+  mkdirSync(join(root, '.worktrees'))
+  git(repo, 'worktree', 'add', '-q', '-b', 'sf/made', path, 'origin/main'); git(repo, 'branch', '-q', '-u', 'origin/main', 'sf/made')
+  const made = [{ repo, path, branch: 'sf/made' }]
+
+  const dead = { sessionId: 'aw-dead2', tmuxName: 'aw-dead2', threadId: THREAD, createdAt: 1, lastActive: 1, listening: false, engine: 'claude', sessionType: 'thread_owner',
+    deadAt: Date.now(), adoptedWorktrees: made, adapter: { stop: async () => ({ status: 'stopped' }), isAlive: () => false, isConnected: () => false } } as unknown as SessionInfo
+  registry.set(dead.sessionId, dead)
+  registry.threadToSession.set(THREAD, dead.sessionId)
+  const real = worktreeManager.removeAdoptedWorktree
+  const removed: string[] = []
+  const spy = spyOn(worktreeManager, 'removeAdoptedWorktree').mockImplementation(((wt: SessionWorktree, ...rest: any[]) => { removed.push(wt.path); return (real as any)(wt, ...rest) }) as any)
+  try {
+    const r = await doSpawnSession('t', undefined, undefined, { existingThreadId: THREAD })
+    expect(removed).toEqual([])
+    expect(existsSync(path)).toBe(true)
+    expect(registry.get(r.sessionId)?.adoptedWorktrees).toEqual(made)
+  } finally { spy.mockRestore(); cleanup() }
 })

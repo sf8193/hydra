@@ -384,12 +384,14 @@ function worktreesIn(dir: string): string[] {
  * Remove the worktrees under dirs that hold nothing to lose: no uncommitted or
  * untracked changes, no rebase/merge/cherry-pick/revert/bisect in progress, and every
  * commit on HEAD is on a remote. Anything else is kept and reported. Branches are left
- * alone. Gitignored files (node_modules, build output) are treated as disposable.
+ * alone. Gitignored files (node_modules, build output) are treated as disposable. `skip`: folders another path removes.
  */
-export async function cleanScratchWorktrees(dirs: string[], force?: boolean): Promise<{ removed: string[]; kept: Array<{ path: string; reason: string }> }> {
+export async function cleanScratchWorktrees(dirs: string[], force?: boolean, skip: readonly string[] = []): Promise<{ removed: string[]; kept: Array<{ path: string; reason: string }> }> {
   const removed: string[] = []
   const kept: Array<{ path: string; reason: string }> = []
+  const skipped = new Set(skip.map(real))
   for (const wt of dirs.flatMap(worktreesIn)) {
+    if (skipped.has(real(wt))) continue // a worktree the session adopted goes through removeAdoptedWorktree, which checks who uses it
     try {
       const risk = force ? null : await workAtRisk(wt, wt)
       if (risk) { if (existsSync(wt)) kept.push({ path: wt, reason: risk }); continue } // gone meanwhile: another kill got it
@@ -431,7 +433,7 @@ export async function linkedWorktreeAt(path: string): Promise<LinkedWorktree> {
 }
 
 /** Working directories of every process, or undefined when lsof cannot be read (a failed read must not look like "nothing is there"). */
-async function processCwds(): Promise<string[] | undefined> {
+export async function processCwds(): Promise<string[] | undefined> {
   try {
     const { stdout } = await execAsync('lsof', ['-a', '-d', 'cwd', '-Fn'], { timeout: 15_000, maxBuffer: 32 * 1024 * 1024 })
     return stdout.split('\n').filter(l => l.startsWith('n')).map(l => l.slice(1))
@@ -449,17 +451,21 @@ export function inUseReason(roots: readonly string[], usedBy: readonly string[],
   return cwds.some(c => roots.some(r => c === r || c.startsWith(r + '/'))) ? 'a running process has its working directory inside it' : null
 }
 
-/** How long kill waits for a process still exiting (the session's tmux was stopped a moment ago): a plain process dies on SIGHUP, a nohup'd one stays and keeps the folder. */
-export const inUseRetry = { tries: 3, delayMs: 1000 }
+/** A path with symlinks resolved (what git and lsof report), or as written when it does not exist. */
+export const real = (p: string): string => { try { return realpathSync(p) } catch { return p } }
 
-/** `settle`: retry while the only reason is a process in the folder (kill does; a read-only list does not). An unreadable lsof or another session's record is never retried. */
-async function inUseNow(wt: SessionWorktree, usedBy: readonly string[], settle: boolean): Promise<string | null> {
-  const roots = existsSync(wt.path) ? [...new Set([wt.path, realpathSync(wt.path)])] : [wt.path]
+/** How long a process still exiting is waited for: `tries` reads of lsof, `delayMs` apart. A plain process dies on SIGHUP; a nohup'd one stays and keeps the folder. */
+export type Wait = { tries: number; delayMs: number }
+export const KILL_WAIT: Wait = Object.freeze({ tries: 3, delayMs: 1000 })
+
+/** `wait`: retry while the only reason is a process in the folder (kill passes one; a read-only list does not). An unreadable lsof or another session's record is never retried. */
+async function inUseNow(wt: SessionWorktree, usedBy: readonly string[], wait: Wait | undefined, cwdsOf: () => Promise<string[] | undefined>): Promise<string | null> {
+  const roots = [...new Set([wt.path, real(wt.path)])]
   for (let n = 1; ; n++) {
-    const cwds = await processCwds()
+    const cwds = await cwdsOf()
     const why = inUseReason(roots, usedBy, cwds)
-    if (!why || !settle || !cwds || usedBy.length || n >= inUseRetry.tries) return why
-    await new Promise(r => setTimeout(r, inUseRetry.delayMs))
+    if (!why || !wait || !cwds || usedBy.length || n >= wait.tries) return why
+    await new Promise(r => setTimeout(r, wait.delayMs))
   }
 }
 
@@ -473,15 +479,15 @@ async function staleReason(wt: SessionWorktree): Promise<string | null> {
 
 /**
  * The one decision for a worktree a session made itself: why it would be kept, or null when removing it loses nothing. Kill
- * (`settle`) and `hydra worktrees` both ask it. Work at risk is destroyWorktree's own check, run again under the repo lock there.
+ * (with a `wait`) and `hydra worktrees` (reading lsof once for all rows, through `cwdsOf`) both ask it. Work at risk is destroyWorktree's own check, run again under the repo lock there.
  */
-export async function adoptedKeepReason(wt: SessionWorktree, usedBy: readonly string[], settle: boolean): Promise<string | null> {
-  return await staleReason(wt) ?? await inUseNow(wt, usedBy, settle) ?? await workAtRisk(wt.repo, wt.path, wt.branch)
+export async function adoptedKeepReason(wt: SessionWorktree, usedBy: readonly string[], wait?: Wait, cwdsOf: () => Promise<string[] | undefined> = processCwds): Promise<string | null> {
+  return await staleReason(wt) ?? await inUseNow(wt, usedBy, wait, cwdsOf) ?? await workAtRisk(wt.repo, wt.path, wt.branch)
 }
 
 /** Kill's step for a worktree the session made itself: removed when adoptedKeepReason says nothing keeps it; the branch always stays. Returns why it was kept, else null. */
-export async function removeAdoptedWorktree(wt: SessionWorktree, usedBy: readonly string[]): Promise<string | null> {
-  const why = await adoptedKeepReason(wt, usedBy, true)
+export async function removeAdoptedWorktree(wt: SessionWorktree, usedBy: readonly string[], wait: Wait = KILL_WAIT): Promise<string | null> {
+  const why = await adoptedKeepReason(wt, usedBy, wait)
   if (why) {
     process.stderr.write(`daemon: worktree: kept ${wt.path} (${wt.branch}): ${why}\n`)
     return why

@@ -28,7 +28,7 @@ test('grep, other git verbs and an unresolvable variable report nothing', () => 
 })
 
 // What the Bash call does to the filesystem and the session directory; the mod reports through adopt_worktree.
-async function run($: any, on: any, command: string, opts: { before?: string[]; creates?: string[]; cwds?: string[] } = {}): Promise<string[]> {
+async function run($: any, on: any, command: string, opts: { before?: string[]; creates?: string[]; cwds?: string[]; logs?: string[] } = {}): Promise<string[]> {
   const exists = new Set(opts.before ?? [])
   const cwds = [...(opts.cwds ?? ['/w'])]
   const sent: string[] = []
@@ -36,6 +36,7 @@ async function run($: any, on: any, command: string, opts: { before?: string[]; 
   on('session.cwd', () => ({ value: cwds[0] }))
   on('env.get', () => ({ value: '/home/u' }))
   on('fs.exists', (_$: any, e: any) => ({ value: exists.has(e.path) }))
+  on('ui.log', (_$: any, e: any) => { opts.logs?.push(JSON.stringify(e)); return { value: undefined } })
   on('mcp.call', (_$: any, e: any) => { sent.push(e.args?.path); return { deny: 'refused' } })
   const r = await $.tool.call({ tool: 'Bash', command })
   expect(r.text).toBe('ok') // the model still sees the command's own output; a refused adopt_worktree does not break it
@@ -59,4 +60,11 @@ test('a command that names a folder but makes none reports nothing', async ($, o
 // Regression guarded: reading the directory after the command resolves a relative path against where a `cd` in it ended up.
 test('a relative path resolves against the directory the command started in', async ($, on) => {
   expect(await run($, on, 'git worktree add rel', { cwds: ['/w', '/elsewhere'], creates: ['/w/rel'] })).toEqual(['/w/rel'])
+})
+
+// Regression guarded: a refused adoption is swallowed, so the session never learns its folder will not be removed at kill.
+test('a refused adoption is logged with its path', async ($, on) => {
+  const logs: string[] = []
+  await run($, on, 'git worktree add /tmp/wt-a -b sf/a', { creates: ['/tmp/wt-a'], logs })
+  expect(logs.join('\n')).toContain('adopt_worktree /tmp/wt-a')
 })

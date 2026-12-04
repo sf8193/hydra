@@ -29,11 +29,17 @@ export function register(on: On) {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const named = /\bworktree\s+add\b/.test(e.command) ? addedWorktrees(e.command, await $.session.cwd(), await $.env.get('HOME') ?? '') : []
     const existed = new Set<string>()
-    for (const p of named) if (await $.fs.exists(p).catch(() => true)) existed.add(p) // unreadable: not ours to claim
+    // $.fs.exists rejects when the call is refused (its documented contract): a folder that cannot be read is not claimed.
+    for (const p of named) if (await $.fs.exists(p).catch(() => true)) existed.add(p)
     const r = await next(e)
     const made: string[] = []
     for (const p of named) if (!existed.has(p) && await $.fs.exists(p).catch(() => false)) made.push(p)
-    await Promise.allSettled(made.map(path => $.mcp.call(BRIDGE, 'adopt_worktree', { path })))
+    const sent = await Promise.allSettled(made.map(path => $.mcp.call(BRIDGE, 'adopt_worktree', { path })))
+    // A refused adoption leaves the folder for the session to remove by hand; say so where the session's log shows it.
+    sent.forEach((s, i) => {
+      const why = s.status === 'rejected' ? String(s.reason) : s.value.isError ? JSON.stringify(s.value.content) : undefined
+      if (why) $.ui.log(`adopt_worktree ${made[i]}: ${why}`)
+    })
     return r
   })
 

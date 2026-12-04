@@ -5,7 +5,7 @@ import { describe, test, expect, afterAll, spyOn } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import * as worktreeManager from '../../infra/worktree-manager.js'
-import { destroyWorktree, inUseReason, inUseRetry, linkedWorktreeAt, removeAdoptedWorktree } from '../../infra/worktree-manager.js'
+import { cleanScratchWorktrees, destroyWorktree, inUseReason, linkedWorktreeAt, removeAdoptedWorktree } from '../../infra/worktree-manager.js'
 import { STATE_DIR } from '../../infra/config.js'
 import { handoffSpawnOpts, killSession } from '../../app/session-lifecycle.js'
 import { adoptWorktree, formatWorktrees, worktreeRows } from '../../app/session-worktrees.js'
@@ -39,7 +39,7 @@ let n = 0
 function session(over: Partial<SessionInfo> = {}): SessionInfo {
   const id = `aw-${++n}`
   const info = {
-    sessionId: id, tmuxName: id, threadId: `${id}-thread`, createdAt: Date.now(), lastActive: Date.now(), listening: false,
+    sessionId: id, tmuxName: id, threadId: `${id}-thread`, createdAt: 1, lastActive: Date.now(), listening: false,
     engine: 'claude', sessionType: 'thread_owner', ephemeral: true,
     adapter: { stop: async () => {}, isAlive: (i: any) => !i.deadAt, isConnected: () => true },
     ...over,
@@ -98,9 +98,23 @@ describe('adopt_worktree: git says what the folder is', () => {
     const repo = repoWithOrigin()
     const wt = sessionWorktree(repo, 'taken')
     const owner = session({ worktree: wt }), other = session()
-    await expect(adoptWorktree(other.sessionId, wt.path)).rejects.toThrow(`already named by live session ${owner.tmuxName}`)
+    await expect(adoptWorktree(other.sessionId, wt.path)).rejects.toThrow(`already named by session ${owner.tmuxName}`)
     expect(other.adoptedWorktrees).toBeUndefined()
     registry.delete(owner.sessionId); registry.delete(other.sessionId)
+  })
+
+  // Regression: a record that ended (and may be resumed) still names its folder; adopting it let the caller remove a worktree a resume needs.
+  test('is refused when an ended record names the folder, or the folder is older than the session', async () => {
+    const repo = repoWithOrigin()
+    const kept = sessionWorktree(repo, 'ended'), old = sessionWorktree(repo, 'old')
+    const ended = session({ adoptedWorktrees: [kept], deadAt: Date.now(), adapter: { stop: async () => {}, isAlive: () => false, isConnected: () => false } as any })
+    const caller = session()
+    await expect(adoptWorktree(caller.sessionId, kept.path)).rejects.toThrow(`already named by session ${ended.tmuxName}`)
+
+    const later = session({ createdAt: Date.now() + 60_000 })
+    await expect(adoptWorktree(later.sessionId, old.path)).rejects.toThrow('older than this session')
+    expect(caller.adoptedWorktrees ?? later.adoptedWorktrees).toBeUndefined()
+    for (const i of [ended, caller, later]) registry.delete(i.sessionId)
   })
 
   // Regression: an adoption held only in memory is lost at the next daemon restart, and the folder is never removed.
@@ -118,17 +132,16 @@ describe('adopt_worktree: git says what the folder is', () => {
 
 describe('inUseReason: what keeps a clean worktree', () => {
   // Regression: an unreadable lsof looked like "no process is there", and a worktree under a running dev server was removed.
-  test('another session, a process inside it, and an unreadable lsof each keep it; nothing else does', () => {
+  test('another session and a process inside it each keep it; nothing else does', () => {
     expect(inUseReason(['/w/a'], ['sage'], [])).toContain('sage')
     expect(inUseReason(['/w/a'], [], ['/w/a/sub'])).toContain('process')
     expect(inUseReason(['/w/a'], [], ['/w/a'])).toContain('process')
-    expect(inUseReason(['/w/a'], [], undefined)).toContain('lsof')
     expect(inUseReason(['/w/a'], [], ['/w/ab', '/'])).toBeNull()
   })
 })
 
 describe('kill removes the worktrees a session made', () => {
-  // Regression: whale's clean, pushed worktree was left behind forever; and a kill must not delete the branch (Sam's rule).
+  // Regression: a clean, pushed made worktree stayed after its session was killed; and removing it must leave its branch.
   test('removes a clean pushed one and keeps its branch; keeps a dirty one', async () => {
     const repo = repoWithOrigin()
     const clean = sessionWorktree(repo, 'clean'), dirty = sessionWorktree(repo, 'dirty')
@@ -220,16 +233,40 @@ describe('removeAdoptedWorktree', () => {
   test('waits for a process still exiting, and keeps the folder from one that stays', async () => {
     const repo = repoWithOrigin()
     const exiting = sessionWorktree(repo, 'exiting'), staying = sessionWorktree(repo, 'staying')
-    const saved = { ...inUseRetry }
-    Object.assign(inUseRetry, { tries: 6, delayMs: 300 })
     const quick = process_(exiting.path, 0.6), long = process_(staying.path, 30)
     try {
-      expect(await removeAdoptedWorktree(exiting, [])).toBeNull()
+      expect(await removeAdoptedWorktree(exiting, [], { tries: 6, delayMs: 300 })).toBeNull()
       expect(existsSync(exiting.path)).toBe(false)
-      Object.assign(inUseRetry, { tries: 2, delayMs: 50 })
-      expect(await removeAdoptedWorktree(staying, [])).toContain('process')
+      expect(await removeAdoptedWorktree(staying, [], { tries: 2, delayMs: 50 })).toContain('process')
       expect(existsSync(staying.path)).toBe(true)
-    } finally { Object.assign(inUseRetry, saved); quick.kill(); long.kill() }
+    } finally { quick.kill(); long.kill() }
+  })
+})
+
+describe('the scratchpad sweep', () => {
+  // Regression: a made worktree under the scratchpad was removed by the sweep without the in-use check made worktrees get.
+  test('skips a worktree the session adopted and removes the others', async () => {
+    const repo = repoWithOrigin()
+    const scratch = mkdtempSync(join(root, 'scratch-'))
+    const adopted = join(scratch, 'adopted'), other = join(scratch, 'other')
+    git(repo, 'worktree', 'add', '-q', '--detach', adopted, 'origin/main')
+    git(repo, 'worktree', 'add', '-q', '--detach', other, 'origin/main')
+
+    const r = await cleanScratchWorktrees([scratch], false, [adopted])
+    expect(r.removed).toEqual([other])
+    expect(existsSync(adopted)).toBe(true)
+  })
+
+  // Regression: kill handed the sweep no list, so the skip never applied.
+  test('kill gives the sweep the session\'s adopted paths', async () => {
+    const seen: unknown[] = []
+    const sweep = spyOn(worktreeManager, 'cleanScratchWorktrees').mockImplementation((async (_d: string[], _f?: boolean, skip?: string[]) => { seen.push(skip); return { removed: [], kept: [] } }) as any)
+    const removal = spyOn(worktreeManager, 'removeAdoptedWorktree').mockImplementation((async () => null) as any)
+    try {
+      const wt = { repo: '/r', path: '/r/../.worktrees/x', branch: 'sf/x' }
+      await killSession(session({ adoptedWorktrees: [wt], claudeSessionId: 'sweep-me' }), 'test')
+      expect(seen).toEqual([[wt.path], [wt.path]])
+    } finally { sweep.mockRestore(); removal.mockRestore() }
   })
 })
 
@@ -256,6 +293,20 @@ describe('hydra worktrees', () => {
     expect(formatWorktrees(rows)).toContain(`${info.tmuxName}  made  ${dirty.path}  [sf/ld]  uncommitted changes`)
     expect(formatWorktrees(rows)).toContain(`${info.tmuxName}  own  ${own.path}  [sf/lo]  safe`)
     registry.delete(info.sessionId)
+  })
+
+  // Regression: lsof lists every process on the machine, and the list ran it once per row.
+  test('reads lsof once however many worktrees it lists', async () => {
+    const repo = repoWithOrigin()
+    const a = sessionWorktree(repo, 'la'), b = sessionWorktree(repo, 'lb'), c = sessionWorktree(repo, 'lcc')
+    const info = session({ adoptedWorktrees: [a, b, c] })
+    const real = worktreeManager.processCwds
+    let reads = 0
+    const spy = spyOn(worktreeManager, 'processCwds').mockImplementation((async () => { reads++; return real() }) as any)
+    try {
+      await worktreeRows()
+      expect(reads).toBe(1)
+    } finally { spy.mockRestore(); registry.delete(info.sessionId) }
   })
 
   // Regression: a live session's own claude is in its own worktree, so the list called it "in use" while kill removes it.

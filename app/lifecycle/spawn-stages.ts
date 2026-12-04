@@ -315,9 +315,9 @@ export async function resolveOrCreateThread(
         // An explicit opts.reuseWorktree (fallback tiers) already covers this — only
         // derive from the record when one wasn't passed.
         if (!carry.reuseWorktree && opts?.preserveWorktree && existing.worktree && !worktreeTarget) carry.reuseWorktree = existing.worktree
-        // The kill keeps the session's own worktrees exactly when it keeps this one (skipWorktreeDestroy), so the list goes with them.
-        if (opts?.preserveWorktree) carry.adoptedWorktrees ??= existing.adoptedWorktrees
-        await killSession(existing, 'replaced by new spawn', { skipWorktreeDestroy: !!opts?.preserveWorktree, keepScratch: isResume || !!opts?.forkFrom, keepWatches: true })
+        // Worktrees the session made itself go to its successor whatever happens to its own worktree: carried here, kept by the kill.
+        carry.adoptedWorktrees ??= existing.adoptedWorktrees
+        await killSession(existing, 'replaced by new spawn', { skipWorktreeDestroy: !!opts?.preserveWorktree, keepMade: true, keepScratch: isResume || !!opts?.forkFrom, keepWatches: true })
       }
     }
     if (!anchorMessageId && threadId) {
