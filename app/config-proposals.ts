@@ -21,7 +21,7 @@ import { HYDRA_CONFIG_FILE, hydraLoadEnv, reloadHydraConfig } from '../infra/hyd
 import { notifyOperator, operatorIds } from '../sessions/access.js'
 import { lineDiff } from '../shared/line-diff.js'
 import { toThread } from './targets.js'
-import type { ButtonClick, ButtonDef, ChatGateway } from '../gateways/gateway.js'
+import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
 
 export const PROPOSAL_TTL_MS = 24 * 3_600_000
 /** Proposals waiting at once; one more is refused until one is decided or expires. */
@@ -48,7 +48,8 @@ const fenceSafe = (line: string) => line.replace(/```/g, '`​`​`')
 export function proposalMessage(p: Proposal): string {
   return [
     `📝 **hydra.toml change proposed** by \`${p.by}\` (\`${p.id}\`)`,
-    `Why: ${p.why}`,
+    // The proposer's own words, shown as words: one line in a code span, which no markdown, fence or mention inside can leave.
+    `Why, in the proposer's words: \`${p.why.replace(/[`\r\n]+/g, ' ')}\``,
     '```diff',
     ...p.diff.map(fenceSafe),
     '```',
@@ -109,6 +110,11 @@ export function decideConfigClick(customId: string, userId: string, now: number)
 
 /** Writes the proposed file, under hydra.toml's lock, only if the file is still the one the diff was taken from. Backs it up first. */
 export function applyProposal(p: Proposal, stateDir: string, now: number): { ok: true; backup: string } | { ok: false; error: string } {
+  // A file that is gone or a disk that is full throws: said as the outcome, so the click is still answered and recorded.
+  try { return applyLocked(p, stateDir, now) } catch (e) { return { ok: false, error: `could not write hydra.toml: ${(e as Error).message}` } }
+}
+
+function applyLocked(p: Proposal, stateDir: string, now: number): { ok: true; backup: string } | { ok: false; error: string } {
   return withHydraTomlLock(stateDir, () => {
     const path = join(stateDir, HYDRA_CONFIG_FILE)
     if (readFileSync(path, 'utf8') !== p.base) return { ok: false as const, error: 'hydra.toml changed after this was proposed, so the diff above no longer says what approving would do. Nothing was written; ask for a fresh proposal.' }
@@ -151,24 +157,24 @@ export async function onConfigClick(click: ButtonClick, now: number, stateDir: s
   if (d.kind === 'reject') {
     record(stateDir, { event: 'rejected', ...base })
     process.stderr.write(`daemon: config proposal ${d.p.id} from ${d.p.by} rejected by ${click.userId}\n`)
-    await tellProposer(d.p, 'rejected by the operator. hydra.toml was not changed.', tell)
-    return click.clearButtons(`${click.messageContent}\n❌ Rejected by ${who}. Nothing was written.`)
+    // The message first: the platform gives a click's update a few seconds, and telling the proposer can take longer.
+    await click.clearButtons(`${click.messageContent}\n❌ Rejected by ${who}. Nothing was written.`)
+    return tellProposer(d.p, 'rejected by the operator. hydra.toml was not changed.', tell)
   }
   const r = applyProposal(d.p, stateDir, now)
   if (!r.ok) {
     record(stateDir, { event: 'not-applied', ...base, error: r.error })
     process.stderr.write(`daemon: config proposal ${d.p.id} from ${d.p.by} approved by ${click.userId} but not applied: ${r.error}\n`)
-    await tellProposer(d.p, `approved, but not applied: ${r.error}`, tell)
     const line = `\n⚠️ Approved by ${who}, not applied: ${r.error}`
-    return click.clearButtons(click.messageContent + (line.length > DECISION_ROOM ? `${line.slice(0, DECISION_ROOM - 40)}… (in full: ${CONFIG_CHANGES_LOG})` : line))
+    await click.clearButtons(click.messageContent + (line.length > DECISION_ROOM ? `${line.slice(0, DECISION_ROOM - 40)}… (in full: ${CONFIG_CHANGES_LOG})` : line))
+    return tellProposer(d.p, `approved, but not applied: ${r.error}`, tell)
   }
   reloadHydraConfig()
   record(stateDir, { event: 'applied', ...base, backup: r.backup })
   process.stderr.write(`daemon: config proposal ${d.p.id} from ${d.p.by} applied, approved by ${click.userId}; backup ${r.backup}\n`)
-  await tellProposer(d.p, 'approved by the operator and applied; hydra.toml is reloaded.', tell)
-  return click.clearButtons(`${click.messageContent}\n✅ Applied, approved by ${who}. Backup: \`${r.backup}\``)
+  await click.clearButtons(`${click.messageContent}\n✅ Applied, approved by ${who}. Backup: \`${r.backup}\``)
+  return tellProposer(d.p, 'approved by the operator and applied; hydra.toml is reloaded.', tell)
 }
 
-export function setupConfigProposalHandler(g: ChatGateway): void {
-  g.onButtonClick(click => { void onConfigClick(click, Date.now(), STATE_DIR) })
-}
+/** A click on a proposal's button (`cfgprop:`); any other id is not its own. Bound through app/button-clicks.ts. */
+export function configProposalClick(click: ButtonClick): void { void onConfigClick(click, Date.now(), STATE_DIR) }

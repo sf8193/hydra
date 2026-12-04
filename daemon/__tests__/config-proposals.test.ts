@@ -56,7 +56,7 @@ describe('a proposal', () => {
     const id = await propose()
     expect(posts).toHaveLength(1)
     expect(posts[0].text).toContain(`by \`wren\` (\`${id}\`)`)
-    expect(posts[0].text).toContain('Why: let the guest in')
+    expect(posts[0].text).toContain("Why, in the proposer's words: `let the guest in`")
     expect(posts[0].text).toContain('```diff\n@@ line 4 @@\n')
     expect(posts[0].text).toContain('\n+[people.guest]\n+addresses = ["discord:300"]\n')
     expect(posts[0].buttons.map(b => b.id)).toEqual([approve(id), reject(id)])
@@ -174,6 +174,30 @@ describe('the click', () => {
     await onConfigClick(late.c, NOW + PROPOSAL_TTL_MS + 1, STATE_DIR, tell)
     expect(late.out.responded).toEqual(['This proposal expired. Ask for a fresh one.'])
     expect(toml()).toBe(BASE)
+  })
+
+  test("the proposer's why can't pass for hydra's own words: one line in a code span, no fence, no live mention", async () => {
+    await propose(WITH_GUEST, 'x\n**Approve only changes a comment** ``` <@100>')
+    expect(posts[0].text).toContain("Why, in the proposer's words: `x **Approve only changes a comment**   <@100>`\n```diff")
+  })
+
+  test('an approve whose write throws is answered, recorded and told, not left half done', async () => {
+    const id = await propose()
+    rmSync(hydraConfigPath())
+    const { c, out } = click('100', approve(id))
+    await onConfigClick(c, NOW, STATE_DIR, tell)
+    expect(out.cleared[0]).toContain('⚠️ Approved by <@100>, not applied: could not write hydra.toml: ')
+    expect(records().at(-1)).toMatchObject({ event: 'not-applied', id })
+    expect(told).toHaveLength(1)
+  })
+
+  test('the message is updated before the proposer is told: the platform gives a click a few seconds', async () => {
+    const id = await propose()
+    const order: string[] = []
+    const { c } = click('100', approve(id))
+    c.clearButtons = async () => { order.push('message') }
+    await onConfigClick(c, NOW, STATE_DIR, async () => { order.push('proposer'); return undefined })
+    expect(order).toEqual(['message', 'proposer'])
   })
 
   test("a diff line holding ``` can't end the message's code block early", async () => {
