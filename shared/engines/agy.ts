@@ -1,9 +1,9 @@
 import type { EngineProfile } from './profile.js'
 
-/** agy (Google Antigravity CLI). Gemini models run only on agy, so an alias needs no prefix. The ids are the ones `agy models` lists. */
+/** agy (Google Antigravity CLI). Gemini models run only on agy, so an alias needs no prefix. The ids are agy's: Google's model id plus a thinking level (`-high`). `agy models` can list a stale subset of what a login runs, so it is not the source of this table. */
 export const agy: EngineProfile = {
   label: 'agy', limitsAccess: false, forkable: false, enforcesReadOnly: false, takesTemplates: false,
-  defaultModel: { alias: 'flash' }, recordsClaudeSessionId: false, dropsNotificationsAtStart: false, reportsTurnEnd: false, judgesOwnDeath: false,
+  defaultModel: { alias: 'hydrogen' }, recordsClaudeSessionId: false, dropsNotificationsAtStart: false, reportsTurnEnd: false, judgesOwnDeath: false,
   hasHourPromptCache: false, losesFirstTurnToExpiredLogin: false, waitsOutLongTools: false, distrustsMidTurnChannel: false,
   aliases: {
     'neon': 'gemini-4-neon-high',

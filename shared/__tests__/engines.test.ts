@@ -57,7 +57,7 @@ test('each capability that replaced an engine-name branch gives the answer the n
     losesFirstTurnToExpiredLogin: [T, F, F, F],
     waitsOutLongTools: [T, F, F, F],
     distrustsMidTurnChannel: [T, F, F, F],
-    defaultModel: ['spawn', 'own', 'spawn', { alias: 'flash' }],
+    defaultModel: ['spawn', 'own', 'spawn', { alias: 'hydrogen' }],
     forkable: [T, F, F, F],
   }
   for (const [name, read] of Object.entries(table)) expect({ [name]: ENGINES.map(read) }).toEqual({ [name]: expected[name]! })

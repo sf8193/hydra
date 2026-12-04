@@ -129,7 +129,7 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
   })
   // Central model resolution (see `selected` above): callers can pass raw aliases (e.g. "sonnet", "astra") or full IDs.
   // Codex with no model picks its own default (it asks its app-server); the spawn default is a Claude id, which Codex cannot run. agy is given its
-  // flash model (the one agy itself starts on, and every plan has it): it needs a model named, and the Claude spawn default is not one it should run.
+  // profile's default alias (Hydrogen): it needs a model named, and the Claude spawn default is not one it can run.
   const { defaultModel, aliases } = engineProfile(engine)
   const model = selected?.model ?? (defaultModel === 'own' ? undefined : defaultModel === 'spawn' ? withContextSuffix(spawnModel()) : aliases[defaultModel.alias])
 

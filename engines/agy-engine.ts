@@ -52,7 +52,7 @@ export class AgyEngine implements EngineAdapter {
 
   async launch(input: LaunchInput): Promise<LaunchResult> {
     const { sessionId, tmuxName } = input
-    const model = input.model!   // doSpawnSession always gives agy one (its flash model when none is named)
+    const model = input.model!   // doSpawnSession always gives agy one (its profile's default when none is named)
     const cont = input.continuation
     if (cont && cont.kind !== 'resume-session') {
       throw new Error(`agy engine: unsupported launch continuation "${cont.kind}"`)
