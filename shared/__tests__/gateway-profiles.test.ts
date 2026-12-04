@@ -1,7 +1,7 @@
 // One table over both platforms: each capability of a GatewayProfile, and the two pure sites that read it (placesFor, linksPreviewed), say what Discord and Slack each did before the profile.
 import { describe, expect, test } from 'bun:test'
 import { EVERY, placeKey } from '../../config/types.js'
-import { GATEWAY_PLATFORMS, GATEWAY_PROFILES, gatewayProfile } from '../gateways/index.js'
+import { GATEWAY_PLATFORMS, GATEWAY_PROFILES, gatewayProfile, utcClock } from '../gateways/index.js'
 import { linksPreviewed, placesFor } from '../link-previews.js'
 import type { ChatGateway } from '../../gateways/gateway.js'
 import { DiscordGateway } from '../../gateways/discord.js'
@@ -16,13 +16,18 @@ describe('the table', () => {
     ['discord', { label: 'Discord', channelNames: false, perAppDms: false, previewsWrappedLinks: false, postsReactions: true, accessSkill: '/hydra:access' }],
     ['slack', { label: 'Slack', channelNames: true, perAppDms: true, previewsWrappedLinks: true, postsReactions: false }],
   ] as const)('%s flags', (platform, flags) => {
-    const { isDmId: _i, ...rest } = GATEWAY_PROFILES[platform]
+    const { isDmId: _i, clockTime: _c, ...rest } = GATEWAY_PROFILES[platform]
     expect(rest).toEqual(flags)
   })
   test.each([
     ['discord', 'dm', true], ['discord', 'D1', false], ['discord', '123', false],
     ['slack', 'D1', true], ['slack', 'dm', false], ['slack', 'C1', false],
   ] as const)('%s: isDmId(%s) = %s', (platform, id, is) => expect(gatewayProfile(platform).isDmId(id)).toBe(is))
+  const at = new Date('2026-12-04T14:05:30Z'), unix = Math.floor(at.getTime() / 1000)
+  test.each([
+    ['discord', `<t:${unix}:t>`], ['slack', `<!date^${unix}^{time}|14:05 UTC>`],
+  ] as const)('%s draws a clock time as %s, in the reader\'s timezone', (platform, drawn) => expect(gatewayProfile(platform).clockTime!(at)).toBe(drawn))
+  test('written out, a clock time is UTC', () => expect(utcClock(at)).toBe('14:05 UTC'))
 })
 
 describe('the sites that read it', () => {

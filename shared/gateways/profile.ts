@@ -17,4 +17,11 @@ export type GatewayProfile = {
   postsReactions: boolean
   /** Slash-command skill that edits hydra.toml for this platform, if one exists. */
   accessSkill?: string
+  /** `at` as a clock time the platform draws in the reader's own timezone; without it a caller writes `utcClock(at)`. Stays true once the moment has passed. */
+  clockTime?: (at: Date) => string
+}
+
+/** `at` written out as a clock time in UTC, `14:05 UTC`: where the platform cannot draw it in the reader's timezone, and in records. */
+export function utcClock(at: Date): string {
+  return `${at.toISOString().slice(11, 16)} UTC`
 }

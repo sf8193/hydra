@@ -1,9 +1,14 @@
 import { describe, test, expect, afterEach, beforeEach, spyOn } from 'bun:test'
 import { engines } from '../../sessions/engine-instances.js'
 import { createStartedHarness, type TestHarness } from './test-harness.js'
-import { takeOperatorAnswer, getActiveRuns, splitAttachment } from '../../app/protocol-runner.js'
-import { protocol } from '../../protocols/dsl.js'
-import review, { ownerPromptTemplate, reviewerPromptTemplate, REVIEWER_PROMPT_FILE } from '../../protocols/review.js'
+import { takeOperatorAnswer, getActiveRuns, splitAttachment, formatOperatorNotes } from '../../app/protocol-runner.js'
+import { gateway } from '../../infra/config.js'
+import { emojiOfName } from '../../sessions/anchor-state.js'
+import { registry } from '../../sessions/registry.js'
+import { runHeader } from '../../app/protocol/notify.js'
+import { resolveModifiers } from '../../protocols/modifiers.js'
+import { protocol, versionedFileName } from '../../protocols/dsl.js'
+import review, { ownerPromptTemplate, reviewerPromptTemplate, ownerPromptsRevision, REVIEWER_PROMPT_FILE } from '../../protocols/review.js'
 import './arm-gate.js'
 
 // `review +owner-prompted`: the owner posts its reading of the operator and the
@@ -102,8 +107,9 @@ describe('review +owner-prompted: the opening', () => {
     expect(h.threadMessages[at].opts?.files).toHaveLength(1)
     expect(h.attachedFiles).toEqual([{ name: REVIEWER_PROMPT_FILE, content: `${FILE}\n` }])
     expect(h.threadMessages[at].text).not.toContain('**Questions**')
-    // hydra's own line, as small text through the gateway.
-    expect(h.threadMessages[at + 1]).toEqual({ text: 'Reply to change it · `approve` starts now · `cancel` · starts on its own in 5 min', opts: { subtext: true } })
+    // hydra's status line says it is the operator's turn, what answers it, and the clock time it goes on by itself
+    // (drawn by the platform in the reader's timezone; a countdown would go stale once they answer).
+    expect(h.threadMessages[at + 1].text).toMatch(/^> \*\*⚔️ REVIEW ⁰₃\*\* — your turn · `approve` · reply to change it · `cancel` · starts on its own at <t:\d+:t>$/)
     // No session acts here: the owner holds no turn.
     expect(review.phases.operator_checks.actor).toBeUndefined()
     expect(h.spawnOptsSeen).toHaveLength(0)
@@ -218,7 +224,8 @@ describe('review +owner-prompted: the operator check', () => {
     ;(gateway as any).send = async (c: string, t: string, o?: any) => { if (t === POST) await gate; return send(c, t, o) }
     try {
       const advancing = h.advance('owner', SUBMISSION)
-      await Promise.resolve()
+      // The post is measured, then the phase moves, then it sends: wait for the move.
+      for (let i = 0; i < 20 && h.phase !== 'operator_checks'; i++) await Promise.resolve()
       expect(h.phase).toBe('operator_checks')
       expect(await takeOperatorAnswer(h.run.threadId, 'approve')).toBe('noted')
       expect(h.spawnOptsSeen).toHaveLength(0)
@@ -381,6 +388,144 @@ describe('review +owner-prompted: composition', () => {
   })
 })
 
+describe('review +owner-prompted: how it is shown', () => {
+  const owner = () => `${emojiOfName('owner')} owner (The Owner)`
+
+  test('the header names the run, one bullet per flag and lens with its meaning, then the focus as plain text', async () => {
+    h = await opened({ noPonytail: true, modifiers: resolveModifiers(['security']).resolved })
+    expect(h.threadMessages[0].text).toBe([
+      '⚔️ **Adversarial Review** · up to 3 rounds',
+      '- `+no-ponytail`: no automatic `/ponytail review` helper',
+      "- `+owner-prompted`: the owner writes the reviewer's prompt; you check it first",
+      '- `+security`: a lens on security holes',
+      `Focus: ${TOPIC}`,
+    ].join('\n'))
+  })
+
+  test('plain review: no flags, no bullets; a long topic is one line, cut short', () => {
+    const long = 'is the retry path excellent?\n\n' + 'every failure path, '.repeat(10)
+    const header = runHeader(review, { topic: long }, 20)
+    const [title, focus, ...rest] = header.split('\n')
+    expect(title).toBe('⚔️ **Adversarial Review** · up to 20 rounds')
+    expect(rest).toEqual([])
+    expect(focus.startsWith('Focus: is the retry path excellent? every failure path,')).toBe(true)
+    expect(focus.endsWith('…')).toBe(true)
+    expect([...focus.slice('Focus: '.length)].length).toBeLessThanOrEqual(120)
+    expect(runHeader(review, {}, 1)).toBe('⚔️ **Adversarial Review** · up to 1 round')
+    expect(runHeader(review, { directSubagent: true }, 3)).toBe('⚔️ **Subagent Review** · owner-run, no rounds\n- `+subagent`: the owner reviews with fresh subagents; no critic')
+  })
+
+  test('the opening is round 0: the owner up while it writes or revises, no half while the operator checks; the critic starts round 1', async () => {
+    h = await opened()
+    await h.advance('owner', SUBMISSION)
+    await takeOperatorAnswer(h.run.threadId, 'also check the timeout handling')
+    await h.advance('owner', SUBMISSION)
+    await takeOperatorAnswer(h.run.threadId, 'approve')
+    // The record keeps plain text: the time in UTC, no platform markup.
+    expect(h.run.statusHistory.slice(0, 5).map(l => l.replace(/\d\d:\d\d UTC$/, '<HH:MM> UTC'))).toEqual([
+      `> **⚔️ REVIEW ⁰▼₃** — ${owner()} is writing the reviewer's prompt...`,
+      '> **⚔️ REVIEW ⁰₃** — your turn · `approve` · reply to change it · `cancel` · starts on its own at <HH:MM> UTC',
+      `> **⚔️ REVIEW ⁰▼₃** — ${owner()} is revising the prompt with your note...`,
+      '> **⚔️ REVIEW ⁰₃** — your turn · `approve` · reply to change it · `cancel` · starts on its own at <HH:MM> UTC',
+      expect.stringMatching(/^> \*\*⚔️ REVIEW ¹▲₃\*\* — .* \(The Critic\) is working\.\.\.$/),
+    ])
+    // Round counting is untouched: the critic's first round is round 1.
+    expect(h.round).toBe(1)
+  })
+
+  test("the thread's badge reads round 0 with no half through the prelude (renames are rate-limited), and round 1 once the critic starts", async () => {
+    const badges: Array<string | undefined> = []
+    // The harness's thread is not a platform thread and not indexed: let the repaint through to the gateway.
+    const isThread = spyOn(gateway, 'isThreadId').mockReturnValue(true)
+    const owns = spyOn(registry, 'getByThread').mockImplementation(t => [...registry.values()].find(i => i.threadId === t && i.sessionType === 'thread_owner')?.sessionId)
+    const had = gateway.updateSessionVisual
+    ;(gateway as any).updateSessionVisual = async (_t: string, o: { badge?: string }) => { badges.push(o.badge) }
+    try {
+      h = await opened()
+      expect(badges[0]).toBe('⚔️⁰₃')
+      await h.advance('owner', SUBMISSION)
+      await takeOperatorAnswer(h.run.threadId, 'approve')
+      expect(badges.filter(b => b?.startsWith('⚔️'))).toEqual(['⚔️⁰₃', '⚔️¹▲₃'])
+    } finally {
+      ;(gateway as any).updateSessionVisual = had
+      isThread.mockRestore()
+      owns.mockRestore()
+    }
+  })
+
+  test('a revised post quotes only the notes since the last one, and its file is versioned', async () => {
+    h = await opened()
+    await h.advance('owner', SUBMISSION)
+    expect(h.attachedFiles.map(f => f.name)).toEqual([REVIEWER_PROMPT_FILE])
+    await takeOperatorAnswer(h.run.threadId, 'also check the timeout handling')
+    const instructions = h.actorNotifications('owner').at(-1)!
+    expect(instructions).toBe(ownerPromptsRevision('also check the timeout handling', 2))
+    expect(instructions).toContain('*(new)*')
+    expect(instructions).toContain('📎 **The prompt I propose sending the reviewer, v2** *(attached)*')
+    expect(instructions).toContain('`reviewer-prompt-v2.md`')
+    // A word added while the owner revises is a note this version answers too.
+    await takeOperatorAnswer(h.run.threadId, 'and keep it short')
+    await h.advance('owner', SUBMISSION)
+    const v2 = h.threadMessages.at(-2)!
+    expect(v2.text).toBe(`📝 **Your notes**\n> also check the timeout handling\n>\n> and keep it short\n\n${POST}`)
+    expect(h.attachedFiles.map(f => f.name)).toEqual([REVIEWER_PROMPT_FILE, 'reviewer-prompt-v2.md'])
+
+    // The next revision quotes only its own note.
+    await takeOperatorAnswer(h.run.threadId, 'drop the lexer line')
+    await h.advance('owner', SUBMISSION)
+    expect(h.threadMessages.at(-2)!.text).toBe(`${formatOperatorNotes(['drop the lexer line'])}\n\n${POST}`)
+    expect(h.attachedFiles.at(-1)!.name).toBe('reviewer-prompt-v3.md')
+  })
+
+  test('with +subagent the owner is up (▼) and an owner-run has no rounds to count', async () => {
+    h = await opened({ directSubagent: true })
+    expect(h.run.statusHistory[0]).toBe(`> **⚔️ REVIEW ⁰▼** — ${owner()} is writing the reviewer's prompt...`)
+    await h.advance('owner', SUBMISSION)
+    await takeOperatorAnswer(h.run.threadId, 'approve')
+    expect(h.phase).toBe('subagent_review')
+    expect(review.phases.subagent_review.half).toBe('bottom')
+    expect(h.run.statusHistory.at(-1)).toBe(`> **⚔️ REVIEW** — ${owner()} is working...`)
+  })
+
+  test('a file name is versioned before its extension, or at its end when it has none', () => {
+    expect(versionedFileName('reviewer-prompt.md', 1)).toBe('reviewer-prompt.md')
+    expect(versionedFileName('reviewer-prompt.md', 2)).toBe('reviewer-prompt-v2.md')
+    expect(versionedFileName('prompt', 3)).toBe('prompt-v3')
+  })
+
+  test('a long note is cut so the owner always has room, and is not quoted again on v3', async () => {
+    h = await opened()
+    await h.advance('owner', SUBMISSION)
+    const long = 'y'.repeat(gateway.maxMessageLength)
+    await takeOperatorAnswer(h.run.threadId, long)
+    expect((await h.advance('owner', SUBMISSION)).ok).toBe(true)
+    const v2 = h.threadMessages.find(m => m.text.startsWith('📝'))!.text
+    expect(v2.length).toBeLessThanOrEqual(gateway.maxMessageLength)
+    expect(v2).toContain('…\n\n🧭')
+    expect(v2.startsWith(formatOperatorNotes([long], Math.floor(gateway.maxMessageLength / 3)))).toBe(true)
+
+    // The next note is quoted on v3 alone.
+    await takeOperatorAnswer(h.run.threadId, 'one more')
+    expect(h.phase).toBe('owner_prompts')
+    expect((await h.advance('owner', SUBMISSION)).ok).toBe(true)
+    expect(h.threadMessages.filter(m => m.text.startsWith('📝')).at(-1)!.text).toBe(`${formatOperatorNotes(['one more'])}\n\n${POST}`)
+  })
+
+  test('a post that would not fit one message is refused, and the owner is told the limit', async () => {
+    h = await opened()
+    const long = `${POST}\n${'x'.repeat(gateway.maxMessageLength)}`
+    const r = await h.advance('owner', `${long}\n--- ${REVIEWER_PROMPT_FILE} ---\n${FILE}`)
+    expect(r.ok).toBe(false)
+    expect((r as { reason: string }).reason).toContain(`too long for one message (${gateway.maxMessageLength} characters as sent)`)
+    expect((r as { reason: string }).reason).toMatch(/Cut it to about \d+ characters/)
+    expect(h.phase).toBe('owner_prompts')
+    expect(h.threadMessages.some(m => m.text.startsWith('🧭'))).toBe(false)
+    // At the limit it goes.
+    const fits = `${POST}\n${'x'.repeat(gateway.maxMessageLength - POST.length - 1)}`
+    expect((await h.advance('owner', `${fits}\n--- ${REVIEWER_PROMPT_FILE} ---\n${FILE}`)).ok).toBe(true)
+  })
+})
+
 describe('preludes and operator waits: registration', () => {
   const base = {
     emoji: 'x', display: 'X', roles: { a: 'A', o: 'O' }, owner: 'o' as const, initialPhase: 'work' as const, cancelPhase: 'cancelled' as const,
@@ -419,6 +564,14 @@ describe('preludes and operator waits: registration', () => {
       hold: { prelude: true, awaitsOperator: true, on: { lapsed: 'work', cancel: 'cancelled' } },
       write: { actor: 'o', prelude: true, on: { posted: 'hold', cancel: 'cancelled' }, advanceEvent: 'posted' },
     } })).toThrow(/must answer exactly/)
+  })
+
+  test('a phase awaiting the operator has no half: nobody is up', () => {
+    expect(() => protocol('bad', { ...base, preludes: { p: 'write' }, phases: {
+      work, end, cancelled,
+      hold: { ...hold, half: 'top' as const },
+      write: { actor: 'o', prelude: true, on: { posted: 'hold', cancel: 'cancelled' }, advanceEvent: 'posted' },
+    } })).toThrow(/has no half/)
   })
 
   test('a prelude param must name a phase marked prelude', () => {

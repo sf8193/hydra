@@ -1,7 +1,8 @@
-import { protocol, protocolSeed } from './dsl.js'
+import { protocol, protocolSeed, versionedFileName } from './dsl.js'
 import { NATIVE_SUBAGENT } from './modifiers.js'
 import { request } from '../shared/prompts/request.js'
 import { parseDuration } from '../infra/util.js'
+import { gateway } from '../infra/config.js'
 
 // `review +owner-prompted`: before any reviewer exists, the owner (the
 // thread's session, which holds the context) shows the operator it understood
@@ -82,19 +83,26 @@ export function ownerPromptsInstructions(topic: string | undefined, direct = fal
     ``,
     `**Carry the work, never your opinion of it.** Nowhere write a verdict, a finding you have already reached, or how good you think the work is: the reviewer must judge independently, and a prompt written by the work's owner is exactly where anchoring creeps in. Scope and questions, not conclusions.`,
     ``,
-    `It is a chat message the operator answers with "right" or "change it": no headings beyond the three, no filler, no account of how you worked, nothing they do not need to decide.`,
+    `It is a chat message the operator answers with "right" or "change it": no headings beyond the three, no filler, no account of how you worked, nothing they do not need to decide. It fits one message (${gateway.maxMessageLength} characters): hydra refuses a longer post, and the detail belongs in the file.`,
     ``,
     `After you post, hydra adds the operator's choices under it, and they have ${checkMinutes()} min: a reply from them comes back to you to revise, \`approve\` starts at once, and silence starts it when the time is up.`,
   ].join('\n')
 }
 
-export function ownerPromptsRevision(reply: string): string {
+/** The owner's instructions for a revision. `version`: the one it is about to post (2 for the first revision). */
+export function ownerPromptsRevision(reply: string, version: number): string {
   return [
     `[system] The operator replied to your prompt:`,
     ``,
     reply.split('\n').map(line => `> ${line}`).join('\n'),
     ``,
-    `Revise and repost with \`advance({ content: "..." })\`: the post, then \`--- ${REVIEWER_PROMPT_FILE} ---\`, then the file, in the same shapes. Change only what their reply moved; keep the rest as it was. The ${checkMinutes()} min window starts over when you post.`,
+    `Revise and repost it as version ${version} with \`advance({ content: "..." })\`: the post, then \`--- ${REVIEWER_PROMPT_FILE} ---\`, then the file, in the same shapes. Change only what their reply moved; keep the rest as it was.`,
+    `- hydra quotes their note above your post, under 📝 **Your note**: do not quote it yourself. The quote in 🧭 keeps only the words of their first ask.`,
+    `- Mark each ✳️ line that is new in this version *(new)*.`,
+    `- Label the file line \`📎 **The prompt I propose sending the reviewer, v${version}** *(attached)*\`; hydra names the file \`${versionedFileName(REVIEWER_PROMPT_FILE, version)}\`.`,
+    `- The post, with their note above it, fits one message (${gateway.maxMessageLength} characters); hydra refuses a longer one.`,
+    ``,
+    `The ${checkMinutes()} min window starts over when you post.`,
   ].join('\n')
 }
 
@@ -142,23 +150,24 @@ export default protocol('review', {
     // onFallback instructions below — see enterFallbackPhase in protocol-runner.
     // timeout → cancelled (not complete): unlike cleanup, hitting the window here
     // means the review never produced a result, so it's a failure, not a success.
-    subagent_review: { actor: 'owner', half: 'top', capabilities: ['protocol_spawn'], privateChildren: true, on: { summary_posted: 'complete', timeout: 'cancelled', cancel: 'cancelled' }, advanceEvent: 'summary_posted' },
+    subagent_review: { actor: 'owner', half: 'bottom', capabilities: ['protocol_spawn'], privateChildren: true, on: { summary_posted: 'complete', timeout: 'cancelled', cancel: 'cancelled' }, advanceEvent: 'summary_posted' },
     // `+owner-prompted` opens here: the owner posts what it understood and the
     // prompt the reviewer will start from, then the run awaits the operator.
     // A reply sends it back for a revision; `approve` or silence starts the
     // run proper (critic_turn, where the critic is spawned).
     owner_prompts: {
-      actor: 'owner', half: 'top', prelude: true, attachment: REVIEWER_PROMPT_FILE,
+      actor: 'owner', half: 'bottom', prelude: true, attachment: REVIEWER_PROMPT_FILE,
+      statusAction: run => run.preludeBriefVersion ? 'is revising the prompt with your note' : "is writing the reviewer's prompt",
       on: { prompt_posted: 'operator_checks', timeout: 'cancelled', cancel: 'cancelled' }, advanceEvent: 'prompt_posted',
       onEnter: [async (run, prev, content, ctx) => {
         if (prev !== 'operator_checks') return false
-        ctx.sendToActor(run, ownerPromptsRevision(content))
+        ctx.sendToActor(run, ownerPromptsRevision(content, (run.preludeBriefVersion ?? 1) + 1))
         await ctx.postStatusLine(run)
         ctx.resetTimeout(run)
         return true
       }],
     },
-    operator_checks: { half: 'top', prelude: true, awaitsOperator: true, on: { lapsed: 'critic_turn', approved: 'critic_turn', revision_requested: 'owner_prompts', cancel: 'cancelled' } },
+    operator_checks: { prelude: true, awaitsOperator: true, on: { lapsed: 'critic_turn', approved: 'critic_turn', revision_requested: 'owner_prompts', cancel: 'cancelled' } },
     complete:    { actor: 'owner',  half: 'top',    on: {} },
     unresolved:  { actor: 'owner',  half: 'top',    on: {} },
     cancelled:   { actor: 'owner',  half: 'top',    on: {} },

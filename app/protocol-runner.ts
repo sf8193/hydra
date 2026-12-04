@@ -2,14 +2,15 @@ import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { registry } from '../sessions/registry.js'
-import { safeSend } from '../infra/util.js'
-import { formatRoundBadge, refreshSessionVisual } from '../sessions/anchor-state.js'
+import { safeSend, withOutbound } from '../infra/util.js'
+import { refreshSessionVisual } from '../sessions/anchor-state.js'
+import { gateway } from '../infra/config.js'
 import { registerProtocol } from '../sessions/protocol-registry.js'
-import type { Protocol } from '../protocols/dsl.js'
-import { withDefaultLenses, type Modifier } from '../protocols/modifiers.js'
+import { versionedFileName, type Protocol } from '../protocols/dsl.js'
+import { withDefaultLenses } from '../protocols/modifiers.js'
 import {
   formatAdvanceUsagePattern, getActiveRuns, getProtocolContext,
-  getRunAndRole, getRunByThread, halfForPhase, HEALTH_CHECK_INTERVAL_MS, IDLE_ESCALATE_MS,
+  getRunAndRole, getRunByThread, HEALTH_CHECK_INTERVAL_MS, IDLE_ESCALATE_MS,
   IDLE_NUDGE_MS, isTerminal, MAX_EXTENSIONS_PER_PHASE, pendingPrivateProtocolChildren,
   privateProtocolChildren, protocolEvents, resetRunnerLifecycle, resolveAdvanceEvent, runs,
   sessionToRun, setRunnerLifecycle, threadToRun, TOTAL_PHASE_CAP_FACTOR, transitioningRuns,
@@ -21,7 +22,7 @@ import {
   setProtocolTools, setRunTools, validateDelegatedBuildVerification, validateRequestedReviewLenses,
 } from './protocol/tools.js'
 import {
-  notifyActorOfTimeout, notifyKickoff, notifyNextActor, notifyParticipant, postStatusLine,
+  notifyActorOfTimeout, notifyKickoff, notifyNextActor, notifyParticipant, postStatusLine, runHeader, threadBadge,
 } from './protocol/notify.js'
 import {
   afterTransition, beginRun, cancelRun, enterFallbackPhase, fireTransition, onRunDisconnect,
@@ -77,17 +78,9 @@ export async function startProtocolRun(
     registerParticipant(run, ownerRole, ownerSessionId)
   }
 
-  refreshSessionVisual(threadId, { badge: formatRoundBadge(proto.emoji, halfForPhase(run), run.currentRound, run.rounds) })
+  refreshSessionVisual(threadId, { badge: threadBadge(run) })
 
-  const mods = params.modifiers as Modifier[] | undefined
-  const modSuffix = mods?.length ? ` ${mods.map(m => `+${m.name}`).join(' ')}` : ''
-  const topicLine = params.topic ? `\nFocus: **${params.topic}**${modSuffix}` : modSuffix ? `\nFocus:${modSuffix}` : ''
-  // A direct start skips straight to the owner-run phase, so there is no
-  // exchange to count — announcing "3 rounds" directly above a message saying
-  // nobody was spawned leaves the reader to reconcile the two.
-  const displayName = params.directSubagent ? 'Subagent Review' : proto.display
-  const scale = params.directSubagent ? `owner-run, no rounds` : `up to ${rounds} round${rounds > 1 ? 's' : ''}`
-  const annIds = await safeSend(threadId, `**${displayName}** — ${scale}${topicLine}`)
+  const annIds = await safeSend(threadId, runHeader(proto, params, rounds))
   run.messageIds.push(...annIds)
 
   // A prelude runs with the owner alone. Nobody else is spawned yet: the
@@ -149,6 +142,14 @@ export async function onRunAdvance(sessionId: string, content: string, verdict?:
     if (!split) return { ok: false, reason: `phase "${run.phase}" needs its file: after your post, a line \`--- ${phaseDef.attachment} ---\`, then the file's content` }
     ;({ post, attachment } = split)
   }
+  // A prelude's post is versioned: from the second, hydra quotes the
+  // operator's notes since the last one above it, and the file carries the version.
+  const briefVersion = run.protocol.isPrelude(run.phase) ? (run.preludeBriefVersion ?? 0) + 1 : undefined
+  const fileName = phaseDef.attachment && briefVersion ? versionedFileName(phaseDef.attachment, briefVersion) : phaseDef.attachment
+  const notesFrom = run._repliesBeforeBrief ?? 0
+  const notes = briefVersion && briefVersion > 1 ? (run.operatorReplies ?? []).slice(notesFrom) : []
+  const ownPost = post
+  if (notes.length) post = `${formatOperatorNotes(notes, Math.floor(gateway.maxMessageLength / 3))}\n\n${post}`
 
   // Validate verdict against phase constraint
   if (verdict) {
@@ -174,6 +175,18 @@ export async function onRunAdvance(sessionId: string, content: string, verdict?:
     const result = run.protocol.machine.transition(advancePhaseFrom, event)
     if (!result.ok) return { ok: false, reason: `transition failed from "${advancePhaseFrom}" on "${event}"` }
 
+    // A post and its file are one message: a longer post would split, the file on its first part.
+    // Measured as the gateway will shape it, with no pictures (the longest it can come out), inside
+    // the transition so an operator word that lands meanwhile is held, as during the send.
+    if (attachment !== undefined) {
+      const max = gateway.maxMessageLength
+      const shaped = await withOutbound(post, 0, async ({ text }) => text.length)
+      if (shaped > max) {
+        const budget = max - (shaped - ownPost.length)
+        return { ok: false, reason: `your post is too long for one message (${max} characters as sent${notes.length ? ", with the operator's note hydra puts above it" : ''}). Cut it to about ${Math.max(0, budget)} characters: the detail belongs in the file` }
+      }
+    }
+
     // Advance state before posting — if safeSend fails, the agent retries
     // without double-posting content that was already delivered.
     if (run.timeout) clearTimeout(run.timeout)
@@ -192,13 +205,18 @@ export async function onRunAdvance(sessionId: string, content: string, verdict?:
     // The owner's latest prelude brief (a revision replaces the last) is what
     // the roles spawned after the prelude start from. Set before the post's
     // send, which can take several chunks.
-    if (run.protocol.isPrelude(advancePhaseFrom)) run.preludeBrief = attachment ?? post
+    if (run.protocol.isPrelude(advancePhaseFrom)) {
+      run.preludeBrief = attachment ?? post
+      run.preludeBriefVersion = briefVersion
+      // Words that came after the notes were read (while this post was measured or sent) are the next version's notes.
+      run._repliesBeforeBrief = briefVersion && briefVersion > 1 ? notesFrom + notes.length : run.operatorReplies?.length ?? 0
+    }
 
     // Post content to thread — after state advance so a safeSend failure
     // doesn't leave the agent thinking advance failed when state moved.
     const sentIds = attachment === undefined
       ? await safeSend(run.threadId, post)
-      : await sendWithFile(run.threadId, post, phaseDef.attachment!, attachment)
+      : await sendWithFile(run.threadId, post, fileName!, attachment)
     // Capture the closing summary whenever the owner advances INTO terminal
     // completion, not only from the cleanup phase — the subagent_review phase
     // also ends at `complete` and its summary must reach CompletionEvent.summary
@@ -259,6 +277,17 @@ export function splitAttachment(content: string, name: string): { post: string; 
   const post = content.slice(0, m.index).trim()
   const attachment = content.slice(m.index + m[0].length).trim()
   return post && attachment ? { post, attachment: attachment + '\n' } : undefined
+}
+
+/**
+ * The operator's notes a revised post answers, quoted verbatim under 📝 (the mark hydra reacts with when it takes a note).
+ * The quote is cut to `max` characters with …: their words are in the thread above, and a long note must not leave the owner no room.
+ */
+export function formatOperatorNotes(notes: string[], max = Infinity): string {
+  const quoted = notes.join('\n\n').split('\n').map(l => l ? `> ${l}` : '>').join('\n')
+  const chars = [...quoted]
+  const cut = chars.length > max ? `${chars.slice(0, Math.max(0, max - 1)).join('').trimEnd()}…` : quoted
+  return `📝 **Your note${notes.length > 1 ? 's' : ''}**\n${cut}`
 }
 
 // Post text with one file attached, written to a private temp dir for the send.

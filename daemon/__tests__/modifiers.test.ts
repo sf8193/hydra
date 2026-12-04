@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test'
-import { resolveModifier, resolveModifiers, listModifierKeys, partitionFlagModifiers, partitionSpawnModifiers, validateModifier, reservedRunParams } from '../../protocols/modifiers.js'
+import { resolveModifier, resolveModifiers, listModifierKeys, partitionFlagModifiers, partitionSpawnModifiers, validateModifier, reservedRunParams, listFlagModifiers } from '../../protocols/modifiers.js'
 
 describe('modifier registry', () => {
   test('security modifier resolves by name', () => {
@@ -88,17 +88,27 @@ describe('flag modifier registration discipline', () => {
     // the caller's value. The registry refuses it the way protocol() refuses a
     // half-declared fallback — at registration, not at runtime.
     for (const param of reservedRunParams()) {
-      expect(() => validateModifier({ type: 'flag', name: `shadow-${param}`, aliases: [], param }))
+      expect(() => validateModifier({ type: 'flag', name: `shadow-${param}`, aliases: [], param, means: 'x' }))
         .toThrow(/reserved run param/)
     }
   })
 
   test('a flag with no param at all is refused', () => {
-    expect(() => validateModifier({ type: 'flag', name: 'paramless', aliases: [], param: '' })).toThrow(/must name the run param/)
+    expect(() => validateModifier({ type: 'flag', name: 'paramless', aliases: [], param: '', means: 'x' })).toThrow(/must name the run param/)
   })
 
   test('a flag naming an unreserved param registers fine', () => {
-    expect(() => validateModifier({ type: 'flag', name: 'harmless-test-flag', aliases: [], param: 'someOwnParam' })).not.toThrow()
+    expect(() => validateModifier({ type: 'flag', name: 'harmless-test-flag', aliases: [], param: 'someOwnParam', means: 'does a harmless thing' })).not.toThrow()
+  })
+
+  test('a flag that does not say what it means is refused: the run header shows each flag with its meaning', () => {
+    expect(() => validateModifier({ type: 'flag', name: 'mute', aliases: [], param: 'mute', means: '' })).toThrow(/must say what it means/)
+  })
+
+  test('every registered flag, each once, says what it means', () => {
+    const flags = listFlagModifiers()
+    expect(flags.map(f => f.name)).toEqual(['subagent', 'no-fallback', 'no-lenses', 'no-ponytail', 'owner-prompted'])
+    for (const f of flags) expect(f.means.length).toBeGreaterThan(0)
   })
 
   test('the reserved list covers every param startProtocolRun reads for run shape', () => {

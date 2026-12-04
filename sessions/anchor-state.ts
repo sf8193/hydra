@@ -3,14 +3,23 @@ import { registry, sessionEmoji, type SessionInfo } from './registry.js'
 import { specialistEmoji, specialistOf } from './specialists.js'
 import { occupancy } from './session-reachability.js'
 import { COUNT_EMOJI, SUPERSCRIPT, SUBSCRIPT, ANCHOR_STATES, type AnchorState } from '../gateways/gateway.js'
-
 export { COUNT_EMOJI, SUPERSCRIPT, ANCHOR_STATES, type AnchorState }
 
-export function formatRoundBadge(protocol: string, half: 'top' | 'bottom', current: number, total: number): string {
-  const inning = half === 'top' ? '▲' : '▼'
-  const c = current <= 9 ? SUPERSCRIPT[current] : '⁹⁺'
-  const t = total <= 9 ? SUBSCRIPT[total] : '₉⁺'
-  return `${protocol}${c}${inning}${t}`
+/** The largest count a round badge draws; past it the badge reads `⁹⁹⁺` / `₉₉₊`. Wider than any run's rounds (MAX_REVIEW_ROUNDS is 20). */
+export const BADGE_MAX = 99
+
+function scriptDigits(n: number, digits: readonly string[], plus: string): string {
+  const shown = Math.max(0, Math.min(Math.floor(n), BADGE_MAX))
+  return [...String(shown)].map(d => digits[Number(d)]).join('') + (n > BADGE_MAX ? plus : '')
+}
+
+/**
+ * A run's position: the round in superscript, the half (▲ top, ▼ bottom: in review the critic's and the owner's;
+ * none while the operator decides), and the rounds in subscript (none for a run that has no rounds). Round 0 is the opening, before any round starts: `²▼₂₀`, `⁰▼₂₀`, `⁰₂₀`.
+ */
+export function formatRoundBadge(protocol: string, half: 'top' | 'bottom' | undefined, current: number, total?: number): string {
+  const inning = half === 'top' ? '▲' : half === 'bottom' ? '▼' : ''
+  return `${protocol}${scriptDigits(current, SUPERSCRIPT, '⁺')}${inning}${total === undefined ? '' : scriptDigits(total, SUBSCRIPT, '₊')}`
 }
 
 // ---------------------------------------------------------------------------

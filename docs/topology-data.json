@@ -688,6 +688,10 @@
     ],
     [
       "app_protocol-runner",
+      "infra_config"
+    ],
+    [
+      "app_protocol-runner",
       "sessions_protocol-registry"
     ],
     [
@@ -737,6 +741,10 @@
     [
       "app_protocol_notify",
       "infra_util"
+    ],
+    [
+      "app_protocol_notify",
+      "infra_config"
     ],
     [
       "app_protocol_notify",

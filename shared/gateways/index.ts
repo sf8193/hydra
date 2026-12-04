@@ -8,6 +8,7 @@ import { slack } from './slack.js'
 
 export type { ChatPlatform } from '../../config/types.js'
 export type { GatewayProfile } from './profile.js'
+export { utcClock } from './profile.js'
 
 export const GATEWAY_PROFILES = { discord, slack } as const satisfies Record<ChatPlatform, GatewayProfile>
 

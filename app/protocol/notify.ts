@@ -1,24 +1,82 @@
 import { registry } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { safeSend } from '../../infra/util.js'
+import { gateway } from '../../infra/config.js'
 import { emojiOfName, formatRoundBadge, formatStateLine } from '../../sessions/anchor-state.js'
-import { formatAdvanceUsagePattern, halfForPhase, WARNING_BEFORE_TIMEOUT_MS, type ProtocolRun } from './state.js'
+import { gatewayProfile, utcClock } from '../../shared/gateways/index.js'
+import { listFlagModifiers, type Modifier } from '../../protocols/modifiers.js'
+import type { Protocol } from '../../protocols/dsl.js'
+import { formatAdvanceUsagePattern, halfForPhase, shownRound, WARNING_BEFORE_TIMEOUT_MS, type ProtocolRun } from './state.js'
+
+/** The run's position as a badge, `emoji` in front (the thread name) or not (the status line). One derivation for both. */
+export function roundBadge(run: ProtocolRun, emoji = ''): string {
+  // An owner-run review (`+subagent`) has no rounds to count: no total, and no position once its prelude is over.
+  if (run.params.directSubagent) return run.protocol.isPrelude(run.phase) ? formatRoundBadge(emoji, halfForPhase(run), 0) : emoji
+  return formatRoundBadge(emoji, halfForPhase(run), shownRound(run), run.rounds)
+}
+
+/**
+ * The thread name's badge. Thread renames are rate-limited, so the name changes only at the run's outer steps (start,
+ * the prelude's end, the end), never per turn: in the prelude it shows round 0 with no half, which holds whoever is up.
+ */
+export function threadBadge(run: ProtocolRun): string {
+  return run.protocol.isPrelude(run.phase)
+    ? formatRoundBadge(run.protocol.emoji, undefined, 0, run.params.directSubagent ? undefined : run.rounds)
+    : roundBadge(run, run.protocol.emoji)
+}
+
+/** The longest focus the run's header shows; the whole topic is in the thread above it and in the prompts. */
+export const FOCUS_MAX = 120
+
+/**
+ * The run's first post: its name and scale, one bullet per `+name` it runs with (flags, then lenses) with what each
+ * means, then the focus as plain text on one line, cut short.
+ */
+export function runHeader(proto: Pick<Protocol, 'emoji' | 'display'>, params: Record<string, unknown>, rounds: number): string {
+  // A direct start skips straight to the owner-run phase, so there is no
+  // exchange to count: announcing "3 rounds" directly above a message saying
+  // nobody was spawned leaves the reader to reconcile the two.
+  const title = params.directSubagent
+    ? `${proto.emoji} **Subagent Review** · owner-run, no rounds`
+    : `${proto.emoji} **${proto.display}** · up to ${rounds} round${rounds === 1 ? '' : 's'}`
+  const plus = (name: string, means?: string) => `- \`+${name}\`${means ? `: ${means}` : ''}`
+  const bullets = [
+    ...listFlagModifiers().filter(f => params[f.param] === true).map(f => plus(f.name, f.means)),
+    ...((params.modifiers as Modifier[] | undefined) ?? []).map(m => plus(m.name, m.type === 'template' ? undefined : m.means)),
+  ]
+  const topic = typeof params.topic === 'string' ? params.topic.replace(/\s+/g, ' ').trim() : ''
+  const chars = [...topic]
+  const focus = chars.length > FOCUS_MAX ? `${chars.slice(0, FOCUS_MAX - 1).join('').trimEnd()}…` : topic
+  return [title, ...bullets, ...(focus ? [`Focus: ${focus}`] : [])].join('\n')
+}
 
 export async function postStatusLine(run: ProtocolRun): Promise<void> {
-  const half = halfForPhase(run)
-  const actor = run.protocol.phases[run.phase]?.actor
+  const phase = run.protocol.phases[run.phase]
+  const line = (clock: (at: Date) => string) => formatStateLine(run.protocol.emoji, run.protocol.name, roundBadge(run), phase?.awaitsOperator ? operatorTurn(run, clock) : actorAction(run))
+  const text = line(gatewayProfile(gateway.platform).clockTime ?? utcClock)
+  // The record keeps plain text: a platform's time markup means nothing in a transcript.
+  run.statusHistory.push(line(utcClock))
+  const ids = await safeSend(run.threadId, text)
+  run.messageIds.push(...ids)
+}
+
+function actorAction(run: ProtocolRun): string {
+  const phase = run.protocol.phases[run.phase]
+  const actor = phase?.actor
   const actorSid = actor ? run.participants.get(actor) : undefined
   const name = actorSid ? registry.get(actorSid)?.tmuxName : undefined
   const roleLabel = actor ? run.protocol.roles[actor] : 'unknown'
+  const doing = phase?.statusAction?.(run) ?? 'is working'
+  return name ? `${emojiOfName(name)} ${name} (${roleLabel}) ${doing}...` : `${roleLabel} ${doing}...`
+}
 
-  const action = name
-    ? `${emojiOfName(name)} ${name} (${roleLabel}) is working...`
-    : `${roleLabel} is working...`
-
-  const text = formatStateLine(run.protocol.emoji, run.protocol.name, formatRoundBadge('', half, run.currentRound, run.rounds), action)
-  run.statusHistory.push(text)
-  const ids = await safeSend(run.threadId, text)
-  run.messageIds.push(...ids)
+/**
+ * A phase that awaits the operator: what answers it, and the clock time it goes on by itself. A clock time, not a
+ * countdown: the line stays in the thread after the operator answers, and "in 3 minutes" would go on counting.
+ */
+function operatorTurn(run: ProtocolRun, clock: (at: Date) => string): string {
+  const ms = run.protocol.windowMs(run.phase) ?? 0
+  return `your turn · \`approve\` · reply to change it · \`cancel\` · starts on its own at ${clock(new Date(Date.now() + ms))}`
 }
 
 export function notifyNextActor(run: ProtocolRun, prevContent: string): void {
