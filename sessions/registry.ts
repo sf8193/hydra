@@ -116,7 +116,8 @@ export type SessionInfo = {
  * known together or not at all: the branch is the one the worktree was created on, never derived from a session's name
  * (a revived session keeps its predecessor's branch under a new name).
  */
-export type SessionWorktree = { repo: string; path: string; branch: string }; export type AdoptedWorktree = SessionWorktree & { birthtimeMs: number /* the folder's own, to tell it from one created again at the same path; `branch` is for display */ }
+export type SessionWorktree = { repo: string; path: string; branch: string }
+export type AdoptedWorktree = SessionWorktree & { birthtimeMs: number /* the folder's own, to tell it from one created again at the same path; `branch` is for display */ }
 
 /** The fields a build before SessionWorktree stored. Read on load only (`migrateWorktree`); never written. */
 type LegacyWorktreeFields = { worktreeRepo?: string; worktreePath?: string; worktreeBranch?: string }
@@ -126,12 +127,12 @@ type LegacyWorktreeFields = { worktreeRepo?: string; worktreePath?: string; work
  * branch predates stored branches, when every worktree branch was `wt/<session name>`: that is filled in here, the one place a
  * branch is ever derived. Mutates the raw record; returns it.
  */
-export function migrateWorktree<T extends LegacyWorktreeFields & { worktree?: SessionWorktree; adoptedWorktrees?: AdoptedWorktree[]; tmuxName: string }>(raw: T): T {
+export function migrateWorktree<T extends LegacyWorktreeFields & { worktree?: SessionWorktree; tmuxName: string }>(raw: T): T {
   const { worktreeRepo: repo, worktreePath: path, worktreeBranch: branch } = raw
   if (!raw.worktree && repo && path) raw.worktree = { repo, path, branch: branch ?? `wt/${raw.tmuxName}` }
-  delete raw.worktreeRepo; delete raw.worktreePath; delete raw.worktreeBranch
-  // Entries saved before the folder's birthtime was recorded cannot be told from a folder created again at the same path; none was ever released, so they are dropped.
-  if (raw.adoptedWorktrees) raw.adoptedWorktrees = raw.adoptedWorktrees.filter(w => typeof w.birthtimeMs === 'number')
+  delete raw.worktreeRepo
+  delete raw.worktreePath
+  delete raw.worktreeBranch
   return raw
 }
 

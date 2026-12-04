@@ -9,7 +9,7 @@ import { cleanScratchWorktrees, destroyWorktree, linkedWorktreeAt, removeAdopted
 import { STATE_DIR } from '../../infra/config.js'
 import { handoffSpawnOpts, killSession } from '../../app/session-lifecycle.js'
 import { adoptWorktree, formatWorktrees, worktreeRows } from '../../app/session-worktrees.js'
-import { migrateWorktree, registry, type AdoptedWorktree, type SessionInfo } from '../../sessions/registry.js'
+import { registry, type AdoptedWorktree, type SessionInfo } from '../../sessions/registry.js'
 import { fixtureRoot, git, gitCommit, gitInit } from './git-fixture.js'
 
 const { path: root, cleanup } = fixtureRoot('adopted-wt')
@@ -172,15 +172,6 @@ describe('adopt_worktree: git says what the folder is', () => {
     const saved = JSON.parse(readFileSync(join(STATE_DIR, 'sessions.json'), 'utf8')).find((r: any) => r.sessionId === info.sessionId)
     expect(saved.adoptedWorktrees).toEqual([{ repo: realpathSync(repo), path: realpathSync(made.path), branch: 'sf/saved', birthtimeMs: expect.any(Number) }])
     registry.delete(info.sessionId)
-  })
-})
-
-describe('loading saved records', () => {
-  // Regression: an entry saved before birthtimes were recorded is loaded as an AdoptedWorktree it is not, and its folder is judged by a missing field.
-  test('an adopted entry without a birthtime is dropped on load', () => {
-    const entry = { repo: '/r', path: '/w/a', branch: 'sf/a' }
-    const kept = { ...entry, path: '/w/b', birthtimeMs: 5 }
-    expect(migrateWorktree({ tmuxName: 'x', adoptedWorktrees: [entry, kept] as AdoptedWorktree[] }).adoptedWorktrees).toEqual([kept])
   })
 })
 
