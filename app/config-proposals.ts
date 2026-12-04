@@ -87,16 +87,16 @@ function meaning(s: ChangeSummary): string[] {
   ]
 }
 
-/** What the summary may learn of a file a changed path names: its size, and an env file's variable names (never a value). */
+/** What the summary may learn of a file a changed path names: a kickoff file's size, an env file's line count; never a byte of either. */
 export const summaryFiles = (stateDir: string): SummaryFiles => ({
   stateDir,
   size: path => { try { return statSync(path).size } catch { return undefined } },
-  read: path => readEnvFile(path),
+  lines: path => envFileLines(path),
 })
 
-/** An env file's text, read only when it is a regular file of at most ENV_FILE_MAX bytes. It is opened without following a link and
- *  without blocking, and checked on the open file, so a FIFO, a device or a file swapped in after a check cannot hang the daemon. */
-function readEnvFile(path: string): string | { refused: string } | undefined {
+/** An env file's line count, read only when it is a regular file of at most ENV_FILE_MAX bytes. It is opened without following a link
+ *  and without blocking, and checked on the open file, so a FIFO, a device or a file swapped in after a check cannot hang the daemon. */
+function envFileLines(path: string): number | { refused: string } | undefined {
   let fd: number
   try { fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW) } catch (e) {
     return (e as NodeJS.ErrnoException).code === 'ELOOP' ? { refused: 'a symbolic link, not a regular file' } : undefined
@@ -104,9 +104,10 @@ function readEnvFile(path: string): string | { refused: string } | undefined {
   try {
     const st = fstatSync(fd)
     if (!st.isFile()) return { refused: 'not a regular file' }
-    if (st.size > ENV_FILE_MAX) return { refused: `too large (${st.size} bytes; names are read from at most ${ENV_FILE_MAX} bytes)` }
+    if (st.size > ENV_FILE_MAX) return { refused: `too large (${st.size} bytes; lines are counted in at most ${ENV_FILE_MAX} bytes)` }
     const buf = Buffer.alloc(st.size)
-    return buf.subarray(0, readSync(fd, buf, 0, st.size, 0)).toString('utf8')
+    const text = buf.subarray(0, readSync(fd, buf, 0, st.size, 0)).toString('utf8')
+    return text ? text.split('\n').length - (text.endsWith('\n') ? 1 : 0) : 0
   } catch { return undefined } finally { closeSync(fd) }
 }
 

@@ -413,7 +413,7 @@ describe("through each gateway's own click: an edited proposal message is refuse
   })
 })
 
-test("an env file is read only when it is a regular file under the limit: a FIFO (which would block a read), a directory, a link and a large file are refused, unread", () => {
+test("an env file's lines are counted only when it is a regular file under the limit: a FIFO (which would block a read), a directory, a link and a large file are refused, unread", () => {
   const dir = mkdtempSync(join(tmpdir(), 'cfgprop-env-'))
   try {
     const at = (n: string) => join(dir, n)
@@ -422,12 +422,23 @@ test("an env file is read only when it is a regular file under the limit: a FIFO
     mkdirSync(at('dir.env'))
     symlinkSync(at('ok.env'), at('link.env'))
     expect(Bun.spawnSync(['mkfifo', at('fifo.env')]).exitCode).toBe(0)
-    const read = summaryFiles(dir).read
-    expect(read(at('ok.env'))).toBe('A_NAME=1\n')
+    const read = summaryFiles(dir).lines
+    expect(read(at('ok.env'))).toBe(1)
     expect(read(at('fifo.env'))).toEqual({ refused: 'not a regular file' })
     expect(read(at('dir.env'))).toEqual({ refused: 'not a regular file' })
     expect(read(at('link.env'))).toEqual({ refused: 'a symbolic link, not a regular file' })
-    expect(read(at('big.env'))).toEqual({ refused: `too large (${ENV_FILE_MAX + 1} bytes; names are read from at most ${ENV_FILE_MAX} bytes)` })
+    expect(read(at('big.env'))).toEqual({ refused: `too large (${ENV_FILE_MAX + 1} bytes; lines are counted in at most ${ENV_FILE_MAX} bytes)` })
     expect(read(at('missing.env'))).toBeUndefined()
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test("no byte of an env file's content reaches the operator's message or the change log: a padded base32 seed, a quoted multi-line value", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cfgprop-probe-'))
+  try {
+    writeFileSync(join(dir, 'probe.env'), 'TOTP_SEED=JBSWY3DPEHPK3PXP====\nJBSWY3DPEHPK3PXP====\nQKEY="alphazq\nHIDDEN_LOOKING_NAME=x\nomegazq"\n')
+    await propose(BASE + `[specialists.ops]\nworkdir = "${dir}"\nrestricted = true\nenv_file = "probe.env"\n`, 'give ops its env')
+    const seen = posts.map(p => p.text).join('\n') + '\n' + readFileSync(join(STATE_DIR, CONFIG_CHANGES_LOG), 'utf8')
+    expect(seen).toContain('probe.env`, 5 lines; the variables it sets are not shown; review the file before approving')
+    for (const part of ['TOTP_SEED', 'JBSWY3DPEHPK3PXP', 'QKEY', 'alphazq', 'HIDDEN_LOOKING_NAME', 'omegazq']) expect(seen).not.toContain(part)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })

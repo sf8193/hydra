@@ -18,15 +18,13 @@ const SPAN_SHOWN = 300
 const CONTEXT = 40
 
 export type ChangeSummary = { loud: string[]; plain: string[]; newWarnings: string[] }
-/** What the summary may learn from the machine about a file a changed path names: never a file's contents, only its size, and an
- *  env file's variable names. `read` gives the text of a regular file of at most ENV_FILE_MAX bytes, `{ refused }` for anything else
- *  (a FIFO or a device could hang the daemon), and undefined when there is none. `stateDir`: hydra's own folder, whose `.env` holds
- *  the bot tokens. */
-export type SummaryFiles = { size(path: string): number | undefined; read(path: string): string | { refused: string } | undefined; stateDir: string }
-/** The largest env file whose variable names are read for the summary. */
+/** What the summary may learn from the machine about a file a changed path names: never a byte of its contents, only a kickoff
+ *  file's size and an env file's line count (no part of an env file is shown: a line that looks like a name can be a secret).
+ *  `lines` counts the lines of a regular file of at most ENV_FILE_MAX bytes, gives `{ refused }` for anything else (a FIFO or a device
+ *  could hang the daemon), and undefined when there is none. `stateDir`: hydra's own folder, whose `.env` holds the bot tokens. */
+export type SummaryFiles = { size(path: string): number | undefined; lines(path: string): number | { refused: string } | undefined; stateDir: string }
+/** The largest env file whose lines are counted for the summary. */
 export const ENV_FILE_MAX = 64 * 1024
-/** A variable name as the summary shows it. Anything else before `=` (a value, a base64 secret) is counted, never shown. */
-const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/
 
 /** A value from the file, whole, as one code span: the file's text can hold markdown, a fence or a mention, and a code span holds it inert. */
 export const q = (v: unknown): string => '`' + (typeof v === 'string' ? v : stable(v)).replace(/[`\r\n]+/g, ' ') + '`'
@@ -148,7 +146,7 @@ export function summarizeChange(before: { config: HydraConfig; warnings: ConfigI
   const a = before.config, b = after.config
   const loud: string[] = [], plain: string[] = []
   const into = (c: Class | undefined) => c === 'plain' ? plain : loud
-  /** A path a session is told from or runs with: its size, or an env file's variable names, never its contents. */
+  /** A path a session is told from or runs with: its size, or an env file's line count, never its contents. */
   const fileNote = (kind: 'kickoff' | 'env', path: string | undefined, base: string | undefined): string => {
     if (!path) return ''
     const at = resolve(base ?? '/', path)
@@ -156,14 +154,11 @@ export function summarizeChange(before: { config: HydraConfig; warnings: ConfigI
       const size = files?.size(at)
       return size === undefined ? ` (${q(at)} does not exist now: review it before approving)` : ` (${q(at)}, ${size} bytes now; its contents are not shown: review it before approving)`
     }
-    const text = files?.read(at)
-    if (text === undefined) return ` (${q(at)} could not be read now: review it before approving)`
-    if (typeof text !== 'string') return ` (${q(at)} is ${text.refused}, so its names are not shown: review it before approving)`
-    const lines = text.split('\n').filter(l => l.trim())
-    const names = lines.map(l => l.includes('=') ? l.slice(0, l.indexOf('=')).trim().replace(/^export\s+/, '') : '').filter(n => ENV_NAME.test(n))
-    const other = lines.length - names.length
+    const n = files?.lines(at)
+    if (n === undefined) return ` (${q(at)} could not be read now: review it before approving)`
+    if (typeof n !== 'number') return ` (${q(at)} is ${n.refused}: review it before approving)`
     const own = files && at === join(files.stateDir, '.env') ? "; it is hydra's own .env, which holds the bot tokens" : ''
-    return ` (${q(at)} sets ${list(names)}${other ? `; ${other} other line${other === 1 ? '' : 's'} not shown` : ''}; values not shown${own})`
+    return ` (${q(at)}, ${n} line${n === 1 ? '' : 's'}; the variables it sets are not shown; review the file before approving${own})`
   }
   /** One entry's fields, each into its class (loud for a field the class map does not name): a new entry against none. */
   const fields = (label: string, ea: Record<string, unknown>, eb: Record<string, unknown>, classes: Record<string, Class>, note: (k: string) => string = () => '') => {
@@ -203,7 +198,7 @@ export function summarizeChange(before: { config: HydraConfig; warnings: ConfigI
     const sb = b.specialists[id] as Record<string, unknown> & Specialist
     const sa = (a.specialists[id] ?? {}) as Record<string, unknown> & Specialist
     const cb = confinementOf(sb)
-    if (!a.specialists[id]) (levelOf(sb) === 'none' ? loud : plain).push(`adds specialist ${q(id)}: ${cb}, reachable by ${roles(sb.reachableBy)}`)
+    if (!a.specialists[id]) loud.push(`adds specialist ${q(id)}: ${cb}, reachable by ${roles(sb.reachableBy)}`)
     else {
       const ca = confinementOf(sa)
       if (LEVEL[levelOf(sb)] < LEVEL[levelOf(sa)]) loud.push(`confinement removed from specialist ${q(id)}: ${ca} → ${cb}`)
