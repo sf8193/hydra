@@ -10,6 +10,7 @@ All operations go through the `hydra` CLI (`bun cli/hydra.ts`, or an alias to `h
 hydra install|uninstall|preflight <platform>   # launchd watchdog; preflight verifies the deployment
 hydra up|down|restart <platform>               # daemon + byte; restart restarts the daemon only
 hydra spawn|list|status|kill|peek|health ...  # sessions and diagnostics; `kill --destroy` also deletes its thread
+hydra worktrees                                # each session's worktrees and whether a kill would remove them: `safe`, or why it is kept
 ```
 
 The watchdog runs every 120 s. It restarts the daemon when its tmux session is gone, its heartbeat is over 300 s stale, or it spins at 90% of a core for two ticks. The third restart within an hour DMs you. The daemon's vitals tick (every minute) also alerts on host overload and memory pressure; thresholds are `[vitals]` in `hydra.toml`, and the daemon log's vitals header shows the readings.
@@ -41,7 +42,7 @@ The daemon transcribes inbound audio attachments (Discord voice notes, Slack cli
 
 ## Tools
 
-The MCP tools a session has: `reply` (`chat_id` + `text`; `reply_to`, `files` up to 10 × 25 MB; long text is chunked), `react`, `edit_message`, `delete_message`, `pin_message` and `unpin_message` (a message the bot sent, Discord only), `fetch_messages` (up to 100), `download_attachment`, `create_thread`, and `spawn_session`, `list_sessions` and `kill_session` for a thread owner (`kill_session` ends only sessions it spawned; main may end any; `destroy: true` also deletes the thread). Restricted specialists have a smaller set ([specialists.md](specialists.md)).
+The MCP tools a session has: `reply` (`chat_id` + `text`; `reply_to`, `files` up to 10 × 25 MB; long text is chunked), `react`, `edit_message`, `delete_message`, `pin_message` and `unpin_message` (a message the bot sent, Discord only), `fetch_messages` (up to 100), `download_attachment`, `create_thread`, and `spawn_session`, `list_sessions` and `kill_session` for a thread owner (`kill_session` ends only sessions it spawned; main may end any; `destroy: true` also deletes the thread), and `adopt_worktree` (`path`; the hydra mod calls it after each `git worktree add` the session runs, see Worktrees below). Restricted specialists have a smaller set ([specialists.md](specialists.md)).
 
 ## Sessions
 
@@ -56,6 +57,7 @@ The MCP tools a session has: `reply` (`chat_id` + `text`; `reply_to`, `files` up
 
 Sessions get names (otter, pixel, maple…), run in their own tmux sessions, and survive daemon restarts.
 
+- **Worktrees:** a worktree hydra made (`spawn` with a repo) is removed at kill, with its branch, unless it holds work at risk. A worktree the session made itself with `git worktree add` is recorded against it (the hydra mod reports each folder that did not exist before the command; the daemon checks with git that it is a linked worktree on a branch). A kill removes each one that is clean, fully pushed, not named by another live session and not the working directory of any process (it waits up to 3 s for a process still exiting), and never deletes its branch; the rest stay and the thread is told which and why. A handoff, resume or respawn keeps them. `hydra worktrees` shows what a kill would do for each, as of now: it does not wait for a process that is still exiting.
 - **Idle reaping:** an ephemeral session (`hydra spawn --ephemeral`, every `jobs.toml` spawn) is nudged after 30 minutes with no one posting and ended 5 minutes later. `HYDRA_IDLE_REAP_DAYS=<days>` in `.env` does the same for every other spawned session, except specialists' and protocol runs'; it is off by default. Only that idle reap keeps the record and worktree, so `resume` in its thread continues it; an ephemeral session's worktree is destroyed.
 - **Usage alerts:** account-wide Claude rate-limit alerts go to the default channel (5-hour window at 80% and 95%, weekly at 80%, 90% and 95%, once per threshold).
 - **Session environment:** each session has `HYDRA_SESSION_ID`, `HYDRA_SESSION_NAME`, `HYDRA_THREAD_ID` and `HYDRA_SESSION_TYPE`, so a hook can find its thread without calling the daemon.

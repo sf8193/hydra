@@ -14,7 +14,8 @@ import { emojiOf, refreshSessionVisual } from '../../sessions/anchor-state.js'
 import { unwatchBySession } from '../../connectors/github/pr-watch.js'
 import { emit } from '../../infra/event-bus.js'
 import { clearInterceptsForSession } from '../pane-probe.js'
-import { cleanScratchWorktrees, destroyWorktree, sessionScratchpads } from '../../infra/worktree-manager.js'
+import { cleanScratchWorktrees, destroyWorktree, removeAdoptedWorktree, sessionScratchpads } from '../../infra/worktree-manager.js'
+import { liveSessionsUsing } from '../session-worktrees.js'
 import { runKillHook } from './hooks.js'
 
 // ---------------------------------------------------------------------------
@@ -154,6 +155,21 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
       })().catch(err => {
         process.stderr.write(`daemon: worktree cleanup failed for ${info.tmuxName}: ${err}\n`)
       })
+    }
+
+    // Worktrees the session made itself (`git worktree add`, reported by the mod): removed when unused and nothing is lost,
+    // never their branches. The rest stay, and the thread is told which and why. The session's tmux was stopped just above, so
+    // its own processes are exiting: the in-use check waits for them (a nohup'd one stays, keeps the folder, and is reported once).
+    const made = info.adoptedWorktrees
+    if (made?.length && !keepWorktree) {
+      void (async () => {
+        const kept: Array<{ path: string; branch: string; reason: string }> = []
+        for (const w of made) {
+          const reason = await removeAdoptedWorktree(w, liveSessionsUsing(w.path, info))
+          if (reason) kept.push({ path: w.path, branch: w.branch, reason })
+        }
+        if (kept.length) void safeSend(info.threadId, `⚠️ Kept ${kept.length} worktree(s) the session made:\n${kept.map(k => `- \`${k.path}\` (branch \`${k.branch}\`) — ${k.reason}`).join('\n')}\nRemove them once the work is safe.`)
+      })().catch(err => process.stderr.write(`daemon: made-worktree cleanup failed for ${info.tmuxName}: ${err}\n`))
     }
 
     // Worktrees the session — and, for a thread owner, its handoff predecessors, whose

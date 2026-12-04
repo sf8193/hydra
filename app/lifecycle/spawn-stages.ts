@@ -118,6 +118,7 @@ export type SpawnCarry = {
   initiator?: string
   replacedName?: string
   reuseWorktree?: SessionWorktree
+  adoptedWorktrees?: SessionWorktree[]
   actingRecords: Array<Pick<SessionInfo, 'policy' | 'kickoffHash'> | undefined>
 }
 
@@ -314,6 +315,8 @@ export async function resolveOrCreateThread(
         // An explicit opts.reuseWorktree (fallback tiers) already covers this — only
         // derive from the record when one wasn't passed.
         if (!carry.reuseWorktree && opts?.preserveWorktree && existing.worktree && !worktreeTarget) carry.reuseWorktree = existing.worktree
+        // The kill keeps the session's own worktrees exactly when it keeps this one (skipWorktreeDestroy), so the list goes with them.
+        if (opts?.preserveWorktree) carry.adoptedWorktrees ??= existing.adoptedWorktrees
         await killSession(existing, 'replaced by new spawn', { skipWorktreeDestroy: !!opts?.preserveWorktree, keepScratch: isResume || !!opts?.forkFrom, keepWatches: true })
       }
     }
@@ -663,9 +666,10 @@ export function recordAndAnnounceSpawn(params: {
   // Lossless respawn: re-apply the replaced record's deliverables/description so
   // the dashboard row keeps its PR/artifact links across respawns. Reset
   // artifactsBackfilled so a later boot's history-rescan re-derives links.
-  if (carry.artifacts?.length || carry.contextLinks?.length || carry.description) {
+  if (carry.artifacts?.length || carry.contextLinks?.length || carry.description || carry.adoptedWorktrees?.length) {
     const created = registry.get(sessionId)
     if (created) {
+      if (carry.adoptedWorktrees?.length) created.adoptedWorktrees = carry.adoptedWorktrees
       if (carry.artifacts?.length) created.artifacts = carry.artifacts
       if (carry.contextLinks?.length) created.contextLinks = carry.contextLinks
       if (carry.description && !created.description) created.description = carry.description

@@ -1,0 +1,272 @@
+// A session's own `git worktree add` folders: recorded against it (adopt_worktree), removed at kill when nothing is lost
+// and nothing else uses them, never their branches, and listed by `hydra worktrees`.
+
+import { describe, test, expect, afterAll, spyOn } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import * as worktreeManager from '../../infra/worktree-manager.js'
+import { destroyWorktree, inUseReason, inUseRetry, linkedWorktreeAt, removeAdoptedWorktree } from '../../infra/worktree-manager.js'
+import { STATE_DIR } from '../../infra/config.js'
+import { handoffSpawnOpts, killSession } from '../../app/session-lifecycle.js'
+import { adoptWorktree, formatWorktrees, worktreeRows } from '../../app/session-worktrees.js'
+import { registry, type SessionInfo, type SessionWorktree } from '../../sessions/registry.js'
+import { fixtureRoot, git, gitCommit, gitInit } from './git-fixture.js'
+
+const { path: root, cleanup } = fixtureRoot('adopted-wt')
+afterAll(cleanup)
+
+function repoWithOrigin(): string {
+  const base = mkdtempSync(join(root, 'r-'))
+  const remote = join(base, 'remote.git'), repo = join(base, 'repo')
+  gitInit(remote, '--bare')
+  gitInit(repo, '-b', 'main')
+  gitCommit(repo, 'init', '--allow-empty')
+  git(repo, 'remote', 'add', 'origin', remote)
+  git(repo, 'push', '-q', '-u', 'origin', 'main')
+  return repo
+}
+
+// What a session does itself, plain git, then the mod reports it.
+function sessionWorktree(repo: string, name: string): SessionWorktree {
+  const path = join(repo, '..', '.worktrees', name)
+  mkdirSync(join(repo, '..', '.worktrees'), { recursive: true })
+  git(repo, 'worktree', 'add', '-q', '-b', `sf/${name}`, path, 'origin/main')
+  git(repo, 'branch', '-q', '-u', 'origin/main', `sf/${name}`)
+  return { repo, path, branch: `sf/${name}` }
+}
+
+let n = 0
+function session(over: Partial<SessionInfo> = {}): SessionInfo {
+  const id = `aw-${++n}`
+  const info = {
+    sessionId: id, tmuxName: id, threadId: `${id}-thread`, createdAt: Date.now(), lastActive: Date.now(), listening: false,
+    engine: 'claude', sessionType: 'thread_owner', ephemeral: true,
+    adapter: { stop: async () => {}, isAlive: (i: any) => !i.deadAt, isConnected: () => true },
+    ...over,
+  } as unknown as SessionInfo
+  registry.set(id, info)
+  return info
+}
+
+// Kill's cleanup runs after killSession returns. Each call it makes to removeAdoptedWorktree is collected, so a test awaits the
+// answer itself (or, for "never called", looks right after the kill, since the first call starts before killSession returns).
+function removals() {
+  const answers: Array<Promise<string | null>> = []
+  const real = worktreeManager.removeAdoptedWorktree
+  const spy = spyOn(worktreeManager, 'removeAdoptedWorktree').mockImplementation(((...a: Parameters<typeof real>) => { const p = real(...a); answers.push(p); return p }) as any)
+  const done = async (n: number) => {
+    for (let i = 0; i < 100 && answers.length < n; i++) await new Promise(r => setTimeout(r, 50))
+    expect(answers.length).toBe(n)
+    return Promise.all(answers)
+  }
+  return { answers, done, restore: () => spy.mockRestore() }
+}
+
+/** A process whose working directory is inside `dir`, for `seconds`. */
+const process_ = (dir: string, seconds: number) => Bun.spawn(['sleep', String(seconds)], { cwd: dir })
+
+describe('adopt_worktree: git says what the folder is', () => {
+  // Regression: adopting the main checkout would let a kill remove the user's own clone.
+  test('the main checkout, a folder inside a worktree and a detached HEAD are refused; a linked worktree gives repo and branch', async () => {
+    const repo = repoWithOrigin()
+    const wt = sessionWorktree(repo, 'a')
+    mkdirSync(join(wt.path, 'sub'))
+    const detached = join(repo, '..', '.worktrees', 'det')
+    git(repo, 'worktree', 'add', '-q', '--detach', detached, 'origin/main')
+
+    expect(await linkedWorktreeAt(repo)).toMatchObject({ ok: false, reason: expect.stringContaining('main checkout') })
+    expect(await linkedWorktreeAt(join(wt.path, 'sub'))).toMatchObject({ ok: false, reason: expect.stringContaining('not its root') })
+    expect(await linkedWorktreeAt(detached)).toMatchObject({ ok: false, reason: expect.stringContaining('detached HEAD') })
+    expect(await linkedWorktreeAt('relative/x')).toMatchObject({ ok: false })
+    expect(await linkedWorktreeAt(wt.path)).toEqual({ ok: true, worktree: { repo: realpathSync(repo), path: realpathSync(wt.path), branch: 'sf/a' } })
+  })
+
+  // Regression: the same folder reported twice (every `git worktree add` reaches the tool) is listed, and later removed, twice.
+  test('is recorded once, and never as the session\'s own worktree', async () => {
+    const repo = repoWithOrigin()
+    const own = sessionWorktree(repo, 'own'), made = sessionWorktree(repo, 'made')
+    const info = session({ worktree: own })
+    await expect(adoptWorktree(info.sessionId, own.path)).rejects.toThrow('own worktree')
+    expect(await adoptWorktree(info.sessionId, made.path)).toContain('adopted')
+    expect(await adoptWorktree(info.sessionId, made.path)).toContain('already adopted')
+    expect(info.adoptedWorktrees?.map(w => w.path)).toEqual([realpathSync(made.path)])
+    registry.delete(info.sessionId)
+  })
+
+  // Regression: a model-callable tool let session B take the worktree session A uses, so killing B removed A's folder.
+  test('is refused when another live session\'s record already names the folder', async () => {
+    const repo = repoWithOrigin()
+    const wt = sessionWorktree(repo, 'taken')
+    const owner = session({ worktree: wt }), other = session()
+    await expect(adoptWorktree(other.sessionId, wt.path)).rejects.toThrow(`already named by live session ${owner.tmuxName}`)
+    expect(other.adoptedWorktrees).toBeUndefined()
+    registry.delete(owner.sessionId); registry.delete(other.sessionId)
+  })
+
+  // Regression: an adoption held only in memory is lost at the next daemon restart, and the folder is never removed.
+  test('is saved with the session record', async () => {
+    const repo = repoWithOrigin()
+    const made = sessionWorktree(repo, 'saved')
+    const info = session()
+    await adoptWorktree(info.sessionId, made.path)
+
+    const saved = JSON.parse(readFileSync(join(STATE_DIR, 'sessions.json'), 'utf8')).find((r: any) => r.sessionId === info.sessionId)
+    expect(saved.adoptedWorktrees).toEqual([{ repo: realpathSync(repo), path: realpathSync(made.path), branch: 'sf/saved' }])
+    registry.delete(info.sessionId)
+  })
+})
+
+describe('inUseReason: what keeps a clean worktree', () => {
+  // Regression: an unreadable lsof looked like "no process is there", and a worktree under a running dev server was removed.
+  test('another session, a process inside it, and an unreadable lsof each keep it; nothing else does', () => {
+    expect(inUseReason(['/w/a'], ['sage'], [])).toContain('sage')
+    expect(inUseReason(['/w/a'], [], ['/w/a/sub'])).toContain('process')
+    expect(inUseReason(['/w/a'], [], ['/w/a'])).toContain('process')
+    expect(inUseReason(['/w/a'], [], undefined)).toContain('lsof')
+    expect(inUseReason(['/w/a'], [], ['/w/ab', '/'])).toBeNull()
+  })
+})
+
+describe('kill removes the worktrees a session made', () => {
+  // Regression: whale's clean, pushed worktree was left behind forever; and a kill must not delete the branch (Sam's rule).
+  test('removes a clean pushed one and keeps its branch; keeps a dirty one', async () => {
+    const repo = repoWithOrigin()
+    const clean = sessionWorktree(repo, 'clean'), dirty = sessionWorktree(repo, 'dirty')
+    writeFileSync(join(dirty.path, 'wip.txt'), 'x')
+    const info = session({ adoptedWorktrees: [clean, dirty] })
+    const r = removals()
+    try {
+      await killSession(info, 'test')
+      expect(await r.done(2)).toEqual([null, 'uncommitted changes'])
+    } finally { r.restore() }
+
+    expect(existsSync(clean.path)).toBe(false)
+    expect(existsSync(dirty.path)).toBe(true)
+    expect(git(repo, 'branch', '--list', 'sf/clean')).toContain('sf/clean')
+  })
+
+  // Regression: a worktree two sessions name (a handoff-less shared folder) was removed under the live one.
+  test('keeps one another live session\'s record names; a dead record does not keep it', async () => {
+    const repo = repoWithOrigin()
+    const shared = sessionWorktree(repo, 'shared'), orphaned = sessionWorktree(repo, 'orphaned')
+    const live = session({ adoptedWorktrees: [shared] })
+    const ended = session({ adoptedWorktrees: [orphaned], deadAt: Date.now(), adapter: { stop: async () => {}, isAlive: () => false, isConnected: () => false } as any })
+    const a = session({ adoptedWorktrees: [shared] }), b = session({ adoptedWorktrees: [orphaned] })
+    const r = removals()
+    try {
+      await killSession(a, 'test')
+      expect(await r.done(1)).toEqual([`in use by session ${live.tmuxName}`])
+      await killSession(b, 'test')
+      expect(await r.done(2)).toEqual([`in use by session ${live.tmuxName}`, null])
+    } finally { r.restore() }
+
+    expect(existsSync(shared.path)).toBe(true)
+    expect(existsSync(orphaned.path)).toBe(false)
+    registry.delete(live.sessionId); registry.delete(ended.sessionId)
+  })
+
+  // Regression: a handoff or crash-style end (keepRecord) removed the folders its successor, or `resume`, still needs.
+  test('a kill that keeps the record keeps them', async () => {
+    const repo = repoWithOrigin()
+    const wt = sessionWorktree(repo, 'kept')
+    const info = session({ adoptedWorktrees: [wt] })
+    const r = removals()
+    try {
+      await killSession(info, 'test', { keepRecord: true })
+      expect(r.answers).toHaveLength(0)
+    } finally { r.restore() }
+
+    expect(existsSync(wt.path)).toBe(true)
+    registry.delete(info.sessionId)
+  })
+})
+
+describe('removeAdoptedWorktree', () => {
+  // Regression: the recorded folder was removed and its name reused (or a branch switched in it); a kill then removed someone else's work.
+  test('a folder that now holds a different branch is kept', async () => {
+    const repo = repoWithOrigin()
+    const wt = sessionWorktree(repo, 'stale')
+    git(wt.path, 'checkout', '-q', '-b', 'sf/other')
+
+    expect(await removeAdoptedWorktree(wt, [])).toContain('now holds branch sf/other')
+    expect(existsSync(wt.path)).toBe(true)
+  })
+
+  // Regression: an lsof that could not be read looked like "no process there", and a worktree under a running process was removed.
+  test('keeps the folder when lsof cannot be read', async () => {
+    const repo = repoWithOrigin()
+    const wt = sessionWorktree(repo, 'nolsof')
+    const bin = mkdtempSync(join(root, 'bin-'))
+    symlinkSync(Bun.which('git')!, join(bin, 'git')) // git is found, lsof is not
+    const path = process.env.PATH
+    process.env.PATH = bin
+    try {
+      expect(await removeAdoptedWorktree(wt, [])).toContain('lsof failed')
+    } finally { process.env.PATH = path }
+    expect(existsSync(wt.path)).toBe(true)
+  })
+
+  // Regression: a folder removed by hand sent destroyWorktree down its "already gone" path, which deleted the branch kill must leave alone.
+  test('keepBranch keeps the branch when the folder was already removed by hand', async () => {
+    const repo = repoWithOrigin()
+    const wt = sessionWorktree(repo, 'byhand')
+    rmSync(wt.path, { recursive: true })
+
+    expect(await destroyWorktree(repo, wt.path, wt.branch, false, true)).toBeNull()
+    expect(git(repo, 'branch', '--list', wt.branch)).toContain(wt.branch)
+  })
+
+  // Regression: the session's own processes were still exiting when kill looked, so a clean worktree was kept for good.
+  test('waits for a process still exiting, and keeps the folder from one that stays', async () => {
+    const repo = repoWithOrigin()
+    const exiting = sessionWorktree(repo, 'exiting'), staying = sessionWorktree(repo, 'staying')
+    const saved = { ...inUseRetry }
+    Object.assign(inUseRetry, { tries: 6, delayMs: 300 })
+    const quick = process_(exiting.path, 0.6), long = process_(staying.path, 30)
+    try {
+      expect(await removeAdoptedWorktree(exiting, [])).toBeNull()
+      expect(existsSync(exiting.path)).toBe(false)
+      Object.assign(inUseRetry, { tries: 2, delayMs: 50 })
+      expect(await removeAdoptedWorktree(staying, [])).toContain('process')
+      expect(existsSync(staying.path)).toBe(true)
+    } finally { Object.assign(inUseRetry, saved); quick.kill(); long.kill() }
+  })
+})
+
+describe('handoff', () => {
+  // Regression: a handoff keeps the folders (skipWorktreeDestroy) but the successor's record forgets them, so nothing ever removes them.
+  test('the successor carries the list', () => {
+    const wt = { repo: '/r', path: '/r/../.worktrees/x', branch: 'sf/x' }
+    const info = session({ adoptedWorktrees: [wt] })
+    expect(handoffSpawnOpts(info, 'letter.md').carryOver?.adoptedWorktrees).toEqual([wt])
+    registry.delete(info.sessionId)
+  })
+})
+
+describe('hydra worktrees', () => {
+  // Regression: the list says "safe" for work a kill would keep, or hides what a session made.
+  test('lists each session\'s own and made worktrees with the reason kept, null when a kill would remove them', async () => {
+    const repo = repoWithOrigin()
+    const own = sessionWorktree(repo, 'lo'), clean = sessionWorktree(repo, 'lc'), dirty = sessionWorktree(repo, 'ld')
+    writeFileSync(join(dirty.path, 'wip.txt'), 'x')
+    const info = session({ worktree: own, adoptedWorktrees: [clean, dirty] })
+
+    const rows = (await worktreeRows()).filter(r => r.session === info.tmuxName)
+    expect(rows.map(r => [r.kind, r.path, r.reason])).toEqual([['own', own.path, null], ['made', clean.path, null], ['made', dirty.path, 'uncommitted changes']])
+    expect(formatWorktrees(rows)).toContain(`${info.tmuxName}  made  ${dirty.path}  [sf/ld]  uncommitted changes`)
+    expect(formatWorktrees(rows)).toContain(`${info.tmuxName}  own  ${own.path}  [sf/lo]  safe`)
+    registry.delete(info.sessionId)
+  })
+
+  // Regression: a live session's own claude is in its own worktree, so the list called it "in use" while kill removes it.
+  test('a process in a session\'s own worktree does not keep it, one in a made worktree does', async () => {
+    const repo = repoWithOrigin()
+    const own = sessionWorktree(repo, 'po'), made = sessionWorktree(repo, 'pm')
+    const info = session({ worktree: own, adoptedWorktrees: [made] })
+    const inOwn = process_(own.path, 30), inMade = process_(made.path, 30)
+    try {
+      const rows = (await worktreeRows()).filter(r => r.session === info.tmuxName)
+      expect(rows.map(r => [r.kind, r.reason === null ? null : r.reason.includes('process')])).toEqual([['own', null], ['made', true]])
+    } finally { inOwn.kill(); inMade.kill(); registry.delete(info.sessionId) }
+  })
+})

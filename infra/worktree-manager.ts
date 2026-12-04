@@ -3,8 +3,9 @@
 
 import { execFile } from 'child_process'
 import { promisify } from 'util'
-import { dirname, join, resolve } from 'path'
+import { dirname, isAbsolute, join, resolve } from 'path'
 import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from 'fs'
+import type { SessionWorktree } from '../sessions/registry.js'
 
 const execAsync = promisify(execFile)
 
@@ -239,8 +240,9 @@ async function runCleanupHook(worktreePath: string): Promise<void> {
  * Destroy a worktree: run cleanup hook, remove worktree, prune, delete branch.
  * Best-effort — logs failures but doesn't throw. Safe to call if already gone.
  * Work at risk (see workAtRisk) is kept, not destroyed: returns why, else null.
+ * keepBranch: the folder goes and the branch stays (a worktree the session made itself, whose branch is not hydra's to delete).
  */
-export async function destroyWorktree(repoDir: string, worktreePath: string, branch: string, force?: boolean): Promise<string | null> {
+export async function destroyWorktree(repoDir: string, worktreePath: string, branch: string, force?: boolean, keepBranch?: boolean): Promise<string | null> {
   // Serialize per-repo so a destroy can't race a concurrent add/reattach on the same repo.
   return withRepoLock(repoDir, async () => {
     const risk = force ? null : await workAtRisk(repoDir, worktreePath, branch)
@@ -253,7 +255,7 @@ export async function destroyWorktree(repoDir: string, worktreePath: string, bra
       process.stderr.write(`daemon: worktree: ${worktreePath} already gone, skipping destroy\n`)
       // Still try to prune + delete branch (may be orphaned)
       try { await execAsync('git', ['-C', repoDir, 'worktree', 'prune'], { timeout: 5_000 }) } catch {}
-      try { await execAsync('git', ['-C', repoDir, 'branch', '-D', branch], { timeout: 5_000 }) } catch {}
+      if (!keepBranch) try { await execAsync('git', ['-C', repoDir, 'branch', '-D', branch], { timeout: 5_000 }) } catch {}
       return null
     }
 
@@ -279,7 +281,7 @@ export async function destroyWorktree(repoDir: string, worktreePath: string, bra
     try { await execAsync('git', ['-C', repoDir, 'worktree', 'prune'], { timeout: 5_000 }) } catch {}
 
     // Delete branch
-    try {
+    if (!keepBranch) try {
       await execAsync('git', ['-C', repoDir, 'branch', '-D', branch], { timeout: 5_000 })
       process.stderr.write(`daemon: worktree: deleted branch ${branch}\n`)
     } catch {}
@@ -401,4 +403,88 @@ export async function cleanScratchWorktrees(dirs: string[], force?: boolean): Pr
     }
   }
   return { removed, kept }
+}
+
+// ---------------------------------------------------------------------------
+// Worktrees a session made itself (`git worktree add` in its own shell; the mod reports each: adopt_worktree)
+// ---------------------------------------------------------------------------
+
+export type LinkedWorktree = { ok: true; worktree: SessionWorktree } | { ok: false; reason: string }
+
+/**
+ * What git says the folder is, never what a caller says: the root of a linked worktree (its `.git` is a file) on a branch, with the
+ * main checkout it was cut from. The main checkout, a folder inside a worktree, and a detached HEAD (no branch to keep) are refused.
+ */
+export async function linkedWorktreeAt(path: string): Promise<LinkedWorktree> {
+  if (!isAbsolute(path)) return { ok: false, reason: `${path} is not an absolute path` }
+  const git = (cwd: string, ...args: string[]) => execAsync('git', ['-C', cwd, ...args], { timeout: 10_000 }).then(r => r.stdout.trim())
+  try {
+    const top = await git(path, 'rev-parse', '--show-toplevel')
+    if (realpathSync(path) !== realpathSync(top)) return { ok: false, reason: `${path} is inside the worktree ${top}, not its root` }
+    if (!statSync(join(top, '.git')).isFile()) return { ok: false, reason: `${path} is a main checkout, not a linked worktree` }
+    const branch = await git(top, 'branch', '--show-current')
+    if (!branch) return { ok: false, reason: `${path} has a detached HEAD: there is no branch to keep` }
+    return { ok: true, worktree: { repo: dirname(resolve(top, await git(top, 'rev-parse', '--git-common-dir'))), path: top, branch } }
+  } catch (err) {
+    return { ok: false, reason: `git could not read ${path} as a worktree (${err instanceof Error ? err.message.split('\n')[0] : err})` }
+  }
+}
+
+/** Working directories of every process, or undefined when lsof cannot be read (a failed read must not look like "nothing is there"). */
+async function processCwds(): Promise<string[] | undefined> {
+  try {
+    const { stdout } = await execAsync('lsof', ['-a', '-d', 'cwd', '-Fn'], { timeout: 15_000, maxBuffer: 32 * 1024 * 1024 })
+    return stdout.split('\n').filter(l => l.startsWith('n')).map(l => l.slice(1))
+  } catch { return undefined }
+}
+
+/**
+ * Why a worktree must stay though its work is safe, or null: another live session names it (`usedBy`), or a process has its
+ * working directory inside it. `cwds` undefined (lsof unreadable) counts as in use: fail closed. `roots` are the folder's names
+ * (as written, and with symlinks resolved), since a process reports the resolved one.
+ */
+export function inUseReason(roots: readonly string[], usedBy: readonly string[], cwds: readonly string[] | undefined): string | null {
+  if (usedBy.length) return `in use by session ${usedBy.join(', ')}`
+  if (!cwds) return 'could not tell whether a process is using it (lsof failed)'
+  return cwds.some(c => roots.some(r => c === r || c.startsWith(r + '/'))) ? 'a running process has its working directory inside it' : null
+}
+
+/** How long kill waits for a process still exiting (the session's tmux was stopped a moment ago): a plain process dies on SIGHUP, a nohup'd one stays and keeps the folder. */
+export const inUseRetry = { tries: 3, delayMs: 1000 }
+
+/** `settle`: retry while the only reason is a process in the folder (kill does; a read-only list does not). An unreadable lsof or another session's record is never retried. */
+async function inUseNow(wt: SessionWorktree, usedBy: readonly string[], settle: boolean): Promise<string | null> {
+  const roots = existsSync(wt.path) ? [...new Set([wt.path, realpathSync(wt.path)])] : [wt.path]
+  for (let n = 1; ; n++) {
+    const cwds = await processCwds()
+    const why = inUseReason(roots, usedBy, cwds)
+    if (!why || !settle || !cwds || usedBy.length || n >= inUseRetry.tries) return why
+    await new Promise(r => setTimeout(r, inUseRetry.delayMs))
+  }
+}
+
+/** The folder is still the linked worktree on the recorded branch: it could have been removed and the name reused, or a branch switched, since it was recorded. */
+async function staleReason(wt: SessionWorktree): Promise<string | null> {
+  if (!existsSync(wt.path)) return null
+  const now = await linkedWorktreeAt(wt.path)
+  if (!now.ok) return `no longer the worktree that was recorded: ${now.reason}`
+  return now.worktree.branch === wt.branch ? null : `now holds branch ${now.worktree.branch}, not the recorded ${wt.branch}`
+}
+
+/**
+ * The one decision for a worktree a session made itself: why it would be kept, or null when removing it loses nothing. Kill
+ * (`settle`) and `hydra worktrees` both ask it. Work at risk is destroyWorktree's own check, run again under the repo lock there.
+ */
+export async function adoptedKeepReason(wt: SessionWorktree, usedBy: readonly string[], settle: boolean): Promise<string | null> {
+  return await staleReason(wt) ?? await inUseNow(wt, usedBy, settle) ?? await workAtRisk(wt.repo, wt.path, wt.branch)
+}
+
+/** Kill's step for a worktree the session made itself: removed when adoptedKeepReason says nothing keeps it; the branch always stays. Returns why it was kept, else null. */
+export async function removeAdoptedWorktree(wt: SessionWorktree, usedBy: readonly string[]): Promise<string | null> {
+  const why = await adoptedKeepReason(wt, usedBy, true)
+  if (why) {
+    process.stderr.write(`daemon: worktree: kept ${wt.path} (${wt.branch}): ${why}\n`)
+    return why
+  }
+  return destroyWorktree(wt.repo, wt.path, wt.branch, false, true)
 }
