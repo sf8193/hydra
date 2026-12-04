@@ -3,6 +3,7 @@ import { killsInProgress } from '../session-lifecycle.js'
 import type { ProtocolChildSpawnMetadata } from '../../sessions/protocol-registry.js'
 import { pushToolSurface } from '../../sessions/tool-surface.js'
 import { requiredLenses } from '../../protocols/modifiers.js'
+import { countsByRound, findingCounts, saysStuck, stage3Clean, stallBar, stalled, stuckTwice, STALL_ROUNDS } from '../../shared/review-convergence.js'
 import {
   formatAdvanceUsagePattern, isTerminal, MAX_EXTENSIONS_PER_PHASE,
   pendingPrivateProtocolChildren, privateProtocolChildren, runnerLifecycle, runs,
@@ -173,7 +174,7 @@ export function validateDelegatedBuildVerification(run: ProtocolRun, content: st
 }
 
 // Lens helpers are the reviewer's own native subagents, which Hydra can't observe,
-// so the gate is on the output: `+<lens>` sections, and on approve the staged loop's close-out line.
+// so the gate is on the output: `+<lens>` sections.
 // ponytail: trusts the reviewer not to write a section it didn't delegate; same trust as its own review.
 function lensSection(name: string): RegExp {
   // A section line: optional markdown lead (#, >, *, _, `, bullets, "1.") then `+name` not followed by more lens-name chars.
@@ -196,11 +197,42 @@ export function validateRequestedReviewLenses(run: ProtocolRun, content: string,
   if (verdict !== 'approve') return null
   const missing = required.filter(n => !covered.has(n))
   if (missing.length) return `cannot approve: lens${missing.length > 1 ? 'es' : ''} never reported: ${missing.map(n => `+${n}:`).join(', ')}. ${lensHint}`
-  const staged = run.params.autoReviewLenses === true && !run.params.noAutoLenses
-  if (staged && !/Stage 3:\s*clean|No code changed since last clean pass/i.test(content)) {
-    return 'cannot approve yet: the staged loop needs a fresh "Stage 3: clean" pass with no code change since (or "No code changed since last clean pass" after a debate-only round)'
-  }
   return null
+}
+
+const plural = (n: number, word: string) => `${n} ${word} finding${n === 1 ? '' : 's'}`
+
+/**
+ * The severity gate on a critic's verdict. Every critique declares its open findings (`Structural: n · Bounded: m`).
+ * Approve is refused while a structural finding is open; any other verdict is refused when none is, since bounded
+ * findings ride in the approval and get no round of their own. Once the structural count has stalled (this critique's
+ * count no lower than STALL_ROUNDS critiques ago: the same rule the critic's turn notice states), the critic approves
+ * with its list, or goes on only with a `Stuck:` line.
+ */
+export function validateCriticVerdict(run: ProtocolRun, content: string, verdict: string): string | null {
+  const counts = findingCounts(content)
+  if (!counts) return 'end the critique with a line `Structural: <n> · Bounded: <m>`: the findings still open (not fixed, not settled), each tagged structural or bounded'
+  const trail = countsByRound(run.decisions)
+  const stuck = stalled(trail, counts)
+  // The staged loop approves from a clean last stage; a stage with nothing structural moves on in the same turn.
+  const stagesLeft = run.params.autoReviewLenses === true && !run.params.noAutoLenses && !stage3Clean(content)
+  const runOn = 'run the next stage in this same turn, and approve once stage 3 is clean (a `Stage 3: clean` line)'
+  if (verdict === 'approve') {
+    if (stuck) return null
+    if (counts.structural > 0) return `cannot approve: ${plural(counts.structural, 'structural')} open. Approve once none is, listing the open bounded ones for the owner to apply`
+    if (stagesLeft) return `cannot approve yet: ${runOn}`
+    return null
+  }
+  if (counts.structural === 0) return stagesLeft
+    ? `nothing structural is open at this stage: ${runOn}, listing the ${plural(counts.bounded, 'bounded')}`
+    : `nothing structural is open: approve, listing the ${plural(counts.bounded, 'bounded')} for the owner to apply with no further round`
+  if (stuck && !saysStuck(content)) return `your structural count (${counts.structural}) is no lower than ${STALL_ROUNDS} critiques ago (${stallBar(trail)}): approve with your open findings listed, or add a line \`Stuck: <why>\``
+  return null
+}
+
+/** A stalled `Stuck:` non-approval straight after another: the review cannot move, so it ends unresolved (review.ts `critic_stuck`). */
+export function criticStuckTwice(run: ProtocolRun, content: string, verdict: string): boolean {
+  return stuckTwice(run.decisions, { phase: 'critic_turn', role: 'critic', value: verdict, because: content })
 }
 
 

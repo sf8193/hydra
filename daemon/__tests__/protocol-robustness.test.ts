@@ -23,8 +23,8 @@ describe('review state machine transitions (v2 DSL)', () => {
 
     const r2 = review.machine.transition('owner_turn', 'final_round')
     expect(r2.ok).toBe(true)
-    if (r2.ok) expect(r2.to).toBe('cap_cleanup')
-    const capped = review.machine.transition('cap_cleanup', 'summary_posted')
+    if (r2.ok) expect(r2.to).toBe('unresolved_cleanup')
+    const capped = review.machine.transition('unresolved_cleanup', 'summary_posted')
     if (capped.ok) expect(capped.to).toBe('unresolved')
     expect(capped.ok).toBe(true)
 

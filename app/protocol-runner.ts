@@ -6,6 +6,7 @@ import { safeSend, withOutbound } from '../infra/util.js'
 import { refreshSessionVisual } from '../sessions/anchor-state.js'
 import { gateway } from '../infra/config.js'
 import { registerProtocol } from '../sessions/protocol-registry.js'
+import { EXTEND_RECORD } from '../shared/protocol-types.js'
 import { versionedFileName, type Protocol } from '../protocols/dsl.js'
 import { withDefaultLenses } from '../protocols/modifiers.js'
 import {
@@ -19,7 +20,7 @@ import {
 import {
   advancePhase, finishPrivateChildLaunch, markPrivateChildLaunching, registerChild,
   registerChildResult, registerParticipant, releasePrivateChildWhenGone, retireProtocolChildren,
-  setProtocolTools, setRunTools, validateDelegatedBuildVerification, validateRequestedReviewLenses,
+  setProtocolTools, setRunTools, criticStuckTwice, validateCriticVerdict, validateDelegatedBuildVerification, validateRequestedReviewLenses,
 } from './protocol/tools.js'
 import {
   notifyActorOfTimeout, notifyKickoff, notifyNextActor, notifyParticipant, postStatusLine, runHeader, threadBadge,
@@ -129,6 +130,8 @@ export async function onRunAdvance(sessionId: string, content: string, verdict?:
   if (run.protocol.name === 'review' && (run.phase === 'critic_turn' || run.phase === 'subagent_review')) {
     const lensError = validateRequestedReviewLenses(run, content, verdict)
     if (lensError) return { ok: false, reason: lensError }
+    const verdictError = run.phase === 'critic_turn' && verdict ? validateCriticVerdict(run, content, verdict) : null
+    if (verdictError) return { ok: false, reason: verdictError }
   }
 
   const ia = run.protocol.phaseInteraction(run.phase)
@@ -163,8 +166,9 @@ export async function onRunAdvance(sessionId: string, content: string, verdict?:
     return { ok: false, reason: `phase "${run.phase}" requires a verdict (options: ${ia.options?.join(' | ') ?? 'unknown'})` }
   }
 
-  // Resolve the event to fire
-  const event = resolveAdvanceEvent(run, verdict)
+  // Resolve the event to fire. A review critic stalled and stuck twice in a row ends the run unresolved.
+  const stuckOut = run.protocol.name === 'review' && run.phase === 'critic_turn' && !!verdict && criticStuckTwice(run, content, verdict)
+  const event = stuckOut ? 'critic_stuck' : resolveAdvanceEvent(run, verdict)
   if (!event) return { ok: false, reason: 'could not resolve transition event' }
 
   if (transitioningRuns.has(run.id)) return { ok: false, reason: 'transition in progress' }
@@ -317,7 +321,7 @@ export function onRunExtend(sessionId: string, reason: string, minutes: number):
   }
 
   run._extensions++
-  run.decisions.push({ phase: run.phase, role, value: 'extend', because: reason, context: `+${minutes}m` })
+  run.decisions.push({ phase: run.phase, role, value: EXTEND_RECORD, because: reason, context: `+${minutes}m` })
   resetTimeout(run)
   setProtocolTools(run, sessionId)
 

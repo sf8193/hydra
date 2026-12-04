@@ -171,7 +171,7 @@ describe('review +owner-prompted: the operator check', () => {
     expect(h.run.participants.has('critic')).toBe(true)
 
     // From here the run is a plain review.
-    await h.advance('critic', 'All good.', 'approve')
+    await h.advance('critic', 'All good.\nStructural: 0 · Bounded: 0', 'approve')
     expect(h.phase).toBe('cleanup')
     await h.advance('owner', '**Review Summary**')
     expect(h.completionEvents[0].outcome).toBe('complete')

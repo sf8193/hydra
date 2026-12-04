@@ -7,7 +7,7 @@ import { occupancy } from '../../sessions/session-reachability.js'
 import { occupied } from '../../sessions/occupancy.js'
 import { isSessionWorking, isSessionWorkingAsync } from '../../sessions/session-activity.js'
 import { recordSessionDeath } from '../../sessions/observability.js'
-import { refreshSessionVisual, formatStateLine } from '../../sessions/anchor-state.js'
+import { refreshSessionVisual } from '../../sessions/anchor-state.js'
 import { saveAndStrikeLater } from './save-and-strike.js'
 import type { FallbackCause } from '../../protocols/dsl.js'
 import type { BehaviorContext, CompletionEvent } from '../../shared/protocol-types.js'
@@ -27,7 +27,7 @@ import {
 } from './tools.js'
 import {
   notifyActorOfTimeout, notifyDisconnect, notifyExit, notifyKickoff, notifyNextActor, notifyParticipant,
-  notifyPhaseChange, postStatusLine, threadBadge,
+  notifyPhaseChange, postClosingTimeout, postConcluded, postStatusLine, threadBadge,
 } from './notify.js'
 
 export function onRunDisconnect(sessionId: string): void {
@@ -431,6 +431,7 @@ const BEHAVIORS: Record<string, BehaviorHandler> = {
     run.timeout = setTimeout(async () => {
       if (run.phase !== phase) return
       process.stderr.write(`daemon: ${run.protocol.name} run: backstop timeout in "${phase}"\n`)
+      await postClosingTimeout(run)
       await fireTransition(run, 'timeout', '', 'backstop timed out')
     }, ms)
     return true
@@ -438,19 +439,17 @@ const BEHAVIORS: Record<string, BehaviorHandler> = {
 
   notifyOwnerSummary: async (run, prevPhase) => {
     if (prevPhase === run.phase) return false
-    const concludedIds = await safeSend(run.threadId, formatStateLine(run.protocol.emoji, run.protocol.name, '⚒︎',
-      `concluded — ${run.currentRound} round${run.currentRound > 1 ? 's' : ''}`))
-    run.messageIds.push(...concludedIds)
+    await postConcluded(run)
     const formatLines = run.protocol.summaryFormat(run)
     const closingActor = run.protocol.phases[run.phase]?.actor
     const closingSid = closingActor ? run.participants.get(closingActor) : run.ownerSessionId
-    const closingInfo = registry.get(closingSid ?? run.ownerSessionId)
-    const closingName = closingInfo?.tmuxName
+    const closingName = registry.get(closingSid ?? run.ownerSessionId)?.tmuxName
     const namePrefix = closingName ? `**${closingName}**, post` : `Post`
     transport.sendOrQueue(closingSid ?? run.ownerSessionId, {
       type: 'notification',
       content: [
         `[system] ${run.protocol.display} concluded (${run.currentRound} round${run.currentRound > 1 ? 's' : ''}).`,
+        ...[run.protocol.notifications.turnNote?.(run)].filter(Boolean), // what to do before it: not text to post
         `${namePrefix} a closing summary using \`advance({ content: "..." })\`:`,
         ``,
         ...formatLines,
