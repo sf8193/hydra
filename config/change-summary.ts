@@ -1,27 +1,76 @@
 // What a hydra.toml change means, said in plain words: the loaded config before against the loaded config after, never the text.
 // A text diff can hide meaning (a `"""` string that swallows the lines below it shows those lines as unchanged context), so the
-// operator reads this above the diff. `loud` is every change to who hydra obeys or hears, who may reach what, and how a specialist is
-// confined; `plain` is the rest; `newWarnings` are the loader's warnings the change adds.
+// operator reads this above the diff. `loud` is every change to who hydra obeys or hears, who may reach what, how a specialist is
+// confined, and what a session is told or runs; `plain` is the rest; `newWarnings` are the loader's warnings the change adds.
+//
+// Coverage is by the loaded config's own fields (TOP, SPECIALIST, SCHEDULE, SLACK_APP below). Each map is typed as a Record over its
+// type's keys, so a field the loader gains does not compile until it is classed here; a field met at run time that no map names is loud.
 
-import { placeKey, type HydraConfig, type Rule, type Specialist } from './types.js'
+import { createHash } from 'crypto'
+import { resolve } from 'path'
+import { placeKey, type HydraConfig, type Rule, type Schedule, type SlackApp, type Specialist } from './types.js'
 import type { ConfigIssue } from './types.js'
 
 /** A loader warning can run long; the message shows its start, and `hydra config check` on the proposed file shows it whole. */
 const WARNING_SHOWN = 240
+/** A value longer than this is cut in the summary; the diff below it has the whole text. */
+const VALUE_SHOWN = 160
+/** How much of a kickoff file the summary shows. */
+const FILE_SHOWN = 400
 
 export type ChangeSummary = { loud: string[]; plain: string[]; newWarnings: string[] }
+/** What the summary may read from the machine: a file a changed path names (absent: not read). */
+export type SummaryFiles = { read(path: string): string | undefined }
 
 /** A value from the file, as one code span: the file's text can hold markdown, a fence or a mention, and a code span holds it inert. */
-export const q = (v: unknown): string => '`' + (typeof v === 'string' ? v : stable(v)).replace(/[`\r\n]+/g, ' ') + '`'
+export const q = (v: unknown): string => {
+  const s = (typeof v === 'string' ? v : stable(v)).replace(/[`\r\n]+/g, ' ')
+  return '`' + (s.length > VALUE_SHOWN ? `${s.slice(0, VALUE_SHOWN)}…` : s) + '`'
+}
 
 /** JSON with keys sorted, so two loads of the same meaning compare equal whatever order the file wrote them in. */
 function stable(v: unknown): string {
+  if (v === undefined) return 'none'
   if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`
   if (v && typeof v === 'object') return `{${Object.keys(v).sort().filter(k => (v as Record<string, unknown>)[k] !== undefined).map(k => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`).join(',')}}`
   return JSON.stringify(v) ?? 'null'
 }
 const same = (a: unknown, b: unknown) => stable(a) === stable(b)
 const list = (xs: readonly string[] | undefined) => xs?.length ? xs.map(q).join(', ') : 'none'
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+
+/** `loud`/`plain`: said generically, field by field. `own`: said by code of its own below. */
+type Class = 'loud' | 'plain' | 'own'
+type KeysOf<T> = T extends unknown ? keyof T : never
+
+export const TOP: Record<keyof HydraConfig, Class> = {
+  operator: 'own', people: 'own', specialists: 'own', channels: 'own', places: 'own', rules: 'own', slackApps: 'own', schedules: 'own',
+  // Who hydra hears and as whom: a repo is a source, a token variable is an identity, the guard and the gate decide delivery.
+  connectors: 'loud', gateways: 'loud', gateSettings: 'loud', guard: 'loud',
+  // What confined specialists may use, and what the operator's CLI may destroy.
+  mcpServers: 'loud', offLimits: 'loud', allowUnprovenMacos: 'loud', allowThreadDestroy: 'loud',
+  main: 'plain', slackLineEmoji: 'plain', vitals: 'plain', events: 'plain',
+}
+export const SPECIALIST: Record<KeysOf<Specialist>, Class> = {
+  restricted: 'own', canOnlyWriteTo: 'own', cannotRead: 'own', denyCommands: 'own', browserProfile: 'own', tools: 'own', mcpServerNames: 'own', sendsTo: 'own',
+  reachableBy: 'own', id: 'own',
+  // What its sessions are told, run with, can write to, and whose messages they answer.
+  workdir: 'loud', kickoff: 'loud', kickoffFile: 'loud', envFile: 'loud', pinnedTo: 'loud',
+  speaksAs: 'plain', homePlace: 'plain', sessions: 'plain', maxSessions: 'plain', idleMs: 'plain', model: 'plain', emoji: 'plain', engine: 'plain',
+  renamedFrom: 'plain', handoffAtPct: 'plain', handoffProtocol: 'plain',
+}
+export const SCHEDULE: Record<keyof Schedule, Class> = {
+  id: 'own',
+  // Who is sent what, and what runs first.
+  target: 'loud', spawn: 'loud', message: 'loud', check: 'loud', workdir: 'loud', envFile: 'loud',
+  cron: 'plain', runner: 'plain', paused: 'plain', timezone: 'plain', needs: 'plain', alertAfterMs: 'plain',
+}
+export const SLACK_APP: Record<keyof SlackApp, Class> = {
+  id: 'own',
+  // Which bot an app id is, what it may read as the operator, and where its untaken tags go.
+  botTokenEnv: 'loud', socketTokenEnv: 'loud', operatorTokenEnv: 'loud', router: 'loud',
+  displayName: 'plain', description: 'plain',
+}
 
 /** How confined a specialist is, strongest first: what its session can reach. */
 const LEVEL = { restricted: 2, 'write-confined': 1, none: 0 } as const
@@ -41,25 +90,37 @@ const roles = (xs: readonly string[]) => list(xs.map(r => `role:${r}`))
 const ruleText = (r: Rule) => `${r.place ? q(placeKey(r.place)) : 'every place'}${r.app ? ` through app ${q(r.app)}` : ''}${r.person ? ` from ${q(r.person)}` : ''} → ${targetText(r.target)}`
 
 /** Keys added, removed and kept in both, of two records. */
-function keys<T>(a: Record<string, T> | undefined, b: Record<string, T> | undefined) {
+function keys(a: object | undefined, b: object | undefined) {
   const ka = Object.keys(a ?? {}), kb = Object.keys(b ?? {})
-  return { added: kb.filter(k => !ka.includes(k)), removed: ka.filter(k => !kb.includes(k)), kept: ka.filter(k => kb.includes(k)) }
+  return { added: kb.filter(k => !ka.includes(k)), removed: ka.filter(k => !kb.includes(k)), kept: ka.filter(k => kb.includes(k)), all: [...new Set([...ka, ...kb])] }
 }
 
-/** The top-level parts this summary reads one by one; any other part that changes is named in `plain`. */
-const READ = ['operator', 'main', 'people', 'specialists', 'channels', 'places', 'rules', 'slackApps', 'gateSettings', 'mcpServers', 'offLimits', 'allowUnprovenMacos', 'allowThreadDestroy'] as const
+/** Every leaf that differs under `label`, as `label.path: before → after`: a table is walked, any other value is said whole. */
+function leaves(label: string, a: unknown, b: unknown, out: string[]): void {
+  if (same(a, b)) return
+  if (isRecord(a) && isRecord(b)) { for (const k of keys(a, b).all) leaves(`${label}.${k}`, a[k], b[k], out); return }
+  out.push(`${q(label)}: ${q(a)} → ${q(b)}`)
+}
 
-export function summarizeChange(before: { config: HydraConfig; warnings: ConfigIssue[] }, after: { config: HydraConfig; warnings: ConfigIssue[] }): ChangeSummary {
+export function summarizeChange(before: { config: HydraConfig; warnings: ConfigIssue[] }, after: { config: HydraConfig; warnings: ConfigIssue[] }, files?: SummaryFiles): ChangeSummary {
   const a = before.config, b = after.config
   const loud: string[] = [], plain: string[] = []
-  const operatorAfter = b.operator, operatorBefore = a.operator
+  const into = (c: Class | undefined) => c === 'plain' ? plain : loud
+  /** A path whose file's contents are what a session is told or runs with: the operator sees what is there now, or why not. */
+  const fileNote = (kind: 'kickoff' | 'secret', path: string | undefined, base: string | undefined): string => {
+    if (!path) return ''
+    const at = resolve(base ?? '/', path)
+    const text = files?.read(at)
+    if (text === undefined) return ` (${q(at)} could not be read now: review it before approving)`
+    if (kind === 'secret') return ` (${q(at)} holds variables, so its contents are not shown: sha256 ${createHash('sha256').update(text).digest('hex').slice(0, 12)}; review it before approving)`
+    return ` (${q(at)} holds now: ${q(text.length > FILE_SHOWN ? `${text.slice(0, FILE_SHOWN)}…` : text)}; it can change after approval)`
+  }
 
-  if (operatorBefore !== operatorAfter) loud.push(`the operator changes from ${q(operatorBefore ?? 'none')} to ${q(operatorAfter ?? 'none')}: the operator approves these proposals and reaches every specialist`)
-  if (!same(a.main, b.main)) plain.push(`main's model: ${q(a.main?.model ?? 'default')} → ${q(b.main?.model ?? 'default')}`)
+  if (a.operator !== b.operator) loud.push(`the operator changes from ${q(a.operator ?? 'none')} to ${q(b.operator ?? 'none')}: the operator approves these proposals and reaches every specialist`)
 
   // People: their addresses are who hydra takes them to be, and their roles are who may reach what.
   const ppl = keys(a.people, b.people)
-  const opNote = (id: string) => id === operatorAfter || id === operatorBefore ? ": an operator address, which could approve future proposals" : ''
+  const opNote = (id: string) => id === b.operator || id === a.operator ? ': an operator address, which could approve future proposals' : ''
   for (const id of ppl.added) loud.push(`adds person ${q(id)} with addresses ${list(b.people[id].addresses)} and roles ${list(b.people[id].roles)}${opNote(id)}`)
   for (const id of ppl.removed) loud.push(`removes person ${q(id)} (addresses ${list(a.people[id].addresses)})`)
   for (const id of ppl.kept) {
@@ -71,24 +132,26 @@ export function summarizeChange(before: { config: HydraConfig; warnings: ConfigI
     if (pa.name !== pb.name) plain.push(`person ${q(id)}'s display name: ${q(pa.name ?? 'none')} → ${q(pb.name ?? 'none')}`)
   }
 
-  // Specialists: what each may reach (its confinement), who may reach it, and the rest.
+  // Specialists: what each may reach (its confinement), who may reach it, what it is told and runs with, and the rest.
   const sp = keys(a.specialists, b.specialists)
   for (const id of sp.added) {
     const s = b.specialists[id]
-    ;(levelOf(s) === 'none' ? loud : plain).push(`adds specialist ${q(id)}: ${confinementOf(s)}, reachable by ${roles(s.reachableBy)}`)
+    const paths = `${s.kickoffFile ? `; kickoff file ${q(s.kickoffFile)}${fileNote('kickoff', s.kickoffFile, s.workdir)}` : ''}${s.envFile ? `; env file ${q(s.envFile)}${fileNote('secret', s.envFile, s.workdir)}` : ''}`
+    ;(levelOf(s) === 'none' || paths ? loud : plain).push(`adds specialist ${q(id)} in ${q(s.workdir)}: ${confinementOf(s)}, reachable by ${roles(s.reachableBy)}${paths}`)
   }
   for (const id of sp.removed) plain.push(`removes specialist ${q(id)}`)
   for (const id of sp.kept) {
-    const sa = a.specialists[id], sb = b.specialists[id]
+    const sa = a.specialists[id] as Record<string, unknown> & Specialist, sb = b.specialists[id] as Record<string, unknown> & Specialist
     const ca = confinementOf(sa), cb = confinementOf(sb)
     if (LEVEL[levelOf(sb)] < LEVEL[levelOf(sa)]) loud.push(`confinement removed from specialist ${q(id)}: ${ca} → ${cb}`)
     else if (ca !== cb) loud.push(`specialist ${q(id)}'s confinement changes: ${ca} → ${cb}`)
     if (!same(sa.reachableBy, sb.reachableBy)) loud.push(`who may reach specialist ${q(id)}: ${roles(sa.reachableBy)} → ${roles(sb.reachableBy)}`)
-    if (sa.workdir !== sb.workdir) (levelOf(sb) === 'none' ? plain : loud).push(`specialist ${q(id)}'s workdir: ${q(sa.workdir)} → ${q(sb.workdir)}${levelOf(sb) === 'none' ? '' : ' (the folder its confinement allows)'}`)
-    if (sa.model !== sb.model) plain.push(`specialist ${q(id)}'s model: ${q(sa.model ?? 'default')} → ${q(sb.model ?? 'default')}`)
-    const read = ['restricted', 'canOnlyWriteTo', 'cannotRead', 'denyCommands', 'browserProfile', 'tools', 'mcpServerNames', 'sendsTo', 'reachableBy', 'workdir', 'model']
-    const other = [...new Set([...Object.keys(sa), ...Object.keys(sb)])].filter(k => !read.includes(k) && !same((sa as Record<string, unknown>)[k], (sb as Record<string, unknown>)[k]))
-    if (other.length) plain.push(`specialist ${q(id)} also changes: ${other.join(', ')}`)
+    for (const k of keys(sa, sb).all) {
+      const c = (SPECIALIST as Record<string, Class>)[k]
+      if (c === 'own' || same(sa[k], sb[k])) continue
+      const note = k === 'kickoffFile' ? fileNote('kickoff', sb.kickoffFile, sb.workdir) : k === 'envFile' ? fileNote('secret', sb.envFile, sb.workdir) : ''
+      into(c).push(`specialist ${q(id)}'s ${k}: ${q(sa[k])} → ${q(sb[k])}${note}`)
+    }
   }
 
   // Where hydra listens and who it hears there, and where each message goes.
@@ -102,20 +165,41 @@ export function summarizeChange(before: { config: HydraConfig; warnings: ConfigI
   const ra = a.rules.map(stable), rb = b.rules.map(stable)
   for (const r of b.rules.filter((_, i) => !ra.includes(rb[i]))) loud.push(`adds rule ${ruleText(r)}`)
   for (const r of a.rules.filter((_, i) => !rb.includes(ra[i]))) loud.push(`removes rule ${ruleText(r)}`)
-  if (ra.length === rb.length && ra.every(r => rb.includes(r)) && !same(ra, rb)) loud.push('reorders the rules (the first rule that matches a message takes it)')
+  // The first rule that matches takes a message: rules both versions keep, in a new order, can send a message somewhere else.
+  const keptA = ra.filter(r => rb.includes(r)), keptB = rb.filter(r => ra.includes(r))
+  if (!same(keptA, keptB)) {
+    const moved = keptB.flatMap((r, i) => keptA.indexOf(r) === i ? [] : [`${ruleText(b.rules[rb.indexOf(r)])} (was ${keptA.indexOf(r) + 1} of these, now ${i + 1})`])
+    loud.push(`changes the order of the rules it keeps, so a message can go to a different target (the first rule that matches takes it): ${moved.join('; ')}`)
+  }
 
+  // Slack apps: which bot each id is, what it reads as the operator, and where its untaken tags go.
   const apps = keys(a.slackApps, b.slackApps)
-  for (const id of [...apps.added, ...apps.kept]) if (a.slackApps[id]?.router !== b.slackApps[id].router) loud.push(`Slack app ${q(id)}'s router: ${q(a.slackApps[id]?.router ?? 'none')} → ${q(b.slackApps[id].router ?? 'none')}`)
-  const noRouter = (x: HydraConfig['slackApps']) => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, { ...v, router: undefined }]))
-  if (!same(noRouter(a.slackApps), noRouter(b.slackApps))) plain.push(`Slack apps change (now ${list(Object.keys(b.slackApps))}): tokens, names or descriptions`)
-  if (!same(a.gateSettings, b.gateSettings)) loud.push(`gate settings (who and what the gateways hear): ${q(a.gateSettings ?? {})} → ${q(b.gateSettings ?? {})}`)
-  if (!same(a.mcpServers, b.mcpServers)) loud.push(`the servers specialists may use change (\`[mcp_servers]\`): ${list(Object.keys(a.mcpServers ?? {}))} → ${list(Object.keys(b.mcpServers ?? {}))}`)
-  if (!same(a.offLimits, b.offLimits)) loud.push(`folders off limits to restricted specialists: ${list(a.offLimits)} → ${list(b.offLimits)}`)
-  if (a.allowUnprovenMacos !== b.allowUnprovenMacos) loud.push(`\`[restricted] allow_unproven_macos\`: ${q(a.allowUnprovenMacos ?? false)} → ${q(b.allowUnprovenMacos ?? false)}`)
-  if (a.allowThreadDestroy !== b.allowThreadDestroy) loud.push(`\`[threads] allow_destroy\`: ${q(a.allowThreadDestroy ?? false)} → ${q(b.allowThreadDestroy ?? false)}`)
+  for (const id of apps.added) loud.push(`adds Slack app ${q(id)}: ${q(b.slackApps[id])}`)
+  for (const id of apps.removed) loud.push(`removes Slack app ${q(id)}`)
+  for (const id of apps.kept) for (const k of keys(a.slackApps[id], b.slackApps[id]).all) {
+    const va = (a.slackApps[id] as Record<string, unknown>)[k], vb = (b.slackApps[id] as Record<string, unknown>)[k]
+    if (!same(va, vb)) into((SLACK_APP as Record<string, Class>)[k]).push(`Slack app ${q(id)}'s ${k}: ${q(va)} → ${q(vb)}`)
+  }
 
-  const rest = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => !(READ as readonly string[]).includes(k) && !same((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
-  if (rest.length) plain.push(`also changes: ${rest.join(', ')}`)
+  // Schedules: who is sent what, and what runs first.
+  const sch = keys(a.schedules, b.schedules)
+  for (const id of sch.added) {
+    const s = b.schedules[id]
+    loud.push(`adds schedule ${q(id)} (${q(s.cron)}) sending ${s.target ? targetText(s.target) : s.spawn ? 'a fresh session' : 'nobody (a sensor)'} ${q(s.message)}${s.check ? `, running ${q(s.check)} first` : ''}${s.envFile ? `; env file ${q(s.envFile)}${fileNote('secret', s.envFile, s.workdir)}` : ''}`)
+  }
+  for (const id of sch.removed) plain.push(`removes schedule ${q(id)}`)
+  for (const id of sch.kept) for (const k of keys(a.schedules[id], b.schedules[id]).all) {
+    const sa = b.schedules[id], va = (a.schedules[id] as Record<string, unknown>)[k], vb = (sa as Record<string, unknown>)[k]
+    if (same(va, vb)) continue
+    into((SCHEDULE as Record<string, Class>)[k]).push(`schedule ${q(id)}'s ${k}: ${q(va)} → ${q(vb)}${k === 'envFile' ? fileNote('secret', sa.envFile, sa.workdir) : ''}`)
+  }
+
+  // Every other top-level part, field by field: classed in TOP, and loud when a part is met that TOP does not name.
+  for (const k of keys(a, b).all) {
+    const c = (TOP as Record<string, Class>)[k]
+    if (c === 'own') continue
+    leaves(k, (a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], into(c))
+  }
 
   const had = new Set(before.warnings.map(w => `${w.path}\n${w.message}`))
   const newWarnings = after.warnings.filter(w => !had.has(`${w.path}\n${w.message}`)).map(w => `${w.path ? `${q(w.path)}: ` : ''}${q(w.message.length > WARNING_SHOWN ? `${w.message.slice(0, WARNING_SHOWN)}… (in full: hydra config check)` : w.message)}`)

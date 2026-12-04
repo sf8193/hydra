@@ -8,8 +8,8 @@
 // A write-confined or restricted session cannot reach the socket (its sandbox allows no unix socket), so it cannot propose.
 //
 // The message the operator approves says first what the change means (config/change-summary.ts: the loaded config before against
-// the loaded config after, with every change to access, the operator, people's addresses, rules and confinement marked ⚠️, and any
-// loader warning the change adds), then shows hydra's own diff of the file as it is now against the proposed file. Approving writes
+// the loaded config after, with every change to access, the operator, people's addresses, rules, confinement and what a session is
+// told or runs marked ⚠️, and any loader warning the change adds), then shows hydra's own diff of the file as it is now against the proposed file. Approving writes
 // exactly the proposed file, only if hydra.toml is still what the diff was taken from (else nothing is written). Proposals are kept
 // in memory: a daemon restart drops them, and a click on one then says so.
 
@@ -25,7 +25,6 @@ import { hydraLoadEnv, reloadHydraConfig } from '../infra/hydra-config.js'
 import { notifyOperator, operatorIds } from '../sessions/access.js'
 import { lineDiff } from '../shared/line-diff.js'
 import { summarizeChange, type ChangeSummary } from '../config/change-summary.js'
-import { toThread } from './targets.js'
 import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
 
 export const PROPOSAL_TTL_MS = 24 * 3_600_000
@@ -54,31 +53,33 @@ const fenceSafe = (line: string) => line.replace(/```/g, '`​`​`')
 
 /**
  * Characters that change what a line shows without showing themselves (format characters such as right-to-left overrides and
- * zero-width spaces, and control characters but tab), written as `\u{…}`: the operator sees every character Approve writes.
+ * zero-width spaces, the other default-ignorable ones such as variation selectors and fillers, line and paragraph separators, and
+ * control characters but tab), written as `\u{…}`: the operator sees every character Approve writes.
  */
-const HIDDEN = /[\p{Cf}\x00-\x08\x0b-\x1f\x7f]/gu
+const HIDDEN = /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Zl}\p{Zp}\x00-\x08\x0b-\x1f\x7f]/gu
 const showHidden = (line: string) => line.replace(HIDDEN, c => `\\u{${c.codePointAt(0)!.toString(16).toUpperCase()}}`)
 
 export function proposalMessage(p: Proposal): string {
-  const said = meaning(p.summary)
+  // Only what came from the file or the proposer is written out: hydra's own lines (a ⚠️ is an emoji and its variation selector) are not.
+  const fromProposer = [p.why, ...p.summary.loud, ...p.summary.newWarnings, ...p.summary.plain, ...p.diff]
   return [
     `📝 **hydra.toml change proposed** by \`${p.by}\` (\`${p.id}\`)`,
     // The proposer's own words, shown as words: one line in a code span, which no markdown, fence or mention inside can leave.
-    `Why, in the proposer's words: \`${p.why.replace(/[`\r\n]+/g, ' ')}\``,
-    ...said.map(showHidden),
+    `Why, in the proposer's words: \`${showHidden(p.why.replace(/[`\r\n]+/g, ' '))}\``,
+    ...meaning(p.summary),
     '```diff',
     ...p.diff.map(l => fenceSafe(showHidden(l))),
     '```',
-    ...([...said, ...p.diff].some(l => new RegExp(HIDDEN.source, 'u').test(l)) ? ['⚠️ The lines above hold characters that do not show; each is written as `\\u{…}`, and Approve writes the characters themselves.'] : []),
+    ...(fromProposer.some(l => new RegExp(HIDDEN.source, 'u').test(l)) ? ['⚠️ The lines above hold characters that do not show; each is written as `\\u{…}`, and Approve writes the characters themselves.'] : []),
     `Approve writes exactly this change (a backup of the file is kept first). It expires in ${PROPOSAL_TTL_MS / 3_600_000} h.`,
   ].join('\n')
 }
 
 /** What the change means, above its text: the loud part first, so a change to access or confinement can't pass as context lines. */
 function meaning(s: ChangeSummary): string[] {
-  const bullets = (xs: string[]) => xs.map(x => `• ${x}`)
+  const bullets = (xs: string[]) => xs.map(x => `• ${showHidden(x)}`)
   return [
-    ...(s.loud.length ? ['⚠️ **This changes who hydra obeys or hears, who may reach what, or how a specialist is confined:**', ...bullets(s.loud)] : []),
+    ...(s.loud.length ? ['⚠️ **This changes who hydra obeys or hears, who may reach what, how a specialist is confined, or what a session is told or runs:**', ...bullets(s.loud)] : []),
     ...(s.newWarnings.length ? ['⚠️ **hydra.toml would load with new warnings:**', ...bullets(s.newWarnings)] : []),
     ...(s.plain.length ? ['What else it changes:', ...bullets(s.plain)] : []),
     ...(!s.loud.length && !s.plain.length ? ['No change in what hydra does: comments or formatting only.'] : []),
@@ -109,7 +110,7 @@ export async function proposeConfigChange(input: { by: string; thread?: string; 
   if (!now.ok) return { ok: false, error: `hydra.toml as it is now doesn't load, so what the change means can't be shown:\n${formatIssues(now.errors)}` }
   const diff = lineDiff(base, input.text)
   if (!diff) return { ok: false, error: 'the change is too large to show as a diff; propose it in smaller steps' }
-  const summary = summarizeChange(now, loaded)
+  const summary = summarizeChange(now, loaded, { read: path => { try { return readFileSync(path, 'utf8') } catch { return undefined } } })
   const p: Proposal = { id: randomBytes(5).toString('hex'), by: input.by, ...(input.thread && { thread: input.thread }), why, base, text: input.text, at: d.now, diff, summary }
   const message = proposalMessage(p)
   if (message.length > d.maxMessage - DECISION_ROOM) return { ok: false, error: `the change takes ${message.length} characters to show, and one approval message holds ${d.maxMessage - DECISION_ROOM}; the operator must see all of it before approving, so propose it in smaller steps` }
@@ -167,12 +168,8 @@ function record(stateDir: string, entry: Record<string, unknown>): void {
   }
 }
 
-/** Tells the proposing session's thread how its proposal ended: queued for a session still starting, never a revive of one that ended. */
+/** Tells the proposing session's thread how its proposal ended (app/button-clicks.ts gives the live one): an error, or undefined. */
 export type TellProposer = (thread: string, text: string) => Promise<string | undefined>
-const tellThread: TellProposer = async (thread, text) => {
-  const r = await toThread(thread, text, { initiator: 'config-propose', source: 'config-propose', queue: true }, false)
-  return r.ok ? undefined : r.reason
-}
 
 async function tellProposer(p: Proposal, outcome: string, tell: TellProposer): Promise<void> {
   if (!p.thread) return
@@ -187,7 +184,7 @@ async function onMessage(id: string, edit: () => Promise<void>): Promise<void> {
 }
 
 /** Carries out a click's decision: the first decision takes the proposal, and the message keeps its diff with the outcome below it. */
-export async function onConfigClick(click: ButtonClick, now: number, stateDir: string, tell: TellProposer = tellThread): Promise<void> {
+export async function onConfigClick(click: ButtonClick, now: number, stateDir: string, tell: TellProposer): Promise<void> {
   const d = decideConfigClick(click.customId, click.userId, now)
   if (d.kind === 'not-ours') return
   if (d.kind === 'refuse') return onMessage(click.customId, () => click.respond(d.text))
@@ -219,6 +216,3 @@ export async function onConfigClick(click: ButtonClick, now: number, stateDir: s
   await onMessage(d.p.id, () => click.clearButtons(`${click.messageContent}\n✅ Applied, approved by ${who}. Backup: \`${r.backup}\``))
   return tellProposer(d.p, 'approved by the operator and applied; hydra.toml is reloaded.', tell)
 }
-
-/** A click on a proposal's button (`cfgprop:`); any other id is not its own. Bound through app/button-clicks.ts. */
-export function configProposalClick(click: ButtonClick): void { void onConfigClick(click, Date.now(), STATE_DIR) }

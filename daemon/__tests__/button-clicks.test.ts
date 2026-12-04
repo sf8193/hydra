@@ -2,9 +2,8 @@
 import { expect, test } from 'bun:test'
 import { readdirSync, readFileSync, statSync } from 'fs'
 import { join, relative } from 'path'
-import { bindButtonClicks, BUTTON_HANDLERS } from '../../app/button-clicks.js'
+import { bindButtonClicks, BUTTON_HANDLERS, configProposalClick } from '../../app/button-clicks.js'
 import { permissionClick } from '../../app/permission.js'
-import { configProposalClick } from '../../app/config-proposals.js'
 import type { ButtonClick } from '../../gateways/gateway.js'
 
 test('every click is offered to every feature that has buttons: tool permissions and hydra.toml proposals both', () => {

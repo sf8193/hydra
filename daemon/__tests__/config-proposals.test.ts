@@ -1,6 +1,7 @@
 // A session proposes a hydra.toml change; only an operator's click writes it, exactly as shown, and only onto the file it was shown against.
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
 import { join } from 'path'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { _setHydraConfigForTesting, hydraConfigPath, startHydraConfig, stopHydraConfig } from '../../infra/hydra-config.js'
@@ -275,7 +276,7 @@ describe('what a proposal means, above its diff', () => {
     await propose(SWALLOWED, 'tidy the kickoff')
     expect(posts[0].text).toContain(' can_only_write_to = "workdir"\n') // the diff shows it as an unchanged line
     const said = before(posts[0].text)
-    expect(said).toContain('⚠️ **This changes who hydra obeys or hears, who may reach what, or how a specialist is confined:**')
+    expect(said).toContain('⚠️ **This changes who hydra obeys or hears, who may reach what, how a specialist is confined, or what a session is told or runs:**')
     expect(said).toContain('• confinement removed from specialist `ops`: write-confined to its workdir')
     expect(said).toContain("→ not confined (operator access: the operator's whole account, tools and files)")
     expect(said).toContain('⚠️ **hydra.toml would load with new warnings:**')
@@ -296,4 +297,27 @@ describe('what a proposal means, above its diff', () => {
     expect(before(posts[0].text)).toContain('No change in what hydra does: comments or formatting only.')
     expect(before(posts[0].text)).not.toContain('⚠️')
   })
+})
+
+test('characters hidden by being default-ignorable (variation selectors, fillers) or by separating lines are written out, in the why too', async () => {
+  // An emoji with bytes hidden in variation selectors (U+E01xx) shows as the emoji alone; a model reading the kickoff can decode them.
+  const sly = WITH_GUEST + '# 😀\u{E0152}\u{E0155}\u{3164}\n'
+  await propose(sly, 'tidy\u2028**Approve: comment only**')
+  const text = posts[0].text
+  expect(text).toContain('+# 😀\\u{E0152}\\u{E0155}\\u{3164}')
+  expect(text).toContain("Why, in the proposer's words: `tidy\\u{2028}**Approve: comment only**`")
+  expect(text).not.toMatch(/[\u2028\u3164]|\u{E0152}/u)
+  expect(text).toContain('⚠️ The lines above hold characters that do not show')
+})
+
+test('importing app/config-proposals.ts does no work: it loads no session registry from the state dir', () => {
+  // A probe that imports it (to call proposalMessage, say) must not read or rewrite the daemon's sessions.json.
+  const dir = mkdtempSync(join(tmpdir(), 'cfgprop-import-'))
+  try {
+    writeFileSync(join(dir, 'sessions.json'), 'not json')
+    const r = Bun.spawnSync([process.execPath, '-e', `await import(${JSON.stringify(join(import.meta.dir, '../../app/config-proposals.ts'))})`], { env: { PATH: process.env.PATH!, HOME: dir, HYDRA_STATE_DIR: dir, CHAT_PLATFORM: 'discord', DISCORD_BOT_TOKEN: 'x' } })
+    expect(r.exitCode).toBe(0)
+    expect(r.stderr.toString()).not.toContain('sessions')
+    expect(readFileSync(join(dir, 'sessions.json'), 'utf8')).toBe('not json')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })

@@ -3,8 +3,20 @@
 // ids that are its own (`perm:` tool permissions, `cfgprop:` hydra.toml proposals) and ignores the rest. A feature with buttons
 // adds its handler to BUTTON_HANDLERS, never calls onButtonClick itself (a test holds that to this file).
 import type { ButtonClick, ChatGateway } from '../gateways/gateway.js'
+import { STATE_DIR } from '../infra/config.js'
 import { permissionClick } from './permission.js'
-import { configProposalClick } from './config-proposals.js'
+import { onConfigClick, type TellProposer } from './config-proposals.js'
+import { toThread } from './targets.js'
+
+/** The proposing session's thread hears how its proposal ended: queued for a session still starting, never a revive of one that ended.
+ *  Wired here, not in app/config-proposals.ts, so that module loads no session registry when it is imported. */
+const tellThread: TellProposer = async (thread, text) => {
+  const r = await toThread(thread, text, { initiator: 'config-propose', source: 'config-propose', queue: true }, false)
+  return r.ok ? undefined : r.reason
+}
+
+/** A click on a proposal's button (`cfgprop:`); any other id is not its own. */
+export function configProposalClick(click: ButtonClick): void { void onConfigClick(click, Date.now(), STATE_DIR, tellThread) }
 
 export const BUTTON_HANDLERS: ReadonlyArray<(click: ButtonClick) => void> = [permissionClick, configProposalClick]
 
