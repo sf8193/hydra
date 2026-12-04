@@ -19,7 +19,7 @@ import { formatContextPercent } from '../engines/engine-adapter.js'
 import { existsSync } from 'fs'
 import { checkIdempotency, registerIdempotency, updateIdempotency, getBySessionId, clearIdempotency, listIdempotencyEntries } from '../infra/idempotency.js'
 import { spawnSpecialist, specialistStatus, SpecialistError } from './specialist-deliver.js'
-import { declaredInToml, getSpecialist, listSpecialists, removeSpecialist, setSpecialist, setSpecialistThread, withTargetLock, type Specialist } from '../sessions/specialists.js'
+import { actsFor, declaredInToml, getSpecialist, listSpecialists, specialistForThread, removeSpecialist, setSpecialist, setSpecialistThread, withTargetLock, type Specialist } from '../sessions/specialists.js'
 import { getConversationTable, slackConversationHealth, formatConversations, conversationRows, operatorBind, operatorUnbind, placeAliases } from '../connectors/slack/runtime.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { routeFor } from '../routing/route-request.js'
@@ -481,6 +481,15 @@ function setSpecialistUnderLock(
   const fromId = existing?.threadId && p.thread && p.thread !== existing.threadId ? registry.getByThread(existing.threadId) : undefined
   const from = fromId ? registry.get(fromId) : undefined
   if (from && occupied(occupancy(from))) return respond(req, false, `${name}: is live in ${existing!.threadId}; hydra kill ${name} first`, undefined, 3)
+  // A thread is one specialist's: never another's pointer, and never where a running session acts for another specialist (its
+  // messages would then reach that session, with that specialist's access).
+  if (p.thread && p.thread !== existing?.threadId) {
+    const pointed = specialistForThread(p.thread)
+    if (pointed !== undefined && pointed !== name) return respond(req, false, `${name}: thread ${p.thread} is specialist ${pointed}'s; point ${pointed} elsewhere first`, undefined, 3)
+    const home = registry.get(registry.getByThread(p.thread) ?? '')
+    const actual = home && occupied(occupancy(home)) ? actsFor(home) : undefined
+    if (actual !== undefined && actual !== name) return respond(req, false, `${name}: ${home!.tmuxName} is running in thread ${p.thread} and acts for specialist ${actual}; end it first (hydra kill ${home!.tmuxName})`, undefined, 3)
+  }
   if (declaredInToml()) {
     // hydra.toml holds the recipe; here only the pointer moves.
     const recipe = (['channel', 'kickoff', 'kickoffFile', 'model', 'idle'] as const).filter(k => p[k] !== undefined)

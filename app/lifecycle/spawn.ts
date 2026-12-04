@@ -6,7 +6,7 @@ import { occupancy } from '../../sessions/session-reachability.js'
 import { RESTRICTED_PREAMBLE, startVerifying } from '../restricted.js'
 import { PolicyRefusal } from '../../shared/launch-policy.js'
 import { markDead, registry, threadRegistry } from '../../sessions/registry.js'
-import { listSpecialists } from '../../sessions/specialists.js'
+import { isSpecialistName, listSpecialists } from '../../sessions/specialists.js'
 import { notifyParentOfEnd } from '../parent-notice.js'
 import type { SessionMetadata, SpawnOpts, SpawnResult } from '../../sessions/registry.js'
 import { clearPendingSessionToken, issueSessionToken, notePendingSessionToken } from '../../sessions/cli-caller.js'
@@ -82,6 +82,11 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
   const sessionId = randomUUID()
   // A handoff is the same session continuing: its killed predecessor's name is free, so the successor keeps it.
   const replacing = opts?.existingThreadId ? registry.getByThread(opts.existingThreadId) : undefined
+  // A specialist's name is claimed (`name`), never reused: a reuse would be quietly renamed to a catalog name, and the session would
+  // come back as someone else. reviveThread claims it when the thread is still the specialist's; any other caller is a bug.
+  if (!opts?.name && opts?.reuseName && isSpecialistName(opts.reuseName)) {
+    throw new Error(`session name "${opts.reuseName}" is specialist ${opts.reuseName}'s: only its own session claims it, and this start did not`)
+  }
   const tmuxName = opts?.handedOffFrom ?? (opts?.name
     ? registry.claimSessionName(opts.name, replacing, s => occupancy(s) === 'dead')
     : registry.pickSessionName(opts?.reuseName ? { name: opts.reuseName, replacing } : undefined, threadRegistry.lastUsedByName(), listSpecialists().map(([id]) => id)))

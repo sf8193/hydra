@@ -2,14 +2,14 @@ import { registry, repointChildren, threadRegistry } from '../sessions/registry.
 import type { SessionInfo } from '../sessions/registry.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { backoffRefusal, reviveDeps, reviveThread, threadStub } from './recovery.js'
+import { contestedReason, lastThreadOf } from './revive-identity.js'
 import { backoffClock, getBackoff } from '../infra/recovery-backoff.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
 import { pushToolSurface } from '../sessions/tool-surface.js'
-import { resumeIdleLimit } from '../sessions/idle-limit.js'
-import { parseIdleTtl } from '../shared/constants.js'
-import { conversationSpecialistOf, getSpecialist, setSpecialistThread, readKickoff, declaredInToml, specialistOf, declaredEngineOf, withTargetLock, type Specialist } from '../sessions/specialists.js'
+import { actsFor, conversationSpecialistOf, getSpecialist, setSpecialistThread, readKickoff, declaredInToml, specialistOf, declaredEngineOf, withTargetLock, type Specialist } from '../sessions/specialists.js'
 import { safeSend } from '../infra/util.js'
+import { parseIdleTtl } from '../shared/constants.js'
 import { endForFreshStart } from './session-lifecycle.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { declaredSpecialist } from '../config/types.js'
@@ -55,11 +55,6 @@ export async function spawnSpecialist(name: string, initiator: string): Promise<
  */
 async function fill(name: string, specialist: Specialist, initiator: string | undefined, opts: { ignoreBackoff?: boolean; unstored?: boolean; key?: string } = {}): Promise<{ info: SessionInfo; url: string }> {
   const key = opts.key ?? name
-  // Only the specialist claims its name, but a session started under it before that rule (or left by a pointer write
-  // that failed) may still hold it elsewhere. The claim would refuse on every tier: say so once, with the fix, and do
-  // not count it as a failed start.
-  const holder = [...registry.values()].find(i => i.tmuxName === name && i.threadId !== specialist.threadId && occupied(occupancy(i)))
-  if (holder) throw new SpecialistError(`specialist "${name}": a session named ${name} is running in thread ${holder.threadId}, not the specialist's thread${specialist.threadId ? ` (${specialist.threadId})` : ''}; kill it, or point the specialist at it with 'hydra specialist set ${name} --thread ${holder.threadId}'`, 3)
   if (!opts.ignoreBackoff) {
     const refusal = backoffRefusal(key)
     if (refusal) throw new SpecialistError(`specialist "${name}": ${refusal.reason}`, 6)
@@ -71,6 +66,7 @@ async function fill(name: string, specialist: Specialist, initiator: string | un
       : `specialist "${name}" has no thread and no channel to open one in`, 3)
   }
   const thread = (specialist.threadId && threadRegistry.get(specialist.threadId)) || threadStub(specialist.threadId ?? '', name)
+  const idle = specialist.idle ? parseIdleTtl(specialist.idle) : null
   const outcome = await reviveThread({
     thread,
     ...(!onPlatform && { newThreadIn: specialist.channel }),
@@ -80,12 +76,14 @@ async function fill(name: string, specialist: Specialist, initiator: string | un
       return kickoff
     },
     name, model: specialist.model, declaredEngine: declaredEngineOf(specialist), ...(specialist.workdir && { cwd: specialist.workdir }),
+    // A quiet session ends: nudged, then reaped once it has been idle this long (idle-limit.ts). Applied by reviveThread, on every tier.
+    ...(idle && { idleMs: idle }),
     // Whose account the session runs under comes from this id (a conversation's own session is named `<id>_…`).
     specialist: conversationSpecialistOf(name) ?? name,
     initiator: initiator ?? `specialist:${name}`, trigger: `specialist:${name}`,
     backoffKey: key, ignoreBackoff: opts.ignoreBackoff,
   })
-  if (!outcome.ok) throw new SpecialistError(`specialist "${name}": ${outcome.reason}`, outcome.busy ? 5 : 6)
+  if (!outcome.ok) throw new SpecialistError(`specialist "${name}": ${outcome.reason}`, outcome.heldIn || outcome.contested ? 3 : outcome.busy ? 5 : 6)
   const result = outcome.result
 
   if (!opts.unstored && result.threadId !== specialist.threadId) {
@@ -96,14 +94,6 @@ async function fill(name: string, specialist: Specialist, initiator: string | un
   }
   const info = registry.get(result.sessionId)
   if (!info) throw new Error(`specialist "${name}": spawned session ${result.sessionId} is gone before delivery`)
-  const idle = specialist.idle ? parseIdleTtl(specialist.idle) : null
-  if (idle) {
-    // A quiet session ends: nudged, then reaped once it has been idle this long (idle-limit.ts).
-    info.ephemeral = true
-    info.idleTtlMs = idle
-    registry.persist()
-    resumeIdleLimit(info.sessionId)
-  }
   // The occupant's tools depend on the specialist it now fills (see tool-surface.ts).
   if (info.adapter.channel === 'bridge') pushToolSurface(info.sessionId)
   return { info, url: result.url }
@@ -157,24 +147,19 @@ export async function ensureSpecialist(name: string, initiator?: string, unstore
     const specialist = unstored ? { ...unstored, threadId: lastThreadOf(name) ?? unstored.threadId } : getSpecialist(name)
     if (!specialist) throw new SpecialistError(`no such specialist: ${name}`, 8)
     const live = liveOccupant(specialist.threadId)
-    if (live) return { info: live, spawned: false }
+    if (live) {
+      // Whoever is home must act for this specialist: one that acts for another (its thread was pointed here while it ran, or it was
+      // revived here before that was refused) would answer this specialist's messages with the other's access.
+      const own = conversationSpecialistOf(name) ?? name
+      const actual = actsFor(live)
+      if (actual !== undefined && actual !== own) {
+        throw new SpecialistError(`specialist "${name}": ${contestedReason({ session: live.tmuxName, own: actual, thread: own }, `nothing was delivered to it for ${own}`)}`, 3)
+      }
+      return { info: live, spawned: false }
+    }
     const { info } = await fill(name, specialist, initiator, { unstored: !!unstored, key })
     return { info, spawned: true }
   })
-}
-
-/** The thread a session of this name lives in, or last lived in (its record is gone once it is killed or reaped). */
-function lastThreadOf(name: string): string | undefined {
-  const rec = registry.findByName(name)
-  if (rec) return rec.threadId
-  let last: { threadId: string; at: number } | undefined
-  for (const t of threadRegistry.threads.values()) {
-    for (const h of t.sessionHistory) {
-      const at = h.endedAt ?? h.startedAt
-      if (h.tmuxName === name && (!last || at > last.at)) last = { threadId: t.threadId, at }
-    }
-  }
-  return last?.threadId
 }
 
 /** What `hydra specialist show|list` adds to the stored fields: who fills it now, and whether refills are backing off. */

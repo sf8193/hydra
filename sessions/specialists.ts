@@ -177,6 +177,9 @@ export function listSpecialists(): [string, Specialist & { invalid?: string }][]
   })
 }
 
+/** A declared specialist's current id (not one it was renamed from): a session name only that specialist's own session holds (pickSessionName never hands it out). */
+export const isSpecialistName = (name: string): boolean => listSpecialists().some(([id]) => id === name)
+
 /** Declaring a specialist by hand: specialists.json only. Once hydra.toml declares them, recipes are written there. */
 export function setSpecialist(name: string, specialist: Omit<Specialist, 'updatedAt'>): Specialist {
   if (declaredInToml()) throw new Error(`specialists are declared in hydra.toml: add or edit [specialists.${name}] there (only --thread is set here)`)
@@ -320,6 +323,16 @@ export function specialistOf(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmu
   if (own) return own
   if (!caller?.threadId) return undefined
   return Object.keys(h.specialists).find(id => getSpecialist(id)?.threadId === caller.threadId)
+}
+
+/**
+ * The specialist a session acts for, in the order resolvePolicy and the delivery gate read it: the one its stored policy was
+ * born for (by its current id, `renamed_from` followed), else specialistOf (its conversation's, else its thread's).
+ */
+export function actsFor(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'policy'>> | undefined, h: HydraConfig = currentHydraConfig()): string | undefined {
+  const born = caller?.policy?.specialist
+  if (born !== undefined) return declaredSpecialist(h, born)?.id ?? born
+  return specialistOf(caller, h)
 }
 
 /** The specialists a session's specialist may send to (its `sends_to`, read from the live hydra.toml config); none for a session that fills no specialist. */
