@@ -50,3 +50,14 @@ test('one the delivery gate refuses moves nothing', async () => {
   expect(r.isError).toBe(true)
   expect(threadRegistry.get('th-h1')!.lastHeard).toBe(1)
 })
+
+test('a private send the target does not take (not its child) moves nothing', async () => {
+  configure(); target()
+  registry.set('h2', { ...registry.get('h1')!, sessionId: 'h2', tmuxName: 'h2-tmux', threadId: 'th-h2' } as any)   // not h1's child
+  try {
+    const r = await executeTool('send_to_thread', { target: 'h1-tmux', type: 'progress', text: 'hello', visibility: 'private' }, 'h2')
+    expect(r.isError).toBe(true)
+    expect(JSON.stringify(r)).toContain('private delivery denied')
+    expect(threadRegistry.get('th-h1')!.lastHeard).toBe(1)
+  } finally { registry.delete('h2') }
+})

@@ -784,7 +784,6 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         // A session that cannot take a message (orphaned or dead) is refused here too, before the text lands in its thread.
         const can = deliverable(occupancy(targetSession))
         if (!can.ok) throw new Error(`send_to_thread failed: nothing was posted or sent. ${targetSession.tmuxName} is ${can.reason}`)
-        noteHeard(targetSession.threadId)   // past every gate: a message reaches it (app/recover-idle.ts)
         // Private delivery: child → its own parent only, straight to the parent's
         // session. Never touches the gateway, so nothing lands in any thread.
         if (isPrivate) {
@@ -806,7 +805,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
             meta: { chat_id: threadId, message_id: '', user: sender.tmuxName, user_id: 'session', ts: new Date().toISOString() },
           }), 'nothing',
             // Recorded as the child's result only once the parent's session took it: a refused or rejected one never reached the parent.
-            () => { if (msgType === 'result') registerProtocolChildResult(callerSessionId!, targetSession.sessionId, privateText) })
+            () => { noteHeard(targetSession.threadId); if (msgType === 'result') registerProtocolChildResult(callerSessionId!, targetSession.sessionId, privateText) })
           return { content: [{ type: 'text', text: `privately delivered to ${targetSession.tmuxName}${lateNote}` }] }
         }
         const redirectNote = resolved.replaced
@@ -888,7 +887,8 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         }), quiet ? 'note' : 'text',
           // A reviewer result counts as complete only once it was posted to the parent thread and the parent's session took it:
           // a failed, refused or late-rejected send must not unlock step_passed.
-          () => { if (msgType === 'result' && callerSessionId) registerProtocolChildResult(callerSessionId, targetSession.sessionId, text) })
+          // Only a message the session took moves its idle clock (app/recover-idle.ts).
+          () => { noteHeard(targetSession.threadId); if (msgType === 'result' && callerSessionId) registerProtocolChildResult(callerSessionId, targetSession.sessionId, text) })
 
         if (quiet) return { content: [{ type: 'text', text: `delivered to ${target}${quietOutcome?.posted ? '' : ' (note failed, logged)'}; one-line note in their thread${quietOutcome?.echoed ? ' and yours' : ''}${redirectNote}${lateNote}` }], sentIds }
         const result = sentIds.length === 1

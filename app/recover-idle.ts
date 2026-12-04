@@ -1,6 +1,6 @@
 // Which dead sessions boot recovery brings back. A reboot kills every session, so every one that was running comes back
 // unless something says otherwise; finished one-off work that was never ended came back at every reboot (4 Dec: 43
-// revived, among them seven Daily Recon sessions, the oldest 8 days old).
+// revived, among them seven sessions one schedule started, the oldest 8 days old).
 // A session whose thread was last sent a message (`lastHeard`) over RECOVER_IDLE_MAX_MS before the daemon stopped is left dead
 // and listed once; `recover idle` brings them back by hand, `recover <name>` one. `lastHeard` moves when a message reaches
 // the session (chat, a held answer, a delivery: hydra deliver, a connector, sends_to, another session's send_to_thread) and
