@@ -295,8 +295,8 @@ async function handleJobsSync(req: CLIRequestFor<'jobs-sync'>): Promise<CLIRespo
 async function handleConfigPropose(req: CLIRequestFor<'config-propose'>): Promise<CLIResponse> {
   const caller = cliCaller(req)
   if (caller.kind === 'unverified') return respond(req, false, `nothing was proposed: hydra can't tell which session is asking (${caller.why})`)
-  const by = caller.kind === 'session' ? registry.get(caller.sessionId)!.tmuxName : "the operator's shell"
-  const r = await proposeConfigChange({ by, why: req.params.why ?? '', text: req.params.text ?? '' })
+  const session = caller.kind === 'session' ? registry.get(caller.sessionId)! : undefined
+  const r = await proposeConfigChange({ by: session?.tmuxName ?? "the operator's shell", ...(session && { thread: session.threadId }), why: req.params.why ?? '', text: req.params.text ?? '' })
   return r.ok ? respond(req, true, { id: r.id }) : respond(req, false, r.error)
 }
 

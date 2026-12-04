@@ -25,6 +25,6 @@ export async function configProposeCommand(args: string[], socket: () => string)
   try { text = readFileSync(parsed.file === '-' ? 0 : resolve(parsed.file), 'utf8') } catch (e) { console.error(`error: can't read ${parsed.file}: ${(e as Error).message}`); return 1 }
   const r = await sendRequest(socket(), { type: 'cli', command: 'config-propose', id: randomUUID(), params: { text, why: parsed.why } })
   if (!r.ok) { console.error(`error: ${r.error}`); return 1 }
-  console.log(`proposed as ${(r.data as { id: string }).id}: the operator has the diff with Approve and Reject buttons; hydra.toml changes only if they approve (it expires in 24 h)`)
+  console.log(`proposed as ${(r.data as { id: string }).id}: the operator has the diff with Approve and Reject buttons; hydra.toml changes only if they approve (it expires in 24 h); a session hears the outcome in its thread`)
   return 0
 }

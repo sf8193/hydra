@@ -20,6 +20,7 @@ import { formatIssues, loadHydraConfig } from '../config/load.js'
 import { HYDRA_CONFIG_FILE, hydraLoadEnv, reloadHydraConfig } from '../infra/hydra-config.js'
 import { notifyOperator, operatorIds } from '../sessions/access.js'
 import { lineDiff } from '../shared/line-diff.js'
+import { toThread } from './targets.js'
 import type { ButtonClick, ButtonDef, ChatGateway } from '../gateways/gateway.js'
 
 export const PROPOSAL_TTL_MS = 24 * 3_600_000
@@ -34,7 +35,8 @@ export const CONFIG_CHANGES_LOG = 'config-changes.jsonl'
 
 const CLICK_RE = /^cfgprop:(approve|reject):([0-9a-f]{10})$/
 
-export type Proposal = { id: string; by: string; why: string; base: string; text: string; at: number; diff: string[] }
+/** `thread`: the proposing session's thread, told the outcome; absent when the operator's shell proposed. */
+export type Proposal = { id: string; by: string; thread?: string; why: string; base: string; text: string; at: number; diff: string[] }
 const pending = new Map<string, Proposal>()
 
 /** Tests: forget every proposal. */
@@ -58,7 +60,7 @@ export type ProposeDeps = { notify(text: string, buttons: ButtonDef[]): Promise<
 const liveDeps = (): ProposeDeps => ({ notify: notifyOperator, now: Date.now(), maxMessage: gateway.maxMessageLength, stateDir: STATE_DIR })
 
 /** Checks a proposal, posts it to the operator with Approve and Reject, and keeps it until one is clicked or it expires. */
-export async function proposeConfigChange(input: { by: string; why: string; text: string }, d: ProposeDeps = liveDeps()): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+export async function proposeConfigChange(input: { by: string; thread?: string; why: string; text: string }, d: ProposeDeps = liveDeps()): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   const why = input.why.trim()
   if (!why) return { ok: false, error: '--why is required: say what the change is for; the operator reads it beside the diff' }
   if (why.length > MAX_WHY_CHARS) return { ok: false, error: `--why is ${why.length} characters; at most ${MAX_WHY_CHARS}` }
@@ -73,7 +75,7 @@ export async function proposeConfigChange(input: { by: string; why: string; text
   if (!loaded.ok) return { ok: false, error: `the proposed hydra.toml wouldn't load:\n${formatIssues(loaded.errors)}` }
   const diff = lineDiff(base, input.text)
   if (!diff) return { ok: false, error: 'the change is too large to show as a diff; propose it in smaller steps' }
-  const p: Proposal = { id: randomBytes(5).toString('hex'), by: input.by, why, base, text: input.text, at: d.now, diff }
+  const p: Proposal = { id: randomBytes(5).toString('hex'), by: input.by, ...(input.thread && { thread: input.thread }), why, base, text: input.text, at: d.now, diff }
   const message = proposalMessage(p)
   if (message.length > d.maxMessage - DECISION_ROOM) return { ok: false, error: `the change takes ${message.length} characters to show, and one approval message holds ${d.maxMessage - DECISION_ROOM}; the operator must see all of it before approving, so propose it in smaller steps` }
   pending.set(p.id, p)
@@ -125,8 +127,21 @@ function record(stateDir: string, entry: Record<string, unknown>): void {
   }
 }
 
+/** Tells the proposing session's thread how its proposal ended: queued for a session still starting, never a revive of one that ended. */
+export type TellProposer = (thread: string, text: string) => Promise<string | undefined>
+const tellThread: TellProposer = async (thread, text) => {
+  const r = await toThread(thread, text, { initiator: 'config-propose', source: 'config-propose', queue: true }, false)
+  return r.ok ? undefined : r.reason
+}
+
+async function tellProposer(p: Proposal, outcome: string, tell: TellProposer): Promise<void> {
+  if (!p.thread) return
+  const failed = await tell(p.thread, `Your hydra.toml proposal \`${p.id}\` (${p.why}): ${outcome}`)
+  if (failed) process.stderr.write(`daemon: config proposal ${p.id}: could not tell ${p.by} the outcome: ${failed}\n`)
+}
+
 /** Carries out a click's decision: the first decision takes the proposal, and the message keeps its diff with the outcome below it. */
-export async function onConfigClick(click: ButtonClick, now: number, stateDir: string): Promise<void> {
+export async function onConfigClick(click: ButtonClick, now: number, stateDir: string, tell: TellProposer = tellThread): Promise<void> {
   const d = decideConfigClick(click.customId, click.userId, now)
   if (d.kind === 'not-ours') return
   if (d.kind === 'refuse') return click.respond(d.text)
@@ -136,18 +151,21 @@ export async function onConfigClick(click: ButtonClick, now: number, stateDir: s
   if (d.kind === 'reject') {
     record(stateDir, { event: 'rejected', ...base })
     process.stderr.write(`daemon: config proposal ${d.p.id} from ${d.p.by} rejected by ${click.userId}\n`)
+    await tellProposer(d.p, 'rejected by the operator. hydra.toml was not changed.', tell)
     return click.clearButtons(`${click.messageContent}\n❌ Rejected by ${who}. Nothing was written.`)
   }
   const r = applyProposal(d.p, stateDir, now)
   if (!r.ok) {
     record(stateDir, { event: 'not-applied', ...base, error: r.error })
     process.stderr.write(`daemon: config proposal ${d.p.id} from ${d.p.by} approved by ${click.userId} but not applied: ${r.error}\n`)
+    await tellProposer(d.p, `approved, but not applied: ${r.error}`, tell)
     const line = `\n⚠️ Approved by ${who}, not applied: ${r.error}`
     return click.clearButtons(click.messageContent + (line.length > DECISION_ROOM ? `${line.slice(0, DECISION_ROOM - 40)}… (in full: ${CONFIG_CHANGES_LOG})` : line))
   }
   reloadHydraConfig()
   record(stateDir, { event: 'applied', ...base, backup: r.backup })
   process.stderr.write(`daemon: config proposal ${d.p.id} from ${d.p.by} applied, approved by ${click.userId}; backup ${r.backup}\n`)
+  await tellProposer(d.p, 'approved by the operator and applied; hydra.toml is reloaded.', tell)
   return click.clearButtons(`${click.messageContent}\n✅ Applied, approved by ${who}. Backup: \`${r.backup}\``)
 }
 

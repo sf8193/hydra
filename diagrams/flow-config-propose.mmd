@@ -14,3 +14,4 @@ flowchart TD
   A -->|no| X4["nothing written; recorded"]
   A -->|yes| OK["backup, write exactly the proposed file,<br/>reloadHydraConfig; recorded"]
   R & X4 & OK --> M["the message keeps its diff,<br/>the outcome under it, no buttons"]
+  R & X4 & OK --> T["the proposing session's thread<br/>is told the outcome"]
