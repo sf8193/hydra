@@ -38,6 +38,7 @@ import { ASK_PREDECESSOR_TIMEOUT_MS, engineOfModel, normalizeReviewRounds } from
 import { ENGINE_PROFILES, type EngineName } from '../shared/engines/index.js'
 import { isRestrictedSession, isToolAllowed, isWriteConfinedSession, predecessorAsker, refusalText } from '../sessions/tool-surface.js'
 import { deliveryRefusal } from './restricted.js'
+import { operatorQuoteMeta } from './operator-quote.js'
 import { parseRateLimits, reportUsage } from './usage-alerts.js'
 import { markYourTurn } from '../infra/home-status.js'
 import { assertPostable } from './postable.js'
@@ -881,6 +882,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
             message_id: sentIds[0] ?? '',
             user: senderName,
             user_id: 'session',
+            ...await operatorQuoteMeta(text, caller, targetSession),
             ts: new Date().toISOString(),
           },
         }), quiet ? 'note' : 'text',

@@ -48,6 +48,7 @@ import type {
   ReplyContext,
 } from './gateway.js'
 import { shapeDiscordOutbound } from './discord-format.js'
+import { readDiscordLink } from './discord-link.js'
 import { ThrottledQueue } from '../throttled-queue.js'
 
 const RECENT_SENT_CAP = 200
@@ -220,8 +221,7 @@ export class DiscordGateway implements ChatGateway {
       process.stderr.write(`discord gateway: client error: ${err}\n`)
     })
 
-    // Connection lifecycle. discord.js owns reconnect/RESUME internally; we
-    // translate the shard events it emits onto the gateway health contract.
+    // Connection lifecycle. discord.js owns reconnect/RESUME internally; we translate the shard events it emits onto the gateway health contract.
     this.client.on(Events.ShardDisconnect, (event, shardId) => {
       this.health.markDisconnected()
       process.stderr.write(`discord gateway: shard ${shardId} disconnected (code ${event?.code ?? '?'})\n`)
@@ -231,8 +231,7 @@ export class DiscordGateway implements ChatGateway {
       process.stderr.write(`discord gateway: shard ${shardId} reconnecting\n`)
     })
 
-    // Resume replays the events missed during the gap — nothing was lost, so no
-    // recovery report.
+    // Resume replays the events missed during the gap — nothing was lost, so no recovery report.
     this.client.on(Events.ShardResume, (shardId, replayedEvents) => {
       this.health.markReconnected({ resumed: true })
       process.stderr.write(`discord gateway: shard ${shardId} resumed (${replayedEvents} events replayed)\n`)
@@ -480,6 +479,7 @@ export class DiscordGateway implements ChatGateway {
     }))
   }
 
+  readLinkedMessage(url: string, within: string) { return readDiscordLink(url, within, id => this.fetchTextChannel(id)) }
   async createThread(channelId: string, name: string, opts?: {
     messageId?: string
     archiveDuration?: number

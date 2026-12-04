@@ -4,7 +4,7 @@ The words hydra uses, and how the pieces connect.
 
 ## Core abstractions
 
-Twenty-three names carry the design. Each answers one question.
+Twenty-four names carry the design. Each answers one question.
 
 | Name | Question | Sentence |
 |---|---|---|
@@ -29,6 +29,7 @@ Twenty-three names carry the design. Each answers one question.
 | Address | Who or where, on which platform? | `platform:thing`, like `slack:U0ALICE` or `slack:#ops`. A Person holds addresses; a Place is one. |
 | Pin | Which apps deliver to it? | A specialist's list of Slack apps (`pinned_to`). Only those apps deliver to it, and it takes nothing from the others. |
 | Operator | Whose hydra is it? | The Person (`operator = "…"`) whose DMs reach main and who reaches every specialist. |
+| Operator quote | Did the operator write what this session passes on? | A session links an operator message in its own thread when it sends to another session. Hydra reads that message, checks an operator wrote it, and adds its exact words, the author's id and the time to the delivered message (`operator_quote`, `operator_id`, `operator_quote_at`). The recipient acts on those words as the operator's. The sender's own text carries no operator authority. Only a Claude, unrestricted recipient gets it, and not on a private send. |
 | Event | What did hydra decide? | One line the daemon appends to `<state dir>/events/<day>.jsonl` when a message is delivered (or a tag is stopped), or a conversation is bound, moved or let go, by someone or by hydra itself with a reason: ids, names and a bind's reason, never message text. Slack routing only for now. Read with `hydra events` (`--kind`, `--since`, `--conversation`, `--by`, `--to`, `--limit`); day files older than `[events] keep_days` days (default 30) are deleted. Its `kind` is `route`, `bind` or `unbind`; a route's `via` is `binding`, `rule`, `router`, `operator-dm`, or, for a tag or a DM with the bot nothing delivered, `none` (no step took it: its sender was refused, no place hears it, or it tags an app that cannot hear it), `guard`, `tag-cap` or `table-full`. |
 | Guard | May this sender's message go through? | The operator's command (`[guard]`) that judges a non-operator's Slack message after routing: deliver, redirect, hold or drop. |
 
