@@ -17,6 +17,18 @@ describe('review result', () => {
     expect(reviewResult(event('complete', ['request_changes']))).toBe('unknown')
   })
 
+  test('an approval with structural findings still open (the count stalled) says so', () => {
+    const e = event('complete', ['request_changes', 'approve'])
+    e.decisions[1].because = 'Approving with the list.\nStructural: 2 · Bounded: 1'
+    expect(reviewResult(e)).toBe('approved_with_open')
+    e.decisions[1].because = 'Clean.\nStructural: 0 · Bounded: 1'
+    expect(reviewResult(e)).toBe('approved')
+  })
+
+  test('a critic extend_phase() request after its approval is not its final verdict', () => {
+    expect(reviewResult(event('complete', ['approve', 'extend']))).toBe('approved')
+  })
+
   test('terminal unresolved overrides conditional verdict and owner unable', () => {
     expect(reviewResult(event('unresolved', ['approve_with_changes']))).toBe('unresolved')
     expect(reviewResult(event('unresolved', ['request_changes']))).toBe('unresolved')

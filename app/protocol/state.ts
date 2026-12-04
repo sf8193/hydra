@@ -2,7 +2,7 @@ import { EventEmitter } from 'events'
 import type { StatusLineState } from '../../infra/util.js'
 import type { ProtocolChildSpawnMetadata } from '../../sessions/protocol-registry.js'
 import type { Protocol } from '../../protocols/dsl.js'
-import type { CompletionEvent, PhaseChangeEvent } from '../../shared/protocol-types.js'
+import { verdicts, type CompletionEvent, type PhaseChangeEvent } from '../../shared/protocol-types.js'
 import { doSpawnSession as _doSpawnSession, killSession as _killSession, waitForBridge as _waitForBridge } from '../session-lifecycle.js'
 
 export const runnerLifecycle = {
@@ -77,6 +77,8 @@ export type ProtocolRun = StatusLineState & {
   disconnectTimers: Map<string, ReturnType<typeof setTimeout>>
   decisions: Array<{ phase: string; role: string; value: string; because: string; context?: string }>
   strike: boolean
+  /** Of messageIds, the ones the strike leaves in the thread. They are still saved with the transcript. */
+  stayInThread?: string[]
   statusHistory: string[]
   summary?: string
 }
@@ -248,7 +250,7 @@ export function getProtocolContext(sessionId: string): { protocol: string; phase
   if (!run) return null
   const role = run.sessionToRole.get(sessionId)
   if (!role) return null
-  const advanceCalled = run.decisions.some(d => d.role === role)
+  const advanceCalled = verdicts(run.decisions).some(d => d.role === role)
   return {
     protocol: run.protocol.name,
     phase: run.phase,

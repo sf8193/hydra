@@ -7,7 +7,8 @@ flowchart LR
         r_ot -- "owner_posted<br/>(loop)" --> r_ct
         r_ct -- "critic_approve" --> r_cl["cleanup"]
         r_cl --> r_done["complete"]
-        r_ot -- "final_round<br/>(round cap)" --> r_cap["cap_cleanup<br/><i>owner's summary, not approved</i>"]
+        r_ot -- "final_round<br/>(round cap)" --> r_cap["unresolved_cleanup<br/><i>owner's summary, not approved</i>"]
+        r_ct -- "critic_stuck<br/>(second stalled Stuck:)" --> r_cap
         r_cap --> r_unres["unresolved"]
         r_ct -- "fallback<br/>(critic death or silence)" --> r_fb["subagent_review<br/><i>owner runs subagent review</i>"]
         r_ot -- "fallback<br/>(critic death)" --> r_fb

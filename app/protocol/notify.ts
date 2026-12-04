@@ -60,6 +60,25 @@ export async function postStatusLine(run: ProtocolRun): Promise<void> {
   run.messageIds.push(...ids)
 }
 
+/** A closing line: saved with the transcript; when it says what the run leaves open, it also stays in the thread. */
+async function postClosingLine(run: ProtocolRun, text: string, stays: boolean): Promise<void> {
+  const ids = await safeSend(run.threadId, formatStateLine(run.protocol.emoji, run.protocol.name, '⚒︎', text))
+  run.messageIds.push(...ids)
+  if (stays) (run.stayInThread ??= []).push(...ids)
+}
+
+/** The run's closing line, `concluded — N rounds`, with what the run leaves open (leftOpen) when it leaves anything. */
+export async function postConcluded(run: ProtocolRun): Promise<void> {
+  const open = run.protocol.notifications.leftOpen?.(run, false)
+  await postClosingLine(run, `concluded — ${run.currentRound} round${run.currentRound > 1 ? 's' : ''}${open ? ` · ${open}` : ''}`, !!open)
+}
+
+/** The closing window ran out before the closing turn's summary: said only when that leaves something open. */
+export async function postClosingTimeout(run: ProtocolRun): Promise<void> {
+  const open = run.protocol.notifications.leftOpen?.(run, true)
+  if (open) await postClosingLine(run, `closing window ran out before the owner's summary · ${open}`, true)
+}
+
 function actorAction(run: ProtocolRun): string {
   const phase = run.protocol.phases[run.phase]
   const actor = phase?.actor
@@ -67,7 +86,8 @@ function actorAction(run: ProtocolRun): string {
   const name = actorSid ? registry.get(actorSid)?.tmuxName : undefined
   const roleLabel = actor ? run.protocol.roles[actor] : 'unknown'
   const doing = phase?.statusAction?.(run) ?? 'is working'
-  return name ? `${emojiOfName(name)} ${name} (${roleLabel}) ${doing}...` : `${roleLabel} ${doing}...`
+  const note = run.protocol.notifications.statusNote?.(run)
+  return (name ? `${emojiOfName(name)} ${name} (${roleLabel}) ${doing}...` : `${roleLabel} ${doing}...`) + (note ? ` · ${note}` : '')
 }
 
 /**
@@ -96,7 +116,7 @@ export function notifyNextActor(run: ProtocolRun, prevContent: string): void {
     ? ` You have ${windowMin} minutes${warningMin ? ` (warned at ${windowMin - warningMin})` : ''}. Use \`extend_phase()\` if you need more time.`
     : ''
 
-  const notification = run.protocol.notifications.onTurn
+  const turn = run.protocol.notifications.onTurn
     ? run.protocol.notifications.onTurn(run, prevContent)
     : [
         `[${run.protocol.display} — Round ${run.currentRound}/${run.rounds}]`,
@@ -106,6 +126,8 @@ export function notifyNextActor(run: ProtocolRun, prevContent: string): void {
         `---`,
         `${actorLabel}, your turn. Use \`${advancePattern}\` to post your response. Use \`reply()\` for conversation only — it does not advance the protocol.${timeLine}`,
       ].join('\n')
+  const note = run.protocol.notifications.turnNote?.(run)
+  const notification = note ? `${turn}\n\n${note}` : turn
   transport.sendOrQueue(sid, {
     type: 'notification',
     content: notification,

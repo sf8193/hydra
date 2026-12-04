@@ -77,3 +77,11 @@ export type CompletionEvent = {
   // `fallbackDegradation`). Present only when `via` is set and not 'normal'.
   degradation?: string
 }
+
+/** What extend_phase() records among a run's decisions; every other record is an advance() verdict. */
+export const EXTEND_RECORD = 'extend'
+
+/** A run's verdicts: its decisions without the extend_phase() requests recorded beside them. */
+export function verdicts<D extends { value: string }>(decisions: readonly D[]): D[] {
+  return decisions.filter(d => d.value !== EXTEND_RECORD)
+}
