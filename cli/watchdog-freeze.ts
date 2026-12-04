@@ -60,8 +60,11 @@ export function captureFreeze(stateDir: string, pid: number, nowMs: number, prob
     mkdirSync(dir, { recursive: true })
     const path = join(dir, `freeze-${new Date(nowMs).toISOString().replace(/[:.]/g, '-')}.txt`)
     writeFileSync(path, `pid ${pid}\n\n== sample\n${report}\n\n== lsof\n${probes.lsof(pid)}\n`, { mode: 0o600 })
-    const records = readdirSync(dir).filter(f => /^freeze-.*\.txt$/.test(f)).sort()
-    for (const old of records.slice(0, Math.max(0, records.length - FREEZE_RECORDS_KEPT))) unlinkSync(join(dir, old))
+    // The record is kept whether or not the old ones can be pruned.
+    try {
+      const records = readdirSync(dir).filter(f => /^freeze-.*\.txt$/.test(f)).sort()
+      for (const old of records.slice(0, Math.max(0, records.length - FREEZE_RECORDS_KEPT))) unlinkSync(join(dir, old))
+    } catch {}
     return { path, frames }
   } catch (err) {
     return { frames, error: err instanceof Error ? err.message : String(err) }
@@ -103,7 +106,9 @@ export async function noteFreeze(stateDir: string, nowS: number, text: string, s
   }
   const failed = await send(text)
   if (failed) return log(`could not tell the operator of the freeze: ${failed}`)
-  try { atomicWriteFileSync(join(stateDir, EPISODE_FILE), JSON.stringify({ ...e, tries: e.tries + 1, alerted: true }) + '\n') } catch {}
+  try { atomicWriteFileSync(join(stateDir, EPISODE_FILE), JSON.stringify({ ...e, tries: e.tries + 1, alerted: true }) + '\n') } catch {
+    log(`told the operator of the freeze, but could not record it in ${stateDir}: the next tick may tell them again`)
+  }
 }
 
 /** The heartbeat is fresh this tick: an open episode ends, and its operator, if told of it, hears it is over (once: the episode is gone after). */

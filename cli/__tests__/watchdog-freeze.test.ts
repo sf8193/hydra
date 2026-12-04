@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { captureFreeze, FREEZE_ALERT_TRIES, FREEZE_RECORDS_KEPT, freezeAlertText, mainThreadTopFrames, noteBeating, noteFreeze, readBootStep, type Probes } from '../watchdog-freeze.js'
@@ -230,4 +230,22 @@ test("the log line adds the action to the cause; the operator's alert shows the 
   expect(reasonLine({ kind: 'missing', cause: 'Daemon tmux session missing' })).toBe('Daemon tmux session missing, starting')
   expect(reasonLine({ kind: 'spinning', cause: 'Daemon CPU pinned' })).toBe('Daemon CPU pinned, restarting daemon')
   expect(freezeAlertText('discord', { why: 'Heartbeat stale (368s > 300s)', frames: [], restart: 'is restarting it' })).toStartWith('⚠️ hydra on discord froze (Heartbeat stale (368s > 300s)), so')
+})
+
+test('a record that is written is reported even when an old one cannot be pruned', () => {
+  mkdirSync(join(dir, 'freezes', 'freeze-0000-old.txt'), { recursive: true })   // a directory: unlinkSync refuses it
+  for (let i = 1; i <= FREEZE_RECORDS_KEPT; i++) writeFileSync(join(dir, 'freezes', `freeze-0001-${i}.txt`), '')
+  const r = captureFreeze(dir, 4242, Date.UTC(2026, 11, 4, 4, 30), { sample: () => '', lsof: () => '' })
+  expect(r.error).toBeUndefined()
+  expect(r.path && existsSync(r.path)).toBe(true)
+})
+
+test('an alert that went out but could not be recorded says so in the log', async () => {
+  const logged: string[] = []
+  await noteFreeze(dir, 1000, 'frozen', async () => {
+    rmSync(join(dir, 'freeze-episode.json'), { force: true })
+    mkdirSync(join(dir, 'freeze-episode.json', 'x'), { recursive: true })   // the next write cannot replace it
+    return undefined
+  }, l => logged.push(l))
+  expect(logged).toEqual([`told the operator of the freeze, but could not record it in ${dir}: the next tick may tell them again`])
 })

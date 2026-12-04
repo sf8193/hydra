@@ -17,7 +17,6 @@ export type DaemonProbe = {
   cpu(): { pct: number; samples: number } | null
 }
 
-/** Why the daemon is restarted: `missing` (no daemon to look at), `frozen` (alive but not beating), `spinning` (beating, CPU pinned). */
 /** What the tick found: the kind, and its cause in words without the action, which reasonLine adds for the log. */
 export type RestartReason = { kind: RestartKind; cause: string }
 /** The watchdog log's line for a restart: the cause, then what the watchdog does about it. */
