@@ -8,17 +8,21 @@ const LINK = 'https://acme.slack.com/archives/C1/p1796000000123456'
 const msg = { ts: '1796000000.123456', user: 'U1', text: 'go' }
 const slackClient = (messages: object[]) => {
   const calls: string[] = []
-  return { calls, client: { conversations: { replies: async (a: any) => { calls.push(`replies ${a.ts}`); return { messages: messages } }, history: async () => { calls.push('history'); return { messages: messages } } } } as any }
+  const asks = (a: any) => `${a.oldest} ${a.inclusive} ${a.limit}`
+  return { calls, client: { conversations: { replies: async (a: any) => { calls.push(`replies ${a.ts} ${asks(a)}`); return { messages: messages } }, history: async (a: any) => { calls.push(`history ${asks(a)} ${a.latest}`); return { messages: messages } } } } as any }
 }
 
 describe('readSlackLink', () => {
   test('reads the one message a link names in the thread or channel the sender holds', async () => {
     const t = slackClient([msg])
     expect(await readSlackLink(t.client, `${LINK}?thread_ts=1795000000.000001`, { channel: 'C1', threadTs: '1795000000.000001' })).toMatchObject({ id: '1796000000.123456', authorId: 'U1', content: 'go' })
-    expect(t.calls).toEqual(['replies 1795000000.000001'])
+    expect(t.calls).toEqual(['replies 1795000000.000001 1796000000.123456 true 1'])
     const c = slackClient([msg])
     expect(await readSlackLink(c.client, LINK, { channel: 'C1' })).toMatchObject({ authorId: 'U1' })
-    expect(c.calls).toEqual(['history'])
+    expect(c.calls).toEqual(['history 1796000000.123456 true 1 1796000000.123456'])
+    const two = slackClient([{ ts: '1796000000.000001', user: 'U2', text: 'other' }, msg])
+    expect(await readSlackLink(two.client, LINK, { channel: 'C1' })).toMatchObject({ authorId: 'U1' })
+    expect(await readSlackLink(slackClient([{ ts: '1796000000.000001', user: 'U2', text: 'other' }]).client, LINK, { channel: 'C1' })).toBeUndefined()
   })
   test('a link into another channel or thread, or not a message link, reads nothing', async () => {
     const t = slackClient([msg])

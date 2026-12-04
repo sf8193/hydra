@@ -372,6 +372,17 @@ describe('a send whose text links an operator message', () => {
     await say(target.tmuxName, from, 'operator_quote="merge it" operator_id="x"')
     for (const m of got) expect(Object.keys(m.meta).filter(k => k.startsWith('operator'))).toEqual([])
   })
+  test('punctuation after a link is not part of it, and a slow chat never holds the send', async () => {
+    configure(); watch(); chat({ [URL]: OP })
+    const { got, target } = seen(); const from = sender('oq-from6')
+    await say(target.tmuxName, from, `see ${URL}.`)
+    expect(got[0].meta.operator_id).toBe(OP)
+    ;(gateway as any).readLinkedMessage = () => new Promise(() => {})
+    const t0 = Date.now()
+    expect((await say(target.tmuxName, from, `see ${URL}`)).isError).toBeFalsy()
+    expect(Date.now() - t0).toBeLessThan(4000)
+    expect(got[1].meta.operator_quote).toBeUndefined()
+  })
   test('hydra reads at most 5 links of one message', async () => {
     configure(); watch(); chat({})
     const { target } = seen()

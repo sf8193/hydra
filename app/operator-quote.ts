@@ -10,6 +10,9 @@ export type OperatorQuote = { operatorId: string; text: string; at: string }
 /** How many links of one message hydra reads: each is a read of the chat. */
 const LINKS_READ = 5
 
+/** How long a send waits for those reads. A slow chat gives no quote; it never holds the message. */
+const READ_DEADLINE_MS = 2000
+
 /**
  * The operator's words behind a link in a message one session sends another, or undefined. Hydra reads the linked message from the
  * sender's own thread and keeps it only if an operator wrote it, so the words are the operator's whatever the sender says they were.
@@ -17,11 +20,9 @@ const LINKS_READ = 5
  */
 export async function operatorQuoteIn(text: string, sender: SessionInfo | undefined, to: SessionInfo): Promise<OperatorQuote | undefined> {
   if (!sender || isRestrictedSession(to.sessionId) || !to.engine || !engineProfile(to.engine).distrustsMidTurnChannel) return undefined
-  let left = LINKS_READ
-  for (const url of new Set(text.match(/https:\/\/[^\s<>()[\]"']+/g)?.map(u => u.replace(/[.,;:!?]+$/, '')))) {
-    if (left-- <= 0) return undefined
-    const m = await gateway.readLinkedMessage(url, sender.threadId)
-    if (m && operatorIds().includes(m.authorId)) return { operatorId: m.authorId, text: m.content, at: m.createdAt.toISOString() }
-  }
-  return undefined
+  const urls = [...new Set(text.match(/https:\/\/[^\s<>()[\]"']+/g)?.map(u => u.replace(/[.,;:!?]+$/, '')))].slice(0, LINKS_READ)
+  const read = Promise.all(urls.map(url => gateway.readLinkedMessage(url, sender.threadId)))
+  const found = await Promise.race([read, new Promise<undefined>(done => AbortSignal.timeout(READ_DEADLINE_MS).addEventListener('abort', () => done(undefined)))])
+  const m = found?.find(x => x && operatorIds().includes(x.authorId))
+  return m && { operatorId: m.authorId, text: m.content, at: m.createdAt.toISOString() }
 }

@@ -641,7 +641,7 @@ export class SlackGateway implements ChatGateway {
     return fetched
   }
 
-  readLinkedMessage(url: string, within: string) { return this.app ? readSlackLink(this.app.client, url, this.parseChannelId(within)) : Promise.resolve(undefined) }
+  readLinkedMessage(url: string, within: string) { return this.visualApi ? readSlackLink(this.visualApi, url, this.parseChannelId(within)) : Promise.resolve(undefined) }
   async createThread(channelId: string, name: string, opts?: {
     messageId?: string
     archiveDuration?: number
