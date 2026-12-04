@@ -37,6 +37,6 @@ export type EngineProfile = {
   specialistRefusal?: string
   /** The chat aliases that name this engine's models (`spawn neon: topic`), each mapped to the model id it runs. An alias selects the engine as well as the model. */
   aliases: Readonly<Record<string, string>>
-  /** Every model id that starts with this is this engine's (`gpt-` is Codex's, `gemini-` is agy's). Absent: the engine's ids are known by other means. */
+  /** Every model id that starts with this is this engine's (`claude-` is Claude's, `gpt-` is Codex's, `gemini-` is agy's). Absent: the engine is named by its aliases only (omp's run other engines' ids). */
   idPrefix?: string
 }

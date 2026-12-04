@@ -17,4 +17,5 @@ export const claude: EngineProfile = {
     'opus-4-7': 'claude-opus-4-7[1m]',
     'opus-4-8': 'claude-opus-4-8[1m]',
   },
+  idPrefix: 'claude-',
 }

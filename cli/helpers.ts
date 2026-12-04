@@ -3,7 +3,7 @@ import { existsSync, readdirSync, statSync, unlinkSync, readFileSync, writeFileS
 import { join, dirname, basename } from 'path'
 import { homedir } from 'os'
 import { execSync, execFileSync } from 'child_process'
-import { resolveLaunchModel, spawnModel, TRANSCRIBE_TMUX, byteTmuxName, claudeConfigDir, platformStateDir } from '../shared/constants.js'
+import { engineOfModel, resolveLaunchModel, spawnModel, TRANSCRIBE_TMUX, byteTmuxName, claudeConfigDir, platformStateDir } from '../shared/constants.js'
 import { captureSpawnVars, withRaisedFdLimit } from '../shared/spawn-env.js'
 import { tmuxNewSession } from '../infra/tmux-session.js'
 import { callerClaim } from '../shared/caller.js'
@@ -167,7 +167,8 @@ export type ByteModel = { model: string; from: '[main] model in hydra.toml' | 'H
  * The model main starts with: hydra.toml's `[main] model`, resolved as a specialist's `model` is; without one, the spawn default
  * (HYDRA_MODEL, else DEFAULT_MODEL), as before. Read at each start, so an edit applies at main's next start. A hydra.toml that does
  * not load (a typo in an unrelated table, as the daemon keeps its last good config through) still gives its `[main] model`, read
- * on its own; only an unreadable `[main]` falls back to the spawn default, and says why. A byte that will not start is worse.
+ * on its own, if it is a Claude model; an unreadable `[main]`, or a model that is not Claude's, falls back to the spawn default and says why.
+ * A byte that will not start is worse.
  */
 export function byteModel(cfg: Pick<HydraConfig, 'stateDir' | 'platform' | 'configDir'>): ByteModel {
   const fallback = (problem?: string): ByteModel =>
@@ -179,9 +180,9 @@ export function byteModel(cfg: Pick<HydraConfig, 'stateDir' | 'platform' | 'conf
     let doc: Record<string, unknown> | undefined
     try { doc = Bun.TOML.parse(text) as Record<string, unknown> } catch { /* not TOML at all */ }
     const own = (doc?.main as Record<string, unknown> | undefined)?.model
-    if (typeof own === 'string' && own.trim()) return { model: resolveLaunchModel(own), from: '[main] model in hydra.toml' }
+    if (typeof own === 'string' && own.trim() && engineOfModel(own) === 'claude') return { model: resolveLaunchModel(own), from: '[main] model in hydra.toml' }
     const saysMain = doc ? Object.hasOwn(doc, 'main') : /^\s*\[main\]/m.test(text)
-    return saysMain ? fallback(`hydra.toml does not load and its [main] model can't be read, so main starts on the spawn default:\n${formatIssues(r.errors)}`) : fallback()
+    return saysMain ? fallback(`hydra.toml does not load and its [main] model can't be used, so main starts on the spawn default:\n${formatIssues(r.errors)}`) : fallback()
   }
   return r.config.main ? { model: resolveLaunchModel(r.config.main.model), from: '[main] model in hydra.toml' } : fallback()
 }

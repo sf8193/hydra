@@ -34,7 +34,7 @@ import { extractArtifactLinks, mergeArtifacts, sanitizeArtifacts, cachePrTitle }
 import { SEND_TYPES, type SendType } from '../shared/tool-definitions.js'
 import { currentArgNames, parseToolCall } from '../shared/tool-args.js'
 import { onRunExtend } from './protocol-runner.js'
-import { ASK_PREDECESSOR_TIMEOUT_MS, engineOfModel, normalizeReviewRounds } from '../shared/constants.js'
+import { ASK_PREDECESSOR_TIMEOUT_MS, normalizeReviewRounds, requireEngineOfModel } from '../shared/constants.js'
 import { ENGINE_PROFILES, type EngineName } from '../shared/engines/index.js'
 import { isRestrictedSession, isToolAllowed, isWriteConfinedSession, predecessorAsker, refusalText } from '../sessions/tool-surface.js'
 import { deliveryRefusal } from './restricted.js'
@@ -479,8 +479,8 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         const readOnly = call.args.read_only === true
         const topic = worktree ? `worktree:${worktree} ${call.args.topic}` : call.args.topic
         const modelArg = call.args.model?.trim()
-        // A Codex, omp or agy alias selects its engine (doSpawnSession reads it); what a spawn_session may ask of that engine is refused here.
-        const aliasOf = modelArg ? engineOfModel(modelArg) : undefined
+        // A Codex, omp or agy alias selects its engine (doSpawnSession reads it); a model no engine places, and what a spawn_session may not ask of that engine, are refused here.
+        const aliasOf = modelArg ? requireEngineOfModel(modelArg) : undefined
         const aliasEngine = aliasOf && ENGINE_PROFILES[aliasOf]
         if (aliasEngine && source && !aliasEngine.forkable) throw new Error(`fork_from cannot be combined with the ${aliasEngine.label} engine — ${aliasEngine.label} sessions cannot be forked`)
         if (aliasEngine && readOnly && !aliasEngine.enforcesReadOnly) throw new Error(`read_only is not enforced on ${aliasEngine.label} sessions — use a Claude model`)

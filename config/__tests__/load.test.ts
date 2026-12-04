@@ -173,14 +173,14 @@ describe('[defaults.specialist]', () => {
 [defaults.specialist]
 workdir = "~/agents/{id}"
 renamed_from = ["old-{id}"]
-model = "default-model"
+model = "claude-default-model"
 [specialists.ops]
 [specialists.crm]
-model = "own-model"
+model = "claude-own-model"
 `)
-    expect(config.specialists.ops).toMatchObject({ workdir: '/home/op/agents/ops', model: 'default-model' })
+    expect(config.specialists.ops).toMatchObject({ workdir: '/home/op/agents/ops', model: 'claude-default-model' })
     expect(config.specialists.ops.renamedFrom).toEqual(['old-ops'])
-    expect(config.specialists.crm).toMatchObject({ workdir: '/home/op/agents/crm', model: 'own-model' })
+    expect(config.specialists.crm).toMatchObject({ workdir: '/home/op/agents/crm', model: 'claude-own-model' })
     expect(config.specialists.crm.renamedFrom).toEqual(['old-crm'])
   })
   test('a bad default is reported once, at the default', () => {

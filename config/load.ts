@@ -5,7 +5,7 @@
 import { isAbsolute, join, resolve } from 'path'
 import { EVENTS_KEEP_DAYS_MAX } from '../shared/events.js'
 import { isZone, parseCron } from '../shared/cron-local.js'
-import { DISCORD_GATEWAY_TOKEN_ENV, engineOfModel, parseIdleTtl, SLACK_GATEWAY_TOKEN_ENVS } from '../shared/constants.js'
+import { DISCORD_GATEWAY_TOKEN_ENV, engineOfModel, parseIdleTtl, SLACK_GATEWAY_TOKEN_ENVS, unknownModelMessage } from '../shared/constants.js'
 import { ENV_NAME_RE, tokenVarRefusal } from '../shared/spawn-env.js'
 import { offLimitRoots, workdirRestrictionIssues } from './restricted-workdir.js'
 import { checkSensor, readSpawn } from './schedule-spawn.js'
@@ -461,11 +461,10 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
   const mainTable = table(doc.main, 'main')
   if (mainTable) {
     unknownKeys(mainTable, MAIN_KEYS, 'main')
-    // As a specialist's `model`: kept as written; the start resolves an alias (resolveLaunchModel).
+    // Kept as written, as a specialist's `model` (the start resolves an alias). Main starts `claude --model <model>` (cli/lifecycle.ts byteLaunch), so a model of another engine, or one no engine places, would reach Claude as a literal.
     const model = str(mainTable, 'model', 'main')
-    // Main starts `claude --model <model>` (cli/lifecycle.ts byteLaunch), so a model of another engine would reach Claude as a literal.
     const mainEngine = model === undefined ? undefined : engineOfModel(model)
-    if (mainEngine !== undefined && mainEngine !== 'claude') error('main.model', `"${model}" is a ${mainEngine} model, and main runs on Claude: use a Claude model (opus, sonnet, ...) or a full Claude model id`)
+    if (model !== undefined && mainEngine !== 'claude') error('main.model', mainEngine === undefined ? unknownModelMessage(model, { fullIds: true }) : `"${model}" is a ${mainEngine} model, and main runs on Claude: use a Claude model (opus, sonnet, ...) or a full Claude model id`)
     else if (model !== undefined) main = { model }
   }
 
@@ -613,10 +612,11 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
     const emojiWhy = t.emoji === undefined ? undefined : emojiProblem(t.emoji)
     if (emojiWhy) error(at('emoji'), emojiWhy)
     const engine = oneOf(t, 'engine', path, ENGINES)
-    // One rule for the engine a specialist runs on: its `engine`, else the one its model alias names. omp can't be restricted or
-    // pinned to a thread's tools, so no specialist runs on it; an `engine` and a model that name two engines is a mistake.
+    // One rule for the engine a specialist runs on: its `engine`, else the one its model names (a model neither places would launch as Claude, so is refused). omp
+    // can't be restricted or pinned to a thread's tools, so no specialist runs on it; an `engine` and a model that name two engines is a mistake.
     const aliased = model === undefined ? undefined : engineOfModel(model)
     const runsOn = engine ?? aliased
+    if (model !== undefined && runsOn === undefined) error(at('model'), unknownModelMessage(model, { fullIds: true }))
     const refusal = runsOn === undefined ? undefined : ENGINE_PROFILES[runsOn].specialistRefusal
     if (runsOn && refusal) error(engine === runsOn ? at('engine') : at('model'), `${engineLabel(runsOn)} ${refusal}; use ${SPECIALIST_ENGINES}`)
 

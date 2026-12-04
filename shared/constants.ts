@@ -139,22 +139,40 @@ export function resolveLaunchModel(raw: string): string {
 }
 
 /**
- * The engine a model belongs to: an alias (an `omp-` alias is omp, an agy alias (`neon`) is agy, Codex's four are codex, the Claude table is claude) or a full id of a
- * known family (a Claude id the Claude table knows, with or without `[1m]`; a Codex table id or any `gpt-*`; any `gemini-*` is agy's). Undefined for a name it
- * cannot place: that passes through unchanged and no check holds it against an engine.
+ * The engine a model belongs to: an alias (an `omp-` alias is omp, an agy alias (`neon`) is agy, Codex's four are codex, the Claude table is claude) or a full id
+ * with an engine's id prefix (`claude-*`, with or without `[1m]`; `gpt-*` is Codex's; `gemini-*` is agy's). Undefined for a name it cannot place: an unknown model.
  */
 export function engineOfModel(raw: string): EngineName | undefined {
   const fromAlias = resolveAnyEngineAlias(raw)
   if (fromAlias) return fromAlias.engine
   const id = raw.replace(/\[1m\]$/, '')
-  if (isKnownModel(id)) return 'claude'
   return (Object.entries(ENGINE_PROFILES) as Array<[EngineName, EngineProfile]>).find(([, profile]) => profile.idPrefix && id.startsWith(profile.idPrefix))?.[0]
 }
 
+/** The id prefixes that place a full model id, from the engine profiles (`claude-`, `gpt-`, `gemini-`). */
+export const MODEL_ID_PREFIXES: readonly string[] = Object.values(ENGINE_PROFILES).flatMap(p => p.idPrefix ? [p.idPrefix] : [])
+
 /**
- * A raw model, as any launch path names it, resolved to the model to run and the engine that runs it. With no `engine`, an alias picks
- * its engine from ENGINE_PROFILES (no alias appears in two profiles, and any other string is Claude's). With one (the thread's history,
- * a handoff), the alias is read in that engine's table and a full id passes through.
+ * The refusal for a model no engine can place, naming the aliases to pick from. `fullIds`: where a full id is taken too (config, `spawn_session`,
+ * `hydra spawn --model`, `hydra specialist set --model`), it also names the id prefixes. Chat commands take aliases only.
+ */
+export function unknownModelMessage(raw: string, opts?: { fullIds?: boolean }): string {
+  const ids = opts?.fullIds ? `, or a full id starting ${MODEL_ID_PREFIXES.join(', ')}` : ''
+  return `Unknown model \`${raw}\`. Available: ${ENGINE_ALIAS_KEYS.join(', ')}${ids}`
+}
+
+/** The engine of a model a person wrote down, checked before anything launches it: throws the refusal when no engine places it. */
+export function requireEngineOfModel(raw: string): EngineName {
+  const engine = engineOfModel(raw)
+  if (!engine) throw new Error(unknownModelMessage(raw, { fullIds: true }))
+  return engine
+}
+
+/**
+ * A raw model, as any launch path names it, resolved to the model to run and the engine that runs it. With no `engine`, an alias or id prefix
+ * picks its engine from ENGINE_PROFILES (no alias appears in two profiles), and a name none places runs as Claude's. Every place a person
+ * writes a model (hydra.toml, a template, spawn_session, `hydra spawn --model`, `hydra specialist set --model`, a chat command) refuses or
+ * ignores such a name, so it comes from an environment default (HYDRA_MODEL and its kin) or a record an older build stored. With an `engine` (the thread's history, a handoff), the alias is read in that engine's table and a full id passes through.
  */
 export function resolveLaunchSelection(raw: string, engine?: EngineName): { model: string; engine: EngineName } {
   const run = engine ?? engineOfModel(raw) ?? 'claude'
