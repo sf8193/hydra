@@ -378,6 +378,8 @@ export function formatNotification(content: unknown, meta: Record<string, string
 }
 
 export const HOME_STATUS_ACTION_PREFIX = 'home:status:'
+/** A Slack button the app sent (`perm:`, `cfgprop:`, …): any action but the Home tab's (`home:`), which the gateway handles itself. */
+export const APP_BUTTON_ACTION = /^(?!home:)/
 
 /** The variables the Slack gateway (`CHAT_PLATFORM=slack`) reads its own Slack app's tokens from. A connector app never names them. */
 export const SLACK_GATEWAY_TOKEN_ENVS = { bot: 'SLACK_BOT_TOKEN', app: 'SLACK_APP_TOKEN' } as const

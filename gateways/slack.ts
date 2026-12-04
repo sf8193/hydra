@@ -12,7 +12,7 @@ import { customEmojiId } from '../shared/slack-lines.js'
 import type { InboxLimits } from '../config/write-confinement.js'
 import { SocketSupervisor, type SocketEmitter } from '../infra/socket-supervisor.js'
 import { ThrottledQueue } from '../throttled-queue.js'
-import { HOME_STATUS_ACTION_PREFIX, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
+import { APP_BUTTON_ACTION, HOME_STATUS_ACTION_PREFIX, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
 import { buildSocketApp, messageBody, parseAuth, unfurlFields, uploadFile } from '../shared/slack-client.js'
 import { parseHomeStatusClick } from '../infra/home-status.js'
 import { linkPreviewsOff } from '../shared/link-previews.js'
@@ -315,8 +315,8 @@ export class SlackGateway implements ChatGateway {
       this.eventDedupe.holdMention(SlackEventDedupe.key(event.channel, event.ts), () => void this.deliverMention(event, client))
     })
 
-    // Handle button interactions (Block Kit actions)
-    this.app.action(/^perm:/, async ({ action, body, ack, respond }) => {
+    // Button actions the app sent (every one but the Home tab's); its handlers each take their own ids (app/button-clicks.ts).
+    this.app.action(APP_BUTTON_ACTION, async ({ action, body, ack, respond }) => {
       this.touchHeartbeat()
       await ack()
       if (!this.buttonClickHandler) return

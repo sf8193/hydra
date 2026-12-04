@@ -146,11 +146,17 @@ async function tellProposer(p: Proposal, outcome: string, tell: TellProposer): P
   if (failed) process.stderr.write(`daemon: config proposal ${p.id}: could not tell ${p.by} the outcome: ${failed}\n`)
 }
 
+/** Edits or answers the click's message. A Slack click's response link expires long before a proposal does (it would throw on a late
+ *  click): said in the log, and the decision, its record and the proposer's message stand. */
+async function onMessage(id: string, edit: () => Promise<void>): Promise<void> {
+  try { await edit() } catch (e) { process.stderr.write(`daemon: config proposal ${id}: could not update the operator's message: ${(e as Error).message}\n`) }
+}
+
 /** Carries out a click's decision: the first decision takes the proposal, and the message keeps its diff with the outcome below it. */
 export async function onConfigClick(click: ButtonClick, now: number, stateDir: string, tell: TellProposer = tellThread): Promise<void> {
   const d = decideConfigClick(click.customId, click.userId, now)
   if (d.kind === 'not-ours') return
-  if (d.kind === 'refuse') return click.respond(d.text)
+  if (d.kind === 'refuse') return onMessage(click.customId, () => click.respond(d.text))
   pending.delete(d.p.id)
   const who = `<@${click.userId}>`
   const base = { id: d.p.id, by: d.p.by, why: d.p.why, decidedBy: click.userId, at: new Date(now).toISOString(), diff: d.p.diff }
@@ -158,7 +164,7 @@ export async function onConfigClick(click: ButtonClick, now: number, stateDir: s
     record(stateDir, { event: 'rejected', ...base })
     process.stderr.write(`daemon: config proposal ${d.p.id} from ${d.p.by} rejected by ${click.userId}\n`)
     // The message first: the platform gives a click's update a few seconds, and telling the proposer can take longer.
-    await click.clearButtons(`${click.messageContent}\n❌ Rejected by ${who}. Nothing was written.`)
+    await onMessage(d.p.id, () => click.clearButtons(`${click.messageContent}\n❌ Rejected by ${who}. Nothing was written.`))
     return tellProposer(d.p, 'rejected by the operator. hydra.toml was not changed.', tell)
   }
   const r = applyProposal(d.p, stateDir, now)
@@ -166,13 +172,13 @@ export async function onConfigClick(click: ButtonClick, now: number, stateDir: s
     record(stateDir, { event: 'not-applied', ...base, error: r.error })
     process.stderr.write(`daemon: config proposal ${d.p.id} from ${d.p.by} approved by ${click.userId} but not applied: ${r.error}\n`)
     const line = `\n⚠️ Approved by ${who}, not applied: ${r.error}`
-    await click.clearButtons(click.messageContent + (line.length > DECISION_ROOM ? `${line.slice(0, DECISION_ROOM - 40)}… (in full: ${CONFIG_CHANGES_LOG})` : line))
+    await onMessage(d.p.id, () => click.clearButtons(click.messageContent + (line.length > DECISION_ROOM ? `${line.slice(0, DECISION_ROOM - 40)}… (in full: ${CONFIG_CHANGES_LOG})` : line)))
     return tellProposer(d.p, `approved, but not applied: ${r.error}`, tell)
   }
   reloadHydraConfig()
   record(stateDir, { event: 'applied', ...base, backup: r.backup })
   process.stderr.write(`daemon: config proposal ${d.p.id} from ${d.p.by} applied, approved by ${click.userId}; backup ${r.backup}\n`)
-  await click.clearButtons(`${click.messageContent}\n✅ Applied, approved by ${who}. Backup: \`${r.backup}\``)
+  await onMessage(d.p.id, () => click.clearButtons(`${click.messageContent}\n✅ Applied, approved by ${who}. Backup: \`${r.backup}\``))
   return tellProposer(d.p, 'approved by the operator and applied; hydra.toml is reloaded.', tell)
 }
 

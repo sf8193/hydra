@@ -191,6 +191,16 @@ describe('the click', () => {
     expect(told).toHaveLength(1)
   })
 
+  test("a message that can't be updated (a Slack click after its response link expired) still leaves the change applied, recorded and told", async () => {
+    const id = await propose()
+    const { c } = click('100', approve(id))
+    c.clearButtons = async () => { throw new Error('expired_url') }
+    await onConfigClick(c, NOW, STATE_DIR, tell)
+    expect(toml()).toBe(WITH_GUEST)
+    expect(records().at(-1)).toMatchObject({ event: 'applied', id })
+    expect(told).toHaveLength(1)
+  })
+
   test('the message is updated before the proposer is told: the platform gives a click a few seconds', async () => {
     const id = await propose()
     const order: string[] = []

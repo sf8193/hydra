@@ -32,3 +32,9 @@ test('only app/button-clicks.ts binds the gateway slot', () => {
   walk(root)
   expect(callers).toEqual(['app/button-clicks.ts'])
 })
+
+test("Slack hands the app every button action but its own Home tab's: a proposal's buttons reach it as a permission's do", async () => {
+  const { APP_BUTTON_ACTION } = await import('../../shared/constants.js')
+  for (const id of ['perm:allow:abcde', 'cfgprop:approve:0123456789', 'cfgprop:reject:0123456789']) expect(APP_BUTTON_ACTION.test(id)).toBe(true)
+  for (const id of ['home:spawn', 'home:status:abc']) expect(APP_BUTTON_ACTION.test(id)).toBe(false)
+})
