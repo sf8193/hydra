@@ -45,10 +45,12 @@ flowchart TD
         logs["spawn-logs/{name}-{uuid}.log"]
         dlog["~/hydra-{platform}-daemon.log"]
         alive["daemon.alive<br/>heartbeat (connectivity-aware)"]
+        bootstep["boot-step.json<br/>the boot step the daemon last reached"]
+        freezes["freezes/freeze-*.txt<br/>sample + lsof of a frozen daemon (newest 10)"]
     end
 
     subgraph external["External"]
-        watchdog["launchd watchdog<br/>120s: tmux + heartbeat check"]
+        watchdog["launchd watchdog<br/>120s: tmux + heartbeat check<br/>frozen: record, DM once per episode,<br/>back off after 3 frozen restarts"]
         mcp_logs["~/Library/Caches/claude-cli-nodejs/<br/>mcp-logs-*/*.jsonl<br/>(bridge stderr — the gold)"]
     end
 
@@ -75,6 +77,10 @@ flowchart TD
     router --> thread
     mbc --> server
     watchdog -.-> alive
+    watchdog -.-> bootstep
+    watchdog -.-> freezes
+    watchdog -. "DM (web API)" .-> discord
+    watchdog -. "DM (web API)" .-> slack
 
     lifecycle -.-> sj
     lifecycle -.-> logs

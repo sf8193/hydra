@@ -2,7 +2,7 @@ import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { daemonRestartReason, type DaemonProbe } from '../lifecycle.js'
+import { reachable, tickVerdict, type DaemonProbe } from '../watchdog-tick.js'
 import { checkDaemonCpu } from '../watchdog-cpu.js'
 
 const STALE = 300
@@ -20,41 +20,67 @@ function probe(over: Partial<DaemonProbe> = {}, calls: string[] = []): DaemonPro
   }
 }
 
-describe('daemonRestartReason', () => {
-  test('a healthy daemon is left alone, and the network is never probed', () => {
+describe('tickVerdict', () => {
+  test('a healthy daemon is beating, and the network is never probed', () => {
     const calls: string[] = []
-    expect(daemonRestartReason(probe({}, calls), STALE)).toBeNull()
+    expect(tickVerdict(probe({}, calls), STALE)).toEqual({ kind: 'beating' })
     expect(calls).not.toContain('network')
     expect(calls).toContain('cpu')
   })
 
   test('a spinning daemon is restarted, with the CPU log line', () => {
-    expect(daemonRestartReason(probe({ cpu: () => ({ pct: 98, samples: 2 }) }), STALE))
-      .toBe('Daemon CPU pinned (98% >= 90% for 2 ticks), restarting daemon')
+    expect(tickVerdict(probe({ cpu: () => ({ pct: 98, samples: 2 }) }), STALE))
+      .toEqual({ kind: 'spinning', cause: 'Daemon CPU pinned (98% >= 90% for 2 ticks)' })
   })
 
-  test('a spinning daemon is left alone while the network is down', () => {
-    expect(daemonRestartReason(probe({ cpu: () => ({ pct: 98, samples: 2 }), networkUp: () => false }), STALE)).toBeNull()
+  test('a spinning daemon is left alone while the network is down: its heartbeat is fresh, so it is beating', () => {
+    expect(tickVerdict(probe({ cpu: () => ({ pct: 98, samples: 2 }), networkUp: () => false }), STALE)).toEqual({ kind: 'beating' })
   })
 
   test('a restart for a missing tmux session or a stale heartbeat comes first, and the CPU is not sampled', () => {
     const missing: string[] = []
-    expect(daemonRestartReason(probe({ tmuxExists: () => false }, missing), STALE)).toBe('Daemon tmux session missing, starting')
+    expect(tickVerdict(probe({ tmuxExists: () => false }, missing), STALE)).toEqual({ kind: 'missing', cause: 'Daemon tmux session missing' })
     expect(missing).not.toContain('cpu')
     const stale: string[] = []
-    expect(daemonRestartReason(probe({ heartbeatAgeS: () => 364 }, stale), STALE)).toBe('Heartbeat stale (364s > 300s), restarting daemon')
+    expect(tickVerdict(probe({ heartbeatAgeS: () => 364 }, stale), STALE)).toEqual({ kind: 'frozen', cause: 'Heartbeat stale (364s > 300s)' })
     expect(stale).not.toContain('cpu')
   })
 
-  test('a stale heartbeat while the network is down falls through to the CPU check, which still samples', () => {
+  test('a stale heartbeat while the network is down is held (runTick bounds the hold), and the CPU check still samples', () => {
     const calls: string[] = []
-    expect(daemonRestartReason(probe({ heartbeatAgeS: () => 364, networkUp: () => false }, calls), STALE)).toBeNull()
+    expect(tickVerdict(probe({ heartbeatAgeS: () => 364, networkUp: () => { calls.push('network'); return false } }, calls), STALE))
+      .toEqual({ kind: 'held', restart: { kind: 'frozen', cause: 'Heartbeat stale (364s > 300s)' } })
     expect(calls).toContain('cpu')
+    expect(calls.filter(c => c === 'network')).toHaveLength(1)   // one curl a tick, however many checks ask
   })
 
   test('no heartbeat file: restart once the daemon has run past the stale threshold', () => {
-    expect(daemonRestartReason(probe({ heartbeatAgeS: () => null, tmuxAgeS: () => 400 }), STALE)).toBe('No heartbeat after 400s, restarting daemon')
-    expect(daemonRestartReason(probe({ heartbeatAgeS: () => null, tmuxAgeS: () => 60 }), STALE)).toBeNull()
+    expect(tickVerdict(probe({ heartbeatAgeS: () => null, tmuxAgeS: () => 400 }), STALE)).toEqual({ kind: 'frozen', cause: 'No heartbeat after 400s' })
+    expect(tickVerdict(probe({ heartbeatAgeS: () => null, tmuxAgeS: () => 60 }), STALE)).toBeNull()
+    // A heartbeat older than the daemon's session is the last daemon's: this one, 120 s old, is still booting.
+    expect(tickVerdict(probe({ heartbeatAgeS: () => 420, tmuxAgeS: () => 120 }), STALE)).toBeNull()
+    expect(tickVerdict(probe({ heartbeatAgeS: () => 420, tmuxAgeS: () => 400 }), STALE)).toEqual({ kind: 'frozen', cause: 'No heartbeat after 400s' })
+    expect(tickVerdict(probe({ heartbeatAgeS: () => 420, tmuxAgeS: () => 1_000 }), STALE)).toEqual({ kind: 'frozen', cause: 'Heartbeat stale (420s > 300s)' })
+  })
+
+  test('no heartbeat of its own while the network is down: held, as a stale one is', () => {
+    const held = { kind: 'held', restart: { kind: 'frozen', cause: 'No heartbeat after 400s' } } as const
+    expect(tickVerdict(probe({ heartbeatAgeS: () => 700, tmuxAgeS: () => 400, networkUp: () => false }), STALE)).toEqual(held)
+    expect(tickVerdict(probe({ heartbeatAgeS: () => null, tmuxAgeS: () => 400, networkUp: () => false }), STALE)).toEqual(held)
+  })
+
+  test('the network check counts only a connection that never reached a server as down: an HTTP error status is an answer', async () => {
+    // A server that answers every request with the status in its path, in its own process (the check blocks this one).
+    const server = Bun.spawn(['bun', '-e', "const s = Bun.serve({ port: 0, fetch: r => new Response('', { status: Number(new URL(r.url).pathname.slice(1)) }) }); console.log(s.port)"], { stdout: 'pipe' })
+    try {
+      const { value } = await server.stdout.getReader().read()
+      const port = Number(new TextDecoder().decode(value).trim())
+      for (const status of [200, 429, 503]) expect(reachable(`http://127.0.0.1:${port}/${status}`)).toBe(true)
+    } finally { server.kill('SIGKILL') }
+    // Port 9 on loopback: nothing listens, so the connection is refused (curl exit 7).
+    expect(reachable('http://127.0.0.1:9/', 2)).toBe(false)
+    // A check that fails for its own reasons (here curl refuses the scheme, exit 1) is not evidence of an outage.
+    expect(reachable('nope://127.0.0.1/', 2)).toBe(true)
   })
 })
 
@@ -69,7 +95,8 @@ describe('watchdog ticks over a spinning daemon', () => {
       const s = JSON.parse(readFileSync(sample(), 'utf8'))
       writeFileSync(sample(), JSON.stringify({ ...s, cpuSeconds: hot ? -1_000_000 : 1e12, at: at - 120 }))
     } catch {}
-    return daemonRestartReason(probe({ networkUp: () => network, cpu: () => checkDaemonCpu(dir, at, () => {}) }), STALE)
+    const v = tickVerdict(probe({ networkUp: () => network, cpu: () => checkDaemonCpu(dir, at, () => {}) }), STALE)
+    return v && 'cause' in v ? v.cause : null
   }
 
   beforeEach(() => {
