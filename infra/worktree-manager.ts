@@ -491,18 +491,18 @@ async function lockedReason(wt: AdoptedWorktree): Promise<string | null> {
  * The one decision for a worktree a session made itself: why it would be kept, or null when removing it loses nothing. Kill
  * (with a `wait`) and `hydra worktrees` (reading lsof once for all rows, through `cwdsOf`) both ask it. Work at risk is destroyWorktree's own check, run again under the repo lock there.
  */
-export async function adoptedKeepReason(wt: AdoptedWorktree, usedBy: readonly string[], wait?: Wait, cwdsOf: () => Promise<string[] | undefined> = processCwds): Promise<string | null> {
-  return staleReason(wt) ?? await lockedReason(wt) ?? await inUseNow(wt, usedBy, wait, cwdsOf) ?? await workAtRisk(wt.repo, wt.path)
+export async function adoptedKeepReason(wt: AdoptedWorktree, usedBy: readonly string[], wait?: Wait, cwdsOf: () => Promise<string[] | undefined> = processCwds, force?: boolean): Promise<string | null> {
+  return staleReason(wt) ?? await lockedReason(wt) ?? await inUseNow(wt, usedBy, wait, cwdsOf) ?? (force ? null : await workAtRisk(wt.repo, wt.path))
 }
 
-/** Kill's step for a worktree the session made itself: removed when adoptedKeepReason says nothing keeps it; the branch always stays. Returns why it was kept, else null. */
-export async function removeAdoptedWorktree(wt: AdoptedWorktree, usedBy: readonly string[], wait: Wait = KILL_WAIT): Promise<string | null> {
-  const why = await adoptedKeepReason(wt, usedBy, wait)
+/** Kill's step for a worktree the session made itself: removed when adoptedKeepReason says nothing keeps it; the branch always stays. `force` (the session's forceWorktreeCleanup) skips only the work-at-risk check: a locked, replaced or used folder is still kept. Returns why it was kept, else null. */
+export async function removeAdoptedWorktree(wt: AdoptedWorktree, usedBy: readonly string[], wait: Wait = KILL_WAIT, force?: boolean): Promise<string | null> {
+  const why = await adoptedKeepReason(wt, usedBy, wait, undefined, force)
   if (why) {
     process.stderr.write(`daemon: worktree: kept ${wt.path} (${wt.branch}): ${why}\n`)
     return why
   }
-  const kept = await destroyWorktree(wt.repo, wt.path, wt.branch, false, true)
+  const kept = await destroyWorktree(wt.repo, wt.path, wt.branch, force, true)
   // destroyWorktree answers null when git could not remove the folder (a locked worktree): say so rather than report it gone.
   return kept ?? (existsSync(wt.path) ? 'removal failed: the folder is still there' : null)
 }

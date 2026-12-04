@@ -14,7 +14,7 @@ import { emojiOf, refreshSessionVisual } from '../../sessions/anchor-state.js'
 import { unwatchBySession } from '../../connectors/github/pr-watch.js'
 import { emit } from '../../infra/event-bus.js'
 import { clearInterceptsForSession } from '../pane-probe.js'
-import { cleanScratchWorktrees, destroyWorktree, removeAdoptedWorktree, sessionScratchpads } from '../../infra/worktree-manager.js'
+import { cleanScratchWorktrees, destroyWorktree, removeAdoptedWorktree, sessionScratchpads, staleReason } from '../../infra/worktree-manager.js'
 import { sessionsNaming } from '../session-worktrees.js'
 import { runKillHook } from './hooks.js'
 
@@ -166,7 +166,7 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
       void (async () => {
         const kept: Array<{ path: string; branch: string; reason: string }> = []
         for (const w of made) {
-          const reason = await removeAdoptedWorktree(w, await sessionsNaming(w.path, info, true))
+          const reason = await removeAdoptedWorktree(w, await sessionsNaming(w.path, info, true), undefined, info.forceWorktreeCleanup)
           if (reason) kept.push({ path: w.path, branch: w.branch, reason })
         }
         if (kept.length) void safeSend(info.threadId, `⚠️ Kept ${kept.length} worktree(s) the session made:\n${kept.map(k => `- \`${k.path}\` (branch \`${k.branch}\`) — ${k.reason}`).join('\n')}\nRemove them once the work is safe.`)
@@ -177,7 +177,8 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
     // worktrees a handoff deliberately kept for it — made under their scratchpads: same rule.
     // forceWorktreeCleanup is this session's own opt-in: it never applies to a predecessor's
     // history, whose work a handoff may have deliberately kept.
-    const madePaths = (info.adoptedWorktrees ?? []).map(w => w.path)
+    // A stale entry is not that folder (it was created again): the sweep judges it by its own rule rather than leave it to nobody.
+    const madePaths = (info.adoptedWorktrees ?? []).filter(w => !staleReason(w)).map(w => w.path)
     const allScratchIds = !keepWorktree && !opts?.keepScratch ? scratchSessionIds(info, registry.values(), threadRegistry.get(info.threadId)?.sessionHistory ?? []) : []
     const { own: ownScratchIds, history: historyScratchIds } = splitOwnFromHistory(allScratchIds, info.claudeSessionId)
     if (allScratchIds.length) {

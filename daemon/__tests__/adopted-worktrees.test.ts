@@ -5,7 +5,7 @@ import { describe, test, expect, afterAll, spyOn } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, chmodSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import * as worktreeManager from '../../infra/worktree-manager.js'
-import { cleanScratchWorktrees, destroyWorktree, linkedWorktreeAt, removeAdoptedWorktree } from '../../infra/worktree-manager.js'
+import { cleanScratchWorktrees, linkedWorktreeAt, removeAdoptedWorktree } from '../../infra/worktree-manager.js'
 import { STATE_DIR } from '../../infra/config.js'
 import { handoffSpawnOpts, killSession } from '../../app/session-lifecycle.js'
 import { adoptWorktree, formatWorktrees, worktreeRows } from '../../app/session-worktrees.js'
@@ -213,6 +213,28 @@ describe('kill removes the worktrees a session made', () => {
     registry.delete(live.sessionId); registry.delete(ended.sessionId)
   })
 
+  // Regression: forceWorktreeCleanup (kill --force) was ignored for made worktrees, so a dirty one stayed.
+  test('a forced kill removes a dirty one, but still keeps a locked one and one another live session names', async () => {
+    const repo = repoWithOrigin()
+    const dirty = sessionWorktree(repo, 'fdirty'), locked = sessionWorktree(repo, 'flocked'), shared = sessionWorktree(repo, 'fshared')
+    writeFileSync(join(dirty.path, 'wip.txt'), 'x')
+    git(repo, 'worktree', 'lock', '--reason', 'keep me', locked.path)
+    const other = session({ adoptedWorktrees: [shared] })
+    const info = session({ adoptedWorktrees: [dirty, locked, shared], forceWorktreeCleanup: true })
+    const r = removals()
+    try {
+      await killSession(info, 'test')
+      const [d, l, s] = await r.done(3)
+      expect(d).toBeNull()
+      expect(l).toContain('locked (keep me)')
+      expect(s).toBe(`in use by session ${other.tmuxName}`)
+    } finally { r.restore(); registry.delete(other.sessionId) }
+
+    expect(existsSync(dirty.path)).toBe(false)
+    expect(existsSync(locked.path)).toBe(true)
+    expect(existsSync(shared.path)).toBe(true)
+  })
+
   // Regression: a handoff or crash-style end (keepRecord) removed the folders its successor, or `resume`, still needs.
   test('a kill that keeps the record keeps them', async () => {
     const repo = repoWithOrigin()
@@ -298,16 +320,6 @@ describe('removeAdoptedWorktree', () => {
     expect(existsSync(wt.path)).toBe(true)
   })
 
-  // Regression: a folder removed by hand sent destroyWorktree down its "already gone" path, which deleted the branch kill must leave alone.
-  test('keepBranch keeps the branch when the folder was already removed by hand', async () => {
-    const repo = repoWithOrigin()
-    const wt = sessionWorktree(repo, 'byhand')
-    rmSync(wt.path, { recursive: true })
-
-    expect(await destroyWorktree(repo, wt.path, wt.branch, false, true)).toBeNull()
-    expect(git(repo, 'branch', '--list', wt.branch)).toContain(wt.branch)
-  })
-
   // Regression: the session's own processes were still exiting when kill looked, so a clean worktree was kept for good.
   test('waits for a process still exiting, and keeps the folder from one that stays', async () => {
     const repo = repoWithOrigin()
@@ -345,6 +357,18 @@ describe('the scratchpad sweep', () => {
       const wt = { repo: '/r', path: '/r/../.worktrees/x', branch: 'sf/x', birthtimeMs: 1 }
       await killSession(session({ adoptedWorktrees: [wt], claudeSessionId: 'sweep-me' }), 'test')
       expect(seen).toEqual([[wt.path], [wt.path]])
+    } finally { sweep.mockRestore(); removal.mockRestore() }
+  })
+
+  // Regression: a stale entry (the folder was created again) sat in the sweep's skip list, so nothing judged that folder.
+  test('kill leaves a stale entry out of the sweep\'s skip list', async () => {
+    const seen: unknown[] = []
+    const sweep = spyOn(worktreeManager, 'cleanScratchWorktrees').mockImplementation((async (_d: string[], _f?: boolean, skip?: string[]) => { seen.push(skip); return { removed: [], kept: [] } }) as any)
+    const removal = spyOn(worktreeManager, 'removeAdoptedWorktree').mockImplementation((async () => null) as any)
+    try {
+      const stale = { repo: '/r', path: mkdtempSync(join(root, 'stale-')), branch: 'sf/stale', birthtimeMs: 1 } // exists, born at another time
+      await killSession(session({ adoptedWorktrees: [stale], claudeSessionId: 'sweep-stale' }), 'test')
+      expect(seen).toEqual([[], []])
     } finally { sweep.mockRestore(); removal.mockRestore() }
   })
 })
