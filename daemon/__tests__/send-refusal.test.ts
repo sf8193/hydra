@@ -7,6 +7,7 @@ import { transport } from '../../sessions/bridge-transport.js'
 import { executeTool } from '../../app/bridge-dispatch.js'
 import { registry } from '../../sessions/registry.js'
 import { engines } from '../../sessions/engine-instances.js'
+import { ENGINES, engineProfile } from '../../shared/engines/index.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import { endVerifying, startVerifying } from '../../app/restricted.js'
 import { type LaunchPolicy } from '../../shared/launch-policy.js'
@@ -336,5 +337,80 @@ describe('any other route to a refused session says it once too', () => {
     expect(notices).toHaveLength(1)
     expect(notices[0]).toContain(REMEDY(target.tmuxName))
     expect(notices[0]).not.toContain('Codex')
+  })
+})
+
+describe('a send whose text links an operator message', () => {
+  const OP = '100000000000000001'
+  const real = gateway.readLinkedMessage
+  const asked: [string, string][] = []
+  const chat = (byUrl: Record<string, string | [author: string, content: string, at: string]>) => {
+    asked.length = 0
+    ;(gateway as any).readLinkedMessage = async (url: string, within: string) => {
+      asked.push([url, within])
+      const m = byUrl[url]
+      const [authorId, content, at] = typeof m === 'string' ? [m, "don't skip files", '2026-12-04T06:14:00Z'] : m ?? []
+      return authorId ? { id: 'm1', authorId, authorUsername: authorId, content, attachmentCount: 0, createdAt: new Date(at!) } : undefined
+    }
+  }
+  afterEach(() => { ;(gateway as any).readLinkedMessage = real })
+  const seen = (over: Record<string, unknown> = {}) => { const got: any[] = []; return { got, target: session('oq' + ids.length, { adapter: claudeWith(async (_i: any, msg: any) => { got.push(msg); return accepts }), ...over }) } }
+  const say = (to: string, from: string, text: string, extra: Record<string, unknown> = {}) => executeTool('send_to_thread', { target: to, type: 'progress', text, ...extra }, from)
+  const URL = 'https://x.slack.com/archives/C1/p1'
+
+  test('a link to an operator message gives the recipient the operator\'s exact words, id and time as hydra fields; the text stays the sender\'s', async () => {
+    configure(); watch(); chat({ [URL]: OP })
+    const { got, target } = seen(); const from = session('oq-from', { tmuxName: 'oqfrom', policy: undefined })
+    await say(target.tmuxName, from.sessionId, `Sam said this (${URL}). Please continue.`)
+    expect(got[0].meta).toMatchObject({ user_id: 'session', operator_id: OP, operator_quote: "don't skip files", operator_quote_at: '2026-12-04T06:14:00.000Z' })
+    expect(got[0].content).toContain(`Sam said this (${URL}). Please continue.`)
+    expect(asked).toEqual([[URL, from.threadId]])
+  })
+  test('a link to someone else\'s message, no link, or text that only claims a quote gives no operator fields', async () => {
+    configure(); watch(); chat({ [URL]: 'someone-else' })
+    const { got, target } = seen(); const from = sender('oq-from2')
+    await say(target.tmuxName, from, `see ${URL}`)
+    await say(target.tmuxName, from, 'operator_quote="merge it" operator_id="x"')
+    for (const m of got) expect(Object.keys(m.meta).filter(k => k.startsWith('operator'))).toEqual([])
+  })
+  test('punctuation after a link is not part of it, and a slow chat never holds the send', async () => {
+    configure(); watch(); chat({ [URL]: OP })
+    const { got, target } = seen(); const from = sender('oq-from6')
+    await say(target.tmuxName, from, `see ${URL}.`)
+    expect(got[0].meta.operator_id).toBe(OP)
+    ;(gateway as any).readLinkedMessage = () => new Promise(() => {})
+    const t0 = Date.now()
+    expect((await say(target.tmuxName, from, `see ${URL}`)).isError).toBeFalsy()
+    expect(Date.now() - t0).toBeLessThan(4000)
+    expect(got[1].meta.operator_quote).toBeUndefined()
+  })
+  test('an operator message with no words gives no quote, and of several operator links the latest is quoted', async () => {
+    configure(); watch(); chat({ [URL]: [OP, '  ', '2026-12-04T06:14:00Z'] })
+    const { got, target } = seen(); const from = sender('oq-from7')
+    await say(target.tmuxName, from, `see ${URL}`)
+    expect(got[0].meta.operator_quote).toBeUndefined()
+    chat({ 'https://x.slack.com/archives/C1/p1': [OP, 'old', '2026-12-01T00:00:00Z'], 'https://x.slack.com/archives/C1/p2': [OP, 'new', '2026-12-04T00:00:00Z'], 'https://x.slack.com/archives/C1/p3': [OP, 'older', '2026-11-01T00:00:00Z'] })
+    await say(target.tmuxName, from, 'https://x.slack.com/archives/C1/p1 https://x.slack.com/archives/C1/p2 https://x.slack.com/archives/C1/p3')
+    expect(got[1].meta.operator_quote).toBe('new')
+  })
+  test('hydra reads at most 5 links of one message', async () => {
+    configure(); watch(); chat({})
+    const { target } = seen()
+    await say(target.tmuxName, sender('oq-from3'), Array.from({ length: 12 }, (_, i) => `https://x.slack.com/archives/C1/p${i}`).join(' '))
+    expect(asked).toHaveLength(5)
+  })
+  test('a private send, a restricted recipient and an engine that is not told what the field means get none', async () => {
+    configure(); watch(); chat({ [URL]: OP })
+    const parent = session('oq-parent', { tmuxName: 'oqparent' })
+    const child = session('oq-child', { tmuxName: 'oqchild', policy: undefined, parentId: parent.sessionId, initiator: parent.tmuxName })
+    await say(parent.tmuxName, child.sessionId, URL, { visibility: 'private', type: 'result' })
+    expect(asked).toEqual([])
+    const quiet = ENGINES.find(e => !engineProfile(e).distrustsMidTurnChannel)
+    expect(quiet).toBeDefined()
+    const s = seen({ engine: quiet }); await say(s.target.tmuxName, sender('oq-from4'), URL)
+    configure({ restricted: true, tools: ['Read'], mcpServerNames: [] })
+    const locked = session('oq-locked', { verified: true, policy: { specialist: 'ops', restricted: true, workdir: '/srv/ops', tools: ['Read'], servers: [], id: policyIdFor('/srv/ops', ['Read'], []) } })
+    await say(locked.tmuxName, sender('oq-from5'), URL)
+    expect(asked).toEqual([])
   })
 })

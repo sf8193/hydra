@@ -19,6 +19,7 @@ import { linkPreviewsOff } from '../shared/link-previews.js'
 import { gatewayProfile } from '../shared/gateways/index.js'
 import { archiveUrl } from '../shared/slack-conversation.js'
 import { SlackEventDedupe } from './slack-event-dedupe.js'
+import { readSlackLink } from './slack-link.js'
 import type {
   ChatGateway,
   InboundMessage,
@@ -151,8 +152,7 @@ export class SlackGateway implements ChatGateway {
   private appliedVisuals = new Map<string, string>()
   private visualQueue = new ThrottledQueue<SessionVisualOpts>((threadId, opts) => this.applySessionVisual(threadId, opts), SLACK_VISUAL_DRAIN_MS)
   // Serial rate limiter for chat.postMessage and chat.update (Slack Tier 4: ~50/min).
-  // A promise chain ensures at most one outbound send per SEND_RATE_MS, preventing 429s
-  // when many sessions post simultaneously.
+  // A promise chain ensures at most one outbound send per SEND_RATE_MS, preventing 429s when many sessions post simultaneously.
   private _sendChain = Promise.resolve()
   private _lastSendAt = 0
   private static readonly SEND_RATE_MS = 1200 // 50 msg/min → 1.2s between calls
@@ -362,8 +362,7 @@ export class SlackGateway implements ChatGateway {
       })
     })
 
-    // Judge liveness by the socket's own connection lifecycle, not business-event
-    // recency. (ws_message fires only on Slack data frames, never on the ws-level
+    // Judge liveness by the socket's own connection lifecycle, not business-event recency. (ws_message fires only on Slack data frames, never on the ws-level
     // ping/pong keepalive — so staleness must NOT key off ws_message recency.)
     // Must be attached before start() so the initial 'connected' is observed.
     this.sup.attach()
@@ -642,6 +641,7 @@ export class SlackGateway implements ChatGateway {
     return fetched
   }
 
+  readLinkedMessage(url: string, within: string) { return this.visualApi ? readSlackLink(this.visualApi, url, this.parseChannelId(within)) : Promise.resolve(undefined) }
   async createThread(channelId: string, name: string, opts?: {
     messageId?: string
     archiveDuration?: number

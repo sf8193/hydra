@@ -239,6 +239,8 @@ export interface ChatGateway {
   /** False when the platform says the thread is gone, or `id` cannot be one (`isThreadId`); any other failure counts as present. Never throws. */
   threadExists(threadId: string): Promise<boolean>
   fetchMessages(channelId: string, limit: number): Promise<FetchedMessage[]>
+  /** The message `url` links to, when it is a message link into `within` (a thread or channel id of this platform). Undefined for any other link, any other conversation, or a message that cannot be read; never throws. */
+  readLinkedMessage(url: string, within: string): Promise<FetchedMessage | undefined>
   createThread(channelId: string, name: string, opts?: {
     messageId?: string
     archiveDuration?: number
