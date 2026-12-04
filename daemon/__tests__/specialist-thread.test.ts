@@ -5,7 +5,7 @@ import { join } from 'path'
 import { STATE_DIR } from '../../infra/config.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 import { removeSpecialist, setSpecialist } from '../../sessions/specialists.js'
-import { _resetHeld, heldCount, holdForSpecialist, restoreHeld, setHeldDelivery, specialistThreadDeps } from '../../app/specialist-thread.js'
+import { _resetHeld, heldCount, holdForSpecialist, _restoreHeldForTesting, setHeldDelivery, specialistThreadDeps } from '../../app/specialist-thread.js'
 
 process.stderr.write = (() => true) as any
 
@@ -70,7 +70,7 @@ test('restore: one malformed entry is skipped and the others are kept; the origi
   specialistThreadDeps.ensure = async () => { throw new Error('later') }   // keep them waiting so the file is rewritten by persist()
   const good = (n: string, spec: string) => ({ specialist: spec, told: true, lastError: 'x', items: [{ at: Date.now(), msg: msg(n) }] })
   writeFileSync(file, JSON.stringify({ A: good('a1', a), B: { specialist: 'nope', items: [{ at: 'x', msg: {} }] }, C: good('c1', c) }))
-  expect(restoreHeld()).toBe(2)
+  expect(_restoreHeldForTesting()).toBe(2)
   await settle()
   expect(heldCount('A')).toBe(1)
   expect(heldCount('B')).toBe(0)
@@ -82,7 +82,7 @@ test('restore: one malformed entry is skipped and the others are kept; the origi
 test('restore: an unreadable file is set aside as .corrupt before anything writes, and boot goes on', async () => {
   const name = declare('T')
   writeFileSync(file, '{ this is not json')
-  expect(restoreHeld()).toBe(0)
+  expect(_restoreHeldForTesting()).toBe(0)
   expect(existsSync(file)).toBe(false)
   expect(readFileSync(file + '.corrupt', 'utf8')).toBe('{ this is not json')
   holdForSpecialist('T', name, msg('m1'))          // the next write does not touch the kept copy
@@ -96,7 +96,7 @@ test('a thread that no longer belongs to any specialist: its messages are told a
   specialistThreadDeps.ensure = async () => { started++; return info }
   writeFileSync(file, JSON.stringify({ T: { specialist: name, told: false, lastError: 'x', items: [{ at: Date.now(), msg: msg('m2') }] } }))
   removeSpecialist(name)                            // hydra.toml changed while the message waited
-  restoreHeld(); await settle()
+  _restoreHeldForTesting(); await settle()
   expect(started).toBe(0)
   expect(delivered).toEqual([])
   expect(said[0]).toContain(`no longer ${name}'s`)

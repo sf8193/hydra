@@ -14,7 +14,8 @@ import { emojiOf, refreshSessionVisual } from '../../sessions/anchor-state.js'
 import { unwatchBySession } from '../../connectors/github/pr-watch.js'
 import { emit } from '../../infra/event-bus.js'
 import { clearInterceptsForSession } from '../pane-probe.js'
-import { cleanScratchWorktrees, destroyWorktree, sessionScratchpads } from '../../infra/worktree-manager.js'
+import { cleanScratchWorktrees, destroyWorktree, removeAdoptedWorktree, sessionScratchpads, staleReason } from '../../infra/worktree-manager.js'
+import { sessionsNaming } from '../session-worktrees.js'
 import { runKillHook } from './hooks.js'
 
 // ---------------------------------------------------------------------------
@@ -80,7 +81,8 @@ export function splitOwnFromHistory(allIds: readonly string[], ownId: string | u
 
 // skipWorktreeDestroy: the conversation continues elsewhere (handoff, reattach) — keep the
 // Hydra worktree and scratchpads. keepScratch: only the scratchpads (a resume or fork of
-// this conversation still names their paths, and a resume reuses the scratchpad itself).
+// this conversation still names their paths, and a resume reuses the scratchpad itself). keepMade: only the worktrees the
+// session made itself (`git worktree add`): the session that replaces it carries the list (spawn-stages), so they stay.
 // keepRecord: end it the way a crash leaves it, so `resume` in the thread continues it in full:
 // the record stays, stamped dead, with its worktree, scratchpads, PR watches and launch
 // settings, and is left out of automatic boot recovery. ended: the notice to the parent says how it ended: a
@@ -91,7 +93,7 @@ export function splitOwnFromHistory(allIds: readonly string[], ownId: string | u
 /** Deferred tmux kill delay after killSession. Test seam. */
 export const killTiming = { deferredKillMs: 3_000 }
 
-export async function killSession(info: SessionInfo, reason: string, opts?: { skipWorktreeDestroy?: boolean; keepScratch?: boolean; keepRecord?: boolean; keepWatches?: boolean; ended?: SessionEnd }): Promise<void> {
+export async function killSession(info: SessionInfo, reason: string, opts?: { skipWorktreeDestroy?: boolean; keepMade?: boolean; keepScratch?: boolean; keepRecord?: boolean; keepWatches?: boolean; ended?: SessionEnd }): Promise<void> {
   if (killsInProgress.has(info.sessionId)) return
   killsInProgress.add(info.sessionId)
 
@@ -156,16 +158,33 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
       })
     }
 
+    // Worktrees the session made itself (`git worktree add`, reported by the mod): removed when unused and nothing is lost,
+    // never their branches. The rest stay, and the thread is told which and why. The session's tmux was stopped just above, so
+    // its own processes are exiting: the in-use check waits for them (a nohup'd one stays, keeps the folder, and is reported once).
+    const made = info.adoptedWorktrees
+    if (made?.length && !keepWorktree && !opts?.keepMade) {
+      void (async () => {
+        const kept: Array<{ path: string; branch: string; reason: string }> = []
+        for (const w of made) {
+          const reason = await removeAdoptedWorktree(w, await sessionsNaming(w.path, info, { liveOnly: true }), undefined, info.forceWorktreeCleanup)
+          if (reason) kept.push({ path: w.path, branch: w.branch, reason })
+        }
+        if (kept.length) void safeSend(info.threadId, `⚠️ Kept ${kept.length} worktree(s) the session made:\n${kept.map(k => `- \`${k.path}\` (branch \`${k.branch}\`) — ${k.reason}`).join('\n')}\nRemove them once the work is safe.`)
+      })().catch(err => process.stderr.write(`daemon: made-worktree cleanup failed for ${info.tmuxName}: ${err}\n`))
+    }
+
     // Worktrees the session — and, for a thread owner, its handoff predecessors, whose
     // worktrees a handoff deliberately kept for it — made under their scratchpads: same rule.
     // forceWorktreeCleanup is this session's own opt-in: it never applies to a predecessor's
     // history, whose work a handoff may have deliberately kept.
+    // A stale entry is not that folder (it was created again): the sweep judges it by its own rule rather than leave it to nobody.
+    const madePaths = (info.adoptedWorktrees ?? []).filter(w => !staleReason(w)).map(w => w.path)
     const allScratchIds = !keepWorktree && !opts?.keepScratch ? scratchSessionIds(info, registry.values(), threadRegistry.get(info.threadId)?.sessionHistory ?? []) : []
     const { own: ownScratchIds, history: historyScratchIds } = splitOwnFromHistory(allScratchIds, info.claudeSessionId)
     if (allScratchIds.length) {
       void Promise.all([
-        cleanScratchWorktrees(ownScratchIds.flatMap(id => sessionScratchpads(id)), info.forceWorktreeCleanup),
-        cleanScratchWorktrees(historyScratchIds.flatMap(id => sessionScratchpads(id))),
+        cleanScratchWorktrees(ownScratchIds.flatMap(id => sessionScratchpads(id)), info.forceWorktreeCleanup, madePaths),
+        cleanScratchWorktrees(historyScratchIds.flatMap(id => sessionScratchpads(id)), undefined, madePaths),
       ]).then(([own, history]) => {
         const removed = [...own.removed, ...history.removed]
         const kept = [...own.kept, ...history.kept]

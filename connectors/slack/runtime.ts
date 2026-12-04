@@ -281,8 +281,8 @@ const connections = new SlackConnections({
 registerSlackChannelNames(channel => { for (const [, l] of connections.listeners()) { const n = l.view()?.directory.nameOf(channel); if (n) return n } return undefined })
 
 /**
- * Connects to Slack, one connection per app hydra.toml declares, and begins feeding the watcher. Called once boot recovery
- * has finished, so a specialist refill never races it. The tokens come from the scrubbed environment: only this module ever
+ * Connects to Slack, one connection per app hydra.toml declares, and begins feeding the watcher. Called as soon as the gateway is
+ * up, beside boot recovery (app/boot-after-gateway.ts says why that cannot race it). The tokens come from the scrubbed environment: only this module ever
  * sees them, never a session. An app with no tokens is skipped, and said so by name; the others connect. It runs again on every
  * hydra.toml load: an app added there connects, one taken out disconnects, with no restart.
  */
@@ -317,19 +317,21 @@ export function startConversationTable(): void {
   const offRegistered = on('session:bridge-registered', ({ threadId }) => { getConversationTable().occupy(threadId); deliverOwedIn(threadId) }, 'slack connector: a session is in the thread again: stop its vacancy clock, and deliver what it is owed')
   // A deleted thread is found by asking the platform (the gateway's `threadExists`): when its session ends, at start, and at each sweep.
   // What the operator ends ends: a killed session takes its thread's subscriptions with it, said once in the thread. A crash, a handoff or a respawn does not.
+  // What waits for main (a message that came while its bridge was down, at boot) is delivered when it connects, not at the next deep pass.
+  const offMain = on('main:bridge-registered', () => deliverOwedIn(MAIN), 'slack connector: main is connected: deliver what it is owed')
   const offDeleted = on('session:death', ({ threadId, deliberate, sessionId }) => { if (deliberate) unbindOnKill(threadId); else { void unbindIfThreadDeleted(threadId); reconcileVacancy(threadId, sessionId) } }, 'slack connector: unbind a killed session thread\'s conversations, or those of a deleted one')
   const offDestroyed = on('thread:destroyed', ({ threadId }) => { void unbindIfThreadDeleted(threadId) }, 'slack connector: unbind the conversations of a thread destroyed with no session in it')
   const offDeath = on('session:death', freed, 'slack connector: wake conversations waiting at max')
   const offDead = on('session:marked-dead', freed, 'slack connector: wake conversations waiting at max (found dead)')
   // After a sleep the socket is likely dead and Slack replays nothing: replace it and catch up now, not when a timer notices.
   const offResumed = on('clock:resumed', () => { for (const l of connections.listeners().values()) l.onResume() }, 'slack connector: replace the socket and catch up after a resume')
-  unsubscribe = () => { offRegistered(); offDeleted(); offDestroyed(); offDeath(); offDead(); offResumed() }
+  unsubscribe = () => { offRegistered(); offMain(); offDeleted(); offDestroyed(); offDeath(); offDead(); offResumed() }
 }
 
-/** A session registered in this thread: the conversations bound to it that owe messages are refetched and delivered now, not at the next periodic catch-up. */
+/** A session registered in this thread (or main connected): the conversations bound to it that owe messages are refetched and delivered now, not at the next periodic catch-up. */
 function deliverOwedIn(threadId: string): void {
   const owing = getConversationTable().list().filter(e => e.specialist === threadId && e.owed?.length)
-  if (owing.length) slackRuntimeDeps.wake([...new Set(owing.map(appOfEntry))], 'a session registered in the thread')
+  if (owing.length) slackRuntimeDeps.wake([...new Set(owing.map(appOfEntry))], threadId === MAIN ? 'main connected' : 'a session registered in the thread')
 }
 
 /** The session was killed: its thread's conversations are unbound at once (what they owed is dropped and counted), and the thread is told once how to resume. */

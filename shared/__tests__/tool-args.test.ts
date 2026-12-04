@@ -24,6 +24,7 @@ describe('parseToolCall', () => {
       ask_predecessor: { question: 'why?' },
       watch_pr: { pr_url: 'https://github.com/o/r/pull/1', chat_id: 'c1', notify_green: true },
       unwatch_pr: { pr_url: 'https://github.com/o/r/pull/1' },
+      adopt_worktree: { path: '/w/x' },
       bind_conversation: { conversation: 'slack:C1:1.0', target: 'cedar', why: 'reason' },
       unbind_conversation: { conversation: 'slack:C1:1.0' },
       list_watches: { all: true },

@@ -62,6 +62,8 @@ export type SessionInfo = {
   lastUserMessageAt?: number
   /** The git worktree the session works in: present whole or not at all (see SessionWorktree). */
   worktree?: SessionWorktree
+  /** Worktrees the session made itself with `git worktree add` (the mod reports each: adopt_worktree). A kill removes them when nothing is lost; absent means none. */
+  adoptedWorktrees?: AdoptedWorktree[]
   handoffSelection?: { model: string; engine: ProviderId }  // set by `handoff <model>`, read by the handoff tool; dies with the record
   handoffArtifact?: string  // the letter the latest handoff request asked for; lets the automatic retry see a newer request
   handoffNote?: { text: string; artifact: string }  // set by `handoff: <note>`: the requester's words, for the successor of that request's letter only
@@ -115,6 +117,7 @@ export type SessionInfo = {
  * (a revived session keeps its predecessor's branch under a new name).
  */
 export type SessionWorktree = { repo: string; path: string; branch: string }
+export type AdoptedWorktree = SessionWorktree & { birthtimeMs: number /* the folder's own, to tell it from one created again at the same path; `branch` is for display */ }
 
 /** The fields a build before SessionWorktree stored. Read on load only (`migrateWorktree`); never written. */
 type LegacyWorktreeFields = { worktreeRepo?: string; worktreePath?: string; worktreeBranch?: string }
@@ -328,7 +331,7 @@ export type SpawnOpts = {
   worktreeBranchSuffix?: string // appended to `wt/<name>` to avoid branch collisions between same-named builders
   preserveWorktree?: boolean  // recovery: reuse the dead session's on-disk worktree instead of destroying+recreating it (keeps unpushed work + lets --resume find the transcript)
   reuseWorktree?: SessionWorktree  // recovery: explicit worktree to adopt in place — survives even after the dead record it came from is deleted (resume-fail fallback tiers)
-  carryOver?: { artifacts?: string[]; contextLinks?: string[]; description?: string; predecessor?: Predecessor; launchCwd?: string; disallowedTools?: string[]; parentId?: string | null; initiator?: string; policy?: LaunchPolicy; kickoffHash?: string; sessionName?: string }  // recovery: deliverables/description (and a handoff successor's predecessor, a fork's launch dir and blocked tools) to re-apply — carried explicitly so fallback tiers keep them after the dead record is gone
+  carryOver?: { artifacts?: string[]; contextLinks?: string[]; description?: string; predecessor?: Predecessor; launchCwd?: string; disallowedTools?: string[]; parentId?: string | null; initiator?: string; policy?: LaunchPolicy; kickoffHash?: string; sessionName?: string; adoptedWorktrees?: AdoptedWorktree[] }  // recovery: deliverables/description (and a handoff successor's predecessor, a fork's launch dir and blocked tools) to re-apply — carried explicitly so fallback tiers keep them after the dead record is gone
 }
 
 // ---------------------------------------------------------------------------

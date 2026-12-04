@@ -105,6 +105,8 @@ export type CLIRouteParams = {
   boundApp?: string
 }
 
+export type CLIWorktreesParams = Record<string, never>
+
 export type CLIJobsRunParams = {
   name?: string
 }
@@ -127,6 +129,7 @@ export type CLICommandMap = {
   specialist: CLISpecialistParams
   conversations: CLIConversationsParams
   route: CLIRouteParams
+  worktrees: CLIWorktreesParams
   'jobs-run': CLIJobsRunParams
   'jobs-mark-done': CLIJobsMarkDoneParams
   'jobs-sync': CLIJobsSyncParams
@@ -277,6 +280,7 @@ const COMMAND_SPECS: CommandSpecs = {
     mentioned: 'string',
     boundApp: 'string',
   },
+  worktrees: {},
   'jobs-run': { name: 'string' },
   'jobs-mark-done': { name: 'string' },
   'jobs-sync': {},

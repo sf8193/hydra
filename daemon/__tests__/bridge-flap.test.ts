@@ -11,6 +11,7 @@ import { transport } from '../../sessions/bridge-transport.js'
 import { engines } from '../../sessions/engine-instances.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 import { isToolAllowed } from '../../sessions/tool-surface.js'
+import { on } from '../../infra/event-bus.js'
 
 let dir: string
 let sock: string
@@ -128,3 +129,15 @@ describe('bridge flap circuit breaker', () => {
   })
 })
 
+
+test("main's bridge registering is told to what waits for main (main has no thread, so no session:bridge-registered)", async () => {
+  let told = 0
+  const off = on('main:bridge-registered', () => { told++ }, 'test: main registered')
+  try {
+    const b = await bridge('main')
+    expect(b.accepted).toBe(true)
+    await sleep(20)
+    expect(told).toBe(1)
+    b.socket.destroy()
+  } finally { off() }
+})

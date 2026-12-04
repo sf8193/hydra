@@ -4,6 +4,8 @@ export type ReviewResult = 'approved' | 'approved_after_changes' | 'unresolved' 
 
 /** Procedure completion is not approval. Classify the critic's final decision. */
 export function reviewResult(event: CompletionEvent): ReviewResult {
+  // Cancelled while closing at the cap: the cap was already reached unresolved.
+  if (event.terminalPhase === 'cap_cleanup') return 'unresolved'
   if (event.outcome !== 'complete') return 'unknown'
   if (event.terminalPhase === 'unresolved') return 'unresolved'
   const criticDecisions = event.decisions.filter(d => d.phase === 'critic_turn' && d.role === 'critic')

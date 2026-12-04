@@ -44,11 +44,23 @@ export class TestHarness {
   private readonly origGatewayDelete: typeof gateway.delete
   private readonly origGatewayReact: typeof gateway.react
   private readonly origGatewayFetch: typeof gateway.fetchMessages
+  private readonly origGatewayFetchPage: typeof gateway.fetchMessagePage
+  private readonly origGatewayFetchById: typeof gateway.fetchMessageById
   private readonly origStderrWrite: typeof process.stderr.write
   private readonly completionListener: (e: CompletionEvent) => void
   private msgCounter = 0
 
   readonly threadMessages: Array<{ text: string; opts?: Record<string, unknown> }> = []
+  /** Every post with the id the fake gateway gave it: the thread's history. */
+  readonly posted: Array<{ id: string; text: string }> = []
+  /** Ids the thread no longer holds: the fake history leaves them out, and deleting one throws. */
+  readonly goneIds = new Set<string>()
+  /** Ids the history pages leave out though the thread holds them; a single-message read still finds them. */
+  readonly hiddenIds = new Set<string>()
+  /** Ids whose single-message read fails. */
+  readonly unreadableIds = new Set<string>()
+  /** How many history pages the dump read. */
+  pageReads = 0
   /** Files attached to thread posts, read while sending (a sender may remove them after). */
   readonly attachedFiles: Array<{ name: string; content: string }> = []
   readonly completionEvents: CompletionEvent[] = []
@@ -70,16 +82,38 @@ export class TestHarness {
     this.origGatewayDelete = gateway.delete.bind(gateway)
     this.origGatewayReact = gateway.react.bind(gateway)
     this.origGatewayFetch = gateway.fetchMessages.bind(gateway)
+    this.origGatewayFetchPage = gateway.fetchMessagePage.bind(gateway)
+    this.origGatewayFetchById = gateway.fetchMessageById.bind(gateway)
 
     const harness = this
     ;(gateway as any).send = async (_channelId: string, text: string, sendOpts?: Record<string, unknown>) => {
+      const id = `msg-${++harness.msgCounter}`
       harness.threadMessages.push({ text, opts: sendOpts })
+      harness.posted.push({ id, text })
       for (const f of (sendOpts?.files as string[] | undefined) ?? []) harness.attachedFiles.push({ name: f.split('/').pop()!, content: readFileSync(f, 'utf8') })
-      return { id: `msg-${++harness.msgCounter}` }
+      return { id }
     }
-    ;(gateway as any).delete = async () => {}
+    ;(gateway as any).delete = async (_channelId: string, id: string) => {
+      if (harness.goneIds.has(id)) throw new Error(`unknown message ${id}`)
+      harness.goneIds.add(id)
+    }
     ;(gateway as any).react = async () => {}
     ;(gateway as any).fetchMessages = async () => []
+    // The thread's history 100 at a time, newest first, as Discord pages it.
+    ;(gateway as any).fetchMessagePage = async (_channelId: string, cursor?: string) => {
+      harness.pageReads++
+      const live = harness.posted.filter(m => !harness.goneIds.has(m.id) && !harness.hiddenIds.has(m.id))
+      const end = cursor ? live.findIndex(m => m.id === cursor) : live.length
+      const page = live.slice(Math.max(0, end - 100), end).reverse()
+        .map(m => ({ id: m.id, authorId: 'bot', authorUsername: 'bot', content: m.text, attachmentCount: 0, createdAt: new Date() }))
+      return end > 100 ? { messages: page, next: page[page.length - 1].id } : { messages: page }
+    }
+    ;(gateway as any).fetchMessageById = async (_channelId: string, id: string) => {
+      if (harness.unreadableIds.has(id)) throw new Error(`could not read message ${id}`)
+      const m = harness.posted.find(p => p.id === id)
+      if (!m || harness.goneIds.has(id)) return null
+      return { id: m.id, authorId: 'bot', authorUsername: 'bot', content: m.text, attachmentCount: 0, createdAt: new Date() }
+    }
 
     jest.useFakeTimers()
 
@@ -450,6 +484,8 @@ export class TestHarness {
     ;(gateway as any).delete = this.origGatewayDelete
     ;(gateway as any).react = this.origGatewayReact
     ;(gateway as any).fetchMessages = this.origGatewayFetch
+    ;(gateway as any).fetchMessagePage = this.origGatewayFetchPage
+    ;(gateway as any).fetchMessageById = this.origGatewayFetchById
     process.stderr.write = this.origStderrWrite
   }
 }

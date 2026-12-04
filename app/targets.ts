@@ -18,7 +18,7 @@ import { DELIVER_MAX_MESSAGE_BYTES, parseIdleTtl } from '../shared/constants.js'
 import { getSpecialist, specialistForThread, withTargetLock, type Specialist } from '../sessions/specialists.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { conversationRecipe, ensureSpecialist, SpecialistError } from './specialist-deliver.js'
-import { currentRecoveryDeps, reviveThreadForDelivery } from './recovery.js'
+import { aboutToRevive, currentRecoveryDeps, reviveThreadForDelivery } from './recovery.js'
 import { readTarget, spelledTo, TARGET_FORMS, type TargetValue } from '../shared/target-kind.js'
 import { STUCK_PREFIX } from '../shared/exit-codes.js'
 
@@ -265,14 +265,22 @@ function landRunning(info: SessionInfo, text: string, opts: DeliverOpts): Promis
   return land(info, text, { ...opts, queue: true }, false, info.tmuxName)
 }
 
-/** How many more conversation sessions `to` may start now: `max_sessions` less those running and those starting. Infinity without a max_sessions. */
+/** How many more conversation sessions `to` may start now: `max_sessions` less those it counts. Infinity without a max_sessions. */
 export function placesFree(to: string): number {
   const s = currentHydraConfig().specialists[to]
-  if (!s) return Infinity
-  const prefixes = [to, ...s.renamedFrom].map(id => `${id}_`)
-  const live = new Set([...registry.values()].filter(i => prefixes.some(p => i.tmuxName.startsWith(p)) && occupied(occupancy(i))).map(i => i.tmuxName))
-  const starting = [...(reserved.get(to)?.keys() ?? [])].filter(n => !live.has(n)).length
-  return Math.max(0, s.maxSessions - live.size - starting)
+  return s ? Math.max(0, s.maxSessions - placesTaken(to, s.renamedFrom)) : Infinity
+}
+
+/**
+ * The conversation sessions counted against `to`'s `max_sessions`, by name (`<id>_…`, an old id's through `renamed_from`): those
+ * running, the cold spawns already decided, and those boot recovery is about to revive. `except` is the asking conversation's own.
+ */
+function placesTaken(to: string, renamedFrom: readonly string[], except?: string): number {
+  const prefixes = [to, ...renamedFrom].map(id => `${id}_`)
+  const ours = (name: string) => prefixes.some(p => name.startsWith(p))
+  const live = new Set([...registry.values()].filter(i => ours(i.tmuxName) && occupied(occupancy(i))).map(i => i.tmuxName))
+  const pending = new Set([...(reserved.get(to)?.keys() ?? []), ...[...aboutToRevive()].filter(ours)].filter(n => n !== except && !live.has(n)))
+  return live.size + pending.size
 }
 
 /** Cold spawns decided but not yet settled, per specialist: they count against `max_sessions` like a running session. */
@@ -287,8 +295,7 @@ const reserve = (to: string, name: string, by: 1 | -1) => {
 /**
  * A conversation's own session of a per-conversation specialist, healed by the rule under its own name: the specialist's
  * recipe (kickoff, model, channel or its thread's channel, its idle else hydra.toml's), a fresh thread, never stored.
- * At most `max_sessions` run at once, counted from the sessions running under the specialist's names (`<id>_…`, and an old id's
- * through `renamed_from`) plus the cold spawns already decided. Only that decision takes the specialist's lock: a conversation
+ * At most `max_sessions` run at once, counted by placesTaken. Only that decision takes the specialist's lock: a conversation
  * whose session runs goes straight to it, and the spawn and the landing happen outside, so one slow start holds up no one else.
  */
 async function toConversation(to: string, conversation: string, text: string, opts: DeliverOpts): Promise<DeliverOutcome> {
@@ -304,10 +311,7 @@ async function toConversation(to: string, conversation: string, text: string, op
     const now = names.map(liveNamed).find(Boolean)
     if (now) return { live: now }
     if (s) {
-      const prefixes = [to, ...s.renamedFrom].map(id => `${id}_`)
-      const live = [...registry.values()].filter(i => prefixes.some(p => i.tmuxName.startsWith(p)) && occupied(occupancy(i))).map(i => i.tmuxName)
-      const pending = [...(reserved.get(to)?.keys() ?? [])].filter(n => n !== names[0] && !live.includes(n))
-      const n = new Set(live).size + pending.length
+      const n = placesTaken(to, s.renamedFrom, names[0])
       if (n >= s.maxSessions) {
         return { ok: false, exit: 5, wait: true, reason: `${to} already runs ${n} conversation session${n === 1 ? '' : 's'} (max_sessions ${s.maxSessions}); ${conversation} waits for one to end${s.idleMs ? '' : ', and none ends on its own: give the specialist an idle'}` }
       }

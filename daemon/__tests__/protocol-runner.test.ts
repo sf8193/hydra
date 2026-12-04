@@ -371,7 +371,7 @@ describe('protocol runner — behavior chain', () => {
     expect(run.phase).toBe('closing')
     expect(run.timeout).toBeDefined() // backstopTimer (2nd)
     const ownerNotes = (transport.messageQueues.get('test-owner') ?? []).map(m => String(m.content))
-    expect(ownerNotes.some(n => n.includes('Test Review complete (3 rounds)'))).toBe(true) // notifyOwnerSummary (3rd)
+    expect(ownerNotes.some(n => n.includes('Test Review concluded (3 rounds)'))).toBe(true) // notifyOwnerSummary (3rd)
   })
 })
 

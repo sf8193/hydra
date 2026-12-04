@@ -15,7 +15,7 @@ import { currentHydraConfig, hydraLoadEnv } from '../../infra/hydra-config.js'
 import { workdirRestrictionIssues } from '../../config/restricted-workdir.js'
 import { capturedSpawnVars } from '../../shared/spawn-env.js'
 import { authorityId, registry, threadRegistry } from '../../sessions/registry.js'
-import type { Predecessor, SessionInfo, SessionWorktree, SpawnOpts } from '../../sessions/registry.js'
+import type { AdoptedWorktree, Predecessor, SessionInfo, SessionWorktree, SpawnOpts } from '../../sessions/registry.js'
 import { ownsLineage, spawnIntoRefusal } from '../../sessions/lineage.js'
 import { notePendingReply } from '../reply-guard.js'
 import { transport } from '../../sessions/bridge-transport.js'
@@ -118,6 +118,7 @@ export type SpawnCarry = {
   initiator?: string
   replacedName?: string
   reuseWorktree?: SessionWorktree
+  adoptedWorktrees?: AdoptedWorktree[]
   actingRecords: Array<Pick<SessionInfo, 'policy' | 'kickoffHash'> | undefined>
 }
 
@@ -314,7 +315,9 @@ export async function resolveOrCreateThread(
         // An explicit opts.reuseWorktree (fallback tiers) already covers this — only
         // derive from the record when one wasn't passed.
         if (!carry.reuseWorktree && opts?.preserveWorktree && existing.worktree && !worktreeTarget) carry.reuseWorktree = existing.worktree
-        await killSession(existing, 'replaced by new spawn', { skipWorktreeDestroy: !!opts?.preserveWorktree, keepScratch: isResume || !!opts?.forkFrom, keepWatches: true })
+        // Worktrees the session made itself go to its successor whatever happens to its own worktree: carried here, kept by the kill.
+        carry.adoptedWorktrees ??= existing.adoptedWorktrees
+        await killSession(existing, 'replaced by new spawn', { skipWorktreeDestroy: !!opts?.preserveWorktree, keepMade: true, keepScratch: isResume || !!opts?.forkFrom, keepWatches: true })
       }
     }
     if (!anchorMessageId && threadId) {
@@ -663,9 +666,10 @@ export function recordAndAnnounceSpawn(params: {
   // Lossless respawn: re-apply the replaced record's deliverables/description so
   // the dashboard row keeps its PR/artifact links across respawns. Reset
   // artifactsBackfilled so a later boot's history-rescan re-derives links.
-  if (carry.artifacts?.length || carry.contextLinks?.length || carry.description) {
+  if (carry.artifacts?.length || carry.contextLinks?.length || carry.description || carry.adoptedWorktrees?.length) {
     const created = registry.get(sessionId)
     if (created) {
+      if (carry.adoptedWorktrees?.length) created.adoptedWorktrees = carry.adoptedWorktrees
       if (carry.artifacts?.length) created.artifacts = carry.artifacts
       if (carry.contextLinks?.length) created.contextLinks = carry.contextLinks
       if (carry.description && !created.description) created.description = carry.description

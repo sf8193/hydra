@@ -1,0 +1,28 @@
+// What the daemon does once its gateway is up: the answers held when it last stopped (read into memory before the gateway
+// started: app/specialist-thread.ts loadHeld) go to their specialists, the Slack connector starts, then the backfills and boot
+// recovery. Slack connects without waiting for recovery, which can take minutes. A message for a session recovery has not
+// reached yet does not race it: the delivery fills its specialist (app/specialist-deliver.ts ensureSpecialist) under the
+// specialist's lock, and recovery revives that specialist's dead session only under the same lock and only while nobody is home,
+// in its old thread or in a new one a fill moved it to because the old one was gone from the platform (app/recovery.ts
+// recoverLocked). So the specialist gets one session either way, and recovery reports it `already-live`. A per-conversation
+// specialist counts the sessions recovery is about to revive against its max_sessions (app/targets.ts placesTaken).
+
+export type AfterGatewayDeps = {
+  startSlack(): Promise<void>
+  backfills(): Promise<void>
+  /** Boot recovery (HYDRA_AUTO_RECOVER); its failure is logged, never thrown. */
+  recover(): Promise<void>
+  /** Starts the specialists of the answers loadHeld read back. */
+  drainRestored(): void
+  log(line: string): void
+}
+
+export async function afterGatewayUp(d: AfterGatewayDeps): Promise<void> {
+  // Each goes to its specialist under the thread's lock, as a Slack delivery does: one recovery then finds `already-live`.
+  d.drainRestored()
+  // Never throws, never blocks the boot.
+  void d.startSlack().catch(err => d.log(`daemon: slack connector failed to start: ${err instanceof Error ? err.message : err}\n`))
+  await d.backfills()
+  // Opt-in (HYDRA_AUTO_RECOVER=1): revive dead workers after a reboot. Runs after the gateway is up (respawns post to their threads).
+  await d.recover().catch(err => d.log(`daemon: auto-recovery failed: ${err instanceof Error ? err.message : err}\n`))
+}

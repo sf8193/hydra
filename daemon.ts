@@ -29,6 +29,7 @@ import { deliveryRefusal } from './app/restricted.js'
 import { operatorIds, notifyOperator } from './sessions/access.js'
 import { setupPermissionHandler } from './app/permission.js'
 import { socketServer, startBridgeServer } from './app/bridge-server.js'
+import { announceUnsavedTranscripts } from './app/protocol/save-and-strike.js'
 import { announceRestartComplete } from './app/commands/global.js'
 import { deliverWatchdogAlert } from './app/watchdog-alert.js'
 import { autoRecoverAfterBoot } from './app/recovery.js'
@@ -47,7 +48,7 @@ import { createResumeDetector, installResumeDetector } from './shared/resume.js'
 import { sysctlLastSleep } from './infra/last-sleep.js'
 import { startVitalsSnapshots } from './sessions/observability.js'
 import { refreshDashboard, refreshDashboardNow, startDashboardTimers } from './app/dashboard.js'
-import { restoreHeld } from './app/specialist-thread.js'
+import { drainRestored, loadHeld } from './app/specialist-thread.js'
 import { startPrWatcher } from './connectors/github/pr-watch.js'
 import { startConversationTable, stopConversationTable, startSlackListener, bindSlackDelivery } from './connectors/slack/runtime.js'
 import { pruneEvents } from './infra/events.js'
@@ -62,6 +63,7 @@ import { bindProbeSeams, bindReplyGuard } from './app/login-outage.js'
 import { safeSend } from './infra/util.js'
 import { startSessionHealthPoll } from './app/session-health.js'
 import { markBootStep } from './infra/boot-step.js'
+import { afterGatewayUp } from './app/boot-after-gateway.js'
 
 const OUTAGE_THRESHOLD_MS = 10 * 60_000
 const GATEWAY_RETRY_INTERVAL_MS = 10_000
@@ -120,7 +122,8 @@ function shutdown(): void {
   transport.clear()
 
   setTimeout(() => process.exit(0), 2000)
-  void Promise.resolve(gateway.stop()).finally(() => process.exit(0))
+  // A save still waiting on the platform dies with this process: say so in its thread first.
+  void announceUnsavedTranscripts().finally(() => Promise.resolve(gateway.stop()).finally(() => process.exit(0)))
 }
 
 /** Explicit daemon boot sequence — runs every startup gate, bind, engine start, and timer in order. */
@@ -295,24 +298,19 @@ export async function boot(): Promise<void> {
   // Gateway start & post-connect startup tasks
   // ---------------------------------------------------------------------------
 
+  // Before the gateway: a message held once it is up rewrites held-for-specialist.json from memory, which must already hold the file.
+  loadHeld()
   step('starting the gateway')
-  void startGateway(startupGapMs).then(async () => {
-    await backfillLastReplyIds()
-    await backfillArtifacts(tmuxHasSession)
-    // Opt-in (HYDRA_AUTO_RECOVER=1): revive dead workers after a reboot. Runs after
-    // the gateway is up (respawns post to their threads). No-op otherwise.
-    step('auto-recovering sessions')
-    await autoRecoverAfterBoot(startupGapMs ?? undefined).catch(err =>
-      process.stderr.write(`daemon: auto-recovery failed: ${err instanceof Error ? err.message : err}\n`),
-    )
-    // After recovery, so a specialist refill never races it: answers held for a specialist when the daemon last stopped.
-    restoreHeld()
-    // After recovery, so a specialist refill never races it. Never throws, never blocks the boot.
-    step('running')
-    void startSlackListener().catch(err =>
-      process.stderr.write(`daemon: slack connector failed to start: ${err instanceof Error ? err.message : err}\n`),
-    )
-  })
+  void startGateway(startupGapMs).then(() => afterGatewayUp({
+    startSlack: startSlackListener,
+    backfills: async () => {
+      await backfillLastReplyIds()
+      await backfillArtifacts(tmuxHasSession)
+    },
+    recover: () => { step('auto-recovering sessions'); return autoRecoverAfterBoot(startupGapMs ?? undefined) },
+    drainRestored,
+    log: line => process.stderr.write(line),
+  })).then(() => step('running'))
 
   // ---------------------------------------------------------------------------
   // Background watchers, timers, and schedules

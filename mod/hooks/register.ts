@@ -3,7 +3,7 @@
 // Needs Claude Code >= 2.1.287.
 import type { On } from 'claude-code'
 import { channelChats } from './reply.ts'
-import { submittedPrUrls } from './watch.ts'
+import { addedWorktrees, submittedPrUrls } from './watch.ts'
 import { usageReport } from './usage.ts'
 
 const BRIDGE = 'plugin:discord:discord'
@@ -20,6 +20,25 @@ export function register(on: On) {
     const r = await next(e)
     // Settled together, so one refused watch doesn't skip the rest. Output redirected to a file or run in the background shows no URLs.
     await Promise.allSettled(submittedPrUrls(e.command, r.text ?? '').map(pr_url => $.mcp.call(BRIDGE, 'watch_pr', { pr_url })))
+    return r
+  })
+
+  // A worktree this session made with `git worktree add` is recorded against it, so a kill removes it (when nothing is lost).
+  // Only a folder that did not exist before the command and does after is the session's own: the command's text and exit
+  // status cannot say whether `git worktree add` made it. The directory is read first, since the command may `cd`.
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    const named = /\bworktree\s+add\b/.test(e.command) ? addedWorktrees(e.command, await $.session.cwd(), await $.env.get('HOME') ?? '') : []
+    // $.fs.exists rejects when the call is refused (its documented contract): a folder that cannot be read is not claimed.
+    const before = await Promise.all(named.map(p => $.fs.exists(p).catch(() => true)))
+    const r = await next(e)
+    const after = await Promise.all(named.map(p => $.fs.exists(p).catch(() => false)))
+    const made = named.filter((_, i) => !before[i] && after[i])
+    const sent = await Promise.allSettled(made.map(path => $.mcp.call(BRIDGE, 'adopt_worktree', { path })))
+    // A refused adoption leaves the folder for the session to remove by hand; say so where the session's log shows it.
+    sent.forEach((s, i) => {
+      const why = s.status === 'rejected' ? String(s.reason) : s.value.isError ? JSON.stringify(s.value.content) : undefined
+      if (why) $.ui.log(`adopt_worktree ${made[i]}: ${why}`)
+    })
     return r
   })
 
