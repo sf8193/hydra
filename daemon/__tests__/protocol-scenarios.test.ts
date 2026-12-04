@@ -1434,7 +1434,7 @@ describe('tools_update on phase transition', () => {
     const latest = toolsUpdates[toolsUpdates.length - 1]
     const tools = latest.tools as Array<{ name: string }>
     expect(tools.some(t => t.name === 'advance')).toBe(false)
-    expect(tools).toHaveLength(18)
+    expect(tools).toHaveLength(19)
   })
 })
 

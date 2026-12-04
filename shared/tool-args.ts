@@ -116,6 +116,9 @@ export type ToolArgsMap = {
   unwatch_pr: {
     pr_url: string
   }
+  adopt_worktree: {
+    path: string
+  }
   bind_conversation: {
     conversation?: unknown
     target?: unknown
@@ -272,6 +275,9 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
   },
   unwatch_pr: {
     pr_url: { kind: 'string', required: true },
+  },
+  adopt_worktree: {
+    path: { kind: 'string', required: true },
   },
   bind_conversation: {
     conversation: 'unknown',

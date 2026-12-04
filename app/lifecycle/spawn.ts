@@ -58,6 +58,8 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
     // An explicit descriptor (opts.reuseWorktree) wins so fallback tiers can adopt it
     // even after the record it came from was deleted.
     reuseWorktree: opts?.reuseWorktree,
+    // Worktrees the session made itself: a successor that replaces it answers for them too.
+    adoptedWorktrees: opts?.carryOver?.adoptedWorktrees,
     // The launch policy of the conversation this start continues or replaces (resume, fork): see restricted.ts.
     // The records it continues or replaces, for resolvePolicy: what a recovery carries, then the record in the thread.
     actingRecords: [opts?.carryOver],
