@@ -27,6 +27,7 @@ import { transport, setDeliveryGate } from './sessions/bridge-transport.js'
 import { deliveryRefusal } from './app/restricted.js'
 import { operatorIds, notifyOperator } from './sessions/access.js'
 import { setupPermissionHandler } from './app/permission.js'
+import { setupConfigProposalHandler } from './app/config-proposals.js'
 import { socketServer, startBridgeServer } from './app/bridge-server.js'
 import { announceRestartComplete } from './app/commands/global.js'
 import { deliverWatchdogAlert } from './app/watchdog-alert.js'
@@ -251,6 +252,7 @@ export async function boot(): Promise<void> {
   // ---------------------------------------------------------------------------
 
   setupPermissionHandler(gateway)
+  setupConfigProposalHandler(gateway)
 
   // ---------------------------------------------------------------------------
   // Mods — copy mod/ and mods.local/* where every session loads them (infra/mods.ts)

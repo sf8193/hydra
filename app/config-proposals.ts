@@ -1,0 +1,156 @@
+// `hydra config propose`: a session proposes a new hydra.toml, and nothing is written until an operator approves it with a button.
+//
+// What makes the approval real: a button click reaches hydra as the platform's own interaction, carrying the clicker's account id as
+// the platform reports it (gateways/*: ButtonClick.userId), never text from a message, and no bot token or session can click. So
+// "this is dan" in a message counts for nothing; a click from an address of hydra.toml's operator is the only yes.
+// What it does not stop: a session that is not write-confined runs as the same OS user and can edit hydra.toml directly. For a
+// confined session (one that cannot write outside its folder) this is the only way to change hydra.toml; for any other, a convention.
+//
+// The message the operator approves shows hydra's own diff of the file as it is now against the proposed file, and approving writes
+// exactly the proposed file, only if hydra.toml is still what the diff was taken from (else nothing is written). Proposals are kept
+// in memory: a daemon restart drops them, and a click on one then says so.
+
+import { randomBytes } from 'crypto'
+import { appendFileSync, copyFileSync, readFileSync } from 'fs'
+import { join } from 'path'
+import { STATE_DIR, gateway, PLATFORM } from '../infra/config.js'
+import { withHydraTomlLock, writeIfUnchanged } from '../infra/append.js'
+import { hydraTomlInUse } from '../infra/migrate.js'
+import { formatIssues, loadHydraConfig } from '../config/load.js'
+import { HYDRA_CONFIG_FILE, hydraLoadEnv, reloadHydraConfig } from '../infra/hydra-config.js'
+import { notifyOperator, operatorIds } from '../sessions/access.js'
+import { lineDiff } from '../shared/line-diff.js'
+import type { ButtonClick, ButtonDef, ChatGateway } from '../gateways/gateway.js'
+
+export const PROPOSAL_TTL_MS = 24 * 3_600_000
+/** Proposals waiting at once; one more is refused until one is decided or expires. */
+export const MAX_PENDING = 10
+export const MAX_WHY_CHARS = 300
+export const MAX_TOML_BYTES = 256 * 1024
+/** Room kept in the approval message for the line its decision adds, so the edit that adds it still fits. */
+const DECISION_ROOM = 300
+/** Each decision, one JSON line: who proposed, why, who decided, the diff, the backup. */
+export const CONFIG_CHANGES_LOG = 'config-changes.jsonl'
+
+const CLICK_RE = /^cfgprop:(approve|reject):([0-9a-f]{10})$/
+
+export type Proposal = { id: string; by: string; why: string; base: string; text: string; at: number; diff: string[] }
+const pending = new Map<string, Proposal>()
+
+/** Tests: forget every proposal. */
+export function _clearProposalsForTesting(): void { pending.clear() }
+
+/** A diff line that holds ``` would end the message's code block early: a zero-width space between the backticks keeps it inside, and looks the same. */
+const fenceSafe = (line: string) => line.replace(/```/g, '`​`​`')
+
+export function proposalMessage(p: Proposal): string {
+  return [
+    `📝 **hydra.toml change proposed** by \`${p.by}\` (\`${p.id}\`)`,
+    `Why: ${p.why}`,
+    '```diff',
+    ...p.diff.map(fenceSafe),
+    '```',
+    `Approve writes exactly this change (a backup of the file is kept first). It expires in ${PROPOSAL_TTL_MS / 3_600_000} h.`,
+  ].join('\n')
+}
+
+export type ProposeDeps = { notify(text: string, buttons: ButtonDef[]): Promise<boolean>; now: number; maxMessage: number; stateDir: string }
+const liveDeps = (): ProposeDeps => ({ notify: notifyOperator, now: Date.now(), maxMessage: gateway.maxMessageLength, stateDir: STATE_DIR })
+
+/** Checks a proposal, posts it to the operator with Approve and Reject, and keeps it until one is clicked or it expires. */
+export async function proposeConfigChange(input: { by: string; why: string; text: string }, d: ProposeDeps = liveDeps()): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  const why = input.why.trim()
+  if (!why) return { ok: false, error: '--why is required: say what the change is for; the operator reads it beside the diff' }
+  if (why.length > MAX_WHY_CHARS) return { ok: false, error: `--why is ${why.length} characters; at most ${MAX_WHY_CHARS}` }
+  if (Buffer.byteLength(input.text) > MAX_TOML_BYTES) return { ok: false, error: `the proposed file is over ${MAX_TOML_BYTES / 1024} KB` }
+  if (!operatorIds().length) return { ok: false, error: `hydra.toml names no operator address on ${PLATFORM}, so nobody could approve it` }
+  if (!hydraTomlInUse(d.stateDir)) return { ok: false, error: `${join(d.stateDir, HYDRA_CONFIG_FILE)} isn't in use on this machine; there is nothing to change` }
+  for (const [id, p] of pending) if (d.now - p.at > PROPOSAL_TTL_MS) pending.delete(id)
+  if (pending.size >= MAX_PENDING) return { ok: false, error: `${MAX_PENDING} proposals are already waiting for the operator; wait until one is decided or expires` }
+  const base = readFileSync(join(d.stateDir, HYDRA_CONFIG_FILE), 'utf8')
+  if (input.text === base) return { ok: false, error: 'the proposed file is the same as hydra.toml now; nothing to propose' }
+  const loaded = loadHydraConfig(input.text, hydraLoadEnv())
+  if (!loaded.ok) return { ok: false, error: `the proposed hydra.toml wouldn't load:\n${formatIssues(loaded.errors)}` }
+  const diff = lineDiff(base, input.text)
+  if (!diff) return { ok: false, error: 'the change is too large to show as a diff; propose it in smaller steps' }
+  const p: Proposal = { id: randomBytes(5).toString('hex'), by: input.by, why, base, text: input.text, at: d.now, diff }
+  const message = proposalMessage(p)
+  if (message.length > d.maxMessage - DECISION_ROOM) return { ok: false, error: `the change takes ${message.length} characters to show, and one approval message holds ${d.maxMessage - DECISION_ROOM}; the operator must see all of it before approving, so propose it in smaller steps` }
+  pending.set(p.id, p)
+  const buttons: ButtonDef[] = [
+    { id: `cfgprop:approve:${p.id}`, label: 'Approve', style: 'success', emoji: '✅' },
+    { id: `cfgprop:reject:${p.id}`, label: 'Reject', style: 'danger', emoji: '❌' },
+  ]
+  if (!await d.notify(message, buttons)) {
+    pending.delete(p.id)
+    return { ok: false, error: 'the proposal could not be sent to the operator; nothing is waiting' }
+  }
+  record(d.stateDir, { event: 'proposed', id: p.id, by: p.by, why, at: new Date(d.now).toISOString(), diff })
+  return { ok: true, id: p.id }
+}
+
+export type ClickDecision =
+  | { kind: 'not-ours' }
+  | { kind: 'refuse'; text: string }
+  | { kind: 'approve' | 'reject'; p: Proposal }
+
+/** What a button click means. Only an address of hydra.toml's operator, as the platform reports the clicker, decides. */
+export function decideConfigClick(customId: string, userId: string, now: number): ClickDecision {
+  const m = CLICK_RE.exec(customId)
+  if (!m) return { kind: 'not-ours' }
+  if (!operatorIds().includes(userId)) return { kind: 'refuse', text: "Not authorized: only hydra.toml's operator can approve or reject a change to it." }
+  const p = pending.get(m[2])
+  if (!p) return { kind: 'refuse', text: 'This proposal is no longer waiting: it was decided, it expired, or hydra restarted since. Ask for a fresh one.' }
+  if (now - p.at > PROPOSAL_TTL_MS) return { kind: 'refuse', text: 'This proposal expired. Ask for a fresh one.' }
+  return { kind: m[1] as 'approve' | 'reject', p }
+}
+
+/** Writes the proposed file, under hydra.toml's lock, only if the file is still the one the diff was taken from. Backs it up first. */
+export function applyProposal(p: Proposal, stateDir: string, now: number): { ok: true; backup: string } | { ok: false; error: string } {
+  return withHydraTomlLock(stateDir, () => {
+    const path = join(stateDir, HYDRA_CONFIG_FILE)
+    if (readFileSync(path, 'utf8') !== p.base) return { ok: false as const, error: 'hydra.toml changed after this was proposed, so the diff above no longer says what approving would do. Nothing was written; ask for a fresh proposal.' }
+    const loaded = loadHydraConfig(p.text, hydraLoadEnv())
+    if (!loaded.ok) return { ok: false as const, error: `it no longer loads:\n${formatIssues(loaded.errors)}` }
+    const backup = join(stateDir, `${HYDRA_CONFIG_FILE}.bak-${new Date(now).toISOString().replace(/[:.]/g, '-')}-${p.id}`)
+    copyFileSync(path, backup)
+    const changed = writeIfUnchanged(stateDir, p.base, p.text)
+    return changed ? { ok: false as const, error: changed } : { ok: true as const, backup }
+  }, error => ({ ok: false as const, error }))
+}
+
+function record(stateDir: string, entry: Record<string, unknown>): void {
+  try { appendFileSync(join(stateDir, CONFIG_CHANGES_LOG), JSON.stringify(entry) + '\n', { mode: 0o600 }) } catch (e) {
+    process.stderr.write(`daemon: config proposal: could not record ${String(entry.event)} of ${String(entry.id)}: ${(e as Error).message}\n`)
+  }
+}
+
+/** Carries out a click's decision: the first decision takes the proposal, and the message keeps its diff with the outcome below it. */
+export async function onConfigClick(click: ButtonClick, now: number, stateDir: string): Promise<void> {
+  const d = decideConfigClick(click.customId, click.userId, now)
+  if (d.kind === 'not-ours') return
+  if (d.kind === 'refuse') return click.respond(d.text)
+  pending.delete(d.p.id)
+  const who = `<@${click.userId}>`
+  const base = { id: d.p.id, by: d.p.by, why: d.p.why, decidedBy: click.userId, at: new Date(now).toISOString(), diff: d.p.diff }
+  if (d.kind === 'reject') {
+    record(stateDir, { event: 'rejected', ...base })
+    process.stderr.write(`daemon: config proposal ${d.p.id} from ${d.p.by} rejected by ${click.userId}\n`)
+    return click.clearButtons(`${click.messageContent}\n❌ Rejected by ${who}. Nothing was written.`)
+  }
+  const r = applyProposal(d.p, stateDir, now)
+  if (!r.ok) {
+    record(stateDir, { event: 'not-applied', ...base, error: r.error })
+    process.stderr.write(`daemon: config proposal ${d.p.id} from ${d.p.by} approved by ${click.userId} but not applied: ${r.error}\n`)
+    const line = `\n⚠️ Approved by ${who}, not applied: ${r.error}`
+    return click.clearButtons(click.messageContent + (line.length > DECISION_ROOM ? `${line.slice(0, DECISION_ROOM - 40)}… (in full: ${CONFIG_CHANGES_LOG})` : line))
+  }
+  reloadHydraConfig()
+  record(stateDir, { event: 'applied', ...base, backup: r.backup })
+  process.stderr.write(`daemon: config proposal ${d.p.id} from ${d.p.by} applied, approved by ${click.userId}; backup ${r.backup}\n`)
+  return click.clearButtons(`${click.messageContent}\n✅ Applied, approved by ${who}. Backup: \`${r.backup}\``)
+}
+
+export function setupConfigProposalHandler(g: ChatGateway): void {
+  g.onButtonClick(click => { void onConfigClick(click, Date.now(), STATE_DIR) })
+}

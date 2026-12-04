@@ -5,7 +5,7 @@ import { BUSY } from '../infra/append.js'
 import { chunk, safeSend } from '../infra/util.js'
 import { hearsApp } from '../config/hears.js'
 import type { GateSettings } from '../config/types.js'
-import type { InboundMessage } from '../gateways/gateway.js'
+import type { ButtonDef, InboundMessage } from '../gateways/gateway.js'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -76,14 +76,15 @@ export function ackReactionOf(): string | undefined {
   return gateSettings()?.ackReaction
 }
 
-// Resolves true only if the whole message reached someone.
-export async function notifyOperator(text: string): Promise<boolean> {
+// Resolves true only if the whole message reached someone. `buttons` go on the last part of each operator DM; a caller that sends them
+// first checks there is an operator address (app/config-proposals.ts), since the default channel, which anyone there can click in, gets none.
+export async function notifyOperator(text: string, buttons?: ButtonDef[]): Promise<boolean> {
   const parts = chunk(text, gateway.maxMessageLength, 'markdown')
   const operator = operatorIds()
   if (operator.length > 0) {
     const delivered = await Promise.all(operator.map(async userId => {
       try {
-        for (const part of parts) await gateway.sendDM(userId, part)
+        for (const [k, part] of parts.entries()) await gateway.sendDM(userId, part, k === parts.length - 1 ? buttons : undefined)
         return true
       } catch (e) {
         process.stderr.write(`daemon: operator notify DM failed: ${e}\n`)
