@@ -2,7 +2,7 @@ import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { tickVerdict, type DaemonProbe } from '../watchdog-tick.js'
+import { reachable, tickVerdict, type DaemonProbe } from '../watchdog-tick.js'
 import { checkDaemonCpu } from '../watchdog-cpu.js'
 
 const STALE = 300
@@ -46,10 +46,12 @@ describe('tickVerdict', () => {
     expect(stale).not.toContain('cpu')
   })
 
-  test('a stale heartbeat while the network is down falls through to the CPU check, which still samples', () => {
+  test('a stale heartbeat while the network is down is held (runTick bounds the hold), and the CPU check still samples', () => {
     const calls: string[] = []
-    expect(tickVerdict(probe({ heartbeatAgeS: () => 364, networkUp: () => false }, calls), STALE)).toBeNull()
+    expect(tickVerdict(probe({ heartbeatAgeS: () => 364, networkUp: () => { calls.push('network'); return false } }, calls), STALE))
+      .toEqual({ kind: 'held', restart: { kind: 'frozen', cause: 'Heartbeat stale (364s > 300s)' } })
     expect(calls).toContain('cpu')
+    expect(calls.filter(c => c === 'network')).toHaveLength(1)   // one curl a tick, however many checks ask
   })
 
   test('no heartbeat file: restart once the daemon has run past the stale threshold', () => {
@@ -61,9 +63,24 @@ describe('tickVerdict', () => {
     expect(tickVerdict(probe({ heartbeatAgeS: () => 420, tmuxAgeS: () => 1_000 }), STALE)).toEqual({ kind: 'frozen', cause: 'Heartbeat stale (420s > 300s)' })
   })
 
-  test("no heartbeat of its own while the network is down: left alone, as a stale one is (a restart during an outage is not killed again every few minutes)", () => {
-    expect(tickVerdict(probe({ heartbeatAgeS: () => 700, tmuxAgeS: () => 400, networkUp: () => false }), STALE)).toBeNull()
-    expect(tickVerdict(probe({ heartbeatAgeS: () => null, tmuxAgeS: () => 400, networkUp: () => false }), STALE)).toBeNull()
+  test('no heartbeat of its own while the network is down: held, as a stale one is', () => {
+    const held = { kind: 'held', restart: { kind: 'frozen', cause: 'No heartbeat after 400s' } } as const
+    expect(tickVerdict(probe({ heartbeatAgeS: () => 700, tmuxAgeS: () => 400, networkUp: () => false }), STALE)).toEqual(held)
+    expect(tickVerdict(probe({ heartbeatAgeS: () => null, tmuxAgeS: () => 400, networkUp: () => false }), STALE)).toEqual(held)
+  })
+
+  test('the network check counts only a connection that never reached a server as down: an HTTP error status is an answer', async () => {
+    // A server that answers every request with the status in its path, in its own process (the check blocks this one).
+    const server = Bun.spawn(['bun', '-e', "const s = Bun.serve({ port: 0, fetch: r => new Response('', { status: Number(new URL(r.url).pathname.slice(1)) }) }); console.log(s.port)"], { stdout: 'pipe' })
+    try {
+      const { value } = await server.stdout.getReader().read()
+      const port = Number(new TextDecoder().decode(value).trim())
+      for (const status of [200, 429, 503]) expect(reachable(`http://127.0.0.1:${port}/${status}`)).toBe(true)
+    } finally { server.kill('SIGKILL') }
+    // Port 9 on loopback: nothing listens, so the connection is refused (curl exit 7).
+    expect(reachable('http://127.0.0.1:9/', 2)).toBe(false)
+    // A check that fails for its own reasons (here curl refuses the scheme, exit 1) is not evidence of an outage.
+    expect(reachable('nope://127.0.0.1/', 2)).toBe(true)
   })
 })
 

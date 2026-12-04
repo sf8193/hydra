@@ -5,7 +5,7 @@ import { tmpdir } from 'os'
 import { captureFreeze, FREEZE_ALERT_TRIES, FREEZE_RECORDS_KEPT, freezeAlertText, mainThreadTopFrames, noteBeating, noteFreeze, readBootStep, type Probes } from '../watchdog-freeze.js'
 import { FROZEN_BACKOFF_AFTER, RESTART_BACKOFF_S, frozenInRow, noteRestart, restartDue } from '../watchdog-restarts.js'
 import { BOOT_STEP_FILE, WATCHDOG_ALERT_FILE } from '../../shared/constants.js'
-import { beforeRestart, byteRevivalAllowed, daemonInPane, reasonLine, runTick, tickVerdict, type RestartReason, type TickDeps } from '../watchdog-tick.js'
+import { beforeRestart, byteRevivalAllowed, daemonInPane, NETWORK_HOLD_MAX_S, reasonLine, runTick, tickVerdict, type RestartReason, type TickDeps } from '../watchdog-tick.js'
 import { markBootStep } from '../../infra/boot-step.js'
 
 // The shape of a real report: `sample` of a bun process parked in readFileSync on a FIFO with no writer (4 Dec's signature).
@@ -318,4 +318,51 @@ test('a boot loop of daemons that freeze before daemon.pid: each restart records
   expect(logged.filter(l => l.includes('at boot step "loading modules"'))).toHaveLength(restartedAtMin.length)
   expect(sent).toHaveLength(1)
   expect(existsSync(join(dir, WATCHDOG_ALERT_FILE))).toBe(false)
+})
+
+describe('a hold while the platform API does not answer is bounded', () => {
+  const setup = () => {
+    const logged: string[] = [], restarted: RestartReason[] = []
+    const d: TickDeps = { stateDir: dir, platform: 'discord', log: l => logged.push(l), send: async () => undefined, probes: probes(), paneDaemon: () => undefined }
+    const act = { compiles: async () => true, restart: async (r: RestartReason) => { restarted.push(r) } }
+    return { d, act, logged, restarted }
+  }
+  const HELD = { kind: 'held', restart: { kind: 'frozen', cause: 'No heartbeat after 400s' } } as const
+
+  test(`logged once when it starts; the restart is made anyway once it has lasted ${NETWORK_HOLD_MAX_S / 60} min, and the next hold starts afresh`, async () => {
+    const t = setup()
+    for (let s = 0; s < NETWORK_HOLD_MAX_S; s += 120) expect(await runTick(t.d, HELD, null, 10_000 + s, t.act)).toBe(false)
+    expect(t.logged).toEqual([`No heartbeat after 400s, but not restarting: the discord API did not answer. Restarting anyway if it still has not in ${NETWORK_HOLD_MAX_S / 60} min`])
+    expect(await runTick(t.d, HELD, null, 10_000 + NETWORK_HOLD_MAX_S, t.act)).toBe(true)
+    expect(t.restarted).toEqual([{ kind: 'frozen', cause: `No heartbeat after 400s; the discord API has not answered for ${NETWORK_HOLD_MAX_S / 60} min` }])
+    expect(await runTick(t.d, HELD, null, 10_000 + NETWORK_HOLD_MAX_S + 120, t.act)).toBe(false)
+    expect(t.logged.filter(l => l.includes('but not restarting'))).toHaveLength(2)
+  })
+
+  test('a tick that is not held ends the hold: the next one is logged and bounded from its own start', async () => {
+    const t = setup()
+    await runTick(t.d, HELD, null, 10_000, t.act)
+    await runTick(t.d, null, null, 10_000 + NETWORK_HOLD_MAX_S - 120, t.act)
+    expect(await runTick(t.d, HELD, null, 10_000 + NETWORK_HOLD_MAX_S, t.act)).toBe(false)
+    expect(t.logged.filter(l => l.includes('but not restarting'))).toHaveLength(2)
+    expect(t.restarted).toEqual([])
+  })
+
+  // The re-review's case: a daemon frozen at boot, then a network check that fails from the sixth tick on. Unbounded, it held for
+  // the rest of the run with no restart and no log line.
+  test('a boot loop whose network check starts failing keeps being restarted, at most every hold apart, and says why', async () => {
+    const T0 = 1_800_000_000, beatAt = T0 - 400
+    const logged: string[] = [], restartedAt: number[] = []
+    let started = T0 - 600
+    const d: TickDeps = { stateDir: dir, platform: 'discord', log: l => logged.push(l), send: async () => undefined, probes: probes(), paneDaemon: () => undefined }
+    for (let i = 0; i < 60; i++) {
+      const now = T0 + i * 120
+      const v = tickVerdict({ tmuxExists: () => true, heartbeatAgeS: () => now - beatAt, tmuxAgeS: () => now - started, networkUp: () => i < 6, cpu: () => null }, 300)
+      await runTick(d, v, beatAt, now, { compiles: async () => true, restart: async r => { noteRestart(dir, now, reasonLine(r), '/log', beatAt, r.kind); restartedAt.push(now); started = now } })
+    }
+    // Two restarts while the check answers; from minute 12 it fails, and each hold (the new daemon's 6 min of grace, then 30 min)
+    // ends in a restart. Each hold is logged once.
+    expect(restartedAt.map(t => (t - T0) / 60)).toEqual([0, 6, 42, 78, 114])
+    expect(logged.filter(l => l.includes('but not restarting: the discord API did not answer'))).toHaveLength(3)
+  })
 })

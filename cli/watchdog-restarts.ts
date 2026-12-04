@@ -76,8 +76,9 @@ export function noteRestart(stateDir: string, now: number, reason: string, logFi
   const log = readLog(stateDir)
   const restarts = [...log.restarts.filter(r => now - r.at < RESTART_ALERT_WINDOW_S), { at: now, reason }]
   const alerted = log.alertedAt !== undefined && log.alertedAt >= restarts[0].at
-  // A frozen daemon's operator was told of the episode already (watchdog-freeze.ts noteFreeze, before this restart): no second message.
-  const alert = restarts.length >= RESTART_ALERT_COUNT && !alerted && !(kind === 'frozen' && freezeTold(stateDir)) ? formatRestartAlert(restarts, logFile) : null
+  // The operator was told of the freeze episode this restart is part of (watchdog-freeze.ts noteFreeze), whatever this restart's
+  // kind (a told freeze can go on as a daemon that dies or spins): they hear of the episode once, and once when it ends.
+  const alert = restarts.length >= RESTART_ALERT_COUNT && !alerted && !freezeTold(stateDir) ? formatRestartAlert(restarts, logFile) : null
   const alertedAt = alert ? now : log.alertedAt
   const next: Log = { restarts, ...(alertedAt !== undefined && { alertedAt }), ...(frozen && { frozenInRow: frozen }) }
   try {

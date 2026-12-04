@@ -1,7 +1,8 @@
 // The watchdog's tick, as decisions: why the daemon is restarted, and what is done before a restart of a frozen or spinning daemon
 // (its record taken, the operator told once, the restart held back once restarts keep freezing). cli/lifecycle.ts acts on them.
-import { execFileSync } from 'child_process'
+import { execFileSync, spawnSync } from 'child_process'
 import { existsSync, readFileSync, statSync, unlinkSync } from 'fs'
+import { atomicWriteFileSync } from '../infra/atomic-write.js'
 import { basename, join } from 'path'
 import { tmuxPanePid } from './helpers.js'
 import { BOOT_STEP_FILE, SPIN_CPU_PERCENT } from '../shared/constants.js'
@@ -23,8 +24,11 @@ export type RestartReason = { kind: RestartKind; cause: string }
 /** The watchdog log's line for a restart: the cause, then what the watchdog does about it. */
 export const reasonLine = (r: RestartReason): string => `${r.cause}, ${r.kind === 'missing' ? 'starting' : 'restarting daemon'}`
 
-/** What the watchdog makes of the daemon this tick: a restart and why, `beating` (its heartbeat is fresh), or null (neither: booting, or the network is down). */
-export type Verdict = RestartReason | { kind: 'beating' } | null
+/**
+ * What the watchdog makes of the daemon this tick: a restart and why; `held`, the restart it would make but for the platform's
+ * API not answering (runTick bounds the hold); `beating` (its heartbeat is fresh); or null (neither: it is still booting).
+ */
+export type Verdict = RestartReason | { kind: 'held'; restart: RestartReason } | { kind: 'beating' } | null
 
 /**
  * The tick's verdict on the daemon. Checks run in order and stop at the first restart, so the CPU sample is taken only when
@@ -37,28 +41,58 @@ export function tickVerdict(p: DaemonProbe, staleSeconds: number): Verdict {
   // A heartbeat older than the daemon's tmux session is the daemon's before it: this one has not beaten yet (it does once its
   // gateway connects), so it gets the same grace as one that never has.
   const heartbeat = beat !== null && age !== null && beat > age ? null : beat
-  // Neither while the platform's API is down: a daemon that cannot connect cannot beat, and a restart would not help.
-  if (heartbeat === null) {
-    if (age !== null && age > staleSeconds && p.networkUp()) return { kind: 'frozen', cause: `No heartbeat after ${age}s` }
-  } else if (heartbeat > staleSeconds && p.networkUp()) {
-    return { kind: 'frozen', cause: `Heartbeat stale (${heartbeat}s > ${staleSeconds}s)` }
-  }
+  const stopped: RestartReason | undefined = heartbeat === null
+    ? (age !== null && age > staleSeconds ? { kind: 'frozen', cause: `No heartbeat after ${age}s` } : undefined)
+    : (heartbeat > staleSeconds ? { kind: 'frozen', cause: `Heartbeat stale (${heartbeat}s > ${staleSeconds}s)` } : undefined)
+  let online: boolean | undefined
+  const up = () => online ??= p.networkUp()
+  if (stopped && up()) return stopped
   const pinned = p.cpu()
-  if (pinned && p.networkUp()) return { kind: 'spinning', cause: `Daemon CPU pinned (${pinned.pct}% >= ${SPIN_CPU_PERCENT}% for ${pinned.samples} ticks)` }
+  if (pinned && up()) return { kind: 'spinning', cause: `Daemon CPU pinned (${pinned.pct}% >= ${SPIN_CPU_PERCENT}% for ${pinned.samples} ticks)` }
+  // Not beating while the platform's API does not answer: a daemon that cannot connect cannot beat, so a restart may not help.
+  if (stopped) return { kind: 'held', restart: stopped }
   return heartbeat !== null && heartbeat <= staleSeconds ? { kind: 'beating' } : null
 }
 
-/** The platform's API answers. While it doesn't, a stale heartbeat or a busy reconnecting daemon is the network's doing, and a restart wouldn't help. */
-export function networkUp(platform: string): boolean {
-  const healthUrl = platform === 'slack'
-    ? 'https://slack.com/api/api.test'
-    : 'https://discord.com/api/v10/gateway'
-  try {
-    execFileSync('curl', ['-sS', '--max-time', '5', healthUrl], { stdio: 'pipe', env: process.env as Record<string, string> })
-    return true
-  } catch {
-    return false
+/**
+ * curl's exit codes for a request that reached no server: the host did not resolve (6), the connection failed (7), or it timed
+ * out (28). Only these count as the network being down. Any HTTP answer is up, an error status included (a 429 or a 5xx: the
+ * API answered), and so is any other failure of the check itself (TLS, a proxy): it is not evidence of an outage.
+ */
+const NO_CONNECTION = new Set([6, 7, 28])
+
+/** Whether `url` can be reached: false only for a connection failure (NO_CONNECTION). */
+export function reachable(url: string, timeoutS = 5): boolean {
+  const r = spawnSync('curl', ['-sS', '-o', '/dev/null', '--max-time', String(timeoutS), url], { stdio: 'pipe', timeout: (timeoutS + 5) * 1000, killSignal: 'SIGKILL', env: process.env as Record<string, string> })
+  return !NO_CONNECTION.has(r.status ?? 0)
+}
+
+/** The platform's API answers. While it doesn't, a stale heartbeat or a busy reconnecting daemon is the network's doing, and a restart may not help. */
+export const networkUp = (platform: string): boolean =>
+  reachable(platform === 'slack' ? 'https://slack.com/api/api.test' : 'https://discord.com/api/v10/gateway')
+
+const HOLD_FILE = 'network-hold.json'
+/**
+ * The longest the watchdog leaves a daemon that is not beating alone because the API does not answer: the longest back-off.
+ * The network check can be wrong (the watchdog's environment is not the daemon's), and a daemon frozen at boot would stay down
+ * and unreported for as long as it is.
+ */
+export const NETWORK_HOLD_MAX_S = RESTART_BACKOFF_S.at(-1)!
+
+/**
+ * A held verdict: how long the hold has lasted, opening it (and logging it, once per hold) on its first tick. Returns the restart
+ * once the hold has passed NETWORK_HOLD_MAX_S, with the hold in its cause; undefined while it holds.
+ */
+function pastHold(d: TickDeps, restart: RestartReason, nowS: number): RestartReason | undefined {
+  let since: number | undefined
+  try { since = (JSON.parse(readFileSync(join(d.stateDir, HOLD_FILE), 'utf8')) as { since: number }).since } catch {}
+  if (since === undefined) {
+    since = nowS
+    try { atomicWriteFileSync(join(d.stateDir, HOLD_FILE), JSON.stringify({ since }) + '\n') } catch {}
+    d.log(`${restart.cause}, but not restarting: the ${d.platform} API did not answer. Restarting anyway if it still has not in ${NETWORK_HOLD_MAX_S / 60} min`)
   }
+  if (nowS - since < NETWORK_HOLD_MAX_S) return undefined
+  return { ...restart, cause: `${restart.cause}; the ${d.platform} API has not answered for ${Math.round((nowS - since) / 60)} min` }
 }
 
 /** When the daemon last wrote its heartbeat, in epoch seconds; null when it never has. */
@@ -165,18 +199,24 @@ export type TickActions = { compiles(): Promise<boolean>; restart(reason: Restar
  * taken or sent: a build that will not compile is never restarted, so a record and a message each tick would only repeat.
  * Returns whether the daemon was restarted.
  */
-export async function runTick(d: TickDeps, v: Verdict, beatAt: number | null, nowS: number, act: TickActions): Promise<boolean> {
-  if (v === null) return false
-  if (v.kind === 'beating') { await whileBeating(d, nowS); return false }
+export async function runTick(d: TickDeps, verdict: Verdict, beatAt: number | null, nowS: number, act: TickActions): Promise<boolean> {
+  if (verdict?.kind !== 'held') try { unlinkSync(join(d.stateDir, HOLD_FILE)) } catch {}
+  if (verdict === null) return false
+  if (verdict.kind === 'beating') { await whileBeating(d, nowS); return false }
+  const v = verdict.kind === 'held' ? pastHold(d, verdict.restart, nowS) : verdict
+  if (!v) return false
   d.log(reasonLine(v))
   if (!await act.compiles()) { d.log('COMPILE FAILED — refusing to restart daemon'); return false }
   if (!await beforeRestart(d, v, beatAt, nowS)) return false
   // The daemon being replaced is done with: its pid and boot step go, so a new one that freezes before writing its own is
-  // reported as having none, not as the one before it.
-  for (const f of ['daemon.pid', BOOT_STEP_FILE]) try { unlinkSync(join(d.stateDir, f)) } catch {}
+  // reported as having none, not as the one before it. A hold ends with the restart: the next is bounded afresh.
+  for (const f of ['daemon.pid', BOOT_STEP_FILE, HOLD_FILE]) try { unlinkSync(join(d.stateDir, f)) } catch {}
   await act.restart(v)
   return true
 }
 
-/** Whether this tick may start the bot session: not while the daemon is being restarted, or held back from one (no socket to start it against). */
-export const byteRevivalAllowed = (v: Verdict): boolean => v === null || v.kind === 'beating'
+/**
+ * Whether this tick may start the bot session: not while the daemon is being restarted, or held back from one by the back-off
+ * (no socket to start it against). A hold for the network leaves it as before; lifecycle.ts also skips a tick that restarted.
+ */
+export const byteRevivalAllowed = (v: Verdict): boolean => v === null || v.kind === 'beating' || v.kind === 'held'

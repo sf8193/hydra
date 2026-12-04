@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
-import { noteFreeze } from '../watchdog-freeze.js'
+import { noteBeating, noteFreeze } from '../watchdog-freeze.js'
 import { mkdtempSync, rmSync, readFileSync, existsSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
@@ -14,12 +14,14 @@ describe('noteRestart', () => {
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'watchdog-restarts-')) })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-  test('restarts of a frozen daemon whose operator was told of the freeze leave no crash-loop alert; a spinning one still does', async () => {
+  test('restarts within a freeze episode the operator was told of leave no crash-loop alert, whatever their kind; once it closes, they do', async () => {
     await noteFreeze(dir, 900, 'froze', async () => undefined, () => {})
     expect(note(1_000)).toBeNull()
-    expect(note(1_400)).toBeNull()
-    expect(note(1_800)).toBeNull()
+    // The told freeze goes on as a daemon that dies, then spins: still the same episode, still one message.
+    expect(noteRestart(dir, 1_400, 'Daemon tmux session missing, starting', '~/hydra-watchdog.log', null, 'missing')).toBeNull()
+    expect(noteRestart(dir, 1_800, 'Daemon CPU pinned, restarting daemon', '~/hydra-watchdog.log', null, 'spinning')).toBeNull()
     expect(existsSync(alertFile())).toBe(false)
+    await noteBeating(dir, 1_900, () => 'back', async () => undefined, () => {})
     expect(noteRestart(dir, 2_000, 'Daemon CPU pinned, restarting daemon', '~/hydra-watchdog.log', null, 'spinning')).not.toBeNull()
   })
 

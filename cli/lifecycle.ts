@@ -394,7 +394,7 @@ export async function lifecycleWatchdog(platform: string): Promise<void> {
     networkUp: () => networkUp(platform),
     cpu: () => checkDaemonCpu(cfg.stateDir, now, msg => appendLog(cfg.watchdogLog, msg)),
   }, staleSeconds)
-  const reason = verdict?.kind === 'beating' ? null : verdict
+  const reason = verdict?.kind === 'beating' ? null : verdict?.kind === 'held' ? verdict.restart : verdict
   // A daemon that would refuse to start isn't restarted into a loop: the reason is logged once, and kept where
   // `hydra health` reads it, until the state dir is fixed.
   const refused = reason ? bootRefusal(cfg.stateDir) : undefined
@@ -408,13 +408,13 @@ export async function lifecycleWatchdog(platform: string): Promise<void> {
     return
   }
   const tick = { stateDir: cfg.stateDir, platform, log: (m: string) => appendLog(cfg.watchdogLog, m), send: (t: string) => alertOperator(cfg.stateDir, platform, t), probes: systemProbes(cfg.stateDir), paneDaemon: paneDaemon(cfg.daemonTmux) }
-  await runTick(tick, verdict, beatAt, now, {
+  const restarted = await runTick(tick, verdict, beatAt, now, {
     compiles: async () => (await compileCheck(cfg.hydraDir)).ok,
     restart: r => restartDaemonForWatchdog(cfg, { reason: r, now, beatAt }),
   })
 
   // Not while the daemon is restarted or held back from a restart: its socket isn't there. The next tick (120 s) revives the byte.
-  if (byteRevivalAllowed(verdict) && !tmuxExists(cfg.byteTmux) && tmuxExists(cfg.daemonTmux)) {
+  if (!restarted && byteRevivalAllowed(verdict) && !tmuxExists(cfg.byteTmux) && tmuxExists(cfg.daemonTmux)) {
     appendLog(cfg.watchdogLog, `Bot session '${cfg.byteTmux}' missing (daemon alive), reviving`)
     await startByte(cfg)
   }
