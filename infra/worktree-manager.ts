@@ -213,6 +213,28 @@ export async function reattachWorktree(repoDir: string, worktreePath: string, br
 // Destroy
 // ---------------------------------------------------------------------------
 
+// A hook stops and removes a docker database stack, which takes seconds; destroyWorktree holds the
+// repo lock meanwhile, so this bounds how long one kill can stall other spawns on the same repo.
+const CLEANUP_HOOK_TIMEOUT_MS = 60_000
+
+/**
+ * Run the repo's own `bin/dev/on-worktree-remove.sh` (drops the worktree's databases, removes its
+ * docker stack) if it has one. No argument: the script names the worktree from its own directory,
+ * which is what the repo's Makefile uses too; the branch name is not that name.
+ * A failing hook is logged and the removal goes on. A scratch worktree is cleaned before it is
+ * removed, so a hook that dirties the tree gets it kept and cleaned again on the next kill.
+ */
+async function runCleanupHook(worktreePath: string): Promise<void> {
+  const script = `${worktreePath}/bin/dev/on-worktree-remove.sh`
+  if (!existsSync(script)) return
+  try {
+    await execAsync(script, [], { timeout: CLEANUP_HOOK_TIMEOUT_MS })
+    process.stderr.write(`daemon: worktree: ran cleanup hook for ${worktreePath}\n`)
+  } catch (err) {
+    process.stderr.write(`daemon: worktree: cleanup hook failed for ${worktreePath}, removing it anyway: ${err instanceof Error ? err.message : err}\n`)
+  }
+}
+
 /**
  * Destroy a worktree: run cleanup hook, remove worktree, prune, delete branch.
  * Best-effort — logs failures but doesn't throw. Safe to call if already gone.
@@ -235,16 +257,7 @@ export async function destroyWorktree(repoDir: string, worktreePath: string, bra
       return null
     }
 
-    // Run cleanup hook if present
-    const cleanupScript = `${worktreePath}/bin/dev/on-worktree-remove.sh`
-    if (existsSync(cleanupScript)) {
-      try {
-        await execAsync(cleanupScript, [branch.split('/').pop() ?? branch], { timeout: 10_000 })
-        process.stderr.write(`daemon: worktree: ran cleanup hook for ${worktreePath}\n`)
-      } catch (err) {
-        process.stderr.write(`daemon: worktree: cleanup hook failed: ${err instanceof Error ? err.message : err}\n`)
-      }
-    }
+    await runCleanupHook(worktreePath)
 
     // Remove worktree
     try {
@@ -380,6 +393,7 @@ export async function cleanScratchWorktrees(dirs: string[], force?: boolean): Pr
       if (risk) { if (existsSync(wt)) kept.push({ path: wt, reason: risk }); continue } // gone meanwhile: another kill got it
       const commonDir = (await execAsync('git', ['-C', wt, 'rev-parse', '--git-common-dir'], { timeout: 10_000 })).stdout.trim()
       const repo = dirname(resolve(wt, commonDir))
+      await runCleanupHook(wt)
       await withRepoLock(repo, () => execAsync('git', ['-C', repo, 'worktree', 'remove', ...(force ? ['--force'] : []), wt], { timeout: 10_000 }))
       removed.push(wt)
     } catch (err) {
