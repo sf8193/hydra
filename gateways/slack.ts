@@ -14,7 +14,7 @@ import { SocketSupervisor, type SocketEmitter } from '../infra/socket-supervisor
 import { ThrottledQueue } from '../throttled-queue.js'
 import { APP_BUTTON_ACTION, HOME_STATUS_ACTION_PREFIX, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
 import { buildSocketApp, messageBody, parseAuth, unfurlFields, uploadFile } from '../shared/slack-client.js'
-import { slackButtonMessage, slackUnescape } from './slack-buttons.js'
+import { slackButtonMessage, slackMessageEdited, slackUnescape } from './slack-buttons.js'
 import { parseHomeStatusClick } from '../infra/home-status.js'
 import { linkPreviewsOff } from '../shared/link-previews.js'
 import { gatewayProfile } from '../shared/gateways/index.js'
@@ -319,7 +319,7 @@ export class SlackGateway implements ChatGateway {
     })
 
     // Button actions the app sent (every one but the Home tab's); its handlers each take their own ids (app/button-clicks.ts).
-    this.app.action(APP_BUTTON_ACTION, async ({ action, body, ack, respond }) => {
+    this.app.action(APP_BUTTON_ACTION, async ({ action, body, ack, respond, client }) => {
       this.touchHeartbeat()
       await ack()
       if (!this.buttonClickHandler) return
@@ -327,12 +327,12 @@ export class SlackGateway implements ChatGateway {
 
       const actionId = 'action_id' in action ? String(action.action_id) : ''
       const userId = body.user.id
-      const messageText = slackUnescape(body.message?.text ?? '')
 
       this.buttonClickHandler({
         userId,
         customId: actionId,
-        messageContent: messageText,
+        messageContent: slackUnescape(body.message?.text ?? ''),
+        edited: () => slackMessageEdited(body, client),
         respond: async (text, buttons) => {
           if (buttons) await respond({ ...slackButtonMessage(text, buttons), replace_original: true } as Parameters<typeof respond>[0])
           else await respond({ text, replace_original: false })

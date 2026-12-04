@@ -42,7 +42,7 @@ export const CONFIG_CHANGES_LOG = 'config-changes.jsonl'
 const CLICK_RE = /^cfgprop:(approve|reject):([0-9a-f]{10})$/
 
 /** `thread`: the proposing session's thread, told the outcome; absent for a caller with no session token. */
-export type Proposal = { id: string; by: string; thread?: string; why: string; base: string; text: string; at: number; diff: string[]; summary: ChangeSummary; shown?: string }
+export type Proposal = { id: string; by: string; thread?: string; why: string; base: string; text: string; at: number; diff: string[]; summary: ChangeSummary }
 const pending = new Map<string, Proposal>()
 
 /** Tests: forget every proposal. */
@@ -120,7 +120,6 @@ export async function proposeConfigChange(input: { by: string; thread?: string; 
   const summary = summarizeChange(now, loaded, summaryFiles(d.stateDir))
   const p: Proposal = { id: randomBytes(5).toString('hex'), by: input.by, ...(input.thread && { thread: input.thread }), why, base, text: input.text, at: d.now, diff, summary }
   const message = proposalMessage(p)
-  p.shown = message
   if (message.length > d.maxMessage - DECISION_ROOM) return { ok: false, error: `the change takes ${message.length} characters to show, and one approval message holds ${d.maxMessage - DECISION_ROOM}; the operator must see all of it before approving, so propose it in smaller steps` }
   pending.set(p.id, p)
   const buttons: ButtonDef[] = [
@@ -141,19 +140,13 @@ export type ClickDecision =
   | { kind: 'approve' | 'reject'; p: Proposal }
 
 /** What a button click means. Only an address of hydra.toml's operator, as the platform reports the clicker, decides. */
-/** A message as a platform hands it back: line ends and trailing space may differ from what was posted, and nothing else may. */
-const norm = (t: string) => t.replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').trim()
-
-export function decideConfigClick(customId: string, userId: string, now: number, messageContent: string): ClickDecision {
+export function decideConfigClick(customId: string, userId: string, now: number): ClickDecision {
   const m = CLICK_RE.exec(customId)
   if (!m) return { kind: 'not-ours' }
   if (!operatorIds().includes(userId)) return { kind: 'refuse', text: "Not authorized: only hydra.toml's operator can approve or reject a change to it." }
   const p = pending.get(m[2])
   if (!p) return { kind: 'refuse', text: 'This proposal is no longer waiting: it was decided, it expired, or hydra restarted since. Ask for a fresh one.' }
   if (now - p.at > PROPOSAL_TTL_MS) return { kind: 'refuse', text: 'This proposal expired. Ask for a fresh one.' }
-  // The message an approve is clicked under must still be the one hydra posted: an edit to it (a bridge edit keeps the buttons)
-  // would have the operator approve words that are not the change.
-  if (m[1] === 'approve' && p.shown !== undefined && norm(messageContent) !== norm(p.shown)) return { kind: 'refuse', text: "This message is not the one hydra posted for this proposal: it was edited since. Nothing was written; reject it, or ask for a fresh proposal." }
   return { kind: m[1] as 'approve' | 'reject', p }
 }
 
@@ -199,9 +192,15 @@ async function onMessage(id: string, edit: () => Promise<void>): Promise<void> {
 
 /** Carries out a click's decision: the first decision takes the proposal, and the message keeps its diff with the outcome below it. */
 export async function onConfigClick(click: ButtonClick, now: number, stateDir: string, tell: TellProposer): Promise<void> {
-  const d = decideConfigClick(click.customId, click.userId, now, click.messageContent)
+  // hydra posts a proposal once and edits it only to say how it ended, so a message edited before that is not the one the operator
+  // should approve under (a bridge edit keeps its buttons). Asked before the decision: nothing may await between it and the write.
+  const edited = /^cfgprop:approve:/.test(click.customId) ? await (click.edited?.() ?? Promise.resolve(undefined)).catch(() => undefined) : false
+  const d = decideConfigClick(click.customId, click.userId, now)
   if (d.kind === 'not-ours') return
   if (d.kind === 'refuse') return onMessage(click.customId, () => click.respond(d.text))
+  if (d.kind === 'approve' && edited !== false) return onMessage(d.p.id, () => click.respond(edited
+    ? 'This message was edited after hydra posted it, so it may not show the change Approve would write. Nothing was written; reject it, or ask for a fresh proposal.'
+    : "hydra can't tell whether this message was edited after it was posted, so it can't be sure it shows the change Approve would write. Nothing was written; reject it, or ask for a fresh proposal."))
   const who = `<@${click.userId}>`
   const base = { id: d.p.id, by: d.p.by, why: d.p.why, decidedBy: click.userId, at: new Date(now).toISOString(), diff: d.p.diff }
   if (d.kind === 'reject') {

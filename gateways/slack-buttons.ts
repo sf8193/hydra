@@ -6,6 +6,25 @@
 
 import type { ButtonDef } from './gateway.js'
 
+/** What a button click's payload says of the message it was on (Slack's `block_actions` body). */
+export type SlackClickBody = { message?: { ts?: string; edited?: unknown }; container?: { channel_id?: string; message_ts?: string }; channel?: { id?: string } }
+/** Reads one message: what `conversations.replies` gives for its ts (the message itself first). */
+export type SlackReader = { conversations: { replies(args: { channel: string; ts: string; limit: number }): Promise<{ messages?: Array<{ ts?: string; edited?: unknown }> }> } }
+
+/**
+ * Whether the message a button was on was edited after it was posted. Slack marks an edited message with `edited` (who, when): the
+ * click's payload carries the message when it can, and otherwise it is read once by its ts. Undefined when neither says.
+ */
+export async function slackMessageEdited(body: SlackClickBody, client: SlackReader): Promise<boolean | undefined> {
+  if (body.message) return body.message.edited !== undefined
+  const channel = body.container?.channel_id ?? body.channel?.id, ts = body.container?.message_ts
+  if (!channel || !ts) return undefined
+  try {
+    const m = (await client.conversations.replies({ channel, ts, limit: 1 })).messages?.find(x => x.ts === ts)
+    return m ? m.edited !== undefined : undefined
+  } catch { return undefined }
+}
+
 /** Slack's limit on one section's text, and the size each preformatted block is cut to. */
 export const SLACK_SECTION_MAX = 3000
 

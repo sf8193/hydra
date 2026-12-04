@@ -92,6 +92,11 @@ export type ButtonClick = {
   userId: string
   customId: string
   messageContent: string
+  /**
+   * Whether the message the button is on was edited after it was posted: true, false, or undefined when the platform can't say.
+   * Absent: this gateway can't tell. A feature whose message is never edited until it is decided reads any edit as tampering.
+   */
+  edited?: () => Promise<boolean | undefined>
   respond: (text: string, buttons?: ButtonDef[]) => Promise<void>
   clearButtons: (text: string) => Promise<void>
 }

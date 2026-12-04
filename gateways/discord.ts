@@ -773,13 +773,13 @@ export class DiscordGateway implements ChatGateway {
   private handleInteraction(interaction: import('discord.js').Interaction): void {
     if (!interaction.isButton()) return
     if (!this.buttonClickHandler) return
-
     // The message a button click edits or answers is in the same place as the message it was on: the same previews rule.
     const ids = this.previewIds({ id: interaction.channelId ?? '', isThread: () => !!interaction.channel?.isThread?.(), parentId: (interaction.channel as { parentId?: string | null } | null)?.parentId, isDMBased: () => !!interaction.channel?.isDMBased?.() })
     this.buttonClickHandler({
       userId: interaction.user.id,
       customId: interaction.customId,
       messageContent: interaction.message.content,
+      edited: async () => interaction.message.editedTimestamp !== null,
       respond: async (text, buttons) => {
         if (buttons) {
           const row = new ActionRowBuilder<ButtonBuilder>().addComponents(

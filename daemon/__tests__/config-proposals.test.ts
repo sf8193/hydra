@@ -13,6 +13,8 @@ import { registry, type SessionInfo } from '../../sessions/registry.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { sessionTokenHash } from '../../sessions/cli-caller.js'
 import { withFakeTmux } from './fake-tmux.js'
+import { DiscordGateway } from '../../gateways/discord.js'
+import { slackMessageEdited } from '../../gateways/slack-buttons.js'
 
 // The suite runs as the discord platform. Two addresses on the operator, as Dan's and Tania's are; 300 is someone else.
 const BASE = '# mine\noperator = "op"\n[people.op]\naddresses = ["discord:100", "discord:200"]\n'
@@ -25,7 +27,7 @@ const tell = async (thread: string, text: string) => { told.push([thread, text])
 const deps = (over: Partial<ProposeDeps> = {}): ProposeDeps => ({ notify: async (text, buttons) => { posts.push({ text, buttons }); return true }, now: NOW, maxMessage: 2000, stateDir: STATE_DIR, ...over })
 const click = (userId: string, customId: string) => {
   const out = { responded: [] as string[], cleared: [] as string[] }
-  const c: ButtonClick = { userId, customId, messageContent: posts.at(-1)?.text ?? '', respond: async t => { out.responded.push(t) }, clearButtons: async t => { out.cleared.push(t) } }
+  const c: ButtonClick = { userId, customId, messageContent: posts.at(-1)?.text ?? '', edited: async () => false, respond: async t => { out.responded.push(t) }, clearButtons: async t => { out.cleared.push(t) } }
   return { c, out }
 }
 const approve = (id: string) => `cfgprop:approve:${id}`
@@ -331,16 +333,81 @@ test('C1 control characters (U+0085 next line, U+009B control sequence) are writ
   expect(text).toContain('⚠️ The lines above hold characters that do not show')
 })
 
-test('an approve under a message that is no longer the one hydra posted is refused, and nothing is written', async () => {
-  const id = await propose()
-  const { c, out } = click('100', approve(id))
-  c.messageContent = posts[0].text.replace('+[people.guest]', '+# only a comment')
-  await onConfigClick(c, NOW, STATE_DIR, tell)
-  expect(out.responded[0]).toStartWith('This message is not the one hydra posted for this proposal')
-  expect(toml()).toBe(BASE)
-  // The message as posted (a platform may add a trailing newline) still approves.
-  const ok = click('100', approve(id))
-  ok.c.messageContent = posts[0].text + '\n'
-  await onConfigClick(ok.c, NOW, STATE_DIR, tell)
-  expect(toml()).toBe(WITH_GUEST)
+describe('an approve under a message edited after hydra posted it', () => {
+  const clickOn = async (edited: ButtonClick['edited']) => {
+    const id = await propose()
+    const { c, out } = click('100', approve(id))
+    if (edited) c.edited = edited; else delete c.edited
+    await onConfigClick(c, NOW, STATE_DIR, tell)
+    return out
+  }
+
+  test('is refused, and nothing is written', async () => {
+    const out = await clickOn(async () => true)
+    expect(out.responded[0]).toStartWith('This message was edited after hydra posted it')
+    expect(toml()).toBe(BASE)
+  })
+
+  test("is refused when the gateway can't tell, or the platform can't say", async () => {
+    expect((await clickOn(undefined)).responded[0]).toStartWith("hydra can't tell whether this message was edited")
+    _clearProposalsForTesting(); posts.length = 0
+    expect((await clickOn(async () => undefined)).responded[0]).toStartWith("hydra can't tell whether this message was edited")
+    expect(toml()).toBe(BASE)
+  })
+
+  test('not edited: applied; a reject needs no answer about edits', async () => {
+    expect((await clickOn(async () => false)).cleared[0]).toContain('✅ Applied')
+    expect(toml()).toBe(WITH_GUEST)
+    writeFileSync(hydraConfigPath(), BASE); _clearProposalsForTesting(); posts.length = 0
+    const id = await propose()
+    const { c, out } = click('100', reject(id)); delete c.edited
+    await onConfigClick(c, NOW, STATE_DIR, tell)
+    expect(out.cleared[0]).toContain('❌ Rejected')
+  })
+})
+
+describe("through each gateway's own click: an edited proposal message is refused, an unedited one applied", () => {
+  /** A Discord button interaction on the proposal's DM, as discord.js hands it to the gateway. */
+  const discordClick = (customId: string, text: string, editedTimestamp: number | null) => {
+    const g = new DiscordGateway()
+    let got: ButtonClick | undefined
+    g.onButtonClick(c => { got = c })
+    const said: string[] = []
+    ;(g as any).handleInteraction({
+      isButton: () => true, channelId: 'D1', channel: { isThread: () => false, isDMBased: () => true, parentId: null },
+      user: { id: '100' }, customId, message: { content: text, editedTimestamp },
+      update: async (p: { content: string }) => { said.push(p.content) }, reply: async (p: { content: string }) => { said.push(p.content) },
+    })
+    ;(g as any).client.destroy()
+    return { click: got!, said }
+  }
+
+  test('Discord: edited → refused; not edited → applied', async () => {
+    const id = await propose()
+    const edited = discordClick(approve(id), posts[0].text, 1_800_000_000_000)
+    await onConfigClick(edited.click, NOW, STATE_DIR, tell)
+    expect(edited.said[0]).toStartWith('This message was edited after hydra posted it')
+    expect(toml()).toBe(BASE)
+    const plain = discordClick(approve(id), posts[0].text, null)
+    await onConfigClick(plain.click, NOW, STATE_DIR, tell)
+    expect(plain.said[0]).toContain('✅ Applied')
+    expect(toml()).toBe(WITH_GUEST)
+  })
+
+  test("Slack: a payload whose message is marked edited → refused; one without the mark → applied; none in the payload is read by its ts", async () => {
+    const reader = (edited: boolean) => ({ conversations: { replies: async (a: { ts: string }) => ({ messages: [{ ts: a.ts, ...(edited ? { edited: { user: 'U1', ts: '2' } } : {}) }] }) } })
+    const id = await propose()
+    const slackClick = (body: Parameters<typeof slackMessageEdited>[0], edited = false) => { const k = click('100', approve(id)); k.c.edited = () => slackMessageEdited(body, reader(edited)); return k }
+    const marked = slackClick({ message: { ts: '1.0', edited: { user: 'U9', ts: '1.5' } } })
+    await onConfigClick(marked.c, NOW, STATE_DIR, tell)
+    expect(marked.out.responded[0]).toStartWith('This message was edited after hydra posted it')
+    const readBack = slackClick({ container: { channel_id: 'D1', message_ts: '1.0' } }, true)
+    await onConfigClick(readBack.c, NOW, STATE_DIR, tell)
+    expect(readBack.out.responded[0]).toStartWith('This message was edited after hydra posted it')
+    expect(toml()).toBe(BASE)
+    const plain = slackClick({ message: { ts: '1.0' } })
+    await onConfigClick(plain.c, NOW, STATE_DIR, tell)
+    expect(plain.out.cleared[0]).toContain('✅ Applied')
+    expect(toml()).toBe(WITH_GUEST)
+  })
 })
