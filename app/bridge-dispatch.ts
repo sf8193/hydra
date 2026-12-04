@@ -36,8 +36,9 @@ import { currentArgNames, parseToolCall } from '../shared/tool-args.js'
 import { onRunExtend } from './protocol-runner.js'
 import { ASK_PREDECESSOR_TIMEOUT_MS, engineOfModel, normalizeReviewRounds } from '../shared/constants.js'
 import { ENGINE_PROFILES, type EngineName } from '../shared/engines/index.js'
-import { isRestrictedSession, isToolAllowed, validatedMeta, isWriteConfinedSession, predecessorAsker, refusalText } from '../sessions/tool-surface.js'
+import { isRestrictedSession, isToolAllowed, isWriteConfinedSession, predecessorAsker, refusalText } from '../sessions/tool-surface.js'
 import { deliveryRefusal } from './restricted.js'
+import { operatorRelayFor, relayBlock } from './operator-relay.js'
 import { parseRateLimits, reportUsage } from './usage-alerts.js'
 import { markYourTurn } from '../infra/home-status.js'
 import { assertPostable } from './postable.js'
@@ -782,6 +783,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         // A session that cannot take a message (orphaned or dead) is refused here too, before the text lands in its thread.
         const can = deliverable(occupancy(targetSession))
         if (!can.ok) throw new Error(`send_to_thread failed: nothing was posted or sent. ${targetSession.tmuxName} is ${can.reason}`)
+        const relay = await operatorRelayFor(call.args.operator_message, caller, { private: isPrivate, restricted: isRestrictedSession(targetSession.sessionId) })
         // Private delivery: child → its own parent only, straight to the parent's
         // session. Never touches the gateway, so nothing lands in any thread.
         if (isPrivate) {
@@ -802,7 +804,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           const lateNote = await landed(target, transport.deliver(targetSession.sessionId, {
             type: 'notification',
             content: `[private ${msgType} from ${sender.tmuxName}] ${privateText}`,
-            meta: { chat_id: threadId, message_id: '', user: sender.tmuxName, user_id: 'session', ...validatedMeta(sender.sessionId, targetSession.sessionId), ts: new Date().toISOString() },
+            meta: { chat_id: threadId, message_id: '', user: sender.tmuxName, user_id: 'session', ts: new Date().toISOString() },
           }), 'nothing',
             // Recorded as the child's result only once the parent's session took it: a refused or rejected one never reached the parent.
             () => { if (msgType === 'result') registerProtocolChildResult(callerSessionId!, targetSession.sessionId, privateText) })
@@ -875,12 +877,12 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           // The recipient learns what the human already saw, so its reply can add rather than repeat.
           content: intoRestricted
             ? await envelopeFor({ from: senderName, type: msgType, ...(caller?.threadId && { conversation: caller.threadId }), text: delivered })
-            : `[${msgType} from ${senderName}${quietOutcome?.posted ? ` · your thread shows: ${JSON.stringify(quietOutcome.headline)}` : ''}] ${delivered}${replyInstruction}`,
+            : `[${msgType} from ${senderName}${quietOutcome?.posted ? ` · your thread shows: ${JSON.stringify(quietOutcome.headline)}` : ''}] ${delivered}${relayBlock(relay, senderName)}${replyInstruction}`,
           meta: {
             chat_id: threadId,
             message_id: sentIds[0] ?? '',
             user: senderName,
-            user_id: 'session', ...validatedMeta(caller?.sessionId, targetSession.sessionId),
+            user_id: 'session', ...(relay && { operator_id: relay.operatorId }),
             ts: new Date().toISOString(),
           },
         }), quiet ? 'note' : 'text',
