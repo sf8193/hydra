@@ -4,7 +4,8 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { captureFreeze, FREEZE_ALERT_TRIES, FREEZE_RECORDS_KEPT, freezeAlertText, mainThreadTopFrames, noteBeating, noteFreeze, readBootStep, type Probes } from '../watchdog-freeze.js'
 import { FROZEN_BACKOFF_AFTER, RESTART_BACKOFF_S, frozenInRow, noteRestart, restartDue } from '../watchdog-restarts.js'
-import { beforeRestart, byteRevivalAllowed, daemonInPane, reasonLine, runTick, type RestartReason, type TickDeps } from '../watchdog-tick.js'
+import { BOOT_STEP_FILE, WATCHDOG_ALERT_FILE } from '../../shared/constants.js'
+import { beforeRestart, byteRevivalAllowed, daemonInPane, reasonLine, runTick, tickVerdict, type RestartReason, type TickDeps } from '../watchdog-tick.js'
 import { markBootStep } from '../../infra/boot-step.js'
 
 // The shape of a real report: `sample` of a bun process parked in readFileSync on a FIFO with no writer (4 Dec's signature).
@@ -289,4 +290,32 @@ test('an idle event loop innermost is said as stopped beating, not frozen', () =
   const text = freezeAlertText('discord', { why: 'Heartbeat stale (368s > 300s)', frames: ['uv_run (bun)', 'kevent64 (libsystem_kernel.dylib)'], restart: 'is restarting it' })
   expect(text).toStartWith('⚠️ hydra on discord stopped beating (Heartbeat stale (368s > 300s)): its event loop is idle')
   expect(freezeAlertText('discord', { why: 'x', frames: ['openat$NOCANCEL (libsystem_kernel.dylib)'], restart: 'r' })).toStartWith('⚠️ hydra on discord froze (x)')
+})
+
+// 4 Dec's shape, over the tick as lifecycle.ts runs it: every new daemon parks while its modules load, so it writes `loading modules`
+// and never daemon.pid. Each restart's daemon is a new bun in a new pane. Before the pane search, only the pre-loop daemon was probed.
+test('a boot loop of daemons that freeze before daemon.pid: each restart records the daemon it replaces, with its step; one message, no crash-loop alert', async () => {
+  const T0 = 1_800_000_000, beatAt = T0 - 400   // the healthy daemon's last beat
+  const sent: string[] = [], logged: string[] = [], probed: number[] = [], panes = [111], restartedAtMin: number[] = []
+  const bootStep = (pid: number, atS: number) => writeFileSync(join(dir, BOOT_STEP_FILE), JSON.stringify({ step: 'loading modules', at: atS * 1000, pid }))
+  writeFileSync(join(dir, 'daemon.pid'), '111\n')   // the frozen daemon's, a pid no process has
+  bootStep(111, T0 - 500)
+  let started = T0 - 600
+  const d: TickDeps = { stateDir: dir, platform: 'discord', log: l => logged.push(l), send: async t => { sent.push(t); return undefined },
+    probes: { sample: pid => { probed.push(pid); return REPORT }, lsof: () => '' }, paneDaemon: () => panes.at(-1) }
+  for (let i = 0; i < 30; i++) {
+    const now = T0 + i * 120
+    const v = tickVerdict({ tmuxExists: () => true, heartbeatAgeS: () => now - beatAt, tmuxAgeS: () => now - started, networkUp: () => true, cpu: () => null }, 300)
+    await runTick(d, v, beatAt, now, { compiles: async () => true, restart: async r => {
+      noteRestart(dir, now, reasonLine(r), '/log', beatAt, r.kind)
+      restartedAtMin.push(i * 2); started = now; panes.push(1000 + i)
+      bootStep(1000 + i, now + 1)
+    } })
+  }
+  // Each new daemon gets the no-heartbeat grace (the heartbeat on disk is not its own), then three frozen restarts start the back-off.
+  expect(restartedAtMin).toEqual([0, 6, 12, 20, 36])
+  expect(probed).toEqual(panes.slice(0, restartedAtMin.length))
+  expect(logged.filter(l => l.includes('at boot step "loading modules"'))).toHaveLength(restartedAtMin.length)
+  expect(sent).toHaveLength(1)
+  expect(existsSync(join(dir, WATCHDOG_ALERT_FILE))).toBe(false)
 })

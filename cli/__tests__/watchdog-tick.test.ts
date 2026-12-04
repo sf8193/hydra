@@ -60,6 +60,11 @@ describe('tickVerdict', () => {
     expect(tickVerdict(probe({ heartbeatAgeS: () => 420, tmuxAgeS: () => 400 }), STALE)).toEqual({ kind: 'frozen', cause: 'No heartbeat after 400s' })
     expect(tickVerdict(probe({ heartbeatAgeS: () => 420, tmuxAgeS: () => 1_000 }), STALE)).toEqual({ kind: 'frozen', cause: 'Heartbeat stale (420s > 300s)' })
   })
+
+  test("no heartbeat of its own while the network is down: left alone, as a stale one is (a restart during an outage is not killed again every few minutes)", () => {
+    expect(tickVerdict(probe({ heartbeatAgeS: () => 700, tmuxAgeS: () => 400, networkUp: () => false }), STALE)).toBeNull()
+    expect(tickVerdict(probe({ heartbeatAgeS: () => null, tmuxAgeS: () => 400, networkUp: () => false }), STALE)).toBeNull()
+  })
 })
 
 // The tick end to end over the real CPU check: the test process plays the daemon, and each

@@ -37,8 +37,9 @@ export function tickVerdict(p: DaemonProbe, staleSeconds: number): Verdict {
   // A heartbeat older than the daemon's tmux session is the daemon's before it: this one has not beaten yet (it does once its
   // gateway connects), so it gets the same grace as one that never has.
   const heartbeat = beat !== null && age !== null && beat > age ? null : beat
+  // Neither while the platform's API is down: a daemon that cannot connect cannot beat, and a restart would not help.
   if (heartbeat === null) {
-    if (age !== null && age > staleSeconds) return { kind: 'frozen', cause: `No heartbeat after ${age}s` }
+    if (age !== null && age > staleSeconds && p.networkUp()) return { kind: 'frozen', cause: `No heartbeat after ${age}s` }
   } else if (heartbeat > staleSeconds && p.networkUp()) {
     return { kind: 'frozen', cause: `Heartbeat stale (${heartbeat}s > ${staleSeconds}s)` }
   }
