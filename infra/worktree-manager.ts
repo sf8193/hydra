@@ -5,7 +5,7 @@ import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { dirname, isAbsolute, join, resolve } from 'path'
 import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from 'fs'
-import type { SessionWorktree } from '../sessions/registry.js'
+import type { AdoptedWorktree, SessionWorktree } from '../sessions/registry.js'
 
 const execAsync = promisify(execFile)
 
@@ -412,7 +412,7 @@ export async function cleanScratchWorktrees(dirs: string[], force?: boolean, ski
 // Worktrees a session made itself (`git worktree add` in its own shell; the mod reports each: adopt_worktree)
 // ---------------------------------------------------------------------------
 
-export type LinkedWorktree = { ok: true; worktree: SessionWorktree } | { ok: false; reason: string }
+export type LinkedWorktree = { ok: true; worktree: AdoptedWorktree } | { ok: false; reason: string }
 
 /**
  * What git says the folder is, never what a caller says: the root of a linked worktree (its `.git` is a file) on a branch, with the
@@ -460,7 +460,7 @@ export type Wait = { tries: number; delayMs: number }
 export const KILL_WAIT: Wait = Object.freeze({ tries: 3, delayMs: 1000 })
 
 /** `wait`: retry while the only reason is a process in the folder (kill passes one; a read-only list does not). An unreadable lsof or another session's record is never retried. */
-async function inUseNow(wt: SessionWorktree, usedBy: readonly string[], wait: Wait | undefined, cwdsOf: () => Promise<string[] | undefined>): Promise<string | null> {
+async function inUseNow(wt: AdoptedWorktree, usedBy: readonly string[], wait: Wait | undefined, cwdsOf: () => Promise<string[] | undefined>): Promise<string | null> {
   const roots = [...new Set([wt.path, real(wt.path)])]
   for (let n = 1; ; n++) {
     const cwds = await cwdsOf()
@@ -470,25 +470,33 @@ async function inUseNow(wt: SessionWorktree, usedBy: readonly string[], wait: Wa
   }
 }
 
-/** The folder is still the linked worktree that was recorded: on the same branch, and (when the record has it) the same folder, not one re-created at the path. */
-export async function staleReason(wt: SessionWorktree): Promise<string | null> {
-  if (!existsSync(wt.path)) return null
-  const now = await linkedWorktreeAt(wt.path)
-  if (!now.ok) return `no longer the worktree that was recorded: ${now.reason}`
-  if (now.worktree.branch !== wt.branch) return `now holds branch ${now.worktree.branch}, not the recorded ${wt.branch}`
-  return wt.birthtimeMs !== undefined && now.worktree.birthtimeMs !== wt.birthtimeMs ? 'is a different folder than the one recorded (removed and created again)' : null
+/** The folder is the one that was recorded, not one created again at its path: the birthtime says, whatever branch it is on now. */
+export function staleReason(wt: AdoptedWorktree): string | null {
+  return existsSync(wt.path) && statSync(wt.path).birthtimeMs !== wt.birthtimeMs ? 'is a different folder than the one recorded (removed and created again)' : null
+}
+
+/** Why git will not let the folder go: `git worktree lock` (a person's or tool's "keep this"). */
+async function lockedReason(wt: AdoptedWorktree): Promise<string | null> {
+  try {
+    const { stdout } = await execAsync('git', ['-C', wt.repo, 'worktree', 'list', '--porcelain'], { timeout: 10_000 })
+    const mine = stdout.split('\n\n').find(b => real(b.split('\n')[0]?.replace(/^worktree /, '') ?? '') === real(wt.path))
+    const lock = mine?.split('\n').find(l => l === 'locked' || l.startsWith('locked '))
+    return lock === undefined ? null : `the worktree is locked${lock.length > 6 ? ` (${lock.slice(7)})` : ''}`
+  } catch (err) {
+    return `could not read git's worktree list (${err instanceof Error ? err.message.split('\n')[0] : err})`
+  }
 }
 
 /**
  * The one decision for a worktree a session made itself: why it would be kept, or null when removing it loses nothing. Kill
  * (with a `wait`) and `hydra worktrees` (reading lsof once for all rows, through `cwdsOf`) both ask it. Work at risk is destroyWorktree's own check, run again under the repo lock there.
  */
-export async function adoptedKeepReason(wt: SessionWorktree, usedBy: readonly string[], wait?: Wait, cwdsOf: () => Promise<string[] | undefined> = processCwds): Promise<string | null> {
-  return await staleReason(wt) ?? await inUseNow(wt, usedBy, wait, cwdsOf) ?? await workAtRisk(wt.repo, wt.path)
+export async function adoptedKeepReason(wt: AdoptedWorktree, usedBy: readonly string[], wait?: Wait, cwdsOf: () => Promise<string[] | undefined> = processCwds): Promise<string | null> {
+  return staleReason(wt) ?? await lockedReason(wt) ?? await inUseNow(wt, usedBy, wait, cwdsOf) ?? await workAtRisk(wt.repo, wt.path)
 }
 
 /** Kill's step for a worktree the session made itself: removed when adoptedKeepReason says nothing keeps it; the branch always stays. Returns why it was kept, else null. */
-export async function removeAdoptedWorktree(wt: SessionWorktree, usedBy: readonly string[], wait: Wait = KILL_WAIT): Promise<string | null> {
+export async function removeAdoptedWorktree(wt: AdoptedWorktree, usedBy: readonly string[], wait: Wait = KILL_WAIT): Promise<string | null> {
   const why = await adoptedKeepReason(wt, usedBy, wait)
   if (why) {
     process.stderr.write(`daemon: worktree: kept ${wt.path} (${wt.branch}): ${why}\n`)

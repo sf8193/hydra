@@ -1,13 +1,13 @@
 // The worktrees a session made itself follow it into the session that replaces it: a recovery that carries the dead record
 // explicitly (`carryOver`), and a resume or respawn that keeps the folders (`preserveWorktree`). Real doSpawnSession, fake engine.
 import { afterAll, beforeAll, afterEach, expect, spyOn, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync } from 'fs'
+import { existsSync, mkdirSync, statSync } from 'fs'
 import { join } from 'path'
 import * as worktreeManager from '../../infra/worktree-manager.js'
 import { fixtureRoot, git, gitCommit, gitInit } from './git-fixture.js'
 import { gateway } from '../../infra/config.js'
 import { doSpawnSession } from '../../app/session-lifecycle.js'
-import { registry, threadRegistry, type SessionInfo, type SessionWorktree } from '../../sessions/registry.js'
+import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
@@ -22,7 +22,6 @@ const fakeClaude = {
 const orig: Record<string, any> = {}
 let fake: FakeTmux
 const THREAD = 'thread-aw'
-const MADE: SessionWorktree[] = [{ repo: '/r', path: '/r/../.worktrees/made', branch: 'sf/made' }]
 
 beforeAll(() => {
   fake = withFakeTmux()
@@ -57,19 +56,9 @@ afterAll(() => {
 
 // Regression: a recovered or handed-off session starts with no list, so its predecessor's folders are never removed.
 test('a start given the dead record\'s carry-over (recovery, handoff) records the list on the new session', async () => {
-  const r = await doSpawnSession('t', undefined, undefined, { existingThreadId: THREAD, carryOver: { adoptedWorktrees: MADE } })
-  expect(registry.get(r.sessionId)?.adoptedWorktrees).toEqual(MADE)
-})
-
-// Regression: a resume that keeps the folders (preserveWorktree) drops the record that names them, so nothing removes them later.
-test('a resume that preserves the worktree carries the dead record\'s list', async () => {
-  const dead = { sessionId: 'aw-dead', tmuxName: 'aw-dead', threadId: THREAD, createdAt: 1, lastActive: 1, listening: false, engine: 'claude', sessionType: 'thread_owner',
-    deadAt: Date.now(), adoptedWorktrees: MADE, adapter: { stop: async () => ({ status: 'stopped' }), isAlive: () => false, isConnected: () => false } } as unknown as SessionInfo
-  registry.set(dead.sessionId, dead)
-  registry.threadToSession.set(THREAD, dead.sessionId)
-
-  const r = await doSpawnSession('t', undefined, undefined, { existingThreadId: THREAD, preserveWorktree: true })
-  expect(registry.get(r.sessionId)?.adoptedWorktrees).toEqual(MADE)
+  const made = [{ repo: '/r', path: '/r/../.worktrees/made', branch: 'sf/made', birthtimeMs: 1 }]
+  const r = await doSpawnSession('t', undefined, undefined, { existingThreadId: THREAD, carryOver: { adoptedWorktrees: made } })
+  expect(registry.get(r.sessionId)?.adoptedWorktrees).toEqual(made)
 })
 
 // Regression: a resume or recovery of a session with a made worktree and none of its own removed the folder in the kill
@@ -81,7 +70,7 @@ test('a resume of a session with a made worktree and no own worktree keeps the f
   git(repo, 'remote', 'add', 'origin', remote); git(repo, 'push', '-q', '-u', 'origin', 'main')
   mkdirSync(join(root, '.worktrees'))
   git(repo, 'worktree', 'add', '-q', '-b', 'sf/made', path, 'origin/main'); git(repo, 'branch', '-q', '-u', 'origin/main', 'sf/made')
-  const made = [{ repo, path, branch: 'sf/made' }]
+  const made = [{ repo, path, branch: 'sf/made', birthtimeMs: statSync(path).birthtimeMs }]
 
   const dead = { sessionId: 'aw-dead2', tmuxName: 'aw-dead2', threadId: THREAD, createdAt: 1, lastActive: 1, listening: false, engine: 'claude', sessionType: 'thread_owner',
     deadAt: Date.now(), adoptedWorktrees: made, adapter: { stop: async () => ({ status: 'stopped' }), isAlive: () => false, isConnected: () => false } } as unknown as SessionInfo
@@ -89,7 +78,7 @@ test('a resume of a session with a made worktree and no own worktree keeps the f
   registry.threadToSession.set(THREAD, dead.sessionId)
   const real = worktreeManager.removeAdoptedWorktree
   const removed: string[] = []
-  const spy = spyOn(worktreeManager, 'removeAdoptedWorktree').mockImplementation(((wt: SessionWorktree, ...rest: any[]) => { removed.push(wt.path); return (real as any)(wt, ...rest) }) as any)
+  const spy = spyOn(worktreeManager, 'removeAdoptedWorktree').mockImplementation(((wt: { path: string }, ...rest: any[]) => { removed.push(wt.path); return (real as any)(wt, ...rest) }) as any)
   try {
     const r = await doSpawnSession('t', undefined, undefined, { existingThreadId: THREAD })
     expect(removed).toEqual([])

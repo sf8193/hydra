@@ -2,14 +2,14 @@
 // and nothing else uses them, never their branches, and listed by `hydra worktrees`.
 
 import { describe, test, expect, afterAll, spyOn } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, chmodSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import * as worktreeManager from '../../infra/worktree-manager.js'
-import { cleanScratchWorktrees, destroyWorktree, inUseReason, linkedWorktreeAt, removeAdoptedWorktree } from '../../infra/worktree-manager.js'
+import { cleanScratchWorktrees, destroyWorktree, linkedWorktreeAt, removeAdoptedWorktree } from '../../infra/worktree-manager.js'
 import { STATE_DIR } from '../../infra/config.js'
 import { handoffSpawnOpts, killSession } from '../../app/session-lifecycle.js'
 import { adoptWorktree, formatWorktrees, worktreeRows } from '../../app/session-worktrees.js'
-import { registry, type SessionInfo, type SessionWorktree } from '../../sessions/registry.js'
+import { migrateWorktree, registry, type AdoptedWorktree, type SessionInfo } from '../../sessions/registry.js'
 import { fixtureRoot, git, gitCommit, gitInit } from './git-fixture.js'
 
 const { path: root, cleanup } = fixtureRoot('adopted-wt')
@@ -27,12 +27,12 @@ function repoWithOrigin(): string {
 }
 
 // What a session does itself, plain git, then the mod reports it.
-function sessionWorktree(repo: string, name: string): SessionWorktree {
+function sessionWorktree(repo: string, name: string): AdoptedWorktree {
   const path = join(repo, '..', '.worktrees', name)
   mkdirSync(join(repo, '..', '.worktrees'), { recursive: true })
   git(repo, 'worktree', 'add', '-q', '-b', `sf/${name}`, path, 'origin/main')
   git(repo, 'branch', '-q', '-u', 'origin/main', `sf/${name}`)
-  return { repo, path, branch: `sf/${name}` }
+  return { repo, path, branch: `sf/${name}`, birthtimeMs: statSync(path).birthtimeMs }
 }
 
 let n = 0
@@ -97,9 +97,8 @@ describe('adopt_worktree: git says what the folder is', () => {
     registry.delete(info.sessionId)
   })
 
-  // Regression: a folder removed and created again at the same path (same branch) was still claimed by its first owner's record,
-  // so its new owner was refused, and killing the first owner would have removed the new owner's folder.
-  test('an entry for a folder since re-created is no claim; killing its owner leaves the new folder', async () => {
+  // whale adopted a folder; it was removed by hand and created again at the same path (same branch), and pixel adopted that one.
+  async function recreated() {
     const repo = repoWithOrigin()
     const first = sessionWorktree(repo, 'again')
     const whale = session()
@@ -107,16 +106,36 @@ describe('adopt_worktree: git says what the folder is', () => {
     rmSync(first.path, { recursive: true }); git(repo, 'worktree', 'prune'); git(repo, 'branch', '-q', '-D', 'sf/again')
     await Bun.sleep(20)
     sessionWorktree(repo, 'again')
-    const pixel = session({ createdAt: 1 })
+    const pixel = session()
+    return { path: first.path, whale, pixel }
+  }
 
-    expect(await adoptWorktree(pixel.sessionId, first.path)).toContain('adopted')
+  // Regression: a folder removed and created again at the same path was still claimed by its first owner's record,
+  // so its new owner was refused, and killing the first owner would have removed the new owner's folder.
+  test('an entry for a folder since re-created is no claim; killing its owner leaves the new folder', async () => {
+    const { path, whale, pixel } = await recreated()
+
+    expect(await adoptWorktree(pixel.sessionId, path)).toContain('adopted')
     const r = removals()
     try {
       await killSession(whale, 'test')
       expect(await r.done(1)).toEqual([expect.stringContaining('different folder')])
     } finally { r.restore() }
-    expect(existsSync(first.path)).toBe(true)
+    expect(existsSync(path)).toBe(true)
     registry.delete(pixel.sessionId)
+  })
+
+  // Regression: kill counted the stale entry as a claim ("in use by whale") though adoption did not: two definitions of "names it".
+  test('killing the new owner removes the folder: the first owner\'s stale entry does not keep it', async () => {
+    const { path, whale, pixel } = await recreated()
+    await adoptWorktree(pixel.sessionId, path)
+    const r = removals()
+    try {
+      await killSession(pixel, 'test')
+      expect(await r.done(1)).toEqual([null])
+    } finally { r.restore() }
+    expect(existsSync(path)).toBe(false)
+    registry.delete(whale.sessionId)
   })
 
   // Regression: a model-callable tool let session B take the worktree session A uses, so killing B removed A's folder.
@@ -156,13 +175,12 @@ describe('adopt_worktree: git says what the folder is', () => {
   })
 })
 
-describe('inUseReason: what keeps a clean worktree', () => {
-  // Regression: an unreadable lsof looked like "no process is there", and a worktree under a running dev server was removed.
-  test('another session and a process inside it each keep it; nothing else does', () => {
-    expect(inUseReason(['/w/a'], ['sage'], [])).toContain('sage')
-    expect(inUseReason(['/w/a'], [], ['/w/a/sub'])).toContain('process')
-    expect(inUseReason(['/w/a'], [], ['/w/a'])).toContain('process')
-    expect(inUseReason(['/w/a'], [], ['/w/ab', '/'])).toBeNull()
+describe('loading saved records', () => {
+  // Regression: an entry saved before birthtimes were recorded is loaded as an AdoptedWorktree it is not, and its folder is judged by a missing field.
+  test('an adopted entry without a birthtime is dropped on load', () => {
+    const entry = { repo: '/r', path: '/w/a', branch: 'sf/a' }
+    const kept = { ...entry, path: '/w/b', birthtimeMs: 5 }
+    expect(migrateWorktree({ tmuxName: 'x', adoptedWorktrees: [entry, kept] as AdoptedWorktree[] }).adoptedWorktrees).toEqual([kept])
   })
 })
 
@@ -221,14 +239,14 @@ describe('kill removes the worktrees a session made', () => {
 })
 
 describe('removeAdoptedWorktree', () => {
-  // Regression: the recorded folder was removed and its name reused (or a branch switched in it); a kill then removed someone else's work.
-  test('a folder that now holds a different branch is kept', async () => {
+  // Regression: a `git switch -c` inside an adopted worktree made it "different" for good, so a clean, pushed folder was never removed.
+  test('a folder whose branch was switched inside it is still the recorded folder, and is removed when clean and pushed', async () => {
     const repo = repoWithOrigin()
-    const wt = sessionWorktree(repo, 'stale')
-    git(wt.path, 'checkout', '-q', '-b', 'sf/other')
+    const wt = sessionWorktree(repo, 'switched')
+    git(wt.path, 'switch', '-q', '-c', 'sf/other')
 
-    expect(await removeAdoptedWorktree(wt, [])).toContain('now holds branch sf/other')
-    expect(existsSync(wt.path)).toBe(true)
+    expect(await removeAdoptedWorktree(wt, [])).toBeNull()
+    expect(existsSync(wt.path)).toBe(false)
   })
 
   // Regression: a folder removed by hand with an unpushed branch was reported "kept", about a folder that does not exist.
@@ -248,15 +266,31 @@ describe('removeAdoptedWorktree', () => {
     expect(git(repo, 'branch', '--list', wt.branch)).toContain(wt.branch)
   })
 
-  // Regression: git could not remove a locked worktree, destroyWorktree answered null, and kill reported the folder gone.
+  // Regression: a worktree someone locked (`git worktree lock`) was removed, because git's refusal sent destroyWorktree to its rm -rf fallback.
+  test('a locked worktree is kept, and the rm -rf fallback is never reached', async () => {
+    const repo = repoWithOrigin()
+    const path = join(repo, '..', '.worktrees', 'locked') // inside .worktrees, where the fallback would apply
+    mkdirSync(join(repo, '..', '.worktrees'), { recursive: true })
+    git(repo, 'worktree', 'add', '-q', '--lock', '--reason', 'keep me', '-b', 'sf/locked', path, 'origin/main'); git(repo, 'branch', '-q', '-u', 'origin/main', 'sf/locked')
+    const wt = { repo, path, branch: 'sf/locked', birthtimeMs: statSync(path).birthtimeMs }
+
+    expect(await removeAdoptedWorktree(wt, [])).toContain('locked (keep me)')
+    expect(existsSync(path)).toBe(true)
+  })
+
+  // Regression: git could not remove the folder, destroyWorktree answered null, and kill reported it gone.
   test('a removal that leaves the folder in place is reported', async () => {
     const repo = repoWithOrigin()
-    const path = join(repo, '..', 'wt-locked') // outside .worktrees, so destroyWorktree's rm -rf fallback does not apply
-    git(repo, 'worktree', 'add', '-q', '-b', 'sf/locked', path, 'origin/main'); git(repo, 'branch', '-q', '-u', 'origin/main', 'sf/locked')
-    git(repo, 'worktree', 'lock', path)
-
-    expect(await removeAdoptedWorktree({ repo, path, branch: 'sf/locked' }, [])).toContain('removal failed')
-    expect(existsSync(path)).toBe(true)
+    const parent = join(repo, '..', 'locked-parent') // not .worktrees: no rm -rf fallback
+    mkdirSync(parent)
+    const path = join(parent, 'wt')
+    git(repo, 'worktree', 'add', '-q', '-b', 'sf/stuck', path, 'origin/main'); git(repo, 'branch', '-q', '-u', 'origin/main', 'sf/stuck')
+    const wt = { repo, path, branch: 'sf/stuck', birthtimeMs: statSync(path).birthtimeMs }
+    chmodSync(parent, 0o555) // the folder cannot be deleted from a read-only parent
+    try {
+      expect(await removeAdoptedWorktree(wt, [])).toContain('removal failed')
+      expect(existsSync(path)).toBe(true)
+    } finally { chmodSync(parent, 0o755) }
   })
 
   // Regression: an lsof that could not be read looked like "no process there", and a worktree under a running process was removed.
@@ -317,7 +351,7 @@ describe('the scratchpad sweep', () => {
     const sweep = spyOn(worktreeManager, 'cleanScratchWorktrees').mockImplementation((async (_d: string[], _f?: boolean, skip?: string[]) => { seen.push(skip); return { removed: [], kept: [] } }) as any)
     const removal = spyOn(worktreeManager, 'removeAdoptedWorktree').mockImplementation((async () => null) as any)
     try {
-      const wt = { repo: '/r', path: '/r/../.worktrees/x', branch: 'sf/x' }
+      const wt = { repo: '/r', path: '/r/../.worktrees/x', branch: 'sf/x', birthtimeMs: 1 }
       await killSession(session({ adoptedWorktrees: [wt], claudeSessionId: 'sweep-me' }), 'test')
       expect(seen).toEqual([[wt.path], [wt.path]])
     } finally { sweep.mockRestore(); removal.mockRestore() }
@@ -327,7 +361,7 @@ describe('the scratchpad sweep', () => {
 describe('handoff', () => {
   // Regression: a handoff keeps the folders (skipWorktreeDestroy) but the successor's record forgets them, so nothing ever removes them.
   test('the successor carries the list', () => {
-    const wt = { repo: '/r', path: '/r/../.worktrees/x', branch: 'sf/x' }
+    const wt = { repo: '/r', path: '/r/../.worktrees/x', branch: 'sf/x', birthtimeMs: 1 }
     const info = session({ adoptedWorktrees: [wt] })
     expect(handoffSpawnOpts(info, 'letter.md').carryOver?.adoptedWorktrees).toEqual([wt])
     registry.delete(info.sessionId)

@@ -28,12 +28,11 @@ export function register(on: On) {
   // status cannot say whether `git worktree add` made it. The directory is read first, since the command may `cd`.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const named = /\bworktree\s+add\b/.test(e.command) ? addedWorktrees(e.command, await $.session.cwd(), await $.env.get('HOME') ?? '') : []
-    const existed = new Set<string>()
     // $.fs.exists rejects when the call is refused (its documented contract): a folder that cannot be read is not claimed.
-    for (const p of named) if (await $.fs.exists(p).catch(() => true)) existed.add(p)
+    const before = await Promise.all(named.map(p => $.fs.exists(p).catch(() => true)))
     const r = await next(e)
-    const made: string[] = []
-    for (const p of named) if (!existed.has(p) && await $.fs.exists(p).catch(() => false)) made.push(p)
+    const after = await Promise.all(named.map(p => $.fs.exists(p).catch(() => false)))
+    const made = named.filter((_, i) => !before[i] && after[i])
     const sent = await Promise.allSettled(made.map(path => $.mcp.call(BRIDGE, 'adopt_worktree', { path })))
     // A refused adoption leaves the folder for the session to remove by hand; say so where the session's log shows it.
     sent.forEach((s, i) => {

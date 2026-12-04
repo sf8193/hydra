@@ -15,7 +15,7 @@ import { currentHydraConfig, hydraLoadEnv } from '../../infra/hydra-config.js'
 import { workdirRestrictionIssues } from '../../config/restricted-workdir.js'
 import { capturedSpawnVars } from '../../shared/spawn-env.js'
 import { authorityId, registry, threadRegistry } from '../../sessions/registry.js'
-import type { Predecessor, SessionInfo, SessionWorktree, SpawnOpts } from '../../sessions/registry.js'
+import type { AdoptedWorktree, Predecessor, SessionInfo, SessionWorktree, SpawnOpts } from '../../sessions/registry.js'
 import { ownsLineage, spawnIntoRefusal } from '../../sessions/lineage.js'
 import { notePendingReply } from '../reply-guard.js'
 import { transport } from '../../sessions/bridge-transport.js'
@@ -118,7 +118,7 @@ export type SpawnCarry = {
   initiator?: string
   replacedName?: string
   reuseWorktree?: SessionWorktree
-  adoptedWorktrees?: SessionWorktree[]
+  adoptedWorktrees?: AdoptedWorktree[]
   actingRecords: Array<Pick<SessionInfo, 'policy' | 'kickoffHash'> | undefined>
 }
 
