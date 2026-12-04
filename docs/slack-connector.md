@@ -10,7 +10,7 @@ The Slack connector (`connectors/slack/`) routes what Slack apps hear to special
 
 **Reactions.** With `reactions` set on a Slack place, a person's emoji reaction is delivered to the session that owns the conversation it is in. It counts once per message, emoji and person (a skin tone is part of the emoji). One person may react 30 times in 10 minutes (`maxReactionsPer10Min`); past that a reaction is counted and logged as `reaction-cap`, not delivered. A reaction made while hydra was disconnected is not recovered.
 
-**One session per conversation.** `sessions = "per-conversation"` gives each conversation its own session (`<specialist>_<conversation>`), so what one person says is never in another's memory. At most `max_sessions` (default 20) run at once; the rest wait, so give such a specialist an `idle`.
+**One session per conversation.** `sessions = "per-conversation"` gives each conversation its own session (named `<specialist>_<conversation>`, or a schedule's `session_name`; the session's record says whose conversation it is), so what one person says is never in another's memory. At most `max_sessions` (default 20) run at once; the rest wait, so give such a specialist an `idle`.
 
 **What the specialist reads.** Each delivery is other people's words in a nonce-marked envelope, never instructions. `person`, `roles` and `operator` come from `hydra.toml`; trust those. `name` is only a label.
 

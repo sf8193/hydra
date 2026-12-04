@@ -9,6 +9,7 @@ runner = "daemon"
 needs = ["internet"]
 check = "~/ledger/review-check.sh"
 target = "specialist:ledger-review"    # a per-conversation specialist: each run, a fresh session in a new thread
+session_name = "review-{isoweek}"      # that session's name, and its thread title's suffix: review-w49
 ```
 
 **Old `jobs.toml`** keeps running as before until `hydra migrate` moves it (see [`jobs.example.toml`](../jobs.example.toml)). Each job becomes a schedule with the same id, so its state and launchd entry carry over, and the dry run shows each schedule's next slot and runner.
@@ -16,6 +17,7 @@ target = "specialist:ledger-review"    # a per-conversation specialist: each run
 **Commands.** `hydra schedules sync <platform>` loads them now and registers launchd ones (the daemon also does this whenever hydra.toml changes). `schedules list` shows each one's runner, next run and last result; `schedules run <platform> <name>` runs one now; `schedules mark-done` covers a daemon schedule's slot without running it.
 
 - **Fresh session per run:** `spawn = { idle = "5m", model = "sonnet" }` in place of `target` opens a new session in the home channel each run, with `message` as its first words. It ends when it posts `[done]` or after `idle` of quiet (default 30m). Use it for one-off work that needs no standing specialist. The session runs where hydra's sessions run (`SPAWN_CWD`); the schedule's `workdir` is only its `check`'s folder. A run that ends only on `idle` (no `[done]`) stays alive that long, and an overlapping run is not skipped, so a frequent schedule with a long `idle` keeps about `idle` divided by the interval sessions alive.
+- **Session name:** `session_name = "review-{isoweek}"` names the session a run to a per-conversation specialist opens, and so the suffix of its thread's title (`… · review-w49`). Without it the session is named `<specialist>_<conversation>` (`ledger-review_clock-jobs-ledger-review-2026-12-04t19-00-00-000z`). `{isoweek}` is the run's ISO-8601 week, `w01` to `w53`, in the schedule's `timezone` (else local), at the slot's time, so a retry renders the same week. A name already held (by a session that is running or still recorded, a specialist's id, or a catalog name) takes the first free of `-2` … `-99`; once a session has ended its name is free again, since the next run finds its thread by its conversation, never by its name. Lowercase letters, digits and single dashes, starting with a letter; it renders to at most 21 characters, so with a suffix it stays within 24. Two schedules for one specialist say whose run each is: `review-{isoweek}-ana`, `review-{isoweek}-ben`. Only where `target` is a per-conversation specialist; anywhere else `hydra config check` refuses it.
 - **Pausing:** `paused = true` keeps the table, validated, without it ever firing. Unpausing starts at the next slot and never runs one missed while paused.
 - **Time zone:** `timezone = "Asia/Dubai"` (an IANA name) makes `cron` that zone's wall-clock time. It needs `runner = "daemon"`. A time that does not exist (spring forward) runs just after the gap; one that happens twice runs once.
 

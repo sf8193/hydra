@@ -276,6 +276,15 @@ message = "Morning brief."
 runner = "daemon"                     # required with `timezone`: a launchd entry fires in the host's zone
 timezone = "Asia/Dubai"               # an IANA zone name
 
+# A run to a per-conversation specialist opens its own session each time: `session_name` names it, and its thread title's suffix.
+[schedules.weekly-review]
+cron = "0 11 * * FRI"
+target = "specialist:crm"                # crm is per-conversation (above)
+message = "Weekly review."
+session_name = "review-{isoweek}"     # optional, only with a per-conversation specialist: review-w49 ({isoweek}: the run's ISO week, w01-w53, in its timezone);
+                                      # a held name takes -2, -3…; lowercase letters, digits, single dashes, at most 21 characters rendered.
+                                      # Without it: <specialist>_<conversation>.
+
 # --- rules: who hears what. Each names a place, an app, or both, and the target that answers; first match in file order wins. A conversation bound to a session goes to it before any rule; a tag no rule takes goes to the app's `router`. This is the one home of where a specialist is heard. ---
 # An absent `place` matches every place and an absent `app` every app. `person` only narrows: a rule needs place or app.
 # A place is slack:#name, slack:C0ID, slack:person-dm:<person>, slack:app-dm:<app>, slack:group-dm:<G id>, discord:#name, discord:<id>, discord:app-dm:*, github:owner/repo or cli.

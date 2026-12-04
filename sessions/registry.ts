@@ -102,6 +102,8 @@ export type SessionInfo = {
   policy?: LaunchPolicy
   /** The hash of the specialist's kickoff this conversation was born under (specialists.ts `kickoffHash`). Absent: born before it was stored, or not from a kickoff. */
   kickoffHash?: string
+  /** The conversation this session is the own session of (SessionConversation). Absent: not one, or written before it was kept. */
+  conversation?: SessionConversation
   /** A restricted or write-confined session's start was checked against its policy (engines/claude-verify.ts) and passed. Persisted. Without it such a session takes no message (restricted.ts `unverified`). */
   verified?: true
   label?: SessionLabel
@@ -228,6 +230,14 @@ export type ThreadMember = {
 
 export type SpawnResult = { name: string; sessionId: string; threadId: string; url: string }
 
+/**
+ * The conversation a session is the own session of: a per-conversation specialist's id when the session was born, and the
+ * conversation's id (`slack:C0X:17.01`, `clock:<run key>`). It is the session's identity, so its name is free to be anything
+ * (a schedule's `session_name`); a record without it (written before it was kept) is read from its `<specialist>_` name instead
+ * (specialists.ts `conversationOf`).
+ */
+export type SessionConversation = { specialist: string; id: string }
+
 // ---------------------------------------------------------------------------
 // Thread metadata — observational, not load-bearing for message routing
 // ---------------------------------------------------------------------------
@@ -251,6 +261,8 @@ export type ThreadSessionEntry = {
   policy?: LaunchPolicy
   /** The kickoff the conversation was born under: the evidence left once a kill deletes the record (read by reviveThread). */
   kickoffHash?: string
+  /** The conversation it is the own session of: what a revive carries once a kill deletes the record. */
+  conversation?: SessionConversation
   /** Its specialist's kill_and_respawn replaced it with a fresh session: written before the kill, so no revive (a refill, `resume`, boot
    *  recovery, one after a daemon restart mid-swap) ever resumes or forks this conversation (read by reviveThread). */
   restartedFresh?: true
@@ -329,11 +341,12 @@ export type SpawnOpts = {
   sessionType?: SessionType  // declared at spawn — its role in its thread (a restricted specialist is a thread_owner whose policy says `restricted`)
   kickoffHash?: string        // a fresh start's prompt is the specialist's kickoff: the hash stored with the conversation it begins (a resume or fork keeps its own, through carryOver)
   specialist?: string        // the specialist a caller names as the one this session acts for (a fill, a conversation's own session); its launch policy is decided from hydra.toml at birth (restricted.ts)
+  conversation?: SessionConversation // a conversation's own session at its birth; a revive or handoff keeps the one it carries
   worktree?: string           // git repo subdirectory to create a worktree from (structural alternative to topic prefix)
   worktreeBranchSuffix?: string // appended to `wt/<name>` to avoid branch collisions between same-named builders
   preserveWorktree?: boolean  // recovery: reuse the dead session's on-disk worktree instead of destroying+recreating it (keeps unpushed work + lets --resume find the transcript)
   reuseWorktree?: SessionWorktree  // recovery: explicit worktree to adopt in place — survives even after the dead record it came from is deleted (resume-fail fallback tiers)
-  carryOver?: { artifacts?: string[]; contextLinks?: string[]; description?: string; predecessor?: Predecessor; launchCwd?: string; disallowedTools?: string[]; parentId?: string | null; initiator?: string; policy?: LaunchPolicy; kickoffHash?: string; sessionName?: string; adoptedWorktrees?: AdoptedWorktree[] }  // recovery: deliverables/description (and a handoff successor's predecessor, a fork's launch dir and blocked tools) to re-apply — carried explicitly so fallback tiers keep them after the dead record is gone
+  carryOver?: { artifacts?: string[]; contextLinks?: string[]; description?: string; predecessor?: Predecessor; launchCwd?: string; disallowedTools?: string[]; parentId?: string | null; initiator?: string; policy?: LaunchPolicy; kickoffHash?: string; conversation?: SessionConversation; sessionName?: string; adoptedWorktrees?: AdoptedWorktree[] }  // recovery: deliverables/description (and a handoff successor's predecessor, a fork's launch dir and blocked tools) to re-apply — carried explicitly so fallback tiers keep them after the dead record is gone
 }
 
 // ---------------------------------------------------------------------------
@@ -460,7 +473,7 @@ export class SessionRegistry {
   }
 
   /** Every name something other than the record `replacing` holds: sessions, tmux, worktree branches, Codex homes, reservations. */
-  private usedNames(replacing?: string, keep?: string, replaceable?: (s: SessionInfo) => boolean): Set<string> {
+  usedNames(replacing?: string, keep?: string, replaceable?: (s: SessionInfo) => boolean): Set<string> {
     const others = [...this.sessions.values()].filter(s => s.sessionId !== replacing && !replaceable?.(s))
     const used = new Set(others.map(s => s.tmuxName))
     // Also reserve names still referenced by a record's worktree branch (`wt/<name>`).
@@ -715,7 +728,7 @@ export class ThreadRegistry {
     respawnCount: number, sessionId: string, tmuxName: string,
     originType: 'spawn' | 'fork' | 'handoff' | 'resurrect', originFrom?: string,
     model?: string, parentChannelId?: string, claudeSessionId?: string, engine: ProviderId, codexThreadId?: string, codexHomeName?: string,
-    label: SessionLabel | undefined, policy?: LaunchPolicy, kickoffHash?: string, hydraMade?: boolean, spawnerThreadId?: string,
+    label: SessionLabel | undefined, policy?: LaunchPolicy, kickoffHash?: string, conversation?: SessionConversation, hydraMade?: boolean, spawnerThreadId?: string,
     /** The start continues the thread's own session (resume, respawn, revive, handoff, or its lineage's owner spawning into it): it keeps that session's `hydraMade`. */
     continuesThread?: boolean,
   }): void {
@@ -759,6 +772,7 @@ export class ThreadRegistry {
       label: opts.label,
       ...(opts.policy !== undefined && { policy: opts.policy }),
       ...(opts.kickoffHash !== undefined && { kickoffHash: opts.kickoffHash }),
+      ...(opts.conversation && { conversation: opts.conversation }),
       ...(opts.spawnerThreadId && { spawnerThreadId: opts.spawnerThreadId }),
       hydraMade: madeForThis,
     })
@@ -925,7 +939,7 @@ export function markDead(info: SessionInfo, at = Date.now()): boolean {
   removeLaunchFiles(info)
   registry.persist()
   threadRegistry.closeHistoryEntry(info.threadId, info)
-  if (fresh) emit('session:marked-dead', { sessionId: info.sessionId, tmuxName: info.tmuxName })
+  if (fresh) emit('session:marked-dead', { sessionId: info.sessionId, tmuxName: info.tmuxName, ...(info.conversation && { conversation: info.conversation }) })
   return fresh
 }
 

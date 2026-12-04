@@ -4,15 +4,15 @@ import { namedChannels, cantRead, NOT_A_MEMBER, unresolvedPlaces, placeName, isD
 import { NO_DIRECTORY, SLACK_LIMITS, type BoundBy, type ConversationConfig, type ConversationEntry, type ConversationStats, type LateOwed, type RouteTarget } from './conversation-types.js'
 import { archiveUrl, parseConversation, THREAD_TS, conversationId, appOfEntry, TOP_LEVEL } from '../../shared/slack-conversation.js'
 import { ConnectedApps, type AppIdentity } from './apps.js'
-import { getSpecialist, conversationSpecialistOf, specialistOf, boundAs } from '../../sessions/specialists.js'
-import { registry, type SessionInfo } from '../../sessions/registry.js'
+import { getSpecialist, conversationOf, isOwnSessionOf, specialistOf, boundAs } from '../../sessions/specialists.js'
+import { registry, type SessionConversation, type SessionInfo } from '../../sessions/registry.js'
 import { occupancy } from '../../sessions/session-reachability.js'
 import { occupied } from '../../sessions/occupancy.js'
 import type { DeliverOutcome, Target } from '../../app/targets.js'
 import type * as targets from '../../app/targets.js'
 
 /** What the Slack runtime calls back into app/targets.ts, which sits above it. daemon.ts binds it once at boot. */
-type Delivery = Pick<typeof targets, 'deliverToTarget' | 'conversationSessionName' | 'conversationSessionRunning' | 'placesFree'>
+type Delivery = Pick<typeof targets, 'deliverToTarget' | 'conversationSessionRunning' | 'placesFree'>
 let delivery!: Delivery
 export function bindSlackDelivery(d: Delivery): void { delivery = d }
 import { on } from '../../infra/event-bus.js'
@@ -305,8 +305,8 @@ export function startConversationTable(): void {
   sweepTimer = setInterval(() => timed('slack-watch-sweep', () => { reconcileVacancy(); w.sweep(); void unbindDeletedThreads() }), SWEEP_INTERVAL_MS)
   ;(sweepTimer as { unref?: () => void }).unref?.()
   // A conversation session ending frees a place: the waiters are offered it at once (catch-up refetches them, oldest first).
-  const freed = ({ tmuxName }: { tmuxName: string }) => {
-    const to = conversationSpecialistOf(tmuxName)
+  const freed = (ended: { tmuxName: string; conversation?: SessionConversation }) => {
+    const to = conversationOf(ended)?.specialist
     const h = hydraConfig()
     const waiting = to ? getConversationTable().waiters(id => currentId(h, id) === to) : []
     if (waiting.length) slackRuntimeDeps.wake([...new Set(waiting.map(appOfEntry))])
@@ -389,7 +389,7 @@ export function stopConversationTable(): void {
 export { parseConversation }
 
 /** Whether this session is one conversation's own session, rather than a specialist's shared one. */
-const isConversationSession = (caller: Partial<Pick<SessionInfo, 'tmuxName'>> | undefined): boolean => !!conversationSpecialistOf(caller?.tmuxName)
+const isConversationSession = (caller: Partial<Pick<SessionInfo, 'tmuxName' | 'conversation'>> | undefined): boolean => !!conversationOf(caller)
 
 /** Whether `to` answers every message in this channel (`placesAnsweredBy`): a rule there with a `person` doesn't count, it takes chosen people's messages, not the place. */
 function answersIn(v: Pick<ConversationConfig, 'hydra' | 'directory'>, to: string, channel: string): boolean {
@@ -409,7 +409,7 @@ export const ROUTER_BIND_MAX = 10
  * at a place it hears; any other session to its own thread, wherever the bot, or the operator, can read. It may bind
  * one that is unbound or already its own. Moving another's conversation is the operator's (`hydra conversations bind`).
  */
-export async function bindConversation(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'sessionType'>> | undefined, conversation: unknown, to?: { target?: unknown; why?: unknown; callerSessionId?: string }): Promise<string> {
+export async function bindConversation(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'conversation' | 'sessionType'>> | undefined, conversation: unknown, to?: { target?: unknown; why?: unknown; callerSessionId?: string }): Promise<string> {
   if (to?.target !== undefined || to?.why !== undefined) return bindToSession(caller, conversation, to.target, to.why, to.callerSessionId === 'main')
   const c = parseConversation(conversation)
   const app = appOfEntry(c)
@@ -462,7 +462,7 @@ export async function bindConversation(caller: Partial<Pick<SessionInfo, 'thread
  * notice in the Slack thread included, and only for a conversation bound to the caller: it hands on what it was given, never what is
  * another's. The router's own session is never the target: a conversation handed to it would be the router's again.
  */
-async function bindToSession(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'sessionType'>> | undefined, conversation: unknown, target: unknown, why: unknown, isMain: boolean): Promise<string> {
+async function bindToSession(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'conversation' | 'sessionType'>> | undefined, conversation: unknown, target: unknown, why: unknown, isMain: boolean): Promise<string> {
   const h = hydraConfig()
   const me = isMain ? MAIN : boundAs(caller, h)
   if (!me || (me !== MAIN && !isRouter(h, me))) throw new Error("only main and the router (the specialist an app's `router` in hydra.toml names) may bind a conversation to another session; bind_conversation without a target binds it to you")
@@ -490,7 +490,7 @@ async function bindToSession(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmu
 }
 
 /** `unbind_conversation`: a session lets go of one of its own conversations. */
-export function unbindConversation(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'sessionType'>> | undefined, conversation: unknown): string {
+export function unbindConversation(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'conversation' | 'sessionType'>> | undefined, conversation: unknown): string {
   const me = boundAs(caller)
   if (!me) throw new Error('this session has no thread, so it holds no conversations')
   const c = parseConversation(conversation)
@@ -512,7 +512,7 @@ const SLACK_CHUNK = 3900
  * shared session, any conversation bound to its specialist. `bound` is who the conversation is bound to (current id), `me` who the caller acts for.
  */
 function mayAnswerConversation(h: HydraConfig, caller: SessionInfo | undefined, me: string | undefined, bound: string | undefined, id: string): boolean {
-  const ownSession = !!caller && !!bound && [bound, ...(h.specialists[bound]?.renamedFrom ?? [])].some(sid => caller.tmuxName === delivery.conversationSessionName(sid, id))
+  const ownSession = !!bound && isOwnSessionOf(caller, bound, id, h)
   return isConversationSession(caller) ? ownSession : (!!me && bound === me)
 }
 
@@ -953,7 +953,7 @@ export function conversationRows(now = Date.now()): ConversationRow[] {
 }
 
 /** The conversations a session may see: those bound to it (boundAs). One session never reads another's. */
-export function formatConversationsFor(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'sessionType'>>, now = Date.now()): string[] {
+export function formatConversationsFor(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'conversation' | 'sessionType'>>, now = Date.now()): string[] {
   const me = boundAs(caller)
   const h = hydraConfig()
   return me ? formatConversations(now, e => !!e.specialist && currentId(h, e.specialist) === me) : []

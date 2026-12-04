@@ -11,6 +11,7 @@ import { executeTool } from '../../app/bridge-dispatch.js'
 import { _setRecoveryDeps, _resetRecoveryDeps, reviveDeps } from '../../app/recovery.js'
 import { _resetBackoff, getBackoff } from '../../infra/recovery-backoff.js'
 import { _reloadSpecialists, getSpecialist, listSpecialists, removeSpecialist, setSpecialist, withThreadLock } from '../../sessions/specialists.js'
+import { conversationRecipe, ensureSpecialist } from '../../app/specialist-deliver.js'
 import { deliverToTarget, parseTarget, conversationSessionName, sessionByName, targetDeps } from '../../app/targets.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import { hydra } from '../../connectors/slack/__tests__/slack-config.js'
@@ -32,11 +33,12 @@ const real = { threadExists: reviveDeps.threadExists, stuck: targetDeps.stuckSta
 let spawns: any[][] = []
 
 /** A session in `threadId`: alive and bridged unless told otherwise; ten minutes old unless just spawned. */
-function occupy(threadId: string, o: { alive?: boolean; connected?: boolean; tmuxName?: string; createdAt?: number } = {}): SessionInfo {
+function occupy(threadId: string, o: { alive?: boolean; connected?: boolean; tmuxName?: string; createdAt?: number; conversation?: { specialist: string; id: string } } = {}): SessionInfo {
   const sessionId = `tg-sess-${++n}`
   const info = {
     sessionId, tmuxName: o.tmuxName ?? `tg-${n}`, topic: 't', threadId, createdAt: o.createdAt ?? Date.now() - 600_000, lastActive: 1, listening: false,
     engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => o.alive ?? true, usage: () => null }),
+    ...(o.conversation && { conversation: o.conversation }),
   } as unknown as SessionInfo
   registry.set(sessionId, info)
   registry.setThread(threadId, sessionId)
@@ -51,7 +53,8 @@ function stubSpawn() {
     await new Promise(r => setImmediate(r))  // a spawn is never instant: concurrent deliveries pile up behind it
     const threadId = args[3]?.existingThreadId ?? `tg-new-thread-${++n}`
     // Just spawned: no bridge yet, inside its grace window, so it reads starting (a ten-minute-old one reads orphaned).
-    const info = occupy(threadId, { tmuxName: args[3]?.name ?? `tg-new-${n}`, connected: false, createdAt: Date.now() })
+    // What doSpawnSession writes on the record: the conversation it was told it is the own session of (session-conversation.test.ts proves that).
+    const info = occupy(threadId, { tmuxName: args[3]?.name ?? `tg-new-${n}`, connected: false, createdAt: Date.now(), conversation: args[3]?.conversation })
     return { name: info.tmuxName, sessionId: info.sessionId, threadId, url: '' }
   }
   _setRecoveryDeps({
@@ -477,6 +480,100 @@ describe('hydra deliver --conversation: a per-conversation specialist opens that
     expect(await cli({ thread: '1', conversation: 'clock:x', message: 'm' })).toMatchObject({ ok: false, error: '--conversation <key> goes with --to specialist:<name>' })
     expect(await cli({ to: 'specialist:rev', conversation: '', message: 'm' })).toMatchObject({ ok: false, error: '--conversation <key> goes with --to specialist:<name>' })
     expect(await cli({ to: 'specialist:shared', conversation: 'clock:x', message: 'm' })).toMatchObject({ ok: false, error: "shared isn't a per-conversation specialist in hydra.toml, so it has no conversations to open" })
+    expect(spawns).toHaveLength(0)
+  })
+})
+
+describe("a schedule's session_name: the conversation's session opens under it, and is known by its record", () => {
+  const cli = (params: Record<string, unknown>) => handleCLIRequest({ type: 'cli', command: 'deliver', id: `tg-sn-${++n}`, params } as CLIRequest)
+  const CFG = (max = 5) => `operator = "op"\n[people.op]\naddresses = ["slack:UOP"]\n[specialists.rev]\nworkdir = "/w"\nkickoff = "Weekly review."\nhome_place = "777"\nsessions = "per-conversation"\nidle = "4d"\nmax_sessions = ${max}\n[specialists.ops]\nworkdir = "/w"\nkickoff = "k"\n`
+  const run = (key: string, sessionName: string) => cli({ to: 'specialist:rev', conversation: `clock:${key}`, sessionName, message: 'Review.', initiator: 'jobs:rev' })
+
+  test('the first run opens review-w49 with the conversation on its record; the same run again reaches it; the next takes -2', async () => {
+    _setHydraConfigForTesting(hydra(CFG()))
+    const a = await run('jobs-rev-a', 'review-w49')
+    expect(a).toMatchObject({ ok: true, data: { sessionName: 'review-w49' } })
+    expect(spawns[0][3]).toMatchObject({ name: 'review-w49', conversation: { specialist: 'rev', id: 'clock:jobs-rev-a' } })
+    expect(registry.get((a as any).data.sessionId)?.conversation).toEqual({ specialist: 'rev', id: 'clock:jobs-rev-a' })
+    expect(await run('jobs-rev-a', 'review-w49')).toMatchObject({ ok: true, data: { sessionId: (a as any).data.sessionId } })
+    expect(spawns).toHaveLength(1)
+    expect(await run('jobs-rev-b', 'review-w49')).toMatchObject({ ok: true, data: { sessionName: 'review-w49-2' } })
+    expect(await run('jobs-rev-c', 'review-w49')).toMatchObject({ ok: true, data: { sessionName: 'review-w49-3' } })
+  })
+
+  test('a name already held is passed over: a dead record, a specialist\'s id, a catalog name', async () => {
+    _setHydraConfigForTesting(hydra(`${CFG()}[specialists.review-w52]\nworkdir = "/w"\nkickoff = "k"\n`))
+    occupy('t-dead-sn', { tmuxName: 'review-w50', alive: false, connected: false })
+    expect(await run('k-50', 'review-w50')).toMatchObject({ ok: true, data: { sessionName: 'review-w50-2' } })
+    expect(await run('k-52', 'review-w52')).toMatchObject({ ok: true, data: { sessionName: 'review-w52-2' } })
+    expect(await run('k-sp', 'spark')).toMatchObject({ ok: true, data: { sessionName: 'spark-2' } })
+  })
+
+  test('a schedule-named session already home in its thread is its own occupant, not one acting for another specialist', async () => {
+    _setHydraConfigForTesting(hydra(CFG()))
+    const conversation = { specialist: 'rev', id: 'clock:home' }
+    const home = occupy('t-home-rev', { tmuxName: 'review-w49', conversation })
+    ;(home as any).policy = { specialist: 'rev' }
+    const out = await ensureSpecialist('review-w49', 'jobs:rev', await conversationRecipe('rev'), conversation)
+    expect(out).toMatchObject({ spawned: false, info: { sessionId: home.sessionId } })
+    expect(spawns).toHaveLength(0)
+  })
+
+  test("a name only in an ended session's history is free again, and the new run opens a new thread, not the old one's (last year's review-w49)", async () => {
+    _setHydraConfigForTesting(hydra(CFG()))
+    threadRegistry.threads.set('t-last-year', { threadId: 't-last-year', topic: 't', respawnCount: 0, createdAt: 1, lastActive: 1, totalMessages: 0,
+      sessionHistory: [{ sessionId: 'old', tmuxName: 'review-w49', originType: 'spawn', startedAt: 1, endedAt: 2, messageCount: 0, conversation: { specialist: 'rev', id: 'clock:last-year' } }] } as any)
+    threads.push('t-last-year')
+    const r = await run('this-year', 'review-w49')
+    expect(r).toMatchObject({ ok: true, data: { sessionName: 'review-w49' } })
+    expect((r as any).data.threadId).not.toBe('t-last-year')
+    expect(spawns[0][1]).toBe('777')                          // a new thread in the home place
+    expect(spawns[0][3]?.existingThreadId).toBeUndefined()
+    threadRegistry.threads.delete('t-last-year')
+  })
+
+  test('every form held (the name and -2 … -99): refused, exit 3, saying what to do', async () => {
+    _setHydraConfigForTesting(hydra(CFG(200)))
+    occupy('t-full-0', { tmuxName: 'busy' })
+    for (let i = 2; i <= 99; i++) occupy(`t-full-${i}`, { tmuxName: `busy-${i}` })
+    expect(await run('k-full', 'busy')).toMatchObject({ ok: false, exitCode: 3,
+      error: "session name busy is held, and so are busy-2 to busy-99, by sessions that are running or recorded: wait for some to end, or change the schedule's session_name" })
+    expect(spawns).toHaveLength(0)
+  })
+
+  test('max_sessions counts a named session by its record, and a renamed specialist\'s too', async () => {
+    _setHydraConfigForTesting(hydra(CFG(1)))
+    occupy('t-sn-live', { tmuxName: 'review-w49', conversation: { specialist: 'rev', id: 'clock:k1' } })
+    occupy('t-sn-other', { tmuxName: 'zz-other', conversation: { specialist: 'ops', id: 'clock:k9' } })   // a shared specialist's: never counted
+    expect(targetsModule.placesFree('rev')).toBe(0)
+    expect(await run('k2', 'review-w49')).toMatchObject({ ok: false, exitCode: 5, data: { wait: true } })
+    expect(await run('k1', 'review-w49')).toMatchObject({ ok: true, data: { sessionName: 'review-w49' } })   // its own goes
+    // Renamed: the record names the old id, which renamed_from leads to rev.
+    _setHydraConfigForTesting(hydra(CFG(1).replace('[specialists.rev]\n', '[specialists.rev]\nrenamed_from = ["oldrev"]\n')))
+    for (const id of [...sessions]) registry.delete(id)
+    occupy('t-sn-renamed', { tmuxName: 'review-w48', conversation: { specialist: 'oldrev', id: 'clock:k0' } })
+    expect(targetsModule.placesFree('rev')).toBe(0)
+    expect(await run('k0', 'review-w49')).toMatchObject({ ok: true, data: { sessionName: 'review-w48' } })
+    expect(spawns).toHaveLength(0)
+  })
+
+  test('ended, its record gone: the same conversation revives under its own name in its own thread, not a new -2', async () => {
+    _setHydraConfigForTesting(hydra(CFG()))
+    threadRegistry.threads.set('t-sn-ended', { threadId: 't-sn-ended', topic: 't', respawnCount: 0, createdAt: 1, lastActive: 1, totalMessages: 0,
+      sessionHistory: [{ sessionId: 'gone', tmuxName: 'review-w49', originType: 'spawn', startedAt: 1, endedAt: 2, messageCount: 0, conversation: { specialist: 'rev', id: 'clock:k1' } }] } as any)
+    threads.push('t-sn-ended')
+    const r = await run('k1', 'review-w49')
+    expect(r).toMatchObject({ ok: true, data: { sessionName: 'review-w49', threadId: 't-sn-ended' } })
+    expect(spawns[0][3]).toMatchObject({ existingThreadId: 't-sn-ended', conversation: { specialist: 'rev', id: 'clock:k1' } })
+    threadRegistry.threads.delete('t-sn-ended')
+  })
+
+  test('--session-name goes with --conversation, and must be a name hydra could have rendered', async () => {
+    _setHydraConfigForTesting(hydra(CFG()))
+    expect(await cli({ to: 'specialist:rev', sessionName: 'review-w49', message: 'm' })).toMatchObject({ ok: false, error: '--session-name goes with --conversation: it names the session a conversation opens' })
+    for (const bad of ['Review', 'rev_c0x', 'a-very-long-weekly-review-w49', '', 'main', 'parent']) {
+      expect(await cli({ to: 'specialist:rev', conversation: 'clock:x', sessionName: bad, message: 'm' })).toMatchObject({ ok: false, error: expect.stringContaining('--session-name') })
+    }
     expect(spawns).toHaveLength(0)
   })
 })

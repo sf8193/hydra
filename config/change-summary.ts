@@ -110,7 +110,7 @@ export const SCHEDULE: Record<keyof Schedule, Class> = {
   id: 'own',
   // Who is sent what, and what runs first.
   target: 'loud', spawn: 'loud', message: 'loud', check: 'loud', workdir: 'loud', envFile: 'loud',
-  cron: 'plain', runner: 'plain', paused: 'plain', timezone: 'plain', needs: 'plain', alertAfterMs: 'plain',
+  cron: 'plain', runner: 'plain', paused: 'plain', timezone: 'plain', needs: 'plain', alertAfterMs: 'plain', sessionName: 'plain',
 }
 export const SLACK_APP: Record<keyof SlackApp, Class> = {
   id: 'own',

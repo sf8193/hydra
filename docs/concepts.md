@@ -4,7 +4,7 @@ The words hydra uses, and how the pieces connect.
 
 ## Core abstractions
 
-Twenty-four names carry the design. Each answers one question.
+Twenty-five names carry the design. Each answers one question.
 
 | Name | Question | Sentence |
 |---|---|---|
@@ -15,11 +15,12 @@ Twenty-four names carry the design. Each answers one question.
 | Inbound | What arrived? | One thing that arrived, as routing sees it: who sent it, where, why it counts. |
 | Place | Where did it happen? | A channel, a DM or a repository, named `slack:#ops`, `github:owner/repo`. |
 | Person, roles | Who sent it? | A name from `[people]`, and the roles it holds. Written with their kind: `person:alice`, `role:finance`. |
-| Conversation | Which exchange? | An app, a channel and a thread; what a binding attaches to. Named `slack:[<app>:]<channel>[:<thread ts>]`. Not a target: `hydra deliver --to` a conversation in a thread is the operator's keyed post into it (`--bind` then binds it). |
+| Conversation | Which exchange? | An app, a channel and a thread; what a binding attaches to. Named `slack:[<app>:]<channel>[:<thread ts>]`. A schedule's run to a per-conversation specialist is one exchange too, named `clock:<run key>`; it has no thread to bind. Not a target: `hydra deliver --to` a conversation in a thread is the operator's keyed post into it (`--bind` then binds it). |
 | Trigger | Why does it count? | The reason an inbound is heard: addressed (a tag or a DM), `messages = "all"`, or bound. |
 | Reaction | A person's emoji on a message. | Heard only where the place says `reactions = "bot-messages"` or `"all"` (default `"off"`): then it is delivered, once, to the session that owns the conversation it is in, from a person the rules admit as for a message. |
 | Rule | Which inbound goes to which target? | `place`, `person`, then `target`; the first match wins. |
 | Target | Who receives it? | main (the operator's harness), a specialist, a session's thread, a conversation's own session, or a new session started from a recipe. A target value says its kind: `main`, `specialist:<name>`, `thread:<id>`. |
+| Conversation's own session | Whose session is this? | A per-conversation specialist's session for one conversation. Its record holds whose it is (`conversation`: the specialist and the conversation's id), so its name is free: `<specialist>_<conversation>` by default, a schedule's `session_name` (`review-w49`) for a run. Counted against `max_sessions`, found again by the next message, and kept through every revive and handoff by that record; a record from before it was kept is read from its `<specialist>_` name. |
 | Specialist | Who answers a place? | A named session that hydra refills when it ends. Reached by places, rules, schedules and deliveries. |
 | Restricted specialist | What may it know? | A specialist that may know only what its audience can already see (`restricted = true`). A property of a specialist, not a kind of target, and never also write-confined. Its listed servers run under a sandbox proven only on the macOS versions hydra names: on any other, a restricted specialist that lists servers is refused at launch unless `[restricted] allow_unproven_macos = true`. |
 | Write-confined specialist | Where may it write? | A specialist on the operator's account and tools whose Bash and Edit/Write writes are confined to its `workdir` (`can_only_write_to = "workdir"`; absent: writes anywhere). Claude Code's tools and shell are also denied the operator's credential places (below). The network, the browser's and MCP servers' own reads and writes, and anything not on that list stay open. A property of a specialist, like restricted, and never both: `Specialist` is restricted, write-confined or neither, and a hydra.toml table that sets both `restricted = true` and `can_only_write_to` does not load. |

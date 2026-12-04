@@ -462,6 +462,8 @@ export type Schedule = {
   needs?: Need[]
   /** Daemon runner only: how long a failure run lasts before the operator is alerted, once. Default 1 day. */
   alertAfterMs?: number
+  /** `session_name`: the name each run's session takes (shared/session-name.ts), its `{isoweek}` rendered at the run. Only with a per-conversation specialist `target`. */
+  sessionName?: string
 }
 
 /**

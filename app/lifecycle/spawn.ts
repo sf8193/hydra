@@ -63,6 +63,8 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
     // The launch policy of the conversation this start continues or replaces (resume, fork): see restricted.ts.
     // The records it continues or replaces, for resolvePolicy: what a recovery carries, then the record in the thread.
     actingRecords: [opts?.carryOver],
+    // A conversation's own session: named by the fill that starts it, else carried by the revive or handoff that continues it.
+    conversation: opts?.conversation ?? opts?.carryOver?.conversation,
   }
   // The recovery orchestrator (recoverOne) reserves the predecessor's name in
   // registry.reservedNames across the whole cascade — protecting the preserved worktree
@@ -196,6 +198,7 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
       sessionType: spawnType,
       ...(policy && { policy }),
       ...(kickoffHash !== undefined && { kickoffHash }),
+      ...(carry.conversation && { conversation: carry.conversation }),
       ...labelFields,
       threadUrl: url || undefined,
       engine,

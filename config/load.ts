@@ -16,6 +16,7 @@ import { noSuchApp, pinnersOf, speaksAsOf, whyNotServed } from './pins.js'
 import { emojiProblem, reactionNameProblem } from '../shared/emoji.js'
 import { lineEmojiProblem } from '../shared/slack-lines.js'
 import { invalidSpecialistName } from '../shared/specialist-name.js'
+import { sessionNameProblem } from '../shared/session-name.js'
 import { bareOf, readTarget, spelled } from '../shared/target-kind.js'
 import { readValue, spelledApp, spelledPerson, spelledRole, whoSpelled } from '../shared/value-kind.js'
 import {
@@ -873,7 +874,7 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
     if (!ID_RE.test(id)) error(path, 'a schedule\'s id must be lowercase letters, digits and dashes')
     const t = table(raw, path)
     if (!t) continue
-    unknownKeys(t, ['cron', 'target', 'spawn', 'message', 'check', 'workdir', 'env_file', 'runner', 'needs', 'alert_after', 'paused', 'timezone'], path)
+    unknownKeys(t, ['cron', 'target', 'spawn', 'message', 'check', 'workdir', 'env_file', 'runner', 'needs', 'alert_after', 'paused', 'timezone', 'session_name'], path)
     const cron = str(t, 'cron', path)
     if (t.cron === undefined) error(`${path}.cron`, 'is required: 5 fields, in local time (or the schedule\'s `timezone`)')
     else if (cron !== undefined) {
@@ -882,6 +883,14 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
     const targetRaw = str(t, 'target', path)
     const target = targetRaw === undefined ? undefined : targetOf(targetRaw, `${path}.target`, 'schedule')
     const message = t.message === '' ? '' : str(t, 'message', path) ?? ''
+    // The name each run's session takes: only a per-conversation specialist starts a session per run (shared/session-name.ts).
+    const sessionName = str(t, 'session_name', path)
+    if (sessionName !== undefined) {
+      const problem = sessionNameProblem(sessionName)
+      if (problem) error(`${path}.session_name`, `${problem}: write it like "review-{isoweek}"`)
+      else if (target !== undefined && specialists[target]?.sessions !== 'per-conversation') error(`${path}.session_name`, `names the session a run opens, and only a specialist with sessions = "per-conversation" opens one per run; ${target === 'main' ? 'main is one session' : `${target} has sessions = "shared"`}: remove session_name, or target a per-conversation specialist`)
+      else if (targetRaw === undefined) error(`${path}.session_name`, `names the session a run opens, and ${t.spawn !== undefined ? 'a spawn run\'s session is named from the catalog' : 'a sensor opens none'}: remove session_name, or target a per-conversation specialist`)
+    }
     const check = str(t, 'check', path)
     checkSensor(t, path, check, message, error)
     const workdirRaw = str(t, 'workdir', path)
@@ -907,6 +916,7 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
       ...(paused && { paused: true as const }),
       ...(timezone !== undefined && { timezone }),
       ...(target !== undefined && { target }),
+      ...(sessionName !== undefined && { sessionName }),
       ...(t.spawn !== undefined && { spawn: readSpawn(t, path, message, error) }),
       ...(needs?.length && { needs: [...new Set(needs)] as Need[] }),
       ...(alertAfterMs !== undefined && { alertAfterMs }),

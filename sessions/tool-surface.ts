@@ -30,14 +30,14 @@ export const canAskPredecessor = (info: Pick<SessionInfo, 'engine' | 'predecesso
 
 
 /** Whether this session acts for a specialist declared in hydra.toml (its thread, or one of its conversation sessions). */
-export const isSpecialistOccupant = (info: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName'>>): boolean => !!specialistOf(info)
+export const isSpecialistOccupant = (info: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'conversation'>>): boolean => !!specialistOf(info)
 
 /** Whether this session holds Slack conversations of its own (specialists.ts boundAs), once hydra.toml configures Slack. */
-export const holdsConversations = (info: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'sessionType'>>): boolean =>
+export const holdsConversations = (info: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'conversation' | 'sessionType'>>): boolean =>
   slackConfigured(currentHydraConfig()) && !!boundAs(info)
 
 /** Stored capabilities plus the derived ones: a session that can ask its predecessor, or that holds Slack conversations, gets those tools. */
-export function sessionCapabilities(info: Pick<SessionInfo, 'capabilities' | 'engine' | 'predecessor'> & Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'sessionType'>>): Set<Capability | DerivedCapability> {
+export function sessionCapabilities(info: Pick<SessionInfo, 'capabilities' | 'engine' | 'predecessor'> & Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'conversation' | 'sessionType'>>): Set<Capability | DerivedCapability> {
   const caps = new Set<Capability | DerivedCapability>(info.capabilities ?? [])
   if (canAskPredecessor(info)) caps.add('predecessor')
   if (holdsConversations(info)) caps.add('conversations')

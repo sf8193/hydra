@@ -4,7 +4,7 @@ import { tmuxHasSession } from '../../infra/tmux.js'
 import { occupancy } from '../../sessions/session-reachability.js'
 import { markDead, registry } from '../../sessions/registry.js'
 import { notifyParentOfEnd } from '../parent-notice.js'
-import type { SessionWorktree, SpawnOpts, SpawnResult } from '../../sessions/registry.js'
+import type { SessionConversation, SessionWorktree, SpawnOpts, SpawnResult } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import type { SessionLabel } from '../../shared/constants.js'
 import { refreshSessionVisual } from '../../sessions/anchor-state.js'
@@ -43,6 +43,8 @@ export async function tryResume(dead: {
   name?: string
   /** The specialist it acts for (its id): carried so the resumed session is restricted as it was. */
   specialist?: string
+  /** The conversation it is the own session of: carried so the resumed session keeps that identity. */
+  conversation?: SessionConversation
   topic: string
   threadId: string
   claudeSessionId?: string
@@ -63,6 +65,7 @@ export async function tryResume(dead: {
       reuseName: dead.reuseName,
       ...(dead.name && { name: dead.name }),
       ...(dead.specialist && { specialist: dead.specialist }),
+      ...(dead.conversation && { conversation: dead.conversation }),
       resumeFrom: dead.claudeSessionId,
       model: dead.model,
       label: dead.label,

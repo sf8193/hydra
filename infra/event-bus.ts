@@ -10,13 +10,14 @@
 //   declare module './event-bus' { interface EventMap { 'my:event': { ... } } }
 
 import type { Resume } from '../shared/resume.js'
+import type { SessionConversation } from '../sessions/registry.js'
 
 export interface EventMap {
   'delivery:failed': { sessionId: string; status: 'rejected' | 'unknown'; reason: string; messageId?: string; standing?: true }
   // A session found dead, by any path (a kill, a crash the health poll sees, a lost bridge): fires once, when its deadAt is set.
-  'session:marked-dead': { sessionId: string; tmuxName: string }
+  'session:marked-dead': { sessionId: string; tmuxName: string; conversation?: SessionConversation }
   // `deliberate`: ended on purpose (a kill), not by a crash, a handoff, a respawn or a resumable idle end.
-  'session:death': { deliberate?: boolean; sessionId: string; threadId: string; wasOwner: boolean; tmuxName: string }
+  'session:death': { deliberate?: boolean; sessionId: string; threadId: string; wasOwner: boolean; tmuxName: string; conversation?: SessionConversation }
   // A thread was deleted by `destroy`, whether or not a session was ever in it: what hangs on the thread (bindings) lets go.
   'thread:destroyed': { threadId: string }
   // Fires on every successful bridge registration, including reconnects —

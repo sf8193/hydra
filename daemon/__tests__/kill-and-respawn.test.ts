@@ -180,6 +180,18 @@ describe('kill_and_respawn', () => {
     expect(next.threadId).toBe('kar-conv-thread')
   })
 
+  test('a per-conversation session named by a schedule (its conversation on its record) is replaced the same way, and keeps that identity', async () => {
+    const spec = `karc${++n}`
+    configure(spec, { sessions: 'per-conversation' })
+    const old = live('kar-named-thread', 'review-w49', { conversation: { specialist: spec, id: 'clock:jobs-rev-k' } })
+    const next = await killAndRespawn(old)
+    expect(spawns).toHaveLength(1)
+    expect(spawns[0].topic).toBe('be the helper')
+    expect(spawns[0].opts).toMatchObject({ existingThreadId: 'kar-named-thread', name: 'review-w49', specialist: spec, conversation: { specialist: spec, id: 'clock:jobs-rev-k' } })
+    noContinuation()
+    expect(next.tmuxName).toBe('review-w49')
+  })
+
   test('an operator message that arrives during the restart is held, then delivered to the fresh session', async () => {
     const name = `kar-ops-${++n}`
     configure(name)

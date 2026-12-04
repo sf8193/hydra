@@ -15,7 +15,7 @@ import { currentHydraConfig, hydraLoadEnv } from '../../infra/hydra-config.js'
 import { workdirRestrictionIssues } from '../../config/restricted-workdir.js'
 import { capturedSpawnVars } from '../../shared/spawn-env.js'
 import { authorityId, registry, threadRegistry } from '../../sessions/registry.js'
-import type { AdoptedWorktree, Predecessor, SessionInfo, SessionWorktree, SpawnOpts } from '../../sessions/registry.js'
+import type { AdoptedWorktree, Predecessor, SessionConversation, SessionInfo, SessionWorktree, SpawnOpts } from '../../sessions/registry.js'
 import { ownsLineage, spawnIntoRefusal } from '../../sessions/lineage.js'
 import { notePendingReply } from '../reply-guard.js'
 import { transport } from '../../sessions/bridge-transport.js'
@@ -120,6 +120,8 @@ export type SpawnCarry = {
   reuseWorktree?: SessionWorktree
   adoptedWorktrees?: AdoptedWorktree[]
   actingRecords: Array<Pick<SessionInfo, 'policy' | 'kickoffHash'> | undefined>
+  /** The conversation the start is the own session of: named at birth (a fill), else carried by the revive or handoff that continues it. */
+  conversation?: SessionConversation
 }
 
 export type ResolvedThread = {
@@ -703,6 +705,7 @@ export function recordAndAnnounceSpawn(params: {
       engine,
       ...(policy && { policy }),
       ...(kickoffHash !== undefined && { kickoffHash }),
+      ...(carry.conversation && { conversation: carry.conversation }),
       ...(hydraMadeThread && { hydraMade: true }),
       ...(spawnerThread && { spawnerThreadId: spawnerThread }),
       // Sitting in the thread again (resume, respawn, revive, handoff) continues its session, as does a spawn into it by the owner of

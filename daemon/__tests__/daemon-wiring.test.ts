@@ -16,7 +16,7 @@ test('daemon.ts starts the Codex boot sweep', () => {
 })
 
 test('daemon.ts hands the Slack runtime its delivery functions', () => {
-  expect(daemon).toMatch(/^  bindSlackDelivery\(\{ deliverToTarget, conversationSessionName, conversationSessionRunning, placesFree \}\)$/m)
+  expect(daemon).toMatch(/^  bindSlackDelivery\(\{ deliverToTarget, conversationSessionRunning, placesFree \}\)$/m)
 })
 
 test('daemon.ts arms the delivery gate before the bridge server starts', () => {

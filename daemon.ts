@@ -36,7 +36,7 @@ import { sendRecoveryReport } from './app/recovery-report.js'
 import { tmuxHasSession } from './infra/tmux.js'
 import { backfillLastReplyIds, backfillArtifacts, startBackgroundBackfills } from './app/startup-backfills.js'
 import { startJobsClock, stopJobsClock, realDeps } from './connectors/clock/jobs-clock.js'
-import { deliverToTarget, targetDeps, conversationSessionName, conversationSessionRunning, placesFree } from './app/targets.js'
+import { deliverToTarget, targetDeps, conversationSessionRunning, placesFree } from './app/targets.js'
 import { logSubscriptions, emit } from './infra/event-bus.js'
 import { initPhaseBudgets } from './sessions/phase-budget.js'
 import { initIdleLimits } from './sessions/idle-limit.js'
@@ -230,7 +230,7 @@ export async function boot(): Promise<void> {
 
   registry.onPersist = refreshDashboard
   targetDeps.stuckState = confirmedStuckState
-  bindSlackDelivery({ deliverToTarget, conversationSessionName, conversationSessionRunning, placesFree })
+  bindSlackDelivery({ deliverToTarget, conversationSessionRunning, placesFree })
 
   if ('operators' in gateway) {
     gateway.operators = operatorIds

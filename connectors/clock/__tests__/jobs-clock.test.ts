@@ -2079,7 +2079,7 @@ describe("hydra.toml [schedules]: run once migrate has moved jobs.toml; until th
 })
 
 describe('jobsFromSchedules', () => {
-  test('to, none, main and a per-conversation specialist; a schedule launchd cannot hold runs on the daemon', () => {
+  test('to, none, main and a per-conversation specialist (its session_name with it); a schedule launchd cannot hold runs on the daemon', () => {
     const jobs = jobsFromSchedules({
       schedules: {
         a: { id: 'a', cron: '0 6 * * *', target: 'ops', message: 'p', runner: 'launchd' },
@@ -2087,6 +2087,7 @@ describe('jobsFromSchedules', () => {
         c: { id: 'c', cron: '0 6 * * *', target: 'main', message: 'p', runner: 'daemon' },
         d: { id: 'd', cron: '0 * * * *', target: 'review', message: '', check: 'r.sh', runner: 'launchd' },
         e: { id: 'e', cron: '*/2 9-17 * * 1-5', target: '', message: '', check: 'e.sh', runner: 'launchd' },
+        f: { id: 'f', cron: '0 19 * * 5', target: 'review', message: 'p', runner: 'daemon', sessionName: 'review-{isoweek}' },
       },
       specialists: { review: { sessions: 'per-conversation' } as HydraConfig['specialists'][string] },
     })
@@ -2096,6 +2097,7 @@ describe('jobsFromSchedules', () => {
       ['c', 'daemon', { to: 'main' }, 86_400_000],
       ['d', 'launchd', { to: 'review', conversation: true }, 0],
       ['e', 'daemon', undefined, 86_400_000],
+      ['f', 'daemon', { to: 'review', conversation: true, sessionName: 'review-{isoweek}' }, 86_400_000],
     ])
     expect(jobs[1]).toMatchObject({ check: 'c.sh', cwd: '/srv', envFile: '/srv/.env', fromSchedule: true })
     expect(jobs[4]).toMatchObject({ runnerFrom: 'schedule' })

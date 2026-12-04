@@ -134,4 +134,31 @@ describe('who may use a Slack conversation: the rule against its parent', () => 
     expect(counts.differPlainOwn).toBe(2 * 2 * 2 * 6 * 2)
     expect(counts.cases).toBe(KINDS.length * BINDINGS.length * APPS.length * TAGGED.length * USES.length * SHAPES.length)
   })
+
+  // A conversation's own session whose name is free (a schedule's session_name), known by its record's `conversation`, against the
+  // parent rule given its twin under the name the parent knew it by (`<specialist>_<conversation>`): every case must agree.
+  test('a named session known by its record answers exactly as its <specialist>_<conversation> twin did before', () => {
+    const counts = { cases: 0, agree: 0, allowedBoth: 0 }
+    const unexpected: string[] = []
+    const own = ['desk', 'food', 'gone']   // per-conversation, shared, undeclared
+    for (const of of own) for (const ownConv of [true, false]) for (const bound of BINDINGS) for (const app of APPS) for (const use of USES) for (const shape of SHAPES) {
+      const table = getConversationTable()
+      for (const e of table.list()) table.unwatch(e.channel, e.threadTs, e.app)
+      if (bound) table.bind(shape.channel, shape.threadTs, bound, 'cli', app)
+      const id = conversation(app, shape)
+      const convId = ownConv ? id : 'slack:C0SOMEWHERE:1700000000.000999'
+      registry.set('fz-named', { sessionId: 'fz-named', tmuxName: 'review-w49', threadId: 'named-thread', sessionType: 'thread_owner', engine: 'claude', createdAt: Date.now(), conversation: { specialist: of, id: convId } } as any)
+      registry.set('fz-twin', { sessionId: 'fz-twin', tmuxName: conversationSessionName(of, convId), threadId: 'twin-thread', sessionType: 'thread_owner', engine: 'claude', createdAt: Date.now() } as any)
+      const now = ownConversationRefusal('fz-named', id, use)
+      const before = beforeRefusal('fz-twin', id, use)
+      counts.cases++
+      if ((now === undefined) === (before === undefined)) { counts.agree++; if (now === undefined) counts.allowedBoth++ }
+      else unexpected.push(`${of} own=${ownConv} → ${bound} ${id} ${use}: now ${now ?? 'allowed'}; before ${before ?? 'allowed'}`)
+    }
+    registry.delete('fz-named'); registry.delete('fz-twin')
+    process.stdout.write(`named-session fuzz: ${JSON.stringify(counts)}\n`)
+    expect(unexpected).toEqual([])
+    expect(counts.allowedBoth).toBeGreaterThan(0)   // the twin is allowed somewhere, so agreement is not all refusals
+    expect(counts.cases).toBe(own.length * 2 * BINDINGS.length * APPS.length * USES.length * SHAPES.length)
+  })
 })

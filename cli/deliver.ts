@@ -13,7 +13,7 @@ import type { CLIDeliverParams, CLIResponse } from '../shared/cli-protocol.js'
 export type DeliverFlags = {
   to?: string; thread?: string; session?: string; specialist?: string
   message?: string; messageFile?: string; initiator?: string
-  idempotencyKey?: string; idempotencyTtl?: string; conversation?: string; bind?: string
+  idempotencyKey?: string; idempotencyTtl?: string; conversation?: string; sessionName?: string; bind?: string
   queue: boolean; revive: boolean
   /** `--file`, repeated, each made absolute here: the daemon reads it from its own directory. */
   files: string[]
@@ -24,7 +24,7 @@ export function deliverFlags(args: string[]): DeliverFlags {
   const f: DeliverFlags = { queue: false, revive: false, files: [] }
   const value: Record<string, Exclude<keyof DeliverFlags, 'queue' | 'revive' | 'files'>> = {
     '--to': 'to', '--thread': 'thread', '--session': 'session', '--specialist': 'specialist', '--message': 'message', '--message-file': 'messageFile',
-    '--initiator': 'initiator', '--idempotency-key': 'idempotencyKey',
+    '--initiator': 'initiator', '--idempotency-key': 'idempotencyKey', '--session-name': 'sessionName',
   }
   // Given with no value: refused by the daemon (or by the checks below), never silently dropped.
   const valueOrEmpty: Record<string, 'idempotencyTtl' | 'conversation' | 'bind'> = { '--idempotency-ttl': 'idempotencyTtl', '--conversation': 'conversation', '--bind': 'bind' }
@@ -62,6 +62,7 @@ export function deliverRequest(f: DeliverFlags, read: (path: string) => string =
     ...(f.idempotencyKey && { idempotencyKey: f.idempotencyKey }),
     ...(f.idempotencyTtl !== undefined && { idempotencyTtl: f.idempotencyTtl }),
     ...(f.conversation !== undefined && { conversation: f.conversation }),
+    ...(f.sessionName !== undefined && { sessionName: f.sessionName }),
     ...(f.queue && { queue: true }),
     ...(f.revive && { revive: true }),
     ...(f.files.length && { files: f.files }),
