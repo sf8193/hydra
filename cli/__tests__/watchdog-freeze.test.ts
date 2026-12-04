@@ -4,7 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { captureFreeze, FREEZE_ALERT_TRIES, FREEZE_RECORDS_KEPT, freezeAlertText, mainThreadTopFrames, noteBeating, noteFreeze, readBootStep, type Probes } from '../watchdog-freeze.js'
 import { FROZEN_BACKOFF_AFTER, RESTART_BACKOFF_S, frozenInRow, noteRestart, restartDue } from '../watchdog-restarts.js'
-import { beforeRestart, runTick, type RestartReason, type TickDeps } from '../watchdog-tick.js'
+import { beforeRestart, byteRevivalAllowed, runTick, type RestartReason, type TickDeps } from '../watchdog-tick.js'
 import { markBootStep } from '../../infra/boot-step.js'
 
 // The shape of a real report: `sample` of a bun process parked in readFileSync on a FIFO with no writer (4 Dec's signature).
@@ -99,14 +99,14 @@ describe('restarts into the same freeze back off', () => {
     const beat = 1000   // the frozen daemon's last heartbeat: no restart after it ever beats
     let now = 1400
     for (let i = 0; i < FROZEN_BACKOFF_AFTER; i++) {
-      expect(restartDue(dir, now, beat)).toEqual({ due: true })
+      expect(restartDue(dir, now, beat)).toMatchObject({ due: true })
       noteRestart(dir, now, 'Heartbeat stale', '/log', beat, 'frozen')
       now += 120
     }
     expect(frozenInRow(dir, beat)).toBe(FROZEN_BACKOFF_AFTER)
-    expect(restartDue(dir, now, beat)).toEqual({ due: false, waitS: RESTART_BACKOFF_S[0] - 120 })
+    expect(restartDue(dir, now, beat)).toMatchObject({ due: false, waitS: RESTART_BACKOFF_S[0] - 120 })
     now += RESTART_BACKOFF_S[0] - 120
-    expect(restartDue(dir, now, beat)).toEqual({ due: true })
+    expect(restartDue(dir, now, beat)).toMatchObject({ due: true })
     noteRestart(dir, now, 'Heartbeat stale', '/log', beat, 'frozen')
     expect(restartDue(dir, now + RESTART_BACKOFF_S[0], beat).due).toBe(false)
     expect(restartDue(dir, now + RESTART_BACKOFF_S[1], beat).due).toBe(true)
@@ -114,7 +114,7 @@ describe('restarts into the same freeze back off', () => {
     expect(restartDue(dir, now + RESTART_BACKOFF_S.at(-1)! - 1, beat).due).toBe(false)
     // The last restart's daemon beat: the count is 0, and a restart is due at once.
     expect(frozenInRow(dir, now + 30)).toBe(0)
-    expect(restartDue(dir, now + 60, now + 30)).toEqual({ due: true })
+    expect(restartDue(dir, now + 60, now + 30)).toMatchObject({ due: true })
   })
 })
 
@@ -171,6 +171,7 @@ describe('beforeRestart: the record, the message and the decision', () => {
 describe('runTick: the verdict acted on', () => {
   const setup = (compiles = true) => {
     writeFileSync(join(dir, 'daemon.pid'), `${process.pid}\n`)
+    markBootStep(dir, 'loading hydra.toml', 1_000_000)
     const sent: string[] = [], logged: string[] = [], calls: string[] = [], restarted: RestartReason[] = []
     const d: TickDeps = { stateDir: dir, platform: 'discord', log: l => logged.push(l), send: async t => { sent.push(t); return undefined }, probes: probes(calls) }
     const act = { compiles: async () => compiles, restart: async (r: RestartReason) => { restarted.push(r) } }
@@ -185,6 +186,9 @@ describe('runTick: the verdict acted on', () => {
     expect(t.calls).toHaveLength(2)
     expect(t.sent).toHaveLength(1)
     expect(t.restarted).toEqual([FROZEN])
+    // The replaced daemon's pid and step are gone before the new one starts: an early freeze of the new one reads as none recorded.
+    expect(existsSync(join(dir, 'daemon.pid'))).toBe(false)
+    expect(existsSync(join(dir, 'boot-step.json'))).toBe(false)
   })
 
   test('a build that does not compile: no record, no message, no restart, every tick', async () => {
@@ -214,4 +218,10 @@ test('a restart for a daemon that is gone starts the frozen count again: a daemo
   noteRestart(dir, 1000 + FROZEN_BACKOFF_AFTER * 120, 'Daemon tmux session missing, starting', '/log', beat, 'missing')
   expect(frozenInRow(dir, beat)).toBe(1)
   expect(restartDue(dir, 1000 + (FROZEN_BACKOFF_AFTER + 1) * 120, beat).due).toBe(true)
+})
+
+test('the bot session is started only on a tick whose verdict is not a restart: none while the daemon is restarted, or held back from one', () => {
+  expect(byteRevivalAllowed(null)).toBe(true)
+  expect(byteRevivalAllowed({ kind: 'beating' })).toBe(true)
+  for (const kind of ['missing', 'frozen', 'spinning'] as const) expect(byteRevivalAllowed({ kind, line: 'x' })).toBe(false)
 })

@@ -16,7 +16,7 @@ import { noteRestart } from './watchdog-restarts.js'
 import { bootRefusal } from '../infra/migrate.js'
 import { noteBootRefusal } from './boot-refusal.js'
 import { alertOperator, alertOperatorOnce } from './boot-refusal-alert.js'
-import { heartbeatAt, networkUp, runTick, systemProbes, tickVerdict, type RestartReason } from './watchdog-tick.js'
+import { byteRevivalAllowed, heartbeatAt, networkUp, runTick, systemProbes, tickVerdict, type RestartReason } from './watchdog-tick.js'
 import { clearMainRecord, writeMainRecord } from '../infra/main-record.js'
 import { bridgePluginCache, isLinkedTo, syncHydraBridge, type BridgeSyncResult } from '../infra/plugin-manifest.js'
 
@@ -408,14 +408,13 @@ export async function lifecycleWatchdog(platform: string): Promise<void> {
     return
   }
   const tick = { stateDir: cfg.stateDir, platform, log: (m: string) => appendLog(cfg.watchdogLog, m), send: (t: string) => alertOperator(cfg.stateDir, platform, t), probes: systemProbes(cfg.stateDir) }
-  const daemonRestartedThisTick = await runTick(tick, verdict, beatAt, now, {
+  await runTick(tick, verdict, beatAt, now, {
     compiles: async () => (await compileCheck(cfg.hydraDir)).ok,
     restart: r => restartDaemonForWatchdog(cfg, { reason: r, now, beatAt }),
   })
 
-  // Skip byte revival if daemon was just restarted — socket won't be ready yet.
-  // Next watchdog tick (120s) will revive the byte once daemon is up.
-  if (!daemonRestartedThisTick && !tmuxExists(cfg.byteTmux) && tmuxExists(cfg.daemonTmux)) {
+  // Not while the daemon is restarted or held back from a restart: its socket isn't there. The next tick (120 s) revives the byte.
+  if (byteRevivalAllowed(verdict) && !tmuxExists(cfg.byteTmux) && tmuxExists(cfg.daemonTmux)) {
     appendLog(cfg.watchdogLog, `Bot session '${cfg.byteTmux}' missing (daemon alive), reviving`)
     await startByte(cfg)
   }

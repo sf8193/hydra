@@ -75,7 +75,7 @@ const readEpisode = (stateDir: string): Episode | undefined => {
   try { return existsSync(join(stateDir, EPISODE_FILE)) ? JSON.parse(readFileSync(join(stateDir, EPISODE_FILE), 'utf8')) as Episode : undefined } catch { return undefined }
 }
 
-/** `why`: the watchdog's own line for the restart (daemonRestartReason). */
+/** `why`: the watchdog's own line for the restart (tickVerdict). */
 export type FreezeInfo = { why: string; step?: string; frames: string[]; record?: string; restart: string }
 
 export function freezeAlertText(platform: string, f: FreezeInfo): string {

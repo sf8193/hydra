@@ -20,6 +20,8 @@ type Log = { restarts: Restart[]; alertedAt?: number; frozenInRow?: number }
  * (the last entry once past the end) since the last restart before the next.
  */
 export const FROZEN_BACKOFF_AFTER = 3
+/** Why the watchdog restarted the daemon: it was gone, it froze (alive, no heartbeat), or it spun (beating, CPU pinned). */
+export type RestartKind = 'missing' | 'frozen' | 'spinning'
 export const RESTART_BACKOFF_S = [480, 960, 1800] as const
 
 const logPath = (stateDir: string) => join(stateDir, 'watchdog-restarts.json')
@@ -53,12 +55,12 @@ export function frozenInRow(stateDir: string, beatAt: number | null): number {
 }
 
 /** Whether a restart may be made now: always, until FROZEN_BACKOFF_AFTER restarts in a row froze; then once the back-off since the last restart has passed. */
-export function restartDue(stateDir: string, now: number, beatAt: number | null): { due: true } | { due: false; waitS: number } {
+export function restartDue(stateDir: string, now: number, beatAt: number | null): { due: true; frozen: number } | { due: false; frozen: number; waitS: number } {
   const frozen = frozenInRow(stateDir, beatAt)
   const last = readLog(stateDir).restarts.at(-1)
-  if (frozen < FROZEN_BACKOFF_AFTER || !last) return { due: true }
+  if (frozen < FROZEN_BACKOFF_AFTER || !last) return { due: true, frozen }
   const backoff = RESTART_BACKOFF_S[Math.min(frozen - FROZEN_BACKOFF_AFTER, RESTART_BACKOFF_S.length - 1)]!
-  return now - last.at >= backoff ? { due: true } : { due: false, waitS: backoff - (now - last.at) }
+  return now - last.at >= backoff ? { due: true, frozen } : { due: false, frozen, waitS: backoff - (now - last.at) }
 }
 
 /**
@@ -67,7 +69,7 @@ export function restartDue(stateDir: string, now: number, beatAt: number | null)
  * file as well); otherwise null. A loop that goes on is alerted again once its window no longer
  * holds the restart that was alerted, about once an hour.
  */
-export function noteRestart(stateDir: string, now: number, reason: string, logFile: string, beatAt: number | null, kind: 'missing' | 'frozen' | 'spinning'): string | null {
+export function noteRestart(stateDir: string, now: number, reason: string, logFile: string, beatAt: number | null, kind: RestartKind): string | null {
   // A daemon that is gone died; it did not freeze. Its restart starts the count again, so a daemon that dies at boot is not backed off.
   const frozen = kind === 'missing' ? 0 : frozenInRow(stateDir, beatAt)
   const log = readLog(stateDir)

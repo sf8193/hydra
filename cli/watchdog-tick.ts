@@ -3,8 +3,8 @@
 import { execFileSync } from 'child_process'
 import { existsSync, readFileSync, statSync, unlinkSync } from 'fs'
 import { join } from 'path'
-import { SPIN_CPU_PERCENT } from '../shared/constants.js'
-import { FROZEN_BACKOFF_AFTER, RESTART_BACKOFF_S, restartDue, frozenInRow } from './watchdog-restarts.js'
+import { BOOT_STEP_FILE, SPIN_CPU_PERCENT } from '../shared/constants.js'
+import { FROZEN_BACKOFF_AFTER, RESTART_BACKOFF_S, restartDue, type RestartKind } from './watchdog-restarts.js'
 import { captureFreeze, freezeAlertText, noteBeating, noteFreeze, readBootStep, recoveredText, type Probes } from './watchdog-freeze.js'
 
 export type DaemonProbe = {
@@ -18,7 +18,7 @@ export type DaemonProbe = {
 }
 
 /** Why the daemon is restarted: `missing` (no daemon to look at), `frozen` (alive but not beating), `spinning` (beating, CPU pinned). */
-export type RestartReason = { kind: 'missing' | 'frozen' | 'spinning'; line: string }
+export type RestartReason = { kind: RestartKind; line: string }
 
 /** What the watchdog makes of the daemon this tick: a restart and why, `beating` (its heartbeat is fresh), or null (neither: booting, or the network is down). */
 export type Verdict = RestartReason | { kind: 'beating' } | null
@@ -74,12 +74,14 @@ export const systemProbes = (scratch: string): Probes => ({
     if (process.platform !== 'darwin') return 'sample: not on this system (macOS only)'
     const out = join(scratch, `.sample-${pid}.txt`)
     try {
-      execFileSync('/usr/bin/sample', [String(pid), String(seconds), '-file', out], { stdio: 'pipe', timeout: (seconds + 20) * 1000 })
+      // SIGKILL: a probe of a process stuck in the kernel may not answer SIGTERM, and a probe that never returns stops the watchdog.
+      execFileSync('/usr/bin/sample', [String(pid), String(seconds), '-file', out], { stdio: 'pipe', timeout: (seconds + 20) * 1000, killSignal: 'SIGKILL' })
       return readFileSync(out, 'utf8').slice(0, PROBE_MAX_BYTES)
     } catch (err) { return `sample failed: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}` } finally { try { unlinkSync(out) } catch {} }
   },
   lsof: pid => {
-    try { return execFileSync('lsof', ['-p', String(pid)], { stdio: 'pipe', timeout: 15_000, maxBuffer: 8 * PROBE_MAX_BYTES }).toString().slice(0, PROBE_MAX_BYTES) } catch (err) {
+    // -n -P: no host or port lookups, which hang while the network is what is wrong.
+    try { return execFileSync('lsof', ['-n', '-P', '-p', String(pid)], { stdio: 'pipe', timeout: 15_000, killSignal: 'SIGKILL', maxBuffer: 8 * PROBE_MAX_BYTES }).toString().slice(0, PROBE_MAX_BYTES) } catch (err) {
       return `lsof failed: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}`
     }
   },
@@ -101,8 +103,8 @@ export type TickDeps = {
  */
 export async function beforeRestart(d: TickDeps, reason: RestartReason, beatAt: number | null, nowS: number): Promise<boolean> {
   if (reason.kind === 'missing') return true
-  const frozen = frozenInRow(d.stateDir, beatAt)
   const due = restartDue(d.stateDir, nowS, beatAt)
+  const frozen = due.frozen
   if (!due.due) { d.log(`not restarting: ${frozen} restarts in a row froze; next in ${due.waitS}s`); return false }
   const pid = daemonPid(d.stateDir)
   // Only this daemon's step: a step another one wrote (the last boot's `running`) would point at the wrong place.
@@ -134,6 +136,12 @@ export async function runTick(d: TickDeps, v: Verdict, beatAt: number | null, no
   d.log(v.line)
   if (!await act.compiles()) { d.log('COMPILE FAILED — refusing to restart daemon'); return false }
   if (!await beforeRestart(d, v, beatAt, nowS)) return false
+  // The daemon being replaced is done with: its pid and boot step go, so a new one that freezes before writing its own is
+  // reported as having none, not as the one before it.
+  for (const f of ['daemon.pid', BOOT_STEP_FILE]) try { unlinkSync(join(d.stateDir, f)) } catch {}
   await act.restart(v)
   return true
 }
+
+/** Whether this tick may start the bot session: not while the daemon is being restarted, or held back from one (no socket to start it against). */
+export const byteRevivalAllowed = (v: Verdict): boolean => v === null || v.kind === 'beating'
