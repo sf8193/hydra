@@ -1,0 +1,41 @@
+// A Slack button message: text a session wrote can't ping a channel or show a link label that isn't there, and no block is too long for Slack.
+import { describe, expect, test } from 'bun:test'
+import { SLACK_SECTION_MAX, slackButtonBlocks, slackButtonMessage, slackUnescape } from '../slack-buttons.js'
+
+const texts = (blocks: Array<Record<string, unknown>>) => blocks.map(b => b.type === 'section'
+  ? (b.text as { text: string }).text
+  : b.type === 'rich_text' ? ((b.elements as any[])[0].elements[0].text as string) : '')
+
+describe('a button message on Slack', () => {
+  const DIFF = '📝 change by `wren` `<!here>`\n```diff\n+note = "<!channel> see <https://evil.example|the docs>"\n```\n✅ Applied, approved by <@U0OPS>.'
+  const msg = slackButtonMessage(DIFF, [{ id: 'cfgprop:approve:0123456789', label: 'Approve', style: 'success' }])
+
+  test('a diff goes out as preformatted rich text, whose text Slack never parses', () => {
+    const pre = msg.blocks.find(b => b.type === 'rich_text') as any
+    expect(pre.elements[0].type).toBe('rich_text_preformatted')
+    expect(pre.elements[0].elements[0]).toEqual({ type: 'text', text: '+note = "<!channel> see <https://evil.example|the docs>"' })
+  })
+
+  test('no mrkdwn text holds a live <!channel>, <!here> or <url|label>; hydra\'s own mention of the clicker stays live', () => {
+    const mrkdwn = msg.blocks.filter(b => b.type === 'section').map(b => (b.text as { text: string }).text).join('\n')
+    expect(mrkdwn).not.toMatch(/<!|<https?:/)
+    expect(mrkdwn).toContain('`&lt;!here&gt;`')
+    expect(mrkdwn).toContain('<@U0OPS>')
+    expect(msg.text).not.toMatch(/<[!@h]/) // the fallback text (notifications) is escaped whole
+    expect(msg.blocks.at(-1)!.type).toBe('actions')
+  })
+
+  test('a click reads back the text as hydra wrote it, so the update that adds the outcome is built from the same text', () => {
+    expect(slackUnescape(msg.text)).toBe(DIFF)
+    expect(slackButtonBlocks(slackUnescape(msg.text))).toEqual(slackButtonBlocks(DIFF))
+  })
+
+  test(`no block holds more than ${SLACK_SECTION_MAX} characters, prose or code`, () => {
+    const long = Array.from({ length: 120 }, (_, i) => `line ${i} ${'x'.repeat(40)}`).join('\n')
+    const blocks = slackButtonBlocks(`${long}\n\`\`\`diff\n${long}\n\`\`\``)
+    for (const t of texts(blocks)) expect(t.length).toBeLessThanOrEqual(SLACK_SECTION_MAX)
+    expect(blocks.filter(b => b.type === 'section').length).toBeGreaterThan(1)
+    expect(blocks.filter(b => b.type === 'rich_text').length).toBeGreaterThan(1)
+    expect(texts(blocks.filter(b => b.type === 'rich_text')).join('')).toBe(long)
+  })
+})

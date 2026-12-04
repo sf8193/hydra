@@ -1,0 +1,17 @@
+%% hydra config propose (cli/config-propose.ts; app/cli-handler.ts handleConfigPropose; app/config-proposals.ts).
+%% Who approves is the clicker's id from the platform's own button event: a message's text never decides.
+flowchart TD
+  P["hydra config propose --why R FILE"] --> C{"cliCaller: who is asking?"}
+  C -->|"a session's environment without a valid token"| X1["refused: nothing proposed"]
+  C -->|"a session by its token, or no hydra variables<br/>(shown as unverified: no session token)"| V{"proposeConfigChange:<br/>why given, loads, changes something,<br/>diff fits one message, under 10 waiting,<br/>under 3 from this proposer?"}
+  V -->|no| X2["refused, with why"]
+  V -->|yes| N["notifyOperator: DM each operator address<br/>who + why + what it means (⚠️ access, confinement)<br/>+ diff + Approve / Reject"]
+  N --> W["waits in memory, 24 h at most"]
+  W --> K{"decideConfigClick:<br/>clicker an operator address?"}
+  K -->|no| X3["Not authorized; still waiting"]
+  K -->|"yes: Reject"| R["nothing written; recorded"]
+  K -->|"yes: Approve"| A{"applyProposal, under hydra.toml's lock:<br/>file still what the diff was taken from?"}
+  A -->|no| X4["nothing written; recorded"]
+  A -->|yes| OK["backup, write exactly the proposed file,<br/>reloadHydraConfig; recorded"]
+  R & X4 & OK --> M["the message keeps its diff,<br/>the outcome under it, no buttons"]
+  R & X4 & OK --> T["the proposing session's thread<br/>is told the outcome"]

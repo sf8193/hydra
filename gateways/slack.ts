@@ -12,8 +12,9 @@ import { customEmojiId } from '../shared/slack-lines.js'
 import type { InboxLimits } from '../config/write-confinement.js'
 import { SocketSupervisor, type SocketEmitter } from '../infra/socket-supervisor.js'
 import { ThrottledQueue } from '../throttled-queue.js'
-import { HOME_STATUS_ACTION_PREFIX, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
+import { APP_BUTTON_ACTION, HOME_STATUS_ACTION_PREFIX, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
 import { buildSocketApp, messageBody, parseAuth, unfurlFields, uploadFile } from '../shared/slack-client.js'
+import { slackButtonMessage, slackMessageEdited, slackUnescape } from './slack-buttons.js'
 import { parseHomeStatusClick } from '../infra/home-status.js'
 import { linkPreviewsOff } from '../shared/link-previews.js'
 import { gatewayProfile } from '../shared/gateways/index.js'
@@ -134,7 +135,7 @@ export class SlackGateway implements ChatGateway {
   readonly dmThreadsAreExclusive = true
   readonly postsReactions = gatewayProfile('slack').postsReactions // a bot's reaction pushes a notification; reactions people post are heard regardless
   readonly healthCheckUrl = 'https://slack.com/api/api.test'
-  readonly maxMessageLength = 4000 // block-kit section text limit
+  readonly maxMessageLength = 4000 // what hydra cuts a message at; a button message's blocks are split at 3000 (slack-buttons.ts)
   readonly maxAttachments = 10 // what the daemon has always capped a message at
   private app: App | null = null
   private _botId: string | null = null
@@ -317,8 +318,8 @@ export class SlackGateway implements ChatGateway {
       this.eventDedupe.holdMention(SlackEventDedupe.key(event.channel, event.ts), () => void this.deliverMention(event, client))
     })
 
-    // Handle button interactions (Block Kit actions)
-    this.app.action(/^perm:/, async ({ action, body, ack, respond }) => {
+    // Button actions the app sent (every one but the Home tab's); its handlers each take their own ids (app/button-clicks.ts).
+    this.app.action(APP_BUTTON_ACTION, async ({ action, body, ack, respond, client }) => {
       this.touchHeartbeat()
       await ack()
       if (!this.buttonClickHandler) return
@@ -326,41 +327,17 @@ export class SlackGateway implements ChatGateway {
 
       const actionId = 'action_id' in action ? String(action.action_id) : ''
       const userId = body.user.id
-      const messageText = body.message?.text ?? ''
 
       this.buttonClickHandler({
         userId,
         customId: actionId,
-        messageContent: messageText,
+        messageContent: slackUnescape(body.message?.text ?? ''),
+        edited: () => slackMessageEdited(body, client),
         respond: async (text, buttons) => {
-          if (buttons) {
-            await respond({
-              text,
-              blocks: [
-                { type: 'section', text: { type: 'mrkdwn', text } },
-                {
-                  type: 'actions',
-                  elements: buttons.map(b => ({
-                    type: 'button' as const,
-                    text: { type: 'plain_text' as const, text: `${b.emoji ? b.emoji + ' ' : ''}${b.label}` },
-                    action_id: b.id,
-                    style: b.style === 'success' ? 'primary' as const : b.style === 'danger' ? 'danger' as const : undefined,
-                  })),
-                },
-              ],
-              replace_original: true,
-            })
-          } else {
-            await respond({ text, replace_original: false })
-          }
+          if (buttons) await respond({ ...slackButtonMessage(text, buttons), replace_original: true } as Parameters<typeof respond>[0])
+          else await respond({ text, replace_original: false })
         },
-        clearButtons: async (text) => {
-          await respond({
-            text,
-            blocks: [{ type: 'section', text: { type: 'mrkdwn', text } }],
-            replace_original: true,
-          })
-        },
+        clearButtons: async (text) => { await respond({ ...slackButtonMessage(text), replace_original: true } as Parameters<typeof respond>[0]) },
       })
     })
 
@@ -475,21 +452,8 @@ export class SlackGateway implements ChatGateway {
       applyMessageBody(payload, text, !!opts?.buttons?.length)
     }
 
-    // Buttons via Block Kit
-    if (opts?.buttons?.length) {
-      payload.blocks = [
-        { type: 'section', text: { type: 'mrkdwn', text } },
-        {
-          type: 'actions',
-          elements: opts.buttons.map(b => ({
-            type: 'button',
-            text: { type: 'plain_text', text: `${b.emoji ? b.emoji + ' ' : ''}${b.label}` },
-            action_id: b.id,
-            style: b.style === 'success' ? 'primary' : b.style === 'danger' ? 'danger' : undefined,
-          })),
-        },
-      ]
-    }
+    // Buttons via Block Kit, with text a session wrote kept inert (gateways/slack-buttons.ts)
+    if (opts?.buttons?.length) Object.assign(payload, slackButtonMessage(text, opts.buttons))
 
     // Upload files first if any, then post message
     if (opts?.files?.length) {
@@ -741,21 +705,8 @@ export class SlackGateway implements ChatGateway {
     const channelId = dm.channel!.id!
 
     const payload: Record<string, unknown> = { channel: channelId }
-    applyMessageBody(payload, text, !!buttons?.length)
-    if (buttons?.length) {
-      payload.blocks = [
-        { type: 'section', text: { type: 'mrkdwn', text } },
-        {
-          type: 'actions',
-          elements: buttons.map(b => ({
-            type: 'button',
-            text: { type: 'plain_text', text: `${b.emoji ? b.emoji + ' ' : ''}${b.label}` },
-            action_id: b.id,
-            style: b.style === 'success' ? 'primary' : b.style === 'danger' ? 'danger' : undefined,
-          })),
-        },
-      ]
-    }
+    if (buttons?.length) Object.assign(payload, slackButtonMessage(text, buttons))
+    else applyMessageBody(payload, text, false)
 
     await this.postMessage(payload)
   }

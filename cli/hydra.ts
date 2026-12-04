@@ -17,6 +17,7 @@ import { migrateCommand } from './migrate.js'
 import { browserMain } from './browser.js'
 import { peopleCommand } from './people.js'
 import { configAddCommand } from './config-add.js'
+import { configProposeCommand } from './config-propose.js'
 import { configCheckCommand } from './config-check.js'
 import { slackCommand } from './slack.js'
 import { eventsCommand } from './events.js'
@@ -120,6 +121,9 @@ Config:
                                        nothing. Stop the daemon first; an interrupted run is finished by running it again
 
   hydra config check [<platform>]      load hydra.toml as the daemon would; print errors and warnings
+  hydra config propose --why "<reason>" <file | ->
+                                       propose a whole new hydra.toml: the operator gets its diff with Approve/Reject buttons,
+                                       and only an operator's click writes it (a backup is kept)
   hydra config add <fragment.toml> [--dry-run]
                                        add a fragment's [specialists.<id>] and [schedules.<id>] to hydra.toml while the daemon runs:
                                        new tables are appended, identical ones are already there, a changed one is refused
@@ -269,7 +273,8 @@ async function main(): Promise<void> {
       if (daemonName) { console.error('error: config add takes --state-dir <dir>, not --daemon'); process.exit(1) }
       process.exit(configAddCommand(filtered.slice(2), stateDirOpt))
     }
-    if (sub !== 'check') { console.error('usage: hydra [--state-dir <dir>] config check [<platform>] | config add <fragment.toml> [--dry-run]'); process.exit(1) }
+    if (sub === 'propose') process.exit(await configProposeCommand(filtered.slice(2), () => stateDirOpt ? join(stateDirOpt, 'daemon.sock') : resolveSocket(daemonName)))
+    if (sub !== 'check') { console.error('usage: hydra [--state-dir <dir>] config check [<platform>] | config add <fragment.toml> [--dry-run] | config propose --why "<reason>" <file | ->'); process.exit(1) }
     process.exit(configCheckCommand(platform, stateDirOpt))
   }
 

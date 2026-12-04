@@ -117,6 +117,12 @@ export type CLIJobsMarkDoneParams = {
 
 export type CLIJobsSyncParams = Record<string, never>
 
+/** `hydra config propose`: the whole proposed hydra.toml, and what it is for. */
+export type CLIConfigProposeParams = {
+  text?: string
+  why?: string
+}
+
 export type CLICommandMap = {
   spawn: CLISpawnParams
   list: CLIListParams
@@ -133,6 +139,7 @@ export type CLICommandMap = {
   'jobs-run': CLIJobsRunParams
   'jobs-mark-done': CLIJobsMarkDoneParams
   'jobs-sync': CLIJobsSyncParams
+  'config-propose': CLIConfigProposeParams
 }
 
 export type CLICommand = keyof CLICommandMap
@@ -284,6 +291,7 @@ const COMMAND_SPECS: CommandSpecs = {
   'jobs-run': { name: 'string' },
   'jobs-mark-done': { name: 'string' },
   'jobs-sync': {},
+  'config-propose': { text: 'string', why: 'string' },
 }
 
 export type ParseCLIRequestResult =

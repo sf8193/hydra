@@ -35,6 +35,7 @@ import { formatCpuSummary } from '../infra/cpu-spin.js'
 import { jobsClock } from '../connectors/clock/jobs-clock.js'
 import { loopHealth } from '../shared/loop-watch.js'
 import { formatWorktrees, worktreeRows } from './session-worktrees.js'
+import { proposeConfigChange } from './config-proposals.js'
 
 // ---------------------------------------------------------------------------
 // Idempotency completion on session death
@@ -288,6 +289,19 @@ async function handleJobsSync(req: CLIRequestFor<'jobs-sync'>): Promise<CLIRespo
   if (!clock) return respond(req, false, 'the schedule clock is not running in this daemon')
   const r = await clock.requestSync()
   return r.ok ? respond(req, true, { before: r.before, after: r.after, hydraEntry: r.hydraEntry }) : respond(req, false, r.error)
+}
+
+/** Who proposed, for a caller with no session token: the operator's shell looks like this, and so does a session that cleared hydra's
+ *  variables (shared/caller.ts), so the label claims neither, and all such callers share one proposer's limit. */
+export const NO_TOKEN_PROPOSER = 'unverified: no session token'
+
+// `hydra config propose`: who proposes is the session hydra verified by its token, never a name the caller gives.
+async function handleConfigPropose(req: CLIRequestFor<'config-propose'>): Promise<CLIResponse> {
+  const caller = cliCaller(req)
+  if (caller.kind === 'unverified') return respond(req, false, `nothing was proposed: hydra can't tell which session is asking (${caller.why})`)
+  const session = caller.kind === 'session' ? registry.get(caller.sessionId)! : undefined
+  const r = await proposeConfigChange({ by: session?.tmuxName ?? NO_TOKEN_PROPOSER, ...(session && { thread: session.threadId }), why: req.params.why ?? '', text: req.params.text ?? '' })
+  return r.ok ? respond(req, true, { id: r.id }) : respond(req, false, r.error)
 }
 
 // `hydra jobs run`: a manual dispatch through the clock. Answered after the spawn, with {id, pid, lstart}.
@@ -562,6 +576,7 @@ export async function handleCLIRequest(raw: unknown): Promise<CLIResponse> {
       case 'jobs-run': response = handleJobsRun(req); break
       case 'jobs-mark-done': response = handleJobsMarkDone(req); break
       case 'jobs-sync': response = await handleJobsSync(req); break
+      case 'config-propose': response = await handleConfigPropose(req); break
     }
     if (!response.ok) {
       process.stderr.write(`daemon: cli ${req.command} failed: ${response.error}\n`)

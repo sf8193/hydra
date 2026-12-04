@@ -34,8 +34,13 @@ export function withHydraTomlLock<T>(stateDir: string, fn: () => T, busy: (error
  * planned): then it writes nothing and says why.
  */
 export function writeIfUnchanged(stateDir: string, from: string, text: string): string | undefined {
-  const path = join(stateDir, HYDRA_TOML)
-  if (readFileSync(path, 'utf8') !== from) return 'hydra.toml changed while this was being planned; nothing written, run it again'
-  atomicWriteFileSync(path, text, statSync(path).mode & 0o777)
+  if (readFileSync(join(stateDir, HYDRA_TOML), 'utf8') !== from) return 'hydra.toml changed while this was being planned; nothing written, run it again'
+  writeKeepingMode(stateDir, text)
   return undefined
+}
+
+/** Writes hydra.toml in one step, keeping its mode. Only under withHydraTomlLock, by a caller that has checked what it replaces. */
+export function writeKeepingMode(stateDir: string, text: string): void {
+  const path = join(stateDir, HYDRA_TOML)
+  atomicWriteFileSync(path, text, statSync(path).mode & 0o777)
 }

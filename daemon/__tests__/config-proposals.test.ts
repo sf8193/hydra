@@ -1,0 +1,444 @@
+// A session proposes a hydra.toml change; only an operator's click writes it, exactly as shown, and only onto the file it was shown against.
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { STATE_DIR, gateway } from '../../infra/config.js'
+import { _setHydraConfigForTesting, hydraConfigPath, startHydraConfig, stopHydraConfig } from '../../infra/hydra-config.js'
+import { testLoadEnv } from '../../config/__tests__/load-env.js'
+import { _clearProposalsForTesting, CONFIG_CHANGES_LOG, MAX_PENDING, MAX_PENDING_PER_PROPOSER, onConfigClick, PROPOSAL_TTL_MS, proposeConfigChange, summaryFiles, type ProposeDeps } from '../../app/config-proposals.js'
+import { handleCLIRequest, NO_TOKEN_PROPOSER } from '../../app/cli-handler.js'
+import type { ButtonClick, ButtonDef } from '../../gateways/gateway.js'
+import { registry, type SessionInfo } from '../../sessions/registry.js'
+import { engines } from '../../sessions/engine-instances.js'
+import { sessionTokenHash } from '../../sessions/cli-caller.js'
+import { withFakeTmux } from './fake-tmux.js'
+import { DiscordGateway } from '../../gateways/discord.js'
+import { slackMessageEdited } from '../../gateways/slack-buttons.js'
+import { ENV_FILE_MAX } from '../../config/change-summary.js'
+
+// The suite runs as the discord platform. Two addresses on the operator, as Dan's and Tania's are; 300 is someone else.
+const BASE = '# mine\noperator = "op"\n[people.op]\naddresses = ["discord:100", "discord:200"]\n'
+const WITH_GUEST = BASE + '\n[people.guest]\naddresses = ["discord:300"]\n'
+const NOW = 1_800_000_000_000
+
+const posts: Array<{ text: string; buttons: ButtonDef[] }> = []
+const told: Array<[string, string]> = []
+const tell = async (thread: string, text: string) => { told.push([thread, text]); return undefined }
+const deps = (over: Partial<ProposeDeps> = {}): ProposeDeps => ({ notify: async (text, buttons) => { posts.push({ text, buttons }); return true }, now: NOW, maxMessage: 2000, stateDir: STATE_DIR, ...over })
+const click = (userId: string, customId: string) => {
+  const out = { responded: [] as string[], cleared: [] as string[] }
+  const c: ButtonClick = { userId, customId, messageContent: posts.at(-1)?.text ?? '', edited: async () => false, respond: async t => { out.responded.push(t) }, clearButtons: async t => { out.cleared.push(t) } }
+  return { c, out }
+}
+const approve = (id: string) => `cfgprop:approve:${id}`
+const reject = (id: string) => `cfgprop:reject:${id}`
+const toml = () => readFileSync(hydraConfigPath(), 'utf8')
+const records = () => existsSync(join(STATE_DIR, CONFIG_CHANGES_LOG)) ? readFileSync(join(STATE_DIR, CONFIG_CHANGES_LOG), 'utf8').trim().split('\n').map(l => JSON.parse(l)) : []
+const backups = () => readdirSync(STATE_DIR).filter(f => f.startsWith('hydra.toml.bak-'))
+
+beforeEach(() => {
+  posts.length = 0
+  told.length = 0
+  _clearProposalsForTesting()
+  writeFileSync(hydraConfigPath(), BASE)
+  startHydraConfig({ env: { ...testLoadEnv({ home: '/h', sessionNames: [] }), isDir: () => true } })
+})
+afterEach(() => {
+  _setHydraConfigForTesting(undefined); stopHydraConfig()
+  for (const f of [hydraConfigPath(), join(STATE_DIR, CONFIG_CHANGES_LOG), ...backups().map(b => join(STATE_DIR, b))]) rmSync(f, { force: true })
+})
+
+const propose = async (text = WITH_GUEST, why = 'let the guest in', d = deps()) => {
+  const r = await proposeConfigChange({ by: 'wren', thread: 'th-wren', why, text }, d)
+  if (!r.ok) throw new Error(r.error)
+  return r.id
+}
+
+describe('a proposal', () => {
+  test('characters that do not show are written out in the diff, and Approve writes the characters themselves', async () => {
+    // The operator would read one thing where the file holds an override that reverses it, and a zero-width space.
+    const sly = WITH_GUEST + '# guest leaves on \u202E003\u200B\n'
+    const id = await propose(sly)
+    expect(posts[0].text).toContain('+# guest leaves on \\u{202E}003\\u{200B}')
+    expect(posts[0].text).not.toMatch(/[\u202E\u200B]003/)
+    expect(posts[0].text).toContain('⚠️ The lines above hold characters that do not show')
+    await onConfigClick(click('100', approve(id)).c, NOW, STATE_DIR, tell)
+    expect(toml()).toBe(sly)
+  })
+
+  test('a diff with only characters that show carries no warning', async () => {
+    await propose()
+    expect(posts[0].text).not.toContain('do not show')
+  })
+
+  test("reaches the operator as hydra's own diff, with who, why, Approve and Reject; nothing is written", async () => {
+    const id = await propose()
+    expect(posts).toHaveLength(1)
+    expect(posts[0].text).toContain(`by \`wren\` (\`${id}\`)`)
+    expect(posts[0].text).toContain("Why, in the proposer's words: `let the guest in`")
+    expect(posts[0].text).toContain('```diff\n@@ line 4 @@\n')
+    expect(posts[0].text).toContain('\n+[people.guest]\n+addresses = ["discord:300"]\n')
+    expect(posts[0].buttons.map(b => b.id)).toEqual([approve(id), reject(id)])
+    expect(toml()).toBe(BASE)
+    expect(records().map(r => [r.event, r.by])).toEqual([['proposed', 'wren']])
+  })
+
+  test('is refused without a why, when it would not load, when it changes nothing, when it is too long to show whole, and past the waiting limit', async () => {
+    const no = async (text: string, why: string, d = deps()) => { const r = await proposeConfigChange({ by: 'wren', why, text }, d); return r.ok ? 'ok' : r.error }
+    expect(await no(WITH_GUEST, '  ')).toStartWith('--why is required')
+    expect(await no(BASE + '[people.guest]\naddresses = 3\n', 'x')).toStartWith("the proposed hydra.toml wouldn't load")
+    expect(await no(BASE + 'operator = [\n', 'x')).toStartWith("the proposed hydra.toml wouldn't load")
+    expect(await no(BASE, 'x')).toStartWith('the proposed file is the same')
+    const long = BASE + Array.from({ length: 60 }, (_, i) => `[people.p${i}]\naddresses = ["discord:${1000 + i}"]`).join('\n') + '\n'
+    expect(await no(long, 'x')).toContain('the operator must see all of it before approving')
+    expect(await no(WITH_GUEST, 'x', deps({ notify: async () => false }))).toStartWith('the proposal could not be sent')
+    for (let i = 0; i < MAX_PENDING; i++) expect((await proposeConfigChange({ by: `s${i}`, why: 'x', text: WITH_GUEST + `# ${i}\n` }, deps())).ok).toBe(true)
+    expect(await no(WITH_GUEST, 'x')).toContain(`${MAX_PENDING} proposals are already waiting`)
+    expect(posts).toHaveLength(MAX_PENDING)
+  })
+
+  test('from a session hydra cannot identify is refused; with no session token it is labelled unverified, never as the operator, and held to one proposer\'s limit', async () => {
+    const unverified = await handleCLIRequest({ type: 'cli', command: 'config-propose', id: 'r1', params: { text: WITH_GUEST, why: 'x' }, caller: { inSession: true } })
+    expect(unverified.ok).toBe(false)
+    expect(unverified.error).toStartWith("nothing was proposed: hydra can't tell which session is asking")
+    expect(posts).toHaveLength(0)
+    // No hydra session variables: the operator's shell, or a session that cleared them (`env -i`). It goes to each operator address
+    // with the buttons, labelled as neither, and every such caller counts as one proposer.
+    const dms: Array<[string, string, ButtonDef[] | undefined]> = []
+    const spy = spyOn(gateway, 'sendDM').mockImplementation((async (u: string, t: string, b?: ButtonDef[]) => { dms.push([u, t, b]) }) as any)
+    try {
+      const shell = await handleCLIRequest({ type: 'cli', command: 'config-propose', id: 'r2', params: { text: WITH_GUEST, why: 'x' } })
+      expect(shell.ok).toBe(true)
+      expect(dms.map(([u]) => u)).toEqual(['100', '200'])
+      expect(dms[0][1]).toContain(`by \`${NO_TOKEN_PROPOSER}\``)
+      expect(dms[0][1]).not.toContain("operator's shell")
+      expect(dms[0][2]?.map(b => b.label)).toEqual(['Approve', 'Reject'])
+      for (let i = 1; i < MAX_PENDING_PER_PROPOSER; i++) expect((await handleCLIRequest({ type: 'cli', command: 'config-propose', id: `r2-${i}`, params: { text: WITH_GUEST + `# ${i}\n`, why: 'x' } })).ok).toBe(true)
+      const over = await handleCLIRequest({ type: 'cli', command: 'config-propose', id: 'r2-over', params: { text: WITH_GUEST + '# over\n', why: 'x' } })
+      expect(over.error).toContain(`${MAX_PENDING_PER_PROPOSER} of your proposals are already waiting`)
+    } finally { spy.mockRestore() }
+  })
+})
+
+test("a session's proposal names it, and the session's thread hears the outcome", async () => {
+  const tmux = withFakeTmux()
+  const info = { sessionId: 'sess-cfgprop', topic: 't', threadId: 'th-cfgprop', createdAt: Date.now(), lastActive: Date.now(), tmuxName: 'pine', listening: false, engine: 'claude', adapter: engines.claude, sessionType: 'thread_owner' } as SessionInfo
+  info.sessionTokenHash = sessionTokenHash('tok-cfgprop')
+  registry.set(info.sessionId, info); registry.setThread(info.threadId, info.sessionId); tmux.alive('pine')
+  const dms: string[] = []
+  const spy = spyOn(gateway, 'sendDM').mockImplementation((async (_u: string, t: string) => { dms.push(t) }) as any)
+  try {
+    const r = await handleCLIRequest({ type: 'cli', command: 'config-propose', id: 'r3', params: { text: WITH_GUEST, why: 'x' }, caller: { token: 'tok-cfgprop' } })
+    expect(r.ok).toBe(true)
+    expect(dms[0]).toContain('by `pine`')
+    const id = (r.data as { id: string }).id
+    posts.push({ text: dms[0], buttons: [] })
+    const { c } = click('100', approve(id))
+    await onConfigClick(c, Date.now(), STATE_DIR, tell)
+    expect(told.map(([t]) => t)).toEqual(['th-cfgprop'])
+  } finally { spy.mockRestore(); registry.delete(info.sessionId); registry.deleteThread(info.threadId); tmux.restore() }
+})
+
+test(`one proposer may have ${MAX_PENDING_PER_PROPOSER} waiting at once; another proposer is not held back by them`, async () => {
+  for (let i = 0; i < MAX_PENDING_PER_PROPOSER; i++) await propose(WITH_GUEST + `# ${i}\n`)
+  const more = await proposeConfigChange({ by: 'wren', why: 'x', text: WITH_GUEST + '# more\n' }, deps())
+  expect(more.ok ? 'ok' : more.error).toStartWith(`${MAX_PENDING_PER_PROPOSER} of your proposals are already waiting`)
+  expect((await proposeConfigChange({ by: 'pine', why: 'x', text: WITH_GUEST + '# pine\n' }, deps())).ok).toBe(true)
+})
+
+describe('the click', () => {
+  test("of someone who is not the operator does nothing but say so, even with the proposal's own button", async () => {
+    const id = await propose()
+    const { c, out } = click('300', approve(id))
+    await onConfigClick(c, NOW, STATE_DIR, tell)
+    expect(out.responded).toEqual(["Not authorized: only hydra.toml's operator can approve or reject a change to it."])
+    expect(told).toEqual([])
+    expect(out.cleared).toEqual([])
+    expect(toml()).toBe(BASE)
+    // Still waiting: the operator can approve it after.
+    const ok = click('200', approve(id))
+    await onConfigClick(ok.c, NOW, STATE_DIR, tell)
+    expect(toml()).toBe(WITH_GUEST)
+  })
+
+  test('of the operator on Approve writes exactly the proposed file after backing up the old one, and the message keeps its diff with the outcome', async () => {
+    const id = await propose()
+    const { c, out } = click('100', approve(id))
+    await onConfigClick(c, NOW + 60_000, STATE_DIR, tell)
+    expect(toml()).toBe(WITH_GUEST)
+    expect(backups()).toHaveLength(1)
+    expect(readFileSync(join(STATE_DIR, backups()[0]), 'utf8')).toBe(BASE)
+    expect(out.cleared).toHaveLength(1)
+    expect(out.cleared[0]).toStartWith(posts[0].text)
+    expect(out.cleared[0]).toContain(`✅ Applied, approved by <@100>. Backup: \`${join(STATE_DIR, backups()[0])}\``)
+    expect(told).toEqual([['th-wren', `Your hydra.toml proposal \`${id}\` (let the guest in): approved by the operator and applied; hydra.toml is reloaded.`]])
+    expect(records().at(-1)).toMatchObject({ event: 'applied', id, by: 'wren', why: 'let the guest in', decidedBy: '100', backup: join(STATE_DIR, backups()[0]) })
+    // The other operator's copy of the message: decided already.
+    const late = click('200', approve(id))
+    await onConfigClick(late.c, NOW + 61_000, STATE_DIR, tell)
+    expect(late.out.responded[0]).toStartWith('This proposal is no longer waiting')
+  })
+
+  test('on Approve writes nothing when hydra.toml changed after the proposal: the diff no longer says what approving would do', async () => {
+    const id = await propose()
+    const edited = BASE + '# a hand edit\n'
+    writeFileSync(hydraConfigPath(), edited)
+    const { c, out } = click('100', approve(id))
+    await onConfigClick(c, NOW, STATE_DIR, tell)
+    expect(toml()).toBe(edited)
+    expect(backups()).toEqual([])
+    expect(out.cleared[0]).toContain('⚠️ Approved by <@100>, not applied: hydra.toml changed after this was proposed')
+    expect(records().at(-1)).toMatchObject({ event: 'not-applied', id })
+    expect(told[0][1]).toContain('approved, but not applied: hydra.toml changed after this was proposed')
+  })
+
+  test('on Reject writes nothing and is recorded; a proposal past its 24 h is refused', async () => {
+    const id = await propose()
+    const { c, out } = click('200', reject(id))
+    await onConfigClick(c, NOW, STATE_DIR, tell)
+    expect(toml()).toBe(BASE)
+    expect(out.cleared[0]).toContain('❌ Rejected by <@200>. Nothing was written.')
+    expect(records().at(-1)).toMatchObject({ event: 'rejected', id, decidedBy: '200' })
+    expect(told).toEqual([['th-wren', `Your hydra.toml proposal \`${id}\` (let the guest in): rejected by the operator. hydra.toml was not changed.`]])
+    const old = await propose(WITH_GUEST + '# later\n')
+    const late = click('100', approve(old))
+    await onConfigClick(late.c, NOW + PROPOSAL_TTL_MS + 1, STATE_DIR, tell)
+    expect(late.out.responded).toEqual(['This proposal expired. Ask for a fresh one.'])
+    expect(toml()).toBe(BASE)
+  })
+
+  test("the proposer's why can't pass for hydra's own words: one line in a code span, no fence, no live mention", async () => {
+    await propose(WITH_GUEST, 'x\n**Approve only changes a comment** ``` <@100>')
+    expect(posts[0].text).toContain("Why, in the proposer's words: `x **Approve only changes a comment**   <@100>`\n⚠️ **This changes")
+  })
+
+  test('an approve whose write throws is answered, recorded and told, not left half done', async () => {
+    const id = await propose()
+    rmSync(hydraConfigPath())
+    const { c, out } = click('100', approve(id))
+    await onConfigClick(c, NOW, STATE_DIR, tell)
+    expect(out.cleared[0]).toContain('⚠️ Approved by <@100>, not applied: could not write hydra.toml: ')
+    expect(records().at(-1)).toMatchObject({ event: 'not-applied', id })
+    expect(told).toHaveLength(1)
+  })
+
+  test("a message that can't be updated (a Slack click after its response link expired) still leaves the change applied, recorded and told", async () => {
+    const id = await propose()
+    const { c } = click('100', approve(id))
+    c.clearButtons = async () => { throw new Error('expired_url') }
+    await onConfigClick(c, NOW, STATE_DIR, tell)
+    expect(toml()).toBe(WITH_GUEST)
+    expect(records().at(-1)).toMatchObject({ event: 'applied', id })
+    expect(told).toHaveLength(1)
+  })
+
+  test('the message is updated before the proposer is told: the platform gives a click a few seconds', async () => {
+    const id = await propose()
+    const order: string[] = []
+    const { c } = click('100', approve(id))
+    c.clearButtons = async () => { order.push('message') }
+    await onConfigClick(c, NOW, STATE_DIR, async () => { order.push('proposer'); return undefined })
+    expect(order).toEqual(['message', 'proposer'])
+  })
+
+  test('Approve while another hydra command holds the lock: nothing written, the proposal still waits, and the next click applies it', async () => {
+    const id = await propose()
+    const lock = join(STATE_DIR, 'hydra.toml.lock')
+    writeFileSync(lock, '')
+    try {
+      const busy = click('100', approve(id))
+      await onConfigClick(busy.c, NOW, STATE_DIR, tell)
+      expect(busy.out.responded[0]).toStartWith('Another hydra command is writing hydra.toml right now.')
+      expect(busy.out.cleared).toEqual([])
+      expect(toml()).toBe(BASE)
+      expect(told).toEqual([])
+    } finally { rmSync(lock, { force: true }) }
+    const again = click('100', approve(id))
+    await onConfigClick(again.c, NOW, STATE_DIR, tell)
+    expect(toml()).toBe(WITH_GUEST)
+  })
+
+  test("a diff line holding ``` can't end the message's code block early", async () => {
+    await propose(BASE + '# see ```this```\n')
+    const block = posts[0].text.slice(posts[0].text.indexOf('```diff\n') + 8)
+    expect(block.indexOf('```')).toBe(block.lastIndexOf('```'))
+  })
+})
+
+describe('what a proposal means, above its diff', () => {
+  const OPS = (body: string) => WITH_GUEST.replace('addresses = ["discord:300"]\n', 'addresses = ["discord:300"]\nroles = ["guests"]\n') +
+    `[specialists.ops]\nworkdir = "/h/ops"\n${body}reachable_by = ["role:guests"]\n[[rules]]\nplace = "discord:#ops"\ntarget = "specialist:ops"\n`
+  const CONFINED = OPS('kickoff = "hello"\ncan_only_write_to = "workdir"\ncannot_read = ["/h/secret"]\n')
+  // The confinement lines stay in the file, inside a kickoff string that now swallows them: the text diff shows them as context.
+  const SWALLOWED = OPS('kickoff = """hello\ncan_only_write_to = "workdir"\ncannot_read = ["/h/secret"]\n"""\n')
+  const before = (text: string) => text.slice(0, text.indexOf('```diff'))
+
+  test('a kickoff string that swallows a specialist\'s confinement says, loudly and above the diff, that the confinement is removed', async () => {
+    writeFileSync(hydraConfigPath(), CONFINED)
+    await propose(SWALLOWED, 'tidy the kickoff')
+    expect(posts[0].text).toContain(' can_only_write_to = "workdir"\n') // the diff shows it as an unchanged line
+    const said = before(posts[0].text)
+    expect(said).toContain('⚠️ **This changes who hydra obeys or hears, who may reach what, how a specialist is confined, or what a session is told or runs:**')
+    expect(said).toContain('• confinement removed from specialist `ops`: write-confined to its workdir')
+    expect(said).toContain("→ not confined (operator access: the operator's whole account, tools and files)")
+    expect(said).toContain('⚠️ **hydra.toml would load with new warnings:**')
+    expect(said).toContain("can reach the operator's account through it; set restricted = true")
+  })
+
+  test('an operator address added is named as one that could approve future proposals', async () => {
+    await propose(BASE.replace('"discord:200"]', '"discord:200", "discord:999"]'), 'fix typo')
+    expect(before(posts[0].text)).toContain('• adds `discord:999` to person `op`: an operator address, which could approve future proposals')
+    expect(before(posts[0].text)).toContain('⚠️ **This changes who hydra obeys or hears')
+  })
+
+  test('a person, a rule and access each show as what they change; a comment shows as no change at all', async () => {
+    await propose()
+    expect(before(posts[0].text)).toContain('• adds person `guest` with addresses `discord:300` and roles none')
+    posts.length = 0
+    await propose(BASE + '# a note\n', 'a note')
+    expect(before(posts[0].text)).toContain('No change in what hydra does: comments or formatting only.')
+    expect(before(posts[0].text)).not.toContain('⚠️')
+  })
+})
+
+test('characters hidden by being default-ignorable (variation selectors, fillers) or by separating lines are written out, in the why too', async () => {
+  // An emoji with bytes hidden in variation selectors (U+E01xx) shows as the emoji alone; a model reading the kickoff can decode them.
+  const sly = WITH_GUEST + '# 😀\u{E0152}\u{E0155}\u{3164}\n'
+  await propose(sly, 'tidy\u2028**Approve: comment only**')
+  const text = posts[0].text
+  expect(text).toContain('+# 😀\\u{E0152}\\u{E0155}\\u{3164}')
+  expect(text).toContain("Why, in the proposer's words: `tidy\\u{2028}**Approve: comment only**`")
+  expect(text).not.toMatch(/[\u2028\u3164]|\u{E0152}/u)
+  expect(text).toContain('⚠️ The lines above hold characters that do not show')
+})
+
+test('importing app/config-proposals.ts does no work: it loads no session registry from the state dir', () => {
+  // A probe that imports it (to call proposalMessage, say) must not read or rewrite the daemon's sessions.json.
+  const dir = mkdtempSync(join(tmpdir(), 'cfgprop-import-'))
+  try {
+    writeFileSync(join(dir, 'sessions.json'), 'not json')
+    const r = Bun.spawnSync([process.execPath, '-e', `await import(${JSON.stringify(join(import.meta.dir, '../../app/config-proposals.ts'))})`], { env: { PATH: process.env.PATH!, HOME: dir, HYDRA_STATE_DIR: dir, CHAT_PLATFORM: 'discord', DISCORD_BOT_TOKEN: 'x' } })
+    expect(r.exitCode).toBe(0)
+    expect(r.stderr.toString()).not.toContain('sessions')
+    expect(readFileSync(join(dir, 'sessions.json'), 'utf8')).toBe('not json')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('C1 control characters (U+0085 next line, U+009B control sequence) are written out in the why and the diff, and warned of', async () => {
+  await propose(WITH_GUEST + '# ok\u0085**Approve: safe**\u009B2J\n', 'tidy\u0085next\u009B2J')
+  const text = posts[0].text
+  expect(text).toContain("Why, in the proposer's words: `tidy\\u{85}next\\u{9B}2J`")
+  expect(text).toContain('+# ok\\u{85}**Approve: safe**\\u{9B}2J')
+  expect(text).not.toMatch(/[\u0080-\u009f]/)
+  expect(text).toContain('⚠️ The lines above hold characters that do not show')
+})
+
+describe('an approve under a message edited after hydra posted it', () => {
+  const clickOn = async (edited: ButtonClick['edited']) => {
+    const id = await propose()
+    const { c, out } = click('100', approve(id))
+    if (edited) c.edited = edited; else delete c.edited
+    await onConfigClick(c, NOW, STATE_DIR, tell)
+    return out
+  }
+
+  test('is refused, and nothing is written', async () => {
+    const out = await clickOn(async () => true)
+    expect(out.responded[0]).toStartWith('This message was edited after hydra posted it')
+    expect(toml()).toBe(BASE)
+  })
+
+  test("is refused when the gateway can't tell, or the platform can't say", async () => {
+    expect((await clickOn(undefined)).responded[0]).toStartWith("hydra can't tell whether this message was edited")
+    _clearProposalsForTesting(); posts.length = 0
+    expect((await clickOn(async () => undefined)).responded[0]).toStartWith("hydra can't tell whether this message was edited")
+    expect(toml()).toBe(BASE)
+  })
+
+  test('not edited: applied; a reject needs no answer about edits', async () => {
+    expect((await clickOn(async () => false)).cleared[0]).toContain('✅ Applied')
+    expect(toml()).toBe(WITH_GUEST)
+    writeFileSync(hydraConfigPath(), BASE); _clearProposalsForTesting(); posts.length = 0
+    const id = await propose()
+    const { c, out } = click('100', reject(id)); delete c.edited
+    await onConfigClick(c, NOW, STATE_DIR, tell)
+    expect(out.cleared[0]).toContain('❌ Rejected')
+  })
+})
+
+describe("through each gateway's own click: an edited proposal message is refused, an unedited one applied", () => {
+  /** A Discord button interaction on the proposal's DM, as discord.js hands it to the gateway. */
+  const discordClick = (customId: string, text: string, editedTimestamp: number | null) => {
+    const g = new DiscordGateway()
+    let got: ButtonClick | undefined
+    g.onButtonClick(c => { got = c })
+    const said: string[] = []
+    ;(g as any).handleInteraction({
+      isButton: () => true, channelId: 'D1', channel: { isThread: () => false, isDMBased: () => true, parentId: null },
+      user: { id: '100' }, customId, message: { content: text, editedTimestamp },
+      update: async (p: { content: string }) => { said.push(p.content) }, reply: async (p: { content: string }) => { said.push(p.content) },
+    })
+    ;(g as any).client.destroy()
+    return { click: got!, said }
+  }
+
+  test('Discord: edited → refused; not edited → applied', async () => {
+    const id = await propose()
+    const edited = discordClick(approve(id), posts[0].text, 1_800_000_000_000)
+    await onConfigClick(edited.click, NOW, STATE_DIR, tell)
+    expect(edited.said[0]).toStartWith('This message was edited after hydra posted it')
+    expect(toml()).toBe(BASE)
+    const plain = discordClick(approve(id), posts[0].text, null)
+    await onConfigClick(plain.click, NOW, STATE_DIR, tell)
+    expect(plain.said[0]).toContain('✅ Applied')
+    expect(toml()).toBe(WITH_GUEST)
+  })
+
+  test("Slack: a payload whose message is marked edited → refused; one without the mark → applied; none in the payload is read by its ts", async () => {
+    const reader = (edited: boolean) => ({ conversations: { replies: async (a: { ts: string }) => ({ messages: [{ ts: a.ts, ...(edited ? { edited: { user: 'U1', ts: '2' } } : {}) }] }) } })
+    const id = await propose()
+    const slackClick = (body: Parameters<typeof slackMessageEdited>[0], edited = false) => { const k = click('100', approve(id)); k.c.edited = () => slackMessageEdited(body, reader(edited)); return k }
+    const marked = slackClick({ message: { ts: '1.0', edited: { user: 'U9', ts: '1.5' } } })
+    await onConfigClick(marked.c, NOW, STATE_DIR, tell)
+    expect(marked.out.responded[0]).toStartWith('This message was edited after hydra posted it')
+    const readBack = slackClick({ container: { channel_id: 'D1', message_ts: '1.0' } }, true)
+    await onConfigClick(readBack.c, NOW, STATE_DIR, tell)
+    expect(readBack.out.responded[0]).toStartWith('This message was edited after hydra posted it')
+    expect(toml()).toBe(BASE)
+    const plain = slackClick({ message: { ts: '1.0' } })
+    await onConfigClick(plain.c, NOW, STATE_DIR, tell)
+    expect(plain.out.cleared[0]).toContain('✅ Applied')
+    expect(toml()).toBe(WITH_GUEST)
+  })
+})
+
+test("an env file's lines are counted only when it is a regular file under the limit: a FIFO (which would block a read), a directory, a link and a large file are refused, unread", () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cfgprop-env-'))
+  try {
+    const at = (n: string) => join(dir, n)
+    writeFileSync(at('ok.env'), 'A_NAME=1\n')
+    writeFileSync(at('big.env'), 'X'.repeat(ENV_FILE_MAX + 1))
+    mkdirSync(at('dir.env'))
+    symlinkSync(at('ok.env'), at('link.env'))
+    expect(Bun.spawnSync(['mkfifo', at('fifo.env')]).exitCode).toBe(0)
+    const read = summaryFiles(dir).lines
+    expect(read(at('ok.env'))).toBe(1)
+    expect(read(at('fifo.env'))).toEqual({ refused: 'not a regular file' })
+    expect(read(at('dir.env'))).toEqual({ refused: 'not a regular file' })
+    expect(read(at('link.env'))).toEqual({ refused: 'a symbolic link, not a regular file' })
+    expect(read(at('big.env'))).toEqual({ refused: `too large (${ENV_FILE_MAX + 1} bytes; lines are counted in at most ${ENV_FILE_MAX} bytes)` })
+    expect(read(at('missing.env'))).toBeUndefined()
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test("no byte of an env file's content reaches the operator's message or the change log: a padded base32 seed, a quoted multi-line value", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cfgprop-probe-'))
+  try {
+    writeFileSync(join(dir, 'probe.env'), 'TOTP_SEED=JBSWY3DPEHPK3PXP====\nJBSWY3DPEHPK3PXP====\nQKEY="alphazq\nHIDDEN_LOOKING_NAME=x\nomegazq"\n')
+    await propose(BASE + `[specialists.ops]\nworkdir = "${dir}"\nrestricted = true\nenv_file = "probe.env"\n`, 'give ops its env')
+    const seen = posts.map(p => p.text).join('\n') + '\n' + readFileSync(join(STATE_DIR, CONFIG_CHANGES_LOG), 'utf8')
+    expect(seen).toContain('probe.env`, 5 lines; the variables it sets are not shown; review the file before approving')
+    for (const part of ['TOTP_SEED', 'JBSWY3DPEHPK3PXP', 'QKEY', 'alphazq', 'HIDDEN_LOOKING_NAME', 'omegazq']) expect(seen).not.toContain(part)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})

@@ -26,7 +26,7 @@ import { bindDaemon } from './app/bind.js'
 import { transport, setDeliveryGate } from './sessions/bridge-transport.js'
 import { deliveryRefusal } from './app/restricted.js'
 import { operatorIds, notifyOperator } from './sessions/access.js'
-import { setupPermissionHandler } from './app/permission.js'
+import { bindButtonClicks } from './app/button-clicks.js'
 import { socketServer, startBridgeServer } from './app/bridge-server.js'
 import { announceUnsavedTranscripts } from './app/protocol/save-and-strike.js'
 import { announceRestartComplete } from './app/commands/global.js'
@@ -255,7 +255,7 @@ export async function boot(): Promise<void> {
   // Permission UI
   // ---------------------------------------------------------------------------
 
-  setupPermissionHandler(gateway)
+  bindButtonClicks(gateway)
 
   // ---------------------------------------------------------------------------
   // Mods — copy mod/ and mods.local/* where every session loads them (infra/mods.ts)
