@@ -25,12 +25,11 @@ import { engineOfModel, parseIdleTtl } from '../shared/constants.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import type { ProviderId } from '../engines/engine-adapter.js'
 import { activeBackoff, clearBackoff, recordFailure, type Backoff } from '../infra/recovery-backoff.js'
-import { conversationSpecialistOf, currentKickoff, getSpecialist, isSpecialistName, kickoffHash, specialistForThread, targetKeyForThread, withTargetLock, withThreadLock } from '../sessions/specialists.js'
+import { conversationSpecialistOf, currentKickoff, getSpecialist, kickoffHash, specialistForThread, targetKeyForThread, withTargetLock, withThreadLock } from '../sessions/specialists.js'
 import { resumeIdleLimit } from '../sessions/idle-limit.js'
 import { leftIdleLines, leftIdleNote, markListed, seedHeard, splitIdle, type LeftIdle } from './recover-idle.js'
 import { PolicyRefusal } from '../shared/launch-policy.js'
-import { currentHydraConfig } from '../infra/hydra-config.js'
-import { declaredSpecialist } from '../config/types.js'
+import { heldElsewhere, reviveIdentity } from './revive-identity.js'
 import { isPlainWorker } from '../shared/policy-record.js'
 import type { InboundMessage } from '../gateways/gateway.js'
 
@@ -125,59 +124,14 @@ export async function resolveWorktree(dead: SessionInfo | undefined, name: strin
   return { kind: 'refused', refusal: 'gone', reason: `the session's worktree ${wt.path} and branch ${wt.branch} are both gone (merged or pruned?), so it was not revived: a session that worked in a worktree is never restarted in the main checkout. Spawn a new session for further work` }
 }
 
-/** Who a revived session is: the specialist it acts for, and its name: one it claims (`name`, refused if held), its own old name
- *  kept if still free (`reuseName`), or neither (a catalog name). */
-export type ReviveIdentity = { specialist?: string; name?: string; reuseName?: string }
-
-/**
- * Who a revived session is, decided once for every tier and every caller. A fill names both. Otherwise the session's own record
- * decides before the thread does, as specialistOf and resolvePolicy order it: the conversation's specialist for a per-conversation
- * session (`<id>_<key>`), else the one its stored policy was born for (`bornFor`), else the one whose thread this is. So a restricted
- * session in a thread another specialist now points at stays its own specialist's, and restricted. A specialist's names are
- * claimed, never reused: its id while the thread is still the specialist's, a conversation's `<id>_<key>` while this thread is
- * still that conversation's. A dead record in an old thread its specialist or conversation has since left is no longer it, and
- * gets a catalog name. Any other session keeps its old name when nothing else holds it.
- */
-export function reviveIdentity(req: Pick<ReviveRequest, 'name' | 'specialist'>, threadId: string, lastTmuxName: string, bornFor?: string): ReviveIdentity {
-  if (req.name) return { name: req.name, ...(req.specialist !== undefined && { specialist: req.specialist }) }
-  const pointed = specialistForThread(threadId)
-  const conversation = conversationSpecialistOf(lastTmuxName)
-  // A stored policy names the id the session was born under: read it as the specialist's id now (renamed_from followed).
-  const born = bornFor === undefined ? undefined : declaredSpecialist(currentHydraConfig(), bornFor)?.id ?? bornFor
-  const specialist = req.specialist ?? conversation ?? born ?? pointed
-  const own = conversation === undefined && !isSpecialistName(lastTmuxName) ? { reuseName: lastTmuxName } : {}
-  if (specialist === undefined) return own
-  if (conversation === specialist && (lastThreadOf(lastTmuxName) ?? threadId) === threadId) return { specialist, name: lastTmuxName }
-  if (pointed === specialist) return { specialist, name: specialist }
-  return { specialist, ...own }
-}
-
-/** The thread a session of this name lives in, or last lived in (its record is gone once it is killed or reaped). */
-export function lastThreadOf(name: string): string | undefined {
-  const rec = registry.findByName(name)
-  if (rec) return rec.threadId
-  let last: { threadId: string; at: number } | undefined
-  for (const t of threadRegistry.threads.values()) {
-    for (const h of t.sessionHistory) {
-      const at = h.endedAt ?? h.startedAt
-      if (h.tmuxName === name && (!last || at > last.at)) last = { threadId: t.threadId, at }
-    }
-  }
-  return last?.threadId
-}
-
-/** A running session that holds `name` in another thread: a revive that claims the name is refused while it runs. */
-function heldElsewhere(name: string, threadId: string): SessionInfo | undefined {
-  return [...registry.values()].find(i => i.tmuxName === name && i.threadId !== threadId && occupied(occupancy(i)))
-}
-
 export type ReviveMethod = 'resumed' | 'forked' | 'respawned'
 export type ReviveOutcome =
   | { ok: true; result: SpawnResult & { bridgeOrphan?: boolean }; method: ReviveMethod; lastTmuxName: string }
   /** `busy`: another resume holds this conversation; `backoff`: refused, or this failure started/extended one;
    *  `worktree`: refused for its worktree before anything was torn down or started, and `reason` says why, for the operator;
-   *  `heldIn`: refused before anything started, because a running session in that thread holds the name this revive claims. */
-  | { ok: false; reason: string; lastTmuxName: string; busy?: true; backoff?: Backoff; worktree?: WorktreeRefusal; heldIn?: string }
+   *  `heldIn`: refused before anything started, because a running session in that thread holds the name this revive claims;
+   *  `contested`: refused before anything started, because the session is one specialist's and the thread is now another's. */
+  | { ok: false; reason: string; lastTmuxName: string; busy?: true; backoff?: Backoff; worktree?: WorktreeRefusal; heldIn?: string; contested?: true }
 
 /**
  * Put a session back in a thread whose session is gone: resume its conversation, else fork it, else
@@ -200,6 +154,12 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   const declared = identity.name !== undefined && identity.specialist !== undefined ? getSpecialist(identity.specialist) : undefined
   const cwd = req.cwd ?? declared?.workdir
   const idleMs = req.idleMs ?? (declared?.idle ? parseIdleTtl(declared.idle) : null)
+
+  // One specialist's session is never revived into another's thread: refuse once, with both names and the fix, before anything starts.
+  if (identity.contested) {
+    const { own, thread: other } = identity.contested
+    return { ok: false, lastTmuxName, contested: true, reason: `${lastTmuxName} acts for specialist ${own}, and this thread is now specialist ${other}'s, so it was not revived here (it would answer ${other}'s messages with ${own}'s access). To start ${other} here, send it a message or run \`hydra spawn --specialist ${other}\`; to bring back ${lastTmuxName}, first point ${other} at another thread with \`hydra specialist set ${other} --thread <thread>\`, then \`recover ${lastTmuxName}\`` }
+  }
 
   // The name is claimed on every tier, so a session holding it elsewhere would fail each one: refuse once, with the fix, and do not
   // count it toward the back-off (a session started under the name before only the specialist claimed it, or a pointer write that failed).
@@ -540,6 +500,11 @@ async function recoverOne(dead: { sessionId?: string; thread: ThreadMetadata; cl
     // so they could never unwatch themselves on merge). Only recovery does this: `resume` and `respawn` by hand only refuse.
     deadInfo.suppressAutoRecover = true
     unwatchBySession(deadInfo)
+    registry.persist()
+  }
+  if (!outcome.ok && outcome.contested && deadInfo) {
+    // Its thread is now another specialist's: recovery at each boot stops trying it (a `recover` by hand asks again, and is told why).
+    deadInfo.suppressAutoRecover = true
     registry.persist()
   }
   if (!outcome.ok) return { name: lastTmuxName, method: 'failed', reason: outcome.reason, threadUrl: thread.threadUrl, displayName }

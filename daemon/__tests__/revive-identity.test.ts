@@ -5,7 +5,8 @@ import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach } fr
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { reviveThread, _setRecoveryDeps, _resetRecoveryDeps } from '../../app/recovery.js'
+import { handleRecoverIntercept, reviveThread, _setRecoveryDeps, _resetRecoveryDeps } from '../../app/recovery.js'
+import { gateway } from '../../infra/config.js'
 import { doSpawnSession } from '../../app/session-lifecycle.js'
 import { bornPolicy, resolvePolicy } from '../../app/restricted.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
@@ -18,6 +19,7 @@ import { fakeAdapter } from './test-harness.js'
 const SHARED = 'scout'
 const RESTRICTED = 'warden'
 const CONVERSATIONAL = 'crm'
+const OPEN_CONVERSATIONAL = 'chat'
 const T = 'thread-rid-scout'
 const OLD = 'thread-rid-scout-old'
 const W = 'thread-rid-warden'
@@ -42,6 +44,7 @@ function declare(): void {
       [SHARED]: { id: SHARED, workdir, sessions: 'shared', restricted: false, idleMs: 90 * 60_000, ...base },
       [RESTRICTED]: { id: RESTRICTED, workdir, sessions: 'shared', restricted: true, tools: ['Read'], mcpServerNames: [], ...base },
       [CONVERSATIONAL]: { id: CONVERSATIONAL, workdir, sessions: 'per-conversation', restricted: true, tools: ['Read'], mcpServerNames: [], ...base },
+      [OPEN_CONVERSATIONAL]: { id: OPEN_CONVERSATIONAL, workdir, sessions: 'per-conversation', restricted: false, ...base },
     } as any,
   })
 }
@@ -150,31 +153,70 @@ describe('a revived specialist keeps its name (#1052)', () => {
     expect(isRestrictedPolicy(r.current)).toBe(true)
   })
 
-  // A restricted conversation's dead session in a thread an unrestricted specialist now points at: its own name decides whom it acts for.
-  for (const [tier, stored] of [['resume', false], ['respawn', true]] as const) {
-    test(`a restricted conversation's session in a thread another specialist points at stays restricted (${tier}, ${stored ? 'stored policy' : 'no stored policy'})`, async () => {
-      setSpecialistThread(SHARED, C)
-      deadIn(C, CONV_NAME, CONVERSATIONAL)
-      if (!stored) {
-        delete (registry.get(`sess-${CONV_NAME}-${C}`) as any).policy
-        delete (threadRegistry.get(C)!.sessionHistory[0] as any).policy
+  // A thread another specialist now points at, whose last session is its own specialist's: one would answer the other's messages
+  // with the wrong access, in either direction. Refused before any tier runs, whichever tier would have run.
+  // [what, the dead session's name, its own specialist, the thread it sits in, whose thread that is now, with a stored policy only]
+  const contested: Array<[string, string, string, string, string, boolean]> = [
+    ["an open conversation's session in a restricted specialist's thread", `${OPEN_CONVERSATIONAL}_c1`, OPEN_CONVERSATIONAL, W, RESTRICTED, false],
+    ["a restricted conversation's session in an open specialist's thread", CONV_NAME, CONVERSATIONAL, T, SHARED, false],
+    ["a restricted specialist's session in an open specialist's thread", RESTRICTED, RESTRICTED, T, SHARED, true],
+  ]
+  for (const [what, tmux, own, threadId, threadSpecialist, storedOnly] of contested) {
+    for (const tier of ['resume', 'fork', 'respawn'] as const) {
+      for (const stored of storedOnly ? [true] : [false, true]) {
+        test(`${what} is not revived (${tier}, ${stored ? 'stored policy' : 'no stored policy'})`, async () => {
+          deadIn(threadId, tmux, own)
+          if (!stored) {
+            delete (registry.get(`sess-${tmux}-${threadId}`) as any).policy
+            delete (threadRegistry.get(threadId)!.sessionHistory[0] as any).policy
+          }
+          if (tier === 'fork') resumeOk = false
+          const out = await reviveThread({ thread: threadRegistry.get(threadId)!, backoffKey: threadSpecialist, ...(tier === 'respawn' && { respawnOnly: true }) })
+          expect(out).toMatchObject({ ok: false, contested: true })
+          expect((out as any).backoff).toBeUndefined()
+          expect(asked).toHaveLength(0)
+          const reason = (out as any).reason as string
+          expect(reason).toContain(`${tmux} acts for specialist ${own}, and this thread is now specialist ${threadSpecialist}'s`)
+          expect(reason).toContain(`hydra spawn --specialist ${threadSpecialist}`)
+          expect(reason).toContain(`hydra specialist set ${threadSpecialist} --thread <thread>`)
+        })
       }
-      const { opts } = await revive(C, tier)
-      expect(opts.name).toBe(CONV_NAME)
-      expect(opts.specialist).toBe(CONVERSATIONAL)
-      const r = resolvePolicy({ named: opts.specialist, records: [opts.carryOver], sits: { threadId: C, tmuxName: opts.name } })
-      expect(r.specialistId).toBe(CONVERSATIONAL)
-      expect(isRestrictedPolicy(r.current)).toBe(true)
-    })
+    }
   }
 
-  test("a restricted specialist's dead session in a thread an unrestricted specialist now points at acts for its own, restricted, under no claimed name", async () => {
-    deadIn(T, RESTRICTED, RESTRICTED)   // T is scout's thread; the record was born restricted, for warden
-    const { opts } = await revive(T, 'respawn')
-    expect(opts.specialist).toBe(RESTRICTED)
-    expect(opts.name).toBeUndefined()
-    expect(opts.reuseName).toBeUndefined()
-    const r = resolvePolicy({ named: opts.specialist, records: [opts.carryOver], sits: { threadId: T, tmuxName: 'catalog' } })
+  test('`recover` of a contested session tells why, and boot recovery stops trying it', async () => {
+    deadIn(W, `${OPEN_CONVERSATIONAL}_c1`, OPEN_CONVERSATIONAL)
+    const sent: string[] = []
+    const real = { send: gateway.send, react: gateway.react }
+    ;(gateway as any).send = async (_c: string, text: string) => { sent.push(text); return { id: `m${sent.length}` } }
+    ;(gateway as any).react = async () => {}
+    try {
+      const name = `${OPEN_CONVERSATIONAL}_c1`
+      await handleRecoverIntercept({ id: 'm-rec', channelId: W, authorId: 'u1', authorUsername: 'op', content: `recover ${name}`, isDM: false, isThread: true,
+        isBot: false, parentChannelId: 'p', hasExistingThread: false, existingThreadId: null, referenceMessageId: null, effectiveThreadId: W, attachments: [], createdAt: new Date() } as any, name)
+      expect(asked).toHaveLength(0)
+      expect(sent.join('\n')).toContain(`acts for specialist ${OPEN_CONVERSATIONAL}, and this thread is now specialist ${RESTRICTED}'s`)
+      expect(registry.get(`sess-${name}-${W}`)!.suppressAutoRecover).toBe(true)
+    } finally {
+      ;(gateway as any).send = real.send
+      ;(gateway as any).react = real.react
+    }
+  })
+
+  test("the specialist's own fill of a contested thread is not refused: it names itself", async () => {
+    deadIn(W, `${OPEN_CONVERSATIONAL}_c1`, OPEN_CONVERSATIONAL)
+    const out = await reviveThread({ thread: threadRegistry.get(W)!, name: RESTRICTED, specialist: RESTRICTED })
+    expect(out.ok).toBe(true)
+    expect(asked.at(-1)!.opts).toMatchObject({ name: RESTRICTED, specialist: RESTRICTED })
+  })
+
+  test('a session with no specialist of its own, revived in a specialist\'s thread, becomes its occupant', async () => {
+    deadIn(W, 'otter', RESTRICTED)
+    delete (registry.get(`sess-otter-${W}`) as any).policy
+    delete (threadRegistry.get(W)!.sessionHistory[0] as any).policy
+    const { opts } = await revive(W, 'respawn')
+    expect(opts).toMatchObject({ name: RESTRICTED, specialist: RESTRICTED })
+    const r = resolvePolicy({ named: opts.specialist, records: [opts.carryOver], sits: { threadId: W, tmuxName: opts.name } })
     expect(isRestrictedPolicy(r.current)).toBe(true)
   })
 
