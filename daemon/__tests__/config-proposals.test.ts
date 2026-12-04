@@ -5,7 +5,7 @@ import { join } from 'path'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { _setHydraConfigForTesting, hydraConfigPath, startHydraConfig, stopHydraConfig } from '../../infra/hydra-config.js'
 import { testLoadEnv } from '../../config/__tests__/load-env.js'
-import { _clearProposalsForTesting, CONFIG_CHANGES_LOG, MAX_PENDING, onConfigClick, PROPOSAL_TTL_MS, proposeConfigChange, type ProposeDeps } from '../../app/config-proposals.js'
+import { _clearProposalsForTesting, CONFIG_CHANGES_LOG, MAX_PENDING, MAX_PENDING_PER_PROPOSER, onConfigClick, PROPOSAL_TTL_MS, proposeConfigChange, type ProposeDeps } from '../../app/config-proposals.js'
 import { handleCLIRequest } from '../../app/cli-handler.js'
 import type { ButtonClick, ButtonDef } from '../../gateways/gateway.js'
 import { registry, type SessionInfo } from '../../sessions/registry.js'
@@ -73,7 +73,7 @@ describe('a proposal', () => {
     const long = BASE + Array.from({ length: 60 }, (_, i) => `[people.p${i}]\naddresses = ["discord:${1000 + i}"]`).join('\n') + '\n'
     expect(await no(long, 'x')).toContain('the operator must see all of it before approving')
     expect(await no(WITH_GUEST, 'x', deps({ notify: async () => false }))).toStartWith('the proposal could not be sent')
-    for (let i = 0; i < MAX_PENDING; i++) await propose(WITH_GUEST + `# ${i}\n`)
+    for (let i = 0; i < MAX_PENDING; i++) expect((await proposeConfigChange({ by: `s${i}`, why: 'x', text: WITH_GUEST + `# ${i}\n` }, deps())).ok).toBe(true)
     expect(await no(WITH_GUEST, 'x')).toContain(`${MAX_PENDING} proposals are already waiting`)
     expect(posts).toHaveLength(MAX_PENDING)
   })
@@ -113,6 +113,13 @@ test("a session's proposal names it, and the session's thread hears the outcome"
     await onConfigClick(c, Date.now(), STATE_DIR, tell)
     expect(told.map(([t]) => t)).toEqual(['th-cfgprop'])
   } finally { spy.mockRestore(); registry.delete(info.sessionId); registry.deleteThread(info.threadId); tmux.restore() }
+})
+
+test(`one proposer may have ${MAX_PENDING_PER_PROPOSER} waiting at once; another proposer is not held back by them`, async () => {
+  for (let i = 0; i < MAX_PENDING_PER_PROPOSER; i++) await propose(WITH_GUEST + `# ${i}\n`)
+  const more = await proposeConfigChange({ by: 'wren', why: 'x', text: WITH_GUEST + '# more\n' }, deps())
+  expect(more.ok ? 'ok' : more.error).toStartWith(`${MAX_PENDING_PER_PROPOSER} of your proposals are already waiting`)
+  expect((await proposeConfigChange({ by: 'pine', why: 'x', text: WITH_GUEST + '# pine\n' }, deps())).ok).toBe(true)
 })
 
 describe('the click', () => {
@@ -208,6 +215,23 @@ describe('the click', () => {
     c.clearButtons = async () => { order.push('message') }
     await onConfigClick(c, NOW, STATE_DIR, async () => { order.push('proposer'); return undefined })
     expect(order).toEqual(['message', 'proposer'])
+  })
+
+  test('Approve while another hydra command holds the lock: nothing written, the proposal still waits, and the next click applies it', async () => {
+    const id = await propose()
+    const lock = join(STATE_DIR, 'hydra.toml.lock')
+    writeFileSync(lock, '')
+    try {
+      const busy = click('100', approve(id))
+      await onConfigClick(busy.c, NOW, STATE_DIR, tell)
+      expect(busy.out.responded[0]).toStartWith('Another hydra command is writing hydra.toml right now.')
+      expect(busy.out.cleared).toEqual([])
+      expect(toml()).toBe(BASE)
+      expect(told).toEqual([])
+    } finally { rmSync(lock, { force: true }) }
+    const again = click('100', approve(id))
+    await onConfigClick(again.c, NOW, STATE_DIR, tell)
+    expect(toml()).toBe(WITH_GUEST)
   })
 
   test("a diff line holding ``` can't end the message's code block early", async () => {

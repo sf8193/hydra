@@ -14,7 +14,7 @@ import { randomBytes } from 'crypto'
 import { appendFileSync, copyFileSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { STATE_DIR, gateway, PLATFORM } from '../infra/config.js'
-import { withHydraTomlLock, writeIfUnchanged } from '../infra/append.js'
+import { BUSY, withHydraTomlLock, writeIfUnchanged } from '../infra/append.js'
 import { hydraTomlInUse } from '../infra/migrate.js'
 import { formatIssues, loadHydraConfig } from '../config/load.js'
 import { HYDRA_CONFIG_FILE, hydraLoadEnv, reloadHydraConfig } from '../infra/hydra-config.js'
@@ -26,6 +26,8 @@ import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
 export const PROPOSAL_TTL_MS = 24 * 3_600_000
 /** Proposals waiting at once; one more is refused until one is decided or expires. */
 export const MAX_PENDING = 10
+/** Proposals one proposer may have waiting at once, so one session cannot fill the queue for everyone. */
+export const MAX_PENDING_PER_PROPOSER = 3
 export const MAX_WHY_CHARS = 300
 export const MAX_TOML_BYTES = 256 * 1024
 /** Room kept in the approval message for the line its decision adds, so the edit that adds it still fits. */
@@ -69,6 +71,7 @@ export async function proposeConfigChange(input: { by: string; thread?: string; 
   if (!operatorIds().length) return { ok: false, error: `hydra.toml names no operator address on ${PLATFORM}, so nobody could approve it` }
   if (!hydraTomlInUse(d.stateDir)) return { ok: false, error: `${join(d.stateDir, HYDRA_CONFIG_FILE)} isn't in use on this machine; there is nothing to change` }
   for (const [id, p] of pending) if (d.now - p.at > PROPOSAL_TTL_MS) pending.delete(id)
+  if ([...pending.values()].filter(p => p.by === input.by).length >= MAX_PENDING_PER_PROPOSER) return { ok: false, error: `${MAX_PENDING_PER_PROPOSER} of your proposals are already waiting for the operator; wait until one is decided or expires` }
   if (pending.size >= MAX_PENDING) return { ok: false, error: `${MAX_PENDING} proposals are already waiting for the operator; wait until one is decided or expires` }
   const base = readFileSync(join(d.stateDir, HYDRA_CONFIG_FILE), 'utf8')
   if (input.text === base) return { ok: false, error: 'the proposed file is the same as hydra.toml now; nothing to propose' }
@@ -157,17 +160,21 @@ export async function onConfigClick(click: ButtonClick, now: number, stateDir: s
   const d = decideConfigClick(click.customId, click.userId, now)
   if (d.kind === 'not-ours') return
   if (d.kind === 'refuse') return onMessage(click.customId, () => click.respond(d.text))
-  pending.delete(d.p.id)
   const who = `<@${click.userId}>`
   const base = { id: d.p.id, by: d.p.by, why: d.p.why, decidedBy: click.userId, at: new Date(now).toISOString(), diff: d.p.diff }
   if (d.kind === 'reject') {
+    pending.delete(d.p.id)
     record(stateDir, { event: 'rejected', ...base })
     process.stderr.write(`daemon: config proposal ${d.p.id} from ${d.p.by} rejected by ${click.userId}\n`)
     // The message first: the platform gives a click's update a few seconds, and telling the proposer can take longer.
     await onMessage(d.p.id, () => click.clearButtons(`${click.messageContent}\n❌ Rejected by ${who}. Nothing was written.`))
     return tellProposer(d.p, 'rejected by the operator. hydra.toml was not changed.', tell)
   }
+  // Applied before it is taken: a lock another hydra command holds leaves it waiting for the next click (the base check refuses
+  // a second write). Nothing awaits between the decision and here, so two clicks cannot both get this far.
   const r = applyProposal(d.p, stateDir, now)
+  if (!r.ok && r.error === BUSY) return onMessage(d.p.id, () => click.respond('Another hydra command is writing hydra.toml right now. Nothing was written; the proposal is still waiting, so click Approve again in a moment.'))
+  pending.delete(d.p.id)
   if (!r.ok) {
     record(stateDir, { event: 'not-applied', ...base, error: r.error })
     process.stderr.write(`daemon: config proposal ${d.p.id} from ${d.p.by} approved by ${click.userId} but not applied: ${r.error}\n`)
