@@ -344,12 +344,13 @@ describe('a send whose text links an operator message', () => {
   const OP = '100000000000000001'
   const real = gateway.readLinkedMessage
   const asked: [string, string][] = []
-  const chat = (byUrl: Record<string, string>) => {
+  const chat = (byUrl: Record<string, string | [author: string, content: string, at: string]>) => {
     asked.length = 0
     ;(gateway as any).readLinkedMessage = async (url: string, within: string) => {
       asked.push([url, within])
-      const author = byUrl[url]
-      return author ? { id: 'm1', authorId: author, authorUsername: author, content: "don't skip files", attachmentCount: 0, createdAt: new Date('2026-12-04T06:14:00Z') } : undefined
+      const m = byUrl[url]
+      const [authorId, content, at] = typeof m === 'string' ? [m, "don't skip files", '2026-12-04T06:14:00Z'] : m ?? []
+      return authorId ? { id: 'm1', authorId, authorUsername: authorId, content, attachmentCount: 0, createdAt: new Date(at!) } : undefined
     }
   }
   afterEach(() => { ;(gateway as any).readLinkedMessage = real })
@@ -382,6 +383,15 @@ describe('a send whose text links an operator message', () => {
     expect((await say(target.tmuxName, from, `see ${URL}`)).isError).toBeFalsy()
     expect(Date.now() - t0).toBeLessThan(4000)
     expect(got[1].meta.operator_quote).toBeUndefined()
+  })
+  test('an operator message with no words gives no quote, and of several operator links the latest is quoted', async () => {
+    configure(); watch(); chat({ [URL]: [OP, '  ', '2026-12-04T06:14:00Z'] })
+    const { got, target } = seen(); const from = sender('oq-from7')
+    await say(target.tmuxName, from, `see ${URL}`)
+    expect(got[0].meta.operator_quote).toBeUndefined()
+    chat({ 'https://x.slack.com/archives/C1/p1': [OP, 'old', '2026-12-01T00:00:00Z'], 'https://x.slack.com/archives/C1/p2': [OP, 'new', '2026-12-04T00:00:00Z'], 'https://x.slack.com/archives/C1/p3': [OP, 'older', '2026-11-01T00:00:00Z'] })
+    await say(target.tmuxName, from, 'https://x.slack.com/archives/C1/p1 https://x.slack.com/archives/C1/p2 https://x.slack.com/archives/C1/p3')
+    expect(got[1].meta.operator_quote).toBe('new')
   })
   test('hydra reads at most 5 links of one message', async () => {
     configure(); watch(); chat({})

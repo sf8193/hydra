@@ -38,7 +38,7 @@ import { ASK_PREDECESSOR_TIMEOUT_MS, engineOfModel, normalizeReviewRounds } from
 import { ENGINE_PROFILES, type EngineName } from '../shared/engines/index.js'
 import { isRestrictedSession, isToolAllowed, isWriteConfinedSession, predecessorAsker, refusalText } from '../sessions/tool-surface.js'
 import { deliveryRefusal } from './restricted.js'
-import { operatorQuoteIn } from './operator-quote.js'
+import { operatorQuoteMeta } from './operator-quote.js'
 import { parseRateLimits, reportUsage } from './usage-alerts.js'
 import { markYourTurn } from '../infra/home-status.js'
 import { assertPostable } from './postable.js'
@@ -783,8 +783,8 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         // A session that cannot take a message (orphaned or dead) is refused here too, before the text lands in its thread.
         const can = deliverable(occupancy(targetSession))
         if (!can.ok) throw new Error(`send_to_thread failed: nothing was posted or sent. ${targetSession.tmuxName} is ${can.reason}`)
-        const quote = isPrivate ? undefined : await operatorQuoteIn(text, caller, targetSession)
-        // Private delivery: child → its own parent only, straight to the parent's session. Never touches the gateway, so nothing lands in any thread.
+        // Private delivery: child → its own parent only, straight to the parent's
+        // session. Never touches the gateway, so nothing lands in any thread.
         if (isPrivate) {
           const sender = caller
           if (!sender) throw new Error('private delivery requires a session context')
@@ -881,7 +881,8 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
             chat_id: threadId,
             message_id: sentIds[0] ?? '',
             user: senderName,
-            user_id: 'session', ...(quote && { operator_id: quote.operatorId, operator_quote: quote.text, operator_quote_at: quote.at }),
+            user_id: 'session',
+            ...await operatorQuoteMeta(text, caller, targetSession),
             ts: new Date().toISOString(),
           },
         }), quiet ? 'note' : 'text',
