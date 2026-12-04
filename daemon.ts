@@ -60,6 +60,7 @@ import { probeAllSessions, mainStuckCause, confirmedStuckState, paneProbeSeams }
 import { bindProbeSeams, bindReplyGuard } from './app/login-outage.js'
 import { safeSend } from './infra/util.js'
 import { startSessionHealthPoll } from './app/session-health.js'
+import { markBootStep } from './infra/boot-step.js'
 
 const OUTAGE_THRESHOLD_MS = 10 * 60_000
 const GATEWAY_RETRY_INTERVAL_MS = 10_000
@@ -256,12 +257,16 @@ export async function boot(): Promise<void> {
   // Mods — copy mod/ and mods.local/* where every session loads them (infra/mods.ts)
   // ---------------------------------------------------------------------------
 
+  // Each step is recorded before it runs: a daemon frozen inside one is named by it (the watchdog reads it, cli/watchdog-freeze.ts).
+  const step = (name: string) => markBootStep(STATE_DIR, name)
+  step('syncing mods')
   process.stderr.write(`daemon: synced mods into ${STATE_DIR}/mods: ${syncMods(import.meta.dir, STATE_DIR).join(', ')}\n`)
 
   // ---------------------------------------------------------------------------
   // Bridge sync — keep plugin cache in sync with repo bridge.ts
   // ---------------------------------------------------------------------------
 
+  step('syncing the bridge plugin')
   try {
     // Not awaiting `ready`: boot never waits on the registry. A spawn awaits it (claude-engine.ts).
     const { dirs, relinked } = syncDaemonBridge()
@@ -274,6 +279,7 @@ export async function boot(): Promise<void> {
   // Startup-time outage detection — check heartbeat gap from prior daemon
   // ---------------------------------------------------------------------------
 
+  step('reading the last heartbeat')
   let startupGapMs: number | null = null
   try {
     const lastHeartbeat = parseInt(readFileSync(heartbeatPath, 'utf8').trim(), 10)
@@ -287,17 +293,20 @@ export async function boot(): Promise<void> {
   // Gateway start & post-connect startup tasks
   // ---------------------------------------------------------------------------
 
+  step('starting the gateway')
   void startGateway(startupGapMs).then(async () => {
     await backfillLastReplyIds()
     await backfillArtifacts(tmuxHasSession)
     // Opt-in (HYDRA_AUTO_RECOVER=1): revive dead workers after a reboot. Runs after
     // the gateway is up (respawns post to their threads). No-op otherwise.
+    step('auto-recovering sessions')
     await autoRecoverAfterBoot(startupGapMs ?? undefined).catch(err =>
       process.stderr.write(`daemon: auto-recovery failed: ${err instanceof Error ? err.message : err}\n`),
     )
     // After recovery, so a specialist refill never races it: answers held for a specialist when the daemon last stopped.
     restoreHeld()
     // After recovery, so a specialist refill never races it. Never throws, never blocks the boot.
+    step('running')
     void startSlackListener().catch(err =>
       process.stderr.write(`daemon: slack connector failed to start: ${err instanceof Error ? err.message : err}\n`),
     )
@@ -307,14 +316,19 @@ export async function boot(): Promise<void> {
   // Background watchers, timers, and schedules
   // ---------------------------------------------------------------------------
 
+  step('loading hydra.toml')
   startHydraConfig({ alert: notifyOperator })
+  step('starting the PR watcher')
   startPrWatcher({
     deliver: deliverToTarget,
     // A merged or closed PR leaves every session's artifact list and the home tab.
     onWatchRemoved: entry => { registry.dropArtifact(entry.prUrl); refreshDashboard() },
   })
+  step('starting the conversation table')
   startConversationTable()
+  step('pruning events')
   pruneEvents()
+  step('starting background work')
   startBackgroundBackfills()
   startSessionHealthPoll()
   startDashboardTimers()
@@ -335,6 +349,7 @@ export async function boot(): Promise<void> {
   // Jobs clock: runs jobs.toml's jobs, or once migrate has moved them, hydra.toml's [schedules], as detached attempts and
   // applies their results (connectors/clock/jobs-clock.ts). A job's failure goes to its `to` target, then main; a schedule's to its `target`, then main;
   // if neither can take one, straight to a channel. A main stuck on a prompt is told and the channel hears it too, with the cause.
+  step('starting the jobs clock')
   startJobsClock(realDeps({
     stateDir: STATE_DIR,
     platform: PLATFORM,
@@ -367,6 +382,7 @@ export async function boot(): Promise<void> {
 
   process.on('SIGTERM', shutdown)
   process.on('SIGINT', shutdown)
+  step('waiting for the gateway')
 }
 
 if (import.meta.main) {

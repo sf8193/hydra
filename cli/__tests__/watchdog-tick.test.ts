@@ -2,7 +2,7 @@ import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { daemonRestartReason, type DaemonProbe } from '../lifecycle.js'
+import { daemonRestartReason, type DaemonProbe } from '../watchdog-tick.js'
 import { checkDaemonCpu } from '../watchdog-cpu.js'
 
 const STALE = 300
@@ -30,7 +30,7 @@ describe('daemonRestartReason', () => {
 
   test('a spinning daemon is restarted, with the CPU log line', () => {
     expect(daemonRestartReason(probe({ cpu: () => ({ pct: 98, samples: 2 }) }), STALE))
-      .toBe('Daemon CPU pinned (98% >= 90% for 2 ticks), restarting daemon')
+      .toEqual({ kind: 'spinning', line: 'Daemon CPU pinned (98% >= 90% for 2 ticks), restarting daemon' })
   })
 
   test('a spinning daemon is left alone while the network is down', () => {
@@ -39,10 +39,10 @@ describe('daemonRestartReason', () => {
 
   test('a restart for a missing tmux session or a stale heartbeat comes first, and the CPU is not sampled', () => {
     const missing: string[] = []
-    expect(daemonRestartReason(probe({ tmuxExists: () => false }, missing), STALE)).toBe('Daemon tmux session missing, starting')
+    expect(daemonRestartReason(probe({ tmuxExists: () => false }, missing), STALE)).toEqual({ kind: 'missing', line: 'Daemon tmux session missing, starting' })
     expect(missing).not.toContain('cpu')
     const stale: string[] = []
-    expect(daemonRestartReason(probe({ heartbeatAgeS: () => 364 }, stale), STALE)).toBe('Heartbeat stale (364s > 300s), restarting daemon')
+    expect(daemonRestartReason(probe({ heartbeatAgeS: () => 364 }, stale), STALE)).toEqual({ kind: 'frozen', line: 'Heartbeat stale (364s > 300s), restarting daemon' })
     expect(stale).not.toContain('cpu')
   })
 
@@ -53,7 +53,7 @@ describe('daemonRestartReason', () => {
   })
 
   test('no heartbeat file: restart once the daemon has run past the stale threshold', () => {
-    expect(daemonRestartReason(probe({ heartbeatAgeS: () => null, tmuxAgeS: () => 400 }), STALE)).toBe('No heartbeat after 400s, restarting daemon')
+    expect(daemonRestartReason(probe({ heartbeatAgeS: () => null, tmuxAgeS: () => 400 }), STALE)).toEqual({ kind: 'frozen', line: 'No heartbeat after 400s, restarting daemon' })
     expect(daemonRestartReason(probe({ heartbeatAgeS: () => null, tmuxAgeS: () => 60 }), STALE)).toBeNull()
   })
 })
@@ -69,7 +69,7 @@ describe('watchdog ticks over a spinning daemon', () => {
       const s = JSON.parse(readFileSync(sample(), 'utf8'))
       writeFileSync(sample(), JSON.stringify({ ...s, cpuSeconds: hot ? -1_000_000 : 1e12, at: at - 120 }))
     } catch {}
-    return daemonRestartReason(probe({ networkUp: () => network, cpu: () => checkDaemonCpu(dir, at, () => {}) }), STALE)
+    return daemonRestartReason(probe({ networkUp: () => network, cpu: () => checkDaemonCpu(dir, at, () => {}) }), STALE)?.line ?? null
   }
 
   beforeEach(() => {
