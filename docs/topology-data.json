@@ -1123,6 +1123,10 @@
       "shared_constants"
     ],
     [
+      "app_recovery",
+      "sessions_idle-limit"
+    ],
+    [
       "sessions_anchor-state",
       "infra_config"
     ],

@@ -177,6 +177,9 @@ export function listSpecialists(): [string, Specialist & { invalid?: string }][]
   })
 }
 
+/** A declared specialist's current id (not one it was renamed from): a session name only that specialist's own session holds (pickSessionName never hands it out). */
+export const isSpecialistName = (name: string): boolean => listSpecialists().some(([id]) => id === name)
+
 /** Declaring a specialist by hand: specialists.json only. Once hydra.toml declares them, recipes are written there. */
 export function setSpecialist(name: string, specialist: Omit<Specialist, 'updatedAt'>): Specialist {
   if (declaredInToml()) throw new Error(`specialists are declared in hydra.toml: add or edit [specialists.${name}] there (only --thread is set here)`)
