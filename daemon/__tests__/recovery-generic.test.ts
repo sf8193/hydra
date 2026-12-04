@@ -5,12 +5,18 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { gateway } from '../../infra/config.js'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { engines } from '../../sessions/engine-instances.js'
-import { handleRecoverIntercept, autoRecoverAfterBoot, _setRecoveryDeps, _resetRecoveryDeps } from '../../app/recovery.js'
+import { handleRecoverIntercept, autoRecoverAfterBoot, bootRecoveryCandidate, _setRecoveryDeps, _resetRecoveryDeps } from '../../app/recovery.js'
+import { addThreadHolder, threadHeld } from '../../sessions/thread-holders.js'
+import { _setWatchForTesting, unwatchThread, watchedThread, type WatchEntry } from '../../connectors/github/pr-watch.js'
 import { _setTmuxForTesting, TMUX_HOLD_MS } from '../../infra/tmux.js'
 import { removeSpecialist, setSpecialist, withTargetLock } from '../../sessions/specialists.js'
 import { deliverToTarget, placesFree } from '../../app/targets.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import { hydra } from '../../connectors/slack/__tests__/slack-config.js'
+import { STATE_DIR } from '../../infra/config.js'
+import { _reloadSpecialists } from '../../sessions/specialists.js'
+import { rmSync, writeFileSync } from 'fs'
+import { join } from 'path'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
 
 let fake: FakeTmux
@@ -19,9 +25,10 @@ const ids: string[] = []
 const sent: string[] = []
 const orig = { send: gateway.send, react: gateway.react }
 
-function dead(sessionId: string, engine: 'claude' | 'codex'): void {
+/** A dead record; `lastActive` defaults to just now, as a session in use when the daemon stopped. */
+function dead(sessionId: string, engine: 'claude' | 'codex', lastActive = Date.now()): void {
   const info = {
-    sessionId, topic: 't', threadId: `th-${sessionId}`, createdAt: 1, lastActive: 1, tmuxName: sessionId,
+    sessionId, topic: 't', threadId: `th-${sessionId}`, createdAt: 1, lastActive, tmuxName: sessionId,
     listening: false, sessionType: 'thread_owner', engine, adapter: engines[engine], deadAt: 1,
     // A worktree that can't be reattached ends recoverOne before any spawn.
     worktree: { repo: '/nonexistent/rg-repo', path: `/nonexistent/rg-wt-${sessionId}`, branch: 'wt/none' },
@@ -271,6 +278,164 @@ test("auto-recover at boot: a per-conversation specialist's sessions about to be
     release()
     await recovering.catch(() => {})
     expect(placesFree('mx')).toBe(1)                // settled (here, failed): the place is free again
+  } finally {
+    _setHydraConfigForTesting(undefined)
+    t.done()
+  }
+})
+
+test('auto-recover at boot: a session nobody had used for over a day when hydra stopped is left dead and listed, not revived; the outage itself does not count', async () => {
+  const t = autoRecoverEnv()
+  try {
+    const H = 3_600_000
+    dead('rg-recent', 'claude')
+    dead('rg-stale', 'claude', Date.now() - 25 * H)
+    await autoRecoverAfterBoot()
+    expect(t.lines()).toEqual(['daemon: auto-recover: 1 dead session(s) to revive; 1 left dead, idle over a day\n'])
+    const summary = sent.find(s => s.includes('Fleet recovered'))!
+    expect(summary).toContain('💤 Not revived, idle over 24 h before hydra stopped. `recover idle` brings them back, `recover <name>` one:')
+    expect(summary).toContain('• `rg-stale` (idle 25 h)')
+    expect(registry.get('rg-stale')?.deadAt).toBeTruthy()
+    // The next boot leaves it without listing it again.
+    sent.length = 0
+    const logged = t.lines().length
+    await autoRecoverAfterBoot(0, new Set(['rg-stale']))
+    expect(t.lines()).toHaveLength(logged)
+    expect(sent).toEqual([])
+    // Off for two days: a session used an hour before the daemon's last heartbeat is still revived.
+    sent.length = 0
+    dead('rg-before-outage', 'claude', Date.now() - 49 * H)
+    await autoRecoverAfterBoot(48 * H, new Set(['rg-before-outage']), Date.now() - 48 * H)
+    expect(t.lines().at(-1)).toBe('daemon: auto-recover: 1 dead session(s) to revive\n')
+  } finally { t.done() }
+})
+
+test('auto-recover at boot: when every dead session is idle, nothing is revived and the summary still lists them', async () => {
+  const t = autoRecoverEnv()
+  try {
+    dead('rg-only-stale', 'claude', Date.now() - 30 * 3_600_000)
+    await autoRecoverAfterBoot()
+    expect(t.lines()).toEqual(['daemon: auto-recover: 0 dead session(s) to revive; 1 left dead, idle over a day\n'])
+    const summary = sent.find(s => s.includes('nothing revived'))!
+    expect(summary).toStartWith('💤 **Boot recovery: nothing revived**')
+    expect(summary).not.toContain('Fleet recovered')
+    expect(summary).toContain('• `rg-only-stale` (idle 30 h)')
+  } finally { t.done() }
+})
+
+test("auto-recover at boot: a specialist's session comes back however long it was idle", async () => {
+  const t = autoRecoverEnv()
+  const file = join(STATE_DIR, 'specialists.json')
+  try {
+    dead('rg-sp', 'claude', Date.now() - 72 * 3_600_000)
+    writeFileSync(file, JSON.stringify({ recon: { threadId: 'th-rg-sp' } }))
+    _reloadSpecialists()
+    await autoRecoverAfterBoot()
+    expect(t.lines()).toEqual(['daemon: auto-recover: 1 dead session(s) to revive\n'])
+  } finally { rmSync(file, { force: true }); _reloadSpecialists(); t.done() }
+})
+
+test('auto-recover at boot: a list of idle sessions that could not be sent is not marked, so the next boot lists them again', async () => {
+  const t = autoRecoverEnv()
+  try {
+    dead('rg-unsent', 'claude', Date.now() - 30 * 3_600_000)
+    ;(gateway as any).send = async () => { throw new Error('discord down') }
+    await autoRecoverAfterBoot()
+    expect(registry.get('rg-unsent')?.leftIdle).toBeUndefined()
+    ;(gateway as any).send = async (c: string, text: string) => { sent.push(text); return { id: 'x', channelId: c } }
+    await autoRecoverAfterBoot(0, new Set(['rg-unsent']))
+    expect(sent.find(s => s.includes('nothing revived'))).toContain('• `rg-unsent` (idle 30 h)')
+    expect(registry.get('rg-unsent')?.leftIdle).toBe(true)
+  } finally { t.done() }
+})
+
+test('auto-recover at boot: a revive does not restart the idle clock; a session revived 23 h idle and booted again 2 h later is left dead', async () => {
+  const t = autoRecoverEnv()
+  try {
+    const H = 3_600_000
+    dead('rg-loop', 'claude', Date.now() - 23 * H)   // a thread recorded before lastHeard: judged by the session's own clock
+    await autoRecoverAfterBoot()
+    expect(t.lines().at(-1)).toBe('daemon: auto-recover: 1 dead session(s) to revive\n')
+    registry.get('rg-loop')!.lastActive = Date.now()   // what the revive's start (and its fetch_messages) does
+    await autoRecoverAfterBoot(0, new Set(['rg-loop']), Date.now() + 2 * H)
+    expect(t.lines().at(-1)).toBe('daemon: auto-recover: 0 dead session(s) to revive; 1 left dead, idle over a day\n')
+    // A message to the thread is use: heard an hour ago, the session's own clock a week old, it comes back.
+    dead('rg-heard', 'claude', Date.now() - 168 * H)
+    threadRegistry.get('th-rg-heard')!.lastHeard = Date.now() - H
+    await autoRecoverAfterBoot(0, new Set(['rg-heard']))
+    expect(t.lines().at(-1)).toBe('daemon: auto-recover: 1 dead session(s) to revive\n')
+  } finally { t.done() }
+})
+
+test("auto-recover at boot: a thread something outside the session holds (bound conversations) comes back however long it was idle", async () => {
+  const t = autoRecoverEnv()
+  const off = addThreadHolder(id => id === 'th-rg-held')
+  try {
+    dead('rg-held', 'claude', Date.now() - 72 * 3_600_000)
+    await autoRecoverAfterBoot()
+    expect(t.lines()).toEqual(['daemon: auto-recover: 1 dead session(s) to revive\n'])
+  } finally { off(); t.done() }
+})
+
+test("a record left dead as idle is no boot candidate, so the daemon's outage report is not held back for a summary that will not come", async () => {
+  const t = autoRecoverEnv()
+  try {
+    dead('rg-gap', 'claude', Date.now() - 30 * 3_600_000)
+    expect(bootRecoveryCandidate(registry.get('rg-gap')!)).toBe(true)
+    await autoRecoverAfterBoot()
+    expect(bootRecoveryCandidate(registry.get('rg-gap')!)).toBe(false)
+    expect([...registry.values()].some(bootRecoveryCandidate)).toBe(false)
+  } finally { t.done() }
+})
+
+test('manual recover: a bare `recover` leaves sessions left dead as idle and lists them; `recover idle` takes only them, `recover <name>` one', async () => {
+  const msg = { channelId: 'ch', id: 'm1' } as any
+  dead('rg-idle-a', 'claude')
+  registry.get('rg-idle-a')!.leftIdle = true
+  await handleRecoverIntercept(msg)
+  expect(sent).toEqual(['No dead sessions to recover.\n💤 1 left dead as idle at a boot, not revived by a bare `recover`: `rg-idle-a`. `recover idle` brings them back, `recover <name>` one.'])
+  sent.length = 0
+  await handleRecoverIntercept(msg, 'all')
+  expect(sent[0]).toStartWith('No dead sessions to recover.')
+  sent.length = 0
+  dead('rg-crashed-b', 'claude')
+  await handleRecoverIntercept(msg, 'idle')
+  expect(sent[0]).toBe('Recovering 1 session(s)...')   // only rg-idle-a; no list of what it left out
+  sent.length = 0
+  await handleRecoverIntercept(msg, 'rg-idle-a')
+  expect(sent[0]).toStartWith('Recovering 1 session(s)...')
+})
+test("auto-recover at boot: a watched PR's thread comes back however long its session was idle, and not once the watch is gone", async () => {
+  const t = autoRecoverEnv()
+  const off = addThreadHolder(watchedThread)   // as daemon.ts adds it
+  try {
+    dead('rg-pr', 'claude', Date.now() - 72 * 3_600_000)
+    _setWatchForTesting({ prUrl: 'https://github.com/o/r/pull/1', to: 'th-rg-pr' } as WatchEntry)
+    expect(threadHeld('th-rg-pr')).toBe(true)
+    unwatchThread('th-rg-pr')
+    expect(threadHeld('th-rg-pr')).toBe(false)
+    _setWatchForTesting({ prUrl: 'https://github.com/o/r/pull/1', to: 'th-rg-pr' } as WatchEntry)
+    await autoRecoverAfterBoot()
+    expect(t.lines()).toEqual(['daemon: auto-recover: 1 dead session(s) to revive\n'])
+  } finally { unwatchThread('th-rg-pr'); off(); t.done() }
+})
+
+test("auto-recover at boot: a conversation's session left dead as idle takes no place against max_sessions; the one being revived does", async () => {
+  const t = autoRecoverEnv()
+  _setHydraConfigForTesting(hydra(`operator = "op"\n[people.op]\naddresses = ["slack:UOP"]\n[specialists.mx]\nworkdir = "/w"\nkickoff = "k"\nsessions = "per-conversation"\nmax_sessions = 2\n`))
+  let release = () => {}
+  _setRecoveryDeps({ later: fn => { t.armed.push(fn) }, tryResume: (() => new Promise<never>((_r, reject) => { release = () => reject(new Error('released')) })) as any })
+  try {
+    dead('mx_c1-1-000001', 'claude', Date.now() - 30 * 3_600_000)
+    dead('mx_c2-1-000001', 'claude')
+    delete registry.get('mx_c2-1-000001')!.worktree   // so recoverOne reaches the (held) resume
+    t.tmux([])
+    const recovering = autoRecoverAfterBoot()
+    for (let i = 0; i < 100 && !t.lines().some(l => l.includes('to revive')); i++) await Bun.sleep(10)
+    expect(t.lines()).toEqual(['daemon: auto-recover: 1 dead session(s) to revive; 1 left dead, idle over a day\n'])
+    expect(placesFree('mx')).toBe(1)
+    release()
+    await recovering.catch(() => {})
   } finally {
     _setHydraConfigForTesting(undefined)
     t.done()

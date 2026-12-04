@@ -41,6 +41,7 @@ import { deliveryRefusal } from './restricted.js'
 import { operatorQuoteMeta } from './operator-quote.js'
 import { parseRateLimits, reportUsage } from './usage-alerts.js'
 import { markYourTurn } from '../infra/home-status.js'
+import { noteHeard } from './recover-idle.js'
 import { assertPostable } from './postable.js'
 import { pinOrUnpin } from './pin-message.js'
 
@@ -791,9 +792,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           if (resolved.replaced) throw new Error(`no live session named "${target}" for private delivery`)
           if (msgType === 'question') throw new Error('private delivery supports progress and result only')
           if (files.length > 0) throw new Error('private delivery cannot attach files')
-          if (!isParentOf(targetSession, sender)) {
-            throw new Error(`private delivery denied — "${target}" is not your parent session`)
-          }
+          if (!isParentOf(targetSession, sender)) throw new Error(`private delivery denied — "${target}" is not your parent session`)
           // Private reports enter the parent's model context directly. Bound a
           // noisy or hostile helper so one result cannot consume it wholesale.
           const maxPrivateTextChars = 64 * 1024
@@ -806,7 +805,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
             meta: { chat_id: threadId, message_id: '', user: sender.tmuxName, user_id: 'session', ts: new Date().toISOString() },
           }), 'nothing',
             // Recorded as the child's result only once the parent's session took it: a refused or rejected one never reached the parent.
-            () => { if (msgType === 'result') registerProtocolChildResult(callerSessionId!, targetSession.sessionId, privateText) })
+            () => { noteHeard(targetSession.threadId); if (msgType === 'result') registerProtocolChildResult(callerSessionId!, targetSession.sessionId, privateText) })
           return { content: [{ type: 'text', text: `privately delivered to ${targetSession.tmuxName}${lateNote}` }] }
         }
         const redirectNote = resolved.replaced
@@ -888,7 +887,8 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         }), quiet ? 'note' : 'text',
           // A reviewer result counts as complete only once it was posted to the parent thread and the parent's session took it:
           // a failed, refused or late-rejected send must not unlock step_passed.
-          () => { if (msgType === 'result' && callerSessionId) registerProtocolChildResult(callerSessionId, targetSession.sessionId, text) })
+          // Only a message the session took moves its idle clock (app/recover-idle.ts).
+          () => { noteHeard(targetSession.threadId); if (msgType === 'result' && callerSessionId) registerProtocolChildResult(callerSessionId, targetSession.sessionId, text) })
 
         if (quiet) return { content: [{ type: 'text', text: `delivered to ${target}${quietOutcome?.posted ? '' : ' (note failed, logged)'}; one-line note in their thread${quietOutcome?.echoed ? ' and yours' : ''}${redirectNote}${lateNote}` }], sentIds }
         const result = sentIds.length === 1

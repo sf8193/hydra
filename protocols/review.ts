@@ -3,6 +3,8 @@ import { NATIVE_SUBAGENT } from './modifiers.js'
 import { request } from '../shared/prompts/request.js'
 import { parseDuration } from '../infra/util.js'
 import { gateway } from '../infra/config.js'
+import { countsByRound, criticVerdicts, findingCounts, formatTrend, openAtApproval, stallBar, stuckReason, stuckTwice, STALL_ROUNDS } from '../shared/review-convergence.js'
+import { verdicts } from '../shared/protocol-types.js'
 
 // `review +owner-prompted`: before any reviewer exists, the owner (the
 // thread's session, which holds the context) shows the operator it understood
@@ -115,6 +117,37 @@ function operatorWords(topic: string | undefined, replies: string[]): string {
   return lines.length ? `**The operator's own words**, oldest first:\n${lines.join('\n')}\nWhere the owner's prompt and the operator's words differ, the operator's latest word wins.\n\n` : ''
 }
 
+/**
+ * Whether the run stopped because its last verdict was the critic's second stalled `Stuck:` in a row (critic_stuck).
+ * Verdicts only: an extend_phase() request after it (the critic's own, or the closing owner's) changes nothing.
+ */
+const endedStuck = (decisions: ReadonlyArray<{ phase: string; role: string; value: string; because: string }>) => {
+  const critic = criticVerdicts(decisions)
+  const last = critic.at(-1)
+  return !!last && last === verdicts(decisions).at(-1) && stuckTwice(critic.slice(0, -1), last)
+}
+
+/** Why a run that stopped without approval stopped, derived from its verdicts (the closing summary records no decision). */
+const STOPPED = {
+  cap: 'stopped at the round cap',
+  stuck: 'stopped: the critic stalled twice with no structural progress',
+}
+const stopReason = (decisions: Parameters<typeof endedStuck>[0]): keyof typeof STOPPED => endedStuck(decisions) ? 'stuck' : 'cap'
+
+/** The critic's verdict rules, in every mode: tag each finding, declare the open counts, approve once nothing structural is open. */
+const findings = (n: number, kind: string) => `${n} ${kind} finding${n === 1 ? '' : 's'}`
+
+export function verdictRules(rounds: number): string {
+  return [
+    `Post a verdict with evidence after orienting. Tag each finding:`,
+    `- **structural**: it changes what the work does, decides or proves: a wrong result, a broken contract, a test that proves the wrong thing, a design choice. A ⬆ architectural finding is structural.`,
+    `- **bounded**: a local fix that leaves what the work does unchanged: wording, a name, a comment, a small cleanup.`,
+    `End every critique with a line \`Structural: <n> · Bounded: <m>\` as its very last line: the findings still open, neither fixed nor settled. hydra reads the counts from that line only, and shows the trend.`,
+    ``,
+    `Approve once no structural finding is open, listing the open bounded ones: the owner applies them with no further round. While structural findings are open, use approve_with_changes when their fixes are specific (the owner applies, you recheck) and request_changes when they need the owner's design or answer. Recheck structural fixes only. hydra refuses approve while a structural finding is open, and any other verdict when none is. From your ${STALL_ROUNDS + 1}th critique on, hydra tells you at your turn the structural count of ${STALL_ROUNDS} critiques ago: unless yours is lower, approve with your open findings listed (structural ones included: they go to the human), or add a line \`Stuck: <why>\`. A second \`Stuck:\` verdict in a row ends the review unresolved. This review has a hard cap of ${rounds} critic turns; at the cap, a non-approval result stays unresolved.`,
+  ].join('\n')
+}
+
 export default protocol('review', {
   emoji: '⚔️',
   display: 'Adversarial Review',
@@ -137,15 +170,16 @@ export default protocol('review', {
   phases: {
     // The critic may spawn private lens helpers (protocol_spawn). Their reports
     // reach the critic only; the single public post is the critic's verdict advance().
-    critic_turn: { actor: 'critic', half: 'top', capabilities: ['protocol_spawn'], privateChildren: true, on: { critic_approve: 'cleanup', critic_feedback: 'owner_turn', critic_conditional: 'apply_changes', timeout: 'cancelled', cancel: 'cancelled', fallback: 'subagent_review' } },
-    owner_turn:  { actor: 'owner', half: 'bottom', on: { owner_posted: 'critic_turn', final_round: 'cap_cleanup', timeout: 'cancelled', cancel: 'cancelled' }, advanceEvent: 'owner_posted', finalAdvanceEvent: 'final_round' },
-    apply_changes: { actor: 'owner', half: 'bottom', on: { changes_applied: 'critic_turn', unable: 'critic_turn', final_round: 'cap_cleanup', timeout: 'cancelled', cancel: 'cancelled' } },
+    // critic_stuck: a stalled `Stuck:` verdict straight after another (criticStuckTwice) stops the run, as the cap does.
+    critic_turn: { actor: 'critic', half: 'top', capabilities: ['protocol_spawn'], privateChildren: true, on: { critic_approve: 'cleanup', critic_feedback: 'owner_turn', critic_conditional: 'apply_changes', critic_stuck: 'unresolved_cleanup', timeout: 'cancelled', cancel: 'cancelled', fallback: 'subagent_review' } },
+    owner_turn:  { actor: 'owner', half: 'bottom', on: { owner_posted: 'critic_turn', final_round: 'unresolved_cleanup', timeout: 'cancelled', cancel: 'cancelled' }, advanceEvent: 'owner_posted', finalAdvanceEvent: 'final_round' },
+    apply_changes: { actor: 'owner', half: 'bottom', on: { changes_applied: 'critic_turn', unable: 'critic_turn', final_round: 'unresolved_cleanup', timeout: 'cancelled', cancel: 'cancelled' } },
     cleanup:     { actor: 'owner',  half: 'top',    on: { summary_posted: 'complete', timeout: 'complete' }, advanceEvent: 'summary_posted' },
-    // The round cap reached without approval. The owner closes the run as on approval
+    // The run stopped without approval: at the round cap, or stuck (stopReason). The owner closes the run as on approval
     // (critic retired, summary, transcript saved and struck), but the run ends
     // `unresolved`. Its own phase, not a flag on `cleanup`, so the table alone says
     // which ending a summary leads to.
-    cap_cleanup: { actor: 'owner',  half: 'top',    on: { summary_posted: 'unresolved', timeout: 'unresolved' }, advanceEvent: 'summary_posted', closing: true },
+    unresolved_cleanup: { actor: 'owner',  half: 'top',    on: { summary_posted: 'unresolved', timeout: 'unresolved' }, advanceEvent: 'summary_posted', closing: true },
     // The owner runs the review itself, via fresh subagents. Reached two ways,
     // both through this phase's `fallback` transition: the critic died and
     // auto-resume is exhausted, or the caller asked for it up front with
@@ -182,8 +216,9 @@ export default protocol('review', {
     critic_turn: '10m',
     owner_turn: '30m',
     apply_changes: '30m',
-    cleanup: '5m',
-    cap_cleanup: '5m',
+    // The owner applies the approval's bounded findings here before its summary.
+    cleanup: '15m',
+    unresolved_cleanup: '5m',
     // Heavier than a single owner turn — spawn N subagents, wait, synthesize —
     // so the default fits the work rather than forcing extend_phase. The
     // unconditional backstop is 3x this (135m).
@@ -206,9 +241,9 @@ export default protocol('review', {
       phase: 'critic_turn', actor: 'critic',
       options: ['approve', 'request_changes', 'approve_with_changes'] as const,
       descriptions: {
-        approve: 'no remaining changes; state what was checked',
-        request_changes: 'blocking issues and evidence; owner fixes before re-review',
-        approve_with_changes: 'specific bounded fixes to apply, then you recheck',
+        approve: 'no structural finding open; state what was checked and list the open bounded ones for the owner to apply',
+        request_changes: 'structural findings and evidence; the owner fixes or rebuts before re-review',
+        approve_with_changes: 'specific fixes for the structural findings; the owner applies them, then you recheck',
       },
       events: { approve: 'critic_approve', request_changes: 'critic_feedback', approve_with_changes: 'critic_conditional' },
     },
@@ -223,14 +258,20 @@ export default protocol('review', {
 
   notifications: {
     onExit: (run, outcome, reason) => outcome === 'cancelled'
-      ? run.phase === 'cap_cleanup'
-        ? `[system] Adversarial Review cancelled while closing at its round cap: ${reason}. It reached the cap with changes unresolved; do not report approval.`
+      ? run.phase === 'unresolved_cleanup'
+        ? stopReason(run.decisions) === 'stuck'
+          ? `[system] Adversarial Review cancelled while closing after it ${STOPPED.stuck}: ${reason}. Its changes are unresolved; do not report approval.`
+          : `[system] Adversarial Review cancelled while closing at its round cap: ${reason}. It reached the cap with changes unresolved; do not report approval.`
         : `[system] Adversarial Review cancelled: ${reason}`
       : run.phase === 'unresolved'
-        ? run.decisions.at(-1)?.phase === 'apply_changes' && run.decisions.at(-1)?.value === 'applied'
+        ? endedStuck(run.decisions)
+          ? `[system] Adversarial Review ${STOPPED.stuck}, after ${run.currentRound} critic round${run.currentRound === 1 ? '' : 's'} (${stuckReason(run.decisions) ?? 'no reason given'}). Return the open findings to the caller; do not report approval.`
+        : verdicts(run.decisions).at(-1)?.phase === 'apply_changes' && verdicts(run.decisions).at(-1)?.value === 'applied'
           ? `[system] Adversarial Review finished after ${run.currentRound} critic round${run.currentRound === 1 ? '' : 's'}: the requested fixes were applied but not rechecked because the review reached its cap. Return the findings and fix report to the caller; do not report approval.`
           : `[system] Adversarial Review finished with changes unresolved after ${run.currentRound} critic round${run.currentRound === 1 ? '' : 's'}. Return the findings to the caller; do not report approval.`
-        : `[system] Adversarial Review finished after ${run.currentRound} round${run.currentRound === 1 ? '' : 's'}. Check the recorded verdict and review path.`,
+        : (openAtApproval(run.decisions)?.structural ?? 0) > 0
+          ? `[system] Adversarial Review finished after ${run.currentRound} round${run.currentRound === 1 ? '' : 's'}, approved with ${findings(openAtApproval(run.decisions)!.structural, 'structural')} still open: the count stopped falling. List them for the operator as open; do not report a clean approval.`
+          : `[system] Adversarial Review finished after ${run.currentRound} round${run.currentRound === 1 ? '' : 's'}. Check the recorded verdict and review path.`,
     onKickoff: {
       owner: (run) => {
         const topic = run.params.topic as string | undefined
@@ -243,9 +284,56 @@ export default protocol('review', {
         if (run.preludeBrief !== undefined) lines.push(`The Critic was given your \`${REVIEWER_PROMPT_FILE}\`, after the operator's own words.`)
         else if (topic) lines.push(`The Critic was given the following prompt: '${topic}'`)
         lines.push(``, `When their critique is ready, you'll be notified with the full post and instructions on how to respond.`)
+        lines.push(``, `Weigh each finding before you act on it. Rebut, with a one-line reason, a finding that adds words or complexity without adding value; fix the rest, adding as little new text as you can: new text is what the next round reads. Bounded findings can wait: when the critic approves it lists the open ones, and you apply them then, with no further round.`)
         return lines.join('\n')
       },
       critic: () => null,
+    },
+
+    // After the status line's action: the open findings by round (`findings 5s·9b → 2s·9b`), and once approved,
+    // what the approval left open.
+    statusNote: (run) => {
+      const trail = countsByRound(run.decisions)
+      const open = run.phase === 'cleanup' || run.phase === 'complete' ? openAtApproval(run.decisions) : undefined
+      const parts = [
+        ...(open?.structural ? [`approved with ${findings(open.structural, 'structural')} open`] : []),
+        ...(open?.bounded ? [`${findings(open.bounded, 'bounded')} to apply`] : []),
+        ...(trail.length ? [`findings ${formatTrend(trail)}`] : []),
+      ]
+      return parts.length ? parts.join(' · ') : undefined
+    },
+
+    // On the closing lines: the structural findings an approval left open, or every finding a run that never approved
+    // left open. Once the closing window has run out, also the approval's bounded findings, applied by no one.
+    leftOpen: (run, timedOut) => {
+      const approved = openAtApproval(run.decisions)
+      const last = approved ?? findingCounts(criticVerdicts(run.decisions).at(-1)?.because ?? '')
+      const parts = [
+        ...(approved?.structural ? [`approved with ${findings(approved.structural, 'structural')} open`] : []),
+        ...(!approved && last && (last.structural || last.bounded) ? [`not approved: ${last.structural} structural · ${last.bounded} bounded open`] : []),
+        ...(approved?.bounded && timedOut ? [`${findings(approved.bounded, 'bounded')} not applied`] : []),
+      ]
+      return parts.length ? parts.join(' · ') : undefined
+    },
+
+    turnNote: (run) => {
+      // The critic's turn: the count it must go below, by the same rule advance() checks (stalled).
+      if (run.phase === 'critic_turn') {
+        const trail = countsByRound(run.decisions)
+        const bar = stallBar(trail)
+        if (bar === undefined) return undefined
+        return `[system] ${STALL_ROUNDS} critiques ago the structural count was ${bar} (${formatTrend(trail, STALL_ROUNDS)}). Unless this critique's is lower, approve with your open findings listed, or add a line \`Stuck: <why>\`: hydra refuses any other verdict without one, and a second \`Stuck:\` in a row ends the review unresolved.`
+      }
+      // The closing turn: what the approval left open, before the summary the owner posts (not part of it).
+      if (run.phase === 'cleanup') {
+        const open = openAtApproval(run.decisions)
+        const lines = [
+          ...(open?.bounded ? [`🧹 The critic approved with ${findings(open.bounded, 'bounded')} open. Apply them now, with no further round, and list each under Dispositions.`] : []),
+          ...(open?.structural ? [`🧹 The critic approved with ${findings(open.structural, 'structural')} still open, because the count stopped falling. List them under What's next for the operator; do not report them fixed.`] : []),
+        ]
+        return lines.length ? lines.join('\n') : undefined
+      }
+      return undefined
     },
 
     // The owner runs the review itself with fresh subagents. Lenses are
@@ -339,10 +427,11 @@ export default protocol('review', {
       const helperInstructions = !helpersAllowed ? '' : !autoLenses
         ? `\n- Run each required \`+name:\` lens in its own native subagent ${NATIVE_SUBAGENT}, quoting its block verbatim, and include a \`+<lens>:\` section per lens in your critique.`
         : `
-- Give every fresh-pass subagent only: the whole PR diff (or how to get it), a one-line purpose, and your **Settled** list (rebutted / accepted tradeoffs / deferred, each with its one-line reason). NOT the debate or your open findings — independence is the point. Tell it: don't re-raise a settled item without new evidence, and tag any finding that needs a change of shape as **⬆ architectural**.
-- Move to the next stage only when the current stage's pass is clean — and when it is, run the next stage in the same turn (don't spend a round on a clean stage); post when a stage has findings or stage 3 is clean. You track the current stage; the \`Stage N:\` line in each critique records it. After a ⬆ architectural fix, go back to stage 1. Run subagents in parallel where a stage has several; wait for their answers; do not poll other sessions' panes.
-- Each critique: your verification of the owner's fixes, the pass's findings under a \`+<lens>:\` section per lens it ran, a line \`Stage N: clean\` or \`Stage N: <k> findings\`, and the updated **Settled** list.
-- \`approve\` only after \`Stage 3: clean\` with no code change since, or — when the last round was debate only — \`No code changed since last clean pass\`. Every required lens must have had its section in some round. \`advance()\` enforces both.`
+- Give every fresh-pass subagent only: what its pass reads (below), a one-line purpose, and your **Settled** list (rebutted / accepted tradeoffs / deferred, each with its one-line reason). NOT the debate or your open findings — independence is the point. Tell it: don't re-raise a settled item without new evidence, tag each finding structural or bounded, and tag one that needs a change of shape **⬆ architectural**.
+- What a pass reads: a stage's first pass reads the whole scope (the whole PR diff, or how to get it). After that, a pass at the same stage reads only what changed since its last pass, plus whatever a structural fix touched, never the whole scope again. After a ⬆ architectural fix, go back to stage 1, reading the whole scope.
+- Move to the next stage once the current stage's pass has no structural finding (its bounded findings stay on your open list), and run it in the same turn: don't spend a round on it. Post when a pass has structural findings, or when stage 3's is clean. You track the current stage; the \`Stage N:\` line in each critique records it. Run subagents in parallel where a stage has several; wait for their answers; do not poll other sessions' panes.
+- Each critique: your verification of the owner's structural fixes, the pass's findings under a \`+<lens>:\` section per lens it ran, a line \`Stage N: clean\` (no structural finding) or \`Stage N: <k> structural\`, followed by what the pass read (\`· the whole scope\` or \`· what changed since round R\`), the updated **Settled** list headed by its counts (\`<r> rebutted · <t> tradeoffs accepted · <d> deferred\`), and the counts line last.
+- \`approve\` only after \`Stage 3: clean\`, with no structural finding open (unless the count has stalled, below). Every required lens must have had its section in some round. \`advance()\` enforces all three.`
       const preludeBrief = ctx.preludeBrief as string | undefined
       return protocolSeed(ctx.protocol, 'critic', ctx)
       + '\n\n' + (preludeBrief !== undefined
@@ -353,7 +442,7 @@ export default protocol('review', {
         ? `**Your focus:** ${request(ctx.topic)}\nFind weaknesses, challenge assumptions, and identify risks related to this focus. Be specific — cite code lines, data, or logical gaps.`
         : `**Your mandate:** Find weaknesses, challenge assumptions, identify risks, and argue AGAINST the design.\nBe specific — cite code lines, data, or logical gaps. Concede strong points but push hard on weak ones.`
       ) + `\n\n${helperPolicy}${helperInstructions}`
-        + `\n\nPost a verdict with evidence after orienting. Use approve only when no changes remain. Use approve_with_changes for bounded fixes you will recheck after the owner applies them; use request_changes for blocking work. Recheck every fix and issue another verdict. You may close early by approving. This review has a hard cap of ${ctx.rounds} critic turns; at the cap, a non-approval result stays unresolved.\n\nFormat with clear headers. Be substantive and focused.`
+        + `\n\n${verdictRules(ctx.rounds)}\n\nFormat with clear headers. Be substantive and focused.`
     },
   },
 
@@ -366,25 +455,28 @@ export default protocol('review', {
       ? ` · ${modifiers.map(m => `+${m.name}`).join(' ')}`
       : ''
 
-    // At the cap the summary is the record of a review that did not approve:
-    // it says so first, and ends with what no critic checked and what is left.
-    const atCap = run.phase === 'cap_cleanup'
+    // A run that stopped without approval (cap or stuck): the summary is the record of a review that did not approve.
+    // It says so first, and ends with what no critic checked and what is left.
+    const unapproved = run.phase === 'unresolved_cleanup'
+    const stopped = STOPPED[stopReason(run.decisions)]
+    const trail = countsByRound(run.decisions)
     return [
-      atCap
-        ? `**⚔️ Review Summary: stopped at the round cap, not approved** (${run.currentRound} of ${run.rounds} maximum rounds${modNote})`
+      unapproved
+        ? `**⚔️ Review Summary: ${stopped}, not approved** (${run.currentRound} of ${run.rounds} maximum rounds${modNote})`
         : `**⚔️ Review Summary** (${run.currentRound} of ${run.rounds} maximum rounds${modNote})`,
       ``,
-      atCap
-        ? `🔬 **Synthesis** — one sentence. Say plainly that the review reached its cap without the critic's approval.`
+      unapproved
+        ? `🔬 **Synthesis** — one sentence. Say plainly that the review ${stopReason(run.decisions) === 'stuck' ? "stopped without the critic's approval: the critic stalled twice with no structural progress" : "reached its cap without the critic's approval"}.`
         : `🔬 **Synthesis** — one sentence. The review in one breath.`,
       ...roundArc,
+      ...(trail.length ? [``, `**Open findings by round** (s structural, b bounded): ${formatTrend(trail, trail.length)}`] : []),
       ``,
       `---`,
       ``,
-      `📋 **Dispositions**`,
+      `📋 **Dispositions** — <f> fixed · <r> rebutted · <d> deferred`,
       `- ✅ issue — fixed/will fix`,
-      `- ⚠️ issue — acknowledged, deferred`,
       `- ❌ issue — rebutted`,
+      `- ⚠️ issue — acknowledged, deferred`,
       ``,
       `---`,
       ``,
@@ -392,7 +484,7 @@ export default protocol('review', {
       ``,
       `🌱 **What Emerged** — what nobody asked for that showed up anyway. "Nothing" if the review was routine.`,
       ``,
-      ...(atCap
+      ...(unapproved
         ? [
             `🔁 **Fixed, not rechecked** — each change made after the critic's last verdict, which no critic has checked. "None" if there are none.`,
             ``,

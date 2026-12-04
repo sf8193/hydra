@@ -157,6 +157,16 @@ export type ProtocolSpec<
   notifications?: {
     onKickoff?: Partial<Record<keyof Roles & string, (run: RunState) => string | null>>
     onTurn?: (run: RunState, prevContent: string) => string
+    /** A line hydra adds under the turn notification, when the protocol has something to say about this turn. */
+    turnNote?: (run: RunState) => string | undefined
+    /** A short note hydra adds after the status line's action: how the run is going. */
+    statusNote?: (run: RunState) => string | undefined
+    /**
+     * What the run leaves open at its end, for its closing lines: the `concluded` line, and the line saying the
+     * closing window ran out (`timedOut`: the closing turn's own work is undone too). A closing line that carries
+     * it stays in the thread after the strike.
+     */
+    leftOpen?: (run: RunState, timedOut: boolean) => string | undefined
     onPhaseChange?: (run: RunState, from: string, to: string) => string
     onDisconnect?: (run: RunState, role: string, reason: string) => string
     onExit?: (run: RunState, outcome: 'complete' | 'cancelled', reason?: string) => string
@@ -234,6 +244,16 @@ export type Protocol<
   notifications: {
     onKickoff?: Partial<Record<string, (run: RunState) => string | null>>
     onTurn?: (run: RunState, prevContent: string) => string
+    /** A line hydra adds under the turn notification, when the protocol has something to say about this turn. */
+    turnNote?: (run: RunState) => string | undefined
+    /** A short note hydra adds after the status line's action: how the run is going. */
+    statusNote?: (run: RunState) => string | undefined
+    /**
+     * What the run leaves open at its end, for its closing lines: the `concluded` line, and the line saying the
+     * closing window ran out (`timedOut`: the closing turn's own work is undone too). A closing line that carries
+     * it stays in the thread after the strike.
+     */
+    leftOpen?: (run: RunState, timedOut: boolean) => string | undefined
     onPhaseChange?: (run: RunState, from: string, to: string) => string
     onDisconnect?: (run: RunState, role: string, reason: string) => string
     onExit?: (run: RunState, outcome: 'complete' | 'cancelled', reason?: string) => string

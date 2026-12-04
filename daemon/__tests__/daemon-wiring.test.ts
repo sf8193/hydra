@@ -92,3 +92,7 @@ test('doSpawnSession is the only production caller of adapter.launch', async () 
   const hits = files.filter(f => /\badapter[!?]*\.launch\b|\badapter[!?]*\.?\[\s*['"]launch['"]\s*\]/.test(readFileSync(join(root, f), 'utf8').replace(/\/\/.*$/gm, '')))
   expect(hits).toEqual(['app/lifecycle/spawn.ts'])
 })
+
+test('daemon.ts adds the PR watcher as a thread holder, so boot recovery revives a watched PR\'s session however idle', () => {
+  expect(daemon).toMatch(/^  addThreadHolder\(watchedThread\)/m)
+})

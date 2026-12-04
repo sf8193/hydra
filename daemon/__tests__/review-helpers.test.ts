@@ -78,7 +78,7 @@ describe('review critic helper capability', () => {
     expect(registerProtocolChild('rh-critic', 'rh-helper', { readThread: true, phaseBudgetMs: 1000 })).toBe('registered')
     expect(protocolChildRequiresPrivate('rh-helper')).toBe(true)
 
-    await onRunAdvance('rh-critic', 'Critique.', 'request_changes')
+    await onRunAdvance('rh-critic', 'Critique.\nStructural: 1 · Bounded: 0', 'request_changes')
     expect(run.protocolChildren.has('rh-helper')).toBe(false)
     expect(protocolChildRequiresPrivate('rh-helper')).toBe(true)
 
@@ -94,7 +94,7 @@ describe('review critic helper capability', () => {
     const names = computeToolsForSession('thread_guest', new Set(['protocol_context', 'protocol_spawn'])).map(t => t.name)
     for (const t of ['spawn_session', 'peek_session', 'kill_session']) expect(names as string[]).toContain(t)
 
-    await onRunAdvance('rh-critic', 'Critique.', 'request_changes')
+    await onRunAdvance('rh-critic', 'Critique.\nStructural: 1 · Bounded: 0', 'request_changes')
     expect(run.phase).toBe('owner_turn')
     expect(registry.get('rh-critic')?.capabilities ?? []).not.toContain('protocol_spawn')
     expect(registry.get('rh-owner')?.capabilities ?? []).not.toContain('protocol_spawn')
@@ -114,7 +114,7 @@ describe('review critic helper capability', () => {
     const meta = { readThread: true, phaseBudgetMs: 60_000 }
     expect(__test!.registerChild(run, 'rh-owner', 'rh-helper', meta)).toBe(false)
     expect(__test!.registerChild(run, 'rh-critic', 'rh-helper', meta)).toBe(true)
-    await onRunAdvance('rh-critic', 'Critique.', 'request_changes')
+    await onRunAdvance('rh-critic', 'Critique.\nStructural: 1 · Bounded: 0', 'request_changes')
     await Promise.resolve()
     expect(run.protocolChildren.size).toBe(0)
     expect(killed).toEqual(['rh-helper'])
@@ -242,7 +242,7 @@ describe('private delivery', () => {
     __test!.setLifecycle({ killSession: (async () => { await killPending }) as any })
     __test!.registerChild(run, 'rh-critic', 'rh-helper', { readThread: true, phaseBudgetMs: 1000 })
 
-    await onRunAdvance('rh-critic', 'Critique.', 'request_changes')
+    await onRunAdvance('rh-critic', 'Critique.\nStructural: 1 · Bounded: 0', 'request_changes')
     expect(run.protocolChildren.has('rh-helper')).toBe(false)
     expect(__test!.privateProtocolChildren.has('rh-helper')).toBe(true)
     const publicSendCount = gwSends.length
@@ -283,11 +283,13 @@ describe('critic prompt', () => {
     }
     expect(seed).not.toContain('spawn_session(')
     
-    expect(seed).toContain('Stage 3: clean')
+    expect(seed).toContain('only after \`Stage 3: clean\`, with no structural finding open')
+    expect(seed).toContain('Structural: <n> · Bounded: <m>')
+    expect(seed).toContain('what changed since its last pass')
     expect(seed).toContain('.claude/commands/review.md')
     expect(seed).toContain('⬆ architectural')
     expect(seed).toContain('Settled')
-    expect(seed).toContain('run the next stage in the same turn')
+    expect(seed).toContain('and run it in the same turn')
     expect(seed).toContain('case matrix')
     expect(seed).toContain('branch by branch')
   })
@@ -317,38 +319,40 @@ describe('staged review gate', () => {
     return run
   }
 
+  const S = (s: number, b = 0) => `\nStructural: ${s} · Bounded: ${b}`
+
   test('non-approve rounds need no lens sections (lenses run in their stage)', async () => {
     staged(['architecture'])
-    expect((await onRunAdvance('rh-critic', 'Stage 1: 2 findings', 'request_changes')).ok).toBe(true)
+    expect((await onRunAdvance('rh-critic', 'Stage 1: 2 structural · the whole scope' + S(2), 'request_changes')).ok).toBe(true)
   })
 
   test('approve needs every required lens reported in some round; coverage accumulates across rounds', async () => {
     const run = staged(['architecture', 'ponytail'])
-    const early = await onRunAdvance('rh-critic', 'Stage 3: clean', 'approve')
+    const early = await onRunAdvance('rh-critic', 'Stage 3: clean · the whole scope' + S(0), 'approve')
     expect(early.ok).toBe(false)
     expect((early as any).reason).toContain('+architecture:')
     expect((early as any).reason).toContain('+ponytail:')
-    expect((await onRunAdvance('rh-critic', '+architecture: boundary X leaks\nStage 1: 1 findings', 'request_changes')).ok).toBe(true)
+    expect((await onRunAdvance('rh-critic', '+architecture: boundary X leaks\nStage 1: 1 structural · the whole scope' + S(1), 'request_changes')).ok).toBe(true)
     run.phase = 'critic_turn'
-    expect((await onRunAdvance('rh-critic', '+ponytail: nothing to cut\nStage 3: 1 findings', 'request_changes')).ok).toBe(true)
+    expect((await onRunAdvance('rh-critic', '+ponytail: nothing to cut\nStage 3: 1 structural · the whole scope' + S(1), 'request_changes')).ok).toBe(true)
     run.phase = 'critic_turn'
     expect(run.params.coveredLenses.sort()).toEqual(['architecture', 'ponytail'])
-    expect((await onRunAdvance('rh-critic', 'Fixes verified.\nStage 3: clean', 'approve')).ok).toBe(true)
+    expect((await onRunAdvance('rh-critic', 'Fixes verified.\nStage 3: clean · what changed since round 2' + S(0, 2), 'approve')).ok).toBe(true)
   })
 
-  test('approve needs a clean stage-3 fresh pass, or a debate-only close', async () => {
+  test('approve comes from stage 3, with bounded findings still open', async () => {
     const run = staged()
     run.params.coveredLenses = ['ponytail']
-    const denied = await onRunAdvance('rh-critic', 'All fixed, LGTM.', 'approve')
+    const denied = await onRunAdvance('rh-critic', 'All fixed, LGTM.\nStage 2: clean · the whole scope' + S(0, 3), 'approve')
     expect(denied.ok).toBe(false)
     expect((denied as any).reason).toContain('Stage 3: clean')
-    expect((await onRunAdvance('rh-critic', 'Owner rebutted both points; conceded.\nNo code changed since last clean pass', 'approve')).ok).toBe(true)
+    expect((await onRunAdvance('rh-critic', 'Owner rebutted both points; conceded.\nStage 3: clean · what changed since round 1' + S(0, 3), 'approve')).ok).toBe(true)
   })
 
-  test('+no-lenses: no lens or stage requirement', async () => {
+  test('+no-lenses: no lens or stage requirement, the severity gate still holds', async () => {
     const run = staged()
     run.params.noAutoLenses = true
-    expect((await onRunAdvance('rh-critic', 'LGTM.', 'approve')).ok).toBe(true)
+    expect((await onRunAdvance('rh-critic', 'LGTM.' + S(0), 'approve')).ok).toBe(true)
   })
 
   test('+subagent single pass: every required lens in the one summary', async () => {

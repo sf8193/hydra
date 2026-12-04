@@ -3,7 +3,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test'
 import { gateway } from '../../infra/config.js'
 import * as access from '../../sessions/access.js'
-import { registry, type SessionInfo } from '../../sessions/registry.js'
+import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { _setRecoveryDeps, _resetRecoveryDeps, reviveDeps } from '../../app/recovery.js'
 import { _resetBackoff } from '../../infra/recovery-backoff.js'
@@ -132,6 +132,19 @@ test('an occupied specialist thread is unchanged: straight to its session, nothi
   transport.bridges.delete(live.sessionId)
   expect(spawns).toHaveLength(0)
   expect(landed.map(l => l.to)).toEqual([live.sessionId])
+})
+
+test('a message that reaches a session marks its thread in use: boot recovery measures idle from it', async () => {
+  const live = occupy('st-plain-heard', { listening: true })
+  threadRegistry.set('st-plain-heard', { threadId: 'st-plain-heard', sessionHistory: [], lastHeard: 1 } as any)
+  transport.bridges.set(live.sessionId, { sessionId: live.sessionId, socket: { destroyed: false, write: () => true } } as any)
+  let heard: number | undefined
+  try {
+    await say('st-plain-heard'); await settle()
+    heard = threadRegistry.get('st-plain-heard')?.lastHeard
+  } finally { transport.bridges.delete(live.sessionId); threadRegistry.delete('st-plain-heard') }
+  expect(landed.map(l => l.to)).toEqual([live.sessionId])
+  expect(heard).toBeGreaterThan(1)
 })
 
 test('golden: an ordinary session thread is unchanged. Occupied goes to its session; vacant still goes to main, nothing started', async () => {

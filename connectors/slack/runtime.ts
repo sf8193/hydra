@@ -357,7 +357,7 @@ function reconcileVacancy(only?: string, leaving?: string): void {
 }
 
 /** The session threads that conversations are bound to. */
-const boundThreads = (): string[] => [...new Set(getConversationTable().list().map(e => e.specialist).filter((id): id is string => !!id && isSessionThread(id)))]
+export const boundThreads = (): string[] => [...new Set(getConversationTable().list().map(e => e.specialist).filter((id): id is string => !!id && isSessionThread(id)))]
 
 /** If the platform says the session thread is deleted, its conversations are unbound, each logged (what they owed is dropped and counted). Any other answer keeps them. */
 async function unbindIfThreadDeleted(threadId: string | undefined): Promise<void> {

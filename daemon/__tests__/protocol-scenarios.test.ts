@@ -47,7 +47,7 @@ describe('review: verdict-driven completion', () => {
     expect(h.round).toBe(1)
 
     // Round 1
-    await h.advance('critic', 'Your code has a potential null dereference on line 42.', 'request_changes')
+    await h.advance('critic', 'Your code has a potential null dereference on line 42.\nStructural: 1 · Bounded: 0', 'request_changes')
     expect(h.phase).toBe('owner_turn')
 
     await h.advance('owner', 'Added a null check. See commit abc123.')
@@ -55,7 +55,7 @@ describe('review: verdict-driven completion', () => {
     expect(h.round).toBe(2)
 
     // Round 2
-    await h.advance('critic', 'The null check is good, but the error message is unclear.', 'approve_with_changes')
+    await h.advance('critic', 'The null check is good, but the error path drops the cause.\nStructural: 1 · Bounded: 0', 'approve_with_changes')
     expect(h.phase).toBe('apply_changes')
 
     await h.advance('owner', 'Improved the error message with context.', 'applied')
@@ -63,7 +63,7 @@ describe('review: verdict-driven completion', () => {
     expect(h.round).toBe(3)
 
     // Round 3 (final)
-    await h.advance('critic', 'All issues addressed. Clean code.', 'approve')
+    await h.advance('critic', 'All issues addressed. Clean code.\nStructural: 0 · Bounded: 0', 'approve')
     expect(h.phase).toBe('cleanup')
     expect(h.round).toBe(3)
 
@@ -83,9 +83,9 @@ describe('review: verdict-driven completion', () => {
 
   test('last-round request closes at the cap and stays unresolved', async () => {
     h = createHarness(review, { rounds: 1 })
-    await h.advance('critic', 'Blocking issue.', 'request_changes')
+    await h.advance('critic', 'Blocking issue.\nStructural: 1 · Bounded: 0', 'request_changes')
     await h.advance('owner', 'Fix attempted, but no recheck remains.')
-    expect(h.phase).toBe('cap_cleanup')
+    expect(h.phase).toBe('unresolved_cleanup')
     await h.advance('owner', 'Stopped at the cap, not approved.')
     expect(h.phase).toBe('unresolved')
     expect(h.completionEvents[0].summary).toContain('Stopped at the cap')
@@ -94,35 +94,35 @@ describe('review: verdict-driven completion', () => {
 
   test('last-round conditional fix cannot pass without critic recheck', async () => {
     h = createHarness(review, { rounds: 1 })
-    await h.advance('critic', 'Fix this exact typo.', 'approve_with_changes')
-    await h.advance('owner', 'Fixed typo and ran checks.', 'applied')
-    expect(h.phase).toBe('cap_cleanup')
-    await h.advance('owner', 'Fixed the typo; no critic rechecked it.')
+    await h.advance('critic', 'Fix the inverted retry condition.\nStructural: 1 · Bounded: 0', 'approve_with_changes')
+    await h.advance('owner', 'Fixed the condition and ran checks.', 'applied')
+    expect(h.phase).toBe('unresolved_cleanup')
+    await h.advance('owner', 'Fixed the condition; no critic rechecked it.')
     expect(h.phase).toBe('unresolved')
     expect(reviewResult(h.completionEvents[0])).toBe('unresolved')
   })
 
   test('critic rechecks an owner unable report before deciding', async () => {
     h = createHarness(review, { rounds: 2 })
-    await h.advance('critic', 'Fix upstream contract.', 'approve_with_changes')
+    await h.advance('critic', 'Fix upstream contract.\nStructural: 1 · Bounded: 0', 'approve_with_changes')
     await h.advance('owner', 'Cannot change upstream contract.', 'unable')
     expect(h.phase).toBe('critic_turn')
     expect(h.round).toBe(2)
-    await h.advance('critic', 'The upstream constraint is valid; approved.', 'approve')
+    await h.advance('critic', 'The upstream constraint is valid; approved.\nStructural: 0 · Bounded: 0', 'approve')
     expect(h.phase).toBe('cleanup')
   })
 
   test('owner unable report closes at the cap when no critic recheck remains', async () => {
     h = createHarness(review, { rounds: 1 })
-    await h.advance('critic', 'Fix upstream contract.', 'approve_with_changes')
+    await h.advance('critic', 'Fix upstream contract.\nStructural: 1 · Bounded: 0', 'approve_with_changes')
     await h.advance('owner', 'Cannot change upstream contract.', 'unable')
-    expect(h.phase).toBe('cap_cleanup')
+    expect(h.phase).toBe('unresolved_cleanup')
   })
 
   test('last-round applied notification says fixes were not rechecked', async () => {
     h = createHarness(review, { rounds: 1 })
-    await h.advance('critic', 'Fix this typo.', 'approve_with_changes')
-    await h.advance('owner', 'Fixed typo.', 'applied')
+    await h.advance('critic', 'Fix the inverted retry condition.\nStructural: 1 · Bounded: 0', 'approve_with_changes')
+    await h.advance('owner', 'Fixed the condition.', 'applied')
     await h.advance('owner', 'Summary at the cap.')
     const notice = review.notifications.onExit!(h.run, 'complete')
     expect(notice).toContain('fixes were applied but not rechecked')
@@ -144,14 +144,17 @@ async function untilTranscriptLine(h: TestHarness): Promise<string> {
 }
 
 describe('review: a run that reaches its cap ends like an approved one', () => {
+  // The messages the strike deletes: all tracked ones but the lines left in the thread (the `concluded` line, which
+  // at the cap says what is still open). Those are saved too.
+  const strikeable = () => h.run.messageIds.filter(id => !h.run.stayInThread?.includes(id))
   for (const [path, finalVerdict, criticVerdict] of [['owner_turn', undefined, 'request_changes'], ['apply_changes', 'applied', 'approve_with_changes']] as const) {
     test(`from ${path}: the owner posts a cap summary, the run is saved and struck, and it still reports unresolved`, async () => {
       h = createHarness(review, { rounds: 2, strike: true })
-      await h.advance('critic', 'Round 1 findings.', 'request_changes')
+      await h.advance('critic', 'Round 1 findings.\nStructural: 1 · Bounded: 0', 'request_changes')
       await h.advance('owner', 'Round 1 fixes.')
-      await h.advance('critic', 'Round 2 findings.', criticVerdict)
+      await h.advance('critic', 'Round 2 findings.\nStructural: 1 · Bounded: 0', criticVerdict)
       await h.advance('owner', 'Last fixes.', finalVerdict)
-      expect(h.phase).toBe('cap_cleanup')
+      expect(h.phase).toBe('unresolved_cleanup')
 
       const ask = h.actorNotifications('owner').find(n => n.includes('a closing summary'))!
       expect(ask).toContain('Adversarial Review concluded (2 rounds)')
@@ -159,7 +162,7 @@ describe('review: a run that reaches its cap ends like an approved one', () => {
       expect(ask).toContain('Fixed, not rechecked')
       expect(ask).toContain('Left for the operator')
 
-      const tracked = [...h.run.messageIds]
+      const tracked = strikeable()
       // Not awaited: the strike waits on timers, and only ticking moves them.
       const closing = h.advance('owner', 'Stopped at the cap, not approved. Left: the race in X.')
       const line = await untilTranscriptLine(h)
@@ -178,7 +181,7 @@ describe('review: a run that reaches its cap ends like an approved one', () => {
 
   test('an approved review still closes through cleanup to complete', async () => {
     h = createHarness(review, { rounds: 2 })
-    await h.advance('critic', 'Looks right.', 'approve')
+    await h.advance('critic', 'Looks right.\nStructural: 0 · Bounded: 0', 'approve')
     expect(h.phase).toBe('cleanup')
     const ask = h.actorNotifications('owner').find(n => n.includes('a closing summary'))!
     expect(ask).not.toContain('stopped at the round cap')
@@ -187,19 +190,19 @@ describe('review: a run that reaches its cap ends like an approved one', () => {
 
   test('a cap summary that never comes still ends unresolved at the backstop', async () => {
     h = createHarness(review, { rounds: 1 })
-    await h.advance('critic', 'Blocking.', 'request_changes')
+    await h.advance('critic', 'Blocking.\nStructural: 1 · Bounded: 0', 'request_changes')
     await h.advance('owner', 'Tried.')
-    expect(h.phase).toBe('cap_cleanup')
-    await h.tick(review.windowMs('cap_cleanup')! + 1_000)
+    expect(h.phase).toBe('unresolved_cleanup')
+    await h.tick(review.windowMs('unresolved_cleanup')! + 1_000)
     expect(h.phase).toBe('unresolved')
     expect(h.completionEvents[0].terminalPhase).toBe('unresolved')
   })
 
   test('messages deleted during the run are recorded, and the rest are struck', async () => {
     h = createHarness(review, { rounds: 1, strike: true })
-    await h.advance('critic', 'Blocking.', 'request_changes')
+    await h.advance('critic', 'Blocking.\nStructural: 1 · Bounded: 0', 'request_changes')
     await h.advance('owner', 'Tried.')
-    const tracked = [...h.run.messageIds]
+    const tracked = strikeable()
     h.goneIds.add(tracked[0])
     const closing = h.advance('owner', 'Cap summary.')
     const line = await untilTranscriptLine(h)
@@ -213,13 +216,13 @@ describe('review: a run that reaches its cap ends like an approved one', () => {
   test('a long capped run tracking more than 100 messages is saved whole and struck', async () => {
     h = createHarness(review, { rounds: 40, strike: true })
     for (let r = 1; r < 40; r++) {
-      await h.advance('critic', `Round ${r} findings.`, 'request_changes')
+      await h.advance('critic', `Round ${r} findings.\nStructural: ${41 - r} · Bounded: 0`, 'request_changes')   // falling: never stalled
       await h.advance('owner', `Round ${r} fixes.`)
     }
-    await h.advance('critic', 'Round 40 findings.', 'request_changes')
+    await h.advance('critic', 'Round 40 findings.\nStructural: 1 · Bounded: 0', 'request_changes')
     await h.advance('owner', 'Last fixes.')
-    expect(h.phase).toBe('cap_cleanup')
-    const tracked = [...h.run.messageIds]
+    expect(h.phase).toBe('unresolved_cleanup')
+    const tracked = strikeable()
     expect(tracked.length).toBeGreaterThan(100)
     const closing = h.advance('owner', 'Stopped at the cap, not approved.')
     const line = await untilTranscriptLine(h)
@@ -228,16 +231,16 @@ describe('review: a run that reaches its cap ends like an approved one', () => {
     expect(line).toContain(`${tracked.length}/${tracked.length} messages struck`)
     for (const id of tracked) expect(h.goneIds.has(id)).toBe(true)
     const file = readFileSync(savedPath(line), 'utf8')
-    expect(file).toContain(`${tracked.length}/${tracked.length} tracked messages captured`)
+    expect(file).toContain(`${h.run.messageIds.length}/${h.run.messageIds.length} tracked messages captured`)
     expect(file).not.toContain('Deleted before the run ended')
     expect(reviewResult(h.completionEvents[0])).toBe('unresolved')
   })
 
   test('a message the pages leave out is read on its own, saved, and only then struck', async () => {
     h = createHarness(review, { rounds: 1, strike: true })
-    await h.advance('critic', 'Hidden findings.', 'request_changes')
+    await h.advance('critic', 'Hidden findings.\nStructural: 1 · Bounded: 0', 'request_changes')
     await h.advance('owner', 'Tried.')
-    const tracked = [...h.run.messageIds]
+    const tracked = strikeable()
     const hidden = h.posted.find(m => m.text.includes('Hidden findings.'))!.id
     h.hiddenIds.add(hidden)
     const closing = h.advance('owner', 'Cap summary.')
@@ -251,9 +254,9 @@ describe('review: a run that reaches its cap ends like an approved one', () => {
 
   test('a message that cannot be read is left in place, never deleted unsaved', async () => {
     h = createHarness(review, { rounds: 1, strike: true })
-    await h.advance('critic', 'Unreadable findings.', 'request_changes')
+    await h.advance('critic', 'Unreadable findings.\nStructural: 1 · Bounded: 0', 'request_changes')
     await h.advance('owner', 'Tried.')
-    const tracked = [...h.run.messageIds]
+    const tracked = strikeable()
     const unread = h.posted.find(m => m.text.includes('Unreadable findings.'))!.id
     h.hiddenIds.add(unread)
     h.unreadableIds.add(unread)
@@ -269,9 +272,9 @@ describe('review: a run that reaches its cap ends like an approved one', () => {
 
   test('a stop while striking says how many messages stay', async () => {
     h = createHarness(review, { rounds: 1, strike: true })
-    await h.advance('critic', 'Blocking.', 'request_changes')
+    await h.advance('critic', 'Blocking.\nStructural: 1 · Bounded: 0', 'request_changes')
     await h.advance('owner', 'Tried.')
-    const tracked = [...h.run.messageIds]
+    const tracked = strikeable()
     void h.advance('owner', 'Cap summary.')
     for (let i = 0; i < 60 && h.goneIds.size < 2; i++) await h.tick(1_000)
     const struck = h.goneIds.size
@@ -281,17 +284,17 @@ describe('review: a run that reaches its cap ends like an approved one', () => {
     await untilTranscriptLine(h)
   })
 
-  for (const [where, toPhase] of [['at the cap', 'cap_cleanup'], ['after approval', 'cleanup']] as const) {
+  for (const [where, toPhase] of [['at the cap', 'unresolved_cleanup'], ['after approval', 'cleanup']] as const) {
     test(`a cancel while closing ${where} saves and strikes the run, and the cancel line stays`, async () => {
       h = createHarness(review, { rounds: 1, strike: true })
       if (toPhase === 'cleanup') {
-        await h.advance('critic', 'Looks right.', 'approve')
+        await h.advance('critic', 'Looks right.\nStructural: 0 · Bounded: 0', 'approve')
       } else {
-        await h.advance('critic', 'Blocking.', 'request_changes')
+        await h.advance('critic', 'Blocking.\nStructural: 1 · Bounded: 0', 'request_changes')
         await h.advance('owner', 'Tried.')
       }
       expect(h.phase).toBe(toPhase)
-      const tracked = [...h.run.messageIds]
+      const tracked = strikeable()
       await h.cancel('operator stopped it')
       const line = await untilTranscriptLine(h)
       expect(line).toContain(`${tracked.length}/${tracked.length} messages struck`)
@@ -304,7 +307,7 @@ describe('review: a run that reaches its cap ends like an approved one', () => {
 
   test('a cancel mid-run keeps its messages, as before', async () => {
     h = createHarness(review, { rounds: 2, strike: true })
-    await h.advance('critic', 'Blocking.', 'request_changes')
+    await h.advance('critic', 'Blocking.\nStructural: 1 · Bounded: 0', 'request_changes')
     await h.cancel('operator stopped it')
     for (let i = 0; i < 30; i++) await h.tick(1_000)
     expect(h.threadMessages.some(m => m.text.includes('📼'))).toBe(false)
@@ -313,9 +316,9 @@ describe('review: a run that reaches its cap ends like an approved one', () => {
 
   test('a cancel while closing at the cap still reports unresolved, not approval', async () => {
     h = createHarness(review, { rounds: 1 })
-    await h.advance('critic', 'Blocking.', 'request_changes')
+    await h.advance('critic', 'Blocking.\nStructural: 1 · Bounded: 0', 'request_changes')
     await h.advance('owner', 'Tried.')
-    expect(h.phase).toBe('cap_cleanup')
+    expect(h.phase).toBe('unresolved_cleanup')
     await h.cancel('operator stopped it')
     const event = h.completionEvents[0]
     expect(event.outcome).toBe('cancelled')
@@ -332,9 +335,9 @@ describe('review: a run that reaches its cap ends like an approved one', () => {
     ;(gateway as any).fetchMessagePage = async (c: string, cursor?: string) => { if (failing) throw new Error('rate limited'); return readPage(c, cursor) }
     ;(gateway as any).threadExists = async () => true
     try {
-      await h.advance('critic', 'Blocking.', 'request_changes')
+      await h.advance('critic', 'Blocking.\nStructural: 1 · Bounded: 0', 'request_changes')
       await h.advance('owner', 'Tried.')
-      const tracked = [...h.run.messageIds]
+      const tracked = strikeable()
 
       // Awaited: the owner's advance returns and the run completes without waiting on reads.
       expect((await h.advance('owner', 'Cap summary.')).ok).toBe(true)
@@ -370,7 +373,7 @@ describe('review: a run that reaches its cap ends like an approved one', () => {
     writeFileSync(dir, 'not a directory')
     try {
       h = createHarness(review, { rounds: 1, strike: true })
-      await h.advance('critic', 'Blocking.', 'request_changes')
+      await h.advance('critic', 'Blocking.\nStructural: 1 · Bounded: 0', 'request_changes')
       await h.advance('owner', 'Tried.')
       const n = h.run.messageIds.length
       await h.advance('owner', 'Cap summary.')
@@ -486,7 +489,7 @@ describe('review: extension chain', () => {
     expect(h.extend('critic', 'first', 5).ok).toBe(true)
     expect(h.extend('critic', 'second', 5).ok).toBe(true)
 
-    await h.advance('critic', 'Round 1 critique.', 'request_changes')
+    await h.advance('critic', 'Round 1 critique.\nStructural: 1 · Bounded: 0', 'request_changes')
     await h.advance('owner', 'Round 1 defense.')
     expect(h.round).toBe(2)
 
@@ -552,7 +555,7 @@ describe('review: disconnect and grace', () => {
     expect(h.phase).toBe('critic_turn')
     expect(h.isTerminated).toBe(false)
 
-    await h.advance('critic', 'Back online with critique.', 'request_changes')
+    await h.advance('critic', 'Back online with critique.\nStructural: 1 · Bounded: 0', 'request_changes')
     expect(h.phase).toBe('owner_turn')
   })
 })
@@ -590,7 +593,7 @@ describe('review: subagent review fallback', () => {
     h = createHarness(review, { rounds: 3 })
 
     // Move to owner_turn
-    await h.advance('critic', 'Opening critique.', 'request_changes')
+    await h.advance('critic', 'Opening critique.\nStructural: 1 · Bounded: 0', 'request_changes')
     expect(h.phase).toBe('owner_turn')
 
     // Critic dies during owner_turn
@@ -613,7 +616,7 @@ describe('review: subagent review fallback', () => {
   test('critic reconnects after grace during owner_turn: deferred fallback is cancelled, live critic survives', async () => {
     h = createHarness(review, { rounds: 3 })
 
-    await h.advance('critic', 'Opening critique.', 'request_changes')
+    await h.advance('critic', 'Opening critique.\nStructural: 1 · Bounded: 0', 'request_changes')
     expect(h.phase).toBe('owner_turn')
 
     // Critic dies during owner_turn → deferred
@@ -636,7 +639,7 @@ describe('review: subagent review fallback', () => {
   test('critic dies during final owner_turn: the cap close needs no fallback', async () => {
     h = createHarness(review, { rounds: 1 })
 
-    await h.advance('critic', 'Only critique.', 'request_changes')
+    await h.advance('critic', 'Only critique.\nStructural: 1 · Bounded: 0', 'request_changes')
     expect(h.phase).toBe('owner_turn')
 
     h.disconnect('critic')
@@ -646,7 +649,7 @@ describe('review: subagent review fallback', () => {
 
     // Final round: owner advances to the cap close, not critic_turn. No fallback is needed.
     await h.advance('owner', 'Final defense.')
-    expect(h.phase).toBe('cap_cleanup')
+    expect(h.phase).toBe('unresolved_cleanup')
     expect(h.run._pendingFallback).toBeUndefined()
     await h.advance('owner', 'Cap summary.')
     expect(h.phase).toBe('unresolved')
@@ -690,7 +693,7 @@ describe('review: subagent review fallback', () => {
     h = createHarness(review, { rounds: 3 })
 
     // Move to owner_turn so the owner is the actor that dies
-    await h.advance('critic', 'Opening critique.', 'request_changes')
+    await h.advance('critic', 'Opening critique.\nStructural: 1 · Bounded: 0', 'request_changes')
     expect(h.phase).toBe('owner_turn')
 
     h.disconnect('owner')
@@ -728,7 +731,7 @@ describe('review: timeout falls back for a non-owner actor', () => {
   test('an owner that never posts still cancels — the fallback asks the owner to work', async () => {
     h = createHarness(review, { rounds: 3 })
 
-    await h.advance('critic', 'Opening critique.', 'request_changes')
+    await h.advance('critic', 'Opening critique.\nStructural: 1 · Bounded: 0', 'request_changes')
     expect(h.phase).toBe('owner_turn')
 
     await h.tickToTimeout()
@@ -757,7 +760,7 @@ describe('review: +no-fallback', () => {
   test('a critic death during owner_turn is not deferred either — no pending fallback is armed', async () => {
     h = createHarness(review, { rounds: 3, params: { noFallback: true } })
 
-    await h.advance('critic', 'Opening critique.', 'request_changes')
+    await h.advance('critic', 'Opening critique.\nStructural: 1 · Bounded: 0', 'request_changes')
     expect(h.phase).toBe('owner_turn')
 
     h.disconnect('critic')
@@ -885,7 +888,7 @@ describe('review: completion carries how it got there', () => {
   test('an approved review reports via normal and names no degradation', async () => {
     h = createHarness(review, { rounds: 1 })
 
-    await h.advance('critic', 'No issues remain.', 'approve')
+    await h.advance('critic', 'No issues remain.\nStructural: 0 · Bounded: 0', 'approve')
     expect(h.phase).toBe('cleanup')
     await h.advance('owner', '**Review Summary** — clean.')
 
@@ -949,7 +952,7 @@ describe('review: a degraded completion counts only finished rounds', () => {
   test('a fallback after one full round reports one, not two', async () => {
     h = createHarness(review, { rounds: 3 })
 
-    await h.advance('critic', 'Round 1 critique.', 'request_changes')
+    await h.advance('critic', 'Round 1 critique.\nStructural: 1 · Bounded: 0', 'request_changes')
     await h.advance('owner', 'Round 1 defense.')
     expect(h.round).toBe(2)
 
@@ -966,7 +969,7 @@ describe('review: a degraded completion counts only finished rounds', () => {
   test('a normal completion still counts the round it closed on', async () => {
     h = createHarness(review, { rounds: 1 })
 
-    await h.advance('critic', 'No issues remain.', 'approve')
+    await h.advance('critic', 'No issues remain.\nStructural: 0 · Bounded: 0', 'approve')
     expect(h.phase).toBe('cleanup')
     await h.advance('owner', '**Review Summary** — clean.')
 
@@ -1028,7 +1031,7 @@ describe('review: closing backstop completes (not cancels)', () => {
   test('closing timeout transitions to complete', async () => {
     h = createHarness(review, { rounds: 1 })
 
-    await h.advance('critic', 'Looks good.', 'approve')
+    await h.advance('critic', 'Looks good.\nStructural: 0 · Bounded: 0', 'approve')
     expect(h.phase).toBe('cleanup')
 
     const closingMs = h.run.protocol.windowMs('cleanup')!
@@ -1047,7 +1050,7 @@ describe('review: reply never advances', () => {
     await h.reply('critic', 'Just a status update, not a deliverable.')
     expect(h.phase).toBe('critic_turn')
 
-    await h.advance('critic', 'This is the actual critique.', 'request_changes')
+    await h.advance('critic', 'This is the actual critique.\nStructural: 1 · Bounded: 0', 'request_changes')
     expect(h.phase).toBe('owner_turn')
   })
 })
@@ -1206,8 +1209,8 @@ describe('reentrancy guard (transitioningRuns)', () => {
   test('concurrent advances — second is dropped', async () => {
     h = createHarness(review, { rounds: 3 })
 
-    const p1 = h.advance('critic', 'First critique.', 'request_changes')
-    const p2 = h.advance('critic', 'Second critique (dropped).', 'request_changes')
+    const p1 = h.advance('critic', 'First critique.\nStructural: 1 · Bounded: 0', 'request_changes')
+    const p2 = h.advance('critic', 'Second critique (dropped).\nStructural: 1 · Bounded: 0', 'request_changes')
     await Promise.all([p1, p2])
 
     expect(h.phase).toBe('owner_turn')
@@ -1236,7 +1239,7 @@ describe('review: notifyOwnerSummary fires on cleanup entry', () => {
   test('owner receives summary format notification when cleanup begins', async () => {
     h = createHarness(review, { rounds: 1 })
 
-    await h.advance('critic', 'No blockers.', 'approve')
+    await h.advance('critic', 'No blockers.\nStructural: 0 · Bounded: 0', 'approve')
     expect(h.phase).toBe('cleanup')
 
     const notes = h.actorNotifications('owner')
@@ -1283,10 +1286,10 @@ describe('advance posts content to thread', () => {
     h = createHarness(review, { rounds: 3 })
 
     const msgsBefore = h.threadMessages.length
-    await h.advance('critic', 'Here is my detailed critique of the implementation.', 'request_changes')
+    await h.advance('critic', 'Here is my detailed critique of the implementation.\nStructural: 1 · Bounded: 0', 'request_changes')
 
     const newMsgs = h.threadMessages.slice(msgsBefore)
-    expect(newMsgs.some(m => m.text === 'Here is my detailed critique of the implementation.')).toBe(true)
+    expect(newMsgs.some(m => m.text === 'Here is my detailed critique of the implementation.\nStructural: 1 · Bounded: 0')).toBe(true)
   })
 })
 
@@ -1368,7 +1371,7 @@ describe('review: backstopTimer clears only phase timers in cleanup', () => {
     h = createHarness(review, { rounds: 1 })
 
     // Complete the exchange to reach cleanup
-    await h.advance('critic', 'Looks good.', 'approve')
+    await h.advance('critic', 'Looks good.\nStructural: 0 · Bounded: 0', 'approve')
     expect(h.phase).toBe('cleanup')
 
     // Verify phase timers: backstopTimer sets run.timeout, clears warning/total
@@ -1607,7 +1610,7 @@ describe('dynamic tool scoping', () => {
 describe('tools_update on phase transition', () => {
   test('new active actor receives tools_update with advance', async () => {
     h = createHarness(review, { rounds: 3 })
-    await h.advance('critic', 'Critique.', 'request_changes')
+    await h.advance('critic', 'Critique.\nStructural: 1 · Bounded: 0', 'request_changes')
     expect(h.phase).toBe('owner_turn')
 
     const ownerMsgs = h.actorMessages('owner')
@@ -1648,7 +1651,7 @@ describe('tools_update on phase transition', () => {
 
   test('advance description for verdict:none is simple', async () => {
     h = createHarness(review, { rounds: 3 })
-    await h.advance('critic', 'Critique.', 'request_changes')
+    await h.advance('critic', 'Critique.\nStructural: 1 · Bounded: 0', 'request_changes')
     expect(h.phase).toBe('owner_turn')
 
     const ownerMsgs = h.actorMessages('owner')
@@ -1691,7 +1694,7 @@ describe('tools_update on phase transition', () => {
 
   test('terminal transition restores owner to non-protocol tool set', async () => {
     h = createHarness(review, { rounds: 1 })
-    await h.advance('critic', 'Approved.', 'approve')
+    await h.advance('critic', 'Approved.\nStructural: 0 · Bounded: 0', 'approve')
     expect(h.phase).toBe('cleanup')
 
     await h.advance('owner', 'Summary.')
