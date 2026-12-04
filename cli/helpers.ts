@@ -210,6 +210,14 @@ export function tmuxSpawn(name: string, command: string): void {
   tmuxNewSession(['-d', '-s', name, withRaisedFdLimit(command)], { timeout: 30_000, killSignal: 'SIGKILL' })
 }
 
+/** The pid of the process tmux started in session `name`'s first pane; undefined when there is no such session. */
+export function tmuxPanePid(name: string): number | undefined {
+  try {
+    const out = execFileSync('tmux', ['list-panes', '-t', name, '-F', '#{pane_pid}'], { stdio: ['pipe', 'pipe', 'pipe'], encoding: 'utf-8', env: execEnv(), timeout: 5_000, killSignal: 'SIGKILL' })
+    return parseInt(out.split('\n')[0]!, 10) || undefined
+  } catch { return undefined }
+}
+
 export function tmuxSessionAge(name: string): number | null {
   try {
     const created = execFileSync('tmux', ['display-message', '-t', name, '-p', '#{session_created}'], { stdio: ['pipe', 'pipe', 'pipe'], encoding: 'utf-8', env: execEnv() }).trim()
