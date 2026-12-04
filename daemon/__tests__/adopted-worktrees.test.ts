@@ -78,19 +78,45 @@ describe('adopt_worktree: git says what the folder is', () => {
     expect(await linkedWorktreeAt(join(wt.path, 'sub'))).toMatchObject({ ok: false, reason: expect.stringContaining('not its root') })
     expect(await linkedWorktreeAt(detached)).toMatchObject({ ok: false, reason: expect.stringContaining('detached HEAD') })
     expect(await linkedWorktreeAt('relative/x')).toMatchObject({ ok: false })
-    expect(await linkedWorktreeAt(wt.path)).toEqual({ ok: true, worktree: { repo: realpathSync(repo), path: realpathSync(wt.path), branch: 'sf/a' } })
+    expect(await linkedWorktreeAt(wt.path)).toMatchObject({ ok: true, worktree: { repo: realpathSync(repo), path: realpathSync(wt.path), branch: 'sf/a', birthtimeMs: expect.any(Number) } })
   })
 
-  // Regression: the same folder reported twice (every `git worktree add` reaches the tool) is listed, and later removed, twice.
-  test('is recorded once, and never as the session\'s own worktree', async () => {
+  // Regression: the same folder reported twice is listed, and later removed, twice; and a path added again on a new branch kept the old branch.
+  test('is recorded once per path, a repeat replaces the entry, and never as the session\'s own worktree', async () => {
     const repo = repoWithOrigin()
     const own = sessionWorktree(repo, 'own'), made = sessionWorktree(repo, 'made')
     const info = session({ worktree: own })
     await expect(adoptWorktree(info.sessionId, own.path)).rejects.toThrow('own worktree')
-    expect(await adoptWorktree(info.sessionId, made.path)).toContain('adopted')
-    expect(await adoptWorktree(info.sessionId, made.path)).toContain('already adopted')
+    await adoptWorktree(info.sessionId, made.path)
+    await adoptWorktree(info.sessionId, made.path)
     expect(info.adoptedWorktrees?.map(w => w.path)).toEqual([realpathSync(made.path)])
+
+    git(made.path, 'checkout', '-q', '-b', 'sf/renamed')
+    await adoptWorktree(info.sessionId, made.path)
+    expect(info.adoptedWorktrees?.map(w => w.branch)).toEqual(['sf/renamed'])
     registry.delete(info.sessionId)
+  })
+
+  // Regression: a folder removed and created again at the same path (same branch) was still claimed by its first owner's record,
+  // so its new owner was refused, and killing the first owner would have removed the new owner's folder.
+  test('an entry for a folder since re-created is no claim; killing its owner leaves the new folder', async () => {
+    const repo = repoWithOrigin()
+    const first = sessionWorktree(repo, 'again')
+    const whale = session()
+    await adoptWorktree(whale.sessionId, first.path)
+    rmSync(first.path, { recursive: true }); git(repo, 'worktree', 'prune'); git(repo, 'branch', '-q', '-D', 'sf/again')
+    await Bun.sleep(20)
+    sessionWorktree(repo, 'again')
+    const pixel = session({ createdAt: 1 })
+
+    expect(await adoptWorktree(pixel.sessionId, first.path)).toContain('adopted')
+    const r = removals()
+    try {
+      await killSession(whale, 'test')
+      expect(await r.done(1)).toEqual([expect.stringContaining('different folder')])
+    } finally { r.restore() }
+    expect(existsSync(first.path)).toBe(true)
+    registry.delete(pixel.sessionId)
   })
 
   // Regression: a model-callable tool let session B take the worktree session A uses, so killing B removed A's folder.
@@ -125,7 +151,7 @@ describe('adopt_worktree: git says what the folder is', () => {
     await adoptWorktree(info.sessionId, made.path)
 
     const saved = JSON.parse(readFileSync(join(STATE_DIR, 'sessions.json'), 'utf8')).find((r: any) => r.sessionId === info.sessionId)
-    expect(saved.adoptedWorktrees).toEqual([{ repo: realpathSync(repo), path: realpathSync(made.path), branch: 'sf/saved' }])
+    expect(saved.adoptedWorktrees).toEqual([{ repo: realpathSync(repo), path: realpathSync(made.path), branch: 'sf/saved', birthtimeMs: expect.any(Number) }])
     registry.delete(info.sessionId)
   })
 })
@@ -203,6 +229,34 @@ describe('removeAdoptedWorktree', () => {
 
     expect(await removeAdoptedWorktree(wt, [])).toContain('now holds branch sf/other')
     expect(existsSync(wt.path)).toBe(true)
+  })
+
+  // Regression: a folder removed by hand with an unpushed branch was reported "kept", about a folder that does not exist.
+  test('a folder removed by hand is nothing to keep, even with unpushed commits on its branch', async () => {
+    const repo = repoWithOrigin()
+    const wt = sessionWorktree(repo, 'handgone')
+    gitCommit(wt.path, 'unpushed', '--allow-empty')
+    rmSync(wt.path, { recursive: true })
+    const info = session({ adoptedWorktrees: [wt] })
+
+    expect((await worktreeRows()).find(r => r.session === info.tmuxName)?.reason).toBeNull()
+    const r = removals()
+    try {
+      await killSession(info, 'test')
+      expect(await r.done(1)).toEqual([null])
+    } finally { r.restore() }
+    expect(git(repo, 'branch', '--list', wt.branch)).toContain(wt.branch)
+  })
+
+  // Regression: git could not remove a locked worktree, destroyWorktree answered null, and kill reported the folder gone.
+  test('a removal that leaves the folder in place is reported', async () => {
+    const repo = repoWithOrigin()
+    const path = join(repo, '..', 'wt-locked') // outside .worktrees, so destroyWorktree's rm -rf fallback does not apply
+    git(repo, 'worktree', 'add', '-q', '-b', 'sf/locked', path, 'origin/main'); git(repo, 'branch', '-q', '-u', 'origin/main', 'sf/locked')
+    git(repo, 'worktree', 'lock', path)
+
+    expect(await removeAdoptedWorktree({ repo, path, branch: 'sf/locked' }, [])).toContain('removal failed')
+    expect(existsSync(path)).toBe(true)
   })
 
   // Regression: an lsof that could not be read looked like "no process there", and a worktree under a running process was removed.

@@ -116,7 +116,7 @@ export type SessionInfo = {
  * known together or not at all: the branch is the one the worktree was created on, never derived from a session's name
  * (a revived session keeps its predecessor's branch under a new name).
  */
-export type SessionWorktree = { repo: string; path: string; branch: string }
+export type SessionWorktree = { repo: string; path: string; branch: string; birthtimeMs?: number /* an adopted folder's, to tell a re-created one at the same path */ }
 
 /** The fields a build before SessionWorktree stored. Read on load only (`migrateWorktree`); never written. */
 type LegacyWorktreeFields = { worktreeRepo?: string; worktreePath?: string; worktreeBranch?: string }

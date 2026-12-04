@@ -245,7 +245,8 @@ async function runCleanupHook(worktreePath: string): Promise<void> {
 export async function destroyWorktree(repoDir: string, worktreePath: string, branch: string, force?: boolean, keepBranch?: boolean): Promise<string | null> {
   // Serialize per-repo so a destroy can't race a concurrent add/reattach on the same repo.
   return withRepoLock(repoDir, async () => {
-    const risk = force ? null : await workAtRisk(repoDir, worktreePath, branch)
+    // A kept branch (keepBranch) loses nothing when it has unpushed commits: only what is in the folder can be lost.
+    const risk = force ? null : await workAtRisk(repoDir, worktreePath, keepBranch ? undefined : branch)
     if (risk) {
       process.stderr.write(`daemon: worktree: kept ${worktreePath} (${branch}): ${risk}\n`)
       return risk
@@ -426,7 +427,7 @@ export async function linkedWorktreeAt(path: string): Promise<LinkedWorktree> {
     if (!statSync(join(top, '.git')).isFile()) return { ok: false, reason: `${path} is a main checkout, not a linked worktree` }
     const branch = await git(top, 'branch', '--show-current')
     if (!branch) return { ok: false, reason: `${path} has a detached HEAD: there is no branch to keep` }
-    return { ok: true, worktree: { repo: dirname(resolve(top, await git(top, 'rev-parse', '--git-common-dir'))), path: top, branch } }
+    return { ok: true, worktree: { repo: dirname(resolve(top, await git(top, 'rev-parse', '--git-common-dir'))), path: top, branch, birthtimeMs: statSync(top).birthtimeMs } }
   } catch (err) {
     return { ok: false, reason: `git could not read ${path} as a worktree (${err instanceof Error ? err.message.split('\n')[0] : err})` }
   }
@@ -469,12 +470,13 @@ async function inUseNow(wt: SessionWorktree, usedBy: readonly string[], wait: Wa
   }
 }
 
-/** The folder is still the linked worktree on the recorded branch: it could have been removed and the name reused, or a branch switched, since it was recorded. */
-async function staleReason(wt: SessionWorktree): Promise<string | null> {
+/** The folder is still the linked worktree that was recorded: on the same branch, and (when the record has it) the same folder, not one re-created at the path. */
+export async function staleReason(wt: SessionWorktree): Promise<string | null> {
   if (!existsSync(wt.path)) return null
   const now = await linkedWorktreeAt(wt.path)
   if (!now.ok) return `no longer the worktree that was recorded: ${now.reason}`
-  return now.worktree.branch === wt.branch ? null : `now holds branch ${now.worktree.branch}, not the recorded ${wt.branch}`
+  if (now.worktree.branch !== wt.branch) return `now holds branch ${now.worktree.branch}, not the recorded ${wt.branch}`
+  return wt.birthtimeMs !== undefined && now.worktree.birthtimeMs !== wt.birthtimeMs ? 'is a different folder than the one recorded (removed and created again)' : null
 }
 
 /**
@@ -482,7 +484,7 @@ async function staleReason(wt: SessionWorktree): Promise<string | null> {
  * (with a `wait`) and `hydra worktrees` (reading lsof once for all rows, through `cwdsOf`) both ask it. Work at risk is destroyWorktree's own check, run again under the repo lock there.
  */
 export async function adoptedKeepReason(wt: SessionWorktree, usedBy: readonly string[], wait?: Wait, cwdsOf: () => Promise<string[] | undefined> = processCwds): Promise<string | null> {
-  return await staleReason(wt) ?? await inUseNow(wt, usedBy, wait, cwdsOf) ?? await workAtRisk(wt.repo, wt.path, wt.branch)
+  return await staleReason(wt) ?? await inUseNow(wt, usedBy, wait, cwdsOf) ?? await workAtRisk(wt.repo, wt.path)
 }
 
 /** Kill's step for a worktree the session made itself: removed when adoptedKeepReason says nothing keeps it; the branch always stays. Returns why it was kept, else null. */
@@ -492,5 +494,7 @@ export async function removeAdoptedWorktree(wt: SessionWorktree, usedBy: readonl
     process.stderr.write(`daemon: worktree: kept ${wt.path} (${wt.branch}): ${why}\n`)
     return why
   }
-  return destroyWorktree(wt.repo, wt.path, wt.branch, false, true)
+  const kept = await destroyWorktree(wt.repo, wt.path, wt.branch, false, true)
+  // destroyWorktree answers null when git could not remove the folder (a locked worktree): say so rather than report it gone.
+  return kept ?? (existsSync(wt.path) ? 'removal failed: the folder is still there' : null)
 }

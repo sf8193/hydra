@@ -1,9 +1,8 @@
 // The worktrees a session made itself with `git worktree add` (SessionInfo.adoptedWorktrees): taking one on, who else is
 // using one, and the `hydra worktrees` list. Removal at kill is in kill.ts, through infra/worktree-manager.ts.
-import { statSync } from 'fs'
 import { occupancy } from '../sessions/session-reachability.js'
 import { registry, type SessionInfo } from '../sessions/registry.js'
-import { adoptedKeepReason, linkedWorktreeAt, processCwds, real, workAtRisk } from '../infra/worktree-manager.js'
+import { adoptedKeepReason, linkedWorktreeAt, processCwds, real, staleReason, workAtRisk } from '../infra/worktree-manager.js'
 
 /** adopt_worktree: record the folder against the calling session. git, not the caller, says what the folder is (linkedWorktreeAt), so a wrong path is refused. */
 export async function adoptWorktree(sessionId: string | undefined, path: string): Promise<string> {
@@ -15,20 +14,31 @@ export async function adoptWorktree(sessionId: string | undefined, path: string)
   if (info.worktree && real(info.worktree.path) === wt.path) throw new Error(`${wt.path} is this session's own worktree, which hydra already tracks`)
   // A folder another record names (a live session's, or one that ended and may be resumed) is not this session's to take, and one
   // older than this session was not made by it: a mistaken or hostile call must not hand B the folder A uses.
-  const users = sessionsNaming(wt.path, info, false)
+  const users = await claimants(wt.path, info)
   if (users.length) throw new Error(`${wt.path} is already named by session ${users.join(', ')}`)
-  if (statSync(wt.path).birthtimeMs < info.createdAt) throw new Error(`${wt.path} is older than this session, so it did not make it`)
-  if (info.adoptedWorktrees?.some(w => w.path === wt.path)) return `already adopted: ${wt.path}`
-  info.adoptedWorktrees = [...(info.adoptedWorktrees ?? []), wt]
+  if (wt.birthtimeMs! < info.createdAt) throw new Error(`${wt.path} is older than this session, so it did not make it`)
+  // The same path again replaces its entry: the branch or the folder may be new.
+  info.adoptedWorktrees = [...(info.adoptedWorktrees ?? []).filter(w => real(w.path) !== wt.path), wt]
   registry.persist()
   return `adopted ${wt.path} (branch ${wt.branch})`
 }
 
-/** Names of the other sessions whose record names this folder, as their own worktree or one they made. `liveOnly`: kill asks only about live ones (a dead record's claim must not keep a folder); adoption asks about all. */
-export function sessionsNaming(path: string, self: SessionInfo, liveOnly: boolean): string[] {
+/** Names of the other live sessions whose record names this folder, as their own worktree or one they made: a dead record's claim must not keep a folder at kill. */
+export function sessionsNaming(path: string, self: SessionInfo): string[] {
   return [...registry.values()]
-    .filter(s => s !== self && (!liveOnly || occupancy(s) !== 'dead') && [s.worktree, ...(s.adoptedWorktrees ?? [])].some(w => w && real(w.path) === real(path)))
+    .filter(s => s !== self && occupancy(s) !== 'dead' && [s.worktree, ...(s.adoptedWorktrees ?? [])].some(w => w && real(w.path) === real(path)))
     .map(s => s.tmuxName)
+}
+
+/** Names of the other sessions, ended ones included, whose record still names this folder: an adopted entry for a folder since removed and created again does not count. */
+async function claimants(path: string, self: SessionInfo): Promise<string[]> {
+  const names: string[] = []
+  for (const s of registry.values()) {
+    if (s === self) continue
+    if (s.worktree && real(s.worktree.path) === real(path)) names.push(s.tmuxName) // its own: the session may have switched branches in it, which is its right
+    else for (const w of s.adoptedWorktrees ?? []) if (real(w.path) === real(path) && !await staleReason(w)) names.push(s.tmuxName)
+  }
+  return names
 }
 
 /** `reason`: what would keep the worktree at kill, null when a kill would remove it. */
@@ -45,7 +55,7 @@ export async function worktreeRows(): Promise<WorktreeRow[]> {
   for (const s of registry.values()) {
     const dead = occupancy(s) === 'dead'
     if (s.worktree) rows.push({ session: s.tmuxName, dead, kind: 'own', path: s.worktree.path, branch: s.worktree.branch, reason: await workAtRisk(s.worktree.repo, s.worktree.path, s.worktree.branch) })
-    for (const w of s.adoptedWorktrees ?? []) rows.push({ session: s.tmuxName, dead, kind: 'made', path: w.path, branch: w.branch, reason: await adoptedKeepReason(w, sessionsNaming(w.path, s, true), undefined, cwdsOnce) })
+    for (const w of s.adoptedWorktrees ?? []) rows.push({ session: s.tmuxName, dead, kind: 'made', path: w.path, branch: w.branch, reason: await adoptedKeepReason(w, sessionsNaming(w.path, s), undefined, cwdsOnce) })
   }
   return rows
 }
