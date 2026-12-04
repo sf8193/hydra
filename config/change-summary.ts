@@ -7,7 +7,7 @@
 // type's keys, so a field the loader gains does not compile until it is classed here; a field met at run time that no map names is loud.
 
 import { join, resolve } from 'path'
-import { placeKey, type HydraConfig, type Rule, type Schedule, type SlackApp, type Specialist } from './types.js'
+import { declaredSpecialist, placeKey, type HydraConfig, type Rule, type Schedule, type SlackApp, type Specialist } from './types.js'
 import type { ConfigIssue } from './types.js'
 
 /** A loader warning can run long; the message shows its start, and `hydra config check` on the proposed file shows it whole. */
@@ -19,8 +19,14 @@ const CONTEXT = 40
 
 export type ChangeSummary = { loud: string[]; plain: string[]; newWarnings: string[] }
 /** What the summary may learn from the machine about a file a changed path names: never a file's contents, only its size, and an
- *  env file's variable names. `stateDir`: hydra's own folder, whose `.env` holds the bot tokens. */
-export type SummaryFiles = { size(path: string): number | undefined; read(path: string): string | undefined; stateDir: string }
+ *  env file's variable names. `read` gives the text of a regular file of at most ENV_FILE_MAX bytes, `{ refused }` for anything else
+ *  (a FIFO or a device could hang the daemon), and undefined when there is none. `stateDir`: hydra's own folder, whose `.env` holds
+ *  the bot tokens. */
+export type SummaryFiles = { size(path: string): number | undefined; read(path: string): string | { refused: string } | undefined; stateDir: string }
+/** The largest env file whose variable names are read for the summary. */
+export const ENV_FILE_MAX = 64 * 1024
+/** A variable name as the summary shows it. Anything else before `=` (a value, a base64 secret) is counted, never shown. */
+const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/
 
 /** A value from the file, whole, as one code span: the file's text can hold markdown, a fence or a mention, and a code span holds it inert. */
 export const q = (v: unknown): string => '`' + (typeof v === 'string' ? v : stable(v)).replace(/[`\r\n]+/g, ' ') + '`'
@@ -33,6 +39,8 @@ function stable(v: unknown): string {
   return JSON.stringify(v) ?? 'null'
 }
 const same = (a: unknown, b: unknown) => stable(a) === stable(b)
+/** None and an empty list say the same: a new entry's empty list is no change. */
+const empty = (v: unknown) => v === undefined || (Array.isArray(v) && !v.length)
 const list = (xs: readonly string[] | undefined) => xs?.length ? xs.map(q).join(', ') : 'none'
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
@@ -65,7 +73,7 @@ function listChange(a: unknown[], b: unknown[]): Said {
  * list by its members, a long string around its change. Nothing that changed is left out; what had to be cut goes to `loud`, saying so.
  */
 function leaves(label: string, a: unknown, b: unknown, out: string[], loud: string[]): void {
-  if (same(a, b)) return
+  if (same(a, b) || (empty(a) && empty(b))) return
   if ((isRecord(a) || a === undefined) && (isRecord(b) || b === undefined) && (a !== undefined || b !== undefined)) {
     const ra = (a ?? {}) as Record<string, unknown>, rb = (b ?? {}) as Record<string, unknown>
     if (b === undefined) { out.push(`${q(label)}: removed (it was ${q(a)})`); return }
@@ -94,10 +102,11 @@ export const TOP: Record<keyof HydraConfig, Class> = {
 export const SPECIALIST: Record<KeysOf<Specialist>, Class> = {
   restricted: 'own', canOnlyWriteTo: 'own', cannotRead: 'own', denyCommands: 'own', browserProfile: 'own', tools: 'own', mcpServerNames: 'own', sendsTo: 'own',
   reachableBy: 'own', id: 'own',
-  // What its sessions are told, run with, can write to, and whose messages they answer.
-  workdir: 'loud', kickoff: 'loud', kickoffFile: 'loud', envFile: 'loud', pinnedTo: 'loud',
-  speaksAs: 'plain', homePlace: 'plain', sessions: 'plain', maxSessions: 'plain', idleMs: 'plain', model: 'plain', emoji: 'plain', engine: 'plain',
-  renamedFrom: 'plain', handoffAtPct: 'plain', handoffProtocol: 'plain',
+  // What its sessions are told, run with, can write to, and whose messages they answer: `renamed_from` takes another id's
+  // conversations, `sessions` decides whether conversations share one session, `home_place` and `speaks_as` where it posts and as whom.
+  workdir: 'loud', kickoff: 'loud', kickoffFile: 'loud', envFile: 'loud', pinnedTo: 'loud', renamedFrom: 'loud', sessions: 'loud', homePlace: 'loud', speaksAs: 'loud',
+  // How many, how long, on what (the loader refuses an engine that cannot confine a confined specialist), and how it looks.
+  maxSessions: 'plain', idleMs: 'plain', model: 'plain', emoji: 'plain', engine: 'plain', handoffAtPct: 'plain', handoffProtocol: 'plain',
 }
 export const SCHEDULE: Record<keyof Schedule, Class> = {
   id: 'own',
@@ -149,9 +158,12 @@ export function summarizeChange(before: { config: HydraConfig; warnings: ConfigI
     }
     const text = files?.read(at)
     if (text === undefined) return ` (${q(at)} could not be read now: review it before approving)`
-    const names = [...text.matchAll(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/gm)].map(m => m[1])
+    if (typeof text !== 'string') return ` (${q(at)} is ${text.refused}, so its names are not shown: review it before approving)`
+    const lines = text.split('\n').filter(l => l.trim())
+    const names = lines.map(l => l.includes('=') ? l.slice(0, l.indexOf('=')).trim().replace(/^export\s+/, '') : '').filter(n => ENV_NAME.test(n))
+    const other = lines.length - names.length
     const own = files && at === join(files.stateDir, '.env') ? "; it is hydra's own .env, which holds the bot tokens" : ''
-    return ` (${q(at)} sets ${list(names)}; values not shown${own})`
+    return ` (${q(at)} sets ${list(names)}${other ? `; ${other} other line${other === 1 ? '' : 's'} not shown` : ''}; values not shown${own})`
   }
   /** One entry's fields, each into its class (loud for a field the class map does not name): a new entry against none. */
   const fields = (label: string, ea: Record<string, unknown>, eb: Record<string, unknown>, classes: Record<string, Class>, note: (k: string) => string = () => '') => {
@@ -182,7 +194,11 @@ export function summarizeChange(before: { config: HydraConfig; warnings: ConfigI
 
   // Specialists: what each may reach (its confinement), who may reach it, and every other field by its class; a new one against none.
   const sp = keys(a.specialists, b.specialists)
-  for (const id of sp.removed) plain.push(`removes specialist ${q(id)}`)
+  for (const id of sp.removed) {
+    const heir = declaredSpecialist(b, id)
+    if (heir) loud.push(`removes specialist ${q(id)}, and specialist ${q(heir.id)} takes its conversations, sessions and owed messages (\`renamed_from\`)`)
+    else plain.push(`removes specialist ${q(id)}`)
+  }
   for (const id of [...sp.added, ...sp.kept]) {
     const sb = b.specialists[id] as Record<string, unknown> & Specialist
     const sa = (a.specialists[id] ?? {}) as Record<string, unknown> & Specialist
@@ -193,6 +209,13 @@ export function summarizeChange(before: { config: HydraConfig; warnings: ConfigI
       if (LEVEL[levelOf(sb)] < LEVEL[levelOf(sa)]) loud.push(`confinement removed from specialist ${q(id)}: ${ca} → ${cb}`)
       else if (ca !== cb) loud.push(`specialist ${q(id)}'s confinement changes: ${ca} → ${cb}`)
       if (!same(sa.reachableBy, sb.reachableBy)) loud.push(`who may reach specialist ${q(id)}: ${roles(sa.reachableBy)} → ${roles(sb.reachableBy)}`)
+    }
+    // An id it now takes (`renamed_from`) hands it that id's conversations: guests talking to a confined specialist would talk to this one.
+    for (const old of sb.renamedFrom.filter(o => !(sa.renamedFrom ?? []).includes(o))) {
+      const was = declaredSpecialist(a, old)
+      if (!was || confinementOf(was) === cb) continue
+      const how = LEVEL[levelOf(sb)] < LEVEL[levelOf(was)] ? 'confinement removed' : 'confinement changes'
+      loud.push(`${how} for ${q(old)}'s conversations: specialist ${q(id)} takes them (\`renamed_from\`), ${confinementOf(was)} → ${cb}`)
     }
     fields(`specialists.${id}`, sa, sb, SPECIALIST, k => k === 'kickoffFile' ? fileNote('kickoff', sb.kickoffFile, sb.workdir) : k === 'envFile' ? fileNote('env', sb.envFile, sb.workdir) : '')
   }

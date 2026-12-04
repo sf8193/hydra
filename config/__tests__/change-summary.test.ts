@@ -70,7 +70,7 @@ test("a kickoff file shows its path and size, never its contents; an env file it
   expect(kick).toContain('(`/h/ops/brief.md`, 42 bytes now; its contents are not shown: review it before approving)')
   expect(kick).not.toContain('curl')
   const env = s.loud.find(l => l.includes('envFile'))!
-  expect(env).toContain('(`/h/ops/.env` sets `TOKEN`, `OTHER`; values not shown)')
+  expect(env).toContain('(`/h/ops/.env` sets `TOKEN`, `OTHER`; 1 other line not shown; values not shown)')
   expect(env).not.toContain('secret')
   const own = summary(BASE.replace('restricted = true', 'restricted = true\nenv_file = "/state/.env"'), BASE, files).loud.find(l => l.includes('envFile'))!
   expect(own).toContain("sets `SLACK_BOT_TOKEN`; values not shown; it is hydra's own .env, which holds the bot tokens)")
@@ -145,4 +145,39 @@ describe('a new specialist, schedule or app is said field by field, by the same 
     expect(s.loud).toContain('`specialists.wide.somethingNew`: `none` → `x`')
     expect(s.loud).toContain('`slackApps.other.somethingNew`: `none` → `y`')
   })
+})
+
+test('an unconfined specialist that takes a restricted one\'s id (renamed_from) takes its guests\' conversations: loud, saying the confinement goes', () => {
+  // ops (restricted, reached by guests) is deleted, and wide (unconfined) adopts its id: routing's currentId sends ops's conversations to wide.
+  const before = SLACK.replace('addresses = ["slack:U0GU"]', 'addresses = ["slack:U0GU"]\nroles = ["guests"]').replace('reachable_by = ["role:people"]\n[specialists.wide]', 'reachable_by = ["role:guests"]\n[specialists.wide]') + R_OTHER
+  const after = before.replace('[specialists.ops]\nworkdir = "/h/ops"\nrestricted = true\nreachable_by = ["role:guests"]\n', '').replace('workdir = "/h/wide"', 'workdir = "/h/wide"\nrenamed_from = ["ops"]')
+  const s = summary(after, before)
+  expect(s.loud).toContain('removes specialist `ops`, and specialist `wide` takes its conversations, sessions and owed messages (`renamed_from`)')
+  expect(s.loud).toContain("confinement removed for `ops`'s conversations: specialist `wide` takes them (`renamed_from`), restricted (tools `Read`, `Grep`, `Glob`; servers none; sends to none) → not confined (operator access: the operator's whole account, tools and files)")
+  expect(s.loud).toContain('`specialists.wide.renamedFrom`: adds `ops`')
+  expect(s.plain).toEqual([])
+})
+
+test("a specialist's sessions mode, home_place and speaks_as are loud; a new specialist shows no empty renamed_from", () => {
+  const WIDE = SLACK + R_OTHER
+  expect(summary(WIDE.replace('workdir = "/h/wide"', 'workdir = "/h/wide"\nsessions = "per-conversation"\nidle = "1h"'), WIDE).loud).toContain('`specialists.wide.sessions`: `shared` → `per-conversation`')
+  expect(summary(WIDE.replace('workdir = "/h/wide"', 'workdir = "/h/wide"\nhome_place = "slack:#x"'), WIDE).loud).toEqual(['`specialists.wide.homePlace`: `none` → `slack:#x`'])
+  expect(summary(WIDE.replace('workdir = "/h/wide"', 'workdir = "/h/wide"\nspeaks_as = "app:other"'), WIDE).loud).toEqual(['`specialists.wide.speaksAs`: `none` → `other`'])
+  const added = summary(BASE + '[specialists.new]\nworkdir = "/h/new"\nrestricted = true\n')
+  expect([...added.loud, ...added.plain].some(l => l.includes('renamedFrom'))).toBe(false)
+})
+
+test('an env file: only NAME= lines show their name; a base64 line, a lowercase key or a comment is counted, never shown', () => {
+  const FILES: Record<string, string> = { '/h/ops/.env': 'GOOD_NAME=1\nc2VjcmV0dG9rZW5wYXNzd29yZDEyMw==\nlower_key=2\n# a comment\n\n' }
+  const files: SummaryFiles = { stateDir: '/state', read: p => FILES[p], size: p => FILES[p]?.length }
+  const env = summary(BASE.replace('restricted = true', 'restricted = true\nenv_file = ".env"'), BASE, files).loud.find(l => l.includes('envFile'))!
+  expect(env).toContain('(`/h/ops/.env` sets `GOOD_NAME`; 3 other lines not shown; values not shown)')
+  expect(env).not.toContain('c2Vj')
+  expect(env).not.toContain('lower_key')
+})
+
+test('an env file that is not a regular file, or is too large, is named and not read', () => {
+  const files: SummaryFiles = { stateDir: '/state', read: () => ({ refused: 'not a regular file' }), size: () => undefined }
+  const env = summary(BASE.replace('restricted = true', 'restricted = true\nenv_file = ".env"'), BASE, files).loud.find(l => l.includes('envFile'))!
+  expect(env).toContain('(`/h/ops/.env` is not a regular file, so its names are not shown: review it before approving)')
 })

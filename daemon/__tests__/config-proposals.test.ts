@@ -1,12 +1,12 @@
 // A session proposes a hydra.toml change; only an operator's click writes it, exactly as shown, and only onto the file it was shown against.
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { _setHydraConfigForTesting, hydraConfigPath, startHydraConfig, stopHydraConfig } from '../../infra/hydra-config.js'
 import { testLoadEnv } from '../../config/__tests__/load-env.js'
-import { _clearProposalsForTesting, CONFIG_CHANGES_LOG, MAX_PENDING, MAX_PENDING_PER_PROPOSER, onConfigClick, PROPOSAL_TTL_MS, proposeConfigChange, type ProposeDeps } from '../../app/config-proposals.js'
+import { _clearProposalsForTesting, CONFIG_CHANGES_LOG, MAX_PENDING, MAX_PENDING_PER_PROPOSER, onConfigClick, PROPOSAL_TTL_MS, proposeConfigChange, summaryFiles, type ProposeDeps } from '../../app/config-proposals.js'
 import { handleCLIRequest, NO_TOKEN_PROPOSER } from '../../app/cli-handler.js'
 import type { ButtonClick, ButtonDef } from '../../gateways/gateway.js'
 import { registry, type SessionInfo } from '../../sessions/registry.js'
@@ -15,6 +15,7 @@ import { sessionTokenHash } from '../../sessions/cli-caller.js'
 import { withFakeTmux } from './fake-tmux.js'
 import { DiscordGateway } from '../../gateways/discord.js'
 import { slackMessageEdited } from '../../gateways/slack-buttons.js'
+import { ENV_FILE_MAX } from '../../config/change-summary.js'
 
 // The suite runs as the discord platform. Two addresses on the operator, as Dan's and Tania's are; 300 is someone else.
 const BASE = '# mine\noperator = "op"\n[people.op]\naddresses = ["discord:100", "discord:200"]\n'
@@ -410,4 +411,23 @@ describe("through each gateway's own click: an edited proposal message is refuse
     expect(plain.out.cleared[0]).toContain('✅ Applied')
     expect(toml()).toBe(WITH_GUEST)
   })
+})
+
+test("an env file is read only when it is a regular file under the limit: a FIFO (which would block a read), a directory, a link and a large file are refused, unread", () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cfgprop-env-'))
+  try {
+    const at = (n: string) => join(dir, n)
+    writeFileSync(at('ok.env'), 'A_NAME=1\n')
+    writeFileSync(at('big.env'), 'X'.repeat(ENV_FILE_MAX + 1))
+    mkdirSync(at('dir.env'))
+    symlinkSync(at('ok.env'), at('link.env'))
+    expect(Bun.spawnSync(['mkfifo', at('fifo.env')]).exitCode).toBe(0)
+    const read = summaryFiles(dir).read
+    expect(read(at('ok.env'))).toBe('A_NAME=1\n')
+    expect(read(at('fifo.env'))).toEqual({ refused: 'not a regular file' })
+    expect(read(at('dir.env'))).toEqual({ refused: 'not a regular file' })
+    expect(read(at('link.env'))).toEqual({ refused: 'a symbolic link, not a regular file' })
+    expect(read(at('big.env'))).toEqual({ refused: `too large (${ENV_FILE_MAX + 1} bytes; names are read from at most ${ENV_FILE_MAX} bytes)` })
+    expect(read(at('missing.env'))).toBeUndefined()
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })

@@ -14,7 +14,7 @@
 // in memory: a daemon restart drops them, and a click on one then says so.
 
 import { randomBytes } from 'crypto'
-import { appendFileSync, copyFileSync, readFileSync, statSync } from 'fs'
+import { appendFileSync, closeSync, constants, copyFileSync, fstatSync, openSync, readFileSync, readSync, statSync } from 'fs'
 import { join } from 'path'
 import { STATE_DIR, gateway, PLATFORM } from '../infra/config.js'
 import { BUSY, withHydraTomlLock, writeKeepingMode } from '../infra/append.js'
@@ -24,7 +24,7 @@ import { formatIssues, loadHydraConfig } from '../config/load.js'
 import { hydraLoadEnv, reloadHydraConfig } from '../infra/hydra-config.js'
 import { notifyOperator, operatorIds } from '../sessions/access.js'
 import { lineDiff } from '../shared/line-diff.js'
-import { summarizeChange, type ChangeSummary, type SummaryFiles } from '../config/change-summary.js'
+import { ENV_FILE_MAX, summarizeChange, type ChangeSummary, type SummaryFiles } from '../config/change-summary.js'
 import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
 
 export const PROPOSAL_TTL_MS = 24 * 3_600_000
@@ -88,11 +88,27 @@ function meaning(s: ChangeSummary): string[] {
 }
 
 /** What the summary may learn of a file a changed path names: its size, and an env file's variable names (never a value). */
-const summaryFiles = (stateDir: string): SummaryFiles => ({
+export const summaryFiles = (stateDir: string): SummaryFiles => ({
   stateDir,
   size: path => { try { return statSync(path).size } catch { return undefined } },
-  read: path => { try { return readFileSync(path, 'utf8') } catch { return undefined } },
+  read: path => readEnvFile(path),
 })
+
+/** An env file's text, read only when it is a regular file of at most ENV_FILE_MAX bytes. It is opened without following a link and
+ *  without blocking, and checked on the open file, so a FIFO, a device or a file swapped in after a check cannot hang the daemon. */
+function readEnvFile(path: string): string | { refused: string } | undefined {
+  let fd: number
+  try { fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW) } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ELOOP' ? { refused: 'a symbolic link, not a regular file' } : undefined
+  }
+  try {
+    const st = fstatSync(fd)
+    if (!st.isFile()) return { refused: 'not a regular file' }
+    if (st.size > ENV_FILE_MAX) return { refused: `too large (${st.size} bytes; names are read from at most ${ENV_FILE_MAX} bytes)` }
+    const buf = Buffer.alloc(st.size)
+    return buf.subarray(0, readSync(fd, buf, 0, st.size, 0)).toString('utf8')
+  } catch { return undefined } finally { closeSync(fd) }
+}
 
 export type ProposeDeps = { notify(text: string, buttons: ButtonDef[]): Promise<boolean>; now: number; maxMessage: number; stateDir: string }
 const liveDeps = (): ProposeDeps => ({ notify: notifyOperator, now: Date.now(), maxMessage: gateway.maxMessageLength, stateDir: STATE_DIR })
