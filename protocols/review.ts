@@ -150,7 +150,7 @@ export default protocol('review', {
     // onFallback instructions below — see enterFallbackPhase in protocol-runner.
     // timeout → cancelled (not complete): unlike cleanup, hitting the window here
     // means the review never produced a result, so it's a failure, not a success.
-    subagent_review: { actor: 'owner', half: 'top', capabilities: ['protocol_spawn'], privateChildren: true, on: { summary_posted: 'complete', timeout: 'cancelled', cancel: 'cancelled' }, advanceEvent: 'summary_posted' },
+    subagent_review: { actor: 'owner', half: 'bottom', capabilities: ['protocol_spawn'], privateChildren: true, on: { summary_posted: 'complete', timeout: 'cancelled', cancel: 'cancelled' }, advanceEvent: 'summary_posted' },
     // `+owner-prompted` opens here: the owner posts what it understood and the
     // prompt the reviewer will start from, then the run awaits the operator.
     // A reply sends it back for a revision; `approve` or silence starts the

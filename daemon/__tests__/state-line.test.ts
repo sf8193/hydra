@@ -18,6 +18,7 @@ describe('formatStateLine', () => {
     expect(formatRoundBadge('', undefined, 0, 20)).toBe('⁰₂₀')
     expect(formatRoundBadge('', 'top', 99, 99)).toBe('⁹⁹▲₉₉')
     expect(formatRoundBadge('', 'top', 100, 250)).toBe('⁹⁹⁺▲₉₉₊')
+    expect(formatRoundBadge('', 'bottom', 0)).toBe('⁰▼')
     expect(BADGE_MAX).toBe(99)
   })
 

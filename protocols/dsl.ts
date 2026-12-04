@@ -58,11 +58,11 @@ type PhaseDef = {
   onEnter?: PhaseBehavior[]
 }
 
-/** `reviewer-prompt.md` as version 2: `reviewer-prompt-v2.md`. Version 1 keeps the plain name. */
+/** `reviewer-prompt.md` as version 2: `reviewer-prompt-v2.md` (a name with no extension: `prompt-v2`). Version 1 keeps the plain name. */
 export function versionedFileName(name: string, version: number): string {
   if (version <= 1) return name
   const dot = name.indexOf('.')
-  return `${name.slice(0, dot)}-v${version}${name.slice(dot)}`
+  return dot < 0 ? `${name}-v${version}` : `${name.slice(0, dot)}-v${version}${name.slice(dot)}`
 }
 
 /** The events a phase that awaits the operator answers to, besides `cancel`. */

@@ -3,12 +3,15 @@ import { transport } from '../../sessions/bridge-transport.js'
 import { safeSend } from '../../infra/util.js'
 import { gateway } from '../../infra/config.js'
 import { emojiOfName, formatRoundBadge, formatStateLine } from '../../sessions/anchor-state.js'
+import { gatewayProfile, utcClock } from '../../shared/gateways/index.js'
 import { listFlagModifiers, type Modifier } from '../../protocols/modifiers.js'
 import type { Protocol } from '../../protocols/dsl.js'
 import { formatAdvanceUsagePattern, halfForPhase, shownRound, WARNING_BEFORE_TIMEOUT_MS, type ProtocolRun } from './state.js'
 
 /** The run's position as a badge, `emoji` in front (the thread name) or not (the status line). One derivation for both. */
 export function roundBadge(run: ProtocolRun, emoji = ''): string {
+  // An owner-run review (`+subagent`) has no rounds to count: no total, and no position once its prelude is over.
+  if (run.params.directSubagent) return run.protocol.isPrelude(run.phase) ? formatRoundBadge(emoji, halfForPhase(run), 0) : emoji
   return formatRoundBadge(emoji, halfForPhase(run), shownRound(run), run.rounds)
 }
 
@@ -17,7 +20,9 @@ export function roundBadge(run: ProtocolRun, emoji = ''): string {
  * the prelude's end, the end), never per turn: in the prelude it shows round 0 with no half, which holds whoever is up.
  */
 export function threadBadge(run: ProtocolRun): string {
-  return run.protocol.isPrelude(run.phase) ? formatRoundBadge(run.protocol.emoji, undefined, 0, run.rounds) : roundBadge(run, run.protocol.emoji)
+  return run.protocol.isPrelude(run.phase)
+    ? formatRoundBadge(run.protocol.emoji, undefined, 0, run.params.directSubagent ? undefined : run.rounds)
+    : roundBadge(run, run.protocol.emoji)
 }
 
 /** The longest focus the run's header shows; the whole topic is in the thread above it and in the prompts. */
@@ -47,8 +52,10 @@ export function runHeader(proto: Pick<Protocol, 'emoji' | 'display'>, params: Re
 
 export async function postStatusLine(run: ProtocolRun): Promise<void> {
   const phase = run.protocol.phases[run.phase]
-  const text = formatStateLine(run.protocol.emoji, run.protocol.name, roundBadge(run), phase?.awaitsOperator ? operatorTurn(run) : actorAction(run))
-  run.statusHistory.push(text)
+  const line = (clock: (at: Date) => string) => formatStateLine(run.protocol.emoji, run.protocol.name, roundBadge(run), phase?.awaitsOperator ? operatorTurn(run, clock) : actorAction(run))
+  const text = line(gatewayProfile(gateway.platform).clockTime ?? utcClock)
+  // The record keeps plain text: a platform's time markup means nothing in a transcript.
+  run.statusHistory.push(line(utcClock))
   const ids = await safeSend(run.threadId, text)
   run.messageIds.push(...ids)
 }
@@ -63,11 +70,13 @@ function actorAction(run: ProtocolRun): string {
   return name ? `${emojiOfName(name)} ${name} (${roleLabel}) ${doing}...` : `${roleLabel} ${doing}...`
 }
 
-/** A phase that awaits the operator: what answers it, and when it goes on by itself (drawn live where the platform can). */
-function operatorTurn(run: ProtocolRun): string {
+/**
+ * A phase that awaits the operator: what answers it, and the clock time it goes on by itself. A clock time, not a
+ * countdown: the line stays in the thread after the operator answers, and "in 3 minutes" would go on counting.
+ */
+function operatorTurn(run: ProtocolRun, clock: (at: Date) => string): string {
   const ms = run.protocol.windowMs(run.phase) ?? 0
-  const when = gateway.relativeTime?.(new Date(Date.now() + ms)) ?? `in ${Math.round(ms / 60_000)} min`
-  return `your turn · \`approve\` · reply to change it · \`cancel\` · starts on its own ${when}`
+  return `your turn · \`approve\` · reply to change it · \`cancel\` · starts on its own at ${clock(new Date(Date.now() + ms))}`
 }
 
 export function notifyNextActor(run: ProtocolRun, prevContent: string): void {

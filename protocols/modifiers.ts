@@ -290,7 +290,7 @@ register({
   name: 'ponytail',
   aliases: [],
   target: 'critic',
-  means: 'a helper runs /ponytail review',
+  means: 'a helper runs `/ponytail review`',
   instructions: PONYTAIL_INSTRUCTIONS,
 })
 
@@ -335,7 +335,7 @@ register({
   name: 'no-ponytail',
   aliases: ['np'],
   param: 'noPonytail',
-  means: 'no automatic Ponytail helper',
+  means: 'no automatic `/ponytail review` helper',
 })
 
 // `review +owner-prompted` — before any critic exists, the owner posts what it

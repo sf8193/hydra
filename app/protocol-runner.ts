@@ -183,7 +183,7 @@ export async function onRunAdvance(sessionId: string, content: string, verdict?:
       const shaped = await withOutbound(post, 0, async ({ text }) => text.length)
       if (shaped > max) {
         const budget = max - (shaped - ownPost.length)
-        return { ok: false, reason: `your post is too long for one message (${max} characters as sent${notes.length ? ", with the operator's note hydra puts above it" : ''}). Cut it to about ${budget}: the detail belongs in the file` }
+        return { ok: false, reason: `your post is too long for one message (${max} characters as sent${notes.length ? ", with the operator's note hydra puts above it" : ''}). Cut it to about ${Math.max(0, budget)} characters: the detail belongs in the file` }
       }
     }
 

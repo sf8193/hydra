@@ -15,11 +15,11 @@ function scriptDigits(n: number, digits: readonly string[], plus: string): strin
 
 /**
  * A run's position: the round in superscript, the half (▲ top, ▼ bottom: in review the critic's and the owner's;
- * none while the operator decides), and the rounds in subscript. Round 0 is the opening, before any round starts: `²▼₂₀`, `⁰▼₂₀`, `⁰₂₀`.
+ * none while the operator decides), and the rounds in subscript (none for a run that has no rounds). Round 0 is the opening, before any round starts: `²▼₂₀`, `⁰▼₂₀`, `⁰₂₀`.
  */
-export function formatRoundBadge(protocol: string, half: 'top' | 'bottom' | undefined, current: number, total: number): string {
+export function formatRoundBadge(protocol: string, half: 'top' | 'bottom' | undefined, current: number, total?: number): string {
   const inning = half === 'top' ? '▲' : half === 'bottom' ? '▼' : ''
-  return `${protocol}${scriptDigits(current, SUPERSCRIPT, '⁺')}${inning}${scriptDigits(total, SUBSCRIPT, '₊')}`
+  return `${protocol}${scriptDigits(current, SUPERSCRIPT, '⁺')}${inning}${total === undefined ? '' : scriptDigits(total, SUBSCRIPT, '₊')}`
 }
 
 // ---------------------------------------------------------------------------

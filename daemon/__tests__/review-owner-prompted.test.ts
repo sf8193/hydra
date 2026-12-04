@@ -7,7 +7,7 @@ import { emojiOfName } from '../../sessions/anchor-state.js'
 import { registry } from '../../sessions/registry.js'
 import { runHeader } from '../../app/protocol/notify.js'
 import { resolveModifiers } from '../../protocols/modifiers.js'
-import { protocol } from '../../protocols/dsl.js'
+import { protocol, versionedFileName } from '../../protocols/dsl.js'
 import review, { ownerPromptTemplate, reviewerPromptTemplate, ownerPromptsRevision, REVIEWER_PROMPT_FILE } from '../../protocols/review.js'
 import './arm-gate.js'
 
@@ -107,8 +107,9 @@ describe('review +owner-prompted: the opening', () => {
     expect(h.threadMessages[at].opts?.files).toHaveLength(1)
     expect(h.attachedFiles).toEqual([{ name: REVIEWER_PROMPT_FILE, content: `${FILE}\n` }])
     expect(h.threadMessages[at].text).not.toContain('**Questions**')
-    // hydra's status line says it is the operator's turn, what answers it, and when it goes on by itself.
-    expect(h.threadMessages[at + 1].text).toMatch(/^> \*\*⚔️ REVIEW ⁰₃\*\* — your turn · `approve` · reply to change it · `cancel` · starts on its own <t:\d+:R>$/)
+    // hydra's status line says it is the operator's turn, what answers it, and the clock time it goes on by itself
+    // (drawn by the platform in the reader's timezone; a countdown would go stale once they answer).
+    expect(h.threadMessages[at + 1].text).toMatch(/^> \*\*⚔️ REVIEW ⁰₃\*\* — your turn · `approve` · reply to change it · `cancel` · starts on its own at <t:\d+:t>$/)
     // No session acts here: the owner holds no turn.
     expect(review.phases.operator_checks.actor).toBeUndefined()
     expect(h.spawnOptsSeen).toHaveLength(0)
@@ -394,7 +395,7 @@ describe('review +owner-prompted: how it is shown', () => {
     h = await opened({ noPonytail: true, modifiers: resolveModifiers(['security']).resolved })
     expect(h.threadMessages[0].text).toBe([
       '⚔️ **Adversarial Review** · up to 3 rounds',
-      '- `+no-ponytail`: no automatic Ponytail helper',
+      '- `+no-ponytail`: no automatic `/ponytail review` helper',
       "- `+owner-prompted`: the owner writes the reviewer's prompt; you check it first",
       '- `+security`: a lens on security holes',
       `Focus: ${TOPIC}`,
@@ -420,11 +421,12 @@ describe('review +owner-prompted: how it is shown', () => {
     await takeOperatorAnswer(h.run.threadId, 'also check the timeout handling')
     await h.advance('owner', SUBMISSION)
     await takeOperatorAnswer(h.run.threadId, 'approve')
-    expect(h.run.statusHistory.slice(0, 5).map(l => l.replace(/<t:\d+:R>/, '<time>'))).toEqual([
+    // The record keeps plain text: the time in UTC, no platform markup.
+    expect(h.run.statusHistory.slice(0, 5).map(l => l.replace(/\d\d:\d\d UTC$/, '<HH:MM> UTC'))).toEqual([
       `> **⚔️ REVIEW ⁰▼₃** — ${owner()} is writing the reviewer's prompt...`,
-      '> **⚔️ REVIEW ⁰₃** — your turn · `approve` · reply to change it · `cancel` · starts on its own <time>',
+      '> **⚔️ REVIEW ⁰₃** — your turn · `approve` · reply to change it · `cancel` · starts on its own at <HH:MM> UTC',
       `> **⚔️ REVIEW ⁰▼₃** — ${owner()} is revising the prompt with your note...`,
-      '> **⚔️ REVIEW ⁰₃** — your turn · `approve` · reply to change it · `cancel` · starts on its own <time>',
+      '> **⚔️ REVIEW ⁰₃** — your turn · `approve` · reply to change it · `cancel` · starts on its own at <HH:MM> UTC',
       expect.stringMatching(/^> \*\*⚔️ REVIEW ¹▲₃\*\* — .* \(The Critic\) is working\.\.\.$/),
     ])
     // Round counting is untouched: the critic's first round is round 1.
@@ -475,6 +477,22 @@ describe('review +owner-prompted: how it is shown', () => {
     expect(h.attachedFiles.at(-1)!.name).toBe('reviewer-prompt-v3.md')
   })
 
+  test('with +subagent the owner is up (▼) and an owner-run has no rounds to count', async () => {
+    h = await opened({ directSubagent: true })
+    expect(h.run.statusHistory[0]).toBe(`> **⚔️ REVIEW ⁰▼** — ${owner()} is writing the reviewer's prompt...`)
+    await h.advance('owner', SUBMISSION)
+    await takeOperatorAnswer(h.run.threadId, 'approve')
+    expect(h.phase).toBe('subagent_review')
+    expect(review.phases.subagent_review.half).toBe('bottom')
+    expect(h.run.statusHistory.at(-1)).toBe(`> **⚔️ REVIEW** — ${owner()} is working...`)
+  })
+
+  test('a file name is versioned before its extension, or at its end when it has none', () => {
+    expect(versionedFileName('reviewer-prompt.md', 1)).toBe('reviewer-prompt.md')
+    expect(versionedFileName('reviewer-prompt.md', 2)).toBe('reviewer-prompt-v2.md')
+    expect(versionedFileName('prompt', 3)).toBe('prompt-v3')
+  })
+
   test('a long note is cut so the owner always has room, and is not quoted again on v3', async () => {
     h = await opened()
     await h.advance('owner', SUBMISSION)
@@ -499,6 +517,7 @@ describe('review +owner-prompted: how it is shown', () => {
     const r = await h.advance('owner', `${long}\n--- ${REVIEWER_PROMPT_FILE} ---\n${FILE}`)
     expect(r.ok).toBe(false)
     expect((r as { reason: string }).reason).toContain(`too long for one message (${gateway.maxMessageLength} characters as sent)`)
+    expect((r as { reason: string }).reason).toMatch(/Cut it to about \d+ characters/)
     expect(h.phase).toBe('owner_prompts')
     expect(h.threadMessages.some(m => m.text.startsWith('🧭'))).toBe(false)
     // At the limit it goes.
