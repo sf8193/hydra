@@ -291,7 +291,7 @@ export async function handleCommandsIntercept(msg: InboundMessage): Promise<void
     '**Recovery** (thread, or channel for `recover`):',
     '• ⏯️ `resume` — reconnect with full context (--resume)',
     '• 🔁 `respawn` — fresh session, reads thread history',
-    '• 🔮 `recover [name]` — revive dead sessions from a crash',
+    '• 🔮 `recover [name]` — revive dead sessions from a crash (`recover idle`: those boot recovery left dead as idle)',
     '',
     '**PR watching** (thread):',
     '• 👁️ `watch [pr-url]` — auto-detect or specify PR to watch (`+green` also posts when CI goes green)',

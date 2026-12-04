@@ -19,6 +19,7 @@ import { getSpecialist, specialistForThread, withTargetLock, type Specialist } f
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { conversationRecipe, ensureSpecialist, SpecialistError } from './specialist-deliver.js'
 import { aboutToRevive, currentRecoveryDeps, reviveThreadForDelivery } from './recovery.js'
+import { noteHeard } from './recover-idle.js'
 import { readTarget, spelledTo, TARGET_FORMS, type TargetValue } from '../shared/target-kind.js'
 import { STUCK_PREFIX } from '../shared/exit-codes.js'
 
@@ -156,6 +157,7 @@ export async function deliverToSession(info: SessionInfo, text: string, opts: { 
   if (!outcome.ok) return outcome
   // Queued behind a session that died after it was chosen: nobody will drain that queue.
   if (outcome.status === 'queued' && occupancy(info) === 'dead') return { ok: false, exit: 6, reason: `${info.tmuxName} died during delivery` }
+  noteHeard(info.threadId)   // in use: boot recovery measures idle from this
   return { ok: true, status: outcome.status, proof: outcome.proof }
 }
 

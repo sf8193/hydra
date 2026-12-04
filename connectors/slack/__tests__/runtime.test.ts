@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach, jest } from 'bun:test'
+import { addThreadHolder, threadHeld } from '../../../sessions/thread-holders.js'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -8,7 +9,7 @@ import { registry } from '../../../sessions/registry.js'
 import { setSpecialistThread, _reloadSpecialists } from '../../../sessions/specialists.js'
 import { _setHydraConfigForTesting } from '../../../infra/hydra-config.js'
 import {
-  getConversationTable, TOOL_BIND_MAX, bindConversation, unbindConversation, formatConversations, conversationRows, type ConversationRow, formatConversationsFor, operatorBind, slackConversationHealth, slackRuntimeDeps, placeFileFor, parseConversation, replyInConversation, targetFor, startConversationTable, stopConversationTable,
+  getConversationTable, TOOL_BIND_MAX, bindConversation, unbindConversation, formatConversations, conversationRows, type ConversationRow, formatConversationsFor, operatorBind, slackConversationHealth, slackRuntimeDeps, placeFileFor, parseConversation, replyInConversation, targetFor, startConversationTable, stopConversationTable, boundThreads,
 } from '../runtime.js'
 import { heldBySession } from '../watch.js'
 import { NOT_CONFIRMED_HOLD_MS, type OneMessage } from '../post-once.js'
@@ -234,6 +235,18 @@ describe('any session listens to a Slack thread: bound to its own thread', () =>
     beforeEach(() => { woken.length = 0; slackRuntimeDeps.wake = (apps, why) => { woken.push({ apps, why }) }; stopConversationTable(); startConversationTable() })
     afterEach(() => { slackRuntimeDeps.wake = realWake; jest.useRealTimers(); stopConversationTable() })
     const told = (): [string, string][] => { const out: [string, string][] = []; (gateway as any).send = async (c: string, text: string) => { out.push([c, text]); return 'id' }; return out }
+
+    test('a thread with bound conversations is held, as daemon.ts registers it, so boot recovery revives its session however idle; unbound, it is not', async () => {
+      const off = addThreadHolder(t => boundThreads().includes(t))
+      try {
+        session('sw-held', MINE)
+        await bindConversation({ threadId: MINE }, 'slack:C9:7.000001')
+        expect(threadHeld(MINE)).toBe(true)
+        expect(threadHeld(OTHER)).toBe(false)
+        unbindConversation({ threadId: MINE }, 'slack:C9:7.000001')
+        expect(threadHeld(MINE)).toBe(false)
+      } finally { off() }
+    })
 
     test('a session that ends without being killed (a crash), then resumed after what used to be the grace: still bound, nothing said, and the owed messages are delivered at once', async () => {
       const realSend = gateway.send

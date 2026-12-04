@@ -82,7 +82,7 @@ function seedDead(): SessionInfo {
   const entry = { sessionId: 'sess-rw', tmuxName: 'rw-now', originType: 'resurrect', startedAt: 1, endedAt: 2, messageCount: 3, claudeSessionId: 'C-rw' } as ThreadSessionEntry
   threadRegistry.threads.set(THREAD, { threadId: THREAD, topic: 'the topic', threadUrl: 'https://x/rw', respawnCount: 0, createdAt: 1, lastActive: 1, totalMessages: 0, sessionHistory: [entry] })
   const info = {
-    sessionId: 'sess-rw', topic: 'the topic', threadId: THREAD, createdAt: 1, lastActive: 1, tmuxName: 'rw-now', listening: false,
+    sessionId: 'sess-rw', topic: 'the topic', threadId: THREAD, createdAt: 1, lastActive: Date.now(), tmuxName: 'rw-now', listening: false,
     sessionType: 'thread_owner', engine: 'claude', adapter: engines.claude, deadAt: 3, claudeSessionId: 'C-rw',
     worktree: { repo, path: wtPath, branch: 'wt/rw-old' },
   } as SessionInfo
