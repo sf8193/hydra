@@ -752,10 +752,6 @@
     ],
     [
       "app_protocol_transitions",
-      "infra_config"
-    ],
-    [
-      "app_protocol_transitions",
       "sessions_registry"
     ],
     [
@@ -773,10 +769,6 @@
     [
       "app_protocol_transitions",
       "sessions_anchor-state"
-    ],
-    [
-      "app_protocol_transitions",
-      "infra_transcript-dump"
     ],
     [
       "app_protocol_transitions",

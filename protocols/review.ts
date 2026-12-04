@@ -138,9 +138,14 @@ export default protocol('review', {
     // The critic may spawn private lens helpers (protocol_spawn). Their reports
     // reach the critic only; the single public post is the critic's verdict advance().
     critic_turn: { actor: 'critic', half: 'top', capabilities: ['protocol_spawn'], privateChildren: true, on: { critic_approve: 'cleanup', critic_feedback: 'owner_turn', critic_conditional: 'apply_changes', timeout: 'cancelled', cancel: 'cancelled', fallback: 'subagent_review' } },
-    owner_turn:  { actor: 'owner', half: 'bottom', on: { owner_posted: 'critic_turn', final_round: 'unresolved', timeout: 'cancelled', cancel: 'cancelled' }, advanceEvent: 'owner_posted', finalAdvanceEvent: 'final_round' },
-    apply_changes: { actor: 'owner', half: 'bottom', on: { changes_applied: 'critic_turn', unable: 'critic_turn', final_round: 'unresolved', timeout: 'cancelled', cancel: 'cancelled' } },
+    owner_turn:  { actor: 'owner', half: 'bottom', on: { owner_posted: 'critic_turn', final_round: 'cap_cleanup', timeout: 'cancelled', cancel: 'cancelled' }, advanceEvent: 'owner_posted', finalAdvanceEvent: 'final_round' },
+    apply_changes: { actor: 'owner', half: 'bottom', on: { changes_applied: 'critic_turn', unable: 'critic_turn', final_round: 'cap_cleanup', timeout: 'cancelled', cancel: 'cancelled' } },
     cleanup:     { actor: 'owner',  half: 'top',    on: { summary_posted: 'complete', timeout: 'complete' }, advanceEvent: 'summary_posted' },
+    // The round cap reached without approval. The owner closes the run as on approval
+    // (critic retired, summary, transcript saved and struck), but the run ends
+    // `unresolved`. Its own phase, not a flag on `cleanup`, so the table alone says
+    // which ending a summary leads to.
+    cap_cleanup: { actor: 'owner',  half: 'top',    on: { summary_posted: 'unresolved', timeout: 'unresolved' }, advanceEvent: 'summary_posted', closing: true },
     // The owner runs the review itself, via fresh subagents. Reached two ways,
     // both through this phase's `fallback` transition: the critic died and
     // auto-resume is exhausted, or the caller asked for it up front with
@@ -178,6 +183,7 @@ export default protocol('review', {
     owner_turn: '30m',
     apply_changes: '30m',
     cleanup: '5m',
+    cap_cleanup: '5m',
     // Heavier than a single owner turn — spawn N subagents, wait, synthesize —
     // so the default fits the work rather than forcing extend_phase. The
     // unconditional backstop is 3x this (135m).
@@ -217,7 +223,9 @@ export default protocol('review', {
 
   notifications: {
     onExit: (run, outcome, reason) => outcome === 'cancelled'
-      ? `[system] Adversarial Review cancelled: ${reason}`
+      ? run.phase === 'cap_cleanup'
+        ? `[system] Adversarial Review cancelled while closing at its round cap: ${reason}. It reached the cap with changes unresolved; do not report approval.`
+        : `[system] Adversarial Review cancelled: ${reason}`
       : run.phase === 'unresolved'
         ? run.decisions.at(-1)?.phase === 'apply_changes' && run.decisions.at(-1)?.value === 'applied'
           ? `[system] Adversarial Review finished after ${run.currentRound} critic round${run.currentRound === 1 ? '' : 's'}: the requested fixes were applied but not rechecked because the review reached its cap. Return the findings and fix report to the caller; do not report approval.`
@@ -358,10 +366,17 @@ export default protocol('review', {
       ? ` · ${modifiers.map(m => `+${m.name}`).join(' ')}`
       : ''
 
+    // At the cap the summary is the record of a review that did not approve:
+    // it says so first, and ends with what no critic checked and what is left.
+    const atCap = run.phase === 'cap_cleanup'
     return [
-      `**⚔️ Review Summary** (${run.currentRound} of ${run.rounds} maximum rounds${modNote})`,
+      atCap
+        ? `**⚔️ Review Summary: stopped at the round cap, not approved** (${run.currentRound} of ${run.rounds} maximum rounds${modNote})`
+        : `**⚔️ Review Summary** (${run.currentRound} of ${run.rounds} maximum rounds${modNote})`,
       ``,
-      `🔬 **Synthesis** — one sentence. The review in one breath.`,
+      atCap
+        ? `🔬 **Synthesis** — one sentence. Say plainly that the review reached its cap without the critic's approval.`
+        : `🔬 **Synthesis** — one sentence. The review in one breath.`,
       ...roundArc,
       ``,
       `---`,
@@ -377,7 +392,13 @@ export default protocol('review', {
       ``,
       `🌱 **What Emerged** — what nobody asked for that showed up anyway. "Nothing" if the review was routine.`,
       ``,
-      `➡️ **What's next** — what happens now and what needs the human.`,
+      ...(atCap
+        ? [
+            `🔁 **Fixed, not rechecked** — each change made after the critic's last verdict, which no critic has checked. "None" if there are none.`,
+            ``,
+            `🧑 **Left for the operator** — every finding still open, and what the operator must check or decide before relying on this work.`,
+          ]
+        : [`➡️ **What's next** — what happens now and what needs the human.`]),
     ]
   },
 })

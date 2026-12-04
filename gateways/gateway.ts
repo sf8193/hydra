@@ -58,6 +58,9 @@ export type FetchedMessage = {
   createdAt: Date
 }
 
+/** One page of a channel's or thread's messages. `next` reads the following page; absent once the history is read to its end. */
+export type MessagePage = { messages: FetchedMessage[]; next?: string }
+
 export type ThreadInfo = {
   id: string
   url: string
@@ -241,6 +244,10 @@ export interface ChatGateway {
   fetchMessages(channelId: string, limit: number): Promise<FetchedMessage[]>
   /** The message `url` links to, when it is a message link into `within` (a thread or channel id of this platform). Undefined for any other link, any other conversation, or a message that cannot be read; never throws. */
   readLinkedMessage(url: string, within: string): Promise<FetchedMessage | undefined>
+  /** Reads a whole history a page at a time, in the platform's own paging order (newest first on Discord, oldest first in a Slack thread). Pass a page's `next` back as `cursor`. With `since`, no page reaches further back than that time. */
+  fetchMessagePage(channelId: string, cursor?: string, since?: Date): Promise<MessagePage>
+  /** One message by id: null when the platform says it does not exist there; throws when it cannot tell. */
+  fetchMessageById(channelId: string, messageId: string): Promise<FetchedMessage | null>
   createThread(channelId: string, name: string, opts?: {
     messageId?: string
     archiveDuration?: number

@@ -19,15 +19,15 @@ export const ALLOWED: Readonly<Record<string, number>> = {
   'config/load.ts': 1293,
   'app/router.ts': 1007,
   'connectors/slack/listener.ts': 1059,
-  'gateways/slack.ts': 985,
   'connectors/slack/runtime.ts': 1002,
   'engines/codex-engine.ts': 980,
+  'gateways/slack.ts': 979,
   'app/bridge-dispatch.ts': 976,
   'connectors/github/pr-watch.ts': 960,
   'app/pane-probe.ts': 939,
   'sessions/registry.ts': 936,
   'connectors/clock/jobs-clock.ts': 923,
-  'gateways/discord.ts': 870,
+  'gateways/discord.ts': 863,
   'cli/lifecycle.ts': 869,
 }
 

@@ -5,10 +5,10 @@ flowchart LR
     subgraph review_phases["Review Phases"]
         r_ct["critic_turn"] --> r_ot["owner_turn"]
         r_ot -- "owner_posted<br/>(loop)" --> r_ct
-        r_ot -- "final_round" --> r_pp["post_pass<br/><i>(v1 only)</i>"]
-        r_pp --> r_cl["cleanup"]
-        r_ot -- "final_round<br/>(v2)" --> r_cl
+        r_ct -- "critic_approve" --> r_cl["cleanup"]
         r_cl --> r_done["complete"]
+        r_ot -- "final_round<br/>(round cap)" --> r_cap["cap_cleanup<br/><i>owner's summary, not approved</i>"]
+        r_cap --> r_unres["unresolved"]
         r_ct -- "fallback<br/>(critic death or silence)" --> r_fb["subagent_review<br/><i>owner runs subagent review</i>"]
         r_ot -- "fallback<br/>(critic death)" --> r_fb
         r_start(["review +subagent"]) -- "direct<br/>(no critic spawned)" --> r_fb
