@@ -10,6 +10,10 @@ import { registry } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { on } from '../../infra/event-bus.js'
 import { reviewResult } from '../../shared/review-result.js'
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { gateway, STATE_DIR } from '../../infra/config.js'
+import { announceUnsavedTranscripts } from '../../app/protocol/save-and-strike.js'
 
 // Real protocol definitions — the harness exercises them as-is
 import review from '../../protocols/review.js'
@@ -77,12 +81,14 @@ describe('review: verdict-driven completion', () => {
     expect(reviewResult(event)).toBe('approved_after_changes')
   })
 
-  test('last-round request remains unresolved after owner response', async () => {
+  test('last-round request closes at the cap and stays unresolved', async () => {
     h = createHarness(review, { rounds: 1 })
     await h.advance('critic', 'Blocking issue.', 'request_changes')
     await h.advance('owner', 'Fix attempted, but no recheck remains.')
+    expect(h.phase).toBe('cap_cleanup')
+    await h.advance('owner', 'Stopped at the cap, not approved.')
     expect(h.phase).toBe('unresolved')
-    expect(h.completionEvents[0].summary).toContain('Fix attempted')
+    expect(h.completionEvents[0].summary).toContain('Stopped at the cap')
     expect(h.completionEvents[0].decisions.at(-1)?.value).toBe('request_changes')
   })
 
@@ -90,8 +96,10 @@ describe('review: verdict-driven completion', () => {
     h = createHarness(review, { rounds: 1 })
     await h.advance('critic', 'Fix this exact typo.', 'approve_with_changes')
     await h.advance('owner', 'Fixed typo and ran checks.', 'applied')
+    expect(h.phase).toBe('cap_cleanup')
+    await h.advance('owner', 'Fixed the typo; no critic rechecked it.')
     expect(h.phase).toBe('unresolved')
-    expect(h.completionEvents[0].summary).toContain('Fixed typo')
+    expect(reviewResult(h.completionEvents[0])).toBe('unresolved')
   })
 
   test('critic rechecks an owner unable report before deciding', async () => {
@@ -104,19 +112,276 @@ describe('review: verdict-driven completion', () => {
     expect(h.phase).toBe('cleanup')
   })
 
-  test('owner unable report remains unresolved when no critic recheck remains', async () => {
+  test('owner unable report closes at the cap when no critic recheck remains', async () => {
     h = createHarness(review, { rounds: 1 })
     await h.advance('critic', 'Fix upstream contract.', 'approve_with_changes')
     await h.advance('owner', 'Cannot change upstream contract.', 'unable')
-    expect(h.phase).toBe('unresolved')
+    expect(h.phase).toBe('cap_cleanup')
   })
 
   test('last-round applied notification says fixes were not rechecked', async () => {
     h = createHarness(review, { rounds: 1 })
     await h.advance('critic', 'Fix this typo.', 'approve_with_changes')
     await h.advance('owner', 'Fixed typo.', 'applied')
+    await h.advance('owner', 'Summary at the cap.')
     const notice = review.notifications.onExit!(h.run, 'complete')
     expect(notice).toContain('fixes were applied but not rechecked')
+    expect(notice).toContain('do not report approval')
+  })
+})
+
+// The file a `📼 transcript saved` line names.
+const savedPath = (line: string): string => line.match(/`([^`]+)`/)![1]
+
+// Until the struck-messages line is posted: a strike waits a second between deletes.
+async function untilTranscriptLine(h: TestHarness): Promise<string> {
+  for (let i = 0; i < 600; i++) {
+    const line = h.threadMessages.find(m => /📼 transcript (not )?saved/.test(m.text))?.text
+    if (line) return line
+    await h.tick(1_000)
+  }
+  throw new Error('no transcript line')
+}
+
+describe('review: a run that reaches its cap ends like an approved one', () => {
+  for (const [path, finalVerdict, criticVerdict] of [['owner_turn', undefined, 'request_changes'], ['apply_changes', 'applied', 'approve_with_changes']] as const) {
+    test(`from ${path}: the owner posts a cap summary, the run is saved and struck, and it still reports unresolved`, async () => {
+      h = createHarness(review, { rounds: 2, strike: true })
+      await h.advance('critic', 'Round 1 findings.', 'request_changes')
+      await h.advance('owner', 'Round 1 fixes.')
+      await h.advance('critic', 'Round 2 findings.', criticVerdict)
+      await h.advance('owner', 'Last fixes.', finalVerdict)
+      expect(h.phase).toBe('cap_cleanup')
+
+      const ask = h.actorNotifications('owner').find(n => n.includes('a closing summary'))!
+      expect(ask).toContain('Adversarial Review concluded (2 rounds)')
+      expect(ask).toContain('Review Summary: stopped at the round cap, not approved')
+      expect(ask).toContain('Fixed, not rechecked')
+      expect(ask).toContain('Left for the operator')
+
+      const tracked = [...h.run.messageIds]
+      // Not awaited: the strike waits on timers, and only ticking moves them.
+      const closing = h.advance('owner', 'Stopped at the cap, not approved. Left: the race in X.')
+      const line = await untilTranscriptLine(h)
+      await closing
+      expect(line).toContain(`${tracked.length}/${tracked.length} messages struck`)
+      for (const id of tracked) expect(h.goneIds.has(id)).toBe(true)
+
+      const event = h.completionEvents[0]
+      expect(event.outcome).toBe('complete')
+      expect(event.terminalPhase).toBe('unresolved')
+      expect(event.summary).toContain('Stopped at the cap')
+      expect(reviewResult(event)).toBe('unresolved')
+      expect(h.actorNotifications('owner').at(-1)).toContain('do not report approval')
+    })
+  }
+
+  test('an approved review still closes through cleanup to complete', async () => {
+    h = createHarness(review, { rounds: 2 })
+    await h.advance('critic', 'Looks right.', 'approve')
+    expect(h.phase).toBe('cleanup')
+    const ask = h.actorNotifications('owner').find(n => n.includes('a closing summary'))!
+    expect(ask).not.toContain('stopped at the round cap')
+    expect(ask).toContain("What's next")
+  })
+
+  test('a cap summary that never comes still ends unresolved at the backstop', async () => {
+    h = createHarness(review, { rounds: 1 })
+    await h.advance('critic', 'Blocking.', 'request_changes')
+    await h.advance('owner', 'Tried.')
+    expect(h.phase).toBe('cap_cleanup')
+    await h.tick(review.windowMs('cap_cleanup')! + 1_000)
+    expect(h.phase).toBe('unresolved')
+    expect(h.completionEvents[0].terminalPhase).toBe('unresolved')
+  })
+
+  test('messages deleted during the run are recorded, and the rest are struck', async () => {
+    h = createHarness(review, { rounds: 1, strike: true })
+    await h.advance('critic', 'Blocking.', 'request_changes')
+    await h.advance('owner', 'Tried.')
+    const tracked = [...h.run.messageIds]
+    h.goneIds.add(tracked[0])
+    const closing = h.advance('owner', 'Cap summary.')
+    const line = await untilTranscriptLine(h)
+    await closing
+    expect(line).toContain(`${tracked.length - 1}/${tracked.length - 1} messages struck · 1 already deleted`)
+    const file = readFileSync(savedPath(line), 'utf8')
+    expect(file).toContain('## Deleted before the run ended')
+    expect(file).toContain(tracked[0])
+  })
+
+  test('a long capped run tracking more than 100 messages is saved whole and struck', async () => {
+    h = createHarness(review, { rounds: 40, strike: true })
+    for (let r = 1; r < 40; r++) {
+      await h.advance('critic', `Round ${r} findings.`, 'request_changes')
+      await h.advance('owner', `Round ${r} fixes.`)
+    }
+    await h.advance('critic', 'Round 40 findings.', 'request_changes')
+    await h.advance('owner', 'Last fixes.')
+    expect(h.phase).toBe('cap_cleanup')
+    const tracked = [...h.run.messageIds]
+    expect(tracked.length).toBeGreaterThan(100)
+    const closing = h.advance('owner', 'Stopped at the cap, not approved.')
+    const line = await untilTranscriptLine(h)
+    await closing
+    expect(h.pageReads).toBeGreaterThan(1)
+    expect(line).toContain(`${tracked.length}/${tracked.length} messages struck`)
+    for (const id of tracked) expect(h.goneIds.has(id)).toBe(true)
+    const file = readFileSync(savedPath(line), 'utf8')
+    expect(file).toContain(`${tracked.length}/${tracked.length} tracked messages captured`)
+    expect(file).not.toContain('Deleted before the run ended')
+    expect(reviewResult(h.completionEvents[0])).toBe('unresolved')
+  })
+
+  test('a message the pages leave out is read on its own, saved, and only then struck', async () => {
+    h = createHarness(review, { rounds: 1, strike: true })
+    await h.advance('critic', 'Hidden findings.', 'request_changes')
+    await h.advance('owner', 'Tried.')
+    const tracked = [...h.run.messageIds]
+    const hidden = h.posted.find(m => m.text.includes('Hidden findings.'))!.id
+    h.hiddenIds.add(hidden)
+    const closing = h.advance('owner', 'Cap summary.')
+    const line = await untilTranscriptLine(h)
+    await closing
+    expect(line).toContain(`${tracked.length}/${tracked.length} messages struck`)
+    expect(line).not.toContain('already deleted')
+    expect(h.goneIds.has(hidden)).toBe(true)
+    expect(readFileSync(savedPath(line), 'utf8')).toContain('Hidden findings.')
+  })
+
+  test('a message that cannot be read is left in place, never deleted unsaved', async () => {
+    h = createHarness(review, { rounds: 1, strike: true })
+    await h.advance('critic', 'Unreadable findings.', 'request_changes')
+    await h.advance('owner', 'Tried.')
+    const tracked = [...h.run.messageIds]
+    const unread = h.posted.find(m => m.text.includes('Unreadable findings.'))!.id
+    h.hiddenIds.add(unread)
+    h.unreadableIds.add(unread)
+    const closing = h.advance('owner', 'Cap summary.')
+    const line = await untilTranscriptLine(h)
+    await closing
+    expect(line).toContain(`${tracked.length - 1}/${tracked.length - 1} messages struck · 1 left in place: could not be read`)
+    expect(h.goneIds.has(unread)).toBe(false)
+    const file = readFileSync(savedPath(line), 'utf8')
+    expect(file).toContain('## Could not be read (left in the thread)')
+    expect(file).not.toContain('Unreadable findings.')
+  })
+
+  test('a stop while striking says how many messages stay', async () => {
+    h = createHarness(review, { rounds: 1, strike: true })
+    await h.advance('critic', 'Blocking.', 'request_changes')
+    await h.advance('owner', 'Tried.')
+    const tracked = [...h.run.messageIds]
+    void h.advance('owner', 'Cap summary.')
+    for (let i = 0; i < 60 && h.goneIds.size < 2; i++) await h.tick(1_000)
+    const struck = h.goneIds.size
+    expect(struck).toBeGreaterThan(0)
+    await announceUnsavedTranscripts()
+    expect(h.threadMessages.at(-1)!.text).toBe(`_📼 the daemon stopped while clearing the review; ${tracked.length - struck} left in place_`)
+    await untilTranscriptLine(h)
+  })
+
+  for (const [where, toPhase] of [['at the cap', 'cap_cleanup'], ['after approval', 'cleanup']] as const) {
+    test(`a cancel while closing ${where} saves and strikes the run, and the cancel line stays`, async () => {
+      h = createHarness(review, { rounds: 1, strike: true })
+      if (toPhase === 'cleanup') {
+        await h.advance('critic', 'Looks right.', 'approve')
+      } else {
+        await h.advance('critic', 'Blocking.', 'request_changes')
+        await h.advance('owner', 'Tried.')
+      }
+      expect(h.phase).toBe(toPhase)
+      const tracked = [...h.run.messageIds]
+      await h.cancel('operator stopped it')
+      const line = await untilTranscriptLine(h)
+      expect(line).toContain(`${tracked.length}/${tracked.length} messages struck`)
+      for (const id of tracked) expect(h.goneIds.has(id)).toBe(true)
+      const cancelLine = h.posted.find(m => m.text.includes('cancelled: operator stopped it'))!
+      expect(h.goneIds.has(cancelLine.id)).toBe(false)
+      expect(h.completionEvents).toHaveLength(1)
+    })
+  }
+
+  test('a cancel mid-run keeps its messages, as before', async () => {
+    h = createHarness(review, { rounds: 2, strike: true })
+    await h.advance('critic', 'Blocking.', 'request_changes')
+    await h.cancel('operator stopped it')
+    for (let i = 0; i < 30; i++) await h.tick(1_000)
+    expect(h.threadMessages.some(m => m.text.includes('📼'))).toBe(false)
+    expect(h.goneIds.size).toBe(0)
+  })
+
+  test('a cancel while closing at the cap still reports unresolved, not approval', async () => {
+    h = createHarness(review, { rounds: 1 })
+    await h.advance('critic', 'Blocking.', 'request_changes')
+    await h.advance('owner', 'Tried.')
+    expect(h.phase).toBe('cap_cleanup')
+    await h.cancel('operator stopped it')
+    const event = h.completionEvents[0]
+    expect(event.outcome).toBe('cancelled')
+    expect(reviewResult(event)).toBe('unresolved')
+    expect(h.actorNotifications('owner').at(-1)).toContain('do not report approval')
+  })
+
+  test('the run completes at once while reads fail; the save finishes later and strikes, with one completion event', async () => {
+    h = createHarness(review, { rounds: 1, strike: true })
+    // Over the harness's own history: it installs its gateway fakes when created.
+    const readPage = gateway.fetchMessagePage
+    const exists = gateway.threadExists
+    let failing = true
+    ;(gateway as any).fetchMessagePage = async (c: string, cursor?: string) => { if (failing) throw new Error('rate limited'); return readPage(c, cursor) }
+    ;(gateway as any).threadExists = async () => true
+    try {
+      await h.advance('critic', 'Blocking.', 'request_changes')
+      await h.advance('owner', 'Tried.')
+      const tracked = [...h.run.messageIds]
+
+      // Awaited: the owner's advance returns and the run completes without waiting on reads.
+      expect((await h.advance('owner', 'Cap summary.')).ok).toBe(true)
+      expect(h.completionEvents).toHaveLength(1)
+      expect(h.completionEvents[0].terminalPhase).toBe('unresolved')
+
+      const still = () => h.threadMessages.filter(m => m.text.startsWith('_📼 still saving the transcript'))
+      for (let i = 0; i < 4 * 60; i++) await h.tick(1_000)
+      expect(still()).toHaveLength(0)
+      for (let i = 0; i < 4 * 60; i++) await h.tick(1_000)
+      expect(still().map(m => m.text)).toEqual(['_📼 still saving the transcript: rate limited, retrying_'])
+
+      // A stop while it is still retrying tells the thread its messages stay.
+      await announceUnsavedTranscripts()
+      expect(h.threadMessages.at(-1)!.text).toBe('_📼 messages left in place: the daemon stopped before the transcript was saved_')
+
+      failing = false
+      const line = await untilTranscriptLine(h)
+      expect(line).toContain(`${tracked.length}/${tracked.length} messages struck`)
+      for (const id of tracked) expect(h.goneIds.has(id)).toBe(true)
+      expect(still()).toHaveLength(1)
+      expect(h.completionEvents).toHaveLength(1)
+    } finally {
+      ;(gateway as any).fetchMessagePage = readPage
+      ;(gateway as any).threadExists = exists
+    }
+  })
+
+  test('a save that fails leaves every message in place and says so in the thread', async () => {
+    const dir = join(STATE_DIR, 'transcripts')
+    const aside = `${dir}.aside-${process.pid}`
+    if (existsSync(dir)) renameSync(dir, aside)
+    writeFileSync(dir, 'not a directory')
+    try {
+      h = createHarness(review, { rounds: 1, strike: true })
+      await h.advance('critic', 'Blocking.', 'request_changes')
+      await h.advance('owner', 'Tried.')
+      const n = h.run.messageIds.length
+      await h.advance('owner', 'Cap summary.')
+      const line = await untilTranscriptLine(h)
+      expect(line).toMatch(new RegExp(`^_📼 transcript not saved \\(.+\\), so this run's ${n} messages were left in place_$`))
+      expect(h.goneIds.size).toBe(0)
+      expect(h.completionEvents[0].terminalPhase).toBe('unresolved')
+    } finally {
+      rmSync(dir, { force: true })
+      if (existsSync(aside)) renameSync(aside, dir)
+    }
   })
 })
 
@@ -368,7 +633,7 @@ describe('review: subagent review fallback', () => {
     expect(h.isTerminated).toBe(false)
   })
 
-  test('critic dies during final owner_turn: unresolved close needs no fallback', async () => {
+  test('critic dies during final owner_turn: the cap close needs no fallback', async () => {
     h = createHarness(review, { rounds: 1 })
 
     await h.advance('critic', 'Only critique.', 'request_changes')
@@ -379,10 +644,13 @@ describe('review: subagent review fallback', () => {
     await h.tick(3_000 + graceMs + 1_000)
     expect(h.run._pendingFallback).toBe('critic')
 
-    // Final round: owner advances to unresolved, not critic_turn. No fallback is needed.
+    // Final round: owner advances to the cap close, not critic_turn. No fallback is needed.
     await h.advance('owner', 'Final defense.')
-    expect(h.phase).toBe('unresolved')
+    expect(h.phase).toBe('cap_cleanup')
     expect(h.run._pendingFallback).toBeUndefined()
+    await h.advance('owner', 'Cap summary.')
+    expect(h.phase).toBe('unresolved')
+    expect(h.completionEvents[0].via).toBe('normal')
   })
 
   test('a failing resume attempt (site 1) falls back instead of cancelling', async () => {

@@ -39,10 +39,17 @@ describe('review protocol (TypeScript DSL)', () => {
     }
   })
 
-  test('final_round goes to unresolved', () => {
-    const result = review.machine.transition('owner_turn' as any, 'final_round' as any)
-    expect(result.ok).toBe(true)
-    if (result.ok) expect(result.to).toBe('unresolved')
+  test('final_round goes to cap_cleanup, whose summary and timeout both end unresolved', () => {
+    for (const from of ['owner_turn', 'apply_changes']) {
+      const result = review.machine.transition(from as any, 'final_round' as any)
+      expect(result.ok).toBe(true)
+      if (result.ok) expect(result.to).toBe('cap_cleanup')
+    }
+    for (const event of ['summary_posted', 'timeout']) {
+      const result = review.machine.transition('cap_cleanup' as any, event as any)
+      expect(result.ok).toBe(true)
+      if (result.ok) expect(result.to).toBe('unresolved')
+    }
   })
 
   test('fallback event transitions critic_turn to subagent_review', () => {

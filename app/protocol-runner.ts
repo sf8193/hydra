@@ -247,7 +247,7 @@ export async function onRunAdvance(sessionId: string, content: string, verdict?:
         // in effect the moment control returns here. Do not add an early await to
         // enterFallbackPhase without revisiting these call sites.
         void enterFallbackPhase(run, pending)
-      } else if (run.phase === run.protocol.cleanupPhase) {
+      } else if (run.protocol.isClosing(run.phase)) {
         // Cleanup is the normal successful off-ramp. There is no future actor
         // phase where a deferred fallback should fire.
         run._pendingFallback = undefined

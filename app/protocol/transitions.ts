@@ -1,4 +1,3 @@
-import { gateway } from '../../infra/config.js'
 import { markDead, registry } from '../../sessions/registry.js'
 import { killsInProgress } from '../session-lifecycle.js'
 import { transport } from '../../sessions/bridge-transport.js'
@@ -9,7 +8,7 @@ import { occupied } from '../../sessions/occupancy.js'
 import { isSessionWorking, isSessionWorkingAsync } from '../../sessions/session-activity.js'
 import { recordSessionDeath } from '../../sessions/observability.js'
 import { refreshSessionVisual, formatStateLine } from '../../sessions/anchor-state.js'
-import { dumpTranscript } from '../../infra/transcript-dump.js'
+import { saveAndStrikeLater } from './save-and-strike.js'
 import type { FallbackCause } from '../../protocols/dsl.js'
 import type { BehaviorContext, CompletionEvent } from '../../shared/protocol-types.js'
 import { formatContextPercent } from '../../engines/engine-adapter.js'
@@ -282,6 +281,10 @@ export async function cancelRun(run: ProtocolRun, reason: string): Promise<void>
   if (cancellingRuns.has(run.id)) return
   cancellingRuns.add(run.id)
 
+  // A cancel while the owner closes the run comes after the run's work is done, so its
+  // messages are saved and struck as on completion; the cancel line itself stays.
+  const wasClosing = run.protocol.isClosing(run.phase)
+
   if (!isTerminal(run)) {
     if (run.protocol.phases[run.phase]?.on?.cancel) {
       const result = run.protocol.machine.transition(run.phase, 'cancel')
@@ -307,7 +310,7 @@ export async function cancelRun(run: ProtocolRun, reason: string): Promise<void>
     }
 
     const cancelIds = await safeSend(run.threadId, `${run.protocol.display} cancelled: ${reason}`)
-    run.messageIds.push(...cancelIds)
+    if (!wasClosing) run.messageIds.push(...cancelIds)
   } finally {
     const completionEvent: CompletionEvent = {
       protocol: run.protocol.name,
@@ -327,6 +330,7 @@ export async function cancelRun(run: ProtocolRun, reason: string): Promise<void>
     cancellingRuns.delete(run.id)
     cleanupRun(run)
     refreshSessionVisual(run.threadId)
+    if (wasClosing) void saveAndStrikeLater(run)
   }
 }
 
@@ -446,7 +450,7 @@ const BEHAVIORS: Record<string, BehaviorHandler> = {
     transport.sendOrQueue(closingSid ?? run.ownerSessionId, {
       type: 'notification',
       content: [
-        `[system] ${run.protocol.display} complete (${run.currentRound} round${run.currentRound > 1 ? 's' : ''}).`,
+        `[system] ${run.protocol.display} concluded (${run.currentRound} round${run.currentRound > 1 ? 's' : ''}).`,
         `${namePrefix} a closing summary using \`advance({ content: "..." })\`:`,
         ``,
         ...formatLines,
@@ -734,33 +738,6 @@ export async function completeRun(run: ProtocolRun): Promise<void> {
   clearProtocolTools(run)
   notifyExit(run, 'complete')
 
-  let transcriptPath: string | undefined
-  try {
-    const dumpPath = await dumpTranscript(run.threadId, run.protocol.name, run.messageIds, {
-      rounds: `${run.currentRound}/${run.rounds}`,
-      outcome: run.phase,
-      ...(run.params.topic ? { topic: String(run.params.topic) } : {}),
-    }, run.statusHistory)
-    transcriptPath = dumpPath ?? undefined
-
-    if (!dumpPath) {
-      process.stderr.write(`daemon: ${run.protocol.name}: transcript dump failed — leaving messages in place\n`)
-    } else if (run.strike && run.messageIds.length > 0) {
-      let failures = 0
-      for (let i = 0; i < run.messageIds.length; i++) {
-        try { await gateway.delete(run.threadId, run.messageIds[i]) } catch { failures++ }
-        if (i < run.messageIds.length - 1) await new Promise(r => setTimeout(r, 1000))
-      }
-      const struck = run.messageIds.length - failures
-      const failNote = failures > 0 ? ` · ⚠️ ${failures} delete${failures > 1 ? 's' : ''} failed` : ''
-      void safeSend(run.threadId, `_📼 transcript saved: \`${dumpPath}\` · ${struck}/${run.messageIds.length} messages struck${failNote}_`)
-    } else {
-      void safeSend(run.threadId, `_📼 transcript saved: \`${dumpPath}\`_`)
-    }
-  } catch (err) {
-    process.stderr.write(`daemon: ${run.protocol.name} transcript dump failed: ${err}\n`)
-  }
-
   const via = completionVia(run)
   const completionEvent: CompletionEvent = {
     protocol: run.protocol.name,
@@ -774,7 +751,6 @@ export async function completeRun(run: ProtocolRun): Promise<void> {
     terminalPhase: run.phase,
     decisions: run.decisions.map(d => ({ phase: d.phase, role: d.role, value: d.value, because: d.because })),
     durationMs: Date.now() - run.startedAt,
-    transcriptPath,
     summary: run.summary,
     via,
     // Only a degraded path has something to name, and only the protocol can name
@@ -797,4 +773,6 @@ export async function completeRun(run: ProtocolRun): Promise<void> {
   }
   cleanupRun(run)
   refreshSessionVisual(run.threadId)
+  // After the run is over, not before: the save may wait on the platform for a long time.
+  void saveAndStrikeLater(run)
 }

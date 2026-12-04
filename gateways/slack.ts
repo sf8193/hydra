@@ -20,12 +20,14 @@ import { gatewayProfile } from '../shared/gateways/index.js'
 import { archiveUrl } from '../shared/slack-conversation.js'
 import { SlackEventDedupe } from './slack-event-dedupe.js'
 import { readSlackLink } from './slack-link.js'
+import { fetchedFromSlack, readSlackMessage, slackMessagePage } from './slack-history.js'
 import type {
   ChatGateway,
   InboundMessage,
   SentMessage,
   ChannelInfo,
   FetchedMessage,
+  MessagePage,
   ThreadInfo,
   DownloadedFile,
   ButtonDef,
@@ -618,27 +620,19 @@ export class SlackGateway implements ChatGateway {
           limit: Math.min(limit, 100),
         })
 
-    const messages = (result.messages ?? []).reverse()
-    const fetched: FetchedMessage[] = []
+    return fetchedFromSlack(this.app.client, (result.messages ?? []).reverse())
+  }
 
-    for (const m of messages) {
-      let username = m.user ?? 'unknown'
-      if (m.user) {
-        try {
-          const userInfo = await this.app.client.users.info({ user: m.user })
-          username = userInfo.user?.profile?.display_name || userInfo.user?.real_name || userInfo.user?.name || m.user
-        } catch {}
-      }
-      fetched.push({
-        id: m.ts!,
-        authorId: m.user ?? m.bot_id ?? 'unknown',
-        authorUsername: username,
-        content: m.text ?? '',
-        attachmentCount: (m.files ?? []).length,
-        createdAt: new Date(parseFloat(m.ts!) * 1000),
-      })
-    }
-    return fetched
+  async fetchMessagePage(channelId: string, cursor?: string, since?: Date): Promise<MessagePage> {
+    if (!this.app) throw new Error('not connected')
+    const { channel, threadTs } = this.parseChannelId(channelId)
+    return slackMessagePage(this.app.client, channel, threadTs, cursor, since)
+  }
+
+  async fetchMessageById(channelId: string, messageId: string): Promise<FetchedMessage | null> {
+    if (!this.app) throw new Error('not connected')
+    const { channel, threadTs } = this.parseChannelId(channelId)
+    return readSlackMessage(this.app.client, channel, threadTs, messageId)
   }
 
   readLinkedMessage(url: string, within: string) { return this.visualApi ? readSlackLink(this.visualApi, url, this.parseChannelId(within)) : Promise.resolve(undefined) }
