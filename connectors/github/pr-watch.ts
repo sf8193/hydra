@@ -892,6 +892,7 @@ export function retargetWatches(from: Watcher, to: Watcher): number {
   return moved
 }
 
+export const watchedThread = (threadId: string): boolean => [...watches.values()].some(e => e.to === threadId)   // a watched PR holds its thread: boot recovery revives its session, however idle
 export function listWatches(): WatchEntry[] {
   return [...watches.values()]
 }
@@ -948,10 +949,7 @@ export function startPrWatcher(wired: PrWatchPorts): void {
 }
 
 export function stopPrWatcher(): void {
-  if (pollTimer) {
-    clearInterval(pollTimer)
-    pollTimer = undefined
-  }
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = undefined }
 }
 
 export const _setPortsForTesting = (wired: PrWatchPorts): void => { ports = wired }

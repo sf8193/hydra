@@ -47,7 +47,7 @@ import { sysctlLastSleep } from './infra/last-sleep.js'
 import { startVitalsSnapshots } from './sessions/observability.js'
 import { refreshDashboard, refreshDashboardNow, startDashboardTimers } from './app/dashboard.js'
 import { drainRestored, loadHeld } from './app/specialist-thread.js'
-import { startPrWatcher } from './connectors/github/pr-watch.js'
+import { startPrWatcher, watchedThread } from './connectors/github/pr-watch.js'
 import { boundThreads, startConversationTable, stopConversationTable, startSlackListener, bindSlackDelivery } from './connectors/slack/runtime.js'
 import { addThreadHolder } from './sessions/thread-holders.js'
 import { pruneEvents } from './infra/events.js'
@@ -315,6 +315,7 @@ export async function boot(): Promise<void> {
   })
   startConversationTable()
   addThreadHolder(t => boundThreads().includes(t))   // a thread holding a Slack conversation is revived at boot, however idle
+  addThreadHolder(watchedThread)   // a thread a PR is watched for, likewise
   pruneEvents()
   startBackgroundBackfills()
   startSessionHealthPoll()

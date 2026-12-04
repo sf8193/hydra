@@ -2,9 +2,10 @@
 // unless something says otherwise; finished one-off work that was never ended came back at every reboot (4 Dec: 43
 // revived, among them seven Daily Recon sessions, the oldest 8 days old).
 // A session whose thread was last sent a message (`lastHeard`) over RECOVER_IDLE_MAX_MS before the daemon stopped is left dead
-// and listed once; `recover <name>` brings one back by hand. `lastHeard` moves when a message reaches the session (chat, a held
-// answer, a delivery: hydra deliver, a connector, sends_to) and when its thread is made. A start does not move it, so a revive,
-// whose prompt has the session read its thread and carry on, does not restart the clock; nor does the session's own work.
+// and listed once; `recover idle` brings them back by hand, `recover <name>` one. `lastHeard` moves when a message reaches
+// the session (chat, a held answer, a delivery: hydra deliver, a connector, sends_to, another session's send_to_thread) and
+// when its thread is made. A start does not move it, so a revive, whose prompt has the session read its thread and carry on,
+// does not restart the clock; nor does the session's own work.
 // A specialist's thread, and a thread something outside the session holds (sessions/thread-holders.ts), always come back. A
 // per-conversation session is not exempt: the next message in its conversation fills it again.
 import { registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
@@ -61,11 +62,11 @@ export function leftIdleLines(left: LeftIdle[]): string[] {
   if (!left.length) return []
   return [
     '',
-    `💤 Not revived, idle over ${RECOVER_IDLE_MAX_MS / 3_600_000} h before hydra stopped. \`recover\` lists them; \`recover <name>\` brings one back:`,
+    `💤 Not revived, idle over ${RECOVER_IDLE_MAX_MS / 3_600_000} h before hydra stopped. \`recover idle\` brings them back, \`recover <name>\` one:`,
     ...left.map(l => `• ${l.threadUrl ? `[${l.info.tmuxName}](${l.threadUrl})` : `\`${l.info.tmuxName}\``} (idle ${l.idleH} h)`),
   ]
 }
 
 /** A bare `recover`'s line for the sessions it does not bring back: those left dead as idle at a boot. */
 export const leftIdleNote = (left: SessionInfo[]): string =>
-  `💤 ${left.length} left dead as idle at a boot, not revived by a bare \`recover\`: ${left.map(i => `\`${i.tmuxName}\``).join(', ')}. \`recover <name>\` brings one back.`
+  `💤 ${left.length} left dead as idle at a boot, not revived by a bare \`recover\`: ${left.map(i => `\`${i.tmuxName}\``).join(', ')}. \`recover idle\` brings them back, \`recover <name>\` one.`

@@ -493,10 +493,11 @@ export async function handleRecoverIntercept(msg: InboundMessage, targetName?: s
     return
   }
 
-  const single = !!targetName && targetName !== 'all'
-  // A bare `recover` (or `recover all`) leaves those left dead as idle at a boot, and lists them; `recover <name>` takes one.
-  const idle = single ? [] : findDeadSessions().filter(i => i.leftIdle)
-  const deadSessions = findDeadSessions().filter(i => single || !i.leftIdle)
+  const idleOnly = targetName === 'idle'
+  const single = !!targetName && targetName !== 'all' && !idleOnly
+  // A bare `recover` (or `recover all`) leaves those left dead as idle at a boot, and lists them; `recover idle` takes only them, `recover <name>` one.
+  const idle = single || idleOnly ? [] : findDeadSessions().filter(i => i.leftIdle)
+  const deadSessions = findDeadSessions().filter(i => single || (idleOnly ? !!i.leftIdle : !i.leftIdle))
   if (deadSessions.length === 0) {
     await safeSend(msg.channelId, idle.length ? `No dead sessions to recover.\n${leftIdleNote(idle)}` : 'No dead sessions found.', { replyTo: msg.id })
     return

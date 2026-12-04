@@ -41,6 +41,7 @@ import { deliveryRefusal } from './restricted.js'
 import { operatorQuoteMeta } from './operator-quote.js'
 import { parseRateLimits, reportUsage } from './usage-alerts.js'
 import { markYourTurn } from '../infra/home-status.js'
+import { noteHeard } from './recover-idle.js'
 import { assertPostable } from './postable.js'
 import { pinOrUnpin } from './pin-message.js'
 
@@ -783,6 +784,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         // A session that cannot take a message (orphaned or dead) is refused here too, before the text lands in its thread.
         const can = deliverable(occupancy(targetSession))
         if (!can.ok) throw new Error(`send_to_thread failed: nothing was posted or sent. ${targetSession.tmuxName} is ${can.reason}`)
+        noteHeard(targetSession.threadId)   // past every gate: a message reaches it (app/recover-idle.ts)
         // Private delivery: child → its own parent only, straight to the parent's
         // session. Never touches the gateway, so nothing lands in any thread.
         if (isPrivate) {
@@ -791,9 +793,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           if (resolved.replaced) throw new Error(`no live session named "${target}" for private delivery`)
           if (msgType === 'question') throw new Error('private delivery supports progress and result only')
           if (files.length > 0) throw new Error('private delivery cannot attach files')
-          if (!isParentOf(targetSession, sender)) {
-            throw new Error(`private delivery denied — "${target}" is not your parent session`)
-          }
+          if (!isParentOf(targetSession, sender)) throw new Error(`private delivery denied — "${target}" is not your parent session`)
           // Private reports enter the parent's model context directly. Bound a
           // noisy or hostile helper so one result cannot consume it wholesale.
           const maxPrivateTextChars = 64 * 1024
