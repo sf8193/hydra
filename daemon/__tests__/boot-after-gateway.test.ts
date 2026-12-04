@@ -17,18 +17,19 @@ function steps(over: Partial<AfterGatewayDeps> = {}) {
   return { order, deps, finishRecovery }
 }
 
-test('Slack connects before boot recovery finishes, and the answers held at the last stop go out only after it', async () => {
+// The held answers come first: a message Slack or Discord holds rewrites the file from memory, so it must already hold the old ones.
+test('the answers held at the last stop are read back before Slack connects, and Slack connects before boot recovery finishes', async () => {
   const { order, deps, finishRecovery } = steps()
   const done = afterGatewayUp(deps)
   await new Promise(r => setTimeout(r, 5))
   // Recovery is still running (4 Dec: about 3 minutes for 43 sessions), and Slack is already up.
-  expect(order).toEqual(['slack', 'backfills', 'recover started'])
+  expect(order).toEqual(['held', 'slack', 'backfills', 'recover started'])
   finishRecovery()
   await done
-  expect(order).toEqual(['slack', 'backfills', 'recover started', 'recover done', 'held'])
+  expect(order).toEqual(['held', 'slack', 'backfills', 'recover started', 'recover done'])
 })
 
-test('a Slack connector that fails to start is logged and blocks nothing; a recovery that fails is logged and the held answers still go', async () => {
+test('a Slack connector that fails to start is logged and blocks nothing; a recovery that fails is logged', async () => {
   const { order, deps, finishRecovery } = steps({
     startSlack: async () => { throw new Error('no tokens') },
     recover: async () => { throw new Error('tmux gone') },
@@ -37,5 +38,5 @@ test('a Slack connector that fails to start is logged and blocks nothing; a reco
   await afterGatewayUp(deps)
   expect(order).toContain('log: daemon: slack connector failed to start: no tokens')
   expect(order).toContain('log: daemon: auto-recovery failed: tmux gone')
-  expect(order.at(-1)).toBe('held')
+  expect(order[0]).toBe('held')
 })
