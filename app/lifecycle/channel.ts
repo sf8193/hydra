@@ -232,6 +232,7 @@ export function carryOver(dead: SessionInfo): NonNullable<SpawnOpts['carryOver']
     // The dead session's launch policy: a replacement continues it, or (resume, fork) is refused where it differs from hydra.toml now.
     policy: dead.policy,
     kickoffHash: dead.kickoffHash,
+    conversation: dead.conversation,
     adoptedWorktrees: dead.adoptedWorktrees,
   }
 }

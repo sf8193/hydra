@@ -25,7 +25,7 @@ export function jobsFromSchedules(cfg: Pick<HydraConfig, 'schedules' | 'speciali
       fromSchedule: true,
       ...(s.paused && { paused: true as const }),
       ...(s.timezone && { timezone: s.timezone }),
-      ...(to && { target: { to, ...(perConversation && { conversation: true as const }) } }),
+      ...(to && { target: { to, ...(perConversation && { conversation: true as const }), ...(perConversation && s.sessionName && { sessionName: s.sessionName }) } }),
       ...(spawnTarget && { target: spawnTarget }),
       ...(s.message && { prompt: s.message }),
       ...(s.check !== undefined && { check: s.check }),

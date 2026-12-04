@@ -20,9 +20,10 @@ export type Recipe = { channel?: string; kickoff?: string; kickoffFile?: string;
 
 /**
  * Where a job's message goes: a specialist, `main` or a thread id; or a fresh session each time. `conversation`: the
- * specialist runs per-conversation sessions, so each slot opens its own (a schedule's, from hydra.toml).
+ * specialist runs per-conversation sessions, so each slot opens its own (a schedule's, from hydra.toml); `sessionName`
+ * is the schedule's `session_name`, which names it.
  */
-export type JobTarget = { to: string; revive?: true; conversation?: true } | { spawn: Recipe }
+export type JobTarget = { to: string; revive?: true; conversation?: true; sessionName?: string } | { spawn: Recipe }
 
 export type Job = {
   name: string

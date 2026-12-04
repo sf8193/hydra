@@ -32,6 +32,7 @@ export function emitSessionDeath(info: SessionInfo, deliberate = false): void {
     threadId: info.threadId,
     wasOwner: info.sessionType !== 'thread_guest',
     tmuxName: info.tmuxName,
+    ...(info.conversation && { conversation: info.conversation }),
   })
 }
 

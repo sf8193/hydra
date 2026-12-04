@@ -335,6 +335,53 @@ test("auto-recover at boot: a per-conversation specialist's sessions about to be
   }
 })
 
+test("auto-recover at boot: a schedule-named conversation session (its conversation on its record) counts against max_sessions while it is about to be revived", async () => {
+  const t = autoRecoverEnv()
+  _setHydraConfigForTesting(PER_CONVERSATION)
+  let release = () => {}
+  _setRecoveryDeps({ later: fn => { t.armed.push(fn) }, tryResume: (() => new Promise<never>((_r, reject) => { release = () => reject(new Error('released')) })) as any })
+  try {
+    dead('review-w49', 'claude')
+    const rec = registry.get('review-w49')!
+    delete rec.worktree
+    rec.conversation = { specialist: 'mx', id: 'clock:jobs-mx-k' }
+    t.tmux([])
+    expect(placesFree('mx')).toBe(1)
+    const recovering = autoRecoverAfterBoot()
+    try {
+      for (let i = 0; i < 100 && !t.lines().some(l => l.includes('to revive')); i++) await Bun.sleep(10)
+      expect(placesFree('mx')).toBe(0)
+    } finally {
+      release()   // settled even when an expect fails, so no later test finds a recovery still in progress
+      await recovering.catch(() => {})
+    }
+    expect(placesFree('mx')).toBe(1)
+  } finally {
+    _setHydraConfigForTesting(undefined)
+    t.done()
+  }
+})
+
+test("auto-recover at boot: a named conversation session already live elsewhere is found by its conversation, whatever name it runs under now", async () => {
+  const t = autoRecoverEnv()
+  _setHydraConfigForTesting(PER_CONVERSATION)
+  try {
+    dead('review-w50', 'claude')
+    registry.get('review-w50')!.conversation = { specialist: 'mx', id: 'clock:jobs-mx-j' }
+    filledIn('mx-named-new', 'review-w50', 'th-mx-named-new')
+    registry.get('mx-named-new')!.tmuxName = 'review-w50-2'
+    fillAfterListing()
+    await autoRecoverAfterBoot()
+    const summary = sent.find(s => s.includes('Fleet recovered'))
+    expect(summary).toContain('☑️ [review-w50](https://x/th-mx-named-new)')
+    expect(registry.get('review-w50')!.suppressAutoRecover).toBe(true)
+  } finally {
+    _setHydraConfigForTesting(undefined)
+    threadRegistry.delete('th-mx-named-new')
+    t.done()
+  }
+})
+
 test('auto-recover at boot: a session nobody had used for over a day when hydra stopped is left dead and listed, not revived; the outage itself does not count', async () => {
   const t = autoRecoverEnv()
   try {

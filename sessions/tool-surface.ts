@@ -2,7 +2,7 @@ import { registry } from './registry.js'
 import { transport } from './bridge-transport.js'
 import { computeToolsForSession, type SessionTool } from '../engines/bridge-tools.js'
 import { CONFINED_TOOLS as TYPED_CONFINED_TOOLS, BASE_TOOLS as TYPED_BASE_TOOLS, ALL_CAPABILITY_TOOLS as TYPED_ALL_CAPABILITY_TOOLS } from '../shared/constants.js'
-import type { ToolBase, Capability, DerivedCapability } from '../shared/constants.js'
+import type { ToolBase, ToolName, Capability, DerivedCapability } from '../shared/constants.js'
 import { isRestricted } from '../shared/policy-record.js'
 import type { SessionInfo } from './registry.js'
 import { resolveEngine } from './engine-instances.js'
@@ -30,14 +30,14 @@ export const canAskPredecessor = (info: Pick<SessionInfo, 'engine' | 'predecesso
 
 
 /** Whether this session acts for a specialist declared in hydra.toml (its thread, or one of its conversation sessions). */
-export const isSpecialistOccupant = (info: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName'>>): boolean => !!specialistOf(info)
+export const isSpecialistOccupant = (info: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'conversation'>>): boolean => !!specialistOf(info)
 
 /** Whether this session holds Slack conversations of its own (specialists.ts boundAs), once hydra.toml configures Slack. */
-export const holdsConversations = (info: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'sessionType'>>): boolean =>
+export const holdsConversations = (info: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'conversation' | 'sessionType'>>): boolean =>
   slackConfigured(currentHydraConfig()) && !!boundAs(info)
 
 /** Stored capabilities plus the derived ones: a session that can ask its predecessor, or that holds Slack conversations, gets those tools. */
-export function sessionCapabilities(info: Pick<SessionInfo, 'capabilities' | 'engine' | 'predecessor'> & Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'sessionType'>>): Set<Capability | DerivedCapability> {
+export function sessionCapabilities(info: Pick<SessionInfo, 'capabilities' | 'engine' | 'predecessor'> & Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'conversation' | 'sessionType'>>): Set<Capability | DerivedCapability> {
   const caps = new Set<Capability | DerivedCapability>(info.capabilities ?? [])
   if (canAskPredecessor(info)) caps.add('predecessor')
   if (holdsConversations(info)) caps.add('conversations')
@@ -152,4 +152,38 @@ export function pushChangedToolSurfaces(): void {
 // Everything the list reads from hydra.toml is read live, so a load is where a config change reaches a running session's list.
 export function bindToolSurface(): void {
   onHydraConfigLoad(() => pushChangedToolSurfaces())
+}
+
+// A session's stored tool surface, edited in place: its capabilities, and the descriptions and input schemas that override a tool's own.
+
+export function addCapability(info: SessionInfo, cap: Capability): void {
+  const caps = new Set(info.capabilities ?? [])
+  caps.add(cap)
+  info.capabilities = [...caps]
+}
+
+export function removeCapability(info: SessionInfo, cap: Capability): void {
+  const caps = new Set(info.capabilities ?? [])
+  caps.delete(cap)
+  info.capabilities = caps.size > 0 ? [...caps] : undefined
+}
+
+export function setToolDescription(info: SessionInfo, name: ToolName, description: string): void {
+  info.toolDescriptions = { ...(info.toolDescriptions ?? {}), [name]: description }
+}
+
+export function removeToolDescriptions(info: SessionInfo, ...names: ToolName[]): void {
+  if (!info.toolDescriptions) return
+  for (const name of names) delete info.toolDescriptions[name]
+  if (Object.keys(info.toolDescriptions).length === 0) delete info.toolDescriptions
+}
+
+export function setToolInputSchema(info: SessionInfo, name: ToolName, schema: object): void {
+  info.toolInputSchemas = { ...(info.toolInputSchemas ?? {}), [name]: schema }
+}
+
+export function removeToolInputSchemas(info: SessionInfo, ...names: ToolName[]): void {
+  if (!info.toolInputSchemas) return
+  for (const name of names) delete info.toolInputSchemas[name]
+  if (Object.keys(info.toolInputSchemas).length === 0) delete info.toolInputSchemas
 }

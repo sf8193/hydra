@@ -7,12 +7,21 @@ import { appOfEntry, conversationId, TOP_LEVEL } from '../../../../shared/slack-
 import { isDm } from '../../places.js'
 import { type ConversationEntry } from '../../conversation-types.js'
 import { getConversationTable } from '../../runtime.js'
-import { conversationSpecialistOf, boundAs } from '../../../../sessions/specialists.js'
+import { boundAs } from '../../../../sessions/specialists.js'
+import { declaredSpecialist } from '../../../../config/types.js'
 import { conversationSessionName } from '../../../../app/targets.js'
 import { registry, type SessionInfo } from '../../../../sessions/registry.js'
 import { MAIN, currentId, isSessionThread } from '../../../../routing/route.js'
 import { currentHydraConfig as hydraConfig } from '../../../../infra/hydra-config.js'
 import type { HydraConfig } from '../../../../config/types.js'
+
+// sessions/specialists.ts's conversationSpecialistOf as it was then (a session's specialist read from its `<id>_` name), frozen here since it was replaced.
+function conversationSpecialistOf(tmuxName: string | undefined): string | undefined {
+  const i = tmuxName?.indexOf('_') ?? -1
+  if (!tmuxName || i <= 0) return undefined
+  const s = declaredSpecialist(hydraConfig(), tmuxName.slice(0, i))
+  return s?.sessions === 'per-conversation' ? s.id : undefined
+}
 
 const isConversationSession = (caller: Partial<Pick<SessionInfo, 'tmuxName'>> | undefined): boolean => !!conversationSpecialistOf(caller?.tmuxName)
 

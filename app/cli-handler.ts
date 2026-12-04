@@ -12,6 +12,7 @@ import { UNVERIFIED_SESSION } from '../sessions/lineage.js'
 import { fallbackDescription, formatDuration, safeSend } from '../infra/util.js'
 import { tmuxServerState, tmuxSessionState } from '../infra/tmux.js'
 import { parseIdempotencyTtl, parseIdleTtl, modelRefusal } from '../shared/constants.js'
+import { renderedNameProblem } from '../shared/session-name.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
 import { endedSessions, endedWithinDays } from '../sessions/ended-sessions.js'
@@ -339,7 +340,7 @@ function handleCheckKey(req: CLIRequestFor<'check-key'>): CLIResponse {
 
 
 async function handleDeliver(req: CLIRequestFor<'deliver'>): Promise<CLIResponse> {
-  const { to, thread, session, specialist, message, initiator, idempotencyKey, idempotencyTtl, queue, revive, conversation, files, bind } = req.params
+  const { to, thread, session, specialist, message, initiator, idempotencyKey, idempotencyTtl, queue, revive, conversation, sessionName, files, bind } = req.params
 
   if (!message) return respond(req, false, 'message is required')
   // A Slack conversation is not a target: the connector posts into it (below). Read before any target reading, which would call it malformed.
@@ -363,6 +364,9 @@ async function handleDeliver(req: CLIRequestFor<'deliver'>): Promise<CLIResponse
     if (!to || !conversation) return respond(req, false, '--conversation <key> goes with --to specialist:<name>')
     if (!toName || currentHydraConfig().specialists[toName]?.sessions !== 'per-conversation') return respond(req, false, `${toName} isn't a per-conversation specialist in hydra.toml, so it has no conversations to open`)
   }
+  if (sessionName !== undefined && conversation === undefined) return respond(req, false, '--session-name goes with --conversation: it names the session a conversation opens')
+  const badName = sessionName === undefined ? undefined : renderedNameProblem(sessionName)
+  if (badName) return respond(req, false, `--session-name ${badName}`)
 
   if (idempotencyKey) {
     const check = checkIdempotency(idempotencyKey)
@@ -378,7 +382,7 @@ async function handleDeliver(req: CLIRequestFor<'deliver'>): Promise<CLIResponse
 
   const opts = { initiator: initiator ?? 'unknown', ...(idempotencyKey && { idempotencyKey }), ...(idempotencyTtlMs && { idempotencyTtlMs }), ...(queue && { queue }) }
   let r: DeliverOutcome
-  if (to && conversation) r = await deliverToTarget({ perConversation: toName!, conversation }, message, opts)
+  if (to && conversation) r = await deliverToTarget({ perConversation: toName!, conversation, ...(sessionName && { wantedName: sessionName }) }, message, opts)
   else if (to) r = await deliverToTarget({ to, ...(revive && { revive }) }, message, opts)
   else if (specialist) r = await deliverToTarget({ to: specialist }, message, opts)
   else if (session === 'main') r = await deliverToTarget({ to: 'main' }, message, opts)

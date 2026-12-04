@@ -109,6 +109,8 @@ Deliver (whisper channel — message to session context, not thread; or, to a Sl
     --queue                            Queue if bridge disconnected (default: fail)
     --conversation <key>               With --to specialist:<name> that runs per-conversation sessions: that conversation's own
                                        session, opened for it (a fresh thread in the specialist's home_place) if it has none
+    --session-name <name>              With --conversation: the name that session opens under, if it is new (then -2, -3… if
+                                       taken); a schedule's session_name sends it
     --revive                           With --to thread:<id> or --thread: a dead session is revived in its thread first
                                        (resume, else fork, else a fresh one that reads the thread); the message queues for it.
   Exit codes: 2 already delivered with this key · 3 gone or refused · 4 running but unreachable · 5 deferred (booting,

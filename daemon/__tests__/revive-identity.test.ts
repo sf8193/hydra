@@ -30,6 +30,7 @@ const OLD = 'thread-rid-scout-old'
 const W = 'thread-rid-warden'
 const C = 'thread-rid-crm-c1'
 const CONV_NAME = `${CONVERSATIONAL}_c1`
+const NAMED = { specialist: CONVERSATIONAL, id: 'clock:weekly-review' }
 
 let workdir = ''
 let stderrWrite: typeof process.stderr.write
@@ -55,16 +56,16 @@ function declare(): void {
 }
 
 /** A thread whose last session, `tmuxName`, is dead: its history entry, its record and the policy it was born under. */
-function deadIn(threadId: string, tmuxName: string, specialist: string, engine: 'claude' | 'agy' | 'omp' = 'claude'): void {
+function deadIn(threadId: string, tmuxName: string, specialist: string, engine: 'claude' | 'agy' | 'omp' = 'claude', conversation?: { specialist: string; id: string }): void {
   const sessionId = `sess-${tmuxName}-${threadId}`
   const policy = bornPolicy(specialist)
   const entry = { sessionId, tmuxName, ...(engine === 'claude' && { claudeSessionId: `C-${tmuxName}` }), originType: 'spawn', engine, startedAt: 1, endedAt: 2,
-    messageCount: 3, model: 'sonnet', label: 'build', ...(policy && { policy }) } as ThreadSessionEntry
+    messageCount: 3, model: 'sonnet', label: 'build', ...(policy && { policy }), ...(conversation && { conversation }) } as ThreadSessionEntry
   threadRegistry.threads.set(threadId, { threadId, topic: 'the topic', threadUrl: `https://x/${threadId}`, respawnCount: 0, resumeCount: 0,
     createdAt: 1, lastActive: 1, totalMessages: 0, sessionHistory: [entry] } as any)
   threads.add(threadId)
   registry.set(sessionId, { sessionId, tmuxName, threadId, topic: 'the topic', engine, createdAt: 1, lastActive: 1, deadAt: 2,
-    claudeSessionId: entry.claudeSessionId, sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => false }), ...(policy && { policy }) } as unknown as SessionInfo)
+    claudeSessionId: entry.claudeSessionId, sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => false }), ...(policy && { policy }), ...(conversation && { conversation }) } as unknown as SessionInfo)
   seeded.push(sessionId)
 }
 
@@ -136,7 +137,34 @@ describe('a revived specialist keeps its name (#1052)', () => {
       expect(opts.name).toBe(CONV_NAME)
       expect(opts.specialist).toBe(CONVERSATIONAL)
     })
+
+    test(`${tier}: a per-conversation session a schedule named (its conversation on its record) keeps that name and its conversation`, async () => {
+      deadIn(C, 'review-w49', CONVERSATIONAL, 'claude', NAMED)
+      const { opts } = await revive(C, tier)
+      expect(opts.name).toBe('review-w49')
+      expect(opts.specialist).toBe(CONVERSATIONAL)
+      expect(opts.conversation).toEqual(NAMED)
+    })
   }
+
+  test("a schedule-named session with no stored policy still acts for its specialist, from its record's conversation, and so is restricted", async () => {
+    deadIn(C, 'review-w49', CONVERSATIONAL, 'claude', NAMED)
+    delete (registry.get(`sess-review-w49-${C}`) as any).policy
+    delete (threadRegistry.get(C)!.sessionHistory[0] as any).policy
+    const { opts } = await revive(C, 'respawn')
+    expect(opts.specialist).toBe(CONVERSATIONAL)
+    const r = resolvePolicy({ named: opts.specialist, records: [opts.carryOver], sits: { threadId: C, tmuxName: opts.name } })
+    expect(isRestrictedPolicy(r.current)).toBe(true)
+  })
+
+  test("a schedule-named session in an old thread its conversation has left does not claim its name", async () => {
+    deadIn(OLD, 'review-w49', CONVERSATIONAL, 'claude', NAMED)
+    deadIn(C, 'review-w49', CONVERSATIONAL, 'claude', NAMED)
+    threadRegistry.get(C)!.sessionHistory[0]!.startedAt = 5
+    threadRegistry.get(C)!.sessionHistory[0]!.endedAt = 6
+    const { opts } = await revive(OLD, 'respawn')
+    expect(opts.name).toBeUndefined()
+  })
 
   test('a restricted specialist still resolves a restricted policy, as the spawn would', async () => {
     deadIn(W, RESTRICTED, RESTRICTED)

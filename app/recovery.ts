@@ -9,7 +9,7 @@ import { existsSync } from 'fs'
 import { gateway } from '../infra/config.js'
 import { markDead, registry, repointChildren, threadRegistry } from '../sessions/registry.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
-import type { ThreadMetadata, ThreadSessionEntry, SessionInfo, SessionWorktree, SpawnOpts, SpawnResult } from '../sessions/registry.js'
+import type { ThreadMetadata, ThreadSessionEntry, SessionConversation, SessionInfo, SessionWorktree, SpawnOpts, SpawnResult } from '../sessions/registry.js'
 import { carryOver, doSpawnSession, killSession, restoreIfNotStarted, tryResume, tryRespawn, RECOVERY_REVERIFY_GUARD } from './session-lifecycle.js'
 import { baseNameFromBranch, safeSend } from '../infra/util.js'
 import { tmuxSessionState, TMUX_HOLD_MS } from '../infra/tmux.js'
@@ -25,7 +25,7 @@ import { engineOfModel, parseIdleTtl } from '../shared/constants.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import type { ProviderId } from '../engines/engine-adapter.js'
 import { activeBackoff, clearBackoff, recordFailure, type Backoff } from '../infra/recovery-backoff.js'
-import { conversationSpecialistOf, currentKickoff, getSpecialist, kickoffHash, specialistForThread, targetKeyForThread, withTargetLock, withThreadLock } from '../sessions/specialists.js'
+import { conversationOf, isOwnSessionOf, currentKickoff, getSpecialist, kickoffHash, specialistForThread, targetKeyForThread, withTargetLock, withThreadLock } from '../sessions/specialists.js'
 import { resumeIdleLimit } from '../sessions/idle-limit.js'
 import { leftIdleLines, leftIdleNote, markListed, seedHeard, splitIdle, type LeftIdle } from './recover-idle.js'
 import { PolicyRefusal } from '../shared/launch-policy.js'
@@ -83,6 +83,8 @@ export type ReviveRequest = {
   /** The specialist the revived session acts for (its id): its scope decides whether the old conversation may be resumed. Absent: worked out by
    *  reviveIdentity, else (doSpawnSession) the dead session's. */
   specialist?: string
+  /** The conversation the revived session is the own session of (a fill of one names it). Absent: the dead session's, carried. */
+  conversation?: SessionConversation
   /** Back-off key (a specialist name, or the thread id): refuse while it backs off, and count a failure toward it. */
   backoffKey?: string
   /** An operator asking by hand: not held back by the back-off (a failure still counts). */
@@ -149,7 +151,10 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
     ?? recoveryEntry(thread.sessionHistory)
   const dead = given ?? registry.get(entry?.sessionId ?? '') ?? registry.get(registry.getByThread(thread.threadId) ?? '')
   const lastTmuxName = entry?.tmuxName ?? dead?.tmuxName ?? thread.threadId.slice(0, 8)
-  const identity = reviveIdentity(req, thread.threadId, lastTmuxName, (dead?.policy ?? entry?.policy)?.specialist)
+  // The conversation it is the own session of (a fill names it; else its record's or, a kill deleted that, its history entry's): its
+  // identity, kept on every tier, `respawn` too.
+  const ownOf = req.conversation ?? dead?.conversation ?? entry?.conversation
+  const identity = reviveIdentity(req, thread.threadId, lastTmuxName, (dead?.policy ?? entry?.policy)?.specialist, ownOf)
   // What a fill takes from the specialist's declaration, every revive that claims its name takes too: where a fresh start works, and how long it may idle.
   const declared = identity.name !== undefined && identity.specialist !== undefined ? getSpecialist(identity.specialist) : undefined
   const cwd = req.cwd ?? declared?.workdir
@@ -220,7 +225,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   // Whom the revived session acts for is passed through; its launch policy is decided, and a conversation born under
   // another policy refused, in one place: doSpawnSession. A resume or fork that policy refuses fails there, and the cascade moves on
   // to the respawn tier, which is a new birth.
-  const acting = identity.specialist !== undefined ? { specialist: identity.specialist } : {}
+  const acting = { ...(identity.specialist !== undefined && { specialist: identity.specialist }), ...(ownOf && { conversation: ownOf }) }
   const origin = { ...(req.initiator && { initiator: req.initiator }), ...(req.trigger && { trigger: req.trigger }) }
 
   // Hold the worktree branch's base name for the whole cascade, so a concurrent spawn can't pick it (freed when
@@ -513,12 +518,15 @@ async function recoverOne(dead: { sessionId?: string; thread: ThreadMetadata; cl
 // Only while nobody is home, under the lock a delivery's fill takes (a specialist's own session, named for it: the specialist's;
 // else the thread's): a resume or a fill may have filled it since the candidates were listed, in this thread or, for a specialist
 // whose thread was gone from the platform, in the new one the fill moved it to. A conversation's own session is filled under its
-// last thread's lock (this one), and in a new thread when that one was gone: it is home if a session under its name runs elsewhere.
+// last thread's lock (this one), and in a new thread when that one was gone: it is home if that conversation's session runs elsewhere
+// (by its record's `conversation`; a record from before it was kept, by its name).
 function recoverLocked(info: SessionInfo, input: Parameters<typeof recoverOne>[0]): Promise<RecoverResult> {
   const own = getSpecialist(info.tmuxName) ? info.tmuxName : undefined
+  const ownOf = conversationOf(info)
+  const sameConversation = (i: SessionInfo) => ownOf?.id !== undefined ? isOwnSessionOf(i, ownOf.specialist, ownOf.id) : i.tmuxName === info.tmuxName
   return withTargetLock(own ?? targetKeyForThread(info.threadId), async () => {
     const home = [info.threadId, own && getSpecialist(own)?.threadId].map(t => t ? registry.get(registry.getByThread(t) ?? '') : undefined).find(h => h && occupied(occupancy(h)))
-      ?? (conversationSpecialistOf(info.tmuxName) ? [...registry.values()].find(i => i !== info && i.tmuxName === info.tmuxName && occupied(occupancy(i))) : undefined)
+      ?? (conversationOf(info) ? [...registry.values()].find(i => i !== info && sameConversation(i) && occupied(occupancy(i))) : undefined)
     if (!home) return recoverOne(input)
     // Home elsewhere: the record is superseded, so no later boot revives it in its old thread (a `recover` by hand asks again).
     if (home.threadId !== info.threadId) { info.suppressAutoRecover = true; registry.persist() }
@@ -715,12 +723,12 @@ export async function autoRecoverAfterBoot(gapMs?: number, only?: ReadonlySet<st
 }
 
 /**
- * The names of the dead records boot recovery is about to revive, each until its revive settles. Slack connects beside recovery,
+ * The dead records boot recovery is about to revive, by name, each until its revive settles. Slack connects beside recovery,
  * so a new conversation can ask for a place first: a per-conversation specialist counts these against its `max_sessions`
  * (app/targets.ts), as it counts the sessions it has decided to start.
  */
-const toRevive = new Set<string>()
-export const aboutToRevive = (): ReadonlySet<string> => toRevive
+const toRevive = new Map<string, SessionInfo>()
+export const aboutToRevive = (): ReadonlyMap<string, SessionInfo> => toRevive
 
 async function revive(deadInfos: SessionInfo[], gapMs: number | undefined, leftIdle: LeftIdle[] = []): Promise<void> {
   if (deadInfos.length === 0 && leftIdle.length === 0) return
@@ -729,7 +737,7 @@ async function revive(deadInfos: SessionInfo[], gapMs: number | undefined, leftI
   const promptPrefix = `You were recovered automatically after a system restart${gapLabel}. ${RECOVERY_REVERIFY_GUARD}`
 
   recoveryInProgress = true
-  for (const info of deadInfos) toRevive.add(info.tmuxName)
+  for (const info of deadInfos) toRevive.set(info.tmuxName, info)
   const results: Awaited<ReturnType<typeof recoverOne>>[] = []
   try {
     process.stderr.write(`daemon: auto-recover: ${deadInfos.length} dead session(s) to revive${leftIdle.length ? `; ${leftIdle.length} left dead, idle over a day` : ''}\n`)

@@ -439,6 +439,20 @@ describe('runWork', () => {
     expect(calls[0].at(-1)).toBe('Fix it.\n\nCheck output:\n3 failures')
   })
 
+  test("its session_name names the run's session: rendered at the slot's instant, in the schedule's zone, never at the time it runs", async () => {
+    checkResult = { code: 0, out: 'week 49\n', err: '' }
+    const job = { ...toJob(), target: { to: 'rev', conversation: true as const, sessionName: 'review-{isoweek}-dan' } }
+    // The slot is Sunday 23:30 UTC (week 49); a retry that runs on Monday still renders the slot's week.
+    expect((await runWork(job, dir, 'k', () => {}, new Date('2026-12-06T23:30:00Z'))).result).toBe('done')
+    expect(calls[0].slice(0, 7)).toEqual(['deliver', '--to', 'specialist:rev', '--conversation', 'clock:k', '--session-name', 'review-w49-dan'])
+    // In Dubai that instant is Monday: week 50.
+    expect((await runWork({ ...job, timezone: 'Asia/Dubai' }, dir, 'k2', () => {}, new Date('2026-12-06T23:30:00Z'))).result).toBe('done')
+    expect(calls[1].slice(5, 7)).toEqual(['--session-name', 'review-w50-dan'])
+    // A shared specialist's target carries none, so no flag is sent.
+    await runWork({ ...toJob(), target: { to: 'rev', sessionName: 'x-{isoweek}' } }, dir, 'k3')
+    expect(calls[2]).not.toContain('--session-name')
+  })
+
   test('a schedule to a per-conversation specialist opens its own conversation, keyed like the run', async () => {
     checkResult = { code: 0, out: 'week 45\n', err: '' }
     const job = { ...toJob(), target: { to: 'rev', conversation: true as const } }

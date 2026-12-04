@@ -296,15 +296,42 @@ export function bindSpecialistPointers(): void {
 }
 
 /**
- * The per-conversation specialist a session named `<id>_<conversation>` belongs to, by its current id (a rename through
- * `renamed_from` followed). No specialist name holds `_`, so the part before the first one is the id.
+ * Whose conversation a session is the own session of: the per-conversation specialist, by its current id (a rename through
+ * `renamed_from` followed), and the conversation's id. Read from the record (`conversation`), so the session's name may be
+ * anything. A record written before that was kept is read from its name, `<id>_<conversation>`: no specialist name holds `_`,
+ * so the part before the first one is the id; the conversation's id cannot be read back from the name, so `id` is absent.
+ * Undefined for any other session, and for one whose specialist is no longer declared per-conversation.
  */
-export function conversationSpecialistOf(tmuxName: string | undefined): string | undefined {
+export function conversationOf(s: Partial<Pick<SessionInfo, 'tmuxName' | 'conversation'>> | undefined, h: HydraConfig = currentHydraConfig()): { specialist: string; id?: string } | undefined {
+  const born = s?.conversation?.specialist ?? bornByName(s?.tmuxName)
+  const d = born === undefined ? undefined : declaredSpecialist(h, born)
+  if (d?.sessions !== 'per-conversation') return undefined
+  return { specialist: d.id, ...(s?.conversation && { id: s.conversation.id }) }
+}
+/**
+ * A conversation's own session's default name: `<specialist>_<conversation>`, lowercased (`crm` + `slack:C0X:17.01` → `crm_c0x-17-01`).
+ * The `_` is a character no specialist name (nor a schedule's session_name) may hold, so no such name is ever a specialist's. Whose
+ * conversation a session is lives on its record (`conversation`); this name is how a record from before that was kept is read.
+ */
+export function conversationSessionName(specialist: string, conversation: string): string {
+  return `${specialist}_${conversation.replace(/^slack:/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
+}
+
+/**
+ * Whether `s` is `to`'s own session of `conversation`: by its record (`conversation`, born under `to` or an id `to` was renamed
+ * from), else, for a record written before that was kept, by its name `<id>_<conversation>` under the current id or an old one.
+ * The one test of it: delivery, max_sessions, boot recovery and the Slack ownership rule all ask here.
+ */
+export function isOwnSessionOf(s: Partial<Pick<SessionInfo, 'tmuxName' | 'conversation'>> | undefined, to: string, conversation: string, h: HydraConfig = currentHydraConfig()): boolean {
+  if (!s) return false
+  const ids = [to, ...(h.specialists[to]?.renamedFrom ?? [])]
+  if (s.conversation) return s.conversation.id === conversation && ids.includes(s.conversation.specialist)
+  return !!s.tmuxName && ids.some(id => s.tmuxName === conversationSessionName(id, conversation))
+}
+
+const bornByName = (tmuxName: string | undefined): string | undefined => {
   const i = tmuxName?.indexOf('_') ?? -1
-  if (!tmuxName || i <= 0) return undefined
-  const id = tmuxName.slice(0, i)
-  const s = declaredSpecialist(currentHydraConfig(), id)
-  return s?.sessions === 'per-conversation' ? s.id : undefined
+  return tmuxName && i > 0 ? tmuxName.slice(0, i) : undefined
 }
 
 /** A declared specialist's `emoji`, by its id or by an id it was renamed from (a session records the id it was born under); undefined when it has none or is not declared. */
@@ -315,11 +342,11 @@ export function specialistEmoji(id: string | undefined, h: HydraConfig = current
 
 /**
  * The specialist this session acts for: it sits in the specialist's thread, or it is one of a per-conversation
- * specialist's conversation sessions (named `<id>_…`). A conversation session answers only its own conversation
+ * specialist's conversation sessions (conversationOf). A conversation session answers only its own conversation
  * (replyInConversation checks that), but it may post to its specialist's home_place and bind and unbind for it.
  */
-export function specialistOf(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName'>> | undefined, h: HydraConfig = currentHydraConfig()): string | undefined {
-  const own = conversationSpecialistOf(caller?.tmuxName)
+export function specialistOf(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'conversation'>> | undefined, h: HydraConfig = currentHydraConfig()): string | undefined {
+  const own = conversationOf(caller, h)?.specialist
   if (own) return own
   if (!caller?.threadId) return undefined
   return Object.keys(h.specialists).find(id => getSpecialist(id)?.threadId === caller.threadId)
@@ -336,7 +363,7 @@ export function actsFor(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName
 }
 
 /** The specialists a session's specialist may send to (its `sends_to`, read from the live hydra.toml config); none for a session that fills no specialist. */
-export function sendsToOf(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName'>> | undefined, h: HydraConfig = currentHydraConfig()): readonly string[] {
+export function sendsToOf(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'conversation'>> | undefined, h: HydraConfig = currentHydraConfig()): readonly string[] {
   const id = specialistOf(caller, h)
   return (id !== undefined && h.specialists[id]?.sendsTo) || []
 }
@@ -345,6 +372,6 @@ export function sendsToOf(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxNa
  * Where a session's Slack conversations are bound: the specialist it acts for, else its own thread (not a protocol
  * guest's: it sits in another's). The one notion behind the conversation tools, bind, unbind, list and reply.
  */
-export function boundAs(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'sessionType'>> | undefined, h: HydraConfig = currentHydraConfig()): string | undefined {
+export function boundAs(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'conversation' | 'sessionType'>> | undefined, h: HydraConfig = currentHydraConfig()): string | undefined {
   return specialistOf(caller, h) ?? (caller?.threadId && isSessionThread(caller.threadId) && caller.sessionType !== 'thread_guest' ? caller.threadId : undefined)
 }

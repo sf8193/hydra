@@ -7,7 +7,7 @@
  * carries the message. Healing a dead session is the specialist's rule (specialist-deliver.ts) or, for a thread
  * id, an explicit `revive`.
  */
-import { registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
+import { registry, threadRegistry, type SessionConversation, type SessionInfo } from '../sessions/registry.js'
 import { transport, deliverToAdapter } from '../sessions/bridge-transport.js'
 import { gateway } from '../infra/config.js'
 import { occupancy } from '../sessions/session-reachability.js'
@@ -15,13 +15,16 @@ import { deliverable, occupied, ORPHAN_GRACE_MS, bridgeWaitMs } from '../session
 import type { BlockingState, DeliveryResult } from '../engines/engine-adapter.js'
 import { checkIdempotency, clearIdempotency, registerIdempotency, DELIVER_IDEMPOTENCY_TTL_MS } from '../infra/idempotency.js'
 import { DELIVER_MAX_MESSAGE_BYTES, parseIdleTtl } from '../shared/constants.js'
-import { getSpecialist, specialistForThread, withTargetLock, type Specialist } from '../sessions/specialists.js'
+import { conversationOf, conversationSessionName, getSpecialist, isOwnSessionOf, listSpecialists, specialistForThread, withTargetLock, type Specialist } from '../sessions/specialists.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { conversationRecipe, ensureSpecialist, SpecialistError } from './specialist-deliver.js'
+import { lastOwnSession } from './revive-identity.js'
 import { aboutToRevive, currentRecoveryDeps, reviveThreadForDelivery } from './recovery.js'
 import { noteHeard } from './recover-idle.js'
 import { readTarget, spelledTo, TARGET_FORMS, type TargetValue } from '../shared/target-kind.js'
 import { STUCK_PREFIX } from '../shared/exit-codes.js'
+import { SESSION_NAMES } from '../shared/session-catalog.js'
+import { sessionNameForms } from '../shared/session-name.js'
 
 export type Recipe = { channel: string; kickoff?: string; kickoffFile?: string; model?: string; idle?: string }
 export type Target =
@@ -29,9 +32,10 @@ export type Target =
   | { spawn: Recipe }
   /**
    * `sessions = "per-conversation"`: the conversation's own session, made from the specialist's recipe and never stored,
-   * at most hydra.toml's `max_sessions` at once (past that: exit 5 with `wait`).
+   * at most hydra.toml's `max_sessions` at once (past that: exit 5 with `wait`). `wantedName`: the name it opens under when it
+   * has none yet (a schedule's rendered session_name), else `<specialist>_<conversation>`.
    */
-  | { perConversation: string; conversation: string }
+  | { perConversation: string; conversation: string; wantedName?: string }
 /**
  * A delivery's result at the target level, one shape from here to every reader: the Slack connector and the PR watch read
  * it unchanged, and `hydra deliver` sends it as its reply's `exitCode` and `error`, with a refusal's flags in `data` as they
@@ -65,14 +69,7 @@ export function resolveTo(to: string): TargetValue | { kind: 'unknown'; reason: 
   return r.ok ? r.ref : { kind: 'unknown', reason: r.error ?? `no such specialist: ${r.undeclared}`, malformed: r.error !== undefined }
 }
 
-/**
- * A conversation's own session: `<specialist>_<conversation>`, lowercased (`crm` + `slack:C0X:17.01` → `crm_c0x-17-01`).
- * The `_` is a character no specialist name may hold, so no such name is ever a specialist's, and every one of a
- * specialist's conversation sessions starts with `<specialist>_`.
- */
-export function conversationSessionName(specialist: string, conversation: string): string {
-  return `${specialist}_${conversation.replace(/^slack:/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
-}
+export { conversationSessionName }
 
 function parseRecipe(raw: unknown, where: string): Recipe {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`${where}: a recipe is a table: { channel, kickoff | kickoffFile, model, idle }`)
@@ -204,7 +201,7 @@ async function route(t: Target, text: string, opts: DeliverOpts): Promise<Delive
     const info = await spawnFresh(t.spawn, opts.initiator)
     return land(info, text, { ...opts, queue: true }, true)
   }
-  if ('perConversation' in t) return toConversation(t.perConversation, t.conversation, text, opts)
+  if ('perConversation' in t) return toConversation(t.perConversation, t.conversation, text, opts, t.wantedName)
 
   const to = resolveTo(t.to)
   switch (to.kind) {
@@ -251,16 +248,12 @@ function toMain(text: string, opts: DeliverOpts): DeliverOutcome {
   return { ok: true, status: connected ? 'delivered' : 'queued', sessionId: 'main', sessionName: 'main', threadId: '', revived: false }
 }
 
-/** A live session under this name, the live one first: a dead predecessor's record may still be listed before it. */
-const liveNamed = (name: string): SessionInfo | undefined => [...registry.values()].find(i => i.tmuxName === name && occupied(occupancy(i)))
+/** The conversation's own session that runs now. A dead predecessor's record may still be listed, so only a live one counts. */
+const liveOwnSession = (to: string, conversation: string): SessionInfo | undefined =>
+  [...registry.values()].find(i => isOwnSessionOf(i, to, conversation) && occupied(occupancy(i)))
 
-/** The names a conversation's session may run under: the specialist's current id, then its old ones (`renamed_from`). */
-function conversationNames(to: string, conversation: string): string[] {
-  return [to, ...(currentHydraConfig().specialists[to]?.renamedFrom ?? [])].map(id => conversationSessionName(id, conversation))
-}
-
-/** Whether this conversation's own session is running now (under the current id or an old one). */
-export const conversationSessionRunning = (to: string, conversation: string): boolean => conversationNames(to, conversation).some(n => !!liveNamed(n))
+/** Whether this conversation's own session is running now. */
+export const conversationSessionRunning = (to: string, conversation: string): boolean => !!liveOwnSession(to, conversation)
 
 /** A conversation's running session gets the message, as a specialist's would: queued, unless it is orphaned (exit 4). */
 function landRunning(info: SessionInfo, text: string, opts: DeliverOpts): Promise<DeliverOutcome> | DeliverOutcome {
@@ -270,18 +263,19 @@ function landRunning(info: SessionInfo, text: string, opts: DeliverOpts): Promis
 /** How many more conversation sessions `to` may start now: `max_sessions` less those it counts. Infinity without a max_sessions. */
 export function placesFree(to: string): number {
   const s = currentHydraConfig().specialists[to]
-  return s ? Math.max(0, s.maxSessions - placesTaken(to, s.renamedFrom)) : Infinity
+  return s ? Math.max(0, s.maxSessions - placesTaken(to)) : Infinity
 }
 
 /**
- * The conversation sessions counted against `to`'s `max_sessions`, by name (`<id>_…`, an old id's through `renamed_from`): those
- * running, the cold spawns already decided, and those boot recovery is about to revive. `except` is the asking conversation's own.
+ * The conversation sessions counted against `to`'s `max_sessions`, by whose they are (conversationOf, an old id's through
+ * `renamed_from`): those running, the cold spawns already decided, and those boot recovery is about to revive. `except` is the
+ * asking conversation's own session's name.
  */
-function placesTaken(to: string, renamedFrom: readonly string[], except?: string): number {
-  const prefixes = [to, ...renamedFrom].map(id => `${id}_`)
-  const ours = (name: string) => prefixes.some(p => name.startsWith(p))
-  const live = new Set([...registry.values()].filter(i => ours(i.tmuxName) && occupied(occupancy(i))).map(i => i.tmuxName))
-  const pending = new Set([...(reserved.get(to)?.keys() ?? []), ...[...aboutToRevive()].filter(ours)].filter(n => n !== except && !live.has(n)))
+function placesTaken(to: string, except?: string): number {
+  const ours = (s: Pick<SessionInfo, 'tmuxName' | 'conversation'>) => conversationOf(s)?.specialist === to
+  const live = new Set([...registry.values()].filter(i => ours(i) && occupied(occupancy(i))).map(i => i.tmuxName))
+  const reviving = [...aboutToRevive().values()].filter(ours).map(i => i.tmuxName)
+  const pending = new Set([...(reserved.get(to)?.keys() ?? []), ...reviving].filter(n => n !== except && !live.has(n)))
   return live.size + pending.size
 }
 
@@ -295,44 +289,65 @@ const reserve = (to: string, name: string, by: 1 | -1) => {
 }
 
 /**
+ * The name a conversation's session starts under: the one it last ran under (lastOwnSession), so a revive finds its thread; else
+ * `wanted` (a schedule's session_name), or its first form no one holds; else `<specialist>_<conversation>`. Held: a session's
+ * record, live or dead, with what the registry holds besides (tmux, worktree branches, Codex homes); a specialist's id; a catalog
+ * name; or one another conversation has just decided on. A name only in an ended session's history is free again: the thread is
+ * found by the conversation, never by the name, so last year's review-w49 is not this year's.
+ */
+function nameFor(to: string, conversation: string, wanted: string | undefined): string {
+  const last = lastOwnSession({ specialist: to, id: conversation })
+  if (last) return last.name
+  if (!wanted) return conversationSessionName(to, conversation)
+  const specialists = new Set([...listSpecialists().map(([id]) => id), ...Object.values(currentHydraConfig().specialists).flatMap(s => [s.id, ...s.renamedFrom])])
+  const deciding = new Set([...reserved.values()].flatMap(r => [...r.keys()]))
+  const records = registry.usedNames()
+  const held = (n: string) => records.has(n) || specialists.has(n) || SESSION_NAMES.includes(n) || deciding.has(n)
+  const free = sessionNameForms(wanted).find(n => !held(n))
+  if (!free) throw new SpecialistError(`session name ${wanted} is held, and so are ${wanted}-2 to ${wanted}-99, by sessions that are running or recorded: wait for some to end, or change the schedule's session_name`, 3)
+  return free
+}
+
+/**
  * A conversation's own session of a per-conversation specialist, healed by the rule under its own name: the specialist's
  * recipe (kickoff, model, channel or its thread's channel, its idle else hydra.toml's), a fresh thread, never stored.
  * At most `max_sessions` run at once, counted by placesTaken. Only that decision takes the specialist's lock: a conversation
  * whose session runs goes straight to it, and the spawn and the landing happen outside, so one slow start holds up no one else.
+ * `wantedName`: the name a new one opens under (nameFor).
  */
-async function toConversation(to: string, conversation: string, text: string, opts: DeliverOpts): Promise<DeliverOutcome> {
+async function toConversation(to: string, conversation: string, text: string, opts: DeliverOpts, wantedName?: string): Promise<DeliverOutcome> {
   const recipe = await conversationRecipe(to)
   if (!recipe) return { ok: false, exit: 8, reason: `no such specialist: ${to}` }
   const s = currentHydraConfig().specialists[to]
-  const names = conversationNames(to, conversation)
   // Running already: straight to that very session (a name lookup could find a dead predecessor's record first).
-  const live = names.map(liveNamed).find(Boolean)
+  const live = liveOwnSession(to, conversation)
   if (live) return landRunning(live, text, opts)
 
   const decided = await withTargetLock(`max:${to}`, async (): Promise<{ name: string } | { live: SessionInfo } | DeliverOutcome> => {
-    const now = names.map(liveNamed).find(Boolean)
+    const now = liveOwnSession(to, conversation)
     if (now) return { live: now }
+    const name = nameFor(to, conversation, wantedName)
     if (s) {
-      const n = placesTaken(to, s.renamedFrom, names[0])
+      const n = placesTaken(to, name)
       if (n >= s.maxSessions) {
         return { ok: false, exit: 5, wait: true, reason: `${to} already runs ${n} conversation session${n === 1 ? '' : 's'} (max_sessions ${s.maxSessions}); ${conversation} waits for one to end${s.idleMs ? '' : ', and none ends on its own: give the specialist an idle'}` }
       }
     }
-    reserve(to, names[0], 1)
-    return { name: names[0] }
+    reserve(to, name, 1)
+    return { name }
   })
   if ('ok' in decided) return decided
   if ('live' in decided) return landRunning(decided.live, text, opts)
   try {
-    return await toSpecialist(decided.name, text, opts, recipe)
+    return await toSpecialist(decided.name, text, opts, recipe, { specialist: to, id: conversation })
   } finally {
     reserve(to, decided.name, -1)
   }
 }
 
 /** A specialist always queues: whoever is home (or is filled now, by the rule) gets it once its bridge is up. */
-async function toSpecialist(name: string, text: string, opts: DeliverOpts, unstored?: Specialist): Promise<DeliverOutcome> {
-  const { info, spawned } = await ensureSpecialist(name, opts.initiator, unstored)
+async function toSpecialist(name: string, text: string, opts: DeliverOpts, unstored?: Specialist, conversation?: SessionConversation): Promise<DeliverOutcome> {
+  const { info, spawned } = await ensureSpecialist(name, opts.initiator, unstored, conversation)
   return land(info, text, { ...opts, queue: true }, spawned, name)
 }
 

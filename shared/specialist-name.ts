@@ -15,11 +15,14 @@ export const isSessionThread = (id: string): boolean => THREAD_ID_RE.test(id)
 /** What a thread id looks like, for error texts. */
 export const THREAD_ID_FORMS = 'digits (Discord) or <channel>:<ts> (Slack gateway)'
 
+/** Names hydra reads as an address, never as a session or a specialist: `to = "main"`, send_to_thread's target `"parent"`. */
+export const RESERVED_ADDRESSES: readonly string[] = ['main', 'parent']
+
 /** Why a name can't be a specialist's, or undefined. It needs a letter: an all-digit `to` is a thread id. */
 export function invalidSpecialistName(name: string, sessionNames: readonly string[]): string | undefined {
   if (!SPECIALIST_NAME_RE.test(name)) return 'specialist name must be lowercase letters, digits and dashes'
   if (!/[a-z]/.test(name)) return `specialist name "${name}" needs a letter: an all-digit name reads as a thread id`
   if (sessionNames.includes(name)) return `"${name}" is a default session name; a specialist needs its own name`
-  if (name === 'main' || name === 'parent') return `"${name}" is a reserved address (to = "main", send_to_thread target "parent")`
+  if (RESERVED_ADDRESSES.includes(name)) return `"${name}" is a reserved address (to = "main", send_to_thread target "parent")`
   return undefined
 }

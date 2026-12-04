@@ -21,6 +21,7 @@ import { cliSchedules, schedulesAreSource } from '../infra/schedule-source.js'
 import { latestSlot, nextSlot } from '../shared/cron-local.js'
 import { readTarget, spelledTo } from '../shared/target-kind.js'
 import { EX_TEMPFAIL, deliverWord } from '../shared/exit-codes.js'
+import { renderSessionName } from '../shared/session-name.js'
 import { ACTION_TIMEOUT_MS, ATTEMPT_DEADLINE_MS, runWaitMs, CHECK_TIMEOUT_MS, STALE_TICK_MS, backoffUntil, jobInitiator, jobsDir, jobsToml, owedSlot, parseJobsConfig, attemptEnv, awakeTimeout, isSpawn, jobFromWire, targetLabel, parseEnvFile, tccFolder, externalFile, logFile, runnerLabel, resultFile, resultsDir, type AttemptArgs, type AttemptResult, type ExternalResult, type Job, type Outcome, type Recipe } from '../shared/jobs.js'
 import { externalResults, readDaemonState, readJobState, writeAtomic } from '../infra/job-files.js'
 import { lstartOf } from '../infra/processes.js'
@@ -90,9 +91,9 @@ export type Work = Outcome
  * crash is deduplicated; the minute for a manual one, so it is never swallowed by the slot's key.
  * `onActionSent` fires as soon as the action has landed, so a cancel after that point reports done.
  */
-export async function runWork(job: Job, stateDir: string, key: string, onActionSent: (w: Work) => void = () => {}): Promise<Work> {
+export async function runWork(job: Job, stateDir: string, key: string, onActionSent: (w: Work) => void = () => {}, at: Date = jobsIO.now()): Promise<Work> {
   const c = await runCheck(job)
-  return 'outcome' in c ? c.outcome : runAction(job, stateDir, key, c.output, onActionSent)
+  return 'outcome' in c ? c.outcome : runAction(job, stateDir, key, c.output, onActionSent, at)
 }
 
 /** The check alone: its output, or the outcome that ends the work here (failed, nothing to do, deferred). */
@@ -137,7 +138,7 @@ export function keyTtl(schedule: string, now: Date, zone?: string): string {
 }
 
 /** The action for a check's output: none records it; spawn and main send the prompt with it. */
-export async function runAction(job: Job, stateDir: string, key: string, output: string, onActionSent: (w: Work) => void = () => {}): Promise<Work> {
+export async function runAction(job: Job, stateDir: string, key: string, output: string, onActionSent: (w: Work) => void = () => {}, at: Date = jobsIO.now()): Promise<Work> {
   const initiator = jobInitiator(job.name)
   const target = job.target
   if (!target) return { result: 'done', note: output.slice(0, 300) }
@@ -170,8 +171,10 @@ export async function runAction(job: Job, stateDir: string, key: string, output:
     ? ['spawn', '--initiator', initiator, '--idempotency-key', key, ...spawnFlags(target.spawn), '--', message]
     // --queue for main only: a specialist and a revive queue anyway, and a plain thread's orphaned session must
     // answer 4, not take a message nobody will read until someone resumes it.
-    // A per-conversation specialist: each run is its own conversation (a fresh session in a new thread), keyed like the run.
-    : ['deliver', '--to', spelledTo(target.to), ...(target.conversation ? ['--conversation', `clock:${key}`] : []), ...(target.revive ? ['--revive'] : []),
+    // A per-conversation specialist: each run is its own conversation (a fresh session in a new thread), keyed like the run,
+    // and named by the schedule's session_name at the run's slot, in its zone.
+    : ['deliver', '--to', spelledTo(target.to), ...(target.conversation ? ['--conversation', `clock:${key}`] : []),
+      ...(target.conversation && target.sessionName ? ['--session-name', renderSessionName(target.sessionName, at, job.timezone)] : []), ...(target.revive ? ['--revive'] : []),
       ...(target.to === 'main' ? ['--queue'] : []), '--initiator', initiator,
       '--idempotency-key', key, '--idempotency-ttl', keyTtl(job.schedule, jobsIO.now(), job.timezone), '--message', message]
   // The dispatching daemon, by its state dir: a scratch or worktree daemon's jobs never reach the live one.
@@ -244,19 +247,21 @@ export async function jobsAttempt(o: AttemptArgs): Promise<AttemptResult | null>
   const key = o.manual ? `jobs-${o.name}-${started.toISOString().slice(0, 16)}` : `jobs-${o.name}-${o.slotAt ?? o.slot}`
   // The done result is written the moment the action lands: a cancel or a crash after that can't turn it into a rerun.
   const landed = (l: Work) => { actionSent = true; write(l.result, l.note, l.servedBy) }
-  const w = o.external ? await deliverExternal(job, o, key, landed) : await runWork(job, o.stateDir, key, landed)
+  // The instant the run stands for: its slot's (a retry renders the same session_name), or now for a manual run.
+  const at = !o.manual && o.slotAt ? new Date(o.slotAt) : started
+  const w = o.external ? await deliverExternal(job, o, key, landed, at) : await runWork(job, o.stateDir, key, landed, at)
   write(w.result, w.note, w.servedBy)
   attemptIO.killOwnGroup()
   return written
 }
 
 /** A launchd run's result, delivered: the action alone, with the output the check left. */
-async function deliverExternal(job: Job, o: AttemptArgs, key: string, landed: (w: Work) => void): Promise<Work> {
+async function deliverExternal(job: Job, o: AttemptArgs, key: string, landed: (w: Work) => void, at: Date): Promise<Work> {
   let res: ExternalResult
   try { res = JSON.parse(readFileSync(externalFile(o.stateDir, o.name, o.slotAt!), 'utf8')) } catch (err) {
     return { result: 'failed', note: `the launchd result for ${o.slot} is gone (${err instanceof Error ? err.message : err})` }
   }
-  return runAction(job, o.stateDir, key, res.output ?? '', landed)
+  return runAction(job, o.stateDir, key, res.output ?? '', landed, at)
 }
 
 // ---------------------------------------------------------------------------

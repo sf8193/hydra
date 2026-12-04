@@ -1,13 +1,13 @@
 import { registry, repointChildren, threadRegistry } from '../sessions/registry.js'
-import type { SessionInfo } from '../sessions/registry.js'
+import type { SessionConversation, SessionInfo } from '../sessions/registry.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { backoffRefusal, reviveDeps, reviveThread, threadStub } from './recovery.js'
-import { contestedReason, lastThreadOf } from './revive-identity.js'
+import { contestedReason, lastOwnSession, lastThreadOf } from './revive-identity.js'
 import { backoffClock, getBackoff } from '../infra/recovery-backoff.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
 import { pushToolSurface } from '../sessions/tool-surface.js'
-import { actsFor, conversationSpecialistOf, getSpecialist, setSpecialistThread, readKickoff, declaredInToml, specialistOf, declaredEngineOf, withTargetLock, type Specialist } from '../sessions/specialists.js'
+import { actsFor, conversationOf, getSpecialist, setSpecialistThread, readKickoff, declaredInToml, specialistOf, declaredEngineOf, withTargetLock, type Specialist } from '../sessions/specialists.js'
 import { safeSend } from '../infra/util.js'
 import { parseIdleTtl } from '../shared/constants.js'
 import { endForFreshStart } from './session-lifecycle.js'
@@ -51,9 +51,9 @@ export async function spawnSpecialist(name: string, initiator: string): Promise<
  * The kickoff is the respawn tier's prompt only, and a conversation born under another kickoff skips the resume and fork tiers
  * (reviveThread). Runs under the specialist's lock, which `set` and `rm` take too,
  * so the record read here is the one the new thread is written to. An unstored specialist (a conversation's own session)
- * is never written.
+ * is never written; `conversation` names whose session it is, and goes on its record.
  */
-async function fill(name: string, specialist: Specialist, initiator: string | undefined, opts: { ignoreBackoff?: boolean; unstored?: boolean; key?: string } = {}): Promise<{ info: SessionInfo; url: string }> {
+async function fill(name: string, specialist: Specialist, initiator: string | undefined, opts: { ignoreBackoff?: boolean; unstored?: boolean; key?: string; conversation?: SessionConversation } = {}): Promise<{ info: SessionInfo; url: string }> {
   const key = opts.key ?? name
   if (!opts.ignoreBackoff) {
     const refusal = backoffRefusal(key)
@@ -78,8 +78,10 @@ async function fill(name: string, specialist: Specialist, initiator: string | un
     name, model: specialist.model, declaredEngine: declaredEngineOf(specialist), ...(specialist.workdir && { cwd: specialist.workdir }),
     // A quiet session ends: nudged, then reaped once it has been idle this long (idle-limit.ts). Applied by reviveThread, on every tier.
     ...(idle && { idleMs: idle }),
-    // Whose account the session runs under comes from this id (a conversation's own session is named `<id>_…`).
-    specialist: conversationSpecialistOf(name) ?? name,
+    // Whose account the session runs under comes from this id: a conversation's own session names its specialist (a session
+    // it replaces from before that was kept, by its `<id>_…` name).
+    specialist: opts.conversation?.specialist ?? conversationOf({ tmuxName: name })?.specialist ?? name,
+    ...(opts.conversation && { conversation: opts.conversation }),
     initiator: initiator ?? `specialist:${name}`, trigger: `specialist:${name}`,
     backoffKey: key, ignoreBackoff: opts.ignoreBackoff,
   })
@@ -112,20 +114,21 @@ async function fill(name: string, specialist: Specialist, initiator: string | un
 export class NotReplaced extends SpecialistError {}
 
 export async function killAndRespawn(info: SessionInfo): Promise<SessionInfo> {
-  const conversationOf = conversationSpecialistOf(info.tmuxName)
-  const id = conversationOf ?? info.policy?.specialist ?? specialistOf(info)
+  const own = conversationOf(info)?.specialist
+  const id = own ?? info.policy?.specialist ?? specialistOf(info)
   const declared = id !== undefined ? declaredSpecialist(currentHydraConfig(), id) : undefined
   if (!declared) throw new NotReplaced(`${info.tmuxName} fills no declared specialist, so it has no kickoff to restart fresh from`, 8)
   // A conversation's own session keeps its own name, and is keyed by its thread, as ensureSpecialist keys it.
-  const name = conversationOf ? info.tmuxName : declared.id
-  const recipe = conversationOf ? await conversationRecipe(declared.id) : undefined
-  const key = conversationOf ? info.threadId : name
+  const name = own ? info.tmuxName : declared.id
+  const recipe = own ? await conversationRecipe(declared.id) : undefined
+  const key = own ? info.threadId : name
+  const conversation = own && info.conversation ? { specialist: declared.id, id: info.conversation.id } : undefined
   return withTargetLock(key, async () => {
     if (registry.get(info.sessionId) !== info) throw new NotReplaced(`${info.tmuxName} is already being replaced (or gone)`, 5)
     const specialist = recipe ? { ...recipe, threadId: info.threadId } : getSpecialist(name)
     if (!specialist) throw new NotReplaced(`no such specialist: ${name}`, 8)
     if (!await endForFreshStart(info)) throw new NotReplaced(`${info.tmuxName} has no history entry in its thread to mark as restarted fresh, so it was left running`)
-    const { info: next } = await fill(name, specialist, `specialist:${declared.id}`, { ignoreBackoff: true, unstored: !!recipe, key })
+    const { info: next } = await fill(name, specialist, `specialist:${declared.id}`, { ignoreBackoff: true, unstored: !!recipe, key, ...(conversation && { conversation }) })
     repointChildren(info, next.sessionId)
     return next
   })
@@ -134,30 +137,31 @@ export async function killAndRespawn(info: SessionInfo): Promise<SessionInfo> {
 /**
  * Make sure the specialist has a live session now, under its lock: a live occupant is returned untouched
  * (`spawned: false`); a vacant specialist is filled once, however many callers arrive together. `unstored` is a
- * specialist that exists only as a recipe (a conversation's own session); it is never written to specialists.json.
+ * specialist that exists only as a recipe (a conversation's own session, `conversation` naming whose); it is never written to specialists.json.
  */
-export async function ensureSpecialist(name: string, initiator?: string, unstored?: Specialist): Promise<{ info: SessionInfo; spawned: boolean }> {
+export async function ensureSpecialist(name: string, initiator?: string, unstored?: Specialist, conversation?: SessionConversation): Promise<{ info: SessionInfo; spawned: boolean }> {
   if (!unstored && !getSpecialist(name)) throw new SpecialistError(`no such specialist: ${name}`, 8)
   // An unstored specialist has no record to name its lock, so once it has a thread it is keyed by that thread: the
-  // same lock and back-off a resume or handoff typed there takes.
-  const lastThread = unstored ? lastThreadOf(name) : undefined
+  // same lock and back-off a resume or handoff typed there takes. A conversation's session's thread is found by the conversation.
+  const threadOf = () => conversation ? lastOwnSession(conversation)?.threadId : lastThreadOf(name)
+  const lastThread = unstored ? threadOf() : undefined
   const key = lastThread ?? name
   return withTargetLock(key, async () => {
     // Read inside the lock: an earlier caller may have moved the specialist to a fresh thread while this one waited.
-    const specialist = unstored ? { ...unstored, threadId: lastThreadOf(name) ?? unstored.threadId } : getSpecialist(name)
+    const specialist = unstored ? { ...unstored, threadId: threadOf() ?? unstored.threadId } : getSpecialist(name)
     if (!specialist) throw new SpecialistError(`no such specialist: ${name}`, 8)
     const live = liveOccupant(specialist.threadId)
     if (live) {
       // Whoever is home must act for this specialist: one that acts for another (its thread was pointed here while it ran, or it was
       // revived here before that was refused) would answer this specialist's messages with the other's access.
-      const own = conversationSpecialistOf(name) ?? name
+      const own = conversation?.specialist ?? conversationOf({ tmuxName: name })?.specialist ?? name
       const actual = actsFor(live)
       if (actual !== undefined && actual !== own) {
         throw new SpecialistError(`specialist "${name}": ${contestedReason({ session: live.tmuxName, own: actual, thread: own }, `nothing was delivered to it for ${own}`)}`, 3)
       }
       return { info: live, spawned: false }
     }
-    const { info } = await fill(name, specialist, initiator, { unstored: !!unstored, key })
+    const { info } = await fill(name, specialist, initiator, { unstored: !!unstored, key, ...(conversation && { conversation }) })
     return { info, spawned: true }
   })
 }

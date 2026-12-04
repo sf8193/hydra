@@ -260,6 +260,29 @@ addresses = ["github:alice"]
     ])
   })
 
+  test('session_name: names a per-conversation specialist\'s run session; anywhere else, or malformed, it is refused with the fix', () => {
+    const SPEC = `${BASE}\n[specialists.desk]\nworkdir = "~/agents/desk"\nkickoff = "k"\nsessions = "per-conversation"\nidle = "1d"\n[specialists.ops]\nworkdir = "~/agents/ops"\nkickoff = "k"\n`
+    const { config } = ok(`${SPEC}\n[schedules.review]\ncron = "0 19 * * FRI"\ntarget = "specialist:desk"\nmessage = "Review."\nsession_name = "review-{isoweek}"\n`)
+    expect(config.schedules.review).toMatchObject({ target: 'desk', sessionName: 'review-{isoweek}' })
+    expect(errorsOf(`${SPEC}
+[schedules.a]\ncron = "@daily"\ntarget = "specialist:ops"\nmessage = "m"\nsession_name = "a-{isoweek}"
+[schedules.b]\ncron = "@daily"\ntarget = "main"\nmessage = "m"\nsession_name = "b-{isoweek}"
+[schedules.c]\ncron = "@daily"\nmessage = "m"\nspawn = { idle = "5m" }\nsession_name = "c-{isoweek}"
+[schedules.d]\ncron = "@daily"\ncheck = "d.sh"\nsession_name = "d-{isoweek}"
+[schedules.e]\ncron = "@daily"\ntarget = "specialist:desk"\nmessage = "m"\nsession_name = "e-{week}"
+[schedules.f]\ncron = "@daily"\ntarget = "specialist:desk"\nmessage = "m"\nsession_name = "Review_{isoweek}"
+[schedules.g]\ncron = "@daily"\ntarget = "specialist:desk"\nmessage = "m"\nsession_name = "a-very-long-weekly-review-{isoweek}"
+`)).toEqual([
+      'schedules.a.session_name: names the session a run opens, and only a specialist with sessions = "per-conversation" opens one per run; ops has sessions = "shared": remove session_name, or target a per-conversation specialist',
+      'schedules.b.session_name: names the session a run opens, and only a specialist with sessions = "per-conversation" opens one per run; main is one session: remove session_name, or target a per-conversation specialist',
+      'schedules.c.session_name: names the session a run opens, and a spawn run\'s session is named from the catalog: remove session_name, or target a per-conversation specialist',
+      'schedules.d.session_name: names the session a run opens, and a sensor opens none: remove session_name, or target a per-conversation specialist',
+      'schedules.e.session_name: unknown placeholder {week} (known: {isoweek}): write it like "review-{isoweek}"',
+      'schedules.f.session_name: "Review_{isoweek}" must start with a lowercase letter and hold only lowercase letters, digits, single dashes between them, and {isoweek}: write it like "review-{isoweek}"',
+      'schedules.g.session_name: "a-very-long-weekly-review-{isoweek}" renders up to 29 characters; at most 21, so with a collision\'s "-2" … "-99" it stays within 24: write it like "review-{isoweek}"',
+    ])
+  })
+
   test('needs and alert_after: a daemon schedule\'s, refused on launchd', () => {
     const { config } = ok(`${BASE}\n[schedules.pull]\ncron = "23 * * * *"\ncheck = "pull.sh"\nrunner = "daemon"\nneeds = ["internet", "internet"]\nalert_after = "2d"\n`)
     expect(config.schedules.pull).toEqual({ id: 'pull', cron: '23 * * * *', message: '', check: 'pull.sh', runner: 'daemon', needs: ['internet'], alertAfterMs: 2 * 86_400_000 })

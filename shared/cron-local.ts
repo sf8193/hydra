@@ -124,6 +124,9 @@ function wallKey(t: number, zone?: string): number {
   return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds())
 }
 
+/** A Date whose UTC fields are `at`'s wall-clock time in `zone` (the host's when absent): read it with getUTC*. */
+export const wallClock = (at: Date, zone?: string): Date => new Date(wallKey(at.getTime(), zone))
+
 function offsetAt(t: number, zone?: string): number { // wall = utc + offset
   if (!zone) return -new Date(t).getTimezoneOffset() * MIN
   const p: Record<string, number> = {}

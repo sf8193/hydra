@@ -55,6 +55,8 @@ export type CLIDeliverParams = {
   /** A target (`main`, `specialist:<name>`, `thread:<id>`), or a Slack conversation (`slack:[<app>:]<channel>:<thread root ts>`): a keyed post into that thread. */
   to?: string
   conversation?: string
+  /** With `conversation`: the name its own session opens under when it has none yet (a schedule's rendered `session_name`). */
+  sessionName?: string
   thread?: string
   session?: string
   specialist?: string
@@ -250,6 +252,7 @@ const COMMAND_SPECS: CommandSpecs = {
   deliver: {
     to: 'string',
     conversation: 'string',
+    sessionName: 'string',
     thread: 'string',
     session: 'string',
     specialist: 'string',
