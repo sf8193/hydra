@@ -156,3 +156,21 @@ test('an extra pass that finds a recovery in progress says so, and where its rec
     await first.catch(() => {})
   } finally { t.done() }
 })
+
+test('auto-recover at boot: a thread filled before recovery reached it (a Slack delivery revived its specialist) is left alone and reported already live, not failed', async () => {
+  const t = autoRecoverEnv()
+  try {
+    dead('rg-filled', 'claude')
+    // What a delivery's fill leaves under the same thread lock: a new session, starting, in the dead one's thread.
+    const live = { ...registry.get('rg-filled')!, sessionId: 'rg-filled-new', tmuxName: 'rg-filled-new', deadAt: undefined, createdAt: Date.now() } as SessionInfo
+    registry.set(live.sessionId, live)
+    registry.setThread(live.threadId, live.sessionId)
+    ids.push(live.sessionId)
+    fake.alive('rg-filled-new')
+    await autoRecoverAfterBoot()
+    const summary = sent.find(s => s.includes('Fleet recovered'))
+    expect(summary).toContain('☑️ `rg-filled`')
+    expect(summary).toContain('already live as `rg-filled-new`')
+    expect(summary).not.toContain('❌')
+  } finally { t.done() }
+})

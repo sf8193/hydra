@@ -437,7 +437,8 @@ function toRecoverInput(info: SessionInfo, promptPrefix?: string) {
   }
 }
 
-type RecoverResult = { name: string; method: 'resumed' | 'forked' | 'resurrected'; newName: string; threadUrl?: string; displayName?: string } | { name: string; method: 'failed'; reason: string; threadUrl?: string; displayName?: string }
+/** `already-live`: someone filled the thread before recovery reached it (a resume by hand, or a delivery that revived its specialist), so recovery left it. Not a failure. */
+type RecoverResult = { name: string; threadUrl?: string; displayName?: string } & ({ method: 'resumed' | 'forked' | 'resurrected'; newName: string } | { method: 'already-live'; liveAs: string } | { method: 'failed'; reason: string })
 
 async function recoverOne(dead: { sessionId?: string; thread: ThreadMetadata; claudeSessionId?: string; lastTmuxName: string; model?: string; promptPrefix?: string; description?: string }): Promise<RecoverResult> {
   const { thread, lastTmuxName, model } = dead
@@ -469,7 +470,7 @@ function recoverLocked(info: SessionInfo, input: Parameters<typeof recoverOne>[0
   return withThreadLock(info.threadId, async () => {
     const home = registry.get(registry.getByThread(info.threadId) ?? '')
     if (home && occupied(occupancy(home))) {
-      return { name: info.tmuxName, method: 'failed', reason: `already live as ${home.tmuxName}`, threadUrl: input.thread.threadUrl }
+      return { name: info.tmuxName, method: 'already-live', liveAs: home.tmuxName, threadUrl: input.thread.threadUrl }
     }
     return recoverOne(input)
   })
@@ -524,7 +525,7 @@ export async function handleRecoverIntercept(msg: InboundMessage, targetName?: s
         if (j > 0) await new Promise(r => setTimeout(r, STAGGER_MS * j))
         try {
           const r = await recoverLocked(info, toRecoverInput(info))
-          if (r.method !== 'failed') {
+          if (r.method !== 'failed' && r.method !== 'already-live') {
             const e = emojiOfName(r.newName)
             void safeSend(info.threadId, `${e} \`${r.newName}\` recovered (${r.method})`)
           }
@@ -546,6 +547,7 @@ export async function handleRecoverIntercept(msg: InboundMessage, targetName?: s
   const forked = results.filter(r => r.method === 'forked')
   const resurrected = results.filter(r => r.method === 'resurrected')
   const failed = results.filter(r => r.method === 'failed') as Array<{ name: string; method: 'failed'; reason: string }>
+  const live = results.filter(r => r.method === 'already-live') as Array<{ name: string; liveAs: string; threadUrl?: string }>
 
   const fmtName = (r: { name: string; threadUrl?: string }) =>
     r.threadUrl ? `[\`${r.name}\`](${r.threadUrl})` : `\`${r.name}\``
@@ -554,6 +556,7 @@ export async function handleRecoverIntercept(msg: InboundMessage, targetName?: s
   if (resumed.length > 0) lines.push(`• ${resumed.length} resumed (full context): ${resumed.map(fmtName).join(', ')}`)
   if (forked.length > 0) lines.push(`• ${forked.length} forked (transcript preserved): ${forked.map(fmtName).join(', ')}`)
   if (resurrected.length > 0) lines.push(`• ${resurrected.length} resurrected (thread re-read): ${resurrected.map(fmtName).join(', ')}`)
+  if (live.length > 0) lines.push(`• ${live.length} already live (filled before recovery reached them): ${live.map(r => `${fmtName(r)} (as \`${r.liveAs}\`)`).join(', ')}`)
   if (failed.length > 0) lines.push(`• ${failed.length} failed: ${failed.map(r => `${fmtName(r)} (${r.reason})`).join(', ')}`)
   if (skipped.length > 0) lines.push(`• ${skipped.length} skipped (duplicate work): ${skipped.map(s => `\`${s.info.tmuxName}\` — ${s.reason}`).join(', ')}`)
 
@@ -686,7 +689,8 @@ async function postAutoRecoverySummary(
   results: Awaited<ReturnType<typeof recoverOne>>[],
   gapMs?: number,
 ): Promise<void> {
-  const recovered = results.filter(r => r.method !== 'failed') as Array<{ name: string; method: string; newName: string; displayName?: string; threadUrl?: string }>
+  const recovered = results.filter(r => r.method === 'resumed' || r.method === 'forked' || r.method === 'resurrected') as Array<{ name: string; method: string; newName: string; displayName?: string; threadUrl?: string }>
+  const live = results.filter(r => r.method === 'already-live') as Array<{ name: string; liveAs: string; displayName?: string; threadUrl?: string }>
   const failed = results.filter(r => r.method === 'failed') as Array<{ name: string; method: 'failed'; reason: string; displayName?: string; threadUrl?: string }>
 
   const gapStr = gapMs ? ` — ${formatGap(gapMs)} gap` : ''
@@ -698,6 +702,7 @@ async function postAutoRecoverySummary(
     const emoji = r.method === 'resumed' ? '✅' : '🔁'
     lines.push(`${emoji} ${nameStr}${desc} (${r.method})`)
   }
+  for (const r of live) lines.push(`☑️ ${r.threadUrl ? `[${r.name}](${r.threadUrl})` : `\`${r.name}\``}${r.displayName ? ` — ${r.displayName}` : ''} (already live as \`${r.liveAs}\`: filled before recovery reached it)`)
   for (const r of failed) {
     const nameStr = r.threadUrl ? `[${r.name}](${r.threadUrl})` : `\`${r.name}\``
     const desc = r.displayName ? ` — ${r.displayName}` : ''

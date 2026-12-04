@@ -281,8 +281,8 @@ const connections = new SlackConnections({
 registerSlackChannelNames(channel => { for (const [, l] of connections.listeners()) { const n = l.view()?.directory.nameOf(channel); if (n) return n } return undefined })
 
 /**
- * Connects to Slack, one connection per app hydra.toml declares, and begins feeding the watcher. Called once boot recovery
- * has finished, so a specialist refill never races it. The tokens come from the scrubbed environment: only this module ever
+ * Connects to Slack, one connection per app hydra.toml declares, and begins feeding the watcher. Called as soon as the gateway is
+ * up, beside boot recovery (app/boot-after-gateway.ts says why that cannot race it). The tokens come from the scrubbed environment: only this module ever
  * sees them, never a session. An app with no tokens is skipped, and said so by name; the others connect. It runs again on every
  * hydra.toml load: an app added there connects, one taken out disconnects, with no restart.
  */
