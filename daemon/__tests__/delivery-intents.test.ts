@@ -8,7 +8,7 @@ import { describe, test, expect, beforeEach, afterEach, setSystemTime } from 'bu
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { transport } from '../../sessions/bridge-transport.js'
-import { registry } from '../../sessions/registry.js'
+import { registry, threadRegistry } from '../../sessions/registry.js'
 import { STATE_DIR } from '../../infra/config.js'
 import { ClaudeEngine } from '../../engines/claude-engine.js'
 import { fakeCodexAdapter } from './test-harness.js'
@@ -140,6 +140,19 @@ describe('T0.2 Codex', () => {
     await tick()
     transport.sendOrQueue(id, { type: 'notification', content: 'next', allowPiggyback: true })
     expect(calls[1]).toBe('steer:next')
+  })
+
+  test('a delivery that lands marks its thread in use (boot recovery measures idle from it); a refused one does not', async () => {
+    const calls: string[] = []
+    const live = sid(); codex(live, calls, { createdAt: Date.now(), threadId: 'th-di-live' })
+    const gone = sid(); codex(gone, calls, { deadAt: 1, threadId: 'th-di-gone' })
+    try {
+      for (const t of ['th-di-live', 'th-di-gone']) threadRegistry.set(t, { threadId: t, sessionHistory: [], lastHeard: 1 } as any)
+      expect((await prUpdate(live)).ok).toBe(true)
+      expect((await prUpdate(gone)).ok).toBe(false)
+      expect(threadRegistry.get('th-di-live')!.lastHeard).toBeGreaterThan(1)
+      expect(threadRegistry.get('th-di-gone')!.lastHeard).toBe(1)
+    } finally { threadRegistry.delete('th-di-live'); threadRegistry.delete('th-di-gone') }
   })
 
   test('dead: a PR update and user input are rejected — nothing steered, queued or buffered', async () => {

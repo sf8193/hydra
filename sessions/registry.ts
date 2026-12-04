@@ -79,6 +79,7 @@ export type SessionInfo = {
   idleDeadline?: number    // epoch ms; idle-limit nudge fires here, reap at +grace (persisted so restarts re-arm with what was left)
   forceWorktreeCleanup?: boolean  // see SpawnOpts
   suppressAutoRecover?: boolean // skip the automatic boot recovery batch (e.g. a dead record whose worktree is gone); a manual `recover` asks again
+  leftIdle?: boolean // left dead at boot as idle, and listed (app/recover-idle.ts): boot recovery and a bare `recover` skip it; `recover <name>` revives it
   budgetDeadline?: number  // epoch ms; phase-budget nudge fires here, reap at +grace (persisted so restarts re-arm)
   spawnAnnounceId?: string // message ID of the spawn announce line — edited on death to show completion
   spawnLogPath?: string    // black-box recorder: tmux pane output captured via `pipe-pane`, read on crash
@@ -272,6 +273,7 @@ export type ThreadMetadata = {
   respawnCount: number
   createdAt: number
   lastActive: number
+  lastHeard?: number // a message last reached this thread's session, or the thread was made; a start does not move it (app/recover-idle.ts)
   totalMessages: number
   sessionHistory: ThreadSessionEntry[]
   listenOverride?: boolean
@@ -729,8 +731,7 @@ export class ThreadRegistry {
         threadUrl: opts.threadUrl,
         topic: opts.topic,
         respawnCount: opts.respawnCount,
-        createdAt: now,
-        lastActive: now,
+        createdAt: now, lastActive: now, lastHeard: now,
         totalMessages: 0,
         sessionHistory: [],
         parentChannelId: opts.parentChannelId,

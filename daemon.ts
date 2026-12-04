@@ -19,7 +19,6 @@ import { gateway, TOKEN, PLATFORM, STATE_DIR, SOCK_PATH, heartbeatPath, DEFAULT_
 import { syncMods } from './infra/mods.js'
 import { syncDaemonBridge } from './engines/bridge-sync.js'
 import { registry, threadRegistry, reattachAdapters, engineRecords } from './sessions/registry.js'
-import { isPlainWorker } from './shared/policy-record.js'
 import { engines, resolveEngine } from './sessions/engine-instances.js'
 import { startCodexRuntime } from './app/codex-runtime.js'
 import { bindDaemon } from './app/bind.js'
@@ -31,7 +30,7 @@ import { socketServer, startBridgeServer } from './app/bridge-server.js'
 import { announceUnsavedTranscripts } from './app/protocol/save-and-strike.js'
 import { announceRestartComplete } from './app/commands/global.js'
 import { deliverWatchdogAlert } from './app/watchdog-alert.js'
-import { autoRecoverAfterBoot } from './app/recovery.js'
+import { autoRecoverAfterBoot, bootRecoveryCandidate } from './app/recovery.js'
 import { sendRecoveryReport } from './app/recovery-report.js'
 import { tmuxHasSession } from './infra/tmux.js'
 import { backfillLastReplyIds, backfillArtifacts, startBackgroundBackfills } from './app/startup-backfills.js'
@@ -49,7 +48,8 @@ import { startVitalsSnapshots } from './sessions/observability.js'
 import { refreshDashboard, refreshDashboardNow, startDashboardTimers } from './app/dashboard.js'
 import { drainRestored, loadHeld } from './app/specialist-thread.js'
 import { startPrWatcher } from './connectors/github/pr-watch.js'
-import { startConversationTable, stopConversationTable, startSlackListener, bindSlackDelivery } from './connectors/slack/runtime.js'
+import { boundThreads, startConversationTable, stopConversationTable, startSlackListener, bindSlackDelivery } from './connectors/slack/runtime.js'
+import { addThreadHolder } from './sessions/thread-holders.js'
 import { pruneEvents } from './infra/events.js'
 import { startHydraConfig, stopHydraConfig, retryHydraConfigAlert, currentHydraConfig, onHydraConfigLoad, reloadHydraConfig, hydraConfigLoadedOk } from './infra/hydra-config.js'
 import { jobsFromSchedules } from './shared/schedules.js'
@@ -78,13 +78,11 @@ async function startGateway(startupGapMs: number | null, attempt = 0): Promise<v
     void announceRestartComplete()
     void deliverWatchdogAlert()
     void retryHydraConfigAlert()
-    // Send the standalone recovery report only if auto-recovery won't run —
-    // otherwise the gap info is folded into the auto-recovery summary (which
-    // fires ~30s later) and the standalone report would mislead with "N disconnected"
-    // right before auto-recovery fixes them.
+    // Send the standalone recovery report only if auto-recovery won't post: otherwise the gap is folded into its summary
+    // (~30s later), and this report would mislead with "N disconnected" right before recovery fixes them. Recovery posts when
+    // it has a candidate (bootRecoveryCandidate: the one test both read; a record already left dead as idle is none).
     if (startupGapMs !== null) {
-      const hasDeadWorkers = [...registry.values()].some(s => !!s.deadAt && isPlainWorker(s))
-      if (!hasDeadWorkers || (process.env.HYDRA_AUTO_RECOVER || '') !== '1') {
+      if (![...registry.values()].some(bootRecoveryCandidate) || (process.env.HYDRA_AUTO_RECOVER || '') !== '1') {
         sendRecoveryReport(startupGapMs)
       }
     }
@@ -110,6 +108,7 @@ function shutdown(): void {
   stopJobsClock()
   stopHydraConfig()
   registry.persist()
+  threadRegistry.persist()
   transport.persistQueues()
   socketServer.close()
   try { unlinkSync(SOCK_PATH) } catch {}
@@ -278,9 +277,10 @@ export async function boot(): Promise<void> {
   // ---------------------------------------------------------------------------
 
   let startupGapMs: number | null = null
+  let lastHeartbeat: number | undefined
   try {
-    const lastHeartbeat = parseInt(readFileSync(heartbeatPath, 'utf8').trim(), 10)
-    if (lastHeartbeat > 0) {
+    lastHeartbeat = parseInt(readFileSync(heartbeatPath, 'utf8').trim(), 10) || undefined
+    if (lastHeartbeat) {
       const gapMs = Date.now() - lastHeartbeat
       if (gapMs > OUTAGE_THRESHOLD_MS) startupGapMs = gapMs
     }
@@ -298,7 +298,7 @@ export async function boot(): Promise<void> {
       await backfillLastReplyIds()
       await backfillArtifacts(tmuxHasSession)
     },
-    recover: () => autoRecoverAfterBoot(startupGapMs ?? undefined),
+    recover: () => autoRecoverAfterBoot(startupGapMs ?? undefined, undefined, lastHeartbeat),
     drainRestored,
     log: line => process.stderr.write(line),
   }))
@@ -314,6 +314,7 @@ export async function boot(): Promise<void> {
     onWatchRemoved: entry => { registry.dropArtifact(entry.prUrl); refreshDashboard() },
   })
   startConversationTable()
+  addThreadHolder(t => boundThreads().includes(t))   // a thread holding a Slack conversation is revived at boot, however idle
   pruneEvents()
   startBackgroundBackfills()
   startSessionHealthPoll()

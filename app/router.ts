@@ -43,6 +43,7 @@ import type { ProviderId, TmuxKeyAction } from '../engines/engine-adapter.js'
 import { RESPAWN_RE } from '../infra/recovery-selection.js'
 import { listTemplates, getTemplate } from './templates.js'
 import { markUserMessaged } from '../infra/home-status.js'
+import { noteHeard } from './recover-idle.js'
 import { specialistForThread } from '../sessions/specialists.js'
 import { holdForSpecialist, holdingFor, setHeldDelivery } from './specialist-thread.js'
 
@@ -186,6 +187,7 @@ async function deliverToSession(msg: InboundMessage, targetSessionId: string, be
  * slot so the stripped message is admitted only after the interrupt settles.
  */
 function enqueueUserMessage(msg: InboundMessage, targetSessionId: string, chatId: string, before?: Promise<unknown>): Promise<void> {
+  noteHeard(registry.get(targetSessionId)?.threadId)   // in use: boot recovery measures idle from this
   return reserveUserIngress(targetSessionId, async () => {
     const { content, meta } = await buildNotificationPayload(msg, chatId, targetSessionId)
     // Trusted senders may be pasted or held (typed-delivery.ts) to avoid the harness's mid-turn "not from your user" warning.
