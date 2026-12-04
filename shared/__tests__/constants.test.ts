@@ -361,7 +361,7 @@ test('idle TTL parses m/h/d up to a 7-day cap', () => {
 })
 
 describe('agy model aliases', () => {
-  test('each alias is a model id `agy models` lists, case-insensitively', () => {
+  test('each alias is a Google model id, looked up case-insensitively', () => {
     expect(AGY_MODEL_ALIASES).toEqual({
       neon: 'gemini-4-neon-high', carbon: 'gemini-4-carbon-high', hydrogen: 'gemini-4-hydrogen-high',
       argon: 'gemini-4-argon-high', flash: 'gemini-3.8-flash-high',

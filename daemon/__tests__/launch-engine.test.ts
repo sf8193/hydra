@@ -126,10 +126,10 @@ describe('a specialist declared in hydra.toml', () => {
     expect([...registry.values()].find(s => s.tmuxName === 'helper')?.engine).toBe('codex')
   })
 
-  test('engine = "agy" with no model starts agy on its flash model, not the Claude spawn default', async () => {
+  test('engine = "agy" with no model starts agy on its default model (Hydrogen), not the Claude spawn default', async () => {
     expect(install(specialistToml('engine = "agy"'))).toEqual([])
     await ensureSpecialist('helper')
-    expect(lastLaunch()).toMatchObject({ provider: 'agy', model: 'gemini-3.8-flash-high' })
+    expect(lastLaunch()).toMatchObject({ provider: 'agy', model: 'gemini-4-hydrogen-high' })
   })
 
   test('an agy alias as the model picks the engine and the model; another engine\'s model with engine = "agy" is a load error', async () => {
