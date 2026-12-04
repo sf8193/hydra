@@ -38,7 +38,7 @@ import { ASK_PREDECESSOR_TIMEOUT_MS, engineOfModel, normalizeReviewRounds } from
 import { ENGINE_PROFILES, type EngineName } from '../shared/engines/index.js'
 import { isRestrictedSession, isToolAllowed, isWriteConfinedSession, predecessorAsker, refusalText } from '../sessions/tool-surface.js'
 import { deliveryRefusal } from './restricted.js'
-import { operatorRelayFor, relayBlock } from './operator-relay.js'
+import { operatorQuoteIn } from './operator-quote.js'
 import { parseRateLimits, reportUsage } from './usage-alerts.js'
 import { markYourTurn } from '../infra/home-status.js'
 import { assertPostable } from './postable.js'
@@ -763,7 +763,6 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         // Resolve by session name only — no raw thread IDs (use reply for those).
         // "parent" is the caller's parent by id, so a child never needs its name.
         const caller = callerSessionId ? registry.get(callerSessionId) : undefined
-        const relay = await operatorRelayFor(call.args.operator_message, caller, text, isPrivate)
         // A live session by the name gets it; a declared specialist with nobody home is filled by its rule first.
         const byName = target === 'parent' ? undefined : resolveSendTarget(target)
         const heal = target !== 'parent' && !!getSpecialist(target) && !(byName && !byName.replaced && occupied(occupancy(byName.session)))
@@ -784,7 +783,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         // A session that cannot take a message (orphaned or dead) is refused here too, before the text lands in its thread.
         const can = deliverable(occupancy(targetSession))
         if (!can.ok) throw new Error(`send_to_thread failed: nothing was posted or sent. ${targetSession.tmuxName} is ${can.reason}`)
-        if (relay && isRestrictedSession(targetSession.sessionId)) throw new Error('operator_message: a restricted session is not sent one')
+        const quote = isPrivate ? undefined : await operatorQuoteIn(text, caller, targetSession)
         // Private delivery: child → its own parent only, straight to the parent's session. Never touches the gateway, so nothing lands in any thread.
         if (isPrivate) {
           const sender = caller
@@ -877,12 +876,12 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           // The recipient learns what the human already saw, so its reply can add rather than repeat.
           content: intoRestricted
             ? await envelopeFor({ from: senderName, type: msgType, ...(caller?.threadId && { conversation: caller.threadId }), text: delivered })
-            : `[${msgType} from ${senderName}${quietOutcome?.posted ? ` · your thread shows: ${JSON.stringify(quietOutcome.headline)}` : ''}] ${relayBlock(relay, senderName)}${delivered}${replyInstruction}`,
+            : `[${msgType} from ${senderName}${quietOutcome?.posted ? ` · your thread shows: ${JSON.stringify(quietOutcome.headline)}` : ''}] ${delivered}${replyInstruction}`,
           meta: {
             chat_id: threadId,
             message_id: sentIds[0] ?? '',
             user: senderName,
-            user_id: 'session', ...(relay && { operator_id: relay.operatorId }),
+            user_id: 'session', ...(quote && { operator_id: quote.operatorId, operator_quote: quote.text, operator_quote_at: quote.at }),
             ts: new Date().toISOString(),
           },
         }), quiet ? 'note' : 'text',

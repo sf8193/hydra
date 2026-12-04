@@ -85,7 +85,6 @@ export type ToolArgsMap = {
     text?: string
     files?: string[]
     visibility?: string
-    operator_message?: string
     summary?: string
     /** Passed by restricted callers (engines/bridge-tools.ts restrictedSend). */
     chat_id?: string
@@ -247,7 +246,6 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
     text: 'string',
     files: 'string[]',
     visibility: 'string',
-    operator_message: 'string',
     summary: 'string',
     chat_id: 'string',
   },
