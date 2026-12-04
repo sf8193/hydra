@@ -18,4 +18,6 @@ export const claude: EngineProfile = {
     'opus-4-8': 'claude-opus-4-8[1m]',
   },
   idPrefix: 'claude-',
+  // Claude Code's own aliases, and a Bedrock id (`anthropic.claude-…`, or with a region prefix: `us.anthropic.claude-…`).
+  cliNames: /^(?:opusplan|default)$|anthropic\.claude-/i,
 }

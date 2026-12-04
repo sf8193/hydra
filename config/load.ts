@@ -5,7 +5,7 @@
 import { isAbsolute, join, resolve } from 'path'
 import { EVENTS_KEEP_DAYS_MAX } from '../shared/events.js'
 import { isZone, parseCron } from '../shared/cron-local.js'
-import { DISCORD_GATEWAY_TOKEN_ENV, engineOfModel, parseIdleTtl, SLACK_GATEWAY_TOKEN_ENVS, unknownModelMessage } from '../shared/constants.js'
+import { DISCORD_GATEWAY_TOKEN_ENV, engineOfModel, parseIdleTtl, SLACK_GATEWAY_TOKEN_ENVS, modelRefusal } from '../shared/constants.js'
 import { ENV_NAME_RE, tokenVarRefusal } from '../shared/spawn-env.js'
 import { offLimitRoots, workdirRestrictionIssues } from './restricted-workdir.js'
 import { checkSensor, readSpawn } from './schedule-spawn.js'
@@ -464,7 +464,7 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
     // Kept as written, as a specialist's `model` (the start resolves an alias). Main starts `claude --model <model>` (cli/lifecycle.ts byteLaunch), so a model of another engine, or one no engine places, would reach Claude as a literal.
     const model = str(mainTable, 'model', 'main')
     const mainEngine = model === undefined ? undefined : engineOfModel(model)
-    if (model !== undefined && mainEngine !== 'claude') error('main.model', mainEngine === undefined ? unknownModelMessage(model, { fullIds: true }) : `"${model}" is a ${mainEngine} model, and main runs on Claude: use a Claude model (opus, sonnet, ...) or a full Claude model id`)
+    if (model !== undefined && mainEngine !== 'claude') error('main.model', modelRefusal(model) ?? `"${model}" is a ${mainEngine} model, and main runs on Claude: use a Claude model (opus, sonnet, ...) or a full Claude model id`)
     else if (model !== undefined) main = { model }
   }
 
@@ -612,11 +612,11 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
     const emojiWhy = t.emoji === undefined ? undefined : emojiProblem(t.emoji)
     if (emojiWhy) error(at('emoji'), emojiWhy)
     const engine = oneOf(t, 'engine', path, ENGINES)
-    // One rule for the engine a specialist runs on: its `engine`, else the one its model names (a model neither places would launch as Claude, so is refused). omp
-    // can't be restricted or pinned to a thread's tools, so no specialist runs on it; an `engine` and a model that name two engines is a mistake.
+    // One rule for the engine a specialist runs on: its `engine`, else the one its model names. A model no engine places is refused unless `engine` names another
+    // engine, whose own CLI judges it: on Claude it would launch as `--model <it>`. omp can't be restricted or pinned to a thread's tools, so no specialist runs on it.
     const aliased = model === undefined ? undefined : engineOfModel(model)
     const runsOn = engine ?? aliased
-    if (model !== undefined && runsOn === undefined) error(at('model'), unknownModelMessage(model, { fullIds: true }))
+    if (model !== undefined && aliased === undefined && (engine ?? 'claude') === 'claude') error(at('model'), modelRefusal(model)!)
     const refusal = runsOn === undefined ? undefined : ENGINE_PROFILES[runsOn].specialistRefusal
     if (runsOn && refusal) error(engine === runsOn ? at('engine') : at('model'), `${engineLabel(runsOn)} ${refusal}; use ${SPECIALIST_ENGINES}`)
 

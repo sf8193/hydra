@@ -139,33 +139,29 @@ export function resolveLaunchModel(raw: string): string {
 }
 
 /**
- * The engine a model belongs to: an alias (an `omp-` alias is omp, an agy alias (`neon`) is agy, Codex's four are codex, the Claude table is claude) or a full id
- * with an engine's id prefix (`claude-*`, with or without `[1m]`; `gpt-*` is Codex's; `gemini-*` is agy's). Undefined for a name it cannot place: an unknown model.
+ * The engine a model belongs to, read from ENGINE_PROFILES: an alias (an `omp-` alias is omp, an agy alias (`neon`) is agy, Codex's four are codex, the Claude
+ * table is claude; a Claude alias with Claude Code's `[1m]` too), a full id with an engine's id prefix (`claude-*`, with or without `[1m]`; `gpt-*` is Codex's;
+ * `gemini-*` is agy's), or a name an engine's CLI takes as its own (`cliNames`: `opusplan`, a Bedrock id). Undefined for a name it cannot place: an unknown model.
  */
 export function engineOfModel(raw: string): EngineName | undefined {
-  const fromAlias = resolveAnyEngineAlias(raw)
-  if (fromAlias) return fromAlias.engine
   const id = raw.replace(/\[1m\]$/, '')
-  return (Object.entries(ENGINE_PROFILES) as Array<[EngineName, EngineProfile]>).find(([, profile]) => profile.idPrefix && id.startsWith(profile.idPrefix))?.[0]
+  // `[1m]` is Claude Code's suffix, so only Claude's aliases take it: `astra[1m]` is no Codex model.
+  const fromAlias = resolveAnyEngineAlias(raw)?.engine ?? (id !== raw && resolveModelAlias(id) ? 'claude' : undefined)
+  if (fromAlias) return fromAlias
+  return (Object.entries(ENGINE_PROFILES) as Array<[EngineName, EngineProfile]>).find(([, p]) => (p.idPrefix && id.startsWith(p.idPrefix)) || p.cliNames?.test(raw))?.[0]
 }
 
 /** The id prefixes that place a full model id, from the engine profiles (`claude-`, `gpt-`, `gemini-`). */
 export const MODEL_ID_PREFIXES: readonly string[] = Object.values(ENGINE_PROFILES).flatMap(p => p.idPrefix ? [p.idPrefix] : [])
 
-/**
- * The refusal for a model no engine can place, naming the aliases to pick from. `fullIds`: where a full id is taken too (config, `spawn_session`,
- * `hydra spawn --model`, `hydra specialist set --model`), it also names the id prefixes. Chat commands take aliases only.
- */
-export function unknownModelMessage(raw: string, opts?: { fullIds?: boolean }): string {
-  const ids = opts?.fullIds ? `, or a full id starting ${MODEL_ID_PREFIXES.join(', ')}` : ''
-  return `Unknown model \`${raw}\`. Available: ${ENGINE_ALIAS_KEYS.join(', ')}${ids}`
+/** The chat refusal for a name that is no alias: chat commands take aliases only. */
+export function unknownModelMessage(raw: string): string {
+  return `Unknown model \`${raw}\`. Available: ${ENGINE_ALIAS_KEYS.join(', ')}`
 }
 
-/** The engine of a model a person wrote down, checked before anything launches it: throws the refusal when no engine places it. */
-export function requireEngineOfModel(raw: string): EngineName {
-  const engine = engineOfModel(raw)
-  if (!engine) throw new Error(unknownModelMessage(raw, { fullIds: true }))
-  return engine
+/** Why a model a person wrote down is refused before anything launches it (no engine places it), naming the aliases and id prefixes; undefined when an engine places it. */
+export function modelRefusal(raw: string): string | undefined {
+  return engineOfModel(raw) ? undefined : `${unknownModelMessage(raw)}, or a full id starting ${MODEL_ID_PREFIXES.join(', ')}`
 }
 
 /**
