@@ -9,13 +9,14 @@ import {
   compileCheck, killOrphanBytes, hasOrphanBytes, appendLog, shq,
   waitForSocket, buildDaemonEnvs, pinnedBun, pinnedBunVersion, requireSpawnCwd, probeDaemonHealth, byteModel,
 } from './helpers.js'
-import { isKnownModel, SPIN_CPU_PERCENT } from '../shared/constants.js'
+import { isKnownModel } from '../shared/constants.js'
 import { modsExport, syncMods } from '../infra/mods.js'
 import { checkDaemonCpu } from './watchdog-cpu.js'
 import { noteRestart } from './watchdog-restarts.js'
 import { bootRefusal } from '../infra/migrate.js'
 import { noteBootRefusal } from './boot-refusal.js'
-import { alertOperatorOnce } from './boot-refusal-alert.js'
+import { alertOperator, alertOperatorOnce } from './boot-refusal-alert.js'
+import { byteRevivalAllowed, heartbeatAt, networkUp, paneDaemon, reasonLine, runTick, systemProbes, tickVerdict, type RestartReason } from './watchdog-tick.js'
 import { clearMainRecord, writeMainRecord } from '../infra/main-record.js'
 import { bridgePluginCache, isLinkedTo, syncHydraBridge, type BridgeSyncResult } from '../infra/plugin-manifest.js'
 
@@ -385,37 +386,35 @@ export async function lifecycleWatchdog(platform: string): Promise<void> {
     }
   }
 
-  const reason = daemonRestartReason({
+  const beatAt = heartbeatAt(cfg.stateDir)
+  const verdict = tickVerdict({
     tmuxExists: () => tmuxExists(cfg.daemonTmux),
-    heartbeatAgeS: () => {
-      const heartbeat = join(cfg.stateDir, 'daemon.alive')
-      return existsSync(heartbeat) ? now - Math.floor(statSync(heartbeat).mtimeMs / 1000) : null
-    },
+    heartbeatAgeS: () => beatAt === null ? null : now - beatAt,
     tmuxAgeS: () => tmuxSessionAge(cfg.daemonTmux),
     networkUp: () => networkUp(platform),
     cpu: () => checkDaemonCpu(cfg.stateDir, now, msg => appendLog(cfg.watchdogLog, msg)),
   }, staleSeconds)
+  const reason = verdict?.kind === 'beating' ? null : verdict?.kind === 'held' ? verdict.restart : verdict
   // A daemon that would refuse to start isn't restarted into a loop: the reason is logged once, and kept where
   // `hydra health` reads it, until the state dir is fixed.
   const refused = reason ? bootRefusal(cfg.stateDir) : undefined
-  if (refused) {
+  if (reason && refused) {
     const line = noteBootRefusal(cfg.stateDir, refused, now)
-    if (line) appendLog(cfg.watchdogLog, `${reason}, but not restarting: ${line}`)
+    if (line) appendLog(cfg.watchdogLog, `${reasonLine(reason)}, but not restarting: ${line}`)
     // The bot is silent in chat, so say it there: once, and again on later ticks only while the DM keeps failing.
     await alertOperatorOnce(cfg.stateDir, platform, refused,
       `hydra on ${platform} can't start: ${refused}\n\nOr paste this message to Claude Code in the hydra checkout and ask it to walk you through the migration (it should start with hydra migrate ${platform} --dry-run).`,
       m => appendLog(cfg.watchdogLog, m))
     return
   }
-  const daemonRestartedThisTick = reason !== null
-  if (reason) {
-    appendLog(cfg.watchdogLog, reason)
-    await restartDaemonForWatchdog(cfg, { reason, now })
-  }
+  const tick = { stateDir: cfg.stateDir, platform, log: (m: string) => appendLog(cfg.watchdogLog, m), send: (t: string) => alertOperator(cfg.stateDir, platform, t), probes: systemProbes(cfg.stateDir), paneDaemon: paneDaemon(cfg.daemonTmux) }
+  const restarted = await runTick(tick, verdict, beatAt, now, {
+    compiles: async () => (await compileCheck(cfg.hydraDir)).ok,
+    restart: r => restartDaemonForWatchdog(cfg, { reason: r, now, beatAt }),
+  })
 
-  // Skip byte revival if daemon was just restarted — socket won't be ready yet.
-  // Next watchdog tick (120s) will revive the byte once daemon is up.
-  if (!daemonRestartedThisTick && !tmuxExists(cfg.byteTmux) && tmuxExists(cfg.daemonTmux)) {
+  // Not while the daemon is restarted or held back from a restart: its socket isn't there. The next tick (120 s) revives the byte.
+  if (!restarted && byteRevivalAllowed(verdict) && !tmuxExists(cfg.byteTmux) && tmuxExists(cfg.daemonTmux)) {
     appendLog(cfg.watchdogLog, `Bot session '${cfg.byteTmux}' missing (daemon alive), reviving`)
     await startByte(cfg)
   }
@@ -435,60 +434,12 @@ function refuseIfBootWouldBeRefused(cfg: HydraConfig, restarting: boolean): void
   process.exit(1)
 }
 
-export type DaemonProbe = {
-  tmuxExists(): boolean
-  /** Seconds since the heartbeat file was written; null when there is none. */
-  heartbeatAgeS(): number | null
-  tmuxAgeS(): number | null
-  networkUp(): boolean
-  /** Samples the daemon's CPU (and keeps the sample): the reading when it is spinning, else null. */
-  cpu(): { pct: number; samples: number } | null
-}
-
 /**
- * Why the watchdog restarts the daemon this tick, as its log line; null to leave it alone. Checks
- * run in order and stop at the first restart, so the CPU sample is taken only when nothing
- * earlier restarted the daemon (a new daemon would be measured as a fresh baseline anyway).
- */
-export function daemonRestartReason(p: DaemonProbe, staleSeconds: number): string | null {
-  if (!p.tmuxExists()) return 'Daemon tmux session missing, starting'
-  const heartbeat = p.heartbeatAgeS()
-  if (heartbeat === null) {
-    const age = p.tmuxAgeS()
-    if (age !== null && age > staleSeconds) return `No heartbeat after ${age}s, restarting daemon`
-  } else if (heartbeat > staleSeconds && p.networkUp()) {
-    return `Heartbeat stale (${heartbeat}s > ${staleSeconds}s), restarting daemon`
-  }
-  const pinned = p.cpu()
-  if (pinned && p.networkUp()) return `Daemon CPU pinned (${pinned.pct}% >= ${SPIN_CPU_PERCENT}% for ${pinned.samples} ticks), restarting daemon`
-  return null
-}
-
-/** The platform's API answers. While it doesn't, a stale heartbeat or a busy reconnecting daemon is the network's doing, and a restart wouldn't help. */
-function networkUp(platform: string): boolean {
-  const healthUrl = platform === 'slack'
-    ? 'https://slack.com/api/api.test'
-    : 'https://discord.com/api/v10/gateway'
-  try {
-    execFileSync('curl', ['-sS', '--max-time', '5', healthUrl], { stdio: 'pipe', env: process.env as Record<string, string> })
-    return true
-  } catch {
-    return false
-  }
-}
-
-/**
- * Restart the daemon unless the compile check refuses. A restart is recorded, and any crash-loop
+ * Restart the daemon (runTick has run the compile check). A restart is recorded, and any crash-loop
  * alert written, before the new daemon starts, so that daemon finds the alert when its gateway is up.
  */
-async function restartDaemonForWatchdog(cfg: HydraConfig, why: { reason: string; now: number }): Promise<void> {
-  const check = await compileCheck(cfg.hydraDir)
-  if (!check.ok) {
-    appendLog(cfg.watchdogLog, 'COMPILE FAILED — refusing to restart daemon')
-    return
-  }
-
-  const alert = noteRestart(cfg.stateDir, why.now, why.reason, cfg.watchdogLog)
+async function restartDaemonForWatchdog(cfg: HydraConfig, why: { reason: RestartReason; now: number; beatAt: number | null }): Promise<void> {
+  const alert = noteRestart(cfg.stateDir, why.now, reasonLine(why.reason), cfg.watchdogLog, why.beatAt, why.reason.kind)
   if (alert) appendLog(cfg.watchdogLog, `Crash loop: ${alert.split('\n')[0]} — alert left for the daemon to post`)
 
   if (cfg.spawnCwdBlank) {

@@ -9,7 +9,8 @@
  * order inside `boot()`, invoked only when `daemon.ts` is the entry point.
  */
 
-import { homedir } from 'os'
+// First: records the boot step `loading modules` before the rest of the graph loads.
+import { EARLY_STATE_DIR } from './infra/boot-first.js'
 import { join } from 'path'
 import { readFileSync, writeFileSync, unlinkSync, existsSync } from 'fs'
 import { connect } from 'net'
@@ -61,6 +62,7 @@ import { probeAllSessions, mainStuckCause, confirmedStuckState, paneProbeSeams }
 import { bindProbeSeams, bindReplyGuard } from './app/login-outage.js'
 import { safeSend } from './infra/util.js'
 import { startSessionHealthPoll } from './app/session-health.js'
+import { markBootStep } from './infra/boot-step.js'
 import { afterGatewayUp } from './app/boot-after-gateway.js'
 
 const OUTAGE_THRESHOLD_MS = 10 * 60_000
@@ -130,7 +132,7 @@ export async function boot(): Promise<void> {
   // Singleton enforcement — best-effort PID diagnostic; socket probe below is authoritative.
   // ---------------------------------------------------------------------------
 
-  const stateDirEarly = process.env.HYDRA_STATE_DIR ?? join(homedir(), '.claude', 'channels', process.env.CHAT_PLATFORM ?? 'discord')
+  const stateDirEarly = EARLY_STATE_DIR
   const pidFile = join(stateDirEarly, 'daemon.pid')
 
   try {
@@ -189,6 +191,7 @@ export async function boot(): Promise<void> {
   // while it still holds this daemon's pid. A second daemon used to write it at startup, find the
   // first one running, exit, and delete the running daemon's file on the way out.
   writeFileSync(pidFile, `${process.pid}\n`)
+  markBootStep(stateDirEarly, 'starting')
   process.on('exit', () => {
     try { if (readFileSync(pidFile, 'utf8').trim() === String(process.pid)) unlinkSync(pidFile) } catch {}
   })
@@ -259,12 +262,16 @@ export async function boot(): Promise<void> {
   // Mods — copy mod/ and mods.local/* where every session loads them (infra/mods.ts)
   // ---------------------------------------------------------------------------
 
+  // Each step is recorded before it runs: a daemon frozen inside one is named by it (the watchdog reads it, cli/watchdog-freeze.ts).
+  const step = (name: string) => markBootStep(STATE_DIR, name)
+  step('syncing mods')
   process.stderr.write(`daemon: synced mods into ${STATE_DIR}/mods: ${syncMods(import.meta.dir, STATE_DIR).join(', ')}\n`)
 
   // ---------------------------------------------------------------------------
   // Bridge sync — keep plugin cache in sync with repo bridge.ts
   // ---------------------------------------------------------------------------
 
+  step('syncing the bridge plugin')
   try {
     // Not awaiting `ready`: boot never waits on the registry. A spawn awaits it (claude-engine.ts).
     const { dirs, relinked } = syncDaemonBridge()
@@ -277,6 +284,7 @@ export async function boot(): Promise<void> {
   // Startup-time outage detection — check heartbeat gap from prior daemon
   // ---------------------------------------------------------------------------
 
+  step('reading the last heartbeat')
   let startupGapMs: number | null = null
   try {
     const lastHeartbeat = parseInt(readFileSync(heartbeatPath, 'utf8').trim(), 10)
@@ -292,29 +300,35 @@ export async function boot(): Promise<void> {
 
   // Before the gateway: a message held once it is up rewrites held-for-specialist.json from memory, which must already hold the file.
   loadHeld()
+  step('starting the gateway')
   void startGateway(startupGapMs).then(() => afterGatewayUp({
     startSlack: startSlackListener,
     backfills: async () => {
       await backfillLastReplyIds()
       await backfillArtifacts(tmuxHasSession)
     },
-    recover: () => autoRecoverAfterBoot(startupGapMs ?? undefined),
+    recover: () => { step('auto-recovering sessions'); return autoRecoverAfterBoot(startupGapMs ?? undefined) },
     drainRestored,
     log: line => process.stderr.write(line),
-  }))
+  })).then(() => step('running'))
 
   // ---------------------------------------------------------------------------
   // Background watchers, timers, and schedules
   // ---------------------------------------------------------------------------
 
+  step('loading hydra.toml')
   startHydraConfig({ alert: notifyOperator })
+  step('starting the PR watcher')
   startPrWatcher({
     deliver: deliverToTarget,
     // A merged or closed PR leaves every session's artifact list and the home tab.
     onWatchRemoved: entry => { registry.dropArtifact(entry.prUrl); refreshDashboard() },
   })
+  step('starting the conversation table')
   startConversationTable()
+  step('pruning events')
   pruneEvents()
+  step('starting background work')
   startBackgroundBackfills()
   startSessionHealthPoll()
   startDashboardTimers()
@@ -335,6 +349,7 @@ export async function boot(): Promise<void> {
   // Jobs clock: runs jobs.toml's jobs, or once migrate has moved them, hydra.toml's [schedules], as detached attempts and
   // applies their results (connectors/clock/jobs-clock.ts). A job's failure goes to its `to` target, then main; a schedule's to its `target`, then main;
   // if neither can take one, straight to a channel. A main stuck on a prompt is told and the channel hears it too, with the cause.
+  step('starting the jobs clock')
   startJobsClock(realDeps({
     stateDir: STATE_DIR,
     platform: PLATFORM,
@@ -367,6 +382,7 @@ export async function boot(): Promise<void> {
 
   process.on('SIGTERM', shutdown)
   process.on('SIGINT', shutdown)
+  step('waiting for the gateway')
 }
 
 if (import.meta.main) {
