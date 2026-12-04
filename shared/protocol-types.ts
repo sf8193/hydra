@@ -18,6 +18,8 @@ export type RunState = {
   _enteredFallback?: boolean
   /** What the run's prelude hands the roles spawned after it: its attachment, else its post (ProtocolSpec.preludes). */
   preludeBrief?: string
+  /** How many times the prelude brief has been posted (2 after one revision); unset before the first post. */
+  preludeBriefVersion?: number
   /** The operator's replies while the run awaited them, oldest first. */
   operatorReplies?: string[]
 }

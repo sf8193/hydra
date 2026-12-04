@@ -12,6 +12,8 @@ export type SeedModifier = {
   aliases: string[]
   target: string
   instructions: string
+  /** What it does, in a few words, for the run's header. */
+  means?: string
 }
 
 // A template modifier applies a spawn template's settings (prompt, disallowed
@@ -35,6 +37,8 @@ export type FlagModifier = {
   name: string
   aliases: string[]
   param: string   // key set to `true` in the protocol run's params
+  /** What it does, in a few words: the run's header shows it beside the flag. */
+  means: string
 }
 
 export type Modifier = SeedModifier | TemplateModifier | FlagModifier
@@ -64,6 +68,7 @@ export function validateModifier(mod: Modifier): void {
     if (RESERVED_RUN_PARAMS.has(mod.param)) {
       throw new Error(`modifier "${mod.name}": param "${mod.param}" is a reserved run param — a flag setting it would silently override the caller's value`)
     }
+    if (!mod.means) throw new Error(`modifier "${mod.name}": a flag must say what it means, for the run's header`)
   }
 }
 
@@ -108,7 +113,7 @@ export function localLenses(): LocalLens[] {
       taken.add(a)
       return true
     })
-    return [{ type: 'seed' as const, name, aliases, target: 'critic', instructions, isDefault: /^(true|yes)$/i.test(meta('default') ?? '') }]
+    return [{ type: 'seed' as const, name, aliases, target: 'critic', instructions, means: `your lens (${file})`, isDefault: /^(true|yes)$/i.test(meta('default') ?? '') }]
   })
 }
 
@@ -152,6 +157,11 @@ export function resolveModifiers(names: string[]): { resolved: Modifier[]; unkno
     }
   }
   return { resolved, unknown }
+}
+
+/** The registered flags, each once, in registration order. */
+export function listFlagModifiers(): FlagModifier[] {
+  return [...new Set(registry.values())].filter((m): m is FlagModifier => m.type === 'flag')
 }
 
 export function listModifierKeys(): string[] {
@@ -230,6 +240,7 @@ register({
   name: 'security',
   aliases: ['s'],
   target: 'critic',
+  means: 'a lens on security holes',
   instructions: SECURITY_INSTRUCTIONS,
 })
 
@@ -252,6 +263,7 @@ register({
   name: 'readability',
   aliases: ['r'],
   target: 'critic',
+  means: 'a lens on readability',
   instructions: READABILITY_INSTRUCTIONS,
 })
 
@@ -278,6 +290,7 @@ register({
   name: 'ponytail',
   aliases: [],
   target: 'critic',
+  means: 'a helper runs /ponytail review',
   instructions: PONYTAIL_INSTRUCTIONS,
 })
 
@@ -294,6 +307,7 @@ register({
   name: 'subagent',
   aliases: ['sa'],
   param: 'directSubagent',
+  means: 'the owner reviews with fresh subagents; no critic',
 })
 
 // `review +no-fallback` — a critic death cancels the run instead of handing the
@@ -303,6 +317,7 @@ register({
   name: 'no-fallback',
   aliases: ['nf'],
   param: 'noFallback',
+  means: 'if the critic dies, the review stops',
 })
 
 // Review lens policy overrides. Ordinary review automatically selects useful
@@ -312,6 +327,7 @@ register({
   name: 'no-lenses',
   aliases: ['nl'],
   param: 'noAutoLenses',
+  means: 'no automatic lens helpers',
 })
 
 register({
@@ -319,6 +335,7 @@ register({
   name: 'no-ponytail',
   aliases: ['np'],
   param: 'noPonytail',
+  means: 'no automatic Ponytail helper',
 })
 
 // `review +owner-prompted` — before any critic exists, the owner posts what it
@@ -329,6 +346,7 @@ register({
   name: 'owner-prompted',
   aliases: ['op'],
   param: 'ownerPrompted',
+  means: "the owner writes the reviewer's prompt; you check it first",
 })
 
 /**

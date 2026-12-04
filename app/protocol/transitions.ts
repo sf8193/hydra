@@ -28,7 +28,7 @@ import {
 } from './tools.js'
 import {
   notifyActorOfTimeout, notifyDisconnect, notifyExit, notifyKickoff, notifyNextActor, notifyParticipant,
-  notifyPhaseChange, postStatusLine,
+  notifyPhaseChange, postStatusLine, threadBadge,
 } from './notify.js'
 
 export function onRunDisconnect(sessionId: string): void {
@@ -506,12 +506,10 @@ export async function afterTransition(run: ProtocolRun, prevPhase: string, conte
     return
   }
 
-  // Awaiting the operator: no session's turn. Tell the operator in the
-  // daemon's own words what answers it, and arm its window (resetTimeout).
+  // Awaiting the operator: no session's turn. The status line tells the
+  // operator what answers it; then arm its window (resetTimeout).
   if (run.protocol.phases[run.phase]?.awaitsOperator) {
-    const minutes = Math.round((run.protocol.windowMs(run.phase) ?? 0) / 60_000)
-    const ids = await safeSend(run.threadId, `Reply to change it · \`approve\` starts now · \`cancel\` · starts on its own in ${minutes} min`, { subtext: true })
-    run.messageIds.push(...ids)
+    await postStatusLine(run)
     if (!isTerminal(run)) resetTimeout(run)
     return
   }
@@ -554,6 +552,9 @@ export async function beginRun(run: ProtocolRun): Promise<void> {
   const proto = run.protocol
   const params = run.params
   const ownerRole = proto.ownerRole
+
+  // A run that opened with a prelude leaves round 0 here: repaint the thread's badge (threadBadge).
+  if (proto.preludeFor(params)) refreshSessionVisual(run.threadId, { badge: threadBadge(run) })
 
   // `+subagent`: the caller asked for the owner-run fallback phase up front, so
   // there is no participant to spawn and no kickoff to send — the kickoff's job

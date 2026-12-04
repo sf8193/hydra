@@ -56,6 +56,10 @@ export type ProtocolRun = StatusLineState & {
   // advance's attachment when its phase declares one, else its post
   // (ProtocolSpec.preludes). A revision replaces it.
   preludeBrief?: string
+  // How many times the prelude brief has been posted: 1 after the first post, 2 after a revision.
+  preludeBriefVersion?: number
+  // How many of operatorReplies the last posted brief had already seen; the rest are its notes.
+  _repliesBeforeBrief?: number
   // The operator's replies while the run awaited them, oldest first: their
   // own words, which reach the roles spawned after the prelude.
   operatorReplies?: string[]
@@ -150,8 +154,15 @@ export function getRunAndRole(sessionId: string): { run: ProtocolRun; role: stri
 }
 
 
-export function halfForPhase(run: ProtocolRun): 'top' | 'bottom' {
-  return run.protocol.phases[run.phase]?.half ?? 'top'
+/** The half of the round the run is in; none while it awaits the operator (no session is up). */
+export function halfForPhase(run: ProtocolRun): 'top' | 'bottom' | undefined {
+  const phase = run.protocol.phases[run.phase]
+  return phase?.awaitsOperator ? undefined : phase?.half ?? 'top'
+}
+
+/** The round the run shows: 0 in its prelude (no round has started), else the current one. Counting is untouched. */
+export function shownRound(run: ProtocolRun): number {
+  return run.protocol.isPrelude(run.phase) ? 0 : run.currentRound
 }
 
 export function completedRoundsOf(run: ProtocolRun): number {

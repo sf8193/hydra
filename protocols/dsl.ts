@@ -23,7 +23,10 @@ type PhaseDef = {
   // with concurrent token tracking — the flat FSM becomes a Petri net. Known ceiling.
   // Absent only on a phase that awaits the operator: there, no session acts.
   actor?: string
+  /** Which half of the round: the badge's ▲ (top) or ▼ (bottom). None on a phase that awaits the operator. */
   half?: 'top' | 'bottom'
+  /** What the actor is doing, for the status line after its name: "is writing the reviewer's prompt". Default "is working". */
+  statusAction?: (run: RunState) => string
   on: PhaseTransitions
   advanceEvent?: string
   finalAdvanceEvent?: string
@@ -53,6 +56,13 @@ type PhaseDef = {
    */
   attachment?: string
   onEnter?: PhaseBehavior[]
+}
+
+/** `reviewer-prompt.md` as version 2: `reviewer-prompt-v2.md`. Version 1 keeps the plain name. */
+export function versionedFileName(name: string, version: number): string {
+  if (version <= 1) return name
+  const dot = name.indexOf('.')
+  return `${name.slice(0, dot)}-v${version}${name.slice(dot)}`
 }
 
 /** The events a phase that awaits the operator answers to, besides `cancel`. */
@@ -375,6 +385,7 @@ export function protocol<
     const want = [...OPERATOR_ANSWER_EVENTS, 'cancel'].sort()
     if (events.join() !== want.join()) throw new Error(`protocol "${name}": phase "${phaseName}" awaits the operator, so it must answer exactly ${want.join(', ')} (has ${events.join(', ')})`)
     if (def.advanceEvent) throw new Error(`protocol "${name}": phase "${phaseName}" awaits the operator: no session acts, so it takes no advance()`)
+    if (def.half) throw new Error(`protocol "${name}": phase "${phaseName}" awaits the operator: no session is up, so it has no half`)
     if (!spec.windows[phaseName]) throw new Error(`protocol "${name}": phase "${phaseName}" awaits the operator and needs a window`)
   }
 
