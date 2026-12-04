@@ -363,7 +363,7 @@ describe('a landing on the real session', () => {
     setDeliveryGate(() => undefined)   // the session's policy here is a stand-in: this test is about the landing, not the drift gate
     sendDeps.linkOf = async () => undefined
     const got: Record<string, unknown>[] = []
-    const deep = session('deep-live', 'deep-thread', { adapter: fakeAdapter({ isAlive: () => true, deliver: async (_i: unknown, m: Record<string, unknown>) => { got.push(m); return { status: 'accepted' } } }) })
+    const deep = session('deep-live', 'deep-thread', { policy: { specialist: 'deep', restricted: true, id: 'x' }, adapter: fakeAdapter({ isAlive: () => true, deliver: async (_i: unknown, m: Record<string, unknown>) => { got.push(m); return { status: 'accepted' } } }) })
     transport.bridges.set(deep.sessionId, { sessionId: deep.sessionId, socket: { destroyed: false, write: () => true } } as any)
     registry.setThread('deep-thread', deep.sessionId)
     const r = await send('ops-s', ask())
@@ -477,7 +477,7 @@ describe('the receiver\'s thread shows a one-line note that a hand-off arrived',
     const realSend = gateway.send
     ;(gateway as any).send = async (id: string, _t: string, opts: unknown) => { sentTo.push({ id, opts }); return { id: 'm' } }
     try {
-      const deep = session('deep-live2', 'deep-thread', { adapter: fakeAdapter({ isAlive: () => true, deliver: async () => ({ status: 'accepted' }) }) })
+      const deep = session('deep-live2', 'deep-thread', { policy: { specialist: 'deep', restricted: true, id: 'x' }, adapter: fakeAdapter({ isAlive: () => true, deliver: async () => ({ status: 'accepted' }) }) })
       transport.bridges.set(deep.sessionId, { sessionId: deep.sessionId, socket: { destroyed: false, write: () => true } } as any)
       registry.setThread('deep-thread', deep.sessionId)
       await send('ops-s', ask())
