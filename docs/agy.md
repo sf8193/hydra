@@ -6,16 +6,20 @@ It runs in tmux like a Claude session, so `tmux attach -t <name>` shows it and y
 
 ## Which model
 
+Strongest first:
+
 | alias | model id | pick it when |
 |---|---|---|
-| `hydrogen` (default) | `gemini-4-hydrogen-high` | Everyday coding, parallel workers and verifiers, quick data or SQL chores: fast and cheap. |
-| `neon` | `gemini-4-neon-high` | Precise multi-file edits, or reading documents and spreadsheets closely. Needs AI Pro or Ultra. |
 | `carbon` | `gemini-4-carbon-high` | The hardest long, multi-step work, where cost matters less. Listed under Ultra for Antigravity. |
+| `neon` | `gemini-4-neon-high` | Precise multi-file edits, or reading documents and spreadsheets closely. Needs AI Pro or Ultra. |
+| `hydrogen` (default) | `gemini-4-hydrogen-high` | Everyday coding, parallel workers and verifiers, quick data or SQL chores: fast and cheap. |
 | `flash` | `gemini-3.8-flash-high` | Only to rerun the previous default: it is the older generation. |
+
+Start on hydrogen (the default) for most work; move up to neon for careful edits, naming and documents, and to carbon for the hardest, longest work.
 
 Argon is deprecated: from 2026-12-15 Google routes Argon requests to Carbon at Carbon's price, so use `carbon`.
 
-The "pick it when" calls are guidance read from Google's own descriptions, not benchmarks. Each alias pins the `-high` thinking level; a full id picks another (`gemini-4-neon-low`). `agy models` can list fewer models than a login can run, so a model missing there may still start. Checked 2026-12-04 against Google's [models page](https://aistudio.google.com/docs/models) and its posts on [Hydrogen](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-hydrogen/), [Neon](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-neon/), [Carbon](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-carbon-now-available/) and [Argon](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-argon/).
+The ranking and the "pick it when" calls are hydra's guidance, read from Google's published positioning (checked 2026-12-04), not hydra's own benchmarks. Each alias pins the `-high` thinking level; a full id picks another (`gemini-4-neon-low`). `agy models` can list fewer models than a login can run, so a model missing there may still start. Checked 2026-12-04 against Google's [models page](https://aistudio.google.com/docs/models) and its posts on [Hydrogen](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-hydrogen/), [Neon](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-neon/), [Carbon](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-carbon-now-available/) and [Argon](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-argon/).
 
 ## Setup
 
