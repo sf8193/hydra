@@ -400,10 +400,6 @@
     ],
     [
       "daemon",
-      "app_permission"
-    ],
-    [
-      "daemon",
       "app_bridge-server"
     ],
     [
