@@ -716,11 +716,11 @@
     ],
     [
       "app_protocol_tools",
-      "app_session-lifecycle"
+      "sessions_tool-surface"
     ],
     [
       "app_protocol_tools",
-      "sessions_tool-surface"
+      "app_session-lifecycle"
     ],
     [
       "app_protocol_tools",
