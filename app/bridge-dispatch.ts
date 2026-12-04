@@ -763,6 +763,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         // Resolve by session name only — no raw thread IDs (use reply for those).
         // "parent" is the caller's parent by id, so a child never needs its name.
         const caller = callerSessionId ? registry.get(callerSessionId) : undefined
+        const relay = await operatorRelayFor(call.args.operator_message, caller, text, isPrivate)
         // A live session by the name gets it; a declared specialist with nobody home is filled by its rule first.
         const byName = target === 'parent' ? undefined : resolveSendTarget(target)
         const heal = target !== 'parent' && !!getSpecialist(target) && !(byName && !byName.replaced && occupied(occupancy(byName.session)))
@@ -783,9 +784,8 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         // A session that cannot take a message (orphaned or dead) is refused here too, before the text lands in its thread.
         const can = deliverable(occupancy(targetSession))
         if (!can.ok) throw new Error(`send_to_thread failed: nothing was posted or sent. ${targetSession.tmuxName} is ${can.reason}`)
-        const relay = await operatorRelayFor(call.args.operator_message, caller, { private: isPrivate, restricted: isRestrictedSession(targetSession.sessionId) })
-        // Private delivery: child → its own parent only, straight to the parent's
-        // session. Never touches the gateway, so nothing lands in any thread.
+        if (relay && isRestrictedSession(targetSession.sessionId)) throw new Error('operator_message: a restricted session is not sent one')
+        // Private delivery: child → its own parent only, straight to the parent's session. Never touches the gateway, so nothing lands in any thread.
         if (isPrivate) {
           const sender = caller
           if (!sender) throw new Error('private delivery requires a session context')
@@ -877,7 +877,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           // The recipient learns what the human already saw, so its reply can add rather than repeat.
           content: intoRestricted
             ? await envelopeFor({ from: senderName, type: msgType, ...(caller?.threadId && { conversation: caller.threadId }), text: delivered })
-            : `[${msgType} from ${senderName}${quietOutcome?.posted ? ` · your thread shows: ${JSON.stringify(quietOutcome.headline)}` : ''}] ${delivered}${relayBlock(relay, senderName)}${replyInstruction}`,
+            : `[${msgType} from ${senderName}${quietOutcome?.posted ? ` · your thread shows: ${JSON.stringify(quietOutcome.headline)}` : ''}] ${relayBlock(relay, senderName)}${delivered}${replyInstruction}`,
           meta: {
             chat_id: threadId,
             message_id: sentIds[0] ?? '',
