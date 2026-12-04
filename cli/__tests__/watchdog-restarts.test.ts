@@ -8,7 +8,7 @@ import { WATCHDOG_ALERT_FILE } from '../../shared/constants.js'
 describe('noteRestart', () => {
   let dir: string
   const alertFile = () => join(dir, WATCHDOG_ALERT_FILE)
-  const note = (at: number, reason = 'Heartbeat stale (364s > 300s), restarting daemon') => noteRestart(dir, at, reason, '~/hydra-watchdog.log')
+  const note = (at: number, reason = 'Heartbeat stale (364s > 300s), restarting daemon') => noteRestart(dir, at, reason, '~/hydra-watchdog.log', null, 'frozen')
 
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'watchdog-restarts-')) })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))

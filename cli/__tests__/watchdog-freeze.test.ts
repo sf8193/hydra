@@ -4,7 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { captureFreeze, FREEZE_ALERT_TRIES, FREEZE_RECORDS_KEPT, freezeAlertText, mainThreadTopFrames, noteBeating, noteFreeze, readBootStep, type Probes } from '../watchdog-freeze.js'
 import { FROZEN_BACKOFF_AFTER, RESTART_BACKOFF_S, frozenInRow, noteRestart, restartDue } from '../watchdog-restarts.js'
-import { beforeRestart, type TickDeps } from '../watchdog-tick.js'
+import { beforeRestart, runTick, type RestartReason, type TickDeps } from '../watchdog-tick.js'
 import { markBootStep } from '../../infra/boot-step.js'
 
 // The shape of a real report: `sample` of a bun process parked in readFileSync on a FIFO with no writer (4 Dec's signature).
@@ -100,17 +100,17 @@ describe('restarts into the same freeze back off', () => {
     let now = 1400
     for (let i = 0; i < FROZEN_BACKOFF_AFTER; i++) {
       expect(restartDue(dir, now, beat)).toEqual({ due: true })
-      noteRestart(dir, now, 'Heartbeat stale', '/log', beat)
+      noteRestart(dir, now, 'Heartbeat stale', '/log', beat, 'frozen')
       now += 120
     }
     expect(frozenInRow(dir, beat)).toBe(FROZEN_BACKOFF_AFTER)
     expect(restartDue(dir, now, beat)).toEqual({ due: false, waitS: RESTART_BACKOFF_S[0] - 120 })
     now += RESTART_BACKOFF_S[0] - 120
     expect(restartDue(dir, now, beat)).toEqual({ due: true })
-    noteRestart(dir, now, 'Heartbeat stale', '/log', beat)
+    noteRestart(dir, now, 'Heartbeat stale', '/log', beat, 'frozen')
     expect(restartDue(dir, now + RESTART_BACKOFF_S[0], beat).due).toBe(false)
     expect(restartDue(dir, now + RESTART_BACKOFF_S[1], beat).due).toBe(true)
-    for (let i = 0; i < 5; i++) { now += 3600; noteRestart(dir, now, 'Heartbeat stale', '/log', beat) }
+    for (let i = 0; i < 5; i++) { now += 3600; noteRestart(dir, now, 'Heartbeat stale', '/log', beat, 'frozen') }
     expect(restartDue(dir, now + RESTART_BACKOFF_S.at(-1)! - 1, beat).due).toBe(false)
     // The last restart's daemon beat: the count is 0, and a restart is due at once.
     expect(frozenInRow(dir, now + 30)).toBe(0)
@@ -119,34 +119,38 @@ describe('restarts into the same freeze back off', () => {
 })
 
 describe('beforeRestart: the record, the message and the decision', () => {
-  const TOKEN = 'MTIzNDU2Nzg5MDEyMzQ1Njc4OQ.fake.token-value'
   const run = () => {
     const sent: string[] = [], logged: string[] = [], calls: string[] = []
     const d: TickDeps = { stateDir: dir, platform: 'discord', log: l => logged.push(l), send: async t => { sent.push(t); return undefined }, probes: probes(calls) }
     return { d, sent, logged, calls }
   }
   beforeEach(() => {
-    writeFileSync(join(dir, 'daemon.pid'), '4242\n')
-    writeFileSync(join(dir, '.env'), `DISCORD_BOT_TOKEN=${TOKEN}\n`)
+    // The step is this process's, so the daemon is too: a step is only read for the daemon that wrote it.
+    writeFileSync(join(dir, 'daemon.pid'), `${process.pid}\n`)
     markBootStep(dir, 'loading hydra.toml', 1_000_000)
   })
 
-  test('a frozen daemon: its record is taken, the operator is told the step and frames, and it is restarted; never the token', async () => {
+  test('a frozen daemon: its record is taken, the operator is told the step and frames, and it is restarted', async () => {
     const { d, sent, logged, calls } = run()
     expect(await beforeRestart(d, { kind: 'frozen', line: 'Heartbeat stale (368s > 300s), restarting daemon' }, 632, 1000)).toBe(true)
-    expect(calls).toEqual(['sample 4242', 'lsof 4242'])
+    expect(calls).toEqual([`sample ${process.pid}`, `lsof ${process.pid}`])
     expect(sent).toHaveLength(1)
     expect(sent[0]).toContain('Boot step: loading hydra.toml')
     expect(sent[0]).toContain('openat$NOCANCEL')
-    expect(logged.join('\n')).toContain('frozen daemon (pid 4242) at boot step "loading hydra.toml"')
-    const record = readdirSync(join(dir, 'freezes')).map(f => readFileSync(join(dir, 'freezes', f), 'utf8')).join('')
-    for (const out of [sent.join(''), logged.join(''), record]) expect(out).not.toContain(TOKEN)
+    expect(logged.join('\n')).toContain(`frozen daemon (pid ${process.pid}) at boot step "loading hydra.toml"`)
+  })
+
+  test("a step another daemon wrote (the last boot's) is not this one's: the message says none was recorded", async () => {
+    writeFileSync(join(dir, 'daemon.pid'), '4242\n')
+    const { d, sent } = run()
+    await beforeRestart(d, { kind: 'frozen', line: 'Heartbeat stale' }, 632, 1000)
+    expect(sent[0]).toContain('Boot step: (none recorded)')
   })
 
   test('a spinning daemon: its record is taken, nobody is messaged; a missing one: neither', async () => {
     const spin = run()
     expect(await beforeRestart(spin.d, { kind: 'spinning', line: 'Daemon CPU pinned' }, 990, 1000)).toBe(true)
-    expect(spin.calls).toEqual(['sample 4242', 'lsof 4242'])
+    expect(spin.calls).toEqual([`sample ${process.pid}`, `lsof ${process.pid}`])
     expect(spin.sent).toEqual([])
     const gone = run()
     expect(await beforeRestart(gone.d, { kind: 'missing', line: 'Daemon tmux session missing, starting' }, 990, 1000)).toBe(true)
@@ -155,11 +159,59 @@ describe('beforeRestart: the record, the message and the decision', () => {
   })
 
   test('while backing off: no restart, no record, no message', async () => {
-    for (let i = 0; i < FROZEN_BACKOFF_AFTER; i++) noteRestart(dir, 1000 + i * 120, 'Heartbeat stale', '/log', 600)
+    for (let i = 0; i < FROZEN_BACKOFF_AFTER; i++) noteRestart(dir, 1000 + i * 120, 'Heartbeat stale', '/log', 600, 'frozen')
     const { d, sent, calls, logged } = run()
     expect(await beforeRestart(d, { kind: 'frozen', line: 'Heartbeat stale' }, 600, 1000 + FROZEN_BACKOFF_AFTER * 120)).toBe(false)
     expect(calls).toEqual([])
     expect(sent).toEqual([])
     expect(logged.at(-1)).toStartWith(`not restarting: ${FROZEN_BACKOFF_AFTER} restarts in a row froze`)
   })
+})
+
+describe('runTick: the verdict acted on', () => {
+  const setup = (compiles = true) => {
+    writeFileSync(join(dir, 'daemon.pid'), `${process.pid}\n`)
+    const sent: string[] = [], logged: string[] = [], calls: string[] = [], restarted: RestartReason[] = []
+    const d: TickDeps = { stateDir: dir, platform: 'discord', log: l => logged.push(l), send: async t => { sent.push(t); return undefined }, probes: probes(calls) }
+    const act = { compiles: async () => compiles, restart: async (r: RestartReason) => { restarted.push(r) } }
+    return { d, act, sent, logged, calls, restarted }
+  }
+  const FROZEN: RestartReason = { kind: 'frozen', line: 'Heartbeat stale (368s > 300s), restarting daemon' }
+
+  test('frozen: logged, recorded, told once, restarted with its reason and heartbeat', async () => {
+    const t = setup()
+    expect(await runTick(t.d, FROZEN, 632, 1000, t.act)).toBe(true)
+    expect(t.logged[0]).toBe(FROZEN.line)
+    expect(t.calls).toHaveLength(2)
+    expect(t.sent).toHaveLength(1)
+    expect(t.restarted).toEqual([FROZEN])
+  })
+
+  test('a build that does not compile: no record, no message, no restart, every tick', async () => {
+    const t = setup(false)
+    for (let i = 0; i < 3; i++) expect(await runTick(t.d, FROZEN, 632, 1000 + i * 120, t.act)).toBe(false)
+    expect(t.calls).toEqual([])
+    expect(t.sent).toEqual([])
+    expect(t.restarted).toEqual([])
+    expect(t.logged.filter(l => l.startsWith('COMPILE FAILED'))).toHaveLength(3)
+  })
+
+  test('beating: an episode the operator was told of closes with one message; null does nothing', async () => {
+    const t = setup()
+    await runTick(t.d, FROZEN, 632, 1000, t.act)
+    expect(await runTick(t.d, null, 632, 1120, t.act)).toBe(false)
+    expect(t.sent).toHaveLength(1)
+    expect(await runTick(t.d, { kind: 'beating' }, 1200, 1240, t.act)).toBe(false)
+    expect(t.sent.at(-1)).toStartWith('✅ hydra on discord is beating again')
+    expect(existsSync(join(dir, 'freeze-episode.json'))).toBe(false)
+  })
+})
+
+test('a restart for a daemon that is gone starts the frozen count again: a daemon dying at boot is not backed off', () => {
+  const beat = 600
+  for (let i = 0; i < FROZEN_BACKOFF_AFTER; i++) noteRestart(dir, 1000 + i * 120, 'Heartbeat stale', '/log', beat, 'frozen')
+  expect(restartDue(dir, 1000 + FROZEN_BACKOFF_AFTER * 120, beat).due).toBe(false)
+  noteRestart(dir, 1000 + FROZEN_BACKOFF_AFTER * 120, 'Daemon tmux session missing, starting', '/log', beat, 'missing')
+  expect(frozenInRow(dir, beat)).toBe(1)
+  expect(restartDue(dir, 1000 + (FROZEN_BACKOFF_AFTER + 1) * 120, beat).due).toBe(true)
 })

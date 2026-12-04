@@ -4,7 +4,7 @@ import { execFileSync } from 'child_process'
 import { existsSync, readFileSync, statSync, unlinkSync } from 'fs'
 import { join } from 'path'
 import { SPIN_CPU_PERCENT } from '../shared/constants.js'
-import { FROZEN_BACKOFF_AFTER, restartDue, frozenInRow } from './watchdog-restarts.js'
+import { FROZEN_BACKOFF_AFTER, RESTART_BACKOFF_S, restartDue, frozenInRow } from './watchdog-restarts.js'
 import { captureFreeze, freezeAlertText, noteBeating, noteFreeze, readBootStep, recoveredText, type Probes } from './watchdog-freeze.js'
 
 export type DaemonProbe = {
@@ -20,12 +20,14 @@ export type DaemonProbe = {
 /** Why the daemon is restarted: `missing` (no daemon to look at), `frozen` (alive but not beating), `spinning` (beating, CPU pinned). */
 export type RestartReason = { kind: 'missing' | 'frozen' | 'spinning'; line: string }
 
+/** What the watchdog makes of the daemon this tick: a restart and why, `beating` (its heartbeat is fresh), or null (neither: booting, or the network is down). */
+export type Verdict = RestartReason | { kind: 'beating' } | null
+
 /**
- * Why the watchdog restarts the daemon this tick, with its log line; null to leave it alone. Checks
- * run in order and stop at the first restart, so the CPU sample is taken only when nothing
- * earlier restarted the daemon (a new daemon would be measured as a fresh baseline anyway).
+ * The tick's verdict on the daemon. Checks run in order and stop at the first restart, so the CPU sample is taken only when
+ * nothing earlier restarted the daemon (a new daemon would be measured as a fresh baseline anyway).
  */
-export function daemonRestartReason(p: DaemonProbe, staleSeconds: number): RestartReason | null {
+export function tickVerdict(p: DaemonProbe, staleSeconds: number): Verdict {
   if (!p.tmuxExists()) return { kind: 'missing', line: 'Daemon tmux session missing, starting' }
   const heartbeat = p.heartbeatAgeS()
   if (heartbeat === null) {
@@ -36,7 +38,7 @@ export function daemonRestartReason(p: DaemonProbe, staleSeconds: number): Resta
   }
   const pinned = p.cpu()
   if (pinned && p.networkUp()) return { kind: 'spinning', line: `Daemon CPU pinned (${pinned.pct}% >= ${SPIN_CPU_PERCENT}% for ${pinned.samples} ticks), restarting daemon` }
-  return null
+  return heartbeat !== null && heartbeat <= staleSeconds ? { kind: 'beating' } : null
 }
 
 /** The platform's API answers. While it doesn't, a stale heartbeat or a busy reconnecting daemon is the network's doing, and a restart wouldn't help. */
@@ -103,11 +105,13 @@ export async function beforeRestart(d: TickDeps, reason: RestartReason, beatAt: 
   const due = restartDue(d.stateDir, nowS, beatAt)
   if (!due.due) { d.log(`not restarting: ${frozen} restarts in a row froze; next in ${due.waitS}s`); return false }
   const pid = daemonPid(d.stateDir)
-  const step = readBootStep(d.stateDir, nowS * 1000)
+  // Only this daemon's step: a step another one wrote (the last boot's `running`) would point at the wrong place.
+  const recorded = readBootStep(d.stateDir, nowS * 1000)
+  const step = recorded && recorded.pid === pid ? recorded : undefined
   const taken = pid ? captureFreeze(d.stateDir, pid, nowS * 1000, d.probes) : { frames: [], error: 'no daemon.pid' }
   d.log(`${reason.kind} daemon${pid ? ` (pid ${pid})` : ''} at boot step ${step ? `"${step.step}" (${step.ageS}s ago)` : '(none recorded)'}; main thread: ${taken.frames.join(' < ') || '(no stack)'}${taken.path ? `; record ${taken.path}` : ''}${taken.error ? `; record not kept: ${taken.error}` : ''}`)
   if (reason.kind === 'frozen') {
-    const restart = `is restarting it${frozen ? `: restart ${frozen + 1} in a row of a daemon that froze (from the ${FROZEN_BACKOFF_AFTER}rd it waits longer between them)` : ''}`
+    const restart = `is restarting it${frozen ? ` (restart ${frozen + 1} in a row of a daemon that froze)` : ''}. Once ${FROZEN_BACKOFF_AFTER} restarts in a row have frozen, it waits ${RESTART_BACKOFF_S.map(s => s / 60).join(', then ')} min between them`
     await noteFreeze(d.stateDir, nowS, freezeAlertText(d.platform, { why: reason.line, step: step?.step, frames: taken.frames, record: taken.path, restart }), d.send, d.log)
   }
   return true
@@ -115,3 +119,21 @@ export async function beforeRestart(d: TickDeps, reason: RestartReason, beatAt: 
 
 /** The heartbeat is fresh: an open freeze episode closes, and the operator, if told of it, hears it recovered. */
 export const whileBeating = (d: TickDeps, nowS: number): Promise<void> => noteBeating(d.stateDir, nowS, s => recoveredText(d.platform, s), d.send, d.log)
+
+/** What the tick does that lifecycle.ts runs: the compile check, and the restart itself (which records it). */
+export type TickActions = { compiles(): Promise<boolean>; restart(reason: RestartReason): Promise<void> }
+
+/**
+ * Acts on a tick's verdict (after the boot-refusal check, which is lifecycle.ts's). The compile check comes before anything is
+ * taken or sent: a build that will not compile is never restarted, so a record and a message each tick would only repeat.
+ * Returns whether the daemon was restarted.
+ */
+export async function runTick(d: TickDeps, v: Verdict, beatAt: number | null, nowS: number, act: TickActions): Promise<boolean> {
+  if (v === null) return false
+  if (v.kind === 'beating') { await whileBeating(d, nowS); return false }
+  d.log(v.line)
+  if (!await act.compiles()) { d.log('COMPILE FAILED — refusing to restart daemon'); return false }
+  if (!await beforeRestart(d, v, beatAt, nowS)) return false
+  await act.restart(v)
+  return true
+}

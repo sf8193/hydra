@@ -187,6 +187,7 @@ export async function boot(): Promise<void> {
   // while it still holds this daemon's pid. A second daemon used to write it at startup, find the
   // first one running, exit, and delete the running daemon's file on the way out.
   writeFileSync(pidFile, `${process.pid}\n`)
+  markBootStep(stateDirEarly, 'starting')
   process.on('exit', () => {
     try { if (readFileSync(pidFile, 'utf8').trim() === String(process.pid)) unlinkSync(pidFile) } catch {}
   })

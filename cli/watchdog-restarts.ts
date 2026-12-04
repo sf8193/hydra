@@ -67,8 +67,9 @@ export function restartDue(stateDir: string, now: number, beatAt: number | null)
  * file as well); otherwise null. A loop that goes on is alerted again once its window no longer
  * holds the restart that was alerted, about once an hour.
  */
-export function noteRestart(stateDir: string, now: number, reason: string, logFile: string, beatAt: number | null = null): string | null {
-  const frozen = frozenInRow(stateDir, beatAt)
+export function noteRestart(stateDir: string, now: number, reason: string, logFile: string, beatAt: number | null, kind: 'missing' | 'frozen' | 'spinning'): string | null {
+  // A daemon that is gone died; it did not freeze. Its restart starts the count again, so a daemon that dies at boot is not backed off.
+  const frozen = kind === 'missing' ? 0 : frozenInRow(stateDir, beatAt)
   const log = readLog(stateDir)
   const restarts = [...log.restarts.filter(r => now - r.at < RESTART_ALERT_WINDOW_S), { at: now, reason }]
   const alerted = log.alertedAt !== undefined && log.alertedAt >= restarts[0].at

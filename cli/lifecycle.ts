@@ -16,7 +16,7 @@ import { noteRestart } from './watchdog-restarts.js'
 import { bootRefusal } from '../infra/migrate.js'
 import { noteBootRefusal } from './boot-refusal.js'
 import { alertOperator, alertOperatorOnce } from './boot-refusal-alert.js'
-import { beforeRestart, daemonRestartReason, heartbeatAt, networkUp, systemProbes, whileBeating } from './watchdog-tick.js'
+import { heartbeatAt, networkUp, runTick, systemProbes, tickVerdict, type RestartReason } from './watchdog-tick.js'
 import { clearMainRecord, writeMainRecord } from '../infra/main-record.js'
 import { bridgePluginCache, isLinkedTo, syncHydraBridge, type BridgeSyncResult } from '../infra/plugin-manifest.js'
 
@@ -387,13 +387,14 @@ export async function lifecycleWatchdog(platform: string): Promise<void> {
   }
 
   const beatAt = heartbeatAt(cfg.stateDir)
-  const reason = daemonRestartReason({
+  const verdict = tickVerdict({
     tmuxExists: () => tmuxExists(cfg.daemonTmux),
     heartbeatAgeS: () => beatAt === null ? null : now - beatAt,
     tmuxAgeS: () => tmuxSessionAge(cfg.daemonTmux),
     networkUp: () => networkUp(platform),
     cpu: () => checkDaemonCpu(cfg.stateDir, now, msg => appendLog(cfg.watchdogLog, msg)),
   }, staleSeconds)
+  const reason = verdict?.kind === 'beating' ? null : verdict
   // A daemon that would refuse to start isn't restarted into a loop: the reason is logged once, and kept where
   // `hydra health` reads it, until the state dir is fixed.
   const refused = reason ? bootRefusal(cfg.stateDir) : undefined
@@ -407,10 +408,10 @@ export async function lifecycleWatchdog(platform: string): Promise<void> {
     return
   }
   const tick = { stateDir: cfg.stateDir, platform, log: (m: string) => appendLog(cfg.watchdogLog, m), send: (t: string) => alertOperator(cfg.stateDir, platform, t), probes: systemProbes(cfg.stateDir) }
-  if (reason) appendLog(cfg.watchdogLog, reason.line)
-  const daemonRestartedThisTick = reason !== null && await beforeRestart(tick, reason, beatAt, now)
-  if (reason && daemonRestartedThisTick) await restartDaemonForWatchdog(cfg, { reason: reason.line, now, beatAt })
-  else if (!reason && beatAt !== null && now - beatAt <= staleSeconds) await whileBeating(tick, now)
+  const daemonRestartedThisTick = await runTick(tick, verdict, beatAt, now, {
+    compiles: async () => (await compileCheck(cfg.hydraDir)).ok,
+    restart: r => restartDaemonForWatchdog(cfg, { reason: r, now, beatAt }),
+  })
 
   // Skip byte revival if daemon was just restarted — socket won't be ready yet.
   // Next watchdog tick (120s) will revive the byte once daemon is up.
@@ -435,17 +436,11 @@ function refuseIfBootWouldBeRefused(cfg: HydraConfig, restarting: boolean): void
 }
 
 /**
- * Restart the daemon unless the compile check refuses. A restart is recorded, and any crash-loop
+ * Restart the daemon (runTick has run the compile check). A restart is recorded, and any crash-loop
  * alert written, before the new daemon starts, so that daemon finds the alert when its gateway is up.
  */
-async function restartDaemonForWatchdog(cfg: HydraConfig, why: { reason: string; now: number; beatAt: number | null }): Promise<void> {
-  const check = await compileCheck(cfg.hydraDir)
-  if (!check.ok) {
-    appendLog(cfg.watchdogLog, 'COMPILE FAILED — refusing to restart daemon')
-    return
-  }
-
-  const alert = noteRestart(cfg.stateDir, why.now, why.reason, cfg.watchdogLog, why.beatAt)
+async function restartDaemonForWatchdog(cfg: HydraConfig, why: { reason: RestartReason; now: number; beatAt: number | null }): Promise<void> {
+  const alert = noteRestart(cfg.stateDir, why.now, why.reason.line, cfg.watchdogLog, why.beatAt, why.reason.kind)
   if (alert) appendLog(cfg.watchdogLog, `Crash loop: ${alert.split('\n')[0]} — alert left for the daemon to post`)
 
   if (cfg.spawnCwdBlank) {
