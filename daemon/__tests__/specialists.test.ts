@@ -657,9 +657,9 @@ describe('specialists', () => {
     })
     const up = spawnAs(name)
     await Bun.sleep(5)
-    await cli('set', name, { kickoff: 'new kickoff', model: 'm-2' }) // lands mid-spawn
+    await cli('set', name, { kickoff: 'new kickoff', model: 'claude-m-2' }) // lands mid-spawn
     expect(await up).toMatchObject({ ok: true })
-    expect(getSpecialist(name)).toMatchObject({ kickoff: 'new kickoff', model: 'm-2' })
+    expect(getSpecialist(name)).toMatchObject({ kickoff: 'new kickoff', model: 'claude-m-2' })
     expect(getSpecialist(name)!.threadId).toMatch(/^fresh-thread-/) // and the new thread is still recorded, on top of the newer declaration
 
     const gone = `t-specialist-${++n}`

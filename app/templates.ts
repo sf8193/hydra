@@ -1,6 +1,6 @@
 import { readFileSync, existsSync, statSync } from 'fs'
 import { join } from 'path'
-import { isKnownModel, isSessionLabel, DEFAULT_REVIEW_ROUNDS, type SessionLabel } from '../shared/constants.js'
+import { engineOfModel, isSessionLabel, DEFAULT_REVIEW_ROUNDS, type SessionLabel } from '../shared/constants.js'
 import reviewProto from '../protocols/review.js'
 import { startProtocolRun } from './protocol-runner.js'
 
@@ -62,11 +62,10 @@ export function loadTemplateFile(path: string, cache: FileCache | null, source: 
             process.stderr.write(`daemon: ${source}: "${name}" has unknown label "${entry.label}" — ignoring it\n`)
           }
         }
+        // As its unknown action and label: a model no engine places is ignored, so the template runs the spawn default, not Claude with `--model <it>`.
         if (typeof entry.model === 'string' && entry.model.trim()) {
-          template.model = entry.model.trim()
-          if (!isKnownModel(template.model)) {
-            process.stderr.write(`daemon: ${source}: WARNING "${name}" has unrecognized model "${template.model}" — may be new release or typo\n`)
-          }
+          if (engineOfModel(entry.model.trim())) template.model = entry.model.trim()
+          else process.stderr.write(`daemon: ${source}: "${name}" has unknown model "${entry.model.trim()}" — ignoring it\n`)
         }
         const builtin = BUILTIN_TEMPLATES[name.toLowerCase()]
         if (builtin?.action) {

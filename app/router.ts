@@ -14,7 +14,7 @@ import { transcribeDownloads, mergeTranscripts } from '../infra/transcription.js
 
 import { handleSpawnIntercept, handleTemplateSpawn, handleKillIntercept, handleRestartIntercept, handleReconnectIntercept, handleCommandsIntercept } from './commands/global.js'
 import { handleRecoverIntercept } from './recovery.js'
-import { resolveModelAlias, resolveEngineAlias, resolveAnyEngineAlias, isDeleteReaction, thumbOf, ENGINE_ALIAS_KEYS, DEFAULT_REVIEW_ROUNDS } from '../shared/constants.js'
+import { resolveModelAlias, resolveEngineAlias, resolveAnyEngineAlias, isDeleteReaction, thumbOf, unknownModelMessage, DEFAULT_REVIEW_ROUNDS } from '../shared/constants.js'
 import { isForMain, noteMainChannel } from '../sessions/main.js'
 import { handleMainHandoffIntercept } from './main-handoff.js'
 import { handleThreadKillIntercept, handleHandoffIntercept, handleDestroyIntercept, handleForkIntercept, handleForksIntercept, handleResumeIntercept, handleRespawnIntercept, handlePeekIntercept } from './commands/thread.js'
@@ -54,8 +54,7 @@ function resolveProtocolModel(alias: string | undefined, channelId: string, repl
   if (!alias) return undefined
   const resolved = resolveAnyEngineAlias(alias)
   if (!resolved) {
-    const available = ENGINE_ALIAS_KEYS.join(', ')
-    void safeSend(channelId, `_Unknown model \`${alias}\`. Available: ${available}_`, { replyTo })
+    void safeSend(channelId, `_${unknownModelMessage(alias)}_`, { replyTo })
     return false
   }
   return resolved

@@ -1,4 +1,4 @@
-import { DEFAULT_IDLE_TTL_MS, parseIdleTtl } from '../shared/constants.js'
+import { DEFAULT_IDLE_TTL_MS, modelRefusal, parseIdleTtl } from '../shared/constants.js'
 import type { Schedule } from './types.js'
 
 /**
@@ -15,6 +15,7 @@ export function readSpawn(t: Record<string, unknown>, path: string, message: str
   if (t.target !== undefined) report(here, 'a schedule has a target or a spawn, not both')
   if (message === '') report(`${path}.message`, 'a spawn schedule needs a message: it is the session\'s first words')
   if (t2.model !== undefined && typeof t2.model !== 'string') report(`${here}.model`, 'must be a string')
+  else if (typeof t2.model === 'string' && modelRefusal(t2.model)) report(`${here}.model`, modelRefusal(t2.model)!)
   if (t2.idle !== undefined && typeof t2.idle !== 'string') return report(`${here}.idle`, 'must be a string'), undefined
   const idleMs = t2.idle === undefined ? DEFAULT_IDLE_TTL_MS : parseIdleTtl(t2.idle)
   if (idleMs === null) return report(`${here}.idle`, `"${t2.idle}" must be a duration like 90m, 12h or 4d, at most 7d`), undefined

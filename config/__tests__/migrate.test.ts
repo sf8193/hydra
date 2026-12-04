@@ -21,7 +21,7 @@ const read = (f: string) => readFileSync(join(dir, f), 'utf8')
 
 const ACCESS = { dmPolicy: 'pairing', allowFrom: ['100000000000000001', '100000000000000002'], groups: { '300': { requireMention: true, allowFrom: [] } }, pending: {} }
 const SPECIALISTS = {
-  ops: { threadId: '900', channel: '555', kickoffFile: '/home/op/ops.md', kickoff: 'ignored', model: 'm1', idle: '4h', updatedAt: 7 },
+  ops: { threadId: '900', channel: '555', kickoffFile: '/home/op/ops.md', kickoff: 'ignored', model: 'claude-m1', idle: '4h', updatedAt: 7 },
   desk: { channel: '556', kickoff: 'be the desk' },
   '123': { channel: '557', kickoff: 'all digits' },
 }
@@ -66,7 +66,7 @@ describe('hydra migrate', () => {
     expect(loaded.config.operator).toBe('operator')
     expect(loaded.config.people.operator.addresses).toEqual(['discord:100000000000000001'])
     expect(loaded.config.people['person-2'].addresses).toEqual(['discord:100000000000000002'])
-    expect(loaded.config.specialists.ops).toMatchObject({ workdir: '/home/op/work', kickoffFile: '/home/op/ops.md', model: 'm1', idleMs: 4 * 3_600_000, homePlace: '555' })
+    expect(loaded.config.specialists.ops).toMatchObject({ workdir: '/home/op/work', kickoffFile: '/home/op/ops.md', model: 'claude-m1', idleMs: 4 * 3_600_000, homePlace: '555' })
     expect(loaded.config.specialists.ops.kickoff).toBeUndefined()
     expect(loaded.config.specialists.desk).toMatchObject({ kickoff: 'be the desk', homePlace: '556' })
     expect(Object.keys(loaded.config.specialists)).toEqual(['ops', 'desk'])

@@ -11,7 +11,7 @@ import { NotConfirmed } from '../connectors/slack/post-once.js'
 import { UNVERIFIED_SESSION } from '../sessions/lineage.js'
 import { fallbackDescription, formatDuration, safeSend } from '../infra/util.js'
 import { tmuxServerState, tmuxSessionState } from '../infra/tmux.js'
-import { parseIdempotencyTtl, parseIdleTtl } from '../shared/constants.js'
+import { parseIdempotencyTtl, parseIdleTtl, modelRefusal } from '../shared/constants.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
 import { endedSessions, endedWithinDays } from '../sessions/ended-sessions.js'
@@ -92,6 +92,8 @@ async function handleSpawn(req: CLIRequestFor<'spawn'>): Promise<CLIResponse> {
     const given = Object.entries({ prompt, channel, message, model, ephemeral, idleTtl, forceWorktreeCleanup }).filter(([, v]) => v !== undefined && v !== false).map(([k]) => k)
     if (given.length) return respond(req, false, `--specialist takes the prompt, channel and model from the specialist's declaration; remove: ${given.join(', ')}`)
   } else if (!prompt) return respond(req, false, 'prompt is required')
+  const refused = model ? modelRefusal(model) : undefined
+  if (refused) return respond(req, false, refused)
   let idleTtlMs: number | undefined
   if (idleTtl !== undefined) {
     if (!ephemeral) return respond(req, false, '--idle-ttl only applies to --ephemeral spawns')
@@ -496,6 +498,8 @@ function setSpecialistUnderLock(
   const threadId = p.thread ?? existing?.threadId
   if (!threadId && !(p.channel ?? existing?.channel)) return respond(req, false, '--channel (where to open its thread) or --thread is required for a new specialist')
   if (p.kickoffFile && !existsSync(p.kickoffFile)) return respond(req, false, `kickoff file not found: ${p.kickoffFile}`)
+  const refused = p.model ? modelRefusal(p.model) : undefined
+  if (refused) return respond(req, false, refused)
   if (p.idle && parseIdleTtl(p.idle) === null) return respond(req, false, `--idle "${p.idle}" is not a duration like 30m, 4h or 1d (at most 7d)`)
   // Fields not passed keep their current value, so re-pointing a specialist's thread leaves its kickoff alone.
   const { updatedAt: _t, ...rest } = existing ?? { updatedAt: 0 }

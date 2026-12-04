@@ -99,13 +99,13 @@ describe('resolveLaunchSelection', () => {
     expect(resolveLaunchSelection('some-unknown-id')).toEqual({ model: 'some-unknown-id', engine: 'claude' })
     expect(engineOfModel('some-unknown-id')).toBeUndefined()
   })
-  test('engineOfModel places a full id of a known family, and leaves any other name alone', () => {
+  test('engineOfModel places a full id by its engine prefix, and leaves any other name alone', () => {
     expect(engineOfModel('claude-opus-5-5')).toBe('claude')
     expect(engineOfModel('claude-opus-5-5[1m]')).toBe('claude')
     expect(engineOfModel('gpt-6-astra')).toBe('codex')
     expect(engineOfModel('gpt-9-future')).toBe('codex')
     expect(engineOfModel('omp-luna')).toBe('omp')
-    expect(engineOfModel('claude-not-a-model')).toBeUndefined()
+    expect(engineOfModel('claude-not-yet-listed')).toBe('claude')
     expect(resolveLaunchSelection('gpt-6-astra')).toEqual({ model: 'gpt-6-astra', engine: 'codex' })
   })
   test('an engine given reads the alias in its own table and passes a full id through', () => {
