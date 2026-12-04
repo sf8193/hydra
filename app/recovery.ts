@@ -439,6 +439,9 @@ function toRecoverInput(info: SessionInfo, promptPrefix?: string) {
 
 /** `already-live`: someone filled the thread before recovery reached it (a resume by hand, or a delivery that revived its specialist), so recovery left it. Not a failure. */
 type RecoverResult = { name: string; threadUrl?: string; displayName?: string } & ({ method: 'resumed' | 'forked' | 'resurrected'; newName: string } | { method: 'already-live'; liveAs: string } | { method: 'failed'; reason: string })
+const isFailed = (r: RecoverResult): r is Extract<RecoverResult, { method: 'failed' }> => r.method === 'failed'
+const isLive = (r: RecoverResult): r is Extract<RecoverResult, { method: 'already-live' }> => r.method === 'already-live'
+const isRevived = (r: RecoverResult): r is Extract<RecoverResult, { newName: string }> => r.method === 'resumed' || r.method === 'forked' || r.method === 'resurrected'
 
 async function recoverOne(dead: { sessionId?: string; thread: ThreadMetadata; claudeSessionId?: string; lastTmuxName: string; model?: string; promptPrefix?: string; description?: string }): Promise<RecoverResult> {
   const { thread, lastTmuxName, model } = dead
@@ -546,8 +549,8 @@ export async function handleRecoverIntercept(msg: InboundMessage, targetName?: s
   const resumed = results.filter(r => r.method === 'resumed')
   const forked = results.filter(r => r.method === 'forked')
   const resurrected = results.filter(r => r.method === 'resurrected')
-  const failed = results.filter(r => r.method === 'failed') as Array<{ name: string; method: 'failed'; reason: string }>
-  const live = results.filter(r => r.method === 'already-live') as Array<{ name: string; liveAs: string; threadUrl?: string }>
+  const failed = results.filter(isFailed)
+  const live = results.filter(isLive)
 
   const fmtName = (r: { name: string; threadUrl?: string }) =>
     r.threadUrl ? `[\`${r.name}\`](${r.threadUrl})` : `\`${r.name}\``
@@ -689,9 +692,9 @@ async function postAutoRecoverySummary(
   results: Awaited<ReturnType<typeof recoverOne>>[],
   gapMs?: number,
 ): Promise<void> {
-  const recovered = results.filter(r => r.method === 'resumed' || r.method === 'forked' || r.method === 'resurrected') as Array<{ name: string; method: string; newName: string; displayName?: string; threadUrl?: string }>
-  const live = results.filter(r => r.method === 'already-live') as Array<{ name: string; liveAs: string; displayName?: string; threadUrl?: string }>
-  const failed = results.filter(r => r.method === 'failed') as Array<{ name: string; method: 'failed'; reason: string; displayName?: string; threadUrl?: string }>
+  const recovered = results.filter(isRevived)
+  const live = results.filter(isLive)
+  const failed = results.filter(isFailed)
 
   const gapStr = gapMs ? ` — ${formatGap(gapMs)} gap` : ''
   const lines = [`🔮 **Fleet recovered**${gapStr}`]

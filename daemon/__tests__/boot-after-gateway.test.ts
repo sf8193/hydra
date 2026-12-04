@@ -10,7 +10,7 @@ function steps(over: Partial<AfterGatewayDeps> = {}) {
     startSlack: async () => { order.push('slack') },
     backfills: async () => { order.push('backfills') },
     recover: async () => { order.push('recover started'); await recovered; order.push('recover done') },
-    restoreHeld: () => { order.push('held') },
+    drainRestored: () => { order.push('held') },
     log: line => { order.push(`log: ${line.trim()}`) },
     ...over,
   }
@@ -22,7 +22,7 @@ test('the answers held at the last stop are read back before Slack connects, and
   const { order, deps, finishRecovery } = steps()
   const done = afterGatewayUp(deps)
   await new Promise(r => setTimeout(r, 5))
-  // Recovery is still running (4 Dec: about 3 minutes for 43 sessions), and Slack is already up.
+  // Recovery is still running, and Slack is already up.
   expect(order).toEqual(['held', 'slack', 'backfills', 'recover started'])
   finishRecovery()
   await done

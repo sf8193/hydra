@@ -46,7 +46,7 @@ import { createResumeDetector, installResumeDetector } from './shared/resume.js'
 import { sysctlLastSleep } from './infra/last-sleep.js'
 import { startVitalsSnapshots } from './sessions/observability.js'
 import { refreshDashboard, refreshDashboardNow, startDashboardTimers } from './app/dashboard.js'
-import { restoreHeld } from './app/specialist-thread.js'
+import { drainRestored, loadHeld } from './app/specialist-thread.js'
 import { startPrWatcher } from './connectors/github/pr-watch.js'
 import { startConversationTable, stopConversationTable, startSlackListener, bindSlackDelivery } from './connectors/slack/runtime.js'
 import { pruneEvents } from './infra/events.js'
@@ -288,6 +288,8 @@ export async function boot(): Promise<void> {
   // Gateway start & post-connect startup tasks
   // ---------------------------------------------------------------------------
 
+  // Before the gateway: a message held once it is up rewrites held-for-specialist.json from memory, which must already hold the file.
+  loadHeld()
   void startGateway(startupGapMs).then(() => afterGatewayUp({
     startSlack: startSlackListener,
     backfills: async () => {
@@ -295,7 +297,7 @@ export async function boot(): Promise<void> {
       await backfillArtifacts(tmuxHasSession)
     },
     recover: () => autoRecoverAfterBoot(startupGapMs ?? undefined),
-    restoreHeld,
+    drainRestored,
     log: line => process.stderr.write(line),
   }))
 
