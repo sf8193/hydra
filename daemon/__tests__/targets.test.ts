@@ -12,12 +12,12 @@ import { _setRecoveryDeps, _resetRecoveryDeps, reviveDeps } from '../../app/reco
 import { _resetBackoff, getBackoff } from '../../infra/recovery-backoff.js'
 import { _reloadSpecialists, getSpecialist, listSpecialists, removeSpecialist, setSpecialist, withThreadLock } from '../../sessions/specialists.js'
 import { conversationRecipe, ensureSpecialist } from '../../app/specialist-deliver.js'
-import { deliverToTarget, parseTarget, conversationSessionName, sessionByName, targetDeps } from '../../app/targets.js'
+import { deliverToTarget, parseTarget, conversationSessionName, sessionByName } from '../../app/targets.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import { hydra } from '../../connectors/slack/__tests__/slack-config.js'
 import { deliverForSlack } from '../../connectors/slack/runtime.js'
 import { fakeAdapter } from '../../daemon/__tests__/test-harness.js'
-import { _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
+import { _setDaemonStartedAtForTesting, paneProbe } from '../../sessions/occupancy.js'
 import * as targetsModule from '../../app/targets.js'
 import { bindSlackDelivery } from '../../connectors/slack/runtime.js'
 import './arm-gate.js'
@@ -29,7 +29,7 @@ let n = 0
 const sessions: string[] = []
 const threads: string[] = []
 const names: string[] = []
-const real = { threadExists: reviveDeps.threadExists, stuck: targetDeps.stuckState, send: gateway.send, sendOrQueue: transport.sendOrQueue, deliver: transport.deliver }
+const real = { threadExists: reviveDeps.threadExists, stuck: paneProbe.stuckState, send: gateway.send, sendOrQueue: transport.sendOrQueue, deliver: transport.deliver }
 let spawns: any[][] = []
 
 /** A session in `threadId`: alive and bridged unless told otherwise; ten minutes old unless just spawned. */
@@ -79,7 +79,7 @@ afterEach(() => {
   _setHydraConfigForTesting(undefined)
   _setDaemonStartedAtForTesting(undefined)
   _resetRecoveryDeps(); _resetBackoff()
-  Object.assign(reviveDeps, { threadExists: real.threadExists }); targetDeps.stuckState = real.stuck
+  Object.assign(reviveDeps, { threadExists: real.threadExists }); paneProbe.stuckState = real.stuck
   ;(gateway as any).send = real.send; (transport as any).sendOrQueue = real.sendOrQueue; (transport as any).deliver = real.deliver
   for (const s of sessions.splice(0)) { registry.delete(s); transport.bridges.delete(s) }
   for (const t of threads.splice(0)) { registry.deleteThread(t); threadRegistry.threads.delete(t) }
@@ -154,13 +154,28 @@ describe('the landing', () => {
     const live = occupy('tg-stuck')
     let written = 0
     transport.bridges.set(live.sessionId, { sessionId: live.sessionId, socket: { destroyed: false, write: () => { written++; return true } } } as any)
-    targetDeps.stuckState = (name: string) => name === live.tmuxName ? { kind: 'unknown_dialog' } as any : null
+    paneProbe.stuckState = (name: string) => name === live.tmuxName ? { kind: 'unknown_dialog' } as any : null
     expect(await deliverToTarget({ to: 'tg-stuck' }, 'm', opts)).toEqual({ ok: false, exit: 8, reason: 'no such specialist: tg-stuck' }) // not all digits
     const name = specialist('tg-stuck')
     expect(await deliverToTarget({ to: name }, 'm', { ...opts, idempotencyKey: `tg-k-${++n}` })).toEqual({ ok: false, exit: 5, reason: 'stuck: unknown_dialog' })
     expect(written).toBe(0)
-    targetDeps.stuckState = () => null
+    paneProbe.stuckState = () => null
     expect(await deliverToTarget({ to: name }, 'm', opts)).toMatchObject({ ok: true, status: 'delivered' })
+  })
+
+  test('a session that never connected because a dialog holds it is stuck (exit 5), not orphaned (exit 4), and nothing is queued', async () => {
+    const name = specialist('tg-held')
+    const held = occupy('tg-held', { connected: false })   // ten minutes old: past the grace window
+    paneProbe.stuckState = (n: string) => n === held.tmuxName ? { kind: 'unknown_dialog' } as any : null
+    const r = await deliverToTarget({ to: name }, 'm', { ...opts, queue: true })
+    expect(r).toMatchObject({ ok: false, exit: 5 })
+    expect((r as any).reason).toStartWith('stuck: unknown_dialog — ')
+    expect((r as any).reason).toContain('do not kill it')
+    expect(transport.messageQueues.get(held.sessionId) ?? []).toHaveLength(0)
+    expect(spawns).toEqual([])
+    // Its screen clear and still no bridge: orphaned, as before.
+    paneProbe.stuckState = () => null
+    expect(await deliverToTarget({ to: name }, 'm', opts)).toMatchObject({ ok: false, exit: 4 })
   })
 
   test('a message too large is refused permanently (exit 3), never retried', async () => {

@@ -1,0 +1,79 @@
+// A folder hydra pre-approves must start with no trust dialog, so its trust is written under the key Claude Code looks up:
+// the folder as the disk spells it (Claude takes it from getcwd() and matches keys case-sensitively). Never the git
+// repository around it: the folder's own key is enough, and the root would trust every session in the repository.
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { CLAUDE_CONFIG } from '../../infra/config.js'
+import { claudeTrustKeys, preApproveClaudeTrust } from '../../app/lifecycle/channel.js'
+
+process.stderr.write = (() => true) as any
+
+const configFile = join(CLAUDE_CONFIG, '.claude.json')
+let root: string
+let saved: string | undefined
+beforeEach(() => {
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), 'trust-keys-')))
+  mkdirSync(CLAUDE_CONFIG, { recursive: true })
+  saved = existsSync(configFile) ? readFileSync(configFile, 'utf8') : undefined
+  writeFileSync(configFile, JSON.stringify({ projects: {} }))
+})
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true })
+  if (saved === undefined) rmSync(configFile, { force: true })
+  else writeFileSync(configFile, saved)
+})
+const trusted = (): string[] => Object.entries(JSON.parse(readFileSync(configFile, 'utf8')).projects as Record<string, any>)
+  .filter(([, v]) => v.hasTrustDialogAccepted === true).map(([k]) => k)
+
+// Linux (CI) volumes are case-sensitive: there, a path in another case is another folder, and this case cannot arise.
+const caseInsensitive = (() => { const d = mkdtempSync(join(tmpdir(), 'case-probe-')); try { return existsSync(d.toUpperCase()) } finally { rmSync(d, { recursive: true, force: true }) } })()
+
+describe('the keys a folder is trusted under', () => {
+  test.skipIf(!caseInsensitive)('a workdir spelled in another case than the disk gets a key in the on-disk case (on this volume)', () => {
+    mkdirSync(join(root, 'Projects', 'proj'), { recursive: true })
+    preApproveClaudeTrust([join(root, 'projects', 'proj')], 'workdir')
+    expect(trusted()).toContain(join(root, 'Projects', 'proj'))
+  })
+
+  test('the on-disk spelling is written beside the given one, whatever the volume (the disk read is injected)', () => {
+    const disk = (p: string) => p.replace('/projects/', '/Projects/')
+    expect(claudeTrustKeys('/x/projects/proj', '/home/u', disk)).toEqual(['/x/projects/proj', '/x/Projects/proj'])
+  })
+
+  test('a workdir reached through a link gets a key for the folder it leads to', () => {
+    mkdirSync(join(root, 'real'))
+    symlinkSync(join(root, 'real'), join(root, 'link'))
+    preApproveClaudeTrust([join(root, 'link')], 'workdir')
+    expect(trusted()).toContain(join(root, 'real'))
+  })
+
+  test('a workdir inside a git repository is trusted alone: the repository root is never written', () => {
+    mkdirSync(join(root, 'repo', '.git'), { recursive: true })
+    mkdirSync(join(root, 'repo', 'sub', 'deeper'), { recursive: true })
+    preApproveClaudeTrust([join(root, 'repo', 'sub', 'deeper')], 'workdir')
+    expect(trusted()).toEqual([join(root, 'repo', 'sub', 'deeper')])
+  })
+
+  test('a folder outside any repository gets only its own key', () => {
+    mkdirSync(join(root, 'plain'))
+    expect(claudeTrustKeys(join(root, 'plain'))).toEqual([join(root, 'plain')])
+  })
+
+  test('never the home folder or the disk, even when home is a repository a workdir sits in', () => {
+    const home = join(root, 'home')
+    mkdirSync(join(home, '.git'), { recursive: true })
+    mkdirSync(join(home, 'work'))
+    expect(claudeTrustKeys(home, home)).toEqual([])
+    expect(claudeTrustKeys('/', home)).toEqual([])
+    expect(claudeTrustKeys(join(home, 'work'), home)).toEqual([join(home, 'work')])
+  })
+
+  test('a workdir Claude already knows keeps its own tools and servers', () => {
+    mkdirSync(join(root, 'w'))
+    writeFileSync(configFile, JSON.stringify({ projects: { [join(root, 'w')]: { allowedTools: ['Read'], mcpServers: { y: {} } } } }))
+    preApproveClaudeTrust([join(root, 'w')], 'workdir')
+    expect(JSON.parse(readFileSync(configFile, 'utf8')).projects[join(root, 'w')]).toMatchObject({ allowedTools: ['Read'], mcpServers: { y: {} }, hasTrustDialogAccepted: true })
+  })
+})

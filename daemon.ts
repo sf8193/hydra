@@ -36,10 +36,11 @@ import { sendRecoveryReport } from './app/recovery-report.js'
 import { tmuxHasSession } from './infra/tmux.js'
 import { backfillLastReplyIds, backfillArtifacts, startBackgroundBackfills } from './app/startup-backfills.js'
 import { startJobsClock, stopJobsClock, realDeps } from './connectors/clock/jobs-clock.js'
-import { deliverToTarget, targetDeps, conversationSessionRunning, placesFree } from './app/targets.js'
+import { deliverToTarget, conversationSessionRunning, placesFree } from './app/targets.js'
 import { logSubscriptions, emit } from './infra/event-bus.js'
 import { initPhaseBudgets } from './sessions/phase-budget.js'
 import { initIdleLimits } from './sessions/idle-limit.js'
+import { paneProbe } from './sessions/occupancy.js'
 import { killSession, backfillAnchorChannelIds } from './app/session-lifecycle.js'
 import { runHomeStatusAction, runHomeSpawnAction } from './app/home-actions.js'
 import { startLoopWatch, timed, pendingGap, heldNotAsleep } from './shared/loop-watch.js'
@@ -58,7 +59,8 @@ import { schedulesAreSource } from './infra/schedule-source.js'
 import { readDaemonState } from './infra/job-files.js'
 import { pollActivityOnce, notePendingReply, clearPendingReply } from './app/reply-guard.js'
 import { flushAllHeld } from './app/typed-delivery.js'
-import { probeAllSessions, mainStuckCause, confirmedStuckState, paneProbeSeams } from './app/pane-probe.js'
+import { probeAllSessions, mainStuckCause, paneProbeSeams } from './app/pane-probe.js'
+import { currentStuckState } from './app/stuck-reading.js'
 import { bindProbeSeams, bindReplyGuard } from './app/login-outage.js'
 import { safeSend } from './infra/util.js'
 import { startSessionHealthPoll } from './app/session-health.js'
@@ -229,7 +231,7 @@ export async function boot(): Promise<void> {
   startVitalsSnapshots((id) => transport.has(id), { alert: notifyOperator })
 
   registry.onPersist = refreshDashboard
-  targetDeps.stuckState = confirmedStuckState
+  paneProbe.stuckState = currentStuckState
   bindSlackDelivery({ deliverToTarget, conversationSessionRunning, placesFree })
 
   if ('operators' in gateway) {

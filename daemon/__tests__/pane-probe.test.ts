@@ -41,6 +41,7 @@ import {
   type PaneProbeIO,
   paneProbeSeams,
 } from '../../app/pane-probe.js'
+import { currentStuckState } from '../../app/stuck-reading.js'
 bindProbeSeams(paneProbeSeams)
 import { CLAUDE_LOGIN, detectBlockingState } from '../../engines/claude-blocking.js'
 import type { BlockingState } from '../../engines/engine-adapter.js'
@@ -1916,6 +1917,16 @@ describe('sessionVerdict: what the jobs clock reads for overlap', () => {
     expect(sessionVerdict('job-a', 0, T0 + 60_000).verdict).toBeNull()
     for (let i = 2; i <= _CONFIRM_PROBES; i++) await probeAllSessions(T0 + i * 60_000)
     expect(sessionVerdict('job-a', 0, T0 + _CONFIRM_PROBES * 60_000).verdict).toEqual({ verdict: 'stuck', kind: 'plan_mode' })
+  })
+
+  it('currentStuckState: a confirmed dialog while the reading is current; nothing once the probe loop has gone quiet', async () => {
+    addSession('s1', { tmuxName: 'job-a', threadId: 't1' })
+    idle('job-a'); paneTails.set('job-a', PLAN_MODE_TAIL)
+    for (let i = 0; i < _CONFIRM_PROBES; i++) await probeAllSessions(T0 + i * 60_000)
+    const last = T0 + (_CONFIRM_PROBES - 1) * 60_000
+    expect(currentStuckState('job-a', last)?.kind).toBe('plan_mode')
+    expect(confirmedStuckState('job-a')?.kind).toBe('plan_mode')
+    expect(currentStuckState('job-a', last + 3 * 60_000 + 1)).toBeNull()
   })
 
   it('a verdict older than 3 minutes reads as none (a probe loop that died)', async () => {

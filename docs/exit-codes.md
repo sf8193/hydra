@@ -26,8 +26,8 @@ One word means "try again later, nothing is wrong": **`deferred`**. A schedule's
 | 1 | `failed` | Bad request, or a delivery the daemon rejected. To a Slack conversation: nothing was posted, or, with `--bind`, posted but not bound (the error says so, `data` has the link, and a retry with the same key binds). |
 | 2 | `done` | Already delivered with this key. To a Slack conversation: found in its thread by its key, nothing posted again; `data` has the link, as on 0. |
 | 3 | `failed` | Gone or refused: a dead thread, a withdrawn sender, a message too large. |
-| 4 | `failed` | Running, but its bridge is not connected (or `main` is not). |
-| 5 | `deferred` | Booting, busy (a session the engine refused a message as transient, such as a codex turn that will not take a steer), or a per-conversation specialist at `max_sessions`. A session stuck on a dialog (`stuck: <kind>`) is `failed`: waiting does not clear it. |
+| 4 | `failed` | Running, but its bridge is not connected (or `main` is not), and it is not a start held by a dialog (that is 5, `stuck:`). |
+| 5 | `deferred` | Booting, busy (a session the engine refused a message as transient, such as a codex turn that will not take a steer), or a per-conversation specialist at `max_sessions`. A session stuck on a dialog (`stuck: <kind>`), connected or still starting, is `failed`, with or without `--queue`: waiting does not clear it; a person answering it does. |
 | 6 | `failed` | Starting failed or is backing off, the session died during delivery, or the outcome is unknown. |
 | 7 | `deferred` | A delivery with this key is still in flight. |
 | 8 | `failed` | No such specialist, or a target with no kind. |

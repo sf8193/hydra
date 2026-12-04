@@ -415,7 +415,7 @@ export function reviveThreadForDelivery(threadId: string, initiator?: string, wa
   return withThreadLock(threadId, async () => {
     const home = registry.get(registry.getByThread(threadId) ?? '')
     const occ = occupancy(home)
-    if (occ === 'orphaned') return { ok: false, exit: 4, reason: `${home!.tmuxName} is running but not connected; resume it in the thread, or kill it to restart` }
+    if (occ === 'orphaned') return { ok: false, exit: 4, reason: `${home!.tmuxName} is running but not connected; resume it in the thread, and kill it only if that fails` }
     if (occupied(occ)) return { ok: true, revived: false }
     const refusal = backoffRefusal(threadId)
     if (refusal) return { ok: false, exit: 6, reason: refusal.reason }

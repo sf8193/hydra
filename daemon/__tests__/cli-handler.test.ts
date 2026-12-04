@@ -8,8 +8,7 @@ import { transport } from '../../sessions/bridge-transport.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { emit } from '../../infra/event-bus.js'
 import { getIdempotencyEntry } from '../../infra/idempotency.js'
-import { _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
-import { targetDeps } from '../../app/targets.js'
+import { _setDaemonStartedAtForTesting, paneProbe } from '../../sessions/occupancy.js'
 import './arm-gate.js'
 bindCliIdempotency()
 
@@ -347,11 +346,11 @@ describe('cli-handler: deliver (Z2)', () => {
   test('a session stuck on a dialog → exit 5, and the word is failed: waiting does not clear it', async () => {
     const info = seed('claude')
     bridge(info.sessionId, () => true)
-    const was = targetDeps.stuckState
-    targetDeps.stuckState = () => ({ kind: 'unknown_dialog' }) as never
+    const was = paneProbe.stuckState
+    paneProbe.stuckState = () => ({ kind: 'unknown_dialog' }) as never
     try {
       expect(await deliver(info.sessionId, {})).toMatchObject({ ok: false, exitCode: 5, error: 'stuck: unknown_dialog', result: 'failed' })
-    } finally { targetDeps.stuckState = was }
+    } finally { paneProbe.stuckState = was }
   })
 
   test('a session stamped dead whose tmux is still running → exit 4 orphaned, not 3 gone', async () => {

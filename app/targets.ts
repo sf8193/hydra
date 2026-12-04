@@ -3,7 +3,7 @@
  *
  * A target names an address (a specialist, `main`, a thread, or one conversation's own session of a specialist) or
  * a recipe (a fresh session each time). Each resolves to a session, and every delivery lands through `deliverToSession`: occupancy decides
- * dead (3), orphaned (4) and booting (5), a session stuck on a dialog is a failure (5, `stuck:`), and the engine's adapter (a rejection it marks retryable is 5, deferred)
+ * dead (3), orphaned (4) and booting (5), a session stuck on a dialog, connected or not, is a failure (5, `stuck:`), and the engine's adapter (a rejection it marks retryable is 5, deferred)
  * carries the message. Healing a dead session is the specialist's rule (specialist-deliver.ts) or, for a thread
  * id, an explicit `revive`.
  */
@@ -11,8 +11,8 @@ import { registry, threadRegistry, type SessionConversation, type SessionInfo } 
 import { transport, deliverToAdapter } from '../sessions/bridge-transport.js'
 import { gateway } from '../infra/config.js'
 import { occupancy } from '../sessions/session-reachability.js'
-import { deliverable, occupied, ORPHAN_GRACE_MS, bridgeWaitMs } from '../sessions/occupancy.js'
-import type { BlockingState, DeliveryResult } from '../engines/engine-adapter.js'
+import { occupied, ORPHAN_GRACE_MS, bridgeWaitMs, paneProbe, senderRefusal } from '../sessions/occupancy.js'
+import type { DeliveryResult } from '../engines/engine-adapter.js'
 import { checkIdempotency, clearIdempotency, registerIdempotency, DELIVER_IDEMPOTENCY_TTL_MS } from '../infra/idempotency.js'
 import { DELIVER_MAX_MESSAGE_BYTES, parseIdleTtl } from '../shared/constants.js'
 import { conversationOf, conversationSessionName, getSpecialist, isOwnSessionOf, listSpecialists, specialistForThread, withTargetLock, type Specialist } from '../sessions/specialists.js'
@@ -55,9 +55,6 @@ export type DeliverOutcome =
 /** `lowPriority`: an engine where every delivery is a priced turn (Codex) may hold it for the next turn. `wanted`: a sender
  *  that can withdraw (a PR watch ended by a kill), asked under the thread's lock just before a revive; false is exit 3. */
 export type DeliverOpts = { initiator: string; idempotencyKey?: string; idempotencyTtlMs?: number; queue?: boolean; source?: string; lowPriority?: boolean; wanted?: () => boolean }
-
-/** pane-probe's verdict that a session sits on a dialog or prompt; the daemon sets it at boot (daemon.ts), and a test sets its own. */
-export const targetDeps: { stuckState: (tmuxName: string) => BlockingState | null } = { stuckState: () => null }
 
 /**
  * What a `to` names, for delivery. Typed values (hydra.toml, the CLI) say their kind through `readTarget`: `main`, `specialist:<name>`,
@@ -124,18 +121,19 @@ export function outcomeOf(result: DeliveryResult, queued: boolean):
 
 /**
  * Land one message on a session. A session that cannot take it (`deliverable`) is refused, with exit 3 (gone) or 4 (orphaned);
- * a booting one is refused (5) unless `queue` (its bridge flushes the queue when it connects); a session stuck on a dialog or prompt is never a landing.
+ * a booting one is refused (5) unless `queue` (its bridge flushes the queue when it connects); a session stuck on a dialog or prompt,
+ * connected or still starting, is never a landing (5, `stuck:`).
  */
 export async function deliverToSession(info: SessionInfo, text: string, opts: { initiator?: string; queue?: boolean; source?: string; meta?: Record<string, string>; lowPriority?: boolean }): Promise<
   | { ok: true; status: 'delivered' | 'queued'; proof?: string }
   | Extract<DeliverOutcome, { ok: false }>
 > {
   const occ = occupancy(info)
-  const can = deliverable(occ)
-  if (!can.ok) return { ok: false, exit: can.why === 'orphaned' ? 4 : 3, reason: `${info.tmuxName} is ${can.reason}` }
+  const refused = senderRefusal(info, occ)
+  if (refused) return { ok: false, ...refused }
   if (occ === 'starting' && !opts.queue) return { ok: false, exit: 5, reason: `${info.tmuxName} is still booting — retry in ~${Math.max(1, Math.ceil((ORPHAN_GRACE_MS - bridgeWaitMs(info.createdAt)) / 1000))}s` }
   if (occ === 'connected') {
-    const stuck = targetDeps.stuckState(info.tmuxName)
+    const stuck = paneProbe.stuckState(info.tmuxName)
     if (stuck) return { ok: false, exit: 5, reason: `${STUCK_PREFIX} ${stuck.kind}` }
   }
 
