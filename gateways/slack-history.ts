@@ -1,0 +1,57 @@
+// Reading a Slack channel's or thread's history, a page at a time.
+import type { App } from '@slack/bolt'
+import type { FetchedMessage, MessagePage } from './gateway.js'
+
+type Client = App['client']
+type SlackMessage = { ts?: string; user?: string; bot_id?: string; text?: string; files?: unknown[] }
+
+/** Slack's suggested ceiling for one page of `conversations.replies` and `.history`. */
+export const SLACK_PAGE_SIZE = 200
+
+/** Slack messages as hydra reads them, in the order given. Each author's name is looked up once per call. */
+export async function fetchedFromSlack(client: Client, messages: SlackMessage[]): Promise<FetchedMessage[]> {
+  const names = new Map<string, Promise<string>>()
+  const nameOf = (user: string): Promise<string> => {
+    if (!names.has(user)) {
+      names.set(user, client.users.info({ user }).then(
+        r => r.user?.profile?.display_name || r.user?.real_name || r.user?.name || user,
+        () => user,
+      ))
+    }
+    return names.get(user)!
+  }
+  return Promise.all(messages.map(async m => ({
+    id: m.ts!,
+    authorId: m.user ?? m.bot_id ?? 'unknown',
+    authorUsername: m.user ? await nameOf(m.user) : 'unknown',
+    content: m.text ?? '',
+    attachmentCount: (m.files ?? []).length,
+    createdAt: new Date(parseFloat(m.ts!) * 1000),
+  })))
+}
+
+/** A time as Slack writes a message timestamp, for `oldest` and `latest`. */
+const slackTs = (d: Date): string => (d.getTime() / 1000).toFixed(6)
+
+/** One page: a thread reads oldest first from its parent, a channel newest first. `next` is Slack's own cursor.
+ *  `since` is sent as `oldest`, so nothing earlier is read. */
+export async function slackMessagePage(client: Client, channel: string, threadTs: string | undefined, cursor?: string, since?: Date): Promise<MessagePage> {
+  const args = { channel, limit: SLACK_PAGE_SIZE, ...(cursor ? { cursor } : {}), ...(since ? { oldest: slackTs(since) } : {}) }
+  const result = threadTs
+    ? await client.conversations.replies({ ...args, ts: threadTs })
+    : await client.conversations.history(args)
+  const next = result.response_metadata?.next_cursor
+  return { messages: await fetchedFromSlack(client, (result.messages ?? []) as SlackMessage[]), ...(next ? { next } : {}) }
+}
+
+/** One message by its ts, or null when Slack returns no message with it. */
+export async function readSlackMessage(client: Client, channel: string, threadTs: string | undefined, ts: string): Promise<FetchedMessage | null> {
+  const args = { channel, oldest: ts, latest: ts, inclusive: true }
+  // A thread's replies always lead with its parent, so a thread asks for two.
+  const result = threadTs
+    ? await client.conversations.replies({ ...args, limit: 2, ts: threadTs })
+    : await client.conversations.history({ ...args, limit: 1 })
+  // Pick the message by its ts: in a thread the parent comes first.
+  const m = ((result.messages ?? []) as SlackMessage[]).find(x => x.ts === ts)
+  return m ? (await fetchedFromSlack(client, [m]))[0] : null
+}

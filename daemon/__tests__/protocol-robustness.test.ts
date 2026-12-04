@@ -12,7 +12,7 @@ const review = (await import('../../protocols/review.js')).default
 // ---------------------------------------------------------------------------
 
 describe('review state machine transitions (v2 DSL)', () => {
-  test('review: approval closes; final feedback remains unresolved', () => {
+  test('review: approval closes; final feedback closes at the cap and ends unresolved', () => {
     const approved = review.machine.transition('critic_turn', 'critic_approve')
     expect(approved.ok).toBe(true)
     if (approved.ok) expect(approved.to).toBe('cleanup')
@@ -23,7 +23,10 @@ describe('review state machine transitions (v2 DSL)', () => {
 
     const r2 = review.machine.transition('owner_turn', 'final_round')
     expect(r2.ok).toBe(true)
-    if (r2.ok) expect(r2.to).toBe('unresolved')
+    if (r2.ok) expect(r2.to).toBe('cap_cleanup')
+    const capped = review.machine.transition('cap_cleanup', 'summary_posted')
+    if (capped.ok) expect(capped.to).toBe('unresolved')
+    expect(capped.ok).toBe(true)
 
     const r3 = review.machine.transition('cleanup', 'summary_posted')
     expect(r3.ok).toBe(true)

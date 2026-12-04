@@ -37,6 +37,7 @@ import type {
   SentMessage,
   ChannelInfo,
   FetchedMessage,
+  MessagePage,
   ThreadInfo,
   DownloadedFile,
   ButtonDef,
@@ -49,6 +50,7 @@ import type {
 } from './gateway.js'
 import { shapeDiscordOutbound } from './discord-format.js'
 import { readDiscordLink } from './discord-link.js'
+import { readDiscordMessage, readDiscordPage, readDiscordRecent } from './discord-history.js'
 import { ThrottledQueue } from '../throttled-queue.js'
 
 const RECENT_SENT_CAP = 200
@@ -466,18 +468,9 @@ export class DiscordGateway implements ChatGateway {
     }
   }
 
-  async fetchMessages(channelId: string, limit: number): Promise<FetchedMessage[]> {
-    const ch = await this.fetchTextChannel(channelId)
-    const msgs = await ch.messages.fetch({ limit: Math.min(limit, 100) })
-    return [...msgs.values()].reverse().map(m => ({
-      id: m.id,
-      authorId: m.author.id,
-      authorUsername: m.author.username,
-      content: m.content,
-      attachmentCount: m.attachments.size,
-      createdAt: m.createdAt,
-    }))
-  }
+  fetchMessages(channelId: string, limit: number): Promise<FetchedMessage[]> { return readDiscordRecent(this.fetchTextChannel(channelId), limit) }
+  fetchMessagePage(channelId: string, cursor?: string, since?: Date): Promise<MessagePage> { return readDiscordPage(this.fetchTextChannel(channelId), cursor, since) }
+  fetchMessageById(channelId: string, messageId: string): Promise<FetchedMessage | null> { return readDiscordMessage(this.fetchTextChannel(channelId), messageId) }
 
   readLinkedMessage(url: string, within: string) { return readDiscordLink(url, within, id => this.fetchTextChannel(id)) }
   async createThread(channelId: string, name: string, opts?: {

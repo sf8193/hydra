@@ -28,6 +28,7 @@ import { deliveryRefusal } from './app/restricted.js'
 import { operatorIds, notifyOperator } from './sessions/access.js'
 import { setupPermissionHandler } from './app/permission.js'
 import { socketServer, startBridgeServer } from './app/bridge-server.js'
+import { announceUnsavedTranscripts } from './app/protocol/save-and-strike.js'
 import { announceRestartComplete } from './app/commands/global.js'
 import { deliverWatchdogAlert } from './app/watchdog-alert.js'
 import { autoRecoverAfterBoot } from './app/recovery.js'
@@ -119,7 +120,8 @@ function shutdown(): void {
   transport.clear()
 
   setTimeout(() => process.exit(0), 2000)
-  void Promise.resolve(gateway.stop()).finally(() => process.exit(0))
+  // A save still waiting on the platform dies with this process: say so in its thread first.
+  void announceUnsavedTranscripts().finally(() => Promise.resolve(gateway.stop()).finally(() => process.exit(0)))
 }
 
 /** Explicit daemon boot sequence — runs every startup gate, bind, engine start, and timer in order. */

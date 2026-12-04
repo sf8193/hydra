@@ -55,6 +55,12 @@ type PhaseDef = {
    * text with the file attached, and refuses an advance without it.
    */
   attachment?: string
+  /**
+   * A phase in which the owner closes the run, like the cleanupPhase but leading to
+   * another ending. It gets the cleanupPhase's default onEnter, and a cancel in it
+   * still saves and strikes the run's messages.
+   */
+  closing?: true
   onEnter?: PhaseBehavior[]
 }
 
@@ -211,6 +217,8 @@ export type Protocol<
   preludeFor: (params: Record<string, unknown>) => string | undefined
   isPrelude: (phase: string) => boolean
   cleanupPhase?: string
+  /** The cleanupPhase or a phase marked `closing`. */
+  isClosing: (phase: string) => boolean
   cancelPhase?: string
   fallbackDegradation?: string
   deferFallbackAcrossPhases: boolean
@@ -397,11 +405,12 @@ export function protocol<
     throw new Error(`protocol "${name}": cancelPhase "${spec.cancelPhase}" is not a declared phase`)
   }
 
-  if (spec.cleanupPhase) {
-    const cleanupKey = spec.cleanupPhase as keyof P
-    const cleanupDef = spec.phases[cleanupKey] as (PhaseDef & { onEnter?: string[] }) | undefined
-    if (cleanupDef && !cleanupDef.onEnter) {
-      ;(spec.phases as Record<string, PhaseDef>)[cleanupKey as string] = { ...cleanupDef, onEnter: ['killNonOwner', 'backstopTimer', 'notifyOwnerSummary'] }
+  // The cleanupPhase and any phase marked `closing`: where the owner closes the run.
+  const closingPhases = new Set(phaseNames.filter(p => p === spec.cleanupPhase || (spec.phases as Record<string, PhaseDef>)[p]?.closing))
+  for (const phaseName of closingPhases) {
+    const def = (spec.phases as Record<string, PhaseDef>)[phaseName]
+    if (def && !def.onEnter) {
+      ;(spec.phases as Record<string, PhaseDef>)[phaseName] = { ...def, onEnter: ['killNonOwner', 'backstopTimer', 'notifyOwnerSummary'] }
     }
   }
 
@@ -447,6 +456,7 @@ export function protocol<
     preludeFor: (params) => Object.entries(preludes).find(([param]) => params[param] === true)?.[1],
     isPrelude: (phase) => preludePhases.has(phase),
     cleanupPhase: spec.cleanupPhase as string | undefined,
+    isClosing: (phase) => closingPhases.has(phase),
     cancelPhase: spec.cancelPhase as string | undefined,
     fallbackDegradation: spec.fallbackDegradation,
     deferFallbackAcrossPhases: spec.deferFallbackAcrossPhases ?? false,
