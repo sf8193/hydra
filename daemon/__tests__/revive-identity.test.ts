@@ -150,6 +150,34 @@ describe('a revived specialist keeps its name (#1052)', () => {
     expect(isRestrictedPolicy(r.current)).toBe(true)
   })
 
+  // A restricted conversation's dead session in a thread an unrestricted specialist now points at: its own name decides whom it acts for.
+  for (const [tier, stored] of [['resume', false], ['respawn', true]] as const) {
+    test(`a restricted conversation's session in a thread another specialist points at stays restricted (${tier}, ${stored ? 'stored policy' : 'no stored policy'})`, async () => {
+      setSpecialistThread(SHARED, C)
+      deadIn(C, CONV_NAME, CONVERSATIONAL)
+      if (!stored) {
+        delete (registry.get(`sess-${CONV_NAME}-${C}`) as any).policy
+        delete (threadRegistry.get(C)!.sessionHistory[0] as any).policy
+      }
+      const { opts } = await revive(C, tier)
+      expect(opts.name).toBe(CONV_NAME)
+      expect(opts.specialist).toBe(CONVERSATIONAL)
+      const r = resolvePolicy({ named: opts.specialist, records: [opts.carryOver], sits: { threadId: C, tmuxName: opts.name } })
+      expect(r.specialistId).toBe(CONVERSATIONAL)
+      expect(isRestrictedPolicy(r.current)).toBe(true)
+    })
+  }
+
+  test("a restricted specialist's dead session in a thread an unrestricted specialist now points at acts for its own, restricted, under no claimed name", async () => {
+    deadIn(T, RESTRICTED, RESTRICTED)   // T is scout's thread; the record was born restricted, for warden
+    const { opts } = await revive(T, 'respawn')
+    expect(opts.specialist).toBe(RESTRICTED)
+    expect(opts.name).toBeUndefined()
+    expect(opts.reuseName).toBeUndefined()
+    const r = resolvePolicy({ named: opts.specialist, records: [opts.carryOver], sits: { threadId: T, tmuxName: 'catalog' } })
+    expect(isRestrictedPolicy(r.current)).toBe(true)
+  })
+
   test("the specialist's idle applies to the revived session, as a fill applies it", async () => {
     deadIn(T, SHARED, SHARED)
     const { out } = await revive(T, 'resume')

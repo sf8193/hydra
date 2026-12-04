@@ -29,6 +29,8 @@ import { conversationSpecialistOf, currentKickoff, getSpecialist, isSpecialistNa
 import { resumeIdleLimit } from '../sessions/idle-limit.js'
 import { leftIdleLines, leftIdleNote, markListed, seedHeard, splitIdle, type LeftIdle } from './recover-idle.js'
 import { PolicyRefusal } from '../shared/launch-policy.js'
+import { currentHydraConfig } from '../infra/hydra-config.js'
+import { declaredSpecialist } from '../config/types.js'
 import { isPlainWorker } from '../shared/policy-record.js'
 import type { InboundMessage } from '../gateways/gateway.js'
 
@@ -128,17 +130,21 @@ export async function resolveWorktree(dead: SessionInfo | undefined, name: strin
 export type ReviveIdentity = { specialist?: string; name?: string; reuseName?: string }
 
 /**
- * Who a revived session is, decided once for every tier and every caller. A fill names both. Otherwise the specialist is the
- * one whose thread this is, else (a per-conversation session, `<id>_<key>`) that conversation's. A specialist's names are
+ * Who a revived session is, decided once for every tier and every caller. A fill names both. Otherwise the session's own record
+ * decides before the thread does, as specialistOf and resolvePolicy order it: the conversation's specialist for a per-conversation
+ * session (`<id>_<key>`), else the one its stored policy was born for (`bornFor`), else the one whose thread this is. So a restricted
+ * session in a thread another specialist now points at stays its own specialist's, and restricted. A specialist's names are
  * claimed, never reused: its id while the thread is still the specialist's, a conversation's `<id>_<key>` while this thread is
  * still that conversation's. A dead record in an old thread its specialist or conversation has since left is no longer it, and
  * gets a catalog name. Any other session keeps its old name when nothing else holds it.
  */
-export function reviveIdentity(req: Pick<ReviveRequest, 'name' | 'specialist'>, threadId: string, lastTmuxName: string): ReviveIdentity {
+export function reviveIdentity(req: Pick<ReviveRequest, 'name' | 'specialist'>, threadId: string, lastTmuxName: string, bornFor?: string): ReviveIdentity {
   if (req.name) return { name: req.name, ...(req.specialist !== undefined && { specialist: req.specialist }) }
   const pointed = specialistForThread(threadId)
   const conversation = conversationSpecialistOf(lastTmuxName)
-  const specialist = req.specialist ?? pointed ?? conversation
+  // A stored policy names the id the session was born under: read it as the specialist's id now (renamed_from followed).
+  const born = bornFor === undefined ? undefined : declaredSpecialist(currentHydraConfig(), bornFor)?.id ?? bornFor
+  const specialist = req.specialist ?? conversation ?? born ?? pointed
   const own = conversation === undefined && !isSpecialistName(lastTmuxName) ? { reuseName: lastTmuxName } : {}
   if (specialist === undefined) return own
   if (conversation === specialist && (lastThreadOf(lastTmuxName) ?? threadId) === threadId) return { specialist, name: lastTmuxName }
@@ -189,7 +195,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
     ?? recoveryEntry(thread.sessionHistory)
   const dead = given ?? registry.get(entry?.sessionId ?? '') ?? registry.get(registry.getByThread(thread.threadId) ?? '')
   const lastTmuxName = entry?.tmuxName ?? dead?.tmuxName ?? thread.threadId.slice(0, 8)
-  const identity = reviveIdentity(req, thread.threadId, lastTmuxName)
+  const identity = reviveIdentity(req, thread.threadId, lastTmuxName, (dead?.policy ?? entry?.policy)?.specialist)
   // What a fill takes from the specialist's declaration, every revive that claims its name takes too: where a fresh start works, and how long it may idle.
   const declared = identity.name !== undefined && identity.specialist !== undefined ? getSpecialist(identity.specialist) : undefined
   const cwd = req.cwd ?? declared?.workdir
