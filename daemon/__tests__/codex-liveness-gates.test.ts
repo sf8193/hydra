@@ -14,7 +14,7 @@ import { registry } from '../../sessions/registry.js'
 import { gateway } from '../../infra/config.js'
 import { handleSpawnIntercept } from '../../app/commands/global.js'
 import { doSpawnSession } from '../../app/session-lifecycle.js'
-import { dedupForRecovery } from '../../app/recovery.js'
+import { dedupForRecovery } from '../../app/recovery-dedup.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
 import { codexAdapter } from './codex-adapter.js'
 

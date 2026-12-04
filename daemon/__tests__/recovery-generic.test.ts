@@ -8,6 +8,9 @@ import { engines } from '../../sessions/engine-instances.js'
 import { handleRecoverIntercept, autoRecoverAfterBoot, _setRecoveryDeps, _resetRecoveryDeps } from '../../app/recovery.js'
 import { _setTmuxForTesting, TMUX_HOLD_MS } from '../../infra/tmux.js'
 import { removeSpecialist, setSpecialist, withTargetLock } from '../../sessions/specialists.js'
+import { deliverToTarget, placesFree } from '../../app/targets.js'
+import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
+import { hydra } from '../../connectors/slack/__tests__/slack-config.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
 
 let fake: FakeTmux
@@ -198,4 +201,78 @@ test("auto-recover at boot: a specialist's dead session whose thread a delivery 
     expect(summary).toContain('already live as `rgspec-live`')
     expect(summary).not.toContain('❌')
   } finally { removeSpecialist('rgspec'); t.done() }
+})
+
+/** A live session under `tmuxName` in another thread, as a delivery's fill leaves it when the dead record's thread was gone. */
+function filledIn(sessionId: string, tmuxName: string, threadId: string): void {
+  registry.set(sessionId, { ...registry.get(tmuxName)!, sessionId, threadId, deadAt: undefined, createdAt: Date.now() } as SessionInfo)
+  registry.setThread(threadId, sessionId)
+  threadRegistry.set(threadId, { threadId, topic: 't', threadUrl: `https://x/${threadId}`, respawnCount: 0, createdAt: 1, lastActive: 1, totalMessages: 0, sessionHistory: [] } as any)
+  ids.push(sessionId)
+}
+
+/** tmux has no session of the name when recovery lists its candidates, and has one from then on: the fill came after the listing. */
+function fillAfterListing(): void {
+  let listed = false
+  _setTmuxForTesting({ exec: (() => { if (listed) return ''; listed = true; throw Object.assign(new Error('tmux'), { status: 1 }) }) as any })
+}
+
+const PER_CONVERSATION = hydra(`operator = "op"\n[people.op]\naddresses = ["slack:UOP"]\n[specialists.mx]\nworkdir = "/w"\nkickoff = "k"\nsessions = "per-conversation"\nmax_sessions = 1\n`)
+
+test("auto-recover at boot: a conversation's own session a delivery already filled in a new thread (its old one gone) is reported already live there, and its old record is not revived again", async () => {
+  const t = autoRecoverEnv()
+  _setHydraConfigForTesting(PER_CONVERSATION)
+  try {
+    dead('mx_c1-1-000001', 'claude')
+    filledIn('mx-new', 'mx_c1-1-000001', 'th-mx-new')
+    fillAfterListing()
+    await autoRecoverAfterBoot()
+    const summary = sent.find(s => s.includes('Fleet recovered'))
+    expect(summary).toContain('☑️ [mx_c1-1-000001](https://x/th-mx-new)')
+    expect(summary).not.toContain('❌')
+    expect(registry.get('mx_c1-1-000001')!.suppressAutoRecover).toBe(true)   // superseded: no later boot revives it in its old thread
+  } finally {
+    _setHydraConfigForTesting(undefined)
+    threadRegistry.delete('th-mx-new')
+    t.done()
+  }
+})
+
+test('auto-recover at boot: a plain worker whose name a session in another thread reuses is recovered as before', async () => {
+  const t = autoRecoverEnv()
+  try {
+    dead('rg-plain', 'claude')
+    filledIn('rg-plain-other', 'rg-plain', 'th-rg-plain-other')
+    fillAfterListing()
+    await autoRecoverAfterBoot()
+    expect(sent.find(s => s.includes('Fleet recovered'))).toContain('❌ `rg-plain`')   // its worktree is gone: recoverOne ran
+  } finally {
+    threadRegistry.delete('th-rg-plain-other')
+    t.done()
+  }
+})
+
+test("auto-recover at boot: a per-conversation specialist's sessions about to be revived count against its max_sessions until each revive settles", async () => {
+  const t = autoRecoverEnv()
+  _setHydraConfigForTesting(PER_CONVERSATION)
+  let release = () => {}
+  _setRecoveryDeps({ later: fn => { t.armed.push(fn) }, tryResume: (() => new Promise<never>((_r, reject) => { release = () => reject(new Error('released')) })) as any })
+  try {
+    dead('mx_c1-1-000001', 'claude')
+    delete registry.get('mx_c1-1-000001')!.worktree   // so recoverOne reaches the (held) resume
+    t.tmux([])
+    expect(placesFree('mx')).toBe(1)
+    const recovering = autoRecoverAfterBoot()
+    for (let i = 0; i < 100 && !t.lines().some(l => l.includes('to revive')); i++) await Bun.sleep(10)
+    // Slack is up beside recovery: a new conversation asks before the revive is done, and waits its turn (before, it took the place).
+    expect(placesFree('mx')).toBe(0)
+    expect(await deliverToTarget({ perConversation: 'mx', conversation: 'slack:C1:2.000001' }, 'x', { initiator: 't' }))
+      .toMatchObject({ ok: false, exit: 5, wait: true, reason: expect.stringContaining('mx already runs 1 conversation session (max_sessions 1)') })
+    release()
+    await recovering.catch(() => {})
+    expect(placesFree('mx')).toBe(1)                // settled (here, failed): the place is free again
+  } finally {
+    _setHydraConfigForTesting(undefined)
+    t.done()
+  }
 })

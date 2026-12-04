@@ -4,7 +4,8 @@
 // reached yet does not race it: the delivery fills its specialist (app/specialist-deliver.ts ensureSpecialist) under the
 // specialist's lock, and recovery revives that specialist's dead session only under the same lock and only while nobody is home,
 // in its old thread or in a new one a fill moved it to because the old one was gone from the platform (app/recovery.ts
-// recoverLocked). So the specialist gets one session either way, and recovery reports it `already-live`.
+// recoverLocked). So the specialist gets one session either way, and recovery reports it `already-live`. A per-conversation
+// specialist counts the sessions recovery is about to revive against its max_sessions (app/targets.ts placesTaken).
 
 export type AfterGatewayDeps = {
   startSlack(): Promise<void>

@@ -8,10 +8,11 @@
  *
  * Held means: written to `<state>/held-for-specialist.json` before anything is tried, and retried while the specialist
  * cannot start (booting, busy, backing off after failed starts). A daemon restart keeps what is held: the daemon
- * reads it back before its gateway starts (`loadHeld`) and starts each specialist again once it is up (`drainRestored`), and the retry and the expiry run from the stored
- * times. A message is removed only once it is delivered or said to be undelivered: a start that can never succeed, or
- * one that has not succeeded after MAX_HOLD_MS, is said in the thread with what to do. A message that was delivered
- * when the daemon went down, before its removal was written, is delivered once more.
+ * reads it back before its gateway starts (`loadHeld`) and starts each specialist again once it is up (`drainRestored`),
+ * and the retry and the expiry run from the stored times. A message is removed only once it is delivered or said to be
+ * undelivered: a start that can never succeed, or one that has not succeeded after MAX_HOLD_MS, is said in the thread
+ * with what to do. A message that was delivered when the daemon went down, before its removal was written, is delivered
+ * once more.
  *
  * What the operator ends ends: an explicit kill of the specialist (`session:death` with `deliberate`) drops the messages
  * waiting for its thread and says so once. A crash, a handoff, a refill, a respawn and a resumable idle end keep them.
