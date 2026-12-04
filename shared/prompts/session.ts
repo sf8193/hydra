@@ -16,6 +16,15 @@ type PromptParams = {
   topicIsRequest?: boolean
 }
 
+// What a revived session is told to do first: in the resume notice, and in the prompt of a fork or respawn that recovery starts.
+export const RECOVERY_REVERIFY_GUARD =
+  'Orient yourself — read your thread history, check the state of any work in progress (git status, gh pr view, etc.), and continue where the previous session left off.'
+
+/** What a resumed session is told, on every engine and whoever resumed it. No greeting: its conversation is already in the thread. Its session_id is
+ *  new (the one in its history is its predecessor's), and set_description needs it. */
+export const buildResumedNotice = (p: { sessionId: string; threadId: string }): string =>
+  `[system] This session was restarted with its full conversation context. Your session_id is now ${p.sessionId}; your chat thread chat_id is still ${p.threadId}. ${RECOVERY_REVERIFY_GUARD}`
+
 const topicOf = (p: PromptParams): string => p.topicIsRequest === false ? p.topic : request(p.topic)
 
 export const DESCRIPTION_INSTRUCTION = (sessionId: string) =>

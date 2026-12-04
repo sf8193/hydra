@@ -240,8 +240,8 @@ test('a resume with no conversation on record fails before agy starts, so the ca
   await expect(launchCommand('hello', { continuation: { kind: 'resume-session', fromSessionId: 'gone-1' } })).rejects.toThrow('has no conversation to resume')
 })
 
-test('recoveryPlan resumes the dead session by id, is not generic, and cannot fork', () => {
+test('recoveryPlan resumes the dead session by id, is generic (boot recovery and `recover` take it), and cannot fork', () => {
   const e = new AgyEngine({} as any, mcpConfig, hooksConfig)
-  expect(e.recoveryPlan({ tmuxName: 't', sessionId: 'dead-1' })).toEqual({ generic: false, resume: { kind: 'at-launch', resumeSession: { fromSessionId: 'dead-1' } }, fork: null })
-  expect(e.recoveryPlan({ tmuxName: 't' })).toEqual({ generic: false, resume: null, fork: null })
+  expect(e.recoveryPlan({ tmuxName: 't', sessionId: 'dead-1' })).toEqual({ generic: true, resume: { kind: 'at-launch', resumeSession: { fromSessionId: 'dead-1' } }, fork: null })
+  expect(e.recoveryPlan({ tmuxName: 't' })).toEqual({ generic: true, resume: null, fork: null })
 })

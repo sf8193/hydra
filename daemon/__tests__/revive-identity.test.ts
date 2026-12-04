@@ -5,7 +5,7 @@ import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach } fr
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { handleRecoverIntercept, reviveThread, _setRecoveryDeps, _resetRecoveryDeps } from '../../app/recovery.js'
+import { autoRecoverAfterBoot, bootRecoveryCandidate, handleRecoverIntercept, reviveThread, _setRecoveryDeps, _resetRecoveryDeps } from '../../app/recovery.js'
 import { gateway } from '../../infra/config.js'
 import { ensureSpecialist, specialistDeps, SpecialistError } from '../../app/specialist-deliver.js'
 import { handleCLIRequest } from '../../app/cli-handler.js'
@@ -18,6 +18,8 @@ import { setSpecialistThread } from '../../sessions/specialists.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import { isRestrictedPolicy } from '../../shared/policy-record.js'
 import { fakeAdapter } from './test-harness.js'
+import { withFakeTmux } from './fake-tmux.js'
+import { engines } from '../../sessions/engine-instances.js'
 
 const SHARED = 'scout'
 const RESTRICTED = 'warden'
@@ -53,15 +55,15 @@ function declare(): void {
 }
 
 /** A thread whose last session, `tmuxName`, is dead: its history entry, its record and the policy it was born under. */
-function deadIn(threadId: string, tmuxName: string, specialist: string): void {
+function deadIn(threadId: string, tmuxName: string, specialist: string, engine: 'claude' | 'agy' | 'omp' = 'claude'): void {
   const sessionId = `sess-${tmuxName}-${threadId}`
   const policy = bornPolicy(specialist)
-  const entry = { sessionId, tmuxName, claudeSessionId: `C-${tmuxName}`, originType: 'spawn', engine: 'claude', startedAt: 1, endedAt: 2,
+  const entry = { sessionId, tmuxName, ...(engine === 'claude' && { claudeSessionId: `C-${tmuxName}` }), originType: 'spawn', engine, startedAt: 1, endedAt: 2,
     messageCount: 3, model: 'sonnet', label: 'build', ...(policy && { policy }) } as ThreadSessionEntry
   threadRegistry.threads.set(threadId, { threadId, topic: 'the topic', threadUrl: `https://x/${threadId}`, respawnCount: 0, resumeCount: 0,
     createdAt: 1, lastActive: 1, totalMessages: 0, sessionHistory: [entry] } as any)
   threads.add(threadId)
-  registry.set(sessionId, { sessionId, tmuxName, threadId, topic: 'the topic', engine: 'claude', createdAt: 1, lastActive: 1, deadAt: 2,
+  registry.set(sessionId, { sessionId, tmuxName, threadId, topic: 'the topic', engine, createdAt: 1, lastActive: 1, deadAt: 2,
     claudeSessionId: entry.claudeSessionId, sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => false }), ...(policy && { policy }) } as unknown as SessionInfo)
   seeded.push(sessionId)
 }
@@ -92,7 +94,7 @@ beforeEach(() => {
   setSpecialistThread(RESTRICTED, W)
   _setRecoveryDeps({
     tryResume: (async (dead: any) => resumeOk ? started('resume', dead) : (asked.push({ tier: 'resume', opts: dead }), null)) as any,
-    doSpawnSession: (async (_topic: string, _chat?: string, _msg?: string, opts?: any) => started(opts?.forkFrom ? 'fork' : 'respawn', opts)) as any,
+    doSpawnSession: (async (_topic: string, _chat?: string, _msg?: string, opts?: any) => started(opts?.resumeSession || opts?.resumeCodex ? 'resume' : opts?.forkFrom ? 'fork' : 'respawn', opts)) as any,
     tryRespawn: (async (threadId: string, _topic: string, _from?: string, _model?: string, extra?: any) => started('respawn', { ...extra, existingThreadId: threadId })) as any,
   })
 })
@@ -332,4 +334,52 @@ describe('backstop: a spawn never renames a specialist it did not claim', () => 
   test("a reuse of a declared specialist's id with no claim is refused, not given a catalog name", async () => {
     await expect(doSpawnSession('topic', undefined, undefined, { existingThreadId: T, reuseName: SHARED })).rejects.toThrow(`session name "${SHARED}" is specialist ${SHARED}'s`)
   })
+})
+
+// agy and omp resume at launch (doSpawnSession with resumeSession), not through tryResume: the same identity reaches that tier,
+// and boot recovery, which now takes them, refuses them in another specialist's thread as it refuses Claude's.
+describe('agy and omp sessions take the same identity on their resume tier', () => {
+  for (const engine of ['agy', 'omp'] as const) {
+    test(`${engine}: the specialist whose thread this is resumes under its id, claimed, not reused`, async () => {
+      deadIn(T, SHARED, SHARED, engine)
+      const { opts } = await revive(T, 'resume')
+      expect(opts).toMatchObject({ engine, name: SHARED, specialist: SHARED, resumeSession: { fromSessionId: `sess-${SHARED}-${T}` } })
+      expect(opts.reuseName).toBeUndefined()
+    })
+
+    test(`${engine}: a plain session resumes under its own old name`, async () => {
+      deadIn(OLD, 'otter', SHARED, engine)
+      delete (registry.get(`sess-otter-${OLD}`) as any).policy
+      delete (threadRegistry.get(OLD)!.sessionHistory[0] as any).policy
+      const { opts } = await revive(OLD, 'resume')
+      expect(opts).toMatchObject({ engine, reuseName: 'otter' })
+      expect(opts.name).toBeUndefined()
+    })
+
+    test(`${engine}: boot recovery does not revive a conversation's session in another specialist's thread, and stops trying it`, async () => {
+      const name = `${OPEN_CONVERSATIONAL}_c1`
+      deadIn(W, name, OPEN_CONVERSATIONAL, engine)
+      registry.get(`sess-${name}-${W}`)!.adapter = engines[engine]   // its own engine decides whether boot recovery takes it
+      const fake = withFakeTmux()
+      const env = { a: process.env.HYDRA_AUTO_RECOVER, s: process.env.SPAWN_CWD }
+      const real = { send: gateway.send, sendDM: (gateway as any).sendDM }
+      ;(gateway as any).send = async () => ({ id: 'm' })
+      ;(gateway as any).sendDM = async () => ({ id: 'm' })
+      process.env.HYDRA_AUTO_RECOVER = '1'
+      process.env.SPAWN_CWD = fake.dir
+      try {
+        expect(bootRecoveryCandidate(registry.get(`sess-${name}-${W}`)!)).toBe(true)
+        await autoRecoverAfterBoot()
+        expect(asked).toHaveLength(0)
+        expect(registry.get(`sess-${name}-${W}`)!.suppressAutoRecover).toBe(true)
+      } finally {
+        ;(gateway as any).send = real.send
+        ;(gateway as any).sendDM = real.sendDM
+        for (const [k, v] of [['HYDRA_AUTO_RECOVER', env.a], ['SPAWN_CWD', env.s]] as const) {
+          if (v === undefined) delete process.env[k]; else process.env[k] = v
+        }
+        fake.restore()
+      }
+    })
+  }
 })

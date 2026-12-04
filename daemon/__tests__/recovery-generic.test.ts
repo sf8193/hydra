@@ -1,6 +1,6 @@
-// Pins which dead records the neutral recoverOne cascade may act on: Claude
-// yes, Codex no (it would be relaunched as Claude). Manual `recover` and
-// boot auto-recover both apply it.
+// Pins which dead records the neutral recoverOne cascade may act on: Claude, agy
+// and omp yes, Codex no (its runtime reconnects a live record; a dead one waits for `resume`). Manual `recover`
+// and boot auto-recover both apply it.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { gateway } from '../../infra/config.js'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
@@ -18,6 +18,7 @@ import { _reloadSpecialists } from '../../sessions/specialists.js'
 import { rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
+import type { ProviderId } from '../../engines/engine-adapter.js'
 
 let fake: FakeTmux
 let others: SessionInfo[] = []
@@ -26,7 +27,7 @@ const sent: string[] = []
 const orig = { send: gateway.send, react: gateway.react }
 
 /** A dead record; `lastActive` defaults to just now, as a session in use when the daemon stopped. */
-function dead(sessionId: string, engine: 'claude' | 'codex', lastActive = Date.now()): void {
+function dead(sessionId: string, engine: ProviderId, lastActive = Date.now()): void {
   const info = {
     sessionId, topic: 't', threadId: `th-${sessionId}`, createdAt: 1, lastActive, tmuxName: sessionId,
     listening: false, sessionType: 'thread_owner', engine, adapter: engines[engine], deadAt: 1,
@@ -118,6 +119,56 @@ function autoRecoverEnv() {
       }
     },
   }
+}
+
+for (const engine of ['agy', 'omp'] as const) {
+  test(`manual recover and auto-recover at boot: a dead ${engine} record is a candidate, as a Claude one is`, async () => {
+    const t = autoRecoverEnv()
+    try {
+      dead(`rg-${engine}`, engine)
+      await handleRecoverIntercept({ channelId: 'ch', id: 'm1' } as any, 'rg-none')
+      expect(sent).toEqual(['"rg-none" not found in dead sessions.'])
+      await autoRecoverAfterBoot()
+      expect(t.lines()).toEqual(['daemon: auto-recover: 1 dead session(s) to revive\n'])
+    } finally { t.done() }
+  })
+
+  test(`auto-recover at boot: an ${engine} session idle over a day is left dead and listed, as a Claude one is`, async () => {
+    const t = autoRecoverEnv()
+    try {
+      dead(`rg-${engine}-stale`, engine, Date.now() - 25 * 3_600_000)
+      await autoRecoverAfterBoot()
+      expect(t.lines()).toEqual(['daemon: auto-recover: 0 dead session(s) to revive; 1 left dead, idle over a day\n'])
+      expect(sent.find(s => s.includes('nothing revived'))).toContain(`• \`rg-${engine}-stale\` (idle 25 h)`)
+    } finally { t.done() }
+  })
+
+  test(`\`recover <name>\` and auto-recover at boot resume an ${engine} session in its thread, under its own name`, async () => {
+    const t = autoRecoverEnv()
+    const spawned: any[] = []
+    _setRecoveryDeps({ doSpawnSession: (async (_topic: string, _c?: string, _m?: string, o?: any) => { spawned.push(o); return { name: o.reuseName, sessionId: `${o.reuseName}-new` } }) as any })
+    // Its worktree is still on disk (none here), and its thread's history names it: what a session that died with the daemon leaves.
+    const seed = (id: string) => {
+      dead(id, engine)
+      delete registry.get(id)!.worktree
+      threadRegistry.get(`th-${id}`)!.sessionHistory.push({ sessionId: id, tmuxName: id, engine, originType: 'spawn', startedAt: 1, endedAt: 2 } as any)
+    }
+    try {
+      seed(`rg-${engine}-a`)
+      await handleRecoverIntercept({ channelId: 'ch', id: 'm1' } as any, `rg-${engine}-a`)
+      expect(spawned).toHaveLength(1)
+      expect(spawned[0]).toMatchObject({ engine, resumeSession: { fromSessionId: `rg-${engine}-a` }, reuseName: `rg-${engine}-a`, existingThreadId: `th-rg-${engine}-a` })
+      expect(spawned[0].promptPrefix).toBeUndefined()
+      expect(sent.at(-1)).toContain(`1 resumed (full context): \`rg-${engine}-a\``)
+
+      registry.delete(`rg-${engine}-a`)   // what the resume's spawn does to the dead record
+      seed(`rg-${engine}-b`)
+      await autoRecoverAfterBoot()
+      expect(spawned).toHaveLength(2)
+      expect(spawned[1]).toMatchObject({ engine, resumeSession: { fromSessionId: `rg-${engine}-b` }, reuseName: `rg-${engine}-b` })
+      expect(spawned[1].promptPrefix).toBeUndefined()
+    } finally { t.done() }
+  })
 }
 
 test('auto-recover at boot on a tmux that does not answer: the record is deferred, and one more pass revives only it', async () => {

@@ -16,7 +16,7 @@ import { resolveLaunchSelection, spawnModel, withContextSuffix } from '../../sha
 import type { SessionType } from '../../shared/constants.js'
 import { resolveEngine } from '../../sessions/engine-instances.js'
 import { engineProfile } from '../../shared/engines/index.js'
-import { launchContinuationFrom, type EngineAdapter } from '../../engines/engine-adapter.js'
+import { isResumeContinuation, launchContinuationFrom, type EngineAdapter } from '../../engines/engine-adapter.js'
 import { emojiOf } from '../../sessions/anchor-state.js'
 import { resolveListenState, spawnToolNames } from './channel.js'
 import {
@@ -101,7 +101,8 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
   const threadName = `${emojiOf({ tmuxName }, opts?.specialist)} ${cleanTopic || tmuxName} · ${tmuxName}`.slice(0, 100)
   const isFork = !!opts?.forkFrom
   const isHandoff = !!opts?.handedOffFrom
-  const isResume = !!opts?.resumeFrom
+  // The same conversation going on, on any engine (Claude's --resume, Codex's thread, agy's and omp's session).
+  const resume = isResumeContinuation(continuation) ? continuation : undefined
   const isResurrect = !!opts?.resurrectFrom
   const isJoin = !!opts?.joinThread
   const originType: SpawnOriginType = isFork ? 'fork' : isHandoff ? 'handoff' : isResurrect ? 'resurrect' : 'spawn'
@@ -110,7 +111,7 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
 
   // Stage 1: resolve/create thread and clean up any dead occupant.
   const thread = await resolveOrCreateThread(
-    { chatId, messageId, tmuxName, threadName, originType, originFrom, worktreeTarget, isJoin, isResume },
+    { chatId, messageId, tmuxName, threadName, originType, originFrom, worktreeTarget, isJoin, resume },
     carry,
     opts,
   )
@@ -130,7 +131,7 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
   // Stage 4: build initial prompt and resolve model.
   const { prompt, armFirstReply } = buildInitialPrompt({
     sessionId, tmuxName, threadId: thread.threadId, topic, engine, effectiveCwd, worktree,
-    originFrom, carriedPredecessor: carry.predecessor, isHandoff, isFork, isResurrect, isResume, opts,
+    originFrom, carriedPredecessor: carry.predecessor, isHandoff, isFork, isResurrect, isResume: !!resume, opts,
   })
   // Central model resolution (see `selected` above): callers can pass raw aliases (e.g. "sonnet", "astra") or full IDs.
   // Codex with no model picks its own default (it asks its app-server); the spawn default is a Claude id, which Codex cannot run. agy is given its

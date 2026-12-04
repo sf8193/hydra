@@ -100,8 +100,8 @@ export class OmpEngine implements EngineAdapter {
     return used === null || !window ? null : { usedTokens: used, contextWindow: window, percent: Math.min(100, Math.round(used * 100 / window)) }
   }
   detectBlockingState(_info: SessionInfo, _tail: string): BlockingState | null { return null }
-  // Resume continues the dead session's file (`launch` copies it). Not `generic`: boot recovery and the `recover` list skip omp (they would relaunch it as Claude). No fork.
+  // Resume continues the dead session's file (`launch` copies it). `generic`: boot recovery and `recover` revive omp as they do Claude (reviveThread keeps the engine from the thread's history). No fork.
   recoveryPlan(src: RecoverySource): RecoveryPlan {
-    return { generic: false, resume: src.sessionId ? { kind: 'at-launch', resumeSession: { fromSessionId: src.sessionId } } : null, fork: null }
+    return { generic: true, resume: src.sessionId ? { kind: 'at-launch', resumeSession: { fromSessionId: src.sessionId } } : null, fork: null }
   }
 }

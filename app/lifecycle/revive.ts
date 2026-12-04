@@ -11,16 +11,14 @@ import { refreshSessionVisual } from '../../sessions/anchor-state.js'
 import { classifyResumeFailure } from '../../sessions/resume-health.js'
 import { killSession } from './kill.js'
 import { doSpawnSession } from './spawn.js'
+import { buildResumedNotice } from '../../shared/prompts/session.js'
+export { RECOVERY_REVERIFY_GUARD } from '../../shared/prompts/session.js'
 
 // ---------------------------------------------------------------------------
 // Recovery primitives — shared by resume/respawn commands and recover cascade
 // ---------------------------------------------------------------------------
 
 export const HEALTH_TIMEOUT_MS = 30_000
-
-// Injected into every recovered session (resume notification + respawn/fork prompt).
-export const RECOVERY_REVERIFY_GUARD =
-  'Orient yourself — read your thread history, check the state of any work in progress (git status, gh pr view, etc.), and continue where the previous session left off.'
 
 export function waitForBridge(sessionId: string, timeoutMs: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -79,7 +77,7 @@ export async function tryResume(dead: {
     // was recovered.
     transport.sendOrQueue(result.sessionId, {
       type: 'notification',
-      content: `[system] You were recovered automatically after a system restart with full conversation context. ${RECOVERY_REVERIFY_GUARD}`,
+      content: buildResumedNotice({ sessionId: result.sessionId, threadId: dead.threadId }),
       meta: { chat_id: dead.threadId, message_id: '', user: 'system', user_id: 'system', ts: new Date().toISOString() },
     })
 

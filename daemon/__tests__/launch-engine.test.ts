@@ -19,6 +19,7 @@ import type { LaunchInput, ProviderId } from '../../engines/engine-adapter.js'
 import { _resetRecoveryDeps, reviveThread } from '../../app/recovery.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
 import { engineOfModel, resolveLaunchSelection } from '../../shared/constants.js'
+import { buildResumedNotice } from '../../shared/prompts/session.js'
 
 process.stderr.write = (() => true) as any
 
@@ -243,6 +244,43 @@ describe('a specialist whose conversation has history', () => {
     expect((await revive(undefined, { engine: 'codex', model: 'gpt-6-astra' })).ok).toBe(true)
     expect(lastLaunch()).toMatchObject({ provider: 'codex', model: 'gpt-6-astra' })
   })
+})
+
+// A resume is the same session going on, on every engine: it keeps its name, counts as a resume, and is told only that it was
+// restarted (its greeting is already in the thread). Claude's --resume takes no prompt (tryResume sends the notice), so its row checks name and count.
+describe('a resume, on every engine', () => {
+  const THREAD = '900000000000000053'
+  const seedDead = (engine: ProviderId) => {
+    const sessionId = `le-res-${engine}`
+    const ids = engine === 'claude' ? { claudeSessionId: 'C-res' } : engine === 'codex' ? { codexThreadId: 'thr-res', codexHomeName: 'quokka' } : {}
+    registry.set(sessionId, {
+      sessionId, topic: 'topic', threadId: THREAD, createdAt: Date.now() - 1e6, lastActive: Date.now(), tmuxName: 'quokka', listening: false,
+      engine, sessionType: 'thread_owner', deadAt: Date.now(), resumeCount: 1, adapter: fakeEngine(engine) as any, ...ids,
+    } as any as SessionInfo)
+    registry.setThread(THREAD, sessionId)
+    threadRegistry.recordSpawn(THREAD, { topic: 'topic', respawnCount: 0, sessionId, tmuxName: 'quokka', originType: 'spawn', engine, model: 'm', label: undefined, ...ids })
+  }
+  const live = () => [...registry.values()].find(s => s.threadId === THREAD && !s.deadAt)!
+
+  for (const engine of ['agy', 'omp', 'codex', 'claude'] as const) {
+    test(`${engine}: keeps its name, counts as a resume, and is told it was restarted and its new session_id, with no greeting`, async () => {
+      seedDead(engine)
+      const notices: string[] = []
+      ;(transport as any).sendOrQueue = (_id: string, m: { content: string }) => { notices.push(m.content) }
+      let out
+      try { out = await reviveThread({ thread: threadRegistry.get(THREAD)! }) } finally { (transport as any).sendOrQueue = () => {} }
+      expect(out).toMatchObject({ ok: true, method: 'resumed' })
+      expect(lastLaunch()).toMatchObject({ provider: engine, tmuxName: 'quokka' })
+      expect(lastLaunch().continuation?.kind).toStartWith('resume-')
+      expect(live()).toMatchObject({ tmuxName: 'quokka', engine, resumeCount: 2 })
+      const notice = buildResumedNotice({ sessionId: live().sessionId, threadId: THREAD })
+      // Claude's --resume takes no prompt: the notice is sent once its bridge is up. The others take it as their launch prompt.
+      if (engine === 'claude') { expect(notices).toEqual([notice]); return }
+      expect(lastLaunch().prompt).toContain(notice)
+      expect(lastLaunch().prompt).not.toContain('greeting')
+      expect(lastLaunch().prompt).not.toContain('a spawned session')
+    })
+  }
 })
 
 describe('every other launch path', () => {

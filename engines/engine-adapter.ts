@@ -152,6 +152,11 @@ export type LaunchContinuation =
   | { readonly kind: 'resume-codex'; readonly threadId: string; readonly homeName: string }
   | { readonly kind: 'resume-session'; readonly fromSessionId: string }
 
+/** A continuation that is the same conversation going on (not a fork of it), on any engine. */
+export type ResumeContinuation = Extract<LaunchContinuation, { kind: 'resume-claude' | 'resume-codex' | 'resume-session' }>
+export const isResumeContinuation = (c: LaunchContinuation | undefined): c is ResumeContinuation =>
+  c?.kind === 'resume-claude' || c?.kind === 'resume-codex' || c?.kind === 'resume-session'
+
 /** Build a single LaunchContinuation from SpawnOpts continuation fields; throws on conflicting or malformed options. */
 export function launchContinuationFrom(
   opts?: Pick<SpawnOpts, 'forkFrom' | 'resumeFrom' | 'resumeCodex' | 'resumeSession'>,
@@ -216,7 +221,8 @@ export type LaunchResult = {
 export type RecoverySource = { tmuxName: string; sessionId?: string; claudeSessionId?: string; codexThreadId?: string; codexHomeName?: string }
 export type RecoveryPlan = {
   // May the neutral recoverOne cascade (manual recover, boot auto-recover) act
-  // on this record? Claude: yes. Codex: no — it would relaunch it as Claude.
+  // on this record? Claude, agy, omp: yes. Codex: no — a Codex record live at boot is
+  // its runtime's to reconnect or end (app/codex-runtime.ts), and a dead one waits for `resume`.
   generic: boolean
   // Set only when { discover } learned the source's missing native id (and
   // wrote it onto the source); absent otherwise, never undefined.

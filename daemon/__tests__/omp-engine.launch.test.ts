@@ -73,8 +73,8 @@ test('a resume with no session file (directory gone, or only omp\'s lock file) f
   await expect(launchCommand('hello', { continuation: { kind: 'resume-session', fromSessionId: 'empty-session' } })).rejects.toThrow('no session file to resume')
 })
 
-test('recoveryPlan resumes the dead session by id, is not generic, and cannot fork', () => {
+test('recoveryPlan resumes the dead session by id, is generic (boot recovery and `recover` take it), and cannot fork', () => {
   const engine = new OmpEngine({} as any)
-  expect(engine.recoveryPlan({ tmuxName: 't', sessionId: 'dead-1' })).toEqual({ generic: false, resume: { kind: 'at-launch', resumeSession: { fromSessionId: 'dead-1' } }, fork: null })
-  expect(engine.recoveryPlan({ tmuxName: 't' })).toEqual({ generic: false, resume: null, fork: null })
+  expect(engine.recoveryPlan({ tmuxName: 't', sessionId: 'dead-1' })).toEqual({ generic: true, resume: { kind: 'at-launch', resumeSession: { fromSessionId: 'dead-1' } }, fork: null })
+  expect(engine.recoveryPlan({ tmuxName: 't' })).toEqual({ generic: true, resume: null, fork: null })
 })

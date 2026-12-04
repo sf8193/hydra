@@ -223,11 +223,12 @@ describe('buildAutopsy', () => {
 })
 
 describe('nextResumeCount (doSpawnSession resume lookup)', () => {
+  const CONV = { kind: 'resume-claude', claudeSessionId: 'conv-1' } as const
   test('first resume of a conversation returns 1', () => {
     const sessions = [
       fakeInfo({ sessionId: 'A', claudeSessionId: 'conv-1', deadAt: NOW - 1000 }),
     ]
-    expect(nextResumeCount(sessions, 'conv-1')).toBe(1)
+    expect(nextResumeCount(sessions, CONV)).toBe(1)
   })
 
   test('second resume climbs to 2 (not pinned at 1)', () => {
@@ -235,7 +236,7 @@ describe('nextResumeCount (doSpawnSession resume lookup)', () => {
       fakeInfo({ sessionId: 'A', claudeSessionId: 'conv-1', deadAt: NOW - 2000 }),
       fakeInfo({ sessionId: 'B', claudeSessionId: 'conv-1', deadAt: NOW - 1000, resumeCount: 1 }),
     ]
-    expect(nextResumeCount(sessions, 'conv-1')).toBe(2)
+    expect(nextResumeCount(sessions, CONV)).toBe(2)
   })
 
   test('fifth resume reaches 5', () => {
@@ -246,7 +247,7 @@ describe('nextResumeCount (doSpawnSession resume lookup)', () => {
       fakeInfo({ sessionId: 'D', claudeSessionId: 'conv-1', deadAt: NOW - 2000, resumeCount: 3 }),
       fakeInfo({ sessionId: 'E', claudeSessionId: 'conv-1', deadAt: NOW - 1000, resumeCount: 4 }),
     ]
-    expect(nextResumeCount(sessions, 'conv-1')).toBe(5)
+    expect(nextResumeCount(sessions, CONV)).toBe(5)
   })
 
   test('picks most recent dead session when multiple share the conversation id', () => {
@@ -256,21 +257,31 @@ describe('nextResumeCount (doSpawnSession resume lookup)', () => {
       fakeInfo({ sessionId: 'C', claudeSessionId: 'conv-1', deadAt: NOW - 2000, resumeCount: 99 }),
     ]
     // B is most recent → should use B's count (1), not C's (99)
-    expect(nextResumeCount(sessions, 'conv-1')).toBe(2)
+    expect(nextResumeCount(sessions, CONV)).toBe(2)
   })
 
   test('ignores live sessions (no deadAt)', () => {
     const sessions = [
       fakeInfo({ sessionId: 'live', claudeSessionId: 'conv-1', resumeCount: 10 }),
     ]
-    expect(nextResumeCount(sessions, 'conv-1')).toBe(0)
+    expect(nextResumeCount(sessions, CONV)).toBe(0)
   })
 
   test('returns 0 when no matching conversation exists', () => {
     const sessions = [
       fakeInfo({ sessionId: 'A', claudeSessionId: 'conv-other', deadAt: NOW - 1000 }),
     ]
-    expect(nextResumeCount(sessions, 'conv-1')).toBe(0)
+    expect(nextResumeCount(sessions, CONV)).toBe(0)
+  })
+
+  test('agy and omp: the conversation is the dead hydra session itself; Codex: its thread', () => {
+    const sessions = [
+      fakeInfo({ sessionId: 'agy-dead', deadAt: NOW - 1000, resumeCount: 2 }),
+      fakeInfo({ sessionId: 'cx-dead', codexThreadId: 'thr-1', deadAt: NOW - 1000, resumeCount: 4 }),
+    ]
+    expect(nextResumeCount(sessions, { kind: 'resume-session', fromSessionId: 'agy-dead' })).toBe(3)
+    expect(nextResumeCount(sessions, { kind: 'resume-codex', threadId: 'thr-1', homeName: 'h' })).toBe(5)
+    expect(nextResumeCount(sessions, { kind: 'resume-session', fromSessionId: 'other' })).toBe(0)
   })
 })
 
