@@ -18,7 +18,10 @@ export type DaemonProbe = {
 }
 
 /** Why the daemon is restarted: `missing` (no daemon to look at), `frozen` (alive but not beating), `spinning` (beating, CPU pinned). */
-export type RestartReason = { kind: RestartKind; line: string }
+/** What the tick found: the kind, and its cause in words without the action, which reasonLine adds for the log. */
+export type RestartReason = { kind: RestartKind; cause: string }
+/** The watchdog log's line for a restart: the cause, then what the watchdog does about it. */
+export const reasonLine = (r: RestartReason): string => `${r.cause}, ${r.kind === 'missing' ? 'starting' : 'restarting daemon'}`
 
 /** What the watchdog makes of the daemon this tick: a restart and why, `beating` (its heartbeat is fresh), or null (neither: booting, or the network is down). */
 export type Verdict = RestartReason | { kind: 'beating' } | null
@@ -28,16 +31,16 @@ export type Verdict = RestartReason | { kind: 'beating' } | null
  * nothing earlier restarted the daemon (a new daemon would be measured as a fresh baseline anyway).
  */
 export function tickVerdict(p: DaemonProbe, staleSeconds: number): Verdict {
-  if (!p.tmuxExists()) return { kind: 'missing', line: 'Daemon tmux session missing, starting' }
+  if (!p.tmuxExists()) return { kind: 'missing', cause: 'Daemon tmux session missing' }
   const heartbeat = p.heartbeatAgeS()
   if (heartbeat === null) {
     const age = p.tmuxAgeS()
-    if (age !== null && age > staleSeconds) return { kind: 'frozen', line: `No heartbeat after ${age}s, restarting daemon` }
+    if (age !== null && age > staleSeconds) return { kind: 'frozen', cause: `No heartbeat after ${age}s` }
   } else if (heartbeat > staleSeconds && p.networkUp()) {
-    return { kind: 'frozen', line: `Heartbeat stale (${heartbeat}s > ${staleSeconds}s), restarting daemon` }
+    return { kind: 'frozen', cause: `Heartbeat stale (${heartbeat}s > ${staleSeconds}s)` }
   }
   const pinned = p.cpu()
-  if (pinned && p.networkUp()) return { kind: 'spinning', line: `Daemon CPU pinned (${pinned.pct}% >= ${SPIN_CPU_PERCENT}% for ${pinned.samples} ticks), restarting daemon` }
+  if (pinned && p.networkUp()) return { kind: 'spinning', cause: `Daemon CPU pinned (${pinned.pct}% >= ${SPIN_CPU_PERCENT}% for ${pinned.samples} ticks)` }
   return heartbeat !== null && heartbeat <= staleSeconds ? { kind: 'beating' } : null
 }
 
@@ -114,7 +117,7 @@ export async function beforeRestart(d: TickDeps, reason: RestartReason, beatAt: 
   d.log(`${reason.kind} daemon${pid ? ` (pid ${pid})` : ''} at boot step ${step ? `"${step.step}" (${step.ageS}s ago)` : '(none recorded)'}; main thread: ${taken.frames.join(' < ') || '(no stack)'}${taken.path ? `; record ${taken.path}` : ''}${taken.error ? `; record not kept: ${taken.error}` : ''}`)
   if (reason.kind === 'frozen') {
     const restart = `is restarting it${frozen ? ` (restart ${frozen + 1} in a row of a daemon that froze)` : ''}. Once ${FROZEN_BACKOFF_AFTER} restarts in a row have frozen, it waits ${RESTART_BACKOFF_S.map(s => s / 60).join(', then ')} min between them`
-    await noteFreeze(d.stateDir, nowS, freezeAlertText(d.platform, { why: reason.line, step: step?.step, frames: taken.frames, record: taken.path, restart }), d.send, d.log)
+    await noteFreeze(d.stateDir, nowS, freezeAlertText(d.platform, { why: reason.cause, step: step?.step, frames: taken.frames, record: taken.path, restart }), d.send, d.log)
   }
   return true
 }
@@ -133,7 +136,7 @@ export type TickActions = { compiles(): Promise<boolean>; restart(reason: Restar
 export async function runTick(d: TickDeps, v: Verdict, beatAt: number | null, nowS: number, act: TickActions): Promise<boolean> {
   if (v === null) return false
   if (v.kind === 'beating') { await whileBeating(d, nowS); return false }
-  d.log(v.line)
+  d.log(reasonLine(v))
   if (!await act.compiles()) { d.log('COMPILE FAILED — refusing to restart daemon'); return false }
   if (!await beforeRestart(d, v, beatAt, nowS)) return false
   // The daemon being replaced is done with: its pid and boot step go, so a new one that freezes before writing its own is

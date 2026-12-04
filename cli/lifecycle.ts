@@ -9,14 +9,14 @@ import {
   compileCheck, killOrphanBytes, hasOrphanBytes, appendLog, shq,
   waitForSocket, buildDaemonEnvs, pinnedBun, pinnedBunVersion, requireSpawnCwd, probeDaemonHealth, byteModel,
 } from './helpers.js'
-import { isKnownModel, SPIN_CPU_PERCENT } from '../shared/constants.js'
+import { isKnownModel } from '../shared/constants.js'
 import { modsExport, syncMods } from '../infra/mods.js'
 import { checkDaemonCpu } from './watchdog-cpu.js'
 import { noteRestart } from './watchdog-restarts.js'
 import { bootRefusal } from '../infra/migrate.js'
 import { noteBootRefusal } from './boot-refusal.js'
 import { alertOperator, alertOperatorOnce } from './boot-refusal-alert.js'
-import { byteRevivalAllowed, heartbeatAt, networkUp, runTick, systemProbes, tickVerdict, type RestartReason } from './watchdog-tick.js'
+import { byteRevivalAllowed, heartbeatAt, networkUp, reasonLine, runTick, systemProbes, tickVerdict, type RestartReason } from './watchdog-tick.js'
 import { clearMainRecord, writeMainRecord } from '../infra/main-record.js'
 import { bridgePluginCache, isLinkedTo, syncHydraBridge, type BridgeSyncResult } from '../infra/plugin-manifest.js'
 
@@ -400,7 +400,7 @@ export async function lifecycleWatchdog(platform: string): Promise<void> {
   const refused = reason ? bootRefusal(cfg.stateDir) : undefined
   if (reason && refused) {
     const line = noteBootRefusal(cfg.stateDir, refused, now)
-    if (line) appendLog(cfg.watchdogLog, `${reason.line}, but not restarting: ${line}`)
+    if (line) appendLog(cfg.watchdogLog, `${reasonLine(reason)}, but not restarting: ${line}`)
     // The bot is silent in chat, so say it there: once, and again on later ticks only while the DM keeps failing.
     await alertOperatorOnce(cfg.stateDir, platform, refused,
       `hydra on ${platform} can't start: ${refused}\n\nOr paste this message to Claude Code in the hydra checkout and ask it to walk you through the migration (it should start with hydra migrate ${platform} --dry-run).`,
@@ -439,7 +439,7 @@ function refuseIfBootWouldBeRefused(cfg: HydraConfig, restarting: boolean): void
  * alert written, before the new daemon starts, so that daemon finds the alert when its gateway is up.
  */
 async function restartDaemonForWatchdog(cfg: HydraConfig, why: { reason: RestartReason; now: number; beatAt: number | null }): Promise<void> {
-  const alert = noteRestart(cfg.stateDir, why.now, why.reason.line, cfg.watchdogLog, why.beatAt, why.reason.kind)
+  const alert = noteRestart(cfg.stateDir, why.now, reasonLine(why.reason), cfg.watchdogLog, why.beatAt, why.reason.kind)
   if (alert) appendLog(cfg.watchdogLog, `Crash loop: ${alert.split('\n')[0]} — alert left for the daemon to post`)
 
   if (cfg.spawnCwdBlank) {

@@ -30,7 +30,7 @@ describe('tickVerdict', () => {
 
   test('a spinning daemon is restarted, with the CPU log line', () => {
     expect(tickVerdict(probe({ cpu: () => ({ pct: 98, samples: 2 }) }), STALE))
-      .toEqual({ kind: 'spinning', line: 'Daemon CPU pinned (98% >= 90% for 2 ticks), restarting daemon' })
+      .toEqual({ kind: 'spinning', cause: 'Daemon CPU pinned (98% >= 90% for 2 ticks)' })
   })
 
   test('a spinning daemon is left alone while the network is down: its heartbeat is fresh, so it is beating', () => {
@@ -39,10 +39,10 @@ describe('tickVerdict', () => {
 
   test('a restart for a missing tmux session or a stale heartbeat comes first, and the CPU is not sampled', () => {
     const missing: string[] = []
-    expect(tickVerdict(probe({ tmuxExists: () => false }, missing), STALE)).toEqual({ kind: 'missing', line: 'Daemon tmux session missing, starting' })
+    expect(tickVerdict(probe({ tmuxExists: () => false }, missing), STALE)).toEqual({ kind: 'missing', cause: 'Daemon tmux session missing' })
     expect(missing).not.toContain('cpu')
     const stale: string[] = []
-    expect(tickVerdict(probe({ heartbeatAgeS: () => 364 }, stale), STALE)).toEqual({ kind: 'frozen', line: 'Heartbeat stale (364s > 300s), restarting daemon' })
+    expect(tickVerdict(probe({ heartbeatAgeS: () => 364 }, stale), STALE)).toEqual({ kind: 'frozen', cause: 'Heartbeat stale (364s > 300s)' })
     expect(stale).not.toContain('cpu')
   })
 
@@ -53,7 +53,7 @@ describe('tickVerdict', () => {
   })
 
   test('no heartbeat file: restart once the daemon has run past the stale threshold', () => {
-    expect(tickVerdict(probe({ heartbeatAgeS: () => null, tmuxAgeS: () => 400 }), STALE)).toEqual({ kind: 'frozen', line: 'No heartbeat after 400s, restarting daemon' })
+    expect(tickVerdict(probe({ heartbeatAgeS: () => null, tmuxAgeS: () => 400 }), STALE)).toEqual({ kind: 'frozen', cause: 'No heartbeat after 400s' })
     expect(tickVerdict(probe({ heartbeatAgeS: () => null, tmuxAgeS: () => 60 }), STALE)).toBeNull()
   })
 })
@@ -70,7 +70,7 @@ describe('watchdog ticks over a spinning daemon', () => {
       writeFileSync(sample(), JSON.stringify({ ...s, cpuSeconds: hot ? -1_000_000 : 1e12, at: at - 120 }))
     } catch {}
     const v = tickVerdict(probe({ networkUp: () => network, cpu: () => checkDaemonCpu(dir, at, () => {}) }), STALE)
-    return v && 'line' in v ? v.line : null
+    return v && 'cause' in v ? v.cause : null
   }
 
   beforeEach(() => {

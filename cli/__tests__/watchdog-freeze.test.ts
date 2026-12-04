@@ -4,7 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { captureFreeze, FREEZE_ALERT_TRIES, FREEZE_RECORDS_KEPT, freezeAlertText, mainThreadTopFrames, noteBeating, noteFreeze, readBootStep, type Probes } from '../watchdog-freeze.js'
 import { FROZEN_BACKOFF_AFTER, RESTART_BACKOFF_S, frozenInRow, noteRestart, restartDue } from '../watchdog-restarts.js'
-import { beforeRestart, byteRevivalAllowed, runTick, type RestartReason, type TickDeps } from '../watchdog-tick.js'
+import { beforeRestart, byteRevivalAllowed, reasonLine, runTick, type RestartReason, type TickDeps } from '../watchdog-tick.js'
 import { markBootStep } from '../../infra/boot-step.js'
 
 // The shape of a real report: `sample` of a bun process parked in readFileSync on a FIFO with no writer (4 Dec's signature).
@@ -86,7 +86,7 @@ describe('the operator hears of a freeze once per episode, and once when it ends
   })
 
   test('the message names the boot step, the frames and the record', () => {
-    const text = freezeAlertText('discord', { why: 'Heartbeat stale (368s > 300s), restarting daemon', step: 'loading hydra.toml', frames: ['openat$NOCANCEL (libsystem_kernel.dylib)'], record: '/s/freezes/freeze-x.txt', restart: 'is restarting it' })
+    const text = freezeAlertText('discord', { why: 'Heartbeat stale (368s > 300s)', step: 'loading hydra.toml', frames: ['openat$NOCANCEL (libsystem_kernel.dylib)'], record: '/s/freezes/freeze-x.txt', restart: 'is restarting it' })
     expect(text).toContain('froze (Heartbeat stale (368s > 300s))')
     expect(text).toContain('Boot step: loading hydra.toml')
     expect(text).toContain('• openat$NOCANCEL (libsystem_kernel.dylib)')
@@ -132,7 +132,7 @@ describe('beforeRestart: the record, the message and the decision', () => {
 
   test('a frozen daemon: its record is taken, the operator is told the step and frames, and it is restarted', async () => {
     const { d, sent, logged, calls } = run()
-    expect(await beforeRestart(d, { kind: 'frozen', line: 'Heartbeat stale (368s > 300s), restarting daemon' }, 632, 1000)).toBe(true)
+    expect(await beforeRestart(d, { kind: 'frozen', cause: 'Heartbeat stale (368s > 300s)' }, 632, 1000)).toBe(true)
     expect(calls).toEqual([`sample ${process.pid}`, `lsof ${process.pid}`])
     expect(sent).toHaveLength(1)
     expect(sent[0]).toContain('Boot step: loading hydra.toml')
@@ -143,17 +143,17 @@ describe('beforeRestart: the record, the message and the decision', () => {
   test("a step another daemon wrote (the last boot's) is not this one's: the message says none was recorded", async () => {
     writeFileSync(join(dir, 'daemon.pid'), '4242\n')
     const { d, sent } = run()
-    await beforeRestart(d, { kind: 'frozen', line: 'Heartbeat stale' }, 632, 1000)
+    await beforeRestart(d, { kind: 'frozen', cause: 'Heartbeat stale' }, 632, 1000)
     expect(sent[0]).toContain('Boot step: (none recorded)')
   })
 
   test('a spinning daemon: its record is taken, nobody is messaged; a missing one: neither', async () => {
     const spin = run()
-    expect(await beforeRestart(spin.d, { kind: 'spinning', line: 'Daemon CPU pinned' }, 990, 1000)).toBe(true)
+    expect(await beforeRestart(spin.d, { kind: 'spinning', cause: 'Daemon CPU pinned' }, 990, 1000)).toBe(true)
     expect(spin.calls).toEqual([`sample ${process.pid}`, `lsof ${process.pid}`])
     expect(spin.sent).toEqual([])
     const gone = run()
-    expect(await beforeRestart(gone.d, { kind: 'missing', line: 'Daemon tmux session missing, starting' }, 990, 1000)).toBe(true)
+    expect(await beforeRestart(gone.d, { kind: 'missing', cause: 'Daemon tmux session missing' }, 990, 1000)).toBe(true)
     expect(gone.calls).toEqual([])
     expect(existsSync(join(dir, 'freeze-episode.json'))).toBe(false)
   })
@@ -161,7 +161,7 @@ describe('beforeRestart: the record, the message and the decision', () => {
   test('while backing off: no restart, no record, no message', async () => {
     for (let i = 0; i < FROZEN_BACKOFF_AFTER; i++) noteRestart(dir, 1000 + i * 120, 'Heartbeat stale', '/log', 600, 'frozen')
     const { d, sent, calls, logged } = run()
-    expect(await beforeRestart(d, { kind: 'frozen', line: 'Heartbeat stale' }, 600, 1000 + FROZEN_BACKOFF_AFTER * 120)).toBe(false)
+    expect(await beforeRestart(d, { kind: 'frozen', cause: 'Heartbeat stale' }, 600, 1000 + FROZEN_BACKOFF_AFTER * 120)).toBe(false)
     expect(calls).toEqual([])
     expect(sent).toEqual([])
     expect(logged.at(-1)).toStartWith(`not restarting: ${FROZEN_BACKOFF_AFTER} restarts in a row froze`)
@@ -177,12 +177,12 @@ describe('runTick: the verdict acted on', () => {
     const act = { compiles: async () => compiles, restart: async (r: RestartReason) => { restarted.push(r) } }
     return { d, act, sent, logged, calls, restarted }
   }
-  const FROZEN: RestartReason = { kind: 'frozen', line: 'Heartbeat stale (368s > 300s), restarting daemon' }
+  const FROZEN: RestartReason = { kind: 'frozen', cause: 'Heartbeat stale (368s > 300s)' }
 
   test('frozen: logged, recorded, told once, restarted with its reason and heartbeat', async () => {
     const t = setup()
     expect(await runTick(t.d, FROZEN, 632, 1000, t.act)).toBe(true)
-    expect(t.logged[0]).toBe(FROZEN.line)
+    expect(t.logged[0]).toBe('Heartbeat stale (368s > 300s), restarting daemon')
     expect(t.calls).toHaveLength(2)
     expect(t.sent).toHaveLength(1)
     expect(t.restarted).toEqual([FROZEN])
@@ -223,5 +223,11 @@ test('a restart for a daemon that is gone starts the frozen count again: a daemo
 test('the bot session is started only on a tick whose verdict is not a restart: none while the daemon is restarted, or held back from one', () => {
   expect(byteRevivalAllowed(null)).toBe(true)
   expect(byteRevivalAllowed({ kind: 'beating' })).toBe(true)
-  for (const kind of ['missing', 'frozen', 'spinning'] as const) expect(byteRevivalAllowed({ kind, line: 'x' })).toBe(false)
+  for (const kind of ['missing', 'frozen', 'spinning'] as const) expect(byteRevivalAllowed({ kind, cause: 'x' })).toBe(false)
+})
+
+test("the log line adds the action to the cause; the operator's alert shows the cause alone", () => {
+  expect(reasonLine({ kind: 'missing', cause: 'Daemon tmux session missing' })).toBe('Daemon tmux session missing, starting')
+  expect(reasonLine({ kind: 'spinning', cause: 'Daemon CPU pinned' })).toBe('Daemon CPU pinned, restarting daemon')
+  expect(freezeAlertText('discord', { why: 'Heartbeat stale (368s > 300s)', frames: [], restart: 'is restarting it' })).toStartWith('⚠️ hydra on discord froze (Heartbeat stale (368s > 300s)), so')
 })

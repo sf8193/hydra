@@ -75,12 +75,12 @@ const readEpisode = (stateDir: string): Episode | undefined => {
   try { return existsSync(join(stateDir, EPISODE_FILE)) ? JSON.parse(readFileSync(join(stateDir, EPISODE_FILE), 'utf8')) as Episode : undefined } catch { return undefined }
 }
 
-/** `why`: the watchdog's own line for the restart (tickVerdict). */
+/** `why`: the cause tickVerdict found, without the action. */
 export type FreezeInfo = { why: string; step?: string; frames: string[]; record?: string; restart: string }
 
 export function freezeAlertText(platform: string, f: FreezeInfo): string {
   return [
-    `⚠️ hydra on ${platform} froze (${f.why.replace(/, (restarting|starting) daemon$/, '')}), so nothing it runs can post. The watchdog ${f.restart}.`,
+    `⚠️ hydra on ${platform} froze (${f.why}), so nothing it runs can post. The watchdog ${f.restart}.`,
     `Boot step: ${f.step ?? '(none recorded)'}`,
     ...(f.frames.length ? ['Main thread, innermost last:', ...f.frames.map(x => `• ${x}`)] : ['Main thread: no stack (sample could not read it)']),
     ...(f.record ? [`Record: \`${f.record}\``] : []),
