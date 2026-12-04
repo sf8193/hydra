@@ -167,8 +167,9 @@ function buildSpawnEnv(input: LaunchInput): string[] {
     `export CLAUDE_CONFIG_DIR=${shq(CLAUDE_CONFIG)}`,
     `export CHAT_PLATFORM=${shq(PLATFORM)}`,
     modsExport(STATE_DIR, isRestricted(input) ? RESTRICTED_MODS : undefined),
-    // Enabling the bridge plugin by settings would also bring back the account's claude.ai connectors: this keeps them off.
-    ...(isRestricted(input) || input.policy?.canOnlyWriteTo ? [`export ENABLE_CLAUDEAI_MCP_SERVERS=false`] : []),
+    // Servers the policy does not give a confined session, which the confinement check would refuse the start for: the account's
+    // claude.ai connectors (enabling the bridge plugin by settings brings them back) and Claude Code's built-in artifacts server (2.1.337).
+    ...(isRestricted(input) || input.policy?.canOnlyWriteTo ? [`export ENABLE_CLAUDEAI_MCP_SERVERS=false`, `export CLAUDE_CODE_DISABLE_ARTIFACT=1`] : []),
     `unset HYDRA_ROLE`,
   ]
 }
