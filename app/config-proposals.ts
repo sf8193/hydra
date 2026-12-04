@@ -14,7 +14,7 @@
 // in memory: a daemon restart drops them, and a click on one then says so.
 
 import { randomBytes } from 'crypto'
-import { appendFileSync, copyFileSync, readFileSync } from 'fs'
+import { appendFileSync, copyFileSync, readFileSync, statSync } from 'fs'
 import { join } from 'path'
 import { STATE_DIR, gateway, PLATFORM } from '../infra/config.js'
 import { BUSY, withHydraTomlLock, writeKeepingMode } from '../infra/append.js'
@@ -24,7 +24,7 @@ import { formatIssues, loadHydraConfig } from '../config/load.js'
 import { hydraLoadEnv, reloadHydraConfig } from '../infra/hydra-config.js'
 import { notifyOperator, operatorIds } from '../sessions/access.js'
 import { lineDiff } from '../shared/line-diff.js'
-import { summarizeChange, type ChangeSummary } from '../config/change-summary.js'
+import { summarizeChange, type ChangeSummary, type SummaryFiles } from '../config/change-summary.js'
 import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
 
 export const PROPOSAL_TTL_MS = 24 * 3_600_000
@@ -42,7 +42,7 @@ export const CONFIG_CHANGES_LOG = 'config-changes.jsonl'
 const CLICK_RE = /^cfgprop:(approve|reject):([0-9a-f]{10})$/
 
 /** `thread`: the proposing session's thread, told the outcome; absent for a caller with no session token. */
-export type Proposal = { id: string; by: string; thread?: string; why: string; base: string; text: string; at: number; diff: string[]; summary: ChangeSummary }
+export type Proposal = { id: string; by: string; thread?: string; why: string; base: string; text: string; at: number; diff: string[]; summary: ChangeSummary; shown?: string }
 const pending = new Map<string, Proposal>()
 
 /** Tests: forget every proposal. */
@@ -54,9 +54,9 @@ const fenceSafe = (line: string) => line.replace(/```/g, '`​`​`')
 /**
  * Characters that change what a line shows without showing themselves (format characters such as right-to-left overrides and
  * zero-width spaces, the other default-ignorable ones such as variation selectors and fillers, line and paragraph separators, and
- * control characters but tab), written as `\u{…}`: the operator sees every character Approve writes.
+ * control characters, C0 but tab and C1 (U+0080-U+009F) alike), written as `\u{…}`: the operator sees every character Approve writes.
  */
-const HIDDEN = /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Zl}\p{Zp}\x00-\x08\x0b-\x1f\x7f]/gu
+const HIDDEN = /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Zl}\p{Zp}\x00-\x08\x0b-\x1f\x7f-\x9f]/gu
 const showHidden = (line: string) => line.replace(HIDDEN, c => `\\u{${c.codePointAt(0)!.toString(16).toUpperCase()}}`)
 
 export function proposalMessage(p: Proposal): string {
@@ -87,6 +87,13 @@ function meaning(s: ChangeSummary): string[] {
   ]
 }
 
+/** What the summary may learn of a file a changed path names: its size, and an env file's variable names (never a value). */
+const summaryFiles = (stateDir: string): SummaryFiles => ({
+  stateDir,
+  size: path => { try { return statSync(path).size } catch { return undefined } },
+  read: path => { try { return readFileSync(path, 'utf8') } catch { return undefined } },
+})
+
 export type ProposeDeps = { notify(text: string, buttons: ButtonDef[]): Promise<boolean>; now: number; maxMessage: number; stateDir: string }
 const liveDeps = (): ProposeDeps => ({ notify: notifyOperator, now: Date.now(), maxMessage: gateway.maxMessageLength, stateDir: STATE_DIR })
 
@@ -110,9 +117,10 @@ export async function proposeConfigChange(input: { by: string; thread?: string; 
   if (!now.ok) return { ok: false, error: `hydra.toml as it is now doesn't load, so what the change means can't be shown:\n${formatIssues(now.errors)}` }
   const diff = lineDiff(base, input.text)
   if (!diff) return { ok: false, error: 'the change is too large to show as a diff; propose it in smaller steps' }
-  const summary = summarizeChange(now, loaded, { read: path => { try { return readFileSync(path, 'utf8') } catch { return undefined } } })
+  const summary = summarizeChange(now, loaded, summaryFiles(d.stateDir))
   const p: Proposal = { id: randomBytes(5).toString('hex'), by: input.by, ...(input.thread && { thread: input.thread }), why, base, text: input.text, at: d.now, diff, summary }
   const message = proposalMessage(p)
+  p.shown = message
   if (message.length > d.maxMessage - DECISION_ROOM) return { ok: false, error: `the change takes ${message.length} characters to show, and one approval message holds ${d.maxMessage - DECISION_ROOM}; the operator must see all of it before approving, so propose it in smaller steps` }
   pending.set(p.id, p)
   const buttons: ButtonDef[] = [
@@ -133,13 +141,19 @@ export type ClickDecision =
   | { kind: 'approve' | 'reject'; p: Proposal }
 
 /** What a button click means. Only an address of hydra.toml's operator, as the platform reports the clicker, decides. */
-export function decideConfigClick(customId: string, userId: string, now: number): ClickDecision {
+/** A message as a platform hands it back: line ends and trailing space may differ from what was posted, and nothing else may. */
+const norm = (t: string) => t.replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').trim()
+
+export function decideConfigClick(customId: string, userId: string, now: number, messageContent: string): ClickDecision {
   const m = CLICK_RE.exec(customId)
   if (!m) return { kind: 'not-ours' }
   if (!operatorIds().includes(userId)) return { kind: 'refuse', text: "Not authorized: only hydra.toml's operator can approve or reject a change to it." }
   const p = pending.get(m[2])
   if (!p) return { kind: 'refuse', text: 'This proposal is no longer waiting: it was decided, it expired, or hydra restarted since. Ask for a fresh one.' }
   if (now - p.at > PROPOSAL_TTL_MS) return { kind: 'refuse', text: 'This proposal expired. Ask for a fresh one.' }
+  // The message an approve is clicked under must still be the one hydra posted: an edit to it (a bridge edit keeps the buttons)
+  // would have the operator approve words that are not the change.
+  if (m[1] === 'approve' && p.shown !== undefined && norm(messageContent) !== norm(p.shown)) return { kind: 'refuse', text: "This message is not the one hydra posted for this proposal: it was edited since. Nothing was written; reject it, or ask for a fresh proposal." }
   return { kind: m[1] as 'approve' | 'reject', p }
 }
 
@@ -185,7 +199,7 @@ async function onMessage(id: string, edit: () => Promise<void>): Promise<void> {
 
 /** Carries out a click's decision: the first decision takes the proposal, and the message keeps its diff with the outcome below it. */
 export async function onConfigClick(click: ButtonClick, now: number, stateDir: string, tell: TellProposer): Promise<void> {
-  const d = decideConfigClick(click.customId, click.userId, now)
+  const d = decideConfigClick(click.customId, click.userId, now, click.messageContent)
   if (d.kind === 'not-ours') return
   if (d.kind === 'refuse') return onMessage(click.customId, () => click.respond(d.text))
   const who = `<@${click.userId}>`

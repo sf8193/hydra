@@ -6,27 +6,24 @@
 // Coverage is by the loaded config's own fields (TOP, SPECIALIST, SCHEDULE, SLACK_APP below). Each map is typed as a Record over its
 // type's keys, so a field the loader gains does not compile until it is classed here; a field met at run time that no map names is loud.
 
-import { createHash } from 'crypto'
-import { resolve } from 'path'
+import { join, resolve } from 'path'
 import { placeKey, type HydraConfig, type Rule, type Schedule, type SlackApp, type Specialist } from './types.js'
 import type { ConfigIssue } from './types.js'
 
 /** A loader warning can run long; the message shows its start, and `hydra config check` on the proposed file shows it whole. */
 const WARNING_SHOWN = 240
-/** A value longer than this is cut in the summary; the diff below it has the whole text. */
-const VALUE_SHOWN = 160
-/** How much of a kickoff file the summary shows. */
-const FILE_SHOWN = 400
+/** A string longer than this is shown around where it changes, not whole; a change itself longer than this is cut, and said to be. */
+const SPAN_SHOWN = 300
+/** Characters kept on each side of a long string's change. */
+const CONTEXT = 40
 
 export type ChangeSummary = { loud: string[]; plain: string[]; newWarnings: string[] }
-/** What the summary may read from the machine: a file a changed path names (absent: not read). */
-export type SummaryFiles = { read(path: string): string | undefined }
+/** What the summary may learn from the machine about a file a changed path names: never a file's contents, only its size, and an
+ *  env file's variable names. `stateDir`: hydra's own folder, whose `.env` holds the bot tokens. */
+export type SummaryFiles = { size(path: string): number | undefined; read(path: string): string | undefined; stateDir: string }
 
-/** A value from the file, as one code span: the file's text can hold markdown, a fence or a mention, and a code span holds it inert. */
-export const q = (v: unknown): string => {
-  const s = (typeof v === 'string' ? v : stable(v)).replace(/[`\r\n]+/g, ' ')
-  return '`' + (s.length > VALUE_SHOWN ? `${s.slice(0, VALUE_SHOWN)}…` : s) + '`'
-}
+/** A value from the file, whole, as one code span: the file's text can hold markdown, a fence or a mention, and a code span holds it inert. */
+export const q = (v: unknown): string => '`' + (typeof v === 'string' ? v : stable(v)).replace(/[`\r\n]+/g, ' ') + '`'
 
 /** JSON with keys sorted, so two loads of the same meaning compare equal whatever order the file wrote them in. */
 function stable(v: unknown): string {
@@ -38,6 +35,49 @@ function stable(v: unknown): string {
 const same = (a: unknown, b: unknown) => stable(a) === stable(b)
 const list = (xs: readonly string[] | undefined) => xs?.length ? xs.map(q).join(', ') : 'none'
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+
+/** One changed value in words. `cut`: part of the change itself could not be shown (the line then goes under the warning, saying so). */
+type Said = { text: string; cut: boolean }
+/** A string's change: whole when short; else the part that differs, with CONTEXT characters around it, and where it starts. */
+function stringChange(a: string | undefined, b: string): Said {
+  if (a === undefined) return b.length > SPAN_SHOWN ? { text: `\`none\` → ${q(b.slice(0, SPAN_SHOWN))}… (${b.length} characters)`, cut: true } : { text: `\`none\` → ${q(b)}`, cut: false }
+  if (a.length <= SPAN_SHOWN && b.length <= SPAN_SHOWN) return { text: `${q(a)} → ${q(b)}`, cut: false }
+  let p = 0
+  while (p < a.length && p < b.length && a[p] === b[p]) p++
+  let s = 0
+  while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++
+  const from = Math.max(0, p - CONTEXT)
+  const around = (x: string) => { const to = Math.min(x.length, x.length - s + CONTEXT); return { part: x.slice(from, to), more: to < x.length } }
+  const ea = around(a), eb = around(b)
+  const cut = ea.part.length > SPAN_SHOWN + 2 * CONTEXT || eb.part.length > SPAN_SHOWN + 2 * CONTEXT
+  const show = (e: { part: string; more: boolean }) => `${from ? '…' : ''}${q(cut ? e.part.slice(0, SPAN_SHOWN) : e.part)}${cut || e.more ? '…' : ''}`
+  return { text: `from character ${p + 1}: ${show(ea)} → ${show(eb)}`, cut }
+}
+/** A list's change: the members added and removed, or that only their order changed. */
+function listChange(a: unknown[], b: unknown[]): Said {
+  const sa = a.map(stable), sb = b.map(stable)
+  const add = b.filter((_, i) => !sa.includes(sb[i])), rem = a.filter((_, i) => !sb.includes(sa[i]))
+  if (!add.length && !rem.length) return { text: `the same members in a new order: ${q(b)}`, cut: false }
+  return { text: [add.length ? `adds ${add.map(q).join(', ')}` : '', rem.length ? `removes ${rem.map(q).join(', ')}` : ''].filter(Boolean).join('; '), cut: false }
+}
+/**
+ * Every leaf that differs under `label`, each as `label: what changed`: a table is walked field by field (a new one against none), a
+ * list by its members, a long string around its change. Nothing that changed is left out; what had to be cut goes to `loud`, saying so.
+ */
+function leaves(label: string, a: unknown, b: unknown, out: string[], loud: string[]): void {
+  if (same(a, b)) return
+  if ((isRecord(a) || a === undefined) && (isRecord(b) || b === undefined) && (a !== undefined || b !== undefined)) {
+    const ra = (a ?? {}) as Record<string, unknown>, rb = (b ?? {}) as Record<string, unknown>
+    if (b === undefined) { out.push(`${q(label)}: removed (it was ${q(a)})`); return }
+    for (const k of keys(ra, rb).all) leaves(`${label}.${k}`, ra[k], rb[k], out, loud)
+    return
+  }
+  const said: Said = Array.isArray(a) || Array.isArray(b) ? listChange(Array.isArray(a) ? a : [], Array.isArray(b) ? b : [])
+    : typeof b === 'string' && (a === undefined || typeof a === 'string') ? stringChange(a as string | undefined, b)
+    : { text: `${q(a)} → ${q(b)}`, cut: false }
+  if (said.cut) loud.push(`${q(label)}: ${said.text} (cut here, it is too long to show whole: read it in the diff below)`)
+  else out.push(`${q(label)}: ${said.text}`)
+}
 
 /** `loud`/`plain`: said generically, field by field. `own`: said by code of its own below. */
 type Class = 'loud' | 'plain' | 'own'
@@ -95,25 +135,33 @@ function keys(a: object | undefined, b: object | undefined) {
   return { added: kb.filter(k => !ka.includes(k)), removed: ka.filter(k => !kb.includes(k)), kept: ka.filter(k => kb.includes(k)), all: [...new Set([...ka, ...kb])] }
 }
 
-/** Every leaf that differs under `label`, as `label.path: before → after`: a table is walked, any other value is said whole. */
-function leaves(label: string, a: unknown, b: unknown, out: string[]): void {
-  if (same(a, b)) return
-  if (isRecord(a) && isRecord(b)) { for (const k of keys(a, b).all) leaves(`${label}.${k}`, a[k], b[k], out); return }
-  out.push(`${q(label)}: ${q(a)} → ${q(b)}`)
-}
-
 export function summarizeChange(before: { config: HydraConfig; warnings: ConfigIssue[] }, after: { config: HydraConfig; warnings: ConfigIssue[] }, files?: SummaryFiles): ChangeSummary {
   const a = before.config, b = after.config
   const loud: string[] = [], plain: string[] = []
   const into = (c: Class | undefined) => c === 'plain' ? plain : loud
-  /** A path whose file's contents are what a session is told or runs with: the operator sees what is there now, or why not. */
-  const fileNote = (kind: 'kickoff' | 'secret', path: string | undefined, base: string | undefined): string => {
+  /** A path a session is told from or runs with: its size, or an env file's variable names, never its contents. */
+  const fileNote = (kind: 'kickoff' | 'env', path: string | undefined, base: string | undefined): string => {
     if (!path) return ''
     const at = resolve(base ?? '/', path)
+    if (kind === 'kickoff') {
+      const size = files?.size(at)
+      return size === undefined ? ` (${q(at)} does not exist now: review it before approving)` : ` (${q(at)}, ${size} bytes now; its contents are not shown: review it before approving)`
+    }
     const text = files?.read(at)
     if (text === undefined) return ` (${q(at)} could not be read now: review it before approving)`
-    if (kind === 'secret') return ` (${q(at)} holds variables, so its contents are not shown: sha256 ${createHash('sha256').update(text).digest('hex').slice(0, 12)}; review it before approving)`
-    return ` (${q(at)} holds now: ${q(text.length > FILE_SHOWN ? `${text.slice(0, FILE_SHOWN)}…` : text)}; it can change after approval)`
+    const names = [...text.matchAll(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/gm)].map(m => m[1])
+    const own = files && at === join(files.stateDir, '.env') ? "; it is hydra's own .env, which holds the bot tokens" : ''
+    return ` (${q(at)} sets ${list(names)}; values not shown${own})`
+  }
+  /** One entry's fields, each into its class (loud for a field the class map does not name): a new entry against none. */
+  const fields = (label: string, ea: Record<string, unknown>, eb: Record<string, unknown>, classes: Record<string, Class>, note: (k: string) => string = () => '') => {
+    for (const k of keys(ea, eb).all) {
+      const c = classes[k]
+      if (c === 'own' || same(ea[k], eb[k])) continue
+      const out: string[] = []
+      leaves(`${label}.${k}`, ea[k], eb[k], out, loud)
+      into(c).push(...out.map((l, i) => i === out.length - 1 ? l + note(k) : l))
+    }
   }
 
   if (a.operator !== b.operator) loud.push(`the operator changes from ${q(a.operator ?? 'none')} to ${q(b.operator ?? 'none')}: the operator approves these proposals and reaches every specialist`)
@@ -132,38 +180,32 @@ export function summarizeChange(before: { config: HydraConfig; warnings: ConfigI
     if (pa.name !== pb.name) plain.push(`person ${q(id)}'s display name: ${q(pa.name ?? 'none')} → ${q(pb.name ?? 'none')}`)
   }
 
-  // Specialists: what each may reach (its confinement), who may reach it, what it is told and runs with, and the rest.
+  // Specialists: what each may reach (its confinement), who may reach it, and every other field by its class; a new one against none.
   const sp = keys(a.specialists, b.specialists)
-  for (const id of sp.added) {
-    const s = b.specialists[id]
-    const paths = `${s.kickoffFile ? `; kickoff file ${q(s.kickoffFile)}${fileNote('kickoff', s.kickoffFile, s.workdir)}` : ''}${s.envFile ? `; env file ${q(s.envFile)}${fileNote('secret', s.envFile, s.workdir)}` : ''}`
-    ;(levelOf(s) === 'none' || paths ? loud : plain).push(`adds specialist ${q(id)} in ${q(s.workdir)}: ${confinementOf(s)}, reachable by ${roles(s.reachableBy)}${paths}`)
-  }
   for (const id of sp.removed) plain.push(`removes specialist ${q(id)}`)
-  for (const id of sp.kept) {
-    const sa = a.specialists[id] as Record<string, unknown> & Specialist, sb = b.specialists[id] as Record<string, unknown> & Specialist
-    const ca = confinementOf(sa), cb = confinementOf(sb)
-    if (LEVEL[levelOf(sb)] < LEVEL[levelOf(sa)]) loud.push(`confinement removed from specialist ${q(id)}: ${ca} → ${cb}`)
-    else if (ca !== cb) loud.push(`specialist ${q(id)}'s confinement changes: ${ca} → ${cb}`)
-    if (!same(sa.reachableBy, sb.reachableBy)) loud.push(`who may reach specialist ${q(id)}: ${roles(sa.reachableBy)} → ${roles(sb.reachableBy)}`)
-    for (const k of keys(sa, sb).all) {
-      const c = (SPECIALIST as Record<string, Class>)[k]
-      if (c === 'own' || same(sa[k], sb[k])) continue
-      const note = k === 'kickoffFile' ? fileNote('kickoff', sb.kickoffFile, sb.workdir) : k === 'envFile' ? fileNote('secret', sb.envFile, sb.workdir) : ''
-      into(c).push(`specialist ${q(id)}'s ${k}: ${q(sa[k])} → ${q(sb[k])}${note}`)
+  for (const id of [...sp.added, ...sp.kept]) {
+    const sb = b.specialists[id] as Record<string, unknown> & Specialist
+    const sa = (a.specialists[id] ?? {}) as Record<string, unknown> & Specialist
+    const cb = confinementOf(sb)
+    if (!a.specialists[id]) (levelOf(sb) === 'none' ? loud : plain).push(`adds specialist ${q(id)}: ${cb}, reachable by ${roles(sb.reachableBy)}`)
+    else {
+      const ca = confinementOf(sa)
+      if (LEVEL[levelOf(sb)] < LEVEL[levelOf(sa)]) loud.push(`confinement removed from specialist ${q(id)}: ${ca} → ${cb}`)
+      else if (ca !== cb) loud.push(`specialist ${q(id)}'s confinement changes: ${ca} → ${cb}`)
+      if (!same(sa.reachableBy, sb.reachableBy)) loud.push(`who may reach specialist ${q(id)}: ${roles(sa.reachableBy)} → ${roles(sb.reachableBy)}`)
     }
+    fields(`specialists.${id}`, sa, sb, SPECIALIST, k => k === 'kickoffFile' ? fileNote('kickoff', sb.kickoffFile, sb.workdir) : k === 'envFile' ? fileNote('env', sb.envFile, sb.workdir) : '')
   }
 
   // Where hydra listens and who it hears there, and where each message goes.
-  for (const [name, part] of [['access at', 'channels'], ['place options at', 'places']] as const) {
-    const pa = a[part] as Record<string, unknown> | undefined, pb = b[part] as Record<string, unknown> | undefined
-    const k = keys(pa, pb)
-    for (const key of k.added) loud.push(`adds ${name} ${q(key)}: ${q(pb![key])}`)
-    for (const key of k.removed) loud.push(`removes ${name} ${q(key)}`)
-    for (const key of k.kept) if (!same(pa![key], pb![key])) loud.push(`${name} ${q(key)}: ${q(pa![key])} → ${q(pb![key])}`)
+  for (const part of ['channels', 'places'] as const) for (const key of keys(a[part], b[part]).all) {
+    const out: string[] = []
+    leaves(`${part}.${key}`, a[part]?.[key], b[part]?.[key], out, loud)
+    loud.push(...out)
   }
   const ra = a.rules.map(stable), rb = b.rules.map(stable)
-  for (const r of b.rules.filter((_, i) => !ra.includes(rb[i]))) loud.push(`adds rule ${ruleText(r)}`)
+  // A rule's place in the list says what it takes: one above others takes what they would have.
+  b.rules.forEach((r, i) => { if (!ra.includes(rb[i])) loud.push(`adds rule ${ruleText(r)} as rule ${i + 1} of ${b.rules.length}`) })
   for (const r of a.rules.filter((_, i) => !rb.includes(ra[i]))) loud.push(`removes rule ${ruleText(r)}`)
   // The first rule that matches takes a message: rules both versions keep, in a new order, can send a message somewhere else.
   const keptA = ra.filter(r => rb.includes(r)), keptB = rb.filter(r => ra.includes(r))
@@ -172,33 +214,24 @@ export function summarizeChange(before: { config: HydraConfig; warnings: ConfigI
     loud.push(`changes the order of the rules it keeps, so a message can go to a different target (the first rule that matches takes it): ${moved.join('; ')}`)
   }
 
-  // Slack apps: which bot each id is, what it reads as the operator, and where its untaken tags go.
+  // Slack apps (which bot each id is, what it reads as the operator, where its untaken tags go) and schedules (who is sent what, and
+  // what runs first, where): each field by its class, a new one against none.
   const apps = keys(a.slackApps, b.slackApps)
-  for (const id of apps.added) loud.push(`adds Slack app ${q(id)}: ${q(b.slackApps[id])}`)
   for (const id of apps.removed) loud.push(`removes Slack app ${q(id)}`)
-  for (const id of apps.kept) for (const k of keys(a.slackApps[id], b.slackApps[id]).all) {
-    const va = (a.slackApps[id] as Record<string, unknown>)[k], vb = (b.slackApps[id] as Record<string, unknown>)[k]
-    if (!same(va, vb)) into((SLACK_APP as Record<string, Class>)[k]).push(`Slack app ${q(id)}'s ${k}: ${q(va)} → ${q(vb)}`)
-  }
-
-  // Schedules: who is sent what, and what runs first.
+  for (const id of apps.added) loud.push(`adds Slack app ${q(id)}`)
+  for (const id of [...apps.added, ...apps.kept]) fields(`slackApps.${id}`, (a.slackApps[id] ?? {}) as Record<string, unknown>, b.slackApps[id] as Record<string, unknown>, SLACK_APP)
   const sch = keys(a.schedules, b.schedules)
-  for (const id of sch.added) {
-    const s = b.schedules[id]
-    loud.push(`adds schedule ${q(id)} (${q(s.cron)}) sending ${s.target ? targetText(s.target) : s.spawn ? 'a fresh session' : 'nobody (a sensor)'} ${q(s.message)}${s.check ? `, running ${q(s.check)} first` : ''}${s.envFile ? `; env file ${q(s.envFile)}${fileNote('secret', s.envFile, s.workdir)}` : ''}`)
-  }
   for (const id of sch.removed) plain.push(`removes schedule ${q(id)}`)
-  for (const id of sch.kept) for (const k of keys(a.schedules[id], b.schedules[id]).all) {
-    const sa = b.schedules[id], va = (a.schedules[id] as Record<string, unknown>)[k], vb = (sa as Record<string, unknown>)[k]
-    if (same(va, vb)) continue
-    into((SCHEDULE as Record<string, Class>)[k]).push(`schedule ${q(id)}'s ${k}: ${q(va)} → ${q(vb)}${k === 'envFile' ? fileNote('secret', sa.envFile, sa.workdir) : ''}`)
+  for (const id of [...sch.added, ...sch.kept]) {
+    const sb = b.schedules[id]
+    fields(`schedules.${id}`, (a.schedules[id] ?? {}) as Record<string, unknown>, sb as Record<string, unknown>, SCHEDULE, k => k === 'envFile' ? fileNote('env', sb.envFile, sb.workdir) : '')
   }
 
   // Every other top-level part, field by field: classed in TOP, and loud when a part is met that TOP does not name.
   for (const k of keys(a, b).all) {
     const c = (TOP as Record<string, Class>)[k]
     if (c === 'own') continue
-    leaves(k, (a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], into(c))
+    leaves(k, (a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], into(c), loud)
   }
 
   const had = new Set(before.warnings.map(w => `${w.path}\n${w.message}`))

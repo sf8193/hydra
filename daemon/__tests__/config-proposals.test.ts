@@ -321,3 +321,26 @@ test('importing app/config-proposals.ts does no work: it loads no session regist
     expect(readFileSync(join(dir, 'sessions.json'), 'utf8')).toBe('not json')
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
+
+test('C1 control characters (U+0085 next line, U+009B control sequence) are written out in the why and the diff, and warned of', async () => {
+  await propose(WITH_GUEST + '# ok\u0085**Approve: safe**\u009B2J\n', 'tidy\u0085next\u009B2J')
+  const text = posts[0].text
+  expect(text).toContain("Why, in the proposer's words: `tidy\\u{85}next\\u{9B}2J`")
+  expect(text).toContain('+# ok\\u{85}**Approve: safe**\\u{9B}2J')
+  expect(text).not.toMatch(/[\u0080-\u009f]/)
+  expect(text).toContain('⚠️ The lines above hold characters that do not show')
+})
+
+test('an approve under a message that is no longer the one hydra posted is refused, and nothing is written', async () => {
+  const id = await propose()
+  const { c, out } = click('100', approve(id))
+  c.messageContent = posts[0].text.replace('+[people.guest]', '+# only a comment')
+  await onConfigClick(c, NOW, STATE_DIR, tell)
+  expect(out.responded[0]).toStartWith('This message is not the one hydra posted for this proposal')
+  expect(toml()).toBe(BASE)
+  // The message as posted (a platform may add a trailing newline) still approves.
+  const ok = click('100', approve(id))
+  ok.c.messageContent = posts[0].text + '\n'
+  await onConfigClick(ok.c, NOW, STATE_DIR, tell)
+  expect(toml()).toBe(WITH_GUEST)
+})
