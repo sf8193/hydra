@@ -55,6 +55,10 @@ describe('tickVerdict', () => {
   test('no heartbeat file: restart once the daemon has run past the stale threshold', () => {
     expect(tickVerdict(probe({ heartbeatAgeS: () => null, tmuxAgeS: () => 400 }), STALE)).toEqual({ kind: 'frozen', cause: 'No heartbeat after 400s' })
     expect(tickVerdict(probe({ heartbeatAgeS: () => null, tmuxAgeS: () => 60 }), STALE)).toBeNull()
+    // A heartbeat older than the daemon's session is the last daemon's: this one, 120 s old, is still booting.
+    expect(tickVerdict(probe({ heartbeatAgeS: () => 420, tmuxAgeS: () => 120 }), STALE)).toBeNull()
+    expect(tickVerdict(probe({ heartbeatAgeS: () => 420, tmuxAgeS: () => 400 }), STALE)).toEqual({ kind: 'frozen', cause: 'No heartbeat after 400s' })
+    expect(tickVerdict(probe({ heartbeatAgeS: () => 420, tmuxAgeS: () => 1_000 }), STALE)).toEqual({ kind: 'frozen', cause: 'Heartbeat stale (420s > 300s)' })
   })
 })
 

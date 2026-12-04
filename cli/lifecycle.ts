@@ -16,7 +16,7 @@ import { noteRestart } from './watchdog-restarts.js'
 import { bootRefusal } from '../infra/migrate.js'
 import { noteBootRefusal } from './boot-refusal.js'
 import { alertOperator, alertOperatorOnce } from './boot-refusal-alert.js'
-import { byteRevivalAllowed, heartbeatAt, networkUp, reasonLine, runTick, systemProbes, tickVerdict, type RestartReason } from './watchdog-tick.js'
+import { byteRevivalAllowed, heartbeatAt, networkUp, paneDaemon, reasonLine, runTick, systemProbes, tickVerdict, type RestartReason } from './watchdog-tick.js'
 import { clearMainRecord, writeMainRecord } from '../infra/main-record.js'
 import { bridgePluginCache, isLinkedTo, syncHydraBridge, type BridgeSyncResult } from '../infra/plugin-manifest.js'
 
@@ -407,7 +407,7 @@ export async function lifecycleWatchdog(platform: string): Promise<void> {
       m => appendLog(cfg.watchdogLog, m))
     return
   }
-  const tick = { stateDir: cfg.stateDir, platform, log: (m: string) => appendLog(cfg.watchdogLog, m), send: (t: string) => alertOperator(cfg.stateDir, platform, t), probes: systemProbes(cfg.stateDir) }
+  const tick = { stateDir: cfg.stateDir, platform, log: (m: string) => appendLog(cfg.watchdogLog, m), send: (t: string) => alertOperator(cfg.stateDir, platform, t), probes: systemProbes(cfg.stateDir), paneDaemon: paneDaemon(cfg.daemonTmux) }
   await runTick(tick, verdict, beatAt, now, {
     compiles: async () => (await compileCheck(cfg.hydraDir)).ok,
     restart: r => restartDaemonForWatchdog(cfg, { reason: r, now, beatAt }),

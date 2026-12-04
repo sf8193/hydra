@@ -4,7 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { captureFreeze, FREEZE_ALERT_TRIES, FREEZE_RECORDS_KEPT, freezeAlertText, mainThreadTopFrames, noteBeating, noteFreeze, readBootStep, type Probes } from '../watchdog-freeze.js'
 import { FROZEN_BACKOFF_AFTER, RESTART_BACKOFF_S, frozenInRow, noteRestart, restartDue } from '../watchdog-restarts.js'
-import { beforeRestart, byteRevivalAllowed, reasonLine, runTick, type RestartReason, type TickDeps } from '../watchdog-tick.js'
+import { beforeRestart, byteRevivalAllowed, daemonInPane, reasonLine, runTick, type RestartReason, type TickDeps } from '../watchdog-tick.js'
 import { markBootStep } from '../../infra/boot-step.js'
 
 // The shape of a real report: `sample` of a bun process parked in readFileSync on a FIFO with no writer (4 Dec's signature).
@@ -121,13 +121,26 @@ describe('restarts into the same freeze back off', () => {
 describe('beforeRestart: the record, the message and the decision', () => {
   const run = () => {
     const sent: string[] = [], logged: string[] = [], calls: string[] = []
-    const d: TickDeps = { stateDir: dir, platform: 'discord', log: l => logged.push(l), send: async t => { sent.push(t); return undefined }, probes: probes(calls) }
+    const d: TickDeps = { stateDir: dir, platform: 'discord', log: l => logged.push(l), send: async t => { sent.push(t); return undefined }, probes: probes(calls), paneDaemon: () => undefined }
     return { d, sent, logged, calls }
   }
   beforeEach(() => {
     // The step is this process's, so the daemon is too: a step is only read for the daemon that wrote it.
     writeFileSync(join(dir, 'daemon.pid'), `${process.pid}\n`)
     markBootStep(dir, 'loading hydra.toml', 1_000_000)
+  })
+
+  test('a daemon that froze before writing daemon.pid is found under its tmux session: its record and its step are taken', async () => {
+    for (const filed of [undefined, '999999']) {   // no daemon.pid, or one naming a process that is gone
+      rmSync(join(dir, 'daemon.pid'), { force: true })
+      if (filed) writeFileSync(join(dir, 'daemon.pid'), `${filed}\n`)
+      const { d, sent, calls } = run()
+      d.paneDaemon = () => process.pid
+      rmSync(join(dir, 'freeze-episode.json'), { force: true })
+      expect(await beforeRestart(d, { kind: 'frozen', cause: 'No heartbeat after 400s' }, null, 1000)).toBe(true)
+      expect(calls).toEqual([`sample ${process.pid}`, `lsof ${process.pid}`])
+      expect(sent[0]).toContain('Boot step: loading hydra.toml')
+    }
   })
 
   test('a frozen daemon: its record is taken, the operator is told the step and frames, and it is restarted', async () => {
@@ -173,7 +186,7 @@ describe('runTick: the verdict acted on', () => {
     writeFileSync(join(dir, 'daemon.pid'), `${process.pid}\n`)
     markBootStep(dir, 'loading hydra.toml', 1_000_000)
     const sent: string[] = [], logged: string[] = [], calls: string[] = [], restarted: RestartReason[] = []
-    const d: TickDeps = { stateDir: dir, platform: 'discord', log: l => logged.push(l), send: async t => { sent.push(t); return undefined }, probes: probes(calls) }
+    const d: TickDeps = { stateDir: dir, platform: 'discord', log: l => logged.push(l), send: async t => { sent.push(t); return undefined }, probes: probes(calls), paneDaemon: () => undefined }
     const act = { compiles: async () => compiles, restart: async (r: RestartReason) => { restarted.push(r) } }
     return { d, act, sent, logged, calls, restarted }
   }
@@ -248,4 +261,32 @@ test('an alert that went out but could not be recorded says so in the log', asyn
     return undefined
   }, l => logged.push(l))
   expect(logged).toEqual([`told the operator of the freeze, but could not record it in ${dir}: the next tick may tell them again`])
+})
+
+test('the daemon under a tmux pane: the bun process among its descendants, wherever the shell put it', () => {
+  const ps = ['  100     1 -zsh', '  101   100 /bin/sh', '  102   101 /Users/x/.bun/bin/bun', '  103   101 tee', '  200     1 /Users/x/.bun/bin/bun'].join('\n')
+  expect(daemonInPane(100, ps)).toBe(102)        // a grandchild, not the other bun
+  expect(daemonInPane(102, ps)).toBe(102)        // the pane runs bun itself
+  expect(daemonInPane(103, ps)).toBeUndefined()  // nothing under it
+})
+
+test("the first boot step is written before the daemon's modules load, and only when daemon.ts is the entry point", () => {
+  const first = join(import.meta.dir, '..', '..', 'infra', 'boot-first.ts')
+  const entry = join(dir, 'daemon.ts')
+  writeFileSync(entry, `import ${JSON.stringify(first)}\nawait new Promise(() => {})\n`)   // then hangs, as a frozen import would
+  const other = join(dir, 'other.ts')
+  writeFileSync(other, `import ${JSON.stringify(first)}\n`)
+  const env = { ...process.env, HYDRA_STATE_DIR: dir }
+  Bun.spawnSync(['bun', other], { env })
+  expect(existsSync(join(dir, 'boot-step.json'))).toBe(false)
+  const p = Bun.spawn(['bun', entry], { env })
+  for (let i = 0; i < 100 && !existsSync(join(dir, 'boot-step.json')); i++) Bun.sleepSync(50)
+  p.kill('SIGKILL')
+  expect(JSON.parse(readFileSync(join(dir, 'boot-step.json'), 'utf8'))).toMatchObject({ step: 'loading modules', pid: p.pid })
+})
+
+test('an idle event loop innermost is said as stopped beating, not frozen', () => {
+  const text = freezeAlertText('discord', { why: 'Heartbeat stale (368s > 300s)', frames: ['uv_run (bun)', 'kevent64 (libsystem_kernel.dylib)'], restart: 'is restarting it' })
+  expect(text).toStartWith('⚠️ hydra on discord stopped beating (Heartbeat stale (368s > 300s)): its event loop is idle')
+  expect(freezeAlertText('discord', { why: 'x', frames: ['openat$NOCANCEL (libsystem_kernel.dylib)'], restart: 'r' })).toStartWith('⚠️ hydra on discord froze (x)')
 })

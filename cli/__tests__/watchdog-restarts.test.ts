@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
+import { noteFreeze } from '../watchdog-freeze.js'
 import { mkdtempSync, rmSync, readFileSync, existsSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
@@ -12,6 +13,15 @@ describe('noteRestart', () => {
 
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'watchdog-restarts-')) })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  test('restarts of a frozen daemon whose operator was told of the freeze leave no crash-loop alert; a spinning one still does', async () => {
+    await noteFreeze(dir, 900, 'froze', async () => undefined, () => {})
+    expect(note(1_000)).toBeNull()
+    expect(note(1_400)).toBeNull()
+    expect(note(1_800)).toBeNull()
+    expect(existsSync(alertFile())).toBe(false)
+    expect(noteRestart(dir, 2_000, 'Daemon CPU pinned, restarting daemon', '~/hydra-watchdog.log', null, 'spinning')).not.toBeNull()
+  })
 
   test(`the ${RESTART_ALERT_COUNT}rd restart within an hour alerts, listing each restart, and leaves the alert for the daemon`, () => {
     expect(note(1_000)).toBeNull()

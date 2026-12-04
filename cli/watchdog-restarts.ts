@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { WATCHDOG_ALERT_FILE } from '../shared/constants.js'
 import { atomicWriteFileSync } from '../infra/atomic-write.js'
+import { freezeTold } from './watchdog-freeze.js'
 
 export const RESTART_ALERT_COUNT = 3
 export const RESTART_ALERT_WINDOW_S = 3600
@@ -75,7 +76,8 @@ export function noteRestart(stateDir: string, now: number, reason: string, logFi
   const log = readLog(stateDir)
   const restarts = [...log.restarts.filter(r => now - r.at < RESTART_ALERT_WINDOW_S), { at: now, reason }]
   const alerted = log.alertedAt !== undefined && log.alertedAt >= restarts[0].at
-  const alert = restarts.length >= RESTART_ALERT_COUNT && !alerted ? formatRestartAlert(restarts, logFile) : null
+  // A frozen daemon's operator was told of the episode already (watchdog-freeze.ts noteFreeze, before this restart): no second message.
+  const alert = restarts.length >= RESTART_ALERT_COUNT && !alerted && !(kind === 'frozen' && freezeTold(stateDir)) ? formatRestartAlert(restarts, logFile) : null
   const alertedAt = alert ? now : log.alertedAt
   const next: Log = { restarts, ...(alertedAt !== undefined && { alertedAt }), ...(frozen && { frozenInRow: frozen }) }
   try {

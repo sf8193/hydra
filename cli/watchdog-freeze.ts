@@ -78,12 +78,19 @@ const readEpisode = (stateDir: string): Episode | undefined => {
   try { return existsSync(join(stateDir, EPISODE_FILE)) ? JSON.parse(readFileSync(join(stateDir, EPISODE_FILE), 'utf8')) as Episode : undefined } catch { return undefined }
 }
 
+/** Whether the operator has been told of the freeze episode now open: its restarts need no crash-loop alert of their own. */
+export const freezeTold = (stateDir: string): boolean => readEpisode(stateDir)?.alerted === true
+
 /** `why`: the cause tickVerdict found, without the action. */
 export type FreezeInfo = { why: string; step?: string; frames: string[]; record?: string; restart: string }
 
 export function freezeAlertText(platform: string, f: FreezeInfo): string {
+  // Innermost kevent: the event loop is waiting, not parked in a call, so the daemon runs but its connection stopped beating.
+  const idle = /^_*kevent/.test(f.frames.at(-1) ?? '')
   return [
-    `⚠️ hydra on ${platform} froze (${f.why}), so nothing it runs can post. The watchdog ${f.restart}.`,
+    idle
+      ? `⚠️ hydra on ${platform} stopped beating (${f.why}): its event loop is idle, so its connection to ${platform} is stuck. The watchdog ${f.restart}.`
+      : `⚠️ hydra on ${platform} froze (${f.why}), so nothing it runs can post. The watchdog ${f.restart}.`,
     `Boot step: ${f.step ?? '(none recorded)'}`,
     ...(f.frames.length ? ['Main thread, innermost last:', ...f.frames.map(x => `• ${x}`)] : ['Main thread: no stack (sample could not read it)']),
     ...(f.record ? [`Record: \`${f.record}\``] : []),

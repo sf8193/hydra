@@ -9,7 +9,8 @@
  * order inside `boot()`, invoked only when `daemon.ts` is the entry point.
  */
 
-import { homedir } from 'os'
+// First: records the boot step `loading modules` before the rest of the graph loads.
+import { EARLY_STATE_DIR } from './infra/boot-first.js'
 import { join } from 'path'
 import { readFileSync, writeFileSync, unlinkSync, existsSync } from 'fs'
 import { connect } from 'net'
@@ -128,7 +129,7 @@ export async function boot(): Promise<void> {
   // Singleton enforcement — best-effort PID diagnostic; socket probe below is authoritative.
   // ---------------------------------------------------------------------------
 
-  const stateDirEarly = process.env.HYDRA_STATE_DIR ?? join(homedir(), '.claude', 'channels', process.env.CHAT_PLATFORM ?? 'discord')
+  const stateDirEarly = EARLY_STATE_DIR
   const pidFile = join(stateDirEarly, 'daemon.pid')
 
   try {
