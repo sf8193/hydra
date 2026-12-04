@@ -21,7 +21,8 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
 const PLACEABLE = ['sonnet', 'opus', 'haiku', 'Opus', 'claude-opus-5-5', 'claude-opus-5-5[1m]', 'claude-not-yet-listed-9', 'gpt-9-future', 'astra', 'omp-sonnet', 'neon', 'gemini-9-new-high']
 /** Names Claude Code takes that hydra.toml on main loaded: a Claude alias with `[1m]`, Claude Code's own aliases, and Bedrock ids. */
-const CLAUDE_CODE_NAMES = ['sonnet[1m]', 'opus[1m]', 'Opus[1m]', 'opusplan', 'default', 'anthropic.claude-sonnet-4-5-20250929-v1:0', 'us.anthropic.claude-sonnet-4-5-20250929-v1:0', 'eu.anthropic.claude-opus-4-8-v1:0']
+const CLAUDE_CODE_NAMES = ['sonnet[1m]', 'opus[1m]', 'Opus[1m]', 'opusplan', 'default', 'anthropic.claude-sonnet-4-5-20250929-v1:0', 'us.anthropic.claude-sonnet-4-5-20250929-v1:0', 'eu.anthropic.claude-opus-4-8-v1:0',
+  'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123', 'CLAUDE-OPUS-4-5', 'sonnet[1M]', 'OPUSPLAN']
 const REFUSAL = 'Unknown model `argn`. Available: '
 
 describe('which models hydra can place', () => {
@@ -35,6 +36,8 @@ describe('which models hydra can place', () => {
   test('`[1m]` is Claude Code\'s suffix: another engine\'s alias with it is placed by no engine', () => {
     expect(engineOfModel('astra[1m]')).toBeUndefined()
     expect(engineOfModel('neon[1m]')).toBeUndefined()
+    // `opusplan` is no alias in hydra's table, so `[1m]` does not make it Claude's.
+    expect(engineOfModel('opusplan[1m]')).toBeUndefined()
   })
   test('the refusal names the aliases, and the id prefixes where a full id is taken', () => {
     expect(modelRefusal('argn')).toBe(`${REFUSAL}${ENGINE_ALIAS_KEYS.join(', ')}, or a full id starting claude-, gpt-, gemini-`)
@@ -82,11 +85,13 @@ describe('main, when hydra.toml does not load', () => {
     expect(r.problem).toContain('main.model: Unknown model `argn`')
   })
   test('a model of another engine in [main] is not used either: main runs on Claude', () => {
-    const stateDir = mkdtempSync(join(dir, 'state-'))
-    writeFileSync(join(stateDir, 'hydra.toml'), '[main]\nmodel = "gpt-9-future"\n')
-    const r = byteModel({ stateDir, platform: 'discord', configDir: join(stateDir, 'claude') })
-    expect(r.model).not.toBe('gpt-9-future')
-    expect(r.problem).toContain('"gpt-9-future" is a codex model')
+    for (const [model, engine] of [['gpt-9-future', 'codex'], ['neon', 'agy']]) {
+      const stateDir = mkdtempSync(join(dir, 'state-'))
+      writeFileSync(join(stateDir, 'hydra.toml'), `[main]\nmodel = "${model}"\n`)
+      const r = byteModel({ stateDir, platform: 'discord', configDir: join(stateDir, 'claude') })
+      expect(r.model).not.toBe(model)
+      expect(r.problem).toContain(`"${model}" is a ${engine} model`)
+    }
   })
 })
 

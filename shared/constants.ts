@@ -144,11 +144,11 @@ export function resolveLaunchModel(raw: string): string {
  * `gemini-*` is agy's), or a name an engine's CLI takes as its own (`cliNames`: `opusplan`, a Bedrock id). Undefined for a name it cannot place: an unknown model.
  */
 export function engineOfModel(raw: string): EngineName | undefined {
-  const id = raw.replace(/\[1m\]$/, '')
+  const id = raw.replace(/\[1m\]$/i, '')
   // `[1m]` is Claude Code's suffix, so only Claude's aliases take it: `astra[1m]` is no Codex model.
   const fromAlias = resolveAnyEngineAlias(raw)?.engine ?? (id !== raw && resolveModelAlias(id) ? 'claude' : undefined)
   if (fromAlias) return fromAlias
-  return (Object.entries(ENGINE_PROFILES) as Array<[EngineName, EngineProfile]>).find(([, p]) => (p.idPrefix && id.startsWith(p.idPrefix)) || p.cliNames?.test(raw))?.[0]
+  return (Object.entries(ENGINE_PROFILES) as Array<[EngineName, EngineProfile]>).find(([, p]) => (p.idPrefix && id.toLowerCase().startsWith(p.idPrefix)) || p.cliNames?.test(raw))?.[0]
 }
 
 /** The id prefixes that place a full model id, from the engine profiles (`claude-`, `gpt-`, `gemini-`). */
