@@ -139,38 +139,6 @@ export function migrateWorktree<T extends LegacyWorktreeFields & { worktree?: Se
   return raw
 }
 
-export function addCapability(info: SessionInfo, cap: Capability): void {
-  const caps = new Set(info.capabilities ?? [])
-  caps.add(cap)
-  info.capabilities = [...caps]
-}
-
-export function removeCapability(info: SessionInfo, cap: Capability): void {
-  const caps = new Set(info.capabilities ?? [])
-  caps.delete(cap)
-  info.capabilities = caps.size > 0 ? [...caps] : undefined
-}
-
-export function setToolDescription(info: SessionInfo, name: ToolName, description: string): void {
-  info.toolDescriptions = { ...(info.toolDescriptions ?? {}), [name]: description }
-}
-
-export function removeToolDescriptions(info: SessionInfo, ...names: ToolName[]): void {
-  if (!info.toolDescriptions) return
-  for (const name of names) delete info.toolDescriptions[name]
-  if (Object.keys(info.toolDescriptions).length === 0) delete info.toolDescriptions
-}
-
-export function setToolInputSchema(info: SessionInfo, name: ToolName, schema: object): void {
-  info.toolInputSchemas = { ...(info.toolInputSchemas ?? {}), [name]: schema }
-}
-
-export function removeToolInputSchemas(info: SessionInfo, ...names: ToolName[]): void {
-  if (!info.toolInputSchemas) return
-  for (const name of names) delete info.toolInputSchemas[name]
-  if (Object.keys(info.toolInputSchemas).length === 0) delete info.toolInputSchemas
-}
-
 /**
  * Authority (kill, peek, private send, death notice) belongs to the spawner, held by
  * sessionId so a recycled name can't inherit it. It passes along a handoff or a recovery,

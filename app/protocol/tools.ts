@@ -1,4 +1,5 @@
-import { registry, addCapability, removeCapability, setToolDescription, removeToolDescriptions, setToolInputSchema, removeToolInputSchemas, type SessionInfo } from '../../sessions/registry.js'
+import { registry, type SessionInfo } from '../../sessions/registry.js'
+import { addCapability, removeCapability, setToolDescription, removeToolDescriptions, setToolInputSchema, removeToolInputSchemas } from '../../sessions/tool-surface.js'
 import { killsInProgress } from '../session-lifecycle.js'
 import type { ProtocolChildSpawnMetadata } from '../../sessions/protocol-registry.js'
 import { pushToolSurface } from '../../sessions/tool-surface.js'

@@ -17,6 +17,7 @@ import { emojiProblem, reactionNameProblem } from '../shared/emoji.js'
 import { lineEmojiProblem } from '../shared/slack-lines.js'
 import { invalidSpecialistName } from '../shared/specialist-name.js'
 import { sessionNameProblem } from '../shared/session-name.js'
+import { formatMs, parseDurationMs } from './duration.js'
 import { bareOf, readTarget, spelled } from '../shared/target-kind.js'
 import { readValue, spelledApp, spelledPerson, spelledRole, whoSpelled } from '../shared/value-kind.js'
 import {
@@ -1287,17 +1288,4 @@ function fillId(v: unknown, id: string): unknown {
   if (typeof v === 'string') return v.replaceAll('{id}', id)
   if (Array.isArray(v)) return v.map(x => fillId(x, id))
   return v
-}
-
-/** `1500ms`, `90s`, `5m`, `2h`, `1d` → ms; null when malformed or zero. */
-function parseDurationMs(s: string): number | null {
-  const m = s.trim().match(/^(\d+)(ms|s|m|h|d)$/)
-  if (!m) return null
-  const unit = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 }[m[2] as 'ms']
-  const ms = parseInt(m[1], 10) * unit
-  return ms > 0 ? ms : null
-}
-
-function formatMs(ms: number): string {
-  return ms % 86_400_000 === 0 ? `${ms / 86_400_000}d` : ms % 3_600_000 === 0 ? `${ms / 3_600_000}h` : ms % 60_000 === 0 ? `${ms / 60_000}m` : `${ms / 1000}s`
 }
