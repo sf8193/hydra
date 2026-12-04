@@ -3,8 +3,9 @@
 // from memory (app/specialist-thread.ts persist), so one taken before the file is read would drop every answer in it. Slack connects next and does not wait for recovery (4 Dec: 43 sessions took about 3 minutes to revive
 // while every Slack bot was deaf). A message for a session recovery has not reached yet does not race it: the delivery fills its
 // specialist (app/specialist-deliver.ts ensureSpecialist) under the thread's target lock, and recovery revives a thread
-// only under that same lock and only while nobody is home (app/recovery.ts recoverLocked), so the thread gets one session
-// either way, and recovery reports it `already-live`.
+// only under that same lock and only while nobody is home (app/recovery.ts recoverLocked), so while the specialist still owns
+// that thread it gets one session either way, and recovery reports it `already-live`. (A fill moves a specialist to a new thread
+// only when its old one is gone from the platform: app/specialist-deliver.ts fill.)
 
 export type AfterGatewayDeps = {
   startSlack(): Promise<void>
