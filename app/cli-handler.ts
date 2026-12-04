@@ -34,6 +34,7 @@ import { getCpuVitals } from '../sessions/cpu-watch.js'
 import { formatCpuSummary } from '../infra/cpu-spin.js'
 import { jobsClock } from '../connectors/clock/jobs-clock.js'
 import { loopHealth } from '../shared/loop-watch.js'
+import { formatWorktrees, worktreeRows } from './session-worktrees.js'
 
 // ---------------------------------------------------------------------------
 // Idempotency completion on session death
@@ -526,6 +527,11 @@ function handleRoute(req: CLIRequestFor<'route'>): CLIResponse {
   return r.ok ? respond(req, true, { fate: r.fate, ...(r.to && { to: r.to }), report: r.report }) : respond(req, false, r.error)
 }
 
+async function handleWorktrees(req: CLIRequestFor<'worktrees'>): Promise<CLIResponse> {
+  const rows = await worktreeRows()
+  return respond(req, true, { report: formatWorktrees(rows), rows })
+}
+
 // ---------------------------------------------------------------------------
 // Dispatch
 // ---------------------------------------------------------------------------
@@ -552,6 +558,7 @@ export async function handleCLIRequest(raw: unknown): Promise<CLIResponse> {
       case 'specialist': response = await handleSpecialist(req); break
       case 'conversations': response = await handleConversations(req); break
       case 'route': response = handleRoute(req); break
+      case 'worktrees': response = await handleWorktrees(req); break
       case 'jobs-run': response = handleJobsRun(req); break
       case 'jobs-mark-done': response = handleJobsMarkDone(req); break
       case 'jobs-sync': response = await handleJobsSync(req); break
