@@ -15,8 +15,9 @@ import { baseNameFromBranch, safeSend } from '../infra/util.js'
 import { tmuxSessionState, TMUX_HOLD_MS } from '../infra/tmux.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
-import { parsePrUrl, retargetWatches, unwatchBySession } from '../connectors/github/pr-watch.js'
-import { checkUnpushedCommits, reattachWorktree } from '../infra/worktree-manager.js'
+import { unwatchBySession } from '../connectors/github/pr-watch.js'
+import { reattachWorktree } from '../infra/worktree-manager.js'
+import { dedupForRecovery } from './recovery-dedup.js'
 import { notifyOperator } from '../sessions/access.js'
 import { deadSessionLabel, recoveryEntry, recoveryModel } from '../infra/recovery-selection.js'
 import { recoveryEngine } from '../engines/history.js'
@@ -24,7 +25,7 @@ import { engineOfModel } from '../shared/constants.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import type { ProviderId } from '../engines/engine-adapter.js'
 import { activeBackoff, clearBackoff, recordFailure, type Backoff } from '../infra/recovery-backoff.js'
-import { currentKickoff, kickoffHash, specialistForThread, targetKeyForThread, withThreadLock } from '../sessions/specialists.js'
+import { conversationSpecialistOf, currentKickoff, getSpecialist, kickoffHash, specialistForThread, targetKeyForThread, withTargetLock, withThreadLock } from '../sessions/specialists.js'
 import { PolicyRefusal } from '../shared/launch-policy.js'
 import { isPlainWorker } from '../shared/policy-record.js'
 import type { InboundMessage } from '../gateways/gateway.js'
@@ -437,7 +438,11 @@ function toRecoverInput(info: SessionInfo, promptPrefix?: string) {
   }
 }
 
-type RecoverResult = { name: string; method: 'resumed' | 'forked' | 'resurrected'; newName: string; threadUrl?: string; displayName?: string } | { name: string; method: 'failed'; reason: string; threadUrl?: string; displayName?: string }
+/** `already-live`: someone filled the thread before recovery reached it (a resume by hand, or a delivery that revived its specialist), so recovery left it. Not a failure. */
+type RecoverResult = { name: string; threadUrl?: string; displayName?: string } & ({ method: 'resumed' | 'forked' | 'resurrected'; newName: string } | { method: 'already-live'; liveAs: string } | { method: 'failed'; reason: string })
+const isFailed = (r: RecoverResult): r is Extract<RecoverResult, { method: 'failed' }> => r.method === 'failed'
+const isLive = (r: RecoverResult): r is Extract<RecoverResult, { method: 'already-live' }> => r.method === 'already-live'
+const isRevived = (r: RecoverResult): r is Extract<RecoverResult, { newName: string }> => r.method === 'resumed' || r.method === 'forked' || r.method === 'resurrected'
 
 async function recoverOne(dead: { sessionId?: string; thread: ThreadMetadata; claudeSessionId?: string; lastTmuxName: string; model?: string; promptPrefix?: string; description?: string }): Promise<RecoverResult> {
   const { thread, lastTmuxName, model } = dead
@@ -463,15 +468,19 @@ async function recoverOne(dead: { sessionId?: string; thread: ThreadMetadata; cl
   return { name: lastTmuxName, method, newName: outcome.result.name, threadUrl: thread.threadUrl, displayName }
 }
 
-// Under the thread's target lock, and only while nobody is home: a resume or a specialist's revive may have
-// filled the thread since the candidates were listed.
+// Only while nobody is home, under the lock a delivery's fill takes (a specialist's own session, named for it: the specialist's;
+// else the thread's): a resume or a fill may have filled it since the candidates were listed, in this thread or, for a specialist
+// whose thread was gone from the platform, in the new one the fill moved it to. A conversation's own session is filled under its
+// last thread's lock (this one), and in a new thread when that one was gone: it is home if a session under its name runs elsewhere.
 function recoverLocked(info: SessionInfo, input: Parameters<typeof recoverOne>[0]): Promise<RecoverResult> {
-  return withThreadLock(info.threadId, async () => {
-    const home = registry.get(registry.getByThread(info.threadId) ?? '')
-    if (home && occupied(occupancy(home))) {
-      return { name: info.tmuxName, method: 'failed', reason: `already live as ${home.tmuxName}`, threadUrl: input.thread.threadUrl }
-    }
-    return recoverOne(input)
+  const own = getSpecialist(info.tmuxName) ? info.tmuxName : undefined
+  return withTargetLock(own ?? targetKeyForThread(info.threadId), async () => {
+    const home = [info.threadId, own && getSpecialist(own)?.threadId].map(t => t ? registry.get(registry.getByThread(t) ?? '') : undefined).find(h => h && occupied(occupancy(h)))
+      ?? (conversationSpecialistOf(info.tmuxName) ? [...registry.values()].find(i => i !== info && i.tmuxName === info.tmuxName && occupied(occupancy(i))) : undefined)
+    if (!home) return recoverOne(input)
+    // Home elsewhere: the record is superseded, so no later boot revives it in its old thread (a `recover` by hand asks again).
+    if (home.threadId !== info.threadId) { info.suppressAutoRecover = true; registry.persist() }
+    return { name: info.tmuxName, method: 'already-live', liveAs: home.tmuxName, threadUrl: threadRegistry.get(home.threadId)?.threadUrl ?? input.thread.threadUrl }
   })
 }
 
@@ -524,7 +533,7 @@ export async function handleRecoverIntercept(msg: InboundMessage, targetName?: s
         if (j > 0) await new Promise(r => setTimeout(r, STAGGER_MS * j))
         try {
           const r = await recoverLocked(info, toRecoverInput(info))
-          if (r.method !== 'failed') {
+          if (r.method !== 'failed' && r.method !== 'already-live') {
             const e = emojiOfName(r.newName)
             void safeSend(info.threadId, `${e} \`${r.newName}\` recovered (${r.method})`)
           }
@@ -545,7 +554,8 @@ export async function handleRecoverIntercept(msg: InboundMessage, targetName?: s
   const resumed = results.filter(r => r.method === 'resumed')
   const forked = results.filter(r => r.method === 'forked')
   const resurrected = results.filter(r => r.method === 'resurrected')
-  const failed = results.filter(r => r.method === 'failed') as Array<{ name: string; method: 'failed'; reason: string }>
+  const failed = results.filter(isFailed)
+  const live = results.filter(isLive)
 
   const fmtName = (r: { name: string; threadUrl?: string }) =>
     r.threadUrl ? `[\`${r.name}\`](${r.threadUrl})` : `\`${r.name}\``
@@ -554,6 +564,7 @@ export async function handleRecoverIntercept(msg: InboundMessage, targetName?: s
   if (resumed.length > 0) lines.push(`• ${resumed.length} resumed (full context): ${resumed.map(fmtName).join(', ')}`)
   if (forked.length > 0) lines.push(`• ${forked.length} forked (transcript preserved): ${forked.map(fmtName).join(', ')}`)
   if (resurrected.length > 0) lines.push(`• ${resurrected.length} resurrected (thread re-read): ${resurrected.map(fmtName).join(', ')}`)
+  if (live.length > 0) lines.push(`• ${live.length} already live (filled before recovery reached them): ${live.map(r => `${fmtName(r)} (as \`${r.liveAs}\`)`).join(', ')}`)
   if (failed.length > 0) lines.push(`• ${failed.length} failed: ${failed.map(r => `${fmtName(r)} (${r.reason})`).join(', ')}`)
   if (skipped.length > 0) lines.push(`• ${skipped.length} skipped (duplicate work): ${skipped.map(s => `\`${s.info.tmuxName}\` — ${s.reason}`).join(', ')}`)
 
@@ -563,118 +574,6 @@ export async function handleRecoverIntercept(msg: InboundMessage, targetName?: s
 // ---------------------------------------------------------------------------
 // Auto-recovery — revive dead worker sessions on daemon boot (post-reboot)
 // ---------------------------------------------------------------------------
-
-// A PR URL the session posted into its own thread. extractArtifactLinks matches ANY github
-// pull URL in a reply (authored or merely referenced), so this is a shared-PR signal, not
-// proof of authorship — see workKey's coarseness note.
-function prKeyFromArtifacts(info: Partial<Pick<SessionInfo, 'artifacts'>>): string | null {
-  for (const url of info.artifacts ?? []) {
-    const pr = parsePrUrl(url)
-    if (pr) return `pr:${pr.owner}/${pr.repo}#${pr.prNumber}`
-  }
-  return null
-}
-
-// Ticket key only when the token LEADS the topic/description — the house convention
-// ("BANK-1750 fix …"). Anchoring to the start (vs a loose \b…\b anywhere) stops the
-// common case: a standards token buried mid-text ("fix the UTF-8 bug") no longer keys.
-// It does NOT catch a topic that *leads* with such a token ("SHA-256 checksum work" →
-// ticket:SHA-256) — that remains the accepted ticket-dedup coarseness documented on
-// workKey (bounded, surfaced in the recovery summary, manually recoverable).
-// Tradeoff (accepted): the leading anchor also FALSE-NEGATIVES a mid-text ticket
-// ("Fix login — BANK-1750" → no key), so it won't dedup against a sibling that DOES lead
-// with it — both survive. That's the safe direction (fail toward keeping both sessions,
-// which are lossless anyway) vs. the false-positive collapse a loose match would cause.
-function ticketKey(info: Partial<Pick<SessionInfo, 'topic' | 'description'>>): string | null {
-  for (const field of [info.topic, info.description]) {
-    const m = field?.trim().match(/^[A-Z]{2,}-\d+\b/)
-    if (m) return `ticket:${m[0]}`
-  }
-  return null
-}
-
-// Dedup dead sessions by shared work, not per-thread: two dead threads can point at the same
-// PR/ticket, and a naive per-thread respawn puts two live sessions on one PR (has bitten
-// before). Key precedence: a PR URL the session posted → its leading ticket; null = unique.
-// Both keys are coarse heuristics, NOT ownership proofs — a posted PR URL may be one the
-// session only referenced (a reviewer posting the author's PR), and a ticket token can be
-// shared by stacked PRs — so two distinct sessions can collapse and one won't auto-revive.
-// Acceptable because the collapse is LOSSLESS: the loser is never killed — its record,
-// worktree/branch, and watches are preserved and surfaced in the summary for manual recovery.
-// PR WATCHES are excluded as a key for the same reason writ larger (an even broader,
-// non-owning signal: a session watches PRs it never touched). Exported for unit testing.
-export function workKey(info: Partial<Pick<SessionInfo, 'artifacts' | 'topic' | 'description'>>): string | null {
-  return prKeyFromArtifacts(info) ?? ticketKey(info)
-}
-
-// A deduped-away session is never revived and never killed — its worktree/branch just
-// lingers. If it holds unpushed commits, fold the count into the skip reason so the
-// operator doesn't `kill` it and discard unmerged work unaware.
-async function skipReason(info: SessionInfo, base: string): Promise<string> {
-  if (info.worktree) {
-    const { branch } = info.worktree
-    try {
-      const n = await checkUnpushedCommits(info.worktree.repo, branch)
-      if (n > 0) return `${base} — ⚠️ ${n} unpushed commit(s) on ${branch}, inspect before kill`
-      if (n < 0) return `${base} — ⚠️ couldn't verify unpushed commits on ${branch} (transient git error), inspect before kill`
-    } catch (err) {
-      // checkUnpushedCommits already maps expected git failures to -1 (handled above), so a throw
-      // here is truly unexpected (OOM, TypeError, …) — log it rather than swallow, but keep the
-      // fall-through to the base reason (an unpushed-commit annotation is best-effort).
-      process.stderr.write(`daemon: recover: skipReason unpushed-commit check errored for ${branch}: ${err instanceof Error ? err.message : err}\n`)
-    }
-  }
-  return base
-}
-
-// Shared dedup for BOTH auto-recovery and manual `recover all`: collapse candidates to
-// one session per real work-key (PR/ticket), so a batch never puts two sessions on one
-// PR. Reserves keys owned by ALREADY-LIVE sessions (tmux-alive). Watches
-// of a skipped session are retargeted to the surviving owner's thread, live or not, so PR
-// feedback never revives a thread whose work another session does. Null work-key → always
-// unique (no shared identity to collapse).
-export async function dedupForRecovery(candidates: SessionInfo[]): Promise<{
-  unique: SessionInfo[]
-  skipped: Array<{ info: SessionInfo; reason: string }>
-}> {
-  // Reserve keys owned by occupied sessions that are NOT themselves being recovered,
-  // or a candidate would reserve its own key and skip itself ("already live as <its own name>").
-  const candidateIds = new Set(candidates.map(c => c.sessionId))
-  const liveKeys = new Map<string, SessionInfo>()  // workKey → live owner (a real competitor, not a candidate)
-  for (const info of registry.values()) {
-    if (info.sessionType === 'thread_guest' || !occupied(occupancy(info))) continue
-    if (candidateIds.has(info.sessionId)) continue
-    const key = workKey(info)
-    if (key && !liveKeys.has(key)) liveKeys.set(key, info)
-  }
-
-  // No permanent "duplicate" marking needed: work-keys (posted PR / leading ticket) are
-  // stable per record, so a loser skipped this boot re-collapses against the same winner
-  // next boot (byKey if the winner is also dead, liveKeys if it's alive), and correctly
-  // becomes recoverable once no competitor remains.
-  const byKey = new Map<string, SessionInfo>()
-  const unique: SessionInfo[] = []
-  const skipped: Array<{ info: SessionInfo; reason: string }> = []
-  for (const info of [...candidates].sort((a, b) => b.lastActive - a.lastActive)) {
-    const key = workKey(info)
-    if (!key) { unique.push(info); continue }
-    const liveOwner = liveKeys.get(key)
-    if (liveOwner) {
-      retargetWatches(info, liveOwner)
-      skipped.push({ info, reason: await skipReason(info, `already live as ${liveOwner.tmuxName} (${key})`) })
-      continue
-    }
-    const winner = byKey.get(key)
-    if (winner) {
-      retargetWatches(info, winner)
-      skipped.push({ info, reason: await skipReason(info, `same work as ${winner.tmuxName} (${key})`) })
-      continue
-    }
-    byKey.set(key, info)
-    unique.push(info)
-  }
-  return { unique, skipped }
-}
 
 function formatGap(ms: number): string {
   const hrs = Math.floor(ms / 3_600_000)
@@ -686,8 +585,9 @@ async function postAutoRecoverySummary(
   results: Awaited<ReturnType<typeof recoverOne>>[],
   gapMs?: number,
 ): Promise<void> {
-  const recovered = results.filter(r => r.method !== 'failed') as Array<{ name: string; method: string; newName: string; displayName?: string; threadUrl?: string }>
-  const failed = results.filter(r => r.method === 'failed') as Array<{ name: string; method: 'failed'; reason: string; displayName?: string; threadUrl?: string }>
+  const recovered = results.filter(isRevived)
+  const live = results.filter(isLive)
+  const failed = results.filter(isFailed)
 
   const gapStr = gapMs ? ` — ${formatGap(gapMs)} gap` : ''
   const lines = [`🔮 **Fleet recovered**${gapStr}`]
@@ -698,6 +598,7 @@ async function postAutoRecoverySummary(
     const emoji = r.method === 'resumed' ? '✅' : '🔁'
     lines.push(`${emoji} ${nameStr}${desc} (${r.method})`)
   }
+  for (const r of live) lines.push(`☑️ ${r.threadUrl ? `[${r.name}](${r.threadUrl})` : `\`${r.name}\``}${r.displayName ? ` — ${r.displayName}` : ''} (already live as \`${r.liveAs}\`: filled before recovery reached it)`)
   for (const r of failed) {
     const nameStr = r.threadUrl ? `[${r.name}](${r.threadUrl})` : `\`${r.name}\``
     const desc = r.displayName ? ` — ${r.displayName}` : ''
@@ -763,6 +664,14 @@ export async function autoRecoverAfterBoot(gapMs?: number, only?: ReadonlySet<st
   }
 }
 
+/**
+ * The names of the dead records boot recovery is about to revive, each until its revive settles. Slack connects beside recovery,
+ * so a new conversation can ask for a place first: a per-conversation specialist counts these against its `max_sessions`
+ * (app/targets.ts), as it counts the sessions it has decided to start.
+ */
+const toRevive = new Set<string>()
+export const aboutToRevive = (): ReadonlySet<string> => toRevive
+
 async function revive(deadInfos: SessionInfo[], gapMs: number | undefined): Promise<void> {
   if (deadInfos.length === 0) return
 
@@ -770,6 +679,7 @@ async function revive(deadInfos: SessionInfo[], gapMs: number | undefined): Prom
   const promptPrefix = `You were recovered automatically after a system restart${gapLabel}. ${RECOVERY_REVERIFY_GUARD}`
 
   recoveryInProgress = true
+  for (const info of deadInfos) toRevive.add(info.tmuxName)
   const results: Awaited<ReturnType<typeof recoverOne>>[] = []
   try {
     process.stderr.write(`daemon: auto-recover: ${deadInfos.length} dead session(s) to revive\n`)
@@ -778,7 +688,11 @@ async function revive(deadInfos: SessionInfo[], gapMs: number | undefined): Prom
       const wave = deadInfos.slice(i, i + MAX_CONCURRENT)
       const settled = await Promise.allSettled(wave.map(async (info, j) => {
         if (j > 0) await new Promise(r => setTimeout(r, STAGGER_MS * j))
-        return recoverLocked(info, toRecoverInput(info, promptPrefix))
+        try {
+          return await recoverLocked(info, toRecoverInput(info, promptPrefix))
+        } finally {
+          toRevive.delete(info.tmuxName)
+        }
       }))
       for (const s of settled) {
         if (s.status === 'fulfilled') results.push(s.value)
@@ -788,5 +702,6 @@ async function revive(deadInfos: SessionInfo[], gapMs: number | undefined): Prom
     await postAutoRecoverySummary(results, gapMs)
   } finally {
     recoveryInProgress = false
+    toRevive.clear()
   }
 }

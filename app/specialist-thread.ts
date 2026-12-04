@@ -8,10 +8,11 @@
  *
  * Held means: written to `<state>/held-for-specialist.json` before anything is tried, and retried while the specialist
  * cannot start (booting, busy, backing off after failed starts). A daemon restart keeps what is held: the daemon
- * restores it at boot (`restoreHeld`) and starts the specialist again, and the retry and the expiry run from the stored
- * times. A message is removed only once it is delivered or said to be undelivered: a start that can never succeed, or
- * one that has not succeeded after MAX_HOLD_MS, is said in the thread with what to do. A message that was delivered
- * when the daemon went down, before its removal was written, is delivered once more.
+ * reads it back before its gateway starts (`loadHeld`) and starts each specialist again once it is up (`drainRestored`),
+ * and the retry and the expiry run from the stored times. A message is removed only once it is delivered or said to be
+ * undelivered: a start that can never succeed, or one that has not succeeded after MAX_HOLD_MS, is said in the thread
+ * with what to do. A message that was delivered when the daemon went down, before its removal was written, is delivered
+ * once more.
  *
  * What the operator ends ends: an explicit kill of the specialist (`session:death` with `deliberate`) drops the messages
  * waiting for its thread and says so once. A crash, a handoff, a refill, a respawn and a resumable idle end keep them.
@@ -72,10 +73,11 @@ function persist(): void {
 }
 
 /**
- * Boot: read what was held when the daemon last stopped and start each specialist again. Run once the gateway is up
- * (a start and a post need it). What is already held in memory is kept.
+ * Boot, before the gateway starts: read what was held when the daemon last stopped into memory, so a message held once the
+ * gateway is up joins it instead of writing over the file. drainRestored starts the specialists once the gateway is up (a start
+ * and a post need it). What is already held in memory is kept.
  */
-export function restoreHeld(): number {
+export function loadHeld(): number {
   if (!existsSync(file())) return 0
   let raw: Record<string, unknown>
   try {
@@ -105,7 +107,6 @@ export function restoreHeld(): number {
       holds.set(threadId, hold)
       n += items.length
       process.stderr.write(`daemon: restored ${items.length} message(s) for specialist ${e.specialist} in thread ${threadId}\n`)
-      void drain(threadId, hold)
     } catch (err) {
       bad++
       process.stderr.write(`daemon: skipped a malformed entry for thread ${threadId} in the messages waiting for specialists: ${err}\n`)
@@ -118,6 +119,14 @@ export function restoreHeld(): number {
   }
   return n
 }
+
+/** Boot, once the gateway is up: start each held thread's specialist that no new message has started already. */
+export function drainRestored(): void {
+  for (const [threadId, hold] of holds) if (!hold.draining && !hold.waiting) void drain(threadId, hold)
+}
+
+/** Test seam: both boot steps at once, for a test that starts no gateway. */
+export function _restoreHeldForTesting(): number { const n = loadHeld(); drainRestored(); return n }
 
 /**
  * Hold `msg` for `specialist` (the one whose thread `threadId` is), start it, and deliver it to its session.

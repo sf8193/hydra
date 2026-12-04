@@ -298,6 +298,16 @@ describe('any session listens to a Slack thread: bound to its own thread', () =>
       expect(woken).toEqual([{ apps: ['default'], why: 'a session registered in the thread' }])
     })
 
+    test('what waits for main is delivered when main connects, not at the next deep pass', async () => {
+      getConversationTable().watch('C9', '8.000001', 'main')
+      getConversationTable().get('C9', '8.000001')!.owed = ['8.000002']           // a message that came while main's bridge was down (toMain: exit 4)
+      expect(getConversationTable().list().find(e => e.specialist === 'main')?.owed).toEqual(['8.000002'])
+      emit('session:bridge-registered', { sessionId: 'sw-successor', threadId: MINE })   // a session elsewhere: not main's
+      expect(woken).toEqual([])
+      emit('main:bridge-registered', {})
+      expect(woken).toEqual([{ apps: ['default'], why: 'main connected' }])
+    })
+
     test('a session thread the platform says is deleted lets its conversations go, at its session\'s death; one it cannot confirm, or another thread, keeps its own', async () => {
       const real = gateway.threadExists
       const logged: string[] = []
