@@ -166,7 +166,7 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
       void (async () => {
         const kept: Array<{ path: string; branch: string; reason: string }> = []
         for (const w of made) {
-          const reason = await removeAdoptedWorktree(w, await sessionsNaming(w.path, info, true), undefined, info.forceWorktreeCleanup)
+          const reason = await removeAdoptedWorktree(w, await sessionsNaming(w.path, info, { liveOnly: true }), undefined, info.forceWorktreeCleanup)
           if (reason) kept.push({ path: w.path, branch: w.branch, reason })
         }
         if (kept.length) void safeSend(info.threadId, `⚠️ Kept ${kept.length} worktree(s) the session made:\n${kept.map(k => `- \`${k.path}\` (branch \`${k.branch}\`) — ${k.reason}`).join('\n')}\nRemove them once the work is safe.`)

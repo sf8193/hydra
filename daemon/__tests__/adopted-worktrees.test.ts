@@ -348,27 +348,16 @@ describe('the scratchpad sweep', () => {
     expect(existsSync(adopted)).toBe(true)
   })
 
-  // Regression: kill handed the sweep no list, so the skip never applied.
-  test('kill gives the sweep the session\'s adopted paths', async () => {
+  // Regression: kill handed the sweep no list, so the skip never applied; and a stale entry (the folder was created again) in it left that folder to nobody.
+  test('kill gives the sweep the paths of the session\'s fresh entries, not its stale ones', async () => {
     const seen: unknown[] = []
     const sweep = spyOn(worktreeManager, 'cleanScratchWorktrees').mockImplementation((async (_d: string[], _f?: boolean, skip?: string[]) => { seen.push(skip); return { removed: [], kept: [] } }) as any)
     const removal = spyOn(worktreeManager, 'removeAdoptedWorktree').mockImplementation((async () => null) as any)
     try {
-      const wt = { repo: '/r', path: '/r/../.worktrees/x', branch: 'sf/x', birthtimeMs: 1 }
-      await killSession(session({ adoptedWorktrees: [wt], claudeSessionId: 'sweep-me' }), 'test')
-      expect(seen).toEqual([[wt.path], [wt.path]])
-    } finally { sweep.mockRestore(); removal.mockRestore() }
-  })
-
-  // Regression: a stale entry (the folder was created again) sat in the sweep's skip list, so nothing judged that folder.
-  test('kill leaves a stale entry out of the sweep\'s skip list', async () => {
-    const seen: unknown[] = []
-    const sweep = spyOn(worktreeManager, 'cleanScratchWorktrees').mockImplementation((async (_d: string[], _f?: boolean, skip?: string[]) => { seen.push(skip); return { removed: [], kept: [] } }) as any)
-    const removal = spyOn(worktreeManager, 'removeAdoptedWorktree').mockImplementation((async () => null) as any)
-    try {
+      const fresh = { repo: '/r', path: '/r/../.worktrees/x', branch: 'sf/x', birthtimeMs: 1 }
       const stale = { repo: '/r', path: mkdtempSync(join(root, 'stale-')), branch: 'sf/stale', birthtimeMs: 1 } // exists, born at another time
-      await killSession(session({ adoptedWorktrees: [stale], claudeSessionId: 'sweep-stale' }), 'test')
-      expect(seen).toEqual([[], []])
+      await killSession(session({ adoptedWorktrees: [fresh, stale], claudeSessionId: 'sweep-me' }), 'test')
+      expect(seen).toEqual([[fresh.path], [fresh.path]])
     } finally { sweep.mockRestore(); removal.mockRestore() }
   })
 })
