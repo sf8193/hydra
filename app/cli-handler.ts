@@ -291,12 +291,16 @@ async function handleJobsSync(req: CLIRequestFor<'jobs-sync'>): Promise<CLIRespo
   return r.ok ? respond(req, true, { before: r.before, after: r.after, hydraEntry: r.hydraEntry }) : respond(req, false, r.error)
 }
 
-// `hydra config propose`: who proposes is the caller hydra verified (a session by its token, or the operator's shell), never a name it gives.
+/** Who proposed, for a caller with no session token: the operator's shell looks like this, and so does a session that cleared hydra's
+ *  variables (shared/caller.ts), so the label claims neither, and all such callers share one proposer's limit. */
+export const NO_TOKEN_PROPOSER = 'unverified: no session token'
+
+// `hydra config propose`: who proposes is the session hydra verified by its token, never a name the caller gives.
 async function handleConfigPropose(req: CLIRequestFor<'config-propose'>): Promise<CLIResponse> {
   const caller = cliCaller(req)
   if (caller.kind === 'unverified') return respond(req, false, `nothing was proposed: hydra can't tell which session is asking (${caller.why})`)
   const session = caller.kind === 'session' ? registry.get(caller.sessionId)! : undefined
-  const r = await proposeConfigChange({ by: session?.tmuxName ?? "the operator's shell", ...(session && { thread: session.threadId }), why: req.params.why ?? '', text: req.params.text ?? '' })
+  const r = await proposeConfigChange({ by: session?.tmuxName ?? NO_TOKEN_PROPOSER, ...(session && { thread: session.threadId }), why: req.params.why ?? '', text: req.params.text ?? '' })
   return r.ok ? respond(req, true, { id: r.id }) : respond(req, false, r.error)
 }
 

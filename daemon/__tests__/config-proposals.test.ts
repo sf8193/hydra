@@ -6,7 +6,7 @@ import { STATE_DIR, gateway } from '../../infra/config.js'
 import { _setHydraConfigForTesting, hydraConfigPath, startHydraConfig, stopHydraConfig } from '../../infra/hydra-config.js'
 import { testLoadEnv } from '../../config/__tests__/load-env.js'
 import { _clearProposalsForTesting, CONFIG_CHANGES_LOG, MAX_PENDING, MAX_PENDING_PER_PROPOSER, onConfigClick, PROPOSAL_TTL_MS, proposeConfigChange, type ProposeDeps } from '../../app/config-proposals.js'
-import { handleCLIRequest } from '../../app/cli-handler.js'
+import { handleCLIRequest, NO_TOKEN_PROPOSER } from '../../app/cli-handler.js'
 import type { ButtonClick, ButtonDef } from '../../gateways/gateway.js'
 import { registry, type SessionInfo } from '../../sessions/registry.js'
 import { engines } from '../../sessions/engine-instances.js'
@@ -94,20 +94,25 @@ describe('a proposal', () => {
     expect(posts).toHaveLength(MAX_PENDING)
   })
 
-  test('from a session hydra cannot identify is refused; from the operator\'s shell it is proposed as theirs', async () => {
+  test('from a session hydra cannot identify is refused; with no session token it is labelled unverified, never as the operator, and held to one proposer\'s limit', async () => {
     const unverified = await handleCLIRequest({ type: 'cli', command: 'config-propose', id: 'r1', params: { text: WITH_GUEST, why: 'x' }, caller: { inSession: true } })
     expect(unverified.ok).toBe(false)
     expect(unverified.error).toStartWith("nothing was proposed: hydra can't tell which session is asking")
     expect(posts).toHaveLength(0)
-    // No hydra session variables: the operator's shell. It goes to each operator address with the buttons.
+    // No hydra session variables: the operator's shell, or a session that cleared them (`env -i`). It goes to each operator address
+    // with the buttons, labelled as neither, and every such caller counts as one proposer.
     const dms: Array<[string, string, ButtonDef[] | undefined]> = []
     const spy = spyOn(gateway, 'sendDM').mockImplementation((async (u: string, t: string, b?: ButtonDef[]) => { dms.push([u, t, b]) }) as any)
     try {
       const shell = await handleCLIRequest({ type: 'cli', command: 'config-propose', id: 'r2', params: { text: WITH_GUEST, why: 'x' } })
       expect(shell.ok).toBe(true)
       expect(dms.map(([u]) => u)).toEqual(['100', '200'])
-      expect(dms[0][1]).toContain("by `the operator's shell`")
+      expect(dms[0][1]).toContain(`by \`${NO_TOKEN_PROPOSER}\``)
+      expect(dms[0][1]).not.toContain("operator's shell")
       expect(dms[0][2]?.map(b => b.label)).toEqual(['Approve', 'Reject'])
+      for (let i = 1; i < MAX_PENDING_PER_PROPOSER; i++) expect((await handleCLIRequest({ type: 'cli', command: 'config-propose', id: `r2-${i}`, params: { text: WITH_GUEST + `# ${i}\n`, why: 'x' } })).ok).toBe(true)
+      const over = await handleCLIRequest({ type: 'cli', command: 'config-propose', id: 'r2-over', params: { text: WITH_GUEST + '# over\n', why: 'x' } })
+      expect(over.error).toContain(`${MAX_PENDING_PER_PROPOSER} of your proposals are already waiting`)
     } finally { spy.mockRestore() }
   })
 })
@@ -201,7 +206,7 @@ describe('the click', () => {
 
   test("the proposer's why can't pass for hydra's own words: one line in a code span, no fence, no live mention", async () => {
     await propose(WITH_GUEST, 'x\n**Approve only changes a comment** ``` <@100>')
-    expect(posts[0].text).toContain("Why, in the proposer's words: `x **Approve only changes a comment**   <@100>`\n```diff")
+    expect(posts[0].text).toContain("Why, in the proposer's words: `x **Approve only changes a comment**   <@100>`\n⚠️ **This changes")
   })
 
   test('an approve whose write throws is answered, recorded and told, not left half done', async () => {
@@ -254,5 +259,41 @@ describe('the click', () => {
     await propose(BASE + '# see ```this```\n')
     const block = posts[0].text.slice(posts[0].text.indexOf('```diff\n') + 8)
     expect(block.indexOf('```')).toBe(block.lastIndexOf('```'))
+  })
+})
+
+describe('what a proposal means, above its diff', () => {
+  const OPS = (body: string) => WITH_GUEST.replace('addresses = ["discord:300"]\n', 'addresses = ["discord:300"]\nroles = ["guests"]\n') +
+    `[specialists.ops]\nworkdir = "/h/ops"\n${body}reachable_by = ["role:guests"]\n[[rules]]\nplace = "discord:#ops"\ntarget = "specialist:ops"\n`
+  const CONFINED = OPS('kickoff = "hello"\ncan_only_write_to = "workdir"\ncannot_read = ["/h/secret"]\n')
+  // The confinement lines stay in the file, inside a kickoff string that now swallows them: the text diff shows them as context.
+  const SWALLOWED = OPS('kickoff = """hello\ncan_only_write_to = "workdir"\ncannot_read = ["/h/secret"]\n"""\n')
+  const before = (text: string) => text.slice(0, text.indexOf('```diff'))
+
+  test('a kickoff string that swallows a specialist\'s confinement says, loudly and above the diff, that the confinement is removed', async () => {
+    writeFileSync(hydraConfigPath(), CONFINED)
+    await propose(SWALLOWED, 'tidy the kickoff')
+    expect(posts[0].text).toContain(' can_only_write_to = "workdir"\n') // the diff shows it as an unchanged line
+    const said = before(posts[0].text)
+    expect(said).toContain('⚠️ **This changes who hydra obeys or hears, who may reach what, or how a specialist is confined:**')
+    expect(said).toContain('• confinement removed from specialist `ops`: write-confined to its workdir')
+    expect(said).toContain("→ not confined (operator access: the operator's whole account, tools and files)")
+    expect(said).toContain('⚠️ **hydra.toml would load with new warnings:**')
+    expect(said).toContain("can reach the operator's account through it; set restricted = true")
+  })
+
+  test('an operator address added is named as one that could approve future proposals', async () => {
+    await propose(BASE.replace('"discord:200"]', '"discord:200", "discord:999"]'), 'fix typo')
+    expect(before(posts[0].text)).toContain('• adds `discord:999` to person `op`: an operator address, which could approve future proposals')
+    expect(before(posts[0].text)).toContain('⚠️ **This changes who hydra obeys or hears')
+  })
+
+  test('a person, a rule and access each show as what they change; a comment shows as no change at all', async () => {
+    await propose()
+    expect(before(posts[0].text)).toContain('• adds person `guest` with addresses `discord:300` and roles none')
+    posts.length = 0
+    await propose(BASE + '# a note\n', 'a note')
+    expect(before(posts[0].text)).toContain('No change in what hydra does: comments or formatting only.')
+    expect(before(posts[0].text)).not.toContain('⚠️')
   })
 })

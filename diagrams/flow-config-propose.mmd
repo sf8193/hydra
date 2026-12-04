@@ -2,10 +2,10 @@
 %% Who approves is the clicker's id from the platform's own button event: a message's text never decides.
 flowchart TD
   P["hydra config propose --why R FILE"] --> C{"cliCaller: who is asking?"}
-  C -->|"unverified"| X1["refused: nothing proposed"]
-  C -->|"session (token) or operator's shell"| V{"proposeConfigChange:<br/>why given, loads, changes something,<br/>diff fits one message, under 10 waiting?"}
+  C -->|"a session's environment without a valid token"| X1["refused: nothing proposed"]
+  C -->|"a session by its token, or no hydra variables<br/>(shown as unverified: no session token)"| V{"proposeConfigChange:<br/>why given, loads, changes something,<br/>diff fits one message, under 10 waiting,<br/>under 3 from this proposer?"}
   V -->|no| X2["refused, with why"]
-  V -->|yes| N["notifyOperator: DM each operator address<br/>diff + who + why + Approve / Reject"]
+  V -->|yes| N["notifyOperator: DM each operator address<br/>who + why + what it means (⚠️ access, confinement)<br/>+ diff + Approve / Reject"]
   N --> W["waits in memory, 24 h at most"]
   W --> K{"decideConfigClick:<br/>clicker an operator address?"}
   K -->|no| X3["Not authorized; still waiting"]

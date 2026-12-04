@@ -3,10 +3,13 @@
 // What makes the approval real: a button click reaches hydra as the platform's own interaction, carrying the clicker's account id as
 // the platform reports it (gateways/*: ButtonClick.userId), never text from a message, and no bot token or session can click. So
 // "this is dan" in a message counts for nothing; a click from an address of hydra.toml's operator is the only yes.
-// What it does not stop: a session that is not write-confined runs as the same OS user and can edit hydra.toml directly. For a
-// confined session (one that cannot write outside its folder) this is the only way to change hydra.toml; for any other, a convention.
+// What it is: an audited, approved path for a change. It is not a guard. Only a caller that reaches the daemon socket can propose:
+// the operator's shell and sessions that are not write-confined, which run as the same OS user and could edit hydra.toml directly.
+// A write-confined or restricted session cannot reach the socket (its sandbox allows no unix socket), so it cannot propose.
 //
-// The message the operator approves shows hydra's own diff of the file as it is now against the proposed file, and approving writes
+// The message the operator approves says first what the change means (config/change-summary.ts: the loaded config before against
+// the loaded config after, with every change to access, the operator, people's addresses, rules and confinement marked ⚠️, and any
+// loader warning the change adds), then shows hydra's own diff of the file as it is now against the proposed file. Approving writes
 // exactly the proposed file, only if hydra.toml is still what the diff was taken from (else nothing is written). Proposals are kept
 // in memory: a daemon restart drops them, and a click on one then says so.
 
@@ -21,6 +24,7 @@ import { formatIssues, loadHydraConfig } from '../config/load.js'
 import { hydraLoadEnv, reloadHydraConfig } from '../infra/hydra-config.js'
 import { notifyOperator, operatorIds } from '../sessions/access.js'
 import { lineDiff } from '../shared/line-diff.js'
+import { summarizeChange, type ChangeSummary } from '../config/change-summary.js'
 import { toThread } from './targets.js'
 import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
 
@@ -38,8 +42,8 @@ export const CONFIG_CHANGES_LOG = 'config-changes.jsonl'
 
 const CLICK_RE = /^cfgprop:(approve|reject):([0-9a-f]{10})$/
 
-/** `thread`: the proposing session's thread, told the outcome; absent when the operator's shell proposed. */
-export type Proposal = { id: string; by: string; thread?: string; why: string; base: string; text: string; at: number; diff: string[] }
+/** `thread`: the proposing session's thread, told the outcome; absent for a caller with no session token. */
+export type Proposal = { id: string; by: string; thread?: string; why: string; base: string; text: string; at: number; diff: string[]; summary: ChangeSummary }
 const pending = new Map<string, Proposal>()
 
 /** Tests: forget every proposal. */
@@ -56,16 +60,30 @@ const HIDDEN = /[\p{Cf}\x00-\x08\x0b-\x1f\x7f]/gu
 const showHidden = (line: string) => line.replace(HIDDEN, c => `\\u{${c.codePointAt(0)!.toString(16).toUpperCase()}}`)
 
 export function proposalMessage(p: Proposal): string {
+  const said = meaning(p.summary)
   return [
     `📝 **hydra.toml change proposed** by \`${p.by}\` (\`${p.id}\`)`,
     // The proposer's own words, shown as words: one line in a code span, which no markdown, fence or mention inside can leave.
     `Why, in the proposer's words: \`${p.why.replace(/[`\r\n]+/g, ' ')}\``,
+    ...said.map(showHidden),
     '```diff',
     ...p.diff.map(l => fenceSafe(showHidden(l))),
     '```',
-    ...(p.diff.some(l => new RegExp(HIDDEN.source, 'u').test(l)) ? ['⚠️ The lines above hold characters that do not show; each is written as `\\u{…}`, and Approve writes the characters themselves.'] : []),
+    ...([...said, ...p.diff].some(l => new RegExp(HIDDEN.source, 'u').test(l)) ? ['⚠️ The lines above hold characters that do not show; each is written as `\\u{…}`, and Approve writes the characters themselves.'] : []),
     `Approve writes exactly this change (a backup of the file is kept first). It expires in ${PROPOSAL_TTL_MS / 3_600_000} h.`,
   ].join('\n')
+}
+
+/** What the change means, above its text: the loud part first, so a change to access or confinement can't pass as context lines. */
+function meaning(s: ChangeSummary): string[] {
+  const bullets = (xs: string[]) => xs.map(x => `• ${x}`)
+  return [
+    ...(s.loud.length ? ['⚠️ **This changes who hydra obeys or hears, who may reach what, or how a specialist is confined:**', ...bullets(s.loud)] : []),
+    ...(s.newWarnings.length ? ['⚠️ **hydra.toml would load with new warnings:**', ...bullets(s.newWarnings)] : []),
+    ...(s.plain.length ? ['What else it changes:', ...bullets(s.plain)] : []),
+    ...(!s.loud.length && !s.plain.length ? ['No change in what hydra does: comments or formatting only.'] : []),
+    'The text change:',
+  ]
 }
 
 export type ProposeDeps = { notify(text: string, buttons: ButtonDef[]): Promise<boolean>; now: number; maxMessage: number; stateDir: string }
@@ -86,9 +104,13 @@ export async function proposeConfigChange(input: { by: string; thread?: string; 
   if (input.text === base) return { ok: false, error: 'the proposed file is the same as hydra.toml now; nothing to propose' }
   const loaded = loadHydraConfig(input.text, hydraLoadEnv())
   if (!loaded.ok) return { ok: false, error: `the proposed hydra.toml wouldn't load:\n${formatIssues(loaded.errors)}` }
+  // What it means is read from both loads, never from the text: a diff can show a line as unchanged that no longer means what it did.
+  const now = loadHydraConfig(base, hydraLoadEnv())
+  if (!now.ok) return { ok: false, error: `hydra.toml as it is now doesn't load, so what the change means can't be shown:\n${formatIssues(now.errors)}` }
   const diff = lineDiff(base, input.text)
   if (!diff) return { ok: false, error: 'the change is too large to show as a diff; propose it in smaller steps' }
-  const p: Proposal = { id: randomBytes(5).toString('hex'), by: input.by, ...(input.thread && { thread: input.thread }), why, base, text: input.text, at: d.now, diff }
+  const summary = summarizeChange(now, loaded)
+  const p: Proposal = { id: randomBytes(5).toString('hex'), by: input.by, ...(input.thread && { thread: input.thread }), why, base, text: input.text, at: d.now, diff, summary }
   const message = proposalMessage(p)
   if (message.length > d.maxMessage - DECISION_ROOM) return { ok: false, error: `the change takes ${message.length} characters to show, and one approval message holds ${d.maxMessage - DECISION_ROOM}; the operator must see all of it before approving, so propose it in smaller steps` }
   pending.set(p.id, p)
@@ -100,7 +122,7 @@ export async function proposeConfigChange(input: { by: string; thread?: string; 
     pending.delete(p.id)
     return { ok: false, error: 'the proposal could not be sent to the operator; nothing is waiting' }
   }
-  record(d.stateDir, { event: 'proposed', id: p.id, by: p.by, why, at: new Date(d.now).toISOString(), diff })
+  record(d.stateDir, { event: 'proposed', id: p.id, by: p.by, why, at: new Date(d.now).toISOString(), summary, diff })
   return { ok: true, id: p.id }
 }
 
