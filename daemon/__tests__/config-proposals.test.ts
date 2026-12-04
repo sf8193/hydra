@@ -52,6 +52,22 @@ const propose = async (text = WITH_GUEST, why = 'let the guest in', d = deps()) 
 }
 
 describe('a proposal', () => {
+  test('characters that do not show are written out in the diff, and Approve writes the characters themselves', async () => {
+    // The operator would read one thing where the file holds an override that reverses it, and a zero-width space.
+    const sly = WITH_GUEST + '# guest leaves on \u202E003\u200B\n'
+    const id = await propose(sly)
+    expect(posts[0].text).toContain('+# guest leaves on \\u{202E}003\\u{200B}')
+    expect(posts[0].text).not.toMatch(/[\u202E\u200B]003/)
+    expect(posts[0].text).toContain('⚠️ The lines above hold characters that do not show')
+    await onConfigClick(click('100', approve(id)).c, NOW, STATE_DIR, tell)
+    expect(toml()).toBe(sly)
+  })
+
+  test('a diff with only characters that show carries no warning', async () => {
+    await propose()
+    expect(posts[0].text).not.toContain('do not show')
+  })
+
   test("reaches the operator as hydra's own diff, with who, why, Approve and Reject; nothing is written", async () => {
     const id = await propose()
     expect(posts).toHaveLength(1)

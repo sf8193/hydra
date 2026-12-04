@@ -14,10 +14,11 @@ import { randomBytes } from 'crypto'
 import { appendFileSync, copyFileSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { STATE_DIR, gateway, PLATFORM } from '../infra/config.js'
-import { BUSY, withHydraTomlLock, writeIfUnchanged } from '../infra/append.js'
+import { BUSY, withHydraTomlLock, writeKeepingMode } from '../infra/append.js'
+import { HYDRA_TOML } from '../config/toml-doc.js'
 import { hydraTomlInUse } from '../infra/migrate.js'
 import { formatIssues, loadHydraConfig } from '../config/load.js'
-import { HYDRA_CONFIG_FILE, hydraLoadEnv, reloadHydraConfig } from '../infra/hydra-config.js'
+import { hydraLoadEnv, reloadHydraConfig } from '../infra/hydra-config.js'
 import { notifyOperator, operatorIds } from '../sessions/access.js'
 import { lineDiff } from '../shared/line-diff.js'
 import { toThread } from './targets.js'
@@ -47,14 +48,22 @@ export function _clearProposalsForTesting(): void { pending.clear() }
 /** A diff line that holds ``` would end the message's code block early: a zero-width space between the backticks keeps it inside, and looks the same. */
 const fenceSafe = (line: string) => line.replace(/```/g, '`​`​`')
 
+/**
+ * Characters that change what a line shows without showing themselves (format characters such as right-to-left overrides and
+ * zero-width spaces, and control characters but tab), written as `\u{…}`: the operator sees every character Approve writes.
+ */
+const HIDDEN = /[\p{Cf}\x00-\x08\x0b-\x1f\x7f]/gu
+const showHidden = (line: string) => line.replace(HIDDEN, c => `\\u{${c.codePointAt(0)!.toString(16).toUpperCase()}}`)
+
 export function proposalMessage(p: Proposal): string {
   return [
     `📝 **hydra.toml change proposed** by \`${p.by}\` (\`${p.id}\`)`,
     // The proposer's own words, shown as words: one line in a code span, which no markdown, fence or mention inside can leave.
     `Why, in the proposer's words: \`${p.why.replace(/[`\r\n]+/g, ' ')}\``,
     '```diff',
-    ...p.diff.map(fenceSafe),
+    ...p.diff.map(l => fenceSafe(showHidden(l))),
     '```',
+    ...(p.diff.some(l => new RegExp(HIDDEN.source, 'u').test(l)) ? ['⚠️ The lines above hold characters that do not show; each is written as `\\u{…}`, and Approve writes the characters themselves.'] : []),
     `Approve writes exactly this change (a backup of the file is kept first). It expires in ${PROPOSAL_TTL_MS / 3_600_000} h.`,
   ].join('\n')
 }
@@ -69,11 +78,11 @@ export async function proposeConfigChange(input: { by: string; thread?: string; 
   if (why.length > MAX_WHY_CHARS) return { ok: false, error: `--why is ${why.length} characters; at most ${MAX_WHY_CHARS}` }
   if (Buffer.byteLength(input.text) > MAX_TOML_BYTES) return { ok: false, error: `the proposed file is over ${MAX_TOML_BYTES / 1024} KB` }
   if (!operatorIds().length) return { ok: false, error: `hydra.toml names no operator address on ${PLATFORM}, so nobody could approve it` }
-  if (!hydraTomlInUse(d.stateDir)) return { ok: false, error: `${join(d.stateDir, HYDRA_CONFIG_FILE)} isn't in use on this machine; there is nothing to change` }
+  if (!hydraTomlInUse(d.stateDir)) return { ok: false, error: `${join(d.stateDir, HYDRA_TOML)} isn't in use on this machine; there is nothing to change` }
   for (const [id, p] of pending) if (d.now - p.at > PROPOSAL_TTL_MS) pending.delete(id)
   if ([...pending.values()].filter(p => p.by === input.by).length >= MAX_PENDING_PER_PROPOSER) return { ok: false, error: `${MAX_PENDING_PER_PROPOSER} of your proposals are already waiting for the operator; wait until one is decided or expires` }
   if (pending.size >= MAX_PENDING) return { ok: false, error: `${MAX_PENDING} proposals are already waiting for the operator; wait until one is decided or expires` }
-  const base = readFileSync(join(d.stateDir, HYDRA_CONFIG_FILE), 'utf8')
+  const base = readFileSync(join(d.stateDir, HYDRA_TOML), 'utf8')
   if (input.text === base) return { ok: false, error: 'the proposed file is the same as hydra.toml now; nothing to propose' }
   const loaded = loadHydraConfig(input.text, hydraLoadEnv())
   if (!loaded.ok) return { ok: false, error: `the proposed hydra.toml wouldn't load:\n${formatIssues(loaded.errors)}` }
@@ -119,14 +128,14 @@ export function applyProposal(p: Proposal, stateDir: string, now: number): { ok:
 
 function applyLocked(p: Proposal, stateDir: string, now: number): { ok: true; backup: string } | { ok: false; error: string } {
   return withHydraTomlLock(stateDir, () => {
-    const path = join(stateDir, HYDRA_CONFIG_FILE)
+    const path = join(stateDir, HYDRA_TOML)
     if (readFileSync(path, 'utf8') !== p.base) return { ok: false as const, error: 'hydra.toml changed after this was proposed, so the diff above no longer says what approving would do. Nothing was written; ask for a fresh proposal.' }
     const loaded = loadHydraConfig(p.text, hydraLoadEnv())
     if (!loaded.ok) return { ok: false as const, error: `it no longer loads:\n${formatIssues(loaded.errors)}` }
-    const backup = join(stateDir, `${HYDRA_CONFIG_FILE}.bak-${new Date(now).toISOString().replace(/[:.]/g, '-')}-${p.id}`)
+    const backup = join(stateDir, `${HYDRA_TOML}.bak-${new Date(now).toISOString().replace(/[:.]/g, '-')}-${p.id}`)
     copyFileSync(path, backup)
-    const changed = writeIfUnchanged(stateDir, p.base, p.text)
-    return changed ? { ok: false as const, error: changed } : { ok: true as const, backup }
+    writeKeepingMode(stateDir, p.text)
+    return { ok: true as const, backup }
   }, error => ({ ok: false as const, error }))
 }
 
