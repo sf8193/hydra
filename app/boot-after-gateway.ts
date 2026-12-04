@@ -1,10 +1,10 @@
 // What the daemon does once its gateway is up: the answers held when it last stopped (read into memory before the gateway
 // started: app/specialist-thread.ts loadHeld) go to their specialists, the Slack connector starts, then the backfills and boot
-// recovery. Slack connects without waiting for recovery, which can take minutes. A message for a session recovery has not reached yet does not race it: the delivery fills its
-// specialist (app/specialist-deliver.ts ensureSpecialist) under the thread's target lock, and recovery revives a thread
-// only under that same lock and only while nobody is home (app/recovery.ts recoverLocked), so while the specialist still owns
-// that thread it gets one session either way, and recovery reports it `already-live`. (A fill moves a specialist to a new thread
-// only when its old one is gone from the platform: app/specialist-deliver.ts fill.)
+// recovery. Slack connects without waiting for recovery, which can take minutes. A message for a session recovery has not
+// reached yet does not race it: the delivery fills its specialist (app/specialist-deliver.ts ensureSpecialist) under the
+// specialist's lock, and recovery revives that specialist's dead session only under the same lock and only while nobody is home,
+// in its old thread or in a new one a fill moved it to because the old one was gone from the platform (app/recovery.ts
+// recoverLocked). So the specialist gets one session either way, and recovery reports it `already-live`.
 
 export type AfterGatewayDeps = {
   startSlack(): Promise<void>

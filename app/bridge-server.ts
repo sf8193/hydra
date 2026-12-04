@@ -337,6 +337,7 @@ function handleBridgeMessage(conn: BridgeConn, raw: string): void {
         const r = mainBridge.connect(mainHadOtherIncumbent, Date.now())
         if (r.kind === 'first') process.stderr.write('daemon: main bridge connected\n')
         else if (!r.throttled) process.stderr.write(formatReconnectLine(r) + '\n')
+        emit('main:bridge-registered', {})
       } else if (info) {
         process.stderr.write(`daemon: bridge registered for session ${sessionId}\n`)
         resumeIdleLimit(sessionId)

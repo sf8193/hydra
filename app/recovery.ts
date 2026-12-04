@@ -24,7 +24,7 @@ import { engineOfModel } from '../shared/constants.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import type { ProviderId } from '../engines/engine-adapter.js'
 import { activeBackoff, clearBackoff, recordFailure, type Backoff } from '../infra/recovery-backoff.js'
-import { currentKickoff, kickoffHash, specialistForThread, targetKeyForThread, withThreadLock } from '../sessions/specialists.js'
+import { currentKickoff, getSpecialist, kickoffHash, specialistForThread, targetKeyForThread, withTargetLock, withThreadLock } from '../sessions/specialists.js'
 import { PolicyRefusal } from '../shared/launch-policy.js'
 import { isPlainWorker } from '../shared/policy-record.js'
 import type { InboundMessage } from '../gateways/gateway.js'
@@ -467,14 +467,14 @@ async function recoverOne(dead: { sessionId?: string; thread: ThreadMetadata; cl
   return { name: lastTmuxName, method, newName: outcome.result.name, threadUrl: thread.threadUrl, displayName }
 }
 
-// Under the thread's target lock, and only while nobody is home: a resume or a specialist's revive may have
-// filled the thread since the candidates were listed.
+// Only while nobody is home, under the lock a delivery's fill takes (a specialist's own session, named for it: the specialist's;
+// else the thread's): a resume or a fill may have filled it since the candidates were listed, in this thread or, for a specialist
+// whose thread was gone from the platform, in the new one the fill moved it to.
 function recoverLocked(info: SessionInfo, input: Parameters<typeof recoverOne>[0]): Promise<RecoverResult> {
-  return withThreadLock(info.threadId, async () => {
-    const home = registry.get(registry.getByThread(info.threadId) ?? '')
-    if (home && occupied(occupancy(home))) {
-      return { name: info.tmuxName, method: 'already-live', liveAs: home.tmuxName, threadUrl: input.thread.threadUrl }
-    }
+  const own = getSpecialist(info.tmuxName) ? info.tmuxName : undefined
+  return withTargetLock(own ?? targetKeyForThread(info.threadId), async () => {
+    const home = [info.threadId, own && getSpecialist(own)?.threadId].map(t => t ? registry.get(registry.getByThread(t) ?? '') : undefined).find(h => h && occupied(occupancy(h)))
+    if (home) return { name: info.tmuxName, method: 'already-live', liveAs: home.tmuxName, threadUrl: input.thread.threadUrl }
     return recoverOne(input)
   })
 }

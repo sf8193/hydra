@@ -7,6 +7,7 @@ import { registry, threadRegistry, type SessionInfo } from '../../sessions/regis
 import { engines } from '../../sessions/engine-instances.js'
 import { handleRecoverIntercept, autoRecoverAfterBoot, _setRecoveryDeps, _resetRecoveryDeps } from '../../app/recovery.js'
 import { _setTmuxForTesting, TMUX_HOLD_MS } from '../../infra/tmux.js'
+import { removeSpecialist, setSpecialist, withTargetLock } from '../../sessions/specialists.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
 
 let fake: FakeTmux
@@ -173,4 +174,28 @@ test('auto-recover at boot: a thread filled before recovery reached it (a Slack 
     expect(summary).toContain('already live as `rg-filled-new`')
     expect(summary).not.toContain('❌')
   } finally { t.done() }
+})
+
+test("auto-recover at boot: a specialist's dead session whose thread a delivery replaced waits on the specialist's lock and reports the new session already live", async () => {
+  const t = autoRecoverEnv()
+  try {
+    dead('rgspec', 'claude')   // the specialist's own session, named for it, in its old thread
+    setSpecialist('rgspec', { threadId: 'th-rgspec-new', kickoff: 'k' })   // the old thread was gone: a fill moved it
+    let release!: () => void
+    const fill = withTargetLock('rgspec', () => new Promise<void>(r => { release = r }))   // the delivery's fill, under the specialist's lock
+    const run = autoRecoverAfterBoot()
+    for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r))
+    // The fill finishes while recovery waits: a new session in the new thread.
+    const live = { ...registry.get('rgspec')!, sessionId: 'rgspec-live', tmuxName: 'rgspec-live', threadId: 'th-rgspec-new', deadAt: undefined, createdAt: Date.now() } as SessionInfo
+    registry.set(live.sessionId, live)
+    registry.setThread(live.threadId, live.sessionId)
+    ids.push(live.sessionId)
+    fake.alive('rgspec-live')
+    release()
+    await fill
+    await run
+    const summary = sent.find(s => s.includes('Fleet recovered'))
+    expect(summary).toContain('already live as `rgspec-live`')
+    expect(summary).not.toContain('❌')
+  } finally { removeSpecialist('rgspec'); t.done() }
 })

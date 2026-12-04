@@ -8,7 +8,7 @@
  *
  * Held means: written to `<state>/held-for-specialist.json` before anything is tried, and retried while the specialist
  * cannot start (booting, busy, backing off after failed starts). A daemon restart keeps what is held: the daemon
- * restores it at boot (`restoreHeld`) and starts the specialist again, and the retry and the expiry run from the stored
+ * reads it back before its gateway starts (`loadHeld`) and starts each specialist again once it is up (`drainRestored`), and the retry and the expiry run from the stored
  * times. A message is removed only once it is delivered or said to be undelivered: a start that can never succeed, or
  * one that has not succeeded after MAX_HOLD_MS, is said in the thread with what to do. A message that was delivered
  * when the daemon went down, before its removal was written, is delivered once more.
@@ -124,8 +124,8 @@ export function drainRestored(): void {
   for (const [threadId, hold] of holds) if (!hold.draining && !hold.waiting) void drain(threadId, hold)
 }
 
-/** Both boot steps at once (tests that do not start a gateway). */
-export function restoreHeld(): number { const n = loadHeld(); drainRestored(); return n }
+/** Test seam: both boot steps at once, for a test that starts no gateway. */
+export function _restoreHeldForTesting(): number { const n = loadHeld(); drainRestored(); return n }
 
 /**
  * Hold `msg` for `specialist` (the one whose thread `threadId` is), start it, and deliver it to its session.
