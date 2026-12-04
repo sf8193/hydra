@@ -278,7 +278,8 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
     if (!req.respawnOnly && !freshOnly && !kickoffChanged && !restartedFresh && (claudeSessionId || entry?.codexThreadId || dead?.codexThreadId || plan.resume)) {
       let result: (SpawnResult & { bridgeOrphan?: boolean }) | null = null
       const r = plan.resume
-      // Every resume keeps the dead session's name and is told only that it was restarted (buildResumedNotice): the caller's promptPrefix is for a new start.
+      // Every resume, on every engine, takes the identity reviveIdentity gave (a claimed name, else its old name while free) and is told only that
+      // it was restarted (buildResumedNotice): the caller's promptPrefix is for a new start.
       if (r?.kind === 'await-bridge') {
         result = await recoveryDeps.tryResume({
           topic: thread.topic, threadId: thread.threadId, claudeSessionId: r.resumeFrom, threadUrl: thread.threadUrl, model, label,
@@ -292,7 +293,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
         const held = reserve(from)
         try {
           result = await recoveryDeps.doSpawnSession(thread.topic, undefined, undefined, {
-            ...common, existingThreadId: thread.threadId, resumeSession: r.resumeSession, preserveWorktree: true, reuseName: lastTmuxName,
+            ...common, existingThreadId: thread.threadId, resumeSession: r.resumeSession, preserveWorktree: true, ...reuse,
           })
         } catch (err) {
           process.stderr.write(`daemon: ${engine} resume of session ${from} failed: ${err}\n`)
@@ -308,7 +309,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
         const held = reserve(home)
         try {
           result = await recoveryDeps.doSpawnSession(thread.topic, undefined, undefined, {
-            ...common, existingThreadId: thread.threadId, resumeCodex: r.resumeCodex, reuseName: lastTmuxName,
+            ...common, existingThreadId: thread.threadId, resumeCodex: r.resumeCodex, ...reuse,
           })
         } catch (err) {
           process.stderr.write(`daemon: codex resume of ${r.resumeCodex.threadId} in home ${home} failed: ${err}\n`)
