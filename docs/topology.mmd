@@ -115,6 +115,7 @@ graph TD
   sessions_tool-surface --> shared_constants
   app_bridge-dispatch --> infra_config
   app_bridge-dispatch --> sessions_registry
+  app_bridge-dispatch --> app_reply-guard
   app_bridge-dispatch --> sessions_bridge-transport
   app_bridge-dispatch --> sessions_access
   app_bridge-dispatch --> app_session-lifecycle
@@ -314,6 +315,8 @@ graph TD
   app_reply-guard --> infra_config
   app_reply-guard --> infra_util
   app_reply-guard --> infra_tmux
+  app_reply-guard --> sessions_tool-surface
+  app_reply-guard --> shared_constants
   sessions_phase-budget --> sessions_registry
   sessions_phase-budget --> sessions_bridge-transport
   sessions_phase-budget --> infra_util

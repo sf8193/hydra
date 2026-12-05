@@ -3,7 +3,7 @@ import { gateway } from '../../infra/config.js'
 import { registry } from '../../sessions/registry.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
-import { executeTool } from '../../app/bridge-dispatch.js'
+import { deliveryWait, executeTool } from '../../app/bridge-dispatch.js'
 import { killSession } from '../../app/session-lifecycle.js'
 
 process.stderr.write = (() => true) as any
@@ -56,4 +56,56 @@ test('a child\'s death is posted to its parent\'s thread', async () => {
   const child = mk('hd-dead', 'hddead', { parentId: 'hd-parent', originType: 'fork', originFrom: 'hdsrc' })
   await killSession(child, 'phase budget expired')
   expect(sent).toContain('hd-parent-thread')
+})
+
+// #1065: the report guard follows sends between a session and its parent.
+test('a parent\'s question or result owes a report; the child\'s result or question settles it; progress and strangers do neither', async () => {
+  const { _reportsForTesting, _resetReplyGuardForTesting } = await import('../../app/reply-guard.js')
+  const owed = () => [..._reportsForTesting().keys()]
+  _resetReplyGuardForTesting()
+  mk('hd-parent', 'hdparent')
+  const child = mk('hd-child', 'hdchild', { parentId: 'hd-parent' })
+  mk('hd-other', 'hdother')
+  await send('hd-parent', 'hdchild', 'progress')
+  expect(owed()).toEqual([])
+  await send('hd-parent', 'hdchild', 'question')
+  expect(owed()).toEqual(['hd-child'])
+  expect(child.reportOwedSince).toBeNumber()
+  await send('hd-child', 'parent', 'progress')
+  await send('hd-child', 'hdother', 'result')
+  await send('hd-other', 'hdchild', 'result')
+  expect(owed()).toEqual(['hd-child'])
+  await send('hd-child', 'parent', 'result', { visibility: 'private' })
+  expect(owed()).toEqual([])
+  expect(child.reportOwedSince).toBeUndefined()
+  await send('hd-parent', 'hdchild', 'result')
+  await send('hd-child', 'hdparent', 'question')
+  expect(owed()).toEqual([])
+  // A parent's ask the child did not take owes nothing.
+  ;(transport as any).deliver = async () => ({ status: 'rejected', reason: 'no', retryable: false })
+  await send('hd-parent', 'hdchild', 'question')
+  expect(owed()).toEqual([])
+  // A child's report is settled when sent, whatever its delivery does.
+  ;(transport as any).deliver = async () => ({ status: 'accepted' })
+  await send('hd-parent', 'hdchild', 'question')
+  ;(transport as any).deliver = () => new Promise(() => {})
+  const wait = deliveryWait.ms
+  deliveryWait.ms = 10
+  await send('hd-child', 'parent', 'result')
+  deliveryWait.ms = wait
+  expect(owed()).toEqual([])
+  // A restricted or write-confined child never owes one (it cannot settle it).
+  ;(transport as any).deliver = async () => ({ status: 'accepted' })
+  mk('hd-confined', 'hdconfined', { parentId: 'hd-parent', policy: { restricted: false, canOnlyWriteTo: '/tmp/x' } as any })
+  await send('hd-parent', 'hdconfined', 'question')
+  expect(owed()).toEqual([])
+  // A report that fails puts the debt back, from when it was owed.
+  ;(transport as any).deliver = async () => ({ status: 'accepted' })
+  await send('hd-parent', 'hdchild', 'question')
+  const since = child.reportOwedSince
+  ;(transport as any).deliver = async () => ({ status: 'rejected', reason: 'no', retryable: false })
+  expect((await send('hd-child', 'parent', 'result')).isError).toBe(true)
+  expect(owed()).toEqual(['hd-child'])
+  expect(child.reportOwedSince).toBe(since)
+  _resetReplyGuardForTesting()
 })

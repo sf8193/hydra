@@ -532,6 +532,10 @@
     ],
     [
       "app_bridge-dispatch",
+      "app_reply-guard"
+    ],
+    [
+      "app_bridge-dispatch",
       "sessions_bridge-transport"
     ],
     [
@@ -1325,6 +1329,14 @@
     [
       "app_reply-guard",
       "infra_tmux"
+    ],
+    [
+      "app_reply-guard",
+      "sessions_tool-surface"
+    ],
+    [
+      "app_reply-guard",
+      "shared_constants"
     ],
     [
       "sessions_phase-budget",

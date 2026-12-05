@@ -413,3 +413,9 @@ export const SLACK_UPLOAD_BACKSTOP_MS = 3 * SLACK_UPLOAD_TIMEOUT_MS + 5_000
 export const PICTURE_WAITS_MS = [1000, 2000, 4000, 8000] as const
 /** Those waits together: the longest a keyed post with pictures waits on Slack. */
 export const PICTURE_WAITS_TOTAL_MS = PICTURE_WAITS_MS.reduce((a, b) => a + b, 0)
+
+/** The most of one session's text hydra puts into another session's context in one message (a private send_to_thread, a relayed last message). */
+export const REPORT_MAX_CHARS = 64 * 1024
+/** `text`, cut to REPORT_MAX_CHARS with a note naming what was cut (`what`: "private result"). */
+export const boundReport = (text: string, what: string): string =>
+  text.length > REPORT_MAX_CHARS ? `${text.slice(0, REPORT_MAX_CHARS)}\n[${what} truncated at ${REPORT_MAX_CHARS} characters]` : text
