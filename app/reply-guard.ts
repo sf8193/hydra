@@ -52,6 +52,7 @@ import { isRestrictedSession, isWriteConfinedSession } from '../sessions/tool-su
 import { isRestricted } from '../shared/policy-record.js'
 import { routeThreadId } from '../sessions/thread-route.js'
 import { boundReport } from '../shared/constants.js'
+import { isSessionWorking } from '../sessions/session-activity.js'
 
 export type ReplyGuardDeps = {
   registryGet: (sessionId: string) => SessionInfo | undefined
@@ -67,7 +68,10 @@ export type ReplyGuardDeps = {
   capturePaneScreenshot: (tmuxName: string) => string | null
   capturePaneText: (tmuxName: string, lines?: number) => string | null
   // The adapter's turn: `live` says, where the engine knows, that the session is at its prompt ('idle'), even after a turn with no text.
-  turnOutcome: (info: SessionInfo, sinceMs: number) => TurnOutcome & { readonly live?: LiveState | null }
+  // The report guard also reads activityAt (epoch seconds) and backgroundWork, where the engine gives them.
+  turnOutcome: (info: SessionInfo, sinceMs: number) => TurnOutcome & { readonly live?: LiveState | null; readonly activityAt?: number | null; readonly backgroundWork?: boolean }
+  // Whether the session is working now: isSessionWorking, the one answer every reader uses. Optional so tests need not fake it.
+  isWorking?: (info: SessionInfo) => boolean
   // Why Claude says the session is stuck (its status file's waitingFor), or null. Optional so tests need not fake it.
   blockedReason?: (tmuxName: string) => string | null
   persist?: () => void
@@ -78,7 +82,7 @@ export type ReplyGuardDeps = {
 }
 
 /** The adapter's answer. */
-export function defaultTurnOutcome(info: SessionInfo, sinceMs: number): TurnOutcome & { readonly live?: LiveState | null } {
+export function defaultTurnOutcome(info: SessionInfo, sinceMs: number): ReturnType<ReplyGuardDeps['turnOutcome']> {
   return info.adapter.turn(info, sinceMs)
 }
 
@@ -93,6 +97,7 @@ const defaultDeps: ReplyGuardDeps = {
   capturePaneScreenshot: (tmuxName) => capturePaneScreenshot(tmuxName),
   capturePaneText: (tmuxName, lines) => capturePaneText(tmuxName, lines),
   turnOutcome: (info, sinceMs) => defaultTurnOutcome(info, sinceMs),
+  isWorking: (info) => isSessionWorking(info),
   blockedReason: (tmuxName) => blockedReason(readClaudeStatus(tmuxName)),
   persist: () => registry.debouncedPersist(),
   parentOf: (info) => parentSessionOf(info),
@@ -297,6 +302,8 @@ export function noteActivityForSession(tmuxName: string, now: number = Date.now(
   // The report guard reads idle as a turn end only after activity it knows came after the ask: the activity's own time, not the poll's.
   const owed = reports.get(sessionId)
   if (owed && activityAt >= owed.owedSince) { owed.activitySeenAfterDelivery = true; owed.activeAt = activityAt }
+  // The screen moved after a silence began: that silence is over, and the next one waits out its own grace.
+  if (owed?.silentSince !== undefined && activityAt > owed.silentSince) delete owed.silentSince
 }
 
 /**
@@ -417,15 +424,20 @@ type ReportOwed = {
   idleTrusted: boolean
   activeAt?: number         // the latest activity known to come after the ask (its own time)
   idleSince?: number        // first look that found the session idle after that activity: idle must hold to a later look
+  heldSince?: number        // first look that found work it started still running: how long background work has held the turn
+  holdNoticeSent?: true     // the parent was told of this hold (BACKGROUND_HOLD_MS); cleared when the hold ends
   silentSince?: number      // first silence with the turn not known to be over: starts the grace wait
   parentGoneSince?: number  // first due relay that found no live parent
-  waitNoticeSent?: true     // the parent was told what the session waits on; the relay at turn end is still owed
+  waitNoticeSent?: true     // the parent was told what holds the session up (a dialog, or a hang); the relay at turn end is still owed
 }
 const reports = new Map<string, ReportOwed>()
 
 // A report due while the parent has no live record (a handoff between its kill and its successor's start) waits
 // this long for one, then is dropped with a line in the session's thread.
 const PARENT_GONE_HOLD_MS = 5 * 60_000
+// A turn that ends unreported while work it started still runs is held this long, then the parent is told once (the report stays
+// owed): work that never ends (a hung watch, a stuck subagent) must not leave the parent hearing nothing.
+const BACKGROUND_HOLD_MS = 20 * 60_000
 // Idle read as a turn end must still be idle this much later (one poll), so a status that has not yet caught up with
 // a message just taken in is not read as the turn's end.
 const IDLE_CONFIRM_MS = 15_000
@@ -442,12 +454,14 @@ const mayOweReport = (info: SessionInfo): boolean =>
  * Owe the parent a report since `since`. 'asked': its spawn prompt, or the parent's question or result to it, now. 'carried':
  * a successor continuing a session that owed one (or a failed report put back). Persisted on the record. Every arming path
  * comes through here, so a session that may not owe one (mayOweReport) never does, and a carried debt is dropped.
+ * Returns whether a report is now owed: a spawn that owes none keeps the first-reply guard instead.
  */
-export function noteReportOwed(info: SessionInfo, since: number = Date.now(), how: 'asked' | 'carried' = 'asked'): void {
-  if (!mayOweReport(info)) { clearReportOwed(info); return }
+export function noteReportOwed(info: SessionInfo, since: number = Date.now(), how: 'asked' | 'carried' = 'asked'): boolean {
+  if (!mayOweReport(info)) { clearReportOwed(info); return false }
   info.reportOwedSince = since
   reports.set(info.sessionId, { sessionId: info.sessionId, owedSince: since, activitySeenAfterDelivery: false, idleTrusted: how === 'asked' })
   deps.persist?.()
+  return true
 }
 
 /** The session reported to its parent: nothing is owed. */
@@ -491,16 +505,23 @@ export function rearmReportsOwed(): void {
 /** What to tell the parent at turn end: the session's last message, or that it left none. */
 export type Relay = { kind: 'last message'; text: string } | { kind: 'no text' }
 
-/** The turn as the report guard reads it. */
-export type ReportTurn = { over: boolean; text: string | null; waitingOn: string | null }
+/**
+ * The turn as the report guard reads it. `background`: work the session started still runs (a background shell: CI, a reviewer).
+ * `hung`: nothing says it works, sits at its prompt, waits on a dialog or on its own work. `stillMs`: how long its screen has not
+ * changed, or null when unknown.
+ */
+export type ReportTurn = { over: boolean; text: string | null; waitingOn: string | null; background: boolean; hung: boolean; stillMs: number | null }
 
 /**
- * What the report guard does now: wait (starting a clock or not), tell the parent what the session waits on (the report
- * stays owed), relay at turn end, or drop a relay whose parent stayed gone. Decides only; handleReportSilence acts.
+ * What the report guard does now: wait (starting a clock or not), tell the parent what the session waits on or that it has gone
+ * still mid-turn (the report stays owed), relay at turn end, or drop a relay whose parent stayed gone. Decides only;
+ * handleReportSilence acts.
  */
 export type ReportStep =
   | { act: 'wait'; start?: 'silence' | 'parent gone' }
   | { act: 'tell waiting'; waitingOn: string; to: SessionInfo }
+  | { act: 'tell still'; stillMs: number | null; to?: SessionInfo }
+  | { act: 'tell held'; relay: Relay; heldMs: number; to?: SessionInfo }
   | { act: 'relay'; relay: Relay; to: SessionInfo }
   | { act: 'drop' }
 
@@ -511,10 +532,20 @@ export function decideReport(r: Readonly<ReportOwed>, turn: ReportTurn, parent: 
   if (!certain) {
     if (r.silentSince === undefined) return { act: 'wait', start: 'silence' }
     if (now - r.silentSince < ESCALATION_GRACE_MS) return { act: 'wait' }
+    // Past the grace, no message and hung: told once, as a dialog is; with no live parent, only its thread is told.
+    if (!turn.text && turn.hung) return r.waitNoticeSent ? { act: 'wait' } : { act: 'tell still', stillMs: turn.stillMs, ...(parent && { to: parent }) }
   }
   if (turn.waitingOn) return r.waitNoticeSent || !parent ? { act: 'wait' } : { act: 'tell waiting', waitingOn: turn.waitingOn, to: parent }
   // A model reads the relay as the session's word, so it needs a finished message or a known turn end: never a pane capture.
   const relay: Relay | undefined = turn.text ? { kind: 'last message', text: turn.text } : turn.over ? { kind: 'no text' } : undefined
+  // Work it started still runs: a turn that ends waiting on it (CI, a reviewer) is not its last word. Held until the work ends,
+  // then decided as usual; held past BACKGROUND_HOLD_MS, the parent is told once, and the report stays owed. Background work is
+  // between turns, so the turn has ended: with no message, it left none.
+  if (turn.background) {
+    const heldMs = now - (r.heldSince ?? now)
+    if (r.holdNoticeSent || heldMs < BACKGROUND_HOLD_MS) return { act: 'wait' }
+    return { act: 'tell held', relay: relay ?? { kind: 'no text' }, heldMs, ...(parent && { to: parent }) }
+  }
   if (!relay) return { act: 'wait' }
   if (parent) return { act: 'relay', relay, to: parent }
   if (r.parentGoneSince === undefined) return { act: 'wait', start: 'parent gone' }
@@ -526,7 +557,8 @@ function handleReportSilence(r: ReportOwed, now: number, onlyConfirmed: boolean)
   if (!info || deps.occupancy(info) === 'dead') { reports.delete(r.sessionId); return 0 }
   // Bridge offline: what it owes waits for it to come back, as a chat message does.
   if (!deps.transportHas(r.sessionId)) return 0
-  // Checked again now its bridge is up: a spawn arms before the bridge declares itself restricted or confined.
+  // Checked again now its bridge is up: a record without a policy (one that lost it) may still declare itself restricted or confined.
+  // A spawn cannot: its record's policy, set before the guards arm, is the one its bridge declares.
   if (!mayOweReport(info)) { clearReportOwed(info); return 0 }
   if (!r.activitySeenAfterDelivery && now - r.owedSince < ACTIVITY_BACKSTOP_MS) return 0
   const outcome = deps.turnOutcome(info, r.owedSince)
@@ -539,7 +571,16 @@ function handleReportSilence(r: ReportOwed, now: number, onlyConfirmed: boolean)
   if (!idleNow) delete r.idleSince
   else r.idleSince ??= now
   const idleHeld = idleNow && now - r.idleSince! >= IDLE_CONFIRM_MS
-  const step = decideReport(r, { over: outcome.confirmedComplete || idleHeld, text, waitingOn }, live, now, onlyConfirmed)
+  const background = !!outcome.backgroundWork
+  // The hold's clock: from the first look that found background work; it and its notice end when the work does (or a new turn starts).
+  if (!background) { delete r.heldSince; delete r.holdNoticeSent }
+  else r.heldSince ??= now
+  // Hung: not working by isSessionWorking (a busy Claude holds until its pane has been still past its engine's limit), and not at
+  // its prompt, on a dialog or waiting on its own work. Idle that cannot end the turn (a carried debt) is not a hang either.
+  const hung = !background && outcome.live !== 'idle' && outcome.live !== 'blocked' && !waitingOn && !(deps.isWorking?.(info) ?? false)
+  const activityAt = outcome.activityAt
+  const stillMs = activityAt == null ? null : Math.max(0, now - activityAt * 1000)
+  const step = decideReport(r, { over: outcome.confirmedComplete || idleHeld, text, waitingOn, background, hung, stillMs }, live, now, onlyConfirmed)
   const name = info.tmuxName
   switch (step.act) {
     case 'wait':
@@ -552,6 +593,33 @@ function handleReportSilence(r: ReportOwed, now: number, onlyConfirmed: boolean)
       tellParent(info, step.to, `[hydra] ${name} has not reported to you and is waiting on: \`${step.waitingOn}\`. peek_session(name="${name}") shows it. Its last message at turn end will still reach you if it does not report.`, now)
       threadLine(info, `↪ ${name} is waiting on \`${step.waitingOn}\` and has not reported to its spawner ${step.to.tmuxName}; hydra told ${step.to.tmuxName}.`)
       return 1
+    case 'tell still': {
+      r.waitNoticeSent = true
+      // Counted from the screen's last change; left out when that is unknown.
+      const still = step.stillMs === null ? '' : ` for ~${Math.max(1, Math.round(step.stillMs / 60_000))}m`
+      if (!step.to) {
+        process.stderr.write(`daemon: report guard: ${name} has gone still mid-turn and its spawner has no live session; telling its thread\n`)
+        threadLine(info, `↪ ${name} has gone still mid-turn${still} (no message, no dialog) without reporting, and its spawner has no live session to tell.`)
+        return 1
+      }
+      process.stderr.write(`daemon: report guard: ${name} has gone still mid-turn without reporting to ${step.to.tmuxName}; telling it\n`)
+      tellParent(info, step.to, `[hydra] ${name} has not reported to you, and its screen has not changed${still} mid-turn: no finished message and no dialog. It may be hung. peek_session(name="${name}") shows it. Its last message at turn end will still reach you if it does not report.`, now)
+      threadLine(info, `↪ ${name} has gone still mid-turn without reporting to its spawner ${step.to.tmuxName}; hydra told ${step.to.tmuxName}.`)
+      return 1
+    }
+    case 'tell held': {
+      r.holdNoticeSent = true
+      const mins = Math.max(1, Math.round(step.heldMs / 60_000))
+      if (!step.to) {
+        process.stderr.write(`daemon: report guard: ${name} has waited on its own background work ~${mins}m without reporting, and its spawner has no live session; telling its thread\n`)
+        threadLine(info, `↪ ${name} ended its turn ~${mins}m ago without reporting and is still waiting on its own background work; its spawner has no live session to tell.`)
+        return 1
+      }
+      process.stderr.write(`daemon: report guard: ${name} has waited on its own background work ~${mins}m without reporting to ${step.to.tmuxName}; telling it\n`)
+      tellParent(info, step.to, parentNotice(name, step.relay, mins), now)
+      threadLine(info, `↪ ${name} ended its turn ~${mins}m ago without reporting to its spawner ${step.to.tmuxName} and is still waiting on its own background work; hydra told ${step.to.tmuxName}.`)
+      return 1
+    }
     case 'relay':
       process.stderr.write(`daemon: report guard: ${name} ended its turn without reporting to ${step.to.tmuxName}; relaying (${step.relay.kind})\n`)
       tellParent(info, step.to, parentNotice(name, step.relay), now)
@@ -568,10 +636,13 @@ function handleReportSilence(r: ReportOwed, now: number, onlyConfirmed: boolean)
   }
 }
 
-/** The parent's notification for a relay at turn end. */
-export function parentNotice(worker: string, relay: Relay): string {
-  if (relay.kind === 'no text') return `[hydra] ${worker} ended its turn without send_to_thread to you, and left no text. peek_session(name="${worker}") shows it.`
-  return `[last message from ${worker}, relayed by hydra: it ended its turn without send_to_thread to you, so it may not be finished] ${boundReport(relay.text, 'relayed message')}\n\nTo answer it: send_to_thread(target="${worker}").`
+/** The parent's notification for a relay at turn end; with `heldMin`, for a turn that background work has held that many minutes. */
+export function parentNotice(worker: string, relay: Relay, heldMin?: number): string {
+  const ended = heldMin === undefined
+    ? 'ended its turn without send_to_thread to you'
+    : `ended its turn ~${heldMin} min ago without send_to_thread to you and is still waiting on its own background work`
+  if (relay.kind === 'no text') return `[hydra] ${worker} ${ended}, and left no text. peek_session(name="${worker}") shows it.`
+  return `[last message from ${worker}, relayed by hydra: it ${ended}, so it may not be finished] ${boundReport(relay.text, 'relayed message')}\n\nTo answer it: send_to_thread(target="${worker}").`
 }
 
 // The parent's own reply guard does not arm on it: it is not routed through notePendingReply, and a queued copy re-armed at
@@ -614,6 +685,7 @@ export function _resetReplyGuardForTesting(): void {
 export const _ACTIVITY_BACKSTOP_MS = ACTIVITY_BACKSTOP_MS
 export const _ESCALATION_GRACE_MS = ESCALATION_GRACE_MS
 export const _PARENT_GONE_HOLD_MS = PARENT_GONE_HOLD_MS
+export const _BACKGROUND_HOLD_MS = BACKGROUND_HOLD_MS
 
 export function _reportsForTesting(): ReadonlyMap<string, Readonly<ReportOwed>> {
   return reports
