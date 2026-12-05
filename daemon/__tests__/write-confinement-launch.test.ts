@@ -87,8 +87,11 @@ describe('every way a session starts gets the settings', () => {
     const cmd = await launch()
     expect(cmd).toContain('personal')
     expect(cmd).toContain('export ENABLE_CLAUDEAI_MCP_SERVERS=false')
+    expect(cmd).toContain('export CLAUDE_CODE_DISABLE_ARTIFACT=1')   // Claude Code's built-in artifacts server: not in the policy, so the check would refuse the start
     expect(cmd).not.toContain('--strict-mcp-config')   // it would drop the bridge, which is a plugin's MCP server
-    expect(await launch({}, null)).not.toContain('ENABLE_CLAUDEAI_MCP_SERVERS')   // an operator specialist keeps its connectors
+    const operator = await launch({}, null)
+    expect(operator).not.toContain('ENABLE_CLAUDEAI_MCP_SERVERS')   // an operator specialist keeps its connectors
+    expect(operator).not.toContain('CLAUDE_CODE_DISABLE_ARTIFACT')   // and its artifacts server
   })
 
   test('`tools` is the session\'s built-in tool list from the policy; a caller\'s own list can only narrow it, never widen it; absent, no --tools at all', async () => {
