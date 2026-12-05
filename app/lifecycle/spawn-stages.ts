@@ -665,14 +665,16 @@ export function recordAndAnnounceSpawn(params: {
   // use addMember and must never touch the mapping, or they'd hijack routing.
   if (!isJoin) {
     registry.setThread(threadId, sessionId)
-    // The spawn prompt is a request like any user message: a text-only first answer must still reach the thread.
-    if (armFirstReply && anchorMessageId) notePendingReply(sessionId, { chat_id: threadId, message_id: anchorMessageId, user: opts?.initiator ?? '' })
     // A session that asked for this one (spawn_session, a fork included) is owed a report (send_to_thread), whatever the new one
     // says in its own thread. A start that continues a session (handoff, recovery, resume) owes what that session owed.
     const created = registry.get(sessionId)
     const asked = !!opts?.owesReport && !!carry.parentId && !!registry.get(carry.parentId)
-    if (created && asked) noteReportOwed(created)
-    else if (created && carry.reportOwedSince !== undefined) noteReportOwed(created, carry.reportOwedSince, 'carried')
+    const owesReport = created && asked ? noteReportOwed(created)
+      : created && carry.reportOwedSince !== undefined ? noteReportOwed(created, carry.reportOwedSince, 'carried')
+      : false
+    // The spawn prompt is a request like any user message: a text-only first answer must still reach the thread. A session that owes
+    // its spawner a report answers the prompt with that report, so the report guard alone holds it: one guard, one notice per silence.
+    if (armFirstReply && anchorMessageId && !owesReport) notePendingReply(sessionId, { chat_id: threadId, message_id: anchorMessageId, user: opts?.initiator ?? '' })
   } else {
     registry.addMember(threadId, sessionId, opts?.memberLabel)
   }
