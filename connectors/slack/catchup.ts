@@ -2,7 +2,7 @@ import { route } from '../../routing/route.js'
 import { DEFAULT_SLACK_APP, placeOf } from '../../config/types.js'
 import { cmpTs } from './entries.js'
 import { openedByBind, type CatchUpConversations } from './watch.js'
-import { routedChannels, hearsDms, addressOf, OPERATOR_TOKEN_REFUSED, tagRe } from './places.js'
+import { routedChannels, hearsDms, addressOf, NOT_A_MEMBER, OPERATOR_TOKEN_REFUSED, tagRe } from './places.js'
 import { TOP_LEVEL } from '../../shared/slack-conversation.js'
 import { type SlackFile, type SlackMessageEvent, type ConversationConfig } from './conversation-types.js'
 
@@ -46,6 +46,8 @@ export type RawMessage = {
   files?: { id?: string; name?: string; size?: number; url_private_download?: string }[]
   /** An app's message metadata (read with include_all_metadata): a keyed post's `hydra_idem` (post-once.ts). */
   metadata?: { event_type?: string; event_payload?: Record<string, unknown> }
+  /** The message's blocks: a held post's carries its key in a `block_id` (held.ts). */
+  blocks?: { block_id?: string }[]
 }
 
 /** `via`: read with the operator's user token, because the bot is not in the channel. */
@@ -326,4 +328,28 @@ export async function catchUp(watcher: CatchUpConversations, api: SlackApi, cfg:
   // A skipped DM stays held: a live event must not move its cursor past the gap no pass has read yet.
   for (const channel of scanned) if (!skipped.has(channel)) watcher.endCatchUp(channel, unreadable.has(channel) ? undefined : newest.get(channel))
   return { complete: true, calls, handled, accepted: acceptedTs.length, acceptedTs }
+}
+
+/** The operator can't read the thread either: settled, as gone. */
+const OPERATOR_CANT = /not_in_channel|channel_not_found|thread_not_found|message_not_found/
+/** The operator's token itself is refused: no thread is at fault, and none is let go for it. */
+const OPERATOR_TOKEN_BAD = /missing_scope|invalid_auth|not_authed|token_revoked|token_expired|account_inactive/
+
+/**
+ * A thread is read by the bot; where the bot is not a member and an operator token is set, as the operator: reading only,
+ * never posting. The bot is always asked first, so an invite moves the thread back. When the operator can't read it
+ * either, the bot's "not a member" is kept in the error, so catch-up lets go of that one thread. A refused operator
+ * token is said as such, so catch-up skips the thread and keeps it; a passing failure is thrown as itself.
+ */
+export async function readReplies(read: (token: string) => Promise<Page>, tokens: { bot: string; user?: string }): Promise<Page> {
+  try { return await read(tokens.bot) } catch (e) {
+    const botErr = e instanceof Error ? e : new Error(String(e))
+    if (!tokens.user || !NOT_A_MEMBER.test(botErr.message)) throw botErr
+    try { return { ...await read(tokens.user), via: 'user' } } catch (e2) {
+      const why = e2 instanceof Error ? e2.message : String(e2)
+      if (OPERATOR_TOKEN_BAD.test(why)) throw new Error(`${OPERATOR_TOKEN_REFUSED} (${why})`)
+      if (!OPERATOR_CANT.test(why)) throw e2 instanceof Error ? e2 : new Error(why)
+      throw new Error(`${botErr.message}; as the operator: ${why}`)
+    }
+  }
 }

@@ -104,6 +104,21 @@ Deliver (whisper channel — message to session context, not thread; or, to a Sl
                                        "bound"). 2: already delivered, found by its key, with the link. 1: nothing was posted (or, with
                                        --bind, posted but not bound: the error says so, and a retry binds). 75 (deferred):
                                        not confirmed, Slack may have posted it; a retry with the same key finds it (wait a minute to be sure)
+  hydra deliver --to slack:[<app>:]<channel id>:<thread root ts> --message "..." | --message-file <path> --idempotency-key <key>
+                --at <ISO time with zone> [--not-after <ISO time with zone>]
+                                       A held post: Slack posts it into that thread at --at (at most 60 days ahead), as the app, even
+                                       while this Mac sleeps or the daemon is down. The key is taken from now: the same key again returns
+                                       the held post (exit 2), and asks Slack only after an unclear answer. After its time, each pass checks it: in
+                                       the thread → posted; Slack dropped it → posted once by hydra, late; past --not-after → expired,
+                                       with an alert, never posted. The operator, or a session into a conversation it answers (as reply);
+                                       50 waiting per caller; the text as given, at most 3,000 characters. Exit 0: scheduled. 1: nothing
+                                       was scheduled. 75: not confirmed, retry with the key
+  hydra deliver --cancel <key>         Cancel a held post you hold (the operator: any): it never posts. It stays listed as cancelled
+                                       7 days, its key taken: re-date with a new key. Slack will not cancel within a minute of its time
+  hydra deliver --held [--json]        Your held posts (the operator: every one), each {key, state, held_by, channel, thread_ts,
+                                       post_at, ts?, late_by?, reason?}; state is scheduled, posted, cancelled, expired or failed,
+                                       and a settled one stays listed 7 days. --at, --cancel and --held are the daemon's held command:
+                                       a daemon that predates it refuses them (exit 1), and nothing is posted
     --session <name>                   Target session by name (primary)
     --thread <id>                      Target session by thread ID (alternative)
     --specialist <name>                      Target a specialist: its occupant, spawned from the specialist's kickoff if vacant (always queues)

@@ -58,7 +58,7 @@ export const idemMetadata = (key: string) => ({ event_type: IDEM_EVENT, event_pa
 /** A keyed post's one message: `text` the notification's fallback (Slack shows the blocks), then the blocks and the metadata. */
 export type OneMessage = {
   text: string
-  blocks: ({ type: 'markdown'; text: string } | { type: 'image'; slack_file: { id: string }; alt_text: string })[]
+  blocks: ({ type: 'markdown'; text: string } | { type: 'section'; block_id: string; text: { type: 'mrkdwn'; text: string } } | { type: 'image'; slack_file: { id: string }; alt_text: string })[]
   metadata: ReturnType<typeof idemMetadata>
 }
 
@@ -107,7 +107,16 @@ export const KEYED_TOP_LEVEL = 'nothing was posted: a post with an idempotency_k
 export const reusedLine = (key: string, p: Posted) => `already posted with idempotency_key ${key}: ${p.permalink}; nothing was posted again`
 
 /** A keyed post: the thread's root, the key, the text, and the pictures (absolute paths). */
-export type OncePost = { channel: string; root: string; key: string; text: string; files: readonly string[]; toRoot?: (root: string) => string }
+export type OncePost = {
+  channel: string; root: string; key: string; text: string; files: readonly string[]; toRoot?: (root: string) => string
+  /** The text as one section block (mrkdwn), with this `block_id`, in place of markdown blocks, and the text as given as its fallback: a held post's late copy, laid out as Slack's (held.ts). */
+  section?: { blockId: string }
+  /**
+   * What makes a message this post already, in place of its key: a held post's late post (held.ts heldCopy), found by its block within its
+   * time, as Slack's copy is. By the key alone, a late post of the same key made more than 7 days before would be taken for it.
+   */
+  copy?: (m: RawMessage) => boolean
+}
 /** The message in the thread: posted now (`reused: false`) or found by its key. */
 export type Posted = { ts: string; permalink: string; reused: boolean }
 
@@ -149,7 +158,15 @@ const readWhy = (err: unknown) => { const w = why(err); return /not_in_channel|c
  * One read of the thread at `root`: it must be the thread's root (Slack lists the root first, and a root's thread_ts is its own ts or absent),
  * and the ts of this app's bot's message carrying the key, if one is there. Throws past READ_PAGES pages: not found there is not "not there".
  */
-export async function findKeyed(slack: OnceSlack, channel: string, root: string, key: string, toRoot = (top: string) => `give the thread's root ts (${top})`): Promise<string | undefined> {
+export function findKeyed(slack: OnceSlack, channel: string, root: string, key: string, toRoot?: (top: string) => string): Promise<string | undefined> {
+  return findInThread(slack, channel, root, m => slack.mine(m) && keyedWith(m, key), toRoot)
+}
+
+/** Whether a message carries a keyed post's metadata with this key. */
+export const keyedWith = (m: RawMessage, key: string): boolean => m.metadata?.event_type === IDEM_EVENT && m.metadata.event_payload?.key === key
+
+/** findKeyed's one bounded read of the thread at `root`, for the first message `match` takes: the same root check, pages and refusals. */
+export async function findInThread(slack: OnceSlack, channel: string, root: string, match: (m: RawMessage) => boolean, toRoot = (top: string) => `give the thread's root ts (${top})`): Promise<string | undefined> {
   let cursor: string | undefined
   for (let i = 0; i < READ_PAGES; i++) {
     let page: Page
@@ -160,7 +177,7 @@ export async function findKeyed(slack: OnceSlack, channel: string, root: string,
       const top = first.thread_ts ?? first.ts
       if (first.ts !== root || top !== root) throw refuse(`${root} is a reply inside the thread of ${top}; ${toRoot(top)}`)
     }
-    const found = page.messages.find(m => slack.mine(m) && m.metadata?.event_type === IDEM_EVENT && m.metadata.event_payload?.key === key)?.ts
+    const found = page.messages.find(match)?.ts
     if (found || !page.next) return found
     cursor = page.next
   }
@@ -187,7 +204,7 @@ export async function postOnce(slack: OnceSlack, p: OncePost, allowed: () => boo
   const q = `${p.channel}:${p.root}:${p.key}`
   const run = (queues.get(q) ?? Promise.resolve()).then(async (): Promise<Posted> => {
     const at = (ts: string, reused: boolean): Posted => ({ ts, permalink: archiveUrl(slack.workspaceUrl, p.channel, ts, p.root), reused })
-    const found = await findKeyed(slack, p.channel, p.root, p.key, p.toRoot)
+    const found = await findInThread(slack, p.channel, p.root, m => slack.mine(m) && (p.copy ? p.copy(m) : keyedWith(m, p.key)), p.toRoot)
     if (found) return at(found, true)
     const pictures: OneMessage['blocks'] = []
     if (images.length) {
@@ -196,7 +213,11 @@ export async function postOnce(slack: OnceSlack, p: OncePost, allowed: () => boo
       if (bad.length) throw refuse(`${bad.join(', ')} did not upload; what did upload is shared nowhere, and a retry uploads every picture again`)
       for (const f of r.uploaded) pictures.push({ type: 'image', slack_file: { id: f.id! }, alt_text: f.name })
     }
-    const message: OneMessage = {
+    const message: OneMessage = p.section ? {
+      text: p.text,
+      blocks: [{ type: 'section', block_id: p.section.blockId, text: { type: 'mrkdwn', text: p.text } }, ...pictures],
+      metadata: idemMetadata(p.key),
+    } : {
       text: fallbackText(p.text),
       blocks: [...parts.map(text => ({ type: 'markdown' as const, text })), ...pictures],
       metadata: idemMetadata(p.key),

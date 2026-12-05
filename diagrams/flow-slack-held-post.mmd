@@ -1,0 +1,65 @@
+%%{init: {"theme": "default", "themeVariables": {"background": "#ffffff"}, "sequence": {"wrap": true, "width": 220}}}%%
+%% A held post (hydra deliver --at): one keyed post into a Slack thread that Slack holds for its time, so it posts while hydra is down.
+%% The CLI sends it as the daemon's held command (cli/deliver.ts deliverRequest), which a daemon that predates it refuses ("unknown command"), so a
+%% held post never posts at once. Holding: app/cli-handler.ts handleHeld decides who and when (heldTerms in app/held-terms.ts), operator-post.ts
+%% holdInConversation checks the app and the thread, and held.ts holdPost records the key before asking Slack. The check: each catch-up pass of
+%% the app (listener.ts runCatchUp's afterCatchUp, not waited for) runs held.ts checkHeld on the held posts 10 minutes past their time; decideHeld
+%% says what follows. Slack posts a scheduled message with its blocks and no metadata, so the key rides in its section block's block_id
+%% (heldBlockId), and its copy is known by heldCopy: this bot, this thread, carrying that block, not a message another held post holds.
+
+sequenceDiagram
+    participant cli as cli/deliver.ts
+    participant ch as app/cli-handler.ts
+    participant door as connectors/slack/operator-post.ts
+    participant held as connectors/slack/held.ts
+    participant li as connectors/slack/listener.ts
+    participant sl as Slack
+
+    cli->>ch: held {action: hold, to, message, key, at, notAfter}
+    Note over ch: holderOf: the operator, a session as its specialist or its thread (ownConversationRefusal: a conversation it answers), unverified refused
+    Note over ch: heldTerms: a zoned time, in the future, at most 60 days ahead, notAfter not before it, the key not another caller's, under 50 waiting
+    ch->>door: holdInConversation(to, key, terms)
+    Note over door: a declared app, a thread (not the top level)
+    door->>held: holdPost: in the key's turn, terms (heldTerms) against every held post, a key held for another conversation refused
+    alt the key is held already (any state but scheduling, or scheduling past its time)
+        held-->>ch: already: exit 2 waiting or posted, exit 1 cancelled, expired or failed, nothing asked of Slack
+    else scheduling, before its time (an earlier call got no clear answer)
+        held->>sl: chat.scheduledMessages.list: found by its time, alone in the channel → scheduled, exit 2, else exit 75 until Slack has had time, then asked again
+    else new
+        Note over held: the text: not empty, at most 3,000 characters (one section block)
+        held->>li: findInThread: one read, as the bot (the ts is the root, the bot can read it)
+        Note over held: the record written: scheduling
+        held->>sl: chat.scheduleMessage(thread, post_at, text, one section block with block_id heldBlockId(key), no metadata)
+        alt Slack took it
+            Note over held: scheduled, with scheduled_message_id: exit 0
+        else Slack refused it
+            Note over held: the record dropped, the key free: exit 1
+        else no clear answer
+            Note over held: still scheduling: exit 75, a retry lists Slack's scheduled messages to find it, and asks again only 65 s after
+        end
+    end
+
+    Note over sl: at post_at Slack posts it as the bot, into the thread, with its block and no metadata (even with hydra down)
+
+    li->>held: after a catch-up pass (boot, every 10 min, a reconnect, a wake): checkHeld(app)
+    Note over held: held posts at least 10 min past their time, one key at a time
+    held->>sl: chat.scheduledMessages.list (first: a copy Slack posts between the reads leaves the list, then is in the thread)
+    held->>li: findInThread: heldCopy, this bot's message carrying its block, not another record's
+    alt found in the thread
+        Note over held: posted, with its ts
+    else Slack still lists it
+        Note over held: wait for the next pass
+    else cancelling
+        Note over held: cancelled, never posted by hydra
+    else past notAfter
+        Note over held: expired, never posted, an alert to whoever held it
+    else neither
+        held->>sl: postOnce: one more read (Slack's copy by its block counts), then chat.postMessage with the same block, keyed by the block id
+        Note over held: posted, late by N min (refused: failed, with an alert, not confirmed: the next pass finds it by its key)
+    end
+    Note over held: a read that fails: the next pass, until a day of failed reads, then failed, with an alert
+
+    cli->>ch: held {action: cancel, key}
+    ch->>door: cancelHeldPost (a caller's own, the operator's any)
+    door->>held: cancelHeld: with no id, Slack's list first (not listed: cancelled, or near its time cancelling), then marked cancelling, chat.deleteScheduledMessage, cancelled, kept 7 days (within a minute of its time Slack refuses: the check records the post or cancels it)
+    Note over held: a held post whose app is gone from hydra.toml (past its time), or not connected (a day past it): any app's pass settles it, failed, with an alert

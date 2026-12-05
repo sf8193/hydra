@@ -1,6 +1,8 @@
 // `hydra deliver`: a message to a target (`main`, `specialist:<name>`, `thread:<id>`, or a session by --session/--thread/--specialist), or, with
 // `--to slack:[<app>:]<channel>:<thread root ts>`, a keyed post into that Slack thread (the operator's; connectors/slack/operator-post.ts).
-// The daemon decides every refusal (app/cli-handler.ts); this reads the flags, the message file, and what an unanswered request means.
+// With `--at`, `--cancel` or `--held`, a held post: sent as the daemon's `held` command, which a daemon that predates it refuses, so a held post is
+// never posted at once. The daemon decides every refusal it can see (app/cli-handler.ts); this reads the flags, refuses the ones a held post does
+// not take (the `held` command has no field for them), reads the message file, and says what an unanswered request means.
 import { readFileSync } from 'fs'
 import { resolve } from 'path'
 import { randomUUID } from 'crypto'
@@ -8,45 +10,91 @@ import { printResponse, sendRequest, SPAWNING_REQUEST_TIMEOUT_MS } from './helpe
 import { EX_TEMPFAIL } from '../shared/exit-codes.js'
 import { namesConversation } from '../shared/slack-conversation.js'
 import { parseIdempotencyTtl, PICTURE_WAITS_TOTAL_MS, SLACK_UPLOAD_BACKSTOP_MS } from '../shared/constants.js'
-import type { CLIDeliverParams, CLIResponse } from '../shared/cli-protocol.js'
+import type { CLIDeliverParams, CLIHeldParams, CLIResponse } from '../shared/cli-protocol.js'
 
 export type DeliverFlags = {
   to?: string; thread?: string; session?: string; specialist?: string
   message?: string; messageFile?: string; initiator?: string
   idempotencyKey?: string; idempotencyTtl?: string; conversation?: string; sessionName?: string; bind?: string
+  /** `--at` and `--not-after`: a held post's times (ISO, with a zone). `--cancel <key>` and `--held`: a held post cancelled, or the caller's listed. */
+  at?: string; notAfter?: string; cancel?: string; held?: boolean
   queue: boolean; revive: boolean
   /** `--file`, repeated, each made absolute here: the daemon reads it from its own directory. */
   files: string[]
 }
 
-/** The flags after `deliver`. A flag it does not know is passed over, as it always was; a value flag at the end with no value is dropped, except those the daemon must see given empty (and refuses). */
-export function deliverFlags(args: string[]): DeliverFlags {
+/**
+ * The flags after `deliver`. A flag it does not know is passed over, as it always was; a value flag at the end with no value is dropped, except
+ * those the daemon must see given empty (and refuses). `--flag=value` reads as `--flag value`: passed over, `--at=<time>` would post at once.
+ */
+export function deliverFlags(given: string[]): DeliverFlags {
   const f: DeliverFlags = { queue: false, revive: false, files: [] }
-  const value: Record<string, Exclude<keyof DeliverFlags, 'queue' | 'revive' | 'files'>> = {
+  const value: Record<string, Exclude<keyof DeliverFlags, 'queue' | 'revive' | 'held' | 'files'>> = {
     '--to': 'to', '--thread': 'thread', '--session': 'session', '--specialist': 'specialist', '--message': 'message', '--message-file': 'messageFile',
     '--initiator': 'initiator', '--idempotency-key': 'idempotencyKey', '--session-name': 'sessionName',
   }
-  // Given with no value: refused by the daemon (or by the checks below), never silently dropped.
-  const valueOrEmpty: Record<string, 'idempotencyTtl' | 'conversation' | 'bind'> = { '--idempotency-ttl': 'idempotencyTtl', '--conversation': 'conversation', '--bind': 'bind' }
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i]!
-    if (value[a] && i + 1 < args.length) f[value[a]] = args[++i]
-    else if (valueOrEmpty[a]) f[valueOrEmpty[a]] = args[++i] ?? ''
-    else if (a === '--file' && i + 1 < args.length) f.files.push(resolve(args[++i]!))
+  // Given with no value: refused by the daemon (or by the checks below), never silently dropped. A held post's flags among them: `--at` dropped
+  // would post at once.
+  const valueOrEmpty: Record<string, 'idempotencyTtl' | 'conversation' | 'bind' | 'at' | 'notAfter' | 'cancel'> = {
+    '--idempotency-ttl': 'idempotencyTtl', '--conversation': 'conversation', '--bind': 'bind', '--at': 'at', '--not-after': 'notAfter', '--cancel': 'cancel',
+  }
+  for (let i = 0; i < given.length; i++) {
+    // Split at its `=` only here, where a flag stands: a value (`--message "--x=y"`) is taken whole.
+    const eq = /^--[^=]+=/.test(given[i]!) ? given[i]!.indexOf('=') : -1
+    const a = eq < 0 ? given[i]! : given[i]!.slice(0, eq)
+    const inline = eq < 0 ? undefined : given[i]!.slice(eq + 1)
+    const has = inline !== undefined || i + 1 < given.length
+    const next = () => inline ?? given[++i]
+    if (value[a] && has) f[value[a]] = next()
+    else if (valueOrEmpty[a]) f[valueOrEmpty[a]] = next() ?? ''
+    else if (a === '--file' && has) f.files.push(resolve(next()!))
     else if (a === '--queue') f.queue = true
     else if (a === '--revive') f.revive = true
+    else if (a === '--held') f.held = true
   }
   return f
 }
 
+/** One request the daemon is sent, and how long to wait for its answer. */
+export type DeliverRequest =
+  | { command: 'deliver'; params: CLIDeliverParams; timeoutMs?: number; toConversation: boolean }
+  | { command: 'held'; params: CLIHeldParams; timeoutMs?: number; toConversation: boolean }
+
+/** The flags given, by name, for a refusal: those a held post's request has no field for. */
+function given(f: DeliverFlags, allowed: readonly (keyof DeliverFlags)[]): string[] {
+  const names: Partial<Record<keyof DeliverFlags, string>> = {
+    to: '--to', thread: '--thread', session: '--session', specialist: '--specialist', message: '--message', messageFile: '--message-file',
+    idempotencyKey: '--idempotency-key', idempotencyTtl: '--idempotency-ttl', conversation: '--conversation', sessionName: '--session-name', bind: '--bind',
+    at: '--at', notAfter: '--not-after', cancel: '--cancel', held: '--held', queue: '--queue', revive: '--revive', files: '--file',
+  }
+  const set = (k: keyof DeliverFlags) => k === 'files' ? f.files.length > 0 : k === 'queue' || k === 'revive' || k === 'held' ? !!f[k] : f[k] !== undefined
+  return (Object.keys(names) as (keyof DeliverFlags)[]).filter(k => !allowed.includes(k) && set(k)).map(k => names[k]!)
+}
+
 /** One request the daemon is sent, and how long to wait for its answer; or why it is not sent. `read` reads `--message-file`. */
-export function deliverRequest(f: DeliverFlags, read: (path: string) => string = p => readFileSync(p, 'utf8')): { params: CLIDeliverParams; timeoutMs?: number; toConversation: boolean } | { error: string } {
+export function deliverRequest(f: DeliverFlags, read: (path: string) => string = p => readFileSync(p, 'utf8')): DeliverRequest | { error: string } {
   if (f.message !== undefined && f.messageFile !== undefined) return { error: '--message and --message-file: give one' }
+  // A cancel or a list takes nothing else.
+  if (f.cancel !== undefined || f.held) {
+    const flag = f.cancel !== undefined ? '--cancel' : '--held'
+    const extra = given(f, f.cancel !== undefined ? ['cancel', 'initiator'] : ['held', 'initiator'])
+    if (extra.length) return { error: `${flag} takes nothing else (given: ${extra.join(', ')})` }
+    if (f.cancel !== undefined) return { command: 'held', params: { action: 'cancel', key: f.cancel }, timeoutMs: postTimeoutMs(0), toConversation: true }
+    return { command: 'held', params: { action: 'list' }, toConversation: false }
+  }
+  if (f.notAfter !== undefined && f.at === undefined) return { error: '--not-after goes with --at' }
   let message = f.message
   if (f.messageFile !== undefined) {
     try { message = read(f.messageFile) } catch (err) { return { error: `cannot read --message-file ${f.messageFile}: ${err instanceof Error ? err.message : String(err)}` } }
   }
   if (!message) return { error: '--message or --message-file is required' }
+  if (f.at !== undefined) {
+    if (!f.to || !namesConversation(f.to)) return { error: '--at goes with --to a Slack conversation (slack:[<app>:]<channel>:<thread root ts>), where Slack holds the post until its time; a held delivery to a session is not built (#1072)' }
+    const extra = given(f, ['to', 'message', 'messageFile', 'idempotencyKey', 'at', 'notAfter', 'initiator'])
+    if (extra.length) return { error: `${extra.join(', ')} ${extra.length === 1 ? 'does' : 'do'} not go with --at; a held post takes --to, --message, --idempotency-key, --at and --not-after` }
+    if (!f.idempotencyKey) return { error: 'a held post needs --idempotency-key: it is the post\'s name, to find, cancel and list it by' }
+    return { command: 'held', params: { action: 'hold', to: f.to, message, key: f.idempotencyKey, at: f.at, ...(f.notAfter !== undefined && { notAfter: f.notAfter }) }, timeoutMs: postTimeoutMs(0), toConversation: true }
+  }
   if (!f.to && !f.thread && !f.session && !f.specialist) return { error: '--to, --session, --thread or --specialist is required' }
   if (f.idempotencyTtl !== undefined && (!f.idempotencyKey || parseIdempotencyTtl(f.idempotencyTtl) === null)) {
     return { error: f.idempotencyKey ? `--idempotency-ttl "${f.idempotencyTtl}" must be a duration like 90m, 12h or 2d, at most 7d` : '--idempotency-ttl needs --idempotency-key' }
@@ -69,7 +117,7 @@ export function deliverRequest(f: DeliverFlags, read: (path: string) => string =
     ...(f.bind !== undefined && { bind: f.bind }),
   }
   const timeoutMs = toConversation ? postTimeoutMs(f.files.length, f.bind !== undefined) : f.to || f.specialist || f.revive ? SPAWNING_REQUEST_TIMEOUT_MS : undefined
-  return { params, ...(timeoutMs && { timeoutMs }), toConversation }
+  return { command: 'deliver', params, ...(timeoutMs && { timeoutMs }), toConversation }
 }
 
 /**
@@ -79,17 +127,19 @@ export function deliverRequest(f: DeliverFlags, read: (path: string) => string =
 export const postTimeoutMs = (files: number, bind = false): number => 120_000 + files * SLACK_UPLOAD_BACKSTOP_MS + (files ? PICTURE_WAITS_TOTAL_MS : 0) + (bind ? 70_000 : 0)
 
 /**
- * Sends a deliver request. To a session, a request that gets no answer throws (the CLI's `fatal:`, exit 1). To a Slack conversation, it returns the
- * exit code instead, having said why: 1 when the request never went (no daemon to connect to: nothing was posted), else 75 (EX_TEMPFAIL): sent, with
- * no answer, so the daemon may still post it, and a retry with the same key finds it.
+ * Sends a deliver or held request. To a session, or a list of held posts, a request that gets no answer throws (the CLI's `fatal:`, exit 1). To a
+ * Slack conversation, it returns the exit code instead, having said why: 1 when the request never went (no daemon to connect to: nothing reached
+ * Slack), else 75 (EX_TEMPFAIL): sent, with no answer, so Slack may still have it, and a retry with the same key finds it.
  */
-export async function sendDeliver(socketPath: string, r: { params: CLIDeliverParams; timeoutMs?: number; toConversation: boolean }): Promise<CLIResponse | number> {
-  const request = { type: 'cli' as const, command: 'deliver' as const, id: randomUUID(), params: r.params }
+export async function sendDeliver(socketPath: string, r: DeliverRequest): Promise<CLIResponse | number> {
+  const request = { type: 'cli' as const, command: r.command, id: randomUUID(), params: r.params }
   if (!r.toConversation) return sendRequest(socketPath, request, r.timeoutMs)
   try { return await sendRequest(socketPath, request, r.timeoutMs) } catch (err) {
     const why = err instanceof Error ? err.message : String(err)
-    if (/ENOENT|ECONNREFUSED/.test(why)) { console.error(`error: nothing was posted: the daemon could not be reached (${why})`); return 1 }
-    console.error(`error: not confirmed: no answer from the daemon (${why}), and Slack may have posted it; a retry with the same key finds it once Slack has it (wait a minute to be sure)`)
+    if (/ENOENT|ECONNREFUSED/.test(why)) { console.error(`error: nothing was ${r.command === 'deliver' ? 'posted' : 'sent to Slack'}: the daemon could not be reached (${why})`); return 1 }
+    const cancel = r.command === 'held' && r.params.action === 'cancel'
+    const did = r.command === 'deliver' ? 'posted it' : cancel ? 'deleted it (or not)' : 'scheduled it'
+    console.error(`error: not confirmed: no answer from the daemon (${why}), and Slack may have ${did}; ${cancel ? 'retry the cancel' : 'a retry with the same key finds what Slack did'} (wait a minute to be sure)`)
     return EX_TEMPFAIL
   }
 }

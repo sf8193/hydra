@@ -72,6 +72,37 @@ export type CLIDeliverParams = {
   bind?: string
 }
 
+/**
+ * `hydra deliver --at`, `--cancel` and `--held`: a held post (connectors/slack/held.ts), as its own command, so a daemon that predates it refuses
+ * it (`unknown command`) and never posts a held post at once. `hold`: `to`, `message`, `key`, `at` (ISO, with its zone), `notAfter`; `cancel`:
+ * `key`; `list`: nothing.
+ */
+export type CLIHeldParams = {
+  action?: string
+  to?: string
+  message?: string
+  key?: string
+  at?: string
+  notAfter?: string
+}
+
+/**
+ * A held post as the `held` command shows it, the fields a caller builds on (#1071): `state` is the caller's view (hydra's own in-between states
+ * show as `scheduled`); `held_by` is who holds it until its time (`slack`: Slack does, so it posts while hydra is down); `post_at` in ISO; `ts`
+ * once posted; `late_by` in whole minutes when hydra posted it late; `reason` when it expired, failed, or was cancelled unread.
+ */
+export type HeldEntry = {
+  key: string
+  state: 'scheduled' | 'posted' | 'cancelled' | 'expired' | 'failed'
+  held_by: 'slack'
+  channel: string
+  thread_ts: string
+  post_at: string
+  ts?: string
+  late_by?: number
+  reason?: string
+}
+
 export type CLISpecialistParams = {
   action?: string
   name?: string
@@ -134,6 +165,7 @@ export type CLICommandMap = {
   'clear-key': CLIClearKeyParams
   'check-key': CLICheckKeyParams
   deliver: CLIDeliverParams
+  held: CLIHeldParams
   specialist: CLISpecialistParams
   conversations: CLIConversationsParams
   route: CLIRouteParams
@@ -169,7 +201,7 @@ export type CLIResponse<T = unknown> = {
   data?: T
   error?: string
   exitCode?: number
-  /** deliver only: the one word the outcome means (shared/exit-codes.ts). */
+  /** deliver and held only: the one word the outcome means (shared/exit-codes.ts). */
   result?: DeliverWord
 }
 
@@ -264,6 +296,14 @@ const COMMAND_SPECS: CommandSpecs = {
     revive: 'boolean',
     files: 'unknown',
     bind: 'string',
+  },
+  held: {
+    action: 'string',
+    to: 'string',
+    message: 'string',
+    key: 'string',
+    at: 'string',
+    notAfter: 'string',
   },
   specialist: {
     action: 'string',

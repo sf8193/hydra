@@ -42,9 +42,47 @@ describe('hydra deliver request', () => {
     // With pictures, the waits for Slack to read them are in the budget too.
     expect(postTimeoutMs(1) - postTimeoutMs(0)).toBe(SLACK_UPLOAD_BACKSTOP_MS + PICTURE_WAITS_TOTAL_MS)
   })
+  test('--at, --cancel and --held are the held command, never deliver: a daemon that predates it refuses it, so nothing posts at once', () => {
+    const at = '2026-12-06T09:00:00+04:00'
+    expect(deliverFlags(['--to', CONV, '--message', 'x', '--idempotency-key', 'remind:1:v1', '--at', at, '--not-after', '2026-12-06T12:00Z'])).toMatchObject({ at, notAfter: '2026-12-06T12:00Z' })
+    expect(deliverRequest(flags({ to: CONV, message: 'x', idempotencyKey: 'remind:1:v1', at, notAfter: '2026-12-06T12:00Z', initiator: 'job' }))).toEqual({
+      command: 'held', params: { action: 'hold', to: CONV, message: 'x', key: 'remind:1:v1', at, notAfter: '2026-12-06T12:00Z' }, timeoutMs: postTimeoutMs(0), toConversation: true,
+    })
+    expect(deliverFlags(['--cancel', 'remind:1:v1'])).toMatchObject({ cancel: 'remind:1:v1' })
+    expect(deliverRequest(flags({ cancel: 'remind:1:v1' }))).toEqual({ command: 'held', params: { action: 'cancel', key: 'remind:1:v1' }, timeoutMs: postTimeoutMs(0), toConversation: true })
+    expect(deliverRequest(flags({ held: true }))).toEqual({ command: 'held', params: { action: 'list' }, toConversation: false })
+  })
+  test('--flag=value reads as --flag value: --at=<time> is a held post, never a post now', () => {
+    expect(deliverRequest(deliverFlags(['--to=' + CONV, '--message', 'x', '--idempotency-key=k', '--at=2026-12-06T09:00Z', '--not-after=2026-12-06T10:00Z']))).toMatchObject({
+      command: 'held', params: { action: 'hold', to: CONV, key: 'k', at: '2026-12-06T09:00Z', notAfter: '2026-12-06T10:00Z' },
+    })
+    expect(deliverFlags(['--message=a=b'])).toMatchObject({ message: 'a=b' })
+    expect(deliverRequest(deliverFlags(['--cancel=k']))).toMatchObject({ command: 'held', params: { action: 'cancel', key: 'k' } })
+  })
+  test('only a flag is split at its =: a value that looks like one is taken whole', () => {
+    expect(deliverFlags(['--to', CONV, '--message', '--dry-run=true failed', '--idempotency-key', 'k'])).toMatchObject({ to: CONV, message: '--dry-run=true failed', idempotencyKey: 'k' })
+    expect(deliverFlags(['--message=--at=x', '--to', CONV])).toMatchObject({ message: '--at=x', to: CONV })
+    expect(deliverFlags(['--message', '--at=soon']).at).toBeUndefined()
+  })
+  test('--at, --not-after or --cancel last with no value is given empty, for the daemon to refuse: never dropped, so never a post now', () => {
+    const r = deliverRequest(deliverFlags(['--to', CONV, '--message', 'x', '--idempotency-key', 'k', '--at']))
+    expect(r).toMatchObject({ command: 'held', params: { action: 'hold', at: '' } })
+    expect(deliverFlags(['--to', CONV, '--at', 'T', '--not-after'])).toMatchObject({ at: 'T', notAfter: '' })
+    expect(deliverRequest(deliverFlags(['--cancel']))).toEqual({ command: 'held', params: { action: 'cancel', key: '' }, timeoutMs: postTimeoutMs(0), toConversation: true })
+  })
+  test('a held post refuses the flags its command has no field for, and goes only to a Slack conversation, with a key', () => {
+    const at = '2026-12-06T09:00:00Z'
+    expect(deliverRequest(flags({ held: true, to: CONV, message: 'x' }))).toEqual({ error: '--held takes nothing else (given: --to, --message)' })
+    expect(deliverRequest(flags({ cancel: 'k', queue: true }))).toEqual({ error: '--cancel takes nothing else (given: --queue)' })
+    expect(deliverRequest(flags({ to: CONV, message: 'x', idempotencyKey: 'k', at, files: ['/a.png'], bind: 'main' }))).toEqual({ error: expect.stringMatching(/^--bind, --file do not go with --at/) })
+    expect(deliverRequest(flags({ to: CONV, message: 'x', idempotencyKey: 'k', at, idempotencyTtl: '2d' }))).toEqual({ error: expect.stringMatching(/^--idempotency-ttl does not go with --at/) })
+    expect(deliverRequest(flags({ to: 'main', message: 'x', idempotencyKey: 'k', at }))).toEqual({ error: expect.stringContaining('a held delivery to a session is not built (#1072)') })
+    expect(deliverRequest(flags({ to: CONV, message: 'x', at }))).toEqual({ error: expect.stringMatching(/^a held post needs --idempotency-key/) })
+    expect(deliverRequest(flags({ to: CONV, message: 'x', idempotencyKey: 'k', notAfter: at }))).toEqual({ error: '--not-after goes with --at' })
+  })
   test('to a session: as before, and not a conversation', () => {
     expect(deliverRequest(flags({ to: 'main', message: 'x' }))).toMatchObject({ params: { to: 'main', message: 'x' }, toConversation: false, timeoutMs: SPAWNING_REQUEST_TIMEOUT_MS })
-    expect(deliverRequest(flags({ session: 's', message: 'x' }))).toEqual({ params: { session: 's', message: 'x', initiator: expect.any(String) }, toConversation: false })
+    expect(deliverRequest(flags({ session: 's', message: 'x' }))).toEqual({ command: 'deliver', params: { session: 's', message: 'x', initiator: expect.any(String) }, toConversation: false })
   })
 })
 
@@ -72,15 +110,22 @@ async function captured<T>(f: () => Promise<T>): Promise<{ value: T; out: string
 }
 
 describe('hydra deliver to a conversation: an unanswered request', () => {
-  const conv = { params: { to: CONV, message: 'x', idempotencyKey: 'k' }, toConversation: true, timeoutMs: 200 }
+  const conv = { command: 'deliver' as const, params: { to: CONV, message: 'x', idempotencyKey: 'k' }, toConversation: true, timeoutMs: 200 }
+  const hold = { command: 'held' as const, params: { action: 'hold', to: CONV, message: 'x', key: 'k', at: '2026-12-06T09:00:00Z' }, toConversation: true, timeoutMs: 200 }
   test('sent with no answer: 75 (not confirmed); no daemon to connect to: 1 (nothing was posted)', async () => {
     const lost = await daemon(null, sock => captured(() => sendDeliver(sock, conv)))
     expect(lost.result).toMatchObject({ value: EX_TEMPFAIL, err: expect.stringMatching(/^error: not confirmed: no answer from the daemon/) })
     const none = await captured(() => sendDeliver('/nonexistent/hydra.sock', conv))
     expect(none).toMatchObject({ value: 1, err: expect.stringMatching(/^error: nothing was posted: the daemon could not be reached/) })
   })
+  test('a held post: sent as the held command; unanswered, Slack may have scheduled it (75); no daemon, nothing reached Slack (1)', async () => {
+    const lost = await daemon(null, sock => captured(() => sendDeliver(sock, hold)))
+    expect(lost.sent).toEqual([{ command: 'held', params: hold.params }])
+    expect(lost.result).toMatchObject({ value: EX_TEMPFAIL, err: expect.stringContaining('Slack may have scheduled it') })
+    expect(await captured(() => sendDeliver('/nonexistent/hydra.sock', hold))).toMatchObject({ value: 1, err: expect.stringMatching(/^error: nothing was sent to Slack/) })
+  })
   test('to a session, an unanswered request still throws (the CLI\'s fatal, exit 1)', async () => {
-    await expect(sendDeliver('/nonexistent/hydra.sock', { params: { to: 'main', message: 'x' }, toConversation: false })).rejects.toThrow()
+    await expect(sendDeliver('/nonexistent/hydra.sock', { command: 'deliver', params: { to: 'main', message: 'x' }, toConversation: false })).rejects.toThrow()
   })
 })
 

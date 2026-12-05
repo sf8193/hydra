@@ -16,7 +16,7 @@ type Delivery = Pick<typeof targets, 'deliverToTarget' | 'conversationSessionRun
 let delivery!: Delivery
 export function bindSlackDelivery(d: Delivery): void { delivery = d }
 import { on } from '../../infra/event-bus.js'
-import { SlackListener, boltApp, OWED_LATE_AFTER_MS, type ToldScopes, type MessageAuthor, type Writer, type ReadMessage } from './listener.js'
+import { SlackListener, boltApp, OWED_LATE_AFTER_MS, type MessageAuthor, type Writer, type ReadMessage } from './listener.js'
 import { SlackConnections, slackTokens, type AppHealth } from './connections.js'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { join } from 'path'
@@ -40,6 +40,8 @@ import { placeInInbox } from '../../infra/confined-inbox.js'
 import { oneLine } from '../../shared/untrusted-text.js'
 import { checkUploads, postThenFiles, type Upload, type UploadResult, type ReplyFiles } from './files.js'
 import { KEYED_TOP_LEVEL, onceSlack, postOnce, reusedLine, type OneMessage } from './post-once.js'
+import { checkHeld, heldSlack, heldStore, type HeldCalls } from './held.js'
+import { toldScopesIn } from './told-scopes.js'
 import { checkBind, declaredApp } from './bind-check.js'
 import type { SlackApi } from './catchup.js'
 import { outcomeUnknown, deadline, POST_BACKSTOP_MS } from './outcome.js'
@@ -63,6 +65,12 @@ export const slackRuntimeDeps = {
   },
   /** Slack's read calls through one app (a keyed post's read of its thread); null while it is not connected. */
   api: (app: string = DEFAULT_SLACK_APP): SlackApi | null => connections.listener(app)?.api ?? null,
+  /** A held post's scheduling calls through one app (held.ts). Throws while it is not connected. */
+  held: (app: string = DEFAULT_SLACK_APP): HeldCalls => {
+    const l = connections.listener(app)
+    if (!l) throw new Error(notConnected(hydraConfig().slackApps, app))
+    return l.held()
+  },
   /** Checked files through one app: a reply's, into a conversation after its text, or with no channel a keyed post's pictures, shared nowhere. */
   upload: (channel: string | undefined, threadTs: string | undefined, files: readonly Upload[], app: string = DEFAULT_SLACK_APP): Promise<UploadResult> => {
     const l = connections.listener(app)
@@ -243,18 +251,7 @@ const newSharedApps = () => {
   return apps
 }
 
-/** Where the scopes already said to be missing are kept, per app, so a restart does not say them again (an episode lasts until the token is complete). */
-const toldPath = () => join(STATE_DIR, 'slack-scopes-told.json')
-const scopesTold: ToldScopes = {
-  get: app => { try { return existsSync(toldPath()) ? (JSON.parse(readFileSync(toldPath(), 'utf8')) as Record<string, string>)[app] : undefined } catch { return undefined } },
-  set: (app, key) => {
-    try {
-      const all: Record<string, string> = existsSync(toldPath()) ? JSON.parse(readFileSync(toldPath(), 'utf8')) : {}
-      if (key === null) delete all[app]; else all[app] = key
-      atomicWriteFileSync(toldPath(), JSON.stringify(all, null, 2) + '\n')
-    } catch (err) { log(`daemon: slack connector: saving what was said failed: ${err}\n`) }
-  },
-}
+const scopesTold = toldScopesIn(() => join(STATE_DIR, 'slack-scopes-told.json'), log)
 
 /** The daemon's Slack connections: one listener per declared app, what they share, and each app's record. */
 const connections = new SlackConnections({
@@ -271,6 +268,8 @@ const connections = new SlackConnections({
     createApp: boltApp,
     log,
     alert: text => alert(text, undefined, app.id),
+    // The check of this app's held posts past their time rides each catch-up pass: at boot, every 10 minutes, after a reconnect or a wake.
+    afterCatchUp: (): Promise<void> => checkHeld(heldStore(), a => heldSlack(slackRuntimeDeps, a), app.id, { alert: (text, owner, a) => alert(text, owner, a), log, declared: a => Object.hasOwn(hydraConfig().slackApps, a), connected: a => shared.connectedApps().includes(a) }),
   }),
   alert: (text, app) => alert(text, undefined, app),
   log,

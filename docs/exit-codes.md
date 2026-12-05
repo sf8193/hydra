@@ -23,15 +23,15 @@ One word means "try again later, nothing is wrong": **`deferred`**. A schedule's
 | Exit | `result` | Meaning |
 |---|---|---|
 | 0 | `done` | Delivered or queued. |
-| 1 | `failed` | Bad request, or a delivery the daemon rejected. To a Slack conversation: nothing was posted, or, with `--bind`, posted but not bound (the error says so, `data` has the link, and a retry with the same key binds). |
-| 2 | `done` | Already delivered with this key. To a Slack conversation: found in its thread by its key, nothing posted again; `data` has the link, as on 0. |
+| 1 | `failed` | Bad request, or a delivery the daemon rejected. To a Slack conversation: nothing was posted, or, with `--bind`, posted but not bound (the error says so, `data` has the link, and a retry with the same key binds). With `--at`: nothing was scheduled, or the key's post was cancelled, expired or failed and will not post; from a daemon that predates held posts, `unknown command: held`, and nothing was posted. |
+| 2 | `done` | Already delivered with this key. To a Slack conversation: found in its thread by its key, nothing posted again; `data` has the link, as on 0. With `--at`: the key is held already, waiting or posted; `data.held` is the held post, and nothing was asked of Slack (a cancelled, expired or failed one is 1: it will not post). |
 | 3 | `failed` | Gone or refused: a dead thread, a withdrawn sender, a message too large. |
 | 4 | `failed` | Running, but its bridge is not connected (or `main` is not), and it is not a start held by a dialog (that is 5, `stuck:`). |
 | 5 | `deferred` | Booting, busy (a session the engine refused a message as transient, such as a codex turn that will not take a steer), or a per-conversation specialist at `max_sessions`. A session stuck on a dialog (`stuck: <kind>`), connected or still starting, is `failed`, with or without `--queue`: waiting does not clear it; a person answering it does. |
 | 6 | `failed` | Starting failed or is backing off, the session died during delivery, or the outcome is unknown. |
 | 7 | `deferred` | A delivery with this key is still in flight. |
 | 8 | `failed` | No such specialist, or a target with no kind. |
-| 75 | `deferred` | To a Slack conversation: not confirmed. An unknown outcome like 6, but deferred, unlike 6 (`failed`): the key is in the thread, so a retry with it finds the post or posts once. Slack may have posted it; a retry with the same key finds it once Slack has it (wait a minute to be sure). Nothing was bound. Also when the request reached the daemon and no answer came. |
+| 75 | `deferred` | With `--at` or `--cancel`: Slack gave no clear answer, or an earlier one is still settling, or Slack's scheduled messages could not be read; a retry with the same key (or the cancel again) finds what Slack did. To a Slack conversation: not confirmed. An unknown outcome like 6, but deferred, unlike 6 (`failed`): the key is in the thread, so a retry with it finds the post or posts once. Slack may have posted it; a retry with the same key finds it once Slack has it (wait a minute to be sure). Nothing was bound. Also when the request reached the daemon and no answer came. |
 | none | no word | The daemon does not answer: exit 1 with `fatal: ...`, and no JSON. `hydra jobs` treats it as deferred. |
 
 With `--json`, a refusal's `data` carries its flags: `permanent` (it can never be delivered, such as a message too large: drop it, never retry), `wait` (exit 5: a per-conversation specialist has no place for this conversation yet) and `malformed` (exit 8: hydra cannot read the target).

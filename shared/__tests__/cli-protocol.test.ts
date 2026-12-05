@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { parseCLIRequest, parseCLIResponse } from '../cli-protocol.js'
+import { parseCLIRequest as parseOld } from './fixtures/cli-protocol-before-held.js'
+import { deliverRequest } from '../../cli/deliver.js'
 
 describe('parseCLIRequest', () => {
   test('parses valid CLI requests across all 14 commands with exact shapes', () => {
@@ -201,5 +203,22 @@ describe('parseCLIResponse', () => {
     expect(parseCLIResponse({ type: 'cli-response', ok: false, error: 42 }).ok).toBe(false)
     expect(parseCLIResponse({ type: 'cli-response', ok: false, exitCode: '1' }).ok).toBe(false)
     expect(parseCLIResponse({ type: 'cli-response', ok: false, exitCode: 2.5 }).ok).toBe(false)
+  })
+})
+
+describe('a held post against a daemon that predates the held command', () => {
+  // The request exactly as `hydra deliver --at` sends it (cli/deliver.ts), sent to the parser of the build before it (a fixture of that file).
+  const r = deliverRequest({ to: 'slack:C1:1.000001', message: 'x', idempotencyKey: 'remind:1', at: '2026-12-06T09:00:00Z', queue: false, revive: false, files: [] })
+  if ('error' in r) throw new Error(r.error)
+  const wire = { type: 'cli', command: r.command, id: '1', params: r.params }
+
+  test('the old parser refuses it before any handler runs (nothing is posted, the CLI exits 1); the new one reads it whole', () => {
+    expect(parseOld(wire)).toEqual({ ok: false, command: 'held', id: '1', error: 'unknown command: held' })
+    expect(parseCLIRequest(wire)).toEqual({ ok: true, request: { type: 'cli', command: 'held', id: '1', params: { action: 'hold', to: 'slack:C1:1.000001', message: 'x', key: 'remind:1', at: '2026-12-06T09:00:00Z' } } })
+  })
+  test('the control: sent as deliver, the old parser would drop the time and accept a post for now', () => {
+    const old = parseOld({ ...wire, command: 'deliver', params: { to: 'slack:C1:1.000001', message: 'x', idempotencyKey: 'remind:1', at: '2026-12-06T09:00:00Z' } })
+    expect(old).toMatchObject({ ok: true, request: { command: 'deliver', params: { to: 'slack:C1:1.000001', message: 'x', idempotencyKey: 'remind:1' } } })
+    expect(old.ok && old.request.params).not.toHaveProperty('at')
   })
 })
