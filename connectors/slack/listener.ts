@@ -1,12 +1,14 @@
 import { LogLevel } from '@slack/bolt'
 import { WebClient } from '@slack/web-api'
 import { SocketSupervisor, START_TIMEOUT_MS, type SocketEmitter } from '../../infra/socket-supervisor.js'
-import { catchUp, toEvent, BIND_SKEW_S, type CatchUpResult, type Page, type RawMessage, type SlackApi } from './catchup.js'
+import { catchUp, toEvent, BIND_SKEW_S, type CatchUpResult, type RawMessage, type SlackApi, readReplies } from './catchup.js'
 import { downloadSlackFile, uploadSlackFiles, SLACK_UPLOAD_TIMEOUT_MS, type Upload, type UploadResult } from './files.js'
 import type { OneMessage } from './post-once.js'
+import { boltHeldCalls, type HeldCalls } from './held.js'
+import type { ToldScopes } from './told-scopes.js'
 import { POST_TIMEOUT_MS } from './outcome.js'
 import { linkPreviewsOff } from '../../shared/link-previews.js'
-import { routedChannels, hearsDms, dmsDeclared, namedChannels, unresolvedPlaces, isDm, NOT_A_MEMBER, OPERATOR_TOKEN_REFUSED, mentionedApps } from './places.js'
+import { routedChannels, hearsDms, dmsDeclared, namedChannels, unresolvedPlaces, isDm, mentionedApps } from './places.js'
 import { type SlackReactionEvent, NO_DIRECTORY, SLACK_LIMITS, type DmOtherParty, type SlackDirectory, type ConversationConfig } from './conversation-types.js'
 import type { AppConversations, ConversationTable } from './watch.js'
 import { DEFAULT_SLACK_APP, mustParsePlace, placeCovers, placeKey, isChannelName, placeOf, placesAnsweredBy, samePlace, type HydraConfig, type SlackApp } from '../../config/types.js'
@@ -42,30 +44,6 @@ export const permanentSlackErrors = (apps: Apps, app: string): [RegExp, string][
   [/invalid_auth|not_authed|token_revoked|token_expired|account_inactive/, 'Slack does not accept the bot token. Put a valid bot token in the variable the ' + appKey(apps, app, 'bot_token_env') + ' names (in `.env`), and restart the daemon.'],
   [/not_in_channel|channel_not_found/, 'the bot cannot see a channel hydra.toml names. Invite the bot to the channel named above, or correct the place in hydra.toml.'],
 ]
-
-/** The operator can't read the thread either: settled, as gone. */
-const OPERATOR_CANT = /not_in_channel|channel_not_found|thread_not_found|message_not_found/
-/** The operator's token itself is refused: no thread is at fault, and none is let go for it. */
-const OPERATOR_TOKEN_BAD = /missing_scope|invalid_auth|not_authed|token_revoked|token_expired|account_inactive/
-
-/**
- * A thread is read by the bot; where the bot is not a member and an operator token is set, as the operator: reading only,
- * never posting. The bot is always asked first, so an invite moves the thread back. When the operator can't read it
- * either, the bot's "not a member" is kept in the error, so catch-up lets go of that one thread. A refused operator
- * token is said as such, so catch-up skips the thread and keeps it; a passing failure is thrown as itself.
- */
-export async function readReplies(read: (token: string) => Promise<Page>, tokens: { bot: string; user?: string }): Promise<Page> {
-  try { return await read(tokens.bot) } catch (e) {
-    const botErr = e instanceof Error ? e : new Error(String(e))
-    if (!tokens.user || !NOT_A_MEMBER.test(botErr.message)) throw botErr
-    try { return { ...await read(tokens.user), via: 'user' } } catch (e2) {
-      const why = e2 instanceof Error ? e2.message : String(e2)
-      if (OPERATOR_TOKEN_BAD.test(why)) throw new Error(`${OPERATOR_TOKEN_REFUSED} (${why})`)
-      if (!OPERATOR_CANT.test(why)) throw e2 instanceof Error ? e2 : new Error(why)
-      throw new Error(`${botErr.message}; as the operator: ${why}`)
-    }
-  }
-}
 
 /** Whose a message is, to one app: its own bot's, the operator's, or someone else's. */
 export type MessageAuthor = 'app' | 'operator' | 'other'
@@ -144,6 +122,8 @@ export type SlackAppLike = {
   download(url: string, dest: string, maxBytes: number): Promise<void>
   /** Uploads checked files into a channel (in a thread when `threadTs` is given), or with no channel shared nowhere, as the bot. Absent: not offered. */
   upload?(channel: string | undefined, threadTs: string | undefined, files: readonly Upload[]): Promise<UploadResult>
+  /** A held post's Slack calls (held.ts). Absent: not offered. */
+  held?: HeldCalls
   api: SlackApi
 }
 
@@ -191,9 +171,6 @@ export function implicitScopeOptions(h: HydraConfig, app: string = DEFAULT_SLACK
   const view = { hydra: h, app }
   return [...(hearsDms(view) && !dmsDeclared(view) ? [SLACK_APP_NEEDS.botScopes.dms.option, SLACK_APP_NEEDS.botScopes.dmCatchUp.option] : []), SLACK_APP_NEEDS.botScopes.replyFiles.option]
 }
-
-/** What a listener remembers across daemon restarts about what it has told the operator: per app, the scopes it said were missing. */
-export type ToldScopes = { get(app: string): string | undefined; set(app: string, key: string | null): void }
 
 /** Channel names by id and back, from conversations.list. Replaced whole on each refresh; a rename updates one. */
 class Directory implements SlackDirectory {
@@ -258,6 +235,8 @@ export type ListenerDeps = {
   /** First delay before retrying a failed first connection; doubles up to 5 minutes. */
   firstRetryBaseMs?: number
   fetch?: (url: string, init: { signal: AbortSignal }) => Promise<{ ok: boolean }>
+  /** Started at the end of each catch-up pass, while connected, and not waited for: the check of this app's held posts past their time (held.ts). */
+  afterCatchUp?: () => Promise<void>
 }
 
 /**
@@ -414,6 +393,13 @@ export class SlackListener {
     const app = this.live()
     if (!app.upload) throw new Error(`files are not posted through this Slack connection${this.appSuffix()}`)
     return app.upload(channel, threadTs, files)
+  }
+
+  /** A held post's Slack calls through this app. Throws when Slack isn't connected. */
+  held(): HeldCalls {
+    const app = this.live()
+    if (!app.held) throw new Error(`held posts are not made through this Slack connection${this.appSuffix()}`)
+    return app.held
   }
 
   private live(): SlackAppLike {
@@ -832,6 +818,8 @@ export class SlackListener {
     } finally {
       this.catching = false
     }
+    // Not awaited: a pass (the boot one is awaited by start) never waits on the check's reads and posts; held.ts runs one key at a time.
+    if (this.sup?.state.connected) void this.d.afterCatchUp?.().catch(err => this.d.log(`daemon: slack connector: the held-post check crashed: ${err instanceof Error ? err.stack ?? err.message : err}\n`))
     if (!result?.complete && !this.retryTimer) {
       this.retryTimer = setTimeout(() => { this.retryTimer = undefined; void this.runCatchUp(true, 'retry') }, CATCH_UP_RETRY_MS)
       ;(this.retryTimer as { unref?: () => void }).unref?.()
@@ -1023,6 +1011,7 @@ export function boltApp(tokens: { app: string; bot: string; user?: string }): Sl
       return r.ts
     },
     download: (url, dest, maxBytes) => downloadSlackFile(tokens.bot, url, dest, maxBytes),
+    held: boltHeldCalls(poster, client, tokens.bot),
     upload: (channel, threadTs, files) => uploadSlackFiles(uploader, channel, threadTs, files),
     userName: async id => {
       const r = await client.users.info({ token: tokens.bot, user: id })

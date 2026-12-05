@@ -4,7 +4,7 @@ The words hydra uses, and how the pieces connect.
 
 ## Core abstractions
 
-Twenty-five names carry the design. Each answers one question.
+Twenty-six names carry the design. Each answers one question.
 
 | Name | Question | Sentence |
 |---|---|---|
@@ -16,6 +16,7 @@ Twenty-five names carry the design. Each answers one question.
 | Place | Where did it happen? | A channel, a DM or a repository, named `slack:#ops`, `github:owner/repo`. |
 | Person, roles | Who sent it? | A name from `[people]`, and the roles it holds. Written with their kind: `person:alice`, `role:finance`. |
 | Conversation | Which exchange? | An app, a channel and a thread; what a binding attaches to. Named `slack:[<app>:]<channel>[:<thread ts>]`. A schedule's run to a per-conversation specialist is one exchange too, named `clock:<run key>`; it has no thread to bind. Not a target: `hydra deliver --to` a conversation in a thread is the operator's keyed post into it (`--bind` then binds it). |
+| Held post | What will be said later? | One keyed post into a Slack thread that Slack holds for its time (`hydra deliver --at`), so it posts while this Mac sleeps or hydra is down. Its key is taken when it is held (`connectors/slack/held.ts`); after its time a catch-up pass marks it posted, posts it once late if Slack did not, or lets it expire past `--not-after`; a cancelled one hydra never posts. Listed with `hydra deliver --held`, taken back with `--cancel`; each stays listed 7 days once settled. |
 | Trigger | Why does it count? | The reason an inbound is heard: addressed (a tag or a DM), `messages = "all"`, or bound. |
 | Reaction | A person's emoji on a message. | Heard only where the place says `reactions = "bot-messages"` or `"all"` (default `"off"`): then it is delivered, once, to the session that owns the conversation it is in, from a person the rules admit as for a message. |
 | Rule | Which inbound goes to which target? | `place`, `person`, then `target`; the first match wins. |

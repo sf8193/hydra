@@ -157,7 +157,7 @@ Healthy = daemon log shows `slack gateway: connected as <bot>` **and** `bridge r
 
 ## More
 
-How apps are declared, how a message is routed to one, what each app hears, replies, health and alerts, and known limits: [slack-connector.md](slack-connector.md).
+How apps are declared, how a message is routed to one, what each app hears, replies, keyed and held posts (`hydra deliver --at`: one post Slack holds for its time), health and alerts, and known limits: [slack-connector.md](slack-connector.md).
 
 ## Adding an app
 

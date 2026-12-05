@@ -1,0 +1,31 @@
+%%{init: {"theme": "default", "themeVariables": {"background": "#ffffff"}}}%%
+%% The states of a held post (HeldState in connectors/slack/held.ts), one record per key in <state dir>/slack-held.json.
+%% A refusal drops the record (the key free); every settled one (posted, cancelled, expired, failed) is kept 7 days, listed, its key taken, then dropped.
+%% A caller sees five states (heldView in app/held-terms.ts): scheduling and cancelling show as scheduled.
+
+stateDiagram-v2
+    [*] --> scheduling: holdPost records the key, then asks Slack
+    scheduling --> scheduled: Slack gives its id (or a retry finds it on Slack's list)
+    scheduling --> [*]: Slack refused it (the key free)
+    scheduling --> scheduling: no clear answer (exit 75)
+    scheduled --> cancelling: cancelHeld, before Slack is asked to delete it
+    scheduling --> cancelled: cancelHeld, Slack does not list it, far from its time
+    scheduling --> cancelling: cancelHeld, Slack does not list it near its time or yet, or its list cannot tell
+    cancelling --> scheduled: Slack refused the delete
+    cancelling --> cancelled: Slack deleted it, or far from its time does not hold it
+    cancelling --> cancelling: no clear answer, or within a minute of its time
+    cancelling --> posted: the check finds Slack's post
+    cancelling --> cancelled: the check: not posted, not listed, or unreadable a day on, or its app gone (never posted by hydra)
+    scheduled --> posted: the check finds its block in the thread
+    scheduled --> posted: the check posts it late, with the key
+    scheduled --> expired: the check: not posted and past --not-after (alert)
+    scheduled --> failed: the check: the late post refused, unreadable a day on, its app gone from hydra.toml or not connected a day on (alert)
+    posted --> [*]: 7 days on
+    cancelled --> [*]: 7 days on
+    expired --> [*]: 7 days on
+    failed --> [*]: 7 days on
+    note right of scheduling
+        The check after its time, and a cancel,
+        take a scheduling record as scheduled
+        (a cancel finds its id on Slack's list)
+    end note

@@ -5,7 +5,9 @@ import { doSpawnSession, killSession, refusedLaunches } from './session-lifecycl
 import { macosGateHealth } from './restricted.js'
 import { callerRefusal, endedDestroyRefusal, destroyDeclinedText, destroyThreadById, killThenDestroy } from './destroy.js'
 import { cliCaller } from '../sessions/cli-caller.js'
-import { namesConversation, operatorPost } from '../connectors/slack/operator-post.js'
+import { cancelHeldPost, heldPosts, holdInConversation, namesConversation, operatorPost } from '../connectors/slack/operator-post.js'
+import { heldTerms, heldView, mayManage, type Holder } from './held-terms.js'
+import { KEEP_SETTLED_MS, type HeldPost } from '../connectors/slack/held.js'
 import { checkBind } from '../connectors/slack/bind-check.js'
 import { NotConfirmed } from '../connectors/slack/post-once.js'
 import { UNVERIFIED_SESSION } from '../sessions/lineage.js'
@@ -20,8 +22,8 @@ import { formatContextPercent } from '../engines/engine-adapter.js'
 import { existsSync } from 'fs'
 import { checkIdempotency, registerIdempotency, updateIdempotency, getBySessionId, clearIdempotency, listIdempotencyEntries } from '../infra/idempotency.js'
 import { spawnSpecialist, specialistStatus, SpecialistError } from './specialist-deliver.js'
-import { actsFor, declaredInToml, getSpecialist, listSpecialists, specialistForThread, removeSpecialist, setSpecialist, setSpecialistThread, withTargetLock, type Specialist } from '../sessions/specialists.js'
-import { getConversationTable, slackConversationHealth, formatConversations, conversationRows, operatorBind, operatorUnbind, placeAliases } from '../connectors/slack/runtime.js'
+import { actsFor, boundAs, declaredInToml, getSpecialist, listSpecialists, specialistForThread, removeSpecialist, setSpecialist, setSpecialistThread, withTargetLock, type Specialist } from '../sessions/specialists.js'
+import { getConversationTable, slackConversationHealth, formatConversations, conversationRows, operatorBind, operatorUnbind, placeAliases, ownConversationRefusal } from '../connectors/slack/runtime.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { routeFor } from '../routing/route-request.js'
 import { deliverToTarget, deliverVia, sessionByName, toSession, toThread, type DeliverOutcome } from './targets.js'
@@ -438,6 +440,63 @@ async function deliverToConversation(req: CLIRequestFor<'deliver'>, to: string):
 
 const errText = (err: unknown): string => err instanceof Error ? err.message : String(err)
 
+/** Who a CLI caller is to held posts: the operator, or a session as its specialist, else as its own thread, its alerts where `boundAs` says; or why it is no one. */
+function holderOf(req: CLIRequestFor<'held'>): Holder | string {
+  const caller = cliCaller(req)
+  if (caller.kind === 'operator') return { by: 'operator', owner: 'main' }
+  if (caller.kind === 'unverified') return `hydra can't tell which session is asking (${caller.why})`
+  const info = registry.get(caller.sessionId)!
+  const bound = boundAs(info)
+  return { by: bound && getSpecialist(bound) ? `specialist:${bound}` : `session:${info.threadId}`, owner: bound ?? 'main' }
+}
+
+/**
+ * `hydra deliver --at`, `--cancel` and `--held` (the `held` command; connectors/slack/held.ts). Hold: a post Slack posts at its time, into a
+ * Slack thread; the operator's, and a session's into a conversation it answers (`reply`'s rule). Exit 0: scheduled; 2: the key is held already,
+ * waiting or posted (the held post in `data`, nothing asked of Slack); 75: not confirmed, and a retry with the key finds what Slack did; 1:
+ * nothing was scheduled (a key whose post was cancelled, expired or failed among them: it will not post). Cancel and list: the caller's own held
+ * posts, the operator's every one.
+ */
+async function handleHeld(req: CLIRequestFor<'held'>): Promise<CLIResponse> {
+  const { action, to, message, key, at, notAfter } = req.params
+  const who = holderOf(req)
+  if (action === 'list') {
+    if (typeof who === 'string') return respond(req, false, who)
+    let all: ReturnType<typeof heldPosts>
+    try { all = heldPosts() } catch (err) { return respond(req, false, errText(err)) }
+    return respond(req, true, { heldPosts: all.filter(h => mayManage(who, h)).sort((a, b) => a.postAt - b.postAt).map(heldView) })
+  }
+  if (action === 'cancel') {
+    if (typeof who === 'string') return respond(req, false, `nothing was cancelled: ${who}`)
+    if (!key) return respond(req, false, 'nothing was cancelled: --cancel needs the key of a held post')
+    // Whose it is is judged in the key's turn (held.ts), against the held post as it is then.
+    try { return respond(req, true, { cancelled: heldView((await cancelHeldPost(key, h => mayManage(who, h))).cancelled) }) } catch (err) { return respond(req, false, errText(err), undefined, err instanceof NotConfirmed ? EX_TEMPFAIL : undefined) }
+  }
+  if (action !== 'hold') return respond(req, false, `held: no action "${action ?? ''}" (hold, cancel or list)`)
+  const nothing = (why: string) => respond(req, false, `nothing was scheduled: ${why}`)
+  if (!to || !namesConversation(to)) return nothing('--at goes with --to a Slack conversation (slack:[<app>:]<channel>:<thread root ts>); a held delivery to a session is not built (#1072)')
+  if (!message) return nothing('the message is required')
+  if (!key) return nothing('a held post needs --idempotency-key: it is the post\'s name, to find, cancel and list it by')
+  if (!at) return nothing('a held post needs --at')
+  if (typeof who === 'string') return nothing(who)
+  const caller = cliCaller(req)
+  if (caller.kind === 'session') { const no = ownConversationRefusal(caller.sessionId, to, 'a reply'); if (no) return nothing(no) }
+  // Judged in the key's turn (held.ts), against the held posts as they are then.
+  const terms = (all: readonly HeldPost[]) => {
+    const t = heldTerms({ key, text: message, at, ...(notAfter !== undefined && { notAfter }) }, who, all, Date.now())
+    if (!t.ok) throw new Error(t.error)
+    return t.request
+  }
+  try {
+    const r = await holdInConversation(to, key, terms)
+    const h = r.held
+    if (!r.already) return respond(req, true, { held: heldView(h) })
+    if (h.state === 'cancelling') return nothing(`the key "${key}" is held by a post being cancelled: hydra will not post it, but Slack may still hold it; retry the cancel until it answers`)
+    if (h.state === 'cancelled' || h.state === 'expired' || h.state === 'failed') return nothing(`the key "${key}" is held by a post that was ${h.state}${h.why ? ` (${h.why})` : ''}; it will not post, and the key stays taken ${KEEP_SETTLED_MS / 86_400_000} days: use a new key`)
+    return respond(req, false, `already held with key "${key}": ${heldView(h).state}, at ${new Date(h.postAt).toISOString()}; nothing was asked of Slack again`, { held: heldView(h) }, 2)
+  } catch (err) { return respond(req, false, errText(err), undefined, err instanceof NotConfirmed ? EX_TEMPFAIL : undefined) }
+}
+
 // ---------------------------------------------------------------------------
 // Specialists — named, refillable addresses (see specialists.ts)
 // ---------------------------------------------------------------------------
@@ -586,6 +645,7 @@ export async function handleCLIRequest(raw: unknown): Promise<CLIResponse> {
       case 'clear-key': response = handleClearKey(req); break
       case 'check-key': response = handleCheckKey(req); break
       case 'deliver': response = withResult(await handleDeliver(req)); break
+      case 'held': response = withResult(await handleHeld(req)); break
       case 'specialist': response = await handleSpecialist(req); break
       case 'conversations': response = await handleConversations(req); break
       case 'route': response = handleRoute(req); break

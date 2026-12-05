@@ -10,8 +10,9 @@ import { EMPTY_CONFIG } from '../../../config/load.js'
 import { mustParsePlace, type HydraConfig } from '../../../config/types.js'
 import { outcomeUnknown } from '../outcome.js'
 import { explainSlackError } from '../../../shared/slack-client.js'
-import { SlackListener, DM_LIST_BACKOFF_MS, postPayload, DOWN_ALERT_AFTER_MS, implicitScopeOptions, scopesNeeded, type ToldScopes, CATCH_UP_STALE_AFTER_MS, EVENTS_OFF_AFTER_PASSES, readReplies, READ_MAX_PAGES, type SlackAppLike, type RawEvent } from '../listener.js'
-import type { SlackApi, RawMessage } from '../catchup.js'
+import { SlackListener, DM_LIST_BACKOFF_MS, postPayload, DOWN_ALERT_AFTER_MS, implicitScopeOptions, scopesNeeded, CATCH_UP_STALE_AFTER_MS, EVENTS_OFF_AFTER_PASSES, READ_MAX_PAGES, type SlackAppLike, type RawEvent } from '../listener.js'
+import { readReplies, type SlackApi, type RawMessage } from '../catchup.js'
+import type { ToldScopes } from '../told-scopes.js'
 import type { SocketEmitter } from '../../../infra/socket-supervisor.js'
 import { createResumeDetector, type LastSleep } from '../../../shared/resume.js'
 import { slackHealthLines } from '../../../cli/helpers.js'
@@ -36,7 +37,7 @@ afterEach(() => { for (const l of listeners.splice(0)) l.stop(); for (const d of
 
 type Lister = { channel: string; user?: string }[] | Error | (() => Promise<{ channel: string; user?: string }[]>)
 const lister = (name: string, calls: string[], l: Lister | undefined) => l && (async () => { calls.push(name); if (l instanceof Error) throw l; return typeof l === 'function' ? l() : l })
-function setup(over: { tokens?: { app?: string; bot?: string }; toml?: string | null; failStart?: boolean; firstRetryBaseMs?: number; scopes?: string[]; historyError?: string; history?: RawMessage[]; threads?: Record<string, RawMessage[]>; duringStart?: (deliverLive: (e: RawEvent) => void) => void; channels?: { id: string; name: string }[]; channelsError?: string; told?: ToldScopes; otherParties?: Lister; dms?: Lister; operatorId?: string; repliesPage?: number; upload?: boolean } = {}) {
+function setup(over: { tokens?: { app?: string; bot?: string }; toml?: string | null; failStart?: boolean; firstRetryBaseMs?: number; scopes?: string[]; historyError?: string; history?: RawMessage[]; threads?: Record<string, RawMessage[]>; duringStart?: (deliverLive: (e: RawEvent) => void) => void; channels?: { id: string; name: string }[]; channelsError?: string; told?: ToldScopes; otherParties?: Lister; dms?: Lister; operatorId?: string; repliesPage?: number; upload?: boolean; afterCatchUp?: () => Promise<void> } = {}) {
   const toml = over.toml === undefined ? TOML : over.toml
   const h: HydraConfig = toml === null ? EMPTY_CONFIG : load(toml)
   const dir = mkdtempSync(join(tmpdir(), 'slack-listener-'))
@@ -68,6 +69,7 @@ function setup(over: { tokens?: { app?: string; bot?: string }; toml?: string | 
     resumes,
     fetch: async () => ({ ok: state.network }),
     ...(over.firstRetryBaseMs !== undefined && { firstRetryBaseMs: over.firstRetryBaseMs }),
+    ...(over.afterCatchUp && { afterCatchUp: over.afterCatchUp }),
     createApp: tokens => {
       expect(tokens).toEqual(TOKENS)
       const rec = { handler: (_: RawEvent) => {}, react: (_: SlackReactionEvent) => {}, client: new FakeClient(), stopped: false, started: 0, apiCalls: [] as string[] }
@@ -215,6 +217,17 @@ describe('diagnosing a refused token', () => {
     expect(log).toContain('WARN files needs files:read')
     expect(log).toContain('WARN ack and 🚫 reactions, and the react tool needs reactions:write')
     expect(log).not.toContain('WARN dms')
+  })
+
+  test('each catch-up pass, the boot one first, starts the held-post check, and does not wait for it', async () => {
+    let checks = 0
+    let release: () => void = () => {}
+    const t = setup({ afterCatchUp: () => { checks++; return new Promise<void>(r => { release = r }) } })
+    await t.listener.start()        // the boot pass: start returns though its check has not finished
+    expect(checks).toBe(1)
+    await t.listener.runCatchUp(true, 'periodic')
+    expect(checks).toBe(2)
+    release()
   })
 
   test('a refusal a retry cannot fix is alerted once, at once, with what to do; a good pass re-arms it', async () => {

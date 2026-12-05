@@ -7,7 +7,7 @@ import { engineOfModel, resolveLaunchModel, spawnModel, TRANSCRIBE_TMUX, byteTmu
 import { captureSpawnVars, withRaisedFdLimit } from '../shared/spawn-env.js'
 import { tmuxNewSession } from '../infra/tmux-session.js'
 import { callerClaim } from '../shared/caller.js'
-import { parseCLIResponse, type CLIRequest, type CLIRequestFor, type CLIResponse, type CLIResponseView } from '../shared/cli-protocol.js'
+import { parseCLIResponse, type HeldEntry, type CLIRequest, type CLIRequestFor, type CLIResponse, type CLIResponseView } from '../shared/cli-protocol.js'
 import { scrubTokenVarsInFile } from '../infra/token-vars-file.js'
 import { parseEnvLine } from '../shared/env-parse.js'
 import { sourceEnvFiles } from '../infra/env-files.js'
@@ -500,6 +500,10 @@ export function sendRequest(socketPath: string, request: CLIRequest, timeoutMs =
 // Output formatting
 // ---------------------------------------------------------------------------
 
+/** A held post, one line. */
+const heldLine = (h: HeldEntry): string =>
+  `${h.state}${h.late_by ? ` (late by ${h.late_by} min)` : ''}: ${h.key} → ${h.channel}:${h.thread_ts} at ${h.post_at}${h.ts ? `, ts ${h.ts}` : ''}${h.reason ? ` (${h.reason})` : ''}`
+
 export function printResponse(response: CLIResponseView, json: boolean): void {
   if (json) {
     console.log(JSON.stringify(response, null, 2))
@@ -609,6 +613,14 @@ export function printResponse(response: CLIResponseView, json: boolean): void {
       }
       console.log(`${data.status}: ${data.sessionName} (${data.proof})`)
       if (data.target) console.log(`delivers to ${data.target}`)
+      return
+    }
+    case 'held': {
+      // A held post (`--at`), the caller's held posts (`--held`), or one cancelled (`--cancel`): a line each.
+      const data = rawData as { held?: HeldEntry; heldPosts?: HeldEntry[]; cancelled?: HeldEntry }
+      if (data.cancelled) console.log(`cancelled: ${heldLine(data.cancelled)}`)
+      else if (data.heldPosts) { for (const h of data.heldPosts) console.log(heldLine(h)); if (!data.heldPosts.length) console.log('no held posts') }
+      else if (data.held) console.log(heldLine(data.held))
       return
     }
     case 'conversations': {
