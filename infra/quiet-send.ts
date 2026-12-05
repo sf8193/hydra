@@ -46,9 +46,22 @@ export function oneLine(text: string, summary?: string, sender?: string): string
  * Discord drops a masked link whose text holds an emoji.
  */
 export function noteLine(dir: 'from' | 'to', party: Party, type: SendType, text: string, summary?: string, path?: string, sender?: string): string {
-  const name = party.url ? `[${party.name}](<${party.url}>)` : party.name
+  const name = partyName(party)
   const line = `${dir === 'from' ? '📨' : '📤'} ${dir} ${party.emoji} ${name} → ${TYPE_MARK[type]}${oneLine(text, summary, sender)}`
   return path ? `${line} · \`${path}\`` : line
+}
+
+/** A party's name, linked to its thread when it has a link. */
+function partyName(party: Party): string {
+  return party.url ? `[${party.name}](<${party.url}>)` : party.name
+}
+
+/**
+ * The line posted above a session's reply in a thread that is not its own. The bot posts for every session, so without it
+ * the reader cannot tell which session wrote the reply. Same form as noteLine: the emoji outside the link.
+ */
+export function bylineLine(author: Party): string {
+  return `✍️ by ${author.emoji} ${partyName(author)}`
 }
 
 function sweep(dir: string, now: number): void {

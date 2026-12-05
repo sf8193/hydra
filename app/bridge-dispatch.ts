@@ -6,7 +6,8 @@ import { oweReport, reportSent } from './reply-guard.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { callerRefusal, endedDestroyRefusal, destroyDeclinedText, destroyThreadById, killThenDestroy } from './destroy.js'
 import { maxChunkLimit } from '../sessions/access.js'
-import { partyLink, quietSend, shouldQuiet } from '../infra/quiet-send.js'
+import { quietSend, shouldQuiet } from '../infra/quiet-send.js'
+import { bylineFor, bylineRoom, partyOf } from './party.js'
 import { routeThreadId } from '../sessions/thread-route.js'
 import { beginMainHandoff } from './main-handoff.js'
 import { getSpecialist } from '../sessions/specialists.js'
@@ -29,7 +30,7 @@ import { fileRefusal } from '../config/write-confinement.js'
 import { bindConversation, unbindConversation, formatConversationsFor, replyInConversation, editInConversation, deleteInConversation, fetchInConversation, ownConversationRefusal, type OwnUse } from '../connectors/slack/runtime.js'
 import { reactOrUnreact } from './react-message.js'
 import { parseArchiveUrl, conversationId, TOP_LEVEL } from '../shared/slack-conversation.js'
-import { refreshSessionVisual, emojiOf, emojiOfName } from '../sessions/anchor-state.js'
+import { refreshSessionVisual, emojiOfName } from '../sessions/anchor-state.js'
 import { refreshDashboard } from './dashboard.js'
 import { extractArtifactLinks, mergeArtifacts, sanitizeArtifacts, cachePrTitle } from '../infra/artifacts.js'
 import { SEND_TYPES, type SendType } from '../shared/tool-definitions.js'
@@ -310,12 +311,16 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
 
         checkSendable(files, gateway.maxAttachments)
 
+        // Outside its own thread the reply names its author, on its first message, so the name and the words land (or fail) together.
+        const byline = await bylineFor(callerSessionId ? registry.get(callerSessionId) : undefined, chat_id, id => gateway.getThreadUrl(id))
+
         // The gateway shapes the text first (its pictures go beside the session's own files) and keeps any files it
         // made until this whole send, retries included, has settled.
         const sentIds: string[] = []
         await withOutbound(text, gateway.maxAttachments - files.length, async out => {
           const all = [...files, ...out.files]
-          const chunks = chunk(out.text, maxChunkLimit(), 'markdown')
+          // Every chunk leaves room for the byline, so the first one fits with it.
+          const chunks = chunk(out.text, maxChunkLimit() - bylineRoom(byline), 'markdown')
           try {
             for (let i = 0; i < chunks.length; i++) {
               // Only the first chunk answers the message it replies to.
@@ -323,6 +328,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
               const sent = await retrySend(() => gateway.send(chat_id, chunks[i], {
                 ...(i === 0 && all.length > 0 ? { files: all } : {}),
                 ...(shouldReplyTo ? { replyTo: reply_to } : {}),
+                ...(i === 0 && byline ? { byline } : {}),
               }))
               sentIds.push(sent.id)
             }
@@ -411,8 +417,11 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         if (!chat_id || typeof message_id !== 'string' || text === undefined) {
           throw new Error('chat_id, message_id, and text are required')
         }
-        // An edit cannot add files: the gateway shapes the text with no room for any.
-        const edited = await withOutbound(text, 0, out => retrySend(() => gateway.edit(chat_id, message_id, out.text)))
+        // An edit cannot add files: the gateway shapes the text with no room for any. It replaces the whole message, so the byline goes
+        // again, when it fits: an edit is not chunked, and one that fit before must not be refused for its byline.
+        const byline = await bylineFor(callerSessionId ? registry.get(callerSessionId) : undefined, chat_id, id => gateway.getThreadUrl(id))
+        const edited = await withOutbound(text, 0, out => retrySend(() => gateway.edit(chat_id, message_id, out.text,
+          byline && out.text.length + bylineRoom(byline) <= maxChunkLimit() ? { byline } : undefined)))
         return { content: [{ type: 'text', text: `edited (id: ${edited})` }] }
       }
 
@@ -822,17 +831,10 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         // protocol child's result must be posted in full to count as complete, and attachments
         // need a real post, so both stay loud.
         const wantsQuiet = shouldQuiet({ protocolParticipant: !!callerSessionId && isProtocolParticipant(callerSessionId), hasFiles: files.length > 0 })
-        // A link is a nicety: a failed lookup leaves the name plain and never blocks delivery.
-        const party = async (s: SessionInfo) => ({
-          name: s.tmuxName,
-          emoji: emojiOf(s),
-          // The link is to the thread the session is reached through: its own, or the one it reports to when it has none the gateway can address.
-          url: await partyLink({ ...s, threadId: routeThreadId(s) ?? s.threadId }, id => gateway.getThreadUrl(id), m => process.stderr.write(`daemon: ${m}\n`)),
-        })
         const echoThread = caller?.threadId && caller.threadId !== threadId ? caller.threadId : undefined
         const postSubtext = (t: string, line: string) => retrySend(() => gateway.send(t, line, { subtext: true }))
         const quietOutcome = wantsQuiet
-          ? await Promise.all([caller ? party(caller) : { name: senderName, emoji: emojiOfName(senderName) }, party(targetSession)])
+          ? await Promise.all([caller ? partyOf(caller, id => gateway.getThreadUrl(id)) : { name: senderName, emoji: emojiOfName(senderName) }, partyOf(targetSession, id => gateway.getThreadUrl(id))])
             .then(([from, to]) => quietSend(
               { from, to, type: msgType as SendType, text, summary, dir: join(STATE_DIR, 'messages') },
               {

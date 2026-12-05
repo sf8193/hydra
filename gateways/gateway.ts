@@ -184,6 +184,18 @@ export type HomeTabBlock =
       label: HomeTabPlainText
     }
 
+/** How one message is sent. */
+export type SendOptions = {
+  replyTo?: string
+  files?: string[]
+  buttons?: ButtonDef[]
+  unfurl?: boolean
+  /** Small grey secondary text: Discord's `-#`, a Slack context block. */
+  subtext?: boolean
+  /** One line naming who wrote the message, shown above it as subtext in the same message, so the two cannot come apart. */
+  byline?: string
+}
+
 export interface ChatGateway {
   readonly platform: 'discord' | 'slack'
   readonly botId: string | null
@@ -222,15 +234,9 @@ export interface ChatGateway {
    * The daemon calls it through withOutbound (infra/util.ts) before it chunks the text.
    */
   shapeOutbound?<R>(text: string, maxFiles: number, post: (out: Outbound) => Promise<R>): Promise<R>
-  send(channelId: string, text: string, opts?: {
-    replyTo?: string
-    files?: string[]
-    buttons?: ButtonDef[]
-    unfurl?: boolean
-    /** Small grey secondary text: Discord's `-#`, a Slack context block. */
-    subtext?: boolean
-  }): Promise<SentMessage>
-  edit(channelId: string, messageId: string, text: string): Promise<string>
+  send(channelId: string, text: string, opts?: SendOptions): Promise<SentMessage>
+  /** Rewrites a message's text. An edit replaces the whole message, so a byline it carries is given again. */
+  edit(channelId: string, messageId: string, text: string, opts?: Pick<SendOptions, 'byline'>): Promise<string>
   delete(channelId: string, messageId: string): Promise<void>
   pin?(channelId: string, messageId: string): Promise<void>
   unpin?(channelId: string, messageId: string): Promise<void>

@@ -15,6 +15,7 @@ import { ThrottledQueue } from '../throttled-queue.js'
 import { APP_BUTTON_ACTION, HOME_STATUS_ACTION_PREFIX, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
 import { buildSocketApp, messageBody, parseAuth, unfurlFields, uploadFile } from '../shared/slack-client.js'
 import { slackButtonMessage, slackMessageEdited, slackUnescape } from './slack-buttons.js'
+import { addSlackByline, slackSubtextBlocks } from './slack-subtext.js'
 import { parseHomeStatusClick } from '../infra/home-status.js'
 import { linkPreviewsOff } from '../shared/link-previews.js'
 import { gatewayProfile } from '../shared/gateways/index.js'
@@ -37,6 +38,7 @@ import type {
   ReactionEvent,
   SessionVisualOpts,
   HomeTabBlock,
+  SendOptions,
 } from './gateway.js'
 
 const RECENT_SENT_CAP = 200
@@ -55,33 +57,17 @@ function applyMessageBody(payload: Record<string, unknown>, text: string, hasBut
   Object.assign(payload, messageBody(text, hasButtons))
 }
 
-/** The text a chat.postMessage payload shows, for counting its links: `text`, `markdown_text`, and every `text` inside its blocks. */
+/** The text a chat.postMessage payload shows, for counting its links: `text`, `markdown_text`, and every `text` inside its blocks but context blocks. */
 function slackPostText(payload: Record<string, unknown>): string {
   const out: string[] = []
   const walk = (v: unknown): void => {
     if (Array.isArray(v)) v.forEach(walk)
-    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (k === 'text' && typeof x === 'string') out.push(x); else walk(x) }
+    // A context block is hydra's own small line (a byline, a relay note): its link is not the message's to preview.
+    else if (v && typeof v === 'object' && (v as { type?: unknown }).type !== 'context') for (const [k, x] of Object.entries(v)) { if (k === 'text' && typeof x === 'string') out.push(x); else walk(x) }
   }
   for (const k of ['text', 'markdown_text'] as const) if (typeof payload[k] === 'string') out.push(payload[k] as string)
   walk(payload.blocks)
   return out.join('\n')
-}
-
-/**
- * Slack has no `-#`; its small grey text is a context block, which reads classic mrkdwn only.
- * Markdown links to web URLs become `<url|label>`; everything else is escaped so `<!channel>` and the like stay inert.
- */
-export function slackSubtextBlocks(text: string): Array<Record<string, unknown>> {
-  const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  const link = /\[([^\]]+)\]\(<?(https?:\/\/[^)\s>|]+)>?\)/g
-  let out = ''
-  let last = 0
-  for (const m of text.matchAll(link)) {
-    out += escape(text.slice(last, m.index)) + `<${m[2]}|${escape(m[1])}>`
-    last = m.index! + m[0].length
-  }
-  out += escape(text.slice(last))
-  return [{ type: 'context', elements: [{ type: 'mrkdwn', text: out }] }]
 }
 
 const SLACK_TITLE_MAX = 200
@@ -417,14 +403,7 @@ export class SlackGateway implements ChatGateway {
     return { channel: id }
   }
 
-  async send(channelId: string, text: string, opts?: {
-    replyTo?: string
-    files?: string[]
-    buttons?: ButtonDef[]
-    unfurl?: boolean
-    mrkdwn?: boolean
-    subtext?: boolean
-  }): Promise<SentMessage> {
+  async send(channelId: string, text: string, opts?: SendOptions & { mrkdwn?: boolean }): Promise<SentMessage> {
     if (!this.app) throw new Error('not connected')
 
     const parsed = this.parseChannelId(channelId)
@@ -454,6 +433,7 @@ export class SlackGateway implements ChatGateway {
 
     // Buttons via Block Kit, with text a session wrote kept inert (gateways/slack-buttons.ts)
     if (opts?.buttons?.length) Object.assign(payload, slackButtonMessage(text, opts.buttons))
+    if (opts?.byline) addSlackByline(payload, opts.byline, text)
 
     // Upload files first if any, then post message
     if (opts?.files?.length) {
@@ -475,11 +455,12 @@ export class SlackGateway implements ChatGateway {
     return { id: sentId, channelId }
   }
 
-  async edit(channelId: string, messageId: string, text: string): Promise<string> {
+  async edit(channelId: string, messageId: string, text: string, opts?: Pick<SendOptions, 'byline'>): Promise<string> {
     if (!this.app) throw new Error('not connected')
     const { channel } = this.parseChannelId(channelId)
     const payload: Record<string, unknown> = { channel, ts: messageId }
     applyMessageBody(payload, text, false)
+    if (opts?.byline) addSlackByline(payload, opts.byline, text)
     const result = await this.throttledSend(() => this.app!.client.chat.update(payload as unknown as webApi.ChatUpdateArguments))
     return result.ts!
   }

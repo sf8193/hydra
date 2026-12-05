@@ -47,6 +47,7 @@ import type {
   SessionVisualOpts,
   Outbound,
   ReplyContext,
+  SendOptions,
 } from './gateway.js'
 import { shapeDiscordOutbound } from './discord-format.js'
 import { readDiscordLink } from './discord-link.js'
@@ -124,6 +125,9 @@ export const DISCORD_ALLOWED_MENTIONS = { parse: ['users'], repliedUser: true } 
 export function discordSubtext(text: string): string {
   return text.split('\n').map(l => `-# ${l}`).join('\n')
 }
+
+/** A message with its byline as a subtext first line; a message that is only files is the byline alone. */
+const withByline = (content: string, byline?: string): string => byline ? [discordSubtext(byline), content].filter(Boolean).join('\n') : content
 
 /** A Discord channel or thread id is a snowflake. */
 export function isDiscordThreadId(id: string): boolean {
@@ -333,19 +337,13 @@ export class DiscordGateway implements ChatGateway {
     return id === undefined || this.client.emojis.cache.has(id)
   }
 
-  async send(channelId: string, text: string, opts?: {
-    replyTo?: string
-    files?: string[]
-    buttons?: ButtonDef[]
-    unfurl?: boolean
-    subtext?: boolean
-  }): Promise<SentMessage> {
+  async send(channelId: string, text: string, opts?: SendOptions): Promise<SentMessage> {
     const ch = await this.fetchTextChannel(channelId)
     if (!('send' in ch)) throw new Error('channel is not sendable')
 
     // A message that is only attachments (a reply that was only a table) carries no content: Discord takes files alone.
-    const content = opts?.subtext ? discordSubtext(text) : text
-    const payload: Record<string, unknown> = text || !opts?.files?.length ? { content } : {}
+    const content = withByline(opts?.subtext ? discordSubtext(text) : text, opts?.byline)
+    const payload: Record<string, unknown> = content || !opts?.files?.length ? { content } : {}
     if (opts?.files?.length) {
       for (const f of opts.files) {
         const st = statSync(f)
@@ -382,11 +380,12 @@ export class DiscordGateway implements ChatGateway {
     return { id: sent.id, channelId: sent.channelId }
   }
 
-  async edit(channelId: string, messageId: string, text: string): Promise<string> {
+  async edit(channelId: string, messageId: string, text: string, opts?: Pick<SendOptions, 'byline'>): Promise<string> {
     const ch = await this.fetchTextChannel(channelId)
     const msg = await ch.messages.fetch(messageId)
-    // An edit re-embeds links unless it says again that the place wants none.
-    const edited = await (linkPreviewsOff('discord', this.previewIds(ch), {}, text) ? msg.edit({ content: text, flags: MessageFlags.SuppressEmbeds }) : msg.edit(text))
+    // An edit replaces the whole content, so a byline is written again; and it re-embeds links unless it says again that the place wants none.
+    const content = withByline(text, opts?.byline)
+    const edited = await (linkPreviewsOff('discord', this.previewIds(ch), {}, content) ? msg.edit({ content, flags: MessageFlags.SuppressEmbeds }) : msg.edit(content))
     return edited.id
   }
 
