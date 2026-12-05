@@ -43,7 +43,7 @@ The daemon transcribes inbound audio attachments (Discord voice notes, Slack cli
 
 ## Tools
 
-The MCP tools a session has: `reply` (`chat_id` + `text`; `reply_to`, `files` up to 10 × 25 MB; long text is chunked), `react`, `edit_message`, `delete_message`, `pin_message` and `unpin_message` (a message the bot sent, Discord only), `fetch_messages` (up to 100), `download_attachment`, `create_thread`, and `spawn_session`, `list_sessions` and `kill_session` for a thread owner (`kill_session` ends only sessions it spawned; main may end any; `destroy: true` also deletes the thread), and `adopt_worktree` (`path`; the hydra mod calls it after each `git worktree add` the session runs, see Worktrees below). Restricted specialists have a smaller set ([specialists.md](specialists.md)).
+The MCP tools a session has: `reply` (`chat_id` + `text`; `reply_to`, `files` up to 10 × 25 MB; long text is chunked), `react`, `edit_message`, `delete_message`, `pin_message` and `unpin_message` (a message the bot sent, Discord only), `fetch_messages` (up to 100), `download_attachment`, `create_thread`, and `spawn_session`, `list_sessions` and `kill_session` for a thread owner (`kill_session` ends only sessions it spawned; main may end any; `destroy: true` also deletes the thread), `adopt_worktree` (`path`; the hydra mod calls it after each `git worktree add` the session runs, see Worktrees below), and `report_github_post` (`since`, `done`, `urls`, `pr_numbers`, `unlinked`; the hydra mod calls it as each tool call that posts a comment or review on GitHub starts and ends, so the session's own PR watch does not deliver what it posted back to it). Restricted specialists have a smaller set ([specialists.md](specialists.md)).
 
 ## Sessions
 
@@ -53,7 +53,7 @@ The MCP tools a session has: `reply` (`chat_id` + `text`; `reply_to`, `files` up
 | `kill: <name>` / `kill +d` | Kill a session by name / kill this thread's session and delete the thread |
 | `/sessions` | List active sessions |
 | `listen` / `pause` | Toggle auto-routing in a session thread |
-| `watch [pr-url]` | Watch a PR (polled every 3 minutes); review feedback and CI failures arrive in the thread, and `+green` also posts when CI passes. `unwatch <pr-url>` stops, `watches` lists |
+| `watch [pr-url]` | Watch a PR (polled every 3 minutes); review feedback and CI failures arrive in the thread, and `+green` also posts when CI passes. A comment or review the thread's own session posted (through `gh` or a GitHub MCP tool, seen by the hydra mod in Claude sessions) is not delivered back to it; one another session posts, or the operator writes by hand, is. A review that printed no link to itself (`gh pr review`, a GitHub MCP review tool) is judged by time instead: what the account wrote on that PR in the call's last minute is taken as the session's, so another post in that minute is not delivered, and the review itself is delivered back if a longer command ran on after it. While a posting call runs, the watch of each PR it names (each the session watches, if it names none) holds that PR's feedback to the next poll. `unwatch <pr-url>` stops, `watches` lists |
 | `help` | All commands |
 
 Sessions get names (otter, pixel, maple…), run in their own tmux sessions, and survive daemon restarts.

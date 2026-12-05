@@ -2,7 +2,7 @@ import { describe, test, expect, afterEach, beforeEach, spyOn } from 'bun:test'
 import { engines } from '../../sessions/engine-instances.js'
 import { createHarness, createStartedHarness, TestHarness, TOTAL_PHASE_CAP_FACTOR, WARNING_BEFORE_TIMEOUT_MS } from './test-harness.js'
 import { computeToolsForSession } from '../../engines/bridge-tools.js'
-import { CAPABILITY_TOOLS } from '../../shared/constants.js'
+import { BASE_TOOLS, CAPABILITY_TOOLS } from '../../shared/constants.js'
 import { protocol } from '../../protocols/dsl.js'
 import { resolveModifier } from '../../protocols/modifiers.js'
 import { getActiveRuns } from '../../app/protocol-runner.js'
@@ -1705,7 +1705,7 @@ describe('tools_update on phase transition', () => {
     const latest = toolsUpdates[toolsUpdates.length - 1]
     const tools = latest.tools as Array<{ name: string }>
     expect(tools.some(t => t.name === 'advance')).toBe(false)
-    expect(tools).toHaveLength(19)
+    expect(tools.map(t => t.name).sort()).toEqual([...BASE_TOOLS.thread_owner].sort())   // the owner's own set, nothing of the protocol's
   })
 })
 

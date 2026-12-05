@@ -95,8 +95,8 @@ describe('computeToolsForSession', () => {
   })
 
   test('BASE_TOOLS sizes match design spec', () => {
-    expect(BASE_TOOLS.master_orchestrator.size).toBe(20)
-    expect(BASE_TOOLS.thread_owner.size).toBe(19)
+    expect(BASE_TOOLS.master_orchestrator.size).toBe(21)
+    expect(BASE_TOOLS.thread_owner.size).toBe(20)
     expect(BASE_TOOLS.thread_guest.size).toBe(10)
   })
 
