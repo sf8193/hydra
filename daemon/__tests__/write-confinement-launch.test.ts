@@ -13,7 +13,7 @@ import { removeRestrictedFiles, restrictedDir } from '../../infra/restricted-fil
 import { confinementShortfall, confinementSurplus, readLoaded, verifyConfinement, verifyDeps } from '../../engines/claude-verify.js'
 import { bridgeServerCommands, claudeSettingsProblems, MIN_CLAUDE_VERSION, claudeBuiltins, claudeVersion, claudeVersionRefusal, confinementMcp, confinementRules, confinementSettings } from '../../engines/write-confinement.js'
 import { EMPTY_CONFIG } from '../../config/load.js'
-import { builtinPluginsOff } from '../../infra/plugin-manifest.js'
+import { CLAUDE_OWN_SERVERS_OFF, UNLISTED_SERVER_HINT, builtinPluginsOff } from '../../infra/plugin-manifest.js'
 import { readDenyRoots } from '../../config/write-confinement.js'
 import { hydraLoadEnv } from '../../infra/hydra-config.js'
 import type { HydraConfig } from '../../config/types.js'
@@ -94,6 +94,15 @@ describe('every way a session starts gets the settings', () => {
     expect(operator).not.toContain('CLAUDE_CODE_DISABLE_ARTIFACT')   // and its artifacts server
   })
 
+  test('every server in CLAUDE_OWN_SERVERS_OFF is off by both switches: its export in the launch and its key in the settings', async () => {
+    const cmd = await launch()
+    const file = confinementSettings({ denyCommands: [], cannotRead: [], builtins: [] }) as Record<string, unknown>
+    for (const { env: [name, value], setting: [key, off] } of CLAUDE_OWN_SERVERS_OFF) {
+      expect(cmd).toContain(`export ${name}=${value}`)
+      expect(file[key]).toBe(off)
+    }
+  })
+
   test('`tools` is the session\'s built-in tool list from the policy; a caller\'s own list can only narrow it, never widen it; absent, no --tools at all', async () => {
     expect(await launch({}, policyOf({ tools: ['Read', 'Grep'] }))).toContain(" --tools 'Read,Grep' --settings ")
     const narrowed = await launch({ tools: ['Bash', 'Read'] }, policyOf({ tools: ['Read', 'Grep'] }))
@@ -154,6 +163,7 @@ describe('the settings', () => {
       enabledPlugins: { 'cc-plugin-easel@builtin': false, 'cc-plugin-new-tools@builtin': false },
       allowedMcpServers: [{ serverCommand: ['/usr/local/bin/browser-mcp', '--user-data-dir', join(work, '.browser', 'profile'), `--downloads=${join(work, '.browser', 'downloads')}`] }, ...[...new Map([bridgeCmd(), bridgeCmd(true)].map(c => [c.join('\0'), { serverCommand: c }])).values()]],
       disableClaudeAiConnectors: true,
+      enableArtifact: false,
       sandbox: { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, excludedCommands: [], filesystem: { disabled: false, denyRead: ['/home/op/.ssh', '/home/op/other'] }, enableWeakerNestedSandbox: false, autoAllowBashIfSandboxed: true },
       permissions: { blockWritesOutsideWorkingDirectories: true, allow: ['WebFetch(domain:*)'], deny: ['Read(//home/op/.ssh/**)', 'Read(//home/op/other/**)', 'Bash(rm -rf *)'] },
     })
@@ -199,6 +209,7 @@ describe('the settings', () => {
     ['the sandbox is on', (s: any) => s.sandbox.enabled, true],
     ['a machine that cannot sandbox refuses to start (no silent unsandboxed fallback)', (s: any) => s.sandbox.failIfUnavailable, true],
     ['a blocked command is not retried outside the sandbox (dangerouslyDisableSandbox is ignored)', (s: any) => s.sandbox.allowUnsandboxedCommands, false],
+    ['Claude Code\'s built-in artifacts server is off in the file (the launch\'s environment says the same)', (s: any) => s.enableArtifact, false],
     ['the filesystem boundary is not switched off', (s: any) => s.sandbox.filesystem.disabled, false],
     ['no command is excluded from the sandbox by name', (s: any) => s.sandbox.excludedCommands, []],
     ['Edit, Write and NotebookEdit refuse paths outside the workdir in every permission mode', (s: any) => s.permissions.blockWritesOutsideWorkingDirectories, true],
@@ -475,7 +486,11 @@ describe('the start check reads the rules Claude Code applied (claude-verify.ts)
   const base = [`Adding 1 allow rule(s) to destination 'flagSettings': ${JSON.stringify(rules.allow)}`, `Adding 2 deny rule(s) to destination 'flagSettings': ${JSON.stringify(rules.deny)}`]
   test('a server beyond the bridge and the listed ones is refused as soon as it starts (an operator\'s, a plugin\'s, a connector)', () => {
     const got = readLoaded(log([...base, ...ok, 'MCP server "plugin:slack:slack": Starting connection with timeout of 30000ms']))
-    expect(confinementSurplus(rules, got)).toEqual(['it started MCP servers the policy does not give it: `plugin:slack:slack`'])
+    const artifacts = confinementSurplus(rules, readLoaded(log([...base, ...ok, 'MCP server "claude-artifacts": Starting connection'])))[0]
+    expect(artifacts.length).toBeLessThan(200)   // `hydra health` shows the first 200 characters: the hint is whole there, as for a restricted launch (claude-verify.test.ts)
+    expect(confinementSurplus(rules, got)[0]).toMatch(/Claude Code built-in \(add it to CLAUDE_OWN_SERVERS_OFF\), its settings, a plugin or a claude\.ai connector: see the changelog/)
+    expect(confinementSurplus(rules, readLoaded(log([...base, ...ok, '[claudeai-mcp] Fetching connectors']))).join()).not.toContain('built-in server')   // connector activity is not an unlisted server
+    expect(confinementSurplus(rules, got)).toEqual([`it started MCP servers the policy does not give it: \`plugin:slack:slack\` (${UNLISTED_SERVER_HINT})`])
     expect(confinementSurplus(rules, readLoaded(log([...base, ...ok])))).toEqual([])
   })
   test('claude.ai connector activity is refused; the "Disabled via env var" line is required', () => {

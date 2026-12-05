@@ -23,6 +23,7 @@ import type { LaunchInput } from '../../engines/engine-adapter.js'
 import { _resetRecoveryDeps, _setRecoveryDeps, reviveThread } from '../../app/recovery.js'
 import { _setHydraConfigForTesting, _setLoadEnvForTesting } from '../../infra/hydra-config.js'
 import { bornPolicy, deliveryRefusal, isVerifying, verifyBackoff, resolvePolicy, unverified } from '../../app/restricted.js'
+import { UNLISTED_SERVER_HINT } from '../../infra/plugin-manifest.js'
 import { PolicyRefusal, type LaunchPolicy } from '../../shared/launch-policy.js'
 import { OPERATOR_POLICY_ID, RESTRICTED_PREAMBLE } from '../../app/restricted.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
@@ -906,7 +907,7 @@ describe('every start is verified from its own debug file (hydra#608)', () => {
     expect(told.filter(t => t.includes('loaded'))).toEqual([])
   })
   test.each([
-    ['an extra MCP server', (p: any) => debugLogFor(p, ['[DEBUG] MCP server "claude.ai Slack": Starting connection with timeout of 30000ms']), 'it started MCP servers the policy does not list: `claude.ai Slack`'],
+    ['an extra MCP server', (p: any) => debugLogFor(p, ['[DEBUG] MCP server "claude.ai Slack": Starting connection with timeout of 30000ms']), `it started MCP servers the policy does not list: \`claude.ai Slack\` (${UNLISTED_SERVER_HINT})`],
     ['an extra tool', (p: any) => debugLogFor(p, ['[DEBUG] Adding 1 allow rule(s) to destination \'flagSettings\': ["Bash(*)"]']), 'it applied permission rules the policy does not give: `Bash(*)`'],
     ['an extra plugin', (p: any) => debugLogFor(p, ['[DEBUG] Checking plugin slack: skillsPath=exists, skillsPaths=0 paths']), 'it loaded plugins the policy does not allow: `slack` (a restricted specialist loads only the hydra mod, the bridge and Claude Code\'s built-in plugins; hydra\'s launch turns on only the bridge, so anything else is enabled in Claude Code\'s settings (user, project or local) or loaded with --plugin-dir: turn it off there)'],
   ])('%s in the debug file: the start refuses, the thread is told the cause and the remedy, the session is stopped, no message can reach it', async (_n, logFor, cause) => {

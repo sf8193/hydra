@@ -51,6 +51,27 @@ export function builtinPluginsOff(listed: readonly string[] = []): Record<string
   const off = new Set<string>([...BUILTIN_TOOL_PLUGIN_IDS, ...listed.filter(id => id.endsWith('@builtin') && !NO_TOOL_BUILTIN_PLUGIN_IDS.includes(id))])
   return Object.fromEntries([...off].map(id => [id, false as const]))
 }
+/**
+ * The servers Claude Code starts on its own that no plugin switch reaches, one record each: the server, and the two places it is turned off,
+ * the launch's environment and the `--settings` file hydra writes. Both are set, so the rename of one does not bring the server back.
+ * A restricted or write-confined launch turns every one off, as the launch check (claude-verify.ts) refuses any server its policy does not list.
+ * When a Claude Code update adds another, add a record here: that is the whole change. (A built-in *plugin* goes through `builtinPluginsOff`.)
+ */
+export const CLAUDE_OWN_SERVERS_OFF: ReadonlyArray<{ server: string; env: readonly [name: string, value: string]; setting: readonly [key: string, value: boolean] }> = [
+  // The account's claude.ai connectors. Enabling the bridge plugin by settings brings them back; the start check also wants the env switch's debug line.
+  { server: 'claude.ai connectors', env: ['ENABLE_CLAUDEAI_MCP_SERVERS', 'false'], setting: ['disableClaudeAiConnectors', true] },
+  // Arrived with Claude Code 2.1.337 (4 Dec 2026) as `claude-artifacts`.
+  { server: 'claude-artifacts', env: ['CLAUDE_CODE_DISABLE_ARTIFACT', '1'], setting: ['enableArtifact', false] },
+]
+/** The `export` lines of a confined launch that turn those servers off. */
+export const ownServersOffExports = (): string[] => CLAUDE_OWN_SERVERS_OFF.map(({ env: [name, value] }) => `export ${name}=${value}`)
+/** The `--settings` entries of a confined launch that turn those servers off. */
+export const ownServersOffSettings = (): Record<string, boolean> => Object.fromEntries(CLAUDE_OWN_SERVERS_OFF.map(({ setting }) => setting))
+/**
+ * What a launch refusal adds after naming an MCP server the policy does not list: where it comes from, and where its switch goes.
+ * Short on purpose: `hydra health` cuts a refusal at 200 characters (spawn-stages.ts), with the longest server name hydra expects still whole.
+ */
+export const UNLISTED_SERVER_HINT = 'a Claude Code built-in (add it to CLAUDE_OWN_SERVERS_OFF), its settings, a plugin or a claude.ai connector: see the changelog'
 /** The permission rule that allows the bridge's tools: Claude Code names them `mcp__<server key with ':' as '_'>__<tool>`. */
 export const BRIDGE_TOOLS_PERMISSION = `mcp__${BRIDGE_MCP_SERVER_KEY.replaceAll(':', '_')}__*`
 

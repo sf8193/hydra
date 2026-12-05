@@ -18,7 +18,7 @@ import { CONFINED_TOOLS, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
 import { UNIVERSAL_TOOLS } from '../shared/tool-definitions.js'
 import { CLAUDE_CONFIG, STATE_DIR } from '../infra/config.js'
 import { expectedServerNames } from './claude-verify.js'
-import { bridgeCommand, builtinPluginsOff } from '../infra/plugin-manifest.js'
+import { bridgeCommand, builtinPluginsOff, ownServersOffSettings } from '../infra/plugin-manifest.js'
 import { readdirSync, readFileSync } from 'fs'
 import { PolicyRefusal, remedy, type ConfinementPolicy, type ConfinementServer, type LaunchPolicy } from '../shared/launch-policy.js'
 import { serverToolRule } from './claude-names.js'
@@ -41,11 +41,11 @@ export function confinementSettings(policy: Pick<ConfinementPolicy, 'denyCommand
   return {
     // Claude Code's built-ins that serve tools (or may: any it lists that is not known to serve no tools) are off. allowedMcpServers does not drop easel's server, and the start check refuses any server the policy does not list (plugin-manifest.ts builtinPluginsOff).
     enabledPlugins: builtinPluginsOff(policy.builtins),
+    // Claude Code's own servers that no plugin switch reaches (claude.ai connectors, the artifacts server): off here as in the launch's environment.
+    ...ownServersOffSettings(),
     // Claude Code's own allowlist, which governs user/project/local config, --mcp-config, plugins and claude.ai connectors alike (not --strict-mcp-config: shown against the real Claude Code to drop a plugin's server, and the bridge is one; write-confinement-mcp.live.test.ts).
     // Every server by the exact command it runs: the listed ones with their folders filled in, the bridge once per plugin folder. Not by `serverName`: once any `serverCommand` entry exists (the bridge's), Claude Code 2.1.326 matches a stdio server by its full command only and a `serverName` entry no longer admits it (the server is dropped as "blocked by enterprise policy"; write-confinement-mcp.live.test.ts, Claude Code 2.1.326, #772). A name entry would also be dead weight. All servers here are stdio (`confinementMcp`), so there is no `serverUrl` case.
     allowedMcpServers: [...(policy.servers ?? []).map(s => ({ serverCommand: confinementServerCommand(policy as Pick<ConfinementPolicy, 'workdir' | 'browserProfile'>, s) })), ...(policy.bridgeCommands ?? []).map(serverCommand => ({ serverCommand: [...serverCommand] }))],
-    // Honored from any settings source; the environment variable at launch says the same, and the start check wants its debug line.
-    disableClaudeAiConnectors: true,
     sandbox: {
       enabled: true,
       // Without it a machine where the sandbox cannot start runs every command unsandboxed, silently.

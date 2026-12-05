@@ -27,7 +27,7 @@ import { defaultTurnSources } from './codex-observation.js'
 import { CLAUDE_CONFIG, SOCK_PATH, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR } from '../infra/config.js'
 import { SESSION_IDENTITY_VARS, capturedSpawnVars, stateEnvUnsets, scrubbedSpawnEnv, withRaisedFdLimit } from '../shared/spawn-env.js'
 import { modsExport } from '../infra/mods.js'
-import { BRIDGE_CHANNEL_FLAG, BRIDGE_MCP_SERVER_KEY, BRIDGE_PLUGIN_ID, BRIDGE_TOOLS_PERMISSION, builtinPluginsOff } from '../infra/plugin-manifest.js'
+import { BRIDGE_CHANNEL_FLAG, BRIDGE_MCP_SERVER_KEY, BRIDGE_PLUGIN_ID, BRIDGE_TOOLS_PERMISSION, builtinPluginsOff, ownServersOffExports, ownServersOffSettings } from '../infra/plugin-manifest.js'
 import { type LaunchPolicy, PolicyRefusal, remedy, type RestrictedPolicy } from '../shared/launch-policy.js'
 import { RESTRICTED_MODS, serverToolRule } from './claude-names.js'
 import { verifyConfinement as verifyConfinementLoaded, verifyLaunch as verifyLoaded, type Verdict } from './claude-verify.js'
@@ -85,6 +85,7 @@ export function restrictedConfig({ policy, env, held, sessionName, load, roots, 
   return {
     settings: {
       enabledPlugins: { [BRIDGE_PLUGIN_ID]: true, ...builtinPluginsOff(builtins) },
+      ...ownServersOffSettings(),
       permissions: { allow: [BRIDGE_TOOLS_PERMISSION, ...policy.servers.flatMap(s => s.tools.map(t => serverToolRule(s.name, t)))] },
     },
     mcp: {
@@ -167,9 +168,8 @@ function buildSpawnEnv(input: LaunchInput): string[] {
     `export CLAUDE_CONFIG_DIR=${shq(CLAUDE_CONFIG)}`,
     `export CHAT_PLATFORM=${shq(PLATFORM)}`,
     modsExport(STATE_DIR, isRestricted(input) ? RESTRICTED_MODS : undefined),
-    // Servers the policy does not give a confined session, which the confinement check would refuse the start for: the account's
-    // claude.ai connectors (enabling the bridge plugin by settings brings them back) and Claude Code's built-in artifacts server (2.1.337).
-    ...(isRestricted(input) || input.policy?.canOnlyWriteTo ? [`export ENABLE_CLAUDEAI_MCP_SERVERS=false`, `export CLAUDE_CODE_DISABLE_ARTIFACT=1`] : []),
+    // Servers the policy does not give a confined session, which the confinement check would refuse the start for (plugin-manifest.ts CLAUDE_OWN_SERVERS_OFF).
+    ...(isRestricted(input) || input.policy?.canOnlyWriteTo ? ownServersOffExports() : []),
     `unset HYDRA_ROLE`,
   ]
 }
