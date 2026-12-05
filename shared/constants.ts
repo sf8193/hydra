@@ -268,7 +268,7 @@ export const BASE_TOOLS: Readonly<Record<ToolBase, ReadonlySet<ToolName>>> = {
     'reply', 'react', 'edit_message', 'delete_message', 'pin_message', 'unpin_message', 'fetch_messages',
     'download_attachment', 'send_to_thread', 'set_description',
     'list_sessions', 'peek_session', 'create_thread',
-    'watch_pr', 'unwatch_pr', 'list_watches', 'adopt_worktree',
+    'watch_pr', 'unwatch_pr', 'list_watches', 'adopt_worktree', 'report_github_post',
     'spawn_session', 'kill_session',
     // Account-wide usage: byte's mod reports it, so one reporter feeds the alerts.
     'report_usage',
@@ -277,7 +277,7 @@ export const BASE_TOOLS: Readonly<Record<ToolBase, ReadonlySet<ToolName>>> = {
     'reply', 'react', 'edit_message', 'delete_message', 'pin_message', 'unpin_message', 'fetch_messages',
     'download_attachment', 'send_to_thread', 'set_description',
     'list_sessions', 'peek_session', 'spawn_session', 'kill_session',
-    'watch_pr', 'unwatch_pr', 'list_watches', 'adopt_worktree', 'handoff',
+    'watch_pr', 'unwatch_pr', 'list_watches', 'adopt_worktree', 'report_github_post', 'handoff',
   ]),
   thread_guest: new Set([
     'reply', 'fetch_messages', 'react', 'edit_message', 'pin_message', 'unpin_message',

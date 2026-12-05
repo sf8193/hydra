@@ -21,7 +21,7 @@ import { endedSessions, endedWithinDays } from '../sessions/ended-sessions.js'
 import { formatContextPercent, type DeliveryResult } from '../engines/engine-adapter.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import { dispatchAdvance, finishPrivateProtocolChildLaunch, isProtocolParticipant, markPrivateProtocolChildLaunching, protocolChildRequiresPrivate, protocolSpawnRequiresPrivate, registerProtocolChild, registerProtocolChildResult } from '../sessions/protocol-registry.js'
-import { watchPr, unwatchPr, listWatches, getWatchesBySession, formatWatchEntry, detectPrUrl, fetchPrTitle, parsePrUrl, WATCH_ERRORS } from '../connectors/github/pr-watch.js'
+import { watchPr, unwatchPr, reportGithubPost, listWatches, getWatchesBySession, formatWatchEntry, detectPrUrl, fetchPrTitle, parsePrUrl, WATCH_ERRORS } from '../connectors/github/pr-watch.js'
 import { adoptWorktree } from './session-worktrees.js'
 import { fileArgTools, snapshotConfinedFiles } from '../engines/write-confinement.js'
 import { attachmentTarget } from './attachment-target.js'
@@ -715,10 +715,10 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         }
         const threadId = call.args.chat_id ?? info?.threadId ?? ''
         if (!threadId) throw new Error('could not determine thread — pass chat_id')
-        const result = await watchPr(prUrl, sessionId, threadId, { notifyGreen: call.args.notify_green === true })
-        return { content: [{ type: 'text', text: result }] }
+        return { content: [{ type: 'text', text: await watchPr(prUrl, sessionId, threadId, { notifyGreen: call.args.notify_green === true }) }] }
       }
 
+      case 'report_github_post': return { content: [{ type: 'text', text: reportGithubPost(callerSessionId ?? 'main', call.args.since, call.args) }] }
       case 'adopt_worktree': return { content: [{ type: 'text', text: await adoptWorktree(callerSessionId, call.args.path) }] }
       case 'unwatch_pr': return { content: [{ type: 'text', text: unwatchPr(call.args.pr_url, callerSessionId) }] }
 

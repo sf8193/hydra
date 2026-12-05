@@ -3,7 +3,7 @@
 // Needs Claude Code >= 2.1.287.
 import type { On } from 'claude-code'
 import { channelChats } from './reply.ts'
-import { addedWorktrees, submittedPrUrls } from './watch.ts'
+import { addedWorktrees, githubMcpPost, githubPost, postedLinks, submittedPrUrls } from './watch.ts'
 import { usageReport } from './usage.ts'
 
 const BRIDGE = 'plugin:discord:discord'
@@ -74,9 +74,18 @@ export function register(on: On) {
     if (unanswered.size > 1) ambiguous = true
     return next(e)
   })
+  // Every tool call's observers (an event takes one hook without a matcher, and a GitHub MCP tool's name has no fixed spelling to match):
+  // - the reply guard: a reply or react answers its chat.
+  // - a call that posts on GitHub is reported as it starts and as it ends, with what its output says it posted, so the
+  //   daemon's watch that delivers to this session skips it (connectors/github/own-posts.ts). A failed report only
+  //   means the post may come back, as before.
   on('tool.call', async ($, e, next) => {
+    const post = e.tool === 'Bash' ? githubPost(e.command) : githubMcpPost(e.tool, e)
+    const since = new Date().toISOString()
+    if (post) await $.mcp.call(BRIDGE, 'report_github_post', { since, urls: post.prs, pr_numbers: post.numbers, unlinked: post.unlinked }).catch(() => undefined)
     const r = await next(e)
     if ((e.tool === 'mcp__plugin_discord_discord__reply' || e.tool === 'mcp__plugin_discord_discord__react') && !r.deny && !r.isError) unanswered.delete(String(e.chat_id))
+    if (post) await $.mcp.call(BRIDGE, 'report_github_post', { since, done: true, urls: [...post.prs, ...postedLinks(r.text ?? '')], pr_numbers: post.numbers, unlinked: post.unlinked }).catch(() => undefined)
     return r
   })
   // Stop is the main loop ending a turn (an API error raises StopFailure, a subagent SubagentStop). A session that is

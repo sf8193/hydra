@@ -1,4 +1,3 @@
-import { execSync } from 'child_process'
 import { createHash } from 'crypto'
 import { readFileSync } from 'fs'
 import { join } from 'path'
@@ -9,6 +8,8 @@ import { specialistForThread } from '../../sessions/specialists.js'
 import { DELIVER_MAX_MESSAGE_BYTES } from '../../shared/constants.js'
 import type { DeliverOpts, DeliverOutcome } from '../../app/targets.js'
 import { timed } from '../../shared/loop-watch.js'
+import { ghApiFetch, ghLogin, loadGhToken, type PrRef } from './gh-api.js'
+import { carryOwnPosts, forgetOwnPosts, ownPostsOn, recordOwnPost, type PostReport } from './own-posts.js'
 import { spelledBare, spelledTo } from '../../shared/target-kind.js'
 
 // ---------------------------------------------------------------------------
@@ -23,6 +24,7 @@ type PRComment = {
   line?: number
   createdAt: string
   url: string
+  anchors: string[] // the anchors of the links GitHub gives it: its own, and its review's for an inline comment
 }
 
 type PRReview = {
@@ -31,6 +33,7 @@ type PRReview = {
   state: string // APPROVED, CHANGES_REQUESTED, COMMENTED
   body: string
   createdAt: string
+  anchors: string[]
 }
 
 export type WatchEntry = {
@@ -97,6 +100,7 @@ type GhReviewComment = {
   path?: string
   original_line?: number
   line?: number
+  pull_request_review_id?: number | null
   created_at: string
   html_url: string
 }
@@ -157,6 +161,27 @@ function watchedBy(e: WatchEntry, who: Watcher | undefined): boolean {
 
 const watcher = (sessionId: string): Watcher | undefined => sessionId === 'main' ? { sessionId, threadId: '' } : registry.get(sessionId)
 
+/** report_github_post: a call of this session that posts on GitHub started at `since`, or (`done`) ended. */
+export function reportGithubPost(sessionId: string, since: string, args: { done?: boolean; urls?: string[]; pr_numbers?: unknown; unlinked?: boolean }): string {
+  const who = watcher(sessionId)
+  if (!who) throw new Error('report_github_post needs a session of its own')
+  const at = Date.parse(since)
+  if (Number.isNaN(at)) throw new Error(`report_github_post: since is not a time: ${since}`)
+  const numbers = args.pr_numbers ?? []
+  if (!Array.isArray(numbers) || !numbers.every(n => Number.isInteger(n) && n > 0)) throw new Error('report_github_post: pr_numbers must be PR numbers')
+  const report: PostReport = { done: args.done === true, prs: [], numbers, anchors: [], unlinked: args.unlinked === true }
+  for (const url of args.urls ?? []) {
+    const pr = parsePrUrl(url.replace('/issues/', '/pull/'))
+    if (!pr) throw new Error(`report_github_post: not a link to a GitHub PR: ${url}`)
+    // A link to an item names that item, not its PR: the call may only have printed it.
+    const anchor = url.match(/#((?:issuecomment-|discussion_r|pullrequestreview-)\d+)$/)?.[1]
+    if (anchor) report.anchors.push(anchor)
+    else report.prs.push(pr)
+  }
+  recordOwnPost(targetOf(who.sessionId, who.threadId).to, at, report)
+  return report.done ? 'recorded your post' : 'recorded your post as started'
+}
+
 export function shouldNotifyCiChange(
   lastStatus: CheckStatusType, lastSha: string,
   newStatus: CheckStatusType, newSha: string,
@@ -194,8 +219,6 @@ const toldUnreadable = new WeakSet<WatchEntry>()
 const PERSIST_FILE = join(STATE_DIR, 'pr-watches.json')
 const POLL_INTERVAL_MS = 3 * 60 * 1000
 let pollTimer: ReturnType<typeof setInterval> | undefined
-let ghToken: string | null = null
-let rateLimitWarned = false
 
 // ---------------------------------------------------------------------------
 // Persistence
@@ -286,69 +309,8 @@ export async function fetchPrTitle(url: string): Promise<string | null> {
   return data?.title ?? null
 }
 
-// ---------------------------------------------------------------------------
-// GitHub API via fetch (non-blocking, rate-limit aware)
-// ---------------------------------------------------------------------------
-
-function loadGhToken(): string | null {
-  if (ghToken) return ghToken
-  try {
-    ghToken = execSync('gh auth token 2>/dev/null', { encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL' }).trim()
-    return ghToken
-  } catch {
-    process.stderr.write('daemon: pr-watch: failed to get gh auth token\n')
-    return null
-  }
-}
-
 const ghApi = <T = unknown>(endpoint: string): Promise<T | null> => prWatchDeps.api(endpoint) as Promise<T | null>
 
-async function ghApiFetch(endpoint: string): Promise<unknown> {
-  const token = loadGhToken()
-  if (!token) return null
-
-  try {
-    const resp = await fetch(`https://api.github.com/${endpoint}`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
-      },
-      signal: AbortSignal.timeout(15_000),
-    })
-
-    // Rate-limit awareness
-    const remaining = resp.headers.get('X-RateLimit-Remaining')
-    if (remaining !== null) {
-      const rem = parseInt(remaining)
-      if (rem < 100 && !rateLimitWarned) {
-        rateLimitWarned = true
-        process.stderr.write(`daemon: pr-watch: rate limit low (${rem} remaining) — consider reducing watch count\n`)
-      } else if (rem >= 500) {
-        rateLimitWarned = false
-      }
-      if (rem === 0) {
-        const resetAt = resp.headers.get('X-RateLimit-Reset')
-        const resetIn = resetAt ? Math.max(0, parseInt(resetAt) - Math.floor(Date.now() / 1000)) : '?'
-        process.stderr.write(`daemon: pr-watch: rate limited — resets in ${resetIn}s, skipping poll cycle\n`)
-        return null
-      }
-    }
-
-    if (!resp.ok) {
-      process.stderr.write(`daemon: pr-watch: gh api ${resp.status} for ${endpoint}: ${(await resp.text()).slice(0, 200)}\n`)
-      return null
-    }
-
-    return await resp.json()
-  } catch (err) {
-    process.stderr.write(`daemon: pr-watch: gh api failed for ${endpoint}: ${err instanceof Error ? err.message : err}\n`)
-    return null
-  }
-}
-
-// Both WatchEntry and a parsed PR URL carry these three fields.
-type PrRef = { owner: string; repo: string; prNumber: number }
 const prPath = (r: PrRef) => `repos/${r.owner}/${r.repo}/pulls/${r.prNumber}`
 const fetchPr = (r: PrRef) => ghApi<GhPullRequest>(prPath(r))
 
@@ -379,6 +341,7 @@ async function fetchNewReviewComments(entry: WatchEntry): Promise<PRComment[] | 
       line: c.original_line ?? c.line,
       createdAt: c.created_at,
       url: c.html_url,
+      anchors: [`discussion_r${c.id}`, ...c.pull_request_review_id ? [`pullrequestreview-${c.pull_request_review_id}`] : []],
     }))
 }
 
@@ -393,6 +356,7 @@ export function selectNewReviews(data: ReadonlyArray<GhReview>, entry: Pick<Watc
       state: r.state,
       body: r.body ?? '',
       createdAt: r.submitted_at,
+      anchors: [`pullrequestreview-${r.id}`],
     }))
 }
 
@@ -418,6 +382,7 @@ async function fetchNewIssueComments(entry: WatchEntry): Promise<PRComment[] | n
       body: c.body ?? '',
       createdAt: c.created_at,
       url: c.html_url,
+      anchors: [`issuecomment-${c.id}`],
     }))
 }
 
@@ -554,9 +519,21 @@ async function pollPr(entry: WatchEntry): Promise<void> {
     process.stderr.write(`daemon: pr-watch: ${entry.prUrl} — one or more fetches failed, holding lastCheckedAt\n`)
   }
 
-  const reviewComments = reviewCommentsRaw ?? []
-  const reviews = reviewsRaw ?? []
-  const issueComments = issueCommentsRaw ?? []
+  // What the session posted itself is not sent back to it (own-posts.ts). While one of its posts is still running, this
+  // poll delivers no feedback and keeps its read position, so the next poll reads the same items again and judges them.
+  const whose = await ownPostsOn(entry.to, entry, () => ghLogin(prWatchDeps.api))
+  const pending = [...reviewCommentsRaw ?? [], ...reviewsRaw ?? [], ...issueCommentsRaw ?? []].some(i => whose(i) === 'pending')
+  if (pending) entry.lastCheckedAt = held.lastCheckedAt
+  else {
+    // Read past everything fetched, the session's own posts too.
+    for (const c of reviewCommentsRaw ?? []) if (c.id > entry.lastReviewCommentId) entry.lastReviewCommentId = c.id
+    for (const c of issueCommentsRaw ?? []) if (c.id > entry.lastIssueCommentId) entry.lastIssueCommentId = c.id
+    for (const r of reviewsRaw ?? []) if (r.id > entry.lastReviewId) entry.lastReviewId = r.id
+  }
+  const others = <T extends PRComment | PRReview>(items: T[] | null): T[] => pending ? [] : (items ?? []).filter(i => whose(i) === 'other')
+  const reviewComments = others(reviewCommentsRaw)
+  const reviews = others(reviewsRaw)
+  const issueComments = others(issueCommentsRaw)
 
   // Detect CI status changes (and post the opt-in green notice)
   const ciChanged = await applyCheckResult(entry, checkResult)
@@ -567,17 +544,6 @@ async function pollPr(entry: WatchEntry): Promise<void> {
   if (reviewComments.length === 0 && issueComments.length === 0 && reviews.length === 0 && !ciChanged && !newConflict) {
     if (watches.get(entry.prUrl) === entry) persist()
     return
-  }
-
-  // Update watermarks
-  for (const c of reviewComments) {
-    if (c.id > entry.lastReviewCommentId) entry.lastReviewCommentId = c.id
-  }
-  for (const c of issueComments) {
-    if (c.id > entry.lastIssueCommentId) entry.lastIssueCommentId = c.id
-  }
-  for (const r of reviews) {
-    if (r.id > entry.lastReviewId) entry.lastReviewId = r.id
   }
 
   const allComments = [...reviewComments, ...issueComments]
@@ -847,6 +813,7 @@ export function unwatchPr(prUrl: string, callerSessionId?: string): string {
  */
 export function unwatchBySession(who: Watcher): number {
   if (who.sessionId !== 'main') return unwatchThread(who.threadId)
+  forgetOwnPosts('main')
   let removed = 0
   for (const [url, entry] of watches) {
     if (entry.to === 'main') {
@@ -861,6 +828,7 @@ export function unwatchBySession(who: Watcher): number {
 
 /** The watches that deliver to this thread, ended: for a thread that is gone, with or without a session in it. */
 export function unwatchThread(threadId: string): number {
+  forgetOwnPosts(threadId)
   let removed = 0
   for (const [url, entry] of watches) {
     if (entry.to === threadId) {
@@ -878,6 +846,7 @@ export function unwatchThread(threadId: string): number {
  * moves with them, so nothing is re-sent or missed; the pin moves to the new thread.
  */
 export function retargetWatches(from: Watcher, to: Watcher): number {
+  carryOwnPosts(targetOf(from.sessionId, from.threadId).to, targetOf(to.sessionId, to.threadId).to)
   let moved = 0
   // In place: a poll in flight holds this object, and its read position must stay the one it restores.
   for (const entry of [...watches.values()].filter(e => watchedBy(e, from))) {

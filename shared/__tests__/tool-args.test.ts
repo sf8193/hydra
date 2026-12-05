@@ -25,6 +25,7 @@ describe('parseToolCall', () => {
       watch_pr: { pr_url: 'https://github.com/o/r/pull/1', chat_id: 'c1', notify_green: true },
       unwatch_pr: { pr_url: 'https://github.com/o/r/pull/1' },
       adopt_worktree: { path: '/w/x' },
+      report_github_post: { since: '2026-12-05T01:00:00Z', done: true, urls: ['https://github.com/o/r/pull/1#issuecomment-2'] },
       bind_conversation: { conversation: 'slack:C1:1.0', target: 'cedar', why: 'reason' },
       unbind_conversation: { conversation: 'slack:C1:1.0' },
       list_watches: { all: true },

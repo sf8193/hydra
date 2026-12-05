@@ -119,6 +119,14 @@ export type ToolArgsMap = {
   adopt_worktree: {
     path: string
   }
+  report_github_post: {
+    since: string
+    done?: boolean
+    urls?: string[]
+    /** PR numbers the call named without a repository; checked in reportGithubPost. */
+    pr_numbers?: unknown
+    unlinked?: boolean
+  }
   bind_conversation: {
     conversation?: unknown
     target?: unknown
@@ -278,6 +286,13 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
   },
   adopt_worktree: {
     path: { kind: 'string', required: true },
+  },
+  report_github_post: {
+    since: { kind: 'string', required: true },
+    done: 'boolean',
+    urls: 'string[]',
+    pr_numbers: 'unknown',
+    unlinked: 'boolean',
   },
   bind_conversation: {
     conversation: 'unknown',
