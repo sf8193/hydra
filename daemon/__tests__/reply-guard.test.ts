@@ -15,8 +15,15 @@ import {
   _resetDeps,
   pollActivityOnce,
   sessionsWithPendingReplies,
+  noteReportOwed,
+  clearReportOwed,
+  rearmReportsOwed,
+  decideReport,
+  _reportsForTesting,
+  _PARENT_GONE_HOLD_MS,
 } from '../../app/reply-guard.js'
 import { probeByteTmuxName } from '../../app/pane-probe.js'
+import { noteDeclaredRestrictions } from '../../sessions/tool-surface.js'
 import { fakeAdapter } from './test-harness.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { withFakeTmux } from './fake-tmux.js'
@@ -946,4 +953,258 @@ describe('adapter activityAt', () => {
       } finally { fake.restore() }
     })
   }
+})
+
+
+// #1065: a spawned session owes its parent a report (send_to_thread result or question). Ending the turn without one relays the
+// session's last message to the parent session and posts one line in the session's thread, once per unreported turn.
+describe('report owed to the parent', () => {
+  type T = { complete: boolean; idle?: boolean; text: string | null }
+  const relayed: Array<{ to: string; content: string; meta: Record<string, string> }> = []
+  let turn: T
+  let blocked: string | null
+  let parentOf: (i: SessionInfo) => SessionInfo | undefined
+  let worker: SessionInfo
+  beforeEach(() => {
+    relayed.length = 0
+    turn = { complete: true, text: 'findings: all three pass' }
+    blocked = null
+    const parent = liveSession('pm', { tmuxName: 'pmname', threadId: 'pm-thread' })
+    parentOf = () => parent
+    worker = liveSession('w', { tmuxName: 'worker', threadId: 'w-thread', parentId: 'pm' })
+    fakeBridge('w')
+    _setDeps({
+      registryGet: (id) => testSessions.get(id),
+      registryValues: () => testSessions.values(),
+      transportHas: (id) => connectedBridges.has(id),
+      occupancy: occupancyOf,
+      transportSendOrQueue: (id, msg) => { relayed.push({ to: id, content: msg.content as string, meta: msg.meta as Record<string, string> }) },
+      gatewaySend: async (channelId, text) => { escalations.push({ channelId, text }); return { id: 'm' } },
+      safeSend: async (channelId, text) => { escalations.push({ channelId, text }); return ['m'] },
+      capturePaneScreenshot: () => null,
+      capturePaneText: () => 'fake pane content',
+      turnOutcome: () => ({ confirmedComplete: turn.complete, live: turn.idle ? 'idle' : null, answer: () => turn.text }),
+      blockedReason: () => blocked,
+      persist: () => { persists++ },
+      parentOf: (i) => parentOf(i),
+      threadOf: (i) => i.threadId,
+    })
+  })
+  const owe = (at = T0) => { noteReportOwed(worker, at); noteActivityForSession('worker', at + 1000) }
+
+  test('a turn that ends without a report relays its last message to the parent, once, with one line in the worker\'s thread', () => {
+    owe()
+    expect(worker.reportOwedSince).toBe(T0)
+    expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(1)
+    expect(relayed).toEqual([{ to: 'pm', content: expect.stringContaining('[last message from worker, relayed by hydra: it ended its turn without send_to_thread to you, so it may not be finished] findings: all three pass'), meta: expect.objectContaining({ chat_id: 'pm-thread', user: 'worker', user_id: 'session' }) }])
+    expect(relayed[0].content).toContain('send_to_thread(target="worker")')
+    expect(escalations).toEqual([{ channelId: 'w-thread', text: '↪ worker ended its turn without reporting to its spawner pmname; hydra relayed its last message there.' }])
+    expect(worker.reportOwedSince).toBeUndefined()
+    expect(handleSilenceEvent('worker', T0 + 600_000)).toBe(0)
+    expect(relayed.length).toBe(1)
+  })
+
+  test('a reported turn relays nothing', () => {
+    owe()
+    clearReportOwed(worker)
+    expect(armThenAdvance('worker', T0 + 60_000)).toBe(0)
+    expect(relayed).toEqual([])
+    expect(worker.reportOwedSince).toBeUndefined()
+  })
+
+  test('a reply or reaction in the worker\'s own thread does not settle it (the greeting is not the report)', () => {
+    owe()
+    notePendingReply('w', meta({ chat_id: 'w-thread' }), T0)
+    clearPendingReply('w', 'w-thread')
+    settlePendingOnReact('w', 'w-thread', '')
+    expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(1)
+    expect(relayed.map(r => r.to)).toEqual(['pm'])
+  })
+
+  test('a Claude turn that ends with no text: the idle status ends it, and the parent hears it left none', () => {
+    turn = { complete: false, text: null }
+    owe()
+    expect(armThenAdvance('worker', T0 + 60_000)).toBe(0)
+    expect(handleSilenceEvent('worker', T0 + 900_000)).toBe(0)
+    turn = { complete: false, idle: true, text: null }
+    expect(handleSilenceEvent('worker', T0 + 960_000)).toBe(0) // idle must hold to a later look
+    expect(handleSilenceEvent('worker', T0 + 980_000)).toBe(1)
+    expect(relayed[0].content).toBe('[hydra] worker ended its turn without send_to_thread to you, and left no text. peek_session(name="worker") shows it.')
+  })
+
+  test('idle before any activity known to follow the ask is not a turn end (the ask has not been taken in yet)', () => {
+    turn = { complete: false, idle: true, text: null }
+    noteReportOwed(worker, T0)
+    noteActivityForSession('worker', T0 + 5000, T0 - 30_000) // the poll saw activity, but from before the ask
+    for (const at of [T0 + 20_000, T0 + 40_000, T0 + 60_000]) expect(handleSilenceEvent('worker', at, true)).toBe(0)
+    expect(relayed).toEqual([])
+  })
+
+  test('idle that does not hold (the status caught up with a message just taken) is not a turn end', () => {
+    turn = { complete: false, idle: true, text: null }
+    owe()
+    expect(handleSilenceEvent('worker', T0 + 20_000, true)).toBe(0)
+    turn = { complete: false, text: null } // now working
+    expect(handleSilenceEvent('worker', T0 + 40_000, true)).toBe(0)
+    turn = { complete: false, idle: true, text: null }
+    expect(handleSilenceEvent('worker', T0 + 60_000, true)).toBe(0)
+    expect(relayed).toEqual([])
+  })
+
+  test('a carried debt (a successor, a restart) never reads idle as a turn end; a finished message still ends it', () => {
+    turn = { complete: false, idle: true, text: null }
+    noteReportOwed(worker, T0, 'carried')
+    noteActivityForSession('worker', T0 + 1000)
+    for (const at of [T0 + 60_000, T0 + 80_000, T0 + 400_000]) expect(handleSilenceEvent('worker', at)).toBe(0)
+    turn = { complete: true, text: 'done' }
+    expect(handleSilenceEvent('worker', T0 + 420_000)).toBe(1)
+  })
+
+  test('waiting on a dialog tells the parent once, and the report stays owed until the turn ends', () => {
+    turn = { complete: false, text: null }
+    blocked = 'permission prompt'
+    owe()
+    expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(1)
+    expect(relayed[0].content).toContain('worker has not reported to you and is waiting on: `permission prompt`')
+    expect(handleSilenceEvent('worker', T0 + 120_000)).toBe(0)
+    blocked = null
+    turn = { complete: true, text: 'done after the dialog' }
+    expect(handleSilenceEvent('worker', T0 + 180_000)).toBe(1)
+    expect(relayed.map(r => r.content.includes('done after the dialog'))).toEqual([false, true])
+  })
+
+  test('without certainty the chat guard\'s grace applies first', () => {
+    turn = { complete: false, text: 'a finished-looking message' }
+    owe()
+    expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(0)
+    expect(handleSilenceEvent('worker', T0 + 60_000 + _ESCALATION_GRACE_MS)).toBe(1)
+  })
+
+  test('a parent with no live session (mid-handoff) holds the relay; its successor gets it', () => {
+    let current: SessionInfo | undefined
+    parentOf = () => current
+    owe()
+    expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(0)
+    expect(handleSilenceEvent('worker', T0 + 120_000)).toBe(0)
+    current = liveSession('pm2', { tmuxName: 'pmname2', threadId: 'pm-thread' }) // repointChildren made the successor the parent
+    expect(handleSilenceEvent('worker', T0 + 140_000)).toBe(1)
+    expect(relayed.map(r => r.to)).toEqual(['pm2'])
+  })
+
+  test('a parent that stays gone: after the hold, one line in the worker\'s thread and nothing relayed', () => {
+    occupancies.set('pm', 'dead')
+    owe()
+    expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(0)
+    expect(handleSilenceEvent('worker', T0 + 60_000 + _PARENT_GONE_HOLD_MS)).toBe(1)
+    expect(relayed).toEqual([])
+    expect(escalations).toEqual([{ channelId: 'w-thread', text: '↪ worker ended its turn without reporting to its spawner, which has no live session; nothing was relayed.' }])
+  })
+
+  test('each new ask owes a new report: one relay per unreported turn', () => {
+    owe()
+    expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(1)
+    owe(T0 + 100_000)
+    expect(handleSilenceEvent('worker', T0 + 160_000)).toBe(1)
+    expect(relayed.length).toBe(2)
+  })
+
+  test('a long last message is cut before it enters the parent\'s context', () => {
+    turn = { complete: true, text: 'x'.repeat(70_000) }
+    owe()
+    handleSilenceEvent('worker', T0 + 60_000)
+    expect(relayed[0].content).toContain('[relayed message truncated at 65536 characters]')
+  })
+
+  test('a restart forgets the runtime entry; the record remembers, and boot re-arms it', () => {
+    owe()
+    _resetReplyGuardForTesting()
+    expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(0)
+    rearmReportsOwed()
+    expect(_reportsForTesting().get('w')).toMatchObject({ owedSince: T0, activitySeenAfterDelivery: false })
+    // No activity seen since boot: the activity backstop opens the gate.
+    expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(0)
+    expect(handleSilenceEvent('worker', T0 + _ACTIVITY_BACKSTOP_MS)).toBe(1)
+  })
+
+  test('the poller marks activity at its own time: activity from before the ask does not count', () => {
+    const askAt = Date.now()
+    noteReportOwed(worker, askAt)
+    const nowSec = Math.floor(askAt / 1000)
+    pollActivityOnce(nowSec, { windowActivity: () => nowSec - 10, findByName: () => undefined })
+    expect(_reportsForTesting().get('w')).toMatchObject({ activitySeenAfterDelivery: false })
+    pollActivityOnce(nowSec + 5, { windowActivity: () => nowSec + 5, findByName: () => undefined })
+    expect(_reportsForTesting().get('w')).toMatchObject({ activitySeenAfterDelivery: true, activeAt: (nowSec + 6) * 1000 })
+  })
+
+  // A restricted session's sends go through sends-to.ts and a confined one has no send_to_thread: neither can settle a debt, so
+  // neither may owe one, or every turn's text (a restricted session's: from the people it serves) would be relayed raw.
+  for (const [kind, policy] of [['restricted', { restricted: true, specialist: 's' }], ['write-confined', { restricted: false, canOnlyWriteTo: '/tmp/x' }]] as const) {
+    test(`a ${kind} session never owes a report: asked, carried, or re-armed at boot`, () => {
+      const held = liveSession('rw', { tmuxName: 'held', threadId: 'rw-thread', parentId: 'pm', policy: policy as any })
+      fakeBridge('rw')
+      noteReportOwed(held, T0)
+      expect(_reportsForTesting().has('rw')).toBe(false)
+      expect(held.reportOwedSince).toBeUndefined()
+      held.reportOwedSince = T0 // a record written before this check, or by hand
+      noteReportOwed(held, T0, 'carried')
+      expect(_reportsForTesting().has('rw')).toBe(false)
+      expect(held.reportOwedSince).toBeUndefined()
+      held.reportOwedSince = T0
+      rearmReportsOwed()
+      expect(_reportsForTesting().has('rw')).toBe(false)
+      noteActivityForSession('held', T0 + 1000)
+      expect(handleSilenceEvent('held', T0 + 600_000)).toBe(0)
+      expect(relayed).toEqual([])
+    })
+  }
+
+  // A spawn arms before the bridge connects, and a bridge may declare itself restricted or confined only then.
+  for (const kind of ['restricted', 'writeConfined'] as const) {
+    test(`a session armed before its bridge declared itself ${kind} is dropped at turn end, with nothing relayed`, () => {
+      const id = `decl-${kind}`
+      const held = liveSession(id, { tmuxName: `held-${kind}`, threadId: `${id}-thread`, parentId: 'pm' })
+      fakeBridge(id)
+      noteReportOwed(held, T0)
+      expect(_reportsForTesting().has(id)).toBe(true)
+      noteDeclaredRestrictions(id, { [kind]: true })
+      noteActivityForSession(held.tmuxName, T0 + 1000)
+      expect(handleSilenceEvent(held.tmuxName, T0 + 60_000)).toBe(0)
+      expect(relayed).toEqual([])
+      expect(escalations).toEqual([])
+      expect(_reportsForTesting().has(id)).toBe(false)
+      expect(held.reportOwedSince).toBeUndefined()
+    })
+  }
+
+  test('the poller watches a worker that owes a report', () => {
+    owe()
+    expect(sessionsWithPendingReplies()).toEqual(new Set(['worker']))
+  })
+
+  test('the worker\'s death drops it', () => {
+    owe()
+    occupancies.set('w', 'dead')
+    expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(0)
+    expect(_reportsForTesting().size).toBe(0)
+  })
+})
+
+describe('decideReport', () => {
+  const r = (over = {}) => ({ sessionId: 'w', owedSince: 0, activitySeenAfterDelivery: true, idleTrusted: true, ...over })
+  const p = { sessionId: 'pm', tmuxName: 'pm' } as SessionInfo
+  const t = (over: Partial<{ over: boolean; text: string | null; waitingOn: string | null }> = {}) => ({ over: false, text: null, waitingOn: null, ...over })
+  test('waiting beats a message; a message beats an empty end; an unfinished turn waits', () => {
+    expect(decideReport(r(), t({ over: true, text: 'x', waitingOn: 'dialog' }), p, 0, false)).toEqual({ act: 'tell waiting', waitingOn: 'dialog', to: p })
+    expect(decideReport(r({ waitNoticeSent: true }), t({ waitingOn: 'dialog' }), p, 0, false)).toEqual({ act: 'wait' })
+    expect(decideReport(r(), t({ over: true, text: 'x' }), p, 0, false)).toEqual({ act: 'relay', relay: { kind: 'last message', text: 'x' }, to: p })
+    expect(decideReport(r(), t({ over: true }), p, 0, false)).toEqual({ act: 'relay', relay: { kind: 'no text' }, to: p })
+    expect(decideReport(r(), t(), p, 0, false)).toEqual({ act: 'wait', start: 'silence' })
+    expect(decideReport(r({ silentSince: 0 }), t(), p, _ESCALATION_GRACE_MS, false)).toEqual({ act: 'wait' })
+    expect(decideReport(r(), t({ text: 'x' }), p, 0, true)).toEqual({ act: 'wait' })
+  })
+  test('no parent: hold, then drop', () => {
+    expect(decideReport(r(), t({ over: true }), undefined, 0, false)).toEqual({ act: 'wait', start: 'parent gone' })
+    expect(decideReport(r({ parentGoneSince: 0 }), t({ over: true }), undefined, _PARENT_GONE_HOLD_MS - 1, false)).toEqual({ act: 'wait' })
+    expect(decideReport(r({ parentGoneSince: 0 }), t({ over: true }), undefined, _PARENT_GONE_HOLD_MS, false)).toEqual({ act: 'drop' })
+  })
 })

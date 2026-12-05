@@ -53,6 +53,9 @@ export type SessionInfo = {
   // The sessionId with authority over this one (kill, peek, private send, death notice).
   // null: no parent. undefined: a record from before parentId existed — see isParentOf.
   parentId?: string | null
+  // Epoch ms since when it owes its parent a report (send_to_thread result or question): set by app/reply-guard.ts's noteReportOwed,
+  // cleared by clearReportOwed. Persisted, and carried to a successor (handoff, recovery), so a restart does not forget it.
+  reportOwedSince?: number
   sessionMetadata?: SessionMetadata
   respawnCount?: number
   resumeCount?: number
@@ -292,6 +295,7 @@ export type SpawnOpts = {
   memberLabel?: string   // label for thread member (e.g. 'critic', 'judge')
   initiator?: string
   parentId?: string                    // the spawner's sessionId: authority over the new session (see isParentOf)
+  owesReport?: true                    // the spawner is a session that asked for work: the new session owes it a report (app/reply-guard.ts)
   askedBy?: string | null              // the session that asked for this spawn (null: one that could not show which); absent for main, the operator and hydra's own starts. A spawn into an ended thread is refused unless it owns that thread's lineage (lineage.ts)
   label?: SessionLabel  // what the session is for, for cost grouping
   inheritedLabel?: SessionLabel  // bucket handed down by a parent or dead predecessor; loses to `label` and to a flag on the topic
@@ -314,7 +318,7 @@ export type SpawnOpts = {
   worktreeBranchSuffix?: string // appended to `wt/<name>` to avoid branch collisions between same-named builders
   preserveWorktree?: boolean  // recovery: reuse the dead session's on-disk worktree instead of destroying+recreating it (keeps unpushed work + lets --resume find the transcript)
   reuseWorktree?: SessionWorktree  // recovery: explicit worktree to adopt in place — survives even after the dead record it came from is deleted (resume-fail fallback tiers)
-  carryOver?: { artifacts?: string[]; contextLinks?: string[]; description?: string; predecessor?: Predecessor; launchCwd?: string; disallowedTools?: string[]; parentId?: string | null; initiator?: string; policy?: LaunchPolicy; kickoffHash?: string; conversation?: SessionConversation; sessionName?: string; adoptedWorktrees?: AdoptedWorktree[] }  // recovery: deliverables/description (and a handoff successor's predecessor, a fork's launch dir and blocked tools) to re-apply — carried explicitly so fallback tiers keep them after the dead record is gone
+  carryOver?: { artifacts?: string[]; contextLinks?: string[]; description?: string; predecessor?: Predecessor; launchCwd?: string; disallowedTools?: string[]; parentId?: string | null; reportOwedSince?: number; initiator?: string; policy?: LaunchPolicy; kickoffHash?: string; conversation?: SessionConversation; sessionName?: string; adoptedWorktrees?: AdoptedWorktree[] }  // recovery: deliverables/description (and a handoff successor's predecessor, a fork's launch dir and blocked tools) to re-apply — carried explicitly so fallback tiers keep them after the dead record is gone
 }
 
 // ---------------------------------------------------------------------------

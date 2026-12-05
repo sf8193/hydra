@@ -13,7 +13,7 @@ import { bindCodexRuntime } from './codex-runtime.js'
 import { bindRouter } from './router.js'
 import { bindCliIdempotency } from './cli-handler.js'
 import { bindPermissionCleanup } from './permission.js'
-import { bindReplyGuardCleanup } from './reply-guard.js'
+import { bindReplyGuardCleanup, rearmReportsOwed } from './reply-guard.js'
 import { bindSpecialistThreadDrop } from './specialist-thread.js'
 import { bindTypedDeliveryFlush } from './typed-delivery.js'
 
@@ -29,6 +29,7 @@ export function bindDaemon(): void {
   bindCliIdempotency()
   bindPermissionCleanup()
   bindReplyGuardCleanup()
+  rearmReportsOwed()  // reports owed when the daemon stopped (persisted on the records)
   bindSpecialistThreadDrop()
   bindTypedDeliveryFlush()
 }

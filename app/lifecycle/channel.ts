@@ -229,6 +229,8 @@ export function carryOver(dead: SessionInfo): NonNullable<SpawnOpts['carryOver']
     artifacts: dead.artifacts, contextLinks: dead.contextLinks, description: dead.description,
     predecessor: dead.predecessor, launchCwd: dead.launchCwd, disallowedTools: dead.disallowedTools,
     parentId: authorityId(dead), initiator: dead.initiator,
+    // A report it owed its parent is owed by whoever continues it.
+    reportOwedSince: dead.reportOwedSince,
     // The dead session's launch policy: a replacement continues it, or (resume, fork) is refused where it differs from hydra.toml now.
     policy: dead.policy,
     kickoffHash: dead.kickoffHash,

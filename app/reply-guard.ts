@@ -24,6 +24,11 @@
 //
 // The daemon polls tmux's window_activity timestamp every 20s to detect
 // idle sessions. No monitor-silence/activity options needed.
+//
+// The same guard holds a spawned session to its spawner (the report guard, below handleSilenceEvent's chat loop).
+// A session spawned or forked by another owes it a report (send_to_thread, type result or question): from its
+// spawn prompt, and again from each question or result the parent sends it. A turn that ends without one relays
+// the session's last message to the parent session and posts one line in the session's thread.
 import { occupancy } from '../sessions/session-reachability.js'
 import { type Occupancy } from '../sessions/occupancy.js'
 import { writeFileSync, unlinkSync } from 'fs'
@@ -35,13 +40,18 @@ import type { SessionInfo } from '../sessions/registry.js'
 import { gateway } from '../infra/config.js'
 import type { ChatGateway } from '../gateways/gateway.js'
 import { on } from '../infra/event-bus.js'
-import type { TurnOutcome } from '../engines/engine-adapter.js'
+import type { LiveState, TurnOutcome } from '../engines/engine-adapter.js'
 import { safeSend } from '../infra/util.js'
 import { hasFreeze, paneScreenshot, tmuxSync, tmuxWindowActivity } from '../infra/tmux.js'
 import { probeByteTmuxName } from './pane-probe.js'
 import { blockedReason, readClaudeStatus } from '../engines/claude-status.js'
 import { markYourTurn } from '../infra/home-status.js'
 import { engineProfile } from '../shared/engines/index.js'
+import { isParentOf, parentSessionOf } from '../sessions/registry.js'
+import { isRestrictedSession, isWriteConfinedSession } from '../sessions/tool-surface.js'
+import { isRestricted } from '../shared/policy-record.js'
+import { routeThreadId } from '../sessions/thread-route.js'
+import { boundReport } from '../shared/constants.js'
 
 export type ReplyGuardDeps = {
   registryGet: (sessionId: string) => SessionInfo | undefined
@@ -56,14 +66,19 @@ export type ReplyGuardDeps = {
   safeSend: typeof safeSend
   capturePaneScreenshot: (tmuxName: string) => string | null
   capturePaneText: (tmuxName: string, lines?: number) => string | null
-  turnOutcome: (info: SessionInfo, sinceMs: number) => TurnOutcome
+  // The adapter's turn: `live` says, where the engine knows, that the session is at its prompt ('idle'), even after a turn with no text.
+  turnOutcome: (info: SessionInfo, sinceMs: number) => TurnOutcome & { readonly live?: LiveState | null }
   // Why Claude says the session is stuck (its status file's waitingFor), or null. Optional so tests need not fake it.
   blockedReason?: (tmuxName: string) => string | null
   persist?: () => void
+  // The session a report is owed to (its parent, which a handoff repoints to the successor), or undefined. Optional so tests need not fake it.
+  parentOf?: (info: SessionInfo) => SessionInfo | undefined
+  // The thread the session is reached through (its own, or the one it reports to). Optional so tests need not fake it.
+  threadOf?: (info: SessionInfo) => string | undefined
 }
 
 /** The adapter's answer. */
-export function defaultTurnOutcome(info: SessionInfo, sinceMs: number): TurnOutcome {
+export function defaultTurnOutcome(info: SessionInfo, sinceMs: number): TurnOutcome & { readonly live?: LiveState | null } {
   return info.adapter.turn(info, sinceMs)
 }
 
@@ -80,6 +95,8 @@ const defaultDeps: ReplyGuardDeps = {
   turnOutcome: (info, sinceMs) => defaultTurnOutcome(info, sinceMs),
   blockedReason: (tmuxName) => blockedReason(readClaudeStatus(tmuxName)),
   persist: () => registry.debouncedPersist(),
+  parentOf: (info) => parentSessionOf(info),
+  threadOf: (info) => routeThreadId(info),
 }
 
 let deps: ReplyGuardDeps = defaultDeps
@@ -189,6 +206,7 @@ export function handleSilenceEvent(tmuxName: string, now: number = Date.now(), o
     if (p.sessionId !== 'main') {
       if (!info || deps.occupancy(info) === 'dead') {
         pending.delete(key)
+        silenceFirstSeenAt.delete(key)
         continue
       }
     }
@@ -245,6 +263,8 @@ export function handleSilenceEvent(tmuxName: string, now: number = Date.now(), o
     silenceFirstSeenAt.delete(key)
     acted++
   }
+  const owed = reports.get(sessionId)
+  if (owed) acted += handleReportSilence(owed, now, onlyConfirmed)
   return acted
 }
 
@@ -253,7 +273,7 @@ export function handleSilenceEvent(tmuxName: string, now: number = Date.now(), o
  * on any pending entries for that session WHERE the activity timestamp is after
  * `deliveredAt`. Called from handleActivityEvent below.
  */
-export function noteActivityForSession(tmuxName: string, now: number = Date.now()): void {
+export function noteActivityForSession(tmuxName: string, now: number = Date.now(), activityAt: number = now): void {
   let sessionId: string | undefined
   if (tmuxName === 'main') {
     sessionId = 'main'
@@ -274,6 +294,9 @@ export function noteActivityForSession(tmuxName: string, now: number = Date.now(
       p.activitySeenAfterDelivery = true
     }
   }
+  // The report guard reads idle as a turn end only after activity it knows came after the ask: the activity's own time, not the poll's.
+  const owed = reports.get(sessionId)
+  if (owed && activityAt >= owed.owedSince) { owed.activitySeenAfterDelivery = true; owed.activeAt = activityAt }
 }
 
 /**
@@ -297,6 +320,10 @@ export function sessionsWithPendingReplies(): Set<string> {
       const info = deps.registryGet(p.sessionId)
       if (info && deps.occupancy(info) !== 'dead') names.add(info.tmuxName)
     }
+  }
+  for (const r of reports.values()) {
+    const info = deps.registryGet(r.sessionId)
+    if (info && deps.occupancy(info) !== 'dead') names.add(info.tmuxName)
   }
   return names
 }
@@ -375,6 +402,194 @@ async function escalateWithCapture(
   }
 }
 
+// ---------------------------------------------------------------------------
+// Report guard: a spawned session owes its parent a report.
+// ---------------------------------------------------------------------------
+
+// The runtime side of a report owed (the record's reportOwedSince is the persisted fact; noteReportOwed and
+// clearReportOwed write both). One per session: a newer ask replaces the older, since one report answers both.
+type ReportOwed = {
+  sessionId: string
+  owedSince: number         // the record's reportOwedSince: the ask the report answers
+  activitySeenAfterDelivery: boolean
+  // Armed by an ask this daemon saw. A carried or boot-re-armed debt never reads idle as a turn end: a resumed session's
+  // status may still be its predecessor's.
+  idleTrusted: boolean
+  activeAt?: number         // the latest activity known to come after the ask (its own time)
+  idleSince?: number        // first look that found the session idle after that activity: idle must hold to a later look
+  silentSince?: number      // first silence with the turn not known to be over: starts the grace wait
+  parentGoneSince?: number  // first due relay that found no live parent
+  waitNoticeSent?: true     // the parent was told what the session waits on; the relay at turn end is still owed
+}
+const reports = new Map<string, ReportOwed>()
+
+// A report due while the parent has no live record (a handoff between its kill and its successor's start) waits
+// this long for one, then is dropped with a line in the session's thread.
+const PARENT_GONE_HOLD_MS = 5 * 60_000
+// Idle read as a turn end must still be idle this much later (one poll), so a status that has not yet caught up with
+// a message just taken in is not read as the turn's end.
+const IDLE_CONFIRM_MS = 15_000
+
+/**
+ * Whether a session may owe a report: not a restricted or write-confined one. Neither can send its own send_to_thread to a
+ * parent (restricted sends go through sends-to.ts; a confined session has none), so a debt would relay every turn's text
+ * raw into the parent: for a restricted session, text from the people it serves, out of the restricted layer.
+ */
+const mayOweReport = (info: SessionInfo): boolean =>
+  !isRestricted(info) && !info.policy?.canOnlyWriteTo && !isRestrictedSession(info.sessionId) && !isWriteConfinedSession(info.sessionId)
+
+/**
+ * Owe the parent a report since `since`. 'asked': its spawn prompt, or the parent's question or result to it, now. 'carried':
+ * a successor continuing a session that owed one (or a failed report put back). Persisted on the record. Every arming path
+ * comes through here, so a session that may not owe one (mayOweReport) never does, and a carried debt is dropped.
+ */
+export function noteReportOwed(info: SessionInfo, since: number = Date.now(), how: 'asked' | 'carried' = 'asked'): void {
+  if (!mayOweReport(info)) { clearReportOwed(info); return }
+  info.reportOwedSince = since
+  reports.set(info.sessionId, { sessionId: info.sessionId, owedSince: since, activitySeenAfterDelivery: false, idleTrusted: how === 'asked' })
+  deps.persist?.()
+}
+
+/** The session reported to its parent: nothing is owed. */
+export function clearReportOwed(info: SessionInfo): void {
+  reports.delete(info.sessionId)
+  if (info.reportOwedSince === undefined) return
+  delete info.reportOwedSince
+  deps.persist?.()
+}
+
+// A send between a session and its parent (send_to_thread, app/bridge-dispatch.ts). A child's result or question to its
+// parent is its report: settled when sent, before the outcome is known, so a slow delivery is not relayed a second time;
+// a send that fails or may not have landed puts the debt back. A parent's question or result to its child owes a report
+// once the child took it; a parent's progress does not, so two sessions cannot keep waking each other.
+const isReport = (msgType: string) => msgType === 'result' || msgType === 'question'
+
+/** Run a send from `caller` to `target`; if it is the caller's report to its parent, settle the debt, and put it back if the send throws. */
+export async function reportSent<T>(caller: SessionInfo | undefined, target: SessionInfo, msgType: string, send: () => Promise<T>): Promise<T> {
+  const owed = caller && isReport(msgType) && isParentOf(target, caller) ? caller.reportOwedSince : undefined
+  if (caller && owed !== undefined) clearReportOwed(caller)
+  try { return await send() } catch (err) {
+    if (caller && owed !== undefined && caller.reportOwedSince === undefined) noteReportOwed(caller, owed, 'carried')
+    throw err
+  }
+}
+
+/** A message `target` took from `caller`: a parent's question or result owes it a report. */
+export function oweReport(caller: SessionInfo | undefined, target: SessionInfo, msgType: string): void {
+  if (caller && isReport(msgType) && target.sessionType !== 'thread_guest' && isParentOf(caller, target)) noteReportOwed(target)
+}
+
+/** At boot: the reports live records owed when the daemon stopped. The activity gate's backstop covers the activity not seen meanwhile. */
+export function rearmReportsOwed(): void {
+  for (const info of deps.registryValues()) {
+    if (info.reportOwedSince !== undefined && deps.occupancy(info) !== 'dead') {
+      if (mayOweReport(info)) reports.set(info.sessionId, { sessionId: info.sessionId, owedSince: info.reportOwedSince, activitySeenAfterDelivery: false, idleTrusted: false })
+    }
+  }
+}
+
+/** What to tell the parent at turn end: the session's last message, or that it left none. */
+export type Relay = { kind: 'last message'; text: string } | { kind: 'no text' }
+
+/** The turn as the report guard reads it. */
+export type ReportTurn = { over: boolean; text: string | null; waitingOn: string | null }
+
+/**
+ * What the report guard does now: wait (starting a clock or not), tell the parent what the session waits on (the report
+ * stays owed), relay at turn end, or drop a relay whose parent stayed gone. Decides only; handleReportSilence acts.
+ */
+export type ReportStep =
+  | { act: 'wait'; start?: 'silence' | 'parent gone' }
+  | { act: 'tell waiting'; waitingOn: string; to: SessionInfo }
+  | { act: 'relay'; relay: Relay; to: SessionInfo }
+  | { act: 'drop' }
+
+export function decideReport(r: Readonly<ReportOwed>, turn: ReportTurn, parent: SessionInfo | undefined, now: number, onlyConfirmed: boolean): ReportStep {
+  const certain = turn.over || !!turn.waitingOn
+  if (onlyConfirmed && !certain) return { act: 'wait' }
+  // Without certainty, the chat guard's grace: a silent pane may be a long tool call.
+  if (!certain) {
+    if (r.silentSince === undefined) return { act: 'wait', start: 'silence' }
+    if (now - r.silentSince < ESCALATION_GRACE_MS) return { act: 'wait' }
+  }
+  if (turn.waitingOn) return r.waitNoticeSent || !parent ? { act: 'wait' } : { act: 'tell waiting', waitingOn: turn.waitingOn, to: parent }
+  // A model reads the relay as the session's word, so it needs a finished message or a known turn end: never a pane capture.
+  const relay: Relay | undefined = turn.text ? { kind: 'last message', text: turn.text } : turn.over ? { kind: 'no text' } : undefined
+  if (!relay) return { act: 'wait' }
+  if (parent) return { act: 'relay', relay, to: parent }
+  if (r.parentGoneSince === undefined) return { act: 'wait', start: 'parent gone' }
+  return now - r.parentGoneSince < PARENT_GONE_HOLD_MS ? { act: 'wait' } : { act: 'drop' }
+}
+
+function handleReportSilence(r: ReportOwed, now: number, onlyConfirmed: boolean): number {
+  const info = deps.registryGet(r.sessionId)
+  if (!info || deps.occupancy(info) === 'dead') { reports.delete(r.sessionId); return 0 }
+  // Bridge offline: what it owes waits for it to come back, as a chat message does.
+  if (!deps.transportHas(r.sessionId)) return 0
+  // Checked again now its bridge is up: a spawn arms before the bridge declares itself restricted or confined.
+  if (!mayOweReport(info)) { clearReportOwed(info); return 0 }
+  if (!r.activitySeenAfterDelivery && now - r.owedSince < ACTIVITY_BACKSTOP_MS) return 0
+  const outcome = deps.turnOutcome(info, r.owedSince)
+  const waitingOn = deps.blockedReason?.(info.tmuxName) ?? null
+  const text = waitingOn ? null : outcome.answer()?.trim() ? outcome.answer() : null
+  const parent = deps.parentOf?.(info)
+  const live = parent && deps.occupancy(parent) !== 'dead' ? parent : undefined
+  // Idle ends the turn (Claude ends one with no text this way) only after activity known to follow the ask, and only if it holds.
+  const idleNow = r.idleTrusted && r.activeAt !== undefined && outcome.live === 'idle'
+  if (!idleNow) delete r.idleSince
+  else r.idleSince ??= now
+  const idleHeld = idleNow && now - r.idleSince! >= IDLE_CONFIRM_MS
+  const step = decideReport(r, { over: outcome.confirmedComplete || idleHeld, text, waitingOn }, live, now, onlyConfirmed)
+  const name = info.tmuxName
+  switch (step.act) {
+    case 'wait':
+      if (step.start === 'silence') r.silentSince = now
+      if (step.start === 'parent gone') r.parentGoneSince = now
+      return 0
+    case 'tell waiting':
+      r.waitNoticeSent = true
+      process.stderr.write(`daemon: report guard: ${name} waits on ${step.waitingOn} without reporting to ${step.to.tmuxName}; telling it\n`)
+      tellParent(info, step.to, `[hydra] ${name} has not reported to you and is waiting on: \`${step.waitingOn}\`. peek_session(name="${name}") shows it. Its last message at turn end will still reach you if it does not report.`, now)
+      threadLine(info, `↪ ${name} is waiting on \`${step.waitingOn}\` and has not reported to its spawner ${step.to.tmuxName}; hydra told ${step.to.tmuxName}.`)
+      return 1
+    case 'relay':
+      process.stderr.write(`daemon: report guard: ${name} ended its turn without reporting to ${step.to.tmuxName}; relaying (${step.relay.kind})\n`)
+      tellParent(info, step.to, parentNotice(name, step.relay), now)
+      threadLine(info, step.relay.kind === 'last message'
+        ? `↪ ${name} ended its turn without reporting to its spawner ${step.to.tmuxName}; hydra relayed its last message there.`
+        : `↪ ${name} ended its turn without reporting to its spawner ${step.to.tmuxName}, and left no text; hydra told ${step.to.tmuxName}.`)
+      clearReportOwed(info)
+      return 1
+    case 'drop':
+      process.stderr.write(`daemon: report guard: ${name} did not report and its spawner has no live session; nothing relayed\n`)
+      threadLine(info, `↪ ${name} ended its turn without reporting to its spawner, which has no live session; nothing was relayed.`)
+      clearReportOwed(info)
+      return 1
+  }
+}
+
+/** The parent's notification for a relay at turn end. */
+export function parentNotice(worker: string, relay: Relay): string {
+  if (relay.kind === 'no text') return `[hydra] ${worker} ended its turn without send_to_thread to you, and left no text. peek_session(name="${worker}") shows it.`
+  return `[last message from ${worker}, relayed by hydra: it ended its turn without send_to_thread to you, so it may not be finished] ${boundReport(relay.text, 'relayed message')}\n\nTo answer it: send_to_thread(target="${worker}").`
+}
+
+// The parent's own reply guard does not arm on it: it is not routed through notePendingReply, and a queued copy re-armed at
+// reconnect (notePendingFromQueue) carries no message_id, which notePendingReply ignores. A refused or uncertain delivery is
+// reported in the parent's thread by the transport (delivery:failed), as for every sender.
+function tellParent(worker: SessionInfo, parent: SessionInfo, content: string, now: number): void {
+  deps.transportSendOrQueue(parent.sessionId, {
+    type: 'notification', content,
+    meta: { chat_id: parent.threadId, message_id: '', user: worker.tmuxName, user_id: 'session', ts: new Date(now).toISOString() },
+  })
+}
+
+function threadLine(worker: SessionInfo, line: string): void {
+  const thread = deps.threadOf ? deps.threadOf(worker) : worker.threadId
+  if (!thread) { process.stderr.write(`daemon: report guard: ${worker.tmuxName} has no thread to post in: ${line}\n`); return }
+  void deps.safeSend(thread, line, { subtext: true }).catch(err => process.stderr.write(`daemon: report guard: line in ${worker.tmuxName}'s thread failed: ${err}\n`))
+}
+
 // Clean up pending state for a session when it dies.
 // Without this, entries for crashed sessions accumulate until the
 // next silence event fires for that session — which may never happen.
@@ -386,16 +601,23 @@ export function bindReplyGuardCleanup(): void {
         silenceFirstSeenAt.delete(key)
       }
     }
+    reports.delete(sessionId)
   }, 'reply-guard:cleanup')
 }
 
 export function _resetReplyGuardForTesting(): void {
   pending.clear()
   silenceFirstSeenAt.clear()
+  reports.clear()
 }
 
 export const _ACTIVITY_BACKSTOP_MS = ACTIVITY_BACKSTOP_MS
 export const _ESCALATION_GRACE_MS = ESCALATION_GRACE_MS
+export const _PARENT_GONE_HOLD_MS = PARENT_GONE_HOLD_MS
+
+export function _reportsForTesting(): ReadonlyMap<string, Readonly<ReportOwed>> {
+  return reports
+}
 
 export function _pendingForTesting(): ReadonlyMap<string, PendingReply> {
   return pending
@@ -440,7 +662,8 @@ export function pollActivityOnce(nowSec: number, pollDeps: PollActivityDeps = de
     if (lastActivitySec === null) continue
     const secSinceActivity = nowSec - lastActivitySec
     if (secSinceActivity < MIN_IDLE_BEFORE_SILENCE_S) {
-      handleActivityEvent(tmuxName)
+      // Rounded up to the second: activity in the second the ask arrived counts as after it.
+      noteActivityForSession(tmuxName, Date.now(), (lastActivitySec + 1) * 1000)
       // Claude's own status says the turn is over: relay now instead of waiting for pane silence.
       // Only an engine that reportsTurnEnd: Codex's confirmedComplete is a flag that can be stale between turns
       // (PINNED R15 in observability.test.ts), so it must not act while the pane is active.

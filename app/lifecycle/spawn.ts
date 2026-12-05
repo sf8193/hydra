@@ -51,6 +51,7 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
     disallowedTools: opts?.disallowedTools ?? opts?.carryOver?.disallowedTools,
     // Authority: the spawner, or (resume/recovery/handoff) the dead record's parent, carried.
     parentId: opts?.parentId ?? opts?.carryOver?.parentId,
+    reportOwedSince: opts?.carryOver?.reportOwedSince,
     initiator: opts?.initiator ?? opts?.carryOver?.initiator,
     // The record's own session name, for the remedy a refusal ends with.
     replacedName: opts?.carryOver?.sessionName,

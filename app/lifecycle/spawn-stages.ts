@@ -16,7 +16,7 @@ import { capturedSpawnVars } from '../../shared/spawn-env.js'
 import { authorityId, registry, threadRegistry } from '../../sessions/registry.js'
 import type { AdoptedWorktree, Predecessor, SessionConversation, SessionInfo, SessionWorktree, SpawnOpts } from '../../sessions/registry.js'
 import { ownsLineage, spawnIntoRefusal } from '../../sessions/lineage.js'
-import { notePendingReply } from '../reply-guard.js'
+import { notePendingReply, noteReportOwed } from '../reply-guard.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { canAskPredecessor, pushToolSurface } from '../../sessions/tool-surface.js'
 import { startPhaseBudget } from '../../sessions/phase-budget.js'
@@ -114,6 +114,7 @@ export type SpawnCarry = {
   launchCwd?: string
   disallowedTools?: string[]
   parentId?: string | null
+  reportOwedSince?: number
   initiator?: string
   replacedName?: string
   reuseWorktree?: SessionWorktree
@@ -311,6 +312,7 @@ export async function resolveOrCreateThread(
           carry.launchCwd ??= existing.launchCwd
           carry.disallowedTools ??= existing.disallowedTools
           if (carry.parentId === undefined) carry.parentId = authorityId(existing)
+          carry.reportOwedSince ??= existing.reportOwedSince
           carry.initiator ??= existing.initiator
         }
         // Recovery reuses the existing worktree in place; skip destruction so unpushed
@@ -665,6 +667,12 @@ export function recordAndAnnounceSpawn(params: {
     registry.setThread(threadId, sessionId)
     // The spawn prompt is a request like any user message: a text-only first answer must still reach the thread.
     if (armFirstReply && anchorMessageId) notePendingReply(sessionId, { chat_id: threadId, message_id: anchorMessageId, user: opts?.initiator ?? '' })
+    // A session that asked for this one (spawn_session, a fork included) is owed a report (send_to_thread), whatever the new one
+    // says in its own thread. A start that continues a session (handoff, recovery, resume) owes what that session owed.
+    const created = registry.get(sessionId)
+    const asked = !!opts?.owesReport && !!carry.parentId && !!registry.get(carry.parentId)
+    if (created && asked) noteReportOwed(created)
+    else if (created && carry.reportOwedSince !== undefined) noteReportOwed(created, carry.reportOwedSince, 'carried')
   } else {
     registry.addMember(threadId, sessionId, opts?.memberLabel)
   }

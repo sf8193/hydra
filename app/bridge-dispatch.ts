@@ -2,6 +2,7 @@ import { existsSync, statSync } from 'fs'
 import { isAbsolute, join, resolve as resolvePath } from 'path'
 import { gateway, STATE_DIR } from '../infra/config.js'
 import { isParentOf, parentSessionOf, registry, threadRegistry, type Predecessor, type SessionInfo, type ThreadSessionEntry } from '../sessions/registry.js'
+import { oweReport, reportSent } from './reply-guard.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { callerRefusal, endedDestroyRefusal, destroyDeclinedText, destroyThreadById, killThenDestroy } from './destroy.js'
 import { maxChunkLimit } from '../sessions/access.js'
@@ -34,7 +35,7 @@ import { extractArtifactLinks, mergeArtifacts, sanitizeArtifacts, cachePrTitle }
 import { SEND_TYPES, type SendType } from '../shared/tool-definitions.js'
 import { currentArgNames, parseToolCall } from '../shared/tool-args.js'
 import { onRunExtend } from './protocol-runner.js'
-import { ASK_PREDECESSOR_TIMEOUT_MS, normalizeReviewRounds, engineOfModel, modelRefusal } from '../shared/constants.js'
+import { ASK_PREDECESSOR_TIMEOUT_MS, normalizeReviewRounds, boundReport, engineOfModel, modelRefusal } from '../shared/constants.js'
 import { ENGINE_PROFILES, type EngineName } from '../shared/engines/index.js'
 import { isRestrictedSession, isToolAllowed, isWriteConfinedSession, predecessorAsker, refusalText } from '../sessions/tool-surface.js'
 import { deliveryRefusal } from './restricted.js'
@@ -528,7 +529,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           } } : {}),
           trigger: 'spawn_session',
           initiator: spawnerName,
-          ...(callerSessionId && registry.has(callerSessionId) ? { parentId: callerSessionId } : {}),
+          ...(callerSessionId && registry.has(callerSessionId) ? { parentId: callerSessionId, owesReport: true as const } : {}),
           // Any session, registered or not (only main is exempt): a spawn into an ended thread answers to its lineage.
           ...(callerSessionId && callerSessionId !== 'main' ? { askedBy: callerSessionId } : {}),
           })
@@ -795,17 +796,14 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           if (!isParentOf(targetSession, sender)) throw new Error(`private delivery denied — "${target}" is not your parent session`)
           // Private reports enter the parent's model context directly. Bound a
           // noisy or hostile helper so one result cannot consume it wholesale.
-          const maxPrivateTextChars = 64 * 1024
-          const privateText = text.length > maxPrivateTextChars
-            ? `${text.slice(0, maxPrivateTextChars)}\n[private result truncated at ${maxPrivateTextChars} characters]`
-            : text
-          const lateNote = await landed(target, transport.deliver(targetSession.sessionId, {
+          const privateText = boundReport(text, 'private result')
+          const lateNote = await reportSent(sender, targetSession, msgType, () => landed(target, transport.deliver(targetSession.sessionId, {
             type: 'notification',
             content: `[private ${msgType} from ${sender.tmuxName}] ${privateText}`,
             meta: { chat_id: threadId, message_id: '', user: sender.tmuxName, user_id: 'session', ts: new Date().toISOString() },
           }), 'nothing',
             // Recorded as the child's result only once the parent's session took it: a refused or rejected one never reached the parent.
-            () => { noteHeard(targetSession.threadId); if (msgType === 'result') registerProtocolChildResult(callerSessionId!, targetSession.sessionId, privateText) })
+            () => { noteHeard(targetSession.threadId); if (msgType === 'result') registerProtocolChildResult(callerSessionId!, targetSession.sessionId, privateText) }))
           return { content: [{ type: 'text', text: `privately delivered to ${targetSession.tmuxName}${lateNote}` }] }
         }
         const redirectNote = resolved.replaced
@@ -870,7 +868,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           : ''
         // Into a restricted session, whoever sends: quoted, cut and labelled by hydra (sends-to.ts), never behind a header the sender can write into.
         const intoRestricted = isRestrictedSession(targetSession.sessionId)
-        const lateNote = await landed(target, transport.deliver(targetSession.sessionId, {
+        const lateNote = await reportSent(caller, targetSession, msgType, async () => landed(target, transport.deliver(targetSession.sessionId, {
           type: 'notification',
           // The recipient learns what the human already saw, so its reply can add rather than repeat.
           content: intoRestricted
@@ -888,7 +886,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           // A reviewer result counts as complete only once it was posted to the parent thread and the parent's session took it:
           // a failed, refused or late-rejected send must not unlock step_passed.
           // Only a message the session took moves its idle clock (app/recover-idle.ts).
-          () => { noteHeard(targetSession.threadId); if (msgType === 'result' && callerSessionId) registerProtocolChildResult(callerSessionId, targetSession.sessionId, text) })
+          () => { noteHeard(targetSession.threadId); oweReport(caller, targetSession, msgType); if (msgType === 'result' && callerSessionId) registerProtocolChildResult(callerSessionId, targetSession.sessionId, text) }))
 
         if (quiet) return { content: [{ type: 'text', text: `delivered to ${target}${quietOutcome?.posted ? '' : ' (note failed, logged)'}; one-line note in their thread${quietOutcome?.echoed ? ' and yours' : ''}${redirectNote}${lateNote}` }], sentIds }
         const result = sentIds.length === 1
