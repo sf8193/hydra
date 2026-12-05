@@ -19,6 +19,7 @@ import { _resetSourcedEnvNamesForTesting } from '../../shared/env-parse.js'
 import { sourceEnvFiles } from '../../infra/env-files.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
 import { claudeBuiltins } from '../../engines/write-confinement.js'
+import { CLAUDE_OWN_SERVERS_OFF } from '../../infra/plugin-manifest.js'
 
 process.stderr.write = (() => true) as any
 
@@ -181,8 +182,20 @@ describe('generated settings and mcp-config', () => {
     await launch()
     expect(read('sc-t-11111111-1111-4111-8111-111111111111.settings.json')).toEqual({
       enabledPlugins: { 'discord@claude-plugins-official': true, 'cc-plugin-easel@builtin': false, 'cc-plugin-new-tools@builtin': false },
+      disableClaudeAiConnectors: true,   // the claude.ai connectors and the artifacts server: each off in the file as well as in the environment, so a rename of one switch does not bring it back
+      enableArtifact: false,
       permissions: { allow: ['mcp__plugin_discord_discord__*', 'mcp__datadog__search_logs', 'mcp__datadog__get_monitor'] },
     })
+  })
+
+  test('every server in CLAUDE_OWN_SERVERS_OFF is off by both switches: its export in the launch and its key in the settings file', async () => {
+    const cmd = await launch()
+    const file = read('sc-t-11111111-1111-4111-8111-111111111111.settings.json') as Record<string, unknown>
+    expect(CLAUDE_OWN_SERVERS_OFF.length).toBeGreaterThan(1)
+    for (const { env: [name, value], setting: [key, off] } of CLAUDE_OWN_SERVERS_OFF) {
+      expect(cmd).toContain(`export ${name}=${value}`)
+      expect(file[key]).toBe(off)
+    }
   })
 
   test('the mcp-config lists the listed servers, each with the token_env variables and its own cache and temp folder, nothing else of the environment', async () => {

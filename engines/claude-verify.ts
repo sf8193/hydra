@@ -19,7 +19,7 @@
 // refuses at once), then judge. A file that never appears, or never completes, within the deadline refuses.
 
 import { readFileSync } from 'fs'
-import { BRIDGE_MCP_SERVER_KEY, BRIDGE_PLUGIN_ID, BRIDGE_TOOLS_PERMISSION, bridgePluginCache } from '../infra/plugin-manifest.js'
+import { BRIDGE_MCP_SERVER_KEY, BRIDGE_PLUGIN_ID, BRIDGE_TOOLS_PERMISSION, UNLISTED_SERVER_HINT, bridgePluginCache } from '../infra/plugin-manifest.js'
 import { type RestrictedPolicy } from '../shared/launch-policy.js'
 import { HYDRA_MOD, serverToolRule } from './claude-names.js'
 import { claudeConfigDir } from '../shared/constants.js'
@@ -177,7 +177,7 @@ export function surplus(p: Pick<RestrictedPolicy, 'servers'>, got: Loaded, final
   const want = expectedLoad(p)
   const out: string[] = []
   const extraServers = extraServerNames(want.servers, got)
-  if (extraServers.length) out.push(`it started MCP servers the policy does not list: ${list(extraServers)}`)
+  if (extraServers.length) out.push(`it started MCP servers the policy does not list: ${list(extraServers)} (${UNLISTED_SERVER_HINT})`)
   // Two judgements. By registration: every `plugin.register` line is judged by its id, so a name that registers from another source
   // (as `discord` or `hydra` from a marketplace, or once as built in and once as a user's) is refused, and so is one never named on a
   // `Checking plugin` line. By name: a plugin named but not registered is judged only at `final`. The hydra mod and the bridge are
@@ -327,7 +327,7 @@ export type ConfinementWant = { allow: readonly string[]; deny: readonly string[
 export function confinementSurplus(want: ConfinementWant, got: Loaded): string[] {
   const out: string[] = []
   const extra = extraServerNames(want.servers, got)
-  if (extra.length) out.push(`it started MCP servers the policy does not give it: ${list(extra)}`)
+  if (extra.length) out.push(`it started MCP servers the policy does not give it: ${list(extra)} (${UNLISTED_SERVER_HINT})`)
   const activity = connectorActivity(got)
   if (activity) out.push(activity)
   return out

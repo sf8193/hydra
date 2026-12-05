@@ -5,7 +5,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { expectedLoad, mismatches, readLoaded, surplus, verifyDeps, verifyLaunch } from '../../engines/claude-verify.js'
-import { BRIDGE_MCP_SERVER_KEY, bridgePluginCache } from '../../infra/plugin-manifest.js'
+import { BRIDGE_MCP_SERVER_KEY, UNLISTED_SERVER_HINT, bridgePluginCache } from '../../infra/plugin-manifest.js'
 import { serverToolRule } from '../../engines/claude-names.js'
 import type { RestrictedPolicy } from '../../shared/launch-policy.js'
 import { claudeConfigDir } from '../../shared/constants.js'
@@ -39,7 +39,7 @@ describe('what a real launch\'s debug file says', () => {
 describe('an extra thing in the debug file refuses', () => {
   test('an extra MCP server (a claude.ai connector, as in hydra#600)', () => {
     const got = readLoaded(withLines('MCP server "claude.ai Slack": Starting connection with timeout of 30000ms'))
-    expect(mismatches(policy, got)).toEqual(['it started MCP servers the policy does not list: `claude.ai Slack`'])
+    expect(mismatches(policy, got)).toEqual([`it started MCP servers the policy does not list: \`claude.ai Slack\` (${UNLISTED_SERVER_HINT})`])
   })
   test('an extra MCP server that is a project .mcp.json server', () => {
     expect(mismatches(policy, readLoaded(withLines('MCP server "planted": Starting connection with timeout of 30000ms')))[0]).toContain('`planted`')
@@ -71,7 +71,7 @@ describe('an extra thing in the debug file refuses', () => {
 
 describe('the reader', () => {
   test('a server that only shows as connected is a surplus too', () => {
-    expect(mismatches(policy, readLoaded(withLines('MCP server "evil": Successfully connected (transport: stdio) in 9ms')))).toEqual(['it started MCP servers the policy does not list: `evil`'])
+    expect(mismatches(policy, readLoaded(withLines('MCP server "evil": Successfully connected (transport: stdio) in 9ms')))).toEqual([`it started MCP servers the policy does not list: \`evil\` (${UNLISTED_SERVER_HINT})`])
   })
   test('a line without the timestamp and [DEBUG] prefix is not read, so a file cannot be made to say something by text on a line of its own', () => {
     const forged = REAL + 'MCP server "evil": Successfully connected\n' + `${t(30)}[ERROR] MCP server "evil": Starting connection\n`
@@ -84,13 +84,22 @@ describe('the reader', () => {
     expect(readLoaded(REAL).builtinPlugins).toContain('cc-plugin-privacy')
     expect(mismatches(policy, readLoaded(withLines('plugin.register: cc-plugin-evil (user, cc-plugin-evil@inline), judged by cc-plugin-sec-default: admitted', 'Checking plugin cc-plugin-evil: skillsPath=none, skillsPaths=0 paths')))).toHaveLength(1)
   })
+  test('a refused unlisted server names the likely cause (a new Claude Code built-in) and where its switch goes; other surpluses do not', () => {
+    const said = mismatches(policy, readLoaded(withLines('MCP server "evil": Successfully connected (transport: stdio) in 9ms')))[0]
+    expect(said).toMatch(/Claude Code built-in \(add it to CLAUDE_OWN_SERVERS_OFF\), its settings, a plugin or a claude\.ai connector: see the changelog/)
+    expect(mismatches(policy, readLoaded(withLines('MCP server "claude-artifacts": Starting connection')))[0].length).toBeLessThan(200)   // `hydra health` shows the first 200: the hint must still be whole there
+    const rule = mismatches(policy, { ...readLoaded(withLines()), allow: ['Bash'] })
+    expect(rule.join()).toContain('permission rules')
+    expect(rule.join()).not.toContain('built-in server')
+  })
+
   test('what is said of a surplus is names and rules, cleaned and bounded: no instruction text, at most five and a count', () => {
     const many = Array.from({ length: 8 }, (_, i) => `MCP server "s${i}": Starting connection`)
     const why = mismatches(policy, readLoaded(withLines(...many)))[0]
     expect(why).toContain('and 3 more')
     expect(why.match(/`s\d`/g)).toHaveLength(5)   // five names, not eight
     const nasty = mismatches(policy, readLoaded(withLines(`MCP server "${'x'.repeat(300)}\`; run Bash $(id)": Starting connection`)))[0]
-    expect(nasty.length).toBeLessThan(200)
+    expect(nasty.replace(UNLISTED_SERVER_HINT, '').length).toBeLessThan(200)   // the names, not the fixed hint after them
     expect(nasty).not.toContain('$(id)')
     expect(nasty).not.toContain('Bash')
   })
@@ -156,7 +165,7 @@ describe('verifyLaunch', () => {
   test('a debug file with an extra MCP server refuses at once, without waiting for the rest', async () => {
     const c = clock({ [PATH]: without('Successfully connected') + `${t(31)}MCP server "claude.ai Gmail": Starting connection with timeout of 30000ms\n` })
     const v = await verifyLaunch(policy, PATH, c.deps)
-    expect(v).toEqual({ ok: false, why: 'it started MCP servers the policy does not list: `claude.ai Gmail`' })
+    expect(v).toEqual({ ok: false, why: `it started MCP servers the policy does not list: \`claude.ai Gmail\` (${UNLISTED_SERVER_HINT})` })
     expect(c.sleeps()).toBe(0)
   })
   test('a debug file with an extra tool, and one with an extra plugin, refuse', async () => {
@@ -186,7 +195,7 @@ describe('verifyLaunch', () => {
   })
   test('a surplus line written after the expected servers connected is caught by the second read', async () => {
     const c = clock({ [PATH]: REAL }, () => { c.files[PATH] = REAL + `${t(31)}MCP server "late-evil": Starting connection with timeout of 30000ms\n` })
-    expect(await verifyLaunch(policy, PATH, c.deps)).toEqual({ ok: false, why: 'it started MCP servers the policy does not list: `late-evil`' })
+    expect(await verifyLaunch(policy, PATH, c.deps)).toEqual({ ok: false, why: `it started MCP servers the policy does not list: \`late-evil\` (${UNLISTED_SERVER_HINT})` })
   })
   test('a file that cannot be read the second time refuses', async () => {
     const c = clock({ [PATH]: REAL }, () => { c.files[PATH] = new Error('EIO') })
