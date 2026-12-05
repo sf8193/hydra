@@ -140,9 +140,14 @@ export function spawnToolNames(adapter: EngineAdapter, spawnType: ToolBase): str
   return adapter.channel === 'bridge' ? computeToolsForSession(spawnType, new Set()).map(t => t.name) : []
 }
 
-export function resolveListenState(threadId: string, channelId?: string): boolean {
-  const thread = threadRegistry.get(threadId)
-  return resolveListenStatePure(channelId, thread?.listenOverride, thread?.parentChannelId, thread?.anchorChannelId)
+/**
+ * `spawn` is the thread as the spawn resolved it. Its `parentChannelId` / `anchorChannelId` are the channel the thread lives in: a first
+ * spawn into a thread the thread registry has no record of yet (one a human made, or one given by id) has no record to read them from.
+ * Field by field, what the thread record has wins over what the spawn knows.
+ */
+export function resolveListenState(spawn: { threadId: string; chatId?: string; parentChannelId?: string; anchorChannelId?: string }): boolean {
+  const thread = threadRegistry.get(spawn.threadId)
+  return resolveListenStatePure(spawn.chatId, thread?.listenOverride, thread?.parentChannelId ?? spawn.parentChannelId, thread?.anchorChannelId ?? spawn.anchorChannelId)
 }
 
 export function resolveListenStatePure(
