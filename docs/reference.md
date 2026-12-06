@@ -62,6 +62,7 @@ Sessions get names (otter, pixel, maple…), run in their own tmux sessions, and
 - **Revive keeps the spawner:** a session revived after it died or after a daemon restart keeps its spawner, so the spawner can still `kill_session` it.
 - **Idle reaping:** an ephemeral session (`hydra spawn --ephemeral`, every `jobs.toml` spawn) is nudged after 30 minutes with no one posting and ended 5 minutes later. `HYDRA_IDLE_REAP_DAYS=<days>` in `.env` does the same for every other spawned session, except specialists' and protocol runs'; it is off by default. Only that idle reap keeps the record and worktree, so `resume` in its thread continues it; an ephemeral session's worktree is destroyed.
 - **Usage alerts:** account-wide Claude rate-limit alerts go to the default channel (5-hour window at 80% and 95%, weekly at 80%, 90% and 95%, once per threshold).
+- **Startup delivery:** a message pushed to a Claude session in its first two minutes is pushed again once if no turn starts on it within a minute; if none starts after that, the thread gets a "delivery unconfirmed" notice naming the senders, never the content.
 - **Session environment:** each session has `HYDRA_SESSION_ID`, `HYDRA_SESSION_NAME`, `HYDRA_THREAD_ID` and `HYDRA_SESSION_TYPE`, so a hook can find its thread without calling the daemon.
 - **More:** [schedules](schedules.md), [handoff](handoff.md), [forking](forking.md), [Google models (`spawn neon:`)](agy.md), [Slack connector](slack-connector.md).
 
