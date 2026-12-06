@@ -130,7 +130,6 @@ graph TD
   app_bridge-dispatch --> shared_constants
   app_bridge-dispatch --> sessions_tool-surface
   app_bridge-dispatch --> app_usage-alerts
-  app_bridge-dispatch --> app_commands_review
   app_bridge-server --> infra_config
   app_bridge-server --> sessions_registry
   app_bridge-server --> sessions_bridge-transport
@@ -374,8 +373,6 @@ graph TD
   app_commands_review --> infra_util
   app_commands_review --> sessions_registry
   app_commands_review --> app_protocol-runner
-  app_commands_review --> sessions_protocol-registry
-  app_commands_review --> shared_constants
   app_commands_watch --> infra_config
   app_commands_watch --> sessions_registry
   app_commands_watch --> connectors_github_pr-watch

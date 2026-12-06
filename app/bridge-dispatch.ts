@@ -46,8 +46,8 @@ import { parseRateLimits, reportUsage } from './usage-alerts.js'
 import { markYourTurn } from '../infra/home-status.js'
 import { noteHeard } from './recover-idle.js'
 import { assertPostable } from './postable.js'
-import { reviewChildSession } from './commands/review.js'
-import { assertChildOf } from './child-access.js'
+import { reviewChildSession } from './review-start.js'
+import { assertMayPeek } from './child-access.js'
 import { pinOrUnpin } from './pin-message.js'
 
 const SEND_RETRY_ATTEMPTS = 3
@@ -911,7 +911,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         const found = [...registry.values()].find(s => s.tmuxName === name)
         if (!found) throw new Error(`no session named "${name}"`)
 
-        assertChildOf(callerSessionId, found, 'peek')
+        assertMayPeek(callerSessionId, found)
 
         if (!tmuxHasSession(name)) throw new Error(`session "${name}" tmux not running`)
 
