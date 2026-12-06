@@ -205,7 +205,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   const claudeSessionId = entry?.claudeSessionId ?? dead?.claudeSessionId
   // The `respawn` command is a fresh start: it carries no restrictions, parent or launch dir from the dead session.
   const carried = dead && !req.respawnOnly ? carryOver(dead) : undefined
-  // A kill deleted the record: the parent comes from the history entry, if that session still exists.
+  // A kill deleted the record: the parent comes from the history entry, if that session still has a record (a crashed one keeps its record, and its revive reuses the id).
   const entryParent = !dead && !req.respawnOnly && entry?.parentId && registry.get(entry.parentId) ? entry.parentId : undefined
   // What the launch policy is read from when no record is left (a kill deleted it): the history entry's. Carried even by `respawn`,
   // which carries no restrictions: a restricted or write-confined thread whose specialist can no longer be resolved refuses, whichever way it is revived.

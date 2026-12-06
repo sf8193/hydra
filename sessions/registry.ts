@@ -222,7 +222,7 @@ export type ThreadSessionEntry = {
   kickoffHash?: string
   /** The conversation it is the own session of: what a revive carries once a kill deletes the record. */
   conversation?: SessionConversation
-  /** The session that had authority over this one when a kill closed the entry (null: none): a revive restores it if that session is still alive. */
+  /** The session that had authority over this one when a kill closed the entry (null: none): a revive restores it if that session still has a record. */
   parentId?: string | null
   /** Its specialist's kill_and_respawn replaced it with a fresh session: written before the kill, so no revive (a refill, `resume`, boot
    *  recovery, one after a daemon restart mid-swap) ever resumes or forks this conversation (read by reviveThread). */
@@ -761,7 +761,7 @@ export class ThreadRegistry {
   }
 
   // The durable record a later resume reads; killSession drops the registry entry.
-  closeHistoryEntry(threadId: string, info: { sessionId: string; messageCount?: number; messageTally?: MessageTally; claudeSessionId?: string; codexThreadId?: string; codexHomeName?: string; label?: SessionLabel }): void {
+  closeHistoryEntry(threadId: string, info: { sessionId: string; messageCount?: number; messageTally?: MessageTally; claudeSessionId?: string; codexThreadId?: string; codexHomeName?: string; label?: SessionLabel; parentId?: string | null }): void {
     const thread = this.threads.get(threadId)
     if (!thread) return
     const entry = thread.sessionHistory.find(h => h.sessionId === info.sessionId && !h.endedAt)

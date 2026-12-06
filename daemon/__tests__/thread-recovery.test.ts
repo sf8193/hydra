@@ -147,7 +147,7 @@ describe('resume tier matrix — Claude', () => {
   })
 
   // A kill deleted the record, so the entry is all a revive has. Regression: dropping the liveness check points the revive at a dead parent.
-  test('a killed session\'s parent comes back only if that parent is still alive', async () => {
+  test('a killed session\'s parent comes back only if that parent still has a record', async () => {
     registry.set('pm-live', { sessionId: 'pm-live', tmuxName: 'pmlive', threadId: 'pm-thread', topic: 'pm', createdAt: 1, lastActive: 1, listening: false, sessionType: 'thread_owner', adapter: engines.claude } as SessionInfo)
     seeded.add('pm-live')
     seedHistory({ claudeSessionId: 'C-1', parentId: 'pm-live' })
@@ -507,6 +507,14 @@ describe('handleRespawnIntercept', () => {
     const [threadId, topic, from, model, extra] = respawnArgs()
     expect([threadId, topic, from, model]).toEqual([THREAD, TOPIC, e.tmuxName, 'sel-model'])
     expect(extra).toEqual({ inheritedLabel: 'build', engine: 'claude' }) // a fresh start: nothing carried over
+  })
+
+  test('respawn is a fresh start: a recorded parent is not carried', async () => {
+    registry.set('pm-live', { sessionId: 'pm-live', tmuxName: 'pmlive', threadId: 'pm-thread', topic: 'pm', createdAt: 1, lastActive: 1, listening: false, sessionType: 'thread_owner', adapter: engines.claude } as SessionInfo)
+    seeded.add('pm-live')
+    seedHistory({ claudeSessionId: 'C-1', parentId: 'pm-live' })
+    await handleRespawnIntercept(msg('respawn'))
+    expect(respawnArgs()[4].carryOver?.parentId).toBeUndefined()
   })
 
   test('no selection: record engine, recovered model', async () => {
