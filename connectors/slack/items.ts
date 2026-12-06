@@ -22,8 +22,6 @@ export type Item = {
   spoken?: string
   /** The part of `spoken` the guard judged for the conversation's own specialist, when `spoken` holds more: what a delivery that falls back to that specialist carries. */
   spokenCleared?: string
-  /** Where the guard first sent it (a resolved target), when it redirected: the same answer to the second look at the transcript is not a new decision. */
-  guardedTo?: string
   tagged?: boolean; from?: SenderStanding
   /** How routing took it, kept for the event written when its delivery settles: `via` is what chose the place, `tagged` whether the text tags the bot. */
   routed?: { via: string; tagged: boolean }
