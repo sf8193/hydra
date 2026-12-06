@@ -23,6 +23,7 @@ export interface EventMap {
   // Fires on every successful bridge registration, including reconnects —
   // subscribers must be idempotent.
   'session:bridge-registered': { sessionId: string; threadId: string }
+  'session:notification-written': { sessionId: string; msg: Record<string, unknown> }
   // Main's bridge registered (main has no thread, so it is not a session:bridge-registered); also on every reconnect.
   'main:bridge-registered': Record<string, never>
   'review:complete': { threadId: string }

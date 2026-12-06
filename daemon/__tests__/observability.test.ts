@@ -517,7 +517,7 @@ describe('turnOutcome composition', () => {
     const live = { ...claude, tmuxName: 'cedar' } as SessionInfo
     // A consume in view (T+1000) before the answer (T+5000): the state of a normally delivered message.
     const base = () => forensics({ lastAssistantFullText: 'transcript answer', lastAssistantTs: iso(T + 5000), lastConsumeTs: iso(T + 1000) })
-    const withStatus = (status: { sessionId: string; status: string } | null, f?: ConversationForensics | null): TurnSources =>
+    const withStatus = (status: { sessionId: string; status: string; statusUpdatedAt?: number } | null, f?: ConversationForensics | null): TurnSources =>
       ({ ...src({ f: f === undefined ? base() : f }), readClaudeStatus: (n: string) => n === 'cedar' ? status : null })
     const idle = { sessionId: 'claude-abc', status: 'idle' }
 
@@ -537,6 +537,10 @@ describe('turnOutcome composition', () => {
       expect(claudeTurnOutcome(live, T, withStatus({ ...idle, status: 'shell' })).live).toBeNull()
       for (const status of ['idle', 'busy', 'waiting']) expect(claudeTurnOutcome(live, T, withStatus({ ...idle, status })).backgroundWork).toBe(false)
       expect(claudeTurnOutcome(live, T, withStatus(null)).backgroundWork).toBe(false)
+    })
+    test('liveSince is when Claude\'s status last changed', () => {
+      expect(claudeTurnOutcome(live, T, withStatus({ ...idle, statusUpdatedAt: 42 })).liveSince).toBe(42)
+      expect(claudeTurnOutcome(live, T, withStatus(null)).liveSince).toBeUndefined()
     })
     test('a message still queued behind a running turn → not confirmed', () => {
       const f = forensics({ lastAssistantFullText: 'turn A answer', lastAssistantTs: iso(T + 5000), queueBacklog: 1 })
