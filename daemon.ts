@@ -59,6 +59,7 @@ import { schedulesAreSource } from './infra/schedule-source.js'
 import { readDaemonState } from './infra/job-files.js'
 import { pollActivityOnce, notePendingReply, clearPendingReply } from './app/reply-guard.js'
 import { flushAllHeld } from './app/typed-delivery.js'
+import { checkExpectations } from './app/delivery-expectation.js'
 import { probeAllSessions, mainStuckCause, paneProbeSeams } from './app/pane-probe.js'
 import { currentStuckState } from './app/stuck-reading.js'
 import { bindProbeSeams, bindReplyGuard } from './app/login-outage.js'
@@ -339,10 +340,13 @@ export async function boot(): Promise<void> {
 
   // Reply guard: poll session activity every 20s (see pollActivityOnce). The same tick releases
   // typed-delivery messages held for an idle session (app/typed-delivery.ts): no timer of its own.
-  setInterval(() => timed('reply-guard', () => {
-    pollActivityOnce(Math.floor(Date.now() / 1000))
-    void flushAllHeld()
-  }), 20_000)
+  setInterval(() => {
+    timed('reply-guard', () => {
+      pollActivityOnce(Math.floor(Date.now() / 1000))
+      void flushAllHeld()
+    })
+    timed('delivery-expectation', () => { try { checkExpectations() } catch (err) { process.stderr.write(`daemon: delivery-expectation error: ${err}\n`) } })
+  }, 20_000)
 
   // Pane probe: detect CC sessions stuck on interactive prompts (plan mode, login).
   // Lower cadence than reply guard — these stalls are minutes-scale. The login outage acts through its panes.

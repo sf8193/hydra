@@ -96,3 +96,13 @@ test('doSpawnSession is the only production caller of adapter.launch', async () 
 test('daemon.ts adds the PR watcher as a thread holder, so boot recovery revives a watched PR\'s session however idle', () => {
   expect(daemon).toMatch(/^  addThreadHolder\(watchedThread\)/m)
 })
+
+test('daemon.ts checks delivery expectations last on the reply-guard tick, timed and caught on their own', () => {
+  expect(daemon).toMatch(/^  setInterval\(\(\) => \{\n    timed\('reply-guard', \(\) => \{\n      pollActivityOnce\(.+\)\n      void flushAllHeld\(\)\n    \}\)\n    timed\('delivery-expectation', \(\) => \{ try \{ checkExpectations\(\) \} catch \(err\) \{ .+ \} \}\)\n  \}, 20_000\)$/m)
+})
+
+test('the settle gate and the delivery watch share one start-window test and one idle test, and the watch is bound at boot', () => {
+  const app = (f: string) => readFileSync(join(import.meta.dir, '..', '..', 'app', f), 'utf8')
+  expect(app('bridge-server.ts')).toMatch(/^      if \(info\?\.adapter && dropsNotificationsNow\(info\)\) transport\.settleThenFlush\(sessionId, \(\) => landsAsTurn\(info\.adapter!\.turn\(info, 0\)\)\)$/m)
+  expect(app('bind.ts')).toMatch(/^  bindDeliveryExpectations\(\)$/m)
+})

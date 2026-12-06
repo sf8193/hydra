@@ -51,12 +51,12 @@ function settledAfterConsume(f: ConversationForensics): boolean {
 // One snapshot per outcome, taken on first use: `live`, confirmedComplete and answer() describe
 // the same status and transcript, and the poller builds an outcome every tick just for
 // activityAt, so nothing is read before it is asked (the transcript only when its answer is).
-export function claudeTurnOutcome(info: TurnInfo, sinceMs: number, src: TranscriptSources): TurnOutcome & { readonly live: LiveState | null; readonly backgroundWork: boolean } {
-  let status: { sessionId: string | undefined; status: string | undefined } | undefined
+export function claudeTurnOutcome(info: TurnInfo, sinceMs: number, src: TranscriptSources): TurnOutcome & { readonly live: LiveState | null; readonly backgroundWork: boolean; readonly liveSince: number | undefined } {
+  let status: { sessionId: string | undefined; status: string | undefined; statusUpdatedAt: number | undefined } | undefined
   let forensics: ConversationForensics | null | undefined
   const st = () => status ??= (() => {
     const s = info.tmuxName ? src.readClaudeStatus?.(info.tmuxName) ?? null : null
-    return { sessionId: s?.sessionId ?? info.claudeSessionId, status: s?.status }
+    return { sessionId: s?.sessionId ?? info.claudeSessionId, status: s?.status, statusUpdatedAt: s?.statusUpdatedAt }
   })()
   const f = () => {
     if (forensics === undefined) {
@@ -69,6 +69,7 @@ export function claudeTurnOutcome(info: TurnInfo, sinceMs: number, src: Transcri
   return {
     get live() { const s = st().status; return s ? liveStateOf(s) : null },
     get backgroundWork() { return st().status === 'shell' },
+    get liveSince() { return st().statusUpdatedAt },
     get confirmedComplete() {
       return !!f() && answerFrom(f(), sinceMs) !== null && settledAfterConsume(f()!)
     },

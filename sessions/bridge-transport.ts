@@ -214,7 +214,7 @@ export class BridgeTransport {
   writeOrQueue(sessionId: string, msg: Record<string, unknown>): 'written' | 'queued' | 'write-failed' {
     const bridge = this.bridges.get(sessionId)
     if (!bridge || (this.settling.has(sessionId) && msg.type === 'notification')) { this.enqueue(sessionId, msg); return 'queued' }
-    return this.sendToBridge(bridge, msg) ? 'written' : 'write-failed' // sendToBridge re-queues on failure
+    return this.sendAndAnnounce(bridge, msg) ? 'written' : 'write-failed' // sendToBridge re-queues on failure
   }
 
   /**
@@ -244,6 +244,12 @@ export class BridgeTransport {
     }, pollMs))
   }
 
+  private sendAndAnnounce(bridge: BridgeConn, msg: Record<string, unknown>): boolean {
+    const sent = this.sendToBridge(bridge, msg)
+    if (sent && msg.type === 'notification') emit('session:notification-written', { sessionId: bridge.sessionId, msg })
+    return sent
+  }
+
   flushQueue(sessionId: string): void {
     if (this.settling.has(sessionId)) return // held until the session's first idle (settleThenFlush)
     const queue = this.messageQueues.get(sessionId)
@@ -265,7 +271,7 @@ export class BridgeTransport {
     // The first failed write stops the flush: sendToBridge has re-queued that message, and the rest follow it, so a later message
     // never overtakes an earlier one (a write that throws mid-flush used to let the next message through ahead of it).
     for (let i = 0; i < sendable.length; i++) {
-      if (this.sendToBridge(bridge, sendable[i]!)) continue
+      if (this.sendAndAnnounce(bridge, sendable[i]!)) continue
       for (const rest of sendable.slice(i + 1)) this.enqueue(sessionId, rest)
       break
     }
