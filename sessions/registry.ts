@@ -875,7 +875,7 @@ export class ThreadRegistry {
       // Found alive: the loader cleared a stale stamp (a tmux that still answers), so its entry is open, as markRevived leaves it.
       if (!session.deadAt) { if (this.reopenHistoryEntry(session.threadId, session.sessionId)) reopened++; continue }
       const entry = this.threads.get(session.threadId)?.sessionHistory.find(h => h.sessionId === session.sessionId && !h.endedAt)
-      // What closeHistoryEntry keeps, so a kill after this boot, which finds no open entry, leaves the entry whole.
+      // closeEntry as a runtime close does it, plus the engine, which a runtime close leaves alone. A kill after this boot finds no open entry, so it leaves the entry whole.
       if (entry) { this.closeEntry(entry, session, session.deadAt); entry.engine = session.engine; closed++ }
     }
 
