@@ -1,0 +1,84 @@
+import { describe, test, expect, mock } from 'bun:test'
+import { engines } from '../../sessions/engine-instances.js'
+import { registry } from '../../sessions/registry.js'
+import { registerProtocol, _resetForTesting } from '../../sessions/protocol-registry.js'
+import './arm-gate.js'
+
+process.stderr.write = (() => true) as any
+
+const started: any[][] = []
+const realRunner = await import('../../app/protocol-runner.js')
+mock.module('../../app/protocol-runner.js', () => ({ ...realRunner, startProtocolRun: async (...args: any[]) => { started.push(args) } }))
+const { executeTool } = await import('../../app/bridge-dispatch.js')
+
+const session = (id: string, tmuxName: string, parentId?: string) => registry.set(id, {
+  sessionId: id, topic: 't', threadId: `thread-${id}`, createdAt: Date.now(), lastActive: Date.now(),
+  tmuxName, listening: false, engine: 'claude', adapter: engines.claude, sessionType: 'thread_owner' as const,
+  ...(parentId ? { parentId, originType: 'spawn' } : {}),
+} as any)
+
+describe('review_session', () => {
+  // Guards: a session starting a review (up to 20 critic rounds) in a thread that is not its own child's.
+  test('a sibling cannot start a review of another session\'s child', async () => {
+    session('rv-child', 'rv-child', 'rv-parent')
+    session('rv-sibling', 'rv-sibling', 'rv-parent')
+    try {
+      const result = await executeTool('review_session', { name: 'rv-child' }, 'rv-sibling')
+      expect(result.isError).toBe(true)
+      expect(result.content[0].text).toContain('cannot review rv-child')
+      expect(started).toHaveLength(0)
+    } finally {
+      registry.delete('rv-child'); registry.delete('rv-sibling')
+    }
+  })
+
+  // Guards: a caller the registry does not know passed the gate (peek's read rule failed open for an act that costs money).
+  test('a caller with no session record is refused', async () => {
+    session('rv-orphan-target', 'rv-orphan-target')
+    try {
+      const result = await executeTool('review_session', { name: 'rv-orphan-target' }, 'no-such-session')
+      expect(result.isError).toBe(true)
+      expect(result.content[0].text).toContain('cannot review')
+    } finally {
+      registry.delete('rv-orphan-target')
+    }
+  })
+
+  // Guards: a protocol participant (e.g. a review's critic) belongs to its protocol, so its spawner may not start a review of it.
+  test('a protocol participant is refused', async () => {
+    session('rv-p-parent', 'rv-p-parent')
+    session('rv-participant', 'rv-participant', 'rv-p-parent')
+    registerProtocol('test-protocol', { isParticipant: (id: string) => id === 'rv-participant' } as any)
+    try {
+      const result = await executeTool('review_session', { name: 'rv-participant' }, 'rv-p-parent')
+      expect(result.isError).toBe(true)
+      expect(result.content[0].text).toContain('protocol participant')
+      expect(started).toHaveLength(0)
+    } finally {
+      _resetForTesting(); registry.delete('rv-p-parent'); registry.delete('rv-participant')
+    }
+  })
+
+  // Guards: the parent's request runs the chat command's checks and starts the run with the resolved model, engine and rounds.
+  test('the parent starts the run with its request, and an unknown model is refused', async () => {
+    session('rv-parent', 'rv-parent')
+    session('rv-kid', 'rv-kid', 'rv-parent')
+    try {
+      const bad = await executeTool('review_session', { name: 'rv-kid', model: 'no-such-model' }, 'rv-parent')
+      expect(bad.isError).toBe(true)
+      expect(started).toHaveLength(0)
+
+      const ok = await executeTool('review_session', { name: 'rv-kid', rounds: 3, model: 'opus', topic: 'the hedge path' }, 'rv-parent')
+      expect(ok.isError).toBeFalsy()
+      expect(started).toHaveLength(1)
+      const [, threadId, sessionId, params] = started[0]
+      expect(threadId).toBe('thread-rv-kid')
+      expect(sessionId).toBe('rv-kid')
+      expect(params).toMatchObject({ rounds: 3, topic: 'the hedge path', strike: true })
+      expect(params.model).toBeString()
+      expect(params.engine).toBeString()
+    } finally {
+      registry.delete('rv-parent'); registry.delete('rv-kid')
+    }
+  })
+})

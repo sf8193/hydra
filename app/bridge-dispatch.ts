@@ -46,6 +46,8 @@ import { parseRateLimits, reportUsage } from './usage-alerts.js'
 import { markYourTurn } from '../infra/home-status.js'
 import { noteHeard } from './recover-idle.js'
 import { assertPostable } from './postable.js'
+import { reviewChildSession } from './review-start.js'
+import { assertMayPeek } from './child-access.js'
 import { pinOrUnpin } from './pin-message.js'
 
 const SEND_RETRY_ATTEMPTS = 3
@@ -899,6 +901,8 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         return { content: [{ type: 'text', text: result }], sentIds }
       }
 
+      case 'review_session': return { content: [{ type: 'text', text: await reviewChildSession(callerSessionId, call.args) }] }
+
       case 'peek_session': {
         const name = call.args.name?.trim()
         if (!name) throw new Error('name is required')
@@ -907,12 +911,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         const found = [...registry.values()].find(s => s.tmuxName === name)
         if (!found) throw new Error(`no session named "${name}"`)
 
-        if (callerSessionId && callerSessionId !== 'main') {
-          const caller = registry.get(callerSessionId)
-          if (caller && !isParentOf(caller, found)) {
-            throw new Error(`peek denied — "${name}" is not a child of your session`)
-          }
-        }
+        assertMayPeek(callerSessionId, found)
 
         if (!tmuxHasSession(name)) throw new Error(`session "${name}" tmux not running`)
 
