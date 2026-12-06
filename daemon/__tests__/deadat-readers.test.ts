@@ -116,7 +116,7 @@ const ALLOWED: Record<string, { why: string; lines: string[] }> = {
       "delete info.deadAt",
       "info.deadAt = info.deadAt ?? Date.now()",
       "if (!session.deadAt) { if (this.reopenHistoryEntry(session.threadId, session.sessionId)) reopened++; continue }",
-      "if (entry) { entry.endedAt = session.deadAt; closed++ }",
+      "if (entry) { this.closeEntry(entry, session, session.deadAt); entry.engine = session.engine; closed++ }",
       "const fresh = info.deadAt === undefined",
       "info.deadAt ??= at",
       "delete info.deadAt",

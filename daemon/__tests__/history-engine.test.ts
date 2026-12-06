@@ -47,11 +47,11 @@ describe('the engine a history entry carries', () => {
     expect((threads as unknown as { writes: number }).writes, 'the migration is written back').toBeGreaterThan(before)
   })
 
-  test('a session found dead at boot closes its entry with its engine, Codex ids and parent, so a later kill leaves it whole', () => {
+  test('a session found dead at boot closes its entry as a kill would, with its engine, ids, label and parent, so a later kill leaves it whole', () => {
     const threads = threadsIn()
     threads.recordSpawn('th-dead', { topic: 't', respawnCount: 0, sessionId: 's-dead', tmuxName: 'dead', originType: 'spawn', label: undefined, engine: 'codex' })
-    threads.boot({ values: () => [sessionOf('s-dead', 'th-dead', { engine: 'codex', deadAt: 9, codexThreadId: 'cx-9', codexHomeName: 'home-9', parentId: 's-pm' })][Symbol.iterator]() } as unknown as SessionRegistry)
-    expect(threads.get('th-dead')!.sessionHistory[0]).toMatchObject({ endedAt: 9, engine: 'codex', codexThreadId: 'cx-9', codexHomeName: 'home-9', parentId: 's-pm' })
+    threads.boot({ values: () => [sessionOf('s-dead', 'th-dead', { engine: 'codex', deadAt: 9, codexThreadId: 'cx-9', codexHomeName: 'home-9', parentId: 's-pm', claudeSessionId: 'cl-9', label: 'build' })][Symbol.iterator]() } as unknown as SessionRegistry)
+    expect(threads.get('th-dead')!.sessionHistory[0]).toMatchObject({ endedAt: 9, engine: 'codex', codexThreadId: 'cx-9', codexHomeName: 'home-9', parentId: 's-pm', claudeSessionId: 'cl-9', label: 'build' })
   })
 
   test('a legacy session found dead at boot, its parent gone, keeps the parent its entry already holds', () => {

@@ -78,7 +78,7 @@ afterEach(() => {
   for (const t of threads.splice(0)) { registry.deleteThread(t); threadRegistry.threads.delete(t) }
 })
 
-describe('fox replay incidents (red on main until the delivery fix lands)', () => {
+describe('fox replay incidents', () => {
   test('D1: an executor killed and then revived by `deliver --revive` still reports to its parent', async () => {
     const pm = seedSession({ name: 'fox', connected: true })
     const exec = seedSession({ name: 'rain', parentId: pm.sessionId })

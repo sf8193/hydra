@@ -765,17 +765,19 @@ export class ThreadRegistry {
     const thread = this.threads.get(threadId)
     if (!thread) return
     const entry = thread.sessionHistory.find(h => h.sessionId === info.sessionId && !h.endedAt)
-    if (entry) {
-      entry.endedAt = Date.now()
-      entry.messageCount = info.messageCount ?? 0
-      if (info.messageTally) entry.messageTally = { ...info.messageTally }   // a copy: a revive reopens the record, which goes on counting
-      if (info.claudeSessionId) entry.claudeSessionId = info.claudeSessionId
-      if (info.codexThreadId) entry.codexThreadId = info.codexThreadId
-      if (info.codexHomeName) entry.codexHomeName = info.codexHomeName
-      if (info.label) entry.label = info.label
-      entry.parentId = authorityId(info) ?? entry.parentId ?? null
-    }
+    if (entry) this.closeEntry(entry, info, Date.now())
     this.persist()
+  }
+
+  private closeEntry(entry: ThreadSessionEntry, info: SessionInfo, at: number): void {
+    entry.endedAt = at
+    entry.messageCount = info.messageCount ?? 0
+    if (info.messageTally) entry.messageTally = { ...info.messageTally }   // a copy: a revive reopens the record, which goes on counting
+    if (info.claudeSessionId) entry.claudeSessionId = info.claudeSessionId
+    if (info.codexThreadId) entry.codexThreadId = info.codexThreadId
+    if (info.codexHomeName) entry.codexHomeName = info.codexHomeName
+    if (info.label) entry.label = info.label
+    entry.parentId = authorityId(info) ?? entry.parentId ?? null
   }
 
   /** The pair of closeHistoryEntry: its session is alive, so its entry is open again. Not persisted: the caller persists. */
@@ -873,15 +875,8 @@ export class ThreadRegistry {
       // Found alive: the loader cleared a stale stamp (a tmux that still answers), so its entry is open, as markRevived leaves it.
       if (!session.deadAt) { if (this.reopenHistoryEntry(session.threadId, session.sessionId)) reopened++; continue }
       const entry = this.threads.get(session.threadId)?.sessionHistory.find(h => h.sessionId === session.sessionId && !h.endedAt)
-      if (entry) { entry.endedAt = session.deadAt; closed++ }
       // What closeHistoryEntry keeps, so a kill after this boot, which finds no open entry, leaves the entry whole.
-      if (entry) {
-        entry.engine = session.engine; entry.parentId = authorityId(session) ?? entry.parentId ?? null
-        entry.messageCount = session.messageCount ?? 0
-        if (session.messageTally) entry.messageTally = { ...session.messageTally }
-        if (session.codexThreadId) entry.codexThreadId = session.codexThreadId
-        if (session.codexHomeName) entry.codexHomeName = session.codexHomeName
-      }
+      if (entry) { this.closeEntry(entry, session, session.deadAt); entry.engine = session.engine; closed++ }
     }
 
     if (created > 0 || backfilled > 0 || closed > 0 || reopened > 0 || engined > 0) {
