@@ -139,11 +139,49 @@ describe("a voice clip through the Slack connector carries the same '[voice tran
     expect(msg).not.toContain('[voice transcript]')
   })
 
-  test("a place with files off still gets Slack's transcript (it needs no download), and nothing is sent to the sidecar", async () => {
+  test("a place with files off withholds Slack's transcript too: nothing from the file reaches the session, and nothing is sent to the sidecar", async () => {
     const msg = await deliver(raw([clip({ status: 'complete', preview: { content: 'no download needed', has_more: false } })]), cfg(false))
-    expect(msg).toContain('| [voice transcript] no download needed')
+    expect(msg).not.toContain('[voice transcript]')
+    expect(msg).not.toContain('no download needed')
     expect(msg).toContain('not downloaded (files is off for this place)')
     expect(sidecarCalls).toEqual([])
+  })
+
+  test("a thread switched to the operator's token during the download is decided once, at the start: both sources go together, never one", async () => {
+    sidecarSays('sidecar words')
+    const dir = mkdtempSync(join(tmpdir(), 'slack-voice-'))
+    dirs.push(dir)
+    const sent: string[] = []
+    const w = new ConversationTable({
+      now: () => 1e12, file: join(dir, 'w.json'), filesDir: join(dir, 'files'), log: () => {}, config: () => cfg(true), alert: () => {},
+      deliver: async (_t, msg) => { sent.push(msg); return LANDED },
+    })
+    w.setSlackActions({
+      download: async (_u, dest) => { mkdirSync(dirname(dest), { recursive: true }); writeFileSync(dest, 'audio-bytes', { mode: 0o600 }); w.setVia(CH, '1000.000001', 'user') },
+      react: async () => {},
+    })
+    w.handle(toEvent(CH, raw([clip({ status: 'complete', preview: { content: 'slack words', has_more: false } })]))!)
+    await w.flush()
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toContain('| [voice transcript] slack words')
+    expect(sent[0]).not.toContain('sidecar words')
+  })
+
+  test("a thread read with the operator's token never fetches the file, so Slack's transcript is withheld as well", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'slack-voice-'))
+    dirs.push(dir)
+    const sent: string[] = []
+    const w = new ConversationTable({
+      now: () => 1e12, file: join(dir, 'w.json'), filesDir: join(dir, 'files'), log: () => {}, config: () => cfg(true), alert: () => {},
+      deliver: async (_t, msg) => { sent.push(msg); return LANDED },
+    })
+    w.setSlackActions({ download: async () => { throw new Error('must not download') }, react: async () => {} })
+    w.handle(toEvent(CH, raw([clip({ status: 'complete', preview: { content: 'read as the operator', has_more: false } })]))!)
+    w.setVia(CH, '1000.000001', 'user')
+    await w.flush()
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toContain("the bot isn't in this channel")
+    expect(sent[0]).not.toContain('[voice transcript]')
   })
 
   test('a place with files off and no Slack transcript: nothing to transcribe, the sidecar is not asked', async () => {
@@ -255,6 +293,15 @@ describe("with a guard that reads the text (include_text), no transcript reaches
     expect(msg).toContain('| [voice transcript] buy milk')
   })
 
+  test("an open on the second look is logged, as the first look's is", async () => {
+    sidecarSays('buy milk')
+    const logs: string[] = []
+    let n = 0
+    await deliver(raw([clip()]), GUARDED(true), { guard: () => ({ verdict: 'open', why: `broke ${++n}` }), logs })
+    expect(logs.filter(l => l.includes('anyway'))).toHaveLength(2)
+    expect(logs.join()).toContain("on the sidecar's transcript")
+  })
+
   test("with include_text off the guard never reads words, so the transcript is delivered as before and the guard is asked once", async () => {
     sidecarSays(INJECTION)
     const seen: (string | undefined)[] = []
@@ -286,13 +333,23 @@ describe("a guard that redirects, and a clip the sidecar transcribes", () => {
     expect(msgs[0]).toContain('| [voice transcript] buy milk')
   })
 
-  test("a redirect the conversation's sender may not take (the guard names a specialist that does not admit them) is the guard's answer again on the second look: the words are kept", async () => {
+  test("a redirect the conversation's sender may not take (the guard names a specialist that does not admit them) is not followed, so the sidecar's words do not go home with it", async () => {
     sidecarSays('buy milk')
     const FINANCE = `\n[specialists.finance]\nworkdir = "/w/finance"\nreachable_by = ["role:finance"]\n[people.fin]\naddresses = ["slack:UFIN"]\nroles = ["finance"]\n`
     const targets: string[] = []
     const msgs = await run(raw([clip()]), view(oneListener(CH, 'helper', '["role:anyone"]', `[guard]\ncommand = "g"\ninclude_text = true\n[places."slack:${CH}"]\nfiles = true\n`) + FINANCE), { guard: () => ({ verdict: 'deliver', target: 'finance' }), targets })
     expect(targets).toEqual(['helper'])
-    expect(msgs[0]).toContain('| [voice transcript] buy milk')
+    expect(msgs[0]).not.toContain('buy milk')
+  })
+
+  test("a refused redirect keeps Slack's own words (judged with the typed text) and drops the sidecar's, which were judged only for the redirect's target", async () => {
+    sidecarSays('sidecar words')
+    const FINANCE = `\n[specialists.finance]\nworkdir = "/w/finance"\nreachable_by = ["role:finance"]\n[people.fin]\naddresses = ["slack:UFIN"]\nroles = ["finance"]\n`
+    const targets: string[] = []
+    const msgs = await run(raw([clip(said('slack words')), clip(undefined, { id: 'F0TWO', name: 'second.m4a' })]), view(oneListener(CH, 'helper', '["role:anyone"]', `[guard]\ncommand = "g"\ninclude_text = true\n[places."slack:${CH}"]\nfiles = true\n`) + FINANCE), { guard: () => ({ verdict: 'deliver', target: 'finance' }), targets })
+    expect(targets).toEqual(['helper'])
+    expect(msgs[0]).toContain('| [voice transcript] slack words')
+    expect(msgs[0]).not.toContain('sidecar words')
   })
 
   test("a redirect to a specialist with no session record falls back to the conversation's own: only the words judged for it go along, not the sidecar's", async () => {

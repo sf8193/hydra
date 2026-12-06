@@ -326,7 +326,7 @@ export class Delivery {
           fallbackOf.set(to, home)
         }
       }
-      groups.set(to, [...(groups.get(to) ?? []), v.verdict === 'deliver' && v.target ? { ...item, guardedTo: currentId(h, v.target) } : item])
+      groups.set(to, [...(groups.get(to) ?? []), item])
     })
     // Attachments are fetched only for what will be delivered, two messages at a time, before this thread's turn to send.
     const files = !!placeOptions(cfg, entry.channel)?.files
@@ -343,13 +343,15 @@ export class Delivery {
    * A message's attachments, as the session will read them: downloaded at mode 0600 under the state dir when the
    * place says `files` (then copied into the recipient's own inbox when it reads only its own folder: `placeFile`), otherwise listed by name. Too large, failed or not connected: listed, with why. Never a reason to hold the message.
    * Each audio clip is transcribed here, once per delivery attempt (an owed message is offered again, and a clip shared in several messages is transcribed per message), by the step the gateway uses (`transcribeDownloads`):
-   * Slack's own transcript if it had one, else the sidecar on the saved file; the `[voice transcript]` block becomes the item's `spoken`. A clip with neither stays a plain attachment.
+   * Slack's own transcript if it had one, else the sidecar on the saved file (neither where the file is withheld: files off, or the thread read as the operator); the `[voice transcript]` block becomes the item's `spoken`. A clip with neither stays a plain attachment.
    * A sidecar that stalls holds this thread's delivery for up to HYDRA_TRANSCRIBE_TIMEOUT_MS per clip, two messages at a time; one that is down fails at once.
    * With `include_text` the guard has judged the typed text and Slack's own transcript (`guardText`); words the sidecar adds are judged here, before they join: `screenSpoken`.
    */
   private async saveFiles(entry: ConversationEntry, cfg: ConversationConfig, i: Item, enabled: boolean, to: string): Promise<Item> {
     const saved: FileRef[] = []
     const audio: AudioInput[] = []
+    // Read once: a catch-up that switches this thread to the operator's token during a download must not split one file's words between the two sources.
+    const asOperator = entry.via === 'user'
     for (const f of i.files ?? []) {
       let local: string | undefined
       const ref: FileRef = { name: f.name, ...(f.size !== undefined && { size: f.size }) }
@@ -358,7 +360,7 @@ export class Delivery {
       else if (f.size !== undefined && f.size > FILE_MAX_BYTES) ref.note = `not downloaded (over ${FILE_MAX_BYTES / 1024 / 1024} MB)`
       else if (!this.host.actions.get(appOfEntry(entry)) || !this.host.deps.filesDir) ref.note = 'not downloaded (not connected to Slack)'
       // Files are fetched only with the bot's token, and only where the bot is: the operator's token reads text, never files.
-      else if (entry.via === 'user') ref.note = "not downloaded (the bot isn't in this channel; the thread is read as the operator)"
+      else if (asOperator) ref.note = "not downloaded (the bot isn't in this channel; the thread is read as the operator)"
       else {
         // Keyed by the file's own id, so a file shared in several messages is fetched once.
         const dest = join(this.host.deps.filesDir, ...(appOfEntry(entry) === DEFAULT_SLACK_APP ? [] : [appOfEntry(entry)]), entry.channel, `${f.id.replace(/[^A-Za-z0-9]/g, '')}-${safeFileName(f.name)}`)
@@ -384,8 +386,11 @@ export class Delivery {
         }
       }
       saved.push(ref)
-      // The transcript needs no download when Slack gave one; the sidecar needs the daemon's own saved copy (never the recipient's).
-      if (local || f.transcript) audio.push({ ...(local && { path: local }), name: f.name, contentType: f.mimetype ?? 'unknown', ...(f.transcript && { platformTranscript: f.transcript }) })
+      // The transcript needs no download when Slack gave one, unless the file is withheld (below); the sidecar needs the daemon's own saved copy (never the recipient's).
+      // Slack's own words are the file's too: where the file is withheld on purpose (files off, or read as the operator), nothing from it reaches the session.
+      const withheld = !enabled || asOperator
+      const slackSaid = withheld ? undefined : f.transcript
+      if (local || slackSaid) audio.push({ ...(local && { path: local }), name: f.name, contentType: f.mimetype ?? 'unknown', ...(slackSaid && { platformTranscript: slackSaid }) })
     }
     const transcripts = await transcribeDownloads(audio)
     const { spoken, cleared } = await this.screenSpoken(entry, cfg, i, to, audio, transcripts)
@@ -395,7 +400,7 @@ export class Delivery {
   /**
    * The `[voice transcript]` block an item may carry (`spoken`), and the part of it the guard has already judged (`cleared`). No words reach a session that a guard with
    * `include_text` has not judged (the operator's own are never judged): Slack's own transcript was judged with the typed text; the words the sidecar added are judged now,
-   * as the whole text the session will read. The same answer as the first (a plain deliver, or the same redirect: `guardedTo`) clears them. Anything else (a drop, a deferral,
+   * as the whole text the session will read. The same answer as the first (a plain deliver, or the redirect that sent it to `to`) clears them; a redirect that was refused and turned back to the binding is not that answer, so the sidecar's words, judged for the redirect's target, do not go home. Anything else (a drop, a deferral,
    * another redirect) delivers the message with only what was already cleared: a verdict this late never re-routes it or holds it.
    * The guard is asked a second time for a clip the sidecar transcribed, so a guard that counts messages counts it twice.
    */
@@ -406,7 +411,8 @@ export class Delivery {
     const slackSaid = await transcribeDownloads(audio.filter(a => a.platformTranscript))
     if (all.length === slackSaid.length) return { spoken: block(all), cleared: block(all) }
     const v = await this.judge(g, entry, placeName(cfg, entry.channel), to, i, mergeTranscripts(i.text, all))
-    const same = (t: string | undefined) => !t || currentId(cfg.hydra, t) === to || currentId(cfg.hydra, t) === i.guardedTo
+    const same = (t: string | undefined) => !t || currentId(cfg.hydra, t) === to
+    if (v.verdict === 'open') this.host.deps.log(`daemon: slack connector: the guard ${v.why} for ${conversationId(entry)} ts ${i.ts} on the sidecar's transcript; delivering it anyway\n`)
     if (v.verdict === 'open' || (v.verdict === 'deliver' && same(v.target))) return { spoken: block(all), cleared: block(slackSaid) }
     this.host.deps.log(`daemon: slack connector: the guard did not clear the sidecar's transcript for ${conversationId(entry)} ts ${i.ts} (${v.verdict}${v.verdict === 'deliver' ? ` to ${v.target}` : ''}); delivering it without that transcript\n`)
     return { spoken: block(slackSaid), cleared: block(slackSaid) }
