@@ -50,7 +50,7 @@ describe('the kill notice to the parent', () => {
   test('a kill says killed', async () => {
     const { parent, child } = family('kv-kid-a')
     await executeTool('kill_session', { session_id: child.sessionId }, parent.sessionId)
-    expect(toParent()[0]).toContain('`kv-kid-a` killed — _session ended by kv-par_ (4 msgs)')
+    expect(toParent()[0]).toContain('`kv-kid-a` killed — _session ended by kv-par_ (📨 4 · 📤 unknown · ctx ?)')
   })
 
   test('a kill that deletes the thread says killed & destroyed', async () => {
@@ -80,7 +80,7 @@ describe('the kill notice to the parent', () => {
   test('a handoff says handed off, and does not repeat itself as the reason', async () => {
     const { child } = family('kv-kid-g')
     await killSession(child, 'handed off', { ended: 'handed off' })
-    expect(toParent()).toEqual([expect.stringMatching(/`kv-kid-g` handed off \(4 msgs\)$/)])
+    expect(toParent()).toEqual([expect.stringMatching(/`kv-kid-g` handed off \(📨 4 · 📤 unknown · ctx \?\)$/)])
   })
 
   test('an end nobody has classified still says died', async () => {
@@ -92,7 +92,7 @@ describe('the kill notice to the parent', () => {
   test('crash paths notify a plain-spawned child\'s parent (bridge-server, session-health, codex-runtime)', async () => {
     const { child: bridgeDead } = family('kv-crash-bridge')
     await checkSessionDeath(bridgeDead.sessionId)
-    expect(toParent()).toContainEqual(expect.stringContaining('`kv-crash-bridge` died from crash — _tmux dead, bridge disconnected_ (4 msgs)'))
+    expect(toParent()).toContainEqual(expect.stringContaining('`kv-crash-bridge` died from crash — _tmux dead, bridge disconnected_ (📨 4 · 📤 unknown · ctx ?)'))
     // A later killSession on the already-dead record (e.g. resume/respawn replacing it) does not send a second notice.
     sent.length = 0
     await killSession(bridgeDead, 'replaced by new spawn', { ended: 'killed by hydra' })
@@ -103,12 +103,12 @@ describe('the kill notice to the parent', () => {
       adapter: fakeAdapter({ isAlive: () => false, usage: () => null }),
     })
     pollSessionsOnce(Date.now())
-    expect(toParent()).toContainEqual(expect.stringContaining('`kv-crash-poll` died from crash — _session died_ (4 msgs)'))
+    expect(toParent()).toContainEqual(expect.stringContaining('`kv-crash-poll` died from crash — _session died_ (📨 4 · 📤 unknown · ctx ?)'))
 
     sent.length = 0
     const { child: codexDead } = family('kv-crash-codex', { engine: 'codex' })
     finaliseCodexDeath(codexDead)
-    expect(toParent()).toContainEqual(expect.stringContaining('`kv-crash-codex` died from crash — _app-server unreachable_ (4 msgs)'))
+    expect(toParent()).toContainEqual(expect.stringContaining('`kv-crash-codex` died from crash — _app-server unreachable_ (📨 4 · 📤 unknown · ctx ?)'))
     // Calling finaliseCodexDeath twice does not send a duplicate notice.
     sent.length = 0
     finaliseCodexDeath(codexDead)

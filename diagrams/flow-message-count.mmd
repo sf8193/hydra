@@ -1,0 +1,23 @@
+%%{init: {'theme':'default'}}%%
+sequenceDiagram
+    autonumber
+    participant S as sender (a person, a session, hydra deliver, a connector)
+    participant P as the path (router.ts, bridge-dispatch.ts, targets.ts, sends-to.ts)
+    participant T as bridge-transport.ts deliverToAdapter
+    participant Y as typed-delivery.ts tryTypedDelivery
+    participant M as message-tally.ts
+    participant R as the session's record
+
+    S->>P: a message
+    alt typed into the pane
+        P->>Y: tryTypedDelivery
+        Y->>M: countDelivery (when the paste took)
+    else any other path
+        P->>T: deliverToAdapter (carries sender, again)
+        T->>M: countDelivery (when the engine accepted)
+    end
+    Note over M: skipped: a hydra notice (user_id system), a redelivery (again), no text
+    M->>R: noteReceived: messageCount, and fromOwner when the sender is its owner
+    M->>R: noteSent on the sender's record: sent, and toOwner when the receiver is its owner
+    Note over P,R: a reply into chat is counted at the reply tool (noteReply): sent, and toOwner in the owner's own thread
+    Note over R: surfaces print formatMessageCounts (list, status, peek, forks, the parent's end notice)

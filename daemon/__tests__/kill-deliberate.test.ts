@@ -14,7 +14,7 @@ import { handleCLIRequest } from '../../app/cli-handler.js'
 const heard: { id: string; deliberate?: boolean }[] = []
 const mk = (id: string, extra = {}) => registry.set(id, {
   sessionId: id, tmuxName: id, topic: '', threadId: `t-${id}`, createdAt: Date.now(), lastActive: Date.now(),
-  listening: false, engine: 'claude', adapter: { stop: async () => {}, isAlive: (i: any) => !i.deadAt, isConnected: () => false }, sessionType: 'thread_owner', ...extra,
+  listening: false, engine: 'claude', adapter: { stop: async () => {}, isAlive: (i: any) => !i.deadAt, isConnected: () => false, usage: () => null }, sessionType: 'thread_owner', ...extra,
 } as any)
 
 async function withQuietPlatform(run: () => Promise<void>) {

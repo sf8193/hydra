@@ -382,7 +382,8 @@ async function handleDeliver(req: CLIRequestFor<'deliver'>): Promise<CLIResponse
     }
   }
 
-  const opts = { initiator: initiator ?? 'unknown', ...(idempotencyKey && { idempotencyKey }), ...(idempotencyTtlMs && { idempotencyTtlMs }), ...(queue && { queue }) }
+  const caller = cliCaller(req)
+  const opts = { initiator: initiator ?? 'unknown', ...(caller.kind === 'session' && { sender: caller.sessionId }), ...(idempotencyKey && { idempotencyKey }), ...(idempotencyTtlMs && { idempotencyTtlMs }), ...(queue && { queue }) }
   let r: DeliverOutcome
   if (to && conversation) r = await deliverToTarget({ perConversation: toName!, conversation, ...(sessionName && { wantedName: sessionName }) }, message, opts)
   else if (to) r = await deliverToTarget({ to, ...(revive && { revive }) }, message, opts)

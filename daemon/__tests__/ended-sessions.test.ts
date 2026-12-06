@@ -14,7 +14,7 @@ const DAY = 86_400_000
 const NOW = Date.UTC(2026, 10, 18, 12)
 const thread = (id: string, over: Partial<ThreadMetadata> & { name?: string; endedAt?: number | null } = {}): ThreadMetadata => ({
   threadId: id, topic: over.topic ?? `topic of ${id}`, ...(over.description && { description: over.description }), threadUrl: `https://chat.example/t/${id}`,
-  respawnCount: 0, createdAt: NOW - 30 * DAY, lastActive: NOW - DAY, totalMessages: over.totalMessages ?? 7,
+  respawnCount: 0, createdAt: NOW - 30 * DAY, lastActive: NOW - DAY, totalMessages: over.totalMessages ?? 9,
   sessionHistory: [{ sessionId: `s-${id}`, tmuxName: over.name ?? `n-${id}`, originType: 'spawn', engine: 'claude', startedAt: NOW - 20 * DAY, ...(over.endedAt !== null && { endedAt: over.endedAt ?? NOW - 2 * DAY }), messageCount: 7 }],
 })
 
@@ -30,7 +30,7 @@ describe('endedSessions', () => {
     const b = put(thread('9101', { name: 'billing', endedAt: NOW - DAY }))
     const out = endedSessions(14, NOW, [a, b])
     expect(out.map(x => x.name)).toEqual(['billing', 'ledger'])
-    expect(out[1]).toEqual({ name: 'ledger', description: 'reconciles the ledger', thread_id: '9100', url: 'https://chat.example/t/9100', status: 'ended', ended_at: new Date(NOW - 3 * DAY).toISOString(), ended_ago: '3d', messages: 7 })
+    expect(out[1]).toEqual({ name: 'ledger', description: 'reconciles the ledger', thread_id: '9100', url: 'https://chat.example/t/9100', status: 'ended', ended_at: new Date(NOW - 3 * DAY).toISOString(), ended_ago: '3d', messages: 9, message_counts: '📨 7 · 📤 unknown' })
     expect(out[0].description).toBe('topic of 9101')   // no description: the first line of the topic, as for a live session
   })
 

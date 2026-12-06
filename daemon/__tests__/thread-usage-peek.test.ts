@@ -31,11 +31,11 @@ const msg = { id: 'm1', channelId: 'ptn-thread', isThread: true, content: 'x' } 
 test('usage in a thread: description, context, message count, duration, connection', async () => {
   await handleUsageIntercept(msg)
   expect(reacted).toEqual(['📈'])
-  expect(sent[0]).toMatch(/`ptn` — my topic\n {4}◦ 33% · 5 msgs · \S+ · (dis)?connected$/)
+  expect(sent[0]).toMatch(/`ptn` — my topic\n {4}◦ 33% · 📨 5 · 📤 unknown · \S+ · (dis)?connected$/)
 })
 
 test('peek in a thread: header with model, context, message count, duration', async () => {
   await handlePeekIntercept(msg)
   expect(reacted).toEqual(['📸'])
-  expect(sent[0]).toMatch(/^📸 \*\*ptn\*\* · `claude-test` · 33% · 5 msgs · \S+/)
+  expect(sent[0]).toMatch(/^📸 \*\*ptn\*\* · `claude-test` · 33% · 📨 5 · 📤 unknown · \S+/)
 })

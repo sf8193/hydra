@@ -1,0 +1,103 @@
+// What a session's message counts say, and the one place that adds to them.
+//
+// `messageCount` (on the record and on each thread-history entry) is every message the session received, whatever its path: the
+// count is made where a delivery is handed to the session's engine (`countDelivery`, called by `deliverToAdapter`) and where the
+// typed-input paste hands one over (app/typed-delivery.ts), the two ways a message reaches a session once it runs (a spawn prompt is counted when the record is made, `launchCounts`). `messageTally` is the rest:
+// what the session sent, and the part of both that was exchanged with its owner (the parent session, `isParentOf`).
+// A record made before the tally has no `messageTally`: its count is received and nothing else, and it is shown as that.
+// The words every surface shows come from `formatMessageCounts`, so none can drift.
+
+import { isParentOf, parentSessionOf, registry, threadRegistry, type SessionInfo } from './registry.js'
+import type { Notification } from '../engines/engine-adapter.js'
+
+export type MessageTally = {
+  /** Whether the session had an owner when it started: the split is told only for a session that could have one. */
+  owned: boolean
+  /** Of the received, the messages its owner sent it (the spawn prompt included). */
+  fromOwner: number
+  /** Replies into chat, and messages sent to another session (`send_to_thread`, `hydra deliver` from a session). */
+  sent: number
+  /** Of the sent, the ones that went to its owner. */
+  toOwner: number
+  /** Of the sent, the replies into chat: what it said to people. */
+  toPeople: number
+}
+
+export const newTally = (owned: boolean): MessageTally => ({ owned, fromOwner: 0, sent: 0, toOwner: 0, toPeople: 0 })
+
+type Counted = Pick<SessionInfo, 'messageCount' | 'messageTally'>
+
+/**
+ * The counts a session starts with. Its spawn prompt is its first message, and its owner's when its owner session asked for it (`owesReport`:
+ * spawn_session, a fork from a session); a person's `fork` gives the source authority but the prompt is the person's. A handoff or a recovery
+ * starts with hydra's own prompt, which is no one's message.
+ */
+export function launchCounts(parentId: string | null | undefined, originType: SessionInfo['originType'], askedByOwner: boolean): Pick<SessionInfo, 'messageCount' | 'messageTally'> {
+  const owned = !!parentId
+  const asked = originType === 'spawn' || originType === 'fork'
+  return { messageCount: asked ? 1 : 0, messageTally: { ...newTally(owned), fromOwner: asked && owned && askedByOwner ? 1 : 0 } }
+}
+
+/** `to` took a message, from `from` when another session sent it. */
+export function noteReceived(to: SessionInfo, from?: SessionInfo): void {
+  to.messageCount = (to.messageCount ?? 0) + 1
+  if (to.messageTally && from && isParentOf(from, to)) to.messageTally.fromOwner++
+  const thread = threadRegistry.get(to.threadId)
+  if (thread) thread.totalMessages++
+  registry.debouncedPersist()
+}
+
+/** `from` sent a message, to `to` when it went to another session. A record from before the tally counts no sends. */
+export function noteSent(from: SessionInfo | undefined, to?: SessionInfo): void {
+  if (!from?.messageTally) return
+  from.messageTally.sent++
+  if (to && isParentOf(to, from)) from.messageTally.toOwner++
+  registry.debouncedPersist()
+}
+
+/** A reply into chat: a send, one to people, and to the owner when it went into the owner's own thread (a Slack conversation never is). */
+export function noteReply(from: SessionInfo | undefined, chatId: string): void {
+  if (!from) return
+  if (from.messageTally) from.messageTally.toPeople++
+  const owner = parentSessionOf(from)
+  noteSent(from, owner && owner.threadId === chatId && chatId !== from.threadId ? owner : undefined)
+}
+
+/**
+ * A notice hydra wrote to the session (a nudge, a handoff request, a resume notice, a connector's word about a binding). Hydra's own senders
+ * mark one `user_id: 'system'` in the meta, and the ones that deliver through `hydra deliver`'s path (no such meta) open the text with `[system]`
+ * or `[hydra]`. The relay of a worker's last message to its spawner (`[last message from …, relayed by hydra`) is the worker's words, so it counts.
+ */
+const isSystemNotice = (msg: Notification): boolean =>
+  msg.meta?.user_id === 'system' || (typeof msg.content === 'string' && /^\[(system|hydra)\]/.test(msg.content))
+
+/**
+ * One notification the session's engine accepted. `again`: the same message handed over a second time (a login outage's redelivery),
+ * never a second message. A notice from hydra is no message. `sender` is the session that sent it, when one did.
+ */
+export function countDelivery(msg: Notification, to: SessionInfo): void {
+  if (typeof msg.content !== 'string' || !msg.content) return
+  // A protocol turn hands a session's words on in a notice of hydra's: the receiver's message, its sender's send already counted where it posted.
+  if (msg.heardFrom !== undefined && msg.again !== true) { noteReceived(to, registry.get(String(msg.heardFrom))); return }
+  if (msg.again === true || isSystemNotice(msg)) return
+  const from = typeof msg.sender === 'string' ? registry.get(msg.sender) : undefined
+  noteReceived(to, from)
+  if (from) noteSent(from, to)
+}
+
+/** How a surface reads the line: `viewer: 'owner'` where the owner is the reader ("from me"), else `owner` names who the owner is; `ctx` where the surface prints no context of its own. */
+export type CountsView = { viewer?: 'owner'; owner?: string; ctx?: string }
+
+/** The counts as every surface says them. */
+export function formatMessageCounts(c: Counted, v: CountsView = {}): string {
+  const received = c.messageCount ?? 0
+  const t = c.messageTally
+  const ctx = v.ctx === undefined ? '' : ` · ctx ${v.ctx}`
+  if (!t) return `📨 ${received} · 📤 unknown${ctx}`
+  const who = v.viewer === 'owner' ? 'me' : v.owner ?? 'owner'
+  const part = (n: number, what: string): string => (t.owned ? ` (${what} ${who} ${n})` : '')
+  return `📨 ${received}${part(t.fromOwner, 'from')} · 📤 ${t.sent}${part(t.toOwner, 'to')} · 💬 ${t.toPeople} · ${received + t.sent} total${ctx}`
+}
+
+/** A live session's counts, with its owner named for a reader who is not the owner. */
+export const countsOf = (info: SessionInfo, v: Omit<CountsView, 'owner'> = {}): string => formatMessageCounts(info, { ...v, owner: parentSessionOf(info)?.tmuxName })

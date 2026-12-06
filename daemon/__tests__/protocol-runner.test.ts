@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, afterEach, jest } from 'bun:test'
+import { describe, test, expect, beforeEach, afterEach, jest, spyOn } from 'bun:test'
 import { engines } from '../../sessions/engine-instances.js'
 import { protocol } from '../../protocols/dsl.js'
 import { onRunReply, onRunAdvance, onRunDisconnect, onRunReconnect, onRunExtend, startProtocolRun, __test } from '../../app/protocol-runner.js'
@@ -123,6 +123,16 @@ describe('protocol runner — advance routing', () => {
     const rejected = createTestRun({ protocol: capProto, phase: 'judging', currentRound: 3, rounds: 3 })
     await onRunAdvance('test-critic', 'Still broken.', 'reject')
     expect(rejected.phase).toBe('failed')
+  })
+
+  test('the turn handed to the next actor names the session that advanced, so its receipt is counted as from it', async () => {
+    createTestRun({ phase: 'owner_turn' })
+    const sent = spyOn(transport, 'sendOrQueue')
+    try {
+      await onRunAdvance('test-owner', 'No it is not.')
+      const toCritic = sent.mock.calls.find(([id]) => id === 'test-critic')
+      expect(toCritic?.[1]).toMatchObject({ heardFrom: 'test-owner' })
+    } finally { sent.mockRestore() }
   })
 
   test('advance without verdict on owner_turn transitions to critic_turn', async () => {

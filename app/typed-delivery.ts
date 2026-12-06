@@ -27,6 +27,7 @@ import { replyContextLine } from '../shared/reply-context.js'
 import { engineProfile } from '../shared/engines/index.js'
 import { gatewayProfile } from '../shared/gateways/index.js'
 import type { ChatPlatform } from '../config/types.js'
+import { countDelivery } from '../sessions/message-tally.js'
 
 // ---------------------------------------------------------------------------
 // The rule: one place that knows when each path applies
@@ -75,10 +76,15 @@ export function typedDeliveryText(content: string, meta: Record<string, string>,
   return tag + content + files
 }
 
-/** Types the message into the session's pane. False: the pane is unsafe or tmux failed; use the channel. */
+/**
+ * Types the message into the session's pane. False: the pane is unsafe or tmux failed; use the channel.
+ * A typed message is counted here, the way the channel counts one in `deliverToAdapter`: it reaches the session by one of the two, never both.
+ */
 export async function tryTypedDelivery(info: SessionInfo, content: string, meta: Record<string, string>): Promise<boolean> {
   try {
-    return await pasteTypedInput(info, typedDeliveryText(content, meta))
+    const typed = await pasteTypedInput(info, typedDeliveryText(content, meta))
+    if (typed) countDelivery({ type: 'notification', content, meta }, info)
+    return typed
   } catch (err) {
     process.stderr.write(`daemon: typed delivery to ${info.tmuxName} failed, using channel: ${err}\n`)
     return false

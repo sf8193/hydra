@@ -6,6 +6,7 @@ import { occupancy } from '../../sessions/session-reachability.js'
 import { RESTRICTED_PREAMBLE, startVerifying } from '../restricted.js'
 import { PolicyRefusal } from '../../shared/launch-policy.js'
 import { markDead, registry, threadRegistry } from '../../sessions/registry.js'
+import { launchCounts } from '../../sessions/message-tally.js'
 import { isSpecialistName, listSpecialists } from '../../sessions/specialists.js'
 import { notifyParentOfEnd } from '../parent-notice.js'
 import type { SessionMetadata, SpawnOpts, SpawnResult } from '../../sessions/registry.js'
@@ -217,6 +218,7 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
       sessionTokenHash: issued.hash,
       bridgeToken: true,
       parentId: carry.parentId ?? null,
+      ...launchCounts(carry.parentId, originType, !!opts?.owesReport),
       ephemeral: opts?.ephemeral,
       ...(opts?.ephemeral && opts.idleTtlMs ? { idleTtlMs: opts.idleTtlMs } : {}),
       forceWorktreeCleanup: opts?.forceWorktreeCleanup,

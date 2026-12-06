@@ -363,7 +363,7 @@ describe('session-lifecycle.ts', () => {
       const parent = mk('par-x'); const child = mk(k.name, { ...born(k), originType: 'fork', originFrom: 'par-x', parentId: parent.sessionId })
       try {
         await killSession(child, 'session ended')
-        expect(sent).toContainEqual({ to: parent.threadId, text: `${k.prism} \`${k.name}\` died — _session ended_ (4 msgs)` })
+        expect(sent).toContainEqual({ to: parent.threadId, text: `${k.prism} \`${k.name}\` died — _session ended_ (📨 4 · 📤 unknown · ctx ?)` })
       } finally { rm(parent); rm(child) }
     }
   })

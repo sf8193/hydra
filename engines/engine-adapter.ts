@@ -71,12 +71,16 @@ export type Notification = Record<string, unknown> & {
   handoff?: boolean      // a protocol handoff: Codex queues it for the next turn
   lowPriority?: boolean  // may wait for a carrier: Codex buffers it for piggyback unless deadAt
   optional?: boolean     // droppable: Codex rejects it
+  // For the message tally (sessions/message-tally.ts), never sent on: the session that sent the message, and a second handing-over of one already counted.
+  sender?: string        // that session's id
+  again?: boolean
+  heardFrom?: string     // a turn handed on in hydra's envelope: that session's words, whose send was counted where it posted
 }
 
 /** The message minus the adapter-only intents — what goes on a bridge. Never mutates msg. */
 export function withoutIntents<T extends Record<string, unknown>>(msg: T): T {
-  if (!('handoff' in msg || 'lowPriority' in msg || 'optional' in msg)) return msg
-  const { handoff: _h, lowPriority: _l, optional: _o, ...wire } = msg
+  if (!('handoff' in msg || 'lowPriority' in msg || 'optional' in msg || 'sender' in msg || 'again' in msg || 'heardFrom' in msg)) return msg
+  const { handoff: _h, lowPriority: _l, optional: _o, sender: _s, again: _a, heardFrom: _f, ...wire } = msg
   return wire as T
 }
 
