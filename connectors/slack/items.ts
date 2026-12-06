@@ -1,6 +1,6 @@
 // One accepted Slack message as an `Item`, and how a batch of them is rendered and packed for delivery to a session.
 import { randomBytes } from 'crypto'
-import { attr, fence, oneLine, quoteBody, UNTRUSTED_TEXT_MAX_CHARS } from '../../shared/untrusted-text.js'
+import { attr, clean, fence, oneLine, quoteBody, UNTRUSTED_TEXT_MAX_CHARS } from '../../shared/untrusted-text.js'
 import { archiveUrl, conversationId, TOP_LEVEL } from '../../shared/slack-conversation.js'
 import { isDm } from './places.js'
 import type { ConversationEntry, FileRef, SlackFile } from './conversation-types.js'
@@ -18,12 +18,31 @@ export type SenderStanding = 'operator' | 'approved' | 'other'
 export type Item = {
   ts: string; user?: string; name?: string; person?: string; roles?: string[]; operator?: boolean
   kind: 'mention' | 'follow-up' | 'dm' | 'reaction'; text: string; files?: SlackFile[]; saved?: FileRef[]
+  /** The `[voice transcript]` block for the item's audio, kept apart from the typed `text` so it has its own cap (`SPOKEN_MAX_BYTES`) and note. */
+  spoken?: string
+  /** The part of `spoken` the guard judged for the conversation's own specialist, when `spoken` holds more: what a delivery that falls back to that specialist carries. */
+  spokenCleared?: string
+  /** Where the guard first sent it (a resolved target), when it redirected: the same answer to the second look at the transcript is not a new decision. */
+  guardedTo?: string
   tagged?: boolean; from?: SenderStanding
   /** How routing took it, kept for the event written when its delivery settles: `via` is what chose the place, `tagged` whether the text tags the bot. */
   routed?: { via: string; tagged: boolean }
 }
 
 export const ITEM_TEXT_MAX_CHARS = UNTRUSTED_TEXT_MAX_CHARS
+/**
+ * The most bytes of transcript one message carries (about three minutes of English): bytes, not characters, because a delivery is bounded in bytes and a
+ * transcript can be in any script. It is not a guarantee that the message fits: typed text (`ITEM_TEXT_MAX_CHARS`) in a 3- or 4-byte script with files can leave
+ * less room, and then `deliverGroup` sends the batch again without its transcripts rather than lose the message.
+ */
+export const SPOKEN_MAX_BYTES = 3000
+const audioIsListed = (cut: number): string => ` […transcript cut; ${cut} more characters; the audio file is listed below]`
+/** `quoteBody` cuts by characters: this finds the character count that fits `SPOKEN_MAX_BYTES`. */
+function spokenChars(text: string): number {
+  let bytes = 0, n = 0
+  for (const ch of Array.from(clean(text))) { bytes += Buffer.byteLength(ch); if (bytes > SPOKEN_MAX_BYTES) break; n++ }
+  return n
+}
 export const BATCH_MAX_BYTES = 8000
 
 /**
@@ -42,7 +61,7 @@ export function renderItem(i: Item): string {
   ]
   // File names are the sender's words too: one line each, cleaned, and never at the start of a line where they could pose as an item.
   const files = (i.saved ?? []).map(f => `  file: ${oneLine(f.name, 120) || '(unnamed)'}${f.size !== undefined ? ` (${formatBytes(f.size)})` : ''}${f.path ? ` → ${f.path}` : `: ${f.note}`}`)
-  return [`[${i.kind} ts=${attr(i.ts)} ${who.join(' ')}]`, quoteBody(i.text), ...files].join('\n')
+  return [`[${i.kind} ts=${attr(i.ts)} ${who.join(' ')}]`, quoteBody(i.text), ...(i.spoken ? [quoteBody(i.spoken, spokenChars(i.spoken), audioIsListed)] : []), ...files].join('\n')
 }
 
 const formatBytes = (n: number): string => n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`

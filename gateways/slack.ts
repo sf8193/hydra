@@ -8,6 +8,7 @@
 import { App, webApi, type types } from '@slack/bolt'
 import { readFileSync, writeFileSync } from 'fs'
 import { discardInboxFiles, writeInboxFile } from '../infra/confined-inbox.js'
+import { platformTranscriptText } from '../infra/transcription.js'
 import { customEmojiId } from '../shared/slack-lines.js'
 import type { InboxLimits } from '../config/write-confinement.js'
 import { SocketSupervisor, type SocketEmitter } from '../infra/socket-supervisor.js'
@@ -663,11 +664,13 @@ export class SlackGateway implements ChatGateway {
 
         const path = writeInboxFile(inboxDir, file.name || `${file.id}`, buf, limits)
 
+        const platformTranscript = platformTranscriptText(file.transcription)
         results.push({
           path,
           name: (file.name ?? file.id ?? 'unknown').replace(/[\[\]\r\n;]/g, '_'),
           contentType: file.mimetype ?? 'unknown',
           sizeKB: (size / 1024).toFixed(0),
+          ...(platformTranscript && { platformTranscript }),
         })
       }
     } catch (err) {

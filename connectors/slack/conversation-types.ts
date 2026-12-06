@@ -14,7 +14,9 @@ export const BOUND_BY = ['tool', 'home', 'cli', 'router'] as const
 export type BoundBy = typeof BOUND_BY[number]
 
 /** An attachment as an event carries it. */
-export type SlackFile = { id: string; name: string; size?: number; url?: string }
+export type SlackFile = { id: string; name: string; size?: number; url?: string; mimetype?: string
+  /** Slack's own whole transcript of an audio clip, when it had one by the time the event was read (`platformTranscriptText`). */
+  transcript?: string }
 /** An attachment as the session reads it: where it was saved, or why it was not. */
 export type FileRef = { name: string; size?: number; path?: string; note?: string }
 

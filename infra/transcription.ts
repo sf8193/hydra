@@ -40,7 +40,7 @@ export const AUDIO_EXTENSIONS = new Set([
 // attachment arrives. If no sidecar is running, transcribeFile's fetch fails
 // fast (connection refused) and is skipped — so auto-on is safe even when
 // dictation isn't set up. Set HYDRA_TRANSCRIBE_ENABLED=0 (or false/no/off) to
-// opt out entirely and skip the probe.
+// opt out entirely: no probe, and a platform's own transcript is not used either.
 export function transcriptionEnabled(): boolean {
   const v = process.env.HYDRA_TRANSCRIBE_ENABLED
   if (v === undefined || v.trim() === '') return true
@@ -84,6 +84,17 @@ export function isAudioFile(file: { contentType?: string | null; name?: string |
   const dot = name.lastIndexOf('.')
   if (dot === -1) return false
   return AUDIO_EXTENSIONS.has(name.slice(dot + 1))
+}
+
+/**
+ * A platform's own transcript of a clip, as its API reports one (Slack's `file.transcription`). Only a finished, whole one counts:
+ * `status` `complete`, a preview that says it is not cut short (`has_more` false), and text. The API has no field for the full text of
+ * a longer clip, so a cut-short preview is no transcript. Anything else (still `processing`, `none`, empty) is undefined: the caller falls
+ * to the sidecar, and never waits for the platform.
+ */
+export function platformTranscriptText(t: { status?: string; preview?: { content?: string; has_more?: boolean } } | null | undefined): string | undefined {
+  if (t?.status !== 'complete' || t.preview?.has_more !== false) return undefined
+  return t.preview.content?.trim() || undefined
 }
 
 /**
@@ -157,21 +168,29 @@ export async function transcribeFile(path: string, contentType?: string | null):
   }
 }
 
+/** An audio file to transcribe: `path` is absent when the file was never saved, which only the platform's own transcript can serve. */
+export type AudioInput = Omit<DownloadedFile, 'path' | 'sizeKB'> & Partial<Pick<DownloadedFile, 'path' | 'sizeKB'>>
+
+/**
+ * The one per-file step, for every path that delivers audio: the platform's own transcript when it gave a whole one
+ * (`platformTranscript`), otherwise the sidecar on the saved file, otherwise none (the attachment passes through). It never waits on the platform.
+ * The opt-out and the audio test are `transcribeDownloads`' (the entry both paths use); call this only through it.
+ */
+export async function transcribeDownload(f: AudioInput): Promise<Transcript | null> {
+  const text = f.platformTranscript || (f.path ? await transcribeFile(f.path, f.contentType) : null)
+  return text ? { name: f.name, text } : null
+}
+
 /**
  * Transcribe every audio file among the downloaded attachments. Non-audio files
  * are ignored. Failures are skipped (logged), never thrown — a flaky sidecar
  * must not block message delivery. Audio files run concurrently.
  */
-export async function transcribeDownloads(files: DownloadedFile[]): Promise<Transcript[]> {
+export async function transcribeDownloads(files: AudioInput[]): Promise<Transcript[]> {
   if (!transcriptionEnabled()) return []
   const audio = files.filter(isAudioFile)
   if (audio.length === 0) return []
 
-  const results = await Promise.all(
-    audio.map(async (f): Promise<Transcript | null> => {
-      const text = await transcribeFile(f.path, f.contentType)
-      return text ? { name: f.name, text } : null
-    }),
-  )
+  const results = await Promise.all(audio.map(transcribeDownload))
   return results.filter((t): t is Transcript => t !== null)
 }

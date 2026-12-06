@@ -4,6 +4,7 @@ import { cmpTs } from './entries.js'
 import { openedByBind, type CatchUpConversations } from './watch.js'
 import { routedChannels, hearsDms, addressOf, NOT_A_MEMBER, OPERATOR_TOKEN_REFUSED, tagRe } from './places.js'
 import { TOP_LEVEL } from '../../shared/slack-conversation.js'
+import { platformTranscriptText } from '../../infra/transcription.js'
 import { type SlackFile, type SlackMessageEvent, type ConversationConfig } from './conversation-types.js'
 
 /** Slack's clock and ours differ a little: a thread is read from this long before its bind, so a reply just after it is not passed over. */
@@ -43,7 +44,7 @@ export type RawMessage = {
   subtype?: string
   text?: string
   reply_count?: number
-  files?: { id?: string; name?: string; size?: number; url_private_download?: string }[]
+  files?: { id?: string; name?: string; size?: number; mimetype?: string; url_private_download?: string; transcription?: { status?: string; preview?: { content?: string; has_more?: boolean } } }[]
   /** An app's message metadata (read with include_all_metadata): a keyed post's `hydra_idem` (post-once.ts). */
   metadata?: { event_type?: string; event_payload?: Record<string, unknown> }
   /** The message's blocks: a held post's carries its key in a `block_id` (held.ts). */
@@ -98,9 +99,11 @@ export function toEvent(channel: string, m: RawMessage): SlackMessageEvent | nul
 }
 
 // Every attachment is carried, even one Slack gives no download link for (external, hidden, deleted): it is listed with why.
-const files = (m: RawMessage): SlackFile[] => (m.files ?? []).flatMap(f => f.id || f.name
-  ? [{ id: f.id || f.name!, name: f.name || f.id!, ...(f.url_private_download && { url: f.url_private_download }), ...(typeof f.size === 'number' && { size: f.size }) }]
-  : [])
+const files = (m: RawMessage): SlackFile[] => (m.files ?? []).flatMap(f => {
+  if (!f.id && !f.name) return []
+  const transcript = platformTranscriptText(f.transcription)
+  return [{ id: f.id || f.name!, name: f.name || f.id!, ...(f.url_private_download && { url: f.url_private_download }), ...(typeof f.size === 'number' && { size: f.size }), ...(f.mimetype && { mimetype: f.mimetype }), ...(transcript && { transcript }) }]
+})
 
 /** The ts just before this one: `history`'s `oldest` is exclusive, and an owed DM message is wanted itself. */
 function justBefore(ts: string): string {

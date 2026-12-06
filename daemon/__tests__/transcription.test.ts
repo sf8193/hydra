@@ -3,7 +3,7 @@ import { writeFileSync, mkdtempSync, symlinkSync, linkSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { KEPT_EXTENSIONS } from '../../infra/confined-inbox.js'
-import { AUDIO_EXTENSIONS, isAudioFile, mergeTranscripts, transcriptionEnabled, transcribeDownloads } from '../../infra/transcription.js'
+import { AUDIO_EXTENSIONS, isAudioFile, mergeTranscripts, platformTranscriptText, transcriptionEnabled, transcribeDownload, transcribeDownloads } from '../../infra/transcription.js'
 
 describe('isAudioFile', () => {
   test('detects audio by MIME type', () => {
@@ -201,5 +201,71 @@ describe('transcribeDownloads on a file a specialist can also write', () => {
 describe('audio extensions in a write-confined specialist\'s inbox', () => {
   test('every extension the sidecar takes is kept by the inbox\'s name rule (a voice note must not arrive as .dat)', () => {
     for (const ext of AUDIO_EXTENSIONS) expect(KEPT_EXTENSIONS.has(ext)).toBe(true)
+  })
+})
+
+describe('platformTranscriptText: a platform transcript counts only when it is finished and whole', () => {
+  const t = (status: string | undefined, content: string | undefined, has_more: boolean | undefined) => ({ status, preview: { content, has_more } })
+
+  test('complete, not cut short, with text: the text, trimmed', () => {
+    expect(platformTranscriptText(t('complete', '  hello there ', false))).toBe('hello there')
+  })
+
+  test('every other status is none: the caller goes to the sidecar rather than wait', () => {
+    for (const status of ['processing', 'none', 'failed', 'unknown', undefined]) expect(platformTranscriptText(t(status, 'hello', false))).toBeUndefined()
+  })
+
+  test('a preview that says more follows (or does not say it is whole) is not the transcript', () => {
+    expect(platformTranscriptText(t('complete', 'hel', true))).toBeUndefined()
+    expect(platformTranscriptText(t('complete', 'hel', undefined))).toBeUndefined()
+  })
+
+  test('empty or blank text, no preview, no transcription: none', () => {
+    expect(platformTranscriptText(t('complete', '', false))).toBeUndefined()
+    expect(platformTranscriptText(t('complete', '   ', false))).toBeUndefined()
+    expect(platformTranscriptText(t('complete', undefined, false))).toBeUndefined()
+    expect(platformTranscriptText({ status: 'complete' })).toBeUndefined()
+    expect(platformTranscriptText(undefined)).toBeUndefined()
+    expect(platformTranscriptText(null)).toBeUndefined()
+  })
+})
+
+describe('transcribeDownload: the platform first, then the sidecar, then none', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hydra-transcribe-step-'))
+  const audioPath = join(dir, 'clip.m4a')
+  writeFileSync(audioPath, 'fake-audio')
+  const clip = { path: audioPath, name: 'clip.m4a', contentType: 'audio/mp4' }
+  const realFetch = globalThis.fetch
+  beforeEach(saveEnv)
+  afterEach(() => { restoreEnv(); globalThis.fetch = realFetch })
+
+  test("the platform's transcript is used and the sidecar is not called", async () => {
+    process.env.HYDRA_TRANSCRIBE_ENABLED = '1'
+    let calls = 0
+    globalThis.fetch = (async () => { calls++; throw new Error('should not be called') }) as any
+    expect(await transcribeDownload({ ...clip, platformTranscript: 'from the platform' })).toEqual({ name: 'clip.m4a', text: 'from the platform' })
+    expect(calls).toBe(0)
+  })
+
+  test('without one, the sidecar is used', async () => {
+    process.env.HYDRA_TRANSCRIBE_ENABLED = '1'
+    globalThis.fetch = (async () => new Response(JSON.stringify({ text: 'from the sidecar' }), { status: 200 })) as any
+    expect(await transcribeDownload(clip)).toEqual({ name: 'clip.m4a', text: 'from the sidecar' })
+  })
+
+  test('with neither, none', async () => {
+    process.env.HYDRA_TRANSCRIBE_ENABLED = '1'
+    globalThis.fetch = (async () => { throw new Error('connection refused') }) as any
+    expect(await transcribeDownload(clip)).toBeNull()
+  })
+
+  test('transcribeDownloads uses the platform transcript of a file whose bytes are not there at all', async () => {
+    process.env.HYDRA_TRANSCRIBE_ENABLED = '1'
+    expect(await transcribeDownloads([{ name: clip.name, contentType: clip.contentType, platformTranscript: 'no bytes needed' }])).toEqual([{ name: 'clip.m4a', text: 'no bytes needed' }])
+  })
+
+  test('a platform transcript on a file that is not audio is ignored', async () => {
+    process.env.HYDRA_TRANSCRIBE_ENABLED = '1'
+    expect(await transcribeDownloads([{ ...clip, contentType: 'image/png', name: 'a.png', platformTranscript: 'x' }])).toEqual([])
   })
 })
