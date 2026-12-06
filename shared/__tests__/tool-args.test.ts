@@ -18,6 +18,7 @@ describe('parseToolCall', () => {
       list_sessions: { include_ended: true, ended_within_days: 7 },
       send_to_thread: { target: 'cedar', type: 'progress', text: 'ok', files: ['/a'], visibility: 'public', summary: 's', chat_id: 'slack:C1:1.0' },
       peek_session: { name: 'cedar', lines: 100 },
+      review_session: { name: 'cedar', rounds: 5, topic: 'the hedge path', model: 'opus', modifiers: ['subagent'] },
       kill_session: { session_id: 's1', thread_id: 't1', destroy: true },
       set_description: { session_id: 's1', description: 'desc' },
       handoff: { path: '/tmp/h.md' },

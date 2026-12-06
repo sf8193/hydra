@@ -123,6 +123,7 @@ export function buildSessionInstructions(opts: SessionInstructionsOptions): stri
     const inspectKill: string[] = []
     if (tools.has('list_sessions')) inspectKill.push('list_sessions to check active sessions')
     if (tools.has('kill_session')) inspectKill.push('kill_session to terminate them')
+    if (tools.has('review_session')) inspectKill.push('review_session to start a hydra review of a child\'s work')
     if (inspectKill.length > 0) {
       mgmtParts.push(`Use ${joinList(inspectKill)}.`)
     }

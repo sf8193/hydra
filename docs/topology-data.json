@@ -591,6 +591,10 @@
       "app_usage-alerts"
     ],
     [
+      "app_bridge-dispatch",
+      "app_commands_review"
+    ],
+    [
       "app_bridge-server",
       "infra_config"
     ],

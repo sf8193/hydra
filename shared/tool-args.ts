@@ -93,6 +93,13 @@ export type ToolArgsMap = {
     name?: string
     lines?: number
   }
+  review_session: {
+    name?: string
+    rounds?: number
+    topic?: string
+    model?: string
+    modifiers?: string[]
+  }
   kill_session: {
     session_id?: string
     thread_id?: string
@@ -260,6 +267,13 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
   peek_session: {
     name: 'string',
     lines: 'number',
+  },
+  review_session: {
+    name: 'string',
+    rounds: 'number',
+    topic: 'string',
+    model: 'string',
+    modifiers: 'string[]',
   },
   kill_session: {
     session_id: 'string',

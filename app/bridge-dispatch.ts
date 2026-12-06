@@ -37,7 +37,7 @@ import { extractArtifactLinks, mergeArtifacts, sanitizeArtifacts, cachePrTitle }
 import { SEND_TYPES, type SendType } from '../shared/tool-definitions.js'
 import { currentArgNames, parseToolCall } from '../shared/tool-args.js'
 import { onRunExtend } from './protocol-runner.js'
-import { ASK_PREDECESSOR_TIMEOUT_MS, normalizeReviewRounds, boundReport, engineOfModel, modelRefusal } from '../shared/constants.js'
+import { ASK_PREDECESSOR_TIMEOUT_MS, DEFAULT_REVIEW_ROUNDS, normalizeReviewRounds, boundReport, engineOfModel, modelRefusal } from '../shared/constants.js'
 import { ENGINE_PROFILES, type EngineName } from '../shared/engines/index.js'
 import { isRestrictedSession, isToolAllowed, isWriteConfinedSession, predecessorAsker, refusalText } from '../sessions/tool-surface.js'
 import { deliveryRefusal } from './restricted.js'
@@ -46,6 +46,7 @@ import { parseRateLimits, reportUsage } from './usage-alerts.js'
 import { markYourTurn } from '../infra/home-status.js'
 import { noteHeard } from './recover-idle.js'
 import { assertPostable } from './postable.js'
+import { startReview } from './commands/review.js'
 import { pinOrUnpin } from './pin-message.js'
 
 const SEND_RETRY_ATTEMPTS = 3
@@ -897,6 +898,26 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           ? `sent to ${target} (id: ${sentIds[0]})${redirectNote}${lateNote}`
           : `sent ${sentIds.length} parts to ${target} (ids: ${sentIds.join(', ')})${redirectNote}${lateNote}`
         return { content: [{ type: 'text', text: result }], sentIds }
+      }
+
+      case 'review_session': {
+        const name = call.args.name?.trim()
+        if (!name) throw new Error('name is required')
+        const found = [...registry.values()].find(s => s.tmuxName === name)
+        if (!found) throw new Error(`no session named "${name}"`)
+
+        if (callerSessionId && callerSessionId !== 'main') {
+          const caller = registry.get(callerSessionId)
+          if (caller && !isParentOf(caller, found)) {
+            throw new Error(`review denied — "${name}" is not a child of your session`)
+          }
+        }
+
+        const refusal = await startReview(found.sessionId, {
+          rounds: call.args.rounds ?? DEFAULT_REVIEW_ROUNDS, topic: call.args.topic, model: call.args.model, modifierNames: call.args.modifiers,
+        })
+        if (refusal) throw new Error(refusal)
+        return { content: [{ type: 'text', text: `review started in ${name}'s thread` }] }
       }
 
       case 'peek_session': {

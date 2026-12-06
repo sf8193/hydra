@@ -9,41 +9,27 @@ import { normalizeReviewRounds } from '../../shared/constants.js'
 import type { ProviderId } from '../../engines/engine-adapter.js'
 import reviewProto from '../../protocols/review.js'
 
-export async function handleReviewIntercept(msg: InboundMessage, rounds: number, topic?: string, model?: string, modifierNames?: string[], engine?: ProviderId): Promise<void> {
-  void gateway.react(msg.channelId, msg.id, '⚔️').catch(() => {})
+export type ReviewRequest = { rounds: number; topic?: string; model?: string; modifierNames?: string[]; engine?: ProviderId }
 
-  const resolvedThreadId = registry.resolveThreadId(msg)
-  const sessionId = registry.getByThread(resolvedThreadId)
-
-  if (!sessionId) {
-    await safeSend(msg.channelId, `No session owns this thread. Use \`review\` in a session thread.`, { replyTo: msg.id })
-    return
-  }
-
+/** Starts a review in the session's thread. Returns the refusal text, or undefined once the run has started. */
+export async function startReview(sessionId: string, req: ReviewRequest): Promise<string | undefined> {
   const info = registry.get(sessionId)
-  if (!info) {
-    await safeSend(msg.channelId, `Session not found.`, { replyTo: msg.id })
-    return
-  }
+  if (!info) return `Session not found.`
 
   const threadId = info.threadId
   const occupied = isThreadOccupied(threadId)
-  if (occupied) {
-    await safeSend(msg.channelId, `A ${occupied} is already in progress in this thread.`, { replyTo: msg.id })
-    return
-  }
+  if (occupied) return `A ${occupied} is already in progress in this thread.`
 
-  const clampedRounds = normalizeReviewRounds(rounds)
+  const clampedRounds = normalizeReviewRounds(req.rounds)
 
   let resolvedMods: ReturnType<typeof resolveModifiers>['resolved'] | undefined
   // Flags (`+subagent`, `+no-fallback`) become run params rather than modifiers:
   // they steer the run, they don't add a lens. See partitionFlagModifiers.
   let flagParams: Record<string, true> = {}
-  if (modifierNames && modifierNames.length > 0) {
-    const { resolved, unknown } = resolveModifiers(modifierNames)
+  if (req.modifierNames && req.modifierNames.length > 0) {
+    const { resolved, unknown } = resolveModifiers(req.modifierNames)
     if (unknown.length > 0) {
-      await safeSend(msg.channelId, `Unknown modifier${unknown.length > 1 ? 's' : ''}: ${unknown.map(p => `\`+${p}\``).join(', ')}. Lenses are automatic. Force: ${listLensNames().map(n => `\`+${n}\``).join(' ')}. Opt out: \`+no-ponytail\` or \`+no-lenses\`.`, { replyTo: msg.id })
-      return
+      return `Unknown modifier${unknown.length > 1 ? 's' : ''}: ${unknown.map(p => `\`+${p}\``).join(', ')}. Lenses are automatic. Force: ${listLensNames().map(n => `\`+${n}\``).join(' ')}. Opt out: \`+no-ponytail\` or \`+no-lenses\`.`
     }
     const { params, rest } = partitionFlagModifiers(resolved)
     flagParams = params
@@ -55,32 +41,41 @@ export async function handleReviewIntercept(msg: InboundMessage, rounds: number,
   // the first and drop the second without saying so. Whichever the caller meant,
   // they should find out now rather than from the summary.
   if (flagParams.directSubagent && flagParams.noFallback) {
-    await safeSend(msg.channelId, `\`+subagent\` and \`+no-fallback\` contradict each other — \`+subagent\` skips the critic, so there is no death for \`+no-fallback\` to refuse. Pick one.`, { replyTo: msg.id })
-    return
+    return `\`+subagent\` and \`+no-fallback\` contradict each other — \`+subagent\` skips the critic, so there is no death for \`+no-fallback\` to refuse. Pick one.`
   }
 
   const forcedLensNames = (resolvedMods ?? []).map(mod => mod.name)
   if (flagParams.noAutoLenses && forcedLensNames.length > 0) {
-    await safeSend(msg.channelId, `\`+no-lenses\` contradicts explicitly requested lenses (${forcedLensNames.map(name => `\`+${name}\``).join(' ')}). Remove the positive lenses or use \`+no-ponytail\` to disable only the default Ponytail helper.`, { replyTo: msg.id })
-    return
+    return `\`+no-lenses\` contradicts explicitly requested lenses (${forcedLensNames.map(name => `\`+${name}\``).join(' ')}). Remove the positive lenses or use \`+no-ponytail\` to disable only the default Ponytail helper.`
   }
   if (flagParams.noPonytail && forcedLensNames.includes('ponytail')) {
-    await safeSend(msg.channelId, `\`+no-ponytail\` contradicts \`+ponytail\`. Pick one.`, { replyTo: msg.id })
-    return
+    return `\`+no-ponytail\` contradicts \`+ponytail\`. Pick one.`
   }
 
   try {
     await startProtocolRun(reviewProto, threadId, sessionId, {
-      rounds: clampedRounds, topic, model, engine,
+      rounds: clampedRounds, topic: req.topic, model: req.model, engine: req.engine,
       modifiers: resolvedMods,
       strike: true,
       autoReviewLenses: true,
       ...flagParams,
     })
   } catch (err) {
-    const errMsg = err instanceof Error ? err.message : String(err)
-    await safeSend(msg.channelId, `Review failed to start: ${errMsg}`, { replyTo: msg.id })
+    return `Review failed to start: ${err instanceof Error ? err.message : String(err)}`
   }
+}
+
+export async function handleReviewIntercept(msg: InboundMessage, rounds: number, topic?: string, model?: string, modifierNames?: string[], engine?: ProviderId): Promise<void> {
+  void gateway.react(msg.channelId, msg.id, '⚔️').catch(() => {})
+
+  const sessionId = registry.getByThread(registry.resolveThreadId(msg))
+  if (!sessionId) {
+    await safeSend(msg.channelId, `No session owns this thread. Use \`review\` in a session thread.`, { replyTo: msg.id })
+    return
+  }
+
+  const refusal = await startReview(sessionId, { rounds, topic, model, modifierNames, engine })
+  if (refusal) await safeSend(msg.channelId, refusal, { replyTo: msg.id })
 }
 
 export async function handleCancelReviewIntercept(msg: InboundMessage): Promise<void> {
