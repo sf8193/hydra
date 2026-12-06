@@ -17,7 +17,7 @@ import { emit } from '../infra/event-bus.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { listSpecialists } from '../sessions/specialists.js'
 import { ownsLineage } from '../sessions/lineage.js'
-import { occupancy } from '../sessions/session-reachability.js'
+import { occupancy, type ResolvedSessionId } from '../sessions/session-reachability.js'
 import { removeLaunchFiles } from '../infra/launch-files.js'
 
 export type DestroyOutcome =
@@ -189,4 +189,12 @@ export function callerRefusal(caller: SessionInfo | undefined, info: SessionInfo
   const sharer = [...registry.values()].find(s => s.sessionId !== info.sessionId && s.threadId === info.threadId)
   if (sharer) return `cannot destroy ${info.tmuxName} — its thread is also ${sharer.sessionId === caller.sessionId ? 'yours' : `${sharer.tmuxName}'s`}; nothing was killed. Kill it without destroy.`
   return undefined
+}
+
+export function staleIdRefusal(sessionId: string, resolved: ResolvedSessionId, caller: SessionInfo | undefined, verb: 'kill' | 'destroy'): string | undefined {
+  const { occupant, endedThread, endedParentId } = resolved
+  if (!endedThread) return undefined
+  if (!occupant) return `session ${sessionId} has ended and no session is running in its thread ${endedThread}`
+  if (verb === 'kill' && caller && endedParentId === caller.sessionId && isParentOf(caller, occupant)) return undefined
+  return `session ${sessionId} ended; its thread now runs ${occupant.tmuxName} (id ${occupant.sessionId})`
 }

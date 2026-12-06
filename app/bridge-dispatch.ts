@@ -4,7 +4,7 @@ import { gateway, STATE_DIR } from '../infra/config.js'
 import { isParentOf, parentSessionOf, registry, threadRegistry, type Predecessor, type SessionInfo, type ThreadSessionEntry } from '../sessions/registry.js'
 import { oweReport, reportSent } from './reply-guard.js'
 import { transport } from '../sessions/bridge-transport.js'
-import { callerRefusal, endedDestroyRefusal, destroyDeclinedText, destroyThreadById, killThenDestroy } from './destroy.js'
+import { callerRefusal, endedDestroyRefusal, destroyDeclinedText, destroyThreadById, killThenDestroy, staleIdRefusal } from './destroy.js'
 import { maxChunkLimit } from '../sessions/access.js'
 import { quietSend, shouldQuiet } from '../infra/quiet-send.js'
 import { bylineFor, bylineRoom, partyOf } from './party.js'
@@ -17,7 +17,7 @@ import { countsOf, noteReply, noteSent } from '../sessions/message-tally.js'
 import { READ_ONLY_DISALLOWED_TOOLS, claudeLaunchCwd, doSpawnSession, handOff, handoffNoteFate, killSession, predecessorOf, runPreHandoffHook, sessionDir, type PreHandoffVerdict } from './session-lifecycle.js'
 import { fallbackDescription, formatDuration, chunk, checkSendable, parseDuration, safeSend, withOutbound } from '../infra/util.js'
 import { tmuxHasSession } from '../infra/tmux.js'
-import { occupancy, resolveSendTarget } from '../sessions/session-reachability.js'
+import { occupancy, resolveSendTarget, resolveSessionId } from '../sessions/session-reachability.js'
 import { occupied, senderRefusal } from '../sessions/occupancy.js'
 import { endedSessions, endedWithinDays } from '../sessions/ended-sessions.js'
 import { formatContextPercent, type DeliveryResult } from '../engines/engine-adapter.js'
@@ -671,17 +671,17 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         const sessionId = call.args.session_id
         const threadId = call.args.thread_id
 
-        let targetId: string | undefined
-        if (sessionId) {
-          targetId = sessionId
-        } else if (threadId) {
-          targetId = registry.getByThread(threadId)
-        }
+        const byId = sessionId ? resolveSessionId(sessionId) : undefined
+        const caller = callerSessionId ? registry.get(callerSessionId) : undefined
+        const destroy = call.args.destroy === true
+        const staleRefusal = sessionId && byId ? staleIdRefusal(sessionId, byId, caller, destroy ? 'destroy' : 'kill') : undefined
+        if (staleRefusal) throw new Error(staleRefusal)
+        const targetId = byId ? byId.occupant?.sessionId : threadId ? registry.getByThread(threadId) : undefined
 
         if (!targetId || !registry.has(targetId)) {
           // A thread id with no live session in it, and destroy: with no session left, a destroy by thread id (`[threads] allow_destroy`).
           // Main, or the session that spawned the ended one (endedDestroyRefusal): the ended session's history names its spawner's thread.
-          if (!sessionId && threadId && call.args.destroy === true) {
+          if (!sessionId && threadId && destroy) {
             const refusal = endedDestroyRefusal(callerSessionId, threadId, threadRegistry.get(threadId)?.sessionHistory.at(-1)?.tmuxName ?? threadId)
             if (refusal) throw new Error(refusal)
             const out = await destroyThreadById(threadId, callerSessionId && callerSessionId !== 'main' ? (registry.get(callerSessionId)?.tmuxName ?? 'agent') : 'main')
@@ -692,12 +692,11 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         }
 
         const info = registry.get(targetId)!
-        const destroy = call.args.destroy === true
+        const killedText = `killed session ${targetId}${byId?.endedThread ? `, which had replaced ended session ${sessionId} in its thread` : ''}`
 
         // Non-main sessions can only kill (and destroy) sessions they spawned
         let reason = 'session ended'
         if (callerSessionId && callerSessionId !== 'main') {
-          const caller = registry.get(callerSessionId)
           // Distinct from a human's 'session ended' so the on-kill hook can tell them apart
           reason = `session ended by ${caller?.tmuxName ?? 'agent'}`
           const refusal = callerRefusal(caller, info, destroy ? 'destroy' : 'kill')
@@ -706,7 +705,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
 
         if (!destroy) {
           await killSession(info, reason, { ended: 'killed' })
-          return { content: [{ type: 'text', text: `killed session ${targetId}` }] }
+          return { content: [{ type: 'text', text: killedText }] }
         }
         const res = await killThenDestroy(info, reason, callerSessionId && callerSessionId !== 'main' ? (registry.get(callerSessionId)?.tmuxName ?? 'agent') : 'main')
         if (!res.out.ok) return { content: [{ type: 'text', text: destroyDeclinedText(info.tmuxName, res) }], ...(res.killed ? {} : { isError: true }) }
