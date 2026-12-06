@@ -172,27 +172,6 @@ export function authorityId(info: SessionInfo): string | null {
   return parentSessionOf(info)?.sessionId ?? null
 }
 
-/**
- * A handoff or recovery replaced oldId with newId: the same session, continuing. Its
- * children answer to the new record. Legacy children matched by name are upgraded.
- */
-export function repointChildren(old: Pick<SessionInfo, 'sessionId' | 'tmuxName' | 'createdAt'>, newId: string): number {
-  let n = 0
-  for (const s of registry.values()) {
-    if (s.sessionId === newId || s.sessionId === old.sessionId) continue
-    if (s.parentId === old.sessionId || (s.parentId === undefined && isParentOf(old, s))) {
-      s.parentId = newId
-      n++
-    }
-  }
-  if (n > 0) registry.persist()
-  // A killed child has no record, only its history entry: it follows the parent to the successor too.
-  let h = 0
-  for (const t of threadRegistry.values()) for (const e of t.sessionHistory) if (e.parentId === old.sessionId) { e.parentId = newId; h++ }
-  if (h > 0) threadRegistry.persist()
-  return n
-}
-
 export function ensureSessionType(info: SessionInfo): void {
   if (!info.sessionType) {
     info.sessionType = 'thread_owner'

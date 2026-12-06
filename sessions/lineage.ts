@@ -2,7 +2,7 @@
 // while the child lived (destroy it) its spawner keeps after the child ends. Two acts read it: destroying an ended thread
 // (destroy.ts endedDestroyRefusal) and spawning a new session into one (doSpawnSession).
 
-import { registry, threadRegistry } from './registry.js'
+import { isParentOf, registry, threadRegistry, type SessionInfo } from './registry.js'
 import { isProtocolParticipant } from './protocol-registry.js'
 
 /**
@@ -36,4 +36,25 @@ export function spawnIntoRefusal(askedBy: string | null, threadId: string, live:
     ? ' This caller runs in a hydra session but showed no valid session token, so it is treated as a session that spawned nothing.'
     : ''
   return `cannot spawn into thread ${threadId} — its session (${last}) has ended, and only the session that spawned it (or its handoff successor), the operator or main may start a new one there.${who} Nothing was started; spawn into a channel to get a new thread.`
+}
+
+/**
+ * A handoff or recovery replaced oldId with newId: the same session, continuing. Its
+ * children answer to the new record. Legacy children matched by name are upgraded.
+ */
+export function repointChildren(old: Pick<SessionInfo, 'sessionId' | 'tmuxName' | 'createdAt'>, newId: string): number {
+  let n = 0
+  for (const s of registry.values()) {
+    if (s.sessionId === newId || s.sessionId === old.sessionId) continue
+    if (s.parentId === old.sessionId || (s.parentId === undefined && isParentOf(old, s))) {
+      s.parentId = newId
+      n++
+    }
+  }
+  if (n > 0) registry.persist()
+  // A killed child has no record, only its history entry: it follows the parent to the successor too.
+  let h = 0
+  for (const t of threadRegistry.values()) for (const e of t.sessionHistory) if (e.parentId === old.sessionId) { e.parentId = newId; h++ }
+  if (h > 0) threadRegistry.persist()
+  return n
 }

@@ -7,7 +7,8 @@
 // work-key dedup, and the single-flight guard here.
 import { existsSync } from 'fs'
 import { gateway } from '../infra/config.js'
-import { markDead, registry, repointChildren, threadRegistry } from '../sessions/registry.js'
+import { markDead, registry, threadRegistry } from '../sessions/registry.js'
+import { repointChildren } from '../sessions/lineage.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
 import type { ThreadMetadata, ThreadSessionEntry, SessionConversation, SessionInfo, SessionWorktree, SpawnOpts, SpawnResult } from '../sessions/registry.js'
 import { carryOver, doSpawnSession, killSession, restoreIfNotStarted, tryResume, tryRespawn, RECOVERY_REVERIFY_GUARD } from './session-lifecycle.js'

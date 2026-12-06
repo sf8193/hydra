@@ -1,7 +1,8 @@
 import { describe, test, expect, afterEach } from 'bun:test'
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { repointChildren, threadRegistry } from '../../sessions/registry.js'
+import { threadRegistry } from '../../sessions/registry.js'
+import { repointChildren } from '../../sessions/lineage.js'
 import { STATE_DIR } from '../../infra/config.js'
 
 const cleanups: Array<() => void> = []
