@@ -239,6 +239,8 @@ export type ThreadSessionEntry = {
   kickoffHash?: string
   /** The conversation it is the own session of: what a revive carries once a kill deletes the record. */
   conversation?: SessionConversation
+  /** The session that had authority over this one when a kill closed the entry (null: none): a revive restores it if that session is still alive. */
+  parentId?: string | null
   /** Its specialist's kill_and_respawn replaced it with a fresh session: written before the kill, so no revive (a refill, `resume`, boot
    *  recovery, one after a daemon restart mid-swap) ever resumes or forks this conversation (read by reviveThread). */
   restartedFresh?: true
@@ -788,6 +790,7 @@ export class ThreadRegistry {
       if (info.codexThreadId) entry.codexThreadId = info.codexThreadId
       if (info.codexHomeName) entry.codexHomeName = info.codexHomeName
       if (info.label) entry.label = info.label
+      if (info.parentId !== undefined) entry.parentId = info.parentId
     }
     this.persist()
   }

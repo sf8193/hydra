@@ -30,6 +30,16 @@ describe('the durable history entry a resume reads back', () => {
     expect(entryOf(t)?.endedAt).toBeTruthy()
   })
 
+  // A kill deletes the record, so the entry is the only place a revive can read the parent from.
+  test('closing keeps the parent, including none', () => {
+    const a = 'T-par'; mk(a)
+    threadRegistry.closeHistoryEntry(a, { sessionId: `${a}-s`, parentId: 'parent-1' })
+    expect(entryOf(a)?.parentId).toBe('parent-1')
+    const b = 'T-nopar'; mk(b)
+    threadRegistry.closeHistoryEntry(b, { sessionId: `${b}-s`, parentId: null })
+    expect(entryOf(b)?.parentId).toBeNull()
+  })
+
   test('a close that names no label leaves the one recorded at spawn', () => {
     const t = 'T-keeplabel'
     threadRegistry.recordSpawn(t, {
