@@ -1,7 +1,7 @@
 import { describe, test, expect, afterEach } from 'bun:test'
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { threadRegistry } from '../../sessions/registry.js'
+import { repointChildren, threadRegistry } from '../../sessions/registry.js'
 import { STATE_DIR } from '../../infra/config.js'
 
 const cleanups: Array<() => void> = []
@@ -38,6 +38,13 @@ describe('the durable history entry a resume reads back', () => {
     const b = 'T-nopar'; mk(b)
     threadRegistry.closeHistoryEntry(b, { sessionId: `${b}-s`, parentId: null })
     expect(entryOf(b)?.parentId).toBeNull()
+  })
+
+  test('a handoff of the parent repoints a killed child entry to the successor', () => {
+    const t = 'T-hand'; mk(t)
+    threadRegistry.closeHistoryEntry(t, { sessionId: `${t}-s`, parentId: 'pm-old' })
+    repointChildren({ sessionId: 'pm-old', tmuxName: 'pm', createdAt: 0 }, 'pm-new')
+    expect(entryOf(t)?.parentId).toBe('pm-new')
   })
 
   test('a close that names no label leaves the one recorded at spawn', () => {

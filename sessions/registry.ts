@@ -186,6 +186,10 @@ export function repointChildren(old: Pick<SessionInfo, 'sessionId' | 'tmuxName' 
     }
   }
   if (n > 0) registry.persist()
+  // A killed child has no record, only its history entry: it follows the parent to the successor too.
+  let h = 0
+  for (const t of threadRegistry.values()) for (const e of t.sessionHistory) if (e.parentId === old.sessionId) { e.parentId = newId; h++ }
+  if (h > 0) threadRegistry.persist()
   return n
 }
 
