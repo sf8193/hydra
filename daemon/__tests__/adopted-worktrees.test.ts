@@ -413,3 +413,17 @@ describe('hydra worktrees', () => {
     } finally { inOwn.kill(); inMade.kill(); registry.delete(info.sessionId) }
   })
 })
+
+describe('kill of a folder the session already removed', () => {
+  test('is not reported as kept when lsof cannot be read', async () => {
+    const repo = repoWithOrigin()
+    const wt = sessionWorktree(repo, 'gone')
+    git(repo, 'worktree', 'remove', wt.path)
+    const bin = mkdtempSync(join(root, 'bin-'))
+    writeFileSync(join(bin, 'lsof'), '#!/bin/sh\nexit 1\n')
+    chmodSync(join(bin, 'lsof'), 0o755)
+    const path = process.env.PATH
+    process.env.PATH = `${bin}:${path}`
+    try { expect(await removeAdoptedWorktree(wt, [], { tries: 1, delayMs: 0 })).toBeNull() } finally { process.env.PATH = path }
+  })
+})
