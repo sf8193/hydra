@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test'
-import { SessionRegistry, ThreadRegistry, type SessionInfo, type ThreadSessionEntry } from '../../sessions/registry.js'
+import { registry, SessionRegistry, ThreadRegistry, type SessionInfo, type ThreadSessionEntry } from '../../sessions/registry.js'
 import { recoveryEngine } from '../../engines/history.js'
 
 const threadsIn = (): ThreadRegistry => {
@@ -47,11 +47,30 @@ describe('the engine a history entry carries', () => {
     expect((threads as unknown as { writes: number }).writes, 'the migration is written back').toBeGreaterThan(before)
   })
 
-  test('a session found dead at boot closes its entry with its engine and Codex ids, so a later kill leaves it whole', () => {
+  test('a session found dead at boot closes its entry with its engine, Codex ids and parent, so a later kill leaves it whole', () => {
     const threads = threadsIn()
     threads.recordSpawn('th-dead', { topic: 't', respawnCount: 0, sessionId: 's-dead', tmuxName: 'dead', originType: 'spawn', label: undefined, engine: 'codex' })
-    threads.boot({ values: () => [sessionOf('s-dead', 'th-dead', { engine: 'codex', deadAt: 9, codexThreadId: 'cx-9', codexHomeName: 'home-9' })][Symbol.iterator]() } as unknown as SessionRegistry)
-    expect(threads.get('th-dead')!.sessionHistory[0]).toMatchObject({ endedAt: 9, engine: 'codex', codexThreadId: 'cx-9', codexHomeName: 'home-9' })
+    threads.boot({ values: () => [sessionOf('s-dead', 'th-dead', { engine: 'codex', deadAt: 9, codexThreadId: 'cx-9', codexHomeName: 'home-9', parentId: 's-pm' })][Symbol.iterator]() } as unknown as SessionRegistry)
+    expect(threads.get('th-dead')!.sessionHistory[0]).toMatchObject({ endedAt: 9, engine: 'codex', codexThreadId: 'cx-9', codexHomeName: 'home-9', parentId: 's-pm' })
+  })
+
+  test('a legacy session found dead at boot, its parent gone, keeps the parent its entry already holds', () => {
+    const threads = threadsIn()
+    threads.recordSpawn('th-held', { topic: 't', respawnCount: 0, sessionId: 's-held', tmuxName: 'held', originType: 'spawn', label: undefined, engine: 'claude' })
+    threads.get('th-held')!.sessionHistory[0].parentId = 's-pm-gone'
+    threads.boot({ values: () => [sessionOf('s-held', 'th-held', { deadAt: 9, initiator: 'nobody-left' })][Symbol.iterator]() } as unknown as SessionRegistry)
+    expect(threads.get('th-held')!.sessionHistory[0].parentId).toBe('s-pm-gone')
+  })
+
+  test('a legacy session found dead at boot keeps its name-matched parent on its entry', () => {
+    const threads = threadsIn()
+    threads.recordSpawn('th-legacy', { topic: 't', respawnCount: 0, sessionId: 's-legacy', tmuxName: 'legacy', originType: 'spawn', label: undefined, engine: 'claude' })
+    const pm = sessionOf('s-pm-legacy', 'th-pm-legacy', { tmuxName: 'fox-legacy' })
+    registry.set(pm.sessionId, pm)
+    try {
+      threads.boot({ values: () => [sessionOf('s-legacy', 'th-legacy', { deadAt: 9, initiator: 'fox-legacy', createdAt: 2 })][Symbol.iterator]() } as unknown as SessionRegistry)
+      expect(threads.get('th-legacy')!.sessionHistory[0].parentId).toBe(pm.sessionId)
+    } finally { registry.delete(pm.sessionId) }
   })
 
   test('a session found dead at boot closes its entry with its counts, and an entry boot makes from a record carries them', () => {
