@@ -340,11 +340,13 @@ export async function boot(): Promise<void> {
 
   // Reply guard: poll session activity every 20s (see pollActivityOnce). The same tick releases
   // typed-delivery messages held for an idle session (app/typed-delivery.ts): no timer of its own.
-  setInterval(() => timed('reply-guard', () => {
-    pollActivityOnce(Math.floor(Date.now() / 1000))
-    void flushAllHeld()
-    checkExpectations()
-  }), 20_000)
+  setInterval(() => {
+    timed('reply-guard', () => {
+      pollActivityOnce(Math.floor(Date.now() / 1000))
+      void flushAllHeld()
+    })
+    timed('delivery-expectation', () => { try { checkExpectations() } catch (err) { process.stderr.write(`daemon: delivery-expectation error: ${err}\n`) } })
+  }, 20_000)
 
   // Pane probe: detect CC sessions stuck on interactive prompts (plan mode, login).
   // Lower cadence than reply guard — these stalls are minutes-scale. The login outage acts through its panes.

@@ -7,6 +7,7 @@ import { oneLine } from '../infra/quiet-send.js'
 import { on } from '../infra/event-bus.js'
 import { FRESH_START_MS } from '../infra/config.js'
 import { engineProfile } from '../shared/engines/index.js'
+import type { Turn } from '../engines/engine-adapter.js'
 
 export const EXPECT_WINDOW_MS = 60_000
 
@@ -23,6 +24,10 @@ const expected = new Map<string, Expectation>()
 
 export function dropsNotificationsNow(info: SessionInfo | undefined): boolean {
   return !!info && engineProfile(info.engine).dropsNotificationsAtStart && Date.now() - info.createdAt < FRESH_START_MS
+}
+
+export function landsAsTurn(turn: Turn | undefined): boolean {
+  return turn?.live === 'idle' || turn?.backgroundWork === true
 }
 
 export function bindDeliveryExpectations(): void {
@@ -51,7 +56,7 @@ export function checkExpectations(now = Date.now()): void {
     if (since !== undefined) e.pending = e.pending.filter(p => p.at >= since)
     const choice = decideExpectation({
       turnStarted: since === undefined ? undefined : e.pending.length === 0,
-      idle: turn?.live === 'idle' || turn?.backgroundWork === true,
+      idle: landsAsTurn(turn),
       ageMs: now - Math.max(...e.pending.map(p => p.at)), attempts: e.attempts, occupancy: occupancy(info, now),
     })
     if (choice === 'wait') continue

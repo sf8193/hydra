@@ -34,7 +34,7 @@ import type { ButtonDef } from '../gateways/gateway.js'
 import { engineProfile } from '../shared/engines/index.js'
 import { parseBridgeToDaemonMessage } from '../shared/bridge-protocol.js'
 import { bridgeRegistrationPolicy, verifyBridgeRegistration } from '../sessions/cli-caller.js'
-import { dropsNotificationsNow } from './delivery-expectation.js'
+import { dropsNotificationsNow, landsAsTurn } from './delivery-expectation.js'
 
 const DEATH_DETECT_DELAY_MS = 3_000
 const BRIDGE_LIFE_READ_DELAY_MS = BRIDGE_SHUTDOWN_GRACE_MS + 1_000
@@ -330,7 +330,7 @@ function handleBridgeMessage(conn: BridgeConn, raw: string): void {
       // Reply guard: re-arm from queued user messages before the flush hands
       // them over — the queue survives daemon restarts, the guard map doesn't.
       notePendingFromQueue(sessionId, transport.messageQueues.get(sessionId))
-      if (info?.adapter && dropsNotificationsNow(info)) transport.settleThenFlush(sessionId, () => info.adapter!.turn(info, 0).live === 'idle')
+      if (info?.adapter && dropsNotificationsNow(info)) transport.settleThenFlush(sessionId, () => landsAsTurn(info.adapter!.turn(info, 0)))
       else transport.flushQueue(sessionId)
       dispatchReconnect(sessionId)
       if (info && info.sessionType !== 'thread_guest') refreshSessionVisual(info.threadId)
