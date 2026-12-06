@@ -305,11 +305,11 @@ describe('an old record', () => {
     expect(formatMessageCounts(entry)).toBe('📨 7 · 📤 unknown')
     const th = { threadId: 'th-close', sessionHistory: [{ sessionId: 's', messageCount: 0 }], totalMessages: 0 } as any
     threadRegistry.set('th-close', th)
-    threadRegistry.closeHistoryEntry('th-close', { sessionId: 's', messageCount: 5, messageTally: { owned: false, fromOwner: 0, sent: 2, toOwner: 0, toPeople: 0 } })
+    threadRegistry.closeHistoryEntry('th-close', { sessionId: 's', messageCount: 5, messageTally: { owned: false, fromOwner: 0, sent: 2, toOwner: 0, toPeople: 0 } } as SessionInfo)
     expect(formatMessageCounts(th.sessionHistory[0])).toBe('📨 5 · 📤 2 · 💬 0 · 7 total')
     const live = { owned: false, fromOwner: 0, sent: 2, toOwner: 0, toPeople: 0 }
     th.sessionHistory[0].messageTally = undefined; th.sessionHistory[0].endedAt = undefined
-    threadRegistry.closeHistoryEntry('th-close', { sessionId: 's', messageTally: live })
+    threadRegistry.closeHistoryEntry('th-close', { sessionId: 's', messageTally: live } as SessionInfo)
     live.sent++   // a revived session goes on counting; its closed entry does not move
     expect(th.sessionHistory[0].messageTally.sent).toBe(2)
     threadRegistry.delete('th-close')

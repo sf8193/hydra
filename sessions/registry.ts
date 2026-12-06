@@ -222,7 +222,7 @@ export type ThreadSessionEntry = {
   kickoffHash?: string
   /** The conversation it is the own session of: what a revive carries once a kill deletes the record. */
   conversation?: SessionConversation
-  /** The session that had authority over this one when a kill closed the entry (null: none): a revive restores it if that session still has a record. */
+  /** The session that had authority over this one when a death, kill or boot closed the entry (null: none): a revive restores it if that session still has a record. */
   parentId?: string | null
   /** Its specialist's kill_and_respawn replaced it with a fresh session: written before the kill, so no revive (a refill, `resume`, boot
    *  recovery, one after a daemon restart mid-swap) ever resumes or forks this conversation (read by reviveThread). */
@@ -761,21 +761,23 @@ export class ThreadRegistry {
   }
 
   // The durable record a later resume reads; killSession drops the registry entry.
-  closeHistoryEntry(threadId: string, info: { sessionId: string; messageCount?: number; messageTally?: MessageTally; claudeSessionId?: string; codexThreadId?: string; codexHomeName?: string; label?: SessionLabel; parentId?: string | null }): void {
+  closeHistoryEntry(threadId: string, info: SessionInfo): void {
     const thread = this.threads.get(threadId)
     if (!thread) return
     const entry = thread.sessionHistory.find(h => h.sessionId === info.sessionId && !h.endedAt)
-    if (entry) {
-      entry.endedAt = Date.now()
-      entry.messageCount = info.messageCount ?? 0
-      if (info.messageTally) entry.messageTally = { ...info.messageTally }   // a copy: a revive reopens the record, which goes on counting
-      if (info.claudeSessionId) entry.claudeSessionId = info.claudeSessionId
-      if (info.codexThreadId) entry.codexThreadId = info.codexThreadId
-      if (info.codexHomeName) entry.codexHomeName = info.codexHomeName
-      if (info.label) entry.label = info.label
-      if (info.parentId !== undefined) entry.parentId = info.parentId
-    }
+    if (entry) this.closeEntry(entry, info, Date.now())
     this.persist()
+  }
+
+  private closeEntry(entry: ThreadSessionEntry, info: SessionInfo, at: number): void {
+    entry.endedAt = at
+    entry.messageCount = info.messageCount ?? 0
+    if (info.messageTally) entry.messageTally = { ...info.messageTally }   // a copy: a revive reopens the record, which goes on counting
+    if (info.claudeSessionId) entry.claudeSessionId = info.claudeSessionId
+    if (info.codexThreadId) entry.codexThreadId = info.codexThreadId
+    if (info.codexHomeName) entry.codexHomeName = info.codexHomeName
+    if (info.label) entry.label = info.label
+    entry.parentId = authorityId(info) ?? entry.parentId ?? null
   }
 
   /** The pair of closeHistoryEntry: its session is alive, so its entry is open again. Not persisted: the caller persists. */
@@ -873,15 +875,8 @@ export class ThreadRegistry {
       // Found alive: the loader cleared a stale stamp (a tmux that still answers), so its entry is open, as markRevived leaves it.
       if (!session.deadAt) { if (this.reopenHistoryEntry(session.threadId, session.sessionId)) reopened++; continue }
       const entry = this.threads.get(session.threadId)?.sessionHistory.find(h => h.sessionId === session.sessionId && !h.endedAt)
-      if (entry) { entry.endedAt = session.deadAt; closed++ }
-      // What closeHistoryEntry keeps, so a kill after this boot, which finds no open entry, leaves the entry whole.
-      if (entry) {
-        entry.engine = session.engine
-        entry.messageCount = session.messageCount ?? 0
-        if (session.messageTally) entry.messageTally = { ...session.messageTally }
-        if (session.codexThreadId) entry.codexThreadId = session.codexThreadId
-        if (session.codexHomeName) entry.codexHomeName = session.codexHomeName
-      }
+      // closeEntry as a runtime close does it, plus the engine, which a runtime close leaves alone. A kill after this boot finds no open entry, so it leaves the entry whole.
+      if (entry) { this.closeEntry(entry, session, session.deadAt); entry.engine = session.engine; closed++ }
     }
 
     if (created > 0 || backfilled > 0 || closed > 0 || reopened > 0 || engined > 0) {

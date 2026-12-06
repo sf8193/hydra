@@ -1,7 +1,7 @@
 import { describe, test, expect, afterEach } from 'bun:test'
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { threadRegistry } from '../../sessions/registry.js'
+import { threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { repointChildren } from '../../sessions/lineage.js'
 import { STATE_DIR } from '../../infra/config.js'
 
@@ -23,7 +23,7 @@ describe('the durable history entry a resume reads back', () => {
     threadRegistry.closeHistoryEntry(t, {
       sessionId: `${t}-s`, messageCount: 7,
       claudeSessionId: 'c-rk', codexThreadId: 'cx-1', codexHomeName: 'home-1', label: 'build',
-    })
+    } as SessionInfo)
     expect(entryOf(t)).toMatchObject({
       messageCount: 7, claudeSessionId: 'c-rk', engine: 'claude',
       codexThreadId: 'cx-1', codexHomeName: 'home-1', label: 'build',
@@ -34,16 +34,16 @@ describe('the durable history entry a resume reads back', () => {
   // A kill deletes the record, so the entry is the only place a revive can read the parent from.
   test('closing keeps the parent, including none', () => {
     const a = 'T-par'; mk(a)
-    threadRegistry.closeHistoryEntry(a, { sessionId: `${a}-s`, parentId: 'parent-1' })
+    threadRegistry.closeHistoryEntry(a, { sessionId: `${a}-s`, parentId: 'parent-1' } as SessionInfo)
     expect(entryOf(a)?.parentId).toBe('parent-1')
     const b = 'T-nopar'; mk(b)
-    threadRegistry.closeHistoryEntry(b, { sessionId: `${b}-s`, parentId: null })
+    threadRegistry.closeHistoryEntry(b, { sessionId: `${b}-s`, parentId: null } as SessionInfo)
     expect(entryOf(b)?.parentId).toBeNull()
   })
 
   test('a handoff of the parent repoints a killed child entry to the successor', () => {
     const t = 'T-hand'; mk(t)
-    threadRegistry.closeHistoryEntry(t, { sessionId: `${t}-s`, parentId: 'pm-old' })
+    threadRegistry.closeHistoryEntry(t, { sessionId: `${t}-s`, parentId: 'pm-old' } as SessionInfo)
     repointChildren({ sessionId: 'pm-old', tmuxName: 'pm', createdAt: 0 }, 'pm-new')
     expect(entryOf(t)?.parentId).toBe('pm-new')
   })
@@ -54,7 +54,7 @@ describe('the durable history entry a resume reads back', () => {
       topic: 'keep', respawnCount: 0, sessionId: `${t}-s`, tmuxName: 'x', originType: 'spawn', engine: 'claude', label: 'build',
     })
     cleanups.push(() => threadRegistry.delete(t))
-    threadRegistry.closeHistoryEntry(t, { sessionId: `${t}-s`, messageCount: 3, claudeSessionId: 'c-keep' })
+    threadRegistry.closeHistoryEntry(t, { sessionId: `${t}-s`, messageCount: 3, claudeSessionId: 'c-keep' } as SessionInfo)
     expect(entryOf(t)?.endedAt, 'the entry really did close').toBeTruthy()
     expect(entryOf(t)?.label, 'a crash close must not blank the bucket').toBe('build')
   })
@@ -63,9 +63,9 @@ describe('the durable history entry a resume reads back', () => {
   // what the crash recorded.
   test('a second close does not overwrite the first', () => {
     const t = 'T-twice'; mk(t)
-    threadRegistry.closeHistoryEntry(t, { sessionId: `${t}-s`, messageCount: 5, claudeSessionId: 'c-first', label: 'review' })
+    threadRegistry.closeHistoryEntry(t, { sessionId: `${t}-s`, messageCount: 5, claudeSessionId: 'c-first', label: 'review' } as SessionInfo)
     const closedAt = entryOf(t)!.endedAt
-    threadRegistry.closeHistoryEntry(t, { sessionId: `${t}-s`, messageCount: 0, claudeSessionId: 'c-second' })
+    threadRegistry.closeHistoryEntry(t, { sessionId: `${t}-s`, messageCount: 0, claudeSessionId: 'c-second' } as SessionInfo)
     expect(entryOf(t)?.endedAt, 'the close time must stand').toBe(closedAt)
     expect(entryOf(t)?.claudeSessionId, 'and so must the recorded id').toBe('c-first')
     expect(entryOf(t)?.messageCount).toBe(5)
@@ -75,7 +75,7 @@ describe('the durable history entry a resume reads back', () => {
   // closeHistoryEntry persists itself: a crash-closed label must survive a daemon restart.
   test('the closed entry reaches disk, not just the in-memory map', () => {
     const t = 'T-disk'; mk(t)
-    threadRegistry.closeHistoryEntry(t, { sessionId: `${t}-s`, messageCount: 3, claudeSessionId: 'c-disk', label: 'investigate' })
+    threadRegistry.closeHistoryEntry(t, { sessionId: `${t}-s`, messageCount: 3, claudeSessionId: 'c-disk', label: 'investigate' } as SessionInfo)
     const onDisk = JSON.parse(readFileSync(join(STATE_DIR, 'threads.json'), 'utf8')) as Array<{ threadId: string; sessionHistory: Array<Record<string, unknown>> }>
     const entry = onDisk.find(x => x.threadId === t)?.sessionHistory.find(h => h.sessionId === `${t}-s`)
     expect(entry, 'the thread must be on disk').toBeTruthy()
@@ -88,7 +88,7 @@ describe('the durable history entry a resume reads back', () => {
     threadRegistry.recordSpawn(t, { sessionId: `${t}-s`, tmuxName: 'x', originType: 'fork', claudeSessionId: 'c-from-spawn' } as never)
     cleanups.push(() => threadRegistry.delete(t))
     // the crash path: bridge never connected, so info carries no transcript id
-    threadRegistry.closeHistoryEntry(t, { sessionId: `${t}-s`, messageCount: 0 })
+    threadRegistry.closeHistoryEntry(t, { sessionId: `${t}-s`, messageCount: 0 } as SessionInfo)
     expect(entryOf(t)?.claudeSessionId, 'a later resume needs this').toBe('c-from-spawn')
   })
 })

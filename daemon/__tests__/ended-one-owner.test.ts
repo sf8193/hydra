@@ -19,7 +19,7 @@ describe('a session found alive at boot has an open history entry', () => {
   test('an entry a death closed is reopened when its session is alive again', () => {
     const threads = threadsIn()
     threads.recordSpawn('th-1', { topic: 't', respawnCount: 0, sessionId: 's-1', tmuxName: 'one', originType: 'spawn', label: undefined, engine: 'claude' })
-    threads.closeHistoryEntry('th-1', { sessionId: 's-1', messageCount: 4 })
+    threads.closeHistoryEntry('th-1', { sessionId: 's-1', messageCount: 4 } as SessionInfo)
     expect(threads.get('th-1')!.sessionHistory[0].endedAt).toBeNumber()
     threads.boot({ values: () => [recordOf('s-1', 'th-1')][Symbol.iterator]() } as unknown as SessionRegistry)
     expect(threads.get('th-1')!.sessionHistory[0].endedAt).toBeUndefined()
@@ -47,7 +47,7 @@ describe('markRevived', () => {
     expect(info.deadAt).toBeUndefined()
     expect(entry().endedAt).toBeUndefined()
 
-    threadRegistry.closeHistoryEntry('th-r', { sessionId: 's-r', messageCount: 9 })
+    threadRegistry.closeHistoryEntry('th-r', { sessionId: 's-r', messageCount: 9 } as SessionInfo)
     expect(entry()).toMatchObject({ messageCount: 9 })
     expect(entry().endedAt).toBeNumber()
   })
