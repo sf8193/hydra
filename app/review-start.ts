@@ -83,5 +83,5 @@ export async function reviewChildSession(callerSessionId: string | undefined, ar
     rounds: args.rounds ?? DEFAULT_REVIEW_ROUNDS, topic: args.topic, model: selection?.model, engine: selection?.engine, modifierNames: args.modifiers,
   })
   if (refusal) throw new Error(refusal)
-  return `review started in ${name}'s thread (${found.threadId}). Its result goes to ${name}, not to you: read that thread or ask ${name}. You cannot cancel it from here.`
+  return `review started in ${name}'s thread (${found.threadId}). Its result goes to ${name}, not to you: read that thread or ask ${name}. You cannot cancel it from here, and until it ends you cannot kill ${name} either.`
 }
