@@ -96,3 +96,12 @@ test('doSpawnSession is the only production caller of adapter.launch', async () 
 test('daemon.ts adds the PR watcher as a thread holder, so boot recovery revives a watched PR\'s session however idle', () => {
   expect(daemon).toMatch(/^  addThreadHolder\(watchedThread\)/m)
 })
+
+test('daemon.ts checks delivery expectations last on the reply-guard tick', () => {
+  expect(daemon).toMatch(/^  setInterval\(\(\) => timed\('reply-guard', \(\) => \{\n    pollActivityOnce\(.+\)\n    void flushAllHeld\(\)\n    checkExpectations\(\)\n  \}\), 20_000\)$/m)
+})
+
+test('the bridge server watches a fresh start\'s writes until its start window ends', () => {
+  const server = readFileSync(join(import.meta.dir, '..', '..', 'app', 'bridge-server.ts'), 'utf8')
+  expect(server).toMatch(/^      if \(info && engineProfile\(info\.engine\)\.dropsNotificationsAtStart && info\.adapter && Date\.now\(\) - info\.createdAt < FRESH_START_MS\) \{\n        transport\.watchStartWrites\(sessionId, info\.createdAt \+ FRESH_START_MS, msg => expectTurn\(sessionId, msg\)\)\n        transport\.settleThenFlush\(/m)
+})

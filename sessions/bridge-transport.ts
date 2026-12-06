@@ -71,6 +71,7 @@ export class BridgeTransport {
   private readonly queueFullLogged = new Set<string>()
   /** Sessions that registered a bridge shortly after their start and whose Claude Code has not yet gone idle: their notifications wait in the queue. */
   private readonly settling = new Map<string, ReturnType<typeof setInterval>>()
+  private readonly startWrites = new Map<string, { until: number; onWrite: (msg: Record<string, unknown>) => void }>()
   constructor() {
     this.queueFile = join(STATE_DIR, 'message-queue.json')
   }
@@ -112,6 +113,7 @@ export class BridgeTransport {
   delete(sessionId: string): void {
     const t = this.settling.get(sessionId)
     if (t !== undefined) { clearInterval(t); this.settling.delete(sessionId) }
+    this.startWrites.delete(sessionId)
     if (this.bridges.delete(sessionId)) this.droppedAt.set(sessionId, Date.now())
     this.queueFullLogged.delete(sessionId)
   }
@@ -119,6 +121,7 @@ export class BridgeTransport {
   clear(): void {
     for (const t of this.settling.values()) clearInterval(t)
     this.settling.clear()
+    this.startWrites.clear()
     this.bridges.clear()
     this.controlBridges.clear()
   }
@@ -214,7 +217,7 @@ export class BridgeTransport {
   writeOrQueue(sessionId: string, msg: Record<string, unknown>): 'written' | 'queued' | 'write-failed' {
     const bridge = this.bridges.get(sessionId)
     if (!bridge || (this.settling.has(sessionId) && msg.type === 'notification')) { this.enqueue(sessionId, msg); return 'queued' }
-    return this.sendToBridge(bridge, msg) ? 'written' : 'write-failed' // sendToBridge re-queues on failure
+    return this.sendWatched(bridge, msg) ? 'written' : 'write-failed' // sendToBridge re-queues on failure
   }
 
   /**
@@ -244,6 +247,17 @@ export class BridgeTransport {
     }, pollMs))
   }
 
+  watchStartWrites(sessionId: string, until: number, onWrite: (msg: Record<string, unknown>) => void): void {
+    this.startWrites.set(sessionId, { until, onWrite })
+  }
+
+  private sendWatched(bridge: BridgeConn, msg: Record<string, unknown>): boolean {
+    if (!this.sendToBridge(bridge, msg)) return false
+    const watch = this.startWrites.get(bridge.sessionId)
+    if (watch && msg.type === 'notification' && Date.now() < watch.until) watch.onWrite(msg)
+    return true
+  }
+
   flushQueue(sessionId: string): void {
     if (this.settling.has(sessionId)) return // held until the session's first idle (settleThenFlush)
     const queue = this.messageQueues.get(sessionId)
@@ -265,7 +279,7 @@ export class BridgeTransport {
     // The first failed write stops the flush: sendToBridge has re-queued that message, and the rest follow it, so a later message
     // never overtakes an earlier one (a write that throws mid-flush used to let the next message through ahead of it).
     for (let i = 0; i < sendable.length; i++) {
-      if (this.sendToBridge(bridge, sendable[i]!)) continue
+      if (this.sendWatched(bridge, sendable[i]!)) continue
       for (const rest of sendable.slice(i + 1)) this.enqueue(sessionId, rest)
       break
     }
@@ -275,6 +289,7 @@ export class BridgeTransport {
   disconnect(sessionId: string): void {
     const settling = this.settling.get(sessionId)
     if (settling !== undefined) { clearInterval(settling); this.settling.delete(sessionId) }
+    this.startWrites.delete(sessionId)
     const bridge = this.bridges.get(sessionId)
     if (bridge) {
       try { bridge.socket.end() } catch {}

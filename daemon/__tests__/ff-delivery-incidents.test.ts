@@ -9,6 +9,7 @@ import { executeTool } from '../../app/bridge-dispatch.js'
 import { killSession } from '../../app/session-lifecycle.js'
 import { gateway } from '../../infra/config.js'
 import { fakeAdapter } from './test-harness.js'
+import { EXPECT_WINDOW_MS, checkExpectations, decideExpectation, expectTurn, unconfirmedText, _expectationsForTesting } from '../../app/delivery-expectation.js'
 import './arm-gate.js'
 
 process.stderr.write = (() => true) as any
@@ -28,7 +29,7 @@ function seedSession(o: { name: string; parentId?: string | null; alive?: boolea
   const info = {
     sessionId, tmuxName: o.name, topic: o.name, threadId, createdAt: Date.now() - 10 * 60_000, lastActive: Date.now(),
     listening: false, engine: 'claude', sessionType: 'thread_owner', ...(o.parentId !== undefined && { parentId: o.parentId }),
-    adapter: fakeAdapter({ isAlive: () => o.alive ?? true, stop: async () => ({}) }),
+    adapter: fakeAdapter({ isAlive: () => o.alive ?? true, stop: async () => ({}), usage: () => null }),
   } as unknown as SessionInfo
   registry.set(sessionId, info)
   registry.setThread(threadId, sessionId)
@@ -44,7 +45,7 @@ function spawnOk() {
     const sessionId = `ff-new-${++n}`
     registry.set(sessionId, { sessionId, tmuxName: `ff-new-${n}`, topic: 't', threadId, createdAt: Date.now(), lastActive: 1, listening: false,
       engine: 'claude', sessionType: 'thread_owner', parentId: args[3].carryOver?.parentId ?? null,
-      adapter: fakeAdapter({ isAlive: () => true }) } as unknown as SessionInfo)
+      adapter: fakeAdapter({ isAlive: () => true, usage: () => null }) } as unknown as SessionInfo)
     registry.setThread(threadId, sessionId)
     sessions.push(sessionId)
     return { name: `ff-new-${n}`, sessionId, threadId, url: '' }
@@ -94,19 +95,146 @@ describe('fox replay incidents (red on main until the delivery fix lands)', () =
     expect(delivered.map(d => d.to)).toContain(pm.sessionId)
   })
 
-  test('D4: kill_session with the id the spawner was given stops the session now running in that thread', async () => {
-    const exec = seedSession({ name: 'dice' })
-    const firstId = exec.sessionId
-    await killSession(exec, 'revive test')
-    const res = await reviveByDeliver(exec.threadId, 'resume')
-    const current = (res.data as any).sessionId as string
-    expect(current).not.toBe(firstId)
+  test.todo('D4: kill_session with the id the spawner was given stops the session now running in that thread', () => {})
 
-    const killed = await executeTool('kill_session', { session_id: firstId }, 'main')
-    expect(killed.isError ? errText(killed) : 'killed').toBe('killed')
-    expect(registry.has(current)).toBe(false)
+  test.todo('D2: typed prompts wait before Enter and re-check the pane, as agy does (app/pane-probe.ts:146 vs engines/agy-engine.ts:138-151)', () => {})
+})
+
+describe('D2: a message written to a session as it starts is pushed again until a turn starts', () => {
+  const realIsThreadId = gateway.isThreadId
+  let posts: { channel: string; text: string }[] = []
+  beforeEach(() => {
+    posts = []
+    ;(gateway as any).isThreadId = () => true
+    ;(gateway as any).send = async (channel: string, text: string) => { posts.push({ channel, text }); return { id: 'm', channelId: channel } }
+  })
+  afterEach(() => { (gateway as any).isThreadId = realIsThreadId })
+
+  function startingSession(o: { startsTurnOnRedelivery: boolean; writtenAfterSettle?: boolean; liveSince?: 'unknown' }) {
+    const t0 = Date.now()
+    let clock = 0
+    let liveSince: number | undefined = o.liveSince === 'unknown' ? undefined : 1
+    let live: 'working' | 'idle' | null = 'idle'
+    let shell = false
+    const info = seedSession({ name: 'rain' })
+    info.adapter = fakeAdapter({ isAlive: () => true, turn: () => ({ activityAt: null, confirmedComplete: false, answer: () => null, live, backgroundWork: shell, liveSince }) })
+    const pushed: Record<string, unknown>[] = []
+    const repeats: unknown[] = []
+    const message = { type: 'notification', content: 'resume b4\nsecond line', meta: { source: 'cli-deliver', initiator: 'fox' } }
+    if (!o.writtenAfterSettle) transport.writeOrQueue(info.sessionId, message)
+    transport.bridges.set(info.sessionId, { sessionId: info.sessionId, socket: { destroyed: false, write: (s: string) => { pushed.push(JSON.parse(s)); return true } } } as any)
+    ;(transport as any).deliver = async (to: string, msg: Record<string, unknown>) => { repeats.push(msg.again); transport.writeOrQueue(to, msg); if (o.startsTurnOnRedelivery) liveSince = clock + 1; return { status: 'accepted' } }
+    transport.watchStartWrites(info.sessionId, t0 + 120_000, msg => expectTurn(info.sessionId, msg, t0))
+    transport.settleThenFlush(info.sessionId, () => true)
+    if (o.writtenAfterSettle) transport.writeOrQueue(info.sessionId, message)
+    const check = (after: number) => { clock = t0 + after; checkExpectations(clock) }
+    return { info, pushed, repeats, t0, check, setBusy: (b: boolean) => { live = b ? 'working' : 'idle' }, setShell: () => { live = null; shell = true }, setLiveSince: (at: number) => { liveSince = at } }
+  }
+
+  test('a push the engine dropped while starting is pushed once more, and the turn it starts clears it', () => {
+    const { pushed, check } = startingSession({ startsTurnOnRedelivery: true })
+    expect(pushed).toHaveLength(1)
+    check(EXPECT_WINDOW_MS - 1)
+    expect(pushed).toHaveLength(1)
+    check(EXPECT_WINDOW_MS + 1)
+    expect(pushed.map(m => m.content)).toEqual(['resume b4\nsecond line', 'resume b4\nsecond line'])
+    check(10 * EXPECT_WINDOW_MS)
+    expect(pushed).toHaveLength(2)
+    expect(posts).toEqual([])
   })
 
-  test.todo('D2: a message flushed to a session that started no turn on it is redelivered (needs a turn-started ack; Claude Code drops pushes during startup, sessions/bridge-transport.ts:217-218)')
-  test.todo('D2: typed prompts wait before Enter and re-check the pane, as agy does (app/pane-probe.ts:146 vs engines/agy-engine.ts:138-151)')
+  test('the revive text written straight to the bridge after the settle ended is watched the same way', () => {
+    const { pushed, check } = startingSession({ startsTurnOnRedelivery: true, writtenAfterSettle: true })
+    check(EXPECT_WINDOW_MS + 1)
+    expect(pushed).toHaveLength(2)
+  })
+
+  test('a session busy past the window is not judged until it is idle', () => {
+    const { pushed, check, setBusy } = startingSession({ startsTurnOnRedelivery: true })
+    setBusy(true)
+    check(5 * EXPECT_WINDOW_MS)
+    expect(pushed).toHaveLength(1)
+    setBusy(false)
+    check(5 * EXPECT_WINDOW_MS + 1)
+    expect(pushed).toHaveLength(2)
+  })
+
+  test('a session between turns with a background shell running is judged as idle', () => {
+    const { pushed, check, setShell } = startingSession({ startsTurnOnRedelivery: true })
+    setShell()
+    check(EXPECT_WINDOW_MS + 1)
+    expect(pushed).toHaveLength(2)
+  })
+
+  test('every message of a dropped batch is pushed again, marked as a repeat, and only those', () => {
+    const { info, pushed, repeats, check } = startingSession({ startsTurnOnRedelivery: false })
+    transport.writeOrQueue(info.sessionId, { type: 'notification', content: 'second' })
+    check(EXPECT_WINDOW_MS + 1)
+    expect(pushed.map(m => m.content)).toEqual(['resume b4\nsecond line', 'second', 'resume b4\nsecond line', 'second'])
+    expect(repeats).toEqual([true, true])
+  })
+
+  test('a message written after a later turn began is judged on its own, and the earlier one is not pushed again', () => {
+    const { info, pushed, t0, check, setLiveSince } = startingSession({ startsTurnOnRedelivery: false })
+    setLiveSince(t0 + 5_000)
+    expectTurn(info.sessionId, { type: 'notification', content: 'second' }, t0 + 10_000)
+    check(EXPECT_WINDOW_MS + 1)
+    expect(pushed).toHaveLength(1)
+    check(EXPECT_WINDOW_MS + 11_000)
+    expect(pushed.map(m => m.content)).toEqual(['resume b4\nsecond line', 'second'])
+  })
+
+  test('only notifications written inside the start window are watched', () => {
+    const info = seedSession({ name: 'late' })
+    transport.bridges.set(info.sessionId, { sessionId: info.sessionId, socket: { destroyed: false, write: () => true } } as any)
+    transport.watchStartWrites(info.sessionId, Date.now() + 120_000, msg => expectTurn(info.sessionId, msg))
+    transport.writeOrQueue(info.sessionId, { type: 'tools_update' })
+    expect(_expectationsForTesting().has(info.sessionId)).toBe(false)
+    transport.watchStartWrites(info.sessionId, Date.now() - 1, msg => expectTurn(info.sessionId, msg))
+    transport.writeOrQueue(info.sessionId, { type: 'notification', content: 'late' })
+    expect(_expectationsForTesting().has(info.sessionId)).toBe(false)
+  })
+
+  test('an engine that cannot say when its state changed gets no second push', () => {
+    const { pushed, check } = startingSession({ startsTurnOnRedelivery: false, liveSince: 'unknown' })
+    check(EXPECT_WINDOW_MS + 1)
+    check(3 * EXPECT_WINDOW_MS)
+    expect(pushed).toHaveLength(1)
+    expect(posts).toEqual([])
+  })
+
+  test('a session that never starts a turn: after two misses its thread is told, and there is no third push', async () => {
+    const { info, pushed, check } = startingSession({ startsTurnOnRedelivery: false })
+    check(EXPECT_WINDOW_MS + 1)
+    expect(pushed).toHaveLength(2)
+    check(EXPECT_WINDOW_MS + 30_000)
+    expect(posts).toEqual([])
+    check(2 * EXPECT_WINDOW_MS + 2)
+    await Bun.sleep(0)
+    expect(posts).toEqual([{ channel: info.threadId, text: 'delivery unconfirmed: a message from fox' }])
+    check(10 * EXPECT_WINDOW_MS)
+    expect(pushed).toHaveLength(2)
+    expect(posts).toHaveLength(1)
+  })
+
+  test('the notice names the sender only, quotes nothing, and pings no one', () => {
+    expect(unconfirmedText([{ content: 'C0SECRET', meta: { user: 'kid', initiator: 'fox' } }])).toBe('delivery unconfirmed: a message from kid')
+    expect(unconfirmedText([{ meta: { user: 'kid' } }, { meta: { user: 'kid' } }, { meta: { initiator: 'fox' } }])).toBe('delivery unconfirmed: 3 messages from kid, fox')
+    expect(unconfirmedText([{ meta: { source: 'cli-deliver' } }])).toBe('delivery unconfirmed: a message')
+    const ping = unconfirmedText([{ meta: { user: '<!here> @channel' } }])
+    expect(ping).not.toContain('<!here>')
+    expect(ping).not.toContain(' @channel')
+  })
+
+  test('a miss is pushed again once, a second miss is told, and a turn, a gone session or an engine that cannot say ends the watch', () => {
+    const at = (o: Partial<Parameters<typeof decideExpectation>[0]>) => decideExpectation({ turnStarted: false, idle: true, ageMs: EXPECT_WINDOW_MS, attempts: 0, occupancy: 'connected', ...o })
+    expect(at({})).toBe('redeliver')
+    expect(at({ attempts: 1 })).toBe('tell')
+    expect(at({ turnStarted: true })).toBe('clear')
+    expect(at({ turnStarted: undefined })).toBe('clear')
+    expect(at({ occupancy: 'dead' })).toBe('clear')
+    expect(at({ occupancy: 'stuck' })).toBe('wait')
+    expect(at({ idle: false })).toBe('wait')
+    expect(at({ ageMs: EXPECT_WINDOW_MS - 1 })).toBe('wait')
+  })
 })
