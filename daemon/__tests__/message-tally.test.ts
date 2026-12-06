@@ -243,6 +243,23 @@ describe('the line every surface prints', () => {
   test('the owner reads it as "me"', () => {
     expect(formatMessageCounts(owned, { viewer: 'owner', ctx: '42%' })).toBe('📨 14 (from me 9) · 📤 6 (to me 3) · 💬 2 · 20 total · ctx 42%')
   })
+  test('an owner share that is all of a direction drops the parenthesis, a partial one keeps it, a zero one shows none: both directions, "me" and a name', () => {
+    const t = (fromOwner: number, received: number, toOwner: number, sent: number) => ({ messageCount: received, messageTally: { owned: true, fromOwner, sent, toOwner, toPeople: 0 } })
+    const me = { viewer: 'owner' as const }, named = { owner: 'hydra-pm' }
+    // all
+    expect(formatMessageCounts(t(2, 2, 2, 2), me)).toBe('📨 2 from me · 📤 2 to me · 💬 0 · 4 total')
+    expect(formatMessageCounts(t(2, 2, 2, 2), named)).toBe('📨 2 from hydra-pm · 📤 2 to hydra-pm · 💬 0 · 4 total')
+    // all on one side, partial on the other
+    expect(formatMessageCounts(t(2, 2, 1, 2), me)).toBe('📨 2 from me · 📤 2 (to me 1) · 💬 0 · 4 total')
+    expect(formatMessageCounts(t(1, 2, 2, 2), named)).toBe('📨 2 (from hydra-pm 1) · 📤 2 to hydra-pm · 💬 0 · 4 total')
+    // partial
+    expect(formatMessageCounts(t(9, 14, 3, 6), me)).toBe('📨 14 (from me 9) · 📤 6 (to me 3) · 💬 0 · 20 total')
+    // zero (including nothing at all in the direction)
+    expect(formatMessageCounts(t(0, 5, 0, 5), me)).toBe('📨 5 · 📤 5 · 💬 0 · 10 total')
+    expect(formatMessageCounts(t(0, 5, 0, 0), named)).toBe('📨 5 · 📤 0 · 💬 0 · 5 total')
+    // the operator's example
+    expect(formatMessageCounts({ messageCount: 2, messageTally: { owned: true, fromOwner: 2, sent: 2, toOwner: 2, toPeople: 0 } }, { viewer: 'owner', ctx: '13%' })).toBe('📨 2 from me · 📤 2 to me · 💬 0 · 4 total · ctx 13%')
+  })
   test('a session with no owner has no owner parts', () => {
     expect(formatMessageCounts({ messageCount: 14, messageTally: { owned: false, fromOwner: 0, sent: 6, toOwner: 0, toPeople: 2 } }, { ctx: '42%' })).toBe('📨 14 · 📤 6 · 💬 2 · 20 total · ctx 42%')
   })
@@ -253,7 +270,7 @@ describe('the line every surface prints', () => {
   })
   test('countsOf names the live owner', () => {
     const parent = make('pg'); const kid = child('kg', parent, { messageCount: 1, messageTally: { owned: true, fromOwner: 1, sent: 0, toOwner: 0, toPeople: 0 } })
-    expect(countsOf(kid)).toBe('📨 1 (from pg-tmux 1) · 📤 0 (to pg-tmux 0) · 💬 0 · 1 total')
+    expect(countsOf(kid)).toBe('📨 1 from pg-tmux · 📤 0 · 💬 0 · 1 total')
   })
   test('the parent\'s end notice reads from the owner\'s side and carries the session\'s last context', async () => {
     const parent = make('pf')
@@ -262,7 +279,7 @@ describe('the line every surface prints', () => {
     ;(gateway as any).send = async (c: string, t: string) => { sent.push(`${c}|${t}`); return { id: 'm', channelId: c } }
     notifyParentOfEnd(kid, 'killed', 'done')
     await tick()
-    expect(sent.join('\n')).toContain('(📨 4 (from me 2) · 📤 1 (to me 1) · 💬 1 · 5 total · ctx 42%)')
+    expect(sent.join('\n')).toContain('(📨 4 (from me 2) · 📤 1 to me · 💬 1 · 5 total · ctx 42%)')
   })
 })
 

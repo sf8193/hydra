@@ -88,6 +88,12 @@ export function countDelivery(msg: Notification, to: SessionInfo): void {
 /** How a surface reads the line: `viewer: 'owner'` where the owner is the reader ("from me"), else `owner` names who the owner is; `ctx` where the surface prints no context of its own. */
 export type CountsView = { viewer?: 'owner'; owner?: string; ctx?: string }
 
+/** A direction's owner share: none when it was none of them or the session has no owner, `from me` when all of them, else the count in parentheses. */
+function ownerPart(t: MessageTally, total: number, share: number, dir: 'from' | 'to', who: string): string {
+  if (!t.owned || share === 0) return ''
+  return share === total ? ` ${dir} ${who}` : ` (${dir} ${who} ${share})`
+}
+
 /** The counts as every surface says them. */
 export function formatMessageCounts(c: Counted, v: CountsView = {}): string {
   const received = c.messageCount ?? 0
@@ -95,8 +101,7 @@ export function formatMessageCounts(c: Counted, v: CountsView = {}): string {
   const ctx = v.ctx === undefined ? '' : ` · ctx ${v.ctx}`
   if (!t) return `📨 ${received} · 📤 unknown${ctx}`
   const who = v.viewer === 'owner' ? 'me' : v.owner ?? 'owner'
-  const part = (n: number, what: string): string => (t.owned ? ` (${what} ${who} ${n})` : '')
-  return `📨 ${received}${part(t.fromOwner, 'from')} · 📤 ${t.sent}${part(t.toOwner, 'to')} · 💬 ${t.toPeople} · ${received + t.sent} total${ctx}`
+  return `📨 ${received}${ownerPart(t, received, t.fromOwner, 'from', who)} · 📤 ${t.sent}${ownerPart(t, t.sent, t.toOwner, 'to', who)} · 💬 ${t.toPeople} · ${received + t.sent} total${ctx}`
 }
 
 /** A live session's counts, with its owner named for a reader who is not the owner. */
