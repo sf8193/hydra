@@ -340,6 +340,20 @@ describe('D2: a message written to a session as it starts is pushed again until 
     expect(_expectationsForTesting().has(info.sessionId)).toBe(false)
   })
 
+  test('a second push queued behind a dead socket and flushed after the watch ended opens no new watch', () => {
+    const { info, pushed, check, setLiveSince } = startingSession({ startsTurnOnRedelivery: false })
+    transport.bridges.set(info.sessionId, { sessionId: info.sessionId, socket: { destroyed: true, write: () => true } } as any)
+    check(EXPECT_WINDOW_MS + 1)
+    expect(pushed).toHaveLength(1)
+    setLiveSince(Number.MAX_SAFE_INTEGER)
+    check(EXPECT_WINDOW_MS + 2)
+    expect(_expectationsForTesting().has(info.sessionId)).toBe(false)
+    transport.bridges.set(info.sessionId, { sessionId: info.sessionId, socket: { destroyed: false, write: (s: string) => { pushed.push(JSON.parse(s)); return true } } } as any)
+    transport.flushQueue(info.sessionId)
+    expect(pushed.map(m => m.again)).toEqual([undefined, true])
+    expect(_expectationsForTesting().has(info.sessionId)).toBe(false)
+  })
+
   test('the second push goes through the real delivery and is not counted as a second message', async () => {
     const { info, pushed, check } = startingSession({ startsTurnOnRedelivery: false, realDeliver: true })
     info.messageCount = 1

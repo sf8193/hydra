@@ -31,7 +31,10 @@ export function landsAsTurn(turn: Turn | undefined): boolean {
 }
 
 export function bindDeliveryExpectations(): void {
-  on('session:notification-written', ({ sessionId, msg }) => { if (dropsNotificationsNow(registry.get(sessionId))) expectTurn(sessionId, msg) }, 'delivery-expectation: watch a message written to a session as it starts')
+  on('session:notification-written', ({ sessionId, msg }) => {
+    if (msg.again === true) return
+    if (dropsNotificationsNow(registry.get(sessionId))) expectTurn(sessionId, msg)
+  }, 'delivery-expectation: watch a message written to a session as it starts')
 }
 
 export function _expectationsForTesting(): ReadonlyMap<string, Expectation> { return expected }
