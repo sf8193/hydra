@@ -5,8 +5,7 @@ import { transport } from '../sessions/bridge-transport.js'
 import { backoffRefusal, reviveDeps, reviveThread, threadStub } from './recovery.js'
 import { contestedReason, lastOwnSession, lastThreadOf } from './revive-identity.js'
 import { backoffClock, getBackoff } from '../infra/recovery-backoff.js'
-import { occupancy } from '../sessions/session-reachability.js'
-import { occupied } from '../sessions/occupancy.js'
+import { liveOccupant } from '../sessions/session-reachability.js'
 import { pushToolSurface } from '../sessions/tool-surface.js'
 import { actsFor, conversationOf, getSpecialist, setSpecialistThread, readKickoff, declaredInToml, specialistOf, declaredEngineOf, withTargetLock, type Specialist } from '../sessions/specialists.js'
 import { safeSend } from '../infra/util.js'
@@ -23,12 +22,6 @@ export class SpecialistError extends Error {
 
 /** Test seam: the thread check (recovery.ts's). The spawn is `_setRecoveryDeps`, the clock recovery-backoff.ts's. */
 export const specialistDeps = reviveDeps
-
-function liveOccupant(threadId: string | undefined): SessionInfo | undefined {
-  const id = threadId ? registry.getByThread(threadId) : undefined
-  const info = id ? registry.get(id) : undefined
-  return info && occupied(occupancy(info)) ? info : undefined
-}
 
 /**
  * `hydra spawn --specialist <name>`: start the specialist's session by hand. The same lock and the same
