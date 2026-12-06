@@ -172,23 +172,6 @@ export function authorityId(info: SessionInfo): string | null {
   return parentSessionOf(info)?.sessionId ?? null
 }
 
-/**
- * A handoff or recovery replaced oldId with newId: the same session, continuing. Its
- * children answer to the new record. Legacy children matched by name are upgraded.
- */
-export function repointChildren(old: Pick<SessionInfo, 'sessionId' | 'tmuxName' | 'createdAt'>, newId: string): number {
-  let n = 0
-  for (const s of registry.values()) {
-    if (s.sessionId === newId || s.sessionId === old.sessionId) continue
-    if (s.parentId === old.sessionId || (s.parentId === undefined && isParentOf(old, s))) {
-      s.parentId = newId
-      n++
-    }
-  }
-  if (n > 0) registry.persist()
-  return n
-}
-
 export function ensureSessionType(info: SessionInfo): void {
   if (!info.sessionType) {
     info.sessionType = 'thread_owner'
@@ -239,6 +222,8 @@ export type ThreadSessionEntry = {
   kickoffHash?: string
   /** The conversation it is the own session of: what a revive carries once a kill deletes the record. */
   conversation?: SessionConversation
+  /** The session that had authority over this one when a kill closed the entry (null: none): a revive restores it if that session still has a record. */
+  parentId?: string | null
   /** Its specialist's kill_and_respawn replaced it with a fresh session: written before the kill, so no revive (a refill, `resume`, boot
    *  recovery, one after a daemon restart mid-swap) ever resumes or forks this conversation (read by reviveThread). */
   restartedFresh?: true
@@ -776,7 +761,7 @@ export class ThreadRegistry {
   }
 
   // The durable record a later resume reads; killSession drops the registry entry.
-  closeHistoryEntry(threadId: string, info: { sessionId: string; messageCount?: number; messageTally?: MessageTally; claudeSessionId?: string; codexThreadId?: string; codexHomeName?: string; label?: SessionLabel }): void {
+  closeHistoryEntry(threadId: string, info: { sessionId: string; messageCount?: number; messageTally?: MessageTally; claudeSessionId?: string; codexThreadId?: string; codexHomeName?: string; label?: SessionLabel; parentId?: string | null }): void {
     const thread = this.threads.get(threadId)
     if (!thread) return
     const entry = thread.sessionHistory.find(h => h.sessionId === info.sessionId && !h.endedAt)
@@ -788,6 +773,7 @@ export class ThreadRegistry {
       if (info.codexThreadId) entry.codexThreadId = info.codexThreadId
       if (info.codexHomeName) entry.codexHomeName = info.codexHomeName
       if (info.label) entry.label = info.label
+      if (info.parentId !== undefined) entry.parentId = info.parentId
     }
     this.persist()
   }

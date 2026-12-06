@@ -1,4 +1,5 @@
-import { registry, repointChildren, threadRegistry } from '../sessions/registry.js'
+import { registry, threadRegistry } from '../sessions/registry.js'
+import { repointChildren } from '../sessions/lineage.js'
 import type { SessionConversation, SessionInfo } from '../sessions/registry.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { backoffRefusal, reviveDeps, reviveThread, threadStub } from './recovery.js'

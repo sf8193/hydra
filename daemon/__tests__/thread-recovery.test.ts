@@ -146,6 +146,19 @@ describe('resume tier matrix — Claude', () => {
     expect(logged()).not.toContain(TIER1_FAIL)
   })
 
+  // A kill deleted the record, so the entry is all a revive has. Regression: dropping the liveness check points the revive at a dead parent.
+  test('a killed session\'s parent comes back only if that parent still has a record', async () => {
+    registry.set('pm-live', { sessionId: 'pm-live', tmuxName: 'pmlive', threadId: 'pm-thread', topic: 'pm', createdAt: 1, lastActive: 1, listening: false, sessionType: 'thread_owner', adapter: engines.claude } as SessionInfo)
+    seeded.add('pm-live')
+    seedHistory({ claudeSessionId: 'C-1', parentId: 'pm-live' })
+    await handleResumeIntercept(msg())
+    expect(calls[0].args[0].carryOver.parentId).toBe('pm-live')
+    calls = []
+    seedHistory({ claudeSessionId: 'C-1', parentId: 'pm-gone' })
+    await handleResumeIntercept(msg())
+    expect(calls[0].args[0].carryOver?.parentId).toBeUndefined()
+  })
+
   test('resume <id> → resumes that earlier conversation, not the latest; unknown id spawns nothing', async () => {
     const latest = seedHistory({ claudeSessionId: 'C-new' })
     threadRegistry.threads.get(THREAD)!.sessionHistory.unshift({ ...latest, sessionId: 'sess-old', claudeSessionId: 'C-old' })
@@ -494,6 +507,14 @@ describe('handleRespawnIntercept', () => {
     const [threadId, topic, from, model, extra] = respawnArgs()
     expect([threadId, topic, from, model]).toEqual([THREAD, TOPIC, e.tmuxName, 'sel-model'])
     expect(extra).toEqual({ inheritedLabel: 'build', engine: 'claude' }) // a fresh start: nothing carried over
+  })
+
+  test('respawn is a fresh start: a recorded parent is not carried', async () => {
+    registry.set('pm-live', { sessionId: 'pm-live', tmuxName: 'pmlive', threadId: 'pm-thread', topic: 'pm', createdAt: 1, lastActive: 1, listening: false, sessionType: 'thread_owner', adapter: engines.claude } as SessionInfo)
+    seeded.add('pm-live')
+    seedHistory({ claudeSessionId: 'C-1', parentId: 'pm-live' })
+    await handleRespawnIntercept(msg('respawn'))
+    expect(respawnArgs()[4].carryOver?.parentId).toBeUndefined()
   })
 
   test('no selection: record engine, recovered model', async () => {

@@ -7,7 +7,8 @@
 // work-key dedup, and the single-flight guard here.
 import { existsSync } from 'fs'
 import { gateway } from '../infra/config.js'
-import { markDead, registry, repointChildren, threadRegistry } from '../sessions/registry.js'
+import { markDead, registry, threadRegistry } from '../sessions/registry.js'
+import { repointChildren } from '../sessions/lineage.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
 import type { ThreadMetadata, ThreadSessionEntry, SessionConversation, SessionInfo, SessionWorktree, SpawnOpts, SpawnResult } from '../sessions/registry.js'
 import { carryOver, doSpawnSession, killSession, restoreIfNotStarted, tryResume, tryRespawn, RECOVERY_REVERIFY_GUARD } from './session-lifecycle.js'
@@ -204,12 +205,14 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   const claudeSessionId = entry?.claudeSessionId ?? dead?.claudeSessionId
   // The `respawn` command is a fresh start: it carries no restrictions, parent or launch dir from the dead session.
   const carried = dead && !req.respawnOnly ? carryOver(dead) : undefined
+  // A kill deleted the record: the parent comes from the history entry, if that session still has a record (a crashed one keeps its record, and its revive reuses the id).
+  const entryParent = !dead && !req.respawnOnly && entry?.parentId && registry.get(entry.parentId) ? entry.parentId : undefined
   // What the launch policy is read from when no record is left (a kill deleted it): the history entry's. Carried even by `respawn`,
   // which carries no restrictions: a restricted or write-confined thread whose specialist can no longer be resolved refuses, whichever way it is revived.
   const carriedPolicy = dead?.policy ?? entry?.policy
   // The kickoff the conversation was born under, from its record or (a kill deleted that) its history entry. Carried by a resume or fork.
   const bornKickoff = dead?.kickoffHash ?? entry?.kickoffHash
-  const carriedOut = carried || carriedPolicy || bornKickoff ? { ...carried, ...(carriedPolicy && { policy: carriedPolicy }), ...(bornKickoff && { kickoffHash: bornKickoff }), sessionName: lastTmuxName } : undefined
+  const carriedOut = carried || entryParent || carriedPolicy || bornKickoff ? { ...carried, ...(entryParent && { parentId: entryParent }), ...(carriedPolicy && { policy: carriedPolicy }), ...(bornKickoff && { kickoffHash: bornKickoff }), sessionName: lastTmuxName } : undefined
   // A specialist's kickoff is its definition: a conversation born under another kickoff is not continued under this one. This is the one
   // place that decides it, for every way a specialist's conversation is continued (a fill, resume, respawn, recover, vacant hold). A
   // conversation with no stored hash (born before it was kept) is taken as unchanged.

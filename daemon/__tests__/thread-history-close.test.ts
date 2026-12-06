@@ -2,6 +2,7 @@ import { describe, test, expect, afterEach } from 'bun:test'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { threadRegistry } from '../../sessions/registry.js'
+import { repointChildren } from '../../sessions/lineage.js'
 import { STATE_DIR } from '../../infra/config.js'
 
 const cleanups: Array<() => void> = []
@@ -28,6 +29,23 @@ describe('the durable history entry a resume reads back', () => {
       codexThreadId: 'cx-1', codexHomeName: 'home-1', label: 'build',
     })
     expect(entryOf(t)?.endedAt).toBeTruthy()
+  })
+
+  // A kill deletes the record, so the entry is the only place a revive can read the parent from.
+  test('closing keeps the parent, including none', () => {
+    const a = 'T-par'; mk(a)
+    threadRegistry.closeHistoryEntry(a, { sessionId: `${a}-s`, parentId: 'parent-1' })
+    expect(entryOf(a)?.parentId).toBe('parent-1')
+    const b = 'T-nopar'; mk(b)
+    threadRegistry.closeHistoryEntry(b, { sessionId: `${b}-s`, parentId: null })
+    expect(entryOf(b)?.parentId).toBeNull()
+  })
+
+  test('a handoff of the parent repoints a killed child entry to the successor', () => {
+    const t = 'T-hand'; mk(t)
+    threadRegistry.closeHistoryEntry(t, { sessionId: `${t}-s`, parentId: 'pm-old' })
+    repointChildren({ sessionId: 'pm-old', tmuxName: 'pm', createdAt: 0 }, 'pm-new')
+    expect(entryOf(t)?.parentId).toBe('pm-new')
   })
 
   test('a close that names no label leaves the one recorded at spawn', () => {

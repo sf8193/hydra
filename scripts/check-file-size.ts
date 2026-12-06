@@ -25,7 +25,7 @@ export const ALLOWED: Readonly<Record<string, number>> = {
   'app/bridge-dispatch.ts': 976,
   'connectors/github/pr-watch.ts': 960,
   'app/pane-probe.ts': 939,
-  'sessions/registry.ts': 936,
+  'sessions/registry.ts': 917,
   'connectors/clock/jobs-clock.ts': 923,
   'gateways/discord.ts': 863,
   'cli/lifecycle.ts': 820,
