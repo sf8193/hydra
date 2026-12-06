@@ -4,7 +4,7 @@ import { tmuxHasSession, tmuxSync, tmuxTimedOut } from '../../infra/tmux.js'
 import { removeLaunchFiles } from '../../infra/launch-files.js'
 import { occupancy } from '../../sessions/session-reachability.js'
 import { nameHeldByAnother } from '../../sessions/occupancy.js'
-import { authorityId, markDead, registry, threadRegistry } from '../../sessions/registry.js'
+import { markDead, registry, threadRegistry } from '../../sessions/registry.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 import { notifyParentOfEnd, type SessionEnd } from '../parent-notice.js'
 import { transport } from '../../sessions/bridge-transport.js'
@@ -203,7 +203,7 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
       markDead(info)
     } else {
       if (info.sessionType !== 'thread_guest') {
-        threadRegistry.closeHistoryEntry(info.threadId, { ...info, parentId: authorityId(info) })
+        threadRegistry.closeHistoryEntry(info.threadId, info)
         // A thread another live session is bound to stays bound to it (a refused start must not unbind its predecessor's successor).
         if (registry.getByThread(info.threadId) === info.sessionId) registry.deleteThread(info.threadId)
       }
