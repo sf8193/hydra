@@ -497,6 +497,7 @@ export async function adoptedKeepReason(wt: AdoptedWorktree, usedBy: readonly st
 
 /** Kill's step for a worktree the session made itself: removed when adoptedKeepReason says nothing keeps it; the branch always stays. `force` (the session's forceWorktreeCleanup) skips only the work-at-risk check: a locked, replaced or used folder is still kept. Returns why it was kept, else null. */
 export async function removeAdoptedWorktree(wt: AdoptedWorktree, usedBy: readonly string[], wait: Wait = KILL_WAIT, force?: boolean): Promise<string | null> {
+  if (!existsSync(wt.path)) return null // already gone (the session removed it): nothing to keep, nothing to check
   const why = await adoptedKeepReason(wt, usedBy, wait, undefined, force)
   if (why) {
     process.stderr.write(`daemon: worktree: kept ${wt.path} (${wt.branch}): ${why}\n`)
