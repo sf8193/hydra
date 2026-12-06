@@ -9,9 +9,13 @@ import { executeTool } from '../../app/bridge-dispatch.js'
 import { killSession } from '../../app/session-lifecycle.js'
 import { gateway } from '../../infra/config.js'
 import { fakeAdapter } from './test-harness.js'
+import { registerProtocol } from '../../sessions/protocol-registry.js'
 import './arm-gate.js'
 
 process.stderr.write = (() => true) as any
+
+const participants = new Set<string>()
+registerProtocol('ff-incidents-test', { getByThread: () => false, isParticipant: id => participants.has(id), onReply: () => {}, onDisconnect: () => {}, onReconnect: () => {} })
 
 let n = 0
 const sessions: string[] = []
@@ -107,6 +111,18 @@ describe('fox replay incidents', () => {
     expect(out.isError).toBeFalsy()
     expect(errText(out)).toBe(`killed session ${current}, which had replaced ended session ${exec.sessionId} in its thread`)
     expect(registry.has(current)).toBe(false)
+  })
+
+  test('D4: a followed earlier id still may not kill a child that is now a protocol participant', async () => {
+    const pm = seedSession({ name: 'owner' })
+    const { exec, current } = await revivedOccupant('critic', pm.sessionId)
+    participants.add(current)
+    try {
+      const out = await executeTool('kill_session', { session_id: exec.sessionId }, pm.sessionId)
+      expect(out.isError).toBe(true)
+      expect(errText(out)).toContain(`cannot kill ${registry.get(current)!.tmuxName} — it is a protocol participant`)
+      expect(registry.has(current)).toBe(true)
+    } finally { participants.delete(current) }
   })
 
   test('D4: the spawner may not destroy by the earlier id; the refusal names the live id to destroy with', async () => {
