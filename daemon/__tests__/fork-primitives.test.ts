@@ -27,7 +27,7 @@ process.stderr.write = (() => true) as any
 const mk = (id: string, name: string, over: Partial<SessionInfo> = {}): SessionInfo => {
   const info = {
     sessionId: id, tmuxName: name, topic: 't', threadId: `${id}-thread`, createdAt: Date.now(), lastActive: Date.now(),
-    listening: false, engine: 'claude', adapter: { stop: async () => {}, isAlive: (i: any) => !i.deadAt, isConnected: () => false }, sessionType: 'thread_owner', ...over,
+    listening: false, engine: 'claude', adapter: { stop: async () => {}, isAlive: (i: any) => !i.deadAt, isConnected: () => false, usage: () => null }, sessionType: 'thread_owner', ...over,
   } as any as SessionInfo
   registry.set(id, info)
   return info
@@ -130,7 +130,7 @@ describe('predecessor through doSpawnSession and the recovery cascades', () => {
   const orig: Record<string, any> = {}
 
   const fakeClaude = {
-    provider: 'claude', channel: 'bridge',
+    provider: 'claude', channel: 'bridge', usage: () => null,
     launch: async (input: LaunchInput) => {
       launches.push(input)
       const cont = input.continuation
@@ -207,6 +207,30 @@ describe('predecessor through doSpawnSession and the recovery cascades', () => {
       live().deadAt = Date.now()
       await doSpawnSession('t', undefined, undefined, { existingThreadId: THREAD })
       expect(threadRegistry.get(THREAD)?.hydraMade).toBe(true)
+    } finally {
+      ;(gateway as any).createThread = origCreate
+      ;(gateway as any).fetchChannel = origFetch
+    }
+  })
+
+  test('a spawned session starts counted: its prompt is its first message, its owner\'s when it has one', async () => {
+    const origCreate = gateway.createThread
+    const origFetch = gateway.fetchChannel
+    ;(gateway as any).createThread = async () => ({ id: THREAD })
+    ;(gateway as any).fetchChannel = async () => ({ isThread: false, isDM: false, parentId: null })
+    try {
+      // Asked for by its owner session (spawn_session sets owesReport): the prompt is the owner's.
+      await doSpawnSession('t', 'some-channel', undefined, { parentId: 'fp-owner', owesReport: true })
+      expect(live()).toMatchObject({ messageCount: 1, messageTally: { owned: true, fromOwner: 1, sent: 0, toOwner: 0 } })
+      live().deadAt = Date.now()
+      registry.deleteThread(THREAD); threadRegistry.threads.delete(THREAD)
+      // A person's fork of a session that has an owner: the session is owned, but the prompt is the person's.
+      await doSpawnSession('t', 'some-channel', undefined, { parentId: 'fp-owner' })
+      expect(live()).toMatchObject({ messageCount: 1, messageTally: { owned: true, fromOwner: 0, sent: 0, toOwner: 0 } })
+      live().deadAt = Date.now()
+      registry.deleteThread(THREAD); threadRegistry.threads.delete(THREAD)
+      await doSpawnSession('t', 'some-channel')
+      expect(live()).toMatchObject({ messageCount: 1, messageTally: { owned: false, fromOwner: 0 } })
     } finally {
       ;(gateway as any).createThread = origCreate
       ;(gateway as any).fetchChannel = origFetch
@@ -679,7 +703,7 @@ describe('spawn_session fork_from and read_only', () => {
   const launches: LaunchInput[] = []
   const orig: Record<string, any> = {}
   const fakeClaude = {
-    provider: 'claude', channel: 'bridge',
+    provider: 'claude', channel: 'bridge', usage: () => null,
     launch: async (input: LaunchInput) => { launches.push(input); return { provider: 'claude', model: input.model, identity: { claudeSessionId: `new-${launches.length}` } } },
     stop: async () => ({ status: 'stopped' }),
     isAlive: () => false,

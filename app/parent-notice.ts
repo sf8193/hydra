@@ -1,5 +1,7 @@
 import { safeSend } from '../infra/util.js'
 import { emojiOf } from '../sessions/anchor-state.js'
+import { formatContextPercent } from '../engines/engine-adapter.js'
+import { formatMessageCounts } from '../sessions/message-tally.js'
 import { parentSessionOf, type SessionInfo } from '../sessions/registry.js'
 
 /** The verb in the parent's notice: who ended the session, and how. `died` alone is what an end nobody classified yet says. */
@@ -15,10 +17,9 @@ export function notifyParentOfEnd(info: SessionInfo, ended: SessionEnd | undefin
   if (info.sessionType === 'thread_guest') return
   const parent = parentSessionOf(info)
   if (!parent || parent.threadId === info.threadId) return
-  const msgs = info.messageCount ?? 0
   const emoji = emojiOf(info)
   void safeSend(
     parent.threadId,
-    `${emoji} \`${info.tmuxName}\` ${ended ?? 'died'}${ended === 'handed off' ? '' : ` — _${reason}_`} (${msgs} msgs)`,
+    `${emoji} \`${info.tmuxName}\` ${ended ?? 'died'}${ended === 'handed off' ? '' : ` — _${reason}_`} (${formatMessageCounts(info, { viewer: 'owner', ctx: formatContextPercent(info.adapter, info) })})`,
   )
 }

@@ -235,7 +235,7 @@ export async function onRunAdvance(sessionId: string, content: string, verdict?:
     // A terminal review result needs no deferred critic fallback. Clear the
     // marker before completion, just as the non-terminal cleanup path does.
     if (isTerminal(run)) run._pendingFallback = undefined
-    await afterTransition(run, advancePhaseFrom, content)
+    await afterTransition(run, advancePhaseFrom, content, sessionId)
 
     // Deferred fallback: a non-owner died during a phase without on.fallback
     // (e.g. owner_turn). Now that the owner has advanced to a new phase, check

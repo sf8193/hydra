@@ -99,7 +99,8 @@ function operatorTurn(run: ProtocolRun, clock: (at: Date) => string): string {
   return `your turn · \`approve\` · reply to change it · \`cancel\` · starts on its own at ${clock(new Date(Date.now() + ms))}`
 }
 
-export function notifyNextActor(run: ProtocolRun, prevContent: string): void {
+/** `from`: the session whose words `prevContent` is, when one advanced the run (its receipt is counted: sessions/message-tally.ts). */
+export function notifyNextActor(run: ProtocolRun, prevContent: string, from?: string): void {
   const actor = run.protocol.phases[run.phase]?.actor
   if (!actor) return
   const sid = run.participants.get(actor)
@@ -132,6 +133,7 @@ export function notifyNextActor(run: ProtocolRun, prevContent: string): void {
     type: 'notification',
     content: notification,
     handoff: true,
+    ...(from && { heardFrom: from }),
     meta: { chat_id: run.threadId, message_id: '', user: 'system', user_id: 'system', ts: new Date().toISOString() },
   })
 }

@@ -6,6 +6,7 @@ import { registry, type SessionInfo } from './registry.js'
 import { atomicWriteFileSync } from '../infra/util.js'
 import { emit } from '../infra/event-bus.js'
 import { deliverable, occupancyOf, type BridgeState } from './occupancy.js'
+import { countDelivery } from './message-tally.js'
 import { withoutIntents, type DeliveryResult, type Notification } from '../engines/engine-adapter.js'
 
 // ---------------------------------------------------------------------------
@@ -50,7 +51,10 @@ export function deliverToAdapter(info: SessionInfo, msg: Notification, bridge: B
   if (refused) return Promise.resolve({ status: 'rejected', retryable: false, reason: refused })
   const can = deliverable(occupancyOf(info, bridge))
   if (!can.ok) return Promise.resolve({ status: 'rejected', retryable: false, reason: `${info.tmuxName} is ${can.reason}`, standing: true })
-  return info.adapter.deliver(info, msg)
+  const delivery = info.adapter.deliver(info, msg)
+  // Counted beside the caller's promise, not through it: the caller's own timing and its failures are as the adapter gave them.
+  void delivery.then(result => { if (result.status === 'accepted') countDelivery(msg, info) }, () => {})
+  return delivery
 }
 
 /** Set (`true`) on the message that asks main to write a handoff letter: it means something only to the daemon run that asked, which holds the request's state. */

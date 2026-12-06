@@ -12,6 +12,7 @@ import { SESSION_CATALOG, SESSION_NAMES } from '../shared/session-catalog.js'
 import type { SessionType, Capability, ToolName, SessionLabel } from '../shared/constants.js'
 import { classifyPersisted } from '../engines/boot.js'
 import type { EngineAdapter, ProviderId } from '../engines/engine-adapter.js'
+import type { MessageTally } from './message-tally.js'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -38,7 +39,10 @@ export type SessionInfo = {
   paused?: boolean
   description?: string
   contentEmoji?: string
+  /** Every message the session received, by any path (sessions/message-tally.ts). Before the tally it counted chat typed into the session's thread alone. */
   messageCount?: number
+  /** What it sent, and the owner's part of both. Absent on a record from before the tally: then only `messageCount` is known. */
+  messageTally?: MessageTally
   claudeSessionId?: string
   originType?: 'spawn' | 'fork' | 'handoff' | 'resurrect'
   originFrom?: string
@@ -221,6 +225,7 @@ export type ThreadSessionEntry = {
   startedAt: number
   endedAt?: number
   messageCount: number
+  messageTally?: MessageTally
   claudeSessionId?: string
   /** The engine that ran the session, written at spawn: every reader takes it from here and none infers it. */
   engine: ProviderId
@@ -771,13 +776,14 @@ export class ThreadRegistry {
   }
 
   // The durable record a later resume reads; killSession drops the registry entry.
-  closeHistoryEntry(threadId: string, info: { sessionId: string; messageCount?: number; claudeSessionId?: string; codexThreadId?: string; codexHomeName?: string; label?: SessionLabel }): void {
+  closeHistoryEntry(threadId: string, info: { sessionId: string; messageCount?: number; messageTally?: MessageTally; claudeSessionId?: string; codexThreadId?: string; codexHomeName?: string; label?: SessionLabel }): void {
     const thread = this.threads.get(threadId)
     if (!thread) return
     const entry = thread.sessionHistory.find(h => h.sessionId === info.sessionId && !h.endedAt)
     if (entry) {
       entry.endedAt = Date.now()
       entry.messageCount = info.messageCount ?? 0
+      if (info.messageTally) entry.messageTally = { ...info.messageTally }   // a copy: a revive reopens the record, which goes on counting
       if (info.claudeSessionId) entry.claudeSessionId = info.claudeSessionId
       if (info.codexThreadId) entry.codexThreadId = info.codexThreadId
       if (info.codexHomeName) entry.codexHomeName = info.codexHomeName
@@ -856,6 +862,7 @@ export class ThreadRegistry {
           originFrom: session.originFrom,
           startedAt: session.createdAt,
           messageCount: session.messageCount ?? 0,
+          ...(session.messageTally && { messageTally: { ...session.messageTally } }),
           claudeSessionId: session.claudeSessionId,
           engine: session.engine,
         }],
@@ -884,6 +891,8 @@ export class ThreadRegistry {
       // What closeHistoryEntry keeps, so a kill after this boot, which finds no open entry, leaves the entry whole.
       if (entry) {
         entry.engine = session.engine
+        entry.messageCount = session.messageCount ?? 0
+        if (session.messageTally) entry.messageTally = { ...session.messageTally }
         if (session.codexThreadId) entry.codexThreadId = session.codexThreadId
         if (session.codexHomeName) entry.codexHomeName = session.codexHomeName
       }

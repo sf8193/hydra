@@ -83,7 +83,7 @@ const defaultIO: LoginOutageIO = {
     meta: { chat_id: chatId, message_id: '', user: 'system', user_id: 'system', ts: new Date().toISOString() },
   }),
   redeliver: (sessionId, d) => {
-    transport.sendOrQueue(sessionId, { type: 'notification', content: d.content, allowPiggyback: true, deferUntilTurnComplete: true, meta: d.meta })
+    transport.sendOrQueue(sessionId, { type: 'notification', again: true, content: d.content, allowPiggyback: true, deferUntilTurnComplete: true, meta: d.meta })
     replyGuard?.notePendingReply(sessionId, d.meta)
   },
   clearPendingReply: (sessionId, chatId) => replyGuard?.clearPendingReply(sessionId, chatId),

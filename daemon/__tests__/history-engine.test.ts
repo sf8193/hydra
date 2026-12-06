@@ -54,6 +54,16 @@ describe('the engine a history entry carries', () => {
     expect(threads.get('th-dead')!.sessionHistory[0]).toMatchObject({ endedAt: 9, engine: 'codex', codexThreadId: 'cx-9', codexHomeName: 'home-9' })
   })
 
+  test('a session found dead at boot closes its entry with its counts, and an entry boot makes from a record carries them', () => {
+    const threads = threadsIn()
+    const tally = { owned: true, fromOwner: 1, sent: 2, toOwner: 1, toPeople: 0 }
+    threads.recordSpawn('th-cnt', { topic: 't', respawnCount: 0, sessionId: 's-cnt', tmuxName: 'cnt', originType: 'spawn', label: undefined, engine: 'claude' })
+    threads.boot({ values: () => [sessionOf('s-cnt', 'th-cnt', { deadAt: 9, messageCount: 4, messageTally: tally }), sessionOf('s-new', 'th-new', { messageCount: 3, messageTally: tally })][Symbol.iterator]() } as unknown as SessionRegistry)
+    expect(threads.get('th-cnt')!.sessionHistory[0]).toMatchObject({ endedAt: 9, messageCount: 4, messageTally: tally })
+    expect(threads.get('th-new')!.sessionHistory[0]).toMatchObject({ messageCount: 3, messageTally: tally })
+    expect(threads.get('th-new')!.sessionHistory[0].messageTally).not.toBe(tally)   // a copy
+  })
+
   test('recordSpawn writes the Codex ids the launch returned', () => {
     const threads = threadsIn()
     threads.recordSpawn('th-cx', { topic: 't', respawnCount: 0, sessionId: 's-cx', tmuxName: 'cx', originType: 'spawn', label: undefined, engine: 'codex', codexThreadId: 'cx-1', codexHomeName: 'h-1' })

@@ -38,10 +38,10 @@ export const sendDeps = {
     return (await gateway.getThreadUrl(conversation).catch(() => undefined)) || undefined
   },
   /** Lands the envelope on the specialist's session, filling it first if nobody is home; says which thread it sits in. Throws when it cannot. */
-  land: async (from: string, target: string, envelope: string): Promise<{ threadId?: string } | void> => {
+  land: async (from: string, target: string, envelope: string, sender?: string): Promise<{ threadId?: string } | void> => {
     const { info } = await ensureSpecialist(target, `sends_to:${from}`)
     // chat_id: the receiver's own thread, which is what its tools hold a call to when it answers.
-    const r = await deliverToSession(info, envelope, { initiator: `sends_to:${from}`, queue: true, source: 'sends_to', meta: { chat_id: info.threadId, specialist: target } })
+    const r = await deliverToSession(info, envelope, { initiator: `sends_to:${from}`, ...(sender && { sender }), queue: true, source: 'sends_to', meta: { chat_id: info.threadId, specialist: target } })
     if (!r.ok) throw new Error(r.reason)
     return { threadId: info.threadId }
   },
@@ -146,7 +146,7 @@ export async function sendToThread(callerSessionId: string, args: Record<string,
   let landedIn: { threadId?: string } | void = undefined
   try {
     const link = await sendDeps.linkOf(conversation).catch(() => undefined)
-    landedIn = await sendDeps.land(me, target, renderSend({ from: me, type, conversation, ...(link && { link }), text }))
+    landedIn = await sendDeps.land(me, target, renderSend({ from: me, type, conversation, ...(link && { link }), text }), callerSessionId)
   } catch (err) {
     log(`delivery failed: ${err instanceof Error ? err.message : String(err)}`)
     throw new Error(`send_to_thread failed: ${target} could not be reached. Tell the person you could not reach it; do not retry more than once.`)

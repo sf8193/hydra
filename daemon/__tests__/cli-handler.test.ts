@@ -5,6 +5,7 @@ import { checkIdempotency } from '../../infra/idempotency.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
 import { fakeAdapter } from './test-harness.js'
 import { transport } from '../../sessions/bridge-transport.js'
+import { issueSessionToken } from '../../sessions/cli-caller.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { emit } from '../../infra/event-bus.js'
 import { getIdempotencyEntry } from '../../infra/idempotency.js'
@@ -202,6 +203,20 @@ describe('cli-handler: deliver (Z2)', () => {
     expect(JSON.stringify(seen[0])).toContain('"source":"cli-deliver"')
     expect(checkIdempotency(k)).toMatchObject({ blocked: true, entry: { status: 'completed' } })
     expect(getIdempotencyEntry(k)!.sessionId).toBe(info.sessionId)
+  })
+
+  test('a deliver run from a session is that session\'s send: its token names it, and the delivery carries it to the count', async () => {
+    const { token, hash } = issueSessionToken()
+    const sender = seed('claude', { sessionTokenHash: hash, messageTally: { owned: false, fromOwner: 0, sent: 0, toOwner: 0, toPeople: 0 } })
+    const target = codex(async () => ({ status: 'accepted', via: 'steer' }))
+    const res = await handleCLIRequest(makeReq({ command: 'deliver', caller: { token }, params: { session: target.sessionId, message: 'from a session' } }))
+    expect(res).toMatchObject({ ok: true })
+    expect(sender.messageTally.sent).toBe(1)
+    expect(target.messageCount).toBe(1)
+    // The operator's shell is no session: nothing is sent by anyone.
+    await deliver(target.sessionId)
+    expect(sender.messageTally.sent).toBe(1)
+    expect(target.messageCount).toBe(2)
   })
 
   test('--idempotency-ttl: the key is remembered that long; a bad duration, or one without a key, is refused', async () => {

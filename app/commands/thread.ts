@@ -3,6 +3,7 @@ import { join } from 'path'
 import { unlinkSync } from 'fs'
 import { gateway } from '../../infra/config.js'
 import { markDead, registry, threadRegistry } from '../../sessions/registry.js'
+import { countsOf } from '../../sessions/message-tally.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { killSession, requestHandoff } from '../session-lifecycle.js'
 import { notifyParentOfEnd } from '../parent-notice.js'
@@ -204,11 +205,10 @@ export async function handleForksIntercept(msg: InboundMessage): Promise<void> {
     const url = t?.threadUrl ?? ''
     const desc = s.description ?? fallbackDescription(t?.topic ?? '')
     const ctx = formatContextPercent(adapterFor(s), s)
-    const msgs = s.messageCount ?? 0
     const duration = formatDuration(Date.now() - s.createdAt)
     const e = emojiOf(s)
     const title = url ? `[**${desc}**](${url})` : `**${desc}**`
-    return `╰ ${e} \`${s.tmuxName}\` — ${title}\n    ◦ ${ctx} (${msgs} msgs · ${duration})`
+    return `╰ ${e} \`${s.tmuxName}\` — ${title}\n    ◦ ${ctx} (${countsOf(s)} · ${duration})`
   })
 
   const pe = emojiOf(info)
@@ -460,7 +460,7 @@ export async function handlePeekIntercept(msg: InboundMessage, targetName?: stri
   const adapter = adapterFor(info)
   await sendPeek(msg, name, adapter.surface(info), () => {
     const model = info.sessionMetadata?.model ?? info.engine ?? '?'
-    return `📸 **${name}** · \`${model}\` · ${formatContextPercent(adapter, info)} · ${info.messageCount ?? 0} msgs · ${formatDuration(Date.now() - info.createdAt)}`
+    return `📸 **${name}** · \`${model}\` · ${formatContextPercent(adapter, info)} · ${countsOf(info)} · ${formatDuration(Date.now() - info.createdAt)}`
   })
 }
 

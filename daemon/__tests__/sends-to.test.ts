@@ -2,7 +2,7 @@
 // the call is held to the list at the one place a restricted call is judged; what the receiver reads is rendered by hydra, with no
 // sender text in a header; the question budget is per conversation and taken before the first await; whatever any session sends into
 // a restricted one is fenced and capped the same way.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { rmSync } from 'fs'
 import { join } from 'path'
 import { STATE_DIR, gateway } from '../../infra/config.js'
@@ -18,6 +18,7 @@ import { setSpecialistThread, _reloadSpecialists } from '../../sessions/speciali
 import { loadHydraConfig } from '../../config/load.js'
 import { testLoadEnv } from '../../config/__tests__/load-env.js'
 import { fakeAdapter } from './test-harness.js'
+import * as specialistDeliver from '../../app/specialist-deliver.js'
 import { engines } from '../../sessions/engine-instances.js'
 import type { HydraConfig } from '../../config/types.js'
 import type { SessionInfo } from '../../sessions/registry.js'
@@ -70,7 +71,7 @@ const session = (id: string, threadId: string, extra: Record<string, unknown> = 
   return info
 }
 const real = { ...sendDeps }
-type Landed = { from: string; target: string; envelope: string }
+type Landed = { from: string; target: string; envelope: string; sender?: string }
 const landed: Landed[] = []
 
 beforeEach(() => {
@@ -78,7 +79,7 @@ beforeEach(() => {
   _setHydraConfigForTesting(load(TOML))
   for (const [s, t] of [['ops', 'ops-thread'], ['deep', 'deep-thread'], ['plain', 'plain-thread'], ['full', 'full-thread']]) setSpecialistThread(s, t)
   landed.length = 0; _resetSends()
-  sendDeps.land = async (from, target, envelope) => { landed.push({ from, target, envelope }) }
+  sendDeps.land = async (from, target, envelope, sender) => { landed.push({ from, target, envelope, sender }) }
   sendDeps.linkOf = async c => `https://chat.example/conversation/${c}`
     session('ops-s', 'ops-thread'); session('plain-s', 'plain-thread')
   session('full-s', 'full-thread', { sessionType: 'thread_owner', policy: undefined })
@@ -93,12 +94,30 @@ afterEach(() => {
 const send = (caller: string, args: Record<string, unknown>) => executeTool('send_to_thread', args, caller)
 const ask = (over: Record<string, unknown> = {}) => ({ target: 'deep', type: 'question', text: 'what is the ledger window?', chat_id: 'ops-thread', ...over })
 
+describe('a restricted send is counted', () => {
+  test('landed for real, it is one message received by the specialist and one sent by the sender', async () => {
+    const deep = session('deep-s', 'deep-thread', { engine: 'claude', adapter: fakeAdapter({ isAlive: () => true, deliver: async () => ({ status: 'accepted', via: 'steer' }) }), messageTally: { owned: false, fromOwner: 0, sent: 0, toOwner: 0, toPeople: 0 } })
+    transport.bridges.set('deep-s', { sessionId: 'deep-s', socket: { destroyed: false, write: () => true } } as any)
+    const ops = registry.get('ops-s')!
+    ops.messageTally = { owned: false, fromOwner: 0, sent: 0, toOwner: 0, toPeople: 0 }
+    const spy = spyOn(specialistDeliver, 'ensureSpecialist').mockResolvedValue({ info: deep } as any)
+    sendDeps.land = real.land
+    setDeliveryGate(() => undefined)   // about the landing, not the gate
+    try {
+      const r = await send('ops-s', ask())
+      expect(r.isError).toBeUndefined()
+      expect(deep.messageCount).toBe(1)
+      expect(ops.messageTally.sent).toBe(1)
+    } finally { spy.mockRestore() }
+  })
+})
+
 describe('the call is held to the specialists named in sends_to', () => {
   test('a listed target in its own conversation lands once, as the specialist that sent it', async () => {
     const r = await send('ops-s', ask())
     expect(r.isError).toBeUndefined()
     expect(landed).toHaveLength(1)
-    expect(landed[0]).toMatchObject({ from: 'ops', target: 'deep' })
+    expect(landed[0]).toMatchObject({ from: 'ops', target: 'deep', sender: 'ops-s' })   // the session that sent it: its send is counted where the message lands
   })
   test.each([
     ['main', 'main is the operator'],

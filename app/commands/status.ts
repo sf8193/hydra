@@ -2,6 +2,7 @@ import { readFileSync, statSync } from 'fs'
 import { join } from 'path'
 import { gateway, STATE_DIR, PLATFORM } from '../../infra/config.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
+import { countsOf, formatMessageCounts } from '../../sessions/message-tally.js'
 import { emojiOf, emojiOfName } from '../../sessions/anchor-state.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
@@ -41,7 +42,6 @@ function formatSessionEntry(e: SessionEntry, indent?: string): string {
   const thread = threadRegistry.get(s.threadId)
   const desc = s.description ?? fallbackDescription(thread?.topic ?? '')
   const duration = formatDuration(Date.now() - s.createdAt)
-  const msgCount = s.messageCount ?? 0
   const ctx = formatContextPercent(s.adapter, s)
   const badge = transport.has(s.sessionId) ? '' : ' ⚠️'
   const emoji = emojiOf(s)
@@ -53,7 +53,7 @@ function formatSessionEntry(e: SessionEntry, indent?: string): string {
   const lines = [
     `${prefix}${emoji} \`${s.tmuxName}\`${badge}${provenance}`,
     `${prefix}- ${title}`,
-    `${prefix}- ${ctx} (${msgCount} msgs · ${duration})`,
+    `${prefix}- ${ctx} (${countsOf(s)} · ${duration})`,
   ]
   if (e.latestLine) lines.push(`${prefix}- ${e.latestLine}`)
   return lines.join('\n')
@@ -273,7 +273,6 @@ export async function handleUsageIntercept(msg: InboundMessage): Promise<void> {
   void gateway.react(msg.channelId, msg.id, '📈').catch(() => {})
   const ctx = formatContextPercent(info.adapter, info)
   const duration = formatDuration(Date.now() - info.createdAt)
-  const msgs = info.messageCount ?? 0
   const status = transport.has(info.sessionId) ? 'connected' : 'disconnected'
   const thread = threadRegistry.get(info.threadId)
   const desc = info.description ?? fallbackDescription(thread?.topic ?? '')
@@ -283,7 +282,7 @@ export async function handleUsageIntercept(msg: InboundMessage): Promise<void> {
   const e = emojiOf(info)
   const lines = [
     `${e} \`${info.tmuxName}\` — ${desc}`,
-    `    ◦ ${ctx} · ${msgs} msgs · ${duration} · ${status}`,
+    `    ◦ ${ctx} · ${countsOf(info)} · ${duration} · ${status}`,
   ]
   if (forkCount > 0) lines.push(`    ◦ ${forkCount} fork${forkCount > 1 ? 's' : ''}`)
   if (info.originType === 'handoff' && info.originFrom) {
@@ -375,13 +374,12 @@ export async function handleHistoryIntercept(msg: InboundMessage): Promise<void>
     const duration = last.endedAt && last.startedAt
       ? formatDuration(last.endedAt - last.startedAt)
       : '?'
-    const msgs = last.messageCount ?? 0
     const model = last.model?.replace(/^claude-/, '').replace(/\[1m\]$/, '') ?? '?'
     const desc = t.description || t.topic?.slice(0, 60) || 'untitled'
     const url = t.threadUrl
     const sessionLink = url ? `<${url}|${last.tmuxName}>` : last.tmuxName
     const age = formatDuration(now - (last.endedAt ?? last.startedAt))
-    lines.push(`• ${sessionLink} — ${desc} · ${duration} · ${msgs} msgs · \`${model}\` · _${age} ago_`)
+    lines.push(`• ${sessionLink} — ${desc} · ${duration} · ${formatMessageCounts(last)} · \`${model}\` · _${age} ago_`)
   }
 
   await safeSend(msg.channelId, lines.join('\n'), { replyTo: msg.id })

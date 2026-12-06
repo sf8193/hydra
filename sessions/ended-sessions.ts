@@ -4,6 +4,7 @@
 import { registry, threadRegistry, type ThreadMetadata } from './registry.js'
 import { occupancy } from './session-reachability.js'
 import { occupied } from './occupancy.js'
+import { formatMessageCounts } from './message-tally.js'
 import { fallbackDescription, formatDuration } from '../infra/util.js'
 
 export const ENDED_WITHIN_DAYS_DEFAULT = 14
@@ -19,7 +20,10 @@ export type EndedSession = {
   status: 'ended'
   ended_at: string
   ended_ago: string
+  /** The whole thread's messages across its sessions (as before). */
   messages: number
+  /** The last session's counts, the line every surface prints. */
+  message_counts: string
 }
 
 /** `days` read as a window: a whole number from 1 to ENDED_WITHIN_DAYS_MAX, else ENDED_WITHIN_DAYS_DEFAULT (an absent one) or an error (a bad one). */
@@ -52,6 +56,7 @@ export function endedSessions(withinDays: number = ENDED_WITHIN_DAYS_DEFAULT, no
         ended_at: new Date(last.endedAt).toISOString(),
         ended_ago: formatDuration(now - last.endedAt),
         messages: t.totalMessages,
+        message_counts: formatMessageCounts(last),
       },
     })
   }

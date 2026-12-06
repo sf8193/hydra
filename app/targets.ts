@@ -54,7 +54,7 @@ export type DeliverOutcome =
 
 /** `lowPriority`: an engine where every delivery is a priced turn (Codex) may hold it for the next turn. `wanted`: a sender
  *  that can withdraw (a PR watch ended by a kill), asked under the thread's lock just before a revive; false is exit 3. */
-export type DeliverOpts = { initiator: string; idempotencyKey?: string; idempotencyTtlMs?: number; queue?: boolean; source?: string; lowPriority?: boolean; wanted?: () => boolean }
+export type DeliverOpts = { initiator: string; sender?: string; idempotencyKey?: string; idempotencyTtlMs?: number; queue?: boolean; source?: string; lowPriority?: boolean; wanted?: () => boolean }
 
 /**
  * What a `to` names, for delivery. Typed values (hydra.toml, the CLI) say their kind through `readTarget`: `main`, `specialist:<name>`,
@@ -124,7 +124,7 @@ export function outcomeOf(result: DeliveryResult, queued: boolean):
  * a booting one is refused (5) unless `queue` (its bridge flushes the queue when it connects); a session stuck on a dialog or prompt,
  * connected or still starting, is never a landing (5, `stuck:`).
  */
-export async function deliverToSession(info: SessionInfo, text: string, opts: { initiator?: string; queue?: boolean; source?: string; meta?: Record<string, string>; lowPriority?: boolean }): Promise<
+export async function deliverToSession(info: SessionInfo, text: string, opts: { initiator?: string; sender?: string; queue?: boolean; source?: string; meta?: Record<string, string>; lowPriority?: boolean }): Promise<
   | { ok: true; status: 'delivered' | 'queued'; proof?: string }
   | Extract<DeliverOutcome, { ok: false }>
 > {
@@ -141,6 +141,8 @@ export async function deliverToSession(info: SessionInfo, text: string, opts: { 
     type: 'notification' as const, content: text,
     meta: { source: opts.source ?? 'cli-deliver', ...(opts.initiator && { initiator: opts.initiator }), ...opts.meta },
     ...(opts.lowPriority && { lowPriority: true }),
+    // The session that sent it, when one did: its send is counted where the message lands (sessions/message-tally.ts).
+    ...(opts.sender && { sender: opts.sender }),
   }
   let result: DeliveryResult
   try {

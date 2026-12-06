@@ -481,7 +481,7 @@ function makeBehaviorCtx(run: ProtocolRun): BehaviorContext {
   }
 }
 
-export async function afterTransition(run: ProtocolRun, prevPhase: string, content: string): Promise<void> {
+export async function afterTransition(run: ProtocolRun, prevPhase: string, content: string, from?: string): Promise<void> {
   if (isTerminal(run)) {
     await completeRun(run)
     return
@@ -534,7 +534,7 @@ export async function afterTransition(run: ProtocolRun, prevPhase: string, conte
   }
 
   if (!handled) {
-    notifyNextActor(run, content)
+    notifyNextActor(run, content, from)
     notifyPhaseChange(run, prevPhase, run.phase)
     await postStatusLine(run)
     resetTimeout(run)

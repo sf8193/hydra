@@ -13,6 +13,7 @@ import { beginMainHandoff } from './main-handoff.js'
 import { getSpecialist } from '../sessions/specialists.js'
 import { ensureSpecialist } from './specialist-deliver.js'
 import { envelopeFor, sendToThread, sendsToRefusal } from './sends-to.js'
+import { countsOf, noteReply, noteSent } from '../sessions/message-tally.js'
 import { READ_ONLY_DISALLOWED_TOOLS, claudeLaunchCwd, doSpawnSession, handOff, handoffNoteFate, killSession, predecessorOf, runPreHandoffHook, sessionDir, type PreHandoffVerdict } from './session-lifecycle.js'
 import { fallbackDescription, formatDuration, chunk, checkSendable, parseDuration, safeSend, withOutbound } from '../infra/util.js'
 import { tmuxHasSession } from '../infra/tmux.js'
@@ -304,7 +305,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         const { chat_id, text = '', reply_to, files = [], idempotency_key } = call.args
         // A conversation id from a Slack delivery: the answer goes back into that conversation, and only there. `reply_to` is handed on as given: the conversation says what it can mean.
         if (chat_id.startsWith('slack:')) {
-          return { content: [{ type: 'text', text: await replyInConversation(callerSessionId, chat_id, text, files, reply_to, idempotency_key) }] }
+          return { content: [{ type: 'text', text: await replyInConversation(callerSessionId, chat_id, text, files, reply_to, idempotency_key).then(posted => { noteReply(registry.get(callerSessionId ?? ''), chat_id); return posted }) }] }
         }
         if (idempotency_key !== undefined) throw new Error('idempotency_key is for Slack conversations only: nothing was posted')
         await assertPostable(chat_id)
@@ -341,6 +342,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         if (callerSessionId && sentIds.length > 0) {
           const info = registry.get(callerSessionId)
           if (info) {
+            noteReply(info, chat_id)
             info.lastReplyId = sentIds[sentIds.length - 1]
             if (markYourTurn(info, chat_id)) registry.debouncedPersist()
             // lastReplyId drives the session's dashboard/list link — refresh (debounced) so it tracks the latest reply.
@@ -578,7 +580,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
             // Link to the session's latest reply (like dashboard.ts / cli-handler.ts), falling back to the thread anchor.
             url: (s.lastReplyId ? gateway.getMessageUrl(s.threadId, s.lastReplyId) : '') || s.threadUrl || '',
             context: formatContextPercent(s.adapter, s),
-            messages: s.messageCount ?? 0,
+            messages: s.messageCount ?? 0, message_counts: countsOf(s),
             running_for: formatDuration(Date.now() - s.createdAt),
             status: transport.has(s.sessionId) ? 'connected' : 'disconnected',
             origin_type: s.originType ?? 'spawn',
@@ -807,7 +809,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           // noisy or hostile helper so one result cannot consume it wholesale.
           const privateText = boundReport(text, 'private result')
           const lateNote = await reportSent(sender, targetSession, msgType, () => landed(target, transport.deliver(targetSession.sessionId, {
-            type: 'notification',
+            type: 'notification', sender: sender.sessionId,
             content: `[private ${msgType} from ${sender.tmuxName}] ${privateText}`,
             meta: { chat_id: threadId, message_id: '', user: sender.tmuxName, user_id: 'session', ts: new Date().toISOString() },
           }), 'nothing',
@@ -871,7 +873,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         // Into a restricted session, whoever sends: quoted, cut and labelled by hydra (sends-to.ts), never behind a header the sender can write into.
         const intoRestricted = isRestrictedSession(targetSession.sessionId)
         const lateNote = await reportSent(caller, targetSession, msgType, async () => landed(target, transport.deliver(targetSession.sessionId, {
-          type: 'notification',
+          type: 'notification', ...(callerSessionId && { sender: callerSessionId }),
           // The recipient learns what the human already saw, so its reply can add rather than repeat.
           content: intoRestricted
             ? await envelopeFor({ from: senderName, type: msgType, ...(caller?.threadId && { conversation: caller.threadId }), text: delivered })
@@ -918,9 +920,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         const output = adapter.peek(found, lines)
 
         const ctx = formatContextPercent(adapter, found)
-        const msgs = found.messageCount ?? 0
-        const duration = formatDuration(Date.now() - found.createdAt)
-        const header = `Session: ${name} | ${ctx} | ${msgs} msgs | ${duration}`
+        const header = `Session: ${name} | ${ctx} | ${countsOf(found)} | ${formatDuration(Date.now() - found.createdAt)}`
 
         return { content: [{ type: 'text', text: `${header}\n${'─'.repeat(60)}\n${output || '(empty)'}` }] }
       }
@@ -930,9 +930,9 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         if (!content) throw new Error('advance requires content')
         if (!callerSessionId) throw new Error('advance requires a session context')
         const verdict = call.args.verdict?.trim() || undefined
-
         const result = await dispatchAdvance(callerSessionId, content, verdict)
         if (!result.ok) throw new Error(result.reason)
+        noteSent(registry.get(callerSessionId))   // an advance posts into the protocol's thread: a send, like a reply
 
         const verdictNote = verdict ? ` (verdict: ${verdict})` : ''
         return { content: [{ type: 'text', text: `advanced${verdictNote}` }], sentIds: result.sentIds }
