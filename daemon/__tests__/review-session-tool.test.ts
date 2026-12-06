@@ -1,6 +1,7 @@
 import { describe, test, expect, mock } from 'bun:test'
 import { engines } from '../../sessions/engine-instances.js'
 import { registry } from '../../sessions/registry.js'
+import { registerProtocol, _resetForTesting } from '../../sessions/protocol-registry.js'
 import './arm-gate.js'
 
 process.stderr.write = (() => true) as any
@@ -40,6 +41,21 @@ describe('review_session', () => {
       expect(result.content[0].text).toContain('cannot review')
     } finally {
       registry.delete('rv-orphan-target')
+    }
+  })
+
+  // Guards: a protocol participant (e.g. a review's critic) belongs to its protocol, so its spawner may not start a review of it.
+  test('a protocol participant is refused', async () => {
+    session('rv-p-parent', 'rv-p-parent')
+    session('rv-participant', 'rv-participant', 'rv-p-parent')
+    registerProtocol('test-protocol', { isParticipant: (id: string) => id === 'rv-participant' } as any)
+    try {
+      const result = await executeTool('review_session', { name: 'rv-participant' }, 'rv-p-parent')
+      expect(result.isError).toBe(true)
+      expect(result.content[0].text).toContain('protocol participant')
+      expect(started).toHaveLength(0)
+    } finally {
+      _resetForTesting(); registry.delete('rv-p-parent'); registry.delete('rv-participant')
     }
   })
 

@@ -170,8 +170,8 @@ export function destroyDeclinedText(name: string, r: { killed: boolean; out: Des
 
 /**
  * Why a session may not kill (or destroy) `info`, or undefined if it may. Applies to a
- * session acting on its own behalf: the `kill_session` tool, and `hydra kill --destroy`
- * run from inside a session. Main and the operator's shell never come through here.
+ * session acting on its own behalf: the `kill_session` and `review_session` tools, and
+ * `hydra kill --destroy` run from inside a session. Main and the operator's shell never come through here.
  *
  * Authority is the spawner's (isParentOf). A destroy also deletes a thread and its anchor
  * message, so it needs a thread hydra made for the spawn (not one spawned into, nor one
