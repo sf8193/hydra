@@ -59,6 +59,7 @@ import { schedulesAreSource } from './infra/schedule-source.js'
 import { readDaemonState } from './infra/job-files.js'
 import { pollActivityOnce, notePendingReply, clearPendingReply } from './app/reply-guard.js'
 import { flushAllHeld } from './app/typed-delivery.js'
+import { checkExpectations } from './app/delivery-expectation.js'
 import { probeAllSessions, mainStuckCause, paneProbeSeams } from './app/pane-probe.js'
 import { currentStuckState } from './app/stuck-reading.js'
 import { bindProbeSeams, bindReplyGuard } from './app/login-outage.js'
@@ -342,6 +343,7 @@ export async function boot(): Promise<void> {
   setInterval(() => timed('reply-guard', () => {
     pollActivityOnce(Math.floor(Date.now() / 1000))
     void flushAllHeld()
+    checkExpectations()
   }), 20_000)
 
   // Pane probe: detect CC sessions stuck on interactive prompts (plan mode, login).

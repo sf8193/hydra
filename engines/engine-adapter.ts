@@ -132,7 +132,7 @@ export type LiveState = 'working' | 'idle' | 'blocked'
 // backgroundWork: the session is between turns but something it started is still running (Claude's
 // `shell` status: a background shell). Not 'working' (it is at its prompt, so input lands as a new turn),
 // but not idle either. Absent when the engine can't tell.
-export type Turn = TurnOutcome & { readonly activityAt: number | null; readonly live: LiveState | null; readonly workingSilenceLimitS?: number; readonly backgroundWork?: boolean }
+export type Turn = TurnOutcome & { readonly activityAt: number | null; readonly live: LiveState | null; readonly workingSilenceLimitS?: number; readonly backgroundWork?: boolean; readonly liveSince?: number }
 
 /** A tmux keystroke action: raw key names, or literal text plus an optional trailing key. */
 export type TmuxKeyAction =
