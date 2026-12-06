@@ -1,11 +1,13 @@
 import { gateway } from '../../infra/config.js'
 import { safeSend } from '../../infra/util.js'
 import { registry } from '../../sessions/registry.js'
+import { assertChildOf } from '../child-access.js'
 import { startProtocolRun, getRunByThread, cancelRun } from '../protocol-runner.js'
 import { isThreadOccupied } from '../../sessions/protocol-registry.js'
 import { resolveModifiers, partitionFlagModifiers, listLensNames } from '../../protocols/modifiers.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
-import { normalizeReviewRounds } from '../../shared/constants.js'
+import { DEFAULT_REVIEW_ROUNDS, normalizeReviewRounds } from '../../shared/constants.js'
+import type { ToolArgsMap } from '../../shared/tool-args.js'
 import type { ProviderId } from '../../engines/engine-adapter.js'
 import reviewProto from '../../protocols/review.js'
 
@@ -63,6 +65,20 @@ export async function startReview(sessionId: string, req: ReviewRequest): Promis
   } catch (err) {
     return `Review failed to start: ${err instanceof Error ? err.message : String(err)}`
   }
+}
+
+/** The `review_session` tool: starts a review of a child the caller spawned (main: any session). Throws the refusal. */
+export async function reviewChildSession(callerSessionId: string | undefined, args: ToolArgsMap['review_session']): Promise<string> {
+  const name = args.name?.trim()
+  if (!name) throw new Error('name is required')
+  const found = [...registry.values()].find(s => s.tmuxName === name)
+  if (!found) throw new Error(`no session named "${name}"`)
+  assertChildOf(callerSessionId, found, 'review')
+  const refusal = await startReview(found.sessionId, {
+    rounds: args.rounds ?? DEFAULT_REVIEW_ROUNDS, topic: args.topic, model: args.model, modifierNames: args.modifiers,
+  })
+  if (refusal) throw new Error(refusal)
+  return `review started in ${name}'s thread`
 }
 
 export async function handleReviewIntercept(msg: InboundMessage, rounds: number, topic?: string, model?: string, modifierNames?: string[], engine?: ProviderId): Promise<void> {
