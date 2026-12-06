@@ -79,6 +79,8 @@ export type DownloadedFile = {
   name: string
   contentType: string
   sizeKB: string
+  /** The platform's own whole transcript of an audio file, when it gave one (`platformTranscriptText`): used before the sidecar. */
+  platformTranscript?: string
 }
 
 export type ButtonDef = {

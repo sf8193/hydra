@@ -7,6 +7,7 @@ import { appName } from './app.js'
 import { oneLine } from '../../shared/untrusted-text.js'
 import { archiveUrl, conversationId, appOfEntry, appPrefix, scopeKey, TOP_LEVEL } from '../../shared/slack-conversation.js'
 import { route, refusal, notServedBy, identify, currentId, isLive, isSessionThread, MAIN } from '../../routing/route.js'
+import { transcribeDownloads, mergeTranscripts, type AudioInput } from '../../infra/transcription.js'
 import { runGuard, type GuardInput, type GuardVerdict } from '../../infra/guard.js'
 import type { DeliverOutcome } from '../../app/targets.js'
 import { spelledBare } from '../../shared/target-kind.js'
@@ -325,11 +326,11 @@ export class Delivery {
           fallbackOf.set(to, home)
         }
       }
-      groups.set(to, [...(groups.get(to) ?? []), item])
+      groups.set(to, [...(groups.get(to) ?? []), v.verdict === 'deliver' && v.target ? { ...item, guardedTo: currentId(h, v.target) } : item])
     })
     // Attachments are fetched only for what will be delivered, two messages at a time, before this thread's turn to send.
     const files = !!placeOptions(cfg, entry.channel)?.files
-    for (const [to, group] of groups) groups.set(to, await mapLimit(group, 2, i => i.files?.length ? this.saveFiles(entry, i, files, to) : Promise.resolve(i)))
+    for (const [to, group] of groups) groups.set(to, await mapLimit(group, 2, i => i.files?.length ? this.saveFiles(entry, cfg, i, files, to) : Promise.resolve(i)))
     // Only the sending is serialized across threads.
     const send = this.chain.then(async () => {
       for (const [to, group] of groups) await this.deliverGroup(key, entry, { to }, group, cfg, fallbackOf.get(to))
@@ -341,10 +342,16 @@ export class Delivery {
   /**
    * A message's attachments, as the session will read them: downloaded at mode 0600 under the state dir when the
    * place says `files` (then copied into the recipient's own inbox when it reads only its own folder: `placeFile`), otherwise listed by name. Too large, failed or not connected: listed, with why. Never a reason to hold the message.
+   * Each audio clip is transcribed here, once per delivery attempt (an owed message is offered again, and a clip shared in several messages is transcribed per message), by the step the gateway uses (`transcribeDownloads`):
+   * Slack's own transcript if it had one, else the sidecar on the saved file; the `[voice transcript]` block becomes the item's `spoken`. A clip with neither stays a plain attachment.
+   * A sidecar that stalls holds this thread's delivery for up to HYDRA_TRANSCRIBE_TIMEOUT_MS per clip, two messages at a time; one that is down fails at once.
+   * With `include_text` the guard has judged the typed text and Slack's own transcript (`guardText`); words the sidecar adds are judged here, before they join: `screenSpoken`.
    */
-  private async saveFiles(entry: ConversationEntry, i: Item, enabled: boolean, to: string): Promise<Item> {
+  private async saveFiles(entry: ConversationEntry, cfg: ConversationConfig, i: Item, enabled: boolean, to: string): Promise<Item> {
     const saved: FileRef[] = []
+    const audio: AudioInput[] = []
     for (const f of i.files ?? []) {
+      let local: string | undefined
       const ref: FileRef = { name: f.name, ...(f.size !== undefined && { size: f.size }) }
       if (!enabled) ref.note = 'not downloaded (files is off for this place)'
       else if (!f.url) ref.note = 'not downloadable (Slack gave no download link: an external, hidden or deleted file)'
@@ -365,6 +372,7 @@ export class Delivery {
             }
             await flight
           }
+          local = dest
           // A recipient that reads only its own folder is handed a copy there: the download stays where the state folder keeps it, for the next recipient and the sweep.
           try { ref.path = this.host.deps.placeFile?.(to, dest, f.name) ?? dest } catch (err) {
             ref.note = `not saved in its inbox (${err instanceof Error ? err.message : err})`
@@ -376,8 +384,38 @@ export class Delivery {
         }
       }
       saved.push(ref)
+      // The transcript needs no download when Slack gave one; the sidecar needs the daemon's own saved copy (never the recipient's).
+      if (local || f.transcript) audio.push({ ...(local && { path: local }), name: f.name, contentType: f.mimetype ?? 'unknown', ...(f.transcript && { platformTranscript: f.transcript }) })
     }
-    return { ...i, saved }
+    const transcripts = await transcribeDownloads(audio)
+    const { spoken, cleared } = await this.screenSpoken(entry, cfg, i, to, audio, transcripts)
+    return { ...i, saved, ...(spoken && { spoken }), ...(cleared !== spoken && { spokenCleared: cleared ?? '' }) }
+  }
+
+  /**
+   * The `[voice transcript]` block an item may carry (`spoken`), and the part of it the guard has already judged (`cleared`). No words reach a session that a guard with
+   * `include_text` has not judged (the operator's own are never judged): Slack's own transcript was judged with the typed text; the words the sidecar added are judged now,
+   * as the whole text the session will read. The same answer as the first (a plain deliver, or the same redirect: `guardedTo`) clears them. Anything else (a drop, a deferral,
+   * another redirect) delivers the message with only what was already cleared: a verdict this late never re-routes it or holds it.
+   * The guard is asked a second time for a clip the sidecar transcribed, so a guard that counts messages counts it twice.
+   */
+  private async screenSpoken(entry: ConversationEntry, cfg: ConversationConfig, i: Item, to: string, audio: AudioInput[], all: { name: string; text: string }[]): Promise<{ spoken?: string; cleared?: string }> {
+    const block = (ts: { name: string; text: string }[]) => ts.length ? mergeTranscripts('', ts) : undefined
+    const g = cfg.hydra.guard
+    if (!all.length || !g?.includeText || i.operator) return { spoken: block(all), cleared: block(all) }
+    const slackSaid = await transcribeDownloads(audio.filter(a => a.platformTranscript))
+    if (all.length === slackSaid.length) return { spoken: block(all), cleared: block(all) }
+    const v = await this.judge(g, entry, placeName(cfg, entry.channel), to, i, mergeTranscripts(i.text, all))
+    const same = (t: string | undefined) => !t || currentId(cfg.hydra, t) === to || currentId(cfg.hydra, t) === i.guardedTo
+    if (v.verdict === 'open' || (v.verdict === 'deliver' && same(v.target))) return { spoken: block(all), cleared: block(slackSaid) }
+    this.host.deps.log(`daemon: slack connector: the guard did not clear the sidecar's transcript for ${conversationId(entry)} ts ${i.ts} (${v.verdict}${v.verdict === 'deliver' ? ` to ${v.target}` : ''}); delivering it without that transcript\n`)
+    return { spoken: block(slackSaid), cleared: block(slackSaid) }
+  }
+
+  /** What the guard reads of an item with `include_text`: the typed text and the words Slack already transcribed. No I/O: the sidecar's words are judged in `screenSpoken`, once the file is saved. */
+  private async guardText(i: Item): Promise<string> {
+    const slackSaid = (i.files ?? []).flatMap(f => f.transcript ? [{ name: f.name, contentType: f.mimetype ?? 'unknown', platformTranscript: f.transcript }] : [])
+    return mergeTranscripts(i.text, await transcribeDownloads(slackSaid))
   }
 
   /**
@@ -432,10 +470,10 @@ export class Delivery {
   }
 
   /** One message's verdict from the guard. A guard that throws fails open, like one that crashes. */
-  private async judge(g: Guard, entry: ConversationEntry, place: string, to: string, i: Item): Promise<GuardVerdict> {
+  private async judge(g: Guard, entry: ConversationEntry, place: string, to: string, i: Item, text?: string): Promise<GuardVerdict> {
     const input: GuardInput = {
       person: i.person ?? null, roles: i.roles ?? ['anyone'], place, conversation: conversationId(entry), target: spelledBare(to),
-      ...(g.includeText && { text: i.text }),
+      ...(g.includeText && { text: text ?? await this.guardText(i) }),
     }
     try { return await (this.host.deps.guard ?? runGuard)(g, input) } catch (err) {
       return { verdict: 'open', why: `threw: ${err instanceof Error ? err.message : err}` }
@@ -461,7 +499,12 @@ export class Delivery {
     for (const batch of toSession ? packItems(boundSessionFacts(items), BATCH_MAX_BYTES - BOUND_NOTE_ROOM) : packItems(items, BATCH_MAX_BYTES - EXTERNAL_AUDIENCE_NOTE.length)) {
       const first = batch[0].ts
       const last = batch[batch.length - 1].ts
-      const result = await this.post(entry, target, batch, cfg)
+      let result = await this.post(entry, target, batch, cfg)
+      if (!result.ok && result.permanent && batch.some(i => i.spoken)) {
+        // The transcript is never why a message is lost: past the size limit, the same messages go again without it (as bare attachments).
+        this.host.deps.log(`daemon: slack connector: ${key} (${first}..${last}) is too large with its voice transcripts; delivering it without them\n`)
+        result = await this.post(entry, target, batch.map(({ spoken: _s, spokenCleared: _c, ...i }) => i), cfg)
+      }
       if (!result.ok && result.wait) {
         // Not a failure: a turn. Said once an hour while it lasts, so a specialist stuck at max (no idle) is noticed.
         if (entry.waitingSince === undefined) { entry.waitingSince = this.host.deps.now(); this.host.persist() }
@@ -477,7 +520,8 @@ export class Delivery {
         if (result.exit === 8 && fallback) {
           this.host.deps.log(`daemon: slack connector: the guard redirected ${key} (${first}..${last}) to ${target.to}, which has no session record; delivering to ${fallback}\n`)
           this.host.notices.alertOnce(`guard-redirect:${target.to}`, fallback, `⚠️ The guard redirected a Slack message in ${placeName(cfg, entry.channel)} to "${target.to}", which has no session record (${result.reason}), so it went to ${fallback} instead.`, appOfEntry(entry))
-          await this.deliverGroup(key, entry, { to: fallback }, batch, cfg)
+          // The words the guard cleared were judged for this conversation's own specialist; the sidecar's, judged for the redirect's target, do not follow it there.
+          await this.deliverGroup(key, entry, { to: fallback }, batch.map(i => i.spokenCleared === undefined ? i : { ...i, spoken: i.spokenCleared || undefined }), cfg)
           continue
         }
         if (result.exit === 8) this.host.notices.alertOnce(`no-such-specialist:${target.to}`, undefined, `⚠️ Slack messages in ${placeName(cfg, entry.channel)} are owed but undeliverable: ${result.reason}. The conversation is bound to "${target.to}", ${result.malformed ? 'which hydra cannot read as a target' : `which has no session record; check [specialists.${target.to}] in hydra.toml`}. They stay owed for up to a day.`, appOfEntry(entry))
