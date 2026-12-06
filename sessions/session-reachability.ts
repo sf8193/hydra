@@ -1,6 +1,6 @@
 /**
  * `occupancy` of a session record in the live registry and transport; the vocabulary and the rules over it
- * (grace window, `occupied`, `deliverable`) are in occupancy.ts. Also: send_to_thread target resolution.
+ * (grace window, `occupied`, `deliverable`) are in occupancy.ts. Also: resolving a session name or id to its thread (send_to_thread, kill_session).
  */
 import { transport } from './bridge-transport.js'
 import { registry, threadRegistry, type SessionInfo, type SessionRegistry, type ThreadRegistry } from './registry.js'
@@ -73,4 +73,22 @@ export function resolveSendTarget(
     }
   }
   return undefined
+}
+
+export function liveOccupant(threadId: string | undefined): SessionInfo | undefined {
+  const id = threadId ? registry.getByThread(threadId) : undefined
+  const info = id ? registry.get(id) : undefined
+  return info && occupied(occupancy(info)) ? info : undefined
+}
+
+export type ResolvedSessionId = { occupant?: SessionInfo; endedThread?: string; endedParentId?: string | null }
+
+export function resolveSessionId(sessionId: string): ResolvedSessionId {
+  const record = registry.get(sessionId)
+  if (record) return { occupant: record }
+  for (const t of threadRegistry.threads.values()) {
+    const entry = t.sessionHistory.find(h => h.sessionId === sessionId)
+    if (entry) return { occupant: liveOccupant(t.threadId), endedThread: t.threadId, endedParentId: entry.parentId }
+  }
+  return {}
 }
