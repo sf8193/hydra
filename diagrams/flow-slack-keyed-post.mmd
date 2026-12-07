@@ -37,7 +37,11 @@ sequenceDiagram
     else the read fails or is slow, or the thread is past 5 pages
         once-->>door: refused (not in the channel: invite the bot)
     else this app's bot's message with hydra_idem {key}
-        once-->>door: {ts, permalink, reused: true} (a reply still binds the thread reply_to opened)
+        alt broadcast asked, and the message is not a thread_broadcast
+            once-->>door: refused (post-once.ts, the one check): in the thread only, its link, the key is used, a new key is needed
+        else
+            once-->>door: {ts, permalink, reused: true, broadcast when a thread_broadcast} (a reply still binds the thread reply_to opened)
+        end
     else not found
         once->>li: upload the pictures, no channel (shared nowhere)
         Note over once: a picture that did not upload: refused

@@ -172,14 +172,14 @@ const readWhy = (err: unknown) => { const w = why(err); return /not_in_channel|c
  * and the ts of this app's bot's message carrying the key, if one is there. Throws past READ_PAGES pages: not found there is not "not there".
  */
 export function findKeyed(slack: OnceSlack, channel: string, root: string, key: string, toRoot?: (top: string) => string): Promise<string | undefined> {
-  return findInThread(slack, channel, root, m => slack.mine(m) && keyedWith(m, key), toRoot)
+  return findInThread(slack, channel, root, m => slack.mine(m) && keyedWith(m, key), toRoot).then(m => m?.ts)
 }
 
 /** Whether a message carries a keyed post's metadata with this key. */
 export const keyedWith = (m: RawMessage, key: string): boolean => m.metadata?.event_type === IDEM_EVENT && m.metadata.event_payload?.key === key
 
-/** findKeyed's one bounded read of the thread at `root`, for the first message `match` takes: the same root check, pages and refusals. */
-export async function findInThread(slack: OnceSlack, channel: string, root: string, match: (m: RawMessage) => boolean, toRoot = (top: string) => `give the thread's root ts (${top})`): Promise<string | undefined> {
+/** findKeyed's one bounded read of the thread at `root`, for the first message `match` takes (that message, not only its ts): the same root check, pages and refusals. */
+export async function findInThread(slack: OnceSlack, channel: string, root: string, match: (m: RawMessage) => boolean, toRoot = (top: string) => `give the thread's root ts (${top})`): Promise<RawMessage | undefined> {
   let cursor: string | undefined
   for (let i = 0; i < READ_PAGES; i++) {
     let page: Page
@@ -190,7 +190,7 @@ export async function findInThread(slack: OnceSlack, channel: string, root: stri
       const top = first.thread_ts ?? first.ts
       if (first.ts !== root || top !== root) throw refuse(`${root} is a reply inside the thread of ${top}; ${toRoot(top)}`)
     }
-    const found = page.messages.find(match)?.ts
+    const found = page.messages.find(match)
     if (found || !page.next) return found
     cursor = page.next
   }
@@ -218,10 +218,15 @@ export async function postOnce(slack: OnceSlack, p: OncePost, allowed: () => boo
   const q = `${p.channel}:${p.root}:${p.key}`
   const run = (queues.get(q) ?? Promise.resolve()).then(async (): Promise<Posted> => {
     const at = (ts: string, reused: boolean, broadcast: boolean): Posted => ({ ts, permalink: archiveUrl(slack.workspaceUrl, p.channel, ts, p.root), reused, ...(broadcast && { broadcast: true as const }) })
-    let hit: RawMessage | undefined
-    const found = await findInThread(slack, p.channel, p.root, m => slack.mine(m) && (p.copy ? p.copy(m) : keyedWith(m, p.key)) && !!(hit = m), p.toRoot)
-    // Found: in the channel too only if Slack shows it as a broadcast (an earlier post may have gone into the thread only).
-    if (found) return at(found, true, hit?.subtype === 'thread_broadcast')
+    const found = await findInThread(slack, p.channel, p.root, m => slack.mine(m) && (p.copy ? p.copy(m) : keyedWith(m, p.key)), p.toRoot)
+    if (found?.ts) {
+      // The one place "was it broadcast" is decided for a post found by its key (a post sent now carries reply_broadcast, or none was asked): it is in the
+      // channel only if Slack shows it as a broadcast, and an earlier call may have put it in the thread only. Asked for broadcast, that is a failure.
+      const inChannel = found.subtype === 'thread_broadcast'
+      const posted = at(found.ts, true, inChannel)
+      if (p.broadcast && !inChannel) throw refuse(`broadcast was asked, but the post this idempotency_key found is in the thread only, not the channel: ${posted.permalink}; the key is used, so a retry with it finds this post and does not broadcast: use a new key to broadcast`)
+      return posted
+    }
     const pictures: OneMessage['blocks'] = []
     if (images.length) {
       const r = await slack.upload(images).catch((err: unknown): UploadResult => ({ uploaded: [], failed: images.map(f => ({ name: f.name, why: why(err), unknown: true })) }))
@@ -236,7 +241,7 @@ export async function postOnce(slack: OnceSlack, p: OncePost, allowed: () => boo
       : refuse(why)
     for (const f of attachments) {
       if (!allowed()) throw notPosted('the conversation is no longer yours to answer')
-      const r = await slack.share(p.channel, p.root, [f]).catch((err: unknown): UploadResult => ({ uploaded: [], failed: [{ name: f.name, why: why(err), unknown: true }] }))
+      const r = await slack.share(p.channel, p.root, [f]).catch((err: unknown): UploadResult => ({ uploaded: [], failed: [{ name: f.name, why: why(err), unknown: outcomeUnknown(why(err)) }] }))
       const failed = r.failed[0]
       if (failed?.unknown) throw new Error(`the text was not posted: ${f.name} may be in the thread (no clear answer from Slack: ${failed.why})${shared.length ? `, after ${shared.join(', ')}` : ''}; check the thread before a retry with this idempotency_key, which uploads every file again`)
       if (failed) throw notPosted(`${f.name} did not upload (${failed.why})`)

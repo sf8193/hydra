@@ -20,23 +20,19 @@ export type DeliverFlags = {
   at?: string; notAfter?: string; cancel?: string; held?: boolean
   /** `--broadcast`: a keyed post into a Slack thread is also sent to the channel. */
   broadcast?: boolean
-  /** On/off flags given a value (`--broadcast=false`): refused, never read as on. */
-  inlineOnOff?: string[]
   queue: boolean; revive: boolean
   /** `--file`, repeated, each made absolute here: the daemon reads it from its own directory. */
   files: string[]
 }
 
-/** The on/off flags: given alone, on; given a value (`--broadcast=false`), refused. */
-const ON_OFF: Record<string, 'queue' | 'revive' | 'held' | 'broadcast'> = { '--queue': 'queue', '--revive': 'revive', '--held': 'held', '--broadcast': 'broadcast' }
-
 /**
  * The flags after `deliver`. A flag it does not know is passed over, as it always was; a value flag at the end with no value is dropped, except
  * those the daemon must see given empty (and refuses). `--flag=value` reads as `--flag value`: passed over, `--at=<time>` would post at once.
+ * `--broadcast=false` is `{ error }`, never read as on; `--queue=x`, `--revive=x` and `--held=x` read as on, as they always did.
  */
-export function deliverFlags(given: string[]): DeliverFlags {
+export function deliverFlags(given: string[]): DeliverFlags | { error: string } {
   const f: DeliverFlags = { queue: false, revive: false, files: [] }
-  const value: Record<string, Exclude<keyof DeliverFlags, 'queue' | 'revive' | 'held' | 'broadcast' | 'files' | 'inlineOnOff'>> = {
+  const value: Record<string, Exclude<keyof DeliverFlags, 'queue' | 'revive' | 'held' | 'broadcast' | 'files'>> = {
     '--to': 'to', '--thread': 'thread', '--session': 'session', '--specialist': 'specialist', '--message': 'message', '--message-file': 'messageFile',
     '--initiator': 'initiator', '--idempotency-key': 'idempotencyKey', '--session-name': 'sessionName',
   }
@@ -55,8 +51,11 @@ export function deliverFlags(given: string[]): DeliverFlags {
     if (value[a] && has) f[value[a]] = next()
     else if (valueOrEmpty[a]) f[valueOrEmpty[a]] = next() ?? ''
     else if (a === '--file' && has) f.files.push(resolve(next()!))
-    else if (ON_OFF[a] && inline !== undefined) (f.inlineOnOff ??= []).push(given[i]!)
-    else if (ON_OFF[a]) f[ON_OFF[a]] = true
+    else if (a === '--broadcast' && inline !== undefined) return { error: `${given[i]}: --broadcast takes no value; give the flag alone for on, leave it out for off` }
+    else if (a === '--queue') f.queue = true
+    else if (a === '--revive') f.revive = true
+    else if (a === '--held') f.held = true
+    else if (a === '--broadcast') f.broadcast = true
   }
   return f
 }
@@ -78,8 +77,8 @@ function given(f: DeliverFlags, allowed: readonly (keyof DeliverFlags)[]): strin
 }
 
 /** One request the daemon is sent, and how long to wait for its answer; or why it is not sent. `read` reads `--message-file`. */
-export function deliverRequest(f: DeliverFlags, read: (path: string) => string = p => readFileSync(p, 'utf8')): DeliverRequest | { error: string } {
-  if (f.inlineOnOff?.length) return { error: `${f.inlineOnOff.join(', ')}: ${f.inlineOnOff.length === 1 ? 'this flag takes' : 'these flags take'} no value; give the flag alone for on, leave it out for off` }
+export function deliverRequest(f: DeliverFlags | { error: string }, read: (path: string) => string = p => readFileSync(p, 'utf8')): DeliverRequest | { error: string } {
+  if ('error' in f) return f
   if (f.message !== undefined && f.messageFile !== undefined) return { error: '--message and --message-file: give one' }
   // A cancel or a list takes nothing else.
   if (f.cancel !== undefined || f.held) {
@@ -153,36 +152,22 @@ export async function sendDeliver(socketPath: string, r: DeliverRequest): Promis
 }
 
 /**
- * Why a --broadcast request's answer fails, or undefined: the daemon found or made the post but does not say it is in the channel. A fresh post
- * (not reused) means the daemon dropped the flag: one older than this CLI does so without a word, posting into the thread only. A post found by
- * its key (reused) went into the thread only when it was first made, because that call did not ask for --broadcast or an older daemon dropped
- * it; the daemon is not at fault now. Either way the key is used, so a retry with it finds that post and never broadcasts.
- */
-export function unbroadcast(r: DeliverRequest, response: CLIResponse): string | undefined {
-  if (r.command !== 'deliver' || !r.params.broadcast) return undefined
-  const data = response.data as { permalink?: string; broadcast?: true; reused?: boolean } | undefined
-  if (!data?.permalink || data.broadcast) return undefined
-  const head = `--broadcast was asked, but the post is in the thread only, not the channel: ${data.permalink}.`
-  if (data.reused) return `${head} This key found a post made earlier into the thread only (that call did not ask for --broadcast, or an older daemon dropped it); a retry with this key finds the same post, so use a new key to broadcast`
-  return `${head} The daemon may be older than this CLI (restart it); the key is used, so a retry with it finds this post and does not broadcast`
-}
-
-/**
- * `hydra deliver <flags>`: the exit code. Text mode exits with the daemon's code; --json prints the answer and exits 0 whenever the daemon answers,
- * except when --broadcast was asked and the post is in the thread only: then the answer is printed failed (ok: false, the reason as its error,
- * exitCode 1, result failed) and the CLI exits 1, so a JSON reader never takes it for done.
+ * `hydra deliver <flags>`: the exit code. Text mode exits with the daemon's code; --json prints the answer and exits 0 whenever the daemon answers.
+ * A daemon fails a --broadcast the post is not in the channel for (connectors/slack/post-once.ts). The one case it cannot is a daemon older than
+ * this CLI, which posts into the thread only and says nothing: its answer has a link and no `broadcast`. That is printed failed (a --json reader
+ * takes `ok` and `result`) and exits 1.
  */
 export async function deliverCommand(args: string[], socketPath: string, json: boolean): Promise<number> {
   const r = deliverRequest(deliverFlags(args))
   if ('error' in r) { console.error(`error: ${r.error}`); return 1 }
   const response = await sendDeliver(socketPath, r)
   if (typeof response === 'number') return response
-  const missing = unbroadcast(r, response)
-  if (missing) {
-    // The daemon's own line first: on exit 2 it names what --bind did ("; bound: …"), which the broadcast error does not.
-    if (!response.ok && response.error) console.error(`error: ${response.error}`)
-    if (json) console.log(JSON.stringify({ ...response, ok: false, error: missing, exitCode: 1, result: 'failed' }, null, 2))
-    console.error(`error: ${missing}`)
+  const data = response.data as { permalink?: string; broadcast?: true } | undefined
+  if (r.command === 'deliver' && r.params.broadcast && data?.permalink && !data.broadcast) {
+    // The daemon's own line stays (on exit 2 it says what --bind did).
+    const error = `${response.ok ? '' : `${response.error}; `}--broadcast was asked, but the daemon's answer does not say the post is in the channel (it may be older than this CLI: restart it): ${data.permalink}; the key is used, so use a new key to broadcast`
+    if (json) console.log(JSON.stringify({ ...response, ok: false, error, exitCode: 1, result: 'failed' }, null, 2))
+    else console.error(`error: ${error}`)
     return 1
   }
   printResponse(response, json)

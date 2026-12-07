@@ -1326,7 +1326,7 @@ describe('reply with an idempotency_key, and hydra deliver to a Slack conversati
     slackRuntimeDeps.api = () => ({ history: async () => ({ messages: [] }), replies: async a => {
       reads++
       const root = rootOf(a.ts)
-      return { messages: [{ ts: root, ...(root !== a.ts || thread.some(m => m.root === root) ? { thread_ts: root } : {}) }, ...thread.filter(m => m.root === root).map(m => ({ ts: m.ts, thread_ts: root, user: m.user, ...(m.message && { metadata: m.message.metadata }) }))] }
+      return { messages: [{ ts: root, ...(root !== a.ts || thread.some(m => m.root === root) ? { thread_ts: root } : {}) }, ...thread.filter(m => m.root === root).map(m => ({ ts: m.ts, thread_ts: root, user: m.user, ...(m.message?.reply_broadcast && { subtype: 'thread_broadcast' }), ...(m.message && { metadata: m.message.metadata }) }))] }
     } })
     slackRuntimeDeps.upload = async (c, t, files) => { uploads.push(`${c ?? '-'}|${t ?? '-'}|${files.map(f => f.name)}`); return { uploaded: files.map(f => ({ name: f.name, id: `F_${f.name}` })), failed: [] } }
   })
@@ -1450,6 +1450,21 @@ describe('reply with an idempotency_key, and hydra deliver to a Slack conversati
     await refused({ to: 'slack:sales:C1:9.000001' }, 'sales')
     await refused({ to: 'slack:c1:9.000001' }, 'conversation must look like')
     expect([reads, thread.length]).toEqual([0, 0])
+  })
+
+  const THREAD_ONLY = /in the thread only, not the channel: https:\/\/x\.slack\.com\/archives\/C1\/p501000001.*the key is used.*use a new key to broadcast/s
+  test('reply door: broadcast asked on a key whose post is in the thread only is an error with its link and a new key needed, never "already posted"', async () => {
+    expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'first, thread only', [], undefined, 'nudge:thread-only')).toBe(`posted to slack:C1:9.000001: ${LINK}`)
+    await expect(replyInConversation('r-food', 'slack:C1:9.000001', 'first, thread only', [], undefined, 'nudge:thread-only', true)).rejects.toThrow(THREAD_ONLY)
+    // Asked again without broadcast, the same key is still the plain "already posted".
+    expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'first, thread only', [], undefined, 'nudge:thread-only')).toContain('nothing was posted again')
+    expect(thread).toHaveLength(1)
+  })
+
+  test('hydra deliver door: --broadcast on a key whose post is in the thread only is the daemon\'s own failure, with the link and a new key needed', async () => {
+    expect(await cliPost({ idempotencyKey: 'nudge:thread-only' })).toMatchObject({ ok: true })
+    expect(await cliPost({ idempotencyKey: 'nudge:thread-only', broadcast: true })).toMatchObject({ ok: false, error: expect.stringMatching(THREAD_ONLY) })
+    expect(thread).toHaveLength(1)
   })
 
   test('--file, --bind and --broadcast go only with a conversation: to a session they are refused, never dropped', async () => {

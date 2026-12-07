@@ -214,6 +214,13 @@ describe('a file that is not a picture goes into the thread, before the text', (
     await expect(post(thrown.s, { files: [file('a.csv')] })).rejects.toThrow('the text was not posted: a.csv may be in the thread (no clear answer from Slack: A request error occurred: socket hang up)')
   })
 
+  test('a share that rejects with a clean refusal (Slack not connected: nothing was sent) is a plain failure, not "may be in the thread"', async () => {
+    const t = slack({ share: () => { throw new Error('Slack is not connected') } })
+    const err = await post(t.s, { files: [file('a.csv')] }).catch((e: unknown) => e) as Error
+    expect(err.message).toBe('nothing was posted: a.csv did not upload (Slack is not connected)')
+    expect(err.message).not.toContain('may be in the thread')
+  })
+
   test('Slack refuses the text after the files went in: the result says the text was not posted and which files are in the thread', async () => {
     const t = slack({ post: async () => { throw new Error('An API error occurred: msg_too_long') } })
     await expect(post(t.s, { files: [file('a.csv'), file('b.csv')] })).rejects.toThrow('the text was not posted: Slack refused the post (An API error occurred: msg_too_long); a.csv, b.csv are in the thread already, and a retry with this idempotency_key uploads them again')
@@ -253,9 +260,15 @@ describe('broadcast', () => {
     expect(await post(t.s, { broadcast: true })).toMatchObject({ reused: true, broadcast: true })
     // An earlier post with the key went into the thread only (a daemon that dropped broadcast): found, and not called a broadcast.
     expect('broadcast' in await post(t.s, { key: 'job-1:v2' })).toBe(false)
-    const again = await post(t.s, { key: 'job-1:v2', broadcast: true })
-    expect(again.reused).toBe(true)
-    expect('broadcast' in again).toBe(false)
+  })
+
+  test('broadcast asked and the post found by its key is in the thread only: it fails, with the link, saying the key is used and a new key is needed; nothing is posted', async () => {
+    const t = slack()
+    const first = await post(t.s, { key: 'job-1:v2' })
+    await expect(post(t.s, { key: 'job-1:v2', broadcast: true })).rejects.toThrow(`nothing was posted: broadcast was asked, but the post this idempotency_key found is in the thread only, not the channel: ${first.permalink}; the key is used, so a retry with it finds this post and does not broadcast: use a new key to broadcast`)
+    expect(t.posts).toHaveLength(1)
+    // Not asked: the same find is a plain reuse.
+    expect(await post(t.s, { key: 'job-1:v2' })).toMatchObject({ reused: true })
   })
 
   test("a held post's late copy (the section layout) never carries reply_broadcast", async () => {

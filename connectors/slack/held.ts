@@ -420,7 +420,7 @@ export async function checkHeld(store: HeldStore, slack: (app: string) => HeldSl
       let found: string | undefined, onList = false, listErr: unknown
       try {
         try { onList = !!await listed(s, was, others) } catch (err) { listErr = err }
-        found = await findInThread(s, was.channel, was.root, m => heldCopy(s, was, m, others))
+        found = (await findInThread(s, was.channel, was.root, m => heldCopy(s, was, m, others)))?.ts
         if (!found && listErr !== undefined) throw listErr
       } catch (err) { unread(err); return }
       const { unreadSince, ...h } = was
