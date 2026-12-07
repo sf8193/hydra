@@ -20,10 +20,15 @@ export type DeliverFlags = {
   at?: string; notAfter?: string; cancel?: string; held?: boolean
   /** `--broadcast`: a keyed post into a Slack thread is also sent to the channel. */
   broadcast?: boolean
+  /** On/off flags given a value (`--broadcast=false`): refused, never read as on. */
+  inlineOnOff?: string[]
   queue: boolean; revive: boolean
   /** `--file`, repeated, each made absolute here: the daemon reads it from its own directory. */
   files: string[]
 }
+
+/** The on/off flags: given alone, on; given a value (`--broadcast=false`), refused. */
+const ON_OFF: Record<string, 'queue' | 'revive' | 'held' | 'broadcast'> = { '--queue': 'queue', '--revive': 'revive', '--held': 'held', '--broadcast': 'broadcast' }
 
 /**
  * The flags after `deliver`. A flag it does not know is passed over, as it always was; a value flag at the end with no value is dropped, except
@@ -31,7 +36,7 @@ export type DeliverFlags = {
  */
 export function deliverFlags(given: string[]): DeliverFlags {
   const f: DeliverFlags = { queue: false, revive: false, files: [] }
-  const value: Record<string, Exclude<keyof DeliverFlags, 'queue' | 'revive' | 'held' | 'broadcast' | 'files'>> = {
+  const value: Record<string, Exclude<keyof DeliverFlags, 'queue' | 'revive' | 'held' | 'broadcast' | 'files' | 'inlineOnOff'>> = {
     '--to': 'to', '--thread': 'thread', '--session': 'session', '--specialist': 'specialist', '--message': 'message', '--message-file': 'messageFile',
     '--initiator': 'initiator', '--idempotency-key': 'idempotencyKey', '--session-name': 'sessionName',
   }
@@ -50,10 +55,8 @@ export function deliverFlags(given: string[]): DeliverFlags {
     if (value[a] && has) f[value[a]] = next()
     else if (valueOrEmpty[a]) f[valueOrEmpty[a]] = next() ?? ''
     else if (a === '--file' && has) f.files.push(resolve(next()!))
-    else if (a === '--queue') f.queue = true
-    else if (a === '--revive') f.revive = true
-    else if (a === '--held') f.held = true
-    else if (a === '--broadcast') f.broadcast = true
+    else if (ON_OFF[a] && inline !== undefined) (f.inlineOnOff ??= []).push(given[i]!)
+    else if (ON_OFF[a]) f[ON_OFF[a]] = true
   }
   return f
 }
@@ -76,6 +79,7 @@ function given(f: DeliverFlags, allowed: readonly (keyof DeliverFlags)[]): strin
 
 /** One request the daemon is sent, and how long to wait for its answer; or why it is not sent. `read` reads `--message-file`. */
 export function deliverRequest(f: DeliverFlags, read: (path: string) => string = p => readFileSync(p, 'utf8')): DeliverRequest | { error: string } {
+  if (f.inlineOnOff?.length) return { error: `${f.inlineOnOff.join(', ')}: ${f.inlineOnOff.length === 1 ? 'this flag takes' : 'these flags take'} no value; give the flag alone for on, leave it out for off` }
   if (f.message !== undefined && f.messageFile !== undefined) return { error: '--message and --message-file: give one' }
   // A cancel or a list takes nothing else.
   if (f.cancel !== undefined || f.held) {
@@ -148,12 +152,29 @@ export async function sendDeliver(socketPath: string, r: DeliverRequest): Promis
   }
 }
 
+/**
+ * Why a --broadcast request's answer fails, or undefined: the daemon found or made the post but does not say it is in the channel. A daemon older
+ * than this CLI drops the flag without a word and posts into the thread only, using up the key, so a retry finds that post and never broadcasts.
+ */
+export function unbroadcast(r: DeliverRequest, response: CLIResponse): string | undefined {
+  if (r.command !== 'deliver' || !r.params.broadcast) return undefined
+  const data = response.data as { permalink?: string; broadcast?: true } | undefined
+  if (!data?.permalink || data.broadcast) return undefined
+  return `--broadcast was asked, but the post is in the thread only, not the channel: ${data.permalink}. The daemon may be older than this CLI (restart it); the key is used, so a retry with it finds this post and does not broadcast`
+}
+
 /** `hydra deliver <flags>`: the exit code. Text mode exits with the daemon's code; --json prints the answer and exits 0 whenever the daemon answers. */
 export async function deliverCommand(args: string[], socketPath: string, json: boolean): Promise<number> {
   const r = deliverRequest(deliverFlags(args))
   if ('error' in r) { console.error(`error: ${r.error}`); return 1 }
   const response = await sendDeliver(socketPath, r)
   if (typeof response === 'number') return response
+  const missing = unbroadcast(r, response)
+  if (missing) {
+    if (json) console.log(JSON.stringify(response, null, 2))
+    console.error(`error: ${missing}`)
+    return 1
+  }
   printResponse(response, json)
   return 0
 }

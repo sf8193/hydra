@@ -40,7 +40,7 @@ function slack(over: { thread?: RawMessage[]; pages?: (cursor?: string) => Page;
       if (over.post) return over.post()
       const ts = `${500 + ++n}.000001`
       posts.push({ channel, root, text, message })
-      thread.push({ ts, thread_ts: root, ...BOT, metadata: message.metadata })
+      thread.push({ ts, thread_ts: root, ...BOT, metadata: message.metadata, ...(message.reply_broadcast && { subtype: 'thread_broadcast' }) })
       return ts
     },
   }
@@ -246,6 +246,23 @@ describe('broadcast', () => {
     expect(t.posts).toHaveLength(1)
     expect(t.calls.filter(c => c.startsWith('share:'))).toHaveLength(1)
   })
+
+  test('the result says the post is in the channel: when sent with reply_broadcast, or found as a thread_broadcast; a post found in the thread only says not', async () => {
+    const t = slack()
+    expect(await post(t.s, { broadcast: true })).toMatchObject({ reused: false, broadcast: true })
+    expect(await post(t.s, { broadcast: true })).toMatchObject({ reused: true, broadcast: true })
+    // An earlier post with the key went into the thread only (a daemon that dropped broadcast): found, and not called a broadcast.
+    expect('broadcast' in await post(t.s, { key: 'job-1:v2' })).toBe(false)
+    const again = await post(t.s, { key: 'job-1:v2', broadcast: true })
+    expect(again.reused).toBe(true)
+    expect('broadcast' in again).toBe(false)
+  })
+
+  test("a held post's late copy (the section layout) never carries reply_broadcast", async () => {
+    const t = slack()
+    await post(t.s, { section: { blockId: 'held-1' }, broadcast: true })
+    expect('reply_broadcast' in t.posts[0]!.message).toBe(false)
+  })
 })
 
 describe('the one read of the thread', () => {
@@ -334,6 +351,11 @@ describe('outcomes', () => {
     const err = await post(lost.s).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(NotConfirmed)
     expect((err as Error).message).toBe('not confirmed: Slack may have posted it (timeout); a retry with the same idempotency_key finds it once Slack has it (wait a minute to be sure)')
+    // Files in the thread already: if the post never landed, the retry uploads them again, and says so here as notPosted does.
+    const withFiles = slack({ post: () => Promise.reject(new Error('timeout')) })
+    const late = await post(withFiles.s, { files: [file('a.csv'), file('b.csv')] }).catch((e: unknown) => e)
+    expect(late).toBeInstanceOf(NotConfirmed)
+    expect((late as Error).message).toBe('not confirmed: Slack may have posted it (timeout); a retry with the same idempotency_key finds it once Slack has it (wait a minute to be sure); if it never landed, that retry uploads a.csv, b.csv again (they are in the thread already)')
     const refused = slack({ post: () => Promise.reject(new Error('An API error occurred: invalid_blocks')) })
     const r = await post(refused.s).catch((e: unknown) => e)
     expect(r).not.toBeInstanceOf(NotConfirmed)

@@ -131,7 +131,8 @@ export type OncePost = {
   copy?: (m: RawMessage) => boolean
 }
 /** The message in the thread: posted now (`reused: false`) or found by its key. */
-export type Posted = { ts: string; permalink: string; reused: boolean }
+/** `broadcast`: the message is also in the channel (sent with reply_broadcast now, or found as a thread_broadcast); absent, thread only. */
+export type Posted = { ts: string; permalink: string; reused: boolean; broadcast?: true }
 
 /** Slack was sent the post and gave no clear answer: it may be in the thread. */
 export class NotConfirmed extends Error {}
@@ -216,9 +217,11 @@ export async function postOnce(slack: OnceSlack, p: OncePost, allowed: () => boo
   const parts = textBlocks(p.text, images.length)
   const q = `${p.channel}:${p.root}:${p.key}`
   const run = (queues.get(q) ?? Promise.resolve()).then(async (): Promise<Posted> => {
-    const at = (ts: string, reused: boolean): Posted => ({ ts, permalink: archiveUrl(slack.workspaceUrl, p.channel, ts, p.root), reused })
-    const found = await findInThread(slack, p.channel, p.root, m => slack.mine(m) && (p.copy ? p.copy(m) : keyedWith(m, p.key)), p.toRoot)
-    if (found) return at(found, true)
+    const at = (ts: string, reused: boolean, broadcast: boolean): Posted => ({ ts, permalink: archiveUrl(slack.workspaceUrl, p.channel, ts, p.root), reused, ...(broadcast && { broadcast: true as const }) })
+    let hit: RawMessage | undefined
+    const found = await findInThread(slack, p.channel, p.root, m => slack.mine(m) && (p.copy ? p.copy(m) : keyedWith(m, p.key)) && !!(hit = m), p.toRoot)
+    // Found: in the channel too only if Slack shows it as a broadcast (an earlier post may have gone into the thread only).
+    if (found) return at(found, true, hit?.subtype === 'thread_broadcast')
     const pictures: OneMessage['blocks'] = []
     if (images.length) {
       const r = await slack.upload(images).catch((err: unknown): UploadResult => ({ uploaded: [], failed: images.map(f => ({ name: f.name, why: why(err), unknown: true })) }))
@@ -243,7 +246,6 @@ export async function postOnce(slack: OnceSlack, p: OncePost, allowed: () => boo
       text: p.text,
       blocks: [{ type: 'section', block_id: p.section.blockId, text: { type: 'mrkdwn', text: p.text } }, ...pictures],
       metadata: idemMetadata(p.key),
-      ...(p.broadcast && { reply_broadcast: true as const }),
     } : {
       text: fallbackText(p.text),
       blocks: [...parts.map(text => ({ type: 'markdown' as const, text })), ...pictures],
@@ -253,10 +255,11 @@ export async function postOnce(slack: OnceSlack, p: OncePost, allowed: () => boo
     // Slack reads an upload after taking it: until then an image block naming it is refused (nothing posted), so the post is sent again after each wait.
     for (let tries = 0; ; tries++) {
       if (!allowed()) throw notPosted('the conversation is no longer yours to answer')
-      try { return at(await slack.post(p.channel, p.root, p.text, message), false) } catch (err) {
+      try { return at(await slack.post(p.channel, p.root, p.text, message), false, message.reply_broadcast === true) } catch (err) {
         if (pictures.length && !outcomeUnknown(why(err)) && PICTURE_NOT_READY.test(why(err)) && tries < PICTURE_WAITS_MS.length) { await new Promise(r => setTimeout(r, PICTURE_WAITS_MS[tries])); continue }
         if (!outcomeUnknown(why(err))) throw notPosted(`Slack refused the post (${why(err)})${PICTURE_NOT_READY.test(why(err)) ? `; Slack may not have finished reading the pictures after ${PICTURE_WAITS_TOTAL_MS / 1000} s` : ''}`)
-        throw new NotConfirmed(`not confirmed: Slack may have posted it (${why(err)}); a retry with the same idempotency_key finds it once Slack has it (wait a minute to be sure)`)
+        const again = shared.length ? `; if it never landed, that retry uploads ${shared.join(', ')} again (${shared.length === 1 ? 'it is' : 'they are'} in the thread already)` : ''
+        throw new NotConfirmed(`not confirmed: Slack may have posted it (${why(err)}); a retry with the same idempotency_key finds it once Slack has it (wait a minute to be sure)${again}`)
       }
     }
   })

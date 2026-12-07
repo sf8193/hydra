@@ -390,6 +390,8 @@ describe('posting where link previews are off', () => {
     expect(postPayload('C1', '1.0', 'hi', {})).toEqual({ channel: 'C1', markdown_text: 'hi', thread_ts: '1.0' })
     // A broadcast keyed post: reply_broadcast beside its thread_ts, the one place Slack takes it.
     expect(postPayload('C1', '1.0', 'hi', { message: { ...message, reply_broadcast: true } })).toEqual({ channel: 'C1', ...message, thread_ts: '1.0', reply_broadcast: true })
+    // With no thread, broadcast is not sent: Slack takes reply_broadcast only beside a thread_ts.
+    expect(postPayload('C1', undefined, 'hi', { message: { ...message, reply_broadcast: true } })).toEqual({ channel: 'C1', ...message })
   })
   test('a reply renders as markdown whatever it holds: a tag, a labelled link or a channel link is no exception, and past the cap it goes as classic text', () => {
     for (const t of ['<@U1> **now**', '<!here> | a | b |', '<#C1|dev> and <https://x.co|x>', '`<!DOCTYPE html>` **b**']) expect(postPayload('C1', undefined, t)).toEqual({ channel: 'C1', markdown_text: t })

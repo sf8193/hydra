@@ -4,7 +4,7 @@ import { createServer } from 'net'
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
 import { PICTURE_WAITS_TOTAL_MS, SLACK_UPLOAD_BACKSTOP_MS } from '../../shared/constants.js'
-import { deliverFlags, deliverRequest, postTimeoutMs, sendDeliver } from '../deliver.js'
+import { deliverFlags, deliverRequest, postTimeoutMs, sendDeliver, unbroadcast } from '../deliver.js'
 import { postCommand, postConversation } from '../post.js'
 import { SPAWNING_REQUEST_TIMEOUT_MS } from '../helpers.js'
 import { EX_TEMPFAIL } from '../../shared/exit-codes.js'
@@ -46,6 +46,30 @@ describe('hydra deliver request', () => {
     expect(deliverFlags(['--to', CONV, '--message', 'x', '--idempotency-key', 'k', '--broadcast'])).toMatchObject({ broadcast: true })
     expect(deliverRequest(flags({ to: CONV, message: 'x', idempotencyKey: 'k', broadcast: true }))).toMatchObject({ command: 'deliver', params: { to: CONV, broadcast: true } })
     expect('broadcast' in (deliverRequest(flags({ to: CONV, message: 'x', idempotencyKey: 'k' })) as { params: object }).params).toBe(false)
+  })
+
+  test('an on/off flag given a value is refused, never read as on: --broadcast=false does not broadcast', () => {
+    const f = deliverFlags(['--to', CONV, '--message', 'x', '--idempotency-key', 'k', '--broadcast=false'])
+    expect(f.broadcast).toBeUndefined()
+    expect(deliverRequest(f)).toEqual({ error: '--broadcast=false: this flag takes no value; give the flag alone for on, leave it out for off' })
+    expect(deliverRequest(deliverFlags(['--to', 'specialist:ops', '--message', 'x', '--queue=1', '--revive=yes']))).toEqual({ error: '--queue=1, --revive=yes: these flags take no value; give the flag alone for on, leave it out for off' })
+    expect(deliverRequest(deliverFlags(['--held=no']))).toMatchObject({ error: expect.stringMatching(/^--held=no: this flag takes no value/) })
+  })
+
+  test('--broadcast asked and the answer does not say "also sent to the channel" (a daemon older than the CLI): it fails, naming the post', () => {
+    const r = deliverRequest(flags({ to: CONV, message: 'x', idempotencyKey: 'k', broadcast: true }))
+    if ('error' in r) throw new Error(r.error)
+    const link = 'https://x.slack.com/archives/C1/p1'
+    expect(unbroadcast(r, { type: 'cli-response', command: 'deliver', id: '1', ok: true, data: { ts: '1', permalink: link, reused: false } })).toMatch(/^--broadcast was asked, but the post is in the thread only, not the channel: https:\/\/x.slack.com\/archives\/C1\/p1\. The daemon may be older than this CLI \(restart it\)/)
+    // Found by its key (exit 2) in the thread only: the same.
+    expect(unbroadcast(r, { type: 'cli-response', command: 'deliver', id: '1', ok: false, error: 'already delivered', exitCode: 2, data: { ts: '1', permalink: link, reused: true } })).toMatch(/^--broadcast was asked/)
+    expect(unbroadcast(r, { type: 'cli-response', command: 'deliver', id: '1', ok: true, data: { ts: '1', permalink: link, reused: false, broadcast: true } })).toBeUndefined()
+    // Nothing posted: the daemon's own error stands.
+    expect(unbroadcast(r, { type: 'cli-response', command: 'deliver', id: '1', ok: false, error: 'nothing was posted: x' })).toBeUndefined()
+    // Not asked: never.
+    const plain = deliverRequest(flags({ to: CONV, message: 'x', idempotencyKey: 'k' }))
+    if ('error' in plain) throw new Error(plain.error)
+    expect(unbroadcast(plain, { type: 'cli-response', command: 'deliver', id: '1', ok: true, data: { ts: '1', permalink: link, reused: false } })).toBeUndefined()
   })
   test('--at, --cancel and --held are the held command, never deliver: a daemon that predates it refuses it, so nothing posts at once', () => {
     const at = '2026-12-06T09:00:00+04:00'

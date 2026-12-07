@@ -436,7 +436,7 @@ async function deliverToConversation(req: CLIRequestFor<'deliver'>, to: string):
     }
   }
   // Exit 2 is an `error:` line in text mode: it says what --bind did too, or the operator would not see it.
-  return posted.reused ? respond(req, false, `already delivered with key "${key}": ${posted.permalink}; nothing was posted again${posted.bound ? `; bound: ${posted.bound}` : ''}`, posted, 2) : respond(req, true, posted)
+  return posted.reused ? respond(req, false, `already delivered with key "${key}": ${posted.permalink}${posted.broadcast ? ', also sent to the channel' : ''}; nothing was posted again${posted.bound ? `; bound: ${posted.bound}` : ''}`, posted, 2) : respond(req, true, posted)
 }
 
 const errText = (err: unknown): string => err instanceof Error ? err.message : String(err)
