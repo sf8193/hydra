@@ -4,7 +4,7 @@ import { createServer } from 'net'
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
 import { PICTURE_WAITS_TOTAL_MS, SLACK_UPLOAD_BACKSTOP_MS } from '../../shared/constants.js'
-import { deliverFlags, deliverRequest, postTimeoutMs, sendDeliver } from '../deliver.js'
+import { deliverCommand, deliverFlags, deliverRequest, postTimeoutMs, sendDeliver } from '../deliver.js'
 import { postCommand, postConversation } from '../post.js'
 import { SPAWNING_REQUEST_TIMEOUT_MS } from '../helpers.js'
 import { EX_TEMPFAIL } from '../../shared/exit-codes.js'
@@ -42,6 +42,21 @@ describe('hydra deliver request', () => {
     // With pictures, the waits for Slack to read them are in the budget too.
     expect(postTimeoutMs(1) - postTimeoutMs(0)).toBe(SLACK_UPLOAD_BACKSTOP_MS + PICTURE_WAITS_TOTAL_MS)
   })
+  test('--broadcast is read and sent to the daemon, which says where it goes; absent, the request carries none', () => {
+    expect(deliverFlags(['--to', CONV, '--message', 'x', '--idempotency-key', 'k', '--broadcast'])).toMatchObject({ broadcast: true })
+    expect(deliverRequest(flags({ to: CONV, message: 'x', idempotencyKey: 'k', broadcast: true }))).toMatchObject({ command: 'deliver', params: { to: CONV, broadcast: true } })
+    expect('broadcast' in (deliverRequest(flags({ to: CONV, message: 'x', idempotencyKey: 'k' })) as { params: object }).params).toBe(false)
+  })
+
+  test('--broadcast given a value is refused, never read as on: --broadcast=false does not broadcast', () => {
+    expect(deliverFlags(['--to', CONV, '--message', 'x', '--idempotency-key', 'k', '--broadcast=false'])).toEqual({ error: '--broadcast=false: --broadcast takes no value; give the flag alone for on, leave it out for off' })
+    expect(deliverRequest(deliverFlags(['--to', CONV, '--message', 'x', '--broadcast=false']))).toEqual({ error: '--broadcast=false: --broadcast takes no value; give the flag alone for on, leave it out for off' })
+  })
+
+  test('--queue=x, --revive=x and --held=x behave as they did before --broadcast: read as on, not refused', () => {
+    expect(deliverFlags(['--to', 'specialist:ops', '--message', 'x', '--queue=1', '--revive=yes', '--held=no'])).toEqual({ to: 'specialist:ops', message: 'x', queue: true, revive: true, held: true, files: [] })
+  })
+
   test('--at, --cancel and --held are the held command, never deliver: a daemon that predates it refuses it, so nothing posts at once', () => {
     const at = '2026-12-06T09:00:00+04:00'
     expect(deliverFlags(['--to', CONV, '--message', 'x', '--idempotency-key', 'remind:1:v1', '--at', at, '--not-after', '2026-12-06T12:00Z'])).toMatchObject({ at, notAfter: '2026-12-06T12:00Z' })
@@ -62,7 +77,7 @@ describe('hydra deliver request', () => {
   test('only a flag is split at its =: a value that looks like one is taken whole', () => {
     expect(deliverFlags(['--to', CONV, '--message', '--dry-run=true failed', '--idempotency-key', 'k'])).toMatchObject({ to: CONV, message: '--dry-run=true failed', idempotencyKey: 'k' })
     expect(deliverFlags(['--message=--at=x', '--to', CONV])).toMatchObject({ message: '--at=x', to: CONV })
-    expect(deliverFlags(['--message', '--at=soon']).at).toBeUndefined()
+    expect(deliverFlags(['--message', '--at=soon'])).not.toHaveProperty('at')
   })
   test('--at, --not-after or --cancel last with no value is given empty, for the daemon to refuse: never dropped, so never a post now', () => {
     const r = deliverRequest(deliverFlags(['--to', CONV, '--message', 'x', '--idempotency-key', 'k', '--at']))
@@ -76,6 +91,7 @@ describe('hydra deliver request', () => {
     expect(deliverRequest(flags({ cancel: 'k', queue: true }))).toEqual({ error: '--cancel takes nothing else (given: --queue)' })
     expect(deliverRequest(flags({ to: CONV, message: 'x', idempotencyKey: 'k', at, files: ['/a.png'], bind: 'main' }))).toEqual({ error: expect.stringMatching(/^--bind, --file do not go with --at/) })
     expect(deliverRequest(flags({ to: CONV, message: 'x', idempotencyKey: 'k', at, idempotencyTtl: '2d' }))).toEqual({ error: expect.stringMatching(/^--idempotency-ttl does not go with --at/) })
+    expect(deliverRequest(flags({ to: CONV, message: 'x', idempotencyKey: 'k', at, broadcast: true }))).toEqual({ error: expect.stringMatching(/^--broadcast does not go with --at/) })
     expect(deliverRequest(flags({ to: 'main', message: 'x', idempotencyKey: 'k', at }))).toEqual({ error: expect.stringContaining('a held delivery to a session is not built (#1072)') })
     expect(deliverRequest(flags({ to: CONV, message: 'x', at }))).toEqual({ error: expect.stringMatching(/^a held post needs --idempotency-key/) })
     expect(deliverRequest(flags({ to: CONV, message: 'x', idempotencyKey: 'k', notAfter: at }))).toEqual({ error: '--not-after goes with --at' })
@@ -108,6 +124,48 @@ async function captured<T>(f: () => Promise<T>): Promise<{ value: T; out: string
   console.log = (s: string) => { out.push(s) }; console.error = (s: string) => { err.push(s) }
   try { return { value: await f(), out: out.join('\n'), err: err.join('\n') } } finally { console.log = log; console.error = error }
 }
+
+describe('hydra deliver --broadcast: the one check is the daemon\'s; the CLI only catches a daemon older than itself', () => {
+  const args = ['--to', CONV, '--message', 'x', '--idempotency-key', 'k', '--broadcast']
+  const link = 'https://x.slack.com/archives/C1/p1'
+  test('an older daemon drops the flag: its answer has a link and no broadcast. --json prints it failed (ok false, exit 1, result failed), so a reader such as hydra jobs never records it done', async () => {
+    const got = await daemon(() => ({ ok: true, result: 'done', data: { ts: '1', permalink: link, reused: false } }), sock => captured(() => deliverCommand(args, sock, true)))
+    const { value, out, err } = got.result as { value: number; out: string; err: string }
+    expect(value).toBe(1)
+    const printed = JSON.parse(out)
+    expect(printed).toMatchObject({ ok: false, exitCode: 1, result: 'failed', data: { permalink: link } })
+    expect(printed.error).toBe(`--broadcast was asked, but the daemon's answer does not say the post is in the channel (it may be older than this CLI: restart it): ${link}; the key is used, so use a new key to broadcast`)
+    expect(err).toBe('')
+  })
+  test("the older daemon's own error line (here what --bind did) stays in the one error, in text and --json", async () => {
+    const answer = { ok: false, exitCode: 2, result: 'done', error: 'already delivered under this key; bound: thread:123', data: { ts: '1', permalink: link, reused: true } }
+    for (const json of [false, true]) {
+      const got = await daemon(() => answer, sock => captured(() => deliverCommand([...args, '--bind', 'thread:123'], sock, json)))
+      const { value, out, err } = got.result as { value: number; out: string; err: string }
+      expect(value).toBe(1)
+      const text = json ? JSON.parse(out).error : err.replace(/^error: /, '')
+      expect(text).toMatch(/^already delivered under this key; bound: thread:123; --broadcast was asked.*use a new key to broadcast$/)
+    }
+  })
+  test("a current daemon's failure (post in the thread only) is printed as the daemon sent it, with no second error from the CLI", async () => {
+    const why = `nothing was posted: broadcast was asked, but the post this idempotency_key found is in the thread only, not the channel: ${link}; the key is used, so a retry with it finds this post and does not broadcast: use a new key to broadcast`
+    const got = await daemon(() => ({ ok: false, error: why }), sock => captured(() => deliverCommand(args, sock, true)))
+    const { out, err } = got.result as { out: string; err: string }
+    expect(JSON.parse(out)).toMatchObject({ ok: false, error: why })
+    expect(err).toBe('')
+  })
+  test('a post the daemon says is in the channel: no error, and --json prints it as is and exits 0', async () => {
+    const got = await daemon(() => ({ ok: true, result: 'done', data: { ts: '1', permalink: link, reused: false, broadcast: true } }), sock => captured(() => deliverCommand(args, sock, true)))
+    const { value, out, err } = got.result as { value: number; out: string; err: string }
+    expect(value).toBe(0)
+    expect(JSON.parse(out)).toMatchObject({ ok: true })
+    expect(err).toBe('')
+  })
+  test('--broadcast not asked: a link with no broadcast is a plain post', async () => {
+    const got = await daemon(() => ({ ok: true, result: 'done', data: { ts: '1', permalink: link, reused: false } }), sock => captured(() => deliverCommand(args.slice(0, -1), sock, true)))
+    expect((got.result as { value: number }).value).toBe(0)
+  })
+})
 
 describe('hydra deliver to a conversation: an unanswered request', () => {
   const conv = { command: 'deliver' as const, params: { to: CONV, message: 'x', idempotencyKey: 'k' }, toConversation: true, timeoutMs: 200 }

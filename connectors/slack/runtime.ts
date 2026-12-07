@@ -39,7 +39,7 @@ import { registerSlackChannelNames } from '../../shared/link-previews.js'
 import { placeInInbox } from '../../infra/confined-inbox.js'
 import { oneLine } from '../../shared/untrusted-text.js'
 import { checkUploads, postThenFiles, type Upload, type UploadResult, type ReplyFiles } from './files.js'
-import { KEYED_TOP_LEVEL, onceSlack, postOnce, reusedLine, type OneMessage } from './post-once.js'
+import { BROADCAST_UNKEYED, BroadcastNotInChannel, KEYED_TOP_LEVEL, onceSlack, postOnce, reusedLine, type OneMessage } from './post-once.js'
 import { checkHeld, heldSlack, heldStore, type HeldCalls } from './held.js'
 import { toldScopesIn } from './told-scopes.js'
 import { checkBind, declaredApp } from './bind-check.js'
@@ -677,8 +677,9 @@ async function amendInConversation(callerSessionId: string | undefined, conversa
  * bound to a session's own thread is that session's to answer when it is a plain session (assertOwnConversation); when the bot isn't in its channel,
  * the answer goes to the operator's DM with a link, as main's does. With `key`, after the same guards, it is one message posted once per key and thread (post-once.ts).
  */
-export async function replyInConversation(callerSessionId: string | undefined, conversation: unknown, text: string, files: string[] = [], replyTo?: string, key?: string): Promise<string> {
+export async function replyInConversation(callerSessionId: string | undefined, conversation: unknown, text: string, files: string[] = [], replyTo?: string, key?: string, broadcast = false): Promise<string> {
   if (!text.trim()) throw new Error('nothing to post: the text is empty')
+  if (broadcast && key === undefined) throw new Error(BROADCAST_UNKEYED)   // an unkeyed reply may be several messages: only a keyed post is one
   const h = hydraConfig()
   const me = callerSessionId === 'main' ? MAIN : boundAs(callerSessionId ? registry.get(callerSessionId) : undefined, h)
   // Its own `home_place` (a schedule's reply has no conversation): a new thread there, bound to it, so answers come back to it.
@@ -743,8 +744,8 @@ export async function replyInConversation(callerSessionId: string | undefined, c
   const binds = (said: string, unbound: string | undefined) => opened ? (unbound ? `${said}; its thread is not bound to ${me}: ${unbound}, so replies in it go to whoever the rules name here` : `${said}; replies in it come back to ${me}`) : said
   if (key !== undefined) {
     if (!thread) throw new Error(KEYED_TOP_LEVEL)
-    const r = await postOnce(onceSlack(slackRuntimeDeps, app), { channel: c.channel, root: thread, key, text, files, ...(opened !== undefined || nested ? { toRoot: (root: string) => `answer with reply_to ${root}` } : {}) }, stillMine)
-    if (r.reused) return binds(reusedLine(key, r), opening())   // an earlier call may have posted it and heard no answer: its thread is bound all the same
+    const r = await postOnce(onceSlack(slackRuntimeDeps, app), { channel: c.channel, root: thread, key, text, files, ...(broadcast && { broadcast }), ...(opened !== undefined || nested ? { toRoot: (root: string) => `answer with reply_to ${root}` } : {}) }, stillMine).catch((err: unknown) => { throw err instanceof BroadcastNotInChannel && opened !== undefined ? new BroadcastNotInChannel(binds(err.message, opening())) : err })
+    if (r.reused) return binds(reusedLine(key, r), opening())   // an earlier call may have posted it and heard no answer: its thread is bound all the same (and for a broadcast refused on such a post, the catch above)
     afterPost()
     return binds(`posted to ${id}${how}: ${r.permalink}`, opening())
   }

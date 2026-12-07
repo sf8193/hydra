@@ -304,12 +304,13 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
     const call = parsedCall.call
     switch (call.name) {
       case 'reply': {
-        const { chat_id, text = '', reply_to, files = [], idempotency_key } = call.args
+        const { chat_id, text = '', reply_to, files = [], idempotency_key, broadcast } = call.args
         // A conversation id from a Slack delivery: the answer goes back into that conversation, and only there. `reply_to` is handed on as given: the conversation says what it can mean.
         if (chat_id.startsWith('slack:')) {
-          return { content: [{ type: 'text', text: await replyInConversation(callerSessionId, chat_id, text, files, reply_to, idempotency_key).then(posted => { noteReply(registry.get(callerSessionId ?? ''), chat_id); return posted }) }] }
+          return { content: [{ type: 'text', text: await replyInConversation(callerSessionId, chat_id, text, files, reply_to, idempotency_key, broadcast === true).then(posted => { noteReply(registry.get(callerSessionId ?? ''), chat_id); return posted }) }] }
         }
         if (idempotency_key !== undefined) throw new Error('idempotency_key is for Slack conversations only: nothing was posted')
+        if (broadcast) throw new Error('broadcast is for Slack threads only: nothing was posted')
         await assertPostable(chat_id)
 
         checkSendable(files, gateway.maxAttachments)

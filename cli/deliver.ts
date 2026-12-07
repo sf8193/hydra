@@ -18,6 +18,8 @@ export type DeliverFlags = {
   idempotencyKey?: string; idempotencyTtl?: string; conversation?: string; sessionName?: string; bind?: string
   /** `--at` and `--not-after`: a held post's times (ISO, with a zone). `--cancel <key>` and `--held`: a held post cancelled, or the caller's listed. */
   at?: string; notAfter?: string; cancel?: string; held?: boolean
+  /** `--broadcast`: a keyed post into a Slack thread is also sent to the channel. */
+  broadcast?: boolean
   queue: boolean; revive: boolean
   /** `--file`, repeated, each made absolute here: the daemon reads it from its own directory. */
   files: string[]
@@ -26,10 +28,11 @@ export type DeliverFlags = {
 /**
  * The flags after `deliver`. A flag it does not know is passed over, as it always was; a value flag at the end with no value is dropped, except
  * those the daemon must see given empty (and refuses). `--flag=value` reads as `--flag value`: passed over, `--at=<time>` would post at once.
+ * `--broadcast=false` is `{ error }`, never read as on; `--queue=x`, `--revive=x` and `--held=x` read as on, as they always did.
  */
-export function deliverFlags(given: string[]): DeliverFlags {
+export function deliverFlags(given: string[]): DeliverFlags | { error: string } {
   const f: DeliverFlags = { queue: false, revive: false, files: [] }
-  const value: Record<string, Exclude<keyof DeliverFlags, 'queue' | 'revive' | 'held' | 'files'>> = {
+  const value: Record<string, Exclude<keyof DeliverFlags, 'queue' | 'revive' | 'held' | 'broadcast' | 'files'>> = {
     '--to': 'to', '--thread': 'thread', '--session': 'session', '--specialist': 'specialist', '--message': 'message', '--message-file': 'messageFile',
     '--initiator': 'initiator', '--idempotency-key': 'idempotencyKey', '--session-name': 'sessionName',
   }
@@ -48,9 +51,11 @@ export function deliverFlags(given: string[]): DeliverFlags {
     if (value[a] && has) f[value[a]] = next()
     else if (valueOrEmpty[a]) f[valueOrEmpty[a]] = next() ?? ''
     else if (a === '--file' && has) f.files.push(resolve(next()!))
+    else if (a === '--broadcast' && inline !== undefined) return { error: `${given[i]}: --broadcast takes no value; give the flag alone for on, leave it out for off` }
     else if (a === '--queue') f.queue = true
     else if (a === '--revive') f.revive = true
     else if (a === '--held') f.held = true
+    else if (a === '--broadcast') f.broadcast = true
   }
   return f
 }
@@ -65,14 +70,15 @@ function given(f: DeliverFlags, allowed: readonly (keyof DeliverFlags)[]): strin
   const names: Partial<Record<keyof DeliverFlags, string>> = {
     to: '--to', thread: '--thread', session: '--session', specialist: '--specialist', message: '--message', messageFile: '--message-file',
     idempotencyKey: '--idempotency-key', idempotencyTtl: '--idempotency-ttl', conversation: '--conversation', sessionName: '--session-name', bind: '--bind',
-    at: '--at', notAfter: '--not-after', cancel: '--cancel', held: '--held', queue: '--queue', revive: '--revive', files: '--file',
+    at: '--at', notAfter: '--not-after', cancel: '--cancel', held: '--held', broadcast: '--broadcast', queue: '--queue', revive: '--revive', files: '--file',
   }
-  const set = (k: keyof DeliverFlags) => k === 'files' ? f.files.length > 0 : k === 'queue' || k === 'revive' || k === 'held' ? !!f[k] : f[k] !== undefined
+  const set = (k: keyof DeliverFlags) => k === 'files' ? f.files.length > 0 : k === 'queue' || k === 'revive' || k === 'held' || k === 'broadcast' ? !!f[k] : f[k] !== undefined
   return (Object.keys(names) as (keyof DeliverFlags)[]).filter(k => !allowed.includes(k) && set(k)).map(k => names[k]!)
 }
 
 /** One request the daemon is sent, and how long to wait for its answer; or why it is not sent. `read` reads `--message-file`. */
-export function deliverRequest(f: DeliverFlags, read: (path: string) => string = p => readFileSync(p, 'utf8')): DeliverRequest | { error: string } {
+export function deliverRequest(f: DeliverFlags | { error: string }, read: (path: string) => string = p => readFileSync(p, 'utf8')): DeliverRequest | { error: string } {
+  if ('error' in f) return f
   if (f.message !== undefined && f.messageFile !== undefined) return { error: '--message and --message-file: give one' }
   // A cancel or a list takes nothing else.
   if (f.cancel !== undefined || f.held) {
@@ -115,6 +121,7 @@ export function deliverRequest(f: DeliverFlags, read: (path: string) => string =
     ...(f.revive && { revive: true }),
     ...(f.files.length && { files: f.files }),
     ...(f.bind !== undefined && { bind: f.bind }),
+    ...(f.broadcast && { broadcast: true }),
   }
   const timeoutMs = toConversation ? postTimeoutMs(f.files.length, f.bind !== undefined) : f.to || f.specialist || f.revive ? SPAWNING_REQUEST_TIMEOUT_MS : undefined
   return { command: 'deliver', params, ...(timeoutMs && { timeoutMs }), toConversation }
@@ -144,12 +151,25 @@ export async function sendDeliver(socketPath: string, r: DeliverRequest): Promis
   }
 }
 
-/** `hydra deliver <flags>`: the exit code. Text mode exits with the daemon's code; --json prints the answer and exits 0 whenever the daemon answers. */
+/**
+ * `hydra deliver <flags>`: the exit code. Text mode exits with the daemon's code; --json prints the answer and exits 0 whenever the daemon answers.
+ * A daemon fails a --broadcast the post is not in the channel for (connectors/slack/post-once.ts). The one case it cannot is a daemon older than
+ * this CLI, which posts into the thread only and says nothing: its answer has a link and no `broadcast`. That is printed failed (a --json reader
+ * takes `ok` and `result`) and exits 1.
+ */
 export async function deliverCommand(args: string[], socketPath: string, json: boolean): Promise<number> {
   const r = deliverRequest(deliverFlags(args))
   if ('error' in r) { console.error(`error: ${r.error}`); return 1 }
   const response = await sendDeliver(socketPath, r)
   if (typeof response === 'number') return response
+  const data = response.data as { permalink?: string; broadcast?: true } | undefined
+  if (r.command === 'deliver' && r.params.broadcast && data?.permalink && !data.broadcast) {
+    // The daemon's own line stays (on exit 2 it says what --bind did).
+    const error = `${response.ok ? '' : `${response.error}; `}--broadcast was asked, but the daemon's answer does not say the post is in the channel (it may be older than this CLI: restart it): ${data.permalink}; the key is used, so use a new key to broadcast`
+    if (json) console.log(JSON.stringify({ ...response, ok: false, error, exitCode: 1, result: 'failed' }, null, 2))
+    else console.error(`error: ${error}`)
+    return 1
+  }
   printResponse(response, json)
   return 0
 }

@@ -11,12 +11,12 @@ import { declaredApp } from './bind-check.js'
 
 export { namesConversation } from '../../shared/slack-conversation.js'
 
-export async function operatorPost(conversation: string, key: string, text: string, files: readonly string[] = []): Promise<Posted> {
+export async function operatorPost(conversation: string, key: string, text: string, files: readonly string[] = [], broadcast = false): Promise<Posted> {
   const c = parseConversation(conversation)
   if (c.threadTs === TOP_LEVEL) throw new Error(`${KEYED_TOP_LEVEL} (--to must be slack:[<app>:]<channel>:<thread root ts>)`)
   const app = appOfEntry(c)
   declaredApp(currentHydraConfig(), app)
-  return postOnce(onceSlack(slackRuntimeDeps, app), { channel: c.channel, root: c.threadTs, key, text, files })
+  return postOnce(onceSlack(slackRuntimeDeps, app), { channel: c.channel, root: c.threadTs, key, text, files, ...(broadcast && { broadcast }) })
 }
 
 /**

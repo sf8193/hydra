@@ -604,10 +604,11 @@ export function printResponse(response: CLIResponseView, json: boolean): void {
       return
     }
     case 'deliver': {
-      const data = rawData as { status?: string; sessionName?: string; proof?: string; target?: string; permalink?: string; bound?: string }
-      // Into a Slack conversation: the post's link (posted now; a post found by its key is exit 2), and what --bind did.
+      const data = rawData as { status?: string; sessionName?: string; proof?: string; target?: string; permalink?: string; broadcast?: true; bound?: string }
+      // Into a Slack conversation: the post's link (posted now; a post found by its key is exit 2), whether it is in the channel too, and what --bind did.
       if (data.permalink) {
         console.log(`posted: ${data.permalink}`)
+        if (data.broadcast) console.log('also sent to the channel')
         if (data.bound) console.log(`bound: ${data.bound}`)
         return
       }

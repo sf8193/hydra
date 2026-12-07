@@ -4,7 +4,8 @@
 %% operator's hydra deliver --to a Slack conversation (app/cli-handler.ts deliverToConversation: cliCaller, a cooperative gate, and --bind's
 %% checkBind; operator-post.ts: a declared app, a thread). hydra post (cli/post.ts) is a deprecated wrapper over it. Both doors then call
 %% postOnce in connectors/slack/post-once.ts, through onceSlack (one app's reads, uploads and post). Nothing is stored: the key rides in the
-%% message's metadata, and one read of the thread finds it. "refused" = nothing was posted; "not confirmed" = Slack may have posted it.
+%% message's metadata, and one read of the thread finds it. "refused" = nothing was posted; "text not posted" = a refusal after a file went into
+%% the thread, naming those files; "not confirmed" = Slack may have posted it.
 
 sequenceDiagram
     participant s as session (reply tool)
@@ -15,20 +16,20 @@ sequenceDiagram
     participant once as connectors/slack/post-once.ts
     participant li as connectors/slack/listener.ts
 
-    alt reply {chat_id: slack:…, idempotency_key, files}
+    alt reply {chat_id: slack:…, idempotency_key, files, broadcast}
         s->>disp: executeTool reply
-        Note over disp: a Discord chat_id with a key: refused
+        Note over disp: a Discord chat_id with a key or broadcast: refused
         disp->>door: replyInConversation(…, key)
-        Note over door: assertOwnConversation, reply_to. No thread (home_place, a DM's top level): refused (KEYED_TOP_LEVEL)
-    else hydra deliver --to slack:[app:]C:root --idempotency-key --message[-file] [--file]… [--bind target]
-        cli->>ch: deliver {to, idempotencyKey, message, files, bind}
+        Note over door: broadcast without a key: refused (BROADCAST_UNKEYED). assertOwnConversation, reply_to. No thread (home_place, a DM's top level): refused (KEYED_TOP_LEVEL)
+    else hydra deliver --to slack:[app:]C:root --idempotency-key --message[-file] [--file]… [--bind target] [--broadcast]
+        cli->>ch: deliver {to, idempotencyKey, message, files, bind, broadcast}
         Note over ch: cliCaller must be the operator, a key, no --idempotency-ttl or session flags, and --bind passes checkBind: else refused
         ch->>door: operatorPost
         Note over door: declared app, a thread (else KEYED_TOP_LEVEL)
     end
-    door->>once: postOnce(onceSlack(app), {channel, root, key, text, files}, allowed)
+    door->>once: postOnce(onceSlack(app), {channel, root, key, text, files, broadcast}, allowed)
     Note over door: onceSlack: the app not connected, or no workspace address: refused
-    Note over once: checkKey, checkImages (png, jpg, jpeg, gif), textBlocks (3,000 a block, 12,000 in all, 50 blocks): refused before any read
+    Note over once: checkKey, splitFiles (pictures: png, jpg, jpeg, gif, and attachments: any other file), textBlocks (3,000 a block, 12,000 in all, 50 blocks with the pictures): refused before any read
     Note over once: one queue per channel, root and key: a second call waits for the first
     once->>li: findKeyed: replies from the root, as the bot, with metadata (at most 5 pages, 20 s each)
     alt the first message is not the root
@@ -36,11 +37,19 @@ sequenceDiagram
     else the read fails or is slow, or the thread is past 5 pages
         once-->>door: refused (not in the channel: invite the bot)
     else this app's bot's message with hydra_idem {key}
-        once-->>door: {ts, permalink, reused: true} (a reply still binds the thread reply_to opened)
+        alt broadcast asked, and the message is not a thread_broadcast
+            once-->>door: refused (post-once.ts, the one check): in the thread only, its link, the key is used, a new key is needed
+        else
+            once-->>door: {ts, permalink, reused: true, broadcast when a thread_broadcast} (a reply still binds the thread reply_to opened)
+        end
     else not found
         once->>li: upload the pictures, no channel (shared nowhere)
-        Note over once: a picture that did not upload, or allowed() false: refused
-        once->>li: one chat.postMessage into the root: markdown blocks, image blocks (slack_file id), metadata hydra_idem {key}, its fallback text the text as written, or when cut its start with links as their words and no tag left open
+        Note over once: a picture that did not upload: refused
+        loop each attachment (a csv, an xlsx), in order
+            once->>li: share: upload into the thread at the root
+            Note over once: allowed() false, or the file did not upload: refused, or text not posted once a file is in the thread. No clear answer: text not posted, the file may be in the thread
+        end
+        once->>li: one chat.postMessage into the root: markdown blocks, image blocks (slack_file id), metadata hydra_idem {key}, reply_broadcast with broadcast, its fallback text the text as written, or when cut its start with links as their words and no tag left open
         opt refused with invalid slack file (Slack has not finished reading an upload, nothing posted)
             Note over once: wait 1, 2, 4, then 8 s, asking allowed() each time, and post again: at most 5 posts, then refused with why. Only a clean refusal is sent again
         end

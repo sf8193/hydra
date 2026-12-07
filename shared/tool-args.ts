@@ -16,6 +16,7 @@ export type ToolArgsMap = {
     reply_to?: string
     files?: string[]
     idempotency_key?: string
+    broadcast?: boolean
   }
   react: {
     chat_id: string
@@ -198,6 +199,7 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
     reply_to: 'string',
     files: 'string[]',
     idempotency_key: 'string',
+    broadcast: 'boolean',
   },
   react: {
     chat_id: { kind: 'string', required: true },

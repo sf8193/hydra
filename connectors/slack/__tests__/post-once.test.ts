@@ -11,7 +11,7 @@ const BOT = { user: 'UBOT', bot_id: 'BBOT' }
 const ROOT = '9.000001'
 
 /** A thread as Slack keeps it, through a fake app: each call is recorded, and a post lands in the thread with its metadata. */
-function slack(over: { thread?: RawMessage[]; pages?: (cursor?: string) => Page; replies?: () => Promise<Page>; upload?: (names: string[]) => UploadResult; post?: () => Promise<string> } = {}) {
+function slack(over: { thread?: RawMessage[]; pages?: (cursor?: string) => Page; replies?: () => Promise<Page>; upload?: (names: string[]) => UploadResult; share?: (name: string) => UploadResult; post?: () => Promise<string> } = {}) {
   const thread: RawMessage[] = over.thread ?? [{ ts: ROOT, user: 'UPERSON' }]
   const calls: string[] = []
   const posts: { channel: string; root: string; text: string; message: OneMessage }[] = []
@@ -28,12 +28,19 @@ function slack(over: { thread?: RawMessage[]; pages?: (cursor?: string) => Page;
       calls.push(`upload:${images.map(f => f.name).join(',')}`)
       return over.upload ? over.upload(images.map(f => f.name)) : { uploaded: images.map(f => ({ name: f.name, id: `F_${f.name}` })), failed: [] }
     },
+    // A file shared into the thread lands there as the bot's own message, with no metadata.
+    share: async (channel, root, files) => {
+      calls.push(`share:${channel}:${root}:${files.map(f => f.name).join(',')}`)
+      const r = over.share ? over.share(files[0]!.name) : { uploaded: files.map(f => ({ name: f.name, id: `F_${f.name}` })), failed: [] }
+      for (const f of r.uploaded) thread.push({ ts: `${400 + ++n}.000001`, thread_ts: root, ...BOT, files: [{ id: f.id!, name: f.name }] })
+      return r
+    },
     post: async (channel, root, text, message) => {
       calls.push(`post:${channel}:${root}`)
       if (over.post) return over.post()
       const ts = `${500 + ++n}.000001`
       posts.push({ channel, root, text, message })
-      thread.push({ ts, thread_ts: root, ...BOT, metadata: message.metadata })
+      thread.push({ ts, thread_ts: root, ...BOT, metadata: message.metadata, ...(message.reply_broadcast && { subtype: 'thread_broadcast' }) })
       return ts
     },
   }
@@ -150,11 +157,8 @@ describe('a keyed post is one message', () => {
     expect(t.calls).toEqual([])
   })
 
-  test('a file that is not an image is refused before anything is read or uploaded', async () => {
+  test('a picture is known by its extension, in any case', async () => {
     const t = slack()
-    await expect(post(t.s, { files: [file('step1.png'), file('notes.pdf')] })).rejects.toThrow('nothing was posted: notes.pdf is not an image (.png, .jpg, .jpeg, .gif)')
-    expect(t.calls).toEqual([])
-    // Case does not matter.
     await post(t.s, { files: [file('SHOT.PNG')] })
     expect(t.calls).toContain('upload:SHOT.PNG')
   })
@@ -169,6 +173,108 @@ describe('a keyed post is one message', () => {
     const t = slack()
     await expect(post(t.s, {}, () => false)).rejects.toThrow('nothing was posted: the conversation is no longer yours to answer')
     expect(t.posts).toEqual([])
+  })
+})
+
+describe('a file that is not a picture goes into the thread, before the text', () => {
+  test('each one uploaded into the thread at the root, in the order given and one at a time, after the pictures and before the one message; pictures stay image blocks', async () => {
+    const t = slack()
+    const r = await post(t.s, { files: [file('import.csv'), file('step1.png'), file('stock.xlsx')] })
+    expect(r.reused).toBe(false)
+    expect(t.calls).toEqual([`read:C1:${ROOT}`, 'upload:step1.png', `share:C1:${ROOT}:import.csv`, `share:C1:${ROOT}:stock.xlsx`, `post:C1:${ROOT}`])
+    expect(t.posts[0]!.message.blocks).toEqual([{ type: 'markdown', text: 'the update' }, { type: 'image', slack_file: { id: 'F_step1.png' }, alt_text: 'step1.png' }])
+  })
+
+  test('a keyed repeat finds the message by its key: no file is uploaded again, nothing is posted again', async () => {
+    const t = slack()
+    const first = await post(t.s, { files: [file('import.csv')] })
+    const again = await post(t.s, { files: [file('import.csv')] })
+    expect(again).toEqual({ ...first, reused: true })
+    expect(t.calls.filter(c => !c.startsWith('read:'))).toEqual([`share:C1:${ROOT}:import.csv`, `post:C1:${ROOT}`])
+  })
+
+  test('the first file that does not upload: nothing was posted, and the files after it are not tried', async () => {
+    const t = slack({ share: name => ({ uploaded: [], failed: [{ name, why: 'An API error occurred: missing_scope', unknown: false }] }) })
+    await expect(post(t.s, { files: [file('a.csv'), file('b.xlsx')] })).rejects.toThrow('nothing was posted: a.csv did not upload (An API error occurred: missing_scope)')
+    expect(t.calls).toEqual([`read:C1:${ROOT}`, `share:C1:${ROOT}:a.csv`])
+    expect(t.posts).toEqual([])
+  })
+
+  test('a later file that does not upload: the text is not posted, and the result names the files already in the thread', async () => {
+    const t = slack({ share: name => name === 'b.xlsx' ? { uploaded: [], failed: [{ name, why: 'An API error occurred: file_upload_failed', unknown: false }] } : { uploaded: [{ name, id: 'F1' }], failed: [] } })
+    await expect(post(t.s, { files: [file('a.csv'), file('b.xlsx'), file('c.csv')] })).rejects.toThrow('the text was not posted: b.xlsx did not upload (An API error occurred: file_upload_failed); a.csv is in the thread already, and a retry with this idempotency_key uploads it again')
+    expect(t.calls.filter(c => c.startsWith('share:'))).toEqual([`share:C1:${ROOT}:a.csv`, `share:C1:${ROOT}:b.xlsx`])
+    expect(t.posts).toEqual([])
+  })
+
+  test('a file Slack gave no clear answer for may be in the thread: the text is not posted, and the result says to look before a retry', async () => {
+    const t = slack({ share: name => ({ uploaded: [], failed: [{ name, why: 'timeout', unknown: true }] }) })
+    await expect(post(t.s, { files: [file('a.csv')] })).rejects.toThrow('the text was not posted: a.csv may be in the thread (no clear answer from Slack: timeout); check the thread before a retry with this idempotency_key, which uploads every file again')
+    const thrown = slack({ share: () => { throw new Error('A request error occurred: socket hang up') } })
+    await expect(post(thrown.s, { files: [file('a.csv')] })).rejects.toThrow('the text was not posted: a.csv may be in the thread (no clear answer from Slack: A request error occurred: socket hang up)')
+  })
+
+  test('a share that rejects with a clean refusal (Slack not connected: nothing was sent) is a plain failure, not "may be in the thread"', async () => {
+    const t = slack({ share: () => { throw new Error('Slack is not connected') } })
+    const err = await post(t.s, { files: [file('a.csv')] }).catch((e: unknown) => e) as Error
+    expect(err.message).toBe('nothing was posted: a.csv did not upload (Slack is not connected)')
+    expect(err.message).not.toContain('may be in the thread')
+  })
+
+  test('Slack refuses the text after the files went in: the result says the text was not posted and which files are in the thread', async () => {
+    const t = slack({ post: async () => { throw new Error('An API error occurred: msg_too_long') } })
+    await expect(post(t.s, { files: [file('a.csv'), file('b.csv')] })).rejects.toThrow('the text was not posted: Slack refused the post (An API error occurred: msg_too_long); a.csv, b.csv are in the thread already, and a retry with this idempotency_key uploads them again')
+  })
+
+  test('the conversation moved away: asked before each file and before the post; no file goes in once it is not yours', async () => {
+    const before = slack()
+    await expect(post(before.s, { files: [file('a.csv')] }, () => false)).rejects.toThrow('nothing was posted: the conversation is no longer yours to answer')
+    expect(before.calls.some(c => c.startsWith('share:'))).toBe(false)
+    let asked = 0
+    const between = slack()
+    await expect(post(between.s, { files: [file('a.csv'), file('b.csv')] }, () => ++asked < 2)).rejects.toThrow('the text was not posted: the conversation is no longer yours to answer; a.csv is in the thread already')
+    expect(between.calls.filter(c => c.startsWith('share:'))).toEqual([`share:C1:${ROOT}:a.csv`])
+  })
+})
+
+describe('broadcast', () => {
+  test('the one message carries reply_broadcast: shown in the channel too; without broadcast it carries none', async () => {
+    const t = slack()
+    await post(t.s, { broadcast: true })
+    await post(t.s, { key: 'job-1:v2' })
+    expect(t.posts.map(p => p.message.reply_broadcast)).toEqual([true, undefined])
+    expect('reply_broadcast' in t.posts[1]!.message).toBe(false)
+  })
+
+  test('a keyed repeat finds the message by its key: nothing is posted, so nothing is broadcast again', async () => {
+    const t = slack()
+    await post(t.s, { broadcast: true, files: [file('import.csv')] })
+    expect((await post(t.s, { broadcast: true, files: [file('import.csv')] })).reused).toBe(true)
+    expect(t.posts).toHaveLength(1)
+    expect(t.calls.filter(c => c.startsWith('share:'))).toHaveLength(1)
+  })
+
+  test('the result says the post is in the channel: when sent with reply_broadcast, or found as a thread_broadcast; a post found in the thread only says not', async () => {
+    const t = slack()
+    expect(await post(t.s, { broadcast: true })).toMatchObject({ reused: false, broadcast: true })
+    expect(await post(t.s, { broadcast: true })).toMatchObject({ reused: true, broadcast: true })
+    // An earlier post with the key went into the thread only (a daemon that dropped broadcast): found, and not called a broadcast.
+    expect('broadcast' in await post(t.s, { key: 'job-1:v2' })).toBe(false)
+  })
+
+  test('broadcast asked and the post found by its key is in the thread only: it fails, with the link, saying the key is used and a new key is needed; nothing is posted', async () => {
+    const t = slack()
+    const first = await post(t.s, { key: 'job-1:v2' })
+    await expect(post(t.s, { key: 'job-1:v2', broadcast: true })).rejects.toThrow(`nothing was posted: broadcast was asked, but the post this idempotency_key found is in the thread only, not the channel: ${first.permalink}; the key is used, so a retry with it finds this post and does not broadcast: use a new key to broadcast`)
+    expect(t.posts).toHaveLength(1)
+    // Not asked: the same find is a plain reuse.
+    expect(await post(t.s, { key: 'job-1:v2' })).toMatchObject({ reused: true })
+  })
+
+  test("a held post's late copy (the section layout) never carries reply_broadcast", async () => {
+    const t = slack()
+    await post(t.s, { section: { blockId: 'held-1' }, broadcast: true })
+    expect('reply_broadcast' in t.posts[0]!.message).toBe(false)
   })
 })
 
@@ -258,6 +364,11 @@ describe('outcomes', () => {
     const err = await post(lost.s).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(NotConfirmed)
     expect((err as Error).message).toBe('not confirmed: Slack may have posted it (timeout); a retry with the same idempotency_key finds it once Slack has it (wait a minute to be sure)')
+    // Files in the thread already: if the post never landed, the retry uploads them again, and says so here as notPosted does.
+    const withFiles = slack({ post: () => Promise.reject(new Error('timeout')) })
+    const late = await post(withFiles.s, { files: [file('a.csv'), file('b.csv')] }).catch((e: unknown) => e)
+    expect(late).toBeInstanceOf(NotConfirmed)
+    expect((late as Error).message).toBe('not confirmed: Slack may have posted it (timeout); a retry with the same idempotency_key finds it once Slack has it (wait a minute to be sure); if it never landed, that retry uploads a.csv, b.csv again (they are in the thread already)')
     const refused = slack({ post: () => Promise.reject(new Error('An API error occurred: invalid_blocks')) })
     const r = await post(refused.s).catch((e: unknown) => e)
     expect(r).not.toBeInstanceOf(NotConfirmed)
@@ -293,7 +404,7 @@ describe("one app's Slack, for a keyed post", () => {
   const d = (view: { botUserId: string; botId?: string; workspaceUrl?: string } | null, connected = true) => ({
     view: () => view,
     api: () => connected ? { history: async () => ({ messages: [] }), replies: async (a: unknown) => { calls.push(a); return { messages: [] } } } : null,
-    upload: async () => ({ uploaded: [], failed: [] }),
+    upload: async (...a: unknown[]) => { calls.push(a); return { uploaded: [], failed: [] } },
     post: async () => '1.000001',
   })
   test('reads as the bot only, from the root, with its metadata; its bot is known by user or bot id; refused while not connected or with no workspace address', async () => {
@@ -306,5 +417,13 @@ describe("one app's Slack, for a keyed post", () => {
     expect(() => onceSlack(d(null), 'sales')).toThrow('nothing was posted: Slack is not connected for app sales')
     expect(() => onceSlack(d({ botUserId: 'U' }, false), 'sales')).toThrow('nothing was posted: Slack is not connected for app sales')
     expect(() => onceSlack(d({ botUserId: 'U' }), 'sales')).toThrow('nothing was posted: Slack gave app sales no workspace address')
+  })
+  test('pictures upload shared nowhere; other files upload into the thread at the root, through the same app', async () => {
+    calls.length = 0
+    const s = onceSlack(d({ botUserId: 'UBOT', workspaceUrl: 'https://x.slack.com' }), 'sales')
+    const f = [{ path: '/a', name: 'a.csv', size: 1 }]
+    await s.upload(f)
+    await s.share('C1', ROOT, f)
+    expect(calls).toEqual([[undefined, undefined, f, 'sales'], ['C1', ROOT, f, 'sales']])
   })
 })

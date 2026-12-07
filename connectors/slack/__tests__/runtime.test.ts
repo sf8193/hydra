@@ -1326,7 +1326,7 @@ describe('reply with an idempotency_key, and hydra deliver to a Slack conversati
     slackRuntimeDeps.api = () => ({ history: async () => ({ messages: [] }), replies: async a => {
       reads++
       const root = rootOf(a.ts)
-      return { messages: [{ ts: root, ...(root !== a.ts || thread.some(m => m.root === root) ? { thread_ts: root } : {}) }, ...thread.filter(m => m.root === root).map(m => ({ ts: m.ts, thread_ts: root, user: m.user, ...(m.message && { metadata: m.message.metadata }) }))] }
+      return { messages: [{ ts: root, ...(root !== a.ts || thread.some(m => m.root === root) ? { thread_ts: root } : {}) }, ...thread.filter(m => m.root === root).map(m => ({ ts: m.ts, thread_ts: root, user: m.user, ...(m.message?.reply_broadcast && { subtype: 'thread_broadcast' }), ...(m.message && { metadata: m.message.metadata }) }))] }
     } })
     slackRuntimeDeps.upload = async (c, t, files) => { uploads.push(`${c ?? '-'}|${t ?? '-'}|${files.map(f => f.name)}`); return { uploaded: files.map(f => ({ name: f.name, id: `F_${f.name}` })), failed: [] } }
   })
@@ -1397,17 +1397,51 @@ describe('reply with an idempotency_key, and hydra deliver to a Slack conversati
     expect(thread).toHaveLength(1)
   })
 
-  test('pictures go up shared nowhere and into the one message; a file that is not an image is refused before anything is read', async () => {
+  test('a keyed DM reply_to whose first call was not confirmed, retried with broadcast on a post in the thread only: the refusal still binds the thread the reply opened', async () => {
+    configure(TOML, { maxConversations: 10 })
+    getConversationTable().bind('D0OP', '0.000000', 'main')
+    const realPostNow = slackRuntimeDeps.post
+    slackRuntimeDeps.post = async (...a) => { await realPostNow(...a); throw new Error('A request error occurred: timeout') }
+    await expect(replyInConversation('main', 'slack:D0OP', 'in the thread', [], '9.000001', 'job-65:v1')).rejects.toThrow('not confirmed')
+    slackRuntimeDeps.post = realPostNow
+    expect(getConversationTable().get('D0OP', '9.000001', 'default')).toBeUndefined()
+    await expect(replyInConversation('main', 'slack:D0OP', 'in the thread', [], '9.000001', 'job-65:v1', true)).rejects.toThrow(/in the thread only, not the channel.*use a new key to broadcast; replies in it come back to main/s)
+    expect(getConversationTable().get('D0OP', '9.000001', 'default')?.specialist).toBe('main')
+    expect(thread).toHaveLength(1)
+  })
+
+  test('pictures go up shared nowhere and into the one message; any other file goes into the thread first, through reply and hydra deliver', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'slack-keyed-'))
     try {
-      const png = join(dir, 'step1.png'), pdf = join(dir, 'notes.pdf')
-      writeFileSync(png, 'png'); writeFileSync(pdf, '%PDF')
-      expect(await cliPost({ files: [pdf] })).toMatchObject({ ok: false, error: expect.stringContaining('nothing was posted: notes.pdf is not an image') })
-      expect([reads, uploads]).toEqual([0, []])
-      expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'see the steps', [png], undefined, 'job-5:v1')).toBe(`posted to slack:C1:9.000001: ${LINK}`)
-      expect(uploads).toEqual(['-|-|step1.png'])
+      const png = join(dir, 'step1.png'), csv = join(dir, 'import.csv'), xlsx = join(dir, 'stock.xlsx')
+      writeFileSync(png, 'png'); writeFileSync(csv, 'a,b\n1,2\n'); writeFileSync(xlsx, 'PK')
+      expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'see the steps', [csv, png], undefined, 'job-5:v1')).toBe(`posted to slack:C1:9.000001: ${LINK}`)
+      expect(uploads).toEqual(['-|-|step1.png', 'C1|9.000001|import.csv'])
       expect(thread[0]!.message!.blocks).toEqual([{ type: 'markdown', text: 'see the steps' }, { type: 'image', slack_file: { id: 'F_step1.png' }, alt_text: 'step1.png' }])
+      uploads = []
+      expect(await cliPost({ idempotencyKey: 'job-6:v1', files: [csv, xlsx] })).toMatchObject({ ok: true, data: { reused: false } })
+      expect(uploads).toEqual(['C1|9.000001|import.csv', 'C1|9.000001|stock.xlsx'])
+      // A repeat finds the key: nothing uploaded again.
+      expect(await cliPost({ idempotencyKey: 'job-6:v1', files: [csv, xlsx] })).toMatchObject({ exitCode: 2, data: { reused: true } })
+      expect(uploads).toHaveLength(2)
     } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  test('broadcast: the keyed message carries reply_broadcast, through reply and hydra deliver; without a key, or to a Discord chat, it is refused with nothing posted', async () => {
+    expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'a new nudge', [], undefined, 'nudge:1', true)).toBe(`posted to slack:C1:9.000001: ${LINK}`)
+    expect(thread[0]!.message!.reply_broadcast).toBe(true)
+    expect(await cliPost({ idempotencyKey: 'nudge:2', broadcast: true })).toMatchObject({ ok: true })
+    expect(thread[1]!.message!.reply_broadcast).toBe(true)
+    expect(await cliPost({ idempotencyKey: 'nudge:3' })).toMatchObject({ ok: true })
+    expect(thread[2]!.message!.reply_broadcast).toBeUndefined()
+    // A repeat with the key posts nothing, so nothing is broadcast again.
+    expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'a new nudge', [], undefined, 'nudge:1', true)).toContain('nothing was posted again')
+    expect(thread).toHaveLength(3)
+    const n = reads
+    await expect(replyInConversation('r-food', 'slack:C1:9.000001', 'a new nudge', [], undefined, undefined, true)).rejects.toThrow('nothing was posted: broadcast goes with idempotency_key')
+    const r = await executeTool('reply', { chat_id: '123456789012345678', text: 'x', broadcast: true }, undefined)
+    expect((r.content[0] as { text: string }).text).toContain('broadcast is for Slack threads only: nothing was posted')
+    expect([reads, thread.length]).toEqual([n, 3])
   })
 
   test('hydra deliver to a conversation sent with no clear answer is not confirmed, exit 75 (deferred); the retry finds it', async () => {
@@ -1431,9 +1465,26 @@ describe('reply with an idempotency_key, and hydra deliver to a Slack conversati
     expect([reads, thread.length]).toEqual([0, 0])
   })
 
-  test('--file and --bind go only with a conversation: to a session they are refused, never dropped', async () => {
-    expect(await handleCLIRequest(req('deliver', { to: 'main', message: 'x', files: ['/a.png'] }))).toMatchObject({ ok: false, error: expect.stringContaining('--file and --bind go with --to a Slack conversation') })
-    expect(await handleCLIRequest(req('deliver', { to: `specialist:${OPS}`, message: 'x', bind: 'main' }))).toMatchObject({ ok: false, error: expect.stringContaining('--file and --bind go with --to a Slack conversation') })
+  const THREAD_ONLY = /in the thread only, not the channel: https:\/\/x\.slack\.com\/archives\/C1\/p501000001.*the key is used.*use a new key to broadcast/s
+  test('reply door: broadcast asked on a key whose post is in the thread only is an error with its link and a new key needed, never "already posted"', async () => {
+    expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'first, thread only', [], undefined, 'nudge:thread-only')).toBe(`posted to slack:C1:9.000001: ${LINK}`)
+    await expect(replyInConversation('r-food', 'slack:C1:9.000001', 'first, thread only', [], undefined, 'nudge:thread-only', true)).rejects.toThrow(THREAD_ONLY)
+    // Asked again without broadcast, the same key is still the plain "already posted".
+    expect(await replyInConversation('r-food', 'slack:C1:9.000001', 'first, thread only', [], undefined, 'nudge:thread-only')).toContain('nothing was posted again')
+    expect(thread).toHaveLength(1)
+  })
+
+  test('hydra deliver door: --broadcast on a key whose post is in the thread only is the daemon\'s own failure, with the link and a new key needed', async () => {
+    expect(await cliPost({ idempotencyKey: 'nudge:thread-only' })).toMatchObject({ ok: true })
+    expect(await cliPost({ idempotencyKey: 'nudge:thread-only', broadcast: true })).toMatchObject({ ok: false, error: expect.stringMatching(THREAD_ONLY) })
+    expect(thread).toHaveLength(1)
+  })
+
+  test('--file, --bind and --broadcast go only with a conversation: to a session they are refused, never dropped', async () => {
+    const why = '--file, --bind and --broadcast go with --to a Slack conversation'
+    expect(await handleCLIRequest(req('deliver', { to: 'main', message: 'x', files: ['/a.png'] }))).toMatchObject({ ok: false, error: expect.stringContaining(why) })
+    expect(await handleCLIRequest(req('deliver', { to: `specialist:${OPS}`, message: 'x', bind: 'main' }))).toMatchObject({ ok: false, error: expect.stringContaining(why) })
+    expect(await handleCLIRequest(req('deliver', { to: 'main', message: 'x', broadcast: true }))).toMatchObject({ ok: false, error: expect.stringContaining(why) })
   })
 
   test('--bind binds the conversation once the post is in the thread; a bind it would refuse refuses the post first; not confirmed binds nothing, and the retry that finds the post binds', async () => {

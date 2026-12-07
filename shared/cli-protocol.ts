@@ -66,10 +66,12 @@ export type CLIDeliverParams = {
   idempotencyTtl?: string
   queue?: boolean
   revive?: boolean
-  /** To a conversation only: absolute paths of the pictures the message shows (images only). */
+  /** To a conversation only: absolute paths of its files: pictures the message shows, any other file uploaded into the thread before it. */
   files?: string[]
   /** To a conversation only: the target the conversation is bound to once the post is in the thread (`operatorBind`). */
   bind?: string
+  /** To a conversation only: the post is also sent to the channel (Slack's reply_broadcast). */
+  broadcast?: boolean
 }
 
 /**
@@ -125,7 +127,8 @@ export type CLIConversationsParams = {
  * What `hydra deliver --to <conversation>` answers in `data` (connectors/slack/post-once.ts), and `hydra post --json` prints: the message in the
  * thread, its link, and whether it was found by its key (posted earlier) rather than posted now. `bound`: what `--bind` did.
  */
-export type CLIConversationPost = { ts: string; permalink: string; reused: boolean; bound?: string }
+/** `broadcast`: the post is also in the channel (the CLI prints "also sent to the channel"); a CLI that asked for --broadcast and gets none fails. */
+export type CLIConversationPost = { ts: string; permalink: string; reused: boolean; broadcast?: true; bound?: string }
 
 /** What `hydra route` asks. The app lists are comma-separated apps, each `app:<id>`. */
 export type CLIRouteParams = {
@@ -296,6 +299,7 @@ const COMMAND_SPECS: CommandSpecs = {
     revive: 'boolean',
     files: 'unknown',
     bind: 'string',
+    broadcast: 'boolean',
   },
   held: {
     action: 'string',
