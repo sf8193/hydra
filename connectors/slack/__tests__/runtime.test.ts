@@ -1397,6 +1397,19 @@ describe('reply with an idempotency_key, and hydra deliver to a Slack conversati
     expect(thread).toHaveLength(1)
   })
 
+  test('a keyed DM reply_to whose first call was not confirmed, retried with broadcast on a post in the thread only: the refusal still binds the thread the reply opened', async () => {
+    configure(TOML, { maxConversations: 10 })
+    getConversationTable().bind('D0OP', '0.000000', 'main')
+    const realPostNow = slackRuntimeDeps.post
+    slackRuntimeDeps.post = async (...a) => { await realPostNow(...a); throw new Error('A request error occurred: timeout') }
+    await expect(replyInConversation('main', 'slack:D0OP', 'in the thread', [], '9.000001', 'job-65:v1')).rejects.toThrow('not confirmed')
+    slackRuntimeDeps.post = realPostNow
+    expect(getConversationTable().get('D0OP', '9.000001', 'default')).toBeUndefined()
+    await expect(replyInConversation('main', 'slack:D0OP', 'in the thread', [], '9.000001', 'job-65:v1', true)).rejects.toThrow(/in the thread only, not the channel.*use a new key to broadcast; replies in it come back to main/s)
+    expect(getConversationTable().get('D0OP', '9.000001', 'default')?.specialist).toBe('main')
+    expect(thread).toHaveLength(1)
+  })
+
   test('pictures go up shared nowhere and into the one message; any other file goes into the thread first, through reply and hydra deliver', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'slack-keyed-'))
     try {

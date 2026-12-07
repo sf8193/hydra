@@ -134,6 +134,9 @@ export type OncePost = {
 /** `broadcast`: the message is also in the channel (sent with reply_broadcast now, or found as a thread_broadcast); absent, thread only. */
 export type Posted = { ts: string; permalink: string; reused: boolean; broadcast?: true }
 
+/** Broadcast was asked, and the post this key found is in the thread only: nothing was posted. */
+export class BroadcastNotInChannel extends Error {}
+
 /** Slack was sent the post and gave no clear answer: it may be in the thread. */
 export class NotConfirmed extends Error {}
 
@@ -224,7 +227,7 @@ export async function postOnce(slack: OnceSlack, p: OncePost, allowed: () => boo
       // channel only if Slack shows it as a broadcast, and an earlier call may have put it in the thread only. Asked for broadcast, that is a failure.
       const inChannel = found.subtype === 'thread_broadcast'
       const posted = at(found.ts, true, inChannel)
-      if (p.broadcast && !inChannel) throw refuse(`broadcast was asked, but the post this idempotency_key found is in the thread only, not the channel: ${posted.permalink}; the key is used, so a retry with it finds this post and does not broadcast: use a new key to broadcast`)
+      if (p.broadcast && !inChannel) throw new BroadcastNotInChannel(`nothing was posted: broadcast was asked, but the post this idempotency_key found is in the thread only, not the channel: ${posted.permalink}; the key is used, so a retry with it finds this post and does not broadcast: use a new key to broadcast`)
       return posted
     }
     const pictures: OneMessage['blocks'] = []
