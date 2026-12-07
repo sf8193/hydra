@@ -79,14 +79,19 @@ export const MEMBERSHIP_WAIT_MS = 5_000
 /** `unfurl: false` posts without link previews (a place's `link_previews = false`, or `"single"` and 2+ links); absent, Slack's own default. `message`: a keyed post's blocks and metadata, sent in place of the text. */
 export type PostOptions = { unfurl?: false; message?: OneMessage }
 
-/** The chat.postMessage arguments for one reply: the body `messageBody` picks (shared with the gateway) or a keyed post's blocks and metadata, the thread when there is one, and unfurling off exactly when asked. */
+/**
+ * The chat.postMessage arguments for one reply: the body `messageBody` picks (shared with the gateway) or a keyed post's blocks and metadata, the
+ * thread when there is one (with a keyed post's reply_broadcast, which Slack takes only with a thread), and unfurling off exactly when asked.
+ */
 export function postPayload(
   channel: string,
   threadTs: string | undefined,
   text: string,
   opts?: PostOptions,
-): { channel: string; thread_ts?: string; unfurl_links?: false; unfurl_media?: false } & ({ text: string } | { markdown_text: string } | OneMessage) {
-  return { channel, ...(opts?.message ?? messageBody(text)), ...(threadTs && { thread_ts: threadTs }), ...unfurlFields(opts?.unfurl === false) }
+): { channel: string; unfurl_links?: false; unfurl_media?: false } & ({ text: string } | { markdown_text: string } | Omit<OneMessage, 'reply_broadcast'>) & ({ thread_ts?: string } | { thread_ts: string; reply_broadcast: true }) {
+  const { reply_broadcast: broadcast, ...body } = opts?.message ?? { ...messageBody(text), reply_broadcast: undefined }
+  const thread = !threadTs ? {} : broadcast ? { thread_ts: threadTs, reply_broadcast: true as const } : { thread_ts: threadTs }
+  return { channel, ...body, ...thread, ...unfurlFields(opts?.unfurl === false) }
 }
 
 export type SlackAppLike = {

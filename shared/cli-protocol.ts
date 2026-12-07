@@ -66,10 +66,12 @@ export type CLIDeliverParams = {
   idempotencyTtl?: string
   queue?: boolean
   revive?: boolean
-  /** To a conversation only: absolute paths of the pictures the message shows (images only). */
+  /** To a conversation only: absolute paths of its files: pictures the message shows, any other file uploaded into the thread before it. */
   files?: string[]
   /** To a conversation only: the target the conversation is bound to once the post is in the thread (`operatorBind`). */
   bind?: string
+  /** To a conversation only: the post is also sent to the channel (Slack's reply_broadcast). */
+  broadcast?: boolean
 }
 
 /**
@@ -296,6 +298,7 @@ const COMMAND_SPECS: CommandSpecs = {
     revive: 'boolean',
     files: 'unknown',
     bind: 'string',
+    broadcast: 'boolean',
   },
   held: {
     action: 'string',

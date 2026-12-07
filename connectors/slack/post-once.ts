@@ -3,10 +3,13 @@
 // (runtime.ts) and the operator's `hydra deliver` to a Slack conversation (operator-post.ts), which `hydra post` wraps.
 // Nothing is stored: the key rides in the message's metadata, and one read of the thread finds it. In order:
 //   1. one read of the thread at the given ts, as the bot: it proves the ts is the thread's root, and looks for this app's bot's message carrying the key;
-//   2. the pictures uploaded and shared nowhere (images only, checked with the block budget before anything is read or uploaded);
-//   3. one chat.postMessage into the thread: the text in markdown blocks, an image block per picture, the key in the metadata.
-// Refused before step 3 sends: nothing was posted. Step 3 with no clear answer from Slack: not confirmed (NotConfirmed); the next call with the key
-// waits NOT_CONFIRMED_HOLD_MS before it reads, so a late post is found rather than posted again.
+//   2. the pictures (png, jpg, jpeg, gif) uploaded and shared nowhere (checked with the block budget before anything is read or uploaded);
+//   3. every other file (a csv, an xlsx) uploaded into the thread, in order, one at a time: Slack has no block that shows it in a message;
+//   4. one chat.postMessage into the thread: the text in markdown blocks, an image block per picture, the key in the metadata, and with
+//      `broadcast` reply_broadcast, so the message shows in the channel too.
+// Refused before step 3 shares a file: nothing was posted. Refused after it: the text was not posted, and the result names the files in the
+// thread (a retry uploads them again: a file's message carries no key). Step 4 with no clear answer from Slack: not confirmed (NotConfirmed);
+// the next call with the key waits NOT_CONFIRMED_HOLD_MS before it reads, so a late post is found rather than posted again.
 import { extname } from 'path'
 import { archiveUrl } from '../../shared/slack-conversation.js'
 import { PICTURE_WAITS_MS, PICTURE_WAITS_TOTAL_MS } from '../../shared/constants.js'
@@ -60,6 +63,8 @@ export type OneMessage = {
   text: string
   blocks: ({ type: 'markdown'; text: string } | { type: 'section'; block_id: string; text: { type: 'mrkdwn'; text: string } } | { type: 'image'; slack_file: { id: string }; alt_text: string })[]
   metadata: ReturnType<typeof idemMetadata>
+  /** Slack's "also send to the channel": the one message shows in the channel as well as in the thread. */
+  reply_broadcast?: true
 }
 
 /** What a keyed post needs of the app it posts as (runtime.ts builds it from that app's connection). */
@@ -70,6 +75,8 @@ export type OnceSlack = {
   mine(m: RawMessage): boolean
   /** Files uploaded and shared nowhere: each with Slack's id, or why not. */
   upload(images: readonly Upload[]): Promise<UploadResult>
+  /** Files uploaded into the thread at `root`, in order: each with Slack's id, or why not. */
+  share(channel: string, root: string, files: readonly Upload[]): Promise<UploadResult>
   /** One chat.postMessage into the thread; `text` is the post's text, for the link-preview rule. Resolves to its ts. */
   post(channel: string, root: string, text: string, message: OneMessage): Promise<string>
   workspaceUrl: string
@@ -96,6 +103,7 @@ export function onceSlack(d: SlackCalls, app: string): OnceSlack {
     replies: (channel, ts, cursor) => api.replies({ channel, ts, oldest: ts, inclusive: true, botOnly: true, ...(cursor && { cursor }) }),
     mine: m => (!!v.botUserId && m.user === v.botUserId) || (!!v.botId && m.bot_id === v.botId),
     upload: images => d.upload(undefined, undefined, images, app),   // no channel: shared nowhere
+    share: (channel, root, files) => d.upload(channel, root, files, app),
     post: (channel, root, text, message) => deadline(d.post(channel, root, text, app, message), POST_BACKSTOP_MS),
   }
 }
@@ -103,12 +111,17 @@ export function onceSlack(d: SlackCalls, app: string): OnceSlack {
 /** Why a keyed post has no top level: one read of its thread finds it again, and a channel is never scanned for a key. */
 export const KEYED_TOP_LEVEL = 'nothing was posted: a post with an idempotency_key goes into a thread, where one read finds it again, and this one would be at the top level (a channel is never scanned for a key). Name the thread (in a DM, reply_to its first message), or post without a key'
 
+/** Why a broadcast needs a key: only a keyed post is one message in a thread, the one Slack also shows in the channel. */
+export const BROADCAST_UNKEYED = 'nothing was posted: broadcast goes with idempotency_key, into a thread: a keyed post is one message, and that message is also sent to the channel'
+
 /** A keyed post found by its key, as a result says it. */
 export const reusedLine = (key: string, p: Posted) => `already posted with idempotency_key ${key}: ${p.permalink}; nothing was posted again`
 
-/** A keyed post: the thread's root, the key, the text, and the pictures (absolute paths). */
+/** A keyed post: the thread's root, the key, the text, and its files (absolute paths): pictures shown in the message, any other file in the thread before it. */
 export type OncePost = {
   channel: string; root: string; key: string; text: string; files: readonly string[]; toRoot?: (root: string) => string
+  /** The message goes to the channel too (Slack's reply_broadcast). */
+  broadcast?: boolean
   /** The text as one section block (mrkdwn), with this `block_id`, in place of markdown blocks, and the text as given as its fallback: a held post's late copy, laid out as Slack's (held.ts). */
   section?: { blockId: string }
   /**
@@ -131,12 +144,11 @@ export function checkKey(key: unknown): string {
   return key
 }
 
-/** The pictures, checked as any reply's files are, and images only: an image block shows nothing else. */
-export function checkImages(files: readonly string[]): Upload[] {
+/** The files, checked as any reply's files are, split by what shows them: an image block shows a picture; any other file goes into the thread on its own, in the order given. */
+export function splitFiles(files: readonly string[]): { images: Upload[]; attachments: Upload[] } {
   const uploads = checkUploads(files)
-  const other = uploads.find(u => !(IMAGE_TYPES as readonly string[]).includes(extname(u.name).toLowerCase()))
-  if (other) throw refuse(`${other.name} is not an image (${IMAGE_TYPES.join(', ')}): a keyed post shows its files as pictures in the message`)
-  return uploads
+  const image = (u: Upload) => (IMAGE_TYPES as readonly string[]).includes(extname(u.name).toLowerCase())
+  return { images: uploads.filter(image), attachments: uploads.filter(u => !image(u)) }
 }
 
 /** The text's markdown blocks, split under MARKDOWN_BLOCK_CHARS, and the image count: within Slack's limits for one message, or why not. */
@@ -193,13 +205,14 @@ const queues = new Map<string, Promise<void>>()
 export const NOT_CONFIRMED_HOLD_MS = POST_TIMEOUT_MS
 
 /**
- * Posts once per key and thread. Found by its key: reused, nothing uploaded or posted. Else the pictures go up unshared, `allowed()` is asked
- * (the conversation may have moved meanwhile), and one message goes into the thread. Throws "nothing was posted" for every refusal, and
- * NotConfirmed when the post was sent and Slack gave no clear answer.
+ * Posts once per key and thread. Found by its key: reused, nothing uploaded or posted. Else the pictures go up unshared, the other files go into
+ * the thread one by one (`allowed()` asked before each: the conversation may have moved meanwhile), and one message goes into the thread, with
+ * `allowed()` asked again. Throws "nothing was posted" for every refusal before a file is in the thread, "the text was not posted" naming the
+ * files after, and NotConfirmed when the post was sent and Slack gave no clear answer.
  */
 export async function postOnce(slack: OnceSlack, p: OncePost, allowed: () => boolean = () => true): Promise<Posted> {
   checkKey(p.key)
-  const images = checkImages(p.files)
+  const { images, attachments } = splitFiles(p.files)
   const parts = textBlocks(p.text, images.length)
   const q = `${p.channel}:${p.root}:${p.key}`
   const run = (queues.get(q) ?? Promise.resolve()).then(async (): Promise<Posted> => {
@@ -213,21 +226,36 @@ export async function postOnce(slack: OnceSlack, p: OncePost, allowed: () => boo
       if (bad.length) throw refuse(`${bad.join(', ')} did not upload; what did upload is shared nowhere, and a retry uploads every picture again`)
       for (const f of r.uploaded) pictures.push({ type: 'image', slack_file: { id: f.id! }, alt_text: f.name })
     }
+    // From here a refusal may leave files in the thread: it says which, and that the text is not posted.
+    const shared: string[] = []
+    const notPosted = (why: string) => shared.length
+      ? new Error(`the text was not posted: ${why}; ${shared.join(', ')} ${shared.length === 1 ? 'is' : 'are'} in the thread already, and a retry with this idempotency_key uploads ${shared.length === 1 ? 'it' : 'them'} again`)
+      : refuse(why)
+    for (const f of attachments) {
+      if (!allowed()) throw notPosted('the conversation is no longer yours to answer')
+      const r = await slack.share(p.channel, p.root, [f]).catch((err: unknown): UploadResult => ({ uploaded: [], failed: [{ name: f.name, why: why(err), unknown: true }] }))
+      const failed = r.failed[0]
+      if (failed?.unknown) throw new Error(`the text was not posted: ${f.name} may be in the thread (no clear answer from Slack: ${failed.why})${shared.length ? `, after ${shared.join(', ')}` : ''}; check the thread before a retry with this idempotency_key, which uploads every file again`)
+      if (failed) throw notPosted(`${f.name} did not upload (${failed.why})`)
+      shared.push(f.name)
+    }
     const message: OneMessage = p.section ? {
       text: p.text,
       blocks: [{ type: 'section', block_id: p.section.blockId, text: { type: 'mrkdwn', text: p.text } }, ...pictures],
       metadata: idemMetadata(p.key),
+      ...(p.broadcast && { reply_broadcast: true as const }),
     } : {
       text: fallbackText(p.text),
       blocks: [...parts.map(text => ({ type: 'markdown' as const, text })), ...pictures],
       metadata: idemMetadata(p.key),
+      ...(p.broadcast && { reply_broadcast: true as const }),
     }
     // Slack reads an upload after taking it: until then an image block naming it is refused (nothing posted), so the post is sent again after each wait.
     for (let tries = 0; ; tries++) {
-      if (!allowed()) throw refuse('the conversation is no longer yours to answer')
+      if (!allowed()) throw notPosted('the conversation is no longer yours to answer')
       try { return at(await slack.post(p.channel, p.root, p.text, message), false) } catch (err) {
         if (pictures.length && !outcomeUnknown(why(err)) && PICTURE_NOT_READY.test(why(err)) && tries < PICTURE_WAITS_MS.length) { await new Promise(r => setTimeout(r, PICTURE_WAITS_MS[tries])); continue }
-        if (!outcomeUnknown(why(err))) throw refuse(`Slack refused the post (${why(err)})${PICTURE_NOT_READY.test(why(err)) ? `; Slack may not have finished reading the pictures after ${PICTURE_WAITS_TOTAL_MS / 1000} s` : ''}`)
+        if (!outcomeUnknown(why(err))) throw notPosted(`Slack refused the post (${why(err)})${PICTURE_NOT_READY.test(why(err)) ? `; Slack may not have finished reading the pictures after ${PICTURE_WAITS_TOTAL_MS / 1000} s` : ''}`)
         throw new NotConfirmed(`not confirmed: Slack may have posted it (${why(err)}); a retry with the same idempotency_key finds it once Slack has it (wait a minute to be sure)`)
       }
     }

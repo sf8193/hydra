@@ -42,6 +42,11 @@ describe('hydra deliver request', () => {
     // With pictures, the waits for Slack to read them are in the budget too.
     expect(postTimeoutMs(1) - postTimeoutMs(0)).toBe(SLACK_UPLOAD_BACKSTOP_MS + PICTURE_WAITS_TOTAL_MS)
   })
+  test('--broadcast is read and sent to the daemon, which says where it goes; absent, the request carries none', () => {
+    expect(deliverFlags(['--to', CONV, '--message', 'x', '--idempotency-key', 'k', '--broadcast'])).toMatchObject({ broadcast: true })
+    expect(deliverRequest(flags({ to: CONV, message: 'x', idempotencyKey: 'k', broadcast: true }))).toMatchObject({ command: 'deliver', params: { to: CONV, broadcast: true } })
+    expect('broadcast' in (deliverRequest(flags({ to: CONV, message: 'x', idempotencyKey: 'k' })) as { params: object }).params).toBe(false)
+  })
   test('--at, --cancel and --held are the held command, never deliver: a daemon that predates it refuses it, so nothing posts at once', () => {
     const at = '2026-12-06T09:00:00+04:00'
     expect(deliverFlags(['--to', CONV, '--message', 'x', '--idempotency-key', 'remind:1:v1', '--at', at, '--not-after', '2026-12-06T12:00Z'])).toMatchObject({ at, notAfter: '2026-12-06T12:00Z' })
@@ -76,6 +81,7 @@ describe('hydra deliver request', () => {
     expect(deliverRequest(flags({ cancel: 'k', queue: true }))).toEqual({ error: '--cancel takes nothing else (given: --queue)' })
     expect(deliverRequest(flags({ to: CONV, message: 'x', idempotencyKey: 'k', at, files: ['/a.png'], bind: 'main' }))).toEqual({ error: expect.stringMatching(/^--bind, --file do not go with --at/) })
     expect(deliverRequest(flags({ to: CONV, message: 'x', idempotencyKey: 'k', at, idempotencyTtl: '2d' }))).toEqual({ error: expect.stringMatching(/^--idempotency-ttl does not go with --at/) })
+    expect(deliverRequest(flags({ to: CONV, message: 'x', idempotencyKey: 'k', at, broadcast: true }))).toEqual({ error: expect.stringMatching(/^--broadcast does not go with --at/) })
     expect(deliverRequest(flags({ to: 'main', message: 'x', idempotencyKey: 'k', at }))).toEqual({ error: expect.stringContaining('a held delivery to a session is not built (#1072)') })
     expect(deliverRequest(flags({ to: CONV, message: 'x', at }))).toEqual({ error: expect.stringMatching(/^a held post needs --idempotency-key/) })
     expect(deliverRequest(flags({ to: CONV, message: 'x', idempotencyKey: 'k', notAfter: at }))).toEqual({ error: '--not-after goes with --at' })

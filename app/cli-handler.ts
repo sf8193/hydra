@@ -342,12 +342,12 @@ function handleCheckKey(req: CLIRequestFor<'check-key'>): CLIResponse {
 
 
 async function handleDeliver(req: CLIRequestFor<'deliver'>): Promise<CLIResponse> {
-  const { to, thread, session, specialist, message, initiator, idempotencyKey, idempotencyTtl, queue, revive, conversation, sessionName, files, bind } = req.params
+  const { to, thread, session, specialist, message, initiator, idempotencyKey, idempotencyTtl, queue, revive, conversation, sessionName, files, bind, broadcast } = req.params
 
   if (!message) return respond(req, false, 'message is required')
   // A Slack conversation is not a target: the connector posts into it (below). Read before any target reading, which would call it malformed.
   if (to && namesConversation(to)) return deliverToConversation(req, to)
-  if (files !== undefined || bind !== undefined) return respond(req, false, '--file and --bind go with --to a Slack conversation (slack:[<app>:]<channel>:<thread root ts>); a session takes a message only')
+  if (files !== undefined || bind !== undefined || broadcast !== undefined) return respond(req, false, '--file, --bind and --broadcast go with --to a Slack conversation (slack:[<app>:]<channel>:<thread root ts>); a session takes a message only')
   const idempotencyTtlMs = idempotencyTtl === undefined ? undefined : parseIdempotencyTtl(idempotencyTtl)
   if (idempotencyTtlMs === null) return respond(req, false, `--idempotency-ttl "${idempotencyTtl}" must be a duration like 90m, 12h or 2d, at most 7d`)
   if (idempotencyTtl !== undefined && !idempotencyKey) return respond(req, false, '--idempotency-ttl needs --idempotency-key')
@@ -418,18 +418,18 @@ async function handleDeliver(req: CLIRequestFor<'deliver'>): Promise<CLIResponse
  * the post (the table full, or changed since `checkBind`) is 1 too, saying it posted, with the link in `data`: a retry finds the post and binds.
  */
 async function deliverToConversation(req: CLIRequestFor<'deliver'>, to: string): Promise<CLIResponse> {
-  const { message, idempotencyKey: key, idempotencyTtl, thread, session, specialist, queue, revive, conversation, files = [], bind } = req.params
+  const { message, idempotencyKey: key, idempotencyTtl, thread, session, specialist, queue, revive, conversation, files = [], bind, broadcast } = req.params
   const nothing = (why: string) => respond(req, false, `nothing was posted: ${why}`)
   const caller = cliCaller(req)
   if (caller.kind !== 'operator') return nothing(`hydra deliver to a Slack conversation is the operator's: a session posts into its conversations with reply (idempotency_key)${caller.kind === 'unverified' ? ` (${caller.why})` : ''}`)
   if (idempotencyTtl !== undefined) return nothing('--idempotency-ttl is for a session\'s key, which the daemon remembers; a post\'s key lives in its thread, for as long as the thread does')
   const extra = [thread && '--thread', session && '--session', specialist && '--specialist', queue && '--queue', revive && '--revive', conversation !== undefined && '--conversation'].filter(Boolean)
-  if (extra.length) return nothing(`${extra.join(', ')} ${extra.length === 1 ? 'is' : 'are'} for a session; a Slack conversation takes --idempotency-key, --file and --bind`)
+  if (extra.length) return nothing(`${extra.join(', ')} ${extra.length === 1 ? 'is' : 'are'} for a session; a Slack conversation takes --idempotency-key, --file, --bind and --broadcast`)
   if (!key) return nothing('a post into a Slack conversation needs --idempotency-key: the key rides in the message, so a retry finds it instead of posting again')
   if (!Array.isArray(files) || !files.every(f => typeof f === 'string')) return nothing('files must be a list of paths')
   if (bind !== undefined) { try { checkBind(currentHydraConfig(), to, bind, undefined, (channel, ts) => getConversationTable().isHosted(channel, ts)) } catch (err) { return nothing(`--bind ${bind}: ${errText(err)}`) } }
   let posted: CLIConversationPost
-  try { posted = await operatorPost(to, key, message!, files) } catch (err) { return respond(req, false, errText(err), undefined, err instanceof NotConfirmed ? EX_TEMPFAIL : undefined) }
+  try { posted = await operatorPost(to, key, message!, files, broadcast === true) } catch (err) { return respond(req, false, errText(err), undefined, err instanceof NotConfirmed ? EX_TEMPFAIL : undefined) }
   if (bind !== undefined) {
     try { posted = { ...posted, bound: await operatorBind(to, bind) } } catch (err) {
       return respond(req, false, `${posted.reused ? 'already delivered' : 'posted'}: ${posted.permalink}, but not bound to ${bind}: ${errText(err)}; a retry with the same key finds the post and binds it`, posted)

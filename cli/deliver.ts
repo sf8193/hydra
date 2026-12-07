@@ -18,6 +18,8 @@ export type DeliverFlags = {
   idempotencyKey?: string; idempotencyTtl?: string; conversation?: string; sessionName?: string; bind?: string
   /** `--at` and `--not-after`: a held post's times (ISO, with a zone). `--cancel <key>` and `--held`: a held post cancelled, or the caller's listed. */
   at?: string; notAfter?: string; cancel?: string; held?: boolean
+  /** `--broadcast`: a keyed post into a Slack thread is also sent to the channel. */
+  broadcast?: boolean
   queue: boolean; revive: boolean
   /** `--file`, repeated, each made absolute here: the daemon reads it from its own directory. */
   files: string[]
@@ -29,7 +31,7 @@ export type DeliverFlags = {
  */
 export function deliverFlags(given: string[]): DeliverFlags {
   const f: DeliverFlags = { queue: false, revive: false, files: [] }
-  const value: Record<string, Exclude<keyof DeliverFlags, 'queue' | 'revive' | 'held' | 'files'>> = {
+  const value: Record<string, Exclude<keyof DeliverFlags, 'queue' | 'revive' | 'held' | 'broadcast' | 'files'>> = {
     '--to': 'to', '--thread': 'thread', '--session': 'session', '--specialist': 'specialist', '--message': 'message', '--message-file': 'messageFile',
     '--initiator': 'initiator', '--idempotency-key': 'idempotencyKey', '--session-name': 'sessionName',
   }
@@ -51,6 +53,7 @@ export function deliverFlags(given: string[]): DeliverFlags {
     else if (a === '--queue') f.queue = true
     else if (a === '--revive') f.revive = true
     else if (a === '--held') f.held = true
+    else if (a === '--broadcast') f.broadcast = true
   }
   return f
 }
@@ -65,9 +68,9 @@ function given(f: DeliverFlags, allowed: readonly (keyof DeliverFlags)[]): strin
   const names: Partial<Record<keyof DeliverFlags, string>> = {
     to: '--to', thread: '--thread', session: '--session', specialist: '--specialist', message: '--message', messageFile: '--message-file',
     idempotencyKey: '--idempotency-key', idempotencyTtl: '--idempotency-ttl', conversation: '--conversation', sessionName: '--session-name', bind: '--bind',
-    at: '--at', notAfter: '--not-after', cancel: '--cancel', held: '--held', queue: '--queue', revive: '--revive', files: '--file',
+    at: '--at', notAfter: '--not-after', cancel: '--cancel', held: '--held', broadcast: '--broadcast', queue: '--queue', revive: '--revive', files: '--file',
   }
-  const set = (k: keyof DeliverFlags) => k === 'files' ? f.files.length > 0 : k === 'queue' || k === 'revive' || k === 'held' ? !!f[k] : f[k] !== undefined
+  const set = (k: keyof DeliverFlags) => k === 'files' ? f.files.length > 0 : k === 'queue' || k === 'revive' || k === 'held' || k === 'broadcast' ? !!f[k] : f[k] !== undefined
   return (Object.keys(names) as (keyof DeliverFlags)[]).filter(k => !allowed.includes(k) && set(k)).map(k => names[k]!)
 }
 
@@ -115,6 +118,7 @@ export function deliverRequest(f: DeliverFlags, read: (path: string) => string =
     ...(f.revive && { revive: true }),
     ...(f.files.length && { files: f.files }),
     ...(f.bind !== undefined && { bind: f.bind }),
+    ...(f.broadcast && { broadcast: true }),
   }
   const timeoutMs = toConversation ? postTimeoutMs(f.files.length, f.bind !== undefined) : f.to || f.specialist || f.revive ? SPAWNING_REQUEST_TIMEOUT_MS : undefined
   return { command: 'deliver', params, ...(timeoutMs && { timeoutMs }), toConversation }

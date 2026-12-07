@@ -92,11 +92,13 @@ Deliver (whisper channel — message to session context, not thread; or, to a Sl
   hydra deliver --thread <id> --message "..."
   hydra deliver --specialist <name> --message "..."
   hydra deliver --to slack:[<app>:]<channel id>:<thread root ts> --message "..." | --message-file <path> --idempotency-key <key>
-                [--file <image>]... [--bind <main|specialist:name|thread:id>]
+                [--file <path>]... [--bind <main|specialist:name|thread:id>] [--broadcast]
                                        Post one message into that Slack thread, as the app the conversation names (default when it names
                                        none), once per key: the key rides in the message, and one read of the thread finds it, so a retry
                                        posts nothing and gives the link back. The text splits into blocks past 3,000 characters (at most
-                                       12,000); each --file is a picture (png, jpg, jpeg or gif, up to 10). The ts is the thread's root.
+                                       12,000). Up to 10 --file: a picture (png, jpg, jpeg, gif) shows in the message; any other file (a
+                                       csv, an xlsx) is uploaded into the thread first, in order, and if one does not upload the text
+                                       is not posted. --broadcast also sends the message to the channel. The ts is the thread's root.
                                        The operator's shell only (a cooperative gate; a session posts with reply); --idempotency-ttl, --queue, --revive and
                                        --conversation are refused. --bind binds the conversation, as hydra conversations bind does, once
                                        the post is in the thread (exit 0 or 2), so replies under it reach that target; a bind it would
