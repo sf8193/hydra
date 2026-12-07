@@ -153,17 +153,25 @@ export async function sendDeliver(socketPath: string, r: DeliverRequest): Promis
 }
 
 /**
- * Why a --broadcast request's answer fails, or undefined: the daemon found or made the post but does not say it is in the channel. A daemon older
- * than this CLI drops the flag without a word and posts into the thread only, using up the key, so a retry finds that post and never broadcasts.
+ * Why a --broadcast request's answer fails, or undefined: the daemon found or made the post but does not say it is in the channel. A fresh post
+ * (not reused) means the daemon dropped the flag: one older than this CLI does so without a word, posting into the thread only. A post found by
+ * its key (reused) went into the thread only when it was first made, because that call did not ask for --broadcast or an older daemon dropped
+ * it; the daemon is not at fault now. Either way the key is used, so a retry with it finds that post and never broadcasts.
  */
 export function unbroadcast(r: DeliverRequest, response: CLIResponse): string | undefined {
   if (r.command !== 'deliver' || !r.params.broadcast) return undefined
-  const data = response.data as { permalink?: string; broadcast?: true } | undefined
+  const data = response.data as { permalink?: string; broadcast?: true; reused?: boolean } | undefined
   if (!data?.permalink || data.broadcast) return undefined
-  return `--broadcast was asked, but the post is in the thread only, not the channel: ${data.permalink}. The daemon may be older than this CLI (restart it); the key is used, so a retry with it finds this post and does not broadcast`
+  const head = `--broadcast was asked, but the post is in the thread only, not the channel: ${data.permalink}.`
+  if (data.reused) return `${head} This key found a post made earlier into the thread only (that call did not ask for --broadcast, or an older daemon dropped it); a retry with this key finds the same post, so use a new key to broadcast`
+  return `${head} The daemon may be older than this CLI (restart it); the key is used, so a retry with it finds this post and does not broadcast`
 }
 
-/** `hydra deliver <flags>`: the exit code. Text mode exits with the daemon's code; --json prints the answer and exits 0 whenever the daemon answers. */
+/**
+ * `hydra deliver <flags>`: the exit code. Text mode exits with the daemon's code; --json prints the answer and exits 0 whenever the daemon answers,
+ * except when --broadcast was asked and the post is in the thread only: then the answer is printed failed (ok: false, the reason as its error,
+ * exitCode 1, result failed) and the CLI exits 1, so a JSON reader never takes it for done.
+ */
 export async function deliverCommand(args: string[], socketPath: string, json: boolean): Promise<number> {
   const r = deliverRequest(deliverFlags(args))
   if ('error' in r) { console.error(`error: ${r.error}`); return 1 }
@@ -171,7 +179,9 @@ export async function deliverCommand(args: string[], socketPath: string, json: b
   if (typeof response === 'number') return response
   const missing = unbroadcast(r, response)
   if (missing) {
-    if (json) console.log(JSON.stringify(response, null, 2))
+    // The daemon's own line first: on exit 2 it names what --bind did ("; bound: …"), which the broadcast error does not.
+    if (!response.ok && response.error) console.error(`error: ${response.error}`)
+    if (json) console.log(JSON.stringify({ ...response, ok: false, error: missing, exitCode: 1, result: 'failed' }, null, 2))
     console.error(`error: ${missing}`)
     return 1
   }

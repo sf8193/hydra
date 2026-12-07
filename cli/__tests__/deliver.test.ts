@@ -4,7 +4,7 @@ import { createServer } from 'net'
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
 import { PICTURE_WAITS_TOTAL_MS, SLACK_UPLOAD_BACKSTOP_MS } from '../../shared/constants.js'
-import { deliverFlags, deliverRequest, postTimeoutMs, sendDeliver, unbroadcast } from '../deliver.js'
+import { deliverCommand, deliverFlags, deliverRequest, postTimeoutMs, sendDeliver, unbroadcast } from '../deliver.js'
 import { postCommand, postConversation } from '../post.js'
 import { SPAWNING_REQUEST_TIMEOUT_MS } from '../helpers.js'
 import { EX_TEMPFAIL } from '../../shared/exit-codes.js'
@@ -61,8 +61,16 @@ describe('hydra deliver request', () => {
     if ('error' in r) throw new Error(r.error)
     const link = 'https://x.slack.com/archives/C1/p1'
     expect(unbroadcast(r, { type: 'cli-response', command: 'deliver', id: '1', ok: true, data: { ts: '1', permalink: link, reused: false } })).toMatch(/^--broadcast was asked, but the post is in the thread only, not the channel: https:\/\/x.slack.com\/archives\/C1\/p1\. The daemon may be older than this CLI \(restart it\)/)
-    // Found by its key (exit 2) in the thread only: the same.
-    expect(unbroadcast(r, { type: 'cli-response', command: 'deliver', id: '1', ok: false, error: 'already delivered', exitCode: 2, data: { ts: '1', permalink: link, reused: true } })).toMatch(/^--broadcast was asked/)
+    // Found by its key in the thread only (exit 2, or ok on a retry): the daemon is fine, so no restart; a new key is needed to broadcast.
+    for (const found of [
+      { type: 'cli-response' as const, command: 'deliver', id: '1', ok: false, error: 'already delivered', exitCode: 2, data: { ts: '1', permalink: link, reused: true } },
+      { type: 'cli-response' as const, command: 'deliver', id: '1', ok: true, data: { ts: '1', permalink: link, reused: true } },
+    ]) {
+      const why = unbroadcast(r, found)
+      expect(why).toMatch(/^--broadcast was asked, but the post is in the thread only, not the channel: https:\/\/x.slack.com\/archives\/C1\/p1\. This key found a post made earlier into the thread only/)
+      expect(why).toContain('use a new key to broadcast')
+      expect(why).not.toContain('restart')
+    }
     expect(unbroadcast(r, { type: 'cli-response', command: 'deliver', id: '1', ok: true, data: { ts: '1', permalink: link, reused: false, broadcast: true } })).toBeUndefined()
     // Nothing posted: the daemon's own error stands.
     expect(unbroadcast(r, { type: 'cli-response', command: 'deliver', id: '1', ok: false, error: 'nothing was posted: x' })).toBeUndefined()
@@ -138,6 +146,38 @@ async function captured<T>(f: () => Promise<T>): Promise<{ value: T; out: string
   console.log = (s: string) => { out.push(s) }; console.error = (s: string) => { err.push(s) }
   try { return { value: await f(), out: out.join('\n'), err: err.join('\n') } } finally { console.log = log; console.error = error }
 }
+
+describe('hydra deliver --broadcast: an answer in the thread only fails', () => {
+  const args = ['--to', CONV, '--message', 'x', '--idempotency-key', 'k', '--broadcast']
+  const link = 'https://x.slack.com/archives/C1/p1'
+  test('--json: the printed answer says failed (ok false, the reason, exit 1), so a reader such as hydra jobs never records it done', async () => {
+    const got = await daemon(() => ({ ok: true, result: 'done', data: { ts: '1', permalink: link, reused: false } }), sock => captured(() => deliverCommand(args, sock, true)))
+    const { value, out, err } = got.result as { value: number; out: string; err: string }
+    expect(value).toBe(1)
+    const printed = JSON.parse(out)
+    expect(printed).toMatchObject({ ok: false, exitCode: 1, result: 'failed', data: { permalink: link } })
+    expect(printed.error).toMatch(/^--broadcast was asked, but the post is in the thread only/)
+    expect(err).toBe(`error: ${printed.error}`)
+  })
+  test('the daemon\'s own error line (here what --bind did) is printed before the broadcast error, never dropped', async () => {
+    const answer = { ok: false, exitCode: 2, result: 'done', error: 'already delivered under this key; bound: thread:123', data: { ts: '1', permalink: link, reused: true } }
+    for (const json of [false, true]) {
+      const got = await daemon(() => answer, sock => captured(() => deliverCommand([...args, '--bind', 'thread:123'], sock, json)))
+      const { value, err } = got.result as { value: number; err: string }
+      expect(value).toBe(1)
+      const lines = err.split('\n')
+      expect(lines[0]).toBe('error: already delivered under this key; bound: thread:123')
+      expect(lines[1]).toMatch(/^error: --broadcast was asked, but the post is in the thread only.*use a new key to broadcast$/)
+    }
+  })
+  test('a fresh post the daemon says is in the channel: no broadcast error, and --json prints it as is and exits 0', async () => {
+    const got = await daemon(() => ({ ok: true, result: 'done', data: { ts: '1', permalink: link, reused: false, broadcast: true } }), sock => captured(() => deliverCommand(args, sock, true)))
+    const { value, out, err } = got.result as { value: number; out: string; err: string }
+    expect(value).toBe(0)
+    expect(JSON.parse(out)).toMatchObject({ ok: true })
+    expect(err).toBe('')
+  })
+})
 
 describe('hydra deliver to a conversation: an unanswered request', () => {
   const conv = { command: 'deliver' as const, params: { to: CONV, message: 'x', idempotencyKey: 'k' }, toConversation: true, timeoutMs: 200 }
