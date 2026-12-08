@@ -27,7 +27,6 @@ import { resolveEngine } from '../sessions/engine-instances.js'
 import type { ProviderId } from '../engines/engine-adapter.js'
 import { activeBackoff, clearBackoff, recordFailure, type Backoff } from '../infra/recovery-backoff.js'
 import { conversationOf, isOwnSessionOf, currentKickoff, getSpecialist, kickoffHash, specialistForThread, targetKeyForThread, withTargetLock, withThreadLock } from '../sessions/specialists.js'
-import { resumeIdleLimit } from '../sessions/idle-limit.js'
 import { leftIdleLines, leftIdleNote, markListed, seedHeard, splitIdle, type LeftIdle } from './recover-idle.js'
 import { PolicyRefusal } from '../shared/launch-policy.js'
 import { contestedReason, heldElsewhere, reviveIdentity } from './revive-identity.js'
@@ -160,6 +159,8 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   const declared = identity.name !== undefined && identity.specialist !== undefined ? getSpecialist(identity.specialist) : undefined
   const cwd = req.cwd ?? declared?.workdir
   const idleMs = req.idleMs ?? (declared?.idle ? parseIdleTtl(declared.idle) : null)
+  // A session that ends when quiet is ephemeral from its first prompt, so a fresh start tells it it may post `[done]` (withDoneNotice) on every tier.
+  const limited = idleMs ? { ephemeral: true, idleTtlMs: idleMs } : {}
 
   // One specialist's session is never revived into another's thread: refuse once, with both names and the fix, before anything starts.
   if (identity.contested) return { ok: false, lastTmuxName, contested: true, reason: contestedReason(identity.contested, 'it was not revived here') }
@@ -255,7 +256,6 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
     const old = dead ?? (entry && { sessionId: entry.sessionId, tmuxName: entry.tmuxName, createdAt: entry.startedAt })
     if (old) repointChildren(old, revived.result.sessionId)
     if (req.backoffKey) clearBackoff(req.backoffKey)
-    if (idleMs) limitIdle(revived.result.sessionId, idleMs)
     return revived
   }
   if (busy) return { ok: false, busy: true, lastTmuxName, reason: 'a resume of this session is already in progress' }
@@ -277,7 +277,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
       sessionId: entry?.sessionId,
     })
     // The `respawn` command hands the dead session's bucket down (a template or a flag on the topic wins); a revive keeps it.
-    const shared = { engine, ...(req.respawnOnly ? { inheritedLabel: label } : { label }), ...(carriedOut && { carryOver: carriedOut }), ...keep, ...named, ...acting, ...origin }
+    const shared = { engine, ...(req.respawnOnly ? { inheritedLabel: label } : { label }), ...(carriedOut && { carryOver: carriedOut }), ...keep, ...named, ...acting, ...origin, ...limited }
     const common = { model, ...shared }
 
     // The gate reads both ids (PINNED R9: a mixed-ID record logs both tier failures, then respawns).
@@ -291,7 +291,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
       if (r?.kind === 'await-bridge') {
         result = await recoveryDeps.tryResume({
           topic: thread.topic, threadId: thread.threadId, claudeSessionId: r.resumeFrom, threadUrl: thread.threadUrl, model, label,
-          ...reuse, ...named, ...acting,
+          ...reuse, ...named, ...acting, ...limited,
           ...(worktree && { worktree, preserveWorktree: true }), ...(carriedOut && { carryOver: carriedOut }),
         })
       } else if (r && 'resumeSession' in r) {
@@ -361,7 +361,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
         ? `[system] Your previous thread (${thread.threadId}) is gone, so this is a new one; its history cannot be read here.\n\n${topic}`
         : topic
       return ok(await recoveryDeps.doSpawnSession(prompt, channel, undefined, {
-        model, engine, label, carryOver: carriedOut, ...(bornUnder && { kickoffHash: bornUnder }), ...keep, ...named, ...acting, ...origin, ...(cwd && { cwd }),
+        model, engine, label, carryOver: carriedOut, ...(bornUnder && { kickoffHash: bornUnder }), ...keep, ...named, ...acting, ...origin, ...limited, ...(cwd && { cwd }),
       }), 'respawned')
     } catch (err) {
       lastError = errorText(err); lastRefused = err instanceof PolicyRefusal
@@ -376,16 +376,6 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
     if (typeof req.respawnTopic === 'function') { const prompt = req.respawnTopic(); return { prompt, kickoffHash: kickoffHash(prompt) } }
     return kickoff ? { prompt: kickoff.text, kickoffHash: kickoff.hash } : { prompt: thread.topic }
   }
-}
-
-/** A specialist with `idle` set: its revived session ends when quiet, on every tier (nudged, then reaped: idle-limit.ts). */
-function limitIdle(sessionId: string, idleMs: number): void {
-  const info = registry.get(sessionId)
-  if (!info) return
-  info.ephemeral = true
-  info.idleTtlMs = idleMs
-  registry.persist()
-  resumeIdleLimit(sessionId)
 }
 
 /** Said once in the thread when a specialist starts fresh because its kickoff changed: what happened, and what to do. */

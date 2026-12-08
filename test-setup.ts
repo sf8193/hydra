@@ -24,7 +24,7 @@
 // is a hard guard, not just a convention: refuse to isolate to anything under ~/.claude/channels
 // (any platform, not just the current CHAT_PLATFORM), full stop, even if explicitly requested.
 import { execFileSync } from 'child_process'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir, homedir } from 'os'
 import { join, resolve } from 'path'
 import { isUnder } from './infra/path-containment.js'
@@ -166,6 +166,13 @@ if (execFileSync('sh', ['-c', 'printf "%s" "$HYDRA_NO_LAUNCHD"']).toString() !==
   throw new Error('tests could register jobs with the real launchd. Run them with `bun run test` (scripts/test.sh), which sets HYDRA_NO_LAUNCHD=1.')
 }
 process.env.HYDRA_CODEX_ROOT = join(dir, 'codex')
+
+// The program of each non-Claude engine, so a spawn that a test stubs below the launch is not refused for a program this machine lacks
+// (engines/engine-program.ts looks for it before anything is made). Only this process's PATH: a real tmux pane or child keeps its own.
+const stubBin = join(dir, 'bin')
+mkdirSync(stubBin, { recursive: true })
+for (const name of ['agy', 'omp', 'codex']) writeFileSync(join(stubBin, name), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+process.env.PATH = `${stubBin}:${process.env.PATH ?? ''}`
 
 applyHermeticGit(process.env)
 if (!explicit) {

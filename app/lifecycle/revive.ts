@@ -11,7 +11,7 @@ import { refreshSessionVisual } from '../../sessions/anchor-state.js'
 import { classifyResumeFailure } from '../../sessions/resume-health.js'
 import { killSession } from './kill.js'
 import { doSpawnSession } from './spawn.js'
-import { buildResumedNotice } from '../../shared/prompts/session.js'
+import { buildResumedNotice, withDoneNotice } from '../../shared/prompts/session.js'
 export { RECOVERY_REVERIFY_GUARD } from '../../shared/prompts/session.js'
 
 // ---------------------------------------------------------------------------
@@ -57,6 +57,9 @@ export async function tryResume(dead: {
   preserveWorktree?: boolean
   /** What the resumed session keeps off the one it continues, whose record may already be gone (an orphan torn down). */
   carryOver?: SpawnOpts['carryOver']
+  /** The resumed session ends when quiet (a specialist's `idle`): told it may post `[done]`, and recorded so. */
+  ephemeral?: boolean
+  idleTtlMs?: number
 }): Promise<(SpawnResult & { bridgeOrphan?: boolean }) | null> {
   if (!dead.claudeSessionId) return null
   try {
@@ -72,6 +75,7 @@ export async function tryResume(dead: {
       preserveWorktree: dead.preserveWorktree,
       reuseWorktree: dead.preserveWorktree ? dead.worktree : undefined,
       ...(dead.carryOver && { carryOver: dead.carryOver }),
+      ...(dead.ephemeral && { ephemeral: true, idleTtlMs: dead.idleTtlMs }),
     })
 
     // Queue the recovery notification before checking bridge health — sendOrQueue
@@ -80,7 +84,7 @@ export async function tryResume(dead: {
     // was recovered.
     transport.sendOrQueue(result.sessionId, {
       type: 'notification',
-      content: buildResumedNotice({ sessionId: result.sessionId, threadId: dead.threadId }),
+      content: withDoneNotice(buildResumedNotice({ sessionId: result.sessionId, threadId: dead.threadId }), dead.ephemeral),
       meta: { chat_id: dead.threadId, message_id: '', user: 'system', user_id: 'system', ts: new Date().toISOString() },
     })
 

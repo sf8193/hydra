@@ -4,6 +4,7 @@
 // spoken by an omp extension (omp/hydra-bridge.ts) instead of an MCP server. The tmux and bridge
 // mechanics are Claude's, so this delegates them; only launch, observation and recovery differ.
 
+import { engineCommand } from './engine-program.js'
 import { copyFileSync, existsSync, mkdirSync, readdirSync } from 'fs'
 import { join } from 'path'
 import type { SessionInfo } from '../sessions/registry.js'
@@ -35,7 +36,7 @@ export class OmpEngine implements EngineAdapter {
     if (!model) throw new Error('omp engine: launched without a model')   // doSpawnSession always gives omp one
     // CLAUDE_CONFIG_DIR unset and the claude providers disabled (OMP_CONFIG): omp must not load Claude's plugins or a cwd .mcp.json.
     const stderrLog = join(SPAWN_LOGS_DIR, `stderr-${tmuxName}-${sessionId}.log`)
-    const omp = process.env.HYDRA_OMP_BIN || 'omp'
+    const omp = engineCommand('omp')!
     // hydra records the 1M window as `[1m]`; omp names the same model without it.
     const ompModel = model.replace(/\[1m\]$/, '')
     const cont = input.continuation

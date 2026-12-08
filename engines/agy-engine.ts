@@ -5,6 +5,7 @@
 // mid-turn). The hydra tools reach the model as MCP tools (agy-config.ts). The tmux mechanics are Claude's, so this delegates them; only launch,
 // delivery, observation and recovery differ. Observation is agy's own files (agy-session.ts); a resume continues the conversation its record names.
 
+import { engineCommand } from './engine-program.js'
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type { SessionInfo } from '../sessions/registry.js'
@@ -69,7 +70,7 @@ export class AgyEngine implements EngineAdapter {
     // The key reaches the pane's environment, which agy's own commands can print: it must not also be readable by other users.
     if (apiKeyMode && statSync(AGY_API_KEY_FILE).mode & 0o077) throw new Error(`${AGY_API_KEY_FILE} is readable by other users: chmod 600 it`)
     const stderrLog = join(SPAWN_LOGS_DIR, `stderr-${tmuxName}-${sessionId}.log`)
-    const agy = process.env.HYDRA_AGY_BIN || 'agy'
+    const agy = engineCommand('agy')!
     // The reply rules go first in the first prompt: agy has no instructions channel of its own. The prompt is handed to the pane by file (launch-files.ts).
     mkdirSync(SPAWN_LOGS_DIR, { recursive: true, mode: 0o700 })
     let promptFile: ReturnType<typeof writeSpawnPrompt>, tokenFile: ReturnType<typeof writeSessionToken> | null = null

@@ -3,6 +3,7 @@
 // Codex engine adapter — wraps the CodexEngine (app-server + unix socket)
 // and the disposable tmux TUI.
 
+import { engineCommand } from './engine-program.js'
 import { execFile, execFileSync } from 'child_process'
 import { promisify } from 'util'
 import { mkdirSync } from 'fs'
@@ -39,7 +40,7 @@ function registerCodexMcp(homeDir: string, sessionId: string, tmuxName: string):
     execFileSync('bash', ['-c', [
       `mkdir -p ${shq(homeDir)}`,
       `ln -sf ${shq(join(codexRoot(), 'auth.json'))} ${shq(homeDir)}/auth.json`,
-      `CODEX_HOME=${shq(homeDir)} codex mcp remove hydra 2>/dev/null; CODEX_HOME=${shq(homeDir)} codex mcp add hydra --env DAEMON_SOCK=${shq(SOCK_PATH)} --env HYDRA_SESSION_ID=${shq(sessionId)} -- bun ${shq(CODEX_MCP_SERVER)}`,
+      `CODEX_HOME=${shq(homeDir)} ${shq(engineCommand('codex')!)} mcp remove hydra 2>/dev/null; CODEX_HOME=${shq(homeDir)} ${shq(engineCommand('codex')!)} mcp add hydra --env DAEMON_SOCK=${shq(SOCK_PATH)} --env HYDRA_SESSION_ID=${shq(sessionId)} -- bun ${shq(CODEX_MCP_SERVER)}`,
     ].join(' && ')], { stdio: 'pipe', env: codexSpawnEnv(), timeout: 15_000, killSignal: 'SIGKILL' })   // two codex CLI starts
   } catch (err) {
     process.stderr.write((err as { code?: string }).code === 'ETIMEDOUT'

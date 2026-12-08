@@ -10,6 +10,7 @@ import type { SessionEnd } from '../parent-notice.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { engineProfile } from '../../shared/engines/index.js'
 import type { ProviderId } from '../../engines/engine-adapter.js'
+import { engineProgramRefusal } from '../../engines/engine-program.js'
 import { readHandoffTemplate } from '../handoff-templates.js'
 import { carryOver, predecessorOf, READ_ONLY_DISALLOWED_TOOLS } from './channel.js'
 import { sessionDir } from './hooks.js'
@@ -58,6 +59,8 @@ export function handoffSpawnOpts(info: SessionInfo, artifact: string): SpawnOpts
     model: sel?.model ?? info.sessionMetadata?.model,
     engine: sel?.engine ?? info.engine,
     inheritedLabel: info.label,
+    // An ephemeral session's successor ends the same way, and is told it may post [done] (withDoneNotice).
+    ...(info.ephemeral && { ephemeral: true, idleTtlMs: info.idleTtlMs }),
     // killSession deletes the record, so the spawn can't snapshot these itself (same as recovery.ts)
     // The successor is the same session continuing, so it answers to the same parent.
     // A resume keeps read_only; a handoff successor starts without it (the documented contract). Other blocked tools stay.
@@ -84,11 +87,32 @@ export async function handOff(info: SessionInfo, artifact: string): Promise<Spaw
     // A second handoff of the same session waited behind the first, which has since replaced it.
     if (registry.get(info.sessionId) !== info) throw new Error(`${info.tmuxName} is already handing off (or gone)`)
     const opts = handoffSpawnOpts(info, artifact)
+    // Before the old session ends: a successor that cannot start would leave the thread with nothing.
+    const missingProgram = engineProgramRefusal(opts.engine, opts.model)
+    if (missingProgram) throw new HandoffNotStarted(missingProgram)
     await handoffIO.killSession(info, 'handed off', { skipWorktreeDestroy: true, keepWatches: true, ended: 'handed off' })
     const r = await restoreIfNotStarted(info, () => handoffIO.doSpawnSession(info.topic, undefined, undefined, opts), 'handoff')
     repointChildren(info, r.sessionId)  // its children now answer to the successor
     return r
   })
+}
+
+/** The handoff was refused before anything was ended: the session is alive. Thrown only by handOff's check, ahead of the kill; a failure after it is never this. */
+export class HandoffNotStarted extends Error {}
+
+/**
+ * What a handoff that failed after the session was told it was handing off says, to the thread and the session. Not started (the successor's program is
+ * missing): nothing was ended, the session is alive and is told to carry on, and the model that cannot start is forgotten. Any other failure
+ * left the session ended or broken: the thread is told how to recover from the letter.
+ */
+export function reportHandoffFailure(info: SessionInfo, letter: string, err: unknown): Promise<unknown> {
+  if (!(err instanceof HandoffNotStarted)) {
+    return safeSend(info.threadId, `⚠️ handoff from \`${info.tmuxName}\` failed: ${err instanceof Error ? err.message : err}\nRecover: type \`respawn\`, then tell it to read \`${letter}\` and continue from its Next action.`)
+  }
+  info.handoffSelection = undefined
+  info.handoffNote = undefined
+  transport.sendOrQueue(info.sessionId, { type: 'notification', content: `[system] The handoff did not happen, and you are still running: ${err.message} Carry on with your work.`, meta: { chat_id: info.threadId, message_id: '', user: 'system', user_id: 'system', ts: new Date().toISOString() } })
+  return safeSend(info.threadId, `⚠️ handoff from \`${info.tmuxName}\` was refused, and nothing was ended: ${err.message}\n\`${info.tmuxName}\` is still running. Type \`handoff <another model>\`, or let it carry on.`)
 }
 
 /**

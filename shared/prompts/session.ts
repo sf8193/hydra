@@ -25,6 +25,14 @@ export const RECOVERY_REVERIFY_GUARD =
 export const buildResumedNotice = (p: { sessionId: string; threadId: string }): string =>
   `[system] This session was restarted with its full conversation context. Your session_id is now ${p.sessionId}; your chat thread chat_id is still ${p.threadId}. ${RECOVERY_REVERIFY_GUARD}`
 
+/** What an ephemeral session is told, so it can end itself: the daemon kills it when it posts this. */
+export const EPHEMERAL_DONE_NOTICE =
+  'When you are finished, post exactly `[done]` on its own line to your thread. This signals the system to clean up your session automatically.'
+
+/** The prompt, with the notice that ends the session when it is ephemeral. The one place a session is told: every start and every resume of one passes it. */
+export const withDoneNotice = (prompt: string, ephemeral: boolean | undefined): string =>
+  ephemeral ? `${prompt}\n\n${EPHEMERAL_DONE_NOTICE}` : prompt
+
 const topicOf = (p: PromptParams): string => p.topicIsRequest === false ? p.topic : request(p.topic)
 
 export const DESCRIPTION_INSTRUCTION = (sessionId: string) =>

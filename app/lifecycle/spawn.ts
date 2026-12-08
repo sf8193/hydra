@@ -16,6 +16,7 @@ import { clearIdleLimit } from '../../sessions/idle-limit.js'
 import { resolveSpawnTarget } from '../../shared/constants.js'
 import type { SessionType } from '../../shared/constants.js'
 import { resolveEngine } from '../../sessions/engine-instances.js'
+import { engineProgramRefusal } from '../../engines/engine-program.js'
 import { engineProfile } from '../../shared/engines/index.js'
 import { isResumeContinuation, launchContinuationFrom, type EngineAdapter } from '../../engines/engine-adapter.js'
 import { emojiOf } from '../../sessions/anchor-state.js'
@@ -35,6 +36,10 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
   // One place decides the engine and the model it runs: a caller's explicit engine, else the one its model alias names (a specialist's
   // `model`, `hydra spawn --model`, a recipe), else claude. Alias or full id: an explicit engine reads the alias in its own table.
   const { engine, model } = resolveSpawnTarget(opts?.model, opts?.engine)
+  // The one check every way a session starts passes (chat, CLI, tools, schedules, protocol workers, revive): the engine's program is
+  // looked for before a thread, a tmux session or a worktree exists, so a missing one is a refusal, not a session that dies after launch.
+  const missingProgram = engineProgramRefusal(engine, opts?.model)
+  if (missingProgram) throw new PolicyRefusal(missingProgram)   // a fix the operator can make: no back-off
 
   // Lossless respawn: deliverables/description re-applied after the new record is
   // created (killSession discards the dead record). Seeded from an explicit

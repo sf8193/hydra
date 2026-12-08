@@ -1,4 +1,5 @@
 import { spawn, execFileSync } from 'child_process'
+import { engineCommand } from './engine-program.js'
 import { codexSpawnEnv } from '../shared/spawn-env.js'
 import { SESSION_TOKEN_VAR } from '../shared/caller.js'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'fs'
@@ -55,7 +56,7 @@ export function startCodexAppServer(options: StartCodexAppServerOptions): number
 
   const logFd = openSync(options.logPath, 'a', 0o600)
   try {
-    const child = spawn('codex', args, {
+    const child = spawn(engineCommand('codex')!, args, {
       cwd: options.cwd,
       // Every command the session runs inherits this: no identity the daemon had, and the session's own token.
       env: codexSpawnEnv({ CODEX_HOME: home }, options.sessionToken ? { [SESSION_TOKEN_VAR]: options.sessionToken } : {}),

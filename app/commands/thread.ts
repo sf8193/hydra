@@ -29,6 +29,7 @@ export { _setRecoveryDeps, _resetRecoveryDeps } from '../recovery.js'
 import { targetKeyForThread, threadLockHeld, withThreadLock } from '../../sessions/specialists.js'
 import { isForMain, mainContext, mainStartedAt, mainSubject, mainTmux } from '../../sessions/main.js'
 import { ENGINE_PROFILES } from '../../shared/engines/index.js'
+import { engineProgramRefusal } from '../../engines/engine-program.js'
 
 function adapterFor(info: { engine?: ProviderId; adapter: EngineAdapter }): EngineAdapter {
   return info.adapter
@@ -104,13 +105,12 @@ export async function handleForkIntercept(msg: InboundMessage, description?: str
     const baseChatId = msg.parentChannelId ?? msg.channelId
     const parentThreadId = info.threadId
     try {
-      const ephemeralSuffix = opts?.ephemeral ? `\n\nWhen you are finished, post exactly \`[done]\` on its own line to your thread. This signals the system to clean up your session automatically.` : ''
       const result = await currentRecoveryDeps().doSpawnSession(forkTopic, baseChatId, undefined, {
         model: forkModel,
         engine: targetEngine,
         inheritedLabel: info.label,
         ephemeral: opts?.ephemeral,
-        promptPrefix: `Read the parent thread for context using fetch_messages(chat_id="${parentThreadId}", limit=50). Reconstruct what was discussed there, then continue the work in YOUR thread.${ephemeralSuffix}`,
+        promptPrefix: `Read the parent thread for context using fetch_messages(chat_id="${parentThreadId}", limit=50). Reconstruct what was discussed there, then continue the work in YOUR thread.`,
       })
       const e = emojiOfName(result.name)
       const reason = targetEngine !== sourceEngine
@@ -133,7 +133,6 @@ export async function handleForkIntercept(msg: InboundMessage, description?: str
   const baseChatId = msg.parentChannelId ?? msg.channelId
 
   try {
-    const ephemeralPrefix = opts?.ephemeral ? `When you are finished, post exactly \`[done]\` on its own line to your thread. This signals the system to clean up your session automatically.\n\n` : undefined
     const result = await currentRecoveryDeps().doSpawnSession(forkTopic, baseChatId, undefined, {
       forkFrom: forkFrom!,
       parentId: info.sessionId,  // a human fork answers to its source
@@ -141,7 +140,6 @@ export async function handleForkIntercept(msg: InboundMessage, description?: str
       engine: targetEngine,
       inheritedLabel: info.label,
       ephemeral: opts?.ephemeral,
-      ...(ephemeralPrefix ? { promptPrefix: ephemeralPrefix } : {}),
     })
 
     const pe = emojiOf(info)
@@ -541,6 +539,12 @@ export async function handleHandoffIntercept(msg: InboundMessage, selection?: { 
   // A letter needs the handoff tool: a session without it (restricted, write-confined) could only ignore the ask.
   if (!canHandOff(info)) {
     await reportError(msg.channelId, msg.id, 'handoff', `\`${info.tmuxName}\` has no handoff tool (a restricted or write-confined session), so it can't write a letter`, `Set handoff_protocol = "kill_and_respawn" on its specialist in hydra.toml, or \`kill\` then \`respawn\`.`)
+    return
+  }
+  // Before the session is asked for a letter: a model whose program is missing would end it for a successor that cannot start.
+  const missingProgram = selection && engineProgramRefusal(selection.engine, selection.model)
+  if (missingProgram) {
+    await reportError(msg.channelId, msg.id, 'handoff', missingProgram)
     return
   }
   requestHandoff(info, { channelId: msg.channelId, msgId: msg.id, threadId, requester: msg.authorUsername || 'the user', options: { selection, note } })

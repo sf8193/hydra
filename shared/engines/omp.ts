@@ -8,5 +8,6 @@ export const omp: EngineProfile = {
   defaultModel: 'spawn', recordsClaudeSessionId: false, dropsNotificationsAtStart: false, reportsTurnEnd: false, judgesOwnDeath: false,
   hasHourPromptCache: false, losesFirstTurnToExpiredLogin: false, waitsOutLongTools: false, distrustsMidTurnChannel: false,
   specialistRefusal: 'cannot restrict a session\'s tools, so a specialist cannot use it',
+  program: { bin: 'omp', envVar: 'HYDRA_OMP_BIN', runsIn: 'pane' },
   aliases: Object.fromEntries(Object.entries({ ...claude.aliases, ...codex.aliases }).map(([alias, id]) => [`omp-${alias}`, id])),
 }
