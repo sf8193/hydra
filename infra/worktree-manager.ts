@@ -436,7 +436,9 @@ export async function linkedWorktreeAt(path: string): Promise<LinkedWorktree> {
 /** Working directories of every process, or undefined when lsof cannot be read (a failed read must not look like "nothing is there"). */
 export async function processCwds(): Promise<string[] | undefined> {
   try {
-    const { stdout } = await execAsync('lsof', ['-a', '-d', 'cwd', '-Fn'], { timeout: 15_000, maxBuffer: 32 * 1024 * 1024 })
+    // lsof lives in /usr/sbin on macOS, which a launchd-started daemon's PATH lacks: without it every read fails and every folder is kept.
+    const env = { ...process.env, PATH: `${process.env.PATH ?? ''}:/usr/sbin:/sbin` }
+    const { stdout } = await execAsync('lsof', ['-a', '-d', 'cwd', '-Fn'], { timeout: 15_000, maxBuffer: 32 * 1024 * 1024, env })
     return stdout.split('\n').filter(l => l.startsWith('n')).map(l => l.slice(1))
   } catch { return undefined }
 }

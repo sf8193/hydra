@@ -311,7 +311,9 @@ describe('removeAdoptedWorktree', () => {
     const repo = repoWithOrigin()
     const wt = sessionWorktree(repo, 'nolsof')
     const bin = mkdtempSync(join(root, 'bin-'))
-    symlinkSync(Bun.which('git')!, join(bin, 'git')) // git is found, lsof is not
+    symlinkSync(Bun.which('git')!, join(bin, 'git')) // git works, lsof fails
+    writeFileSync(join(bin, 'lsof'), '#!/bin/sh\nexit 1\n')
+    chmodSync(join(bin, 'lsof'), 0o755)
     const path = process.env.PATH
     process.env.PATH = bin
     try {
@@ -425,5 +427,13 @@ describe('kill of a folder the session already removed', () => {
     const path = process.env.PATH
     process.env.PATH = `${bin}:${path}`
     try { expect(await removeAdoptedWorktree(wt, [], { tries: 1, delayMs: 0 })).toBeNull() } finally { process.env.PATH = path }
+  })
+})
+
+describe('processCwds', () => {
+  test('finds lsof when the daemon PATH lacks /usr/sbin', async () => {
+    const path = process.env.PATH
+    process.env.PATH = '/usr/bin:/bin'
+    try { expect(await worktreeManager.processCwds()).toBeDefined() } finally { process.env.PATH = path }
   })
 })
