@@ -28,6 +28,8 @@ type HarnessOpts = {
   topic?: string
   strike?: boolean
   ownerLabel?: SessionLabel
+  /** The owner record's `sessionMetadata`, where the registry keeps the launched model. */
+  ownerMetadata?: { model?: string }
   params?: Record<string, unknown>
 }
 
@@ -225,6 +227,7 @@ export class TestHarness {
       adapter: runningClaude,
       sessionType: 'thread_owner',
       ...(opts.ownerLabel && { label: opts.ownerLabel }),
+      ...(opts.ownerMetadata && { sessionMetadata: opts.ownerMetadata as any }),
     })
     this.bridgeUp(ownerSid)
     this.sessionIds.set(ownerRole, ownerSid)

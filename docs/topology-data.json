@@ -752,6 +752,10 @@
     ],
     [
       "app_protocol_notify",
+      "shared_constants"
+    ],
+    [
+      "app_protocol_notify",
       "app_protocol_state"
     ],
     [

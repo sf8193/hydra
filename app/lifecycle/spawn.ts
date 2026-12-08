@@ -13,7 +13,7 @@ import type { SessionMetadata, SpawnOpts, SpawnResult } from '../../sessions/reg
 import { clearPendingSessionToken, issueSessionToken, notePendingSessionToken } from '../../sessions/cli-caller.js'
 import { clearPhaseBudget } from '../../sessions/phase-budget.js'
 import { clearIdleLimit } from '../../sessions/idle-limit.js'
-import { resolveLaunchSelection, spawnModel, withContextSuffix } from '../../shared/constants.js'
+import { resolveSpawnTarget } from '../../shared/constants.js'
 import type { SessionType } from '../../shared/constants.js'
 import { resolveEngine } from '../../sessions/engine-instances.js'
 import { engineProfile } from '../../shared/engines/index.js'
@@ -34,8 +34,7 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
   const continuation = launchContinuationFrom(opts)
   // One place decides the engine and the model it runs: a caller's explicit engine, else the one its model alias names (a specialist's
   // `model`, `hydra spawn --model`, a recipe), else claude. Alias or full id: an explicit engine reads the alias in its own table.
-  const selected = opts?.model ? resolveLaunchSelection(opts.model, opts.engine) : undefined
-  const engine = opts?.engine ?? selected?.engine ?? 'claude'
+  const { engine, model } = resolveSpawnTarget(opts?.model, opts?.engine)
 
   // Lossless respawn: deliverables/description re-applied after the new record is
   // created (killSession discards the dead record). Seeded from an explicit
@@ -137,12 +136,6 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
     sessionId, tmuxName, threadId: thread.threadId, topic, engine, effectiveCwd, worktree,
     originFrom, carriedPredecessor: carry.predecessor, isHandoff, isFork, isResurrect, isResume: !!resume, opts,
   })
-  // Central model resolution (see `selected` above): callers can pass raw aliases (e.g. "sonnet", "astra") or full IDs.
-  // Codex with no model picks its own default (it asks its app-server); the spawn default is a Claude id, which Codex cannot run. agy is given its
-  // profile's default alias (Hydrogen): it needs a model named, and the Claude spawn default is not one it can run.
-  const { defaultModel, aliases } = engineProfile(engine)
-  const model = selected?.model ?? (defaultModel === 'own' ? undefined : defaultModel === 'spawn' ? withContextSuffix(spawnModel()) : aliases[defaultModel.alias])
-
   // --- Launch via engine adapter ---
   // Private protocol children use this hook to install their fail-closed policy
   // before the process receives its prompt or can connect to bridge tools.

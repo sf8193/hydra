@@ -115,6 +115,8 @@ export type ProtocolSpec<
   emoji: string
   display: string
   roles: Roles
+  /** What the run's header calls the session the run spawns, in `reviewer: <model>`. Default: the first non-owner role, `The Critic` → `critic`. */
+  spawnedLabel?: string
   phases: Phases
   windows: WindowDef
   grace?: GraceDef
@@ -218,6 +220,8 @@ export type Protocol<
   emoji: string
   display: string
   roles: RoleDef
+  /** What the run's header calls the session the run spawns (see ProtocolSpec.spawnedLabel). */
+  spawnedLabel?: string
   phases: Record<string, PhaseDef>
   initialPhase: Phase
   roundPhase: Phase
@@ -469,6 +473,7 @@ export function protocol<
     emoji: spec.emoji,
     display: spec.display,
     roles: spec.roles,
+    spawnedLabel: spec.spawnedLabel ?? roleNames.filter(r => r !== ownerRole).map(r => spec.roles[r].replace(/^The\s+/i, '').toLowerCase())[0],
     phases: spec.phases as Record<string, PhaseDef>,
     initialPhase,
     roundPhase,

@@ -151,6 +151,7 @@ export function verdictRules(rounds: number): string {
 export default protocol('review', {
   emoji: '⚔️',
   display: 'Adversarial Review',
+  spawnedLabel: 'reviewer',
 
   owner: 'owner',
   initialPhase: 'critic_turn',
