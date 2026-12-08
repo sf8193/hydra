@@ -176,6 +176,21 @@ export function resolveLaunchSelection(raw: string, engine?: EngineName): { mode
   return { model: lookup(ENGINE_PROFILES[run].aliases, raw.toLowerCase()) ?? raw, engine: run }
 }
 
+/**
+ * What a spawn runs, given what its caller named (`model`, `engine`, either or neither): the engine, and the model id it launches with. With no
+ * model named (Codex asks its own runtime; agy needs one of its own named, the Claude default is none it can run), the engine's own default (its profile's `defaultModel`): `undefined` for an engine that asks its own runtime (Codex). The one
+ * answer for the launch (`doSpawnSession`) and for a post that says who a run's session is (`runHeader`).
+ */
+export function resolveSpawnTarget(model: string | undefined, engine: EngineName | undefined): { model: string | undefined; engine: EngineName } {
+  const selected = model ? resolveLaunchSelection(model, engine) : undefined
+  const run = engine ?? selected?.engine ?? 'claude'
+  const { defaultModel, aliases } = ENGINE_PROFILES[run]
+  return {
+    engine: run,
+    model: selected?.model ?? (defaultModel === 'own' ? undefined : defaultModel === 'spawn' ? withContextSuffix(spawnModel()) : aliases[defaultModel.alias]),
+  }
+}
+
 /** The model id an engine's alias names, or undefined. */
 export function resolveEngineAlias(engine: EngineName, alias: string): string | undefined {
   return lookup(ENGINE_PROFILES[engine].aliases, alias.toLowerCase())

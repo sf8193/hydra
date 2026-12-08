@@ -5,6 +5,7 @@ import { takeOperatorAnswer, getActiveRuns, splitAttachment, formatOperatorNotes
 import { gateway } from '../../infra/config.js'
 import { emojiOfName } from '../../sessions/anchor-state.js'
 import { registry } from '../../sessions/registry.js'
+import { DEFAULT_MODEL } from '../../shared/constants.js'
 import { runHeader } from '../../app/protocol/notify.js'
 import { resolveModifiers } from '../../protocols/modifiers.js'
 import { protocol, versionedFileName } from '../../protocols/dsl.js'
@@ -394,7 +395,7 @@ describe('review +owner-prompted: how it is shown', () => {
   test('the header names the run, one bullet per flag and lens with its meaning, then the focus as plain text', async () => {
     h = await opened({ noPonytail: true, modifiers: resolveModifiers(['security']).resolved })
     expect(h.threadMessages[0].text).toBe([
-      '⚔️ **Adversarial Review** · up to 3 rounds',
+      `⚔️ **Adversarial Review** · up to 3 rounds · reviewer: ${DEFAULT_MODEL} (claude)`,
       '- `+no-ponytail`: no automatic `/ponytail review` helper',
       "- `+owner-prompted`: the owner writes the reviewer's prompt; you check it first",
       '- `+security`: a lens on security holes',
@@ -406,12 +407,12 @@ describe('review +owner-prompted: how it is shown', () => {
     const long = 'is the retry path excellent?\n\n' + 'every failure path, '.repeat(10)
     const header = runHeader(review, { topic: long }, 20)
     const [title, focus, ...rest] = header.split('\n')
-    expect(title).toBe('⚔️ **Adversarial Review** · up to 20 rounds')
+    expect(title).toBe(`⚔️ **Adversarial Review** · up to 20 rounds · reviewer: ${DEFAULT_MODEL} (claude)`)
     expect(rest).toEqual([])
     expect(focus.startsWith('Focus: is the retry path excellent? every failure path,')).toBe(true)
     expect(focus.endsWith('…')).toBe(true)
     expect([...focus.slice('Focus: '.length)].length).toBeLessThanOrEqual(120)
-    expect(runHeader(review, {}, 1)).toBe('⚔️ **Adversarial Review** · up to 1 round')
+    expect(runHeader(review, {}, 1)).toBe(`⚔️ **Adversarial Review** · up to 1 round · reviewer: ${DEFAULT_MODEL} (claude)`)
     expect(runHeader(review, { directSubagent: true }, 3)).toBe('⚔️ **Subagent Review** · owner-run, no rounds\n- `+subagent`: the owner reviews with fresh subagents; no critic')
   })
 

@@ -50,6 +50,9 @@ import { holdForSpecialist, holdingFor, setHeldDelivery } from './specialist-thr
 type ProtocolModelSelection = { model: string; engine: ProviderId }
 
 
+/** Whether a word (lowercase) is a session's name: a topic that opens with one is about that session, never a mistyped model. */
+const isSessionName = (word: string): boolean => [...registry.values()].some(i => i.tmuxName.toLowerCase() === word)
+
 function resolveProtocolModel(alias: string | undefined, channelId: string, replyTo: string): ProtocolModelSelection | undefined | false {
   if (!alias) return undefined
   const resolved = resolveAnyEngineAlias(alias)
@@ -610,7 +613,7 @@ export function bindRouter(): void {
           const rounds = parseInt(reviewMatch[2] ?? String(DEFAULT_REVIEW_ROUNDS))
           let topic: string | undefined = reviewMatch[4]?.trim()
           if (!selection && topic) {
-            const hint = misplacedModelHint('review', topic)
+            const hint = misplacedModelHint('review', topic, isSessionName)
             if (hint) {
               void safeSend(msg.channelId, hint, { replyTo: msg.id })
               return
@@ -638,7 +641,7 @@ export function bindRouter(): void {
           const task = buildMatch[4]?.trim()
           const selection = preModel ?? postModel
           if (!selection && task) {
-            const hint = misplacedModelHint('build', task)
+            const hint = misplacedModelHint('build', task, isSessionName)
             if (hint) {
               void safeSend(msg.channelId, hint, { replyTo: msg.id })
               return

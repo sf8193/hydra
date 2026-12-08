@@ -27,7 +27,7 @@ import {
 } from './tools.js'
 import {
   notifyActorOfTimeout, notifyDisconnect, notifyExit, notifyKickoff, notifyNextActor, notifyParticipant,
-  notifyPhaseChange, postClosingTimeout, postConcluded, postStatusLine, threadBadge,
+  notifyPhaseChange, postClosingTimeout, postConcluded, postStatusLine,
 } from './notify.js'
 
 export function onRunDisconnect(sessionId: string): void {
@@ -556,8 +556,8 @@ export async function beginRun(run: ProtocolRun): Promise<void> {
   const params = run.params
   const ownerRole = proto.ownerRole
 
-  // A run that opened with a prelude leaves round 0 here: repaint the thread's badge (threadBadge).
-  if (proto.preludeFor(params)) refreshSessionVisual(run.threadId, { badge: threadBadge(run) })
+  // A run that opened with a prelude leaves round 0 here: repaint the thread, whose badge is read from the run (threadBadge).
+  if (proto.preludeFor(params)) refreshSessionVisual(run.threadId)
 
   // `+subagent`: the caller asked for the owner-run fallback phase up front, so
   // there is no participant to spawn and no kickoff to send — the kickoff's job

@@ -23,7 +23,7 @@ import {
   setProtocolTools, setRunTools, criticStuckTwice, validateCriticVerdict, validateDelegatedBuildVerification, validateRequestedReviewLenses,
 } from './protocol/tools.js'
 import {
-  notifyActorOfTimeout, notifyKickoff, notifyNextActor, notifyParticipant, postStatusLine, runHeader, threadBadge,
+  notifyActorOfTimeout, notifyKickoff, notifyNextActor, notifyParticipant, postStatusLine, runHeader,
 } from './protocol/notify.js'
 import {
   afterTransition, beginRun, cancelRun, enterFallbackPhase, fireTransition, onRunDisconnect,
@@ -79,9 +79,9 @@ export async function startProtocolRun(
     registerParticipant(run, ownerRole, ownerSessionId)
   }
 
-  refreshSessionVisual(threadId, { badge: threadBadge(run) })
+  refreshSessionVisual(threadId)
 
-  const annIds = await safeSend(threadId, runHeader(proto, params, rounds))
+  const annIds = await safeSend(threadId, runHeader(proto, params, rounds, registry.get(ownerSessionId)))
   run.messageIds.push(...annIds)
 
   // A prelude runs with the owner alone. Nobody else is spawned yet: the

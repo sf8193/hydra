@@ -2,11 +2,13 @@ import { registry } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { safeSend } from '../../infra/util.js'
 import { gateway } from '../../infra/config.js'
-import { emojiOfName, formatRoundBadge, formatStateLine } from '../../sessions/anchor-state.js'
+import { emojiOfName, formatRoundBadge, formatStateLine, registerProtocolBadge } from '../../sessions/anchor-state.js'
 import { gatewayProfile, utcClock } from '../../shared/gateways/index.js'
 import { listFlagModifiers, type Modifier } from '../../protocols/modifiers.js'
 import type { Protocol } from '../../protocols/dsl.js'
-import { formatAdvanceUsagePattern, halfForPhase, shownRound, WARNING_BEFORE_TIMEOUT_MS, type ProtocolRun } from './state.js'
+import { resolveSpawnTarget } from '../../shared/constants.js'
+import type { EngineName } from '../../shared/engines/index.js'
+import { formatAdvanceUsagePattern, getRunByThread, halfForPhase, shownRound, WARNING_BEFORE_TIMEOUT_MS, type ProtocolRun } from './state.js'
 
 /** The run's position as a badge, `emoji` in front (the thread name) or not (the status line). One derivation for both. */
 export function roundBadge(run: ProtocolRun, emoji = ''): string {
@@ -25,20 +27,32 @@ export function threadBadge(run: ProtocolRun): string {
     : roundBadge(run, run.protocol.emoji)
 }
 
+// The badge a thread's name wears is read from its live run, here, by every repaint (a reconnect, the router's, a state change): nothing passes it in.
+// The sessions tier cannot import this one, so the run table is filled in at import, as the other protocol tables are. No run, no badge.
+registerProtocolBadge(threadId => {
+  const run = getRunByThread(threadId)
+  return run ? threadBadge(run) : undefined
+})
+
 /** The longest focus the run's header shows; the whole topic is in the thread above it and in the prompts. */
 export const FOCUS_MAX = 120
 
+/** A model as a post names it: `claude-opus-5-5[1m] (claude)`; an engine that picks its own says `default model (codex)`. */
+const modelAndEngine = (t: { model?: string; engine: string }): string => `${t.model ?? 'default model'} (${t.engine})`
+
 /**
- * The run's first post: its name and scale, one bullet per `+name` it runs with (flags, then lenses) with what each
- * means, then the focus as plain text on one line, cut short.
+ * The run's first post: its name and scale, who runs the session it spawns (the model and engine, resolved as the launch resolves them: a name
+ * that never reached the run shows as the default), one bullet per `+name` it runs with (flags, then lenses) with what each means, then the focus
+ * as plain text on one line, cut short. `owner`, when known, is what an owner-run review runs on.
  */
-export function runHeader(proto: Pick<Protocol, 'emoji' | 'display'>, params: Record<string, unknown>, rounds: number): string {
+export function runHeader(proto: Pick<Protocol, 'emoji' | 'display' | 'spawnedLabel'>, params: Record<string, unknown>, rounds: number, owner?: { model?: string; engine: EngineName }): string {
   // A direct start skips straight to the owner-run phase, so there is no
   // exchange to count: announcing "3 rounds" directly above a message saying
   // nobody was spawned leaves the reader to reconcile the two.
+  const spawned = proto.spawnedLabel ? `${proto.spawnedLabel}: ${modelAndEngine(resolveSpawnTarget(params.model as string | undefined, params.engine as EngineName | undefined))}` : undefined
   const title = params.directSubagent
-    ? `${proto.emoji} **Subagent Review** · owner-run, no rounds`
-    : `${proto.emoji} **${proto.display}** · up to ${rounds} round${rounds === 1 ? '' : 's'}`
+    ? `${proto.emoji} **Subagent Review** · owner-run, no rounds${owner?.model ? ` · on ${modelAndEngine(owner)}` : ''}`
+    : `${proto.emoji} **${proto.display}** · up to ${rounds} round${rounds === 1 ? '' : 's'}${spawned ? ` · ${spawned}` : ''}`
   const plus = (name: string, means?: string) => `- \`+${name}\`${means ? `: ${means}` : ''}`
   const bullets = [
     ...listFlagModifiers().filter(f => params[f.param] === true).map(f => plus(f.name, f.means)),
