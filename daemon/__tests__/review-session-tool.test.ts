@@ -70,6 +70,9 @@ describe('review_session', () => {
 
       const ok = await executeTool('review_session', { name: 'rv-kid', rounds: 3, model: 'opus', topic: 'the hedge path' }, 'rv-parent')
       expect(ok.isError).toBeFalsy()
+      // A plain review has no check to answer: the reply says nothing of one, and does not claim the parent can never cancel.
+      expect(ok.content[0].text).not.toContain('answer')
+      expect(ok.content[0].text).toContain('Once the review itself has started you cannot cancel it')
       expect(started).toHaveLength(1)
       const [, threadId, sessionId, params] = started[0]
       expect(threadId).toBe('thread-rv-kid')
@@ -79,6 +82,23 @@ describe('review_session', () => {
       expect(params.engine).toBeString()
     } finally {
       registry.delete('rv-parent'); registry.delete('rv-kid')
+    }
+  })
+
+  // Guards: the starter is recorded when review_session starts the run (and only then): it is the one session that may answer the prelude.
+  test('the run records the calling session as its starter; the operator\'s `review` records none', async () => {
+    session('rv-s-parent', 'rv-s-parent')
+    session('rv-s-kid', 'rv-s-kid', 'rv-s-parent')
+    const { startReview } = await import('../../app/review-start.js')
+    try {
+      started.length = 0
+      await executeTool('review_session', { name: 'rv-s-kid', modifiers: ['op'] }, 'rv-s-parent')
+      expect(started[0][4]).toBe('rv-s-parent')
+      started.length = 0
+      expect(await startReview('rv-s-kid', { rounds: 3 })).toBeUndefined()
+      expect(started[0][4]).toBeUndefined()
+    } finally {
+      registry.delete('rv-s-parent'); registry.delete('rv-s-kid')
     }
   })
 })

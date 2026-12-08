@@ -39,6 +39,8 @@ export async function startProtocolRun(
   threadId: string,
   ownerSessionId: string,
   params: { rounds?: number; topic?: string; model?: string; [key: string]: unknown } = {},
+  /** The session starting the run for the operator, when one is (`review_session`): it may answer the run's prelude in their place. */
+  starterSessionId?: string,
 ): Promise<ProtocolRun> {
   if (threadToRun.has(threadId)) throw new Error(`A ${proto.display} is already running in this thread`)
   params = withDefaultLenses(params)
@@ -52,6 +54,8 @@ export async function startProtocolRun(
     protocol: proto,
     threadId,
     ownerSessionId,
+    starterSessionId,
+    starterName: starterSessionId ? registry.get(starterSessionId)?.tmuxName ?? starterSessionId : undefined,
     phase: prelude ?? (params.skipClarify && proto.roundPhase !== proto.initialPhase ? proto.roundPhase : proto.initialPhase),
     currentRound: 1,
     rounds,
@@ -379,7 +383,7 @@ function takeHeldOperatorWords(run: ProtocolRun): void {
 
 async function actOnOperatorWord(run: ProtocolRun, said: string, ack?: (emoji: string) => void): Promise<OperatorAnswer | undefined> {
   if (getRunByThread(run.threadId) !== run) return undefined
-  const answer = run.protocol.isPrelude(run.phase) ? await answerOperator(run, said) : await afterPrelude(run, said)
+  const answer = run.protocol.isPrelude(run.phase) ? await answerPrelude(run, said) : await afterPrelude(run, said)
   if (answer) ack?.(ACK[answer])
   return answer
 }
@@ -396,29 +400,79 @@ async function afterPrelude(run: ProtocolRun, said: string): Promise<OperatorAns
   return 'noted'
 }
 
-async function answerOperator(run: ProtocolRun, said: string): Promise<OperatorAnswer | undefined> {
+/**
+ * What the starting session may say to its run's prelude, in the operator's place.
+ * `by`: the starter's name; the operator's own words carry none.
+ */
+type Speaker = { by?: string }
+
+const quoted = (said: string) => said.split('\n').map(l => `> ${l}`).join('\n')
+
+async function answerPrelude(run: ProtocolRun, said: string, { by }: Speaker = {}): Promise<OperatorAnswer | undefined> {
   const word = said.toLowerCase().replace(/[.!]+$/, '')
   if (word === 'cancel') {
-    await cancelRun(run, 'cancelled by user')
+    await cancelRun(run, by ? `cancelled by ${by}` : 'cancelled by user')
     return 'cancelled'
   }
   if (!run.protocol.phases[run.phase].awaitsOperator) {
     // The owner is writing: there is nothing to approve yet.
     if (word === 'approve') return undefined
-    ;(run.operatorReplies ??= []).push(said)
+    if (!by) (run.operatorReplies ??= []).push(said)
     const owner = run.participants.get(run.protocol.ownerRole)
-    if (owner) notifyParticipant(run, owner, `[system] The operator added, while you write:\n\n${said.split('\n').map(l => `> ${l}`).join('\n')}\n\nFold it into what you post.`)
+    if (owner) notifyParticipant(run, owner, `[system] ${by ? `${by}, who started this review and answers for the operator,` : 'The operator'} added, while you write:\n\n${quoted(said)}\n\nFold it into what you post.${by ? " Where it differs from the operator's words, theirs win." : ''}`)
     return 'noted'
   }
   if (word === 'approve') {
+    if (by) run.approvedBy = by
     await fireTransition(run, 'approved', '', 'approve could not start the run')
     return 'approved'
   }
-  // Anything else asks for a revision: their words go to the next actor, and
-  // are kept for the roles spawned once the prelude ends.
-  ;(run.operatorReplies ??= []).push(said)
+  // Anything else asks for a revision: the words go to the next actor. The operator's are also kept for the
+  // roles spawned once the prelude ends; the starter's are not, since they are not the operator's own words.
+  if (by) run.replyFrom = by
+  else (run.operatorReplies ??= []).push(said)
   await fireTransition(run, 'revision_requested', said, 'revision could not reach the owner')
   return 'revision_requested'
+}
+
+export type StarterAnswer = { ok: true; answer: OperatorAnswer } | { ok: false; reason: string }
+
+/**
+ * The starting session's answer to its run's prelude, in the operator's place: `approve`, `cancel`, or prose that
+ * revises the reviewer's prompt. It takes the same path as the operator's words, behind four gates:
+ * only the session recorded as the run's starter; only while the run is in its prelude; never once the operator has
+ * spoken in it (their word, a held one included, is the run's answer); and never while an advance is still posting
+ * (the operator's words wait for it, so the starter's is asked to retry). The answer is posted in the thread as the starter's.
+ */
+export async function takeStarterAnswer(threadId: string, callerSessionId: string | undefined, text: string): Promise<StarterAnswer> {
+  const run = getRunByThread(threadId)
+  if (!run) return { ok: false, reason: 'no review is running in this thread' }
+  if (!run.starterSessionId || run.starterSessionId !== callerSessionId) {
+    return { ok: false, reason: 'only the session that started this review can answer it (or the operator)' }
+  }
+  if (!run.protocol.isPrelude(run.phase)) return { ok: false, reason: 'the review has already started: its check is over and only the operator can cancel it' }
+  const said = text.trim()
+  if (!said) return { ok: false, reason: 'answer `approve`, `cancel`, or say what to change in the reviewer\'s prompt' }
+  if (run.operatorReplies?.length || run.heldOperatorWords) return { ok: false, reason: 'the operator has replied in this thread: the check is theirs now' }
+  if (transitioningRuns.has(run.id)) return { ok: false, reason: 'the owner\'s post is still being sent: retry in a moment' }
+  const word = said.toLowerCase().replace(/[.!]+$/, '')
+  if (word === 'approve' && !run.protocol.phases[run.phase].awaitsOperator) {
+    return { ok: false, reason: 'nothing to approve yet: the owner is still writing the reviewer\'s prompt' }
+  }
+  // While the owner writes, a starter's prose is told to the owner and posted: one per version of the brief.
+  const owing = !run.protocol.phases[run.phase].awaitsOperator && word !== 'cancel'
+  if (owing && run._starterNotedAt === (run.preludeBriefVersion ?? 0)) {
+    return { ok: false, reason: 'already sent while the owner writes: wait for its post, then answer' }
+  }
+  const by = run.starterName ?? run.starterSessionId
+  const mark = word === 'approve' ? ACK.approved : word === 'cancel' ? ACK.cancelled : ACK.revision_requested
+  // No await between the gates above and the act: the line is sent first and the answer commits in the same turn,
+  // so nothing the operator says can land between them.
+  if (owing) run._starterNotedAt = run.preludeBriefVersion ?? 0
+  const line = safeSend(run.threadId, `${mark} **${by}**, who started this review, answered in the operator's place:\n${quoted(said)}`)
+  const answer = await answerPrelude(run, said, { by })
+  await line
+  return answer ? { ok: true, answer } : { ok: false, reason: 'the review is no longer in its check' }
 }
 
 // ---------------------------------------------------------------------------
@@ -467,6 +521,9 @@ function runnerHooks(name: string, protoName: string | readonly string[]) {
       const runId = sessionToRun.get(sessionId)
       const run = runId ? runs.get(runId) : undefined
       return !!run && matches(run.protocol.name)
+    },
+    onSessionContinued: (oldId, newId, newName) => {
+      for (const run of runs.values()) if (matches(run.protocol.name) && run.starterSessionId === oldId) { run.starterSessionId = newId; run.starterName = newName }
     },
     onReply: onRunReply,
     onDisconnect: onRunDisconnect,

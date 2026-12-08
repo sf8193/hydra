@@ -27,7 +27,7 @@ import {
 } from './tools.js'
 import {
   notifyActorOfTimeout, notifyDisconnect, notifyExit, notifyKickoff, notifyNextActor, notifyParticipant,
-  notifyPhaseChange, postClosingTimeout, postConcluded, postStatusLine,
+  notifyPhaseChange, notifyStarter, postClosingTimeout, postConcluded, postStatusLine,
 } from './notify.js'
 
 export function onRunDisconnect(sessionId: string): void {
@@ -513,7 +513,7 @@ export async function afterTransition(run: ProtocolRun, prevPhase: string, conte
   // operator what answers it; then arm its window (resetTimeout).
   if (run.protocol.phases[run.phase]?.awaitsOperator) {
     await postStatusLine(run)
-    if (!isTerminal(run)) resetTimeout(run)
+    if (!isTerminal(run)) { resetTimeout(run); notifyStarter(run) }
     return
   }
 
@@ -583,7 +583,7 @@ export async function beginRun(run: ProtocolRun): Promise<void> {
   try {
     for (const [role] of Object.entries(proto.roles)) {
       if (role === ownerRole) continue
-      await spawnRole(run, role, run.preludeBrief === undefined ? params : { ...params, preludeBrief: run.preludeBrief, operatorReplies: run.operatorReplies ?? [] })
+      await spawnRole(run, role, run.preludeBrief === undefined ? params : { ...params, preludeBrief: run.preludeBrief, operatorReplies: run.operatorReplies ?? [], starterName: run.starterName, approvedBy: run.approvedBy })
     }
   } catch (err) {
     process.stderr.write(`daemon: ${proto.name} run: spawn failed: ${err}\n`)

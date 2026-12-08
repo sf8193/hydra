@@ -3,7 +3,7 @@
 // (destroy.ts endedDestroyRefusal) and spawning a new session into one (doSpawnSession).
 
 import { isParentOf, registry, threadRegistry, type SessionInfo } from './registry.js'
-import { isProtocolParticipant } from './protocol-registry.js'
+import { continueSession, isProtocolParticipant } from './protocol-registry.js'
 
 /**
  * Whether `callerSessionId` owns the lineage of `threadId`: it owns the thread of the session that spawned the thread's last session (the
@@ -43,6 +43,7 @@ export function spawnIntoRefusal(askedBy: string | null, threadId: string, live:
  * children answer to the new record. Legacy children matched by name are upgraded.
  */
 export function repointChildren(old: Pick<SessionInfo, 'sessionId' | 'tmuxName' | 'createdAt'>, newId: string): number {
+  continueSession(old.sessionId, newId)   // a run it started answers to the successor too
   let n = 0
   for (const s of registry.values()) {
     if (s.sessionId === newId || s.sessionId === old.sessionId) continue

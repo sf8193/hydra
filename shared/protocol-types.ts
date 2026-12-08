@@ -22,6 +22,12 @@ export type RunState = {
   preludeBriefVersion?: number
   /** The operator's replies while the run awaited them, oldest first. */
   operatorReplies?: string[]
+  /** The name of the starting session whose revision is being handed to the owner; unset: the operator's. Cleared once the owner has it. */
+  replyFrom?: string
+  /** The session that started the run for the operator (its name), when one did. */
+  starterName?: string
+  /** The starter's name when its `approve` ended the prelude. */
+  approvedBy?: string
 }
 
 export type BehaviorContext = {

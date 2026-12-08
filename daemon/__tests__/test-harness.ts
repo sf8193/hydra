@@ -31,6 +31,8 @@ type HarnessOpts = {
   /** The owner record's `sessionMetadata`, where the registry keeps the launched model. */
   ownerMetadata?: { model?: string }
   params?: Record<string, unknown>
+  /** The session that started the run for the operator (review_session); unset: the operator started it. */
+  starter?: string
 }
 
 export class TestHarness {
@@ -241,7 +243,7 @@ export class TestHarness {
       topic: opts.topic,
       strike: opts.strike,
       ...opts.params,
-    })
+    }, opts.starter)
 
     for (const [role, sid] of this._run.participants) this.sessionIds.set(role, sid)
     this.lastTimeoutArmedAt = Date.now()
