@@ -182,16 +182,21 @@ export function notifyParticipant(run: ProtocolRun, sessionId: string, content: 
 }
 
 /**
- * Tells the session that started the run it has something to answer: the owner's prelude post is up and the operator's check is
- * open. Short, since the post is in the thread: what is waiting, which answers, how long until it starts by itself.
+ * Tells the session that started the run what its check holds. Open to it: the owner's reading and the reviewer's prompt are in the
+ * owner's thread, the answer goes through `review_session`, and with none the review starts by itself. If the operator has already
+ * replied the check is theirs, so it is told that instead of being asked for an answer that would be refused.
  */
 export function notifyStarter(run: ProtocolRun): void {
   if (!run.starterSessionId) return
   const ownerName = registry.get(run.ownerSessionId)?.tmuxName ?? 'the owner'
+  if (run.operatorReplies?.length) {
+    notifyParticipant(run, run.starterSessionId, `[system] The operator replied to the check of the review you started of **${ownerName}**: it is theirs now, and your answers are no longer taken. Nothing is needed from you.`)
+    return
+  }
   const minutes = Math.round((run.protocol.windowMs(run.phase) ?? 0) / 60_000)
   notifyParticipant(run, run.starterSessionId, [
-    `[system] The review you started of **${ownerName}** is waiting for your check${run.preludeBriefVersion && run.preludeBriefVersion > 1 ? ' (a revised prompt)' : ''}: ${ownerName} posted its reading and the reviewer's prompt in its thread (\`fetch_messages\` chat_id ${run.threadId}).`,
-    `Read it, then answer with \`review_session({ name: "${ownerName}", answer: ... })\`: \`approve\`, \`cancel\`, or prose saying what to change in the prompt.`,
+    `[system] The review you started of **${ownerName}** is waiting for your check${run.preludeBriefVersion && run.preludeBriefVersion > 1 ? ' (a revised prompt)' : ''}.`,
+    `The reading and the reviewer's prompt are in ${ownerName}'s thread, not here: \`fetch_messages\` chat_id ${run.threadId}. Answer through \`review_session({ name: "${ownerName}", answer: ... })\`: \`approve\`, \`cancel\`, or prose saying what to change in the prompt.`,
     `With no answer the review starts by itself in ${minutes} min. The operator may reply too; once they have, your answers are refused.`,
   ].join('\n'))
 }

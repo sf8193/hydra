@@ -121,7 +121,7 @@ function operatorWords(topic: string | undefined, replies: string[], starter?: s
     ...(topic ? [`- At the start${starter ? `, from ${starter}, who started this review for the operator` : ''}: ${request(topic)}`] : []),
     ...replies.map((r, i) => `- ${starter ? 'The operator, reply' : 'Reply'} ${i + 1}: ${request(r)}`),
   ]
-  const whose = starter ? 'the words that set this review, the operator\'s marked' : "the operator's own words"
+  const whose = starter ? 'the words that set this review, the operator\'s marked' : "the operator's words"
   return lines.length ? `**${starter ? 'The words that set this review' : "The operator's own words"}**, oldest first:\n${lines.join('\n')}\nWhere the owner's prompt and ${whose} differ, the operator's latest word wins.\n\n` : ''
 }
 

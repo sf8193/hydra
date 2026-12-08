@@ -382,6 +382,23 @@ describe('the starter is told when its check is ready', () => {
     expect(notes[1]).toContain('a revised prompt')
   })
 
+  // Guards: no late request: once the operator has replied the starter is told the check is theirs, not asked for an answer that would be refused.
+  test('after the operator replied, the note says so and asks for nothing', async () => {
+    h = await checking()
+    await takeOperatorAnswer(h.run.threadId, 'also timeouts')
+    await h.advance('owner', SUBMISSION('Read parser.ts. Also: timeouts.'))
+    const last = starterNotes().at(-1)!
+    expect(last).toContain('no longer taken')
+    expect(last).not.toContain('answer: ...')
+  })
+
+  test('the note says the reading is in the owner\'s thread and the answer goes through review_session', async () => {
+    h = await checking()
+    const [note] = starterNotes()
+    expect(note).toContain("are in owner's thread, not here")
+    expect(note).toContain('review_session({ name: "owner", answer: ... })')
+  })
+
   // Guards: a run the operator started has no one to tell.
   test('a run with no starter tells no session', async () => {
     h = await checking(null)
@@ -398,6 +415,12 @@ describe('a handoff carries the starter forward', () => {
     expect((await answer('owner', 'approve', PARENT)).isError).toBe(true)
     expect((await answer('owner', 'approve', 'starter-sid-2')).isError).toBeFalsy()
     expect(h.phase).toBe('critic_turn')
+    // The successor's name, not the predecessor's, is on the post and in the critic's seed.
+    expect(posted().some(t => t.includes('**starter2**, who started this review'))).toBe(true)
+    expect(posted().some(t => t.includes('**starter**, who started this review'))).toBe(false)
+    const seed = (h.spawnOptsSeen[0].promptBuilder as (s: string, n: string) => string)('sid', 'critic')
+    expect(seed).toContain('approved by starter2')
+    expect(seed).toContain('from starter2, who started')
   })
 })
 

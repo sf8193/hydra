@@ -522,8 +522,8 @@ function runnerHooks(name: string, protoName: string | readonly string[]) {
       const run = runId ? runs.get(runId) : undefined
       return !!run && matches(run.protocol.name)
     },
-    onSessionContinued: (oldId, newId) => {
-      for (const run of runs.values()) if (matches(run.protocol.name) && run.starterSessionId === oldId) run.starterSessionId = newId
+    onSessionContinued: (oldId, newId, newName) => {
+      for (const run of runs.values()) if (matches(run.protocol.name) && run.starterSessionId === oldId) { run.starterSessionId = newId; run.starterName = newName }
     },
     onReply: onRunReply,
     onDisconnect: onRunDisconnect,
