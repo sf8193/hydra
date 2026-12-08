@@ -4,7 +4,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { gateway } from '../../infra/config.js'
 import { registry } from '../../sessions/registry.js'
-import { engineProgramRefusal } from '../../engines/engine-program.js'
+import { engineProgramRefusal, paneEnv } from '../../engines/engine-program.js'
 import { PolicyRefusal } from '../../shared/launch-policy.js'
 import { doSpawnSession } from '../../app/lifecycle/spawn.js'
 import { handleSpawnIntercept } from '../../app/commands/global.js'
@@ -12,7 +12,7 @@ import { deliverToTarget } from '../../app/targets.js'
 import { setHydra } from './test-hydra.js'
 
 // A non-Claude engine whose program is not installed is refused before anything is made: no thread, no tmux session, no worktree.
-const saved = { PATH: process.env.PATH, HYDRA_AGY_BIN: process.env.HYDRA_AGY_BIN, HYDRA_OMP_BIN: process.env.HYDRA_OMP_BIN }
+const saved = { PATH: process.env.PATH, HYDRA_AGY_BIN: process.env.HYDRA_AGY_BIN, HYDRA_OMP_BIN: process.env.HYDRA_OMP_BIN, HYDRA_CODEX_BIN: process.env.HYDRA_CODEX_BIN }
 const spies: Array<{ mockRestore(): void }> = []
 let created: string[]
 let sent: string[]
@@ -21,6 +21,8 @@ beforeEach(() => {
   process.env.PATH = mkdtempSync(join(tmpdir(), 'no-engines-'))   // a PATH with none of the programs
   delete process.env.HYDRA_AGY_BIN
   delete process.env.HYDRA_OMP_BIN
+  delete process.env.HYDRA_CODEX_BIN
+  spies.push(spyOn(paneEnv, 'path').mockImplementation(() => undefined))   // no tmux server's PATH unless a test gives one
   created = []; sent = []
   spies.push(spyOn(gateway, 'createThread').mockImplementation((async (...a: any[]) => { created.push(`createThread ${a[1]}`); return { id: 't1' } }) as any))
   spies.push(spyOn(gateway, 'send').mockImplementation((async (_c: string, text: string) => { sent.push(text); return { id: 'm' } }) as any))
@@ -35,9 +37,9 @@ afterEach(() => {
 const refusalOf = (engine: 'agy' | 'codex' | 'omp', model?: string) => engineProgramRefusal(engine, model)!
 
 test('the refusal names the engine, the program looked for, and what to do', () => {
-  expect(refusalOf('agy', 'carbon')).toBe("carbon needs `agy`, which was not found on the daemon's PATH or at HYDRA_AGY_BIN. Install it (curl -fsSL https://antigravity.google/cli/install.sh | bash), or pick another model.")
-  expect(refusalOf('codex', 'sol')).toBe("sol needs `codex`, which was not found on the daemon's PATH. Install it (npm install -g @openai/codex), or pick another model.")
-  expect(refusalOf('omp')).toBe("omp needs `omp`, which was not found on the daemon's PATH or at HYDRA_OMP_BIN. Install it, or pick another model.")
+  expect(refusalOf('agy', 'carbon')).toBe("carbon needs `agy`, which was not found on the daemon's or tmux's PATH or at HYDRA_AGY_BIN. Install it (curl -fsSL https://antigravity.google/cli/install.sh | bash), or pick another model.")
+  expect(refusalOf('codex', 'sol')).toBe("sol needs `codex`, which was not found on the daemon's PATH or at HYDRA_CODEX_BIN. Install it (npm install -g @openai/codex), or pick another model.")
+  expect(refusalOf('omp')).toBe("omp needs `omp`, which was not found on the daemon's or tmux's PATH or at HYDRA_OMP_BIN. Install it, or pick another model.")
 })
 
 test('Claude has no program of its own to look for', () => {
@@ -58,6 +60,24 @@ test('a program found on the PATH, or at the path its variable names, is not ref
   expect(engineProgramRefusal('agy')).toBe(`HYDRA_AGY_BIN=${join(dir, 'gone')} is not an executable file. Fix it, or pick another model.`)
   process.env.HYDRA_AGY_BIN = './agy'   // the launch runs from the session's directory: only an absolute path names one file
   expect(engineProgramRefusal('agy')).toContain('must be an absolute path')
+})
+
+test('a bare name in the variable is looked up on the PATH, as the shell will', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'engines-'))
+  const exe = join(dir, 'agy-beta')
+  writeFileSync(exe, '#!/bin/sh\n'); chmodSync(exe, 0o755)
+  process.env.HYDRA_AGY_BIN = 'agy-beta'
+  expect(engineProgramRefusal('agy')).toContain('is not an executable file')   // not on the PATH yet
+  process.env.PATH = dir
+  expect(engineProgramRefusal('agy')).toBeUndefined()
+})
+
+test('a pane program is found on the tmux server\'s PATH too; a daemon-launched one only on the daemon\'s', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'engines-'))
+  for (const name of ['agy', 'codex']) { writeFileSync(join(dir, name), '#!/bin/sh\n'); chmodSync(join(dir, name), 0o755) }
+  ;(paneEnv.path as any).mockImplementation(() => dir)
+  expect(engineProgramRefusal('agy')).toBeUndefined()   // a pane may find it
+  expect(engineProgramRefusal('codex')).toContain('needs `codex`')   // the daemon itself launches codex: its own PATH decides
 })
 
 test('the refusal is a PolicyRefusal, so a revive does not back off from a fix the operator can make', async () => {

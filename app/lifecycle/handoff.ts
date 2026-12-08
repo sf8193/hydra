@@ -60,6 +60,8 @@ export function handoffSpawnOpts(info: SessionInfo, artifact: string): SpawnOpts
     model: sel?.model ?? info.sessionMetadata?.model,
     engine: sel?.engine ?? info.engine,
     inheritedLabel: info.label,
+    // An ephemeral session's successor ends the same way, and is told it may post [done] (withDoneNotice).
+    ...(info.ephemeral && { ephemeral: true, idleTtlMs: info.idleTtlMs }),
     // killSession deletes the record, so the spawn can't snapshot these itself (same as recovery.ts)
     // The successor is the same session continuing, so it answers to the same parent.
     // A resume keeps read_only; a handoff successor starts without it (the documented contract). Other blocked tools stay.

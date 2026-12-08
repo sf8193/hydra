@@ -35,8 +35,8 @@ export type EngineProfile = {
   distrustsMidTurnChannel: boolean
   /** Present when no specialist can run on this engine: why, as the end of the sentence "<label> ..." (the config loader refuses a specialist that names it). */
   specialistRefusal?: string
-  /** The program a session of this engine runs, which the daemon needs on its PATH before it starts one. Absent: the daemon's own runtime (Claude). `envVar` names the variable that points at a copy elsewhere; `install` is how to get it, as the end of "Install it (...)". */
-  program?: { bin: string; envVar?: string; install?: string }
+  /** The program a session of this engine runs, which the daemon needs on its PATH before it starts one. Absent: the daemon's own runtime (Claude). `envVar` names the variable that points at a copy elsewhere; `install` is how to get it, as the end of "Install it (...)". `runsIn` is where it is launched: the daemon's own process (so its PATH decides) or a tmux pane (so the tmux server's PATH does). */
+  program?: { bin: string; envVar?: string; install?: string; runsIn: 'daemon' | 'pane' }
   /** The chat aliases that name this engine's models (`spawn neon: topic`), each mapped to the model id it runs. An alias selects the engine as well as the model. */
   aliases: Readonly<Record<string, string>>
   /** Every model id that starts with this is this engine's (`claude-` is Claude's, `gpt-` is Codex's, `gemini-` is agy's). Absent: the engine is named by its aliases only (omp's run other engines' ids). */
