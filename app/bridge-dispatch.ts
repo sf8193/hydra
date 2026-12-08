@@ -4,7 +4,6 @@ import { gateway, STATE_DIR } from '../infra/config.js'
 import { isParentOf, parentSessionOf, registry, threadRegistry, type Predecessor, type SessionInfo, type ThreadSessionEntry } from '../sessions/registry.js'
 import { oweReport, reportSent } from './reply-guard.js'
 import { transport } from '../sessions/bridge-transport.js'
-import { PolicyRefusal } from '../shared/launch-policy.js'
 import { callerRefusal, endedDestroyRefusal, destroyDeclinedText, destroyThreadById, killThenDestroy, staleIdRefusal } from './destroy.js'
 import { maxChunkLimit } from '../sessions/access.js'
 import { quietSend, shouldQuiet } from '../infra/quiet-send.js'
@@ -15,7 +14,7 @@ import { getSpecialist } from '../sessions/specialists.js'
 import { ensureSpecialist } from './specialist-deliver.js'
 import { envelopeFor, sendToThread, sendsToRefusal } from './sends-to.js'
 import { countsOf, noteReply, noteSent } from '../sessions/message-tally.js'
-import { READ_ONLY_DISALLOWED_TOOLS, claudeLaunchCwd, doSpawnSession, handOff, handoffNoteFate, killSession, predecessorOf, runPreHandoffHook, sessionDir, type PreHandoffVerdict } from './session-lifecycle.js'
+import { READ_ONLY_DISALLOWED_TOOLS, claudeLaunchCwd, doSpawnSession, handOff, handoffNoteFate, reportHandoffFailure, killSession, predecessorOf, runPreHandoffHook, sessionDir, type PreHandoffVerdict } from './session-lifecycle.js'
 import { fallbackDescription, formatDuration, chunk, checkSendable, parseDuration, safeSend, withOutbound } from '../infra/util.js'
 import { tmuxHasSession } from '../infra/tmux.js'
 import { occupancy, resolveSendTarget, resolveSessionId } from '../sessions/session-reachability.js'
@@ -636,16 +635,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           release()  // handOff holds its own in-flight guard from here
           handOff(info, path).then(
             r => safeSend(info.threadId, `🤝 \`${info.tmuxName}\` handed off to \`${r.name}\` — fresh context from \`${path}\`${noteLine(r.name)}`),
-            err => {
-              if (err instanceof PolicyRefusal) {
-                // Refused before anything ended: the session is alive and was told a fresh one would continue. Tell it otherwise, and forget the model that cannot start.
-                info.handoffSelection = undefined
-                info.handoffNote = undefined
-                transport.sendOrQueue(info.sessionId, { type: 'notification', content: `[system] The handoff did not happen, and you are still running: ${err.message} Carry on with your work.`, meta: { chat_id: info.threadId, message_id: '', user: 'system', user_id: 'system', ts: new Date().toISOString() } })
-                return safeSend(info.threadId, `⚠️ handoff from \`${info.tmuxName}\` was refused, and nothing was ended: ${err.message}\n\`${info.tmuxName}\` is still running. Type \`handoff <another model>\`, or let it carry on.`)
-              }
-              return safeSend(info.threadId, `⚠️ handoff from \`${info.tmuxName}\` failed: ${err instanceof Error ? err.message : err}\nRecover: type \`respawn\`, then tell it to read \`${path}\` and continue from its Next action.`)
-            },
+            err => reportHandoffFailure(info, path, err),
           )
         }, handoffWait.ms)
         return { content: [{ type: 'text', text: `handing off — a fresh session will continue from ${path}` }] }

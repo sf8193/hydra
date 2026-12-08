@@ -99,6 +99,21 @@ export async function handOff(info: SessionInfo, artifact: string): Promise<Spaw
 }
 
 /**
+ * What a handoff that failed after the session was told it was handing off says, to the thread and the session. Refused (the successor's program is
+ * missing): nothing was ended, the session is alive and is told to carry on, and the model that cannot start is forgotten. Any other failure
+ * left the session ended or broken: the thread is told how to recover from the letter.
+ */
+export function reportHandoffFailure(info: SessionInfo, letter: string, err: unknown): Promise<unknown> {
+  if (!(err instanceof PolicyRefusal)) {
+    return safeSend(info.threadId, `⚠️ handoff from \`${info.tmuxName}\` failed: ${err instanceof Error ? err.message : err}\nRecover: type \`respawn\`, then tell it to read \`${letter}\` and continue from its Next action.`)
+  }
+  info.handoffSelection = undefined
+  info.handoffNote = undefined
+  transport.sendOrQueue(info.sessionId, { type: 'notification', content: `[system] The handoff did not happen, and you are still running: ${err.message} Carry on with your work.`, meta: { chat_id: info.threadId, message_id: '', user: 'system', user_id: 'system', ts: new Date().toISOString() } })
+  return safeSend(info.threadId, `⚠️ handoff from \`${info.tmuxName}\` was refused, and nothing was ended: ${err.message}\n\`${info.tmuxName}\` is still running. Type \`handoff <another model>\`, or let it carry on.`)
+}
+
+/**
  * kill_and_respawn's departing step, in place of a letter: mark the session's conversation as never to be continued (on disk, before
  * anything ends it, so a daemon restart mid-swap cannot resume it), then end the session as a handoff ends one. False, with nothing
  * ended: there was no history entry to mark. Not deliberate: its

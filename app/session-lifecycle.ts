@@ -49,6 +49,7 @@ export { doSpawnSession } from './lifecycle/spawn.js'
 export {
   endForFreshStart,
   handOff,
+  reportHandoffFailure,
   handoffIO,
   handoffNoteFate,
   handoffRequest,
