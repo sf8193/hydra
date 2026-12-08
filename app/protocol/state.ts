@@ -37,6 +37,12 @@ export type ProtocolRun = StatusLineState & {
    * prelude in their place. Set once at start, never changed; unset when the operator started the run.
    */
   starterSessionId?: string
+  /** The starter's name, taken when the run starts: how the seeds and posts name who set the topic and who approved. */
+  starterName?: string
+  /** Set when the starter's `approve` ended the prelude (their name); unset when the operator approved or the check lapsed. */
+  approvedBy?: string
+  /** The brief version of the starter's last `noted` answer: one per version, so a loop cannot flood the thread and the owner. */
+  _starterNotedAt?: number
   /** Who wrote the revision being handed to the owner, set only for the starter (their name); unset: the operator. Read once by the owner's revision. */
   replyFrom?: string
   phase: string

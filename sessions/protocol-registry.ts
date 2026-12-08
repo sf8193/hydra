@@ -19,6 +19,8 @@ type ProtocolHooks = {
   onPrivateChildLaunchFinish?: (childSessionId: string) => void
   childRequiresPrivate?: (childSessionId: string) => boolean
   onChildResult?: (childSessionId: string, targetSessionId: string, text: string) => boolean
+  /** A handoff or recovery replaced oldId with newId, the same session continuing: what a run keeps by session id follows it. */
+  onSessionContinued?: (oldId: string, newId: string) => void
 }
 
 export type ProtocolChildSpawnMetadata = {
@@ -35,6 +37,10 @@ export function registerProtocol(name: string, hooks: ProtocolHooks): void {
   protocols.set(name, hooks)
 }
 
+
+export function continueSession(oldId: string, newId: string): void {
+  for (const hooks of protocols.values()) hooks.onSessionContinued?.(oldId, newId)
+}
 
 export function isThreadOccupied(threadId: string, exclude?: string): string | null {
   for (const [name, hooks] of protocols) {

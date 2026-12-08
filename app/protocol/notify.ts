@@ -181,6 +181,21 @@ export function notifyParticipant(run: ProtocolRun, sessionId: string, content: 
   })
 }
 
+/**
+ * Tells the session that started the run it has something to answer: the owner's prelude post is up and the operator's check is
+ * open. Short, since the post is in the thread: what is waiting, which answers, how long until it starts by itself.
+ */
+export function notifyStarter(run: ProtocolRun): void {
+  if (!run.starterSessionId) return
+  const ownerName = registry.get(run.ownerSessionId)?.tmuxName ?? 'the owner'
+  const minutes = Math.round((run.protocol.windowMs(run.phase) ?? 0) / 60_000)
+  notifyParticipant(run, run.starterSessionId, [
+    `[system] The review you started of **${ownerName}** is waiting for your check${run.preludeBriefVersion && run.preludeBriefVersion > 1 ? ' (a revised prompt)' : ''}: ${ownerName} posted its reading and the reviewer's prompt in its thread (\`fetch_messages\` chat_id ${run.threadId}).`,
+    `Read it, then answer with \`review_session({ name: "${ownerName}", answer: ... })\`: \`approve\`, \`cancel\`, or prose saying what to change in the prompt.`,
+    `With no answer the review starts by itself in ${minutes} min. The operator may reply too; once they have, your answers are refused.`,
+  ].join('\n'))
+}
+
 export function notifyKickoff(run: ProtocolRun): void {
   const activeActor = run.protocol.phases[run.phase]?.actor
   const activeRole = activeActor ? run.protocol.roles[activeActor] : undefined

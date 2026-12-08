@@ -4,6 +4,8 @@ import { registry } from '../../sessions/registry.js'
 import { createStartedHarness, type TestHarness } from './test-harness.js'
 import { takeOperatorAnswer } from '../../app/protocol-runner.js'
 import { executeTool } from '../../app/bridge-dispatch.js'
+import { transport } from '../../sessions/bridge-transport.js'
+import { repointChildren } from '../../sessions/lineage.js'
 import { UNIVERSAL_TOOLS } from '../../shared/tool-definitions.js'
 import review, { REVIEWER_PROMPT_FILE } from '../../protocols/review.js'
 import './arm-gate.js'
@@ -34,6 +36,7 @@ afterEach(() => {
   h?.dispose()
   h = undefined as any
   registry.delete(PARENT); registry.delete(STRANGER)
+  transport.messageQueues.delete(PARENT); transport.messageQueues.delete('starter-sid-2'); registry.delete('starter-sid-2')
 })
 
 /** An owner-prompted run the parent started, its owner's post already up: the run waits on `operator_checks`. */
@@ -43,6 +46,7 @@ async function checking(starter: string | null = PARENT): Promise<TestHarness> {
   return run
 }
 const answer = (name: string, text: string, caller: string) => executeTool('review_session', { name, answer: text }, caller)
+const starterNotes = (sid = PARENT) => (transport.messageQueues.get(sid) ?? []).filter((m: any) => m.type === 'notification').map((m: any) => m.content as string)
 const posted = () => h.threadMessages.map(m => m.text)
 
 describe('the starter answers the prelude', () => {
@@ -303,8 +307,122 @@ describe('the tool says who answers', () => {
     const tool = UNIVERSAL_TOOLS.find(t => t.name === 'review_session')!
     const d = tool.description
     expect(d).toContain('answer')
+    expect(d).toContain('Once the review has started only the operator can cancel it')
+    expect(d).not.toContain('Only the operator can cancel it')
+    expect(d).toContain('are told when it is ready')
     expect(d).toContain('owner-prompted')
     expect(d).toMatch(/operator.*(wins|overrides)|(wins|overrides).*operator/i)
     expect((tool.inputSchema as any).properties).toHaveProperty('answer')
+  })
+})
+
+describe('what the reviewer and the owner are told', () => {
+  const seed = (i = 0) => (h.spawnOptsSeen[i].promptBuilder as (s: string, n: string) => string)('sid', 'critic')
+
+  // Guards: the topic of a started review is the starter's, and its approval is the starter's: the seed says so, not "the operator".
+  test('the critic is told the starter set the topic and approved the prompt', async () => {
+    h = await checking()
+    await answer('owner', 'approve', PARENT)
+    const s = seed()
+    expect(s).toContain('The words that set this review')
+    expect(s).toContain(`- At the start, from starter, who started this review for the operator: <request>${TOPIC}</request>`)
+    expect(s).toContain('approved by starter, who started this review for the operator')
+    expect(s).not.toContain('the operator had the chance to correct it')
+    expect(s).not.toContain("The operator's own words")
+  })
+
+  // Guards: when the operator approved, they are the one who checked it, and a reply of theirs is marked as theirs.
+  test('after the operator\'s approval the critic is told they checked it, and their reply is marked theirs', async () => {
+    h = await checking()
+    await takeOperatorAnswer(h.run.threadId, 'also timeouts')
+    await h.advance('owner', SUBMISSION('Read parser.ts. Also: timeouts.'))
+    await takeOperatorAnswer(h.run.threadId, 'approve')
+    const s = seed()
+    expect(s).toContain('the operator had the chance to correct it')
+    expect(s).not.toContain('approved by starter')
+    expect(s).toContain('- The operator, reply 1: <request>also timeouts</request>')
+    expect(s).toContain(`from starter, who started this review for the operator: <request>${TOPIC}</request>`)
+  })
+
+  // Guards: a run the operator started keeps the seed it always had.
+  test('an operator-started run\'s seed is unchanged', async () => {
+    h = await checking(null)
+    await takeOperatorAnswer(h.run.threadId, 'approve')
+    const s = seed()
+    expect(s).toContain("The operator's own words")
+    expect(s).toContain(`- At the start: <request>${TOPIC}</request>`)
+    expect(s).toContain('the operator had the chance to correct it')
+    expect(s).not.toContain('who started this review')
+  })
+
+  test('the owner is told whose words the topic is', async () => {
+    h = await createStartedHarness(review, { rounds: 3, topic: TOPIC, params: { ownerPrompted: true }, starter: PARENT })
+    expect(h.actorNotifications('owner').join('\n')).toContain('The words of starter, who started this review for the operator')
+  })
+})
+
+describe('the starter is told when its check is ready', () => {
+  // Guards: the starter learns the check is open: what is waiting, which answers, when it starts by itself.
+  test('the owner\'s post sends the starter a note naming the answers and the window', async () => {
+    h = await checking()
+    const [note] = starterNotes()
+    expect(note).toContain('waiting for your check')
+    expect(note).toContain('answer: ...')
+    expect(note).toContain('`approve`, `cancel`')
+    expect(note).toContain(`${CHECK_MS / 60_000} min`)
+    expect(note).toContain(h.run.threadId)
+  })
+
+  test('a revised prompt notifies it again', async () => {
+    h = await checking()
+    await answer('owner', 'also timeouts', PARENT)
+    await h.advance('owner', SUBMISSION('Read parser.ts. Also: timeouts.'))
+    const notes = starterNotes()
+    expect(notes).toHaveLength(2)
+    expect(notes[1]).toContain('a revised prompt')
+  })
+
+  // Guards: a run the operator started has no one to tell.
+  test('a run with no starter tells no session', async () => {
+    h = await checking(null)
+    expect(starterNotes()).toHaveLength(0)
+  })
+})
+
+describe('a handoff carries the starter forward', () => {
+  // Guards: the successor answers in the predecessor's place and the predecessor's id no longer does.
+  test('after repointChildren the successor answers and the old id is refused', async () => {
+    h = await checking()
+    registry.set('starter-sid-2', { ...registry.get(PARENT)!, sessionId: 'starter-sid-2', tmuxName: 'starter2' } as any)
+    repointChildren(registry.get(PARENT)!, 'starter-sid-2')
+    expect((await answer('owner', 'approve', PARENT)).isError).toBe(true)
+    expect((await answer('owner', 'approve', 'starter-sid-2')).isError).toBeFalsy()
+    expect(h.phase).toBe('critic_turn')
+  })
+})
+
+describe('noted answers are capped', () => {
+  // Guards: one prose answer per brief version while the owner writes; a loop cannot flood the thread and the owner.
+  test('a second note while the owner writes is refused; after its repost another is allowed', async () => {
+    h = await checking()
+    await answer('owner', 'also timeouts', PARENT)          // revision: the owner is writing v2
+    expect((await answer('owner', 'and retries', PARENT)).isError).toBeFalsy()   // the first note of this write
+    const again = await answer('owner', 'and backoff', PARENT)
+    expect(again.isError).toBe(true)
+    expect(again.content[0].text).toContain('already sent')
+    expect(h.actorNotifications('owner').filter(n => n.includes('added, while you write'))).toHaveLength(1)
+    await h.advance('owner', SUBMISSION('Read parser.ts. Also: timeouts, retries.'))
+    expect(h.phase).toBe('operator_checks')
+    // The next write is a new version of the brief: one note again.
+    await answer('owner', 'and drop the lexer line', PARENT)
+    expect((await answer('owner', 'one more thing', PARENT)).isError).toBeFalsy()
+  })
+
+  test('`cancel` is never capped', async () => {
+    h = await checking()
+    await answer('owner', 'also timeouts', PARENT)
+    await answer('owner', 'and retries', PARENT)
+    expect((await answer('owner', 'cancel', PARENT)).isError).toBeFalsy()
+    expect(h.isTerminated).toBe(true)
   })
 })

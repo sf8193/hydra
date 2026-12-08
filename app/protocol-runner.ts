@@ -55,6 +55,7 @@ export async function startProtocolRun(
     threadId,
     ownerSessionId,
     starterSessionId,
+    starterName: starterSessionId ? registry.get(starterSessionId)?.tmuxName ?? starterSessionId : undefined,
     phase: prelude ?? (params.skipClarify && proto.roundPhase !== proto.initialPhase ? proto.roundPhase : proto.initialPhase),
     currentRound: 1,
     rounds,
@@ -422,6 +423,7 @@ async function answerPrelude(run: ProtocolRun, said: string, { by }: Speaker = {
     return 'noted'
   }
   if (word === 'approve') {
+    if (by) run.approvedBy = by
     await fireTransition(run, 'approved', '', 'approve could not start the run')
     return 'approved'
   }
@@ -457,10 +459,16 @@ export async function takeStarterAnswer(threadId: string, callerSessionId: strin
   if (word === 'approve' && !run.protocol.phases[run.phase].awaitsOperator) {
     return { ok: false, reason: 'nothing to approve yet: the owner is still writing the reviewer\'s prompt' }
   }
-  const by = registry.get(run.starterSessionId)?.tmuxName ?? run.starterSessionId
+  // While the owner writes, a starter's prose is told to the owner and posted: one per version of the brief.
+  const owing = !run.protocol.phases[run.phase].awaitsOperator && word !== 'cancel'
+  if (owing && run._starterNotedAt === (run.preludeBriefVersion ?? 0)) {
+    return { ok: false, reason: 'already sent while the owner writes: wait for its post, then answer' }
+  }
+  const by = run.starterName ?? run.starterSessionId
   const mark = word === 'approve' ? ACK.approved : word === 'cancel' ? ACK.cancelled : ACK.revision_requested
   // No await between the gates above and the act: the line is sent first and the answer commits in the same turn,
   // so nothing the operator says can land between them.
+  if (owing) run._starterNotedAt = run.preludeBriefVersion ?? 0
   const line = safeSend(run.threadId, `${mark} **${by}**, who started this review, answered in the operator's place:\n${quoted(said)}`)
   const answer = await answerPrelude(run, said, { by })
   await line
@@ -513,6 +521,9 @@ function runnerHooks(name: string, protoName: string | readonly string[]) {
       const runId = sessionToRun.get(sessionId)
       const run = runId ? runs.get(runId) : undefined
       return !!run && matches(run.protocol.name)
+    },
+    onSessionContinued: (oldId, newId) => {
+      for (const run of runs.values()) if (matches(run.protocol.name) && run.starterSessionId === oldId) run.starterSessionId = newId
     },
     onReply: onRunReply,
     onDisconnect: onRunDisconnect,

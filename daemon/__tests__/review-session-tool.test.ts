@@ -70,6 +70,9 @@ describe('review_session', () => {
 
       const ok = await executeTool('review_session', { name: 'rv-kid', rounds: 3, model: 'opus', topic: 'the hedge path' }, 'rv-parent')
       expect(ok.isError).toBeFalsy()
+      // A plain review has no check to answer: the reply says nothing of one, and does not claim the parent can never cancel.
+      expect(ok.content[0].text).not.toContain('answer')
+      expect(ok.content[0].text).toContain('Once the review itself has started you cannot cancel it')
       expect(started).toHaveLength(1)
       const [, threadId, sessionId, params] = started[0]
       expect(threadId).toBe('thread-rv-kid')

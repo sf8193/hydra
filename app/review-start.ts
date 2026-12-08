@@ -92,7 +92,10 @@ export async function reviewChildSession(callerSessionId: string | undefined, ar
     starterSessionId: callerSessionId,
   })
   if (refusal) throw new Error(refusal)
-  return `review started in ${name}'s thread (${found.threadId}). Its result goes to ${name}, not to you: read that thread or ask ${name}. You cannot cancel it from here, and until it ends you cannot kill ${name} either. With +owner-prompted, ${name} posts its reading and the reviewer's prompt first: you answer it with review_session(name, answer: "approve" | "cancel" | what to change), unless the operator replies first.`
+  const prelude = getRunByThread(found.threadId)?.params.ownerPrompted === true
+    ? ` ${name} posts its reading and the reviewer's prompt first, and you will be told when it is ready: you answer that check with review_session(name, answer: "approve" | "cancel" | what to change), unless the operator replies first.`
+    : ''
+  return `review started in ${name}'s thread (${found.threadId}). Its result goes to ${name}, not to you: read that thread or ask ${name}. Once the review itself has started you cannot cancel it from here, and until it ends you cannot kill ${name} either.${prelude}`
 }
 
 const ANSWERED = {

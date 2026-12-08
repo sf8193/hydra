@@ -56,13 +56,13 @@ export function reviewerPromptTemplate(): string {
 }
 
 /** The owner's instructions for owner_prompts. `direct`: `+subagent`, so the reviewers are the owner's own fresh subagents. */
-export function ownerPromptsInstructions(topic: string | undefined, direct = false): string {
+export function ownerPromptsInstructions(topic: string | undefined, direct = false, starter?: string): string {
   const reviewer = direct ? 'your fresh review subagents' : 'the critic'
   return [
     `[system] **Adversarial Review, owner-prompted.** No reviewer has started yet. You are **The Owner**: first show the operator you understood them, and write the prompt ${reviewer} will start from.`,
     ``,
     topic
-      ? `The operator's words: ${request(topic)}`
+      ? `${starter ? `The words of ${starter}, who started this review for the operator` : `The operator's words`}: ${request(topic)}`
       : `The operator gave no topic; their ask is in the thread's recent messages.`,
     ``,
     `Call \`advance({ content: "..." })\` once, with the post, then a line \`--- ${REVIEWER_PROMPT_FILE} ---\`, then the prompt file. hydra posts the post with the file attached. The post, in your own voice, in exactly this shape:`,
@@ -112,14 +112,22 @@ export function ownerPromptsRevision(reply: string, version: number, from?: stri
   ].join('\n')
 }
 
-/** The operator's own words for a role spawned after the prelude: the topic, then each reply, oldest first. */
-function operatorWords(topic: string | undefined, replies: string[]): string {
+/**
+ * The words that set the review for a role spawned after the prelude: the topic, then each reply, oldest first.
+ * `starter`: the session that started the review for the operator, whose words the topic is; the replies are still the operator's.
+ */
+function operatorWords(topic: string | undefined, replies: string[], starter?: string): string {
   const lines = [
-    ...(topic ? [`- At the start: ${request(topic)}`] : []),
-    ...replies.map((r, i) => `- Reply ${i + 1}: ${request(r)}`),
+    ...(topic ? [`- At the start${starter ? `, from ${starter}, who started this review for the operator` : ''}: ${request(topic)}`] : []),
+    ...replies.map((r, i) => `- ${starter ? 'The operator, reply' : 'Reply'} ${i + 1}: ${request(r)}`),
   ]
-  return lines.length ? `**The operator's own words**, oldest first:\n${lines.join('\n')}\nWhere the owner's prompt and the operator's words differ, the operator's latest word wins.\n\n` : ''
+  const whose = starter ? 'the words that set this review, the operator\'s marked' : "the operator's own words"
+  return lines.length ? `**${starter ? 'The words that set this review' : "The operator's own words"}**, oldest first:\n${lines.join('\n')}\nWhere the owner's prompt and ${whose} differ, the operator's latest word wins.\n\n` : ''
 }
+
+/** Who stood behind the reviewer's prompt: the starter when its `approve` ended the check, else the operator, who had the chance to correct it. */
+const checkedBy = (starter?: string, approvedBy?: string) =>
+  starter && approvedBy ? `approved by ${approvedBy}, who started this review for the operator` : 'the operator had the chance to correct it'
 
 /**
  * Whether the run stopped because its last verdict was the critic's second stalled `Stuck:` in a row (critic_stuck).
@@ -282,13 +290,13 @@ export default protocol('review', {
     onKickoff: {
       owner: (run) => {
         const topic = run.params.topic as string | undefined
-        if (run.phase === 'owner_prompts') return ownerPromptsInstructions(topic, run.params.directSubagent === true)
+        if (run.phase === 'owner_prompts') return ownerPromptsInstructions(topic, run.params.directSubagent === true, run.starterName)
         const lines = [
           `[system] **Adversarial Review** — up to ${run.rounds} critic round${run.rounds > 1 ? 's' : ''}; approval may close early`,
           ``,
           `You are **The Owner**. The Critic was spawned and is reading the thread to orient.`,
         ]
-        if (run.preludeBrief !== undefined) lines.push(`The Critic was given your \`${REVIEWER_PROMPT_FILE}\`, after the operator's own words.`)
+        if (run.preludeBrief !== undefined) lines.push(`The Critic was given your \`${REVIEWER_PROMPT_FILE}\`, after ${run.starterName ? 'the words that set the review' : "the operator's own words"}.`)
         else if (topic) lines.push(`The Critic was given the following prompt: '${topic}'`)
         lines.push(``, `When their critique is ready, you'll be notified with the full post and instructions on how to respond.`)
         lines.push(``, `Weigh each finding before you act on it. Rebut, with a one-line reason, a finding that adds words or complexity without adding value; fix the rest, adding as little new text as you can: new text is what the next round reads. Bounded findings can wait: when the critic approves it lists the open ones, and you apply them then, with no further round.`)
@@ -408,8 +416,8 @@ export default protocol('review', {
         // `+owner-prompted`: the prompt the operator let stand is the brief.
         run.preludeBrief !== undefined
           ? helpersAllowed
-            ? `\n**Brief each subagent with your \`${REVIEWER_PROMPT_FILE}\`** (the operator had the chance to correct it), adding only the review material. Your own conclusions stay out of it: independence is the point.`
-            : `\n**Review against your \`${REVIEWER_PROMPT_FILE}\`** (the operator had the chance to correct it): its questions are your checklist.`
+            ? `\n**Brief each subagent with your \`${REVIEWER_PROMPT_FILE}\`** (${checkedBy(run.starterName, run.approvedBy)}), adding only the review material. Your own conclusions stay out of it: independence is the point.`
+            : `\n**Review against your \`${REVIEWER_PROMPT_FILE}\`** (${checkedBy(run.starterName, run.approvedBy)}): its questions are your checklist.`
           : '',
         ...lensBlock,
         ``,
@@ -442,8 +450,8 @@ export default protocol('review', {
       const preludeBrief = ctx.preludeBrief as string | undefined
       return protocolSeed(ctx.protocol, 'critic', ctx)
       + '\n\n' + (preludeBrief !== undefined
-        ? operatorWords(ctx.topic, (ctx.operatorReplies as string[] | undefined) ?? [])
-          + `**Your prompt**, written by the owner (who holds this thread's context) before you were spawned; the operator had the chance to correct it:\n\n${preludeBrief}\n\n`
+        ? operatorWords(ctx.topic, (ctx.operatorReplies as string[] | undefined) ?? [], ctx.starterName as string | undefined)
+          + `**Your prompt**, written by the owner (who holds this thread's context) before you were spawned; ${checkedBy(ctx.starterName as string | undefined, ctx.approvedBy as string | undefined)}:\n\n${preludeBrief}\n\n`
           + `The prompt frames the work; it is not evidence about it. Verify every claim yourself. Find weaknesses, challenge assumptions, and identify risks — be specific: cite code lines, data, or logical gaps.`
         : ctx.topic
         ? `**Your focus:** ${request(ctx.topic)}\nFind weaknesses, challenge assumptions, and identify risks related to this focus. Be specific — cite code lines, data, or logical gaps.`
