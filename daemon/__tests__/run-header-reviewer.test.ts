@@ -3,6 +3,7 @@ import { engines } from '../../sessions/engine-instances.js'
 import { createStartedHarness, type TestHarness } from './test-harness.js'
 import { runHeader } from '../../app/protocol/notify.js'
 import { resolveSpawnTarget, DEFAULT_MODEL } from '../../shared/constants.js'
+import type { SessionInfo } from '../../sessions/registry.js'
 import review from '../../protocols/review.js'
 import build from '../../protocols/build.js'
 import spike from '../../protocols/spike.js'
@@ -15,6 +16,9 @@ import './arm-gate.js'
 const savedModel = process.env.HYDRA_MODEL
 beforeEach(() => { delete process.env.HYDRA_MODEL })
 afterEach(() => { if (savedModel === undefined) delete process.env.HYDRA_MODEL; else process.env.HYDRA_MODEL = savedModel })
+
+/** A session record shaped as the registry stores one: the launched model is in `sessionMetadata`, not a field of its own. */
+const ownerRecord = (model: string) => ({ sessionId: 'o', tmuxName: 'o', engine: 'claude', sessionMetadata: { model } }) as unknown as SessionInfo
 
 describe('runHeader names who runs the spawned session', () => {
   test('review: the default, a named model on another engine, a named Claude model', () => {
@@ -46,7 +50,7 @@ describe('runHeader names who runs the spawned session', () => {
   })
 
   test('the subagent review says what it runs on when the owner is known, and is silent when not', () => {
-    expect(runHeader(review, { directSubagent: true }, 3, { model: 'claude-opus-5-5[1m]', engine: 'claude' }))
+    expect(runHeader(review, { directSubagent: true }, 3, ownerRecord('claude-opus-5-5[1m]')))
       .toBe('⚔️ **Subagent Review** · owner-run, no rounds · on claude-opus-5-5[1m] (claude)\n- `+subagent`: the owner reviews with fresh subagents; no critic')
     expect(runHeader(review, { directSubagent: true }, 3)).toBe('⚔️ **Subagent Review** · owner-run, no rounds\n- `+subagent`: the owner reviews with fresh subagents; no critic')
   })
@@ -61,5 +65,10 @@ describe('the posted header', () => {
   test('a started review posts it, with the model the run was given', async () => {
     h = await createStartedHarness(review, { rounds: 20, topic: 'x', params: { model: 'gemini-4-neon-high', engine: 'agy' } })
     expect(h.threadMessages[0].text.split('\n')[0]).toBe('⚔️ **Adversarial Review** · up to 20 rounds · reviewer: gemini-4-neon-high (agy)')
+  })
+
+  test('a subagent review posts what the owner runs on, read from its record', async () => {
+    h = await createStartedHarness(review, { rounds: 3, topic: 'x', params: { directSubagent: true }, ownerMetadata: { model: 'claude-opus-5-5[1m]' } })
+    expect(h.threadMessages[0].text.split('\n')[0]).toBe('⚔️ **Subagent Review** · owner-run, no rounds · on claude-opus-5-5[1m] (claude)')
   })
 })

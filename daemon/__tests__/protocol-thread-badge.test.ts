@@ -4,6 +4,7 @@ import { createStartedHarness, type TestHarness } from './test-harness.js'
 import { gateway } from '../../infra/config.js'
 import { registry } from '../../sessions/registry.js'
 import { refreshSessionVisual } from '../../sessions/anchor-state.js'
+import { isTerminal } from '../../app/protocol/state.js'
 import review from '../../protocols/review.js'
 import './arm-gate.js'
 
@@ -53,6 +54,14 @@ describe('the thread name keeps the protocol badge', () => {
     h = await createStartedHarness(review, { rounds: 3, topic: 'x' })
     expect(repaint()).toBe('⚔️¹▲₃')
     await h.cancel('test')
+    expect(repaint()).toBeUndefined()
+  })
+
+  test('a run that has ended but is not yet cleaned up carries no badge', async () => {
+    h = await createStartedHarness(review, { rounds: 3, topic: 'x' })
+    expect(repaint()).toBe('⚔️¹▲₃')
+    h.run.phase = review.cancelPhase!
+    expect(isTerminal(h.run)).toBe(true)
     expect(repaint()).toBeUndefined()
   })
 

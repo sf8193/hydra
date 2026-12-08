@@ -83,11 +83,14 @@ export function misplacedModelHint(command: 'review' | 'build', topic: string, i
   if (lead && known(lead[1]) && (lead[2] || lead[1].includes('-'))) {
     return `_Model syntax: \`${command} ${lead[1].toLowerCase()}: topic\`_`
   }
-  // A model one slip off (`neom`) is no alias, so the line would run the default model with the word in the topic and say nothing.
-  const slip = topic.match(/^([a-z][a-z-]*)[ \t]+(\S[\s\S]*)$/i)
-  if (slip && !COMMON_WORDS_NEAR_ALIASES.has(slip[1].toLowerCase()) && !isSessionName(slip[1].toLowerCase())) {
+  // A model one slip off (`neom`) is no alias, so the line would run the default model with the word in the topic and say nothing. Only where a
+  // model name would stand: a count, a spaced dash or a `+modifier` follows it. Prose that opens with such a word (`tera of data…`) goes on.
+  const slip = topic.match(/^([a-z][a-z-]*)[ \t]+((?:\d+|[-\u2013\u2014]|\+[\w-]+)(?=\s|$)[\s\S]*)$/i)
+  if (slip && !isSessionName(slip[1].toLowerCase())) {
     const alias = nearAlias(slip[1])
-    if (alias) return `_Did you mean \`${command} ${alias}: ${slip[2]}\`? Nothing started. To ${command} it as typed, put another word before \`${slip[1]}\`._`
+    // The dash that stood where the model's colon belongs goes, after any `+modifiers`: `neom +op - x` → `neon: +op x`.
+    const rest = slip[2].replace(/^((?:\+[\w-]+\s+)*)[-\u2013\u2014]\s+/, '$1')
+    if (alias) return `_Did you mean \`${command} ${alias}: ${rest}\`? Nothing started. To ${command} it as typed, put another word before \`${slip[1]}\`._`
   }
   return undefined
 }
@@ -105,23 +108,13 @@ const oneSlipFrom = (a: string, b: string): boolean => {
 
 /**
  * The alias a word is one slip from, if any. A word of three letters or fewer never matches, nor does an alias of three or fewer count: a short
- * word needs an exact alias. An exact alias is no slip. Alone, it knows no common word or session name (misplacedModelHint sets those aside).
+ * word needs an exact alias. An exact alias is no slip. Alone, it knows no session name or word position (misplacedModelHint sets those).
  */
 export function nearAlias(word: string): string | undefined {
   const w = word.toLowerCase()
-  if (w.length < 4) return undefined
+  if (w.length < 4 || ENGINE_ALIAS_KEYS.includes(w)) return undefined
   return ENGINE_ALIAS_KEYS.find(k => k.length >= 4 && oneSlipFrom(w, k))
 }
-
-/**
- * Ordinary English words one slip from an alias (`table`, `cable` and `able` from `fable`; `noon` from `neon`; `flush` from `flash`):
- * a topic can open with one, and it is never read as a model. Every entry is checked to be a real near-miss (a test), so the set cannot drift into
- * a list of arbitrary words. A word of this kind that is missing hints once, and the sender retypes with another word before it.
- */
-export const COMMON_WORDS_NEAR_ALIASES: ReadonlySet<string> = new Set([
-  'able', 'table', 'cable', 'gable', 'sable', 'fabled', 'astral', 'astray', 'lunar', 'tuna', 'lung', 'lune', 'lash', 'noon', 'peon', 'aeon',
-  'leon', 'carton', 'carboy', 'jargon', 'arson', 'argot', 'clash', 'slash', 'flush', 'flask', 'flesh', 'flashy', 'bonnet', 'terry', 'tetra',
-])
 
 export const LISTEN_RE = /^(listen|unlisten)\s*$/i
 export const PAUSE_RE = /^(pause|unpause)\s*$/i

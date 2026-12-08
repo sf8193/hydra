@@ -39,25 +39,25 @@ const say = async (content: string) => {
 test('a near-miss model starts nothing and says what was meant', async () => {
   await say('review neom +op - help critique the parser')
   expect(started).toEqual([])
-  expect(sent).toEqual(['_Did you mean `review neon: +op - help critique the parser`? Nothing started. To review it as typed, put another word before `neom`._'])
+  expect(sent).toEqual(['_Did you mean `review neon: +op help critique the parser`? Nothing started. To review it as typed, put another word before `neom`._'])
   // The command the hint offers, sent as written, is the review the sender meant: the neon model, the `+op` lens.
   const corrected = sent[0].match(/`(review [^`]+)`/)![1]
   sent.length = 0
   await say(corrected)
   expect(sent).toEqual([])
-  expect(started).toEqual([{ topic: '- help critique the parser', model: 'gemini-4-neon-high', engine: 'agy' }])
+  expect(started).toEqual([{ topic: 'help critique the parser', model: 'gemini-4-neon-high', engine: 'agy' }])
 })
 
 test('a session named like the word is no near-miss', async () => {
   registry.set('neom', { sessionId: 'neom', tmuxName: 'neom', topic: 't', threadId: 'x', createdAt: 1, lastActive: 1, listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => true, usage: () => null }) } as unknown as SessionInfo)
-  await say('review neom help critique the parser')
+  await say('review neom - help critique the parser')
   expect(sent).toEqual([])
-  expect(started).toEqual([{ topic: 'neom help critique the parser', model: undefined, engine: undefined }])
+  expect(started).toEqual([{ topic: 'neom - help critique the parser', model: undefined, engine: undefined }])
 })
 
-test('the colon form and an ordinary opening word go on to the review', async () => {
+test('the colon form, and prose that opens with a near-miss word, go on to the review', async () => {
   await say('review neon: help critique the parser')
-  await say('review table of contents check')
+  await say('review neom help critique the parser')
   expect(sent).toEqual([])
-  expect(started.map(s => [s.topic, s.model])).toEqual([['help critique the parser', 'gemini-4-neon-high'], ['table of contents check', undefined]])
+  expect(started.map(s => [s.topic, s.model])).toEqual([['help critique the parser', 'gemini-4-neon-high'], ['neom help critique the parser', undefined]])
 })

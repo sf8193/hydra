@@ -4,7 +4,7 @@ import { renderContextLink } from '../../infra/artifacts.js'
 import { extractModifiers, modifiersLast } from '../../protocols/modifiers.js'
 import {
   SPAWN_RE, SPAWN_WT_RE, KILL_RE, LIST_RE, RESTART_RE, HEALTH_RE, RECONNECT_RE, COMMANDS_RE,
-  THREAD_KILL_RE, DESTROY_RE, USAGE_RE, LISTEN_RE, PAUSE_RE, FORK_RE, FORKS_RE, REVIEW_RE, BUILD_RE, misplacedModelHint, nearAlias, COMMON_WORDS_NEAR_ALIASES,
+  THREAD_KILL_RE, DESTROY_RE, USAGE_RE, LISTEN_RE, PAUSE_RE, FORK_RE, FORKS_RE, REVIEW_RE, BUILD_RE, misplacedModelHint, nearAlias,
   KEYS_RE, resolveTmuxKey, ENGINE_ALIAS_FORMS, isProtocolProse,
 } from '../../app/command-patterns.js'
 import { fetchSlackThreadSummary, warmContextLink, extractContextLinks } from '../../app/context-links.js'
@@ -546,42 +546,48 @@ describe('misplacedModelHint', () => {
 })
 
 describe('misplacedModelHint: a model name one slip off', () => {
-  // The rule: with no model before a colon, the topic's first word is one edit (a letter added, dropped or changed, or two swapped)
-  // from an alias four letters or longer, is no alias itself, is not a word in COMMON_WORDS_NEAR_ALIASES, and is no session name.
-  test('hints a near-miss, with the exact corrected command and how to go on', () => {
-    expect(misplacedModelHint('review', 'neom help critique this +op')).toBe(
-      '_Did you mean `review neon: help critique this +op`? Nothing started. To review it as typed, put another word before `neom`._')
-    expect(misplacedModelHint('build', 'sonet add the retry')).toBe(
-      '_Did you mean `build sonnet: add the retry`? Nothing started. To build it as typed, put another word before `sonet`._')
+  // The rule: with no model before a colon, the topic's first word is one edit (a letter added, dropped or changed, or two swapped) from
+  // an alias of four letters or more, is no alias, is no session name, AND is followed by what a model name is followed by: a count,
+  // a spaced dash, or a `+modifier`. Plain prose that opens with such a word goes straight on.
+  test('hints a near-miss in a model-name position, with the exact corrected command and how to go on', () => {
+    expect(misplacedModelHint('review', 'neom +op - help critique this')).toBe(
+      '_Did you mean `review neon: +op help critique this`? Nothing started. To review it as typed, put another word before `neom`._')
+    expect(misplacedModelHint('build', 'sonet 3 add the retry')).toBe(
+      '_Did you mean `build sonnet: 3 add the retry`? Nothing started. To build it as typed, put another word before `sonet`._')
+    expect(misplacedModelHint('review', 'neom - help critique this')).toContain('`review neon: help critique this`')
+    expect(misplacedModelHint('review', 'neom \u2014 help critique this')).toContain('`review neon: help critique this`')
+    expect(misplacedModelHint('review', 'neom +a +b - help')).toContain('`review neon: +a +b help`')
   })
   test('each kind of slip: dropped, added, changed, swapped', () => {
-    expect(misplacedModelHint('review', 'sonet x')).toContain('review sonnet: x')    // a letter dropped
-    expect(misplacedModelHint('review', 'opuss x')).toContain('review opus: x')      // a letter added
-    expect(misplacedModelHint('review', 'fabel x')).toContain('review fable: x')     // two swapped
-    expect(misplacedModelHint('review', 'carbom x')).toContain('review carbon: x')   // a letter changed
-    expect(misplacedModelHint('review', 'Neom x')).toContain('review neon: x')       // case is ignored
+    expect(misplacedModelHint('review', 'sonet - x')).toContain('review sonnet: x')    // a letter dropped
+    expect(misplacedModelHint('review', 'opuss - x')).toContain('review opus: x')      // a letter added
+    expect(misplacedModelHint('review', 'fabel - x')).toContain('review fable: x')     // two swapped
+    expect(misplacedModelHint('review', 'carbom - x')).toContain('review carbon: x')   // a letter changed
+    expect(misplacedModelHint('review', 'Neom - x')).toContain('review neon: x')       // case is ignored
   })
-  test('ordinary words never hint', () => {
-    for (const w of ['the', 'fix', 'test', 'review', 'please', 'check', 'every', 'this', 'timeout', 'parser', 'make', 'sure', 'that', 'extra', 'table', 'cable', 'noon', 'flush', 'lunar', 'jargon', 'tuna']) {
-      expect(misplacedModelHint('review', `${w} the retry path`)).toBeUndefined()
+  test('plain prose that opens with a near-miss word goes straight on', () => {
+    for (const t of ['neom help critique this', 'tera of data moves daily', 'sonnets about the sea', 'fables in the docs', 'onus is on the caller', 'argo deploys the chart', 'astro builds the site', 'table of contents check', 'carbo loading plan', 'neom\n- item']) {
+      expect(misplacedModelHint('review', t)).toBeUndefined()
+    }
+  })
+  test('ordinary words never hint, in any position', () => {
+    for (const w of ['the', 'fix', 'test', 'please', 'check', 'every', 'timeout', 'parser', 'please', 'every', 'model', 'carbon-free']) {
+      for (const tail of ['the retry path', '3 the retry path', '- the retry path', '+op the retry path']) expect(misplacedModelHint('review', `${w} ${tail}`)).toBeUndefined()
     }
   })
   test('a word of three letters or fewer needs an exact alias, so none is a near-miss', () => {
-    for (const w of ['sal', 'sul', 'sold', 'opu', 'sols']) expect(misplacedModelHint('review', `${w} the retry path`)).toBeUndefined()
+    for (const w of ['sal', 'sul', 'opu']) expect(misplacedModelHint('review', `${w} - the retry path`)).toBeUndefined()
   })
   test('an exact alias is no near-miss (a topic that merely starts with one goes through)', () => {
-    for (const w of ['neon', 'sonnet', 'opus', 'fable']) expect(misplacedModelHint('review', `${w} is slow here`)).toBeUndefined()
+    for (const w of ['neon', 'sonnet', 'opus', 'fable', 'opus-4-7', 'fable-5-1', 'omp-opus-4-7']) {
+      expect(nearAlias(w)).toBeUndefined()   // `opus-4-7` is one slip from `opus-4-8`, and is an alias itself
+      if (!w.includes('-')) expect(misplacedModelHint('review', `${w} +op is slow here`)).toBeUndefined()   // a hyphenated alias has its own rule, above
+    }
   })
   test('a session name is not a near-miss', () => {
     const named = (w: string) => w === 'neom'
-    expect(misplacedModelHint('review', 'neom help critique this', named)).toBeUndefined()
-    expect(misplacedModelHint('review', 'neom help critique this', () => false)).toContain('review neon:')
-  })
-  test('every word the rule sets aside is a real near-miss it would otherwise hint', () => {
-    for (const w of COMMON_WORDS_NEAR_ALIASES) {
-      expect(w).toMatch(/^[a-z]{4,}$/)
-      expect(nearAlias(w)).toBeDefined()
-    }
+    expect(misplacedModelHint('review', 'neom - help critique this', named)).toBeUndefined()
+    expect(misplacedModelHint('review', 'neom - help critique this', () => false)).toContain('review neon:')
   })
   test('a lone near-miss word with no topic is no command to correct', () => {
     expect(misplacedModelHint('review', 'neom')).toBeUndefined()

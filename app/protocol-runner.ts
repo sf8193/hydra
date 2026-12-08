@@ -81,7 +81,8 @@ export async function startProtocolRun(
 
   refreshSessionVisual(threadId)
 
-  const annIds = await safeSend(threadId, runHeader(proto, params, rounds, registry.get(ownerSessionId)))
+  const owner = registry.get(ownerSessionId)
+  const annIds = await safeSend(threadId, runHeader(proto, params, rounds, owner))
   run.messageIds.push(...annIds)
 
   // A prelude runs with the owner alone. Nobody else is spawned yet: the
