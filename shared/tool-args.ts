@@ -100,6 +100,7 @@ export type ToolArgsMap = {
     topic?: string
     model?: string
     modifiers?: string[]
+    answer?: string
   }
   kill_session: {
     session_id?: string
@@ -276,6 +277,7 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
     topic: 'string',
     model: 'string',
     modifiers: 'string[]',
+    answer: 'string',
   },
   kill_session: {
     session_id: 'string',

@@ -92,14 +92,18 @@ export function ownerPromptsInstructions(topic: string | undefined, direct = fal
 }
 
 /** The owner's instructions for a revision. `version`: the one it is about to post (2 for the first revision). */
-export function ownerPromptsRevision(reply: string, version: number): string {
+export function ownerPromptsRevision(reply: string, version: number, from?: string): string {
   return [
-    `[system] The operator replied to your prompt:`,
+    from
+      ? `[system] ${from}, who started this review and answers for the operator, replied to your prompt:`
+      : `[system] The operator replied to your prompt:`,
     ``,
     reply.split('\n').map(line => `> ${line}`).join('\n'),
     ``,
     `Revise and repost it as version ${version} with \`advance({ content: "..." })\`: the post, then \`--- ${REVIEWER_PROMPT_FILE} ---\`, then the file, in the same shapes. Change only what their reply moved; keep the rest as it was.`,
-    `- hydra quotes their note above your post, under 📝 **Your note**: do not quote it yourself. The quote in 🧭 keeps only the words of their first ask.`,
+    from
+      ? `- hydra has posted their reply in the thread as theirs, and the operator still checks your repost: do not quote it yourself. The quote in 🧭 keeps only the words of the operator's first ask.`
+      : `- hydra quotes their note above your post, under 📝 **Your note**: do not quote it yourself. The quote in 🧭 keeps only the words of their first ask.`,
     `- Mark each ✳️ line that is new in this version *(new)*.`,
     `- Label the file line \`📎 **The prompt I propose sending the reviewer, v${version}** *(attached)*\`; hydra names the file \`${versionedFileName(REVIEWER_PROMPT_FILE, version)}\`.`,
     `- The post, with their note above it, fits one message (${gateway.maxMessageLength} characters); hydra refuses a longer one.`,
@@ -201,7 +205,9 @@ export default protocol('review', {
       on: { prompt_posted: 'operator_checks', timeout: 'cancelled', cancel: 'cancelled' }, advanceEvent: 'prompt_posted',
       onEnter: [async (run, prev, content, ctx) => {
         if (prev !== 'operator_checks') return false
-        ctx.sendToActor(run, ownerPromptsRevision(content, (run.preludeBriefVersion ?? 1) + 1))
+        const from = run.replyFrom
+        run.replyFrom = undefined
+        ctx.sendToActor(run, ownerPromptsRevision(content, (run.preludeBriefVersion ?? 1) + 1, from))
         await ctx.postStatusLine(run)
         ctx.resetTimeout(run)
         return true

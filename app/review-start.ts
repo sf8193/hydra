@@ -5,10 +5,15 @@ import { DEFAULT_REVIEW_ROUNDS, normalizeReviewRounds, resolveAnyEngineAlias, un
 import type { ToolArgsMap } from '../shared/tool-args.js'
 import type { ProviderId } from '../engines/engine-adapter.js'
 import reviewProto from '../protocols/review.js'
-import { startProtocolRun } from './protocol-runner.js'
+import { startProtocolRun, getRunByThread, takeStarterAnswer } from './protocol-runner.js'
+import type { SessionInfo } from '../sessions/registry.js'
 import { callerRefusal } from './destroy.js'
 
-export type ReviewRequest = { rounds: number; topic?: string; model?: string; modifierNames?: string[]; engine?: ProviderId }
+export type ReviewRequest = {
+  rounds: number; topic?: string; model?: string; modifierNames?: string[]; engine?: ProviderId
+  /** The session starting the review for the operator (the `review_session` tool); unset when the operator typed `review`. */
+  starterSessionId?: string
+}
 
 /** Starts a review in the session's thread. Returns the refusal text, or undefined once the run has started. */
 export async function startReview(sessionId: string, req: ReviewRequest): Promise<string | undefined> {
@@ -58,21 +63,24 @@ export async function startReview(sessionId: string, req: ReviewRequest): Promis
       strike: true,
       autoReviewLenses: true,
       ...flagParams,
-    })
+    }, req.starterSessionId)
   } catch (err) {
     return `Review failed to start: ${err instanceof Error ? err.message : String(err)}`
   }
 }
 
 /**
- * The `review_session` tool: starts a review of a child the caller spawned (main: any session). Throws the refusal.
- * Unlike peek_session, which only reads, it holds the rule that `kill_session` holds: a caller with no record is refused, and so is a protocol participant.
+ * The `review_session` tool. Without `answer` it starts a review of a child the caller spawned (main: any session) and
+ * records the caller as its starter. With `answer` it answers the prelude of the review the caller started in that child's
+ * thread, in the operator's place (`takeStarterAnswer` holds the gates). Throws the refusal.
+ * Unlike peek_session, which only reads, a start holds the rule that `kill_session` holds: a caller with no record is refused, and so is a protocol participant.
  */
 export async function reviewChildSession(callerSessionId: string | undefined, args: ToolArgsMap['review_session']): Promise<string> {
   const name = args.name?.trim()
   if (!name) throw new Error('name is required')
   const found = [...registry.values()].find(s => s.tmuxName === name)
   if (!found) throw new Error(`no session named "${name}"`)
+  if (args.answer !== undefined) return answerReviewPrelude(callerSessionId, found, args)
   if (callerSessionId && callerSessionId !== 'main') {
     const refusal = callerRefusal(registry.get(callerSessionId), found, 'review')
     if (refusal) throw new Error(refusal)
@@ -81,7 +89,27 @@ export async function reviewChildSession(callerSessionId: string | undefined, ar
   if (args.model && !selection) throw new Error(unknownModelMessage(args.model))
   const refusal = await startReview(found.sessionId, {
     rounds: args.rounds ?? DEFAULT_REVIEW_ROUNDS, topic: args.topic, model: selection?.model, engine: selection?.engine, modifierNames: args.modifiers,
+    starterSessionId: callerSessionId,
   })
   if (refusal) throw new Error(refusal)
-  return `review started in ${name}'s thread (${found.threadId}). Its result goes to ${name}, not to you: read that thread or ask ${name}. You cannot cancel it from here, and until it ends you cannot kill ${name} either.`
+  return `review started in ${name}'s thread (${found.threadId}). Its result goes to ${name}, not to you: read that thread or ask ${name}. You cannot cancel it from here, and until it ends you cannot kill ${name} either. With +owner-prompted, ${name} posts its reading and the reviewer's prompt first: you answer it with review_session(name, answer: "approve" | "cancel" | what to change), unless the operator replies first.`
+}
+
+const ANSWERED = {
+  approved: 'approved: the review has started',
+  cancelled: 'cancelled: the review is over',
+  revision_requested: 'sent: the owner is revising the reviewer\'s prompt and will repost it for the check',
+  noted: 'noted: the owner is writing the prompt and was told',
+} as const
+
+/** `review_session` with `answer`: the starter's answer to the prelude of its review of `child`. The caller's identity is the gate, not the name it passed. */
+async function answerReviewPrelude(callerSessionId: string | undefined, child: SessionInfo, args: ToolArgsMap['review_session']): Promise<string> {
+  if (args.rounds !== undefined || args.topic !== undefined || args.model !== undefined || args.modifiers !== undefined) {
+    throw new Error('answer answers a review already started; it takes no rounds, topic, model or modifiers')
+  }
+  const run = getRunByThread(child.threadId)
+  if (run && run.ownerSessionId !== child.sessionId) throw new Error(`no review of ${child.tmuxName} is running`)
+  const result = await takeStarterAnswer(child.threadId, callerSessionId, args.answer ?? '')
+  if (!result.ok) throw new Error(result.reason)
+  return `${child.tmuxName}: ${ANSWERED[result.answer]}`
 }

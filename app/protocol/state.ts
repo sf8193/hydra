@@ -32,6 +32,13 @@ export type ProtocolRun = StatusLineState & {
   protocol: Protocol
   threadId: string
   ownerSessionId: string
+  /**
+   * The session that started the run on the operator's behalf (`review_session`), the only session that may answer its
+   * prelude in their place. Set once at start, never changed; unset when the operator started the run.
+   */
+  starterSessionId?: string
+  /** Who wrote the revision being handed to the owner, set only for the starter (their name); unset: the operator. Read once by the owner's revision. */
+  replyFrom?: string
   phase: string
   currentRound: number
   rounds: number
