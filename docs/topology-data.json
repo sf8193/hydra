@@ -832,7 +832,7 @@
     ],
     [
       "app_cli-handler",
-      "infra_config"
+      "sessions_anchor-state"
     ],
     [
       "app_cli-handler",

@@ -329,6 +329,5 @@ export interface ChatGateway {
   getMessageUrl(threadId: string, messageTs: string): string
   /** How a message in this chat points at a thread so the chat renders it as a live link to that thread, where the platform has such a form (Discord: `<#id>`). Absent: the thread's URL is the pointer. */
   threadMention?(threadId: string): string
-  getMessageAppLink?(threadId: string, messageTs: string): string
   getLastReplyId?(threadId: string): Promise<string | null>
 }

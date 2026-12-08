@@ -9,14 +9,12 @@ test('getThreadUrl links to the thread, not the message in the channel', async (
     .toBe('https://acme.slack.com/archives/D0B6KKFNH4N/p1786502966648539?thread_ts=1786502966.648539&cid=D0B6KKFNH4N')
 })
 
-test('getMessageAppLink opens the message in its thread in the Slack app; empty without a team id', () => {
+test('getMessageUrl links to the message inside its thread; empty for non-thread ids', () => {
   const gw = Object.create(SlackGateway.prototype) as SlackGateway
-  ;(gw as any)._teamId = 'T123'
-  expect(gw.getMessageAppLink('D0B6KKFNH4N:1786502966.648539', '1786503000.000100'))
-    .toBe('slack://channel?team=T123&id=D0B6KKFNH4N&message=1786503000.000100&thread_ts=1786502966.648539')
-  expect(gw.getMessageAppLink('D0B6KKFNH4N', '1786503000.000100')).toBe('')
-  ;(gw as any)._teamId = null
-  expect(gw.getMessageAppLink('D0B6KKFNH4N:1786502966.648539', '1786503000.000100')).toBe('')
+  ;(gw as any)._teamDomain = 'acme'
+  expect(gw.getMessageUrl('D0B6KKFNH4N:1786502966.648539', '1786503000.000100'))
+    .toBe('https://acme.slack.com/archives/D0B6KKFNH4N/p1786503000000100?thread_ts=1786502966.648539&cid=D0B6KKFNH4N')
+  expect(gw.getMessageUrl('D0B6KKFNH4N', '1786503000.000100')).toBe('')
 })
 
 test('a message link with an empty thread ts carries no thread_ts and no cid', () => {

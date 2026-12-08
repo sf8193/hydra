@@ -5,7 +5,7 @@
 import { gateway, PLATFORM } from '../infra/config.js'
 import type { HomeTabBlock } from '../gateways/gateway.js'
 import { registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
-import { emojiOf } from '../sessions/anchor-state.js'
+import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { formatDuration } from '../infra/util.js'
 import { operatorIds } from '../sessions/access.js'
@@ -43,18 +43,7 @@ type SessionRow = {
   artifacts: string[]
   sessionType: string
   parent?: { name: string; url: string }
-  buttonUrl: string
   oauthUrl: string | null
-}
-
-function sessionAppLink(s: SessionInfo): string {
-  return gateway.getMessageAppLink?.(s.threadId, s.lastReplyId ?? gateway.getThreadAnchor(s.threadId)?.messageId ?? '') || sessionUrl(s)
-}
-
-function sessionUrl(s: SessionInfo): string {
-  return s.lastReplyId
-    ? gateway.getMessageUrl(s.threadId, s.lastReplyId) || s.threadUrl || ''
-    : s.threadUrl ?? ''
 }
 
 async function sessionStatus(s: SessionInfo): Promise<{ status: HomeStatus; actionable: boolean; oauthUrl: string | null }> {
@@ -101,7 +90,6 @@ async function getActiveSessions(): Promise<SessionRow[]> {
       status: statuses[i]?.status ?? null,
       actionable: statuses[i]?.actionable ?? false,
       url,
-      buttonUrl: statuses[i]?.oauthUrl ?? sessionAppLink(s),
       oauthUrl: statuses[i]?.oauthUrl ?? null,
       watches: getWatchesBySession(s.sessionId),
       contextLinks: s.contextLinks ?? [],
@@ -176,7 +164,7 @@ function buildHomeBlocks(sessions: SessionRow[], recent: RecentRow[] = []): Home
       blocks.push({
         type: 'section',
         text: { type: 'mrkdwn', text: buildSessionText(s) },
-        ...(s.status ? { accessory: homeStatusAccessory(s.status, s.sessionId, s.buttonUrl, s.actionable) } : {}),
+        ...(s.status ? { accessory: homeStatusAccessory(s.status, s.sessionId, s.oauthUrl ?? s.url, s.actionable) } : {}),
       })
       const contextLines = assembleContextLines({
         watches: s.watches,
@@ -308,4 +296,4 @@ export function startDashboardTimers(): void {
   setInterval(() => timed('dashboard-status', () => void doUpdate(true)), STATUS_CHECK_MS)
 }
 
-export const __test = process.env.NODE_ENV === 'test' ? { statusKey, coalesced, buttonTarget } : undefined
+export const __test = process.env.NODE_ENV === 'test' ? { statusKey, coalesced, buttonTarget, buildHomeBlocks } : undefined

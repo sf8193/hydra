@@ -740,12 +740,6 @@ export class SlackGateway implements ChatGateway {
     return this.buildMessageUrl(anchor.channelId, messageTs, anchor.messageId)
   }
 
-  getMessageAppLink(threadId: string, messageTs: string): string {
-    const anchor = this.getThreadAnchor(threadId)
-    if (!anchor || !this._teamId) return ''
-    return `slack://channel?team=${this._teamId}&id=${anchor.channelId}&message=${messageTs}&thread_ts=${anchor.messageId}`
-  }
-
   // Uses Slack's `latest_reply` — may diverge from routed messages in multi-user threads
   async getLastReplyId(threadId: string): Promise<string | null> {
     if (!this.app) return null

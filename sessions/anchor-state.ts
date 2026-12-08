@@ -98,6 +98,11 @@ export function emojiOfName(name: string): string {
   return emojiOf(newest ?? { tmuxName: name })
 }
 
+/** Link to a session's latest reply, falling back to its thread anchor URL. */
+export function sessionUrl(s: Pick<SessionInfo, 'threadId' | 'lastReplyId' | 'threadUrl'>): string {
+  return (s.lastReplyId ? gateway.getMessageUrl(s.threadId, s.lastReplyId) : '') || s.threadUrl || ''
+}
+
 export function refreshSessionVisual(threadId: string, opts?: { state?: AnchorState, badge?: string }): void {
   if (!gateway.updateSessionVisual) return
   // A thread the gateway cannot address has no anchor to repaint; it is named once at boot (reportUnaddressableThreads), never retried.
