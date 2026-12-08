@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { homeStatus, homeStatusAccessory, parseHomeStatusClick, markUserMessaged, markYourTurn, type HomeStatus, type HomeStatusInputs } from '../../infra/home-status.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
+import { gateway } from '../../infra/config.js'
+import { sessionUrl } from '../../sessions/anchor-state.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../../shared/constants.js'
 
 const idle: HomeStatusInputs = { connected: true, live: 'idle', working: false, stuck: null }
@@ -160,6 +162,23 @@ describe('Home tab link consolidation', () => {
     const section = blocks.find(b => b.type === 'section') as { type: 'section'; text: { text: string }; accessory?: { url?: string } }
     expect(section.text.text).toContain(`<${row.url}|${row.name}>`)
     expect(section.accessory?.url).toBe('https://claude.com/oauth')
+  })
+})
+
+describe('sessionUrl', () => {
+  const withMessageUrl = (fn: typeof gateway.getMessageUrl, run: () => void) => {
+    const orig = gateway.getMessageUrl
+    gateway.getMessageUrl = fn
+    try { run() } finally { gateway.getMessageUrl = orig }
+  }
+
+  test('uses the latest reply URL when available, falling back to threadUrl or empty string', () => {
+    withMessageUrl((threadId, ts) => (ts === 'm1' ? `https://chat/${threadId}/${ts}` : ''), () => {
+      expect(sessionUrl({ threadId: 't1', lastReplyId: 'm1', threadUrl: 'https://chat/t1' })).toBe('https://chat/t1/m1')
+      expect(sessionUrl({ threadId: 't1', lastReplyId: 'm2', threadUrl: 'https://chat/t1' })).toBe('https://chat/t1')
+      expect(sessionUrl({ threadId: 't1', threadUrl: 'https://chat/t1' })).toBe('https://chat/t1')
+      expect(sessionUrl({ threadId: 't1' })).toBe('')
+    })
   })
 })
 
