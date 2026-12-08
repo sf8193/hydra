@@ -5,6 +5,7 @@ export const agy: EngineProfile = {
   label: 'agy', limitsAccess: false, forkable: false, enforcesReadOnly: false, takesTemplates: false,
   defaultModel: { alias: 'hydrogen' }, recordsClaudeSessionId: false, dropsNotificationsAtStart: false, reportsTurnEnd: false, judgesOwnDeath: false,
   hasHourPromptCache: false, losesFirstTurnToExpiredLogin: false, waitsOutLongTools: false, distrustsMidTurnChannel: false,
+  program: { bin: 'agy', envVar: 'HYDRA_AGY_BIN', install: 'curl -fsSL https://antigravity.google/cli/install.sh | bash' },
   aliases: {
     'neon': 'gemini-4-neon-high',
     'carbon': 'gemini-4-carbon-high',

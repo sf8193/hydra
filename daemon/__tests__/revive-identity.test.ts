@@ -119,6 +119,32 @@ async function revive(threadId: string, tier: Tier) {
   return { out: out as Extract<typeof out, { ok: true }>, opts: last.opts }
 }
 
+// A specialist with `idle` ends when quiet, so its revived session is ephemeral from the start: asked for as such, which is what tells it
+// it may post `[done]` (#1008; the notice is added where the first prompt is built, shared/prompts/session.ts withDoneNotice).
+describe('a revived specialist with an idle limit is started ephemeral', () => {
+  for (const tier of ['resume', 'fork', 'respawn'] as const) {
+    test(`${tier}: ephemeral, with the specialist's idle limit`, async () => {
+      deadIn(T, SHARED, SHARED)
+      const { opts } = await revive(T, tier)
+      expect(opts.ephemeral).toBe(true)
+      expect(opts.idleTtlMs).toBe(90 * 60_000)
+    })
+  }
+
+  test('a fresh start in a new thread (its old one is gone) is too', async () => {
+    deadIn(T, SHARED, SHARED)
+    const out = await reviveThread({ thread: threadRegistry.get(T)!, newThreadIn: 'parent-channel' })
+    expect(out.ok).toBe(true)
+    expect(asked.at(-1)!.opts).toMatchObject({ ephemeral: true, idleTtlMs: 90 * 60_000 })
+  })
+
+  test('a specialist with no idle limit is not', async () => {
+    deadIn(W, RESTRICTED, RESTRICTED)
+    const { opts } = await revive(W, 'respawn')
+    expect(opts.ephemeral).toBeUndefined()
+  })
+})
+
 describe('a revived specialist keeps its name (#1052)', () => {
   for (const tier of ['resume', 'fork', 'respawn'] as const) {
     test(`${tier}: the specialist whose thread this is comes back under its id, acting for it`, async () => {
@@ -251,12 +277,6 @@ describe('a revived specialist keeps its name (#1052)', () => {
     expect(opts).toMatchObject({ name: RESTRICTED, specialist: RESTRICTED })
     const r = resolvePolicy({ named: opts.specialist, records: [opts.carryOver], sits: { threadId: W, tmuxName: opts.name } })
     expect(isRestrictedPolicy(r.current)).toBe(true)
-  })
-
-  test("the specialist's idle applies to the revived session, as a fill applies it", async () => {
-    deadIn(T, SHARED, SHARED)
-    const { out } = await revive(T, 'resume')
-    expect(registry.get(out.result.sessionId)).toMatchObject({ ephemeral: true, idleTtlMs: 90 * 60_000 })
   })
 
   test('a dead record in an old thread its specialist has left does not claim the name', async () => {

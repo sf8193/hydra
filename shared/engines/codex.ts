@@ -5,6 +5,7 @@ export const codex: EngineProfile = {
   label: 'Codex', limitsAccess: false, forkable: false, enforcesReadOnly: false, takesTemplates: true,
   defaultModel: 'own', recordsClaudeSessionId: false, dropsNotificationsAtStart: false, reportsTurnEnd: false, judgesOwnDeath: true,
   hasHourPromptCache: false, losesFirstTurnToExpiredLogin: false, waitsOutLongTools: false, distrustsMidTurnChannel: false,
+  program: { bin: 'codex', install: 'npm install -g @openai/codex' },
   aliases: {
     'astra': 'gpt-6-astra',
     'sol': 'gpt-6.1-sol',

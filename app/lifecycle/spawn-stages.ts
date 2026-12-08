@@ -26,7 +26,7 @@ import { isRestricted, isRestrictedPolicy } from '../../shared/policy-record.js'
 import { engineLimitsAccess, engineProfile } from '../../shared/engines/index.js'
 import type { EngineAdapter, LaunchResult, ProviderId, ResumeContinuation } from '../../engines/engine-adapter.js'
 import { resumeHomeOwner } from '../../engines/codex-engine-adapter.js'
-import { buildForkPrompt, buildHandoffPrompt, buildResurrectPrompt, buildSpawnPrompt, buildResumedNotice } from '../../shared/prompts/session.js'
+import { buildForkPrompt, buildHandoffPrompt, buildResurrectPrompt, buildSpawnPrompt, buildResumedNotice, withDoneNotice } from '../../shared/prompts/session.js'
 import { hydraPrompt } from '../../shared/prompts/request.js'
 import { emojiOf, emojiOfName, refreshSessionVisual } from '../../sessions/anchor-state.js'
 import { createWorktree } from '../../infra/worktree-manager.js'
@@ -566,7 +566,7 @@ export function buildInitialPrompt(params: {
   if (opts?.promptPrefix) {
     prompt = `${opts.promptPrefix}\n\n${prompt}`
   }
-  return { prompt: hydraPrompt(prompt), armFirstReply }
+  return { prompt: hydraPrompt(withDoneNotice(prompt, opts?.ephemeral)), armFirstReply }
 }
 
 /** Stage 5 of doSpawnSession: verify a restricted or write-confined launch from its debug log before routing messages to it. */

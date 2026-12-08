@@ -229,7 +229,7 @@ describe('recipes', () => {
     expect(name).toBe('req_c0req-1700000000-0001')
     expect(spawns[0][0]).toBe('handle this request')
     expect(spawns[0][1]).toBe('chan-req') // its own thread in the specialist's channel, never the shared thread
-    expect(registry.get((a as any).sessionId)).toMatchObject({ ephemeral: true, idleTtlMs: 86_400_000 })
+    expect(spawns[0][3]).toMatchObject({ ephemeral: true, idleTtlMs: 86_400_000 })   // asked for as ephemeral, which is what tells the session it may post [done]
     const b = await deliverToTarget(t, 'second', opts)
     expect(b).toMatchObject({ ok: true, revived: false, sessionId: (a as any).sessionId })
     expect(spawns).toHaveLength(1)
@@ -264,7 +264,7 @@ describe('a conversation session\'s thread', () => {
     const r = await deliverToTarget({ perConversation: 'hid', conversation: 'slack:C0T:1.000001' }, 'x', opts)
     expect(r).toMatchObject({ ok: true, sessionName: 'hid_c0t-1-000001' })
     expect(spawns[0][1]).toBe('123456')
-    expect(registry.get((r as any).sessionId)).toMatchObject({ ephemeral: true, idleTtlMs: 90 * 60_000 })
+    expect(spawns[0][3]).toMatchObject({ ephemeral: true, idleTtlMs: 90 * 60_000 })
   })
 })
 

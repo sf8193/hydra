@@ -10,6 +10,8 @@ import type { SessionEnd } from '../parent-notice.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { engineProfile } from '../../shared/engines/index.js'
 import type { ProviderId } from '../../engines/engine-adapter.js'
+import { engineProgramRefusal } from '../../engines/engine-program.js'
+import { PolicyRefusal } from '../../shared/launch-policy.js'
 import { readHandoffTemplate } from '../handoff-templates.js'
 import { carryOver, predecessorOf, READ_ONLY_DISALLOWED_TOOLS } from './channel.js'
 import { sessionDir } from './hooks.js'
@@ -84,6 +86,9 @@ export async function handOff(info: SessionInfo, artifact: string): Promise<Spaw
     // A second handoff of the same session waited behind the first, which has since replaced it.
     if (registry.get(info.sessionId) !== info) throw new Error(`${info.tmuxName} is already handing off (or gone)`)
     const opts = handoffSpawnOpts(info, artifact)
+    // Before the old session ends: a successor that cannot start would leave the thread with nothing.
+    const missingProgram = engineProgramRefusal(opts.engine, opts.model)
+    if (missingProgram) throw new PolicyRefusal(missingProgram)
     await handoffIO.killSession(info, 'handed off', { skipWorktreeDestroy: true, keepWatches: true, ended: 'handed off' })
     const r = await restoreIfNotStarted(info, () => handoffIO.doSpawnSession(info.topic, undefined, undefined, opts), 'handoff')
     repointChildren(info, r.sessionId)  // its children now answer to the successor
