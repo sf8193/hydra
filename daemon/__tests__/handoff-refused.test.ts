@@ -34,3 +34,14 @@ test("an ephemeral session's handoff successor is ephemeral too, with its idle l
   thread.info.ephemeral = false
   expect(handoffSpawnOpts(thread.info, letter).ephemeral).toBeUndefined()
 })
+
+test('a PolicyRefusal after the kill is not "nothing was ended": that report is only for a handoff stopped before it', async () => {
+  const { reportHandoffFailure, HandoffNotStarted } = await import('../../app/session-lifecycle.js')
+  const { PolicyRefusal } = await import('../../shared/launch-policy.js')
+  await reportHandoffFailure(thread.info, letter, new PolicyRefusal('launch policy refused the successor'))
+  expect(thread.sent.at(-1)).toContain('failed: launch policy refused the successor')
+  expect(thread.sent.at(-1)).toContain('respawn')
+  expect(thread.sent.at(-1)).not.toContain('nothing was ended')
+  await reportHandoffFailure(thread.info, letter, new HandoffNotStarted('sol needs `codex`'))
+  expect(thread.sent.at(-1)).toContain('nothing was ended')
+})

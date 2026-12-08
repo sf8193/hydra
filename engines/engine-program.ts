@@ -13,7 +13,11 @@ export function engineCommand(engine: EngineName | undefined): string | undefine
 /** The PATH a new pane gets: the tmux server's own, frozen when it first started (a pane does not take the daemon's). Undefined when no server answers. Injectable for tests. */
 export const paneEnv = {
   path: (): string | undefined => {
-    try { return tmuxSync(['show-environment', '-g', 'PATH'], { ignoreHold: true }).trim().replace(/^PATH=/, '') || undefined } catch { return undefined }
+    // `PATH=/a:/b`, or `-PATH` when the server has none set (no directory is named by it). A short timeout: this runs on the way to a refusal, never on a launch that already has its program.
+    try {
+      const line = tmuxSync(['show-environment', '-g', 'PATH'], { ignoreHold: true, timeout: 1500 }).trim()
+      return line.startsWith('PATH=') ? line.slice('PATH='.length) || undefined : undefined
+    } catch { return undefined }
   },
 }
 
@@ -33,9 +37,12 @@ export function engineProgramRefusal(engine: EngineName | undefined, model?: str
   const set = envVar && process.env[envVar]
   // A name with a slash that is not absolute means another file from the session's directory than from here; a bare name is looked up on PATH, as the shell will.
   if (set && set.includes('/') && !set.startsWith('/')) return `${envVar}=${set} must be an absolute path to \`${bin}\`, or a name on the PATH. Fix it, or pick another model.`
-  const paths = [process.env.PATH, ...(runsIn === 'pane' ? [paneEnv.path()] : [])].filter(Boolean).join(':')
-  // An explicit PATH: Bun.which would otherwise read the one the daemon started with, not the one it has now.
-  if (Bun.which(command, { PATH: paths })) return undefined
+  // An explicit PATH: Bun.which would otherwise read the one the daemon started with, not the one it has now. The daemon's first; tmux is asked only on a miss.
+  if (Bun.which(command, { PATH: process.env.PATH ?? '' })) return undefined
+  if (runsIn === 'pane') {
+    const pane = paneEnv.path()
+    if (pane && Bun.which(command, { PATH: pane })) return undefined
+  }
   if (set) return `${envVar}=${set} is not an executable file. Fix it, or pick another model.`
   const path = runsIn === 'pane' ? "the daemon's or tmux's PATH" : "the daemon's PATH"
   const where = envVar ? `on ${path} or at ${envVar}` : `on ${path}`

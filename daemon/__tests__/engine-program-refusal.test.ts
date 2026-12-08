@@ -130,3 +130,22 @@ test('the handoff command refuses a model whose program is missing before the se
   expect(asked).toEqual([])
   expect(sent.join('\n')).toContain('needs `codex`')
 })
+
+test('tmux is asked only when the daemon\'s PATH misses, and `-PATH` (none set) is no directory', async () => {
+  const tmux = await import('../../infra/tmux.js')
+  spies.forEach(s => s.mockRestore()); spies.length = 0   // the real paneEnv.path, over a stubbed tmuxSync
+  let asked = 0, answer = '-PATH'
+  spies.push(spyOn(tmux, 'tmuxSync').mockImplementation((() => { asked++; return answer }) as any))
+  const dir = mkdtempSync(join(tmpdir(), 'engines-'))
+  expect(paneEnv.path()).toBeUndefined()   // `-PATH`: unset
+  answer = 'PATH=/a:/b\n'
+  expect(paneEnv.path()).toBe('/a:/b')
+  asked = 0
+  writeFileSync(join(dir, 'agy'), '#!/bin/sh\n'); chmodSync(join(dir, 'agy'), 0o755)
+  process.env.PATH = dir
+  expect(engineProgramRefusal('agy')).toBeUndefined()
+  expect(asked).toBe(0)   // found on the daemon's PATH: tmux is not asked
+  process.env.PATH = mkdtempSync(join(tmpdir(), 'no-engines-'))
+  expect(engineProgramRefusal('agy')).toContain('needs `agy`')
+  expect(asked).toBe(1)
+})

@@ -11,7 +11,6 @@ import { transport } from '../../sessions/bridge-transport.js'
 import { engineProfile } from '../../shared/engines/index.js'
 import type { ProviderId } from '../../engines/engine-adapter.js'
 import { engineProgramRefusal } from '../../engines/engine-program.js'
-import { PolicyRefusal } from '../../shared/launch-policy.js'
 import { readHandoffTemplate } from '../handoff-templates.js'
 import { carryOver, predecessorOf, READ_ONLY_DISALLOWED_TOOLS } from './channel.js'
 import { sessionDir } from './hooks.js'
@@ -90,7 +89,7 @@ export async function handOff(info: SessionInfo, artifact: string): Promise<Spaw
     const opts = handoffSpawnOpts(info, artifact)
     // Before the old session ends: a successor that cannot start would leave the thread with nothing.
     const missingProgram = engineProgramRefusal(opts.engine, opts.model)
-    if (missingProgram) throw new PolicyRefusal(missingProgram)
+    if (missingProgram) throw new HandoffNotStarted(missingProgram)
     await handoffIO.killSession(info, 'handed off', { skipWorktreeDestroy: true, keepWatches: true, ended: 'handed off' })
     const r = await restoreIfNotStarted(info, () => handoffIO.doSpawnSession(info.topic, undefined, undefined, opts), 'handoff')
     repointChildren(info, r.sessionId)  // its children now answer to the successor
@@ -98,13 +97,16 @@ export async function handOff(info: SessionInfo, artifact: string): Promise<Spaw
   })
 }
 
+/** The handoff was refused before anything was ended: the session is alive. Thrown only by handOff's check, ahead of the kill; a failure after it is never this. */
+export class HandoffNotStarted extends Error {}
+
 /**
- * What a handoff that failed after the session was told it was handing off says, to the thread and the session. Refused (the successor's program is
+ * What a handoff that failed after the session was told it was handing off says, to the thread and the session. Not started (the successor's program is
  * missing): nothing was ended, the session is alive and is told to carry on, and the model that cannot start is forgotten. Any other failure
  * left the session ended or broken: the thread is told how to recover from the letter.
  */
 export function reportHandoffFailure(info: SessionInfo, letter: string, err: unknown): Promise<unknown> {
-  if (!(err instanceof PolicyRefusal)) {
+  if (!(err instanceof HandoffNotStarted)) {
     return safeSend(info.threadId, `⚠️ handoff from \`${info.tmuxName}\` failed: ${err instanceof Error ? err.message : err}\nRecover: type \`respawn\`, then tell it to read \`${letter}\` and continue from its Next action.`)
   }
   info.handoffSelection = undefined
