@@ -30,7 +30,7 @@ import { deliverToTarget, deliverVia, sessionByName, toSession, toThread, type D
 import { readTarget, spelled } from '../shared/target-kind.js'
 import { deliverWord, EX_TEMPFAIL } from '../shared/exit-codes.js'
 import { parseCLIRequest, type CLIConversationPost, type CLIRequest, type CLIRequestFor, type CLIResponse } from '../shared/cli-protocol.js'
-import { gateway } from '../infra/config.js'
+import { sessionUrl } from '../sessions/anchor-state.js'
 import { operatorIds } from '../sessions/access.js'
 import { on } from '../infra/event-bus.js'
 import { getCpuVitals } from '../sessions/cpu-watch.js'
@@ -170,7 +170,7 @@ function handleList(req: CLIRequestFor<'list'>): CLIResponse {
     sessionId: s.sessionId,
     threadId: s.threadId,
     description: s.description ?? (s.topic ? fallbackDescription(s.topic) : ''),
-    url: (s.lastReplyId ? gateway.getMessageUrl(s.threadId, s.lastReplyId) : '') || s.threadUrl || '',
+    url: sessionUrl(s),
     context: formatContextPercent(s.adapter, s),
     running_for: formatDuration(Date.now() - s.createdAt),
     status: transport.has(s.sessionId) ? 'connected' : 'disconnected',

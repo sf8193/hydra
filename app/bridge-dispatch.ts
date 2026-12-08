@@ -31,7 +31,7 @@ import { fileRefusal } from '../config/write-confinement.js'
 import { bindConversation, unbindConversation, formatConversationsFor, replyInConversation, editInConversation, deleteInConversation, fetchInConversation, ownConversationRefusal, type OwnUse } from '../connectors/slack/runtime.js'
 import { reactOrUnreact } from './react-message.js'
 import { parseArchiveUrl, conversationId, TOP_LEVEL } from '../shared/slack-conversation.js'
-import { refreshSessionVisual, emojiOfName } from '../sessions/anchor-state.js'
+import { refreshSessionVisual, emojiOfName, sessionUrl } from '../sessions/anchor-state.js'
 import { refreshDashboard } from './dashboard.js'
 import { extractArtifactLinks, mergeArtifacts, sanitizeArtifacts, cachePrTitle } from '../infra/artifacts.js'
 import { SEND_TYPES, type SendType } from '../shared/tool-definitions.js'
@@ -580,8 +580,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
             name: s.tmuxName,
             description: desc,
             thread_id: s.threadId,
-            // Link to the session's latest reply (like dashboard.ts / cli-handler.ts), falling back to the thread anchor.
-            url: (s.lastReplyId ? gateway.getMessageUrl(s.threadId, s.lastReplyId) : '') || s.threadUrl || '',
+            url: sessionUrl(s),
             context: formatContextPercent(s.adapter, s),
             messages: s.messageCount ?? 0, message_counts: countsOf(s),
             running_for: formatDuration(Date.now() - s.createdAt),

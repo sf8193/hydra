@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { homeStatus, homeStatusAccessory, parseHomeStatusClick, markUserMessaged, markYourTurn, type HomeStatus, type HomeStatusInputs } from '../../infra/home-status.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
+import { gateway } from '../../infra/config.js'
+import { sessionUrl } from '../../sessions/anchor-state.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../../shared/constants.js'
 
 const idle: HomeStatusInputs = { connected: true, live: 'idle', working: false, stuck: null }
@@ -103,7 +105,7 @@ describe('homeStatusAccessory', () => {
 })
 
 describe('Home tab change detection', () => {
-  const row = (sessionId: string, status: HomeStatus | null, actionable = false, oauthUrl: string | null = null, buttonUrl = oauthUrl ?? '') => ({ sessionId, status, actionable, oauthUrl, buttonUrl }) as Parameters<NonNullable<typeof dashboardTest>['statusKey']>[0][number]
+  const row = (sessionId: string, status: HomeStatus | null, actionable = false, oauthUrl: string | null = null, url = '') => ({ sessionId, status, actionable, oauthUrl, url }) as Parameters<NonNullable<typeof dashboardTest>['statusKey']>[0][number]
 
   test('a status change on any shown row changes the key, and row order does not', () => {
     const { statusKey } = dashboardTest!
@@ -120,10 +122,63 @@ describe('Home tab change detection', () => {
     expect(statusKey([row('a', 'login_required', false, 'https://claude.com/oauth2')])).not.toBe(statusKey([row('a', 'login_required', false, 'https://claude.com/oauth')]))
   })
 
-  test('a new reply moving a row\'s app link does not change the key, login rows included', () => {
+  test('a new reply moving a row\'s link does not change the key, login rows included', () => {
     const { statusKey } = dashboardTest!
-    expect(statusKey([row('a', 'working', false, null, 'slack://reply-2')])).toBe(statusKey([row('a', 'working', false, null, 'slack://reply-1')]))
-    expect(statusKey([row('a', 'login_required', false, null, 'slack://reply-2')])).toBe(statusKey([row('a', 'login_required', false, null, 'slack://reply-1')]))
+    expect(statusKey([row('a', 'working', false, null, 'https://acme.slack.com/archives/D1/p2?thread_ts=1&cid=D1')])).toBe(statusKey([row('a', 'working', false, null, 'https://acme.slack.com/archives/D1/p1?thread_ts=1&cid=D1')]))
+    expect(statusKey([row('a', 'login_required', false, null, 'https://acme.slack.com/archives/D1/p2?thread_ts=1&cid=D1')])).toBe(statusKey([row('a', 'login_required', false, null, 'https://acme.slack.com/archives/D1/p1?thread_ts=1&cid=D1')]))
+  })
+})
+
+describe('Home tab link consolidation', () => {
+  type Row = Parameters<NonNullable<typeof dashboardTest>['buildHomeBlocks']>[0][number]
+  const makeRow = (over: Partial<Row>): Row => ({
+    name: 'bison',
+    sessionId: 's1',
+    emoji: '🦬',
+    desc: 'consolidate home links',
+    age: '5m',
+    status: 'your_turn',
+    actionable: false,
+    url: 'https://acme.slack.com/archives/D1/p1786503000000100?thread_ts=1786502966.648539&cid=D1',
+    oauthUrl: null,
+    watches: [],
+    contextLinks: [],
+    artifacts: [],
+    sessionType: 'thread_owner',
+    ...over,
+  })
+
+  test('session link and status button share the same message URL', () => {
+    const row = makeRow({ status: 'your_turn' })
+    const blocks = dashboardTest!.buildHomeBlocks([row])
+    const section = blocks.find(b => b.type === 'section') as { type: 'section'; text: { text: string }; accessory?: { url?: string } }
+    expect(section.text.text).toContain(`<${row.url}|${row.name}>`)
+    expect(section.accessory?.url).toBe(row.url)
+  })
+
+  test('login_required with an OAuth URL overrides only the button URL', () => {
+    const row = makeRow({ status: 'login_required', actionable: false, oauthUrl: 'https://claude.com/oauth' })
+    const blocks = dashboardTest!.buildHomeBlocks([row])
+    const section = blocks.find(b => b.type === 'section') as { type: 'section'; text: { text: string }; accessory?: { url?: string } }
+    expect(section.text.text).toContain(`<${row.url}|${row.name}>`)
+    expect(section.accessory?.url).toBe('https://claude.com/oauth')
+  })
+})
+
+describe('sessionUrl', () => {
+  const withMessageUrl = (fn: typeof gateway.getMessageUrl, run: () => void) => {
+    const orig = gateway.getMessageUrl
+    gateway.getMessageUrl = fn
+    try { run() } finally { gateway.getMessageUrl = orig }
+  }
+
+  test('uses the latest reply URL when available, falling back to threadUrl or empty string', () => {
+    withMessageUrl((threadId, ts) => (ts === 'm1' ? `https://chat/${threadId}/${ts}` : ''), () => {
+      expect(sessionUrl({ threadId: 't1', lastReplyId: 'm1', threadUrl: 'https://chat/t1' })).toBe('https://chat/t1/m1')
+      expect(sessionUrl({ threadId: 't1', lastReplyId: 'm2', threadUrl: 'https://chat/t1' })).toBe('https://chat/t1')
+      expect(sessionUrl({ threadId: 't1', threadUrl: 'https://chat/t1' })).toBe('https://chat/t1')
+      expect(sessionUrl({ threadId: 't1' })).toBe('')
+    })
   })
 })
 

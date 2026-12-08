@@ -276,7 +276,7 @@
       "id": "sessions_anchor-state",
       "label": "sessions/anchor-state.ts",
       "tier": 2,
-      "desc": "Thread anchor message visual state machine"
+      "desc": "Thread anchor visual state and session links"
     },
     {
       "id": "sessions_access",
@@ -832,7 +832,7 @@
     ],
     [
       "app_cli-handler",
-      "infra_config"
+      "sessions_anchor-state"
     ],
     [
       "app_cli-handler",

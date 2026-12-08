@@ -127,7 +127,6 @@ export class SlackGateway implements ChatGateway {
   private app: App | null = null
   private _botId: string | null = null
   private _botUserId: string | null = null
-  private _teamId: string | null = null
   private _teamDomain: string | null = null
   private messageHandler: ((msg: InboundMessage) => Promise<void>) | null = null
   private threadDeleteHandler: ((threadId: string) => void) | null = null
@@ -346,12 +345,11 @@ export class SlackGateway implements ChatGateway {
       const who = parseAuth(auth)
       this._botId = who.botId ?? null
       this._botUserId = who.userId ?? null
-      this._teamId = auth.team_id ?? null
       const url = who.url
       if (url) {
         try { this._teamDomain = new URL(url).hostname.split('.')[0] } catch {}
       }
-      process.stderr.write(`slack gateway: connected as ${auth.user} (bot_id: ${this._botId}, team: ${this._teamId}, domain: ${this._teamDomain})\n`)
+      process.stderr.write(`slack gateway: connected as ${auth.user} (bot_id: ${this._botId}, team: ${auth.team_id ?? null}, domain: ${this._teamDomain})\n`)
     } catch (err) {
       process.stderr.write(`slack gateway: auth.test failed: ${err}\n`)
     }
@@ -738,12 +736,6 @@ export class SlackGateway implements ChatGateway {
     const anchor = this.getThreadAnchor(threadId)
     if (!anchor) return ''
     return this.buildMessageUrl(anchor.channelId, messageTs, anchor.messageId)
-  }
-
-  getMessageAppLink(threadId: string, messageTs: string): string {
-    const anchor = this.getThreadAnchor(threadId)
-    if (!anchor || !this._teamId) return ''
-    return `slack://channel?team=${this._teamId}&id=${anchor.channelId}&message=${messageTs}&thread_ts=${anchor.messageId}`
   }
 
   // Uses Slack's `latest_reply` — may diverge from routed messages in multi-user threads

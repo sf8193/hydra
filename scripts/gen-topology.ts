@@ -63,7 +63,7 @@ const NODES: Record<string, string> = {
   'app/lifecycle/hooks.ts':          'on-kill and pre-handoff user hooks',
   'app/lifecycle/channel.ts':        'Channel resolution, backfill, carryOver, trust pre-approval',
   'app/recovery.ts':                 'Post-reboot/crash recovery: recoverOne cascade, work-key dedup, autoRecoverAfterBoot',
-  'sessions/anchor-state.ts':        'Thread anchor message visual state machine',
+  'sessions/anchor-state.ts':        'Thread anchor visual state and session links',
   'app/router.ts':                   'Inbound routing, command interception, COMMAND_PREFIXES',
   'sessions/access.ts':              'Access control, allowlists, maxChunkLimit',
   'app/templates.ts':                'Spawn templates (review:, fix:, design:)',
