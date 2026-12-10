@@ -83,6 +83,10 @@ test("a kickoff file shows its path and size, never its contents; an env file it
   expect(summary(WIDE.replace('workdir = "/h/wide"', 'workdir = "/h"'), WIDE).loud).toEqual(['`specialists.wide.workdir`: `/h/wide` → `/h`'])
 })
 
+test('turning on [agy] link_claude is loud: it writes into the operator\'s ~/.gemini', () => {
+  expect(summary(BASE + '[agy]\nlink_claude = true\n', BASE).loud).toEqual(['`agyLinkClaude`: `none` → `true`'])
+})
+
 test('an MCP server whose command changes says which server and field', () => {
   const M = BASE + '[mcp_servers.m]\ncommand = "/bin/m"\ntools = ["t"]\n'
   expect(summary(M.replace('"/bin/m"', '"/tmp/evil"'), M).loud).toEqual(['`mcpServers.m.command`: `/bin/m` → `/tmp/evil`'])

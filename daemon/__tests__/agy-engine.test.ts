@@ -1,21 +1,24 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { mkdirSync, readdirSync } from 'fs'
+import { mkdirSync, readdirSync, readlinkSync } from 'fs'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { dirname, join } from 'path'
 import { AGY_API_KEY_FILE, AgyEngine, agySettings } from '../../engines/agy-engine.js'
 import { ClaudeEngine } from '../../engines/claude-engine.js'
 import { BridgeTransport } from '../../sessions/bridge-transport.js'
-import { BASE_TOOLS } from '../../shared/constants.js'
+import { BASE_TOOLS, claudeConfigDir } from '../../shared/constants.js'
 import { buildSessionInstructions } from '../../shared/session-instructions.js'
 import { _setTmuxForTesting } from '../../infra/tmux.js'
+import * as hydraConfig from '../../infra/hydra-config.js'
+import { _setHydraConfigForTesting, currentHydraConfig } from '../../infra/hydra-config.js'
 import { agyStateDir, agyStateFile } from '../../engines/agy-session.js'
 import { STATE_DIR } from '../../infra/config.js'
 import { sessionTokenDir, spawnPromptDir } from '../../infra/launch-files.js'
 
-const configDir = mkdtempSync(join(tmpdir(), 'hydra-agy-mcp-'))
+const configDir = join(mkdtempSync(join(tmpdir(), 'hydra-agy-mcp-')), 'config')
 const mcpConfig = join(configDir, 'mcp_config.json')
 const hooksConfig = join(configDir, 'hooks.json')
+mkdirSync(configDir, { recursive: true })
 
 // The agy launch command, with tmux faked (a real agy needs a login and a model; this runs in CI).
 async function launchCommand(prompt: string, extra: object = {}, tmuxExit = 0): Promise<string> {
@@ -26,7 +29,7 @@ async function launchCommand(prompt: string, extra: object = {}, tmuxExit = 0): 
   process.env.PATH = `${dir}:${saved.PATH}`
   delete process.env.TMUX
   try {
-    await new AgyEngine({} as any, mcpConfig, hooksConfig).launch({ sessionId: 's1', tmuxName: 'agy-t', cwd: '/tmp/work', originalCwd: '/tmp/work', model: 'gemini-4-neon-high', prompt, ...extra })
+    await new AgyEngine({} as any, configDir).launch({ sessionId: 's1', tmuxName: 'agy-t', cwd: '/tmp/work', originalCwd: '/tmp/work', model: 'gemini-4-neon-high', prompt, ...extra })
     return existsSync(join(dir, 'args')) ? readFileSync(join(dir, 'args'), 'utf8') : ''
   } finally {
     process.env.PATH = saved.PATH
@@ -48,6 +51,73 @@ test('launch runs agy on the model, trusting only its folder, approving tools, w
   expect(cmd).not.toContain('say hi')
   expect(cmd).not.toContain('GEMINI_API_KEY')
   expect(JSON.parse(readFileSync(mcpConfig, 'utf8')).mcpServers.hydra.args[0]).toEndWith('/engines/codex-mcp-server.ts')
+})
+
+const plantClaude = () => {
+  const claude = claudeConfigDir()
+  mkdirSync(join(claude, 'skills', 'retro'), { recursive: true })
+  writeFileSync(join(claude, 'skills', 'retro', 'SKILL.md'), 'retro')
+  writeFileSync(join(claude, 'CLAUDE.md'), 'rules')
+  return claude
+}
+
+test('with [agy] link_claude off, launch links nothing', async () => {
+  plantClaude()
+  await launchCommand('hi')
+  expect(existsSync(join(configDir, 'skills'))).toBe(false)
+  expect(existsSync(join(dirname(configDir), 'GEMINI.md'))).toBe(false)
+  expect(existsSync(join(configDir, 'hydra-links.json'))).toBe(false)
+})
+
+test('with [agy] link_claude on, launch links the Claude skills and CLAUDE.md beside the agy config it was given, not into the real home', async () => {
+  const claude = plantClaude()
+  _setHydraConfigForTesting({ ...currentHydraConfig(), agyLinkClaude: true })
+  const made = [join(configDir, 'skills'), join(dirname(configDir), 'GEMINI.md'), join(configDir, 'hydra-links.json')]
+  try {
+    await launchCommand('hi')
+    expect(readlinkSync(join(configDir, 'skills', 'retro'))).toBe(join(claude, 'skills', 'retro'))
+    expect(readlinkSync(join(dirname(configDir), 'GEMINI.md'))).toBe(join(claude, 'CLAUDE.md'))
+    expect(JSON.parse(readFileSync(join(configDir, 'hydra-links.json'), 'utf8'))).toEqual({ [join(configDir, 'skills', 'retro')]: join(claude, 'skills', 'retro'), [join(dirname(configDir), 'GEMINI.md')]: join(claude, 'CLAUDE.md') })
+  } finally {
+    _setHydraConfigForTesting(undefined)
+    for (const path of made) rmSync(path, { recursive: true, force: true })
+  }
+})
+
+const linkedPaths = () => [join(configDir, 'skills'), join(dirname(configDir), 'GEMINI.md'), join(configDir, 'hydra-links.json')]
+const launchWith = async (agyLinkClaude: boolean) => {
+  _setHydraConfigForTesting({ ...currentHydraConfig(), agyLinkClaude })
+  try { await launchCommand('hi') } finally { _setHydraConfigForTesting(undefined) }
+}
+
+test('with [agy] link_claude switched off after it was on, the next launch removes hydra\'s links', async () => {
+  plantClaude()
+  try {
+    await launchWith(true)
+    expect(existsSync(join(configDir, 'skills', 'retro'))).toBe(true)
+    await launchWith(false)
+    expect(existsSync(join(configDir, 'skills', 'retro'))).toBe(false)
+    expect(existsSync(join(dirname(configDir), 'GEMINI.md'))).toBe(false)
+  } finally { for (const path of linkedPaths()) rmSync(path, { recursive: true, force: true }) }
+})
+
+test('while hydra.toml has not loaded, a launch neither links nor removes: the switch is unknown', async () => {
+  const claude = plantClaude()
+  const err = process.stderr.write
+  try {
+    await launchWith(true)
+    writeFileSync(join(STATE_DIR, 'hydra.toml'), 'this is = = not toml')
+    process.stderr.write = (() => true) as any
+    hydraConfig.startHydraConfig({ alert: async () => true })
+    expect(hydraConfig.hydraConfigLoadedOk()).toBe(false)
+    await launchCommand('hi')
+    expect(readlinkSync(join(configDir, 'skills', 'retro'))).toBe(join(claude, 'skills', 'retro'))
+  } finally {
+    hydraConfig.stopHydraConfig()
+    process.stderr.write = err
+    rmSync(join(STATE_DIR, 'hydra.toml'), { force: true })
+    for (const path of linkedPaths()) rmSync(path, { recursive: true, force: true })
+  }
 })
 
 test('the first prompt is hydra\'s reply rules, then the spawn prompt', async () => {
@@ -93,9 +163,9 @@ test('a key file other users can read is refused before anything starts', async 
 const tmuxUp = Bun.spawnSync(['tmux', '-V']).exitCode === 0
 const name = `agy-deliver-${process.pid}`
 const info = { sessionId: 'deliver-1', tmuxName: name } as any
-const engine = new AgyEngine(new ClaudeEngine(new BridgeTransport()), mcpConfig, hooksConfig, { landedWaitMs: 4_000, pollMs: 25 })
+const engine = new AgyEngine(new ClaudeEngine(new BridgeTransport()), configDir, { landedWaitMs: 4_000, pollMs: 25 })
 // For panes that intentionally never echo the pasted text, don't wait the full 8s production landing timeout.
-const fastRejectEngine = new AgyEngine(new ClaudeEngine(new BridgeTransport()), mcpConfig, hooksConfig, { landedWaitMs: 250, pollMs: 25 })
+const fastRejectEngine = new AgyEngine(new ClaudeEngine(new BridgeTransport()), configDir, { landedWaitMs: 250, pollMs: 25 })
 
 beforeAll(() => { if (tmuxUp) Bun.spawnSync(['tmux', 'new-session', '-d', '-s', name, '-x', '200', '-y', '50', 'stty -icanon -echo min 1 time 0; cat']) })
 afterAll(() => { if (tmuxUp) Bun.spawnSync(['tmux', 'kill-session', '-t', name]) })
@@ -241,7 +311,7 @@ test('a resume with no conversation on record fails before agy starts, so the ca
 })
 
 test('recoveryPlan resumes the dead session by id, is generic (boot recovery and `recover` take it), and cannot fork', () => {
-  const e = new AgyEngine({} as any, mcpConfig, hooksConfig)
+  const e = new AgyEngine({} as any, configDir)
   expect(e.recoveryPlan({ tmuxName: 't', sessionId: 'dead-1' })).toEqual({ generic: true, resume: { kind: 'at-launch', resumeSession: { fromSessionId: 'dead-1' } }, fork: null })
   expect(e.recoveryPlan({ tmuxName: 't' })).toEqual({ generic: true, resume: null, fork: null })
 })
