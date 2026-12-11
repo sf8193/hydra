@@ -116,10 +116,12 @@ const sorted = (v: unknown): unknown =>
 
 const same = (a: unknown, b: unknown) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b))
 
+const filled = (v: unknown) => v !== undefined && !(v && typeof v === 'object' && Object.keys(v).length === 0)
+
 function forAgy(server: Record<string, unknown>): Record<string, unknown> | undefined {
   const { type = 'stdio', url, headers, command, args, env } = server
-  if (type === 'http' && typeof url === 'string' && url) return { url, ...(headers !== undefined && { headers }) }
-  if (type === 'stdio' && typeof command === 'string' && command) return { command, ...(args !== undefined && { args }), ...(env !== undefined && { env }) }
+  if (type === 'http' && typeof url === 'string' && url) return { url, ...(filled(headers) && { headers }) }
+  if (type === 'stdio' && typeof command === 'string' && command) return { command, ...(filled(args) && { args }), ...(filled(env) && { env }) }
   return undefined
 }
 

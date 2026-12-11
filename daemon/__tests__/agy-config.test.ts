@@ -561,3 +561,13 @@ test('a copy the operator deleted from agy\'s config comes back at the next laun
   expect(h.servers()).toEqual({ linear: { url: 'https://mcp.linear.app/mcp' } })
   expect(read(h.ledger)).toEqual({ linear: { url: 'https://mcp.linear.app/mcp' } })
 })
+
+test('a copy in the shape claude mcp add writes survives agy dropping its empty args, env and headers', () => {
+  const h = mcpHome({ demo: { type: 'stdio', command: 'npx', args: ['-y', 's'], env: {} }, bare: { type: 'stdio', command: 'tool', args: [], env: {} }, web: { type: 'http', url: 'https://w.example/mcp', headers: {} } })
+  h.copy()
+  writeFileSync(h.file, JSON.stringify({ mcpServers: { bare: { command: 'tool' }, demo: { args: ['-y', 's'], command: 'npx' }, web: { url: 'https://w.example/mcp' } } }))
+  expect(logged(() => h.copy())).toBe('')
+  expect(Object.keys(read(h.ledger)).sort()).toEqual(['bare', 'demo', 'web'])
+  h.copy(null)
+  expect(h.servers()).toEqual({})
+})
