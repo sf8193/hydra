@@ -19,10 +19,11 @@ import { CLAUDE_WORKING_SILENCE_S, type ClaudeEngine } from './claude-engine.js'
 import { FRESH_START_MS, SOCK_PATH, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR } from '../infra/config.js'
 import { removeSessionToken, removeSpawnPrompt, shq, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
 import { tmuxCreateSession, tmuxSync, tmuxWindowActivity } from '../infra/tmux.js'
-import { contextWindowOf, formatNotification } from '../shared/constants.js'
+import { currentHydraConfig, hydraConfigLoadedOk } from '../infra/hydra-config.js'
+import { claudeConfigDir, contextWindowOf, formatNotification } from '../shared/constants.js'
 import { buildSessionInstructions, initialToolsForBridgeEnv, parseChatPlatform } from '../shared/session-instructions.js'
 import { withRaisedFdLimit } from '../shared/spawn-env.js'
-import { AGY_HOOKS_CONFIG, AGY_MCP_CONFIG, registerHydraHooks, registerHydraTools } from './agy-config.js'
+import { AGY_CONFIG, hooksConfigIn, linkClaudeCustomizations, mcpConfigIn, registerHydraHooks, registerHydraTools } from './agy-config.js'
 import { agyContextTokens, agyState, agyStateDir, agyStateFile, agyTurn } from './agy-session.js'
 
 /** A Gemini API key, if the operator keeps one: agy then runs in its API-key mode, else on its own login. Only this file's path is on a command line. */
@@ -44,8 +45,7 @@ export class AgyEngine implements EngineAdapter {
   readonly channel = 'engine' as const
   constructor(
     private readonly claude: ClaudeEngine,
-    private readonly mcpConfig = AGY_MCP_CONFIG,
-    private readonly hooksConfig = AGY_HOOKS_CONFIG,
+    private readonly configDir = AGY_CONFIG,
     private readonly timing: { landedWaitMs?: number; pollMs?: number } = {},
   ) {}
 
@@ -62,8 +62,9 @@ export class AgyEngine implements EngineAdapter {
     // With no conversation on record agy would start a fresh one that the caller reports as resumed, so that fails the resume instead.
     const conversation = cont ? agyState(cont.fromSessionId)?.conversationId : undefined
     if (cont && !conversation) throw new Error(`agy session ${cont.fromSessionId} has no conversation to resume`)
-    registerHydraTools(this.mcpConfig)
-    registerHydraHooks(this.hooksConfig)
+    registerHydraTools(mcpConfigIn(this.configDir))
+    registerHydraHooks(hooksConfigIn(this.configDir))
+    if (hydraConfigLoadedOk()) linkClaudeCustomizations(this.configDir, currentHydraConfig().agyLinkClaude ? claudeConfigDir() : null)
     mkdirSync(agyStateDir(), { recursive: true, mode: 0o700 })
     rmSync(agyStateFile(sessionId), { force: true })   // a relaunch of this session id starts with no word from agy
     const apiKeyMode = existsSync(AGY_API_KEY_FILE)
