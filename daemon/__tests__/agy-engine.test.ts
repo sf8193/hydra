@@ -58,7 +58,13 @@ const plantClaude = () => {
   mkdirSync(join(claude, 'skills', 'retro'), { recursive: true })
   writeFileSync(join(claude, 'skills', 'retro', 'SKILL.md'), 'retro')
   writeFileSync(join(claude, 'CLAUDE.md'), 'rules')
+  writeFileSync(join(claude, '.claude.json'), JSON.stringify({ mcpServers: { linear: { type: 'http', url: 'https://mcp.linear.app/mcp' } } }))
   return claude
+}
+const dropCopies = () => {
+  const config = JSON.parse(readFileSync(mcpConfig, 'utf8'))
+  delete config.mcpServers.linear
+  writeFileSync(mcpConfig, JSON.stringify(config))
 }
 
 test('with [agy] link_claude off, launch links nothing', async () => {
@@ -67,24 +73,27 @@ test('with [agy] link_claude off, launch links nothing', async () => {
   expect(existsSync(join(configDir, 'skills'))).toBe(false)
   expect(existsSync(join(dirname(configDir), 'GEMINI.md'))).toBe(false)
   expect(existsSync(join(configDir, 'hydra-links.json'))).toBe(false)
+  expect(JSON.parse(readFileSync(mcpConfig, 'utf8')).mcpServers.linear).toBeUndefined()
 })
 
 test('with [agy] link_claude on, launch links the Claude skills and CLAUDE.md beside the agy config it was given, not into the real home', async () => {
   const claude = plantClaude()
   _setHydraConfigForTesting({ ...currentHydraConfig(), agyLinkClaude: true })
-  const made = [join(configDir, 'skills'), join(dirname(configDir), 'GEMINI.md'), join(configDir, 'hydra-links.json')]
+  const made = [join(configDir, 'skills'), join(dirname(configDir), 'GEMINI.md'), join(configDir, 'hydra-links.json'), join(configDir, 'hydra-mcp-servers.json')]
   try {
     await launchCommand('hi')
     expect(readlinkSync(join(configDir, 'skills', 'retro'))).toBe(join(claude, 'skills', 'retro'))
     expect(readlinkSync(join(dirname(configDir), 'GEMINI.md'))).toBe(join(claude, 'CLAUDE.md'))
     expect(JSON.parse(readFileSync(join(configDir, 'hydra-links.json'), 'utf8'))).toEqual({ [join(configDir, 'skills', 'retro')]: join(claude, 'skills', 'retro'), [join(dirname(configDir), 'GEMINI.md')]: join(claude, 'CLAUDE.md') })
+    expect(JSON.parse(readFileSync(mcpConfig, 'utf8')).mcpServers.linear).toEqual({ url: 'https://mcp.linear.app/mcp' })
   } finally {
     _setHydraConfigForTesting(undefined)
     for (const path of made) rmSync(path, { recursive: true, force: true })
+    dropCopies()
   }
 })
 
-const linkedPaths = () => [join(configDir, 'skills'), join(dirname(configDir), 'GEMINI.md'), join(configDir, 'hydra-links.json')]
+const linkedPaths = () => [join(configDir, 'skills'), join(dirname(configDir), 'GEMINI.md'), join(configDir, 'hydra-links.json'), join(configDir, 'hydra-mcp-servers.json')]
 const launchWith = async (agyLinkClaude: boolean) => {
   _setHydraConfigForTesting({ ...currentHydraConfig(), agyLinkClaude })
   try { await launchCommand('hi') } finally { _setHydraConfigForTesting(undefined) }
@@ -98,7 +107,8 @@ test('with [agy] link_claude switched off after it was on, the next launch remov
     await launchWith(false)
     expect(existsSync(join(configDir, 'skills', 'retro'))).toBe(false)
     expect(existsSync(join(dirname(configDir), 'GEMINI.md'))).toBe(false)
-  } finally { for (const path of linkedPaths()) rmSync(path, { recursive: true, force: true }) }
+    expect(JSON.parse(readFileSync(mcpConfig, 'utf8')).mcpServers.linear).toBeUndefined()
+  } finally { for (const path of linkedPaths()) rmSync(path, { recursive: true, force: true }); dropCopies() }
 })
 
 test('while hydra.toml has not loaded, a launch neither links nor removes: the switch is unknown', async () => {
@@ -117,6 +127,7 @@ test('while hydra.toml has not loaded, a launch neither links nor removes: the s
     process.stderr.write = err
     rmSync(join(STATE_DIR, 'hydra.toml'), { force: true })
     for (const path of linkedPaths()) rmSync(path, { recursive: true, force: true })
+    dropCopies()
   }
 })
 

@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test'
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
-import { claudeLinks, linkClaudeCustomizations, registerHydraHooks, registerHydraTools } from '../../engines/agy-config.js'
+import { claudeLinks, copyClaudeMcpServers, linkClaudeCustomizations, registerHydraHooks, registerHydraTools } from '../../engines/agy-config.js'
 
 const fresh = () => join(mkdtempSync(join(tmpdir(), 'agy-mcp-')), 'config', 'mcp_config.json')
 const read = (f: string) => JSON.parse(readFileSync(f, 'utf8'))
@@ -375,4 +375,120 @@ test('a file the operator put in place of hydra\'s link is never removed or repo
   h.link(moved)
   for (const name of ['retro', 'gone']) expect(readFileSync(join(h.skills, name), 'utf8')).toBe('mine')
   expect(readlinkSync(join(h.skills, 'fresh'))).toBe(join(moved, 'skills', 'fresh'))
+})
+
+const mcpHome = (claudeServers?: Record<string, unknown>, agyServers?: Record<string, unknown>) => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-claude-mcp-'))
+  const claude = join(root, 'claude'), config = join(root, 'gemini', 'config')
+  const file = join(config, 'mcp_config.json'), ledger = join(config, 'hydra-mcp-servers.json')
+  mkdirSync(claude, { recursive: true }); mkdirSync(config, { recursive: true })
+  const setClaude = (servers: Record<string, unknown>) => writeFileSync(join(claude, '.claude.json'), JSON.stringify({ numStartups: 3, mcpServers: servers }))
+  if (claudeServers) setClaude(claudeServers)
+  if (agyServers) writeFileSync(file, JSON.stringify({ mcpServers: agyServers }))
+  return { claude, config, file, ledger, setClaude, copy: (from: string | null = claude) => copyClaudeMcpServers(config, from), servers: () => read(file).mcpServers }
+}
+const LINEAR = { type: 'http', url: 'https://mcp.linear.app/mcp' }
+const HYDRA = { command: '/bin/bun', args: ['/x/codex-mcp-server.ts'] }
+
+test('each Claude user-scope server is copied into agy\'s MCP config in agy\'s shape and recorded; agy\'s own entries are kept', () => {
+  const h = mcpHome({
+    linear: LINEAR,
+    api: { type: 'http', url: 'https://api.example/mcp', headers: { 'X-Team': 'a' } },
+    fs: { type: 'stdio', command: 'npx', args: ['-y', 'fs'], env: { ROOT: '/w' } },
+    bare: { command: 'tool' },
+    legacy: { type: 'sse', url: 'https://old.example/sse' },
+  }, { hydra: HYDRA })
+  h.copy()
+  const want = {
+    linear: { url: 'https://mcp.linear.app/mcp' },
+    api: { url: 'https://api.example/mcp', headers: { 'X-Team': 'a' } },
+    fs: { command: 'npx', args: ['-y', 'fs'], env: { ROOT: '/w' } },
+    bare: { command: 'tool' },
+  }
+  expect(h.servers()).toEqual({ hydra: HYDRA, ...want })
+  expect(read(h.ledger)).toEqual(want)
+  for (const f of [h.file, h.ledger]) expect(statSync(f).mode & 0o077).toBe(0)
+})
+
+test('a server the operator already has under that name is left alone and not recorded', () => {
+  const h = mcpHome({ linear: LINEAR }, { linear: { url: 'https://mine.example/mcp' } })
+  h.copy()
+  expect(h.servers().linear).toEqual({ url: 'https://mine.example/mcp' })
+  expect(existsSync(h.ledger)).toBe(false)
+})
+
+test('an entry that is already exactly the copy is recorded as hydra\'s, so it follows Claude from then on', () => {
+  const h = mcpHome({ linear: LINEAR }, { linear: { url: 'https://mcp.linear.app/mcp' } })
+  h.copy()
+  expect(read(h.ledger)).toEqual({ linear: { url: 'https://mcp.linear.app/mcp' } })
+  h.setClaude({ linear: { type: 'http', url: 'https://mcp.linear.app/v2' } })
+  h.copy()
+  expect(h.servers().linear).toEqual({ url: 'https://mcp.linear.app/v2' })
+})
+
+test('hydra\'s copy follows Claude: changed, it is updated; dropped from Claude, it is removed', () => {
+  const h = mcpHome({ linear: LINEAR, notion: { type: 'http', url: 'https://mcp.notion.com/mcp' } })
+  h.copy()
+  h.setClaude({ linear: { type: 'http', url: 'https://mcp.linear.app/v2' } })
+  h.copy()
+  expect(h.servers()).toEqual({ linear: { url: 'https://mcp.linear.app/v2' } })
+  expect(read(h.ledger)).toEqual({ linear: { url: 'https://mcp.linear.app/v2' } })
+})
+
+test('a copy the operator changed in agy (agy mcp disable) becomes theirs: never overwritten or removed, and dropped from the ledger', () => {
+  const h = mcpHome({ linear: LINEAR })
+  h.copy()
+  writeFileSync(h.file, JSON.stringify({ mcpServers: { linear: { url: 'https://mcp.linear.app/mcp', disabled: true } } }))
+  h.setClaude({ linear: { type: 'http', url: 'https://mcp.linear.app/v2' } })
+  h.copy()
+  expect(h.servers().linear).toEqual({ url: 'https://mcp.linear.app/mcp', disabled: true })
+  expect(read(h.ledger)).toEqual({})
+  h.copy(null)
+  expect(h.servers().linear).toEqual({ url: 'https://mcp.linear.app/mcp', disabled: true })
+})
+
+test('switched off, hydra removes only the copies that are still its own', () => {
+  const h = mcpHome({ linear: LINEAR, notion: { type: 'http', url: 'https://mcp.notion.com/mcp' } }, { hydra: HYDRA })
+  h.copy()
+  const edited = { ...read(h.file) }
+  edited.mcpServers.notion = { url: 'https://mine.example/mcp' }
+  writeFileSync(h.file, JSON.stringify(edited))
+  h.copy(null)
+  expect(h.servers()).toEqual({ hydra: HYDRA, notion: { url: 'https://mine.example/mcp' } })
+  expect(read(h.ledger)).toEqual({})
+})
+
+test('switched off with no ledger, nothing is written', () => {
+  const h = mcpHome({ linear: LINEAR })
+  h.copy(null)
+  expect(existsSync(h.file)).toBe(false)
+  expect(existsSync(h.ledger)).toBe(false)
+})
+
+test('a second run with nothing changed writes and logs nothing', () => {
+  const h = mcpHome({ linear: LINEAR }, { hydra: HYDRA })
+  expect(logged(() => h.copy())).toContain('linear')
+  const before = [readFileSync(h.file, 'utf8'), readFileSync(h.ledger, 'utf8')]
+  expect(logged(() => h.copy())).toBe('')
+  expect([readFileSync(h.file, 'utf8'), readFileSync(h.ledger, 'utf8')]).toEqual(before)
+})
+
+test('a Claude config that is not JSON is logged and changes nothing, so hydra\'s copies are not removed', () => {
+  const h = mcpHome({ linear: LINEAR })
+  h.copy()
+  writeFileSync(join(h.claude, '.claude.json'), '{ no')
+  expect(logged(() => h.copy())).toContain('.claude.json')
+  expect(h.servers()).toEqual({ linear: { url: 'https://mcp.linear.app/mcp' } })
+})
+
+test('a ledger or an agy mcpServers that is not a map of servers is logged and nothing is written', () => {
+  const h = mcpHome({ linear: LINEAR }, { hydra: HYDRA })
+  writeFileSync(h.ledger, '["linear"]')
+  expect(logged(() => h.copy())).toContain('hydra-mcp-servers.json')
+  expect(h.servers()).toEqual({ hydra: HYDRA })
+  rmSync(h.ledger)
+  writeFileSync(h.file, JSON.stringify({ mcpServers: { hydra: 'x' } }))
+  expect(logged(() => h.copy())).toContain('mcp_config.json')
+  expect(read(h.file)).toEqual({ mcpServers: { hydra: 'x' } })
+  expect(existsSync(h.ledger)).toBe(false)
 })

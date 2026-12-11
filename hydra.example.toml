@@ -31,7 +31,7 @@ allow_destroy = false                 # true: `hydra kill <name or thread id> --
 # --- agy: what an agy launch may write. Read at each launch, so an edit applies at the next one. ---
 
 [agy]
-link_claude = false                   # true: each agy launch links your Claude skills and CLAUDE.md into ~/.gemini, where agy reads them, recording its links in ~/.gemini/config/hydra-links.json (default false: it links nothing, and removes the links in its ledger that are still its own, including identical ones you made that it recorded; see docs/agy.md)
+link_claude = false                   # true: each agy launch links your Claude skills and CLAUDE.md into ~/.gemini, where agy reads them, and copies your Claude MCP servers into ~/.gemini/config/mcp_config.json, recording what it made in ~/.gemini/config/hydra-links.json and hydra-mcp-servers.json (default false: it links and copies nothing, and removes the links and MCP servers in its ledgers that are still its own, including identical ones you made that it recorded; see docs/agy.md)
 
 # --- gateways: how you talk to hydra. Discord is a gateway only if it has a table here. Tokens stay in .env. ---
 # (Slack's gateway reads SLACK_BOT_TOKEN and SLACK_APP_TOKEN from .env and has no table.)
