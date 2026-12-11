@@ -116,7 +116,7 @@ const sorted = (v: unknown): unknown =>
 
 const same = (a: unknown, b: unknown) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b))
 
-const filled = (v: unknown) => v !== undefined && !(v && typeof v === 'object' && Object.keys(v).length === 0)
+const filled = (v: unknown) => v != null && !(typeof v === 'object' && Object.keys(v).length === 0)
 
 function forAgy(server: Record<string, unknown>): Record<string, unknown> | undefined {
   const { type = 'stdio', url, headers, command, args, env } = server

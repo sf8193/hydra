@@ -403,6 +403,8 @@ test('each Claude user-scope server is copied into agy\'s MCP config in agy\'s s
     nocommand: { type: 'stdio', args: ['x'] },
     emptycommand: { command: '' },
     badcommand: { command: 5 },
+    nulls: { type: 'stdio', command: 'n', args: null, env: null },
+    nullheaders: { type: 'http', url: 'https://n.example/mcp', headers: null },
   }, { hydra: HYDRA })
   h.copy()
   const want = {
@@ -410,6 +412,8 @@ test('each Claude user-scope server is copied into agy\'s MCP config in agy\'s s
     api: { url: 'https://api.example/mcp', headers: { 'X-Team': 'a' } },
     fs: { command: 'npx', args: ['-y', 'fs'], env: { ROOT: '/w' } },
     bare: { command: 'tool' },
+    nulls: { command: 'n' },
+    nullheaders: { url: 'https://n.example/mcp' },
   }
   expect(h.servers()).toEqual({ hydra: HYDRA, ...want })
   expect(read(h.ledger)).toEqual(want)
