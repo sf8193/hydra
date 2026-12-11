@@ -397,6 +397,12 @@ test('each Claude user-scope server is copied into agy\'s MCP config in agy\'s s
     fs: { type: 'stdio', command: 'npx', args: ['-y', 'fs'], env: { ROOT: '/w' } },
     bare: { command: 'tool' },
     legacy: { type: 'sse', url: 'https://old.example/sse' },
+    nourl: { type: 'http' },
+    badurl: { type: 'http', url: 5 },
+    emptyurl: { type: 'http', url: '' },
+    nocommand: { type: 'stdio', args: ['x'] },
+    emptycommand: { command: '' },
+    badcommand: { command: 5 },
   }, { hydra: HYDRA })
   h.copy()
   const want = {
@@ -491,4 +497,13 @@ test('a ledger or an agy mcpServers that is not a map of servers is logged and n
   expect(logged(() => h.copy())).toContain('mcp_config.json')
   expect(read(h.file)).toEqual({ mcpServers: { hydra: 'x' } })
   expect(existsSync(h.ledger)).toBe(false)
+})
+
+test('a missing Claude config is logged and changes nothing, so hydra\'s copies are not removed', () => {
+  const h = mcpHome({ linear: LINEAR })
+  h.copy()
+  rmSync(join(h.claude, '.claude.json'))
+  expect(logged(() => h.copy())).toContain('.claude.json')
+  expect(h.servers()).toEqual({ linear: { url: 'https://mcp.linear.app/mcp' } })
+  expect(read(h.ledger)).toEqual({ linear: { url: 'https://mcp.linear.app/mcp' } })
 })

@@ -115,13 +115,13 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 function forAgy(server: Record<string, unknown>): Record<string, unknown> | undefined {
   const { type = 'stdio', url, headers, command, args, env } = server
-  if (type === 'http') return { url, ...(headers !== undefined && { headers }) }
-  if (type === 'stdio') return { command, ...(args !== undefined && { args }), ...(env !== undefined && { env }) }
+  if (type === 'http' && typeof url === 'string' && url) return { url, ...(headers !== undefined && { headers }) }
+  if (type === 'stdio' && typeof command === 'string' && command) return { command, ...(args !== undefined && { args }), ...(env !== undefined && { env }) }
   return undefined
 }
 
 export function claudeMcpServers(file: string): Servers {
-  const servers = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { mcpServers?: unknown }).mcpServers ?? {} : {}
+  const servers = (JSON.parse(readFileSync(file, 'utf8')) as { mcpServers?: unknown }).mcpServers ?? {}
   if (!isServers(servers)) throw new Error(`${file}: mcpServers is not a map of server names to their settings`)
   const copies: Servers = {}
   for (const [name, server] of Object.entries(servers)) {
