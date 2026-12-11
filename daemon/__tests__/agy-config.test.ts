@@ -524,7 +524,7 @@ test('a launch with nothing to copy makes an mcp_config.json holding hydra\'s co
   for (const mode of [0o640, 0o604]) {
     chmodSync(h.file, mode)
     expect(logged(() => h.copy())).toContain('readable only by you')
-    expect(statSync(h.file).mode & 0o077).toBe(0)
+    expect(statSync(h.file).mode & 0o777).toBe(0o600)
   }
 })
 
@@ -542,4 +542,13 @@ test('a copy that passes to the operator is logged', () => {
   chmodSync(h.file, 0o644)
   expect(logged(() => h.copy())).toContain('left Claude\'s MCP server linear to you')
   expect(statSync(h.file).mode & 0o077).toBe(0)
+})
+
+test('with the switch on, mcp_config.json is made readable only by the operator even when Claude\'s config cannot be read', () => {
+  const h = mcpHome({ linear: LINEAR })
+  h.copy()
+  rmSync(join(h.claude, '.claude.json'))
+  chmodSync(h.file, 0o644)
+  logged(() => h.copy())
+  expect(statSync(h.file).mode & 0o777).toBe(0o600)
 })

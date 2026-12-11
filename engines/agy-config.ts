@@ -165,15 +165,17 @@ export function copyClaudeMcpServers(geminiConfig: string, claudeDir: string | n
         config.mcpServers = plan.servers
         return true
       })
-      const file = mcpConfigIn(geminiConfig)
-      if (source !== null && statSync(file).mode & 0o077) {
-        chmodSync(file, 0o600)
-        log(`made ${file} readable only by you: it holds copies of Claude's MCP servers`)
-      }
       if (same(made, next)) return false
       for (const name of Object.keys(made)) delete made[name]
       Object.assign(made, next)
       return true
     })
   } catch (err) { log(`could not copy Claude's MCP servers${source ? ` from ${source}` : ''}: ${err instanceof Error ? err.message : err}`) }
+  const file = mcpConfigIn(geminiConfig)
+  try {
+    if (source !== null && statSync(file).mode & 0o077) {
+      chmodSync(file, 0o600)
+      log(`made ${file} readable only by you: it holds copies of Claude's MCP servers`)
+    }
+  } catch (err) { log(`could not make ${file} readable only by you: ${err instanceof Error ? err.message : err}`) }
 }
