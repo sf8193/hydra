@@ -436,7 +436,7 @@ test('hydra\'s copy follows Claude: changed, it is updated; dropped from Claude,
   const h = mcpHome({ linear: LINEAR, notion: { type: 'http', url: 'https://mcp.notion.com/mcp' } })
   h.copy()
   h.setClaude({ linear: { type: 'http', url: 'https://mcp.linear.app/v2' } })
-  h.copy()
+  expect(logged(() => h.copy())).toBe("daemon: agy: copied Claude's MCP server linear\ndaemon: agy: removed its copy of Claude's MCP server notion\n")
   expect(h.servers()).toEqual({ linear: { url: 'https://mcp.linear.app/v2' } })
   expect(read(h.ledger)).toEqual({ linear: { url: 'https://mcp.linear.app/v2' } })
 })
@@ -506,4 +506,40 @@ test('a missing Claude config is logged and changes nothing, so hydra\'s copies 
   expect(logged(() => h.copy())).toContain('.claude.json')
   expect(h.servers()).toEqual({ linear: { url: 'https://mcp.linear.app/mcp' } })
   expect(read(h.ledger)).toEqual({ linear: { url: 'https://mcp.linear.app/mcp' } })
+})
+
+test('a copy agy rewrote with its keys sorted (agy mcp disable then enable) is still hydra\'s: it follows Claude and goes when switched off', () => {
+  const h = mcpHome({ api: { type: 'http', url: 'https://api.example/mcp', headers: { 'X-Team': 'a', Auth: 'b' } }, fs: { command: 'npx', args: ['fs'], env: { T: '1', A: '2' } } })
+  h.copy()
+  writeFileSync(h.file, JSON.stringify({ mcpServers: { api: { headers: { Auth: 'b', 'X-Team': 'a' }, url: 'https://api.example/mcp' }, fs: { args: ['fs'], command: 'npx', env: { A: '2', T: '1' } } } }))
+  expect(logged(() => h.copy())).toBe('')
+  expect(Object.keys(read(h.ledger))).toEqual(['api', 'fs'])
+  h.copy(null)
+  expect(h.servers()).toEqual({})
+})
+
+test('a launch with nothing to copy makes an mcp_config.json holding hydra\'s copies readable only by the operator again', () => {
+  const h = mcpHome({ linear: LINEAR })
+  h.copy()
+  for (const mode of [0o640, 0o604]) {
+    chmodSync(h.file, mode)
+    expect(logged(() => h.copy())).toContain('readable only by you')
+    expect(statSync(h.file).mode & 0o077).toBe(0)
+  }
+})
+
+test('switched off, the operator\'s own mcp_config.json keeps its mode', () => {
+  const h = mcpHome(undefined, { mine: { url: 'https://mine.example/mcp' } })
+  chmodSync(h.file, 0o644)
+  h.copy(null)
+  expect(statSync(h.file).mode & 0o777).toBe(0o644)
+})
+
+test('a copy that passes to the operator is logged', () => {
+  const h = mcpHome({ linear: LINEAR })
+  h.copy()
+  writeFileSync(h.file, JSON.stringify({ mcpServers: { linear: { url: 'https://mcp.linear.app/mcp', disabled: true } } }))
+  chmodSync(h.file, 0o644)
+  expect(logged(() => h.copy())).toContain('left Claude\'s MCP server linear to you')
+  expect(statSync(h.file).mode & 0o077).toBe(0)
 })
