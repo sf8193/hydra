@@ -552,3 +552,12 @@ test('with the switch on, mcp_config.json is made readable only by the operator 
   logged(() => h.copy())
   expect(statSync(h.file).mode & 0o777).toBe(0o600)
 })
+
+test('a copy the operator deleted from agy\'s config comes back at the next launch, like a deleted link', () => {
+  const h = mcpHome({ linear: LINEAR })
+  h.copy()
+  writeFileSync(h.file, JSON.stringify({ mcpServers: {} }))
+  h.copy()
+  expect(h.servers()).toEqual({ linear: { url: 'https://mcp.linear.app/mcp' } })
+  expect(read(h.ledger)).toEqual({ linear: { url: 'https://mcp.linear.app/mcp' } })
+})

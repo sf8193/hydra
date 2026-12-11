@@ -175,7 +175,7 @@ export function copyClaudeMcpServers(geminiConfig: string, claudeDir: string | n
   try {
     if (source !== null && statSync(file).mode & 0o077) {
       chmodSync(file, 0o600)
-      log(`made ${file} readable only by you: it holds copies of Claude's MCP servers`)
+      log(`made ${file} readable only by you`)
     }
   } catch (err) { log(`could not make ${file} readable only by you: ${err instanceof Error ? err.message : err}`) }
 }
