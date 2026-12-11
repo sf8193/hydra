@@ -53,8 +53,11 @@ export function registerHydraHooks(file = AGY_HOOKS_CONFIG): void {
 
 type Step = { path: string; target: string | null; replace: boolean; adopt?: false } | { path: string; target: string; replace: false; adopt: true }
 
-const isLedger = (v: unknown): v is Record<string, string> =>
-  !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(target => typeof target === 'string')
+const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+
+const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every(s => typeof s === 'string')
+
+const isStringMap = (v: unknown): v is Record<string, string> => isMap(v) && Object.values(v).every(s => typeof s === 'string')
 
 export function claudeLinks(geminiConfig: string, claudeDir: string | null, made: Record<string, string>): Step[] {
   const gemini = dirname(geminiConfig), agyRules = join(gemini, 'GEMINI.md')
@@ -86,7 +89,7 @@ export function linkClaudeCustomizations(geminiConfig: string, claudeDir: string
   try {
     const ledger = join(geminiConfig, 'hydra-links.json')
     update(ledger, made => {
-      if (!isLedger(made)) throw new Error(`${ledger} is not a map of link paths to their targets`)
+      if (!isStringMap(made)) throw new Error(`${ledger} is not a map of link paths to their targets`)
       const steps = claudeLinks(geminiConfig, claudeDir, made)
       for (const { path, target, replace, adopt } of steps) {
         try {
@@ -108,8 +111,9 @@ export function linkClaudeCustomizations(geminiConfig: string, claudeDir: string
 
 type Servers = Record<string, Record<string, unknown>>
 
-const isServers = (v: unknown): v is Servers =>
-  !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(entry => !!entry && typeof entry === 'object' && !Array.isArray(entry))
+const isServers = (v: unknown): v is Servers => isMap(v) && Object.values(v).every(isMap)
+
+const absentOr = (v: unknown, shape: (v: unknown) => boolean) => v == null || shape(v)
 
 const sorted = (v: unknown): unknown =>
   Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted((v as Record<string, unknown>)[k])])) : v
@@ -120,8 +124,8 @@ const filled = (v: unknown) => v != null && !(typeof v === 'object' && Object.ke
 
 function forAgy(server: Record<string, unknown>): Record<string, unknown> | undefined {
   const { type = 'stdio', url, headers, command, args, env } = server
-  if (type === 'http' && typeof url === 'string' && url) return { url, ...(filled(headers) && { headers }) }
-  if (type === 'stdio' && typeof command === 'string' && command) return { command, ...(filled(args) && { args }), ...(filled(env) && { env }) }
+  if (type === 'http' && typeof url === 'string' && url && absentOr(headers, isStringMap)) return { url, ...(filled(headers) && { headers }) }
+  if (type === 'stdio' && typeof command === 'string' && command && absentOr(args, isStrings) && absentOr(env, isStringMap)) return { command, ...(filled(args) && { args }), ...(filled(env) && { env }) }
   return undefined
 }
 
