@@ -405,6 +405,15 @@ test('each Claude user-scope server is copied into agy\'s MCP config in agy\'s s
     badcommand: { command: 5 },
     nulls: { type: 'stdio', command: 'n', args: null, env: null },
     nullheaders: { type: 'http', url: 'https://n.example/mcp', headers: null },
+    stringargs: { command: 'x', args: 'oops' },
+    objectargs: { command: 'x', args: { a: 1 } },
+    stringenv: { command: 'x', env: 'oops' },
+    arrayenv: { command: 'x', env: ['A=1'] },
+    stringheaders: { type: 'http', url: 'https://s.example/mcp', headers: 'oops' },
+    arrayheaders: { type: 'http', url: 'https://s.example/mcp', headers: ['X: 1'] },
+    numberargs: { command: 'x', args: [1] },
+    numberenv: { command: 'x', env: { A: 1 } },
+    numberheaders: { type: 'http', url: 'https://s.example/mcp', headers: { X: 1 } },
   }, { hydra: HYDRA })
   h.copy()
   const want = {
