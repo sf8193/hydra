@@ -1,9 +1,10 @@
 // What hydra keeps in agy's config files: the `hydra` MCP server (the tools reach agy through the stdio server Codex uses, engines/codex-mcp-server.ts) and the
 // `hydra` hooks (engines/agy-hook.ts: the conversation id, working or idle). agy reads both only from these files, so they are there for the operator's own agy
 // runs too (the hook then records nothing; `/mcp` lists `hydra` as failed, harmless). The entries point at the checkout that launched last: run one hydra daemon per user.
-// It also links the operator's Claude skills and CLAUDE.md where agy reads them, and keeps a ledger (hydra-links.json) of the links it made: only those it repoints or removes.
+// It also links the operator's Claude skills and CLAUDE.md where agy reads them, and copies their Claude MCP servers into mcp_config.json, keeping a ledger of each
+// (hydra-links.json, hydra-mcp-servers.json) of what it made: only those it changes or removes.
 
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
 import { dirname, join } from 'path'
 import { shq } from '../infra/launch-files.js'
@@ -23,7 +24,7 @@ function update(file: string, edit: (config: Record<string, unknown>) => boolean
   if (!edit(config)) return
   mkdirSync(dirname(file), { recursive: true })
   const temp = `${file}.${process.pid}.tmp`   // a reader never sees a half-written file
-  writeFileSync(temp, JSON.stringify(config, null, 2) + '\n')
+  writeFileSync(temp, JSON.stringify(config, null, 2) + '\n', { mode: 0o600 })
   renameSync(temp, file)
 }
 
@@ -103,4 +104,80 @@ export function linkClaudeCustomizations(geminiConfig: string, claudeDir: string
       return steps.length > 0
     })
   } catch (err) { fail("could not check its links to Claude's skills and CLAUDE.md", err) }
+}
+
+type Servers = Record<string, Record<string, unknown>>
+
+const isServers = (v: unknown): v is Servers =>
+  !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(entry => !!entry && typeof entry === 'object' && !Array.isArray(entry))
+
+const sorted = (v: unknown): unknown =>
+  Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted((v as Record<string, unknown>)[k])])) : v
+
+const same = (a: unknown, b: unknown) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b))
+
+const filled = (v: unknown) => v != null && !(typeof v === 'object' && Object.keys(v).length === 0)
+
+function forAgy(server: Record<string, unknown>): Record<string, unknown> | undefined {
+  const { type = 'stdio', url, headers, command, args, env } = server
+  if (type === 'http' && typeof url === 'string' && url) return { url, ...(filled(headers) && { headers }) }
+  if (type === 'stdio' && typeof command === 'string' && command) return { command, ...(filled(args) && { args }), ...(filled(env) && { env }) }
+  return undefined
+}
+
+export function claudeMcpServers(file: string): Servers {
+  const servers = (JSON.parse(readFileSync(file, 'utf8')) as { mcpServers?: unknown }).mcpServers ?? {}
+  if (!isServers(servers)) throw new Error(`${file}: mcpServers is not a map of server names to their settings`)
+  const copies: Servers = {}
+  for (const [name, server] of Object.entries(servers)) {
+    const copy = forAgy(server)
+    if (copy) copies[name] = copy
+  }
+  return copies
+}
+
+export function claudeMcpPlan(wanted: Servers, have: Servers, made: Servers): { servers: Servers; made: Servers } {
+  const servers = { ...have }, next: Servers = {}
+  for (const [name, entry] of Object.entries(wanted)) {
+    if (have[name] === undefined || same(have[name], made[name])) { servers[name] = entry; next[name] = entry }
+    else if (same(have[name], entry)) next[name] = entry
+  }
+  for (const name of Object.keys(made)) if (!(name in wanted) && same(have[name], made[name])) delete servers[name]
+  return { servers, made: next }
+}
+
+export function copyClaudeMcpServers(geminiConfig: string, claudeDir: string | null): void {
+  const log = (line: string) => process.stderr.write(`daemon: agy: ${line}\n`)
+  const source = claudeDir === null ? null : join(claudeDir, '.claude.json')
+  try {
+    const wanted = source === null ? {} : claudeMcpServers(source)
+    const ledger = join(geminiConfig, 'hydra-mcp-servers.json')
+    update(ledger, made => {
+      if (!isServers(made)) throw new Error(`${ledger} is not a map of server names to their settings`)
+      let next = made
+      update(mcpConfigIn(geminiConfig), config => {
+        if (config.mcpServers !== undefined && !isServers(config.mcpServers)) throw new Error(`${mcpConfigIn(geminiConfig)}: mcpServers is not a map of server names to their settings`)
+        const have = config.mcpServers ?? {}
+        const plan = claudeMcpPlan(wanted, have, made)
+        next = plan.made
+        for (const name of Object.keys(plan.servers)) if (!same(have[name], plan.servers[name])) log(`copied Claude's MCP server ${name}`)
+        for (const name of Object.keys(have)) if (!(name in plan.servers)) log(`removed its copy of Claude's MCP server ${name}`)
+        for (const name of Object.keys(made)) if (!(name in next) && name in plan.servers) log(`left Claude's MCP server ${name} to you: it was changed in agy`)
+        if (same(have, plan.servers)) return false
+        config.mcpServers = plan.servers
+        return true
+      })
+      if (same(made, next)) return false
+      for (const name of Object.keys(made)) delete made[name]
+      Object.assign(made, next)
+      return true
+    })
+  } catch (err) { log(`could not copy Claude's MCP servers${source ? ` from ${source}` : ''}: ${err instanceof Error ? err.message : err}`) }
+  const file = mcpConfigIn(geminiConfig)
+  try {
+    if (source !== null && statSync(file).mode & 0o077) {
+      chmodSync(file, 0o600)
+      log(`made ${file} readable only by you`)
+    }
+  } catch (err) { log(`could not make ${file} readable only by you: ${err instanceof Error ? err.message : err}`) }
 }

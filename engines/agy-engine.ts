@@ -23,7 +23,7 @@ import { currentHydraConfig, hydraConfigLoadedOk } from '../infra/hydra-config.j
 import { claudeConfigDir, contextWindowOf, formatNotification } from '../shared/constants.js'
 import { buildSessionInstructions, initialToolsForBridgeEnv, parseChatPlatform } from '../shared/session-instructions.js'
 import { withRaisedFdLimit } from '../shared/spawn-env.js'
-import { AGY_CONFIG, hooksConfigIn, linkClaudeCustomizations, mcpConfigIn, registerHydraHooks, registerHydraTools } from './agy-config.js'
+import { AGY_CONFIG, copyClaudeMcpServers, hooksConfigIn, linkClaudeCustomizations, mcpConfigIn, registerHydraHooks, registerHydraTools } from './agy-config.js'
 import { agyContextTokens, agyState, agyStateDir, agyStateFile, agyTurn } from './agy-session.js'
 
 /** A Gemini API key, if the operator keeps one: agy then runs in its API-key mode, else on its own login. Only this file's path is on a command line. */
@@ -64,7 +64,11 @@ export class AgyEngine implements EngineAdapter {
     if (cont && !conversation) throw new Error(`agy session ${cont.fromSessionId} has no conversation to resume`)
     registerHydraTools(mcpConfigIn(this.configDir))
     registerHydraHooks(hooksConfigIn(this.configDir))
-    if (hydraConfigLoadedOk()) linkClaudeCustomizations(this.configDir, currentHydraConfig().agyLinkClaude ? claudeConfigDir() : null)
+    if (hydraConfigLoadedOk()) {
+      const claude = currentHydraConfig().agyLinkClaude ? claudeConfigDir() : null
+      linkClaudeCustomizations(this.configDir, claude)
+      copyClaudeMcpServers(this.configDir, claude)
+    }
     mkdirSync(agyStateDir(), { recursive: true, mode: 0o700 })
     rmSync(agyStateFile(sessionId), { force: true })   // a relaunch of this session id starts with no word from agy
     const apiKeyMode = existsSync(AGY_API_KEY_FILE)
