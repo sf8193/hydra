@@ -1,6 +1,6 @@
 # Hydra
 
-Talk to many Claude Code (or Codex) sessions from Slack or Discord. Each session gets its own thread and its own tmux window, so you can read it in chat or attach to the terminal.
+Talk to many Claude Code/Codex/AGY sessions from Slack or Discord. Each session gets its own thread and its own tmux window, so you can read it in chat or attach to the terminal.
 
 **Example.** In your main thread: `spawn: fix the 5 easiest tech-debt tickets`. Hydra opens five threads (otter, pixel, maple...), each with its own worktree. Each reports back to the main thread when done. To see what one is really doing: `tmux attach -t <name>`.
 
