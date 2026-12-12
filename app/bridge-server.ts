@@ -8,7 +8,7 @@ import { executeTool } from './bridge-dispatch.js'
 import { BRIDGE_SHUTDOWN_GRACE_MS } from '../shared/constants.js'
 import { gatewayProfile } from '../shared/gateways/index.js'
 import { pendingPermissions } from './permission.js'
-import { discoverClaudeSessionId, killSession } from './session-lifecycle.js'
+import { discoverClaudeSessionId } from './session-lifecycle.js'
 import { notifyParentOfEnd } from './parent-notice.js'
 import { operatorIds } from '../sessions/access.js'
 import { dispatchReconnect, dispatchSessionReply, dispatchDisconnect } from '../sessions/protocol-registry.js'
@@ -25,7 +25,7 @@ import { clearInterceptsForSession } from './pane-probe.js'
 import { safeSend } from '../infra/util.js'
 import { tmuxSessionState, tmuxSync, TMUX_HOLD_MS } from '../infra/tmux.js'
 import { mainLaunchModel } from '../sessions/main.js'
-import { clearIdleLimit, resumeIdleLimit } from '../sessions/idle-limit.js'
+import { resumeIdleLimit } from '../sessions/idle-limit.js'
 import { createMainBridgeCycle, formatReconnectLine, mainCloseRecordsReason } from './main-bridge-cycle.js'
 import { emit } from '../infra/event-bus.js'
 import { bridgeLifePath, describeBridgeExit } from '../shared/bridge-life.js'
@@ -35,6 +35,7 @@ import { engineProfile } from '../shared/engines/index.js'
 import { parseBridgeToDaemonMessage } from '../shared/bridge-protocol.js'
 import { bridgeRegistrationPolicy, verifyBridgeRegistration } from '../sessions/cli-caller.js'
 import { dropsNotificationsNow, landsAsTurn } from './delivery-expectation.js'
+import { endOnDone } from './ephemeral-done.js'
 
 const DEATH_DETECT_DELAY_MS = 3_000
 const BRIDGE_LIFE_READ_DELAY_MS = BRIDGE_SHUTDOWN_GRACE_MS + 1_000
@@ -403,17 +404,8 @@ function handleBridgeMessage(conn: BridgeConn, raw: string): void {
             maybeNudgeMissingAdvance(conn.sessionId, replyText, args.chat_id as string)
 
             if (replyInfo?.ephemeral && /^\[done\]$/m.test(replyText)) {
-              process.stderr.write(`daemon: ephemeral session ${replyInfo.tmuxName} posted [done], killing\n`)
-              clearIdleLimit(conn.sessionId)
-              const sid = conn.sessionId
-              setTimeout(() => {
-                const current = registry.get(sid)
-                if (current) {
-                  void killSession(current, 'ephemeral [done]', { ended: 'finished' }).catch(err => {
-                    process.stderr.write(`daemon: ephemeral kill failed: ${err}\n`)
-                  })
-                }
-              }, 2000)
+              process.stderr.write(`daemon: ephemeral session ${replyInfo.tmuxName} posted [done]; it ends once its turn is over and every message written to it is read\n`)
+              endOnDone(conn.sessionId)
             }
           }
         } catch (err) {

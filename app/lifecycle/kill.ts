@@ -24,6 +24,19 @@ import { runKillHook } from './hooks.js'
 
 export const killsInProgress = new Set<string>()
 
+/**
+ * Resolves once the session's kill has finished (true), or false if it is still running after `capMs`. A session being killed
+ * still reads as connected until its engine stops, so a caller that must not hand it anything new waits here first.
+ */
+export async function untilKilled(sessionId: string, capMs = 30_000, pollMs = 100): Promise<boolean> {
+  const until = Date.now() + capMs
+  while (killsInProgress.has(sessionId)) {
+    if (Date.now() >= until) return false
+    await new Promise(r => setTimeout(r, pollMs))
+  }
+  return true
+}
+
 /** `deliberate`: the operator or a parent ended it (a kill), as opposed to a crash, a handoff, a respawn or a resumable idle end: what ends on purpose takes its watches and subscriptions with it. */
 export function emitSessionDeath(info: SessionInfo, deliberate = false): void {
   emit('session:death', {
