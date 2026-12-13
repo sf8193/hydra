@@ -9,7 +9,7 @@ import { BOT_NAMES } from '../../shared/bot-names.js'
 import { SESSION_NAMES } from '../../shared/session-catalog.js'
 import {
   envFile, expandHome, generatePairingCode, hydraToml,
-  initPlatform, ensureChannelsEnabled, ensureClaudeSignedIn,
+  initPlatform, ensureChannelsEnabled, ensureClaudeSignedIn, InputClosedError,
   type InitIO,
 } from '../init.js'
 import { discordInviteUrl, pairDiscordOperator, verifyDiscordToken, type PairingSocket } from '../init-discord.js'
@@ -211,13 +211,12 @@ describe('initPlatform end-to-end flow', () => {
   }
 
   function makeIO(home: string, platform: 'discord' | 'slack', answers: string[], overrides: Partial<InitIO> = {}): {
-    io: InitIO; logs: string[]; errors: string[]; installed: Array<{ platform: string; cwd?: string; configDir?: string }>; started: string[]; askCalls: Array<{ prompt: string; secret?: boolean }>
+    io: InitIO; logs: string[]; errors: string[]; installed: Array<{ platform: string; cwd?: string; configDir?: string }>; askCalls: Array<{ prompt: string; secret?: boolean }>
   } {
     let idx = 0
     const logs: string[] = []
     const errors: string[] = []
     const installed: Array<{ platform: string; cwd?: string; configDir?: string }> = []
-    const started: string[] = []
     const askCalls: Array<{ prompt: string; secret?: boolean }> = []
     const io: InitIO = {
       ask: async (prompt, opts) => {
@@ -234,7 +233,6 @@ describe('initPlatform end-to-end flow', () => {
       oauthListener: () => ({ redirectUrl: 'http://localhost:9/callback', state: 'S', waitForCode: async () => null, close: () => {} }),
       openUrl: () => {},
       installPlugin: () => true,
-      startHydra: async p => { started.push(p) },
       installWatchdog: async (p, opts) => { installed.push({ platform: p, cwd: opts.cwd, ...(opts.configDir ? { configDir: opts.configDir } : {}) }) },
       stateDir: join(home, '.claude', 'channels', platform),
       configDir: join(home, '.claude'),
@@ -246,7 +244,7 @@ describe('initPlatform end-to-end flow', () => {
       claudeLogin: () => { throw new Error('unexpected sign-in') },
       ...overrides,
     }
-    return { io, logs, errors, installed, askCalls, started }
+    return { io, logs, errors, installed, askCalls }
   }
 
   test('refuses to overwrite an existing .env, hydra.toml, dangling symlink, launchd plist, or running daemon before asking anything', async () => {
@@ -419,7 +417,7 @@ describe('initPlatform end-to-end flow', () => {
       expect(await initPlatform('slack', {}, io)).toBe(0)
       const all = [...logs, ...errors].join('\n')
       for (const secret of ['xoxe.xoxp-cfg', 'xoxb-1', 'xapp-1', CREATED.credentials.client_secret]) expect(all).not.toContain(secret)
-      expect(logsAtInstall.join('\n')).toContain('hydra up slack`, then DM @')
+      expect(logsAtInstall.join('\n')).toContain('watchdog starts hydra on its own')
     })
   })
 
@@ -555,27 +553,27 @@ describe('initPlatform end-to-end flow', () => {
     expect(channelsEnabled(null)).toBe(false)
   })
 
-  test('init seeds the byte config (onboarded, work dir trusted) and starts hydra unless the answer is no', async () => {
-    for (const [answer, startedWant] of [['', ['slack']], ['n', []]] as const) {
+  test('init seeds the first-run state and says what it did, and says so when the work dir is a home folder', async () => {
+    for (const [workFor, trusted] of [[(w: string) => w, true], [() => homedir(), false]] as const) {
       await withTempHome(async (home, workdir) => {
         const cfg = join(home, '.claude')
         mkdirSync(cfg, { recursive: true })
+        const work = workFor(workdir)
         writeFileSync(join(cfg, '.claude.json'), JSON.stringify({ keep: 1, projects: { [workdir]: { other: true } } }))
-        const { io, started, askCalls } = makeIO(home, 'slack', ["MyBot", "xoxe.xoxp-cfg", workdir, answer], {
+        const { io, logs } = makeIO(home, 'slack', ['MyBot', 'xoxe.xoxp-cfg', work], {
           fetch: async url => url.endsWith('/apps.manifest.create') ? new Response(JSON.stringify(CREATED))
             : url.endsWith('/auth.test') ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme', user_id: 'U0OWNER' }))
             : url.endsWith('/oauth.v2.access') ? new Response(JSON.stringify({ ok: true, access_token: 'xoxb-1' }))
             : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' })),
           oauthListener: () => ({ redirectUrl: 'http://localhost:9/callback', state: 'S', waitForCode: async () => 'c', close: () => {} }),
         })
+        expect(work === workdir || existsSync(work)).toBe(true)
         expect(await initPlatform('slack', {}, io)).toBe(0)
         const doc = JSON.parse(readFileSync(join(cfg, '.claude.json'), 'utf8'))
         expect(doc).toMatchObject({ keep: 1, hasCompletedOnboarding: true, bypassPermissionsModeAccepted: true })
-        expect(doc.projects[workdir]).toMatchObject({ other: true, hasTrustDialogAccepted: true })
-        expect(doc.projects[realpathSync(workdir)].hasTrustDialogAccepted).toBe(true)
-        expect(started).toEqual(startedWant as unknown as string[])
-        expect(askCalls.at(-1)!.prompt).toContain("Start hydra now")
-        expect(askCalls.at(-1)!.secret).toBeFalsy()
+        if (trusted) expect(doc.projects[realpathSync(workdir)].hasTrustDialogAccepted).toBe(true)
+        else expect(doc.projects[homedir()]).toBeUndefined()
+        expect(logs.join('\n')).toContain(trusted ? 'and ' + work + ' trusted' : 'Main will ask once to trust')
       })
     }
   })
@@ -583,12 +581,30 @@ describe('initPlatform end-to-end flow', () => {
   test('seedByteConfig never trusts a home folder, and leaves a .claude.json that is not an object alone', () => {
     const dir = mkdtempSync(join(tmpdir(), 'hydra-seed-'))
     try {
-      expect(seedByteConfig(dir, homedir())).toBe(false)
+      expect(seedByteConfig(dir, homedir())).toEqual({ wrote: true, trusted: false })
       expect(JSON.parse(readFileSync(join(dir, '.claude.json'), 'utf8')).projects ?? {}).toEqual({})
       writeFileSync(join(dir, '.claude.json'), '[1]')
-      expect(seedByteConfig(dir, '/tmp/work')).toBe(false)
+      expect(seedByteConfig(dir, '/tmp/work')).toEqual({ wrote: false, trusted: false })
       expect(readFileSync(join(dir, '.claude.json'), 'utf8')).toBe('[1]')
     } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  test('input closing at the sign-in question names the sign-in command for hydra\'s config dir', async () => {
+    await withTempHome(async (home, workdir) => {
+      const answers = ['MyBot', 'xoxe.xoxp-cfg', workdir]
+      let i = 0
+      const { io, errors } = makeIO(home, 'slack', [], {
+        claudeSignedIn: () => false,
+        ask: async prompt => { if (prompt.includes('Sign in now')) throw new InputClosedError(); return answers[i++] ?? '' },
+        fetch: async url => url.endsWith('/apps.manifest.create') ? new Response(JSON.stringify(CREATED))
+          : url.endsWith('/auth.test') ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme', user_id: 'U0OWNER' }))
+          : url.endsWith('/oauth.v2.access') ? new Response(JSON.stringify({ ok: true, access_token: 'xoxb-1' }))
+          : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' })),
+        oauthListener: () => ({ redirectUrl: 'http://localhost:9/callback', state: 'S', waitForCode: async () => 'c', close: () => {} }),
+      })
+      expect(await initPlatform('slack', {}, io)).toBe(1)
+      expect(errors.join('\n')).toContain(`CLAUDE_CONFIG_DIR='${join(home, '.claude')}' claude auth login`)
+    })
   })
 
   test('ensureClaudeSignedIn asks only when signed out, signs in on yes, and names the command on no or failure', async () => {

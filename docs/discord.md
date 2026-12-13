@@ -9,7 +9,7 @@ bun install
 bun cli/hydra.ts init discord
 ```
 
-`hydra init discord` verifies your bot token live, prints a ready-made invite link (no manual OAuth checkboxes), pairs you as operator via a 6-digit DM code (or a pasted user ID), writes `.env` and `hydra.toml`, installs the bridge plugin and launchd watchdog, and runs `hydra preflight discord`. Fix any preflight `✗`, run `claude` once if it flags onboarding/login, then start:
+`hydra init discord` verifies your bot token live, prints a ready-made invite link (no manual OAuth checkboxes), pairs you as operator via a 6-digit DM code (or a pasted user ID), writes `.env` and `hydra.toml`, installs the bridge plugin and launchd watchdog, and runs `hydra preflight discord`. Init also signs Claude in for hydra's config dir (if you skipped it, run the command it printed). Fix any preflight `✗`, then start:
 
 ```bash
 hydra up discord

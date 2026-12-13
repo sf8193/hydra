@@ -10,7 +10,7 @@ import { dirname, join, resolve } from 'path'
 import { createInterface } from 'readline'
 import { Writable } from 'stream'
 import { formatIssues, loadHydraConfig } from '../config/load.js'
-import { loginStatusIO } from '../infra/claude-signin.js'
+import { loginStatusIO, statusEnv } from '../infra/claude-signin.js'
 import { systemEnv } from '../infra/load-env.js'
 import { randomBotName } from '../shared/bot-names.js'
 import { SESSION_NAMES } from '../shared/session-catalog.js'
@@ -20,7 +20,7 @@ import { pairDiscordOperator, verifyDiscordToken, discordInviteUrl, type SocketF
 import type { FetchLike } from './init-http.js'
 import { INSTALL_WAIT_MS, configTokenOwner, createSlackGatewayApp, exchangeSlackCode, slackAppUrl, slackGatewayManifest, slackManifestUrl, startOAuthListener, verifySlackTokens, type OAuthListener } from './init-slack.js'
 import { MANAGED_SETTINGS_PATH, channelsEnabled } from './managed-settings.js'
-import { lifecycleInstall, lifecycleUp, plistPath, type InstallOpts } from './lifecycle.js'
+import { lifecycleInstall, plistPath, type InstallOpts } from './lifecycle.js'
 
 export type InitPlatform = 'discord' | 'slack'
 
@@ -53,10 +53,13 @@ export async function ensureChannelsEnabled(io: InitIO): Promise<void> {
     : `  ! could not write ${path}: add "channelsEnabled": true to it yourself`)
 }
 
-/** The byte signs in per config dir, so a fresh install is signed out even when the operator is signed in elsewhere. */
+/** The command that signs in hydra's config dir (not the operator's own Claude). */
+const signInCommand = (configDir: string): string => `CLAUDE_CONFIG_DIR='${configDir}' claude auth login`
+
+/** Claude signs in per config dir, so a fresh install is signed out even when the operator is signed in elsewhere. */
 export async function ensureClaudeSignedIn(io: InitIO, configDir: string): Promise<void> {
   if (io.claudeSignedIn(configDir)) { io.log('  ✓ Claude is signed in'); return }
-  const command = `CLAUDE_CONFIG_DIR='${configDir}' claude auth login`
+  const command = signInCommand(configDir)
   const answer = await io.ask(`Claude is not signed in for hydra's sessions (${configDir}). Sign in now? Opens your browser. [Y/n]: `)
   if (/^n/i.test(answer.trim())) { io.log(`  skipped: run ${command}`); return }
   io.log(io.claudeLogin(configDir) ? '  ✓ Claude is signed in' : `  ! sign-in did not finish: run ${command}`)
@@ -119,7 +122,6 @@ export type InitIO = {
   openUrl: (url: string) => void
   installPlugin: (configDir: string) => boolean
   installWatchdog: (platform: InitPlatform, opts: InstallOpts) => Promise<void>
-  startHydra: (platform: InitPlatform) => Promise<void>
   stateDir: string
   configDir: string
   home: string
@@ -242,7 +244,6 @@ function defaultIO(platform: InitPlatform): InitIO {
       }
     },
     installWatchdog: (p, opts) => lifecycleInstall(p, opts),
-    startHydra: p => lifecycleUp(p),
     stateDir: cfg.stateDir,
     configDir: cfg.configDir,
     home: homedir(),
@@ -254,7 +255,9 @@ function defaultIO(platform: InitPlatform): InitIO {
       return sudo(['mkdir', '-p', dirname(path)]) && sudo(['tee', path], content)
     }),
     claudeSignedIn: dir => loginStatusIO.readSync(dir)?.loggedIn === true,
-    claudeLogin: dir => onTerminal(() => Bun.spawnSync(['claude', 'auth', 'login'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', env: { ...process.env, CLAUDE_CONFIG_DIR: dir } }).exitCode === 0),
+    claudeLogin: dir => onTerminal(() => {
+      try { return Bun.spawnSync(['claude', 'auth', 'login'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', env: statusEnv(dir) }).exitCode === 0 } catch { return false } // `claude` not on PATH
+    }),
     signal: ac.signal,
   }
 }
@@ -436,12 +439,15 @@ export async function initPlatform(
   io.log(`wrote ${envPath} and ${tomlPath}`)
 
   // After the files, so a failed write above never leaves a system file changed.
-  let startNow = false
-  if (!seedByteConfig(configDir, cwd)) io.log(`  ! could not onboard and trust the work dir in ${join(configDir, '.claude.json')}: a fresh byte may stop at a first-run screen`)
-  try { await ensureChannelsEnabled(io); await ensureClaudeSignedIn(io, configDir); startNow = !/^n/i.test((await io.ask(`Start hydra now and have ${botLabel} say hello? [Y/n]: `)).trim()) } catch (err) {
+  const seeded = seedByteConfig(configDir, cwd)
+  const claudeJson = join(configDir, '.claude.json')
+  if (!seeded.wrote) io.log(`  ! could not update ${claudeJson}: a fresh main may stop at a first-run screen`)
+  else if (!seeded.trusted) io.log(`  Marked Claude's first run done in ${claudeJson}. Main will ask once to trust ${cwd} (a home folder is never pre-trusted): pick a narrower work directory to avoid it.`)
+  else io.log(`  Marked Claude's first run done and ${cwd} trusted in ${claudeJson}.`)
+  try { await ensureChannelsEnabled(io); await ensureClaudeSignedIn(io, configDir) } catch (err) {
     if (!(err instanceof InputClosedError)) throw err
     io.close()
-    io.error(`input closed at a setup question; ${envPath} and ${tomlPath} are written. Add "channelsEnabled": true to Claude's managed settings and run \`claude auth login\` yourself if you skipped them, then run \`hydra install ${platform}\` and \`hydra up ${platform}\` to finish.`)
+    io.error(`input closed at a setup question; ${envPath} and ${tomlPath} are written. Add "channelsEnabled": true to Claude's managed settings and run \`${signInCommand(configDir)}\` yourself if you skipped them, then run \`hydra install ${platform}\` to finish.`)
     return 1
   }
   io.close()
@@ -452,8 +458,7 @@ export async function initPlatform(
 
   // Print before installWatchdog, because lifecyclePreflight exits non-zero on a fresh machine (e.g. Claude login/onboarding not done yet).
   io.log(`\nRunning install + preflight next. A failed preflight is normal on a fresh machine (e.g. Claude login/onboarding).`)
-  io.log(`Fix any ✗ items, run \`claude\` once in a terminal if flagged, then re-run \`hydra preflight ${platform}\` and \`hydra up ${platform}\`, then DM ${botLabel}.\n`)
+  io.log(`The watchdog starts hydra on its own within a couple of minutes: then DM ${botLabel}. If preflight shows ✗, fix those and run \`hydra up ${platform}\`.\n`)
   await io.installWatchdog(platform, { cwd, ...(opts.configDir ? { configDir } : {}) })
-  if (startNow) await io.startHydra(platform)
   return 0
 }
