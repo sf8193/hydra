@@ -179,7 +179,9 @@ export function destroyDeclinedText(name: string, r: { killed: boolean; out: Des
  * a sibling). Every refusal precedes any kill.
  */
 export function callerRefusal(caller: SessionInfo | undefined, info: SessionInfo, verb: 'kill' | 'destroy' | 'review'): string | undefined {
-  if (!caller || !isParentOf(caller, info)) return `cannot ${verb} ${info.tmuxName} — you can only ${verb} sessions you spawned`
+  // A review is the one act a session may take on itself: it asks for a critic, nothing is killed or deleted.
+  const reviewingSelf = verb === 'review' && caller?.sessionId === info.sessionId
+  if (!caller || !(reviewingSelf || isParentOf(caller, info))) return `cannot ${verb} ${info.tmuxName} — you can only ${verb} sessions you spawned`
   // A protocol-managed participant (e.g. the review Critic) belongs to the protocol, not to whoever happened to spawn it.
   if (isProtocolParticipant(info.sessionId)) return `cannot ${verb} ${info.tmuxName} — it is a protocol participant`
   if (verb !== 'destroy') return undefined

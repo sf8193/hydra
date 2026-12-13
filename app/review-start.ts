@@ -92,6 +92,7 @@ export async function reviewChildSession(callerSessionId: string | undefined, ar
     starterSessionId: callerSessionId,
   })
   if (refusal) throw new Error(refusal)
+  if (callerSessionId === found.sessionId) return `review started in your own thread (${found.threadId}). The critic's findings arrive here as messages to you.`
   const prelude = preludeNote(name, getRunByThread(found.threadId)?.params.ownerPrompted)
   return `review started in ${name}'s thread (${found.threadId}). Its result goes to ${name}, not to you: read that thread or ask ${name}. Once the review itself has started you cannot cancel it from here, and until it ends you cannot kill ${name} either.${prelude}`
 }
