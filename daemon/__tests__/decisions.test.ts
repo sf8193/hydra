@@ -1,9 +1,10 @@
 // A decision is answered once, only by the operator's click, and the log alone says whether it is closed (it survives a restart).
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, spyOn, test } from 'bun:test'
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { answerDecision, askDecision, bindDecisionWithdrawals, decideDecisionClick, decisionClick, withdrawThread } from '../../app/decisions.js'
+import { answerDecision, askDecision, bindDecisionWithdrawals, decideDecisionClick, decisionClick, expireDue, startDecisionExpiry, voidDecision, withdrawThread } from '../../app/decisions.js'
+import * as targets from '../../app/targets.js'
 import { emit } from '../../infra/event-bus.js'
 import { DECISIONS_LOG, closedLine, openDecisions, pickHits, unreviewedMisses, type Asked, type Closed } from '../../infra/decision-log.js'
 import { STATE_DIR, gateway } from '../../infra/config.js'
@@ -15,18 +16,19 @@ import type { ButtonClick } from '../../gateways/gateway.js'
 
 const asked: Asked = { event: 'asked', id: '0123456789', session: 'sloth', thread: 't1', messageId: 'm1', question: 'Start where?', options: ['decisions first', 'outcomes first'], pick: 'a', at: '2026-12-13T00:00:00Z' }
 const live = () => true
+const NOW = Date.parse('2026-12-13T00:30:00Z')
 const closed: Closed = { event: 'closed', id: '0123456789', how: 'tap', choice: 'b', by: '100', evidence: { clickerId: '100', text: 'outcomes first', at: '2026-12-13T00:01:00Z' }, at: '2026-12-13T00:01:00Z' }
 
 test('the operator answers an open decision; anyone else, a second click, an unknown id or another feature\'s button does not', () => {
-  expect(decideDecisionClick('decision:0123456789:b', '100', ['100'], [asked], false, live)).toEqual({ kind: 'answer', asked, choice: 'b' })
-  expect(decideDecisionClick('decision:0123456789:b', '300', ['100'], [asked], false, live).kind).toBe('refuse')
-  expect(decideDecisionClick('decision:0123456789:a', '100', ['100'], [asked, closed], false, live).kind).toBe('refuse')
-  expect(decideDecisionClick('decision:ffffffffff:a', '100', ['100'], [asked], false, live).kind).toBe('refuse')
-  expect(decideDecisionClick('cfgprop:approve:0123456789', '100', ['100'], [asked], false, live).kind).toBe('not-ours')
+  expect(decideDecisionClick('decision:0123456789:b', '100', ['100'], [asked], false, live, NOW)).toEqual({ kind: 'answer', asked, choice: 'b' })
+  expect(decideDecisionClick('decision:0123456789:b', '300', ['100'], [asked], false, live, NOW).kind).toBe('refuse')
+  expect(decideDecisionClick('decision:0123456789:a', '100', ['100'], [asked, closed], false, live, NOW).kind).toBe('refuse')
+  expect(decideDecisionClick('decision:ffffffffff:a', '100', ['100'], [asked], false, live, NOW).kind).toBe('refuse')
+  expect(decideDecisionClick('cfgprop:approve:0123456789', '100', ['100'], [asked], false, live, NOW).kind).toBe('not-ours')
   // Regression: the asking session could edit its card's options before the tap; an edited card, or one the platform can't vouch for, is refused.
-  expect(decideDecisionClick('decision:0123456789:b', '100', ['100'], [asked], true, live).kind).toBe('refuse')
-  expect(decideDecisionClick('decision:0123456789:b', '100', ['100'], [asked], undefined, live).kind).toBe('refuse')
-  expect(decideDecisionClick('decision:0123456789:b', '100', ['100'], [asked], false, () => false).kind).toBe('refuse')
+  expect(decideDecisionClick('decision:0123456789:b', '100', ['100'], [asked], true, live, NOW).kind).toBe('refuse')
+  expect(decideDecisionClick('decision:0123456789:b', '100', ['100'], [asked], undefined, live, NOW).kind).toBe('refuse')
+  expect(decideDecisionClick('decision:0123456789:b', '100', ['100'], [asked], false, () => false, NOW).kind).toBe('refuse')
 })
 
 test('the open list leaves out closed decisions', () => {
@@ -162,8 +164,8 @@ test('a deliberate kill withdraws only its thread\'s open decisions, clears thei
   expect(edits).toEqual([['t1', 'm1', { clearButtons: true }]])
   expect(pickHits(dir)).toEqual({ tap: { hits: 0, answered: 1 } })
   // One rule for tap and typed: an answer outranks a withdrawal. A cleared card reads as edited and is refused.
-  expect(decideDecisionClick('decision:0123456789:a', '100', ['100'], log, false, live).kind).toBe('answer')
-  expect(decideDecisionClick('decision:0123456789:a', '100', ['100'], log, true, live).kind).toBe('refuse')
+  expect(decideDecisionClick('decision:0123456789:a', '100', ['100'], log, false, live, NOW).kind).toBe('answer')
+  expect(decideDecisionClick('decision:0123456789:a', '100', ['100'], log, true, live, NOW).kind).toBe('refuse')
 })
 
 // Regression guard: a handoff, respawn or crash ends a session without deliberate, and must not withdraw its thread's decisions.
@@ -229,12 +231,188 @@ test('a second open decision with the same case and topic is refused; another to
   await expect(askDecision('s3', { question: 'Q?', options: ['x', 'y'], pick: 'a', case: 'INC-2', topic: 'refund' }, dir)).resolves.toContain('posted')
 })
 
-// Regression: a build reading a log a later build wrote (after a revert) counted an unknown close (an expiry, a void) as an answered miss.
+const operatorConfig = () => _setHydraConfigForTesting({ operator: 'op', connectors: {}, gateways: {}, slackApps: {}, specialists: {}, places: {}, schedules: {}, rules: [],
+  people: { op: { id: 'op', addresses: ['discord:100'], roles: [], name: 'op' } } } as HydraConfig)
+const logOf = (dir: string) => readFileSync(join(dir, DECISIONS_LOG), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l))
+const opMessage = (at: string) => async (_t: string, id: string) => ({ id, authorId: '100', authorUsername: 'x', content: 'b', attachmentCount: 0, createdAt: new Date(at) })
+
+test('an ask may carry a token and an expiry: the card says how long it waits, and a malformed or too long expiry is refused', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  ;(gateway as any).isThreadId = () => true
+  let card = ''
+  ;(gateway as any).send = async (c: string, t: string) => { card = t; return { id: 'card-1', channelId: c } }
+  const ask = (expires_in?: string) => askDecision('s1', { question: 'Q?', options: ['x', 'y'], pick: 'a', token: 'v7', expires_in }, dir, Date.parse('2026-12-13T00:00:00Z'))
+  await expect(ask('soon')).rejects.toThrow('expires_in is a duration')
+  await expect(ask('8d')).rejects.toThrow('at most 7d')
+  expect(await ask('4h')).toContain('2026-12-13T04:00:00.000Z')
+  expect(card.split('\n').at(-1)).toBe('⏳ Expires unanswered at 2026-12-13 04:00 UTC.')
+  expect(logOf(dir)[0]).toMatchObject({ token: 'v7', expiresAt: '2026-12-13T04:00:00.000Z', at: '2026-12-13T00:00:00.000Z' })
+})
+
+// Silence is never the operator's answer (K7): an expiry closes, tells the asker, and counts nowhere.
+test('a decision past its expiry closes as expired, once, clears its card, tells its thread with the token, and is never counted', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  const due = { ...asked, token: 'v7', expiresAt: '2026-12-13T01:00:00Z' }, later = { ...asked, id: 'llllllllll', expiresAt: '2026-12-13T09:00:00Z' }
+  writeFileSync(join(dir, DECISIONS_LOG), [due, later].map(e => '\n' + JSON.stringify(e)).join(''))
+  registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  registry.setThread('t1', 's1')
+  const told: string[] = []
+  const spy = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => { told.push(text); return { ok: true } as any })
+  const edits: string[] = []
+  ;(gateway as any).edit = async (_c: string, id: string, text: string, o: { clearButtons?: boolean }) => { edits.push(`${id}:${o?.clearButtons}:${text.split('\n').at(-1)}`); return id }
+  expect(expireDue(dir, Date.parse('2026-12-13T00:59:00Z'))).toEqual([])
+  // Past its expiry and not yet swept, a decision is no longer open: it holds no case and lists nowhere.
+  expect(openDecisions(dir, live, Date.parse('2026-12-13T00:59:59Z')).map(a => a.id)).toEqual([due.id, later.id])
+  expect(openDecisions(dir, live, Date.parse('2026-12-13T01:00:00Z')).map(a => a.id)).toEqual([later.id])
+  expect(expireDue(dir, Date.parse('2026-12-13T01:00:00Z')).map(a => a.id)).toEqual([due.id])
+  expect(expireDue(dir, Date.parse('2026-12-13T02:00:00Z'))).toEqual([])
+  spy.mockRestore()
+  expect(edits).toEqual(['m1:true:⏳ Expired unanswered.'])
+  expect(told).toEqual([`Decision ${due.id} ("Start where?") expired unanswered at 2026-12-13T01:00:00Z: the operator gave no answer, so apply your own default (your token: v7)`])
+  const log = logOf(dir)
+  expect(closedLine(log, due.id)).toMatchObject({ how: 'expired', by: 'hydra' })
+  expect(openDecisions(dir, live, Date.parse('2026-12-13T02:00:00Z')).map(a => a.id)).toEqual([later.id])
+  expect(pickHits(dir)).toEqual({})
+  expect(decideDecisionClick(`decision:${due.id}:a`, '100', ['100'], log, false, live, NOW)).toMatchObject({ kind: 'refuse', text: expect.stringContaining('expired') })
+  // A reply sent at or after the expiry answers nothing; one sent before it, recorded late, still outranks the expiry, and the session,
+  // told to apply its default, is told the answer now stands.
+  operatorConfig()
+  ;(gateway as any).fetchMessageById = opMessage('2026-12-13T01:00:00Z')
+  await expect(answerDecision('s1', { id: due.id, choice: 'b', message_id: 'late' }, dir)).rejects.toThrow('after decision')
+  ;(gateway as any).fetchMessageById = opMessage('2026-12-13T00:59:59.999Z')
+  expect(await answerDecision('s1', { id: due.id, choice: 'b', message_id: 'in-time' }, dir)).toBe(`decision ${due.id} recorded: b (your token: v7). It had expired and you were told to apply your default; the operator replied before the expiry, so this answer stands: act on it, and undo the default if you applied it`)
+  expect(closedLine(logOf(dir), due.id)).toMatchObject({ how: 'typed', choice: 'b' })
+  expect(pickHits(dir)).toEqual({ typed: { hits: 0, answered: 1 } })
+})
+
+test('the tap tells the session the time and its token', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify({ ...asked, token: 'v7' }))
+  registry.setThread('t1', 's1')
+  operatorConfig()
+  const told: string[] = []
+  const spy = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => { told.push(text); return { ok: true } as any })
+  await decisionClick({ userId: '100', customId: 'decision:0123456789:a', messageContent: 'card', edited: async () => false, respond: async () => {}, clearButtons: async () => {} } as unknown as ButtonClick, dir, Date.parse('2026-12-13T00:02:00Z'))
+  spy.mockRestore()
+  expect(told).toEqual(['The operator picked (a) on decision 0123456789 ("Start where?") at 2026-12-13T00:02:00.000Z: decisions first (your token: v7)'])
+})
+
+// The asker owns its case's state: when the case moved on, it voids the decision, and the void is final and counted nowhere.
+test('the thread\'s session voids a decision, open or answered: final, the card says why, and no count includes it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  const answered = { ...asked, id: 'aaaaaaaaaa' }, expired = { ...asked, id: 'xxxxxxxxxx' }
+  writeFileSync(join(dir, DECISIONS_LOG), [asked, answered, { ...closed, id: answered.id }, expired, { event: 'closed', id: expired.id, how: 'expired', by: 'hydra', evidence: { text: 'no answer', at: asked.at }, at: asked.at }].map(e => '\n' + JSON.stringify(e)).join(''))
+  registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  registry.set('s2', { sessionId: 's2', tmuxName: 'other', threadId: 't2' } as any)
+  const edits: string[] = []
+  ;(gateway as any).edit = async (_c: string, id: string, text: string) => { edits.push(text.split('\n').at(-1)!); return id }
+  expect(pickHits(dir)).toEqual({ tap: { hits: 0, answered: 1 } })
+  expect(() => voidDecision('s2', { id: asked.id, why: 'moved on' }, dir)).toThrow('in your thread')
+  expect(() => voidDecision('s1', { id: asked.id, why: ' ' }, dir)).toThrow('say why')
+  expect(() => voidDecision('s1', { id: expired.id, why: 'moved on' }, dir)).toThrow('already closed (expired)')
+  expect(voidDecision('s1', { id: asked.id, why: 'the grant was revoked' }, dir)).toBe(`decision ${asked.id} voided`)
+  expect(voidDecision('s1', { id: answered.id, why: 'the customer withdrew' }, dir)).toContain("the operator's answer no longer counts")
+  expect(edits).toEqual(['🚫 Voided by sloth: the grant was revoked', '🚫 Voided by sloth (the operator had chosen outcomes first): the customer withdrew'])
+  expect(() => voidDecision('s1', { id: asked.id, why: 'again' }, dir)).toThrow('already closed (voided)')
+  const log = logOf(dir)
+  expect(closedLine(log, answered.id)).toMatchObject({ how: 'voided', by: 'sloth', evidence: { text: 'the customer withdrew' } })
+  expect(pickHits(dir)).toEqual({})
+  expect(unreviewedMisses(dir)).toEqual([])
+  expect(openDecisions(dir, live)).toEqual([])
+  expect(decideDecisionClick(`decision:${asked.id}:a`, '100', ['100'], log, false, live, NOW)).toMatchObject({ kind: 'refuse', text: expect.stringContaining('voided') })
+  // A later operator answer does not revive it.
+  operatorConfig()
+  ;(gateway as any).fetchMessageById = opMessage('2026-12-13T05:00:00Z')
+  await expect(answerDecision('s1', { id: answered.id, choice: 'a', message_id: 'later' }, dir)).rejects.toThrow('voided by sloth')
+  registry.delete('s2')
+})
+
+// A void is final in the reader too, not only in the writer: an answer whose evidence is newer (the platform's clock can run ahead of
+// the daemon's) does not outrank it, and an answer outranks hydra's own closes whatever their times.
+test('closedLine ranks: a void over any answer, an answer over a withdrawal or an expiry, then the newest evidence', () => {
+  const v = { event: 'closed', id: asked.id, how: 'voided', by: 'sloth', evidence: { text: 'moved on', at: '2026-12-13T00:01:30Z' }, at: '2026-12-13T00:01:30Z' } as Closed
+  const typedLater = { ...closed, how: 'typed', evidence: { operatorMessageId: 'm', text: 'b', at: '2026-12-13T00:02:00Z' } } as Closed
+  const exp = { event: 'closed', id: asked.id, how: 'expired', by: 'hydra', evidence: { text: 'x', at: '2026-12-13T09:00:00Z' }, at: '2026-12-13T09:00:00Z' } as Closed
+  expect(closedLine([asked, v, typedLater], asked.id)).toEqual(v)
+  expect(closedLine([asked, typedLater, v], asked.id)).toEqual(v)
+  expect(closedLine([asked, closed, exp], asked.id)).toEqual(closed)
+})
+
+test('a decision past its expiry frees its case and topic before the sweep writes the expiry', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify({ ...asked, case: 'INC-9', topic: 'refund', expiresAt: '2026-12-13T01:00:00Z' }))
+  registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  registry.setThread('t1', 's1')
+  ;(gateway as any).isThreadId = () => true
+  ;(gateway as any).send = async (c: string) => ({ id: 'card', channelId: c })
+  const ask = (at: string) => askDecision('s1', { question: 'Refund?', options: ['x', 'y'], pick: 'a', case: 'INC-9', topic: 'refund' }, dir, Date.parse(at))
+  await expect(ask('2026-12-13T00:59:59Z')).rejects.toThrow('already has an open decision')
+  await expect(ask('2026-12-13T01:00:00Z')).resolves.toContain('posted')
+})
+
+// Regression: a tap after expiresAt but before the sweep wrote the expiry (up to 30 s, or a whole downtime) was recorded as an answer.
+test('a tap after the expiry is refused even before the expiry line is written, and the first sweep with the gateway up closes what expired while down', () => {
+  const due = { ...asked, expiresAt: '2026-12-13T00:10:00Z' }
+  expect(decideDecisionClick(`decision:${due.id}:a`, '100', ['100'], [due], false, live, Date.parse('2026-12-13T00:09:59Z')).kind).toBe('answer')
+  expect(decideDecisionClick(`decision:${due.id}:a`, '100', ['100'], [due], false, live, Date.parse('2026-12-13T00:10:00Z'))).toMatchObject({ kind: 'refuse', text: expect.stringContaining('expired') })
+  writeFileSync(join(STATE_DIR, DECISIONS_LOG), '\n' + JSON.stringify(due))
+  ;(gateway as any).edit = async (_c: string, id: string) => id
+  // A gateway that is not connected would fail the card edit: the sweep waits for it.
+  ;(gateway as any).isConnected = () => false
+  startDecisionExpiry()()
+  expect(closedLine(logOf(STATE_DIR), due.id)).toBeUndefined()
+  ;(gateway as any).isConnected = () => true
+  const off = startDecisionExpiry()
+  off()
+  expect(closedLine(logOf(STATE_DIR), due.id)).toMatchObject({ how: 'expired' })
+  rmSync(join(STATE_DIR, DECISIONS_LOG))
+})
+
+test('an expiry in a thread with no session is written with no notice; a notice that cannot be delivered is posted in the thread', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  const due = { ...asked, expiresAt: '2026-12-13T00:10:00Z' }
+  writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify(due))
+  ;(gateway as any).edit = async (_c: string, id: string) => id
+  const told: string[] = []
+  const spy = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => { told.push(text); return { ok: false, exit: 3, reason: 'gone' } as any })
+  expireDue(dir, NOW)
+  expect(told).toEqual([])
+  expect(closedLine(logOf(dir), due.id)).toMatchObject({ how: 'expired' })
+  // With a session that cannot be told, the thread says so.
+  writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify(due))
+  registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  registry.setThread('t1', 's1')
+  const posted: string[] = []
+  ;(gateway as any).isThreadId = () => true
+  ;(gateway as any).send = async (c: string, t: string) => { posted.push(t); return { id: 'w', channelId: c } }
+  expireDue(dir, NOW)
+  await new Promise(r => setTimeout(r, 10))
+  spy.mockRestore()
+  expect(told.length).toBe(1)
+  expect(posted).toEqual([`⚠️ sloth could not be told that decision ${due.id} expired: gone`])
+})
+
+test('a void\'s reason is shown on the card, so one too long for the card\'s outcome line is refused', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify(asked))
+  registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  expect(() => voidDecision('s1', { id: asked.id, why: 'x'.repeat(151) }, dir)).toThrow('keep it to 150')
+  ;(gateway as any).edit = async (_c: string, id: string) => id
+  expect(voidDecision('s1', { id: asked.id, why: 'x'.repeat(150) }, dir)).toContain('voided')
+})
+
+// Regression: a build reading a log a later build wrote (after a revert) counted an unknown close as an answered miss.
 test('a close of a kind this build does not know closes the decision but is never an answer', () => {
   const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
-  const later = { event: 'closed', id: asked.id, how: 'expired', by: 'hydra', evidence: { text: 'expired', at: asked.at }, at: asked.at }
+  const later = { event: 'closed', id: asked.id, how: 'reopened', by: 'hydra', evidence: { text: 'reopened', at: asked.at }, at: asked.at }
   writeFileSync(join(dir, DECISIONS_LOG), [asked, later].map(e => '\n' + JSON.stringify(e)).join(''))
   expect(openDecisions(dir, live)).toEqual([])
   expect(pickHits(dir)).toEqual({})
   expect(unreviewedMisses(dir)).toEqual([])
+  expect(decideDecisionClick(`decision:${asked.id}:a`, '100', ['100'], logOf(dir), false, live, NOW)).toEqual({ kind: 'refuse', text: 'This decision is closed. Nothing was recorded.' })
+  // Written first, it still yields to a later answer: which close counts does not depend on line order.
+  const tap = { ...closed, id: asked.id }
+  writeFileSync(join(dir, DECISIONS_LOG), [asked, later, tap].map(e => '\n' + JSON.stringify(e)).join(''))
+  expect(closedLine(logOf(dir), asked.id)?.how).toBe('tap')
 })

@@ -68,6 +68,7 @@ import { safeSend } from './infra/util.js'
 import { startSessionHealthPoll } from './app/session-health.js'
 import { markBootStep } from './infra/boot-step.js'
 import { afterGatewayUp } from './app/boot-after-gateway.js'
+import { startDecisionExpiry } from './app/decisions.js'
 
 const OUTAGE_THRESHOLD_MS = 10 * 60_000
 const GATEWAY_RETRY_INTERVAL_MS = 10_000
@@ -313,6 +314,7 @@ export async function boot(): Promise<void> {
     },
     recover: () => { step('auto-recovering sessions'); return autoRecoverAfterBoot(startupGapMs ?? undefined, undefined, lastHeartbeat) },
     drainRestored,
+    startDecisionExpiry,
     log: line => process.stderr.write(line),
   })).then(() => step('running'))
 

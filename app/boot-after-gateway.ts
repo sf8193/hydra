@@ -14,12 +14,15 @@ export type AfterGatewayDeps = {
   recover(): Promise<void>
   /** Starts the specialists of the answers loadHeld read back. */
   drainRestored(): void
+  /** Closes the decisions past their expiry and starts the sweep (app/decisions.ts). An expiry edits its card, which needs the gateway. */
+  startDecisionExpiry(): void
   log(line: string): void
 }
 
 export async function afterGatewayUp(d: AfterGatewayDeps): Promise<void> {
   // Each goes to its specialist under the thread's lock, as a Slack delivery does: one recovery then finds `already-live`.
   d.drainRestored()
+  d.startDecisionExpiry()
   // Never throws, never blocks the boot.
   void d.startSlack().catch(err => d.log(`daemon: slack connector failed to start: ${err instanceof Error ? err.message : err}\n`))
   await d.backfills()
