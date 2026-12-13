@@ -13,6 +13,7 @@ import { formatIssues, loadHydraConfig } from '../config/load.js'
 import { systemEnv } from '../infra/load-env.js'
 import { randomBotName } from '../shared/bot-names.js'
 import { SESSION_NAMES } from '../shared/session-catalog.js'
+import { WELCOME_PENDING_FILE } from '../shared/welcome.js'
 import { resolveConfig, tmuxExists } from './helpers.js'
 import { pairDiscordOperator, verifyDiscordToken, discordInviteUrl, type SocketFactory, type PairingSocket } from './init-discord.js'
 import type { FetchLike } from './init-http.js'
@@ -414,6 +415,7 @@ export async function initPlatform(
     appNote()
     return 1
   }
+  writeFileSync(join(stateDir, WELCOME_PENDING_FILE), '')
   io.log(`wrote ${envPath} and ${tomlPath}`)
 
   // After the files, so a failed write above never leaves a system file changed.

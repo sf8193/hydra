@@ -412,6 +412,7 @@ describe('initPlatform end-to-end flow', () => {
       })
       ref.logs = logs
       expect(await initPlatform('slack', {}, io)).toBe(0)
+      expect(existsSync(join(home, '.claude', 'channels', 'slack', 'welcome-pending'))).toBe(true)
       const all = [...logs, ...errors].join('\n')
       for (const secret of ['xoxe.xoxp-cfg', 'xoxb-1', 'xapp-1', CREATED.credentials.client_secret]) expect(all).not.toContain(secret)
       expect(logsAtInstall.join('\n')).toContain('hydra up slack`, then DM @')
