@@ -450,7 +450,7 @@ export async function initPlatform(
 
   // After the files, so a failed write above never leaves a system file changed.
   let startNow = false
-  if (!seedByteConfig(configDir, cwd)) io.log(`  ! could not update ${join(configDir, '.claude.json')}: a fresh byte may stop at a first-run screen`)
+  if (!seedByteConfig(configDir, cwd)) io.log(`  ! could not onboard and trust the work dir in ${join(configDir, '.claude.json')}: a fresh byte may stop at a first-run screen`)
   try { await ensureChannelsEnabled(io); await ensureClaudeSignedIn(io, configDir); await askFallbackToken(io, envPath); startNow = !/^n/i.test((await io.ask(`Start hydra now and have ${botLabel} say hello? [Y/n]: `)).trim()) } catch (err) {
     if (!(err instanceof InputClosedError)) throw err
     io.close()

@@ -27,9 +27,10 @@ function onDiskSpelling(p: string): string {
 /**
  * Marks folders as trusted in Claude's config, so a session launched there doesn't wait on the trust dialog.
  * For folders hydra chose (a worktree it made) or the operator declared (a specialist's workdir). Each is written under
- * every key Claude may look it up by (claudeTrustKeys). Never fatal.
+ * every key Claude may look it up by (claudeTrustKeys). Never fatal: true when the folders are trusted afterwards, false when a
+ * folder was refused (a home folder or the disk), the file could not be read or written.
  */
-export function preApproveClaudeTrust(paths: string[], what: string, configDir: string): void {
+export function preApproveClaudeTrust(paths: string[], what: string, configDir: string): boolean {
   // Atomic: a running Claude reads this file too, and must never see half of it.
   const claudeJsonPath = join(configDir, '.claude.json')
   try {
@@ -48,7 +49,9 @@ export function preApproveClaudeTrust(paths: string[], what: string, configDir: 
       projectOnboardingSeenCount: 0,
     }
     const written: string[] = []
-    for (const key of new Set(paths.flatMap(p => claudeTrustKeys(p)))) {
+    const keys = new Set(paths.flatMap(p => claudeTrustKeys(p)))
+    if (!keys.size) return false
+    for (const key of keys) {
       const existing = claudeJson.projects[key]
       if (!existing?.hasTrustDialogAccepted || !existing.hasClaudeMdExternalIncludesApproved) {
         // A folder Claude already knows keeps its own tools and servers: only the approvals are added.
@@ -60,9 +63,11 @@ export function preApproveClaudeTrust(paths: string[], what: string, configDir: 
     }
     if (written.length) {
       atomicWriteFileSync(claudeJsonPath, JSON.stringify(claudeJson, null, 2) + '\n')
-      process.stderr.write(`daemon: pre-approved trust for ${what} (${written.join(', ')})\n`)
+      process.stderr.write(`pre-approved trust for ${what} (${written.join(', ')})\n`)
     }
+    return true
   } catch (err) {
-    process.stderr.write(`daemon: trust pre-approval failed (non-fatal): ${err instanceof Error ? err.message : String(err)}\n`)
+    process.stderr.write(`trust pre-approval failed (non-fatal): ${err instanceof Error ? err.message : String(err)}\n`)
+    return false
   }
 }

@@ -583,7 +583,7 @@ describe('initPlatform end-to-end flow', () => {
   test('seedByteConfig never trusts a home folder, and leaves a .claude.json that is not an object alone', () => {
     const dir = mkdtempSync(join(tmpdir(), 'hydra-seed-'))
     try {
-      expect(seedByteConfig(dir, homedir())).toBe(true)
+      expect(seedByteConfig(dir, homedir())).toBe(false)
       expect(JSON.parse(readFileSync(join(dir, '.claude.json'), 'utf8')).projects ?? {}).toEqual({})
       writeFileSync(join(dir, '.claude.json'), '[1]')
       expect(seedByteConfig(dir, '/tmp/work')).toBe(false)

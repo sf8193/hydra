@@ -7,7 +7,7 @@ import { atomicWriteFileSync } from '../infra/atomic-write.js'
 /**
  * Marks the config dir onboarded (the two flags `hydra preflight` checks) and the work dir trusted, in `<configDir>/.claude.json`.
  * Trust is the daemon's own writer (preApproveClaudeTrust), so a home folder or the disk is never trusted. Other keys are kept.
- * Returns false when the file is not a JSON object, which init leaves alone.
+ * Returns false when the file is not a JSON object (left alone) or the work dir could not be trusted.
  */
 export function seedByteConfig(configDir: string, workDir: string): boolean {
   const path = join(configDir, '.claude.json')
@@ -21,6 +21,5 @@ export function seedByteConfig(configDir: string, workDir: string): boolean {
   }
   mkdirSync(configDir, { recursive: true })
   atomicWriteFileSync(path, JSON.stringify({ ...doc, hasCompletedOnboarding: true, bypassPermissionsModeAccepted: true }, null, 2) + '\n')
-  preApproveClaudeTrust([workDir], 'the work dir', configDir)
-  return true
+  return preApproveClaudeTrust([workDir], 'the work dir', configDir)
 }
