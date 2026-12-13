@@ -179,15 +179,20 @@ off_limits = ["~/notes"]               # absolute paths, or starting with ~
 # only your tap on Approve writes it (a backup is kept; hydra never commits it) ---
 
 [operator_rules]
-files = ["~/agent-skills/rules/code-rules.md", "~/agent-skills/rules/working-rules.md"]
+files = ["~/agent-skills/rules/code-rules.md", "~/agent-skills/rules/working-rules.md", "~/agent-skills/rules/hard-lines.md"]
+# The highest kind of decision a file's rules may back, each a subset of files. A session cites the rule (its exact words, found once
+# in one listed file) on a confirm-first or an act-and-report; hydra refuses one the file's kind does not allow.
+ask_only = ["~/agent-skills/rules/hard-lines.md"]   # only an ask: the operator chooses among options
+confirm = ["~/agent-skills/rules/working-rules.md"] # an ask, or a prepared act behind one tap ("Do it" / "Not now")
+# Every other listed file may also back act-and-report: the session acts, then posts what it did with an Override button.
 
-# A daily review of the decisions where you chose differently from the session's pick; silent when there are none.
+# A daily review of the misses (a decision answered against the session's pick, an act you overrode or one outside its rule); silent when there are none.
 # [schedules.rules-review]
 # cron = "7 8 * * *"
 # runner = "daemon"
 # check = "bun ~/hydra/scripts/decision-misses.ts ~/.claude/channels/discord"   # the state dir; bun must be on the daemon's PATH
 # spawn = { idle = "15m", model = "sonnet" }
-# message = "These decisions went differently from the session's pick. Read the operator's rules files, then propose at most 3 rule edits that would have predicted the operator's choice: copy the file, edit the copy, and run `hydra config propose --why <why> --file <rules file> --cites <ids> <copy>`. For misses no edit should answer, run `bun ~/hydra/scripts/decision-misses.ts <state dir> --reviewed <ids>`. Post [done] when finished."
+# message = "These decisions went differently from the session's guess: answered against its pick, overridden, or acted outside a rule. Read the operator's rules files, then propose at most 3 rule edits that would have predicted the operator's choice: copy the file, edit the copy, and run `hydra config propose --why <why> --file <rules file> --cites <ids> <copy>`. For misses no edit should answer, run `bun ~/hydra/scripts/decision-misses.ts <state dir> --reviewed <ids>`. Post [done] when finished."
 
 # --- mcp_servers: declared here, at the top, as [mcp_servers.<name>]; a restricted specialist lists their names in its own `mcp_servers = [...]`. Per-operator: only hydra.toml declares one ---
 

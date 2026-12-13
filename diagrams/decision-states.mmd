@@ -11,8 +11,14 @@ stateDiagram-v2
   answered --> voided: void_decision (the answer no longer stands)
   asked --> hidden: the thread has no session (not open)
   hidden --> asked: a session takes the thread again
-  note right of voided: final and in no count. Expired and withdrawn are in no count either, but an answer outranks them
+  [*] --> acted: act_and_report, its own acted line (the session already acted, one Override button)
+  acted --> overridden: operator taps Override (a miss, the session is told to reverse it)
+  acted --> withdrawn: the thread's session killed on purpose (Override off for good, in no count unless outside its rule)
+  note left of acted: never open, never expires, and the session cannot void it. A hit while it stands. Outside its rule (breach), a miss whatever happens. A rule's file caps the kind, ask_only to ask, confirm to confirm-first
+  note right of voided: final and in no count. Expired and withdrawn are in no count either (bar an act outside its rule, a miss), but an answer outranks them
   answered --> [*]
   withdrawn --> [*]
   expired --> [*]
   voided --> [*]
+  overridden --> [*]
+  acted --> [*]

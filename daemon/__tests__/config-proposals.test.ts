@@ -468,7 +468,7 @@ test('a rules file listed in [operator_rules] is proposed, cited and written lik
   const rejected = await proposeConfigChange({ ...edit, file: rules, cites: [other.id] }, deps())
   if (!rejected.ok) throw new Error(rejected.error)
   await onConfigClick(click('100', reject(rejected.id)).c, NOW, STATE_DIR, tell)
-  expect(unreviewedMisses(STATE_DIR).map(m => m.asked.id)).toEqual([asked.id])
+  expect(unreviewedMisses(STATE_DIR).map(m => m.decision.id)).toEqual([asked.id])
   writeFileSync(rules, '- Keep it simple. Edited by hand.\n')
   await onConfigClick(click('100', approve(r.id)).c, NOW, STATE_DIR, tell)
   expect(readFileSync(rules, 'utf8')).toBe('- Keep it simple. Edited by hand.\n')

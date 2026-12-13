@@ -177,9 +177,9 @@ function rulesProposal(input: { by: string; thread?: string; why: string; text: 
   // A miss stays unreviewed until the operator applies or rejects an edit citing it; one waiting edit cites it at a time. The session
   // that asked a decision may not cite it: it would be explaining its own guess.
   const waiting = new Set([...pending.values()].flatMap(p => p.file === undefined ? [] : p.cites))
-  const misses = new Map(unreviewedMisses(d.stateDir).map(m => [m.asked.id, m.asked.session]))
+  const misses = new Map(unreviewedMisses(d.stateDir).map(m => [m.decision.id, m.decision.session]))
   const stray = input.cites.filter(id => !misses.has(id) || waiting.has(id) || misses.get(id) === input.by)
-  if (stray.length) return { ok: false, error: `--cites names decisions whose answer differed from the pick, that no review has seen, no waiting edit cites, and you did not ask; not one: ${stray.join(', ')}` }
+  if (stray.length) return { ok: false, error: `--cites names misses (an ask answered against its pick, an act overridden or outside its rule) that no review has seen, no waiting edit cites, and you did not ask; not one: ${stray.join(', ')}` }
   let base: string
   try { base = readFileSync(input.file, 'utf8') } catch (e) { return { ok: false, error: `can't read ${input.file}: ${(e as Error).message}` } }
   if (input.text === base) return { ok: false, error: `the proposed file is the same as ${input.file} now; nothing to propose` }

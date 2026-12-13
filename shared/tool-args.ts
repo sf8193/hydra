@@ -112,6 +112,7 @@ export type ToolArgsMap = {
     description?: string
   }
   decision: {
+    kind?: string
     question: string
     options: string[]
     pick: string
@@ -130,6 +131,14 @@ export type ToolArgsMap = {
   void_decision: {
     id: string
     why: string
+  }
+  act_and_report: {
+    did: string
+    rule?: string
+    context?: string
+    case?: string
+    topic?: string
+    token?: string
   }
   handoff: {
     path?: string
@@ -309,6 +318,7 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
     description: 'string',
   },
   decision: {
+    kind: 'string',
     question: { kind: 'string', required: true },
     options: { kind: 'string[]', required: true },
     pick: { kind: 'string', required: true },
@@ -327,6 +337,14 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
   void_decision: {
     id: { kind: 'string', required: true },
     why: { kind: 'string', required: true },
+  },
+  act_and_report: {
+    did: { kind: 'string', required: true },
+    rule: 'string',
+    context: 'string',
+    case: 'string',
+    topic: 'string',
+    token: 'string',
   },
   handoff: {
     path: 'string',
