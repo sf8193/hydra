@@ -25,6 +25,8 @@ const DISCORD_GATEWAY_URL = 'wss://gateway.discord.gg/?v=10&encoding=json'
 // DIRECT_MESSAGES (1 << 12) | MESSAGE_CONTENT (1 << 15)
 const DISCORD_PAIR_INTENTS = (1 << 12) | (1 << 15)
 const PAIR_TIMEOUT_MS = 120_000
+/** How long init waits for the browser install to come back before asking for the bot token by hand. */
+const INSTALL_WAIT_MS = 180_000
 const API_TIMEOUT_MS = 15_000
 
 const SLACK_GATEWAY_SCOPES = [
@@ -85,7 +87,7 @@ export function slackManifestUrl(manifestYaml: string): string {
 }
 
 /** The same manifest as `slackGatewayManifest`, as the JSON `apps.manifest.create` takes. */
-export function slackGatewayManifestJson(botName: string): string {
+export function slackGatewayManifestJson(botName: string, redirectUrl?: string): string {
   const name = botName.trim() || 'Hydra'
   return JSON.stringify({
     display_information: { name, description: 'Personal assistant', background_color: '#2c2c2c' },
@@ -94,7 +96,7 @@ export function slackGatewayManifestJson(botName: string): string {
       bot_user: { display_name: name, always_online: true },
       agent_view: { agent_description: 'Personal assistant' },
     },
-    oauth_config: { scopes: { bot: [...SLACK_GATEWAY_SCOPES] } },
+    oauth_config: { scopes: { bot: [...SLACK_GATEWAY_SCOPES] }, ...(redirectUrl ? { redirect_urls: [redirectUrl] } : {}) },
     settings: {
       event_subscriptions: { bot_events: [...SLACK_GATEWAY_EVENTS] },
       interactivity: { is_enabled: true },
@@ -105,30 +107,52 @@ export function slackGatewayManifestJson(botName: string): string {
   })
 }
 
-export type CreateSlackAppResult = { ok: true; appId: string; appToken: string; appUrl: string } | { ok: false; error: string }
+export type CreateSlackAppResult =
+  | { ok: true; appId: string; appToken: string; appUrl: string; clientId: string; clientSecret: string; installUrl: string }
+  | { ok: false; error: string }
 
 /**
  * Create the gateway app from an app configuration token (api.slack.com/apps → "Your App Configuration Tokens"; it lives 12 hours).
  * Slack returns the xapp- token with the app. The bot token needs a browser install, so the caller sends the user to `appUrl`.
  */
-export async function createSlackApp(configToken: string, botName: string, fetchFn: FetchLike = fetch, signal?: AbortSignal): Promise<CreateSlackAppResult> {
+export async function createSlackApp(configToken: string, botName: string, redirectUrl: string, fetchFn: FetchLike = fetch, signal?: AbortSignal): Promise<CreateSlackAppResult> {
   let resp: Response
   try {
     resp = await fetchFn('https://slack.com/api/apps.manifest.create', {
       method: 'POST',
       headers: { Authorization: `Bearer ${configToken}`, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ manifest: slackGatewayManifestJson(botName), generate_app_token: 'true' }),
+      body: new URLSearchParams({ manifest: slackGatewayManifestJson(botName, redirectUrl), generate_app_token: 'true' }),
       signal: fetchSignal(signal),
     })
   } catch (err) {
     return { ok: false, error: `could not reach Slack API (apps.manifest.create): ${err instanceof Error ? err.message : String(err)}` }
   }
   if (!resp.ok) return { ok: false, error: `Slack apps.manifest.create returned HTTP ${resp.status}` }
-  let data: { ok?: boolean; error?: string; app_id?: string; app_token?: string }
+  let data: { ok?: boolean; error?: string; app_id?: string; app_token?: string; oauth_authorize_url?: string; credentials?: { client_id?: string; client_secret?: string } }
   try { data = await resp.json() as typeof data } catch { return { ok: false, error: 'Slack apps.manifest.create returned invalid JSON' } }
   if (!data.ok) return { ok: false, error: `Slack refused to create the app (${data.error || 'unknown error'})` }
   if (!data.app_id || !data.app_token?.startsWith('xapp-')) return { ok: false, error: 'Slack created the app but returned no app-level token (xapp-)' }
-  return { ok: true, appId: data.app_id, appToken: data.app_token, appUrl: `https://api.slack.com/apps/${data.app_id}` }
+  const { client_id: clientId, client_secret: clientSecret } = data.credentials ?? {}
+  if (!clientId || !clientSecret || !data.oauth_authorize_url) return { ok: false, error: 'Slack created the app but returned no OAuth credentials' }
+  const installUrl = new URL(data.oauth_authorize_url)
+  installUrl.searchParams.set('redirect_uri', redirectUrl)
+  return { ok: true, appId: data.app_id, appToken: data.app_token, appUrl: `https://api.slack.com/apps/${data.app_id}`, clientId, clientSecret, installUrl: installUrl.toString() }
+}
+
+/** Swap the code Slack sent to the redirect for the app's bot token (xoxb-). */
+export async function exchangeSlackCode(created: { clientId: string; clientSecret: string }, code: string, redirectUrl: string, fetchFn: FetchLike = fetch, signal?: AbortSignal): Promise<{ ok: true; botToken: string } | { ok: false; error: string }> {
+  try {
+    const resp = await fetchFn('https://slack.com/api/oauth.v2.access', {
+      method: 'POST',
+      body: new URLSearchParams({ client_id: created.clientId, client_secret: created.clientSecret, code, redirect_uri: redirectUrl }),
+      signal: fetchSignal(signal),
+    })
+    const data = await resp.json() as { ok?: boolean; error?: string; access_token?: string }
+    if (data.ok && data.access_token?.startsWith('xoxb-')) return { ok: true, botToken: data.access_token }
+    return { ok: false, error: `Slack did not issue the bot token (${data.error || 'no xoxb- token'})` }
+  } catch (err) {
+    return { ok: false, error: `could not reach Slack API (oauth.v2.access): ${err instanceof Error ? err.message : String(err)}` }
+  }
 }
 
 /** The Slack user who owns a configuration token is the person running init, so Slack can tell us who the operator is. */
@@ -416,6 +440,9 @@ export type InitIO = {
   generateCode: () => string
   /** The default bot name offered at the prompt. */
   defaultBotName: () => string
+  /** A one-shot local web server for Slack's install redirect; `redirectUrl` is where Slack sends the browser. */
+  oauthListener: () => { redirectUrl: string; waitForCode: (ms: number, signal?: AbortSignal) => Promise<string | null>; close: () => void }
+  openUrl: (url: string) => void
   installPlugin: (configDir: string) => boolean
   installWatchdog: (platform: InitPlatform, opts: InstallOpts) => Promise<void>
   stateDir: string
@@ -508,6 +535,33 @@ function defaultIO(platform: InitPlatform): InitIO {
     createSocket: url => new WebSocket(url) as unknown as PairingSocket,
     generateCode: generatePairingCode,
     defaultBotName: randomBotName,
+    oauthListener: () => {
+      let deliver: (code: string) => void = () => {}
+      const code = new Promise<string>(resolveCode => { deliver = resolveCode })
+      const server = Bun.serve({
+        hostname: 'localhost',
+        port: 0,
+        fetch(req) {
+          const url = new URL(req.url)
+          const sent = url.pathname === '/callback' ? url.searchParams.get('code') : null
+          if (!sent) return new Response('Not found', { status: 404 })
+          deliver(sent)
+          return new Response('Hydra: Slack app installed. You can close this tab.')
+        },
+      })
+      return {
+        redirectUrl: `http://localhost:${server.port}/callback`,
+        waitForCode: (ms, signal) => new Promise(resolveWait => {
+          const timer = setTimeout(() => resolveWait(null), ms)
+          signal?.addEventListener('abort', () => { clearTimeout(timer); resolveWait(null) }, { once: true })
+          void code.then(c => { clearTimeout(timer); resolveWait(c) })
+        }),
+        close: () => { void server.stop(true) },
+      }
+    },
+    openUrl: url => {
+      try { Bun.spawn([process.platform === 'darwin' ? 'open' : 'xdg-open', url], { stdout: 'ignore', stderr: 'ignore' }) } catch {}
+    },
     installPlugin: configDir => {
       try {
         const r = Bun.spawnSync(['claude', 'plugin', 'install', 'discord@claude-plugins-official'], {
@@ -592,19 +646,35 @@ export async function initPlatform(
       const botName = opts.name || await io.ask(`Bot name (unique in your Slack workspace) [${suggested}]: `) || suggested
       const configToken = await io.ask('App configuration token (api.slack.com/apps → "Your App Configuration Tokens"; Enter to create the app by hand): ', { secret: true })
       let appToken: string
+      let botToken: string | undefined
       if (configToken) {
-        const created = await createSlackApp(configToken, botName, io.fetch, io.signal)
-        if (io.signal?.aborted) return fail('input closed before setup finished')
-        if (!created.ok) return fail(created.error)
-        appToken = created.appToken
-        createdApp = created
-        if (!userId) {
-          userId = await configTokenOwner(configToken, io.fetch, io.signal) ?? ''
-          if (userId) io.log(`\n  ✓ You are slack:${userId} (the owner of that token), so no pairing is needed.`)
+        const listener = io.oauthListener()
+        try {
+          const created = await createSlackApp(configToken, botName, listener.redirectUrl, io.fetch, io.signal)
+          if (io.signal?.aborted) return fail('input closed before setup finished')
+          if (!created.ok) return fail(created.error)
+          appToken = created.appToken
+          createdApp = created
+          if (!userId) {
+            userId = await configTokenOwner(configToken, io.fetch, io.signal) ?? ''
+          }
+          io.log(`\n  ✓ Created the Slack app ${created.appId}${userId ? `. You are slack:${userId} (the owner of that token)` : ''}.`)
+          io.log(`  Opening Slack's install page. If your browser doesn't open, go to:\n  ${created.installUrl}`)
+          io.log('  Click Allow. Waiting up to 3 minutes...')
+          io.openUrl(created.installUrl)
+          const code = await listener.waitForCode(INSTALL_WAIT_MS, io.signal)
+          if (io.signal?.aborted) return fail('input closed before setup finished')
+          if (code) {
+            const exchanged = await exchangeSlackCode(created, code, listener.redirectUrl, io.fetch, io.signal)
+            if (!exchanged.ok) return fail(exchanged.error)
+            botToken = exchanged.botToken
+            io.log('  ✓ Installed.\n')
+          } else {
+            io.log(`  Not installed yet. If Slack says "Request to Workspace Install Submitted", a workspace admin must approve the app; after that, copy the Bot User OAuth Token (xoxb-) from OAuth & Permissions at ${created.appUrl}.\n`)
+          }
+        } finally {
+          listener.close()
         }
-        io.log(`\n  ✓ Created the Slack app ${created.appId}. Open it: ${created.appUrl}`)
-        io.log('  Go to OAuth & Permissions (if it offers Install to Workspace, click it), then copy the Bot User OAuth Token (xoxb-).')
-        io.log('  If Slack says "Request to Workspace Install Submitted", a workspace admin must approve the app first; the token appears once they do.\n')
       } else {
         const manifest = slackGatewayManifest(botName)
         io.log('\n1. Open this link to create your Slack app with all scopes pre-filled:\n')
@@ -615,7 +685,7 @@ export async function initPlatform(
         io.log('3. Install App → Install to Workspace → copy Bot User OAuth Token (xoxb-).\n')
         appToken = await io.ask('App-level token (xapp-…): ', { secret: true })
       }
-      const botToken = await io.ask('Bot token (xoxb-…): ', { secret: true })
+      botToken ??= await io.ask('Bot token (xoxb-…): ', { secret: true })
       if (/[\r\n]/.test(appToken) || /[\r\n]/.test(botToken)) return fail('tokens must be single-line values')
       io.log('Verifying Slack tokens...')
       const v = await verifySlackTokens(botToken, appToken, io.fetch, io.signal)

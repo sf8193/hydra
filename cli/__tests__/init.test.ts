@@ -14,6 +14,8 @@ import {
   type FetchLike, type InitIO, type PairingSocket,
 } from '../init.js'
 
+/** What Slack's apps.manifest.create returns. */
+const CREATED = { ok: true, app_id: 'A0TEST', app_token: 'xapp-1', oauth_authorize_url: 'https://slack.com/oauth/v2/authorize?client_id=1', credentials: { client_id: '1', client_secret: 'sec' } }
 const load = (text: string, platform: 'discord' | 'slack') =>
   loadHydraConfig(text, systemEnv(SESSION_NAMES, '/s', platform, '/c'))
 
@@ -228,6 +230,8 @@ describe('initPlatform end-to-end flow', () => {
       createSocket: () => new FakeSocket(),
       generateCode: () => '246810',
       defaultBotName: () => 'Nibble',
+      oauthListener: () => ({ redirectUrl: 'http://localhost:9/callback', waitForCode: async () => null, close: () => {} }),
+      openUrl: () => {},
       installPlugin: () => true,
       installWatchdog: async (p, opts) => { installed.push({ platform: p, cwd: opts.cwd, ...(opts.configDir ? { configDir: opts.configDir } : {}) }) },
       stateDir: join(home, '.claude', 'channels', platform),
@@ -359,7 +363,7 @@ describe('initPlatform end-to-end flow', () => {
       const { io, askCalls } = makeIO(home, 'slack', ['', 'xoxe.xoxp-cfg', 'xoxb-1', 'U0123456789', workdir], {
         defaultBotName: () => 'Quark',
         fetch: async (url, init) => {
-          if (url.endsWith('/apps.manifest.create')) { manifest = (init!.body as URLSearchParams).get('manifest')!; return new Response(JSON.stringify({ ok: true, app_id: 'A0T', app_token: 'xapp-1' })) }
+          if (url.endsWith('/apps.manifest.create')) { manifest = (init!.body as URLSearchParams).get('manifest')!; return new Response(JSON.stringify({ ...CREATED, app_id: 'A0T' })) }
           return url.endsWith('/auth.test') ? new Response(JSON.stringify({ ok: true, user: 'quark', team: 'Acme' })) : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' }))
         },
       })
@@ -377,18 +381,19 @@ describe('initPlatform end-to-end flow', () => {
     let sent: { url: string; auth: string; body: URLSearchParams } | undefined
     const ok: FetchLike = async (url, init) => {
       sent = { url, auth: String((init!.headers as Record<string, string>).Authorization), body: init!.body as URLSearchParams }
-      return new Response(JSON.stringify({ ok: true, app_id: 'A0TEST', app_token: 'xapp-1-A0TEST-1-abc' }))
+      return new Response(JSON.stringify({ ...CREATED, app_token: 'xapp-1-A0TEST-1-abc' }))
     }
-    const r = await createSlackApp('xoxe.xoxp-cfg', 'MyBot', ok)
-    expect(r).toEqual({ ok: true, appId: 'A0TEST', appToken: 'xapp-1-A0TEST-1-abc', appUrl: 'https://api.slack.com/apps/A0TEST' })
+    const r = await createSlackApp('xoxe.xoxp-cfg', 'MyBot', 'http://localhost:9/callback', ok)
+    expect(r).toEqual({ ok: true, appId: 'A0TEST', appToken: 'xapp-1-A0TEST-1-abc', appUrl: 'https://api.slack.com/apps/A0TEST', clientId: '1', clientSecret: 'sec', installUrl: 'https://slack.com/oauth/v2/authorize?client_id=1&redirect_uri=http%3A%2F%2Flocalhost%3A9%2Fcallback' })
+    expect(JSON.parse(sent!.body.get('manifest')!).oauth_config.redirect_urls).toEqual(['http://localhost:9/callback'])
     expect(sent!.url).toBe('https://slack.com/api/apps.manifest.create')
     expect(sent!.auth).toBe('Bearer xoxe.xoxp-cfg')
     expect(sent!.body.get('generate_app_token')).toBe('true')
     expect(JSON.parse(sent!.body.get('manifest')!).settings.socket_mode_enabled).toBe(true)
 
-    const refused = await createSlackApp('bad', 'MyBot', async () => new Response(JSON.stringify({ ok: false, error: 'invalid_auth' })))
+    const refused = await createSlackApp('bad', 'MyBot', 'http://localhost:9/callback', async () => new Response(JSON.stringify({ ok: false, error: 'invalid_auth' })))
     expect(refused).toEqual({ ok: false, error: 'Slack refused to create the app (invalid_auth)' })
-    const noToken = await createSlackApp('xoxe.xoxp-cfg', 'MyBot', async () => new Response(JSON.stringify({ ok: true, app_id: 'A0TEST' })))
+    const noToken = await createSlackApp('xoxe.xoxp-cfg', 'MyBot', 'http://localhost:9/callback', async () => new Response(JSON.stringify({ ok: true, app_id: 'A0TEST' })))
     expect(noToken.ok).toBe(false)
   })
 
@@ -396,7 +401,7 @@ describe('initPlatform end-to-end flow', () => {
     await withTempHome(async (home, workdir) => {
       const { io, logs, askCalls } = makeIO(home, 'slack', ['MyBot', 'xoxe.xoxp-cfg', 'xoxb-1', 'U0123456789', workdir], {
         fetch: async url => url.endsWith('/apps.manifest.create')
-          ? new Response(JSON.stringify({ ok: true, app_id: 'A0TEST', app_token: 'xapp-1' }))
+          ? new Response(JSON.stringify(CREATED))
           : url.endsWith('/auth.test')
             ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme' }))
             : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' })),
@@ -412,7 +417,7 @@ describe('initPlatform end-to-end flow', () => {
     await withTempHome(async (home, workdir) => {
       const { io, askCalls } = makeIO(home, 'slack', ['MyBot', 'xoxe.xoxp-cfg', 'xoxb-1', workdir], {
         fetch: async url => url.endsWith('/apps.manifest.create')
-          ? new Response(JSON.stringify({ ok: true, app_id: 'A0TEST', app_token: 'xapp-1' }))
+          ? new Response(JSON.stringify(CREATED))
           : url.endsWith('/auth.test')
             ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme', user_id: 'U0OWNER' }))
             : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' })),
@@ -423,11 +428,35 @@ describe('initPlatform end-to-end flow', () => {
     })
   })
 
+  test('slack flow with a configuration token installs through the local redirect and never asks for the bot token', async () => {
+    await withTempHome(async (home, workdir) => {
+      let exchanged: URLSearchParams | undefined
+      const opened: string[] = []
+      const { io, askCalls } = makeIO(home, 'slack', ['MyBot', 'xoxe.xoxp-cfg', workdir], {
+        oauthListener: () => ({ redirectUrl: 'http://localhost:9/callback', waitForCode: async () => 'the-code', close: () => {} }),
+        openUrl: u => { opened.push(u) },
+        fetch: async (url, init) => {
+          if (url.endsWith('/apps.manifest.create')) return new Response(JSON.stringify(CREATED))
+          if (url.endsWith('/oauth.v2.access')) { exchanged = init!.body as URLSearchParams; return new Response(JSON.stringify({ ok: true, access_token: 'xoxb-from-oauth' })) }
+          return url.endsWith('/auth.test')
+            ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme', user_id: 'U0OWNER' }))
+            : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' }))
+        },
+      })
+      expect(await initPlatform('slack', {}, io)).toBe(0)
+      expect(exchanged!.get('code')).toBe('the-code')
+      expect(exchanged!.get('redirect_uri')).toBe('http://localhost:9/callback')
+      expect(opened).toHaveLength(1)
+      expect(readFileSync(join(home, '.claude', 'channels', 'slack', '.env'), 'utf8')).toContain('SLACK_BOT_TOKEN=xoxb-from-oauth\n')
+      expect(askCalls.some(c => c.prompt.startsWith('Bot token'))).toBe(false)
+    })
+  })
+
   test('a failure after the app is created names the app so a re-run does not make a second one', async () => {
     await withTempHome(async home => {
       const { io, errors } = makeIO(home, 'slack', ['MyBot', 'xoxe.xoxp-cfg', 'xoxb-bad'], {
         fetch: async url => url.endsWith('/apps.manifest.create')
-          ? new Response(JSON.stringify({ ok: true, app_id: 'A0TEST', app_token: 'xapp-1' }))
+          ? new Response(JSON.stringify(CREATED))
           : new Response(JSON.stringify({ ok: false, error: 'invalid_auth' })),
       })
       expect(await initPlatform('slack', {}, io)).toBe(1)
