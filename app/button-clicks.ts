@@ -7,7 +7,6 @@ import { STATE_DIR } from '../infra/config.js'
 import { permissionClick } from './permission.js'
 import { onConfigClick, type TellProposer } from './config-proposals.js'
 import { toThread } from './targets.js'
-import { decisionClick } from './decisions.js'
 
 /** The proposing session's thread hears how its proposal ended: queued for a session still starting, never a revive of one that ended.
  *  Wired here, not in app/config-proposals.ts, so that module loads no session registry when it is imported. */
@@ -19,10 +18,7 @@ const tellThread: TellProposer = async (thread, text) => {
 /** A click on a proposal's button (`cfgprop:`); any other id is not its own. */
 export function configProposalClick(click: ButtonClick): void { void onConfigClick(click, Date.now(), STATE_DIR, tellThread) }
 
-/** A click on a decision's option button (`decision:`); any other id is not its own. */
-export function decisionButtonClick(click: ButtonClick): void { void decisionClick(click) }
-
-export const BUTTON_HANDLERS: ReadonlyArray<(click: ButtonClick) => void> = [permissionClick, configProposalClick, decisionButtonClick]
+export const BUTTON_HANDLERS: ReadonlyArray<(click: ButtonClick) => void> = [permissionClick, configProposalClick]
 
 export function bindButtonClicks(g: ChatGateway, handlers = BUTTON_HANDLERS): void {
   g.onButtonClick(click => { for (const h of handlers) h(click) })
