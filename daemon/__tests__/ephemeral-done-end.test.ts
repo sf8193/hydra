@@ -130,6 +130,12 @@ describe('decideDoneEnd: [done] ends a session only after its turn is over and e
     expect(at({ live: null, lastWrittenAt: doneAt + 1_000, now: doneAt + 1_000 + DONE_GRACE_MS - 1 })).toBe('wait')
     expect(decideDoneEnd({ turn: undefined, doneAt, lastWrittenAt: 0, now: doneAt + DONE_GRACE_MS })).toBe('end')
   })
+  test('an engine that says idle but not since when: the grace after the post and after the last message; working: wait', () => {
+    expect(at({ live: 'idle', now: doneAt + DONE_GRACE_MS - 1 })).toBe('wait')
+    expect(at({ live: 'idle', now: doneAt + DONE_GRACE_MS })).toBe('end')
+    expect(at({ live: 'idle', lastWrittenAt: doneAt + 1_000, now: doneAt + 1_000 + DONE_GRACE_MS - 1 })).toBe('wait')
+    expect(at({ live: 'working', now: doneAt + 60_000 })).toBe('wait')
+  })
   test('bounded: a turn that never ends still ends DONE_CAP_MS after the post', () => {
     expect(at({ live: 'working', liveSince: doneAt, now: doneAt + DONE_CAP_MS })).toBe('end')
   })

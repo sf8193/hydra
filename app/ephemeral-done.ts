@@ -24,16 +24,19 @@ export type DoneChoice = 'end' | 'wait'
  * Whether a session that posted [done] at `doneAt` ends now. It ends once it has been idle for DONE_GRACE_MS, from an idle
  * that began after the post and after the last message written to it (`lastWrittenAt`, 0 for none): a message queued in the
  * [done] turn is read in that turn or the next, so the session is busy again before that grace runs out. An engine that
- * cannot say whether the session is idle (`live` null and no background work) keeps the old rule: DONE_GRACE_MS after the
- * post and the last message.
+ * cannot say whether the session is idle (`live` null and no background work), or says idle but not since when, keeps the
+ * old rule: DONE_GRACE_MS after the post and the last message.
  */
 export function decideDoneEnd(o: { turn: Pick<Turn, 'live' | 'backgroundWork' | 'liveSince'> | undefined; doneAt: number; lastWrittenAt: number; now: number }): DoneChoice {
   if (o.now - o.doneAt >= DONE_CAP_MS) return 'end'
   const after = Math.max(o.doneAt, o.lastWrittenAt)
   const t = o.turn
-  if (!t || (t.live == null && !t.backgroundWork)) return o.now - after >= DONE_GRACE_MS ? 'end' : 'wait'
-  const idleSince = t.liveSince
-  return landsAsTurn(t as Turn) && idleSince !== undefined && idleSince > after && o.now - idleSince >= DONE_GRACE_MS ? 'end' : 'wait'
+  const quietForGrace: DoneChoice = o.now - after >= DONE_GRACE_MS ? 'end' : 'wait'
+  if (!t || (t.live == null && !t.backgroundWork)) return quietForGrace
+  // An engine that says idle but not since when cannot tell an idle before the post from one after it: the old
+  // rule, as for one that cannot say at all. One that says it is working waits for its turn to end.
+  if (t.liveSince === undefined) return landsAsTurn(t as Turn) ? quietForGrace : 'wait'
+  return landsAsTurn(t as Turn) && t.liveSince > after && o.now - t.liveSince >= DONE_GRACE_MS ? 'end' : 'wait'
 }
 
 type Ending = { doneAt: number; lastWrittenAt: number; timer: ReturnType<typeof setInterval>; off: () => void }
