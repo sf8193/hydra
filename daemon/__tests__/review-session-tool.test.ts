@@ -116,4 +116,31 @@ describe('review_session', () => {
       registry.delete('rv-s-parent'); registry.delete('rv-s-kid')
     }
   })
+
+  // Guards: a session may start a review of itself (not only of children).
+  test('a session may review itself', async () => {
+    session('rv-self', 'rv-self')
+    try {
+      started.length = 0
+      const result = await executeTool('review_session', { name: 'rv-self' }, 'rv-self')
+      expect(result.isError).toBeFalsy()
+      expect(started[0][1]).toBe('thread-rv-self')
+    } finally {
+      registry.delete('rv-self')
+    }
+  })
+
+  // Guards: a protocol participant (a review's critic) cannot start a review of itself.
+  test('a protocol participant may not review itself', async () => {
+    session('rv-self-p', 'rv-self-p')
+    registerProtocol('test-protocol', { isParticipant: (id: string) => id === 'rv-self-p' } as any)
+    try {
+      started.length = 0
+      const result = await executeTool('review_session', { name: 'rv-self-p' }, 'rv-self-p')
+      expect(result.isError).toBe(true)
+      expect(started).toHaveLength(0)
+    } finally {
+      _resetForTesting(); registry.delete('rv-self-p')
+    }
+  })
 })
