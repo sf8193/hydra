@@ -8,11 +8,17 @@ import { parseEnvLine } from '../../shared/env-parse.js'
 import { BOT_NAMES } from '../../shared/bot-names.js'
 import { SESSION_NAMES } from '../../shared/session-catalog.js'
 import {
-  discordInviteUrl, envFile, expandHome, generatePairingCode, hydraToml,
-  initPlatform, pairDiscordOperator, startOAuthListener,
-  createSlackApp, ensureChannelsEnabled, exchangeSlackCode, slackGatewayManifest, slackGatewayManifestJson, slackManifestUrl, verifyDiscordToken, verifySlackTokens,
-  type FetchLike, type InitIO, type PairingSocket,
+  envFile, expandHome, generatePairingCode, hydraToml,
+  initPlatform, ensureChannelsEnabled,
+  type InitIO,
 } from '../init.js'
+import { discordInviteUrl, pairDiscordOperator, verifyDiscordToken, type PairingSocket } from '../init-discord.js'
+import type { FetchLike } from '../init-http.js'
+import { channelsEnabled } from '../managed-settings.js'
+import {
+  createSlackGatewayApp, exchangeSlackCode, slackGatewayManifest, slackGatewayManifestJson, slackManifestUrl,
+  startOAuthListener, verifySlackTokens,
+} from '../init-slack.js'
 
 /** What Slack's apps.manifest.create returns. */
 const CREATED = { ok: true, app_id: 'A0TEST', app_token: 'xapp-1', oauth_authorize_url: 'https://slack.com/oauth/v2/authorize?client_id=1', credentials: { client_id: '1', client_secret: 'sec' } }
@@ -368,13 +374,13 @@ describe('initPlatform end-to-end flow', () => {
     expect(JSON.parse(slackGatewayManifestJson('My "Bot"'))).toEqual(Bun.YAML.parse(slackGatewayManifest('My "Bot"')) as any)
   })
 
-  test('createSlackApp posts the manifest with generate_app_token and returns the xapp- token; Slack refusals and a missing token are errors', async () => {
+  test('createSlackGatewayApp posts the manifest with generate_app_token and returns the xapp- token; Slack refusals and a missing token are errors', async () => {
     let sent: { url: string; auth: string; body: URLSearchParams } | undefined
     const ok: FetchLike = async (url, init) => {
       sent = { url, auth: String((init!.headers as Record<string, string>).Authorization), body: init!.body as URLSearchParams }
       return new Response(JSON.stringify({ ...CREATED, app_token: 'xapp-1-A0TEST-1-abc' }))
     }
-    const r = await createSlackApp('xoxe.xoxp-cfg', 'MyBot', 'http://localhost:9/callback', ok)
+    const r = await createSlackGatewayApp('xoxe.xoxp-cfg', 'MyBot', 'http://localhost:9/callback', ok)
     expect(r).toEqual({ ok: true, appId: 'A0TEST', appToken: 'xapp-1-A0TEST-1-abc', appUrl: 'https://api.slack.com/apps/A0TEST', clientId: '1', clientSecret: 'sec', installUrl: 'https://slack.com/oauth/v2/authorize?client_id=1&redirect_uri=http%3A%2F%2Flocalhost%3A9%2Fcallback' })
     expect(JSON.parse(sent!.body.get('manifest')!).oauth_config.redirect_urls).toEqual(['http://localhost:9/callback'])
     expect(sent!.url).toBe('https://slack.com/api/apps.manifest.create')
@@ -382,10 +388,34 @@ describe('initPlatform end-to-end flow', () => {
     expect(sent!.body.get('generate_app_token')).toBe('true')
     expect(JSON.parse(sent!.body.get('manifest')!).settings.socket_mode_enabled).toBe(true)
 
-    const refused = await createSlackApp('bad', 'MyBot', 'http://localhost:9/callback', async () => new Response(JSON.stringify({ ok: false, error: 'invalid_auth' })))
+    const refused = await createSlackGatewayApp('bad', 'MyBot', 'http://localhost:9/callback', async () => new Response(JSON.stringify({ ok: false, error: 'invalid_auth' })))
     expect(refused).toEqual({ ok: false, error: 'Slack refused to create the app (invalid_auth)' })
-    const noToken = await createSlackApp('xoxe.xoxp-cfg', 'MyBot', 'http://localhost:9/callback', async () => new Response(JSON.stringify({ ok: true, app_id: 'A0TEST' })))
+    const noToken = await createSlackGatewayApp('xoxe.xoxp-cfg', 'MyBot', 'http://localhost:9/callback', async () => new Response(JSON.stringify({ ok: true, app_id: 'A0TEST' })))
     expect(noToken.ok).toBe(false)
+    expect(await createSlackGatewayApp('t', 'MyBot', 'http://localhost:9/callback', async () => new Response('', { status: 503 })))
+      .toEqual({ ok: false, error: 'Slack apps.manifest.create returned HTTP 503' })
+    const down = await createSlackGatewayApp('t', 'MyBot', 'http://localhost:9/callback', async () => { throw new Error('boom') })
+    expect(down).toEqual({ ok: false, error: 'could not reach Slack API (apps.manifest.create): boom' })
+  })
+
+  test('no output line carries a token or the client secret, and the DM guidance prints before the install runs', async () => {
+    await withTempHome(async (home, workdir) => {
+      let logsAtInstall: string[] = []
+      const ref: { logs: string[] } = { logs: [] }
+      const { io, logs, errors } = makeIO(home, 'slack', ['MyBot', 'xoxe.xoxp-cfg', 'xoxb-1', 'U0123456789', workdir], {
+        fetch: async url => url.endsWith('/apps.manifest.create')
+          ? new Response(JSON.stringify(CREATED))
+          : url.endsWith('/auth.test')
+            ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme' }))
+            : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' })),
+        installWatchdog: async () => { logsAtInstall = [...ref.logs] },
+      })
+      ref.logs = logs
+      expect(await initPlatform('slack', {}, io)).toBe(0)
+      const all = [...logs, ...errors].join('\n')
+      for (const secret of ['xoxe.xoxp-cfg', 'xoxb-1', 'xapp-1', CREATED.credentials.client_secret]) expect(all).not.toContain(secret)
+      expect(logsAtInstall.join('\n')).toContain('hydra up slack`, then DM @')
+    })
   })
 
   test('slack flow with a configuration token creates the app and asks only for the bot token', async () => {
@@ -512,6 +542,12 @@ describe('initPlatform end-to-end flow', () => {
       expect(errors.join('\n')).toContain('A0TEST')
       expect(existsSync(join(home, '.claude', 'channels', 'slack', '.env'))).toBe(false)
     })
+  })
+
+  test('channelsEnabled is true only for an object whose channelsEnabled is true (preflight no longer passes on a stray "true")', () => {
+    expect(channelsEnabled({ channelsEnabled: true })).toBe(true)
+    expect(channelsEnabled({ channelsEnabled: false, other: true })).toBe(false)
+    expect(channelsEnabled(null)).toBe(false)
   })
 
   test('ensureChannelsEnabled keeps other managed settings, skips when already on or declined, and does nothing off macOS', async () => {
