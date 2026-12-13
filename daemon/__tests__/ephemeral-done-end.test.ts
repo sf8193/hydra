@@ -98,7 +98,7 @@ afterEach(() => {
   _resetRecoveryDeps(); _resetBackoff()
   reviveDeps.threadExists = real.threadExists
   ;(gateway as any).send = real.send; (registry as any).persist = real.rp; (threadRegistry as any).persist = real.tp
-  for (const s of sessions.splice(0)) { registry.delete(s); transport.bridges.delete(s); killsInProgress.delete(s) }
+  for (const s of sessions.splice(0)) { transport.disconnect(s); transport.messageQueues.delete(s); registry.delete(s); transport.bridges.delete(s); killsInProgress.delete(s) }
   for (const t of threads.splice(0)) { registry.deleteThread(t); threadRegistry.threads.delete(t) }
   for (const name of names.splice(0)) removeSpecialist(name)
 })
@@ -164,6 +164,30 @@ describe('a delivery to an idle ephemeral specialist is answered before the sess
     await sleep(DONE_GRACE_MS + DONE_POLL_MS)
     // Its status still reads the idle from before the message: that idle does not count.
     expect(stopped).not.toContain(info.sessionId)
+    turn.liveSince = Date.now()
+    await sleep(DONE_GRACE_MS + 2 * DONE_POLL_MS)
+    expect(stopped).toContain(info.sessionId)
+  }, 20_000)
+})
+
+describe('a fresh session ends on [done] only after it has read the messages held for its first idle', () => {
+  test('a message that arrives while a fresh session runs its kickoff is held until its first idle; [done] in the kickoff turn waits for it to be read', async () => {
+    const { info, turn, written } = occupy('ed-thread-fresh', { ephemeral: true, turn: { live: 'working', liveSince: Date.now() } })
+    // A fresh session's bridge registers during its kickoff turn: what arrives now is held for its first idle (settleThenFlush).
+    transport.settleThenFlush(info.sessionId, () => turn.live === 'idle', 30_000, 50)
+    expect(transport.writeOrQueue(info.sessionId, { type: 'notification', content: 'held for the first idle' })).toBe('queued')
+    // The kickoff turn ends with [done]: the held message has not been written yet.
+    await post(info, 'Kickoff read.\n[done]')
+    await sleep(DONE_GRACE_MS + DONE_POLL_MS)   // past the old 2 s timer
+    expect(stopped).not.toContain(info.sessionId)
+    expect(written.some(l => l.includes('held for the first idle'))).toBe(false)
+    // The kickoff turn ends: the held message is written, and the idle before it does not count.
+    turn.live = 'idle'; turn.liveSince = Date.now()
+    await sleep(200)
+    expect(written.some(l => l.includes('held for the first idle'))).toBe(true)
+    await sleep(DONE_GRACE_MS + DONE_POLL_MS)
+    expect(stopped).not.toContain(info.sessionId)
+    // It answers the message and goes idle again: now it ends.
     turn.liveSince = Date.now()
     await sleep(DONE_GRACE_MS + 2 * DONE_POLL_MS)
     expect(stopped).toContain(info.sessionId)
