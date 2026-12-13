@@ -9,7 +9,7 @@ import { BOT_NAMES } from '../../shared/bot-names.js'
 import { SESSION_NAMES } from '../../shared/session-catalog.js'
 import {
   envFile, expandHome, generatePairingCode, hydraToml,
-  initPlatform, ensureChannelsEnabled, ensureClaudeSignedIn, askFallbackToken,
+  initPlatform, ensureChannelsEnabled, ensureClaudeSignedIn,
   type InitIO,
 } from '../init.js'
 import { discordInviteUrl, pairDiscordOperator, verifyDiscordToken, type PairingSocket } from '../init-discord.js'
@@ -316,7 +316,7 @@ describe('initPlatform end-to-end flow', () => {
       expect(logs.join('\n')).toContain(discordInviteUrl('555666777'))
       expect(installed).toEqual([{ platform: 'discord', cwd: workdir }])
       expect(askCalls[0].secret).toBe(true)
-      expect(askCalls.slice(1, -2).every(c => !c.secret)).toBe(true)
+      expect(askCalls.slice(1).every(c => !c.secret)).toBe(true)
 
       const cli = join(import.meta.dir, '..', 'hydra.ts')
       const check = Bun.spawnSync(['bun', cli, '--state-dir', dir, 'config', 'check', 'discord'], {
@@ -342,7 +342,7 @@ describe('initPlatform end-to-end flow', () => {
       expect(readFileSync(join(dir, 'hydra.toml'), 'utf8')).toBe('operator = "operator"\n\n[people.operator]\naddresses = ["slack:U0123456789"]\n')
       expect(logs.join('\n')).toContain('https://api.slack.com/apps?new_app=1&manifest_yaml=')
       expect(installed).toEqual([{ platform: 'slack', cwd: workdir, configDir: customCfg }])
-      expect(askCalls.filter(c => c.secret).map(c => c.prompt).slice(1, -1)).toEqual(['App-level token (xapp-…): ', 'Bot token (xoxb-…): '])
+      expect(askCalls.filter(c => c.secret).map(c => c.prompt).slice(1)).toEqual(['App-level token (xapp-…): ', 'Bot token (xoxb-…): '])
 
       const cli = join(import.meta.dir, '..', 'hydra.ts')
       const check = Bun.spawnSync(['bun', cli, '--state-dir', dir, 'config', 'check', 'slack'], {
@@ -435,7 +435,7 @@ describe('initPlatform end-to-end flow', () => {
       expect(await initPlatform('slack', {}, io)).toBe(0)
       expect(readFileSync(join(home, '.claude', 'channels', 'slack', '.env'), 'utf8')).toContain('SLACK_APP_TOKEN=xapp-1\n')
       expect(logs.join('\n')).toContain('https://api.slack.com/apps/A0TEST')
-      expect(askCalls.filter(c => c.secret).map(c => c.prompt).slice(1, -1)).toEqual(['Bot token (xoxb-…): '])
+      expect(askCalls.filter(c => c.secret).map(c => c.prompt).slice(1)).toEqual(['Bot token (xoxb-…): '])
     })
   })
 
@@ -561,7 +561,7 @@ describe('initPlatform end-to-end flow', () => {
         const cfg = join(home, '.claude')
         mkdirSync(cfg, { recursive: true })
         writeFileSync(join(cfg, '.claude.json'), JSON.stringify({ keep: 1, projects: { [workdir]: { other: true } } }))
-        const { io, started, askCalls } = makeIO(home, 'slack', ["MyBot", "xoxe.xoxp-cfg", workdir, "", answer], {
+        const { io, started, askCalls } = makeIO(home, 'slack', ["MyBot", "xoxe.xoxp-cfg", workdir, answer], {
           fetch: async url => url.endsWith('/apps.manifest.create') ? new Response(JSON.stringify(CREATED))
             : url.endsWith('/auth.test') ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme', user_id: 'U0OWNER' }))
             : url.endsWith('/oauth.v2.access') ? new Response(JSON.stringify({ ok: true, access_token: 'xoxb-1' }))
@@ -574,7 +574,7 @@ describe('initPlatform end-to-end flow', () => {
         expect(doc.projects[workdir]).toMatchObject({ other: true, hasTrustDialogAccepted: true })
         expect(doc.projects[realpathSync(workdir)].hasTrustDialogAccepted).toBe(true)
         expect(started).toEqual(startedWant as unknown as string[])
-        expect(askCalls.at(-2)!.secret).toBe(true)
+        expect(askCalls.at(-1)!.prompt).toContain("Start hydra now")
         expect(askCalls.at(-1)!.secret).toBeFalsy()
       })
     }
@@ -589,23 +589,6 @@ describe('initPlatform end-to-end flow', () => {
       expect(seedByteConfig(dir, '/tmp/work')).toBe(false)
       expect(readFileSync(join(dir, '.claude.json'), 'utf8')).toBe('[1]')
     } finally { rmSync(dir, { recursive: true, force: true }) }
-  })
-
-  test('askFallbackToken appends the token to .env without printing it, and skips on empty or a value with spaces', async () => {
-    await withTempHome(async home => {
-      const env = join(home, '.env')
-      writeFileSync(env, 'A=1\n')
-      for (const answer of ['', 'two words']) {
-        const { io } = makeIO(home, 'slack', [answer])
-        await askFallbackToken(io, env)
-      }
-      expect(readFileSync(env, 'utf8')).toBe('A=1\n')
-      const { io, logs, askCalls } = makeIO(home, 'slack', ['  sk-ant-oat01-SECRET  '])
-      await askFallbackToken(io, env)
-      expect(readFileSync(env, 'utf8')).toBe('A=1\nHYDRA_FALLBACK_OAUTH_TOKEN=sk-ant-oat01-SECRET\n')
-      expect(askCalls[0]!.secret).toBe(true)
-      expect(logs.join('\n')).not.toContain('SECRET')
-    })
   })
 
   test('ensureClaudeSignedIn asks only when signed out, signs in on yes, and names the command on no or failure', async () => {

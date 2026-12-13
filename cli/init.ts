@@ -4,7 +4,7 @@
 // and runs `hydra install` (watchdog + CLI link + preflight).
 
 import { randomInt } from 'crypto'
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
 import { dirname, join, resolve } from 'path'
 import { createInterface } from 'readline'
@@ -13,7 +13,6 @@ import { formatIssues, loadHydraConfig } from '../config/load.js'
 import { loginStatusIO } from '../infra/claude-signin.js'
 import { systemEnv } from '../infra/load-env.js'
 import { randomBotName } from '../shared/bot-names.js'
-import { FALLBACK_TOKEN_VAR } from '../shared/claude-signin.js'
 import { SESSION_NAMES } from '../shared/session-catalog.js'
 import { resolveConfig, tmuxExists } from './helpers.js'
 import { seedByteConfig } from './init-claude.js'
@@ -61,18 +60,6 @@ export async function ensureClaudeSignedIn(io: InitIO, configDir: string): Promi
   const answer = await io.ask(`Claude is not signed in for hydra's sessions (${configDir}). Sign in now? Opens your browser. [Y/n]: `)
   if (/^n/i.test(answer.trim())) { io.log(`  skipped: run ${command}`); return }
   io.log(io.claudeLogin(configDir) ? '  ✓ Claude is signed in' : `  ! sign-in did not finish: run ${command}`)
-}
-
-/**
- * A token from `claude setup-token` (one year) keeps sessions running when the claude.ai login lapses (docs/claude-token.md).
- * Appended to the .env init just wrote; never printed.
- */
-export async function askFallbackToken(io: InitIO, envPath: string): Promise<void> {
-  const token = (await io.ask('Fallback token from `claude setup-token` (keeps sessions running if your login lapses; Enter to skip): ', { secret: true })).trim()
-  if (!token) { io.log('  skipped: see docs/claude-token.md to add one later'); return }
-  if (/\s/.test(token)) { io.log('  ! that is not a token (it has spaces): skipped'); return }
-  appendFileSync(envPath, `${FALLBACK_TOKEN_VAR}=${token}\n`)
-  io.log('  ✓ fallback token saved')
 }
 
 export function expandHome(dir: string, home: string = homedir()): string {
@@ -451,7 +438,7 @@ export async function initPlatform(
   // After the files, so a failed write above never leaves a system file changed.
   let startNow = false
   if (!seedByteConfig(configDir, cwd)) io.log(`  ! could not onboard and trust the work dir in ${join(configDir, '.claude.json')}: a fresh byte may stop at a first-run screen`)
-  try { await ensureChannelsEnabled(io); await ensureClaudeSignedIn(io, configDir); await askFallbackToken(io, envPath); startNow = !/^n/i.test((await io.ask(`Start hydra now and have ${botLabel} say hello? [Y/n]: `)).trim()) } catch (err) {
+  try { await ensureChannelsEnabled(io); await ensureClaudeSignedIn(io, configDir); startNow = !/^n/i.test((await io.ask(`Start hydra now and have ${botLabel} say hello? [Y/n]: `)).trim()) } catch (err) {
     if (!(err instanceof InputClosedError)) throw err
     io.close()
     io.error(`input closed at a setup question; ${envPath} and ${tomlPath} are written. Add "channelsEnabled": true to Claude's managed settings and run \`claude auth login\` yourself if you skipped them, then run \`hydra install ${platform}\` and \`hydra up ${platform}\` to finish.`)
