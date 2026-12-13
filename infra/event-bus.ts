@@ -26,6 +26,8 @@ export interface EventMap {
   'session:notification-written': { sessionId: string; msg: Record<string, unknown> }
   // Main's bridge registered (main has no thread, so it is not a session:bridge-registered); also on every reconnect.
   'main:bridge-registered': Record<string, never>
+  // The daemon found the operator's DM channel (Slack only today) after its gateway started.
+  'operator-dm:resolved': Record<string, never>
   'review:complete': { threadId: string }
   'review:cancelled': { threadId: string }
   'review:round': { threadId: string; round: number; totalRounds: number; text: string }

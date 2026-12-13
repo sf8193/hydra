@@ -1,6 +1,6 @@
 ---
 name: guide
-description: Tell the operator what hydra can do and walk them through it. Use on the first start after `hydra init`, and whenever the operator asks what hydra can do, how to get started, or what to try next.
+description: Main session only. Tell the operator what hydra can do and walk them through it. Use on the first start after `hydra init`, and whenever the operator asks what hydra can do, how to get started, or what to try next.
 user-invocable: true
 ---
 

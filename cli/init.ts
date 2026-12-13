@@ -415,7 +415,8 @@ export async function initPlatform(
     appNote()
     return 1
   }
-  writeFileSync(join(stateDir, WELCOME_PENDING_FILE), '')
+  // Only Slack can open the operator's DM (gateway.openDMChannel); Discord has no such method yet, so a file there would never be used.
+  if (platform === 'slack') writeFileSync(join(stateDir, WELCOME_PENDING_FILE), '')
   io.log(`wrote ${envPath} and ${tomlPath}`)
 
   // After the files, so a failed write above never leaves a system file changed.

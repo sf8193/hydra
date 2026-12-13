@@ -310,6 +310,7 @@ describe('initPlatform end-to-end flow', () => {
       expect(readFileSync(join(dir, 'hydra.toml'), 'utf8')).toBe('operator = "operator"\n\n[people.operator]\naddresses = ["discord:123456789012345678"]\n')
       expect(logs.join('\n')).toContain(discordInviteUrl('555666777'))
       expect(installed).toEqual([{ platform: 'discord', cwd: workdir }])
+      expect(existsSync(join(dir, 'welcome-pending'))).toBe(false)
       expect(askCalls[0].secret).toBe(true)
       expect(askCalls.slice(1).every(c => !c.secret)).toBe(true)
 
