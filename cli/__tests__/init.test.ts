@@ -8,11 +8,16 @@ import { parseEnvLine } from '../../shared/env-parse.js'
 import { BOT_NAMES } from '../../shared/bot-names.js'
 import { SESSION_NAMES } from '../../shared/session-catalog.js'
 import {
-  discordInviteUrl, envFile, expandHome, generatePairingCode, hydraToml,
-  initPlatform, pairDiscordOperator, startOAuthListener,
-  createSlackApp, ensureChannelsEnabled, exchangeSlackCode, slackGatewayManifest, slackGatewayManifestJson, slackManifestUrl, verifyDiscordToken, verifySlackTokens,
-  type FetchLike, type InitIO, type PairingSocket,
+  envFile, expandHome, generatePairingCode, hydraToml,
+  initPlatform, ensureChannelsEnabled,
+  type InitIO,
 } from '../init.js'
+import { discordInviteUrl, pairDiscordOperator, verifyDiscordToken, type PairingSocket } from '../init-discord.js'
+import type { FetchLike } from '../init-http.js'
+import {
+  createSlackApp, exchangeSlackCode, slackGatewayManifest, slackGatewayManifestJson, slackManifestUrl,
+  startOAuthListener, verifySlackTokens,
+} from '../init-slack.js'
 
 /** What Slack's apps.manifest.create returns. */
 const CREATED = { ok: true, app_id: 'A0TEST', app_token: 'xapp-1', oauth_authorize_url: 'https://slack.com/oauth/v2/authorize?client_id=1', credentials: { client_id: '1', client_secret: 'sec' } }
