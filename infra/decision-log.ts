@@ -8,8 +8,10 @@ export const DECISIONS_LOG = 'decisions.jsonl'
 export const LETTERS = ['a', 'b', 'c', 'd'] as const
 export type Letter = typeof LETTERS[number]
 
-/** Written once, after the card posted, so `messageId` is the card. `rule`: the operator's rule the pick relied on; never shown. */
-export type Asked = { event: 'asked'; id: string; session: string; thread: string; messageId: string; question: string; context?: string; options: string[]; pick: Letter; rule?: string; at: string }
+/** Written once, after the card posted, so `messageId` is the card. `rule`: the operator's rule the pick relied on; never shown.
+ *  `case`: the matter the decision belongs to (an incident, a ticket), across threads and sessions; `topic`: what about the case it
+ *  asks. Both opaque to hydra, which only compares them: one case holds one open decision per topic. */
+export type Asked = { event: 'asked'; id: string; session: string; thread: string; messageId: string; case?: string; topic?: string; question: string; context?: string; options: string[]; pick: Letter; rule?: string; at: string }
 /** A typed answer that rejects every option: a learnable miss. */
 export const NONE = 'none'
 export type Choice = Letter | typeof NONE

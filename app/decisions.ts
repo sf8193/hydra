@@ -30,8 +30,17 @@ function closeCard(a: Asked, outcome: string): void {
     .catch(e => process.stderr.write(`daemon: decision ${a.id}: card not updated: ${(e as Error).message}\n`))
 }
 
+/** Whether a session is in the thread to act on an answer: what makes a decision open (openDecisions). */
+export const threadHasSession = (thread: string): boolean => registry.getByThread(thread) !== undefined
+
+/** One case holds one open decision per topic. The keys whose card is being posted now: the post is awaited before the asked line is
+ *  written, so two asks in one turn (parallel tool calls) would otherwise both pass the log's check. */
+const posting = new Set<string>()
+/** No topic is a topic of its own: a decision about the whole case and one about its refund can be open together. */
+const caseKey = (kase: string, topic: string | undefined) => JSON.stringify([kase, topic ?? null])
+
 /** Posts the decision in the caller's own thread, then records it. Returns the tool's answer text; throws what the session got wrong. */
-export async function askDecision(callerSessionId: string | undefined, args: { question: string; options: string[]; pick: string; rule?: string; context?: string }, stateDir = STATE_DIR, now = Date.now()): Promise<string> {
+export async function askDecision(callerSessionId: string | undefined, args: { question: string; options: string[]; pick: string; case?: string; topic?: string; rule?: string; context?: string }, stateDir = STATE_DIR, now = Date.now()): Promise<string> {
   const caller = callerSessionId ? registry.get(callerSessionId) : undefined
   if (!caller) throw new Error('decision: only a session with its own thread can ask one')
   const options = args.options.map(o => o.trim()).filter(Boolean)
@@ -42,17 +51,30 @@ export async function askDecision(callerSessionId: string | undefined, args: { q
   // Each option is its button's whole label: one too long for the platform is refused, never cut.
   const long = options.flatMap((o, i) => [...o].length > gateway.maxButtonLabel ? [`(${LETTERS[i]}) is ${[...o].length}`] : [])
   if (long.length) throw new Error(`decision: an option is its button's label, at most ${gateway.maxButtonLabel} characters here; ${long.join(', ')}. Shorten it, or put the detail in context`)
+  const kase = args.case?.trim() || undefined, topic = args.topic?.trim() || undefined
+  if (topic && !kase) throw new Error('decision: topic says what about a case the decision asks; give the case too')
   const id = randomBytes(5).toString('hex')
-  const fields = { question: args.question.trim(), ...(args.context?.trim() && { context: args.context.trim() }), options }
+  const fields = { ...(kase && { case: kase }), ...(topic && { topic }), question: args.question.trim(), ...(args.context?.trim() && { context: args.context.trim() }), options }
   const text = decisionMessage({ ...fields, pick: pick as Letter })
   const buttons: ButtonDef[] = options.map((o, i) => ({ id: `decision:${id}:${LETTERS[i]}`, label: o, style: LETTERS[i] === pick ? 'success' : 'secondary' }))
   // One message, never chunked, so the buttons sit under the question; formatting can grow it past the length checked here.
   const room = gateway.maxMessageLength - OUTCOME_ROOM
   if (text.length > room) throw new Error(`decision: ${text.length} characters; one card holds ${room}. Shorten the question or context`)
-  const [sent] = await safeSend(caller.threadId, text, { buttons, oneMessage: true })
-  if (!sent) throw new Error('decision: the message could not be posted as one message (too long once formatted, or the post failed); nothing is open')
-  // A crash between the post and this line leaves buttons that refuse ("no record"): accepted.
-  append(stateDir, { event: 'asked', id, session: caller.tmuxName, thread: caller.threadId, messageId: sent, ...fields, pick: pick as Letter, ...(args.rule?.trim() && { rule: args.rule.trim() }), at: new Date(now).toISOString() })
+  const key = kase ? caseKey(kase, topic) : undefined
+  if (key) {
+    const same = openDecisions(stateDir, threadHasSession).find(a => a.case !== undefined && caseKey(a.case, a.topic) === key)
+    if (same) throw new Error(`decision: case ${kase} already has an open decision${topic ? ` on topic ${topic}` : ' with no topic'}: ${same.id} "${same.question}", asked by ${same.session}. Wait for its answer${topic ? ', or ask about another topic' : ''}`)
+    if (posting.has(key)) throw new Error(`decision: a decision on case ${kase}${topic ? `, topic ${topic},` : ''} is being posted now, and one case holds one open decision per topic. Wait for that decision's answer, or ask about another topic`)
+    posting.add(key)
+  }
+  try {
+    const [sent] = await safeSend(caller.threadId, text, { buttons, oneMessage: true })
+    if (!sent) throw new Error('decision: the message could not be posted as one message (too long once formatted, or the post failed); nothing is open')
+    // A crash between the post and this line leaves buttons that refuse ("no record"): accepted.
+    append(stateDir, { event: 'asked', id, session: caller.tmuxName, thread: caller.threadId, messageId: sent, ...fields, pick: pick as Letter, ...(args.rule?.trim() && { rule: args.rule.trim() }), at: new Date(now).toISOString() })
+  } finally {
+    if (key) posting.delete(key)
+  }
   return `decision ${id} posted; the operator's click comes back to you as a message`
 }
 
@@ -126,7 +148,7 @@ export async function decisionClick(click: ButtonClick, stateDir = STATE_DIR, no
     // hydra edits a card only to close it, so one edited before the tap may not show what the operator is choosing (the asking session
     // can edit its own messages). Asked before the log is read: nothing may await between that read and the append.
     const edited = await (click.edited?.() ?? Promise.resolve(undefined)).catch(() => undefined)
-    const d = decideDecisionClick(click.customId, click.userId, operatorIds(), readLog(stateDir), edited, t => registry.getByThread(t) !== undefined)
+    const d = decideDecisionClick(click.customId, click.userId, operatorIds(), readLog(stateDir), edited, threadHasSession)
     if (d.kind === 'not-ours') return
     if (d.kind === 'refuse') return await click.respond(d.text)
     // Recorded before any await, so a second click reads it as answered.

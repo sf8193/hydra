@@ -1,6 +1,6 @@
 // A decision is answered once, only by the operator's click, and the log alone says whether it is closed (it survives a restart).
 import { afterEach, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { answerDecision, askDecision, bindDecisionWithdrawals, decideDecisionClick, decisionClick, withdrawThread } from '../../app/decisions.js'
@@ -55,7 +55,7 @@ test('a miss is a closed decision whose choice was not the pick, until a reviewe
 })
 
 const orig = { send: gateway.send, edit: gateway.edit, isThreadId: gateway.isThreadId, maxMessageLength: gateway.maxMessageLength, fetchMessageById: gateway.fetchMessageById }
-afterEach(() => { Object.assign(gateway, orig); registry.delete('s1'); registry.deleteThread('t1'); _setHydraConfigForTesting(undefined) })
+afterEach(() => { Object.assign(gateway, orig); for (const s of ['s1', 's2', 's3']) registry.delete(s); for (const t of ['t1', 't2', 't3']) registry.deleteThread(t); _setHydraConfigForTesting(undefined) })
 
 // Regression: writing before the post left a line for a card the operator never saw; a post that fails must leave no line.
 test('the asked line is written only after the card posts, and carries the card\'s message id', async () => {
@@ -185,6 +185,48 @@ test('only a deliberate end withdraws; an answer the operator gave before the ki
   expect(await answerDecision('s1', { id: asked.id, choice: 'b', message_id: 'before-kill' })).toContain('recorded')
   expect(closedLine(log(), asked.id)).toMatchObject({ how: 'typed', choice: 'b' })
   rmSync(join(STATE_DIR, DECISIONS_LOG))
+})
+
+// One case holds one open decision per topic, across threads: a second ask is refused in the writer, even two in one turn.
+test('a second open decision with the same case and topic is refused; another topic, a closed one or a thread with no session is not', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  registry.setThread('t1', 's1')
+  ;(gateway as any).isThreadId = () => true
+  let n = 0
+  let release: () => void = () => {}
+  const gate = new Promise<void>(r => { release = r })
+  ;(gateway as any).send = async (c: string) => { if (n === 0) await gate; return { id: `card-${n++}`, channelId: c } }
+  const ask = (kase?: string, topic?: string) => askDecision('s1', { question: 'Refund?', options: ['x', 'y'], pick: 'a', case: kase, topic }, dir)
+  // Two asks in one turn: the second is refused while the first card is still posting.
+  const first = ask('INC-1', 'refund'), second = ask('INC-1', 'refund')
+  release()
+  await expect(second).rejects.toThrow('being posted now')
+  expect(await first).toContain('posted')
+  await expect(ask(undefined, 'refund')).rejects.toThrow('give the case too')
+  await expect(ask('INC-1', 'refund')).rejects.toThrow('already has an open decision on topic refund')
+  await expect(ask('INC-1')).resolves.toContain('posted')
+  await expect(ask('INC-1')).rejects.toThrow('with no topic')
+  // Regression: a blank topic was keyed apart from no topic, so it slipped past an open no-topic decision on the same case.
+  await expect(ask('INC-1', '  ')).rejects.toThrow('with no topic')
+  await expect(ask('INC-1', 'escalate')).resolves.toContain('posted')
+  // A post that fails frees the case and topic: nothing is open, and the same ask can be made again.
+  const send = (gateway as any).send
+  ;(gateway as any).send = async () => { throw new Error('down') }
+  await expect(ask('INC-2', 'refund')).rejects.toThrow('nothing is open')
+  ;(gateway as any).send = send
+  await expect(ask('INC-2', 'refund')).resolves.toContain('posted')
+  // Compared as given: hydra does not interpret a case, so another spelling is another case.
+  await expect(ask('inc-2', 'refund')).resolves.toContain('posted')
+  const log = readFileSync(join(dir, DECISIONS_LOG), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l))
+  expect(log.map(e => [e.case, e.topic])).toEqual([['INC-1', 'refund'], ['INC-1', undefined], ['INC-1', 'escalate'], ['INC-2', 'refund'], ['inc-2', 'refund']])
+  // Closed, or its thread has no session: no longer open, so the case and topic are free again.
+  appendFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify({ ...closed, id: log[0].id }))
+  await expect(ask('INC-1', 'refund')).resolves.toContain('posted')
+  registry.deleteThread('t1')
+  registry.set('s3', { sessionId: 's3', tmuxName: 'heron', threadId: 't3' } as any)
+  registry.setThread('t3', 's3')
+  await expect(askDecision('s3', { question: 'Q?', options: ['x', 'y'], pick: 'a', case: 'INC-2', topic: 'refund' }, dir)).resolves.toContain('posted')
 })
 
 // Regression: a build reading a log a later build wrote (after a revert) counted an unknown close (an expiry, a void) as an answered miss.

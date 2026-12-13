@@ -115,6 +115,8 @@ export type ToolArgsMap = {
     question: string
     options: string[]
     pick: string
+    case?: string
+    topic?: string
     rule?: string
     context?: string
   }
@@ -304,6 +306,8 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
     question: { kind: 'string', required: true },
     options: { kind: 'string[]', required: true },
     pick: { kind: 'string', required: true },
+    case: 'string',
+    topic: 'string',
     rule: 'string',
     context: 'string',
   },
