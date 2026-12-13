@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
-import { tmpdir } from 'os'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
+import { homedir, tmpdir } from 'os'
 import { join } from 'path'
 import { loadHydraConfig } from '../../config/load.js'
 import { systemEnv } from '../../infra/load-env.js'
@@ -14,6 +14,7 @@ import {
 } from '../init.js'
 import { discordInviteUrl, pairDiscordOperator, verifyDiscordToken, type PairingSocket } from '../init-discord.js'
 import type { FetchLike } from '../init-http.js'
+import { seedByteConfig } from '../init-claude.js'
 import { channelsEnabled } from '../managed-settings.js'
 import {
   createSlackGatewayApp, exchangeSlackCode, slackGatewayManifest, slackGatewayManifestJson, slackManifestUrl,
@@ -560,7 +561,7 @@ describe('initPlatform end-to-end flow', () => {
         const cfg = join(home, '.claude')
         mkdirSync(cfg, { recursive: true })
         writeFileSync(join(cfg, '.claude.json'), JSON.stringify({ keep: 1, projects: { [workdir]: { other: true } } }))
-        const { io, started } = makeIO(home, 'slack', ["MyBot", "xoxe.xoxp-cfg", workdir, "", answer], {
+        const { io, started, askCalls } = makeIO(home, 'slack', ["MyBot", "xoxe.xoxp-cfg", workdir, "", answer], {
           fetch: async url => url.endsWith('/apps.manifest.create') ? new Response(JSON.stringify(CREATED))
             : url.endsWith('/auth.test') ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme', user_id: 'U0OWNER' }))
             : url.endsWith('/oauth.v2.access') ? new Response(JSON.stringify({ ok: true, access_token: 'xoxb-1' }))
@@ -568,13 +569,26 @@ describe('initPlatform end-to-end flow', () => {
           oauthListener: () => ({ redirectUrl: 'http://localhost:9/callback', state: 'S', waitForCode: async () => 'c', close: () => {} }),
         })
         expect(await initPlatform('slack', {}, io)).toBe(0)
-        expect(JSON.parse(readFileSync(join(cfg, '.claude.json'), 'utf8'))).toEqual({
-          keep: 1, hasCompletedOnboarding: true, bypassPermissionsModeAccepted: true,
-          projects: { [workdir]: { other: true, hasTrustDialogAccepted: true } },
-        })
+        const doc = JSON.parse(readFileSync(join(cfg, '.claude.json'), 'utf8'))
+        expect(doc).toMatchObject({ keep: 1, hasCompletedOnboarding: true, bypassPermissionsModeAccepted: true })
+        expect(doc.projects[workdir]).toMatchObject({ other: true, hasTrustDialogAccepted: true })
+        expect(doc.projects[realpathSync(workdir)].hasTrustDialogAccepted).toBe(true)
         expect(started).toEqual(startedWant as unknown as string[])
+        expect(askCalls.at(-2)!.secret).toBe(true)
+        expect(askCalls.at(-1)!.secret).toBeFalsy()
       })
     }
+  })
+
+  test('seedByteConfig never trusts a home folder, and leaves a .claude.json that is not an object alone', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hydra-seed-'))
+    try {
+      expect(seedByteConfig(dir, homedir())).toBe(true)
+      expect(JSON.parse(readFileSync(join(dir, '.claude.json'), 'utf8')).projects ?? {}).toEqual({})
+      writeFileSync(join(dir, '.claude.json'), '[1]')
+      expect(seedByteConfig(dir, '/tmp/work')).toBe(false)
+      expect(readFileSync(join(dir, '.claude.json'), 'utf8')).toBe('[1]')
+    } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
   test('askFallbackToken appends the token to .env without printing it, and skips on empty or a value with spaces', async () => {

@@ -454,7 +454,7 @@ export async function initPlatform(
   try { await ensureChannelsEnabled(io); await ensureClaudeSignedIn(io, configDir); await askFallbackToken(io, envPath); startNow = !/^n/i.test((await io.ask(`Start hydra now and have ${botLabel} say hello? [Y/n]: `)).trim()) } catch (err) {
     if (!(err instanceof InputClosedError)) throw err
     io.close()
-    io.error(`input closed at a setup question; ${envPath} and ${tomlPath} are written. Add "channelsEnabled": true to Claude's managed settings and run \`claude auth login\` yourself if you skipped them, then run \`hydra install ${platform}\` to finish.`)
+    io.error(`input closed at a setup question; ${envPath} and ${tomlPath} are written. Add "channelsEnabled": true to Claude's managed settings and run \`claude auth login\` yourself if you skipped them, then run \`hydra install ${platform}\` and \`hydra up ${platform}\` to finish.`)
     return 1
   }
   io.close()
