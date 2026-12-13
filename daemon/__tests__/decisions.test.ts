@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { DECISIONS_LOG, decideDecisionClick, openDecisions, type Asked, type Answered } from '../../app/decisions.js'
+import { DECISIONS_LOG, decideDecisionClick, openDecisions, precedentsFor, type Asked, type Answered } from '../../app/decisions.js'
 
 const asked: Asked = { event: 'asked', id: '0123456789', session: 'sloth', thread: 't1', question: 'Start where?', options: ['decisions first', 'outcomes first'], pick: 'a', at: '2026-12-13T00:00:00Z' }
 const answered: Answered = { event: 'answered', id: '0123456789', choice: 'b', by: '100', at: '2026-12-13T00:01:00Z' }
@@ -22,4 +22,12 @@ test('the open list leaves out answered and unposted decisions, and a line cut s
   writeFileSync(join(dir, DECISIONS_LOG), [asked, b, c, answered, { event: 'unposted', id: c.id }].map(e => JSON.stringify(e)).join('\n') + '\n{"event":"answ')
   expect(openDecisions(dir)).toEqual([b])
   rmSync(dir, { recursive: true })
+})
+
+test('a new ask is shown the operator\'s answered decisions on a similar question, and not unanswered or unrelated ones', () => {
+  const lunch = { ...asked, id: 'llllllllll', question: 'Which lunch place for the team lunch?', options: ['tacos', 'ramen'] }
+  const open = { ...asked, id: 'oooooooooo', question: 'Which lunch place for Friday?' }
+  const log = [asked, answered, lunch, { ...answered, id: lunch.id, choice: 'a' }, open]
+  expect(precedentsFor('Which lunch place today?', log)).toEqual([{ asked: lunch, choice: 'a' }])
+  expect(precedentsFor('Rename the daemon socket?', log)).toEqual([])
 })

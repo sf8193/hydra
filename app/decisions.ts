@@ -17,7 +17,8 @@ export const DECISIONS_LOG = 'decisions.jsonl'
 const LETTERS = ['a', 'b', 'c', 'd'] as const
 const CLICK_RE = /^decision:([0-9a-f]{10}):([a-d])$/
 
-export type Asked = { event: 'asked'; id: string; session: string; thread: string; question: string; context?: string; options: string[]; pick: string; at: string }
+/** `precedents`: ids of past answered decisions shown with this one as the operator's earlier rulings. */
+export type Asked = { event: 'asked'; id: string; session: string; thread: string; question: string; context?: string; options: string[]; pick: string; at: string; precedents?: string[] }
 export type Answered = { event: 'answered'; id: string; choice: string; by: string; at: string }
 /** Recorded before the post, so a click that beats the post's return finds it; `unposted` closes one whose post failed. */
 type Unposted = { event: 'unposted'; id: string }
@@ -32,13 +33,38 @@ function readLog(stateDir: string): Entry[] {
 
 const append = (stateDir: string, e: Entry) => appendFileSync(join(stateDir, DECISIONS_LOG), JSON.stringify(e) + '\n', { mode: 0o600 })
 
-export function decisionMessage(a: Asked): string {
+/** A past decision and the operator's answer to it. */
+export type Precedent = { asked: Asked; choice: string }
+
+// The past question goes in a code span: a mention in it pinged once when it was asked, and must not ping again on every replay.
+const ruling = (p: Precedent) => `\`${p.asked.question.replace(/`/g, "'")}\` → you picked (${p.choice}) ${p.asked.options[LETTERS.indexOf(p.choice as typeof LETTERS[number])]}`
+
+export function decisionMessage(a: Asked, before: Precedent[] = []): string {
   return [
     `🧭 **Decision** \`${a.id}\`: ${a.question}`,
     ...(a.context ? [a.context] : []),
     ...a.options.map((o, i) => `(${LETTERS[i]}) ${o}`),
     `[my pick: ${a.pick}]`,
+    ...before.map(p => `_Before:_ ${ruling(p)}`),
   ].join('\n')
+}
+
+const PRECEDENT_MAX = 2
+const PRECEDENT_MIN_OVERLAP = 0.25
+const words = (t: string) => new Set(t.toLowerCase().match(/[a-z0-9]{4,}/g) ?? [])
+
+/** The operator's answered decisions closest to `question`, most similar first.
+ *  ponytail: word overlap (Jaccard on words of 4+ letters); swap for embeddings if it misses rephrased questions. */
+export function precedentsFor(question: string, log: Entry[]): Precedent[] {
+  const q = words(question)
+  const choice = new Map(log.flatMap(e => e.event === 'answered' ? [[e.id, e.choice] as const] : []))
+  return log
+    .flatMap(e => e.event === 'asked' && choice.has(e.id) ? [{ asked: e, choice: choice.get(e.id)! }] : [])
+    .map(p => { const w = words(p.asked.question); const shared = [...q].filter(x => w.has(x)).length; return { p, score: shared / (q.size + w.size - shared || 1) } })
+    .filter(x => x.score >= PRECEDENT_MIN_OVERLAP)
+    .sort((x, y) => y.score - x.score)
+    .slice(0, PRECEDENT_MAX)
+    .map(x => x.p)
 }
 
 /** Posts the decision in the caller's own thread and records it as open. Returns the tool's answer text; throws what the session got wrong. */
@@ -49,8 +75,10 @@ export async function askDecision(callerSessionId: string | undefined, args: { q
   if (options.length < 2 || options.length > LETTERS.length) throw new Error(`decision: give 2 to ${LETTERS.length} options; got ${options.length}`)
   const pick = args.pick.trim().toLowerCase()
   if (!LETTERS.slice(0, options.length).includes(pick as typeof LETTERS[number])) throw new Error(`decision: pick is one of ${LETTERS.slice(0, options.length).join(', ')}`)
-  const a: Asked = { event: 'asked', id: randomBytes(5).toString('hex'), session: caller.tmuxName, thread: caller.threadId, question: args.question.trim(), ...(args.context?.trim() && { context: args.context.trim() }), options, pick, at: new Date(now).toISOString() }
-  const text = decisionMessage(a)
+  const question = args.question.trim()
+  const before = precedentsFor(question, readLog(stateDir))
+  const a: Asked = { event: 'asked', id: randomBytes(5).toString('hex'), session: caller.tmuxName, thread: caller.threadId, question, ...(args.context?.trim() && { context: args.context.trim() }), options, pick, at: new Date(now).toISOString(), ...(before.length && { precedents: before.map(p => p.asked.id) }) }
+  const text = decisionMessage(a, before)
   // One message, so the buttons sit under the question: a longer one would be chunked and the buttons go on the last chunk only.
   if (text.length > gateway.maxMessageLength) throw new Error(`decision: ${text.length} characters; one message holds ${gateway.maxMessageLength}. Shorten the question, context or options`)
   const buttons: ButtonDef[] = options.map((_, i) => ({ id: `decision:${a.id}:${LETTERS[i]}`, label: `(${LETTERS[i]})`, style: LETTERS[i] === pick ? 'success' : 'secondary' }))
@@ -60,7 +88,7 @@ export async function askDecision(callerSessionId: string | undefined, args: { q
     append(stateDir, { event: 'unposted', id: a.id })
     throw new Error('decision: the message could not be posted; nothing is open')
   }
-  return `decision ${a.id} posted; the operator's click comes back to you as a message`
+  return `decision ${a.id} posted; the operator's click comes back to you as a message${before.length ? `. The operator's earlier rulings on similar questions, shown with it: ${before.map(ruling).join('; ')}` : ''}`
 }
 
 /** Decisions still waiting on the operator, oldest first: asked, and neither answered nor unposted. */
