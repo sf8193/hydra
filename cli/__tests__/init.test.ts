@@ -9,7 +9,7 @@ import { BOT_NAMES } from '../../shared/bot-names.js'
 import { SESSION_NAMES } from '../../shared/session-catalog.js'
 import {
   envFile, expandHome, generatePairingCode, hydraToml,
-  initPlatform, ensureChannelsEnabled, ensureClaudeSignedIn,
+  initPlatform, ensureChannelsEnabled, ensureClaudeSignedIn, InputClosedError,
   type InitIO,
 } from '../init.js'
 import { discordInviteUrl, pairDiscordOperator, verifyDiscordToken, type PairingSocket } from '../init-discord.js'
@@ -550,6 +550,24 @@ describe('initPlatform end-to-end flow', () => {
     expect(channelsEnabled({ channelsEnabled: true })).toBe(true)
     expect(channelsEnabled({ channelsEnabled: false, other: true })).toBe(false)
     expect(channelsEnabled(null)).toBe(false)
+  })
+
+  test('input closing at the sign-in question names the sign-in command for hydra\'s config dir', async () => {
+    await withTempHome(async (home, workdir) => {
+      const answers = ['MyBot', 'xoxe.xoxp-cfg', workdir]
+      let i = 0
+      const { io, errors } = makeIO(home, 'slack', [], {
+        claudeSignedIn: () => false,
+        ask: async prompt => { if (prompt.includes('Sign in now')) throw new InputClosedError(); return answers[i++] ?? '' },
+        fetch: async url => url.endsWith('/apps.manifest.create') ? new Response(JSON.stringify(CREATED))
+          : url.endsWith('/auth.test') ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme', user_id: 'U0OWNER' }))
+          : url.endsWith('/oauth.v2.access') ? new Response(JSON.stringify({ ok: true, access_token: 'xoxb-1' }))
+          : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' })),
+        oauthListener: () => ({ redirectUrl: 'http://localhost:9/callback', state: 'S', waitForCode: async () => 'c', close: () => {} }),
+      })
+      expect(await initPlatform('slack', {}, io)).toBe(1)
+      expect(errors.join('\n')).toContain(`CLAUDE_CONFIG_DIR='${join(home, '.claude')}' claude auth login`)
+    })
   })
 
   test('ensureClaudeSignedIn asks only when signed out, signs in on yes, and names the command on no or failure', async () => {

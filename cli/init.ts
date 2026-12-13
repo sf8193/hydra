@@ -10,7 +10,7 @@ import { dirname, join, resolve } from 'path'
 import { createInterface } from 'readline'
 import { Writable } from 'stream'
 import { formatIssues, loadHydraConfig } from '../config/load.js'
-import { loginStatusIO } from '../infra/claude-signin.js'
+import { loginStatusIO, statusEnv } from '../infra/claude-signin.js'
 import { systemEnv } from '../infra/load-env.js'
 import { randomBotName } from '../shared/bot-names.js'
 import { SESSION_NAMES } from '../shared/session-catalog.js'
@@ -52,10 +52,13 @@ export async function ensureChannelsEnabled(io: InitIO): Promise<void> {
     : `  ! could not write ${path}: add "channelsEnabled": true to it yourself`)
 }
 
-/** The byte signs in per config dir, so a fresh install is signed out even when the operator is signed in elsewhere. */
+/** The command that signs in hydra's config dir (not the operator's own Claude). */
+const signInCommand = (configDir: string): string => `CLAUDE_CONFIG_DIR='${configDir}' claude auth login`
+
+/** Claude signs in per config dir, so a fresh install is signed out even when the operator is signed in elsewhere. */
 export async function ensureClaudeSignedIn(io: InitIO, configDir: string): Promise<void> {
   if (io.claudeSignedIn(configDir)) { io.log('  ✓ Claude is signed in'); return }
-  const command = `CLAUDE_CONFIG_DIR='${configDir}' claude auth login`
+  const command = signInCommand(configDir)
   const answer = await io.ask(`Claude is not signed in for hydra's sessions (${configDir}). Sign in now? Opens your browser. [Y/n]: `)
   if (/^n/i.test(answer.trim())) { io.log(`  skipped: run ${command}`); return }
   io.log(io.claudeLogin(configDir) ? '  ✓ Claude is signed in' : `  ! sign-in did not finish: run ${command}`)
@@ -251,7 +254,9 @@ function defaultIO(platform: InitPlatform): InitIO {
       return sudo(['mkdir', '-p', dirname(path)]) && sudo(['tee', path], content)
     }),
     claudeSignedIn: dir => loginStatusIO.readSync(dir)?.loggedIn === true,
-    claudeLogin: dir => onTerminal(() => Bun.spawnSync(['claude', 'auth', 'login'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', env: { ...process.env, CLAUDE_CONFIG_DIR: dir } }).exitCode === 0),
+    claudeLogin: dir => onTerminal(() => {
+      try { return Bun.spawnSync(['claude', 'auth', 'login'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', env: statusEnv(dir) }).exitCode === 0 } catch { return false } // `claude` not on PATH
+    }),
     signal: ac.signal,
   }
 }
@@ -436,7 +441,7 @@ export async function initPlatform(
   try { await ensureChannelsEnabled(io); await ensureClaudeSignedIn(io, configDir) } catch (err) {
     if (!(err instanceof InputClosedError)) throw err
     io.close()
-    io.error(`input closed at a setup question; ${envPath} and ${tomlPath} are written. Add "channelsEnabled": true to Claude's managed settings and run \`claude auth login\` yourself if you skipped them, then run \`hydra install ${platform}\` to finish.`)
+    io.error(`input closed at a setup question; ${envPath} and ${tomlPath} are written. Add "channelsEnabled": true to Claude's managed settings and run \`${signInCommand(configDir)}\` yourself if you skipped them, then run \`hydra install ${platform}\` to finish.`)
     return 1
   }
   io.close()
@@ -447,7 +452,7 @@ export async function initPlatform(
 
   // Print before installWatchdog, because lifecyclePreflight exits non-zero on a fresh machine (e.g. Claude login/onboarding not done yet).
   io.log(`\nRunning install + preflight next. A failed preflight is normal on a fresh machine (e.g. Claude login/onboarding).`)
-  io.log(`Fix any ✗ items, run \`claude\` once in a terminal if flagged, then re-run \`hydra preflight ${platform}\` and \`hydra up ${platform}\`, then DM ${botLabel}.\n`)
+  io.log(`Fix any ✗ items, then re-run \`hydra preflight ${platform}\` and \`hydra up ${platform}\`, then DM ${botLabel}.\n`)
   await io.installWatchdog(platform, { cwd, ...(opts.configDir ? { configDir } : {}) })
   return 0
 }
