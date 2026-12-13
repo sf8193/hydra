@@ -98,6 +98,15 @@ export function openDecisions(stateDir = STATE_DIR): Asked[] {
   return log.filter((e): e is Asked => e.event === 'asked' && !closed.has(e.id))
 }
 
+/** How often the operator chose the asking session's own pick: how often auto-accepting it would have matched the answer. The card
+ *  shows the pick, so this counts agreement with the pick in view, not the operator's unprompted choice. */
+export function pickAgreement(stateDir = STATE_DIR): { agreed: number; answered: number } {
+  const log = readLog(stateDir)
+  const pick = new Map(log.flatMap(e => e.event === 'asked' ? [[e.id, e.pick] as const] : []))
+  const answers = log.filter((e): e is Answered => e.event === 'answered' && pick.has(e.id))
+  return { agreed: answers.filter(e => e.choice === pick.get(e.id)).length, answered: answers.length }
+}
+
 export type DecisionClick =
   | { kind: 'not-ours' }
   | { kind: 'refuse'; text: string }

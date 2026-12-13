@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { DECISIONS_LOG, decideDecisionClick, openDecisions, precedentsFor, type Asked, type Answered } from '../../app/decisions.js'
+import { DECISIONS_LOG, decideDecisionClick, openDecisions, pickAgreement, precedentsFor, type Asked, type Answered } from '../../app/decisions.js'
 
 const asked: Asked = { event: 'asked', id: '0123456789', session: 'sloth', thread: 't1', question: 'Start where?', options: ['decisions first', 'outcomes first'], pick: 'a', at: '2026-12-13T00:00:00Z' }
 const answered: Answered = { event: 'answered', id: '0123456789', choice: 'b', by: '100', at: '2026-12-13T00:01:00Z' }
@@ -30,4 +30,12 @@ test('a new ask is shown the operator\'s answered decisions on a similar questio
   const log = [asked, answered, lunch, { ...answered, id: lunch.id, choice: 'a' }, open]
   expect(precedentsFor('Which lunch place today?', log)).toEqual([{ asked: lunch, choice: 'a' }])
   expect(precedentsFor('Rename the daemon socket?', log)).toEqual([])
+})
+
+test('agreement counts only answered decisions, and a match only when the operator chose the session\'s pick', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  const b = { ...asked, id: 'bbbbbbbbbb' }, c = { ...asked, id: 'cccccccccc' }
+  writeFileSync(join(dir, DECISIONS_LOG), [asked, b, c, answered, { ...answered, id: b.id, choice: 'a' }].map(e => JSON.stringify(e)).join('\n') + '\n')
+  expect(pickAgreement(dir)).toEqual({ agreed: 1, answered: 2 })
+  rmSync(dir, { recursive: true })
 })
