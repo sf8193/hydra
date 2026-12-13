@@ -636,7 +636,8 @@ export async function initPlatform(
         if (!created.ok) return fail(created.error)
         appToken = created.appToken
         io.log(`\n  ✓ Created the Slack app ${created.appId}. Open it: ${created.appUrl}`)
-        io.log('  Go to OAuth & Permissions (if it offers Install to Workspace, click it), then copy the Bot User OAuth Token (xoxb-).\n')
+        io.log('  Go to OAuth & Permissions (if it offers Install to Workspace, click it), then copy the Bot User OAuth Token (xoxb-).')
+        io.log('  If Slack says "Request to Workspace Install Submitted", a workspace admin must approve the app first; the token appears once they do.\n')
       } else {
         const manifest = slackGatewayManifest(botName)
         io.log('\n1. Open this link to create your Slack app with all scopes pre-filled:\n')
