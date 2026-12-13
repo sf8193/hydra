@@ -3,7 +3,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { askDecision, decideDecisionClick, decisionClick, DECISIONS_LOG, openDecisions, type Asked, type Closed } from '../../app/decisions.js'
+import { askDecision, decideDecisionClick, decisionClick, DECISIONS_LOG, openDecisions, pickHits, type Asked, type Closed } from '../../app/decisions.js'
 import { gateway } from '../../infra/config.js'
 import { safeSend } from '../../infra/util.js'
 import { registry } from '../../sessions/registry.js'
@@ -30,6 +30,13 @@ test('the open list leaves out closed decisions', () => {
   const b = { ...asked, id: 'bbbbbbbbbb' }
   writeFileSync(join(dir, DECISIONS_LOG), [asked, b, closed].map(e => JSON.stringify(e) + '\n').join(''))
   expect(openDecisions(dir)).toEqual([b])
+})
+
+test('a guess counts only on closed decisions, and hits only when the operator chose the session\'s pick', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  const b = { ...asked, id: 'bbbbbbbbbb' }, c = { ...asked, id: 'cccccccccc' }
+  writeFileSync(join(dir, DECISIONS_LOG), [asked, b, c, closed, { ...closed, id: b.id, choice: 'a' }].map(e => JSON.stringify(e) + '\n').join(''))
+  expect(pickHits(dir)).toEqual({ tap: { hits: 1, answered: 2 } })
 })
 
 const orig = { send: gateway.send, isThreadId: gateway.isThreadId, maxMessageLength: gateway.maxMessageLength }
