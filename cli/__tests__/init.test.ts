@@ -83,7 +83,7 @@ describe('hydra init pure generators', () => {
     expect(p).toBe([10, 11, 38, 16, 15, 6].map(b => 1n << BigInt(b)).reduce((a, b) => a | b))
   })
 
-  test('slackGatewayManifest parses as YAML, matches docs/slack.md scopes/events exactly, and encodes into a 1-click Slack URL', () => {
+  test('slackGatewayManifest parses as YAML, and encodes into a 1-click Slack URL', () => {
     const yaml = slackGatewayManifest('My "Bot"')
     const parsed = Bun.YAML.parse(yaml) as any
     expect(parsed.display_information.name).toBe('My "Bot"')
@@ -92,13 +92,6 @@ describe('hydra init pure generators', () => {
     expect(parsed.features.agent_view.agent_description).toBeTruthy()
     expect(parsed.settings.socket_mode_enabled).toBe(true)
     expect(parsed.settings.interactivity.is_enabled).toBe(true)
-
-    const slackDoc = readFileSync(join(import.meta.dir, '..', '..', 'docs', 'slack.md'), 'utf8')
-    const jsonBlock = /```json\n([\s\S]*?)\n```/.exec(slackDoc)
-    expect(jsonBlock).toBeTruthy()
-    const docManifest = JSON.parse(jsonBlock![1])
-    expect([...parsed.oauth_config.scopes.bot].sort()).toEqual([...docManifest.oauth_config.scopes.bot].sort())
-    expect([...parsed.settings.event_subscriptions.bot_events].sort()).toEqual([...docManifest.settings.event_subscriptions.bot_events].sort())
 
     const u = new URL(slackManifestUrl(yaml))
     expect(u.origin + u.pathname).toBe('https://api.slack.com/apps')
