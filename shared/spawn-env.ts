@@ -1,3 +1,4 @@
+import { FALLBACK_TOKEN_VAR } from './claude-signin.js'
 import { sourcedEnvNames } from './env-parse.js'
 /**
  * tmux panes inherit RLIMIT_NOFILE from the tmux *server*, not from whoever ran
@@ -29,6 +30,9 @@ export const SCRUBBED_SPAWN_VARS = [
   // The chat gateway's own tokens (infra/config.ts reads them from capturedSpawnVars): the daemon alone connects to the chat service,
   // and a session reaches it only through the daemon's socket.
   'DISCORD_BOT_TOKEN', 'SLACK_BOT_TOKEN', 'SLACK_APP_TOKEN',
+  // The fallback Claude sign-in token (shared/claude-signin.ts FALLBACK_TOKEN_VAR): the daemon and the CLI hand it to a launch
+  // that needs it, as CLAUDE_CODE_OAUTH_TOKEN; no session holds it otherwise.
+  FALLBACK_TOKEN_VAR,
 ] as const
 
 /** The shape of an environment variable name: the one rule hydra.toml's `*_token_env` keys and the scrub share. */

@@ -17,7 +17,7 @@ import { withoutIntents } from './engine-adapter.js'
 import type { BlockingState } from './engine-adapter.js'
 import { CLAUDE_WORKING_SILENCE_S, type ClaudeEngine } from './claude-engine.js'
 import { FRESH_START_MS, SOCK_PATH, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR } from '../infra/config.js'
-import { removeSessionToken, removeSpawnPrompt, shq, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
+import { removeTokenFiles, removeSpawnPrompt, shq, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
 import { tmuxCreateSession, tmuxSync, tmuxWindowActivity } from '../infra/tmux.js'
 import { currentHydraConfig, hydraConfigLoadedOk } from '../infra/hydra-config.js'
 import { claudeConfigDir, contextWindowOf, formatNotification } from '../shared/constants.js'
@@ -88,7 +88,7 @@ export class AgyEngine implements EngineAdapter {
       })
       promptFile = writeSpawnPrompt(tmuxName, sessionId, `${instructions}\n\n${input.prompt}`)
       if (input.sessionToken) tokenFile = writeSessionToken(tmuxName, sessionId, input.sessionToken)
-    } catch (err) { removeSpawnPrompt({ tmuxName, sessionId }); removeSessionToken({ tmuxName, sessionId }); throw err }
+    } catch (err) { removeSpawnPrompt({ tmuxName, sessionId }); removeTokenFiles({ tmuxName, sessionId }); throw err }
     const args = [agy, `--model ${shq(model)}`, `--settings ${shq(agySettings(input.cwd, apiKeyMode))}`, '--dangerously-skip-permissions', ...(conversation ? [`--conversation ${shq(conversation)}`] : []), `-i ${promptFile.ref}`]
     const inner = [
       `cd ${shq(input.cwd)}`,
@@ -101,7 +101,7 @@ export class AgyEngine implements EngineAdapter {
       `unset HYDRA_ROLE CLAUDE_CONFIG_DIR`,
       `${args.join(' ')} 2>>${shq(stderrLog)}`,
     ].join(' && ')
-    try { tmuxCreateSession(tmuxName, [withRaisedFdLimit(inner)]) } catch (err) { removeSpawnPrompt({ tmuxName, sessionId }); removeSessionToken({ tmuxName, sessionId }); throw err }
+    try { tmuxCreateSession(tmuxName, [withRaisedFdLimit(inner)]) } catch (err) { removeSpawnPrompt({ tmuxName, sessionId }); removeTokenFiles({ tmuxName, sessionId }); throw err }
     return { provider: 'agy', model, identity: {}, stderrLogPath: stderrLog }
   }
 

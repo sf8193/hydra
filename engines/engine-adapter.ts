@@ -37,6 +37,23 @@ export type LoginRenewal = {
   signInUrl(tail: string): string | null
 }
 
+/**
+ * A second way an engine's sessions sign in, which a launch takes on its own when the login is gone (Claude: the fallback token,
+ * docs/claude-token.md). A session stopped on a lapsed login is relaunched onto it instead of waiting for a renewal, and back onto
+ * the login once that is renewed (login-outage.ts).
+ */
+export type LoginFallback = {
+  /** What a session on it goes without, for the notices (Claude: "claude.ai connectors and Remote Control"). */
+  readonly goesWithout: string
+  /** A session was seen stopped on the login: launches take the fallback while the login is the one that stopped it. */
+  loginLapsed(): Promise<void>
+  /** Whether a launch now takes the login again (renewed). */
+  loginBack(): Promise<boolean>
+}
+
+/** The sign-in a launch took, where its engine chose one (Claude: a fallback token is set and the launch is not confined). */
+export type SignInVia = 'login' | 'fallback'
+
 export type BlockingKind = 'plan_mode' | 'login_required' | 'resume_prompt' | 'usage_limit' | 'unknown_dialog'
 
 export type LoginStage = 'expiring' | 'login-blocked' | 'oauth_url' | 'success'
@@ -216,6 +233,8 @@ export type LaunchResult = {
   // The native ids the launch assigned, spread onto the record. Absent keys are
   // omitted, never undefined.
   readonly identity: { readonly claudeSessionId?: string; readonly codexThreadId?: string; readonly codexHomeName?: string }
+  // The sign-in it took, recorded on the session (SessionInfo.signInVia); absent when the engine chose none.
+  readonly signInVia?: SignInVia
 }
 
 // ---------------------------------------------------------------------------
@@ -293,6 +312,8 @@ export interface EngineAdapter {
   loginFailedTurn?(info: SessionInfo): LoginFailedTurn | null
   /** How a lapsed login is renewed from inside a session. Absent: hydra does not renew this engine's login. */
   readonly login?: LoginRenewal
+  /** The second sign-in this session's launches take when its login is gone (Claude: the fallback token); null when it has none. */
+  loginFallback?(info: SessionInfo): LoginFallback | null
 
   // Native continuation of a gone session. Pure: spawns nothing; respawn is the
   // neutral last tier. resume.kind says how a resume is confirmed, so callers

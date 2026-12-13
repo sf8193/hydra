@@ -9,12 +9,15 @@ import { join } from 'path'
 import { ClaudeEngine, askForkEnv } from '../../engines/claude-engine.js'
 import { OmpEngine } from '../../engines/omp-engine.js'
 import { CodexEngineAdapter } from '../../engines/codex-engine-adapter.js'
-import { removeLaunchFiles, sessionTokenDir, writeSessionToken } from '../../infra/launch-files.js'
+import { removeLaunchFiles, sessionTokenDir, writeClaudeOAuthToken, writeSessionToken } from '../../infra/launch-files.js'
 import { type RestrictedPolicy } from '../../shared/launch-policy.js'
 import { policyIdFor } from '../../app/restricted.js'
 import { _setLoadEnvForTesting } from '../../infra/hydra-config.js'
 import { callerClaim, SESSION_TOKEN_VAR } from '../../shared/caller.js'
-import { codexSpawnEnv, SESSION_IDENTITY_VARS } from '../../shared/spawn-env.js'
+import { _resetScrubbedForTesting, captureSpawnVars, codexSpawnEnv, scrubbedSpawnEnv, scrubbedSpawnVars, SESSION_IDENTITY_VARS } from '../../shared/spawn-env.js'
+import { FALLBACK_TOKEN_VAR } from '../../shared/claude-signin.js'
+import { _resetSignInForTesting, loginStatusIO } from '../../infra/claude-signin.js'
+import { CLAUDE_OAUTH_TOKEN_VAR } from '../../shared/constants.js'
 import { macLike } from './sandbox-host.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
 import { codexAdapter } from './codex-adapter.js'
@@ -54,6 +57,100 @@ describe('Claude: by launch file, exported then removed by the pane', () => {
   }
   test('no token, no step (a launch input from before tokens)', async () => {
     expect(await claudeCommand({ sessionToken: undefined })).not.toContain(SESSION_TOKEN_VAR)
+  })
+})
+
+// The fallback Claude sign-in (docs/claude-token.md): with a fallback token set, each launch takes the claude.ai login while it
+// holds and the fallback, by launch file, when it does not. None set: the launch line is what it always was.
+describe('Claude: the fallback sign-in, chosen at each launch', () => {
+  const FALLBACK = 'sk-ant-oat01-' + 'b'.repeat(40)
+  const oauthFile = join(sessionTokenDir(), `tok-t-${SID}.claude-oauth`)
+  const realRead = loginStatusIO.read
+  const LOGIN_OK = { loggedIn: true, authMethod: 'claude.ai', loginExpiresAt: '2099-01-01T00:00:00.000Z' }
+  const LOGIN_ENDED = { loggedIn: true, authMethod: 'claude.ai', loginExpiresAt: '2000-01-01T00:00:00.000Z' }
+  const LOGGED_OUT = { loggedIn: false, authMethod: 'none', loginExpiresAt: null }
+  let status: unknown = LOGIN_OK
+  beforeEach(() => { _resetSignInForTesting(); loginStatusIO.read = async () => status as any })
+  afterEach(() => { loginStatusIO.read = realRead; _resetScrubbedForTesting(); _resetSignInForTesting() })
+  const setFallback = () => captureSpawnVars({ [FALLBACK_TOKEN_VAR]: FALLBACK })
+
+  test('no fallback set: the line is unchanged, and the login status is never read', async () => {
+    let reads = 0
+    loginStatusIO.read = async () => { reads++; return LOGIN_OK }
+    const cmd = await claudeCommand()
+    expect(cmd).not.toContain(CLAUDE_OAUTH_TOKEN_VAR)
+    expect(reads).toBe(0)
+  })
+
+  for (const [kind, extra] of [['an operator session', {}], ['a resume', { continuation: { kind: 'resume-claude', claudeSessionId: 'C-old' } }]] as const) {
+    for (const [held, st] of [['holds', LOGIN_OK], ['status cannot be read', null]] as const) {
+      test(`login ${held}: ${kind} unsets any inherited token, and gets no fallback`, async () => {
+        setFallback(); status = st
+        const cmd = await claudeCommand(extra)
+        expect(cmd).toContain(`unset ${CLAUDE_OAUTH_TOKEN_VAR}`)
+        expect(cmd).not.toContain(FALLBACK)
+        expect(cmd).not.toContain('.claude-oauth')
+        expect(cmd.indexOf(`unset ${CLAUDE_OAUTH_TOKEN_VAR}`)).toBeLessThan(cmd.indexOf('claude --'))
+      })
+    }
+    for (const [lapse, st] of [['ended', LOGIN_ENDED], ['logged out', LOGGED_OUT]] as const) {
+      test(`login ${lapse}: ${kind} exports the fallback from a file, before claude starts`, async () => {
+        setFallback(); status = st
+        const cmd = await claudeCommand(extra)
+        expect(cmd).not.toContain(FALLBACK)
+        expect(cmd).toContain(`${CLAUDE_OAUTH_TOKEN_VAR}=$(cat '${oauthFile}') && export ${CLAUDE_OAUTH_TOKEN_VAR} && rm -f '${oauthFile}'`)
+        expect(readFileSync(oauthFile, 'utf8')).toBe(FALLBACK)
+        expect(statSync(oauthFile).mode & 0o777).toBe(0o600)
+        expect(cmd.indexOf(`${CLAUDE_OAUTH_TOKEN_VAR}=`)).toBeLessThan(cmd.indexOf('claude --'))
+      })
+    }
+  }
+
+  test('a restricted specialist never gets the fallback: its line is unchanged and no token file is written, the login gone or not', async () => {
+    setFallback()
+    let reads = 0
+    loginStatusIO.read = async () => { reads++; return LOGIN_ENDED as any }
+    const cmd = await claudeCommand({ policy: restricted })
+    expect(cmd).not.toContain(CLAUDE_OAUTH_TOKEN_VAR)
+    expect(existsSync(oauthFile)).toBe(false)
+    expect(reads).toBe(0)
+  })
+
+  test('the launch reports the sign-in it took, for the session record: none with no fallback set or for a confined launch', async () => {
+    const launch = (extra: Record<string, unknown> = {}) => new ClaudeEngine({} as any).launch({ ...base, ...extra } as any)
+    expect((await launch()).signInVia).toBeUndefined()
+    setFallback(); status = LOGIN_OK
+    expect((await launch()).signInVia).toBe('login')
+    _resetSignInForTesting(); status = LOGIN_ENDED
+    expect((await launch()).signInVia).toBe('fallback')
+    expect((await launch({ policy: restricted })).signInVia).toBeUndefined()
+  })
+
+  test('the engine offers the fallback move only to an unconfined session, and only with a token set', () => {
+    const engine = new ClaudeEngine({} as any)
+    expect(engine.loginFallback({ policy: undefined } as any)).toBeNull()
+    setFallback()
+    expect(engine.loginFallback({ policy: undefined } as any)?.goesWithout).toBe('claude.ai connectors and Remote Control')
+    expect(engine.loginFallback({ policy: restricted } as any)).toBeNull()
+    expect(engine.loginFallback({ policy: { restricted: false, canOnlyWriteTo: { workdir: '/w', paths: [], servers: [] } } } as any)).toBeNull()
+  })
+
+  test('the fallback token is scrubbed: no session inherits it, whatever its sign-in', () => {
+    expect(scrubbedSpawnVars()).toContain(FALLBACK_TOKEN_VAR)
+    expect(scrubbedSpawnEnv({ PATH: '/bin', [FALLBACK_TOKEN_VAR]: FALLBACK })[FALLBACK_TOKEN_VAR]).toBeUndefined()
+  })
+
+  test('the pane\'s step, run by a shell: exports it and removes the file', () => {
+    const { load, path } = writeClaudeOAuthToken('tok-t', SID, FALLBACK)
+    const out = execFileSync('sh', ['-c', `${load} && sh -c 'printf %s "$${CLAUDE_OAUTH_TOKEN_VAR}"'`], { encoding: 'utf8' })
+    expect(out).toBe(FALLBACK)
+    expect(existsSync(path)).toBe(false)
+  })
+
+  test('a failed launch or a session\'s end leaves no copy (removeLaunchFiles)', () => {
+    const { path } = writeClaudeOAuthToken('tok-t', SID, FALLBACK)
+    removeLaunchFiles({ tmuxName: 'tok-t', sessionId: SID })
+    expect(existsSync(path)).toBe(false)
   })
 })
 

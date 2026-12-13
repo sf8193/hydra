@@ -43,6 +43,11 @@ test('daemon.ts hands the Home tab its spawn handler', () => {
   expect(daemon).toMatch(/^    gateway\.homeSpawnHandler = runHomeSpawnAction$/m)
 })
 
+test('daemon.ts binds the sign-in relaunch, and after each probe pass moves sessions on the fallback back onto a renewed login', () => {
+  expect(daemon).toMatch(/^  bindSignInRelaunch\(relaunchForSignIn\)$/m)
+  expect(daemon).toMatch(/^  setInterval\(\(\) => timed\('pane-probe', \(\) => \{ probeAllSessions\(\)\.then\(returnToLogin\)\.catch\(/m)
+})
+
 test('daemon.ts hands the gateway its outage recovery report', () => {
   expect(daemon).toMatch(/^  gateway\.onReconnectAfterOutage = sendRecoveryReport$/m)
 })

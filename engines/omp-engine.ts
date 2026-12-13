@@ -15,7 +15,7 @@ import type {
 import type { BlockingState } from './engine-adapter.js'
 import type { ClaudeEngine } from './claude-engine.js'
 import { SOCK_PATH, PLATFORM, SPAWN_LOGS_DIR } from '../infra/config.js'
-import { removeSessionToken, removeSpawnPrompt, shq, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
+import { removeTokenFiles, removeSpawnPrompt, shq, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
 import { tmuxCreateSession, tmuxWindowActivity } from '../infra/tmux.js'
 import { ompContextTokens, ompSessionDir, ompTurn } from './omp-session.js'
 import { contextWindowOf, ompProvider } from '../shared/constants.js'
@@ -67,7 +67,7 @@ export class OmpEngine implements EngineAdapter {
       `${args.join(' ')} 2>>${shq(stderrLog)}`,
     ].join(' && ')
     mkdirSync(SPAWN_LOGS_DIR, { recursive: true, mode: 0o700 })
-    try { tmuxCreateSession(tmuxName, [withRaisedFdLimit(inner)]) } catch (err) { removeSpawnPrompt({ tmuxName, sessionId }); removeSessionToken({ tmuxName, sessionId }); throw err }
+    try { tmuxCreateSession(tmuxName, [withRaisedFdLimit(inner)]) } catch (err) { removeSpawnPrompt({ tmuxName, sessionId }); removeTokenFiles({ tmuxName, sessionId }); throw err }
     return { provider: 'omp', model, identity: {}, stderrLogPath: stderrLog }
   }
 

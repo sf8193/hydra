@@ -21,7 +21,7 @@ import { operatorIds } from '../sessions/access.js'
 import { safeEdit, safeSend } from '../infra/util.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { byteTmuxName, claudeConfigDir } from '../shared/constants.js'
-import type { BlockingKind, BlockingState, LoginFailedTurn, LoginRenewal } from '../engines/engine-adapter.js'
+import type { BlockingKind, BlockingState, LoginFailedTurn, LoginFallback, LoginRenewal, SignInVia } from '../engines/engine-adapter.js'
 import { CLAUDE_LOGIN, detectBlockingState, LOGIN_EXPIRED_RE, OAUTH_URL_RE, PLAN_OPTION_A, PLAN_OPTION_B, PLAN_OPTION_C, USAGE_LIMIT_NAME_RE, USAGE_RESUME_AT_RE, isResumePromptOnScreen, isUsageLimitOnScreen } from '../engines/claude-blocking.js'
 import { blockedReason, readClaudeStatus, type ClaudeLiveStatus } from '../engines/claude-status.js'
 import { reportUsage, type UsageReading } from './usage-alerts.js'
@@ -163,11 +163,11 @@ const defaultIO: PaneProbeIO = {
   main: { detect: (tail) => claudeEngine.detectBlockingState(mainSubject(), tail), login: claudeEngine.login, lostTurn: () => claudeEngine.loginFailedTurn(mainSubject()) },
 }
 const mainEngine = () => io.main ?? { detect: (tail: string) => detectBlockingState(tail), login: CLAUDE_LOGIN, lostTurn: () => null }
-// The session's engine renewal and lost-turn reader; null for an engine whose login hydra does not renew.
-function loginOf(entry: ProbeEntry): { login: LoginRenewal; lostTurn: () => LoginFailedTurn | null } | null {
+// The session's engine renewal, lost-turn reader, fallback sign-in (none for main: only its next start chooses again) and the sign-in its launch took; null for an engine whose login hydra does not renew.
+function loginOf(entry: ProbeEntry): { login: LoginRenewal; lostTurn: () => LoginFailedTurn | null; fallback?: LoginFallback; signInVia?: SignInVia } | null {
   if (entry.isMain) return mainEngine()
   const info = findSession(entry.tmuxName)
-  return info?.adapter.login ? { login: info.adapter.login, lostTurn: () => info.adapter.loginFailedTurn?.(info) ?? null } : null
+  return info?.adapter.login ? { login: info.adapter.login, lostTurn: () => info.adapter.loginFailedTurn?.(info) ?? null, fallback: info.adapter.loginFallback?.(info) ?? undefined, signInVia: info.signInVia } : null
 }
 
 let io: PaneProbeIO = defaultIO

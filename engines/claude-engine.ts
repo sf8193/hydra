@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import type { SessionInfo, SessionMetadata } from '../sessions/registry.js'
 import { CLAUDE_LOGIN, detectBlockingState as detectBlockingStateFn } from './claude-blocking.js'
-import type { BlockingState } from './engine-adapter.js'
+import type { BlockingState, LoginFallback } from './engine-adapter.js'
 import type {
   EngineAdapter, ForkPlan, LaunchInput, LaunchResult,
   DeliveryResult, Notification,
@@ -20,6 +20,7 @@ import type { BridgeTransport } from '../sessions/bridge-transport.js'
 import { parseContextFooter, safeSend, type ContextFooter } from '../infra/util.js'
 import { tmuxCreateSession, tmuxHasSession, tmuxSessionState, tmuxSync, tmuxTimedOut, tmuxWindowActivity } from '../infra/tmux.js'
 import { claudeConfigDir, contextWindowOf, isKnownModel } from '../shared/constants.js'
+import { claudeSignIn, describeSignIn, fallbackToken, noteLoginLapsed, signInEnv, signInSteps as signInStepsFor } from '../infra/claude-signin.js'
 import { projectDirName, projectsRoot, readTail, transcriptContext, transcriptPathFor, transcriptsModifiedSince } from '../infra/usage.js'
 import { answeredSince, claudeTurnOutcome, readLoginFailedTurn, type LoginFailedTurn } from './claude-transcript.js'
 import { readClaudeStatus } from './claude-status.js'
@@ -31,7 +32,7 @@ import { BRIDGE_CHANNEL_FLAG, BRIDGE_MCP_SERVER_KEY, BRIDGE_PLUGIN_ID, BRIDGE_TO
 import { type LaunchPolicy, PolicyRefusal, remedy, type RestrictedPolicy } from '../shared/launch-policy.js'
 import { RESTRICTED_MODS, serverToolRule } from './claude-names.js'
 import { verifyConfinement as verifyConfinementLoaded, verifyLaunch as verifyLoaded, type Verdict } from './claude-verify.js'
-import { removeSessionToken, removeSpawnPrompt, shq, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
+import { removeTokenFiles, removeSpawnPrompt, shq, writeClaudeOAuthToken, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
 import { makeServerTmpDirs, removeRestrictedFiles, serverTmpDir, serverTmpRoot, writeRestrictedFiles } from '../infra/restricted-files.js'
 import { sandboxedServer, sandboxIssues } from '../config/server-sandbox.js'
 import { currentHydraConfig, hydraLoadEnv } from '../infra/hydra-config.js'
@@ -234,6 +235,18 @@ export function askForkArgv(claudeSessionId: string, question: string, model?: s
   ]
 }
 
+/**
+ * Whether a launch under this policy may take the fallback token. A restricted or write-confined launch keeps only the allowlisted
+ * part of the state .env (buildSpawnEnv), and a year-long operator token in its shell would undo that: it stays on the login.
+ */
+const takesFallback = (policy: LaunchPolicy | undefined): boolean => !isRestrictedPolicy(policy) && !policy?.canOnlyWriteTo
+
+const CLAUDE_FALLBACK: LoginFallback = {
+  goesWithout: 'claude.ai connectors and Remote Control',
+  loginLapsed: () => noteLoginLapsed(CLAUDE_CONFIG),
+  loginBack: async () => (await claudeSignIn(CLAUDE_CONFIG))?.via === 'login',
+}
+
 // The fork must not look like any Hydra session: no identity or daemon socket to register with.
 export function askForkEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env = scrubbedSpawnEnv(base)
@@ -258,11 +271,13 @@ export function forkFailureOutput(stdout: string, stderr: string): string {
   return parts.length ? parts.map(([name, t]) => `${name}: ${t.length > FORK_OUTPUT_CHARS ? t.slice(0, FORK_OUTPUT_CHARS) + '…' : t}`).join(' | ') : 'no output'
 }
 
-function runFork(args: string[], cwd: string, timeoutMs: number): Promise<string> {
+async function runFork(args: string[], cwd: string, timeoutMs: number): Promise<string> {
   // Otherwise spawn's ENOENT reads as "claude is not installed".
-  if (!existsSync(cwd)) return Promise.reject(new Error(`ask_predecessor: the predecessor's directory ${cwd} no longer exists`))
+  if (!existsSync(cwd)) throw new Error(`ask_predecessor: the predecessor's directory ${cwd} no longer exists`)
+  // Signed in as a session's launch is: the login while it holds, else the fallback (infra/claude-signin.ts). In its environment, not its arguments.
+  const env = signInEnv(await claudeSignIn(CLAUDE_CONFIG), askForkEnv())
   return new Promise((resolve, reject) => {
-    const child = claudeForkProcess.spawn(args, { cwd, env: askForkEnv() })
+    const child = claudeForkProcess.spawn(args, { cwd, env })
     let out = '', err = ''
     child.stdout?.setEncoding('utf8'); child.stderr?.setEncoding('utf8')
     child.stdout?.on('data', (d: string) => { out += d })
@@ -316,6 +331,7 @@ export class ClaudeEngine implements EngineAdapter {
   readonly provider = 'claude' as const
   readonly channel = 'bridge' as const
   readonly login = CLAUDE_LOGIN
+  loginFallback(info: SessionInfo): LoginFallback | null { return fallbackToken() && takesFallback(info.policy) ? CLAUDE_FALLBACK : null }
   constructor(private readonly transport: BridgeTransport) {}
 
   // Resume relaunches with --resume and is confirmed when the bridge registers.
@@ -378,7 +394,7 @@ export class ClaudeEngine implements EngineAdapter {
       // A restricted or write-confined launch writes a file holding token values before it starts anything; one that fails then has no session record
       // whose kill or death would remove it, so it is removed here.
       removeSpawnPrompt(input)
-      removeSessionToken(input)
+      removeTokenFiles(input)
       if (isRestricted(input) || input.policy?.canOnlyWriteTo) removeRestrictedFiles({ tmuxName: input.tmuxName, sessionId: input.sessionId })
       throw err
     }
@@ -417,6 +433,11 @@ export class ClaudeEngine implements EngineAdapter {
     const promptFile = isResume ? null : writeSpawnPrompt(tmuxName, sessionId, prompt)
     // Its token, by file too: what the daemon checks when the session's shell runs the hydra CLI (cli-caller.ts).
     const tokenFile = input.sessionToken ? writeSessionToken(tmuxName, sessionId, input.sessionToken) : null
+    // Its sign-in, when a fallback token is set and the launch is not confined: the claude.ai login while it holds, else the fallback,
+    // by file (infra/claude-signin.ts). Otherwise no step.
+    const signIn = takesFallback(input.policy) ? await claudeSignIn(CLAUDE_CONFIG) : null
+    const signInSteps = signIn ? signInStepsFor(signIn, token => writeClaudeOAuthToken(tmuxName, sessionId, token).load) : []
+    if (signIn) process.stderr.write(`daemon: spawn ${tmuxName}: signs in with ${describeSignIn(signIn)}\n`)
     const channelFlag = BRIDGE_CHANNEL_FLAG
     let claudeArgs: string
     let assignedClaudeSessionId: string | undefined
@@ -495,6 +516,7 @@ export class ClaudeEngine implements EngineAdapter {
       `cd ${shq(spawnCd)}`,
       ...buildSpawnEnv(input),
       ...(tokenFile ? [tokenFile.load] : []),
+      ...signInSteps,
       ...(promptFile ? [promptFile.load] : []),
       `${claudeArgs} 2>>${shq(stderrLog)}`,
     ].join(' && ')
@@ -549,6 +571,7 @@ export class ClaudeEngine implements EngineAdapter {
     return {
       provider: 'claude', model,
       identity: assignedClaudeSessionId ? { claudeSessionId: assignedClaudeSessionId } : {},
+      ...(signIn ? { signInVia: signIn.via } : {}),
       spawnLogPath, exitFilePath: exitFile, stderrLogPath: stderrLog, debugLogPath: debugLog,
       ...(cleared ? { channelNote: NEEDS_AUTH_CLEARED_NOTE } : {}),
     }

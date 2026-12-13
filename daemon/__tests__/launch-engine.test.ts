@@ -39,12 +39,13 @@ function install(text: string): string[] {
 
 let fake: FakeTmux
 const launches: (LaunchInput & { provider: ProviderId })[] = []
+let launchSignIn: { signInVia?: 'login' | 'fallback' } = {}
 const orig: Record<string, any> = {}
 const fakeEngine = (provider: ProviderId) => ({
   provider, channel: 'bridge',
   launch: async (input: LaunchInput) => {
     launches.push({ ...input, provider })
-    return { provider, model: input.model, identity: {} }
+    return { provider, model: input.model, identity: {}, ...launchSignIn }
   },
   stop: async () => ({ status: 'stopped' }), isAlive: () => false, surface: () => null,
   recoveryPlan: (s: any, o: any) => orig[provider].recoveryPlan(s, o),
@@ -78,7 +79,7 @@ afterAll(() => {
   if (orig.spawnCwd === undefined) delete process.env.SPAWN_CWD; else process.env.SPAWN_CWD = orig.spawnCwd
   _setHydraConfigForTesting(undefined)
 })
-beforeEach(() => { fake = withFakeTmux(); launches.length = 0; _resetBackoff() })
+beforeEach(() => { fake = withFakeTmux(); launches.length = 0; launchSignIn = {}; _resetBackoff() })
 // Whatever a test started: every session, thread and history entry made since it began.
 let before = { sessions: new Set<string>(), threads: new Set<string>() }
 beforeEach(() => { before = { sessions: new Set([...registry.values()].map(s => s.sessionId)), threads: new Set(threadRegistry.threads.keys()) } })
@@ -291,6 +292,12 @@ describe('every other launch path', () => {
   test('hydra spawn --model omp-luna starts omp on the resolved id', async () => {
     await doSpawnSession('topic', undefined, undefined, { model: 'omp-luna' })
     expect(lastLaunch()).toMatchObject({ provider: 'omp', model: 'gpt-5.6-luna' })
+  })
+  test('the session record keeps the sign-in its launch took (login-outage reads it), and none when the engine chose none', async () => {
+    launchSignIn = { signInVia: 'fallback' }
+    expect(registry.get((await doSpawnSession('topic')).sessionId)?.signInVia).toBe('fallback')
+    launchSignIn = {}
+    expect('signInVia' in registry.get((await doSpawnSession('topic')).sessionId)!).toBe(false)
   })
   test('hydra spawn --model sonnet stays Claude', async () => {
     await doSpawnSession('topic', undefined, undefined, { model: 'sonnet' })

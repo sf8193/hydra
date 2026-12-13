@@ -282,7 +282,7 @@ function makeTestIO(): PaneProbeIO {
 // Records carry an adapter, as in production (SessionInfo.adapter is required).
 const claudeAdapter = { channel: 'bridge', login: CLAUDE_LOGIN, detectBlockingState: (_i: unknown, tail: string) => detectBlockingState(tail) } as any
 const codexAdapter = { channel: 'engine', detectBlockingState: () => null } as any
-function addSession(sessionId: string, opts: { tmuxName: string; threadId: string; deadAt?: number; engine?: string; threadUrl?: string }) {
+function addSession(sessionId: string, opts: { tmuxName: string; threadId: string; deadAt?: number; engine?: string; threadUrl?: string; signInVia?: 'login' | 'fallback' }) {
   const adapter = opts.engine === 'codex' ? codexAdapter : claudeAdapter
   registryEntries.set(sessionId, { sessionId, ...opts, adapter, createdAt: T0, lastActive: T0, listening: true })
 }
@@ -480,6 +480,62 @@ describe('probeAllSessions', () => {
     paneTails.set('vale', 'Welcome back\n❯\n  ctx: 1%')
     await probeAllSessions(T0 + 180_000)
     expect(pasted).toHaveLength(0)
+  })
+
+  it('with a fallback sign-in set up, a session stopped on the login is handed to the relaunch with it, and no alert opens', async () => {
+    const failedTail = '⏺ Login reached its time limit · Please run /login\n\n────\n❯\n────\n  ctx: 26%'
+    const relaunched: string[] = []
+    let lapses = 0
+    _setLoginOutageIO({ sleep: async () => {}, relaunch: async p => { relaunched.push(p.tmuxName); return { ok: true, method: 'resumed', sessionId: 's1-new', tmuxName: p.tmuxName } } })
+    addSession('s1', { tmuxName: 'vale', threadId: 'thread-1' })
+    const withFallback = Object.create(registryEntries.get('s1').adapter)
+    withFallback.loginFallback = () => ({ loginLapsed: async () => { lapses++ }, loginBack: async () => false, goesWithout: 'claude.ai connectors and Remote Control' })
+    registryEntries.get('s1').adapter = withFallback
+    paneTails.set('vale', failedTail); windowActivity.set('vale', Math.floor(T0 / 1000) - 60)
+    windowActivity.set('discord-byte', Math.floor(T0 / 1000) - 5)
+
+    await probeAllSessions(T0)
+    await flush()
+    expect(relaunched).toEqual(['vale'])
+    expect(lapses).toBe(1)   // the move went through the session's fallback
+    expect(loginAlert()).not.toContain('paused:')
+  })
+
+  it('a session launched on the fallback that stops failed on the fallback: it alerts, and is neither moved nor marks the login lapsed', async () => {
+    const deadTokenTail = '⏺ Failed to authenticate. API Error: 401 OAuth access token is invalid.\n\n────\n❯\n────\n  ctx: 26%'
+    const relaunched: string[] = []
+    let lapses = 0
+    _setLoginOutageIO({ sleep: async () => {}, relaunch: async p => { relaunched.push(p.tmuxName); return { ok: false, reason: 'unused' } } })
+    addSession('s1', { tmuxName: 'vale', threadId: 'thread-1', signInVia: 'fallback' })
+    const withFallback = Object.create(registryEntries.get('s1').adapter)
+    withFallback.loginFallback = () => ({ loginLapsed: async () => { lapses++ }, loginBack: async () => false, goesWithout: 'claude.ai connectors and Remote Control' })
+    registryEntries.get('s1').adapter = withFallback
+    paneTails.set('vale', deadTokenTail); windowActivity.set('vale', Math.floor(T0 / 1000) - 60)
+    windowActivity.set('discord-byte', Math.floor(T0 / 1000) - 5)
+
+    await probeAllSessions(T0)
+    await flush()
+    expect(relaunched).toEqual([])
+    expect(lapses).toBe(0)
+    expect(loginAlert()).toContain('paused: **vale**')
+    expect(loginAlert()).toContain('**vale** signs in with the fallback, and the fallback did not sign in')
+  })
+
+  it('a session whose engine gives it no fallback (a confined one) waits for a renewal as before', async () => {
+    const failedTail = '⏺ Login reached its time limit · Please run /login\n\n────\n❯\n────\n  ctx: 26%'
+    const relaunched: string[] = []
+    _setLoginOutageIO({ sleep: async () => {}, relaunch: async p => { relaunched.push(p.tmuxName); return { ok: false, reason: 'unused' } } })
+    addSession('s1', { tmuxName: 'vale', threadId: 'thread-1' })
+    const confined = Object.create(registryEntries.get('s1').adapter)
+    confined.loginFallback = () => null
+    registryEntries.get('s1').adapter = confined
+    paneTails.set('vale', failedTail); windowActivity.set('vale', Math.floor(T0 / 1000) - 60)
+    windowActivity.set('discord-byte', Math.floor(T0 / 1000) - 5)
+
+    await probeAllSessions(T0)
+    await flush()
+    expect(relaunched).toEqual([])
+    expect(loginAlert()).toContain('paused: **vale**')
   })
 
   it('a turn that failed on login under a live prompt is told at first sight, once, in main for both sessions', async () => {

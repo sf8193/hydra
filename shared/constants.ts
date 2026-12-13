@@ -263,6 +263,9 @@ export const platformStateDir = (platform: string) => join(homedir(), '.claude',
 export function claudeConfigDir(): string {
   return process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
 }
+
+/** The variable Claude Code signs in with ahead of a claude.ai login (a long-lived token from `claude setup-token`). */
+export const CLAUDE_OAUTH_TOKEN_VAR = 'CLAUDE_CODE_OAUTH_TOKEN'
 export type { ToolName }
 
 /**

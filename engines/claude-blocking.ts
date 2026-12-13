@@ -61,7 +61,9 @@ export const LOGIN_EXPIRED_RE = /Login expired/
 // The transcript says the same thing exactly (an API-error entry, error "authentication_failed"); a Claude
 // adapter that can read it passes its verdict as turnFailedOnLogin and the pane wording is only a fallback.
 // Anchored to the answer bullet, so prose that quotes the line is not read as the failure.
-export const LOGIN_TURN_FAILED_RE = /^\s*[⏺●]\s*Login reached its time limit/m
+// A token that no longer signs in (a dead fallback token, CC 2.1.346) fails the turn the same way, with the same transcript entry:
+//   "⏺ Failed to authenticate. API Error: 401 OAuth access token is invalid."
+export const LOGIN_TURN_FAILED_RE = /^\s*[⏺●]\s*(?:Login reached its time limit|Failed to authenticate\. API Error: 401\b)/m
 
 // A live CC REPL renders a bare prompt caret alone on a line and a "ctx: N%"
 // footer line. Either alone means the session is at a working input prompt, so a

@@ -62,7 +62,8 @@ import { flushAllHeld } from './app/typed-delivery.js'
 import { checkExpectations } from './app/delivery-expectation.js'
 import { probeAllSessions, mainStuckCause, paneProbeSeams } from './app/pane-probe.js'
 import { currentStuckState } from './app/stuck-reading.js'
-import { bindProbeSeams, bindReplyGuard } from './app/login-outage.js'
+import { bindProbeSeams, bindReplyGuard, bindSignInRelaunch, returnToLogin } from './app/login-outage.js'
+import { relaunchForSignIn } from './app/login-fallback.js'
 import { safeSend } from './infra/util.js'
 import { startSessionHealthPoll } from './app/session-health.js'
 import { markBootStep } from './infra/boot-step.js'
@@ -352,7 +353,8 @@ export async function boot(): Promise<void> {
   // Lower cadence than reply guard — these stalls are minutes-scale. The login outage acts through its panes.
   bindProbeSeams(paneProbeSeams)
   bindReplyGuard({ notePendingReply, clearPendingReply })
-  setInterval(() => timed('pane-probe', () => { probeAllSessions().catch(err => process.stderr.write(`daemon: pane-probe error: ${err}\n`)) }), 60_000)
+  bindSignInRelaunch(relaunchForSignIn)
+  setInterval(() => timed('pane-probe', () => { probeAllSessions().then(returnToLogin).catch(err => process.stderr.write(`daemon: pane-probe error: ${err}\n`)) }), 60_000)
 
   // Jobs clock: runs jobs.toml's jobs, or once migrate has moved them, hydra.toml's [schedules], as detached attempts and
   // applies their results (connectors/clock/jobs-clock.ts). A job's failure goes to its `to` target, then main; a schedule's to its `target`, then main;

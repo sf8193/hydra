@@ -23,6 +23,9 @@ fi
 # infra/config.ts exits without a bot token; a dummy one also keeps a session's real token out of
 # the run. A set channel skips config's network lookup of the default one.
 export DISCORD_BOT_TOKEN=test-token DEFAULT_SESSION_CHANNEL=000000000000000000
+# Claude sign-in tokens stay out too (docs/claude-token.md): a session on the fallback carries one, launch lines are compared
+# whole, and a fallback token set would have each Claude launch read the real login's status.
+unset CLAUDE_CODE_OAUTH_TOKEN HYDRA_FALLBACK_OAUTH_TOKEN
 
 # A private tmux server, so no test can reach a live session.
 dir=$(mktemp -d "${TMPDIR:-/tmp}/hydra-tmux-XXXXXX") || exit 1
