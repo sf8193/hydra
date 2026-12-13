@@ -126,9 +126,19 @@ describe('review_session', () => {
       expect(result.isError).toBeFalsy()
       expect(started[0][1]).toBe('thread-rv-self')
       expect(started[0][4]).toBeUndefined()
+      const answer = await executeTool('review_session', { name: 'rv-self', answer: 'approve' }, 'rv-self')
+      expect(answer.isError).toBe(true)
     } finally {
       registry.delete('rv-self')
     }
+  })
+
+  // Guards: a self-reviewer is told of a check only when there is one to leave to the operator (`+op`, not `+op!`).
+  test('the self-review note names the operator\'s check only for `+op`', async () => {
+    const { selfReviewNote } = await import('../../app/review-start.js')
+    expect(selfReviewNote('t', true)).toContain('Only the operator can answer its check')
+    expect(selfReviewNote('t', 'approved')).not.toContain('check')
+    expect(selfReviewNote('t', undefined)).not.toContain('check')
   })
 
   // Guards: a protocol participant (a review's critic) cannot start a review of itself.
@@ -139,6 +149,7 @@ describe('review_session', () => {
       started.length = 0
       const result = await executeTool('review_session', { name: 'rv-self-p' }, 'rv-self-p')
       expect(result.isError).toBe(true)
+      expect(result.content[0].text).toContain('protocol participant')
       expect(started).toHaveLength(0)
     } finally {
       _resetForTesting(); registry.delete('rv-self-p')

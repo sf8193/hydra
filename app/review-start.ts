@@ -93,9 +93,15 @@ export async function reviewChildSession(callerSessionId: string | undefined, ar
     starterSessionId: callerSessionId === found.sessionId ? undefined : callerSessionId,
   })
   if (refusal) throw new Error(refusal)
-  if (callerSessionId === found.sessionId) return `review started in your own thread (${found.threadId}). The critic's findings arrive here as messages to you.${getRunByThread(found.threadId)?.params.ownerPrompted ? ' Only the operator can answer its check.' : ''}`
-  const prelude = preludeNote(name, getRunByThread(found.threadId)?.params.ownerPrompted)
+  const ownerPrompted = getRunByThread(found.threadId)?.params.ownerPrompted
+  if (callerSessionId === found.sessionId) return selfReviewNote(found.threadId, ownerPrompted)
+  const prelude = preludeNote(name, ownerPrompted)
   return `review started in ${name}'s thread (${found.threadId}). Its result goes to ${name}, not to you: read that thread or ask ${name}. Once the review itself has started you cannot cancel it from here, and until it ends you cannot kill ${name} either.${prelude}`
+}
+
+/** What a session is told of the review it started on itself: it has no starter, so a `+op` check is the operator's alone. */
+export function selfReviewNote(threadId: string, ownerPrompted: unknown): string {
+  return `review started in your own thread (${threadId}); its messages arrive here.${ownerPrompted && !isApprovedInAdvance(ownerPrompted) ? ' Only the operator can answer its check.' : ''}`
 }
 
 /** What the starter is told of its run's prelude: a check to answer (`+op`), none (`+op!`), or nothing (a plain review). `ownerPrompted`: the run's param of that name. */
