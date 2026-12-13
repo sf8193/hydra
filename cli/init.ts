@@ -16,7 +16,8 @@ import { SESSION_NAMES } from '../shared/session-catalog.js'
 import { resolveConfig, tmuxExists } from './helpers.js'
 import { pairDiscordOperator, verifyDiscordToken, discordInviteUrl, type SocketFactory, type PairingSocket } from './init-discord.js'
 import type { FetchLike } from './init-http.js'
-import { INSTALL_WAIT_MS, configTokenOwner, createSlackApp, exchangeSlackCode, slackAppUrl, slackGatewayManifest, slackManifestUrl, startOAuthListener, verifySlackTokens, type OAuthListener } from './init-slack.js'
+import { INSTALL_WAIT_MS, configTokenOwner, createSlackGatewayApp, exchangeSlackCode, slackAppUrl, slackGatewayManifest, slackManifestUrl, startOAuthListener, verifySlackTokens, type OAuthListener } from './init-slack.js'
+import { MANAGED_SETTINGS_PATH, channelsEnabled } from './managed-settings.js'
 import { lifecycleInstall, plistPath, type InstallOpts } from './lifecycle.js'
 
 export type InitPlatform = 'discord' | 'slack'
@@ -39,7 +40,7 @@ export async function ensureChannelsEnabled(io: InitIO): Promise<void> {
       return
     }
   }
-  if (current.channelsEnabled === true) return
+  if (channelsEnabled(current)) return
   const answer = await io.ask(`Turn on Claude channels in ${path}? Team/Enterprise plans silently ignore the bot without it. Uses sudo. [Y/n]: `)
   if (/^n/i.test(answer.trim())) {
     io.log(`  skipped: add "channelsEnabled": true to ${path}`)
@@ -219,7 +220,7 @@ function defaultIO(platform: InitPlatform): InitIO {
     home: homedir(),
     plistPath: plistPath(platform),
     daemonRunning: () => tmuxExists(cfg.daemonTmux),
-    ...(process.platform === 'darwin' ? { managedSettingsPath: '/Library/Application Support/ClaudeCode/managed-settings.json' } : {}),
+    ...(process.platform === 'darwin' ? { managedSettingsPath: MANAGED_SETTINGS_PATH } : {}),
     sudoWrite: (path, content) => {
       // sudo reads its password from the terminal; readline's raw mode would break Backspace and Ctrl-C there.
       rl.pause()
@@ -295,7 +296,7 @@ export async function initPlatform(
       if (configToken) {
         const listener = io.oauthListener()
         try {
-          const created = await createSlackApp(configToken, botName, listener.redirectUrl, io.fetch, io.signal)
+          const created = await createSlackGatewayApp(configToken, botName, listener.redirectUrl, io.fetch, io.signal)
           if (io.signal?.aborted) return fail('input closed before setup finished')
           if (!created.ok) {
             if (created.appId) createdApp = { appId: created.appId, appUrl: slackAppUrl(created.appId) }
@@ -329,7 +330,7 @@ export async function initPlatform(
         io.log('   (Or paste the manifest manually at api.slack.com/apps → Create New App → From a manifest:)\n')
         io.log(manifest)
         io.log('2. Basic Information → App-Level Tokens → Generate (scope: connections:write) → copy xapp- token.')
-        io.log('3. Install App → Install to Workspace → copy Bot User OAuth Token (xoxb-).\n')
+        io.log('3. Install App → Install to Workspace, then copy the Bot User OAuth Token (xoxb-) from OAuth & Permissions.\n')
         appToken = await io.ask('App-level token (xapp-…): ', { secret: true })
       }
       botToken ??= await io.ask('Bot token (xoxb-…): ', { secret: true })
@@ -430,8 +431,7 @@ export async function initPlatform(
 
   // Print before installWatchdog, because lifecyclePreflight exits non-zero on a fresh machine (e.g. Claude login/onboarding not done yet).
   io.log(`\nRunning install + preflight next. A failed preflight is normal on a fresh machine (e.g. Claude login/onboarding).`)
-  io.log(`Fix any ✗ items, run \`claude\` once in a terminal if flagged, then re-run \`hydra preflight ${platform}\` and \`hydra up ${platform}\`.\n`)
+  io.log(`Fix any ✗ items, run \`claude\` once in a terminal if flagged, then re-run \`hydra preflight ${platform}\` and \`hydra up ${platform}\`, then DM ${botLabel}.\n`)
   await io.installWatchdog(platform, { cwd, ...(opts.configDir ? { configDir } : {}) })
-  io.log(`\nNext: hydra up ${platform}, then DM ${botLabel}.`)
   return 0
 }

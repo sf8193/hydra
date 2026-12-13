@@ -18,6 +18,7 @@ import { noteRestart } from './watchdog-restarts.js'
 import { bootRefusal } from '../infra/migrate.js'
 import { noteBootRefusal } from './boot-refusal.js'
 import { alertOperator, alertOperatorOnce } from './boot-refusal-alert.js'
+import { MANAGED_SETTINGS_PATH, channelsEnabled } from './managed-settings.js'
 import { byteRevivalAllowed, heartbeatAt, networkUp, paneDaemon, reasonLine, runTick, systemProbes, tickVerdict, type RestartReason } from './watchdog-tick.js'
 import { clearMainRecord, writeMainRecord } from '../infra/main-record.js'
 import { bridgePluginCache, isLinkedTo, syncHydraBridge, type BridgeSyncResult } from '../infra/plugin-manifest.js'
@@ -552,10 +553,11 @@ export async function lifecyclePreflight(platform: string, stateDirOpt?: string)
     bad(`bridge plugin NOT in ${cfg.configDir} — sessions can't reach the daemon. Install: claude plugin install discord@claude-plugins-official`)
   }
 
-  const managedSettings = '/Library/Application Support/ClaudeCode/managed-settings.json'
+  const managedSettings = MANAGED_SETTINGS_PATH
   if (existsSync(managedSettings)) {
-    const content = readFileSync(managedSettings, 'utf-8')
-    if (content.includes('"channelsEnabled"') && content.includes('true')) {
+    let parsed: unknown = null
+    try { parsed = JSON.parse(readFileSync(managedSettings, 'utf-8')) } catch {}
+    if (channelsEnabled(parsed)) {
       ok('channelsEnabled=true (managed settings)')
     } else {
       wrn(`channelsEnabled not true in managed settings — on Team/Enterprise plans inbound is SILENTLY dropped. Fix: sudo write {"channelsEnabled": true} to ${managedSettings}`)

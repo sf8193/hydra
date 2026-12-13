@@ -17,7 +17,7 @@ const SLACK_GATEWAY_EVENTS = [
   'app_home_opened', 'app_mention', 'message.channels', 'message.groups', 'message.im', 'reaction_added',
 ] as const
 
-/** Slack gateway app manifest (YAML) — matches docs/slack.md step 1 (App Home, Agent titles, Socket Mode, interactivity). */
+/** Slack gateway app manifest (YAML) (App Home, Agent titles, Socket Mode, interactivity). */
 export function slackGatewayManifest(botName: string): string {
   const name = botName.trim() || 'Hydra'
   const q = (s: string) => JSON.stringify(s)
@@ -77,7 +77,7 @@ export const slackAppUrl = (appId: string): string => `https://api.slack.com/app
  * Create the gateway app from an app configuration token (api.slack.com/apps → "Your App Configuration Tokens"; it lives 12 hours).
  * Slack returns the xapp- token with the app. The bot token needs a browser install, so the caller sends the user to `appUrl`.
  */
-export async function createSlackApp(configToken: string, botName: string, redirectUrl: string, fetchFn: FetchLike = fetch, signal?: AbortSignal): Promise<CreateSlackAppResult> {
+export async function createSlackGatewayApp(configToken: string, botName: string, redirectUrl: string, fetchFn: FetchLike = fetch, signal?: AbortSignal): Promise<CreateSlackAppResult> {
   let resp: Response
   try {
     resp = await fetchFn('https://slack.com/api/apps.manifest.create', {
