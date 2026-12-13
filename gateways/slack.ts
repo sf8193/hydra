@@ -122,6 +122,7 @@ export class SlackGateway implements ChatGateway {
   readonly dmThreadsAreExclusive = true
   readonly postsReactions = gatewayProfile('slack').postsReactions // a bot's reaction pushes a notification; reactions people post are heard regardless
   readonly healthCheckUrl = 'https://slack.com/api/api.test'
+  readonly maxButtonLabel = 75 // a button's plain_text limit
   readonly maxMessageLength = 4000 // what hydra cuts a message at; a button message's blocks are split at 3000 (slack-buttons.ts)
   readonly maxAttachments = 10 // what the daemon has always capped a message at
   private app: App | null = null
@@ -454,11 +455,13 @@ export class SlackGateway implements ChatGateway {
     return { id: sentId, channelId }
   }
 
-  async edit(channelId: string, messageId: string, text: string, opts?: Pick<SendOptions, 'byline'>): Promise<string> {
+  async edit(channelId: string, messageId: string, text: string, opts?: Pick<SendOptions, 'byline'> & { clearButtons?: boolean }): Promise<string> {
     if (!this.app) throw new Error('not connected')
     const { channel } = this.parseChannelId(channelId)
     const payload: Record<string, unknown> = { channel, ts: messageId }
-    applyMessageBody(payload, text, false)
+    // A button message's buttons are an `actions` block; blocks without one replace them, where a text-only update would keep them.
+    if (opts?.clearButtons) Object.assign(payload, slackButtonMessage(text))
+    else applyMessageBody(payload, text, false)
     if (opts?.byline) addSlackByline(payload, opts.byline, text)
     const result = await this.throttledSend(() => this.app!.client.chat.update(payload as unknown as webApi.ChatUpdateArguments))
     return result.ts!

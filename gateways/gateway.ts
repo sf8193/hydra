@@ -208,6 +208,8 @@ export interface ChatGateway {
   readonly postsReactions: boolean
   readonly healthCheckUrl: string
   readonly maxMessageLength: number
+  /** The longest button label the platform shows whole. */
+  readonly maxButtonLabel: number
   /** Files one message may carry. */
   readonly maxAttachments: number
 
@@ -237,8 +239,9 @@ export interface ChatGateway {
    */
   shapeOutbound?<R>(text: string, maxFiles: number, post: (out: Outbound) => Promise<R>): Promise<R>
   send(channelId: string, text: string, opts?: SendOptions): Promise<SentMessage>
-  /** Rewrites a message's text. An edit replaces the whole message, so a byline it carries is given again. */
-  edit(channelId: string, messageId: string, text: string, opts?: Pick<SendOptions, 'byline'>): Promise<string>
+  /** Rewrites a message's text. An edit replaces the whole message, so a byline it carries is given again. `clearButtons`: the
+   *  message's buttons go too (otherwise an edit keeps them). */
+  edit(channelId: string, messageId: string, text: string, opts?: Pick<SendOptions, 'byline'> & { clearButtons?: boolean }): Promise<string>
   delete(channelId: string, messageId: string): Promise<void>
   pin?(channelId: string, messageId: string): Promise<void>
   unpin?(channelId: string, messageId: string): Promise<void>
