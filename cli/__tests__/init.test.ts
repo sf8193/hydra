@@ -9,7 +9,7 @@ import { BOT_NAMES } from '../../shared/bot-names.js'
 import { SESSION_NAMES } from '../../shared/session-catalog.js'
 import {
   envFile, expandHome, generatePairingCode, hydraToml,
-  initPlatform, ensureChannelsEnabled,
+  initPlatform, ensureChannelsEnabled, ensureClaudeSignedIn,
   type InitIO,
 } from '../init.js'
 import { discordInviteUrl, pairDiscordOperator, verifyDiscordToken, type PairingSocket } from '../init-discord.js'
@@ -239,6 +239,8 @@ describe('initPlatform end-to-end flow', () => {
       plistPath: join(home, 'Library', 'LaunchAgents', `com.hydra.watchdog.${platform}.plist`),
       daemonRunning: () => false,
       sudoWrite: () => { throw new Error('unexpected sudo') },
+      claudeSignedIn: () => true,
+      claudeLogin: () => { throw new Error('unexpected sign-in') },
       ...overrides,
     }
     return { io, logs, errors, installed, askCalls }
@@ -548,6 +550,25 @@ describe('initPlatform end-to-end flow', () => {
     expect(channelsEnabled({ channelsEnabled: true })).toBe(true)
     expect(channelsEnabled({ channelsEnabled: false, other: true })).toBe(false)
     expect(channelsEnabled(null)).toBe(false)
+  })
+
+  test('ensureClaudeSignedIn asks only when signed out, signs in on yes, and names the command on no or failure', async () => {
+    await withTempHome(async home => {
+      const dir = join(home, '.claude-slack')
+      const logins: string[] = []
+      const run = async (signedIn: boolean, answer: string, loginOk = true) => {
+        const { io, logs, askCalls } = makeIO(home, 'slack', [answer], { claudeSignedIn: () => signedIn, claudeLogin: d => { logins.push(d); return loginOk } })
+        await ensureClaudeSignedIn(io, dir)
+        return { out: logs.join('\n'), asked: askCalls.length }
+      }
+      expect(await run(true, '')).toEqual({ out: '  ✓ Claude is signed in', asked: 0 })
+      expect(logins).toEqual([])
+      expect((await run(false, '')).out).toBe('  ✓ Claude is signed in')
+      expect(logins).toEqual([dir])
+      expect((await run(false, 'n')).out).toContain(`skipped: run CLAUDE_CONFIG_DIR='${dir}' claude auth login`)
+      expect(logins).toHaveLength(1)
+      expect((await run(false, 'y', false)).out).toContain('sign-in did not finish')
+    })
   })
 
   test('ensureChannelsEnabled keeps other managed settings, skips when already on or declined, and does nothing off macOS', async () => {
