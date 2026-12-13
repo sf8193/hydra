@@ -3,7 +3,8 @@ import { afterEach, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { askDecision, decideDecisionClick, decisionClick, DECISIONS_LOG, openDecisions, pickHits, type Asked, type Closed } from '../../app/decisions.js'
+import { askDecision, decideDecisionClick, decisionClick } from '../../app/decisions.js'
+import { DECISIONS_LOG, openDecisions, pickHits, unreviewedMisses, type Asked, type Closed } from '../../infra/decision-log.js'
 import { gateway } from '../../infra/config.js'
 import { safeSend } from '../../infra/util.js'
 import { registry } from '../../sessions/registry.js'
@@ -37,6 +38,15 @@ test('a guess counts only on closed decisions, and hits only when the operator c
   const b = { ...asked, id: 'bbbbbbbbbb' }, c = { ...asked, id: 'cccccccccc' }
   writeFileSync(join(dir, DECISIONS_LOG), [asked, b, c, closed, { ...closed, id: b.id, choice: 'a' }].map(e => JSON.stringify(e) + '\n').join(''))
   expect(pickHits(dir)).toEqual({ tap: { hits: 1, answered: 2 } })
+})
+
+// Regression: the daily review re-offered misses it had already seen, and offered hits and open decisions as misses.
+test('a miss is a closed decision whose choice was not the pick, until a reviewed line names it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  const hit = { ...asked, id: 'hhhhhhhhhh' }, seen = { ...asked, id: 'ssssssssss' }, open = { ...asked, id: 'oooooooooo' }
+  const log = [asked, closed, hit, { ...closed, id: hit.id, choice: 'a' }, seen, { ...closed, id: seen.id }, open, { event: 'reviewed', ids: [seen.id], by: 'review', at: asked.at }]
+  writeFileSync(join(dir, DECISIONS_LOG), log.map(e => '\n' + JSON.stringify(e)).join(''))
+  expect(unreviewedMisses(dir).map(m => m.asked.id)).toEqual([asked.id])
 })
 
 const orig = { send: gateway.send, isThreadId: gateway.isThreadId, maxMessageLength: gateway.maxMessageLength }
