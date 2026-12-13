@@ -478,7 +478,7 @@ export async function initPlatform(
 
   // Print before installWatchdog, because lifecyclePreflight exits non-zero on a fresh machine (e.g. Claude login/onboarding not done yet).
   io.log(`\nRunning install + preflight next. A failed preflight is normal on a fresh machine (e.g. Claude login/onboarding).`)
-  io.log(`Fix any ✗ items, then re-run \`hydra preflight ${platform}\` and \`hydra up ${platform}\`, then DM ${botLabel}.\n`)
+  io.log(`Fix any ✗ items, run \`claude\` once in a terminal and accept its onboarding screens if flagged, then re-run \`hydra preflight ${platform}\` and \`hydra up ${platform}\`, then DM ${botLabel}.\n`)
   await io.installWatchdog(platform, { cwd, ...(opts.configDir ? { configDir } : {}) })
   return 0
 }
