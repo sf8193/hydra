@@ -35,8 +35,8 @@ export function decideDoneEnd(o: { turn: Pick<Turn, 'live' | 'backgroundWork' | 
   if (!t || (t.live == null && !t.backgroundWork)) return quietForGrace
   // An engine that says idle but not since when cannot tell an idle before the post from one after it: the old
   // rule, as for one that cannot say at all. One that says it is working waits for its turn to end.
-  if (t.liveSince === undefined) return landsAsTurn(t as Turn) ? quietForGrace : 'wait'
-  return landsAsTurn(t as Turn) && t.liveSince > after && o.now - t.liveSince >= DONE_GRACE_MS ? 'end' : 'wait'
+  if (t.liveSince === undefined) return landsAsTurn(t) ? quietForGrace : 'wait'
+  return landsAsTurn(t) && t.liveSince > after && o.now - t.liveSince >= DONE_GRACE_MS ? 'end' : 'wait'
 }
 
 type Ending = { doneAt: number; lastWrittenAt: number; timer: ReturnType<typeof setInterval>; off: () => void }
