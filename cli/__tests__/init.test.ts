@@ -312,6 +312,7 @@ describe('initPlatform end-to-end flow', () => {
       expect(readFileSync(join(dir, 'hydra.toml'), 'utf8')).toBe('operator = "operator"\n\n[people.operator]\naddresses = ["discord:123456789012345678"]\n')
       expect(logs.join('\n')).toContain(discordInviteUrl('555666777'))
       expect(installed).toEqual([{ platform: 'discord', cwd: workdir }])
+      expect(existsSync(join(dir, 'welcome-pending'))).toBe(false)
       expect(askCalls[0].secret).toBe(true)
       expect(askCalls.slice(1).every(c => !c.secret)).toBe(true)
 
@@ -414,6 +415,7 @@ describe('initPlatform end-to-end flow', () => {
       })
       ref.logs = logs
       expect(await initPlatform('slack', {}, io)).toBe(0)
+      expect(existsSync(join(home, '.claude', 'channels', 'slack', 'welcome-pending'))).toBe(true)
       const all = [...logs, ...errors].join('\n')
       for (const secret of ['xoxe.xoxp-cfg', 'xoxb-1', 'xapp-1', CREATED.credentials.client_secret]) expect(all).not.toContain(secret)
       expect(logsAtInstall.join('\n')).toContain('hydra up slack`, then DM @')
