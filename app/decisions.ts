@@ -10,17 +10,24 @@ import { registry } from '../sessions/registry.js'
 import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
 import { toThread } from './targets.js'
 import { on } from '../infra/event-bus.js'
-import { LETTERS, NONE, appendLog as append, closedLine, isAnswer, readLog, type Asked, type Entry, type Letter } from '../infra/decision-log.js'
+import { LETTERS, NONE, appendLog as append, closedLine, isAnswer, openDecisions, readLog, type Asked, type Entry, type Letter } from '../infra/decision-log.js'
 
 const CLICK_RE = /^decision:([0-9a-f]{10}):([a-d])$/
 
-export function decisionMessage(a: Pick<Asked, 'id' | 'question' | 'context' | 'options' | 'pick'>): string {
-  return [
-    `🧭 **Decision** \`${a.id}\`: ${a.question}`,
-    ...(a.context ? [a.context] : []),
-    ...a.options.map((o, i) => `(${LETTERS[i]}) ${o}`),
-    `[my pick: ${a.pick}]`,
-  ].join('\n')
+/** The card: the question, its context, and the session's pick by its text (its button is also green, which not every client shows).
+ *  The options are on the buttons. No id: the id is the session's. */
+export function decisionMessage(a: Pick<Asked, 'question' | 'context' | 'options' | 'pick'>): string {
+  return [`🧭 ${a.question}`, ...(a.context ? [a.context] : []), `[my pick: ${a.options[LETTERS.indexOf(a.pick)]}]`].join('\n')
+}
+
+/** Room kept on a card for the outcome line its close adds, which is where the operator sees how it ended. */
+const OUTCOME_ROOM = 300
+const optionOf = (a: Asked, choice: Letter) => a.options[LETTERS.indexOf(choice)]
+
+/** Takes a card's buttons off when something other than a tap closes it (a tap clears its own), saying how it ended. */
+function closeCard(a: Asked, outcome: string): void {
+  gateway.edit(a.thread, a.messageId, `${decisionMessage(a)}\n${outcome}`, { clearButtons: true })
+    .catch(e => process.stderr.write(`daemon: decision ${a.id}: card not updated: ${(e as Error).message}\n`))
 }
 
 /** Posts the decision in the caller's own thread, then records it. Returns the tool's answer text; throws what the session got wrong. */
@@ -32,12 +39,16 @@ export async function askDecision(callerSessionId: string | undefined, args: { q
   const valid: readonly string[] = LETTERS.slice(0, options.length)
   const pick = args.pick.trim().toLowerCase()
   if (!valid.includes(pick)) throw new Error(`decision: pick is one of ${valid.join(', ')}`)
+  // Each option is its button's whole label: one too long for the platform is refused, never cut.
+  const long = options.flatMap((o, i) => [...o].length > gateway.maxButtonLabel ? [`(${LETTERS[i]}) is ${[...o].length}`] : [])
+  if (long.length) throw new Error(`decision: an option is its button's label, at most ${gateway.maxButtonLabel} characters here; ${long.join(', ')}. Shorten it, or put the detail in context`)
   const id = randomBytes(5).toString('hex')
   const fields = { question: args.question.trim(), ...(args.context?.trim() && { context: args.context.trim() }), options }
-  const text = decisionMessage({ id, ...fields, pick: pick as Letter })
-  const buttons: ButtonDef[] = options.map((_, i) => ({ id: `decision:${id}:${LETTERS[i]}`, label: `(${LETTERS[i]})`, style: LETTERS[i] === pick ? 'success' : 'secondary' }))
+  const text = decisionMessage({ ...fields, pick: pick as Letter })
+  const buttons: ButtonDef[] = options.map((o, i) => ({ id: `decision:${id}:${LETTERS[i]}`, label: o, style: LETTERS[i] === pick ? 'success' : 'secondary' }))
   // One message, never chunked, so the buttons sit under the question; formatting can grow it past the length checked here.
-  if (text.length > gateway.maxMessageLength) throw new Error(`decision: ${text.length} characters; one message holds ${gateway.maxMessageLength}. Shorten the question, context or options`)
+  const room = gateway.maxMessageLength - OUTCOME_ROOM
+  if (text.length > room) throw new Error(`decision: ${text.length} characters; one card holds ${room}. Shorten the question or context`)
   const [sent] = await safeSend(caller.threadId, text, { buttons, oneMessage: true })
   if (!sent) throw new Error('decision: the message could not be posted as one message (too long once formatted, or the post failed); nothing is open')
   // A crash between the post and this line leaves buttons that refuse ("no record"): accepted.
@@ -51,7 +62,10 @@ export async function answerDecision(callerSessionId: string | undefined, args: 
   const caller = callerSessionId ? registry.get(callerSessionId) : undefined
   if (!caller) throw new Error('answer_decision: only a session with its own thread can use it')
   const asked = readLog(stateDir).find((e): e is Asked => e.event === 'asked' && e.id === args.id)
-  if (!asked || asked.thread !== caller.threadId) throw new Error(`answer_decision: no decision ${args.id} was asked in your thread`)
+  if (!asked || asked.thread !== caller.threadId) {
+    const open = openDecisions(stateDir, t => t === caller.threadId).map(a => `${a.id} "${a.question}" (${a.options.map((o, i) => `${LETTERS[i]}: ${o}`).join(', ')})`)
+    throw new Error(`answer_decision: no decision ${args.id} was asked in your thread. Open here: ${open.join('; ') || 'none'}`)
+  }
   const valid: readonly string[] = [...LETTERS.slice(0, asked.options.length), NONE]
   const choice = args.choice.trim().toLowerCase()
   if (!valid.includes(choice)) throw new Error(`answer_decision: choice is one of ${valid.join(', ')}`)
@@ -65,6 +79,7 @@ export async function answerDecision(callerSessionId: string | undefined, args: 
   const answered = isAnswer(current) ? current : undefined
   if (answered && answered.evidence.at >= evidence.at) throw new Error(`answer_decision: decision ${asked.id} already has an answer the operator gave at or after this message (${answered.how}, ${answered.evidence.at})`)
   append(stateDir, { event: 'closed', id: asked.id, how: 'typed', choice: choice as Letter | typeof NONE, by: m.authorId, evidence, at: new Date(now).toISOString() })
+  closeCard(asked, `✅ Answered in the thread: ${choice === NONE ? 'none of these' : optionOf(asked, choice as Letter)}`)
   return `decision ${asked.id} ${answered ? 'changed' : 'recorded'}: ${choice}`
 }
 
@@ -76,8 +91,7 @@ export function withdrawThread(threadId: string, stateDir = STATE_DIR, now = Dat
   for (const a of log) {
     if (a.event !== 'asked' || a.thread !== threadId || closedLine(log, a.id)) continue
     append(stateDir, { event: 'closed', id: a.id, how: 'withdrawn', by: 'hydra', evidence: { text: 'the session in its thread was killed', at }, at })
-    gateway.edit(a.thread, a.messageId, `${decisionMessage(a)}\nWithdrawn: the session in this thread was killed.`, { clearButtons: true })
-      .catch(e => process.stderr.write(`daemon: decision ${a.id}: card not updated on withdrawal: ${(e as Error).message}\n`))
+    closeCard(a, 'Withdrawn: the session in this thread was killed.')
   }
 }
 
@@ -116,11 +130,12 @@ export async function decisionClick(click: ButtonClick, stateDir = STATE_DIR, no
     if (d.kind === 'not-ours') return
     if (d.kind === 'refuse') return await click.respond(d.text)
     // Recorded before any await, so a second click reads it as answered.
-    const option = d.asked.options[LETTERS.indexOf(d.choice)]
+    const option = optionOf(d.asked, d.choice)
     const at = new Date(now).toISOString()
     append(stateDir, { event: 'closed', id: d.asked.id, how: 'tap', choice: d.choice, by: click.userId, evidence: { clickerId: click.userId, text: option, at }, at })
     // The card first: the platform gives a click's update a few seconds, and telling the session can take longer.
-    await click.clearButtons(`${click.messageContent}\n✅ <@${click.userId}> picked (${d.choice})`)
+    const guess = d.choice === d.asked.pick ? ' (my pick)' : ` (my pick was ${optionOf(d.asked, d.asked.pick)})`
+    await click.clearButtons(`${click.messageContent}\n✅ You picked ${option}${guess}`)
       .catch(e => process.stderr.write(`daemon: decision ${d.asked.id}: card not updated: ${(e as Error).message}\n`))
     const r = await toThread(d.asked.thread, `The operator picked (${d.choice}) on decision ${d.asked.id} ("${d.asked.question}"): ${option}`, { initiator: 'decision', source: 'decision', queue: true }, false)
     if (!r.ok) await safeSend(d.asked.thread, `⚠️ ${d.asked.session} could not be told the answer to decision ${d.asked.id}: ${r.reason}`)

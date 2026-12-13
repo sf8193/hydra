@@ -141,6 +141,7 @@ export class DiscordGateway implements ChatGateway {
   readonly postsReactions = gatewayProfile('discord').postsReactions
   readonly healthCheckUrl = 'https://discord.com/api/v10/gateway'
   readonly maxMessageLength = 2000 // Discord API hard limit
+  readonly maxButtonLabel = 80 // Discord API hard limit
   readonly maxAttachments = 10
 
   shapeOutbound<R>(text: string, maxFiles: number, post: (out: Outbound) => Promise<R>): Promise<R> {
