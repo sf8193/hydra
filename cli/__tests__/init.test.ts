@@ -9,7 +9,7 @@ import { BOT_NAMES, randomBotName } from '../../shared/bot-names.js'
 import { SESSION_NAMES } from '../../shared/session-catalog.js'
 import {
   discordInviteUrl, envFile, expandHome, generatePairingCode, hydraToml,
-  initPlatform, pairDiscordOperator, pairSlackOperator,
+  initPlatform, pairDiscordOperator,
   createSlackApp, ensureChannelsEnabled, slackGatewayManifest, slackGatewayManifestJson, slackManifestUrl, verifyDiscordToken, verifySlackTokens,
   type FetchLike, type InitIO, type PairingSocket,
 } from '../init.js'
@@ -197,20 +197,6 @@ describe('DM operator pairing', () => {
     const r2 = await pairDiscordOperator('tok', '111111', { timeoutMs: 30, createSocket: () => sockTimeout })
     expect(r2.ok).toBe(false)
     expect(sockTimeout.closed).toBe(true)
-  })
-
-  test('pairSlackOperator acks envelopes, ignores non-IM/bot/wrong-code messages, and captures DM sender', async () => {
-    const sock = new FakeSocket()
-    const promise = pairSlackOperator('wss://slack.test', '987654', { timeoutMs: 2_000, createSocket: () => sock })
-
-    sock.emit('message', { data: JSON.stringify({ envelope_id: 'e1', payload: { event: { type: 'message', channel_type: 'channel', user: 'U1', text: '987654' } } }) })
-    sock.emit('message', { data: JSON.stringify({ envelope_id: 'e2', payload: { event: { type: 'message', channel_type: 'im', bot_id: 'B1', user: 'U2', text: '987654' } } }) })
-    sock.emit('message', { data: JSON.stringify({ envelope_id: 'e3', payload: { event: { type: 'message', channel_type: 'im', user: 'U3', text: 'wrong' } } }) })
-    sock.emit('message', { data: JSON.stringify({ envelope_id: 'e4', payload: { event: { type: 'message', channel_type: 'im', user: 'U0999999999', text: ' *987654* ' } } }) })
-
-    expect(await promise).toEqual({ ok: true, userId: 'U0999999999' })
-    expect(sock.sent.map(s => JSON.parse(s).envelope_id)).toEqual(['e1', 'e2', 'e3', 'e4'])
-    expect(sock.closed).toBe(true)
   })
 })
 
@@ -586,33 +572,15 @@ describe('initPlatform end-to-end flow', () => {
     })
   })
 
-  test('slack pairing opens a fresh Socket Mode URL right before pairing and logs next-step guidance before installWatchdog', async () => {
+  test('slack flow without a configuration token needs a real member ID', async () => {
     await withTempHome(async (home, workdir) => {
-      let openCount = 0
-      const seenUrls: string[] = []
-      const sock = new FakeSocket()
-      let guidanceLoggedBeforeInstall = false
-      const { io, logs } = makeIO(home, 'slack', ['MyBot', '', 'xapp-1', 'xoxb-1', '', workdir], {
-        fetch: async url => {
-          if (url.endsWith('/auth.test')) return new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme' }))
-          openCount++
-          return new Response(JSON.stringify({ ok: true, url: `wss://slack.test/ticket-${openCount}` }))
-        },
-        createSocket: url => {
-          seenUrls.push(url)
-          setTimeout(() => {
-            sock.emit('message', { data: JSON.stringify({ envelope_id: 'e1', payload: { event: { type: 'message', channel_type: 'im', user: 'U0123456789', text: '246810' } } }) })
-          }, 10)
-          return sock
-        },
-        installWatchdog: async () => {
-          guidanceLoggedBeforeInstall = logs.some(l => l.includes('hydra preflight slack') && l.includes('hydra up slack'))
-        },
+      const { io, errors } = makeIO(home, 'slack', ['MyBot', '', 'xapp-1', 'xoxb-1', 'nope', workdir], {
+        fetch: async url => url.endsWith('/auth.test')
+          ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme' }))
+          : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' })),
       })
-      expect(await initPlatform('slack', {}, io)).toBe(0)
-      expect(openCount).toBe(2)
-      expect(seenUrls).toEqual(['wss://slack.test/ticket-2'])
-      expect(guidanceLoggedBeforeInstall).toBe(true)
+      expect(await initPlatform('slack', {}, io)).toBe(1)
+      expect(errors.join('\n')).toContain('Slack member ID')
     })
   })
 
@@ -637,6 +605,5 @@ describe('initPlatform end-to-end flow', () => {
     // Already-aborted AbortSignal passed directly to exported pairing functions must resolve cleanly (no TDZ error).
     const preAborted = AbortSignal.abort()
     expect(await pairDiscordOperator('tok', '123456', { signal: preAborted })).toEqual({ ok: false, error: 'input closed before setup finished' })
-    expect(await pairSlackOperator('wss://slack.test', '123456', { signal: preAborted })).toEqual({ ok: false, error: 'input closed before setup finished' })
   })
 })

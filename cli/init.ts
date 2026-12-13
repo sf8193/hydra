@@ -395,68 +395,6 @@ export function pairDiscordOperator(
   })
 }
 
-/** Wait for a Slack DM containing `code` over a one-shot Socket Mode connection; returns the sender's Slack member ID. */
-export function pairSlackOperator(
-  wsUrl: string,
-  code: string,
-  opts: { timeoutMs?: number; createSocket?: SocketFactory; signal?: AbortSignal } = {},
-): Promise<PairResult> {
-  if (opts.signal?.aborted) return Promise.resolve({ ok: false, error: 'input closed before setup finished' })
-  const timeoutMs = opts.timeoutMs ?? PAIR_TIMEOUT_MS
-  const createSocket = opts.createSocket ?? ((url: string) => new WebSocket(url) as unknown as PairingSocket)
-  return new Promise(resolvePair => {
-    let settled = false
-    let ws: PairingSocket
-    const onAbort = () => finish({ ok: false, error: 'input closed before setup finished' })
-    const finish = (result: PairResult) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      opts.signal?.removeEventListener('abort', onAbort)
-      try { ws?.close() } catch {}
-      resolvePair(result)
-    }
-    const timer = setTimeout(() => finish({ ok: false, error: `timed out waiting for DM code "${code}"` }), timeoutMs)
-    opts.signal?.addEventListener('abort', onAbort, { once: true })
-    try { ws = createSocket(wsUrl) } catch (err) {
-      finish({ ok: false, error: `could not open Slack Socket Mode connection: ${err instanceof Error ? err.message : String(err)}` })
-      return
-    }
-    ws.addEventListener('message', ev => {
-      const raw = rawMessageText(ev.data)
-      if (!raw) return
-      let pkt: {
-        envelope_id?: string
-        payload?: {
-          event?: {
-            type?: unknown
-            channel_type?: unknown
-            bot_id?: unknown
-            subtype?: unknown
-            text?: unknown
-            user?: unknown
-          }
-        }
-      }
-      try { pkt = JSON.parse(raw) } catch { return }
-      if (pkt.envelope_id) {
-        try { ws.send(JSON.stringify({ envelope_id: pkt.envelope_id })) } catch {}
-      }
-      const event = pkt.payload?.event
-      if (!event || event.type !== 'message' || event.channel_type !== 'im' || event.bot_id || event.subtype) return
-      if (typeof event.text === 'string' && bareCode(event.text) === code && typeof event.user === 'string') {
-        finish({ ok: true, userId: event.user })
-      }
-    })
-    ws.addEventListener('close', ev => {
-      finish({ ok: false, error: `Slack Socket Mode closed (${ev.code ?? 'unknown'}${ev.reason ? `: ${ev.reason}` : ''})` })
-    })
-    ws.addEventListener('error', () => {
-      finish({ ok: false, error: 'Slack Socket Mode connection failed' })
-    })
-  })
-}
-
 export type InitOptions = {
   name?: string
   cwd?: string
@@ -703,23 +641,18 @@ export async function initPlatform(
       botLabel = `@${v.botUsername}`
     }
 
+    if (!userId && platform === 'slack') {
+      io.log('Your Slack member ID: click your name in Slack → ⋯ (More) → Copy member ID. It looks like U0123ABCDEF.')
+      userId = await io.ask('Your Slack member ID: ')
+      if (!/^[UW][A-Z0-9]{2,}$/.test(userId)) return fail('need a Slack member ID such as U0123ABCDEF')
+    }
     if (!userId) {
-      const idHint = platform === 'slack' ? 'Slack member ID' : 'Discord user ID'
-      userId = await io.ask(`Your ${idHint} (or press Enter to pair by DMing ${botLabel}): `)
+      userId = await io.ask('Your Discord user ID (or press Enter to pair by DMing ' + botLabel + '): ')
       if (!userId) {
-        let freshSlackWsUrl: string | undefined
-        if (platform === 'slack') {
-          const fresh = await openSlackSocket(tokens.app!, io.fetch, io.signal)
-          if (io.signal?.aborted) return fail('input closed before setup finished')
-          if (!fresh.ok) return fail(fresh.error)
-          freshSlackWsUrl = fresh.wsUrl
-        }
         const code = io.generateCode()
         io.log(`\nDM ${botLabel} this 6-digit code: ${code}`)
         io.log('Waiting up to 2 minutes...')
-        const paired = platform === 'slack'
-          ? await pairSlackOperator(freshSlackWsUrl!, code, { createSocket: io.createSocket, signal: io.signal })
-          : await pairDiscordOperator(tokens.bot, code, { createSocket: io.createSocket, signal: io.signal })
+        const paired = await pairDiscordOperator(tokens.bot, code, { createSocket: io.createSocket, signal: io.signal })
         if (io.signal?.aborted) return fail('input closed before setup finished')
         if (!paired.ok) return fail(paired.error)
         userId = paired.userId

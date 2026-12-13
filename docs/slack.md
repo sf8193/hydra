@@ -29,7 +29,7 @@ bun install
 bun cli/hydra.ts init slack
 ```
 
-`hydra init slack` asks for a bot name (it suggests one), then either creates the Slack app for you from an app configuration token (api.slack.com/apps → "Your App Configuration Tokens"; you click Install and paste the `xoxb-` token) or prints a pre-filled 1-click manifest link for you to follow by hand. It verifies both tokens live, finds you as operator (from the configuration token, else a 6-digit DM code or a pasted member ID), writes `.env` and `hydra.toml`, offers to set `channelsEnabled` in the managed settings (needs sudo; Team/Enterprise plans ignore the bot without it), installs the bridge plugin and launchd watchdog, and runs `hydra preflight slack`. If your workspace needs an admin to approve new apps, the `xoxb-` token appears only after they do. Then start:
+`hydra init slack` asks for a bot name (it suggests one), then either creates the Slack app for you from an app configuration token (api.slack.com/apps → "Your App Configuration Tokens"; you click Install and paste the `xoxb-` token) or prints a pre-filled 1-click manifest link for you to follow by hand. It verifies both tokens live, finds you as operator (from the configuration token, else you paste your member ID: click your name in Slack → ⋯ → Copy member ID), writes `.env` and `hydra.toml`, offers to set `channelsEnabled` in the managed settings (needs sudo; Team/Enterprise plans ignore the bot without it), installs the bridge plugin and launchd watchdog, and runs `hydra preflight slack`. If your workspace needs an admin to approve new apps, the `xoxb-` token appears only after they do. Then start:
 
 ```bash
 hydra up slack
