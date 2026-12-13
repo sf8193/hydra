@@ -9,7 +9,8 @@ import { operatorIds } from '../sessions/access.js'
 import { registry } from '../sessions/registry.js'
 import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
 import { toThread } from './targets.js'
-import { LETTERS, NONE, appendLog as append, closedLine, readLog, type Asked, type Entry, type Letter } from '../infra/decision-log.js'
+import { on } from '../infra/event-bus.js'
+import { LETTERS, NONE, appendLog as append, closedLine, isAnswer, readLog, type Asked, type Entry, type Letter } from '../infra/decision-log.js'
 
 const CLICK_RE = /^decision:([0-9a-f]{10}):([a-d])$/
 
@@ -61,9 +62,27 @@ export async function answerDecision(callerSessionId: string | undefined, args: 
   const evidence = { operatorMessageId: m.id, text: m.content, at: m.createdAt.toISOString() }
   // Read again after the fetch: a tap or another answer may have landed meanwhile. Nothing awaits between this read and the append.
   const current = closedLine(readLog(stateDir), asked.id)
-  if (current && current.evidence.at >= evidence.at) throw new Error(`answer_decision: decision ${asked.id} already has an answer the operator gave at or after this message (${current.how}, ${current.evidence.at})`)
+  const answered = isAnswer(current) ? current : undefined
+  if (answered && answered.evidence.at >= evidence.at) throw new Error(`answer_decision: decision ${asked.id} already has an answer the operator gave at or after this message (${answered.how}, ${answered.evidence.at})`)
   append(stateDir, { event: 'closed', id: asked.id, how: 'typed', choice: choice as Letter | typeof NONE, by: m.authorId, evidence, at: new Date(now).toISOString() })
-  return `decision ${asked.id} ${current ? 'changed' : 'recorded'}: ${choice}`
+  return `decision ${asked.id} ${answered ? 'changed' : 'recorded'}: ${choice}`
+}
+
+/** A deliberate kill: the thread's decisions stopped being open when it lost its session (openDecisions); this records why, for the
+ *  log, and takes the buttons off each card. A handoff, fork, respawn or crash keeps the thread's session, so its decisions stay open. */
+export function withdrawThread(threadId: string, stateDir = STATE_DIR, now = Date.now()): void {
+  const log = readLog(stateDir)
+  const at = new Date(now).toISOString()
+  for (const a of log) {
+    if (a.event !== 'asked' || a.thread !== threadId || closedLine(log, a.id)) continue
+    append(stateDir, { event: 'closed', id: a.id, how: 'withdrawn', by: 'hydra', evidence: { text: 'the session in its thread was killed', at }, at })
+    gateway.edit(a.thread, a.messageId, `${decisionMessage(a)}\nWithdrawn: the session in this thread was killed.`, { clearButtons: true })
+      .catch(e => process.stderr.write(`daemon: decision ${a.id}: card not updated on withdrawal: ${(e as Error).message}\n`))
+  }
+}
+
+export function bindDecisionWithdrawals(): () => void {
+  return on('session:death', ({ threadId, deliberate }) => { if (deliberate) withdrawThread(threadId) }, 'decisions: withdraw the open decisions of a thread whose session was killed on purpose')
 }
 
 export type DecisionClick =
@@ -72,13 +91,17 @@ export type DecisionClick =
   | { kind: 'answer'; asked: Asked; choice: Letter }
 
 /** What a click means, from the log alone: only the operator answers, and only an open decision. */
-export function decideDecisionClick(customId: string, userId: string, operators: string[], log: Entry[], edited: boolean | undefined): DecisionClick {
+export function decideDecisionClick(customId: string, userId: string, operators: string[], log: Entry[], edited: boolean | undefined, hasSession: (thread: string) => boolean): DecisionClick {
   const m = CLICK_RE.exec(customId)
   if (!m) return { kind: 'not-ours' }
   if (!operators.includes(userId)) return { kind: 'refuse', text: "Only hydra.toml's operator answers a decision." }
   const asked = log.find((e): e is Asked => e.event === 'asked' && e.id === m[1])
   if (!asked) return { kind: 'refuse', text: 'hydra has no record of this decision.' }
-  if (closedLine(log, m[1])) return { kind: 'refuse', text: 'This decision is already answered. To change it, say so in the thread.' }
+  // An answer outranks a withdrawal, by tap as by typed reply: a card whose withdrawal edit failed, in a thread with a session again,
+  // still takes a tap (one whose edit landed is refused below as edited).
+  const closed = closedLine(log, m[1])
+  if (closed && closed.how !== 'withdrawn') return { kind: 'refuse', text: 'This decision is already answered. To change it, say so in the thread.' }
+  if (!hasSession(asked.thread)) return { kind: 'refuse', text: 'No session is in this thread to act on your answer. Nothing was recorded.' }
   if (edited !== false) return { kind: 'refuse', text: edited ? 'This card was edited after hydra posted it, so it may not show what you would be choosing. Nothing was recorded; ask the session to post it again.' : "hydra can't tell whether this card was edited after it was posted. Nothing was recorded; ask the session to post it again." }
   return { kind: 'answer', asked, choice: m[2] as Letter }
 }
@@ -89,7 +112,7 @@ export async function decisionClick(click: ButtonClick, stateDir = STATE_DIR, no
     // hydra edits a card only to close it, so one edited before the tap may not show what the operator is choosing (the asking session
     // can edit its own messages). Asked before the log is read: nothing may await between that read and the append.
     const edited = await (click.edited?.() ?? Promise.resolve(undefined)).catch(() => undefined)
-    const d = decideDecisionClick(click.customId, click.userId, operatorIds(), readLog(stateDir), edited)
+    const d = decideDecisionClick(click.customId, click.userId, operatorIds(), readLog(stateDir), edited, t => registry.getByThread(t) !== undefined)
     if (d.kind === 'not-ours') return
     if (d.kind === 'refuse') return await click.respond(d.text)
     // Recorded before any await, so a second click reads it as answered.

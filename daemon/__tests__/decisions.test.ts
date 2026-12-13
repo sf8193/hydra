@@ -1,11 +1,12 @@
 // A decision is answered once, only by the operator's click, and the log alone says whether it is closed (it survives a restart).
 import { afterEach, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, writeFileSync } from 'fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { answerDecision, askDecision, decideDecisionClick, decisionClick } from '../../app/decisions.js'
+import { answerDecision, askDecision, bindDecisionWithdrawals, decideDecisionClick, decisionClick, withdrawThread } from '../../app/decisions.js'
+import { emit } from '../../infra/event-bus.js'
 import { DECISIONS_LOG, closedLine, openDecisions, pickHits, unreviewedMisses, type Asked, type Closed } from '../../infra/decision-log.js'
-import { gateway } from '../../infra/config.js'
+import { STATE_DIR, gateway } from '../../infra/config.js'
 import { safeSend } from '../../infra/util.js'
 import { registry } from '../../sessions/registry.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
@@ -13,24 +14,28 @@ import type { HydraConfig } from '../../config/types.js'
 import type { ButtonClick } from '../../gateways/gateway.js'
 
 const asked: Asked = { event: 'asked', id: '0123456789', session: 'sloth', thread: 't1', messageId: 'm1', question: 'Start where?', options: ['decisions first', 'outcomes first'], pick: 'a', at: '2026-12-13T00:00:00Z' }
+const live = () => true
 const closed: Closed = { event: 'closed', id: '0123456789', how: 'tap', choice: 'b', by: '100', evidence: { clickerId: '100', text: 'outcomes first', at: '2026-12-13T00:01:00Z' }, at: '2026-12-13T00:01:00Z' }
 
 test('the operator answers an open decision; anyone else, a second click, an unknown id or another feature\'s button does not', () => {
-  expect(decideDecisionClick('decision:0123456789:b', '100', ['100'], [asked], false)).toEqual({ kind: 'answer', asked, choice: 'b' })
-  expect(decideDecisionClick('decision:0123456789:b', '300', ['100'], [asked], false).kind).toBe('refuse')
-  expect(decideDecisionClick('decision:0123456789:a', '100', ['100'], [asked, closed], false).kind).toBe('refuse')
-  expect(decideDecisionClick('decision:ffffffffff:a', '100', ['100'], [asked], false).kind).toBe('refuse')
-  expect(decideDecisionClick('cfgprop:approve:0123456789', '100', ['100'], [asked], false).kind).toBe('not-ours')
+  expect(decideDecisionClick('decision:0123456789:b', '100', ['100'], [asked], false, live)).toEqual({ kind: 'answer', asked, choice: 'b' })
+  expect(decideDecisionClick('decision:0123456789:b', '300', ['100'], [asked], false, live).kind).toBe('refuse')
+  expect(decideDecisionClick('decision:0123456789:a', '100', ['100'], [asked, closed], false, live).kind).toBe('refuse')
+  expect(decideDecisionClick('decision:ffffffffff:a', '100', ['100'], [asked], false, live).kind).toBe('refuse')
+  expect(decideDecisionClick('cfgprop:approve:0123456789', '100', ['100'], [asked], false, live).kind).toBe('not-ours')
   // Regression: the asking session could edit its card's options before the tap; an edited card, or one the platform can't vouch for, is refused.
-  expect(decideDecisionClick('decision:0123456789:b', '100', ['100'], [asked], true).kind).toBe('refuse')
-  expect(decideDecisionClick('decision:0123456789:b', '100', ['100'], [asked], undefined).kind).toBe('refuse')
+  expect(decideDecisionClick('decision:0123456789:b', '100', ['100'], [asked], true, live).kind).toBe('refuse')
+  expect(decideDecisionClick('decision:0123456789:b', '100', ['100'], [asked], undefined, live).kind).toBe('refuse')
+  expect(decideDecisionClick('decision:0123456789:b', '100', ['100'], [asked], false, () => false).kind).toBe('refuse')
 })
 
 test('the open list leaves out closed decisions', () => {
   const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
   const b = { ...asked, id: 'bbbbbbbbbb' }
   writeFileSync(join(dir, DECISIONS_LOG), [asked, b, closed].map(e => JSON.stringify(e) + '\n').join(''))
-  expect(openDecisions(dir)).toEqual([b])
+  expect(openDecisions(dir, live)).toEqual([b])
+  // Regression: a thread whose session was killed (or deleted by hand) kept showing its decisions as waiting.
+  expect(openDecisions(dir, () => false)).toEqual([])
 })
 
 test('a guess counts only on closed decisions, and hits only when the operator chose the session\'s pick', () => {
@@ -49,8 +54,8 @@ test('a miss is a closed decision whose choice was not the pick, until a reviewe
   expect(unreviewedMisses(dir).map(m => m.asked.id)).toEqual([asked.id])
 })
 
-const orig = { send: gateway.send, isThreadId: gateway.isThreadId, maxMessageLength: gateway.maxMessageLength, fetchMessageById: gateway.fetchMessageById }
-afterEach(() => { Object.assign(gateway, orig); registry.delete('s1'); _setHydraConfigForTesting(undefined) })
+const orig = { send: gateway.send, edit: gateway.edit, isThreadId: gateway.isThreadId, maxMessageLength: gateway.maxMessageLength, fetchMessageById: gateway.fetchMessageById }
+afterEach(() => { Object.assign(gateway, orig); registry.delete('s1'); registry.deleteThread('t1'); _setHydraConfigForTesting(undefined) })
 
 // Regression: writing before the post left a line for a card the operator never saw; a post that fails must leave no line.
 test('the asked line is written only after the card posts, and carries the card\'s message id', async () => {
@@ -70,6 +75,7 @@ test('the asked line is written only after the card posts, and carries the card\
 test('two clicks record one answer and refuse the second, after a cut-short line', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
   writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify(asked) + '\n{"event":"clo')
+  registry.setThread('t1', 's1')
   _setHydraConfigForTesting({ operator: 'op', connectors: {}, gateways: {}, slackApps: {}, specialists: {}, places: {}, schedules: {}, rules: [],
     people: { op: { id: 'op', addresses: ['discord:100'], roles: [], name: 'op' } } } as HydraConfig)
   ;(gateway as any).isThreadId = () => true
@@ -129,4 +135,52 @@ test('a typed answer is recorded only from the operator\'s own message in the th
   registry.set('s2', { sessionId: 's2', tmuxName: 'other', threadId: 't2' } as any)
   await expect(answerDecision('s2', { id: asked.id, choice: 'a', message_id: 'first' }, dir)).rejects.toThrow('in your thread')
   registry.delete('s2')
+})
+
+// Regression: a killed session's cards kept live buttons, and a withdrawal counted as a guess the operator answered.
+test('a deliberate kill withdraws only its thread\'s open decisions, clears their buttons, and is not counted as an answer', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  const done = { ...asked, id: 'dddddddddd' }, elsewhere = { ...asked, id: 'eeeeeeeeee', thread: 't2' }
+  writeFileSync(join(dir, DECISIONS_LOG), [asked, done, { ...closed, id: done.id }, elsewhere].map(e => '\n' + JSON.stringify(e)).join(''))
+  const edits: Array<[string, string, unknown]> = []
+  ;(gateway as any).edit = async (thread: string, id: string, _t: string, opts: unknown) => { edits.push([thread, id, opts]); return id }
+  withdrawThread('t1', dir)
+  const log = readFileSync(join(dir, DECISIONS_LOG), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l))
+  expect(log.filter(e => e.how === 'withdrawn').map(e => e.id)).toEqual([asked.id])
+  expect(edits).toEqual([['t1', 'm1', { clearButtons: true }]])
+  expect(pickHits(dir)).toEqual({ tap: { hits: 0, answered: 1 } })
+  // One rule for tap and typed: an answer outranks a withdrawal. A cleared card reads as edited and is refused.
+  expect(decideDecisionClick('decision:0123456789:a', '100', ['100'], log, false, live).kind).toBe('answer')
+  expect(decideDecisionClick('decision:0123456789:a', '100', ['100'], log, true, live).kind).toBe('refuse')
+})
+
+// Regression guard: a handoff, respawn or crash ends a session without deliberate, and must not withdraw its thread's decisions.
+test('only a deliberate end withdraws; an answer the operator gave before the kill still counts after it', async () => {
+  writeFileSync(join(STATE_DIR, DECISIONS_LOG), '\n' + JSON.stringify(asked))
+  ;(gateway as any).edit = async (_c: string, id: string) => id
+  const off = bindDecisionWithdrawals()
+  const death = (deliberate: boolean) => emit('session:death', { deliberate, sessionId: 's1', threadId: 't1', wasOwner: true, tmuxName: 'sloth' })
+  death(false)
+  expect(readFileSync(join(STATE_DIR, DECISIONS_LOG), 'utf8')).not.toContain('withdrawn')
+  death(true)
+  off()
+  const log = () => readFileSync(join(STATE_DIR, DECISIONS_LOG), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l))
+  expect(closedLine(log(), asked.id)?.how).toBe('withdrawn')
+  registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  _setHydraConfigForTesting({ operator: 'op', connectors: {}, gateways: {}, slackApps: {}, specialists: {}, places: {}, schedules: {}, rules: [],
+    people: { op: { id: 'op', addresses: ['discord:100'], roles: [], name: 'op' } } } as HydraConfig)
+  ;(gateway as any).fetchMessageById = async (_t: string, id: string) => ({ id, authorId: '100', authorUsername: 'x', content: 'b', attachmentCount: 0, createdAt: new Date('2026-12-13T00:00:30Z') })
+  expect(await answerDecision('s1', { id: asked.id, choice: 'b', message_id: 'before-kill' })).toContain('recorded')
+  expect(closedLine(log(), asked.id)).toMatchObject({ how: 'typed', choice: 'b' })
+  rmSync(join(STATE_DIR, DECISIONS_LOG))
+})
+
+// Regression: a build reading a log a later build wrote (after a revert) counted an unknown close (an expiry, a void) as an answered miss.
+test('a close of a kind this build does not know closes the decision but is never an answer', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  const later = { event: 'closed', id: asked.id, how: 'expired', by: 'hydra', evidence: { text: 'expired', at: asked.at }, at: asked.at }
+  writeFileSync(join(dir, DECISIONS_LOG), [asked, later].map(e => '\n' + JSON.stringify(e)).join(''))
+  expect(openDecisions(dir, live)).toEqual([])
+  expect(pickHits(dir)).toEqual({})
+  expect(unreviewedMisses(dir)).toEqual([])
 })
