@@ -11,7 +11,7 @@ import { CAPABILITY_TOOLS, engineOfModel } from '../shared/constants.js'
 import { SESSION_CATALOG, SESSION_NAMES } from '../shared/session-catalog.js'
 import type { SessionType, Capability, ToolName, SessionLabel } from '../shared/constants.js'
 import { classifyPersisted } from '../engines/boot.js'
-import type { EngineAdapter, ProviderId } from '../engines/engine-adapter.js'
+import type { EngineAdapter, ProviderId, SignInVia } from '../engines/engine-adapter.js'
 import type { MessageTally } from './message-tally.js'
 
 // ---------------------------------------------------------------------------
@@ -44,6 +44,7 @@ export type SessionInfo = {
   /** What it sent, and the owner's part of both. Absent on a record from before the tally: then only `messageCount` is known. */
   messageTally?: MessageTally
   claudeSessionId?: string
+  signInVia?: SignInVia  // the sign-in its launch took (LaunchResult); a stop on the fallback is the fallback's failure, not the login's
   originType?: 'spawn' | 'fork' | 'handoff' | 'resurrect'
   originFrom?: string
   initiator?: string

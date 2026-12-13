@@ -78,10 +78,10 @@ test('the fd-limit prefix runs before the command and tolerates a shell that rej
   expect(TMUX_PANE_FD_LIMIT).toBeGreaterThan(256)
 })
 
-test('the scrubbed set is exactly these eight: the Slack connector\'s defaults and the chat gateway\'s own tokens', () => {
+test('the scrubbed set is exactly these nine: the Slack connector\'s defaults, the chat gateway\'s own tokens and the fallback Claude token', () => {
   expect([...SCRUBBED_SPAWN_VARS]).toEqual(
     ['SLOPBOT_SLACK_APP_TOKEN', 'SLOPBOT_SLACK_BOT_TOKEN', 'HYDRA_SLACK_APP_TOKEN', 'HYDRA_SLACK_BOT_TOKEN', 'HYDRA_SLACK_USER_TOKEN',
-     'DISCORD_BOT_TOKEN', 'SLACK_BOT_TOKEN', 'SLACK_APP_TOKEN'],
+     'DISCORD_BOT_TOKEN', 'SLACK_BOT_TOKEN', 'SLACK_APP_TOKEN', 'HYDRA_FALLBACK_OAUTH_TOKEN'],
   )
 })
 
@@ -104,6 +104,7 @@ test('tmuxNewSession sweeps every var in one call, before it creates the session
     ';', 'set-environment', '-gr', 'DISCORD_BOT_TOKEN',
     ';', 'set-environment', '-gr', 'SLACK_BOT_TOKEN',
     ';', 'set-environment', '-gr', 'SLACK_APP_TOKEN',
+    ';', 'set-environment', '-gr', 'HYDRA_FALLBACK_OAUTH_TOKEN',
   ])
   expect(calls[1].argv).toEqual(['new-session', '-d', '-s', 'probe'])
 })

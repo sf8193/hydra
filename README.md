@@ -64,6 +64,7 @@ bun install
 bun cli/hydra.ts init discord   # or: bun cli/hydra.ts init slack
 
 # 3. If preflight flags Claude login or onboarding, run `claude` once in a terminal
+#    (optional: a fallback token for when that login lapses, docs/claude-token.md)
 
 # 4. Start
 hydra up discord                # or: hydra up slack

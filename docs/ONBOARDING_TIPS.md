@@ -19,7 +19,7 @@ For an interactive human setup on a fresh machine, run `bun install && bun cli/h
 
 3. **Onboarding flags** — seed `$CLAUDE_CONFIG_DIR/.claude.json` with `hasCompletedOnboarding` + `bypassPermissionsModeAccepted`. `hydra preflight` checks both.
 
-4. **Auth** — set `CLAUDE_CODE_OAUTH_TOKEN` or log in once via `tmux attach`. For detached environments that can't read the keychain, set `HYDRA_AUTH=keychain`.
+4. **Auth** — set `CLAUDE_CODE_OAUTH_TOKEN` or log in once via `tmux attach`. With the login, a fallback token keeps sessions running when it lapses ([claude-token.md](claude-token.md)). For detached environments that can't read the keychain, set `HYDRA_AUTH=keychain`.
 
 5. **Install, operator, preflight, up** — in this exact order: `hydra install <platform> --cwd <existing-dir>`; `hydra migrate <platform> --operator <your user id>` (required for commands, not just replies: an install with no operator drops every DM); `hydra preflight <platform>`; `hydra up <platform>`.
 

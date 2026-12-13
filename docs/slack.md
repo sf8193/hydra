@@ -151,7 +151,7 @@ hydra preflight slack                          # verify deployment is ready
 hydra up slack                                 # daemon + bot
 ```
 
-Fix every ✗ that preflight reports before `hydra up`. `hydra preflight slack` re-runs the checks. See [ONBOARDING_TIPS.md](ONBOARDING_TIPS.md) for the gotcha behind each step.
+Fix every ✗ that preflight reports before `hydra up`. `hydra preflight slack` re-runs the checks. So that a lapsed Claude login never stops a session, you can also set a fallback token: [claude-token.md](claude-token.md). See [ONBOARDING_TIPS.md](ONBOARDING_TIPS.md) for the gotcha behind each step.
 
 Healthy = daemon log shows `slack gateway: connected as <bot>` **and** `bridge registered for session main`. With an app declared in hydra.toml, also expect `daemon: slack connector: catch-up (boot, deep): done` once for each app; an app that did not connect logs `slack connector for <name> (<id>) off (…)` and says which key to fix. Then DM the bot.
 

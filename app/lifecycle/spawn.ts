@@ -203,6 +203,7 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
       threadUrl: url || undefined,
       engine,
       ...launched.identity,
+      ...(launched.signInVia ? { signInVia: launched.signInVia } : {}),
       ...(thread.respawnCount > 0 ? { respawnCount: thread.respawnCount } : {}),
       ...(thread.resumeCount > 0 ? { resumeCount: thread.resumeCount } : {}),
       ...(worktree && { worktree }),

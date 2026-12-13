@@ -10,7 +10,10 @@ import { askForkArgv, askForkEnv, claudeForkProcess, forkFailureOutput } from '.
 import { getToolsForSession, isToolAllowed } from '../../sessions/tool-surface.js'
 import { codexStaticTools } from '../../engines/bridge-tools.js'
 import { buildHandoffPrompt } from '../../shared/prompts/session.js'
-import { ASK_PREDECESSOR_TIMEOUT_MS } from '../../shared/constants.js'
+import { ASK_PREDECESSOR_TIMEOUT_MS, CLAUDE_OAUTH_TOKEN_VAR } from '../../shared/constants.js'
+import { FALLBACK_TOKEN_VAR } from '../../shared/claude-signin.js'
+import { _resetScrubbedForTesting, captureSpawnVars } from '../../shared/spawn-env.js'
+import { _resetSignInForTesting, loginStatusIO } from '../../infra/claude-signin.js'
 
 process.stderr.write = (() => true) as any
 
@@ -120,6 +123,31 @@ test('Claude askFork: exact argv, predecessor cwd, Hydra-free env; answer trimme
   await expect(claudeEngine.askFork(claudePred.fork, join(cwd, 'gone'), 'why?', 5000)).rejects.toThrow('no longer exists')
   await expect(claudeEngine.askFork({ parentName: 'flint' }, cwd, 'why?', 5000)).rejects.toThrow('no Claude session id')
   expect(calls.length).toBe(4)
+})
+
+test('Claude askFork signs in as a launch does: with a fallback set, the token in its env when the login is gone, none while it holds', async () => {
+  const orig = claudeForkProcess.spawn
+  const origRead = loginStatusIO.read
+  const saved = process.env[CLAUDE_OAUTH_TOKEN_VAR]
+  const cwd = mkdtempSync(join(tmpdir(), 'ap-cwd-'))
+  restores.push(() => {
+    claudeForkProcess.spawn = orig; loginStatusIO.read = origRead; _resetScrubbedForTesting(); _resetSignInForTesting()
+    if (saved === undefined) delete process.env[CLAUDE_OAUTH_TOKEN_VAR]; else process.env[CLAUDE_OAUTH_TOKEN_VAR] = saved
+    rmSync(cwd, { recursive: true, force: true })
+  })
+  const fallback = 'sk-ant-oat01-' + 'f'.repeat(40)
+  captureSpawnVars({ [FALLBACK_TOKEN_VAR]: fallback })
+  process.env[CLAUDE_OAUTH_TOKEN_VAR] = 'inherited'
+  const envs: any[] = []
+  claudeForkProcess.spawn = ((_: string[], opts: any) => { envs.push(opts.env); return fakeChild('ok', 0) }) as any
+
+  loginStatusIO.read = async () => ({ loggedIn: false, authMethod: 'none', loginExpiresAt: null })
+  await claudeEngine.askFork(claudePred.fork, cwd, 'why?', 5000)
+  _resetSignInForTesting()
+  loginStatusIO.read = async () => ({ loggedIn: true, authMethod: 'claude.ai', loginExpiresAt: '2099-01-01T00:00:00Z' })
+  await claudeEngine.askFork(claudePred.fork, cwd, 'why?', 5000)
+  expect(envs.map(e => e[CLAUDE_OAUTH_TOKEN_VAR])).toEqual([fallback, undefined])
+  expect(envs.map(e => e[FALLBACK_TOKEN_VAR])).toEqual([undefined, undefined])
 })
 
 test('only Claude has a one-shot fork: Codex and omp have no askFork, so dispatch never reaches them', async () => {

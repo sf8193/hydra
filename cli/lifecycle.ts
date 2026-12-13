@@ -9,7 +9,9 @@ import {
   compileCheck, killOrphanBytes, hasOrphanBytes, appendLog, shq,
   waitForSocket, buildDaemonEnvs, pinnedBun, pinnedBunVersion, requireSpawnCwd, probeDaemonHealth, byteModel,
 } from './helpers.js'
-import { isKnownModel } from '../shared/constants.js'
+import { CLAUDE_OAUTH_TOKEN_VAR, isKnownModel } from '../shared/constants.js'
+import { claudeSignInSync, describeSignIn } from '../infra/claude-signin.js'
+import { byteAuthExport, signInReport } from './main-signin.js'
 import { modsExport, syncMods } from '../infra/mods.js'
 import { checkDaemonCpu } from './watchdog-cpu.js'
 import { noteRestart } from './watchdog-restarts.js'
@@ -63,19 +65,9 @@ export async function startByte(cfg: HydraConfig): Promise<void> {
     prompt = `You just restarted with a fresh context. You're running on ${cfg.platform} via the bridge. Read your memory files to orient, then wait silently for incoming messages — do NOT post anything proactively. When a message arrives, reply with the reply tool using the chat_id from the incoming message.`
   }
 
-  // Auth token setup
-  let authExport = ''
-  const tokenFile = join(cfg.stateDir, '.byte-token')
-  const oauthToken = process.env.CLAUDE_CODE_OAUTH_TOKEN
-  if (oauthToken) {
-    writeFileSync(tokenFile, oauthToken, { mode: 0o600 })
-    authExport = `export CLAUDE_CODE_OAUTH_TOKEN="$(cat ${shq(tokenFile)})"`
-  } else {
-    const angellistToken = join(homedir(), '.angellist-claude-token')
-    if (cfg.platform === 'slack' && existsSync(angellistToken)) {
-      authExport = `export CLAUDE_CODE_OAUTH_TOKEN="$(cat ${shq(angellistToken)})"`
-    }
-  }
+  const { step: authExport, signIn } = byteAuthExport(cfg)
+  if (signIn) appendLog(cfg.byteLog, `main signs in with ${describeSignIn(signIn)}`)
+  const oauthToken = process.env[CLAUDE_OAUTH_TOKEN_VAR]
 
   // HYDRA_AUTH=keychain: copy the macOS keychain credential into the config dir so a
   // detached tmux byte that can't read the keychain still authenticates. Opt-in —
@@ -586,7 +578,9 @@ export async function lifecyclePreflight(platform: string, stateDirOpt?: string)
   }
 
   const credFile = join(cfg.configDir, '.credentials.json')
-  let authOk = !!process.env.CLAUDE_CODE_OAUTH_TOKEN || existsSync(credFile)
+  const signIn = claudeSignInSync(cfg.configDir)
+  // With a fallback token set, a launch always has a sign-in: the login, else the token.
+  let authOk = signIn !== null || !!process.env[CLAUDE_OAUTH_TOKEN_VAR] || existsSync(credFile)
   if (!authOk && process.platform === 'darwin') {
     try {
       execFileSync('security', ['find-generic-password', '-s', 'Claude Code-credentials'], { stdio: 'pipe', env: process.env as Record<string, string> })
@@ -594,7 +588,8 @@ export async function lifecyclePreflight(platform: string, stateDirOpt?: string)
     } catch {}
   }
   if (authOk) ok('byte auth resolvable (token / keychain / credentials file)')
-  else wrn('no resolvable byte auth — set CLAUDE_CODE_OAUTH_TOKEN, or log in once via tmux attach (persists to keychain)')
+  else wrn(`no resolvable byte auth — set ${CLAUDE_OAUTH_TOKEN_VAR}, or log in once via tmux attach (persists to keychain)`)
+  for (const [level, line] of signInReport(signIn, Date.now(), !!process.env[CLAUDE_OAUTH_TOKEN_VAR], cfg.configDir)) (level === 'ok' ? ok : wrn)(line)
 
   console.log()
   if (fail) {

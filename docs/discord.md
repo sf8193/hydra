@@ -60,7 +60,7 @@ SPAWN_CWD=~/your/project      # must be an existing directory
 EOF
 ```
 
-Then run `claude` once in a terminal. Accept the onboarding screens and log in, or a detached bot hangs on them. `hydra preflight` warns if this is missing.
+Then run `claude` once in a terminal. Accept the onboarding screens and log in, or a detached bot hangs on them. `hydra preflight` warns if this is missing. So that a lapsed login never stops a session, you can also set a fallback token: [claude-token.md](claude-token.md).
 
 ## 6. Install, name yourself the operator, start
 

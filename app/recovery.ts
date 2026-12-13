@@ -12,6 +12,7 @@ import { repointChildren } from '../sessions/lineage.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
 import type { ThreadMetadata, ThreadSessionEntry, SessionConversation, SessionInfo, SessionWorktree, SpawnOpts, SpawnResult } from '../sessions/registry.js'
 import { carryOver, doSpawnSession, killSession, restoreIfNotStarted, tryResume, tryRespawn, RECOVERY_REVERIFY_GUARD } from './session-lifecycle.js'
+import type { SessionEnd } from './parent-notice.js'
 import { baseNameFromBranch, safeSend } from '../infra/util.js'
 import { tmuxSessionState, TMUX_HOLD_MS } from '../infra/tmux.js'
 import { occupancy } from '../sessions/session-reachability.js'
@@ -54,7 +55,7 @@ export type ReviveRequest = {
   dead?: SessionInfo
   /** A running but unreachable session to tear down first (its worktree and PR watches kept). Its record and children
    *  are taken before the kill deletes them, so the revive carries them as it would a dead one's. */
-  orphan?: { info: SessionInfo; reason: string }
+  orphan?: { info: SessionInfo; reason: string; ended?: SessionEnd }
   /** Skip resume and fork: a fresh session that reads the thread (the `respawn` command). */
   respawnOnly?: boolean
   /** The thread is gone: open a new one in this channel. Respawn tier only; the history is not there to read. */
@@ -191,7 +192,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
 
   if (req.orphan) {
     process.stderr.write(`daemon: revive: tearing down orphaned ${req.orphan.info.tmuxName} first\n`)
-    await killSession(req.orphan.info, req.orphan.reason, { ended: 'died from crash', skipWorktreeDestroy: true, keepWatches: true })
+    await killSession(req.orphan.info, req.orphan.reason, { ended: req.orphan.ended ?? 'died from crash', skipWorktreeDestroy: true, keepWatches: true })
     markDead(req.orphan.info)
   }
 

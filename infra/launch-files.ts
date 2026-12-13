@@ -12,8 +12,10 @@ import { join } from 'path'
 import { STATE_DIR, STATE_WRITABLE } from './config.js'
 import { removeRestrictedFiles } from './restricted-files.js'
 import { SESSION_TOKEN_VAR } from '../shared/caller.js'
+import { CLAUDE_OAUTH_TOKEN_VAR } from '../shared/constants.js'
+import { shq, writeExported } from './exported-file.js'
 
-export const shq = (s: string) => "'" + s.replace(/'/g, "'\\''") + "'"
+export { shq }
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -56,30 +58,38 @@ export function removeSpawnPrompt(session: { tmuxName: string; sessionId: string
 
 // The session's token (cli-caller.ts), handed to its pane the same way, so it is on no command line: <state>/session-tokens/<session name>-<session
 // id>.token, mode 0600 in a 0700 folder. The pane's shell exports it and removes the file before the engine starts, so it outlives a launch only
-// when the launch fails before the pane reads it (removeLaunchFiles).
+// when the launch fails before the pane reads it (removeLaunchFiles). The Claude sign-in token the daemon holds (CLAUDE_OAUTH_TOKEN_VAR) goes
+// beside it, as <session name>-<session id>.claude-oauth, by the same step.
 export const sessionTokenDir = () => join(STATE_DIR, 'session-tokens')
 const tokenPathOf = (tmuxName: string, sessionId: string) => join(sessionTokenDir(), `${tmuxName}-${sessionId}.token`)
-
-/** Writes the token to its file and gives the `&&` step that exports it as HYDRA_SESSION_TOKEN and removes the file. The step fails the chain when the file cannot be read. */
-export function writeSessionToken(tmuxName: string, sessionId: string, token: string): { path: string; load: string } {
+const oauthPathOf = (tmuxName: string, sessionId: string) => join(sessionTokenDir(), `${tmuxName}-${sessionId}.claude-oauth`)
+function ensureTokenDir(): void {
   mkdirSync(sessionTokenDir(), { recursive: true, mode: 0o700 })
   chmodSync(sessionTokenDir(), 0o700)
-  const path = tokenPathOf(tmuxName, sessionId)
-  writeFileSync(path, token, { mode: 0o600 })
-  chmodSync(path, 0o600)
-  // A bare assignment takes its substitution's status (`export X=$(...)` would not): an unreadable file stops the launch.
-  return { path, load: `${SESSION_TOKEN_VAR}=$(cat ${shq(path)}) && export ${SESSION_TOKEN_VAR} && rm -f ${shq(path)}` }
 }
 
-/** Removes one session's token file. Quiet when there is none. A process that does not own the state dir removes nothing. */
-export function removeSessionToken(session: { tmuxName: string; sessionId: string }, writable: boolean = STATE_WRITABLE): void {
+/** The session's token, exported as HYDRA_SESSION_TOKEN. */
+export function writeSessionToken(tmuxName: string, sessionId: string, token: string): { path: string; load: string } {
+  ensureTokenDir()
+  return writeExported(tokenPathOf(tmuxName, sessionId), SESSION_TOKEN_VAR, token)
+}
+
+/** The daemon's Claude sign-in token, exported as CLAUDE_CODE_OAUTH_TOKEN. */
+export function writeClaudeOAuthToken(tmuxName: string, sessionId: string, token: string): { path: string; load: string } {
+  ensureTokenDir()
+  return writeExported(oauthPathOf(tmuxName, sessionId), CLAUDE_OAUTH_TOKEN_VAR, token)
+}
+
+/** Removes one session's token files (its own, and the Claude sign-in token's). Quiet when there are none. A process that does not own the state dir removes nothing. */
+export function removeTokenFiles(session: { tmuxName: string; sessionId: string }, writable: boolean = STATE_WRITABLE): void {
   if (!writable) return
   rmSync(tokenPathOf(session.tmuxName, session.sessionId), { force: true })
+  rmSync(oauthPathOf(session.tmuxName, session.sessionId), { force: true })
 }
 
 /** Everything a launch wrote for one session (its restricted config, its prompt file, its token file): the one call for a session's end. */
 export function removeLaunchFiles(session: { tmuxName: string; sessionId: string }, writable: boolean = STATE_WRITABLE): void {
   removeRestrictedFiles(session, writable)
   removeSpawnPrompt(session, writable)
-  removeSessionToken(session, writable)
+  removeTokenFiles(session, writable)
 }

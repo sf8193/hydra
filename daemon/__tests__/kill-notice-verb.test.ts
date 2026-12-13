@@ -9,6 +9,9 @@ import { finaliseCodexDeath } from '../../app/codex-runtime.js'
 import { pollSessionsOnce } from '../../app/session-health.js'
 import { killSession } from '../../app/session-lifecycle.js'
 import { fakeAdapter } from './test-harness.js'
+import { _resetRecoveryDeps, _setRecoveryDeps } from '../../app/recovery.js'
+import { relaunchForSignIn } from '../../app/login-fallback.js'
+import { CLAUDE_LOGIN } from '../../engines/claude-blocking.js'
 
 process.stderr.write = (() => true) as any
 
@@ -63,6 +66,17 @@ describe('the kill notice to the parent', () => {
     const { child } = family('kv-kid-d')
     await killSession(child, 'phase budget expired', { ended: 'killed by hydra' })
     expect(toParent()[0]).toContain('`kv-kid-d` killed by hydra — _phase budget expired_')
+  })
+
+  test('a session relaunched for its sign-in (login-fallback.ts) says killed by hydra, not died from crash', async () => {
+    const { child } = family('kv-kid-s')
+    threadRegistry.set(child.threadId, { threadId: child.threadId, topic: 't', respawnCount: 0, createdAt: 1, lastActive: 1, totalMessages: 0,
+      sessionHistory: [{ sessionId: child.sessionId, tmuxName: child.tmuxName, originType: 'spawn', engine: 'claude', startedAt: 1, messageCount: 0, claudeSessionId: 'cs-s' }] } as any)
+    _setRecoveryDeps({ tryResume: (async () => null) as any, doSpawnSession: (async () => { throw new Error('no') }) as any, tryRespawn: (async () => null) as any })
+    try {
+      await relaunchForSignIn({ tmuxName: child.tmuxName, sessionId: child.sessionId, threadId: child.threadId }, 'fallback')
+    } finally { _resetRecoveryDeps(); threadRegistry.delete(child.threadId) }
+    expect(toParent()[0]).toContain('`kv-kid-s` killed by hydra — _login lapsed — relaunching on the fallback sign-in_')
   })
 
   test('a lost session says died from crash', async () => {

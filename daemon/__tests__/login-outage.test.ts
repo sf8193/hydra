@@ -4,11 +4,11 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import {
   _openOutagesForTesting, _resetLoginOutageForTesting, _resetLoginOutageIO, _setLoginOutageIO,
-  continueNotice, forgetDelivered, noteDelivered, noteLoginClear, noteLoginExpiring, noteLoginLost, noteLoginRenewedElsewhere, renewLogin, takeLoginWord,
-  type Delivery, type PausedSession,
+  continueNotice, fallbackNotice, FALLBACK_REPEAT_MS, forgetDelivered, noteDelivered, noteLoginClear, noteLoginExpiring, noteLoginLost, noteLoginRenewedElsewhere, renewLogin, returnToLogin, takeLoginWord,
+  type Delivery, type FallbackSession, type SessionRef, type SignInRelaunch, type PausedSession,
 } from '../../app/login-outage.js'
 import { CLAUDE_LOGIN, detectBlockingState, OAUTH_URL_RE } from '../../engines/claude-blocking.js'
-import type { LoginRenewal } from '../../engines/engine-adapter.js'
+import type { LoginFallback, LoginRenewal } from '../../engines/engine-adapter.js'
 import { stillFailedOnLogin } from '../../engines/claude-engine.js'
 import { claudeEngine } from '../../sessions/engine-instances.js'
 import { readTail } from '../../infra/usage.js'
@@ -108,6 +108,11 @@ describe('loginFailedTurn (transcript)', () => {
     expect(reads.length).toBeGreaterThan(1)
   })
 
+  it('reads a dead token (a fallback that no longer signs in) as a login failure: the entry claude 2.1.346 wrote for a bad token', () => {
+    const deadToken = failure.replace('Login reached its time limit · Please run /login', 'Failed to authenticate. API Error: 401 OAuth access token is invalid.')
+    expect(loginFailedTurn([channelPrompt('m1'), deadToken])?.id).toBe('f-1')
+  })
+
   it('ignores other API errors (a network failure is not a login)', () => {
     const network = failure.replace('authentication_failed', 'unknown').replace('Login reached its time limit · Please run /login', "API Error: Can't reach the API server")
     expect(loginFailedTurn([channelPrompt('m1'), network])).toBeNull()
@@ -166,6 +171,11 @@ describe('a failed turn counts only while the login is still lapsed', () => {
 describe('detectBlockingState: a turn that failed on login', () => {
   it('detects the new wording under a live prompt (the old gate called it stale)', () => {
     expect(detectBlockingState(TURN_FAILED_TAIL)).toEqual({ kind: 'login_required', planPath: null, loginStage: 'login-blocked', oauthUrl: null })
+  })
+
+  it("detects a dead token's failed turn on the screen too (no transcript to say so)", () => {
+    expect(detectBlockingState('⏺ Failed to authenticate. API Error: 401 OAuth access token is invalid.\n\n────\n❯\n────\n  ctx: 4%')?.loginStage).toBe('login-blocked')
+    expect(detectBlockingState('⏺ Failed to authenticate. API Error: 500 Internal server error\n❯\n  ctx: 4%')).toBeNull()
   })
 
   it('does not detect it once /login succeeded under it', () => {
@@ -568,4 +578,229 @@ describe('login outage', () => {
   it('without an alert, "login" in main is an ordinary message', () => {
     expect(takeLoginWord(MAIN, 'login', () => {})).toBe(false)
   })
+})
+
+// ---------------------------------------------------------------------------
+// The fallback sign-in (docs/claude-token.md): a stopped session is relaunched onto it, not held for a renewal
+// ---------------------------------------------------------------------------
+
+describe('login outage with a fallback sign-in', () => {
+  let lapses = 0
+  let loginBack = false
+  const fallback: LoginFallback = { loginLapsed: async () => { lapses++ }, loginBack: async () => loginBack, goesWithout: 'claude.ai connectors and Remote Control' }
+  const relaunched: string[] = []
+  const ontos: string[] = []
+  let outcome: (p: SessionRef, onto: string) => SignInRelaunch | Promise<SignInRelaunch> = p => ({ ok: true, method: 'resumed', sessionId: `${p.sessionId}-new`, tmuxName: p.tmuxName })
+  let clock = 5_000_000
+  // The records whose launch took the fallback, by thread, as the registry holds them: a relaunch writes its new session's.
+  const onIt = new Map<string, FallbackSession>()
+  const launchedOnFallback = (tmuxName: string, sessionId: string, threadId: string) => onIt.set(threadId, { tmuxName, sessionId, threadId, login: CLAUDE_LOGIN, fallback })
+  const withFallback = (p: PausedSession): PausedSession => ({ ...p, fallback })
+  // A stop of the session a move started: its record says its launch took the fallback.
+  const movedStop = (tmuxName: string, sessionId: string, threadId: string): PausedSession => ({ ...withFallback(paused(tmuxName, sessionId, threadId)), signInVia: 'fallback' })
+  // The relaunch runs in the background; a timer turn lets it and its note finish.
+  const lost = async (p: PausedSession) => { await noteLoginLost(p); await new Promise(r => setTimeout(r, 0)) }
+
+  beforeEach(() => {
+    lapses = 0; loginBack = false; relaunched.length = 0; ontos.length = 0; clock = 5_000_000; onIt.clear()
+    outcome = p => ({ ok: true, method: 'resumed', sessionId: `${p.sessionId}-new`, tmuxName: p.tmuxName })
+    _setLoginOutageIO({
+      capturePaneTail: async () => null, sendKeys: async () => true, idleSeconds: async () => 60,
+      send: async (channelId, text) => { sent.push({ channelId, text }); return [`id-${sent.length}`] },
+      edit: async (channelId, messageId, text) => { edits.push({ channelId, messageId, text }) },
+      findSession: (name) => sessions.get(name),
+      loginFailedTurn: (p) => failed.get(p.tmuxName) ?? null,
+      redeliver: (sessionId, delivery) => { redelivered.push({ sessionId, delivery }) },
+      notify: (sessionId, chatId, text) => { notified.push({ sessionId, chatId, text }) },
+      clearPendingReply: (sessionId) => { cleared.push(sessionId) },
+      operator: () => 'op-1', defaultChannel: () => MAIN, sleep: async () => {}, now: () => clock,
+      relaunch: async (p, onto) => {
+        relaunched.push(p.tmuxName); ontos.push(onto)
+        const r = await outcome(p, onto)
+        if (r.ok && onto === 'fallback') launchedOnFallback(r.tmuxName, r.sessionId, p.threadId)
+        if (r.ok && onto === 'login') onIt.delete(p.threadId)
+        return r
+      },
+      onFallback: () => [...onIt.values()],
+    })
+  })
+
+  it('relaunches the stopped session, re-sends its lost message to the new one, and opens no alert: one note in main says so', async () => {
+    noteDelivered('s1', { content: 'hello', meta: { chat_id: 't1', message_id: 'm1' } })
+    failed.set('vale', { id: 'x', at: null, didWork: false, messageId: 'm1' })
+    await lost(withFallback(addSession('vale', 's1', 't1')))
+    expect(relaunched).toEqual(['vale'])
+    expect(lapses).toBe(1)   // the relaunch reads the login again and does not take the one that just failed
+    expect(outageOpen()).toBe(false)
+    expect(redelivered).toEqual([{ sessionId: 's1-new', delivery: { content: 'hello', meta: { chat_id: 't1', message_id: 'm1' } } }])
+    expect(sent).toHaveLength(1)
+    expect(sent[0].channelId).toBe(MAIN)
+    expect(sent[0].text).toContain('🔑 Claude login lapsed · moved to the fallback sign-in: **vale** (resumed)')
+    expect(sent[0].text).toContain('claude.ai connectors and Remote Control are off for them')
+    expect(sent[0].text).not.toContain('<@op-1>')   // a note, not a ping: nothing waits on the operator
+  })
+
+  it('a later move edits the same note; a fresh start is named as fresh and gets nothing re-sent (it reads its thread)', async () => {
+    await lost(withFallback(addSession('vale', 's1', 't1')))
+    outcome = p => ({ ok: true, method: 'respawned', sessionId: 'fresh-id', tmuxName: p.tmuxName })
+    await lost(withFallback(addSession('comet', 's2', 't2')))
+    expect(sent).toHaveLength(1)
+    expect(edits.at(-1)!.text).toContain('**vale** (resumed), **comet** (fresh: its conversation could not be resumed, it reads the thread)')
+    expect(notified.map(n => n.sessionId)).toEqual(['s1-new'])   // vale had no re-sendable message: told to continue
+    expect(notified[0].text).toBe(fallbackNotice('Claude', 'claude.ai connectors and Remote Control'))
+  })
+
+  it('a moved session that stops again is on the fallback: it alerts, saying the fallback failed, and does not mark the login lapsed again', async () => {
+    failed.set('vale', { id: 'a', at: null, didWork: false, messageId: null })
+    await lost(withFallback(addSession('vale', 's1', 't1')))
+    clock += 60_000
+    failed.set('vale', { id: 'b', at: null, didWork: false, messageId: null })
+    await lost(movedStop('vale', 's1-new', 't1'))
+    expect(relaunched).toEqual(['vale'])
+    expect(lapses).toBe(1)
+    expect(outageOpen()).toBe(true)
+    expect(alert()).toContain('**vale** signs in with the fallback, and the fallback did not sign in')
+    // Past the window, a new lapse moves it again.
+    _resetLoginOutageForTesting(); clock += FALLBACK_REPEAT_MS
+    await lost(withFallback(addSession('vale', 's1-new', 't1')))
+    expect(relaunched).toEqual(['vale', 'vale'])
+  })
+
+  it('a relaunch that fails alerts as before, saying why', async () => {
+    outcome = () => ({ ok: false, reason: 'worktree gone' })
+    await lost(withFallback(addSession('vale', 's1', 't1')))
+    expect(outageOpen()).toBe(true)
+    expect(alert()).toContain('paused: **vale**')
+    expect(alert()).toContain('**vale** could not be relaunched on the fallback sign-in: worktree gone.')
+  })
+
+  it('the relaunch runs in the background: the probe is not held, and the session is not taken up twice meanwhile', async () => {
+    let finish!: (r: SignInRelaunch) => void
+    outcome = () => new Promise(r => { finish = r })
+    await noteLoginLost(withFallback(addSession('vale', 's1', 't1')))
+    expect(relaunched).toEqual(['vale'])
+    await noteLoginLost(withFallback(paused('vale', 's1', 't1')))
+    expect(relaunched).toEqual(['vale'])
+    expect(outageOpen()).toBe(false)
+    finish({ ok: true, method: 'resumed', sessionId: 's1-new', tmuxName: 'vale' })
+    await new Promise(r => setTimeout(r, 0))
+    expect(sent.at(-1)!.text).toContain('**vale** (resumed)')
+  })
+
+  it('a session moved from a stop with no failure record that stops again alerts: it is not taken as already handled', async () => {
+    await lost(withFallback(addSession('vale', 's1', 't1')))
+    clock += 60_000
+    await lost(movedStop('vale', 's1-new', 't1'))
+    expect(relaunched).toEqual(['vale'])
+    expect(alert()).toContain('the fallback did not sign in')
+  })
+
+  it('a session started fresh on the fallback has its own transcript: a stop there with the old failure id is a new stop', async () => {
+    failed.set('vale', { id: 'x', at: null, didWork: false, messageId: null })
+    outcome = p => ({ ok: true, method: 'respawned', sessionId: 'fresh-id', tmuxName: p.tmuxName })
+    await lost(withFallback(addSession('vale', 's1', 't1')))
+    clock += 60_000
+    await lost(movedStop('vale', 'fresh-id', 't1'))
+    expect(alert()).toContain('the fallback did not sign in')
+  })
+
+  it('a resumed session still ends on the failure it was moved for: that one is handled, a new one is a new stop', async () => {
+    failed.set('vale', { id: 'x', at: null, didWork: false, messageId: null })
+    await lost(withFallback(addSession('vale', 's1', 't1')))
+    clock += 60_000
+    await lost(movedStop('vale', 's1-new', 't1'))
+    expect(relaunched).toEqual(['vale'])
+    expect(outageOpen()).toBe(false)
+    failed.set('vale', { id: 'y', at: null, didWork: false, messageId: null })
+    await lost(movedStop('vale', 's1-new', 't1'))
+    expect(alert()).toContain('the fallback did not sign in')
+  })
+
+  it('once the login is back, a moved session is relaunched onto it between turns, and one line in main names it', async () => {
+    await lost(withFallback(addSession('vale', 's1', 't1')))
+    await returnToLogin()
+    expect(ontos).toEqual(['fallback'])   // not back yet: nothing moves
+    loginBack = true
+    outcome = (p, onto) => onto === 'login' ? { ok: false, reason: 'busy', busy: true } : { ok: true, method: 'resumed', sessionId: 's1-new', tmuxName: p.tmuxName }
+    await returnToLogin()
+    expect(ontos).toEqual(['fallback', 'login'])   // in a turn: left for the next tick
+    expect(sent.at(-1)!.text).not.toContain('relaunched on it')
+    outcome = p => ({ ok: true, method: 'resumed', sessionId: 's1-back', tmuxName: p.tmuxName })
+    await returnToLogin()
+    expect(relaunched).toEqual(['vale', 'vale', 'vale'])
+    expect(sent.at(-1)!.text).toBe('> 🔑 Claude login is back · relaunched on it: **vale** (resumed)')
+    await returnToLogin()
+    expect(relaunched).toHaveLength(3)   // moved back once: no longer on the fallback
+  })
+
+  it('a moved session gone from its thread by the time the login is back is dropped, with no line', async () => {
+    await lost(withFallback(addSession('vale', 's1', 't1')))
+    loginBack = true
+    outcome = () => ({ ok: false, reason: 'the session was no longer in its thread' })
+    const before = sent.length
+    await returnToLogin()
+    await returnToLogin()
+    expect(relaunched).toEqual(['vale', 'vale'])
+    expect(sent).toHaveLength(before)
+  })
+
+  it('a moved session relaunched onto the login that stops again soon after is not moved again: it alerts', async () => {
+    await lost(withFallback(addSession('vale', 's1', 't1')))
+    clock += 60_000
+    await lost(withFallback(paused('vale', 's1-new', 't1')))   // its launch took the login (no signInVia fallback)
+    expect(relaunched).toEqual(['vale'])
+    expect(alert()).toContain('**vale** stopped on the login again soon after its move: it is not moved again.')
+  })
+
+  it('a session launched on the fallback (not moved) that stops failed on the fallback: an alert, no move, the login not marked lapsed', async () => {
+    launchedOnFallback('comet', 's2', 't2')
+    await lost({ ...withFallback(addSession('comet', 's2', 't2')), signInVia: 'fallback' })
+    expect(relaunched).toEqual([])
+    expect(lapses).toBe(0)
+    expect(alert()).toContain('paused: **comet**')
+    expect(alert()).toContain('**comet** signs in with the fallback, and the fallback did not sign in: renew it')
+  })
+
+  it('once the login is back, a session launched on the fallback (not moved) is relaunched onto it too, and its fallback alert closes', async () => {
+    launchedOnFallback('comet', 's2', 't2')
+    await lost({ ...withFallback(addSession('comet', 's2', 't2')), signInVia: 'fallback' })
+    expect(outageOpen()).toBe(true)
+    loginBack = true
+    await returnToLogin()
+    expect(ontos).toEqual(['login'])
+    expect(outageOpen()).toBe(false)
+    expect(sent.at(-1)!.text).toBe('> 🔑 Claude login is back · relaunched on it: **comet** (resumed)')
+    expect(edits.at(-1)!.text).toContain('every paused session was relaunched on the login')
+    expect(edits.at(-1)!.text).toContain('the fallback did not sign in')   // its note is kept: the token still needs renewing
+    await returnToLogin()
+    expect(ontos).toEqual(['login'])
+  })
+
+  it('with no fallback (main never has one, nor a confined session), nothing changes', async () => {
+    await lost(MAIN_PAUSED())
+    await lost(addSession('vale', 's1', 't1'))
+    expect(relaunched).toEqual([])
+    expect(alert()).toContain('paused: **discord-byte**, **vale**')
+  })
+})
+
+it('the relaunch refuses a session no longer in its thread (ended or moved while it waited for the thread lock)', async () => {
+  const { relaunchForSignIn } = await import('../../app/login-fallback.js')
+  expect(await relaunchForSignIn(paused('gone', 'no-such-session', 'no-such-thread'), 'fallback')).toEqual({ ok: false, reason: 'the session was no longer in its thread' })
+})
+
+it('the sessions on the fallback are read from the registry: live records whose launch took it and that have a fallback now', async () => {
+  const { registry } = await import('../../sessions/registry.js')
+  const fb: LoginFallback = { loginLapsed: async () => {}, loginBack: async () => true, goesWithout: 'claude.ai connectors and Remote Control' }
+  const adapter = (fallback: LoginFallback | null) => ({ login: CLAUDE_LOGIN, loginFallback: () => fallback, isAlive: () => true, isConnected: () => true }) as any
+  const rec = (id: string, extra: object) => registry.set(id, { sessionId: id, tmuxName: `fb-${id}`, threadId: `fb-t-${id}`, createdAt: Date.now(), lastActive: Date.now(), listening: true, adapter: adapter(fb), ...extra } as any)
+  rec('fb1', { signInVia: 'fallback' })
+  rec('fb2', { signInVia: 'login' })
+  rec('fb3', { signInVia: 'fallback', deadAt: 1, adapter: { ...adapter(fb), isAlive: () => false, isConnected: () => false } })   // ended
+  rec('fb4', { signInVia: 'fallback', adapter: adapter(null) })   // its token since removed, or confined
+  rec('fb5', {})                                                  // launched with no fallback set
+  const ontos: string[] = []
+  _setLoginOutageIO({ relaunch: async (s, onto) => { ontos.push(`${s.tmuxName}:${onto}`); return { ok: false, reason: 'test' } }, send: async () => [] })
+  try { await returnToLogin() } finally { for (const id of ['fb1', 'fb2', 'fb3', 'fb4', 'fb5']) registry.delete(id) }
+  expect(ontos).toEqual(['fb-fb1:login'])
 })
