@@ -2,6 +2,8 @@
 
 Optional: a practice for setting up a [specialist](specialists.md), not something hydra requires or checks.
 
+In this doc, `CLAUDE.md` means the specialist's own file in its workdir, one per specialist: not the operator's global `~/.claude/CLAUDE.md`, and not the repo's.
+
 A specialist is woken many times, by a schedule or by a message, and a fresh session remembers nothing of the last one. So every file in its `workdir` is shaped by **when it is read**. Decide that first; then write the files.
 
 ## When each thing is read
