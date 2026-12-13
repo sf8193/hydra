@@ -1,0 +1,72 @@
+// A decision is answered once, only by the operator's click, and the log alone says whether it is closed (it survives a restart).
+import { afterEach, expect, test } from 'bun:test'
+import { mkdtempSync, readFileSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { askDecision, decideDecisionClick, decisionClick, DECISIONS_LOG, type Asked, type Closed } from '../../app/decisions.js'
+import { gateway } from '../../infra/config.js'
+import { safeSend } from '../../infra/util.js'
+import { registry } from '../../sessions/registry.js'
+import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
+import type { HydraConfig } from '../../config/types.js'
+import type { ButtonClick } from '../../gateways/gateway.js'
+
+const asked: Asked = { event: 'asked', id: '0123456789', session: 'sloth', thread: 't1', messageId: 'm1', question: 'Start where?', options: ['decisions first', 'outcomes first'], pick: 'a', at: '2026-12-13T00:00:00Z' }
+const closed: Closed = { event: 'closed', id: '0123456789', how: 'tap', choice: 'b', by: '100', evidence: { clickerId: '100', text: 'outcomes first', at: '2026-12-13T00:01:00Z' }, at: '2026-12-13T00:01:00Z' }
+
+test('the operator answers an open decision; anyone else, a second click, an unknown id or another feature\'s button does not', () => {
+  expect(decideDecisionClick('decision:0123456789:b', '100', ['100'], [asked], false)).toEqual({ kind: 'answer', asked, choice: 'b' })
+  expect(decideDecisionClick('decision:0123456789:b', '300', ['100'], [asked], false).kind).toBe('refuse')
+  expect(decideDecisionClick('decision:0123456789:a', '100', ['100'], [asked, closed], false).kind).toBe('refuse')
+  expect(decideDecisionClick('decision:ffffffffff:a', '100', ['100'], [asked], false).kind).toBe('refuse')
+  expect(decideDecisionClick('cfgprop:approve:0123456789', '100', ['100'], [asked], false).kind).toBe('not-ours')
+  // Regression: the asking session could edit its card's options before the tap; an edited card, or one the platform can't vouch for, is refused.
+  expect(decideDecisionClick('decision:0123456789:b', '100', ['100'], [asked], true).kind).toBe('refuse')
+  expect(decideDecisionClick('decision:0123456789:b', '100', ['100'], [asked], undefined).kind).toBe('refuse')
+})
+
+const orig = { send: gateway.send, isThreadId: gateway.isThreadId, maxMessageLength: gateway.maxMessageLength }
+afterEach(() => { Object.assign(gateway, orig); registry.delete('s1'); _setHydraConfigForTesting(undefined) })
+
+// Regression: writing before the post left a line for a card the operator never saw; a post that fails must leave no line.
+test('the asked line is written only after the card posts, and carries the card\'s message id', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  ;(gateway as any).isThreadId = () => true
+  ;(gateway as any).send = async () => { throw new Error('down') }
+  await expect(askDecision('s1', { question: 'Q?', options: ['x', 'y'], pick: 'a' }, dir)).rejects.toThrow('nothing is open')
+  expect(() => readFileSync(join(dir, DECISIONS_LOG), 'utf8')).toThrow()
+  ;(gateway as any).send = async (c: string) => ({ id: 'card-1', channelId: c })
+  await askDecision('s1', { question: 'Q?', options: ['x', 'y'], pick: 'b', rule: 'keep it simple' }, dir)
+  const line = JSON.parse(readFileSync(join(dir, DECISIONS_LOG), 'utf8'))
+  expect(line).toMatchObject({ event: 'asked', messageId: 'card-1', thread: 't1', pick: 'b', rule: 'keep it simple' })
+})
+
+// Regression: a click that wrote no closed line answered twice; an answer appended after a line a crash cut short was lost with it.
+test('two clicks record one answer and refuse the second, after a cut-short line', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify(asked) + '\n{"event":"clo')
+  _setHydraConfigForTesting({ operator: 'op', connectors: {}, gateways: {}, slackApps: {}, specialists: {}, places: {}, schedules: {}, rules: [],
+    people: { op: { id: 'op', addresses: ['discord:100'], roles: [], name: 'op' } } } as HydraConfig)
+  ;(gateway as any).isThreadId = () => true
+  ;(gateway as any).send = async (c: string) => ({ id: 'x', channelId: c })
+  const seen: string[] = []
+  const click = { userId: '100', customId: 'decision:0123456789:b', messageContent: 'card', edited: async () => false,
+    respond: async (t: string) => { seen.push(`respond:${t}`) }, clearButtons: async (t: string) => { seen.push(`clear:${t}`) } } as ButtonClick
+  await decisionClick(click, dir)
+  await decisionClick(click, dir)
+  const lines = readFileSync(join(dir, DECISIONS_LOG), 'utf8').split('\n').filter(l => l.includes('"closed"'))
+  expect(lines.length).toBe(1)
+  expect(JSON.parse(lines[0])).toMatchObject({ how: 'tap', choice: 'b', by: '100', evidence: { clickerId: '100', text: 'outcomes first' } })
+  expect(seen).toEqual(['clear:card\n✅ <@100> picked (b)', 'respond:This decision is already answered.'])
+})
+
+// Regression: formatting grew a card into two messages, and the first, with no buttons, was recorded as the card.
+test('a card that does not fit one message once formatted is not sent at all', async () => {
+  const sent: string[] = []
+  ;(gateway as any).isThreadId = () => true
+  ;(gateway as any).send = async (c: string, t: string) => { sent.push(t); return { id: 'part', channelId: c } }
+  ;(gateway as any).maxMessageLength = 60
+  expect(await safeSend('t1', 'x '.repeat(50), { oneMessage: true })).toEqual([])
+  expect(sent).toEqual([])
+})

@@ -49,6 +49,7 @@ import { assertPostable } from './postable.js'
 import { reviewChildSession } from './review-start.js'
 import { assertMayPeek } from './child-access.js'
 import { pinOrUnpin } from './pin-message.js'
+import { askDecision } from './decisions.js'
 
 const SEND_RETRY_ATTEMPTS = 3
 const SEND_RETRY_BASE_MS = 1_000
@@ -442,8 +443,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         return { content: [{ type: 'text', text: 'deleted' }] }
       }
 
-      case 'pin_message':
-      case 'unpin_message':
+      case 'pin_message': case 'unpin_message':
         return { content: [{ type: 'text', text: await pinOrUnpin(call.name, call.args.chat_id, call.args.message_id, retrySend) }] }
 
       case 'create_thread': {
@@ -670,6 +670,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         return { content: [{ type: 'text', text: `description set for ${info.tmuxName}` }] }
       }
 
+      case 'decision': return { content: [{ type: 'text', text: await askDecision(callerSessionId, call.args) }] }
       case 'kill_session': {
         const sessionId = call.args.session_id
         const threadId = call.args.thread_id
