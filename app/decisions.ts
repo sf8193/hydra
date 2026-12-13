@@ -63,6 +63,13 @@ export async function askDecision(callerSessionId: string | undefined, args: { q
   return `decision ${a.id} posted; the operator's click comes back to you as a message`
 }
 
+/** Decisions still waiting on the operator, oldest first: asked, and neither answered nor unposted. */
+export function openDecisions(stateDir = STATE_DIR): Asked[] {
+  const log = readLog(stateDir)
+  const closed = new Set(log.filter(e => e.event !== 'asked').map(e => e.id))
+  return log.filter((e): e is Asked => e.event === 'asked' && !closed.has(e.id))
+}
+
 export type DecisionClick =
   | { kind: 'not-ours' }
   | { kind: 'refuse'; text: string }
