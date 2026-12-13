@@ -131,6 +131,17 @@ export async function createSlackApp(configToken: string, botName: string, fetch
   return { ok: true, appId: data.app_id, appToken: data.app_token, appUrl: `https://api.slack.com/apps/${data.app_id}` }
 }
 
+/** The Slack user who owns a configuration token is the person running init, so Slack can tell us who the operator is. */
+export async function configTokenOwner(configToken: string, fetchFn: FetchLike = fetch, signal?: AbortSignal): Promise<string | undefined> {
+  try {
+    const resp = await fetchFn('https://slack.com/api/auth.test', { method: 'POST', headers: { Authorization: `Bearer ${configToken}` }, signal: fetchSignal(signal) })
+    const data = await resp.json() as { ok?: boolean; user_id?: string }
+    return data.ok && data.user_id ? data.user_id : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Claude's channels feature is blocked on Team/Enterprise plans unless managed settings opt in, and blocked inbound is dropped without
  * an error, so the bot looks dead. Set it for the user, after asking, keeping whatever else the file holds.
@@ -140,8 +151,8 @@ export async function ensureChannelsEnabled(io: InitIO): Promise<void> {
   if (!path) return
   let current: Record<string, unknown> = {}
   if (existsSync(path)) {
-    try { current = JSON.parse(readFileSync(path, 'utf8')) } catch {
-      io.log(`  ! ${path} is not valid JSON: add "channelsEnabled": true to it yourself`)
+    try { current = JSON.parse(readFileSync(path, 'utf8')) } catch (err) {
+      io.log(`  ! could not ${err instanceof SyntaxError ? 'parse' : 'read'} ${path}: add "channelsEnabled": true to it yourself`)
       return
     }
   }
@@ -292,6 +303,9 @@ export type PairResult =
   | { ok: true; userId: string; username?: string }
   | { ok: false; error: string }
 
+/** A code the user sent in bold, italics or code (`*911913*`) is still the code. */
+const bareCode = (text: string): string => text.trim().replace(/^[\s*_~`]+|[\s*_~`]+$/g, '')
+
 function rawMessageText(data: unknown): string | null {
   if (typeof data === 'string') return data
   if (data instanceof ArrayBuffer) return new TextDecoder().decode(data)
@@ -363,7 +377,7 @@ export function pairDiscordOperator(
       if (pkt.op === 0 && pkt.t === 'MESSAGE_CREATE') {
         const m = pkt.d
         if (!m || m.guild_id || m.author?.bot) return
-        if (typeof m.content === 'string' && m.content.trim() === code && typeof m.author?.id === 'string') {
+        if (typeof m.content === 'string' && bareCode(m.content) === code && typeof m.author?.id === 'string') {
           finish({ ok: true, userId: m.author.id, username: m.author.username })
         }
       }
@@ -430,7 +444,7 @@ export function pairSlackOperator(
       }
       const event = pkt.payload?.event
       if (!event || event.type !== 'message' || event.channel_type !== 'im' || event.bot_id || event.subtype) return
-      if (typeof event.text === 'string' && event.text.trim() === code && typeof event.user === 'string') {
+      if (typeof event.text === 'string' && bareCode(event.text) === code && typeof event.user === 'string') {
         finish({ ok: true, userId: event.user })
       }
     })
@@ -576,8 +590,14 @@ function defaultIO(platform: InitPlatform): InitIO {
     daemonRunning: () => tmuxExists(cfg.daemonTmux),
     ...(process.platform === 'darwin' ? { managedSettingsPath: '/Library/Application Support/ClaudeCode/managed-settings.json' } : {}),
     sudoWrite: (path, content) => {
+      // sudo reads its password from the terminal; readline's raw mode would break Backspace and Ctrl-C there.
+      rl.pause()
+      if (isTTY) process.stdin.setRawMode?.(false)
       const sudo = (args: string[], input?: string) => Bun.spawnSync(['sudo', ...args], { stdin: input === undefined ? 'inherit' : new TextEncoder().encode(input), stdout: 'ignore', stderr: 'inherit' }).exitCode === 0
-      return sudo(['mkdir', '-p', dirname(path)]) && sudo(['tee', path], content)
+      const wrote = sudo(['mkdir', '-p', dirname(path)]) && sudo(['tee', path], content)
+      if (isTTY) process.stdin.setRawMode?.(true)
+      rl.resume()
+      return wrote
     },
     signal: ac.signal,
   }
@@ -590,9 +610,13 @@ export async function initPlatform(
 ): Promise<number> {
   const stateDir = io.stateDir
   const configDir = opts.configDir ? expandHome(opts.configDir, io.home) : io.configDir
+  let createdApp: { appId: string; appUrl: string } | undefined
   const fail = (msg: string): number => {
     io.close()
-    io.error(`error: ${msg}; nothing written`)
+    io.error(`error: ${msg}; nothing written to ${stateDir}`)
+    if (createdApp) {
+      io.error(`The Slack app ${createdApp.appId} already exists (${createdApp.appUrl}). To continue with it, re-run init, press Enter at the configuration-token prompt, and paste its app-level token (Basic Information → App-Level Tokens) and bot token. Or delete the app there.`)
+    }
     return 1
   }
 
@@ -635,6 +659,11 @@ export async function initPlatform(
         if (io.signal?.aborted) return fail('input closed before setup finished')
         if (!created.ok) return fail(created.error)
         appToken = created.appToken
+        createdApp = created
+        if (!userId) {
+          userId = await configTokenOwner(configToken, io.fetch, io.signal) ?? ''
+          if (userId) io.log(`\n  ✓ You are slack:${userId} (the owner of that token), so no pairing is needed.`)
+        }
         io.log(`\n  ✓ Created the Slack app ${created.appId}. Open it: ${created.appUrl}`)
         io.log('  Go to OAuth & Permissions (if it offers Install to Workspace, click it), then copy the Bot User OAuth Token (xoxb-).')
         io.log('  If Slack says "Request to Workspace Install Submitted", a workspace admin must approve the app first; the token appears once they do.\n')

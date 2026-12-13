@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { loadHydraConfig } from '../../config/load.js'
@@ -206,7 +206,7 @@ describe('DM operator pairing', () => {
     sock.emit('message', { data: JSON.stringify({ envelope_id: 'e1', payload: { event: { type: 'message', channel_type: 'channel', user: 'U1', text: '987654' } } }) })
     sock.emit('message', { data: JSON.stringify({ envelope_id: 'e2', payload: { event: { type: 'message', channel_type: 'im', bot_id: 'B1', user: 'U2', text: '987654' } } }) })
     sock.emit('message', { data: JSON.stringify({ envelope_id: 'e3', payload: { event: { type: 'message', channel_type: 'im', user: 'U3', text: 'wrong' } } }) })
-    sock.emit('message', { data: JSON.stringify({ envelope_id: 'e4', payload: { event: { type: 'message', channel_type: 'im', user: 'U0999999999', text: ' 987654 ' } } }) })
+    sock.emit('message', { data: JSON.stringify({ envelope_id: 'e4', payload: { event: { type: 'message', channel_type: 'im', user: 'U0999999999', text: ' *987654* ' } } }) })
 
     expect(await promise).toEqual({ ok: true, userId: 'U0999999999' })
     expect(sock.sent.map(s => JSON.parse(s).envelope_id)).toEqual(['e1', 'e2', 'e3', 'e4'])
@@ -419,6 +419,34 @@ describe('initPlatform end-to-end flow', () => {
       expect(readFileSync(join(home, '.claude', 'channels', 'slack', '.env'), 'utf8')).toContain('SLACK_APP_TOKEN=xapp-1\n')
       expect(logs.join('\n')).toContain('https://api.slack.com/apps/A0TEST')
       expect(askCalls.filter(c => c.secret).map(c => c.prompt).slice(1)).toEqual(['Bot token (xoxb-…): '])
+    })
+  })
+
+  test('slack flow with a configuration token takes the operator from the token owner and skips pairing', async () => {
+    await withTempHome(async (home, workdir) => {
+      const { io, askCalls } = makeIO(home, 'slack', ['MyBot', 'xoxe.xoxp-cfg', 'xoxb-1', workdir], {
+        fetch: async url => url.endsWith('/apps.manifest.create')
+          ? new Response(JSON.stringify({ ok: true, app_id: 'A0TEST', app_token: 'xapp-1' }))
+          : url.endsWith('/auth.test')
+            ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme', user_id: 'U0OWNER' }))
+            : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' })),
+      })
+      expect(await initPlatform('slack', {}, io)).toBe(0)
+      expect(readFileSync(join(home, '.claude', 'channels', 'slack', 'hydra.toml'), 'utf8')).toContain('slack:U0OWNER')
+      expect(askCalls.some(c => c.prompt.startsWith('Your Slack member ID'))).toBe(false)
+    })
+  })
+
+  test('a failure after the app is created names the app so a re-run does not make a second one', async () => {
+    await withTempHome(async home => {
+      const { io, errors } = makeIO(home, 'slack', ['MyBot', 'xoxe.xoxp-cfg', 'xoxb-bad'], {
+        fetch: async url => url.endsWith('/apps.manifest.create')
+          ? new Response(JSON.stringify({ ok: true, app_id: 'A0TEST', app_token: 'xapp-1' }))
+          : new Response(JSON.stringify({ ok: false, error: 'invalid_auth' })),
+      })
+      expect(await initPlatform('slack', {}, io)).toBe(1)
+      expect(errors.join('\n')).toContain('A0TEST')
+      expect(existsSync(join(home, '.claude', 'channels', 'slack', '.env'))).toBe(false)
     })
   })
 
