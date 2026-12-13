@@ -204,13 +204,20 @@ function bold(names: Iterable<string>): string {
 function alertText(o: Outage): string {
   const mention = io.operator() ? `<@${io.operator()}> ` : ''
   const name = o.login.name
-  const head = o.reason === 'expired'
-    ? `> 🔑 ${mention}${name} login expired · paused: ${bold(o.paused.keys())}`
-    : `> 🔑 ${mention}${name} login expires soon (seen in **${o.expiringIn}**) · renew now so it does not stop a session mid-work`
+  // Every session paused here was launched on the fallback: the token failed, not the login. One alert mixing both keeps the
+  // login's head, and each fallback session's note says what failed for it.
+  const fallbackOnly = o.reason === 'expired' && [...o.paused.values()].every(p => p.signInVia === 'fallback')
+  const head = o.reason === 'expiring'
+    ? `> 🔑 ${mention}${name} login expires soon (seen in **${o.expiringIn}**) · renew now so it does not stop a session mid-work`
+    : fallbackOnly
+      ? `> 🔑 ${mention}${name} fallback token did not sign in · paused: ${bold(o.paused.keys())} · renew it (docs/claude-token.md)`
+      : `> 🔑 ${mention}${name} login expired · paused: ${bold(o.paused.keys())}`
   const lines = [head]
   if (o.renewing) {
     lines.push(`> Typed \`${o.login.keys[0]}\` into **${o.renewing}**. Sign in with the browser that opened on hydra's machine.`)
     if (o.oauthUrl) lines.push(`> Browser didn't open? ${o.oauthUrl} (if it shows a code, paste it in: \`tmux attach -t ${o.renewing}\`)`)
+  } else if (fallbackOnly) {
+    lines.push(`> Or reply \`${LOGIN_WORD}\` here to sign in with the login: once it holds, hydra moves them onto it.`)
   } else {
     lines.push(`> Reply \`${LOGIN_WORD}\` here to renew it.`)
   }

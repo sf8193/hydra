@@ -239,7 +239,7 @@ const pasted: Array<{ tmuxName: string; text: string }> = []
 const edits: Array<{ channelId: string; messageId: string; text: string }> = []
 // The login alert in main: its first post, as edited since.
 const loginAlert = () => {
-  const i = sentMessages.findIndex(m => m.channelId === 'root-channel-123' && m.text.includes('Claude login'))
+  const i = sentMessages.findIndex(m => m.channelId === 'root-channel-123' && /Claude (login|fallback token)/.test(m.text))
   if (i < 0) return null
   return edits.filter(e => e.messageId === `msg-${i + 1}`).at(-1)?.text ?? sentMessages[i].text
 }
@@ -517,7 +517,7 @@ describe('probeAllSessions', () => {
     await flush()
     expect(relaunched).toEqual([])
     expect(lapses).toBe(0)
-    expect(loginAlert()).toContain('paused: **vale**')
+    expect(loginAlert()).toContain('Claude fallback token did not sign in · paused: **vale**')
     expect(loginAlert()).toContain('**vale** signs in with the fallback, and the fallback did not sign in')
   })
 
