@@ -7,7 +7,8 @@ import { registry } from '../../sessions/registry.js'
 
 export async function handleDecisionsIntercept(msg: InboundMessage, now = Date.now()): Promise<void> {
   const open = openDecisions(STATE_DIR, t => registry.getByThread(t) !== undefined)
-  const rates = Object.entries(pickHits(STATE_DIR)).map(([how, { hits, answered }]) => `${hits} of ${answered} by ${how} (${Math.round(100 * hits / answered)}%)`)
+  // A typed answer's letter is the session's reading of the operator's words, so its rate is labelled apart from taps.
+  const rates = Object.entries(pickHits(STATE_DIR)).map(([how, { hits, answered }]) => `${hits} of ${answered} by ${how === 'typed' ? 'typed reply (as the session read it)' : how} (${Math.round(100 * hits / answered)}%)`)
   const footer = rates.length ? `\n_Sessions guessed your pick in ${rates.join(', ')}._` : ''
   if (!open.length) return void await safeSend(msg.channelId, `No decisions waiting on you.${footer}`, { replyTo: msg.id })
   const lines = await Promise.all(open.map(async a =>

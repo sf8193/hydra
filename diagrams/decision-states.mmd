@@ -1,0 +1,10 @@
+stateDiagram-v2
+  [*] --> asked: decision (the card posted; its message id)
+  asked --> answered: operator taps, or answer_decision with the operator's message id
+  answered --> answered: a later operator message changes it (newest evidence counts)
+  asked --> withdrawn: the thread's session killed on purpose
+  withdrawn --> answered: an answer the operator gave (before or after the kill)
+  asked --> hidden: the thread has no session (not open, nothing written)
+  hidden --> asked: a session takes the thread again
+  answered --> [*]
+  withdrawn --> [*]

@@ -208,6 +208,8 @@ export interface ChatGateway {
   readonly postsReactions: boolean
   readonly healthCheckUrl: string
   readonly maxMessageLength: number
+  /** The longest button label, in characters, the platform shows whole. */
+  readonly maxButtonLabel: number
   /** Files one message may carry. */
   readonly maxAttachments: number
 
