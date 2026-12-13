@@ -69,25 +69,15 @@ export function envFile(platform: InitPlatform, tokens: { bot: string; app?: str
 }
 
 /** Minimal valid hydra.toml for a single operator on `platform`. Tokens stay in `.env`. */
-export function hydraToml(platform: InitPlatform, userId: string, rulesFile?: string): string {
+export function hydraToml(platform: InitPlatform, userId: string): string {
   return [
     'operator = "operator"',
     '',
     '[people.operator]',
     `addresses = [${JSON.stringify(`${platform}:${userId}`)}]`,
     '',
-    ...(rulesFile ? ['[operator_rules]', `files = [${JSON.stringify(rulesFile)}]`, ''] : []),
   ].join('\n')
 }
-
-/** A new operator's rules file, when they have none yet: sessions guess their pick on a decision from it and propose edits to it; only the operator's tap writes one. */
-export const STARTER_RULES = `# My rules
-
-What I care about when I decide. Sessions read this to guess what I'd pick, and propose edits when they guess wrong.
-Each rule is a list item that starts with its name in bold.
-
-- **Example.** Replace this line with a rule of yours, or let hydra propose the first ones.
-`
 
 export function generatePairingCode(): string {
   return String(randomInt(100_000, 1_000_000))
@@ -296,7 +286,6 @@ export async function initPlatform(
   let botLabel: string
   let userId = opts.operator?.trim() || ''
   let cwd: string
-  let rulesFile: string | undefined
 
   try {
     if (platform === 'slack') {
@@ -400,22 +389,12 @@ export async function initPlatform(
     if (!existsSync(cwd) || !statSync(cwd).isDirectory()) {
       return fail(`work directory does not exist or is not a folder: ${cwd}`)
     }
-    const rawRules = await io.ask(`Your rules file, what you care about when you decide (Enter to start ${join(cwd, 'RULES.md')} from a template): `)
-    if (io.signal?.aborted) return fail('input closed before setup finished')
-    if (rawRules) {
-      rulesFile = expandHome(rawRules, io.home)
-      if (!existsSync(rulesFile) || !statSync(rulesFile).isFile()) return fail(`rules file does not exist: ${rulesFile}`)
-    }
-    const withRules = loadHydraConfig(hydraToml(platform, userId, rulesFile ?? join(cwd, 'RULES.md')), systemEnv(SESSION_NAMES, stateDir, platform, configDir))
-    if (!withRules.ok) return fail(`hydra.toml would not load with that rules file:\n${formatIssues(withRules.errors)}`)
   } catch (err) {
     if (err instanceof InputClosedError) return fail(err.message)
     throw err
   }
 
-  // In the work folder, where sessions run and can read it; not the state dir, which holds the tokens.
-  rulesFile ??= join(cwd, 'RULES.md')
-  const toml = hydraToml(platform, userId, rulesFile)
+  const toml = hydraToml(platform, userId)
   const envPath = join(stateDir, '.env')
   const tomlPath = join(stateDir, 'hydra.toml')
   try {
@@ -439,11 +418,6 @@ export async function initPlatform(
   // Only Slack can open the operator's DM (gateway.openDMChannel); Discord has no such method yet, so a file there would never be used.
   if (platform === 'slack') writeFileSync(join(stateDir, WELCOME_PENDING_FILE), '')
   io.log(`wrote ${envPath} and ${tomlPath}`)
-  // `wx`: an existing RULES.md, or a link where one would go, is kept as it is.
-  try { writeFileSync(rulesFile, STARTER_RULES, { mode: 0o600, flag: 'wx' }); io.log(`wrote ${rulesFile}`) } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') io.error(`warning: could not write ${rulesFile}: ${(e as Error).message}`)
-  }
-  io.log(`Claude sessions read your rules once ${join(cwd, 'CLAUDE.md')} links them; add this line there: @${rulesFile}`)
 
   // After the files, so a failed write above never leaves a system file changed.
   try { await ensureChannelsEnabled(io) } catch (err) {

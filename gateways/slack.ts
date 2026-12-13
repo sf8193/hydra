@@ -454,13 +454,11 @@ export class SlackGateway implements ChatGateway {
     return { id: sentId, channelId }
   }
 
-  async edit(channelId: string, messageId: string, text: string, opts?: Pick<SendOptions, 'byline'> & { clearButtons?: boolean }): Promise<string> {
+  async edit(channelId: string, messageId: string, text: string, opts?: Pick<SendOptions, 'byline'>): Promise<string> {
     if (!this.app) throw new Error('not connected')
     const { channel } = this.parseChannelId(channelId)
     const payload: Record<string, unknown> = { channel, ts: messageId }
-    // A button message's buttons are an `actions` block; blocks without one replace them, where a text-only update would keep them.
-    if (opts?.clearButtons) Object.assign(payload, slackButtonMessage(text))
-    else applyMessageBody(payload, text, false)
+    applyMessageBody(payload, text, false)
     if (opts?.byline) addSlackByline(payload, opts.byline, text)
     const result = await this.throttledSend(() => this.app!.client.chat.update(payload as unknown as webApi.ChatUpdateArguments))
     return result.ts!
