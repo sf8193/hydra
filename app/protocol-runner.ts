@@ -457,7 +457,6 @@ export async function takeStarterAnswer(threadId: string, callerSessionId: strin
   if (!run.starterSessionId || run.starterSessionId !== callerSessionId) {
     return { ok: false, reason: 'only the session that started this review can answer it (or the operator)' }
   }
-  if (run.starterSessionId === run.ownerSessionId) return { ok: false, reason: 'a session reviewing itself cannot answer its own check: only the operator can' }
   if (!run.protocol.isPrelude(run.phase)) return { ok: false, reason: 'the review has already started: its check is over and only the operator can cancel it' }
   const said = text.trim()
   if (!said) return { ok: false, reason: 'answer `approve`, `cancel`, or say what to change in the reviewer\'s prompt' }

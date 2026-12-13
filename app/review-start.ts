@@ -89,7 +89,8 @@ export async function reviewChildSession(callerSessionId: string | undefined, ar
   if (args.model && !selection) throw new Error(unknownModelMessage(args.model))
   const refusal = await startReview(found.sessionId, {
     rounds: args.rounds ?? DEFAULT_REVIEW_ROUNDS, topic: args.topic, model: selection?.model, engine: selection?.engine, modifierNames: args.modifiers,
-    starterSessionId: callerSessionId,
+    // A session reviewing itself records no starter: the check is the operator's, as if they had typed `review`.
+    starterSessionId: callerSessionId === found.sessionId ? undefined : callerSessionId,
   })
   if (refusal) throw new Error(refusal)
   if (callerSessionId === found.sessionId) return `review started in your own thread (${found.threadId}). The critic's findings arrive here as messages to you.${getRunByThread(found.threadId)?.params.ownerPrompted ? ' Only the operator can answer its check.' : ''}`

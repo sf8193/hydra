@@ -120,13 +120,6 @@ describe('review +op!: the starter', () => {
     expect(preludeNote('kid', undefined)).toBe('')
   })
 
-  // Guards: a session that started a review of itself approving or rewriting its own check.
-  test('a session reviewing itself cannot answer its own check', async () => {
-    h = await opened(true, {}, STARTER)
-    h.run.starterSessionId = h.run.ownerSessionId
-    expect(await takeStarterAnswer(h.run.threadId, h.run.ownerSessionId, 'approve')).toEqual({ ok: false, reason: expect.stringContaining('cannot answer its own check') })
-  })
-
   test('`approve` is refused with the `+op!` reason; `cancel` and notes to the owner still go through', async () => {
     h = await opened('approved', {}, STARTER)
     expect(await takeStarterAnswer(h.run.threadId, STARTER, 'approve')).toEqual({ ok: false, reason: expect.stringContaining('there is nothing to approve') })

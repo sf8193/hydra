@@ -117,14 +117,15 @@ describe('review_session', () => {
     }
   })
 
-  // Guards: a session may start a review of itself (not only of children).
+  // Guards: a session may start a review of itself, and it is no starter: the owner-prompted check stays the operator's.
   test('a session may review itself', async () => {
     session('rv-self', 'rv-self')
     try {
       started.length = 0
-      const result = await executeTool('review_session', { name: 'rv-self' }, 'rv-self')
+      const result = await executeTool('review_session', { name: 'rv-self', modifiers: ['op'] }, 'rv-self')
       expect(result.isError).toBeFalsy()
       expect(started[0][1]).toBe('thread-rv-self')
+      expect(started[0][4]).toBeUndefined()
     } finally {
       registry.delete('rv-self')
     }
@@ -133,7 +134,7 @@ describe('review_session', () => {
   // Guards: a protocol participant (a review's critic) cannot start a review of itself.
   test('a protocol participant may not review itself', async () => {
     session('rv-self-p', 'rv-self-p')
-    registerProtocol('test-protocol', { isParticipant: (id: string) => id === 'rv-self-p' } as any)
+    registerProtocol('test-protocol', { isParticipant: (id: string) => id === 'rv-self-p', getByThread: () => false } as any)
     try {
       started.length = 0
       const result = await executeTool('review_session', { name: 'rv-self-p' }, 'rv-self-p')
