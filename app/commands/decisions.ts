@@ -1,12 +1,12 @@
 // `decisions`: every decision still waiting on the operator, oldest first, each with a link to the thread that asked it, and how often sessions guessed the operator's pick.
-import { gateway } from '../../infra/config.js'
+import { STATE_DIR, gateway } from '../../infra/config.js'
 import { formatDuration, safeSend } from '../../infra/util.js'
-import { openDecisions, pickHits } from '../decisions.js'
+import { openDecisions, pickHits } from '../../infra/decision-log.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
 
 export async function handleDecisionsIntercept(msg: InboundMessage, now = Date.now()): Promise<void> {
-  const open = openDecisions()
-  const rates = Object.entries(pickHits()).map(([how, { hits, answered }]) => `${hits} of ${answered} by ${how} (${Math.round(100 * hits / answered)}%)`)
+  const open = openDecisions(STATE_DIR)
+  const rates = Object.entries(pickHits(STATE_DIR)).map(([how, { hits, answered }]) => `${hits} of ${answered} by ${how} (${Math.round(100 * hits / answered)}%)`)
   const footer = rates.length ? `\n_Sessions guessed your pick in ${rates.join(', ')}._` : ''
   if (!open.length) return void await safeSend(msg.channelId, `No decisions waiting on you.${footer}`, { replyTo: msg.id })
   const lines = await Promise.all(open.map(async a =>

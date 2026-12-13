@@ -146,8 +146,9 @@ Config:
                                        nothing. Stop the daemon first; an interrupted run is finished by running it again
 
   hydra config check [<platform>]      load hydra.toml as the daemon would; print errors and warnings
-  hydra config propose --why "<reason>" <file | ->
-                                       propose a whole new hydra.toml: the operator gets its diff with Approve/Reject buttons,
+  hydra config propose --why "<reason>" [--file <rules file> [--cites <id,...>]] <file | ->
+                                       propose a whole new hydra.toml, or with --file one of its [operator_rules] files (--cites:
+                                       the decision misses it answers): the operator gets its diff with Approve/Reject buttons,
                                        and only an operator's click writes it (a backup is kept)
   hydra config add <fragment.toml> [--dry-run]
                                        add a fragment's [specialists.<id>] and [schedules.<id>] to hydra.toml while the daemon runs:
@@ -299,7 +300,7 @@ async function main(): Promise<void> {
       process.exit(configAddCommand(filtered.slice(2), stateDirOpt))
     }
     if (sub === 'propose') process.exit(await configProposeCommand(filtered.slice(2), () => stateDirOpt ? join(stateDirOpt, 'daemon.sock') : resolveSocket(daemonName)))
-    if (sub !== 'check') { console.error('usage: hydra [--state-dir <dir>] config check [<platform>] | config add <fragment.toml> [--dry-run] | config propose --why "<reason>" <file | ->'); process.exit(1) }
+    if (sub !== 'check') { console.error('usage: hydra [--state-dir <dir>] config check [<platform>] | config add <fragment.toml> [--dry-run] | config propose --why "<reason>" [--file <rules file> [--cites <id,...>]] <file | ->'); process.exit(1) }
     process.exit(configCheckCommand(platform, stateDirOpt))
   }
 
