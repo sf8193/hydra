@@ -120,10 +120,10 @@ export async function createSlackApp(configToken: string, botName: string, redir
   let data: { ok?: boolean; error?: string; app_id?: string; app_token?: string; oauth_authorize_url?: string; credentials?: { client_id?: string; client_secret?: string } }
   try { data = await resp.json() as typeof data } catch { return { ok: false, error: 'Slack apps.manifest.create returned invalid JSON' } }
   if (!data.ok) return { ok: false, error: `Slack refused to create the app (${data.error || 'unknown error'})` }
-  if (!data.app_id) return { ok: false, error: 'Slack answered ok but returned no app id' }
-  if (!data.app_token?.startsWith('xapp-')) return { ok: false, error: 'Slack created the app but returned no app-level token (xapp-)', appId: data.app_id }
   const { client_id: clientId, client_secret: clientSecret } = data.credentials ?? {}
-  if (!clientId || !clientSecret || !data.oauth_authorize_url) return { ok: false, error: 'Slack created the app but returned no OAuth credentials', appId: data.app_id }
+  if (!data.app_id || !data.app_token?.startsWith('xapp-') || !clientId || !clientSecret || !data.oauth_authorize_url) {
+    return { ok: false, error: 'Slack created the app but did not return its tokens and OAuth credentials', appId: data.app_id }
+  }
   const installUrl = new URL(data.oauth_authorize_url)
   installUrl.searchParams.set('redirect_uri', redirectUrl)
   return { ok: true, appId: data.app_id, appToken: data.app_token, appUrl: slackAppUrl(data.app_id), clientId, clientSecret, installUrl: installUrl.toString() }
@@ -321,9 +321,6 @@ export type PairResult =
   | { ok: true; userId: string; username?: string }
   | { ok: false; error: string }
 
-/** A code the user sent in bold, italics or code (`*911913*`) is still the code. */
-const bareCode = (text: string): string => text.trim().replace(/^[\s*_~`]+|[\s*_~`]+$/g, '')
-
 function rawMessageText(data: unknown): string | null {
   if (typeof data === 'string') return data
   if (data instanceof ArrayBuffer) return new TextDecoder().decode(data)
@@ -395,7 +392,7 @@ export function pairDiscordOperator(
       if (pkt.op === 0 && pkt.t === 'MESSAGE_CREATE') {
         const m = pkt.d
         if (!m || m.guild_id || m.author?.bot) return
-        if (typeof m.content === 'string' && bareCode(m.content) === code && typeof m.author?.id === 'string') {
+        if (typeof m.content === 'string' && m.content.trim() === code && typeof m.author?.id === 'string') {
           finish({ ok: true, userId: m.author.id, username: m.author.username })
         }
       }
@@ -411,6 +408,37 @@ export function pairDiscordOperator(
       finish({ ok: false, error: 'Discord gateway connection failed' })
     })
   })
+}
+
+export type OAuthListener = { redirectUrl: string; state: string; waitForCode: (ms: number, signal?: AbortSignal) => Promise<string | null>; close: () => void }
+
+/** A one-shot local web server for Slack's install redirect. Only a request carrying its own `state` is answered; `code` is null when the user cancelled. */
+export function startOAuthListener(): OAuthListener {
+  let deliver: (code: string | null) => void = () => {}
+  const code = new Promise<string | null>(resolveCode => { deliver = resolveCode })
+  const state = crypto.randomUUID()
+  const server = Bun.serve({
+    hostname: 'localhost',
+    port: 0,
+    fetch(req) {
+      const url = new URL(req.url)
+      if (url.pathname !== '/callback' || url.searchParams.get('state') !== state) return new Response('Not found', { status: 404 })
+      const sent = url.searchParams.get('code')
+      deliver(sent)
+      return new Response(sent ? 'Hydra: Slack app installed. You can close this tab.' : 'Hydra: the install was cancelled. You can close this tab.')
+    },
+  })
+  return {
+    redirectUrl: `http://localhost:${server.port}/callback`,
+    state,
+    waitForCode: (ms, signal) => new Promise(resolveWait => {
+      if (signal?.aborted) return resolveWait(null)
+      const timer = setTimeout(() => resolveWait(null), ms)
+      signal?.addEventListener('abort', () => { clearTimeout(timer); resolveWait(null) }, { once: true })
+      void code.then(c => { clearTimeout(timer); resolveWait(c) })
+    }),
+    close: () => { void server.stop(true) },
+  }
 }
 
 export type InitOptions = {
@@ -435,7 +463,7 @@ export type InitIO = {
   /** The default bot name offered at the prompt. */
   defaultBotName: () => string
   /** A one-shot local web server for Slack's install redirect; `redirectUrl` is where Slack sends the browser. */
-  oauthListener: () => { redirectUrl: string; state: string; waitForCode: (ms: number, signal?: AbortSignal) => Promise<string | null>; close: () => void }
+  oauthListener: () => OAuthListener
   openUrl: (url: string) => void
   installPlugin: (configDir: string) => boolean
   installWatchdog: (platform: InitPlatform, opts: InstallOpts) => Promise<void>
@@ -529,33 +557,7 @@ function defaultIO(platform: InitPlatform): InitIO {
     createSocket: url => new WebSocket(url) as unknown as PairingSocket,
     generateCode: generatePairingCode,
     defaultBotName: randomBotName,
-    oauthListener: () => {
-      let deliver: (code: string | null) => void = () => {}
-      const code = new Promise<string | null>(resolveCode => { deliver = resolveCode })
-      const state = crypto.randomUUID()
-      const server = Bun.serve({
-        hostname: 'localhost',
-        port: 0,
-        fetch(req) {
-          const url = new URL(req.url)
-          if (url.pathname !== '/callback' || url.searchParams.get('state') !== state) return new Response('Not found', { status: 404 })
-          const sent = url.searchParams.get('code')
-          deliver(sent)
-          return new Response(sent ? 'Hydra: Slack app installed. You can close this tab.' : 'Hydra: the install was cancelled. You can close this tab.')
-        },
-      })
-      return {
-        redirectUrl: `http://localhost:${server.port}/callback`,
-        state,
-        waitForCode: (ms, signal) => new Promise(resolveWait => {
-          if (signal?.aborted) return resolveWait(null)
-          const timer = setTimeout(() => resolveWait(null), ms)
-          signal?.addEventListener('abort', () => { clearTimeout(timer); resolveWait(null) }, { once: true })
-          void code.then(c => { clearTimeout(timer); resolveWait(c) })
-        }),
-        close: () => { void server.stop(true) },
-      }
-    },
+    oauthListener: startOAuthListener,
     openUrl: url => {
       try { Bun.spawn([process.platform === 'darwin' ? 'open' : 'xdg-open', url], { stdout: 'ignore', stderr: 'ignore' }) } catch {}
     },
@@ -722,7 +724,6 @@ export async function initPlatform(
     if (!userId && platform === 'slack') {
       io.log('Your Slack member ID: click your name in Slack → ⋯ (More) → Copy member ID. It looks like U0123ABCDEF.')
       userId = await io.ask('Your Slack member ID: ')
-      if (!/^[UW][A-Z0-9]{2,}$/.test(userId)) return fail('need a Slack member ID such as U0123ABCDEF')
     }
     if (!userId) {
       userId = await io.ask('Your Discord user ID (or press Enter to pair by DMing ' + botLabel + '): ')
@@ -755,10 +756,10 @@ export async function initPlatform(
   }
 
   const toml = hydraToml(platform, userId)
-  mkdirSync(stateDir, { recursive: true, mode: 0o700 })
   const envPath = join(stateDir, '.env')
   const tomlPath = join(stateDir, 'hydra.toml')
   try {
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 })
     writeFileSync(envPath, envFile(platform, tokens, cwd, opts.configDir ? configDir : undefined), { mode: 0o600, flag: 'wx' })
   } catch (err) {
     io.close()
@@ -780,6 +781,9 @@ export async function initPlatform(
   // After the files, so a failed write above never leaves a system file changed.
   try { await ensureChannelsEnabled(io) } catch (err) {
     if (!(err instanceof InputClosedError)) throw err
+    io.close()
+    io.error(`input closed at the channelsEnabled question; ${envPath} and ${tomlPath} are written. Add "channelsEnabled": true to Claude's managed settings yourself, then run \`hydra install ${platform}\` to finish.`)
+    return 1
   }
   io.close()
 

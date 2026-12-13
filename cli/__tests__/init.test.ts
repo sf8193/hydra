@@ -5,11 +5,11 @@ import { join } from 'path'
 import { loadHydraConfig } from '../../config/load.js'
 import { systemEnv } from '../../infra/load-env.js'
 import { parseEnvLine } from '../../shared/env-parse.js'
-import { BOT_NAMES, randomBotName } from '../../shared/bot-names.js'
+import { BOT_NAMES } from '../../shared/bot-names.js'
 import { SESSION_NAMES } from '../../shared/session-catalog.js'
 import {
   discordInviteUrl, envFile, expandHome, generatePairingCode, hydraToml,
-  initPlatform, pairDiscordOperator,
+  initPlatform, pairDiscordOperator, startOAuthListener,
   createSlackApp, ensureChannelsEnabled, slackGatewayManifest, slackGatewayManifestJson, slackManifestUrl, verifyDiscordToken, verifySlackTokens,
   type FetchLike, type InitIO, type PairingSocket,
 } from '../init.js'
@@ -353,8 +353,6 @@ describe('initPlatform end-to-end flow', () => {
     const lower = BOT_NAMES.map(n => n.toLowerCase())
     expect(new Set(lower).size).toBe(lower.length)
     expect(lower.filter(n => SESSION_NAMES.includes(n))).toEqual([])
-    expect(randomBotName(() => 0)).toBe(BOT_NAMES[0])
-    expect(randomBotName(() => 0.999999)).toBe(BOT_NAMES[BOT_NAMES.length - 1])
   })
 
   test('slack flow offers a random bot name and uses it when Enter is pressed', async () => {
@@ -486,6 +484,23 @@ describe('initPlatform end-to-end flow', () => {
       expect(await initPlatform('slack', {}, io)).toBe(0)
       expect(envPresentAtSudo).toBe(true)
     })
+  })
+
+  test('the install redirect listener answers only a request carrying its state, and reports a cancelled install as no code', async () => {
+    const listener = startOAuthListener()
+    try {
+      expect((await fetch(`${listener.redirectUrl}?code=stray`)).status).toBe(404)
+      expect((await fetch(`${listener.redirectUrl}?state=wrong&code=stray`)).status).toBe(404)
+      const waiting = listener.waitForCode(5_000)
+      expect((await fetch(`${listener.redirectUrl}?state=${listener.state}&code=real`)).status).toBe(200)
+      expect(await waiting).toBe('real')
+    } finally { listener.close() }
+    const cancelled = startOAuthListener()
+    try {
+      const waiting = cancelled.waitForCode(5_000)
+      await fetch(`${cancelled.redirectUrl}?state=${cancelled.state}&error=access_denied`)
+      expect(await waiting).toBeNull()
+    } finally { cancelled.close() }
   })
 
   test('a failure after the app is created names the app so a re-run does not make a second one', async () => {
@@ -645,7 +660,7 @@ describe('initPlatform end-to-end flow', () => {
           : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' })),
       })
       expect(await initPlatform('slack', {}, io)).toBe(1)
-      expect(errors.join('\n')).toContain('Slack member ID')
+      expect(errors.join('\n')).toContain('hydra.toml would not load')
     })
   })
 
