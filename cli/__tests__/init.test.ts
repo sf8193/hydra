@@ -10,7 +10,7 @@ import { SESSION_NAMES } from '../../shared/session-catalog.js'
 import {
   discordInviteUrl, envFile, expandHome, generatePairingCode, hydraToml,
   initPlatform, pairDiscordOperator, startOAuthListener,
-  createSlackApp, ensureChannelsEnabled, slackGatewayManifest, slackGatewayManifestJson, slackManifestUrl, verifyDiscordToken, verifySlackTokens,
+  createSlackApp, ensureChannelsEnabled, exchangeSlackCode, slackGatewayManifest, slackGatewayManifestJson, slackManifestUrl, verifyDiscordToken, verifySlackTokens,
   type FetchLike, type InitIO, type PairingSocket,
 } from '../init.js'
 
@@ -494,6 +494,11 @@ describe('initPlatform end-to-end flow', () => {
       await fetch(`${cancelled.redirectUrl}?state=${cancelled.state}&error=access_denied`)
       expect(await waiting).toBeNull()
     } finally { cancelled.close() }
+  })
+
+  test('a Slack HTTP error on the code exchange falls back to the bot-token prompt', async () => {
+    const r = await exchangeSlackCode({ clientId: '1', clientSecret: 's' }, 'c', 'http://localhost:9/callback', async () => new Response('bad gateway', { status: 502 }))
+    expect(r).toEqual({ ok: false, error: 'Slack oauth.v2.access returned HTTP 502' })
   })
 
   test('a failure after the app is created names the app so a re-run does not make a second one', async () => {

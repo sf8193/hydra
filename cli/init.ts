@@ -137,6 +137,7 @@ export async function exchangeSlackCode(created: { clientId: string; clientSecre
       body: new URLSearchParams({ client_id: created.clientId, client_secret: created.clientSecret, code, redirect_uri: redirectUrl }),
       signal: fetchSignal(signal),
     })
+    if (!resp.ok) return { ok: false, error: `Slack oauth.v2.access returned HTTP ${resp.status}` }
     const data = await resp.json() as { ok?: boolean; error?: string; access_token?: string }
     if (data.ok && data.access_token?.startsWith('xoxb-')) return { ok: true, botToken: data.access_token }
     return { ok: false, error: `Slack did not issue the bot token (${data.error || 'no xoxb- token'})` }
@@ -584,10 +585,13 @@ function defaultIO(platform: InitPlatform): InitIO {
       // sudo reads its password from the terminal; readline's raw mode would break Backspace and Ctrl-C there.
       rl.pause()
       if (isTTY) process.stdin.setRawMode?.(false)
+      const ignoreInt = () => {} // Ctrl-C at the password prompt stops sudo, not init
+      process.on('SIGINT', ignoreInt)
       try {
         const sudo = (args: string[], input?: string) => Bun.spawnSync(['sudo', ...args], { stdin: input === undefined ? 'inherit' : new TextEncoder().encode(input), stdout: 'ignore', stderr: 'inherit' }).exitCode === 0
         return sudo(['mkdir', '-p', dirname(path)]) && sudo(['tee', path], content)
       } finally {
+        process.off('SIGINT', ignoreInt)
         if (isTTY) process.stdin.setRawMode?.(true)
         rl.resume()
       }
@@ -660,9 +664,7 @@ export async function initPlatform(
           }
           appToken = created.appToken
           createdApp = created
-          if (!userId) {
-            userId = await configTokenOwner(configToken, io.fetch, io.signal) ?? ''
-          }
+          userId ||= await configTokenOwner(configToken, io.fetch, io.signal) ?? ''
           io.log(`\n  ✓ Created the Slack app ${created.appId}${userId ? `. You are slack:${userId} (the owner of that token)` : ''}.`)
           const install = new URL(created.installUrl)
           install.searchParams.set('state', listener.state)
@@ -671,16 +673,12 @@ export async function initPlatform(
           io.openUrl(install.toString())
           const code = await listener.waitForCode(INSTALL_WAIT_MS, io.signal)
           if (io.signal?.aborted) return fail('input closed before setup finished')
-          if (code) {
-            const exchanged = await exchangeSlackCode(created, code, listener.redirectUrl, io.fetch, io.signal)
-            if (exchanged.ok) {
-              botToken = exchanged.botToken
-              io.log('  ✓ Installed.\n')
-            } else {
-              io.log(`  ${exchanged.error}. Copy the Bot User OAuth Token (xoxb-) from OAuth & Permissions at ${created.appUrl}.\n`)
-            }
+          const exchanged = code ? await exchangeSlackCode(created, code, listener.redirectUrl, io.fetch, io.signal) : undefined
+          if (exchanged?.ok) {
+            botToken = exchanged.botToken
+            io.log('  ✓ Installed.\n')
           } else {
-            io.log(`  Not installed yet. If Slack says "Request to Workspace Install Submitted", a workspace admin must approve the app; after that, copy the Bot User OAuth Token (xoxb-) from OAuth & Permissions at ${created.appUrl}.\n`)
+            io.log(`  ${exchanged ? exchanged.error : 'Not installed yet (if Slack says "Request to Workspace Install Submitted", a workspace admin must approve the app)'}. Copy the Bot User OAuth Token (xoxb-) from OAuth & Permissions at ${created.appUrl}.\n`)
           }
         } finally {
           listener.close()
