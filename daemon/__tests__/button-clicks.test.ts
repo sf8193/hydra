@@ -2,12 +2,12 @@
 import { expect, test } from 'bun:test'
 import { readdirSync, readFileSync, statSync } from 'fs'
 import { join, relative } from 'path'
-import { bindButtonClicks, BUTTON_HANDLERS, configProposalClick, decisionButtonClick } from '../../app/button-clicks.js'
+import { bindButtonClicks, BUTTON_HANDLERS, configProposalClick } from '../../app/button-clicks.js'
 import { permissionClick } from '../../app/permission.js'
 import type { ButtonClick } from '../../gateways/gateway.js'
 
 test('every click is offered to every feature that has buttons: tool permissions and hydra.toml proposals both', () => {
-  expect(BUTTON_HANDLERS).toEqual([permissionClick, configProposalClick, decisionButtonClick])
+  expect(BUTTON_HANDLERS).toEqual([permissionClick, configProposalClick])
   let slot: ((c: ButtonClick) => void) | undefined
   const seen: string[] = []
   bindButtonClicks({ onButtonClick: (h: (c: ButtonClick) => void) => { slot = h } } as never, [c => seen.push(`a ${c.customId}`), c => seen.push(`b ${c.customId}`)])
