@@ -119,11 +119,17 @@ export type ToolArgsMap = {
     topic?: string
     rule?: string
     context?: string
+    token?: string
+    expires_in?: string
   }
   answer_decision: {
     id: string
     choice: string
     message_id: string
+  }
+  void_decision: {
+    id: string
+    why: string
   }
   handoff: {
     path?: string
@@ -310,11 +316,17 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
     topic: 'string',
     rule: 'string',
     context: 'string',
+    token: 'string',
+    expires_in: 'string',
   },
   answer_decision: {
     id: { kind: 'string', required: true },
     choice: { kind: 'string', required: true },
     message_id: { kind: 'string', required: true },
+  },
+  void_decision: {
+    id: { kind: 'string', required: true },
+    why: { kind: 'string', required: true },
   },
   handoff: {
     path: 'string',
