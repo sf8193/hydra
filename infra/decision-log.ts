@@ -10,14 +10,24 @@ export type Letter = typeof LETTERS[number]
 
 /** Written once, after the card posted, so `messageId` is the card. `rule`: the operator's rule the pick relied on; never shown. */
 export type Asked = { event: 'asked'; id: string; session: string; thread: string; messageId: string; question: string; context?: string; options: string[]; pick: Letter; rule?: string; at: string }
-/** `evidence`: who the platform says clicked, and the option the clicked button stands for. */
-export type Closed = { event: 'closed'; id: string; how: 'tap'; choice: Letter; by: string; evidence: { clickerId: string; text: string; at: string }; at: string }
+/** A typed answer that rejects every option: a learnable miss. */
+export const NONE = 'none'
+export type Choice = Letter | typeof NONE
+/** `evidence`: what the platform says. A tap: who clicked, the option the button stands for, and when hydra handled it. A typed
+ *  answer: the operator's message, its text as the platform holds it, and when it was sent. */
+export type Evidence = { clickerId: string; text: string; at: string } | { operatorMessageId: string; text: string; at: string }
+export type Closed = { event: 'closed'; id: string; how: 'tap' | 'typed'; choice: Choice; by: string; evidence: Evidence; at: string }
 /** Misses a review has seen: cited by a proposed rule edit, or marked by hand. A miss is a closed decision whose choice was not the pick. */
 export type Reviewed = { event: 'reviewed'; ids: string[]; by: string; at: string }
 export type Entry = Asked | Closed | Reviewed
 
-/** The one definition of closed: the decision's latest `closed` line, if any. */
-export const closedLine = (log: Entry[], id: string): Closed | undefined => log.filter((e): e is Closed => e.event === 'closed' && e.id === id).at(-1)
+/** The one definition of closed: the decision's `closed` line with the newest evidence, so an answer replaces another only if the
+ *  operator gave it later, whatever order the lines were written in. */
+export function closedLine(log: Entry[], id: string): Closed | undefined {
+  let counting: Closed | undefined
+  for (const e of log) if (e.event === 'closed' && e.id === id && (!counting || e.evidence.at > counting.evidence.at)) counting = e
+  return counting
+}
 
 /** Each line starts with its newline, so a line a crash cut short is followed by a whole one, never joined to it. A line that doesn't
  *  parse is such a cut-short write: it never happened, so it is skipped. */
