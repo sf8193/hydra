@@ -15,12 +15,14 @@ import { removeSpecialist, setSpecialist } from '../../sessions/specialists.js'
 import { deliverToTarget } from '../../app/targets.js'
 import { killsInProgress, untilKilled } from '../../app/session-lifecycle.js'
 import { __test as bridgeServerTest } from '../../app/bridge-server.js'
-import { decideDoneEnd, DONE_CAP_MS, DONE_GRACE_MS, DONE_POLL_MS, _endingForTesting } from '../../app/ephemeral-done.js'
+import { checkDoneEnd, decideDoneEnd, endOnDone, DONE_CAP_MS, DONE_GRACE_MS, DONE_POLL_MS, _endingForTesting } from '../../app/ephemeral-done.js'
+import { clearIdleLimit, resumeIdleLimit, _idleTimersForTesting } from '../../sessions/idle-limit.js'
 import { fakeAdapter } from './test-harness.js'
 import { _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
 import './arm-gate.js'
 
-process.stderr.write = (() => true) as any
+const logged: string[] = []
+process.stderr.write = ((line: string) => { logged.push(String(line)); return true }) as any
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 let n = 0
@@ -98,7 +100,7 @@ afterEach(() => {
   _resetRecoveryDeps(); _resetBackoff()
   reviveDeps.threadExists = real.threadExists
   ;(gateway as any).send = real.send; (registry as any).persist = real.rp; (threadRegistry as any).persist = real.tp
-  for (const s of sessions.splice(0)) { transport.disconnect(s); transport.messageQueues.delete(s); registry.delete(s); transport.bridges.delete(s); killsInProgress.delete(s) }
+  for (const s of sessions.splice(0)) { clearIdleLimit(s); transport.disconnect(s); transport.messageQueues.delete(s); registry.delete(s); transport.bridges.delete(s); killsInProgress.delete(s) }
   for (const t of threads.splice(0)) { registry.deleteThread(t); threadRegistry.threads.delete(t) }
   for (const name of names.splice(0)) removeSpecialist(name)
 })
@@ -227,5 +229,40 @@ describe('untilKilled: the wait for an ending session is bounded', () => {
     expect(await untilKilled('ed-uk-2', 100, 20)).toBe(false)
     killsInProgress.delete('ed-uk-2')
     expect(await untilKilled('ed-uk-never-killed', 100, 20)).toBe(true)
+  })
+})
+
+describe('the wait after [done] is the session\'s own: its idle clock stops at the post', () => {
+  test('an ephemeral session with an armed idle limit posts [done] and is still in its turn: the idle clock is cleared at once, before the end', async () => {
+    const { info } = occupy('ed-thread-idle', { ephemeral: true, turn: { live: 'working', liveSince: Date.now() } })
+    resumeIdleLimit(info.sessionId)
+    expect(_idleTimersForTesting().has(info.sessionId)).toBe(true)
+    await post(info, '[done]')
+    // Still waiting for its turn to end, and no nudge or reap can reach it in that wait.
+    expect(_endingForTesting().has(info.sessionId)).toBe(true)
+    expect(stopped).not.toContain(info.sessionId)
+    expect(_idleTimersForTesting().has(info.sessionId)).toBe(false)
+  })
+})
+
+describe('the cap ends a session honestly: it says the cap forced the end, and how many messages it may not have read', () => {
+  test('one line, naming the cap and the messages written since [done] and still held; never "has read every message"', () => {
+    const { info } = occupy('ed-thread-cap', { ephemeral: true, turn: { live: 'working', liveSince: Date.now() } })
+    endOnDone(info.sessionId, Date.now() - DONE_CAP_MS)
+    expect(transport.writeOrQueue(info.sessionId, { type: 'notification', content: 'written after [done]' })).not.toBe('queued')
+    transport.messageQueues.set(info.sessionId, [{ type: 'notification', content: 'held' }, { type: 'notification', content: 'held too' }])
+    logged.length = 0
+    checkDoneEnd(info.sessionId)
+    const ending = logged.filter(l => l.includes(info.tmuxName))
+    expect(ending).toEqual([`daemon: ephemeral session ${info.tmuxName} posted [done] 10m ago and is not done; the cap ends it with 1 message(s) written to it since [done] and 2 held unwritten, which it may not have read, killing\n`])
+    expect(_endingForTesting().has(info.sessionId)).toBe(false)
+  })
+  test('a session that is done says it has read every message, in one line', () => {
+    const { info } = occupy('ed-thread-done-log', { ephemeral: true, turn: { live: 'idle', liveSince: Date.now() + 10 } })
+    const doneAt = Date.now()
+    endOnDone(info.sessionId, doneAt)
+    logged.length = 0
+    checkDoneEnd(info.sessionId, doneAt + 10 + DONE_GRACE_MS)
+    expect(logged.filter(l => l.includes(info.tmuxName))).toEqual([`daemon: ephemeral session ${info.tmuxName} is done and has read every message written to it, killing\n`])
   })
 })
