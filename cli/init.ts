@@ -4,13 +4,14 @@
 // and runs `hydra install` (watchdog + CLI link + preflight).
 
 import { randomInt } from 'crypto'
-import { existsSync, lstatSync, mkdirSync, statSync, unlinkSync, writeFileSync } from 'fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
-import { join, resolve } from 'path'
+import { dirname, join, resolve } from 'path'
 import { createInterface } from 'readline'
 import { Writable } from 'stream'
 import { formatIssues, loadHydraConfig } from '../config/load.js'
 import { systemEnv } from '../infra/load-env.js'
+import { randomBotName } from '../shared/bot-names.js'
 import { SESSION_NAMES } from '../shared/session-catalog.js'
 import { resolveConfig, tmuxExists } from './helpers.js'
 import { lifecycleInstall, plistPath, type InstallOpts } from './lifecycle.js'
@@ -81,6 +82,78 @@ export function slackGatewayManifest(botName: string): string {
 /** Pre-filled Slack App creation link: opens Slack's "Create from manifest" flow with the YAML already populated. */
 export function slackManifestUrl(manifestYaml: string): string {
   return `https://api.slack.com/apps?new_app=1&manifest_yaml=${encodeURIComponent(manifestYaml)}`
+}
+
+/** The same manifest as `slackGatewayManifest`, as the JSON `apps.manifest.create` takes. */
+export function slackGatewayManifestJson(botName: string): string {
+  const name = botName.trim() || 'Hydra'
+  return JSON.stringify({
+    display_information: { name, description: 'Claude Code chat bridge', background_color: '#2c2c2c' },
+    features: {
+      app_home: { home_tab_enabled: true, messages_tab_enabled: true, messages_tab_read_only_enabled: false },
+      bot_user: { display_name: name, always_online: true },
+      agent_view: { agent_description: 'Claude Code chat bridge' },
+    },
+    oauth_config: { scopes: { bot: [...SLACK_GATEWAY_SCOPES] } },
+    settings: {
+      event_subscriptions: { bot_events: [...SLACK_GATEWAY_EVENTS] },
+      interactivity: { is_enabled: true },
+      org_deploy_enabled: false,
+      socket_mode_enabled: true,
+      token_rotation_enabled: false,
+    },
+  })
+}
+
+export type CreateSlackAppResult = { ok: true; appId: string; appToken: string; appUrl: string } | { ok: false; error: string }
+
+/**
+ * Create the gateway app from an app configuration token (api.slack.com/apps → "Your App Configuration Tokens"; it lives 12 hours).
+ * Slack returns the xapp- token with the app. The bot token needs a browser install, so the caller sends the user to `appUrl`.
+ */
+export async function createSlackApp(configToken: string, botName: string, fetchFn: FetchLike = fetch, signal?: AbortSignal): Promise<CreateSlackAppResult> {
+  let resp: Response
+  try {
+    resp = await fetchFn('https://slack.com/api/apps.manifest.create', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${configToken}`, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ manifest: slackGatewayManifestJson(botName), generate_app_token: 'true' }),
+      signal: fetchSignal(signal),
+    })
+  } catch (err) {
+    return { ok: false, error: `could not reach Slack API (apps.manifest.create): ${err instanceof Error ? err.message : String(err)}` }
+  }
+  if (!resp.ok) return { ok: false, error: `Slack apps.manifest.create returned HTTP ${resp.status}` }
+  let data: { ok?: boolean; error?: string; app_id?: string; app_token?: string }
+  try { data = await resp.json() as typeof data } catch { return { ok: false, error: 'Slack apps.manifest.create returned invalid JSON' } }
+  if (!data.ok) return { ok: false, error: `Slack refused to create the app (${data.error || 'unknown error'})` }
+  if (!data.app_id || !data.app_token?.startsWith('xapp-')) return { ok: false, error: 'Slack created the app but returned no app-level token (xapp-)' }
+  return { ok: true, appId: data.app_id, appToken: data.app_token, appUrl: `https://api.slack.com/apps/${data.app_id}` }
+}
+
+/**
+ * Claude's channels feature is blocked on Team/Enterprise plans unless managed settings opt in, and blocked inbound is dropped without
+ * an error, so the bot looks dead. Set it for the user, after asking, keeping whatever else the file holds.
+ */
+export async function ensureChannelsEnabled(io: InitIO): Promise<void> {
+  const path = io.managedSettingsPath
+  if (!path) return
+  let current: Record<string, unknown> = {}
+  if (existsSync(path)) {
+    try { current = JSON.parse(readFileSync(path, 'utf8')) } catch {
+      io.log(`  ! ${path} is not valid JSON: add "channelsEnabled": true to it yourself`)
+      return
+    }
+  }
+  if (current.channelsEnabled === true) return
+  const answer = await io.ask(`Turn on Claude channels in ${path}? Team/Enterprise plans silently ignore the bot without it. Uses sudo. [Y/n]: `)
+  if (/^n/i.test(answer.trim())) {
+    io.log(`  skipped: add "channelsEnabled": true to ${path}`)
+    return
+  }
+  io.log(io.sudoWrite(path, JSON.stringify({ ...current, channelsEnabled: true }, null, 2) + '\n')
+    ? '  ✓ channelsEnabled is on'
+    : `  ! could not write ${path}: add "channelsEnabled": true to it yourself`)
 }
 
 export function expandHome(dir: string, home: string = homedir()): string {
@@ -389,6 +462,8 @@ export type InitIO = {
   fetch: FetchLike
   createSocket: SocketFactory
   generateCode: () => string
+  /** The default bot name offered at the prompt. */
+  defaultBotName: () => string
   installPlugin: (configDir: string) => boolean
   installWatchdog: (platform: InitPlatform, opts: InstallOpts) => Promise<void>
   stateDir: string
@@ -396,6 +471,9 @@ export type InitIO = {
   home: string
   plistPath: string
   daemonRunning: () => boolean
+  /** Claude's managed-settings file, where `channelsEnabled` lives (macOS only; absent elsewhere). */
+  managedSettingsPath?: string
+  sudoWrite: (path: string, content: string) => boolean
   signal?: AbortSignal
 }
 
@@ -477,6 +555,7 @@ function defaultIO(platform: InitPlatform): InitIO {
     fetch,
     createSocket: url => new WebSocket(url) as unknown as PairingSocket,
     generateCode: generatePairingCode,
+    defaultBotName: randomBotName,
     installPlugin: configDir => {
       try {
         const r = Bun.spawnSync(['claude', 'plugin', 'install', 'discord@claude-plugins-official'], {
@@ -495,6 +574,11 @@ function defaultIO(platform: InitPlatform): InitIO {
     home: homedir(),
     plistPath: plistPath(platform),
     daemonRunning: () => tmuxExists(cfg.daemonTmux),
+    ...(process.platform === 'darwin' ? { managedSettingsPath: '/Library/Application Support/ClaudeCode/managed-settings.json' } : {}),
+    sudoWrite: (path, content) => {
+      const sudo = (args: string[], input?: string) => Bun.spawnSync(['sudo', ...args], { stdin: input === undefined ? 'inherit' : new TextEncoder().encode(input), stdout: 'ignore', stderr: 'inherit' }).exitCode === 0
+      return sudo(['mkdir', '-p', dirname(path)]) && sudo(['tee', path], content)
+    },
     signal: ac.signal,
   }
 }
@@ -542,15 +626,27 @@ export async function initPlatform(
 
   try {
     if (platform === 'slack') {
-      const botName = opts.name || await io.ask('Bot name (unique in your Slack workspace) [Hydra]: ') || 'Hydra'
-      const manifest = slackGatewayManifest(botName)
-      io.log('\n1. Open this link to create your Slack app with all scopes pre-filled:\n')
-      io.log(`   ${slackManifestUrl(manifest)}\n`)
-      io.log('   (Or paste the manifest manually at api.slack.com/apps → Create New App → From a manifest:)\n')
-      io.log(manifest)
-      io.log('2. Basic Information → App-Level Tokens → Generate (scope: connections:write) → copy xapp- token.')
-      io.log('3. Install App → Install to Workspace → copy Bot User OAuth Token (xoxb-).\n')
-      const appToken = await io.ask('App-level token (xapp-…): ', { secret: true })
+      const suggested = io.defaultBotName()
+      const botName = opts.name || await io.ask(`Bot name (unique in your Slack workspace) [${suggested}]: `) || suggested
+      const configToken = await io.ask('App configuration token (api.slack.com/apps → "Your App Configuration Tokens"; Enter to create the app by hand): ', { secret: true })
+      let appToken: string
+      if (configToken) {
+        const created = await createSlackApp(configToken, botName, io.fetch, io.signal)
+        if (io.signal?.aborted) return fail('input closed before setup finished')
+        if (!created.ok) return fail(created.error)
+        appToken = created.appToken
+        io.log(`\n  ✓ Created the Slack app ${created.appId}. Open it: ${created.appUrl}`)
+        io.log('  Install App → Install to Workspace, then copy the Bot User OAuth Token (xoxb-).\n')
+      } else {
+        const manifest = slackGatewayManifest(botName)
+        io.log('\n1. Open this link to create your Slack app with all scopes pre-filled:\n')
+        io.log(`   ${slackManifestUrl(manifest)}\n`)
+        io.log('   (Or paste the manifest manually at api.slack.com/apps → Create New App → From a manifest:)\n')
+        io.log(manifest)
+        io.log('2. Basic Information → App-Level Tokens → Generate (scope: connections:write) → copy xapp- token.')
+        io.log('3. Install App → Install to Workspace → copy Bot User OAuth Token (xoxb-).\n')
+        appToken = await io.ask('App-level token (xapp-…): ', { secret: true })
+      }
       const botToken = await io.ask('Bot token (xoxb-…): ', { secret: true })
       if (/[\r\n]/.test(appToken) || /[\r\n]/.test(botToken)) return fail('tokens must be single-line values')
       io.log('Verifying Slack tokens...')
@@ -612,6 +708,8 @@ export async function initPlatform(
     if (!existsSync(cwd) || !statSync(cwd).isDirectory()) {
       return fail(`work directory does not exist or is not a folder: ${cwd}`)
     }
+    await ensureChannelsEnabled(io)
+    if (io.signal?.aborted) return fail('input closed before setup finished')
   } catch (err) {
     if (err instanceof InputClosedError) return fail(err.message)
     throw err
@@ -645,5 +743,6 @@ export async function initPlatform(
   io.log(`\nRunning install + preflight next. A failed preflight is normal on a fresh machine (e.g. Claude login/onboarding).`)
   io.log(`Fix any ✗ items, run \`claude\` once in a terminal if flagged, then re-run \`hydra preflight ${platform}\` and \`hydra up ${platform}\`.\n`)
   await io.installWatchdog(platform, { cwd, ...(opts.configDir ? { configDir } : {}) })
+  io.log(`\nNext: hydra up ${platform}, then DM ${botLabel}.`)
   return 0
 }

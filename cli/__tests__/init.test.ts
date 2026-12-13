@@ -5,11 +5,12 @@ import { join } from 'path'
 import { loadHydraConfig } from '../../config/load.js'
 import { systemEnv } from '../../infra/load-env.js'
 import { parseEnvLine } from '../../shared/env-parse.js'
+import { BOT_NAMES, randomBotName } from '../../shared/bot-names.js'
 import { SESSION_NAMES } from '../../shared/session-catalog.js'
 import {
   discordInviteUrl, envFile, expandHome, generatePairingCode, hydraToml,
   initPlatform, pairDiscordOperator, pairSlackOperator,
-  slackGatewayManifest, slackManifestUrl, verifyDiscordToken, verifySlackTokens,
+  createSlackApp, ensureChannelsEnabled, slackGatewayManifest, slackGatewayManifestJson, slackManifestUrl, verifyDiscordToken, verifySlackTokens,
   type FetchLike, type InitIO, type PairingSocket,
 } from '../init.js'
 
@@ -240,6 +241,7 @@ describe('initPlatform end-to-end flow', () => {
       fetch: async () => new Response('{}', { status: 500 }),
       createSocket: () => new FakeSocket(),
       generateCode: () => '246810',
+      defaultBotName: () => 'Nibble',
       installPlugin: () => true,
       installWatchdog: async (p, opts) => { installed.push({ platform: p, cwd: opts.cwd, ...(opts.configDir ? { configDir: opts.configDir } : {}) }) },
       stateDir: join(home, '.claude', 'channels', platform),
@@ -247,6 +249,7 @@ describe('initPlatform end-to-end flow', () => {
       home,
       plistPath: join(home, 'Library', 'LaunchAgents', `com.hydra.watchdog.${platform}.plist`),
       daemonRunning: () => false,
+      sudoWrite: () => { throw new Error('unexpected sudo') },
       ...overrides,
     }
     return { io, logs, errors, installed, askCalls }
@@ -334,7 +337,7 @@ describe('initPlatform end-to-end flow', () => {
     await withTempHome(async (home, workdir) => {
       const customCfg = join(home, 'custom claude')
       mkdirSync(customCfg, { recursive: true })
-      const { io, logs, installed, askCalls } = makeIO(home, 'slack', ['MyBot', 'xapp-1', 'xoxb-1', 'U0123456789', workdir], {
+      const { io, logs, installed, askCalls } = makeIO(home, 'slack', ['MyBot', '', 'xapp-1', 'xoxb-1', 'U0123456789', workdir], {
         fetch: async url => url.endsWith('/auth.test')
           ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme' }))
           : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' })),
@@ -345,7 +348,7 @@ describe('initPlatform end-to-end flow', () => {
       expect(readFileSync(join(dir, 'hydra.toml'), 'utf8')).toBe('operator = "operator"\n\n[people.operator]\naddresses = ["slack:U0123456789"]\n')
       expect(logs.join('\n')).toContain('https://api.slack.com/apps?new_app=1&manifest_yaml=')
       expect(installed).toEqual([{ platform: 'slack', cwd: workdir, configDir: customCfg }])
-      expect(askCalls.filter(c => c.secret).map(c => c.prompt)).toEqual(['App-level token (xapp-…): ', 'Bot token (xoxb-…): '])
+      expect(askCalls.filter(c => c.secret).map(c => c.prompt).slice(1)).toEqual(['App-level token (xapp-…): ', 'Bot token (xoxb-…): '])
 
       const cli = join(import.meta.dir, '..', 'hydra.ts')
       const check = Bun.spawnSync(['bun', cli, '--state-dir', dir, 'config', 'check', 'slack'], {
@@ -356,25 +359,116 @@ describe('initPlatform end-to-end flow', () => {
     })
   })
 
+  test('the bot names are unique and none is a session name', () => {
+    const lower = BOT_NAMES.map(n => n.toLowerCase())
+    expect(new Set(lower).size).toBe(lower.length)
+    expect(lower.filter(n => SESSION_NAMES.includes(n))).toEqual([])
+    expect(randomBotName(() => 0)).toBe(BOT_NAMES[0])
+    expect(randomBotName(() => 0.999999)).toBe(BOT_NAMES[BOT_NAMES.length - 1])
+  })
+
+  test('slack flow offers a random bot name and uses it when Enter is pressed', async () => {
+    await withTempHome(async (home, workdir) => {
+      let manifest = ''
+      const { io, askCalls } = makeIO(home, 'slack', ['', 'xoxe.xoxp-cfg', 'xoxb-1', 'U0123456789', workdir], {
+        defaultBotName: () => 'Quark',
+        fetch: async (url, init) => {
+          if (url.endsWith('/apps.manifest.create')) { manifest = (init!.body as URLSearchParams).get('manifest')!; return new Response(JSON.stringify({ ok: true, app_id: 'A0T', app_token: 'xapp-1' })) }
+          return url.endsWith('/auth.test') ? new Response(JSON.stringify({ ok: true, user: 'quark', team: 'Acme' })) : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' }))
+        },
+      })
+      expect(await initPlatform('slack', {}, io)).toBe(0)
+      expect(askCalls[0].prompt).toContain('[Quark]')
+      expect(JSON.parse(manifest).display_information.name).toBe('Quark')
+    })
+  })
+
+  test('the JSON manifest sent to apps.manifest.create is the same app as the 1-click YAML manifest', () => {
+    expect(JSON.parse(slackGatewayManifestJson('My "Bot"'))).toEqual(Bun.YAML.parse(slackGatewayManifest('My "Bot"')) as any)
+  })
+
+  test('createSlackApp posts the manifest with generate_app_token and returns the xapp- token; Slack refusals and a missing token are errors', async () => {
+    let sent: { url: string; auth: string; body: URLSearchParams } | undefined
+    const ok: FetchLike = async (url, init) => {
+      sent = { url, auth: String((init!.headers as Record<string, string>).Authorization), body: init!.body as URLSearchParams }
+      return new Response(JSON.stringify({ ok: true, app_id: 'A0TEST', app_token: 'xapp-1-A0TEST-1-abc' }))
+    }
+    const r = await createSlackApp('xoxe.xoxp-cfg', 'MyBot', ok)
+    expect(r).toEqual({ ok: true, appId: 'A0TEST', appToken: 'xapp-1-A0TEST-1-abc', appUrl: 'https://api.slack.com/apps/A0TEST' })
+    expect(sent!.url).toBe('https://slack.com/api/apps.manifest.create')
+    expect(sent!.auth).toBe('Bearer xoxe.xoxp-cfg')
+    expect(sent!.body.get('generate_app_token')).toBe('true')
+    expect(JSON.parse(sent!.body.get('manifest')!).settings.socket_mode_enabled).toBe(true)
+
+    const refused = await createSlackApp('bad', 'MyBot', async () => new Response(JSON.stringify({ ok: false, error: 'invalid_auth' })))
+    expect(refused).toEqual({ ok: false, error: 'Slack refused to create the app (invalid_auth)' })
+    const noToken = await createSlackApp('xoxe.xoxp-cfg', 'MyBot', async () => new Response(JSON.stringify({ ok: true, app_id: 'A0TEST' })))
+    expect(noToken.ok).toBe(false)
+  })
+
+  test('slack flow with a configuration token creates the app and asks only for the bot token', async () => {
+    await withTempHome(async (home, workdir) => {
+      const { io, logs, askCalls } = makeIO(home, 'slack', ['MyBot', 'xoxe.xoxp-cfg', 'xoxb-1', 'U0123456789', workdir], {
+        fetch: async url => url.endsWith('/apps.manifest.create')
+          ? new Response(JSON.stringify({ ok: true, app_id: 'A0TEST', app_token: 'xapp-1' }))
+          : url.endsWith('/auth.test')
+            ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme' }))
+            : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' })),
+      })
+      expect(await initPlatform('slack', {}, io)).toBe(0)
+      expect(readFileSync(join(home, '.claude', 'channels', 'slack', '.env'), 'utf8')).toContain('SLACK_APP_TOKEN=xapp-1\n')
+      expect(logs.join('\n')).toContain('https://api.slack.com/apps/A0TEST')
+      expect(askCalls.filter(c => c.secret).map(c => c.prompt).slice(1)).toEqual(['Bot token (xoxb-…): '])
+    })
+  })
+
+  test('ensureChannelsEnabled keeps other managed settings, skips when already on or declined, and does nothing off macOS', async () => {
+    await withTempHome(async home => {
+      const path = join(home, 'managed-settings.json')
+      const writes: Array<[string, string]> = []
+      const sudoWrite = (p: string, c: string) => { writes.push([p, c]); return true }
+
+      writeFileSync(path, '{"other": 1}')
+      const a = makeIO(home, 'slack', [''], { managedSettingsPath: path, sudoWrite })
+      await ensureChannelsEnabled(a.io)
+      expect(writes).toEqual([[path, '{\n  "other": 1,\n  "channelsEnabled": true\n}\n']])
+
+      writes.length = 0
+      writeFileSync(path, '{"channelsEnabled": true}')
+      const on = makeIO(home, 'slack', [], { managedSettingsPath: path, sudoWrite })
+      await ensureChannelsEnabled(on.io)
+      expect(on.askCalls).toEqual([])
+
+      writeFileSync(path, '{}')
+      const no = makeIO(home, 'slack', ['n'], { managedSettingsPath: path, sudoWrite })
+      await ensureChannelsEnabled(no.io)
+      const bad = makeIO(home, 'slack', [], { managedSettingsPath: path + '.x', sudoWrite })
+      writeFileSync(path + '.x', 'not json')
+      await ensureChannelsEnabled(bad.io)
+      await ensureChannelsEnabled(makeIO(home, 'slack', []).io)
+      expect(writes).toEqual([])
+    })
+  })
+
   test('slack flow rejects nonexistent, newline, or single-quote workdir / configDir without writing .env or hydra.toml', async () => {
     const okSlack: FetchLike = async url => url.endsWith('/auth.test')
       ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme' }))
       : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' }))
     await withTempHome(async home => {
-      const { io, errors, installed } = makeIO(home, 'slack', ['MyBot', 'xapp-1', 'xoxb-1', 'U0123456789', join(home, 'missing-dir')], { fetch: okSlack })
+      const { io, errors, installed } = makeIO(home, 'slack', ['MyBot', '', 'xapp-1', 'xoxb-1', 'U0123456789', join(home, 'missing-dir')], { fetch: okSlack })
       expect(await initPlatform('slack', {}, io)).toBe(1)
       expect(errors.join('\n')).toContain('does not exist')
       expect(installed).toEqual([])
       expect(() => statSync(join(home, '.claude', 'channels', 'slack', '.env'))).toThrow()
     })
     await withTempHome(async home => {
-      const { io, errors } = makeIO(home, 'slack', ['MyBot', 'xapp-1', 'xoxb-1', 'U0123456789', '/tmp/a\nSLACK_BOT_TOKEN=evil'], { fetch: okSlack })
+      const { io, errors } = makeIO(home, 'slack', ['MyBot', '', 'xapp-1', 'xoxb-1', 'U0123456789', '/tmp/a\nSLACK_BOT_TOKEN=evil'], { fetch: okSlack })
       expect(await initPlatform('slack', {}, io)).toBe(1)
       expect(errors.join('\n')).toContain('single-line')
       expect(() => statSync(join(home, '.claude', 'channels', 'slack', '.env'))).toThrow()
     })
     await withTempHome(async home => {
-      const { io, errors } = makeIO(home, 'slack', ['MyBot', 'xapp-1', 'xoxb-1', 'U0123456789', "/tmp/O'Reilly"], { fetch: okSlack })
+      const { io, errors } = makeIO(home, 'slack', ['MyBot', '', 'xapp-1', 'xoxb-1', 'U0123456789', "/tmp/O'Reilly"], { fetch: okSlack })
       expect(await initPlatform('slack', {}, io)).toBe(1)
       expect(errors.join('\n')).toContain('without single quotes')
       expect(() => statSync(join(home, '.claude', 'channels', 'slack', '.env'))).toThrow()
@@ -429,7 +523,7 @@ describe('initPlatform end-to-end flow', () => {
 
       // Piped multi-line answers must all be read in order AND reach the network step (piped EOF must not abort fetch).
       const piped = Bun.spawnSync(['bun', cli, 'init', 'slack'], {
-        stdin: new TextEncoder().encode('Hydra\nxapp-1-AAA\nxoxb-111\n'),
+        stdin: new TextEncoder().encode('Hydra\n\nxapp-1-AAA\nxoxb-111\n'),
         env: { ...baseEnv, HOME: home, TMUX_TMPDIR: home, HTTPS_PROXY: 'http://127.0.0.1:1', https_proxy: 'http://127.0.0.1:1' },
         timeout: 10_000,
       })
@@ -470,7 +564,7 @@ describe('initPlatform end-to-end flow', () => {
       const seenUrls: string[] = []
       const sock = new FakeSocket()
       let guidanceLoggedBeforeInstall = false
-      const { io, logs } = makeIO(home, 'slack', ['MyBot', 'xapp-1', 'xoxb-1', '', workdir], {
+      const { io, logs } = makeIO(home, 'slack', ['MyBot', '', 'xapp-1', 'xoxb-1', '', workdir], {
         fetch: async url => {
           if (url.endsWith('/auth.test')) return new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme' }))
           openCount++
