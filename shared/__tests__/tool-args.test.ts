@@ -22,6 +22,7 @@ describe('parseToolCall', () => {
       kill_session: { session_id: 's1', thread_id: 't1', destroy: true },
       set_description: { session_id: 's1', description: 'desc' },
       decision: { question: 'q', options: ['x', 'y'], pick: 'a' },
+      answer_decision: { id: 'x', choice: 'a', message_id: 'm' },
       handoff: { path: '/tmp/h.md' },
       ask_predecessor: { question: 'why?' },
       watch_pr: { pr_url: 'https://github.com/o/r/pull/1', chat_id: 'c1', notify_green: true },
