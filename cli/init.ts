@@ -10,6 +10,7 @@ import { dirname, join, resolve } from 'path'
 import { createInterface } from 'readline'
 import { Writable } from 'stream'
 import { formatIssues, loadHydraConfig } from '../config/load.js'
+import { loginStatusIO, statusEnv } from '../infra/claude-signin.js'
 import { systemEnv } from '../infra/load-env.js'
 import { randomBotName } from '../shared/bot-names.js'
 import { SESSION_NAMES } from '../shared/session-catalog.js'
@@ -50,6 +51,18 @@ export async function ensureChannelsEnabled(io: InitIO): Promise<void> {
   io.log(io.sudoWrite(path, JSON.stringify({ ...current, channelsEnabled: true }, null, 2) + '\n')
     ? '  ✓ channelsEnabled is on'
     : `  ! could not write ${path}: add "channelsEnabled": true to it yourself`)
+}
+
+/** The command that signs in hydra's config dir (not the operator's own Claude). */
+const signInCommand = (configDir: string): string => `CLAUDE_CONFIG_DIR='${configDir}' claude auth login`
+
+/** Claude signs in per config dir, so a fresh install is signed out even when the operator is signed in elsewhere. */
+export async function ensureClaudeSignedIn(io: InitIO, configDir: string): Promise<void> {
+  if (io.claudeSignedIn(configDir)) { io.log('  ✓ Claude is signed in'); return }
+  const command = signInCommand(configDir)
+  const answer = await io.ask(`Claude is not signed in for hydra's sessions (${configDir}). Sign in now? Opens your browser. [Y/n]: `)
+  if (/^n/i.test(answer.trim())) { io.log(`  skipped: run ${command}`); return }
+  io.log(io.claudeLogin(configDir) ? '  ✓ Claude is signed in' : `  ! sign-in did not finish: run ${command}`)
 }
 
 export function expandHome(dir: string, home: string = homedir()): string {
@@ -117,6 +130,9 @@ export type InitIO = {
   /** Claude's managed-settings file, where `channelsEnabled` lives (macOS only; absent elsewhere). */
   managedSettingsPath?: string
   sudoWrite: (path: string, content: string) => boolean
+  /** Whether `claude` is signed in under this config dir, and a sign-in on the terminal (`claude auth login`: opens the browser). */
+  claudeSignedIn: (configDir: string) => boolean
+  claudeLogin: (configDir: string) => boolean
   signal?: AbortSignal
 }
 
@@ -131,6 +147,18 @@ function defaultIO(platform: InitPlatform): InitIO {
     },
   })
   const rl = createInterface({ input: process.stdin, output: out, terminal: isTTY })
+  // A child that reads the terminal itself (sudo's password, the browser sign-in) needs readline out of raw mode; Ctrl-C stops the child, not init.
+  const onTerminal = <T>(run: () => T): T => {
+    rl.pause()
+    if (isTTY) process.stdin.setRawMode?.(false)
+    const ignoreInt = () => {}
+    process.on('SIGINT', ignoreInt)
+    try { return run() } finally {
+      process.off('SIGINT', ignoreInt)
+      if (isTTY) process.stdin.setRawMode?.(true)
+      rl.resume()
+    }
+  }
   // Queue lines as they arrive so piped multi-line input is not dropped between async prompts (e.g. token verification).
   const queued: string[] = []
   let waiter: { resolve: (line: string) => void; reject: (err: Error) => void } | null = null
@@ -222,21 +250,14 @@ function defaultIO(platform: InitPlatform): InitIO {
     plistPath: plistPath(platform),
     daemonRunning: () => tmuxExists(cfg.daemonTmux),
     ...(process.platform === 'darwin' ? { managedSettingsPath: MANAGED_SETTINGS_PATH } : {}),
-    sudoWrite: (path, content) => {
-      // sudo reads its password from the terminal; readline's raw mode would break Backspace and Ctrl-C there.
-      rl.pause()
-      if (isTTY) process.stdin.setRawMode?.(false)
-      const ignoreInt = () => {} // Ctrl-C at the password prompt stops sudo, not init
-      process.on('SIGINT', ignoreInt)
-      try {
-        const sudo = (args: string[], input?: string) => Bun.spawnSync(['sudo', ...args], { stdin: input === undefined ? 'inherit' : new TextEncoder().encode(input), stdout: 'ignore', stderr: 'inherit' }).exitCode === 0
-        return sudo(['mkdir', '-p', dirname(path)]) && sudo(['tee', path], content)
-      } finally {
-        process.off('SIGINT', ignoreInt)
-        if (isTTY) process.stdin.setRawMode?.(true)
-        rl.resume()
-      }
-    },
+    sudoWrite: (path, content) => onTerminal(() => {
+      const sudo = (args: string[], input?: string) => Bun.spawnSync(['sudo', ...args], { stdin: input === undefined ? 'inherit' : new TextEncoder().encode(input), stdout: 'ignore', stderr: 'inherit' }).exitCode === 0
+      return sudo(['mkdir', '-p', dirname(path)]) && sudo(['tee', path], content)
+    }),
+    claudeSignedIn: dir => loginStatusIO.readSync(dir)?.loggedIn === true,
+    claudeLogin: dir => onTerminal(() => {
+      try { return Bun.spawnSync(['claude', 'auth', 'login'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', env: statusEnv(dir) }).exitCode === 0 } catch { return false } // `claude` not on PATH
+    }),
     signal: ac.signal,
   }
 }
@@ -420,10 +441,10 @@ export async function initPlatform(
   io.log(`wrote ${envPath} and ${tomlPath}`)
 
   // After the files, so a failed write above never leaves a system file changed.
-  try { await ensureChannelsEnabled(io) } catch (err) {
+  try { await ensureChannelsEnabled(io); await ensureClaudeSignedIn(io, configDir) } catch (err) {
     if (!(err instanceof InputClosedError)) throw err
     io.close()
-    io.error(`input closed at the channelsEnabled question; ${envPath} and ${tomlPath} are written. Add "channelsEnabled": true to Claude's managed settings yourself, then run \`hydra install ${platform}\` to finish.`)
+    io.error(`input closed at a setup question; ${envPath} and ${tomlPath} are written. Add "channelsEnabled": true to Claude's managed settings and run \`${signInCommand(configDir)}\` yourself if you skipped them, then run \`hydra install ${platform}\` to finish.`)
     return 1
   }
   io.close()
@@ -434,7 +455,7 @@ export async function initPlatform(
 
   // Print before installWatchdog, because lifecyclePreflight exits non-zero on a fresh machine (e.g. Claude login/onboarding not done yet).
   io.log(`\nRunning install + preflight next. A failed preflight is normal on a fresh machine (e.g. Claude login/onboarding).`)
-  io.log(`Fix any ✗ items, run \`claude\` once in a terminal if flagged, then re-run \`hydra preflight ${platform}\` and \`hydra up ${platform}\`, then DM ${botLabel}.\n`)
+  io.log(`Fix any ✗ items, run \`claude\` once in a terminal and accept its onboarding screens if flagged, then re-run \`hydra preflight ${platform}\` and \`hydra up ${platform}\`, then DM ${botLabel}.\n`)
   await io.installWatchdog(platform, { cwd, ...(opts.configDir ? { configDir } : {}) })
   return 0
 }
