@@ -106,9 +106,9 @@ operator = "operator"
 addresses = ["slack:UXXXXXXXX"]
 ```
 
-To let the bot into a channel, tag it there as the operator: it adds `[places."slack:<channel id>".access]` to `hydra.toml`. Gate settings for the workspace go under `[gateways.slack]` (`ack_reaction`, `listen`, `off`, `mention_patterns`).
+To admit a channel, tag the bot there as the operator: hydra adds `[places."slack:<channel id>".access]` to `hydra.toml`. The bot never joins a channel itself: invite it too. Gate settings for the workspace go under `[gateways.slack]` (`ack_reaction`, `listen`, `off`, `mention_patterns`).
 
-A tag in a channel the bot is in arrives as two events, `message` (with the message's files) and `app_mention`. The gateway delivers one: the `message` copy; an `app_mention` waits one second for it and is delivered alone only when none comes (a channel the bot is not in). An event carrying a `bot_id` (another app's `@bot` mention, or its file post) reaches the daemon as a bot's and is not answered; an app's plain `bot_message` posts are dropped at the gateway, as before.
+A tag in a channel the bot is in arrives as two events, `message` (with the message's files) and `app_mention`. The gateway delivers one: the `message` copy; an `app_mention` waits one second for it and is delivered alone only when none comes (a channel the bot is not in). **Another app's posts.** The gateway hears another app (a bot) like a person, but only one that `hydra.toml` declares: a `[people]` entry whose address is the app's Slack user id (`slack:U…`). An undeclared app is dropped (`droppedApp`, `sessions/access.ts`), and the daemon logs it on stderr when it tags this bot. A declared app is then judged by the place's `allow` like any person. One exception: a post Slack labels `subtype: bot_message` (an incoming webhook, or a legacy app) is dropped at the gateway before `[people]` is read, declared or not (`gateways/slack.ts`). The connector lets that subtype through, and then hears the post only when it carries a user id that `[people]` declares.
 
 **The gateway's app is not a connector app.** The gateway opens its own Socket Mode connection with `SLACK_BOT_TOKEN` and `SLACK_APP_TOKEN`. The connector opens one more for each app hydra.toml declares, in every daemon. If hydra.toml declares an app whose `bot_token_env`/`socket_token_env` name those same two variables, the same Slack app gets two connections, and Slack hands each event to only one of them, unpredictably. On a Slack daemon (`CHAT_PLATFORM=slack`) hydra.toml refuses such an app when it loads, naming the key; `hydra config check slack` says the same. So to route Slack by specialists and rules beside the gateway, create a **separate** Slack app for the connector and declare that one ([Apps in hydra.toml](slack-connector.md#apps-in-hydratoml)), with its own variables:
 
@@ -165,7 +165,7 @@ How apps are declared, how a message is routed to one, what each app hears, repl
 
 1. **Declare it:** [`[slack.apps.<id>]`](slack-connector.md#apps-in-hydratoml) in hydra.toml with `bot_token_env` and `socket_token_env` (and `operator_token_env` if it should read threads as the operator).
 2. **Create it:** `hydra slack manifest <id>` prints its manifest. Create the app from it at api.slack.com/apps, install it, and put its tokens in the variables the keys name, in `.env`.
-3. **Restart the daemon:** it reads the tokens from its environment when it starts. The app connects when hydra.toml loads, with no restart, if its token variables are already in the daemon's environment.
+3. **Restart the daemon only if the token variables are new:** it reads them from its environment when it starts. If they are already set there, the app connects when hydra.toml loads, with no restart.
 4. **Invite the bot** to the channels it should hear. For a channel more than one app is in, `default_app` says which answers an untagged message; `pinned_to` on a specialist pins it to an app.
 5. **Add the membership events to every existing app.** A second app changes the first: add `member_joined_channel` and `member_left_channel` under Event Subscriptions of each app that already exists (`hydra slack manifest <app>` lists them) and reinstall each, so a join or a leave is noticed at once. Until you do, hydra alerts once, naming the app, when an invite goes unreported, and a join is noticed only when a tag asks or within ten minutes.
 6. **Check:** `hydra route --person <person:id> --place <place> --app <app:id>`, then `hydra health` (the new app's line, with its scope status; see the [runbook](slack-connector.md#health-and-alerts-per-app) if it is not `up`).
@@ -185,6 +185,7 @@ What a restricted or write-confined specialist can and cannot do, and how to dec
 | Spawned session greets but ignores your thread replies | The daemon's `CLAUDE_CONFIG_DIR` lacks the bridge plugin, so the spawn never registered. Set `CLAUDE_CONFIG_DIR` in the `.env` to a dir that has it, then `hydra restart slack`. |
 | "socket not found" | Daemon isn't up — run `hydra up slack`. |
 | Daemon exits immediately | `SPAWN_CWD` is required. |
+| An entry in `hydra.toml` loads clean but nothing happens | `hydra config check` proves only that the file loads. Check that the sender is declared in `[people]` and named in the place's `allow`, and that the bot is a member of the channel. An undeclared app that tags the bot is logged as "dropped a message that tags this bot". `hydra route` needs a connector app declared; on a gateway-only setup it says `no app "default"`. |
 
 ## Message formatting
 
