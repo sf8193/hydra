@@ -761,6 +761,25 @@ describe('login outage with a fallback sign-in', () => {
     expect(alert()).toContain('**comet** signs in with the fallback, and the fallback did not sign in: renew it')
   })
 
+  it('an alert whose every session stopped on the fallback says the fallback token failed, not that the login expired', async () => {
+    await lost({ ...withFallback(addSession('comet', 's2', 't2')), signInVia: 'fallback' })
+    await lost({ ...withFallback(addSession('cedar', 's3', 't3')), signInVia: 'fallback' })
+    const text = alert()
+    expect(text).toContain('> 🔑 <@op-1> Claude fallback token did not sign in · paused: **comet**, **cedar** · renew it (docs/claude-token.md)')
+    expect(text).toContain('Or reply `login` here to sign in with the login')
+    expect(text).not.toContain('login expired')
+  })
+
+  it('a mixed alert, one session on the login and one on the fallback, keeps the login head and the fallback line', async () => {
+    await lost({ ...withFallback(addSession('comet', 's2', 't2')), signInVia: 'fallback' })
+    await lost(addSession('cedar', 's3', 't3'))   // launched on the login, with no fallback to move it to
+    const text = alert()
+    expect(text).toContain('> 🔑 <@op-1> Claude login expired · paused: **comet**, **cedar**')
+    expect(text).toContain('Reply `login` here to renew it.')
+    expect(text).toContain('**comet** signs in with the fallback, and the fallback did not sign in: renew it')
+    expect(text).not.toContain('fallback token did not sign in ·')
+  })
+
   it('once the login is back, a session launched on the fallback (not moved) is relaunched onto it too, and its fallback alert closes', async () => {
     launchedOnFallback('comet', 's2', 't2')
     await lost({ ...withFallback(addSession('comet', 's2', 't2')), signInVia: 'fallback' })
