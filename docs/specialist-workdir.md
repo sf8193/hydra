@@ -49,7 +49,7 @@ A specialist exists to make its operator's day easier. Every rule costs that, so
 - **Show the operator a restriction's day-to-day effect before they approve it.** "Read-only" is not enough; say "so it cannot resolve an incident".
 - **A short judgment loop beats a long procedure.** A ledger of states, gates and ask-once tokens is compensating machinery: a sign the foundation is wrong.
 - **A review that only adds rules needs a counterweight.** Someone owns "does this make the specialist worse at its job?", and a round that adds a rule says what it removes.
-- **The specialist may change its own files**, except the hard lines in `CLAUDE.md`, and logs why in `log.md`. If every change needs the operator, the operator has become its operator.
+- **The specialist may change every file except `CLAUDE.md`**, and logs why in `log.md`. `CLAUDE.md` has one owner, an owner the operator names; the specialist sends that owner a change with its reason. If every change needs the operator, the operator has become its operator.
 - **Run it dry once, with the operator watching,** before it acts for real.
 
 ## Woken by a schedule, woken by a message
