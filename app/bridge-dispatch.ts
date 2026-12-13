@@ -49,7 +49,7 @@ import { assertPostable } from './postable.js'
 import { reviewChildSession } from './review-start.js'
 import { assertMayPeek } from './child-access.js'
 import { pinOrUnpin } from './pin-message.js'
-import { actAndReport, answerDecision, askDecision, voidDecision } from './decisions.js'
+import { actAndReport, answerDecision, askDecision, killDecisions, voidDecision } from './decisions.js'
 
 const SEND_RETRY_ATTEMPTS = 3
 const SEND_RETRY_BASE_MS = 1_000
@@ -672,9 +672,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
 
       case 'decision': case 'answer_decision': case 'void_decision': case 'act_and_report': return { content: [{ type: 'text', text: await (call.name === 'decision' ? askDecision(callerSessionId, call.args) : call.name === 'answer_decision' ? answerDecision(callerSessionId, call.args) : call.name === 'void_decision' ? voidDecision(callerSessionId, call.args) : actAndReport(callerSessionId, call.args)) }] }
       case 'kill_session': {
-        const sessionId = call.args.session_id
-        const threadId = call.args.thread_id
-
+        const { session_id: sessionId, thread_id: threadId } = call.args
         const byId = sessionId ? resolveSessionId(sessionId) : undefined
         const caller = callerSessionId ? registry.get(callerSessionId) : undefined
         const destroy = call.args.destroy === true
@@ -707,13 +705,15 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           if (refusal) throw new Error(refusal)
         }
 
+        const decisions = killDecisions(info, call.args.drop_decisions !== true)
+        if ('refusal' in decisions) throw new Error(decisions.refusal)
         if (!destroy) {
           await killSession(info, reason, { ended: 'killed' })
-          return { content: [{ type: 'text', text: killedText }] }
+          return { content: [{ type: 'text', text: [killedText, decisions.withdrew()].filter(Boolean).join('. ') }] }
         }
         const res = await killThenDestroy(info, reason, callerSessionId && callerSessionId !== 'main' ? (registry.get(callerSessionId)?.tmuxName ?? 'agent') : 'main')
         if (!res.out.ok) return { content: [{ type: 'text', text: destroyDeclinedText(info.tmuxName, res) }], ...(res.killed ? {} : { isError: true }) }
-        return { content: [{ type: 'text', text: `killed session ${targetId} and deleted its thread ${info.threadId}` }] }
+        return { content: [{ type: 'text', text: [`killed session ${targetId} and deleted its thread ${info.threadId}`, decisions.withdrew()].filter(Boolean).join('. ') }] }
       }
 
       case 'watch_pr': {
