@@ -37,29 +37,33 @@ export const MIN_RULE_WORDS = 3
 
 /** Which listed rules file holds the rule a session cites, by its exact words, and the highest kind that file's rules may back; or why
  *  none does. The words must be on one line, at least MIN_RULE_WORDS of them, and occur exactly once across the listed files, so they name one rule. A file
- *  hydra cannot read refuses: it may hold the words. No refusal repeats the quote: the caller has it, and an act's card shows it. */
-export function ruleHome(rule: string): { file: string; ceiling: Kind } | string {
+ *  hydra cannot read refuses: it may hold the words. No refusal repeats the quote: the caller has it, and an act's card shows it.
+ *  `line`: the whole line the words are on, trimmed, so two quotes of one rule count as one rule. */
+export function ruleHome(rule: string): { file: string; ceiling: Kind; line: string } | string {
   if (/[\r\n]/.test(rule)) return 'a rule is quoted from one line of its file: a quote across lines may join a heading to a rule'
   if ((rule.match(/[\p{L}\p{N}]+/gu) ?? []).length < MIN_RULE_WORDS) return `a rule is quoted by at least ${MIN_RULE_WORDS} of its words, so the quote names a rule, not a heading or a fragment`
   const cfg = currentHydraConfig()
-  let found: string[] = []
+  let found: { file: string; text: string }[] = []
   for (const file of cfg.operatorRules ?? []) {
     let text: string
     try { text = readFileSync(file, 'utf8') } catch (e) { return `hydra cannot read the rules file ${file} (${(e as NodeJS.ErrnoException).code ?? (e as Error).message}), so it cannot check the rule` }
-    found = [...found, ...Array(text.split(rule).length - 1).fill(file)]
+    found = [...found, ...Array(text.split(rule).length - 1).fill({ file, text })]
   }
   if (!found.length) return `no rules file listed in hydra.toml's [operator_rules] holds these exact words`
   if (found.length > 1) return `these words occur ${found.length} times in the listed rules files, so they do not name one rule (quote more of it)`
-  return { file: found[0], ceiling: cfg.operatorRuleCeilings?.[found[0]] ?? 'acted' }
+  const { file, text } = found[0]
+  // The words are on one line and occur once in this file, so exactly one line holds them.
+  return { file, ceiling: cfg.operatorRuleCeilings?.[file] ?? 'acted', line: text.split(/\r?\n/).find(l => l.includes(rule))!.trim() }
 }
 
-/** The kind's refusal, if the rule it cites does not allow it: a rule is required beyond an ask, and its file's ceiling caps the kind. */
-function ruleRefusal(kind: Kind, rule: string | undefined): string | undefined {
-  if (!rule) return kind === 'ask' ? undefined : kind === 'confirm' ? 'a confirm-first cites the operator\'s rule it rests on (rule)' : 'it cites none of the operator\'s rules'
+/** What the rule a kind cites comes to: `refusal`, if the rule does not allow the kind (a rule is required beyond an ask, and its
+ *  file's ceiling caps the kind); `ruleLine`, the line of the rules file the rule is on, when it was found (ruleHome). */
+function ruleStanding(kind: Kind, rule: string | undefined): { refusal?: string; ruleLine?: string } {
+  if (!rule) return kind === 'ask' ? {} : { refusal: kind === 'confirm' ? 'a confirm-first cites the operator\'s rule it rests on (rule)' : 'it cites none of the operator\'s rules' }
   const home = ruleHome(rule)
-  if (typeof home === 'string') return home
-  if (KINDS.indexOf(kind) > KINDS.indexOf(home.ceiling)) return `the rule is in ${home.file}, which hydra.toml marks ${home.ceiling === 'ask' ? 'ask_only: its rules back only an ask' : 'confirm: its rules back an ask or a confirm-first, not an act-and-report'}`
-  return undefined
+  if (typeof home === 'string') return { refusal: home }
+  if (KINDS.indexOf(kind) > KINDS.indexOf(home.ceiling)) return { ruleLine: home.line, refusal: `the rule is in ${home.file}, which hydra.toml marks ${home.ceiling === 'ask' ? 'ask_only: its rules back only an ask' : 'confirm: its rules back an ask or a confirm-first, not an act-and-report'}` }
+  return { ruleLine: home.line }
 }
 
 /** The longest a decision may wait before it expires: a case that needs longer asks again. */
@@ -95,7 +99,7 @@ export async function askDecision(callerSessionId: string | undefined, args: { k
   // A confirm-first is a prepared act behind one tap: its two options are doing it and not doing it.
   if (kind === 'confirm' && options.length !== 2) throw new Error(`decision: a confirm-first has two options, such as "Do it" and "Not now"; got ${options.length}`)
   const rule = args.rule?.trim() || undefined
-  const refusal = ruleRefusal(kind, rule)
+  const { refusal, ruleLine } = ruleStanding(kind, rule)
   if (refusal) throw new Error(`decision: ${refusal}`)
   const valid: readonly string[] = LETTERS.slice(0, options.length)
   const pick = args.pick.trim().toLowerCase()
@@ -118,7 +122,7 @@ export async function askDecision(callerSessionId: string | undefined, args: { k
   if (text.length > room) throw new Error(`decision: ${text.length} characters; one card holds ${room}. Shorten the question or context`)
   const key = kase ? caseKey(kase, topic) : undefined
   if (key) {
-    const same = openDecisions(stateDir, threadHasSession, now).find(a => a.case !== undefined && caseKey(a.case, a.topic) === key)
+    const same = openDecisions(readLog(stateDir), threadHasSession, now).find(a => a.case !== undefined && caseKey(a.case, a.topic) === key)
     if (same) throw new Error(`decision: case ${kase} already has an open decision${topic ? ` on topic ${topic}` : ' with no topic'}: ${same.id} "${same.question}", asked by ${same.session}. Wait for its answer${topic ? ', or ask about another topic' : ''}`)
     if (posting.has(key)) throw new Error(`decision: a decision on case ${kase}${topic ? `, topic ${topic},` : ''} is being posted now, and one case holds one open decision per topic. Wait for that decision's answer, or ask about another topic`)
     posting.add(key)
@@ -127,7 +131,7 @@ export async function askDecision(callerSessionId: string | undefined, args: { k
     const [sent] = await safeSend(caller.threadId, text, { buttons, oneMessage: true })
     if (!sent) throw new Error('decision: the message could not be posted as one message (too long once formatted, or the post failed); nothing is open')
     // A crash between the post and this line leaves buttons that refuse ("no record"): accepted.
-    append(stateDir, { event: 'asked', kind, id, session: caller.tmuxName, thread: caller.threadId, messageId: sent, ...fields, pick: pick as Letter, ...(rule && { rule }), ...(args.token?.trim() && { token: args.token.trim() }) })
+    append(stateDir, { event: 'asked', kind, id, session: caller.tmuxName, thread: caller.threadId, messageId: sent, ...fields, pick: pick as Letter, ...(rule && { rule }), ...(ruleLine && { ruleLine }), ...(args.token?.trim() && { token: args.token.trim() }) })
   } finally {
     if (key) posting.delete(key)
   }
@@ -142,11 +146,11 @@ export async function actAndReport(callerSessionId: string | undefined, args: { 
   if (!caller) throw new Error('act_and_report: only a session with its own thread can report one')
   const did = args.did.trim(), rule = args.rule?.trim() || undefined
   if (!did) throw new Error('act_and_report: say what you did (did)')
-  const breach = ruleRefusal('acted', rule)
+  const { refusal: breach, ruleLine } = ruleStanding('acted', rule)
   const kase = args.case?.trim() || undefined, topic = args.topic?.trim() || undefined
   if (topic && !kase) throw new Error('act_and_report: topic says what about a case the act was; give the case too')
   const id = randomBytes(5).toString('hex')
-  const fields = { ...(kase && { case: kase }), ...(topic && { topic }), did, ...(args.context?.trim() && { context: args.context.trim() }), ...(rule && { rule }), ...(breach && { breach }), ...(args.token?.trim() && { token: args.token.trim() }) }
+  const fields = { ...(kase && { case: kase }), ...(topic && { topic }), did, ...(args.context?.trim() && { context: args.context.trim() }), ...(rule && { rule }), ...(ruleLine && { ruleLine }), ...(breach && { breach }), ...(args.token?.trim() && { token: args.token.trim() }) }
   const text = decisionMessage(fields)
   const room = gateway.maxMessageLength - OUTCOME_ROOM
   if (text.length > room) throw new Error(`act_and_report: ${text.length} characters; one card holds ${room}. Shorten what you did or the context`)
@@ -161,11 +165,12 @@ export async function actAndReport(callerSessionId: string | undefined, args: { 
 export async function answerDecision(callerSessionId: string | undefined, args: { id: string; choice: string; message_id: string }, stateDir = STATE_DIR, now = Date.now()): Promise<string> {
   const caller = callerSessionId ? registry.get(callerSessionId) : undefined
   if (!caller) throw new Error('answer_decision: only a session with its own thread can use it')
-  const found = decisionOf(readLog(stateDir), args.id)
+  const log = readLog(stateDir)
+  const found = decisionOf(log, args.id)
   if (found?.event === 'acted' && found.thread === caller.threadId) throw new Error(`answer_decision: ${found.id} is an act you reported, not a question; the operator overrides it with its button`)
   const asked = found?.event === 'asked' ? found : undefined
   if (!asked || asked.thread !== caller.threadId) {
-    const open = openDecisions(stateDir, t => t === caller.threadId, now).map(a => `${a.id} "${a.question}" (${a.options.map((o, i) => `${LETTERS[i]}: ${o}`).join(', ')})`)
+    const open = openDecisions(log, t => t === caller.threadId, now).map(a => `${a.id} "${a.question}" (${a.options.map((o, i) => `${LETTERS[i]}: ${o}`).join(', ')})`)
     throw new Error(`answer_decision: no decision ${args.id} was asked in your thread. Open here: ${open.join('; ') || 'none'}`)
   }
   const valid: readonly string[] = [...LETTERS.slice(0, asked.options.length), NONE]
@@ -193,7 +198,7 @@ export async function answerDecision(callerSessionId: string | undefined, args: 
 /** The asking session's token, given back with every answer and close so it can re-check its case before acting. */
 const tokenNote = (a: Decision) => a.token ? ` (your token: ${a.token})` : ''
 
-/** Closes every decision past its `expiresAt` with no close yet: an `expired` line (never an answer, in no count), the card's buttons
+/** Closes every decision past its `expiresAt` with no close yet: an `expired` line (never an answer, in no rate), the card's buttons
  *  off, and the asking thread's session told, which then applies its own default. Hydra does nothing else. */
 export function expireDue(stateDir = STATE_DIR, now = Date.now()): Asked[] {
   const log = readLog(stateDir)
@@ -227,7 +232,7 @@ export function startDecisionExpiry(): () => void {
 const VOID_REASON_MAX = OUTCOME_ROOM - 150
 
 /** `void_decision`: the session in a decision's thread says the decision, or the operator's answer to it, no longer stands (its case
- *  moved on). Final: nothing after a void counts, and the decision is left out of every count. */
+ *  moved on). Final: nothing after a void counts, and the decision is left out of every rate. */
 export function voidDecision(callerSessionId: string | undefined, args: { id: string; why: string }, stateDir = STATE_DIR, now = Date.now()): string {
   const caller = callerSessionId ? registry.get(callerSessionId) : undefined
   if (!caller) throw new Error('void_decision: only a session with its own thread can use it')
@@ -237,7 +242,7 @@ export function voidDecision(callerSessionId: string | undefined, args: { id: st
   const log = readLog(stateDir)
   const found = decisionOf(log, args.id)
   if (!found || found.thread !== caller.threadId) throw new Error(`void_decision: no decision ${args.id} was asked in your thread`)
-  // The Override is the operator's veto on an act; a void would take it away and drop a likely miss from every count.
+  // The Override is the operator's veto on an act; a void would take it away and drop a likely miss from every rate.
   if (found.event === 'acted') throw new Error(`void_decision: ${found.id} is an act; it stands until the operator overrides it. If you reversed it yourself, say so in the thread`)
   const asked = found
   const current = closedLine(log, asked.id)
