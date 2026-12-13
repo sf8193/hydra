@@ -107,8 +107,6 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
   "g-owner": {
     "advertised": [
       "adopt_worktree",
-      "answer_decision",
-      "decision",
       "delete_message",
       "download_attachment",
       "edit_message",
@@ -132,8 +130,6 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
     ],
     "allowed": [
       "adopt_worktree",
-      "answer_decision",
-      "decision",
       "delete_message",
       "download_attachment",
       "edit_message",
@@ -159,8 +155,6 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
   "g-owner-spawn": {
     "advertised": [
       "adopt_worktree",
-      "answer_decision",
-      "decision",
       "delete_message",
       "download_attachment",
       "edit_message",
@@ -184,8 +178,6 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
     ],
     "allowed": [
       "adopt_worktree",
-      "answer_decision",
-      "decision",
       "delete_message",
       "download_attachment",
       "edit_message",
@@ -263,8 +255,6 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
   "unregistered-id": {
     "advertised": [
       "adopt_worktree",
-      "answer_decision",
-      "decision",
       "delete_message",
       "download_attachment",
       "edit_message",
@@ -288,8 +278,6 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
     ],
     "allowed": [
       "adopt_worktree",
-      "answer_decision",
-      "decision",
       "delete_message",
       "download_attachment",
       "edit_message",
