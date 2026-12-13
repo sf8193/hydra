@@ -9,7 +9,7 @@ import { BOT_NAMES } from '../../shared/bot-names.js'
 import { SESSION_NAMES } from '../../shared/session-catalog.js'
 import {
   envFile, expandHome, generatePairingCode, hydraToml,
-  initPlatform, ensureChannelsEnabled,
+  initPlatform, ensureChannelsEnabled, STARTER_RULES,
   type InitIO,
 } from '../init.js'
 import { discordInviteUrl, pairDiscordOperator, verifyDiscordToken, type PairingSocket } from '../init-discord.js'
@@ -307,7 +307,8 @@ describe('initPlatform end-to-end flow', () => {
       const dir = join(home, '.claude', 'channels', 'discord')
       expect(readFileSync(join(dir, '.env'), 'utf8')).toBe(`CHAT_PLATFORM=discord\nDISCORD_BOT_TOKEN=discord-tok\nSPAWN_CWD='${workdir}'\n`)
       expect(statSync(join(dir, '.env')).mode & 0o777).toBe(0o600)
-      expect(readFileSync(join(dir, 'hydra.toml'), 'utf8')).toBe('operator = "operator"\n\n[people.operator]\naddresses = ["discord:123456789012345678"]\n')
+      expect(readFileSync(join(dir, 'hydra.toml'), 'utf8')).toBe(`operator = "operator"\n\n[people.operator]\naddresses = ["discord:123456789012345678"]\n\n[operator_rules]\nfiles = [${JSON.stringify(join(workdir, 'RULES.md'))}]\n`)
+      expect(readFileSync(join(workdir, 'RULES.md'), 'utf8')).toBe(STARTER_RULES)
       expect(logs.join('\n')).toContain(discordInviteUrl('555666777'))
       expect(installed).toEqual([{ platform: 'discord', cwd: workdir }])
       expect(existsSync(join(dir, 'welcome-pending'))).toBe(false)
@@ -335,7 +336,7 @@ describe('initPlatform end-to-end flow', () => {
       expect(await initPlatform('slack', { configDir: customCfg }, io)).toBe(0)
       const dir = join(home, '.claude', 'channels', 'slack')
       expect(readFileSync(join(dir, '.env'), 'utf8')).toBe(`CHAT_PLATFORM=slack\nSLACK_BOT_TOKEN=xoxb-1\nSLACK_APP_TOKEN=xapp-1\nSPAWN_CWD='${workdir}'\nCLAUDE_CONFIG_DIR='${customCfg}'\n`)
-      expect(readFileSync(join(dir, 'hydra.toml'), 'utf8')).toBe('operator = "operator"\n\n[people.operator]\naddresses = ["slack:U0123456789"]\n')
+      expect(readFileSync(join(dir, 'hydra.toml'), 'utf8')).toBe(`operator = "operator"\n\n[people.operator]\naddresses = ["slack:U0123456789"]\n\n[operator_rules]\nfiles = [${JSON.stringify(join(workdir, 'RULES.md'))}]\n`)
       expect(logs.join('\n')).toContain('https://api.slack.com/apps?new_app=1&manifest_yaml=')
       expect(installed).toEqual([{ platform: 'slack', cwd: workdir, configDir: customCfg }])
       expect(askCalls.filter(c => c.secret).map(c => c.prompt).slice(1)).toEqual(['App-level token (xapp-…): ', 'Bot token (xoxb-…): '])
@@ -499,7 +500,7 @@ describe('initPlatform end-to-end flow', () => {
     await withTempHome(async (home, workdir) => {
       const settings = join(home, 'managed-settings.json')
       let envPresentAtSudo: boolean | undefined
-      const { io } = makeIO(home, 'slack', ['MyBot', '', 'xapp-1', 'xoxb-1', 'U0123456789', workdir, 'y'], {
+      const { io } = makeIO(home, 'slack', ['MyBot', '', 'xapp-1', 'xoxb-1', 'U0123456789', workdir, '', 'y'], {
         managedSettingsPath: settings,
         sudoWrite: () => { envPresentAtSudo = existsSync(join(home, '.claude', 'channels', 'slack', '.env')); return true },
         fetch: async url => url.endsWith('/auth.test')
@@ -577,6 +578,27 @@ describe('initPlatform end-to-end flow', () => {
       await ensureChannelsEnabled(bad.io)
       await ensureChannelsEnabled(makeIO(home, 'slack', []).io)
       expect(writes).toEqual([])
+    })
+  })
+
+  test('a rules file the operator names is listed as given and no starter is written; one that does not exist is refused before anything is written', async () => {
+    const okSlack: FetchLike = async url => url.endsWith('/auth.test')
+      ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme' }))
+      : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' }))
+    await withTempHome(async (home, workdir) => {
+      const mine = join(home, 'my-rules.md')
+      writeFileSync(mine, '- **Mine.**\n')
+      const { io } = makeIO(home, 'slack', ['MyBot', '', 'xapp-1', 'xoxb-1', 'U0123456789', workdir, mine], { fetch: okSlack })
+      expect(await initPlatform('slack', {}, io)).toBe(0)
+      const dir = join(home, '.claude', 'channels', 'slack')
+      expect(readFileSync(join(dir, 'hydra.toml'), 'utf8')).toContain(`[operator_rules]\nfiles = [${JSON.stringify(mine)}]`)
+      expect(() => statSync(join(workdir, 'RULES.md'))).toThrow()
+    })
+    await withTempHome(async (home, workdir) => {
+      const { io, errors } = makeIO(home, 'slack', ['MyBot', '', 'xapp-1', 'xoxb-1', 'U0123456789', workdir, join(home, 'missing.md')], { fetch: okSlack })
+      expect(await initPlatform('slack', {}, io)).toBe(1)
+      expect(errors.join('\n')).toContain('rules file does not exist')
+      expect(() => statSync(join(home, '.claude', 'channels', 'slack', 'hydra.toml'))).toThrow()
     })
   })
 
@@ -674,6 +696,7 @@ describe('initPlatform end-to-end flow', () => {
           if (step === 1) return 'tok-1'
           if (step === 2) return ''
           if (step === 3) return '123456789012345678'
+          if (step === 5) return ''
           // Race: hydra.toml appears right before final write
           mkdirSync(dir, { recursive: true })
           writeFileSync(join(dir, 'hydra.toml'), 'raced\n')
@@ -685,6 +708,7 @@ describe('initPlatform end-to-end flow', () => {
       expect(errors.join('\n')).toContain('rolled back')
       expect(readFileSync(join(dir, 'hydra.toml'), 'utf8')).toBe('raced\n')
       expect(() => statSync(join(dir, '.env'))).toThrow()
+      expect(() => statSync(join(workdir, 'RULES.md'))).toThrow()
     })
   })
 

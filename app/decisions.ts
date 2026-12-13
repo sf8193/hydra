@@ -1,0 +1,130 @@
+// `decision`: a session asks the operator to choose, as fields instead of prose. Hydra posts it in the session's own thread with one
+// button per option, then records it in decisions.jsonl; an operator's click records the answer and tells the session. The log is the
+// one owner of whether a decision is closed, and it survives a daemon restart.
+// The thread's session records a typed answer (`answer_decision`) by the operator's message id; hydra reads that message itself.
+import { randomBytes } from 'crypto'
+import { STATE_DIR, gateway } from '../infra/config.js'
+import { safeSend } from '../infra/util.js'
+import { operatorIds } from '../sessions/access.js'
+import { registry } from '../sessions/registry.js'
+import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
+import { toThread } from './targets.js'
+import { on } from '../infra/event-bus.js'
+import { LETTERS, NONE, appendLog as append, closedLine, isAnswer, readLog, type Asked, type Entry, type Letter } from '../infra/decision-log.js'
+
+const CLICK_RE = /^decision:([0-9a-f]{10}):([a-d])$/
+
+export function decisionMessage(a: Pick<Asked, 'id' | 'question' | 'context' | 'options' | 'pick'>): string {
+  return [
+    `🧭 **Decision** \`${a.id}\`: ${a.question}`,
+    ...(a.context ? [a.context] : []),
+    ...a.options.map((o, i) => `(${LETTERS[i]}) ${o}`),
+    `[my pick: ${a.pick}]`,
+  ].join('\n')
+}
+
+/** Posts the decision in the caller's own thread, then records it. Returns the tool's answer text; throws what the session got wrong. */
+export async function askDecision(callerSessionId: string | undefined, args: { question: string; options: string[]; pick: string; rule?: string; context?: string }, stateDir = STATE_DIR, now = Date.now()): Promise<string> {
+  const caller = callerSessionId ? registry.get(callerSessionId) : undefined
+  if (!caller) throw new Error('decision: only a session with its own thread can ask one')
+  const options = args.options.map(o => o.trim()).filter(Boolean)
+  if (options.length < 2 || options.length > LETTERS.length) throw new Error(`decision: give 2 to ${LETTERS.length} options; got ${options.length}`)
+  const valid: readonly string[] = LETTERS.slice(0, options.length)
+  const pick = args.pick.trim().toLowerCase()
+  if (!valid.includes(pick)) throw new Error(`decision: pick is one of ${valid.join(', ')}`)
+  const id = randomBytes(5).toString('hex')
+  const fields = { question: args.question.trim(), ...(args.context?.trim() && { context: args.context.trim() }), options }
+  const text = decisionMessage({ id, ...fields, pick: pick as Letter })
+  const buttons: ButtonDef[] = options.map((_, i) => ({ id: `decision:${id}:${LETTERS[i]}`, label: `(${LETTERS[i]})`, style: LETTERS[i] === pick ? 'success' : 'secondary' }))
+  // One message, never chunked, so the buttons sit under the question; formatting can grow it past the length checked here.
+  if (text.length > gateway.maxMessageLength) throw new Error(`decision: ${text.length} characters; one message holds ${gateway.maxMessageLength}. Shorten the question, context or options`)
+  const [sent] = await safeSend(caller.threadId, text, { buttons, oneMessage: true })
+  if (!sent) throw new Error('decision: the message could not be posted as one message (too long once formatted, or the post failed); nothing is open')
+  // A crash between the post and this line leaves buttons that refuse ("no record"): accepted.
+  append(stateDir, { event: 'asked', id, session: caller.tmuxName, thread: caller.threadId, messageId: sent, ...fields, pick: pick as Letter, ...(args.rule?.trim() && { rule: args.rule.trim() }), at: new Date(now).toISOString() })
+  return `decision ${id} posted; the operator's click comes back to you as a message`
+}
+
+/** `answer_decision`: the thread's session records the operator's typed reply to a decision asked in its thread (a successor may record
+ *  one its predecessor asked). Hydra reads the message by id from the thread and stores the platform's text, never the session's. */
+export async function answerDecision(callerSessionId: string | undefined, args: { id: string; choice: string; message_id: string }, stateDir = STATE_DIR, now = Date.now()): Promise<string> {
+  const caller = callerSessionId ? registry.get(callerSessionId) : undefined
+  if (!caller) throw new Error('answer_decision: only a session with its own thread can use it')
+  const asked = readLog(stateDir).find((e): e is Asked => e.event === 'asked' && e.id === args.id)
+  if (!asked || asked.thread !== caller.threadId) throw new Error(`answer_decision: no decision ${args.id} was asked in your thread`)
+  const valid: readonly string[] = [...LETTERS.slice(0, asked.options.length), NONE]
+  const choice = args.choice.trim().toLowerCase()
+  if (!valid.includes(choice)) throw new Error(`answer_decision: choice is one of ${valid.join(', ')}`)
+  const m = await gateway.fetchMessageById(asked.thread, args.message_id)
+  if (!m) throw new Error(`answer_decision: no message ${args.message_id} in your thread`)
+  if (!operatorIds().includes(m.authorId)) throw new Error(`answer_decision: message ${args.message_id} is not the operator's`)
+  if (m.createdAt.getTime() < Date.parse(asked.at)) throw new Error(`answer_decision: message ${args.message_id} was sent before decision ${asked.id} was asked`)
+  const evidence = { operatorMessageId: m.id, text: m.content, at: m.createdAt.toISOString() }
+  // Read again after the fetch: a tap or another answer may have landed meanwhile. Nothing awaits between this read and the append.
+  const current = closedLine(readLog(stateDir), asked.id)
+  const answered = isAnswer(current) ? current : undefined
+  if (answered && answered.evidence.at >= evidence.at) throw new Error(`answer_decision: decision ${asked.id} already has an answer the operator gave at or after this message (${answered.how}, ${answered.evidence.at})`)
+  append(stateDir, { event: 'closed', id: asked.id, how: 'typed', choice: choice as Letter | typeof NONE, by: m.authorId, evidence, at: new Date(now).toISOString() })
+  return `decision ${asked.id} ${answered ? 'changed' : 'recorded'}: ${choice}`
+}
+
+/** A deliberate kill: the thread's decisions stopped being open when it lost its session (openDecisions); this records why, for the
+ *  log, and takes the buttons off each card. A handoff, fork, respawn or crash keeps the thread's session, so its decisions stay open. */
+export function withdrawThread(threadId: string, stateDir = STATE_DIR, now = Date.now()): void {
+  const log = readLog(stateDir)
+  const at = new Date(now).toISOString()
+  for (const a of log) {
+    if (a.event !== 'asked' || a.thread !== threadId || closedLine(log, a.id)) continue
+    append(stateDir, { event: 'closed', id: a.id, how: 'withdrawn', by: 'hydra', evidence: { text: 'the session in its thread was killed', at }, at })
+    gateway.edit(a.thread, a.messageId, `${decisionMessage(a)}\nWithdrawn: the session in this thread was killed.`, { clearButtons: true })
+      .catch(e => process.stderr.write(`daemon: decision ${a.id}: card not updated on withdrawal: ${(e as Error).message}\n`))
+  }
+}
+
+export function bindDecisionWithdrawals(): () => void {
+  return on('session:death', ({ threadId, deliberate }) => { if (deliberate) withdrawThread(threadId) }, 'decisions: withdraw the open decisions of a thread whose session was killed on purpose')
+}
+
+export type DecisionClick =
+  | { kind: 'not-ours' }
+  | { kind: 'refuse'; text: string }
+  | { kind: 'answer'; asked: Asked; choice: Letter }
+
+/** What a click means, from the log alone: only the operator answers, and only an open decision. */
+export function decideDecisionClick(customId: string, userId: string, operators: string[], log: Entry[], edited: boolean | undefined, hasSession: (thread: string) => boolean): DecisionClick {
+  const m = CLICK_RE.exec(customId)
+  if (!m) return { kind: 'not-ours' }
+  if (!operators.includes(userId)) return { kind: 'refuse', text: "Only hydra.toml's operator answers a decision." }
+  const asked = log.find((e): e is Asked => e.event === 'asked' && e.id === m[1])
+  if (!asked) return { kind: 'refuse', text: 'hydra has no record of this decision.' }
+  // An answer outranks a withdrawal, by tap as by typed reply: a card whose withdrawal edit failed, in a thread with a session again,
+  // still takes a tap (one whose edit landed is refused below as edited).
+  const closed = closedLine(log, m[1])
+  if (closed && closed.how !== 'withdrawn') return { kind: 'refuse', text: 'This decision is already answered. To change it, say so in the thread.' }
+  if (!hasSession(asked.thread)) return { kind: 'refuse', text: 'No session is in this thread to act on your answer. Nothing was recorded.' }
+  if (edited !== false) return { kind: 'refuse', text: edited ? 'This card was edited after hydra posted it, so it may not show what you would be choosing. Nothing was recorded; ask the session to post it again.' : "hydra can't tell whether this card was edited after it was posted. Nothing was recorded; ask the session to post it again." }
+  return { kind: 'answer', asked, choice: m[2] as Letter }
+}
+
+export async function decisionClick(click: ButtonClick, stateDir = STATE_DIR, now = Date.now()): Promise<void> {
+  try {
+    if (!CLICK_RE.test(click.customId)) return
+    // hydra edits a card only to close it, so one edited before the tap may not show what the operator is choosing (the asking session
+    // can edit its own messages). Asked before the log is read: nothing may await between that read and the append.
+    const edited = await (click.edited?.() ?? Promise.resolve(undefined)).catch(() => undefined)
+    const d = decideDecisionClick(click.customId, click.userId, operatorIds(), readLog(stateDir), edited, t => registry.getByThread(t) !== undefined)
+    if (d.kind === 'not-ours') return
+    if (d.kind === 'refuse') return await click.respond(d.text)
+    // Recorded before any await, so a second click reads it as answered.
+    const option = d.asked.options[LETTERS.indexOf(d.choice)]
+    const at = new Date(now).toISOString()
+    append(stateDir, { event: 'closed', id: d.asked.id, how: 'tap', choice: d.choice, by: click.userId, evidence: { clickerId: click.userId, text: option, at }, at })
+    // The card first: the platform gives a click's update a few seconds, and telling the session can take longer.
+    await click.clearButtons(`${click.messageContent}\n✅ <@${click.userId}> picked (${d.choice})`)
+      .catch(e => process.stderr.write(`daemon: decision ${d.asked.id}: card not updated: ${(e as Error).message}\n`))
+    const r = await toThread(d.asked.thread, `The operator picked (${d.choice}) on decision ${d.asked.id} ("${d.asked.question}"): ${option}`, { initiator: 'decision', source: 'decision', queue: true }, false)
+    if (!r.ok) await safeSend(d.asked.thread, `⚠️ ${d.asked.session} could not be told the answer to decision ${d.asked.id}: ${r.reason}`)
+  } catch (e) {
+    process.stderr.write(`daemon: decision click ${click.customId}: ${(e as Error).message}\n`)
+  }
+}
