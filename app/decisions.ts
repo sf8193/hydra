@@ -1,7 +1,7 @@
 // `decision`: a session asks the operator to choose, as fields instead of prose. Hydra posts it in the session's own thread with one
 // button per option, then records it in decisions.jsonl; an operator's click records the answer and tells the session. The log is the
 // one owner of whether a decision is closed, and it survives a daemon restart.
-// A typed answer in the thread ("1a") does not close it; only a click does.
+// The thread's session records a typed answer (`answer_decision`) by the operator's message id; hydra reads that message itself.
 import { randomBytes } from 'crypto'
 import { STATE_DIR, gateway } from '../infra/config.js'
 import { safeSend } from '../infra/util.js'
@@ -9,7 +9,7 @@ import { operatorIds } from '../sessions/access.js'
 import { registry } from '../sessions/registry.js'
 import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
 import { toThread } from './targets.js'
-import { LETTERS, appendLog as append, closedLine, readLog, type Asked, type Entry, type Letter } from '../infra/decision-log.js'
+import { LETTERS, NONE, appendLog as append, closedLine, readLog, type Asked, type Entry, type Letter } from '../infra/decision-log.js'
 
 const CLICK_RE = /^decision:([0-9a-f]{10}):([a-d])$/
 
@@ -44,6 +44,28 @@ export async function askDecision(callerSessionId: string | undefined, args: { q
   return `decision ${id} posted; the operator's click comes back to you as a message`
 }
 
+/** `answer_decision`: the thread's session records the operator's typed reply to a decision asked in its thread (a successor may record
+ *  one its predecessor asked). Hydra reads the message by id from the thread and stores the platform's text, never the session's. */
+export async function answerDecision(callerSessionId: string | undefined, args: { id: string; choice: string; message_id: string }, stateDir = STATE_DIR, now = Date.now()): Promise<string> {
+  const caller = callerSessionId ? registry.get(callerSessionId) : undefined
+  if (!caller) throw new Error('answer_decision: only a session with its own thread can use it')
+  const asked = readLog(stateDir).find((e): e is Asked => e.event === 'asked' && e.id === args.id)
+  if (!asked || asked.thread !== caller.threadId) throw new Error(`answer_decision: no decision ${args.id} was asked in your thread`)
+  const valid: readonly string[] = [...LETTERS.slice(0, asked.options.length), NONE]
+  const choice = args.choice.trim().toLowerCase()
+  if (!valid.includes(choice)) throw new Error(`answer_decision: choice is one of ${valid.join(', ')}`)
+  const m = await gateway.fetchMessageById(asked.thread, args.message_id)
+  if (!m) throw new Error(`answer_decision: no message ${args.message_id} in your thread`)
+  if (!operatorIds().includes(m.authorId)) throw new Error(`answer_decision: message ${args.message_id} is not the operator's`)
+  if (m.createdAt.getTime() < Date.parse(asked.at)) throw new Error(`answer_decision: message ${args.message_id} was sent before decision ${asked.id} was asked`)
+  const evidence = { operatorMessageId: m.id, text: m.content, at: m.createdAt.toISOString() }
+  // Read again after the fetch: a tap or another answer may have landed meanwhile. Nothing awaits between this read and the append.
+  const current = closedLine(readLog(stateDir), asked.id)
+  if (current && current.evidence.at >= evidence.at) throw new Error(`answer_decision: decision ${asked.id} already has an answer the operator gave at or after this message (${current.how}, ${current.evidence.at})`)
+  append(stateDir, { event: 'closed', id: asked.id, how: 'typed', choice: choice as Letter | typeof NONE, by: m.authorId, evidence, at: new Date(now).toISOString() })
+  return `decision ${asked.id} ${current ? 'changed' : 'recorded'}: ${choice}`
+}
+
 export type DecisionClick =
   | { kind: 'not-ours' }
   | { kind: 'refuse'; text: string }
@@ -56,7 +78,7 @@ export function decideDecisionClick(customId: string, userId: string, operators:
   if (!operators.includes(userId)) return { kind: 'refuse', text: "Only hydra.toml's operator answers a decision." }
   const asked = log.find((e): e is Asked => e.event === 'asked' && e.id === m[1])
   if (!asked) return { kind: 'refuse', text: 'hydra has no record of this decision.' }
-  if (closedLine(log, m[1])) return { kind: 'refuse', text: 'This decision is already answered.' }
+  if (closedLine(log, m[1])) return { kind: 'refuse', text: 'This decision is already answered. To change it, say so in the thread.' }
   if (edited !== false) return { kind: 'refuse', text: edited ? 'This card was edited after hydra posted it, so it may not show what you would be choosing. Nothing was recorded; ask the session to post it again.' : "hydra can't tell whether this card was edited after it was posted. Nothing was recorded; ask the session to post it again." }
   return { kind: 'answer', asked, choice: m[2] as Letter }
 }
