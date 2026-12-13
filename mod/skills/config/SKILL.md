@@ -100,6 +100,6 @@ message = "Read <path> and follow it. Post [done] when finished."
 | Pause a schedule | Schedules: `paused = true`. Rules and specialists have no pause: remove the table | |
 | Run a command on a clock | `[schedules.<id>]` | See the keys above. |
 
-**Confirm it is heard:** post once, then read the daemon log (the file named by `HYDRA_LOG` in the daemon's environment). A message from an undeclared app that tags the bot is logged as "dropped a message that tags this bot, from another app" on the gateway (only in a channel it is admitted to), and as "it is from another app that hydra.toml does not declare" on the connector (recipe 3). `hydra route` needs a connector app declared, so on a gateway-only setup it only says `no app "default"`.
+**Confirm it is heard:** post once, then read the daemon log (the file named by `HYDRA_LOG` in the daemon's environment). A message from an undeclared app that tags the bot is logged as "dropped a message that tags this bot, from another app" on the gateway (only in a DM or an admitted channel), and as "it is from another app that hydra.toml does not declare" on the connector (the one-session-per-post recipe). `hydra route` needs a connector app declared, so on a gateway-only setup it only says `no app "default"`.
 
 **CLI not on the PATH:** run `bun <hydra checkout>/cli/hydra.ts --state-dir <state dir> <command>`.
