@@ -2,7 +2,7 @@ stateDiagram-v2
   [*] --> asked: decision (the card posted, with its message id)
   asked --> answered: operator taps, or answer_decision with the operator's message id
   answered --> answered: a later operator message changes it (newest evidence counts)
-  asked --> withdrawn: the thread's session killed on purpose
+  asked --> withdrawn: the thread's session killed on purpose (by a session only with drop_decisions. The thread and the killer are told which, and the parent channel if the thread is deleted)
   withdrawn --> answered: an answer the operator gave (before or after the kill)
   asked --> expired: expiresAt reached unanswered (not open from then, before the sweep writes it. Hydra tells the asker)
   hidden --> expired: expiresAt passes (written, no one to tell)

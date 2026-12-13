@@ -94,6 +94,13 @@ export function splitOwnFromHistory(allIds: readonly string[], ownId: string | u
 /** Deferred tmux kill delay after killSession. Test seam. */
 export const killTiming = { deferredKillMs: 3_000 }
 
+/** Whether a kill of `info` with these options ends it on purpose (`session:death`'s `deliberate`): not a handoff, respawn or revive
+ *  (they keep the record or its watches), not a guest (it speaks for no thread), not a record a successor replaced. The one test, so
+ *  what a kill will withdraw can be known before it runs. */
+export function deliberateEnd(info: SessionInfo, opts?: { keepRecord?: boolean; keepWatches?: boolean }): boolean {
+  return !opts?.keepRecord && !opts?.keepWatches && !nameHeldByAnother(info) && info.sessionType !== 'thread_guest'
+}
+
 export async function killSession(info: SessionInfo, reason: string, opts?: { skipWorktreeDestroy?: boolean; keepMade?: boolean; keepScratch?: boolean; keepRecord?: boolean; keepWatches?: boolean; ended?: SessionEnd }): Promise<void> {
   if (killsInProgress.has(info.sessionId)) return
   killsInProgress.add(info.sessionId)
@@ -102,7 +109,7 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
   const replaced = nameHeldByAnother(info)
   // A watch delivers to the thread, not this session. A deliberate end ends it first, before any await, so no poll
   // in flight can revive the thread; a guest, or a record a successor replaced, speaks for no thread's watches.
-  const deliberate = !opts?.keepRecord && !opts?.keepWatches && !replaced && info.sessionType !== 'thread_guest'
+  const deliberate = deliberateEnd(info, opts)
   if (deliberate) {
     const removedWatches = unwatchBySession(info)
     if (removedWatches > 0) process.stderr.write(`daemon: removed ${removedWatches} PR watch(es) for session ${info.sessionId}\n`)

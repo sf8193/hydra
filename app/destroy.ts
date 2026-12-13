@@ -91,7 +91,7 @@ export async function destroyThread(threadId: string, by: string, onProceed?: ()
   threadRegistry.delete(threadId)
   // What hangs on the thread goes with it, whether or not a session was in it: its PR watches and its bound conversations.
   unwatchThread(threadId)
-  emit('thread:destroyed', { threadId })
+  emit('thread:destroyed', { threadId, ...(parentChannelId && { parentChannelId }) })
 
   if (opts?.keepAnchor) {
     process.stderr.write(`daemon: destroy: kept the anchor message (hydra did not make this thread)\n`)

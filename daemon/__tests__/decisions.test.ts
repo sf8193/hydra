@@ -608,3 +608,17 @@ test('the misses script names an act with no rule as on no rule', () => {
   const out = Bun.spawnSync([process.execPath, join(import.meta.dir, '../../scripts/decision-misses.ts'), dir]).stdout.toString()
   expect(out).toBe(`act a000000001 (${asked.at}, sloth): Refunded $20\n  on no rule; outside it: it cites none of the operator's rules\n`)
 })
+
+test('a withdrawal returns what it withdrew and names it in the thread; with nothing to withdraw it posts nothing', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  const act = { event: 'acted', id: 'aaaaaaaaaa', session: 'sloth', thread: 't1', messageId: 'card-1', did: 'Refunded $20', rule: 'r', at: asked.at }
+  writeFileSync(join(dir, DECISIONS_LOG), [asked, act].map(e => '\n' + JSON.stringify(e)).join(''))
+  const posted: string[] = []
+  ;(gateway as any).isThreadId = () => true
+  ;(gateway as any).edit = async (_c: string, id: string) => id
+  ;(gateway as any).send = async (c: string, t: string) => { posted.push(`${c}: ${t}`); return { id: 'n', channelId: c } }
+  expect(withdrawThread('t1', dir, NOW).map(d => d.id)).toEqual([asked.id, act.id])
+  expect(withdrawThread('t1', dir, NOW)).toEqual([])
+  await new Promise(r => setTimeout(r, 5))
+  expect(posted).toEqual(['t1: Withdrawn with the kill: decision 0123456789 "Start where?"; act aaaaaaaaaa "Refunded $20".'])
+})

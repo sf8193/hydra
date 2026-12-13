@@ -75,7 +75,7 @@ Session management:
   hydra list [--ended [--within <days>]]  List active sessions; --ended adds the sessions that ended (the latest of each thread nobody is in now,
                                        newest first, within 14 days or --within 1-90 days, at most 50: name, thread id, description, when)
   hydra status <name>                  Session details
-  hydra kill <name|thread id> [--destroy]  Kill a session; --destroy (or +d) then deletes its Discord thread, permanently; with [threads] allow_destroy it also deletes the thread of a session that has ended
+  hydra kill <name|thread id> [--destroy] [--drop-decisions]  Kill a session; --destroy (or +d) then deletes its Discord thread, permanently; with [threads] allow_destroy it also deletes the thread of a session that has ended. Run from a session, it may kill only what kill_session would let it, and waits while the thread has decisions waiting on the operator, unless --drop-decisions
   hydra worktrees                      Each session's worktrees (its own, and ones it made with git worktree add) and whether a kill would remove it: safe, or why it is kept
   hydra peek [name]                    Read-only view of live sessions
   hydra attach <name>                  Attach to a running session's tmux surface
@@ -543,13 +543,14 @@ async function main(): Promise<void> {
     case 'kill': {
       const rest = filtered.slice(1)
       const destroy = rest.some(a => a === '--destroy' || a === '+d' || a === '+destroy')
-      const name = rest.find(a => a !== '--destroy' && a !== '+d' && a !== '+destroy')
+      const dropDecisions = rest.includes('--drop-decisions')
+      const name = rest.find(a => a !== '--destroy' && a !== '+d' && a !== '+destroy' && a !== '--drop-decisions')
       if (!name) {
         console.error('error: session name required')
         process.exit(1)
       }
       const response = await sendRequest(socketPath(), {
-        type: 'cli', command: 'kill', id: randomUUID(), params: { name, ...(destroy && { destroy }) },
+        type: 'cli', command: 'kill', id: randomUUID(), params: { name, ...(destroy && { destroy }), ...(dropDecisions && { dropDecisions }) },
       })
       printResponse(response, json)
       break
