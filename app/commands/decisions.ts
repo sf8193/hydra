@@ -3,9 +3,10 @@ import { STATE_DIR, gateway } from '../../infra/config.js'
 import { formatDuration, safeSend } from '../../infra/util.js'
 import { openDecisions, pickHits } from '../../infra/decision-log.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
+import { registry } from '../../sessions/registry.js'
 
 export async function handleDecisionsIntercept(msg: InboundMessage, now = Date.now()): Promise<void> {
-  const open = openDecisions(STATE_DIR)
+  const open = openDecisions(STATE_DIR, t => registry.getByThread(t) !== undefined)
   const rates = Object.entries(pickHits(STATE_DIR)).map(([how, { hits, answered }]) => `${hits} of ${answered} by ${how} (${Math.round(100 * hits / answered)}%)`)
   const footer = rates.length ? `\n_Sessions guessed your pick in ${rates.join(', ')}._` : ''
   if (!open.length) return void await safeSend(msg.channelId, `No decisions waiting on you.${footer}`, { replyTo: msg.id })
