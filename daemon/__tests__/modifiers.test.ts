@@ -44,6 +44,7 @@ describe('flag modifiers', () => {
       [['no-lenses', 'nl'], 'noAutoLenses'],
       [['no-ponytail', 'np'], 'noPonytail'],
       [['owner-prompted', 'op'], 'ownerPrompted'],
+      [['owner-prompted!', 'op!'], 'ownerPrompted'],
     ] as const) {
       for (const name of names) {
         const mod = resolveModifier(name)
@@ -56,7 +57,15 @@ describe('flag modifiers', () => {
 
   test('flag names reach listModifierKeys — that is what the router regex is built from', () => {
     const keys = listModifierKeys()
-    for (const key of ['subagent', 'sa', 'no-fallback', 'nf', 'no-lenses', 'nl', 'no-ponytail', 'np', 'owner-prompted', 'op']) expect(keys).toContain(key)
+    for (const key of ['subagent', 'sa', 'no-fallback', 'nf', 'no-lenses', 'nl', 'no-ponytail', 'np', 'owner-prompted', 'op', 'owner-prompted!', 'op!']) expect(keys).toContain(key)
+  })
+
+  test('`+op` sets ownerPrompted to true and `+op!` sets the same param to approved; given together the bang wins, in either order', () => {
+    const params = (names: string[]) => partitionFlagModifiers(resolveModifiers(names).resolved).params
+    expect(params(['op'])).toEqual({ ownerPrompted: true })
+    expect(params(['op!'])).toEqual({ ownerPrompted: 'approved' })
+    expect(params(['op', 'op!'])).toEqual({ ownerPrompted: 'approved' })
+    expect(params(['op!', 'owner-prompted'])).toEqual({ ownerPrompted: 'approved' })
   })
 
   test('partitionFlagModifiers turns flags into params and leaves lens modifiers alone', () => {
@@ -107,7 +116,7 @@ describe('flag modifier registration discipline', () => {
 
   test('every registered flag, each once, says what it means', () => {
     const flags = listFlagModifiers()
-    expect(flags.map(f => f.name)).toEqual(['subagent', 'no-fallback', 'no-lenses', 'no-ponytail', 'owner-prompted'])
+    expect(flags.map(f => f.name)).toEqual(['subagent', 'no-fallback', 'no-lenses', 'no-ponytail', 'owner-prompted', 'owner-prompted!'])
     for (const f of flags) expect(f.means.length).toBeGreaterThan(0)
   })
 

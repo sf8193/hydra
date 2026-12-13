@@ -30,6 +30,11 @@ type PhaseDef = {
   on: PhaseTransitions
   advanceEvent?: string
   finalAdvanceEvent?: string
+  /**
+   * A run whose `param` is `value` advances this phase with `event` instead of `advanceEvent`:
+   * a different way out, chosen by what the run was started with. The event must be one of `on`.
+   */
+  advanceEventWhen?: { param: string; value: unknown; event: string }
   /** Cancellation reason used when this phase's timeout transition fires. */
   timeoutReason?: string
   capabilities?: readonly Capability[]
@@ -126,7 +131,7 @@ export type ProtocolSpec<
   roundPhase?: keyof Phases & string
   /**
    * Optional openings before initialPhase, each switched on by a run param set
-   * to `true` and naming the prelude phase the run starts in:
+   * (to `true`, or to a word the protocol reads) and naming the prelude phase the run starts in:
    * `{ ownerPrompted: 'owner_prompts' }`. While the run is in prelude phases
    * only the owner exists; when it reaches initialPhase the other roles are
    * spawned (or the direct fallback entered), with the owner's last prelude
@@ -411,6 +416,9 @@ export function protocol<
     if (!preludePhases.has(phaseName)) throw new Error(`protocol "${name}": prelude "${param}" names "${phaseName}", which is not a phase marked prelude`)
   }
   for (const [phaseName, def] of Object.entries(allPhases)) {
+    const when = def.advanceEventWhen
+    if (when && !def.advanceEvent) throw new Error(`protocol "${name}": phase "${phaseName}" has advanceEventWhen but no advanceEvent`)
+    if (when && !(when.event in def.on)) throw new Error(`protocol "${name}": phase "${phaseName}" advanceEventWhen event "${when.event}" is not one of its transitions`)
     if (def.attachment !== undefined && !/^[\w-]+(\.[\w-]+)+$/.test(def.attachment)) throw new Error(`protocol "${name}": phase "${phaseName}" attachment "${def.attachment}" is not a plain file name`)
     if (!def.awaitsOperator) continue
     const events = Object.keys(def.on).sort()
@@ -478,7 +486,7 @@ export function protocol<
     initialPhase,
     roundPhase,
     preludes: Object.freeze(preludes),
-    preludeFor: (params) => Object.entries(preludes).find(([param]) => params[param] === true)?.[1],
+    preludeFor: (params) => Object.entries(preludes).find(([param]) => !!params[param])?.[1],
     isPrelude: (phase) => preludePhases.has(phase),
     cleanupPhase: spec.cleanupPhase as string | undefined,
     isClosing: (phase) => closingPhases.has(phase),

@@ -85,6 +85,21 @@ describe('review_session', () => {
     }
   })
 
+  // Guards: `op!` reaches the run as the one param `+op` sets, with the value the protocol reads; `op` is still true.
+  test('`op!` starts the run approved in advance; `op` starts it checked', async () => {
+    session('rv-b-parent', 'rv-b-parent')
+    session('rv-b-kid', 'rv-b-kid', 'rv-b-parent')
+    try {
+      for (const [mod, want] of [['op!', 'approved'], ['op', true]] as const) {
+        started.length = 0
+        await executeTool('review_session', { name: 'rv-b-kid', modifiers: [mod] }, 'rv-b-parent')
+        expect(started[0][3].ownerPrompted).toBe(want)
+      }
+    } finally {
+      registry.delete('rv-b-parent'); registry.delete('rv-b-kid')
+    }
+  })
+
   // Guards: the starter is recorded when review_session starts the run (and only then): it is the one session that may answer the prelude.
   test('the run records the calling session as its starter; the operator\'s `review` records none', async () => {
     session('rv-s-parent', 'rv-s-parent')

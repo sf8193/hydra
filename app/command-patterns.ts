@@ -63,7 +63,7 @@ export const KILL_REVIEW_RE = /^(?:kill review|kill review_v2)\s*$/i
  */
 export function isProtocolProse(content: string): boolean {
   return /^\/?(?:review|build|delegate|spike)/i.test(content)
-    && !/^\/?(?:review|build|delegate!?|spike)(?:_v2)?(?:\s+(?:\d+|\+[\w-]+|[^\s:+]+(?=:)))*\s*(?::|$)/i.test(content)
+    && !/^\/?(?:review|build|delegate!?|spike)(?:_v2)?(?:\s+(?:\d+|\+[\w-]+!?|[^\s:+]+(?=:)))*\s*(?::|$)/i.test(content)
 }
 export const USAGE_RE = /^(?:\/usage|usage)\s*$/i
 export const FORK_RE = /^(?:fork|\/fork)(?::\s*([\s\S]+))?$/i
@@ -85,11 +85,11 @@ export function misplacedModelHint(command: 'review' | 'build', topic: string, i
   }
   // A model one slip off (`neom`) is no alias, so the line would run the default model with the word in the topic and say nothing. Only where a
   // model name would stand: a count, a spaced dash or a `+modifier` follows it. Prose that opens with such a word (`tera of data…`) goes on.
-  const slip = topic.match(/^([a-z][a-z-]*)[ \t]+((?:\d+|[-\u2013\u2014]|\+[\w-]+)(?=\s|$)[\s\S]*)$/i)
+  const slip = topic.match(/^([a-z][a-z-]*)[ \t]+((?:\d+|[-\u2013\u2014]|\+[\w-]+!?)(?=\s|$)[\s\S]*)$/i)
   if (slip && !isSessionName(slip[1].toLowerCase())) {
     const alias = nearAlias(slip[1])
     // The dash that stood where the model's colon belongs goes, after any `+modifiers`: `neom +op - x` → `neon: +op x`.
-    const rest = slip[2].replace(/^((?:\+[\w-]+\s+)*)[-\u2013\u2014]\s+/, '$1')
+    const rest = slip[2].replace(/^((?:\+[\w-]+!?\s+)*)[-\u2013\u2014]\s+/, '$1')
     if (alias) return `_Did you mean \`${command} ${alias}: ${rest}\`? Nothing started. To ${command} it as typed, put another word before \`${slip[1]}\`._`
   }
   return undefined

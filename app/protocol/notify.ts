@@ -55,7 +55,7 @@ export function runHeader(proto: Pick<Protocol, 'emoji' | 'display' | 'spawnedLa
     : `${proto.emoji} **${proto.display}** · up to ${rounds} round${rounds === 1 ? '' : 's'}${spawned ? ` · ${spawned}` : ''}`
   const plus = (name: string, means?: string) => `- \`+${name}\`${means ? `: ${means}` : ''}`
   const bullets = [
-    ...listFlagModifiers().filter(f => params[f.param] === true).map(f => plus(f.name, f.means)),
+    ...listFlagModifiers().filter(f => params[f.param] === (f.value ?? true)).map(f => plus(f.name, f.means)),
     ...((params.modifiers as Modifier[] | undefined) ?? []).map(m => plus(m.name, m.type === 'template' ? undefined : m.means)),
   ]
   const topic = typeof params.topic === 'string' ? params.topic.replace(/\s+/g, ' ').trim() : ''

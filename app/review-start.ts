@@ -1,6 +1,6 @@
 import { registry } from '../sessions/registry.js'
 import { isThreadOccupied } from '../sessions/protocol-registry.js'
-import { resolveModifiers, partitionFlagModifiers, listLensNames } from '../protocols/modifiers.js'
+import { resolveModifiers, partitionFlagModifiers, listLensNames, isApprovedInAdvance, type FlagValue } from '../protocols/modifiers.js'
 import { DEFAULT_REVIEW_ROUNDS, normalizeReviewRounds, resolveAnyEngineAlias, unknownModelMessage } from '../shared/constants.js'
 import type { ToolArgsMap } from '../shared/tool-args.js'
 import type { ProviderId } from '../engines/engine-adapter.js'
@@ -29,7 +29,7 @@ export async function startReview(sessionId: string, req: ReviewRequest): Promis
   let resolvedMods: ReturnType<typeof resolveModifiers>['resolved'] | undefined
   // Flags (`+subagent`, `+no-fallback`) become run params rather than modifiers:
   // they steer the run, they don't add a lens. See partitionFlagModifiers.
-  let flagParams: Record<string, true> = {}
+  let flagParams: Record<string, FlagValue> = {}
   if (req.modifierNames && req.modifierNames.length > 0) {
     const { resolved, unknown } = resolveModifiers(req.modifierNames)
     if (unknown.length > 0) {
@@ -92,10 +92,15 @@ export async function reviewChildSession(callerSessionId: string | undefined, ar
     starterSessionId: callerSessionId,
   })
   if (refusal) throw new Error(refusal)
-  const prelude = getRunByThread(found.threadId)?.params.ownerPrompted === true
-    ? ` ${name} posts its reading and the reviewer's prompt first, and you will be told when it is ready: you answer that check with review_session(name, answer: "approve" | "cancel" | what to change), unless the operator replies first.`
-    : ''
+  const prelude = preludeNote(name, getRunByThread(found.threadId)?.params.ownerPrompted)
   return `review started in ${name}'s thread (${found.threadId}). Its result goes to ${name}, not to you: read that thread or ask ${name}. Once the review itself has started you cannot cancel it from here, and until it ends you cannot kill ${name} either.${prelude}`
+}
+
+/** What the starter is told of its run's prelude: a check to answer (`+op`), none (`+op!`), or nothing (a plain review). `ownerPrompted`: the run's param of that name. */
+export function preludeNote(name: string, ownerPrompted: unknown): string {
+  if (isApprovedInAdvance(ownerPrompted)) return ` ${name} posts its reading and the reviewer's prompt first, then the review starts on its own: nothing waits on the operator or on you, and there is no check to answer (review_session(name, answer: "cancel") still cancels it).`
+  if (ownerPrompted) return ` ${name} posts its reading and the reviewer's prompt first, and you will be told when it is ready: you answer that check with review_session(name, answer: "approve" | "cancel" | what to change), unless the operator replies first.`
+  return ''
 }
 
 const ANSWERED = {
