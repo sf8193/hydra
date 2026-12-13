@@ -111,6 +111,18 @@ export type ToolArgsMap = {
     session_id?: string
     description?: string
   }
+  decision: {
+    question: string
+    options: string[]
+    pick: string
+    rule?: string
+    context?: string
+  }
+  answer_decision: {
+    id: string
+    choice: string
+    message_id: string
+  }
   handoff: {
     path?: string
   }
@@ -287,6 +299,18 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
   set_description: {
     session_id: 'string',
     description: 'string',
+  },
+  decision: {
+    question: { kind: 'string', required: true },
+    options: { kind: 'string[]', required: true },
+    pick: { kind: 'string', required: true },
+    rule: 'string',
+    context: 'string',
+  },
+  answer_decision: {
+    id: { kind: 'string', required: true },
+    choice: { kind: 'string', required: true },
+    message_id: { kind: 'string', required: true },
   },
   handoff: {
     path: 'string',
