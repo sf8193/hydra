@@ -235,3 +235,28 @@ describe('review +op!: the table', () => {
     expect(Object.entries(review.phases).filter(([, p]) => (p as any).advanceEventWhen).map(([n]) => n)).toEqual(['owner_prompts'])
   })
 })
+
+describe('review +op!: the hold ends with the advance that left the prelude', () => {
+  test('an operator word sent during a later advance is not held', async () => {
+    h = await opened('approved')
+    await h.advance('owner', SUBMISSION)
+    expect(h.phase).toBe('critic_turn')
+    const CRITIC_POST = 'All good.\nStructural: 0 · Bounded: 0'
+    const { gateway } = await import('../../infra/config.js')
+    const send = gateway.send
+    let release!: () => void
+    const gate = new Promise<void>(r => { release = r })
+    ;(gateway as any).send = async (c: string, t: string, o?: any) => { if (t.includes('All good.')) await gate; return send(c, t, o) }
+    try {
+      const advancing = h.advance('critic', CRITIC_POST, 'approve')
+      for (let i = 0; i < 20 && h.phase === 'critic_turn'; i++) await Promise.resolve()
+      expect(h.phase).toBe('cleanup')
+      // Mid-advance, but not one that began in the prelude: the word is ordinary chat, left to its usual route.
+      expect(await takeOperatorAnswer(h.run.threadId, 'also check the timeout path')).toBeUndefined()
+      expect(h.run.heldOperatorWords).toBeUndefined()
+      release()
+      await advancing
+    } finally { (gateway as any).send = send }
+    expect(h.run._leavingPrelude).toBeUndefined()
+  })
+})

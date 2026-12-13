@@ -77,9 +77,9 @@ export type ProtocolRun = StatusLineState & {
   // own words, which reach the roles spawned after the prelude.
   operatorReplies?: string[]
   // The operator's words that arrived while an advance was posting, taken once it returns.
+  heldOperatorWords?: Array<{ said: string; ack?: (emoji: string) => void }>
   /** Set while an advance out of a prelude phase posts and, if it leaves the prelude, launches the roles: the operator's words still wait their turn then, though the phase has moved on. */
   _leavingPrelude?: boolean
-  heldOperatorWords?: Array<{ said: string; ack?: (emoji: string) => void }>
   // Set once beginRun has started the run proper; a second call is a no-op.
   _begun?: boolean
   _healthMonitor?: ReturnType<typeof setInterval>
