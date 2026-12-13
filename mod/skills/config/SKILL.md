@@ -87,3 +87,19 @@ timezone = "America/Los_Angeles"
 spawn = { idle = "30m", model = "sonnet" }
 message = "Read <path> and follow it. Post [done] when finished."
 ```
+
+## Recipes: "I want to ..."
+
+`config check` proves the file **loads**, not that anything **hears** the change. After each recipe, confirm with the last step.
+
+| I want to | Tables | Notes |
+|---|---|---|
+| Hear a Slack channel | `[places."slack:<C id>".access]` with `allow` (required, never empty: `[people]` ids or `["anyone"]`), `listen`, `mention` | The operator tagging the bot in the channel adds this entry (`docs/slack.md`). A write needs the operator's word. |
+| Hear another app (incident.io, a bot) | `[people.<id>]` with `addresses = ["slack:U<the app's user id>"]`, and its id in the place's `allow` | An undeclared app is dropped. A post Slack labels `subtype: bot_message` is dropped at the gateway even when declared (`gateways/slack.ts`). The user id is the post's author. |
+| One session per post or thread | `[specialists.<n>]` with `sessions = "per-conversation"`, `workdir`, `kickoff_file`; plus `[[rules]]` with `place` and `target = "specialist:<n>"` | `hydra config add` can write the specialist and the rule, not `[people]` or `[places]`. |
+| Turn a watch off | Schedules: `paused = true`. Rules and specialists have no pause: remove the table | |
+| Run a command on a clock | `[schedules.<id>]` | See the keys above. |
+
+**Confirm it is heard:** post once, then read the daemon log (the file named by `HYDRA_LOG` in the daemon's environment). A message from an undeclared app that tags the bot is logged as "dropped a message that tags this bot, from another app". `hydra route` needs a connector app declared, so on a gateway-only setup it only says `no app "default"`.
+
+**CLI not on the PATH:** run `bun <hydra checkout>/cli/hydra.ts --state-dir <state dir> <command>`.
