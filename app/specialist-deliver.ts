@@ -10,7 +10,7 @@ import { pushToolSurface } from '../sessions/tool-surface.js'
 import { actsFor, conversationOf, getSpecialist, setSpecialistThread, readKickoff, declaredInToml, specialistOf, declaredEngineOf, withTargetLock, type Specialist } from '../sessions/specialists.js'
 import { safeSend } from '../infra/util.js'
 import { parseIdleTtl } from '../shared/constants.js'
-import { endForFreshStart, killsInProgress, untilKilled } from './session-lifecycle.js'
+import { endForFreshStart, untilKilled } from './session-lifecycle.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { declaredSpecialist } from '../config/types.js'
 import { gateway } from '../infra/config.js'
@@ -146,8 +146,9 @@ export async function ensureSpecialist(name: string, initiator?: string, unstore
     if (!specialist) throw new SpecialistError(`no such specialist: ${name}`, 8)
     let live = liveOccupant(specialist.threadId)
     // One being killed (it posted [done], or was ended) still reads as connected, and a message written to it now is lost
-    // with it: wait for its end, then fill, so the message goes to the next session at once, not on some later wake.
-    if (live && killsInProgress.has(live.sessionId)) {
+    // with it: wait for its end (untilKilled returns at once for one that is not ending), then fill, so the message goes to
+    // the next session at once, not on some later wake.
+    if (live) {
       if (!await untilKilled(live.sessionId)) throw new SpecialistError(`specialist "${name}": ${live.tmuxName} is still ending; nothing was delivered — retry shortly`, 5)
       live = liveOccupant(specialist.threadId)
     }
