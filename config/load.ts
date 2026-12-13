@@ -97,9 +97,19 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
   }
 
   const rulesTable = table(doc.operator_rules, 'operator_rules') ?? {}
-  unknownKeys(rulesTable, ['files'], 'operator_rules')
-  const operatorRules = (strList(rulesTable, 'files', 'operator_rules') ?? []).map(f => { const x = expand(f); return isAbsolute(x) ? resolve(x) : x })
+  unknownKeys(rulesTable, ['files', 'ask_only', 'confirm'], 'operator_rules')
+  const rulePath = (f: string) => { const x = expand(f); return isAbsolute(x) ? resolve(x) : x }
+  const operatorRules = (strList(rulesTable, 'files', 'operator_rules') ?? []).map(rulePath)
   for (const [i, f] of operatorRules.entries()) if (!isAbsolute(f)) error(`operator_rules.files[${i}]`, `"${f}" must be an absolute path or start with ~`)
+  // The highest kind of decision a file's rules may back: ask_only files only an ask, confirm files an ask or a confirm-first.
+  const operatorRuleCeilings: Record<string, 'ask' | 'confirm'> = {}
+  for (const key of ['ask_only', 'confirm'] as const) {
+    for (const [i, f] of (strList(rulesTable, key, 'operator_rules') ?? []).map(rulePath).entries()) {
+      if (!operatorRules.includes(f)) error(`operator_rules.${key}[${i}]`, `"${f}" is not in operator_rules.files`)
+      else if (operatorRuleCeilings[f]) error(`operator_rules.${key}[${i}]`, operatorRuleCeilings[f] === (key === 'ask_only' ? 'ask' : 'confirm') ? `"${f}" is listed twice` : `"${f}" is in both ask_only and confirm`)
+      else operatorRuleCeilings[f] = key === 'ask_only' ? 'ask' : 'confirm'
+    }
+  }
 
   const specialists = readSpecialists(doc, r, env, v, mcpServers, slackApps, offLimits, allowUnprovenMacos)
   const targetOf = makeTargetOf(r, specialists)
@@ -111,5 +121,5 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
   wholeFileChecks({ operator, people, specialists, slackApps, mcpServers, rules, schedules, places, connectors, gateways }, r, env)
 
   if (errors.length) return { ok: false, errors, warnings }
-  return { ok: true, config: { ...(operator && { operator }), ...(main && { main }), connectors, gateways, ...(Object.keys(gateSettings).length && { gateSettings }), ...(Object.keys(channels).length && { channels }), slackApps, ...(slackLineEmoji && { slackLineEmoji }), people, specialists, places, schedules, rules, ...(Object.keys(mcpServers).length && { mcpServers }), ...(offLimits.length && { offLimits }), ...(operatorRules.length && { operatorRules }), ...(allowUnprovenMacos && { allowUnprovenMacos }), ...(allowThreadDestroy && { allowThreadDestroy }), ...(agyLinkClaude && { agyLinkClaude }), ...(guard && { guard }), ...(vitals && { vitals }), ...(events && { events }) }, warnings }
+  return { ok: true, config: { ...(operator && { operator }), ...(main && { main }), connectors, gateways, ...(Object.keys(gateSettings).length && { gateSettings }), ...(Object.keys(channels).length && { channels }), slackApps, ...(slackLineEmoji && { slackLineEmoji }), people, specialists, places, schedules, rules, ...(Object.keys(mcpServers).length && { mcpServers }), ...(offLimits.length && { offLimits }), ...(operatorRules.length && { operatorRules }), ...(Object.keys(operatorRuleCeilings).length && { operatorRuleCeilings }), ...(allowUnprovenMacos && { allowUnprovenMacos }), ...(allowThreadDestroy && { allowThreadDestroy }), ...(agyLinkClaude && { agyLinkClaude }), ...(guard && { guard }), ...(vitals && { vitals }), ...(events && { events }) }, warnings }
 }
