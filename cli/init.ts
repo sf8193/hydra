@@ -16,11 +16,12 @@ import { randomBotName } from '../shared/bot-names.js'
 import { FALLBACK_TOKEN_VAR } from '../shared/claude-signin.js'
 import { SESSION_NAMES } from '../shared/session-catalog.js'
 import { resolveConfig, tmuxExists } from './helpers.js'
+import { seedByteConfig } from './init-claude.js'
 import { pairDiscordOperator, verifyDiscordToken, discordInviteUrl, type SocketFactory, type PairingSocket } from './init-discord.js'
 import type { FetchLike } from './init-http.js'
 import { INSTALL_WAIT_MS, configTokenOwner, createSlackGatewayApp, exchangeSlackCode, slackAppUrl, slackGatewayManifest, slackManifestUrl, startOAuthListener, verifySlackTokens, type OAuthListener } from './init-slack.js'
 import { MANAGED_SETTINGS_PATH, channelsEnabled } from './managed-settings.js'
-import { lifecycleInstall, plistPath, type InstallOpts } from './lifecycle.js'
+import { lifecycleInstall, lifecycleUp, plistPath, type InstallOpts } from './lifecycle.js'
 
 export type InitPlatform = 'discord' | 'slack'
 
@@ -131,6 +132,7 @@ export type InitIO = {
   openUrl: (url: string) => void
   installPlugin: (configDir: string) => boolean
   installWatchdog: (platform: InitPlatform, opts: InstallOpts) => Promise<void>
+  startHydra: (platform: InitPlatform) => Promise<void>
   stateDir: string
   configDir: string
   home: string
@@ -253,6 +255,7 @@ function defaultIO(platform: InitPlatform): InitIO {
       }
     },
     installWatchdog: (p, opts) => lifecycleInstall(p, opts),
+    startHydra: p => lifecycleUp(p),
     stateDir: cfg.stateDir,
     configDir: cfg.configDir,
     home: homedir(),
@@ -446,7 +449,9 @@ export async function initPlatform(
   io.log(`wrote ${envPath} and ${tomlPath}`)
 
   // After the files, so a failed write above never leaves a system file changed.
-  try { await ensureChannelsEnabled(io); await ensureClaudeSignedIn(io, configDir); await askFallbackToken(io, envPath) } catch (err) {
+  let startNow = false
+  if (!seedByteConfig(configDir, cwd)) io.log(`  ! could not update ${join(configDir, '.claude.json')}: a fresh byte may stop at a first-run screen`)
+  try { await ensureChannelsEnabled(io); await ensureClaudeSignedIn(io, configDir); await askFallbackToken(io, envPath); startNow = !/^n/i.test((await io.ask(`Start hydra now and have ${botLabel} say hello? [Y/n]: `)).trim()) } catch (err) {
     if (!(err instanceof InputClosedError)) throw err
     io.close()
     io.error(`input closed at a setup question; ${envPath} and ${tomlPath} are written. Add "channelsEnabled": true to Claude's managed settings and run \`claude auth login\` yourself if you skipped them, then run \`hydra install ${platform}\` to finish.`)
@@ -462,5 +467,6 @@ export async function initPlatform(
   io.log(`\nRunning install + preflight next. A failed preflight is normal on a fresh machine (e.g. Claude login/onboarding).`)
   io.log(`Fix any ✗ items, run \`claude\` once in a terminal if flagged, then re-run \`hydra preflight ${platform}\` and \`hydra up ${platform}\`, then DM ${botLabel}.\n`)
   await io.installWatchdog(platform, { cwd, ...(opts.configDir ? { configDir } : {}) })
+  if (startNow) await io.startHydra(platform)
   return 0
 }

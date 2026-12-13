@@ -210,12 +210,13 @@ describe('initPlatform end-to-end flow', () => {
   }
 
   function makeIO(home: string, platform: 'discord' | 'slack', answers: string[], overrides: Partial<InitIO> = {}): {
-    io: InitIO; logs: string[]; errors: string[]; installed: Array<{ platform: string; cwd?: string; configDir?: string }>; askCalls: Array<{ prompt: string; secret?: boolean }>
+    io: InitIO; logs: string[]; errors: string[]; installed: Array<{ platform: string; cwd?: string; configDir?: string }>; started: string[]; askCalls: Array<{ prompt: string; secret?: boolean }>
   } {
     let idx = 0
     const logs: string[] = []
     const errors: string[] = []
     const installed: Array<{ platform: string; cwd?: string; configDir?: string }> = []
+    const started: string[] = []
     const askCalls: Array<{ prompt: string; secret?: boolean }> = []
     const io: InitIO = {
       ask: async (prompt, opts) => {
@@ -232,6 +233,7 @@ describe('initPlatform end-to-end flow', () => {
       oauthListener: () => ({ redirectUrl: 'http://localhost:9/callback', state: 'S', waitForCode: async () => null, close: () => {} }),
       openUrl: () => {},
       installPlugin: () => true,
+      startHydra: async p => { started.push(p) },
       installWatchdog: async (p, opts) => { installed.push({ platform: p, cwd: opts.cwd, ...(opts.configDir ? { configDir: opts.configDir } : {}) }) },
       stateDir: join(home, '.claude', 'channels', platform),
       configDir: join(home, '.claude'),
@@ -243,7 +245,7 @@ describe('initPlatform end-to-end flow', () => {
       claudeLogin: () => { throw new Error('unexpected sign-in') },
       ...overrides,
     }
-    return { io, logs, errors, installed, askCalls }
+    return { io, logs, errors, installed, askCalls, started }
   }
 
   test('refuses to overwrite an existing .env, hydra.toml, dangling symlink, launchd plist, or running daemon before asking anything', async () => {
@@ -313,7 +315,7 @@ describe('initPlatform end-to-end flow', () => {
       expect(logs.join('\n')).toContain(discordInviteUrl('555666777'))
       expect(installed).toEqual([{ platform: 'discord', cwd: workdir }])
       expect(askCalls[0].secret).toBe(true)
-      expect(askCalls.slice(1, -1).every(c => !c.secret)).toBe(true)
+      expect(askCalls.slice(1, -2).every(c => !c.secret)).toBe(true)
 
       const cli = join(import.meta.dir, '..', 'hydra.ts')
       const check = Bun.spawnSync(['bun', cli, '--state-dir', dir, 'config', 'check', 'discord'], {
@@ -550,6 +552,29 @@ describe('initPlatform end-to-end flow', () => {
     expect(channelsEnabled({ channelsEnabled: true })).toBe(true)
     expect(channelsEnabled({ channelsEnabled: false, other: true })).toBe(false)
     expect(channelsEnabled(null)).toBe(false)
+  })
+
+  test('init seeds the byte config (onboarded, work dir trusted) and starts hydra unless the answer is no', async () => {
+    for (const [answer, startedWant] of [['', ['slack']], ['n', []]] as const) {
+      await withTempHome(async (home, workdir) => {
+        const cfg = join(home, '.claude')
+        mkdirSync(cfg, { recursive: true })
+        writeFileSync(join(cfg, '.claude.json'), JSON.stringify({ keep: 1, projects: { [workdir]: { other: true } } }))
+        const { io, started } = makeIO(home, 'slack', ["MyBot", "xoxe.xoxp-cfg", workdir, "", answer], {
+          fetch: async url => url.endsWith('/apps.manifest.create') ? new Response(JSON.stringify(CREATED))
+            : url.endsWith('/auth.test') ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme', user_id: 'U0OWNER' }))
+            : url.endsWith('/oauth.v2.access') ? new Response(JSON.stringify({ ok: true, access_token: 'xoxb-1' }))
+            : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' })),
+          oauthListener: () => ({ redirectUrl: 'http://localhost:9/callback', state: 'S', waitForCode: async () => 'c', close: () => {} }),
+        })
+        expect(await initPlatform('slack', {}, io)).toBe(0)
+        expect(JSON.parse(readFileSync(join(cfg, '.claude.json'), 'utf8'))).toEqual({
+          keep: 1, hasCompletedOnboarding: true, bypassPermissionsModeAccepted: true,
+          projects: { [workdir]: { other: true, hasTrustDialogAccepted: true } },
+        })
+        expect(started).toEqual(startedWant as unknown as string[])
+      })
+    }
   })
 
   test('askFallbackToken appends the token to .env without printing it, and skips on empty or a value with spaces', async () => {
