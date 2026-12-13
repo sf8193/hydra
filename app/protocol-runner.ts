@@ -8,7 +8,7 @@ import { gateway } from '../infra/config.js'
 import { registerProtocol } from '../sessions/protocol-registry.js'
 import { EXTEND_RECORD } from '../shared/protocol-types.js'
 import { versionedFileName, type Protocol } from '../protocols/dsl.js'
-import { withDefaultLenses } from '../protocols/modifiers.js'
+import { withDefaultLenses, isApprovedInAdvance } from '../protocols/modifiers.js'
 import {
   formatAdvanceUsagePattern, getActiveRuns, getProtocolContext,
   getRunAndRole, getRunByThread, HEALTH_CHECK_INTERVAL_MS, IDLE_ESCALATE_MS,
@@ -215,6 +215,7 @@ export async function onRunAdvance(sessionId: string, content: string, verdict?:
     // the roles spawned after the prelude start from. Set before the post's
     // send, which can take several chunks.
     if (run.protocol.isPrelude(advancePhaseFrom)) {
+      run._leavingPrelude = true
       run.preludeBrief = attachment ?? post
       run.preludeBriefVersion = briefVersion
       // Words that came after the notes were read (while this post was measured or sent) are the next version's notes.
@@ -273,6 +274,7 @@ export async function onRunAdvance(sessionId: string, content: string, verdict?:
     return { ok: true, sentIds }
   } finally {
     transitioningRuns.delete(run.id)
+    run._leavingPrelude = undefined
     // The operator's words that came while this advance was posting, in order, after it returns.
     if (run.heldOperatorWords) takeHeldOperatorWords(run)
   }
@@ -362,8 +364,9 @@ export async function takeOperatorAnswer(threadId: string, text: string, ack?: (
   if (!run || !said) return undefined
   const inPrelude = run.protocol.isPrelude(run.phase)
   // The phase moves inside the owner's advance(), before its post has finished
-  // sending: until it has, and until the words held meanwhile are taken, a word waits its turn.
-  if ((inPrelude && transitioningRuns.has(run.id)) || run.heldOperatorWords) {
+  // sending and, when it leaves the prelude, before the roles are launched: until then, and until the
+  // words held meanwhile are taken, a word waits its turn.
+  if (((inPrelude || run._leavingPrelude) && transitioningRuns.has(run.id)) || run.heldOperatorWords) {
     ;(run.heldOperatorWords ??= []).push({ said, ack })
     return 'noted'
   }
@@ -394,10 +397,14 @@ async function afterPrelude(run: ProtocolRun, said: string): Promise<OperatorAns
     await cancelRun(run, 'cancelled by user')
     return 'cancelled'
   }
-  const owner = run.participants.get(run.protocol.ownerRole)
-  if (!owner) return undefined
-  notifyParticipant(run, owner, `[system] The operator said, as the run started:\n\n${said.split('\n').map(l => `> ${l}`).join('\n')}`)
-  return 'noted'
+  // Every participant hears it, the critic included: one registered while its launch is in flight is queued the note.
+  const note = `[system] The operator said, as the run started:\n\n${said.split('\n').map(l => `> ${l}`).join('\n')}`
+  let told = false
+  for (const sessionId of run.participants.values()) {
+    notifyParticipant(run, sessionId, note)
+    told = true
+  }
+  return told ? 'noted' : undefined
 }
 
 /**
@@ -456,6 +463,9 @@ export async function takeStarterAnswer(threadId: string, callerSessionId: strin
   if (run.operatorReplies?.length || run.heldOperatorWords) return { ok: false, reason: 'the operator has replied in this thread: the check is theirs now' }
   if (transitioningRuns.has(run.id)) return { ok: false, reason: 'the owner\'s post is still being sent: retry in a moment' }
   const word = said.toLowerCase().replace(/[.!]+$/, '')
+  if (word === 'approve' && isApprovedInAdvance(run.params.ownerPrompted)) {
+    return { ok: false, reason: 'this review was started with `+op!`: its prompt is approved in advance, so there is nothing to approve' }
+  }
   if (word === 'approve' && !run.protocol.phases[run.phase].awaitsOperator) {
     return { ok: false, reason: 'nothing to approve yet: the owner is still writing the reviewer\'s prompt' }
   }

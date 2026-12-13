@@ -1,5 +1,5 @@
 import { protocol, protocolSeed, versionedFileName } from './dsl.js'
-import { NATIVE_SUBAGENT } from './modifiers.js'
+import { NATIVE_SUBAGENT, APPROVED_IN_ADVANCE, isApprovedInAdvance } from './modifiers.js'
 import { request } from '../shared/prompts/request.js'
 import { parseDuration } from '../infra/util.js'
 import { gateway } from '../infra/config.js'
@@ -10,24 +10,30 @@ import { verdicts } from '../shared/protocol-types.js'
 // thread's session, which holds the context) shows the operator it understood
 // them and writes the prompt the reviewer will start from. Then the run awaits
 // the operator for a short window (operator_checks): a reply asks for a
-// revision, `approve` or silence lets it run.
+// revision, `approve` or silence lets it run. `+op!` approves in advance: the
+// post goes straight to the critic and no check is held.
 const CHECK_WINDOW = '5m'
 const checkMinutes = () => Math.round((parseDuration(CHECK_WINDOW) ?? 0) / 60_000)
 
 export const REVIEWER_PROMPT_FILE = 'reviewer-prompt.md'
 
-/** The shape of the owner's post in `owner_prompts`, exported so a test can pin it. hydra adds the operator's choices under it. */
-export function ownerPromptTemplate(): string {
+/**
+ * The shape of the owner's post in `owner_prompts`, exported so a test can pin it. hydra adds the operator's choices under it.
+ * `approvedInAdvance` (`+op!`): nobody checks it, so it offers no strike and calls the prompt the one being sent, not proposed.
+ */
+export function ownerPromptTemplate(approvedInAdvance = false): string {
   return [
     `🧭 **What I understand you want reviewed**`,
-    `<one or two sentences: the target and what "excellent" means here, specific enough to be rejected>`,
+    approvedInAdvance
+      ? `<one or two sentences: the target and what "excellent" means here, specific enough that the operator sees what the reviewer is asked>`
+      : `<one or two sentences: the target and what "excellent" means here, specific enough to be rejected>`,
     `> <only the operator's own words that set the bar, verbatim>`,
     `I took "<terse word>" to mean <reading>.`,
     ``,
-    `✳️ **I'd add** *(mine, strike any)*`,
+    approvedInAdvance ? `✳️ **I added** *(mine)*` : `✳️ **I'd add** *(mine, strike any)*`,
     `<scope or questions of your own; never verdicts>`,
     ``,
-    `📎 **The prompt I propose sending the reviewer** *(attached)*`,
+    approvedInAdvance ? `📎 **The prompt I'm sending the reviewer** *(attached)*` : `📎 **The prompt I propose sending the reviewer** *(attached)*`,
     `tl;dr: <N> questions · reads <X> first · leaves <Y> alone`,
   ].join('\n')
 }
@@ -56,7 +62,7 @@ export function reviewerPromptTemplate(): string {
 }
 
 /** The owner's instructions for owner_prompts. `direct`: `+subagent`, so the reviewers are the owner's own fresh subagents. */
-export function ownerPromptsInstructions(topic: string | undefined, direct = false, starter?: string): string {
+export function ownerPromptsInstructions(topic: string | undefined, direct = false, starter?: string, approvedInAdvance = false): string {
   const reviewer = direct ? 'your fresh review subagents' : 'the critic'
   return [
     `[system] **Adversarial Review, owner-prompted.** No reviewer has started yet. You are **The Owner**: first show the operator you understood them, and write the prompt ${reviewer} will start from.`,
@@ -68,11 +74,11 @@ export function ownerPromptsInstructions(topic: string | undefined, direct = fal
     `Call \`advance({ content: "..." })\` once, with the post, then a line \`--- ${REVIEWER_PROMPT_FILE} ---\`, then the prompt file. hydra posts the post with the file attached. The post, in your own voice, in exactly this shape:`,
     ``,
     '```',
-    ownerPromptTemplate(),
+    ownerPromptTemplate(approvedInAdvance),
     '```',
     ``,
-    `- 🧭: the one or two sentences are what the operator checks; make them specific enough to be rejected. Weave every layer of what they said: the explicit ask, the aim under it, the small gestures. The quote holds only their own words that set the bar, verbatim, so their words stand apart from your reading. Add an "I took … to mean …" line only where they were terse or vague, right under the quote (no blank line). A reflection that only echoes their words proves nothing.`,
-    `- ✳️: your own scope or questions, marked as yours so they can strike them. "Nothing." when you have none.`,
+    `- 🧭: ${approvedInAdvance ? 'the one or two sentences are what the operator reads of your reading; make them specific enough that they see what the reviewer is asked.' : 'the one or two sentences are what the operator checks; make them specific enough to be rejected.'} Weave every layer of what they said: the explicit ask, the aim under it, the small gestures. The quote holds only their own words that set the bar, verbatim, so their words stand apart from your reading. Add an "I took … to mean …" line only where they were terse or vague, right under the quote (no blank line). A reflection that only echoes their words proves nothing.`,
+    `- ✳️: your own scope or questions, marked as yours${approvedInAdvance ? '' : ' so they can strike them'}. "Nothing." when you have none.`,
     `- 📎: one tl;dr line about the attached prompt.`,
     ``,
     `The file, \`${REVIEWER_PROMPT_FILE}\`, is the prompt ${reviewer} will start from, built from 🧭 plus whatever of ✳️ stands. Real markdown, so it renders: each field a bold label on its own line, its content below, a blank line between fields, lists as \`-\` or \`1.\`, fields in this order:`,
@@ -85,9 +91,11 @@ export function ownerPromptsInstructions(topic: string | undefined, direct = fal
     ``,
     `**Carry the work, never your opinion of it.** Nowhere write a verdict, a finding you have already reached, or how good you think the work is: the reviewer must judge independently, and a prompt written by the work's owner is exactly where anchoring creeps in. Scope and questions, not conclusions.`,
     ``,
-    `It is a chat message the operator answers with "right" or "change it": no headings beyond the three, no filler, no account of how you worked, nothing they do not need to decide. It fits one message (${gateway.maxMessageLength} characters): hydra refuses a longer post, and the detail belongs in the file.`,
+    `It is a chat message the operator ${approvedInAdvance ? 'reads, and nothing waits on' : 'answers with "right" or "change it"'}: no headings beyond the three, no filler, no account of how you worked, nothing they do not need to ${approvedInAdvance ? 'read' : 'decide'}. It fits one message (${gateway.maxMessageLength} characters): hydra refuses a longer post, and the detail belongs in the file.`,
     ``,
-    `After you post, hydra adds the operator's choices under it, and they have ${checkMinutes()} min: a reply from them comes back to you to revise, \`approve\` starts at once, and silence starts it when the time is up.`,
+    approvedInAdvance
+      ? `The operator started this with \`+op!\`: they will read the post, but nothing waits on them. When you post, ${reviewer} starts at once from your file, so write it as the final prompt.`
+      : `After you post, hydra adds the operator's choices under it, and they have ${checkMinutes()} min: a reply from them comes back to you to revise, \`approve\` starts at once, and silence starts it when the time is up.`,
   ].join('\n')
 }
 
@@ -125,9 +133,14 @@ function operatorWords(topic: string | undefined, replies: string[], starter?: s
   return lines.length ? `**${starter ? 'The words that set this review' : "The operator's own words"}**, oldest first:\n${lines.join('\n')}\nWhere the owner's prompt and ${whose} differ, the operator's latest word wins.\n\n` : ''
 }
 
-/** Who stood behind the reviewer's prompt: the starter when its `approve` ended the check, else the operator, who had the chance to correct it. */
-const checkedBy = (starter?: string, approvedBy?: string) =>
-  starter && approvedBy ? `approved by ${approvedBy}, who started this review for the operator` : 'the operator had the chance to correct it'
+/**
+ * Who stood behind the reviewer's prompt: nobody was asked (`+op!`: approved in advance), the starter when its `approve`
+ * ended the check, else the operator, who had the chance to correct it. `ownerPrompted`: the run's param of that name.
+ */
+const checkedBy = (ownerPrompted: unknown, starter?: string, approvedBy?: string) =>
+  isApprovedInAdvance(ownerPrompted) ? 'approved in advance with `+op!`: the operator saw it posted but was not asked to check it'
+  : starter && approvedBy ? `approved by ${approvedBy}, who started this review for the operator`
+  : 'the operator had the chance to correct it'
 
 /**
  * Whether the run stopped because its last verdict was the critic's second stalled `Stuck:` in a row (critic_stuck).
@@ -206,11 +219,14 @@ export default protocol('review', {
     // `+owner-prompted` opens here: the owner posts what it understood and the
     // prompt the reviewer will start from, then the run awaits the operator.
     // A reply sends it back for a revision; `approve` or silence starts the
-    // run proper (critic_turn, where the critic is spawned).
+    // run proper (critic_turn, where the critic is spawned). `+op!` skips the
+    // check: the post goes straight to critic_turn.
     owner_prompts: {
       actor: 'owner', half: 'bottom', prelude: true, attachment: REVIEWER_PROMPT_FILE,
       statusAction: run => run.preludeBriefVersion ? 'is revising the prompt with your note' : "is writing the reviewer's prompt",
-      on: { prompt_posted: 'operator_checks', timeout: 'cancelled', cancel: 'cancelled' }, advanceEvent: 'prompt_posted',
+      on: { prompt_posted: 'operator_checks', prompt_approved: 'critic_turn', timeout: 'cancelled', cancel: 'cancelled' }, advanceEvent: 'prompt_posted',
+      // `+op!`: approved in advance, so the post goes straight to the run proper and no check is held.
+      advanceEventWhen: { param: 'ownerPrompted', value: APPROVED_IN_ADVANCE, event: 'prompt_approved' },
       onEnter: [async (run, prev, content, ctx) => {
         if (prev !== 'operator_checks') return false
         const from = run.replyFrom
@@ -290,7 +306,7 @@ export default protocol('review', {
     onKickoff: {
       owner: (run) => {
         const topic = run.params.topic as string | undefined
-        if (run.phase === 'owner_prompts') return ownerPromptsInstructions(topic, run.params.directSubagent === true, run.starterName)
+        if (run.phase === 'owner_prompts') return ownerPromptsInstructions(topic, run.params.directSubagent === true, run.starterName, isApprovedInAdvance(run.params.ownerPrompted))
         const lines = [
           `[system] **Adversarial Review** — up to ${run.rounds} critic round${run.rounds > 1 ? 's' : ''}; approval may close early`,
           ``,
@@ -416,8 +432,8 @@ export default protocol('review', {
         // `+owner-prompted`: the prompt the operator let stand is the brief.
         run.preludeBrief !== undefined
           ? helpersAllowed
-            ? `\n**Brief each subagent with your \`${REVIEWER_PROMPT_FILE}\`** (${checkedBy(run.starterName, run.approvedBy)}), adding only the review material. Your own conclusions stay out of it: independence is the point.`
-            : `\n**Review against your \`${REVIEWER_PROMPT_FILE}\`** (${checkedBy(run.starterName, run.approvedBy)}): its questions are your checklist.`
+            ? `\n**Brief each subagent with your \`${REVIEWER_PROMPT_FILE}\`** (${checkedBy(run.params.ownerPrompted, run.starterName, run.approvedBy)}), adding only the review material. Your own conclusions stay out of it: independence is the point.`
+            : `\n**Review against your \`${REVIEWER_PROMPT_FILE}\`** (${checkedBy(run.params.ownerPrompted, run.starterName, run.approvedBy)}): its questions are your checklist.`
           : '',
         ...lensBlock,
         ``,
@@ -451,7 +467,7 @@ export default protocol('review', {
       return protocolSeed(ctx.protocol, 'critic', ctx)
       + '\n\n' + (preludeBrief !== undefined
         ? operatorWords(ctx.topic, (ctx.operatorReplies as string[] | undefined) ?? [], ctx.starterName as string | undefined)
-          + `**Your prompt**, written by the owner (who holds this thread's context) before you were spawned; ${checkedBy(ctx.starterName as string | undefined, ctx.approvedBy as string | undefined)}:\n\n${preludeBrief}\n\n`
+          + `**Your prompt**, written by the owner (who holds this thread's context) before you were spawned; ${checkedBy(ctx.ownerPrompted, ctx.starterName as string | undefined, ctx.approvedBy as string | undefined)}:\n\n${preludeBrief}\n\n`
           + `The prompt frames the work; it is not evidence about it. Verify every claim yourself. Find weaknesses, challenge assumptions, and identify risks — be specific: cite code lines, data, or logical gaps.`
         : ctx.topic
         ? `**Your focus:** ${request(ctx.topic)}\nFind weaknesses, challenge assumptions, and identify risks related to this focus. Be specific — cite code lines, data, or logical gaps.`

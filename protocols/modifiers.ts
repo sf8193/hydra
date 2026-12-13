@@ -26,17 +26,28 @@ export type TemplateModifier = {
 }
 
 // A flag modifier carries no text. It names a run param the protocol command
-// sets to `true`, and is stripped from the modifier list before the run starts —
+// sets to `true` (or to its `value`), and is stripped from the modifier list before the run starts —
 // so nothing downstream (seed composition, the summary's `+mod` note) ever sees
 // it. It lives in this registry for one reason: to be a name the router's
 // `+name` regex recognises. Distinct from a seed modifier with empty
 // instructions, which would leak an empty `**+name:**` block into a seed if it
 // were ever left in the list.
+/** What a flag sets its param to: `true`, or a word the protocol reads (`'approved'`: the owner-prompted run's prompt is approved in advance). */
+export const APPROVED_IN_ADVANCE = 'approved'
+export type FlagValue = true | typeof APPROVED_IN_ADVANCE
+/** Whether a run's `ownerPrompted` param is `+op!`'s: the reviewer's prompt is approved in advance and no check is held. */
+export const isApprovedInAdvance = (ownerPrompted: unknown): boolean => ownerPrompted === APPROVED_IN_ADVANCE
+
 export type FlagModifier = {
   type: 'flag'
   name: string
   aliases: string[]
-  param: string   // key set to `true` in the protocol run's params
+  param: string   // key set in the protocol run's params
+  /**
+   * What the param is set to; `true` when absent. Two flags may share a param and differ in value (`+op`, `+op!`):
+   * the run then holds one fact; given together, the one with a value wins (partitionFlagModifiers).
+   */
+  value?: FlagValue
   /** What it does, in a few words: the run's header shows it beside the flag. */
   means: string
 }
@@ -169,16 +180,25 @@ export function listModifierKeys(): string[] {
 }
 
 /**
+ * The registered names as a regex alternation, longest first so `op!` is taken whole, not as `op` plus a stray `!`.
+ * A name ends where no word character follows: `\\b` would not end `op!`.
+ */
+function namesPattern(): string {
+  return listModifierKeys().sort((a, b) => b.length - a.length).map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+}
+const NAME_END = '(?!\\w)'
+
+/**
  * Pick the `+name` modifiers out of a command's topic. Names come from the live
  * registry (and local lenses), so a modifier registered anywhere is one the
  * router can parse. A colon right after the modifiers (`review +op: topic`) is
  * punctuation, not topic.
  */
 export function extractModifiers(topic: string): { modifiers: string[]; topic?: string } {
-  const modKeys = listModifierKeys()
-  if (modKeys.length === 0) return { modifiers: [], topic }
+  const names = namesPattern()
+  if (!names) return { modifiers: [], topic }
   // Case-insensitive, as modifiersLast is; a colon right after a modifier goes with it (`x +op: y` → `x y`).
-  const modRe = new RegExp(`\\+(${modKeys.map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b:?`, 'gi')
+  const modRe = new RegExp(`\\+(${names})${NAME_END}:?`, 'gi')
   const modifiers = [...topic.matchAll(modRe)].map(m => m[1].toLowerCase())
   if (modifiers.length === 0) return { modifiers, topic }
   return { modifiers, topic: topic.replace(modRe, '').replace(/\s{2,}/g, ' ').trim().replace(/^:\s*/, '') || undefined }
@@ -189,11 +209,12 @@ export function extractModifiers(topic: string): { modifiers: string[]; topic?: 
 // run never carries one: `+subagent` means "start in subagent review", not "add
 // a lens", and leaving it in the list would show up as a `+subagent` note on a
 // summary whose critic never existed.
-export function partitionFlagModifiers(mods: Modifier[]): { params: Record<string, true>; rest: Modifier[] } {
-  const params: Record<string, true> = {}
+export function partitionFlagModifiers(mods: Modifier[]): { params: Record<string, FlagValue>; rest: Modifier[] } {
+  const params: Record<string, FlagValue> = {}
   const rest: Modifier[] = []
   for (const mod of mods) {
-    if (mod.type === 'flag') params[mod.param] = true
+    // A flag with a value of its own (`+op!`) outranks a plain one on the same param (`+op`), whichever came first.
+    if (mod.type === 'flag') params[mod.param] = mod.value ?? params[mod.param] ?? true
     else rest.push(mod)
   }
   return { params, rest }
@@ -349,14 +370,25 @@ register({
   means: "the owner writes the reviewer's prompt; you check it first",
 })
 
+// `review +op!`: the same prompt, posted in the thread for the operator to read, but nothing waits on them.
+// The same param as `+op`, set to 'approved': one fact the protocol reads, so the two cannot disagree.
+register({
+  type: 'flag',
+  name: 'owner-prompted!',
+  aliases: ['op!'],
+  param: 'ownerPrompted',
+  value: APPROVED_IN_ADVANCE,
+  means: "the owner writes the reviewer's prompt and posts it; the review starts at once, with no check",
+})
+
 /**
  * `review +op +s: 3 opus: topic` reads as `review 3 opus: topic +op +s`: the
  * known modifiers right after the command move to its end, so a round count
  * and a model after them parse as they do without them.
  */
 export function modifiersLast(content: string): string {
-  const keys = listModifierKeys().map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+  const keys = namesPattern()
   if (!keys) return content
-  const m = content.match(new RegExp(`^(\\/?review(?:_v2)?)\\s+((?:\\+(?:${keys})\\b\\s*)+):?\\s*([\\s\\S]*)$`, 'i'))
+  const m = content.match(new RegExp(`^(\\/?review(?:_v2)?)\\s+((?:\\+(?:${keys})${NAME_END}\\s*)+):?\\s*([\\s\\S]*)$`, 'i'))
   return m ? `${m[1]} ${m[3]} ${m[2].trim()}` : content
 }

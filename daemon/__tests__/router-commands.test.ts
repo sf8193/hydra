@@ -331,6 +331,25 @@ describe('review command', () => {
     expect(extractModifiers(m[4]!)).toEqual({ modifiers: ['op'], topic: 'the parser' })
   })
 
+  test('`+op!` parses beside other modifiers, a count and a model, wherever they sit; `+op` is unchanged', () => {
+    const m = modifiersLast('review +op! +s: 3 opus: x').match(REVIEW_RE)!
+    expect([m[2], m[3]]).toEqual(['3', 'opus'])
+    expect(extractModifiers(m[4]!)).toEqual({ modifiers: ['op!', 's'], topic: 'x' })
+    // After the topic, mid-topic, and before a colon.
+    expect(extractModifiers('the parser +op!')).toEqual({ modifiers: ['op!'], topic: 'the parser' })
+    expect(extractModifiers('+op!: the parser +s')).toEqual({ modifiers: ['op!', 's'], topic: 'the parser' })
+    expect(extractModifiers('+owner-prompted!: the parser')).toEqual({ modifiers: ['owner-prompted!'], topic: 'the parser' })
+    // Plain `+op` is still `op`, not `op!`; a bang after another word is not a modifier.
+    expect(extractModifiers('+op: the parser')).toEqual({ modifiers: ['op'], topic: 'the parser' })
+    expect(extractModifiers('+op the parser!')).toEqual({ modifiers: ['op'], topic: 'the parser!' })
+    expect(extractModifiers('+opx the parser')).toEqual({ modifiers: [], topic: '+opx the parser' })
+    // It is a command, not prose, and a model alias is not mistaken for it.
+    expect(isProtocolProse('review +op! +s: 3 opus: x')).toBe(false)
+    expect(isProtocolProse('review +op!')).toBe(false)
+    expect(misplacedModelHint('review', 'neom +op! - help critique this')).toBe(
+      '_Did you mean `review neon: +op! help critique this`? Nothing started. To review it as typed, put another word before `neom`._')
+  })
+
   test('modifiers right after the command leave a count and a model to parse as without them', () => {
     const m = modifiersLast('review +op: 3 opus: the parser').match(REVIEW_RE)!
     expect([m[2], m[3]]).toEqual(['3', 'opus'])
