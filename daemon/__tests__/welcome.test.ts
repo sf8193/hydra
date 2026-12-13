@@ -9,7 +9,7 @@ test('the welcome goes out once, only when main is connected and the operator DM
   const dir = mkdtempSync(join(tmpdir(), 'hydra-welcome-'))
   try {
     const sent: string[] = []
-    const send = async (t: string) => { sent.push(t) }
+    const send = async (t: string) => { sent.push(t); return { ok: true } }
     greetOperator(dir, 'D123', true, send)
     expect(sent).toEqual([])
 
@@ -24,4 +24,17 @@ test('the welcome goes out once, only when main is connected and the operator DM
     expect(sent).toHaveLength(1)
     expect(sent[0]).toContain('chat_id D123')
   } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('a welcome that fails to deliver is logged with its reason', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hydra-welcome-'))
+  const lines: string[] = []
+  const real = process.stderr.write.bind(process.stderr)
+  process.stderr.write = ((s: string) => { lines.push(String(s)); return true }) as typeof process.stderr.write
+  try {
+    writeFileSync(join(dir, WELCOME_PENDING_FILE), '')
+    greetOperator(dir, 'D123', true, async () => ({ ok: false, reason: 'main is stuck on a dialog' }))
+    await new Promise(r => setTimeout(r, 0))
+  } finally { process.stderr.write = real; rmSync(dir, { recursive: true, force: true }) }
+  expect(lines.join('')).toContain('welcome not delivered to main: main is stuck on a dialog')
 })
