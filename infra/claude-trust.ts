@@ -4,6 +4,9 @@ import { homedir } from 'os'
 import { join, resolve } from 'path'
 import { atomicWriteFileSync } from './atomic-write.js'
 
+/** The two `<config dir>/.claude.json` flags that say Claude's first-run screens are done: `hydra init` sets them, `hydra preflight` checks them. */
+export const ONBOARDING_FLAGS = ['hasCompletedOnboarding', 'bypassPermissionsModeAccepted'] as const
+
 /**
  * The `projects` keys Claude Code looks a folder's trust up under. Claude takes its folder from getcwd(), which gives the
  * case on disk, and matches keys case-sensitively, so a path spelled in another case (a case-insensitive volume opens both)
@@ -27,10 +30,12 @@ function onDiskSpelling(p: string): string {
 /**
  * Marks folders as trusted in Claude's config, so a session launched there doesn't wait on the trust dialog.
  * For folders hydra chose (a worktree it made) or the operator declared (a specialist's workdir). Each is written under
- * every key Claude may look it up by (claudeTrustKeys). Never fatal: true when the folders are trusted afterwards, false when a
- * folder was refused (a home folder or the disk), the file could not be read or written.
+ * every key Claude may look it up by (claudeTrustKeys). Never fatal, and silent: the caller logs `written` or `error`. `trusted` is false
+ * when no folder was eligible (a home folder or the disk is never trusted) or the file could not be read or written.
  */
-export function preApproveClaudeTrust(paths: string[], what: string, configDir: string): boolean {
+export type TrustResult = { trusted: boolean; written: string[]; error?: string }
+
+export function preApproveClaudeTrust(paths: string[], configDir: string): TrustResult {
   // Atomic: a running Claude reads this file too, and must never see half of it.
   const claudeJsonPath = join(configDir, '.claude.json')
   try {
@@ -50,7 +55,7 @@ export function preApproveClaudeTrust(paths: string[], what: string, configDir: 
     }
     const written: string[] = []
     const keys = new Set(paths.flatMap(p => claudeTrustKeys(p)))
-    if (!keys.size) return false
+    if (!keys.size) return { trusted: false, written: [] }
     for (const key of keys) {
       const existing = claudeJson.projects[key]
       if (!existing?.hasTrustDialogAccepted || !existing.hasClaudeMdExternalIncludesApproved) {
@@ -63,11 +68,9 @@ export function preApproveClaudeTrust(paths: string[], what: string, configDir: 
     }
     if (written.length) {
       atomicWriteFileSync(claudeJsonPath, JSON.stringify(claudeJson, null, 2) + '\n')
-      process.stderr.write(`pre-approved trust for ${what} (${written.join(', ')})\n`)
     }
-    return true
+    return { trusted: true, written }
   } catch (err) {
-    process.stderr.write(`trust pre-approval failed (non-fatal): ${err instanceof Error ? err.message : String(err)}\n`)
-    return false
+    return { trusted: false, written: [], error: err instanceof Error ? err.message : String(err) }
   }
 }

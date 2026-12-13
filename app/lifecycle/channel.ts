@@ -253,5 +253,7 @@ export { claudeTrustKeys } from '../../infra/claude-trust.js'
 
 /** Pre-approves trust in the daemon's Claude config dir (infra/claude-trust.ts). Never fatal. */
 export function preApproveClaudeTrust(paths: string[], what: string): void {
-  trustFolders(paths, what, CLAUDE_CONFIG)
+  const r = trustFolders(paths, CLAUDE_CONFIG)
+  if (r.written.length) process.stderr.write(`daemon: pre-approved trust for ${what} (${r.written.join(', ')})\n`)
+  if (r.error) process.stderr.write(`daemon: trust pre-approval failed (non-fatal): ${r.error}\n`)
 }
