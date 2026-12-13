@@ -174,21 +174,6 @@ off_limits = ["~/notes"]               # absolute paths, or starting with ~
 # allow_unproven_macos = true          # a restricted specialist that lists servers runs under a sandbox proven only on some macOS versions
 #                                      # (docs/specialists.md names them); on any other it is refused at launch unless you set this. Default: off
 
-# --- operator_rules: your own rules files. Sessions guess your pick on a decision from the rules in their context (link these
-# files from the spawn folder's CLAUDE.md with @<path>). An edit to one is proposed with `hydra config propose --file <path>`, and
-# only your tap on Approve writes it (a backup is kept; hydra never commits it) ---
-
-[operator_rules]
-files = ["~/agent-skills/rules/code-rules.md", "~/agent-skills/rules/working-rules.md"]
-
-# A daily review of the decisions where you chose differently from the session's pick; silent when there are none.
-# [schedules.rules-review]
-# cron = "7 8 * * *"
-# runner = "daemon"
-# check = "bun ~/hydra/scripts/decision-misses.ts ~/.claude/channels/discord"   # the state dir; bun must be on the daemon's PATH
-# spawn = { idle = "15m", model = "sonnet" }
-# message = "These decisions went differently from the session's pick. Read the operator's rules files, then propose at most 3 rule edits that would have predicted the operator's choice: copy the file, edit the copy, and run `hydra config propose --why <why> --file <rules file> --cites <ids> <copy>`. For misses no edit should answer, run `bun ~/hydra/scripts/decision-misses.ts <state dir> --reviewed <ids>`. Post [done] when finished."
-
 # --- mcp_servers: declared here, at the top, as [mcp_servers.<name>]; a restricted specialist lists their names in its own `mcp_servers = [...]`. Per-operator: only hydra.toml declares one ---
 
 [mcp_servers.datadog]

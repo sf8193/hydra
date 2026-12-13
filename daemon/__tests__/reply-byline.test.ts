@@ -222,22 +222,6 @@ describe('each gateway renders the byline in the message it sends', () => {
     expect(updates[0].text).toBe('updated')
   })
 
-  test('an edit with clearButtons takes the buttons off: Discord sends no components, Slack sends blocks with no actions block', async () => {
-    const d = Object.create(DiscordGateway.prototype) as DiscordGateway
-    const dEdits: any[] = []
-    const ch = { id: '100', isTextBased: () => true, isThread: () => false, parentId: null, messages: { fetch: async () => ({ edit: async (p: any) => { dEdits.push(p); return { id: 'm1' } } }) } }
-    ;(d as any).client = { channels: { fetch: async () => ch } }
-    await d.edit('100', 'm1', 'closed', { clearButtons: true })
-    expect(dEdits[0]).toEqual({ content: 'closed', components: [] })
-
-    const updates: any[] = []
-    const { gw } = slack()
-    ;(gw as any).app.client.chat.update = async (args: any) => { updates.push(args); return { ts: '1.1' } }
-    await gw.edit('C0OPS:1700.1', '1.2', 'closed', { clearButtons: true })
-    expect(updates[0].blocks.length).toBeGreaterThan(0)
-    expect(updates[0].blocks.some((b: any) => b.type === 'actions')).toBe(false)
-  })
-
   test('Slack gateway without a byline posts as before', async () => {
     const { gw, posts } = slack()
     await gw.send('C0OPS', 'the reply', { replyTo: '1700.1' })

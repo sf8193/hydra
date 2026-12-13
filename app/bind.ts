@@ -17,7 +17,6 @@ import { bindReplyGuardCleanup, rearmReportsOwed } from './reply-guard.js'
 import { bindSpecialistThreadDrop } from './specialist-thread.js'
 import { bindTypedDeliveryFlush } from './typed-delivery.js'
 import { bindDeliveryExpectations } from './delivery-expectation.js'
-import { bindDecisionWithdrawals } from './decisions.js'
 
 export function bindDaemon(): void {
   bindPreviewConfig()
@@ -35,5 +34,4 @@ export function bindDaemon(): void {
   bindSpecialistThreadDrop()
   bindTypedDeliveryFlush()
   bindDeliveryExpectations()
-  bindDecisionWithdrawals()
 }
