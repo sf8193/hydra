@@ -28,6 +28,7 @@ import { getRunByThread, cancelRun, takeOperatorAnswer } from './protocol-runner
 import { refreshSessionVisual } from '../sessions/anchor-state.js'
 import { handleListIntercept, handleUsageIntercept, handleHealthIntercept, handleProtocolsIntercept, handleHistoryIntercept } from './commands/status.js'
 import { handleWatchIntercept, handleUnwatchIntercept, handleWatchesIntercept, parseWatchCommand } from './commands/watch.js'
+import { handleDecisionsIntercept } from './commands/decisions.js'
 import { killSession } from './session-lifecycle.js'
 import { touchIdleLimit } from '../sessions/idle-limit.js'
 import { pendingPermissions } from './permission.js'
@@ -728,9 +729,9 @@ export function bindRouter(): void {
           return
         }
 
-        const watchesMatch = msg.content.match(/^(?:\/watches|watches)\s*$/i)
-        if (watchesMatch) {
-          void handleWatchesIntercept(msg)
+        const listMatch = msg.content.match(/^\/?(watches|decisions)\s*$/i)
+        if (listMatch) {
+          void (listMatch[1].toLowerCase() === 'watches' ? handleWatchesIntercept : handleDecisionsIntercept)(msg)
           return
         }
 
