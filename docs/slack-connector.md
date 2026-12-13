@@ -1,6 +1,6 @@
 # Slack connector
 
-The Slack connector (`connectors/slack/`) routes what Slack apps hear to specialists, from `hydra.toml`. It is one connector of [routing](../diagrams/flow-route.mmd), not the Slack gateway (the operator's own chat surface, [slack.md](slack.md)). Routing reads who sent a message, where, and which apps it tags, never the rest of what it says. Every key is in [`hydra.example.toml`](../hydra.example.toml).
+The Slack connector (`connectors/slack/`) routes what Slack apps hear to specialists, from `hydra.toml`. It is one connector of [routing](../diagrams/flow-route.mmd), not the Slack gateway (the operator's own chat surface, [slack.md](slack.md)). Routing reads who sent a message, where, and which apps it tags, never the rest of what it says (only a `[guard]` with `include_text` reads the text). Every key is in [`hydra.example.toml`](../hydra.example.toml).
 
 **Where a message goes.** A conversation is an app, a channel and a thread (or a DM's top level). Its first message binds it to a specialist: the first matching `[[rules]]` entry (a place, an app, or both), else `main` for the operator's DM. Later messages follow the binding, tagged or not, until the conversation is idle a week. A config change re-routes only new conversations. A tag nothing else takes goes to the app's `router` ([the app's router](#the-apps-router)). `hydra route --person <person:id> --place <place>` shows every candidate and why the winner won; `hydra conversations bind` moves one.
 
