@@ -16,6 +16,7 @@ import { randomBotName } from '../shared/bot-names.js'
 import { SESSION_NAMES } from '../shared/session-catalog.js'
 import { WELCOME_PENDING_FILE } from '../shared/welcome.js'
 import { resolveConfig, tmuxExists } from './helpers.js'
+import { seedByteConfig } from './init-claude.js'
 import { pairDiscordOperator, verifyDiscordToken, discordInviteUrl, type SocketFactory, type PairingSocket } from './init-discord.js'
 import type { FetchLike } from './init-http.js'
 import { INSTALL_WAIT_MS, configTokenOwner, createSlackGatewayApp, exchangeSlackCode, slackAppUrl, slackGatewayManifest, slackManifestUrl, startOAuthListener, verifySlackTokens, type OAuthListener } from './init-slack.js'
@@ -441,6 +442,11 @@ export async function initPlatform(
   io.log(`wrote ${envPath} and ${tomlPath}`)
 
   // After the files, so a failed write above never leaves a system file changed.
+  const seeded = seedByteConfig(configDir, cwd)
+  const claudeJson = join(configDir, '.claude.json')
+  if (!seeded.wrote) io.log(`  ! could not update ${claudeJson}: a fresh main may stop at a first-run screen`)
+  else if (!seeded.trusted) io.log(`  Marked Claude's first run done in ${claudeJson}. Main will ask once to trust ${cwd} (a home folder is never pre-trusted): pick a narrower work directory to avoid it.`)
+  else io.log(`  Marked Claude's first run done and ${cwd} trusted in ${claudeJson}.`)
   try { await ensureChannelsEnabled(io); await ensureClaudeSignedIn(io, configDir) } catch (err) {
     if (!(err instanceof InputClosedError)) throw err
     io.close()
@@ -455,7 +461,7 @@ export async function initPlatform(
 
   // Print before installWatchdog, because lifecyclePreflight exits non-zero on a fresh machine (e.g. Claude login/onboarding not done yet).
   io.log(`\nRunning install + preflight next. A failed preflight is normal on a fresh machine (e.g. Claude login/onboarding).`)
-  io.log(`Fix any ✗ items, run \`claude\` once in a terminal and accept its onboarding screens if flagged, then re-run \`hydra preflight ${platform}\` and \`hydra up ${platform}\`, then DM ${botLabel}.\n`)
+  io.log(`The watchdog starts hydra on its own within a couple of minutes: then DM ${botLabel}. If preflight shows ✗, fix those and run \`hydra up ${platform}\`.\n`)
   await io.installWatchdog(platform, { cwd, ...(opts.configDir ? { configDir } : {}) })
   return 0
 }

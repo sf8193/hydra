@@ -19,6 +19,7 @@ import { bootRefusal } from '../infra/migrate.js'
 import { noteBootRefusal } from './boot-refusal.js'
 import { alertOperator, alertOperatorOnce } from './boot-refusal-alert.js'
 import { MANAGED_SETTINGS_PATH, channelsEnabled } from './managed-settings.js'
+import { ONBOARDING_FLAGS } from '../infra/claude-trust.js'
 import { byteRevivalAllowed, heartbeatAt, networkUp, paneDaemon, reasonLine, runTick, systemProbes, tickVerdict, type RestartReason } from './watchdog-tick.js'
 import { clearMainRecord, writeMainRecord } from '../infra/main-record.js'
 import { bridgePluginCache, isLinkedTo, syncHydraBridge, type BridgeSyncResult } from '../infra/plugin-manifest.js'
@@ -569,10 +570,10 @@ export async function lifecyclePreflight(platform: string, stateDirOpt?: string)
   const byteConfigJson = join(cfg.configDir, '.claude.json')
   try {
     const cj = JSON.parse(readFileSync(byteConfigJson, 'utf-8'))
-    if (cj.hasCompletedOnboarding && cj.bypassPermissionsModeAccepted) {
+    if (ONBOARDING_FLAGS.every(f => cj[f])) {
       ok('byte config dir onboarded (no first-run hang)')
     } else {
-      wrn(`byte config dir not fully onboarded (${byteConfigJson}) — a detached byte will hang. Set hasCompletedOnboarding + bypassPermissionsModeAccepted, or complete once via tmux attach`)
+      wrn(`byte config dir not fully onboarded (${byteConfigJson}) — a detached byte will hang. Set ${ONBOARDING_FLAGS.join(' + ')}, or complete once via tmux attach`)
     }
   } catch {
     wrn(`byte config state missing (${byteConfigJson}) — first byte start will hit interactive onboarding`)

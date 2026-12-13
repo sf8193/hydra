@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
-import { tmpdir } from 'os'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
+import { homedir, tmpdir } from 'os'
 import { join } from 'path'
 import { loadHydraConfig } from '../../config/load.js'
 import { systemEnv } from '../../infra/load-env.js'
@@ -14,6 +14,7 @@ import {
 } from '../init.js'
 import { discordInviteUrl, pairDiscordOperator, verifyDiscordToken, type PairingSocket } from '../init-discord.js'
 import type { FetchLike } from '../init-http.js'
+import { seedByteConfig } from '../init-claude.js'
 import { channelsEnabled } from '../managed-settings.js'
 import {
   createSlackGatewayApp, exchangeSlackCode, slackGatewayManifest, slackGatewayManifestJson, slackManifestUrl,
@@ -418,7 +419,7 @@ describe('initPlatform end-to-end flow', () => {
       expect(existsSync(join(home, '.claude', 'channels', 'slack', 'welcome-pending'))).toBe(true)
       const all = [...logs, ...errors].join('\n')
       for (const secret of ['xoxe.xoxp-cfg', 'xoxb-1', 'xapp-1', CREATED.credentials.client_secret]) expect(all).not.toContain(secret)
-      expect(logsAtInstall.join('\n')).toContain('hydra up slack`, then DM @')
+      expect(logsAtInstall.join('\n')).toContain('watchdog starts hydra on its own')
     })
   })
 
@@ -552,6 +553,42 @@ describe('initPlatform end-to-end flow', () => {
     expect(channelsEnabled({ channelsEnabled: true })).toBe(true)
     expect(channelsEnabled({ channelsEnabled: false, other: true })).toBe(false)
     expect(channelsEnabled(null)).toBe(false)
+  })
+
+  test('init seeds the first-run state and says what it did, and says so when the work dir is a home folder', async () => {
+    for (const [workFor, trusted] of [[(w: string) => w, true], [() => homedir(), false]] as const) {
+      await withTempHome(async (home, workdir) => {
+        const cfg = join(home, '.claude')
+        mkdirSync(cfg, { recursive: true })
+        const work = workFor(workdir)
+        writeFileSync(join(cfg, '.claude.json'), JSON.stringify({ keep: 1, projects: { [workdir]: { other: true } } }))
+        const { io, logs } = makeIO(home, 'slack', ['MyBot', 'xoxe.xoxp-cfg', work], {
+          fetch: async url => url.endsWith('/apps.manifest.create') ? new Response(JSON.stringify(CREATED))
+            : url.endsWith('/auth.test') ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme', user_id: 'U0OWNER' }))
+            : url.endsWith('/oauth.v2.access') ? new Response(JSON.stringify({ ok: true, access_token: 'xoxb-1' }))
+            : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' })),
+          oauthListener: () => ({ redirectUrl: 'http://localhost:9/callback', state: 'S', waitForCode: async () => 'c', close: () => {} }),
+        })
+        expect(work === workdir || existsSync(work)).toBe(true)
+        expect(await initPlatform('slack', {}, io)).toBe(0)
+        const doc = JSON.parse(readFileSync(join(cfg, '.claude.json'), 'utf8'))
+        expect(doc).toMatchObject({ keep: 1, hasCompletedOnboarding: true, bypassPermissionsModeAccepted: true })
+        if (trusted) expect(doc.projects[realpathSync(workdir)].hasTrustDialogAccepted).toBe(true)
+        else expect(doc.projects[homedir()]).toBeUndefined()
+        expect(logs.join('\n')).toContain(trusted ? 'and ' + work + ' trusted' : 'Main will ask once to trust')
+      })
+    }
+  })
+
+  test('seedByteConfig never trusts a home folder, and leaves a .claude.json that is not an object alone', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hydra-seed-'))
+    try {
+      expect(seedByteConfig(dir, homedir())).toEqual({ wrote: true, trusted: false })
+      expect(JSON.parse(readFileSync(join(dir, '.claude.json'), 'utf8')).projects ?? {}).toEqual({})
+      writeFileSync(join(dir, '.claude.json'), '[1]')
+      expect(seedByteConfig(dir, '/tmp/work')).toEqual({ wrote: false, trusted: false })
+      expect(readFileSync(join(dir, '.claude.json'), 'utf8')).toBe('[1]')
+    } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
   test('input closing at the sign-in question names the sign-in command for hydra\'s config dir', async () => {
