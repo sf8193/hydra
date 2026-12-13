@@ -58,7 +58,8 @@ Talk to many Claude Code/Codex/AGY sessions from Slack or Discord. Each session 
 # 1. Install dependencies
 bun install
 
-# 2. Run the guided setup (prints Slack's 1-click manifest link or Discord's invite link,
+# 2. Run the guided setup (Slack: creates the app from a configuration token and installs it; or prints the manifest link.
+#    Discord: prints the invite link.
 #    verifies tokens live, finds you as operator (Slack: your member ID; Discord: DM code or ID), writes .env + hydra.toml,
 #    installs the bridge plugin + launchd watchdog, and runs preflight)
 bun cli/hydra.ts init discord   # or: bun cli/hydra.ts init slack
