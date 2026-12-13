@@ -50,7 +50,7 @@ export function slackGatewayManifest(botName: string): string {
   return [
     'display_information:',
     `  name: ${q(name)}`,
-    '  description: "Claude Code chat bridge"',
+    '  description: "Personal assistant"',
     '  background_color: "#2c2c2c"',
     'features:',
     '  app_home:',
@@ -61,7 +61,7 @@ export function slackGatewayManifest(botName: string): string {
     `    display_name: ${q(name)}`,
     '    always_online: true',
     '  agent_view:',
-    '    agent_description: "Claude Code chat bridge"',
+    '    agent_description: "Personal assistant"',
     'oauth_config:',
     '  scopes:',
     '    bot:',
@@ -88,11 +88,11 @@ export function slackManifestUrl(manifestYaml: string): string {
 export function slackGatewayManifestJson(botName: string): string {
   const name = botName.trim() || 'Hydra'
   return JSON.stringify({
-    display_information: { name, description: 'Claude Code chat bridge', background_color: '#2c2c2c' },
+    display_information: { name, description: 'Personal assistant', background_color: '#2c2c2c' },
     features: {
       app_home: { home_tab_enabled: true, messages_tab_enabled: true, messages_tab_read_only_enabled: false },
       bot_user: { display_name: name, always_online: true },
-      agent_view: { agent_description: 'Claude Code chat bridge' },
+      agent_view: { agent_description: 'Personal assistant' },
     },
     oauth_config: { scopes: { bot: [...SLACK_GATEWAY_SCOPES] } },
     settings: {
