@@ -14,6 +14,7 @@ import {
 } from '../init.js'
 import { discordInviteUrl, pairDiscordOperator, verifyDiscordToken, type PairingSocket } from '../init-discord.js'
 import type { FetchLike } from '../init-http.js'
+import { channelsEnabled } from '../managed-settings.js'
 import {
   createSlackGatewayApp, exchangeSlackCode, slackGatewayManifest, slackGatewayManifestJson, slackManifestUrl,
   startOAuthListener, verifySlackTokens,
@@ -541,6 +542,12 @@ describe('initPlatform end-to-end flow', () => {
       expect(errors.join('\n')).toContain('A0TEST')
       expect(existsSync(join(home, '.claude', 'channels', 'slack', '.env'))).toBe(false)
     })
+  })
+
+  test('channelsEnabled is true only for an object whose channelsEnabled is true (preflight no longer passes on a stray "true")', () => {
+    expect(channelsEnabled({ channelsEnabled: true })).toBe(true)
+    expect(channelsEnabled({ channelsEnabled: false, other: true })).toBe(false)
+    expect(channelsEnabled(null)).toBe(false)
   })
 
   test('ensureChannelsEnabled keeps other managed settings, skips when already on or declined, and does nothing off macOS', async () => {

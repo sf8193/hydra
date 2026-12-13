@@ -1,7 +1,6 @@
 // The Slack half of `hydra init`: the gateway app's manifest, creating and installing it, and checking its tokens.
 
-import type { FetchLike } from './init-http.js'
-import { fetchSignal } from './init-http.js'
+import { fetchSignal, type FetchLike } from './init-http.js'
 
 /** How long init waits for the browser install to come back before asking for the bot token by hand. */
 export const INSTALL_WAIT_MS = 180_000

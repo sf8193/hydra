@@ -553,14 +553,13 @@ export async function lifecyclePreflight(platform: string, stateDirOpt?: string)
     bad(`bridge plugin NOT in ${cfg.configDir} — sessions can't reach the daemon. Install: claude plugin install discord@claude-plugins-official`)
   }
 
-  const managedSettings = MANAGED_SETTINGS_PATH
-  if (existsSync(managedSettings)) {
+  if (existsSync(MANAGED_SETTINGS_PATH)) {
     let parsed: unknown = null
-    try { parsed = JSON.parse(readFileSync(managedSettings, 'utf-8')) } catch {}
+    try { parsed = JSON.parse(readFileSync(MANAGED_SETTINGS_PATH, 'utf-8')) } catch {}
     if (channelsEnabled(parsed)) {
       ok('channelsEnabled=true (managed settings)')
     } else {
-      wrn(`channelsEnabled not true in managed settings — on Team/Enterprise plans inbound is SILENTLY dropped. Fix: sudo write {"channelsEnabled": true} to ${managedSettings}`)
+      wrn(`channelsEnabled missing, unreadable or not true in managed settings — on Team/Enterprise plans inbound is SILENTLY dropped. Fix: sudo write {"channelsEnabled": true} to ${MANAGED_SETTINGS_PATH}`)
     }
   }
 
