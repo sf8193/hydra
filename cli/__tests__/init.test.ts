@@ -230,7 +230,7 @@ describe('initPlatform end-to-end flow', () => {
       createSocket: () => new FakeSocket(),
       generateCode: () => '246810',
       defaultBotName: () => 'Nibble',
-      oauthListener: () => ({ redirectUrl: 'http://localhost:9/callback', waitForCode: async () => null, close: () => {} }),
+      oauthListener: () => ({ redirectUrl: 'http://localhost:9/callback', state: 'S', waitForCode: async () => null, close: () => {} }),
       openUrl: () => {},
       installPlugin: () => true,
       installWatchdog: async (p, opts) => { installed.push({ platform: p, cwd: opts.cwd, ...(opts.configDir ? { configDir: opts.configDir } : {}) }) },
@@ -433,7 +433,7 @@ describe('initPlatform end-to-end flow', () => {
       let exchanged: URLSearchParams | undefined
       const opened: string[] = []
       const { io, askCalls } = makeIO(home, 'slack', ['MyBot', 'xoxe.xoxp-cfg', workdir], {
-        oauthListener: () => ({ redirectUrl: 'http://localhost:9/callback', waitForCode: async () => 'the-code', close: () => {} }),
+        oauthListener: () => ({ redirectUrl: 'http://localhost:9/callback', state: 'S', waitForCode: async () => 'the-code', close: () => {} }),
         openUrl: u => { opened.push(u) },
         fetch: async (url, init) => {
           if (url.endsWith('/apps.manifest.create')) return new Response(JSON.stringify(CREATED))
@@ -447,8 +447,44 @@ describe('initPlatform end-to-end flow', () => {
       expect(exchanged!.get('code')).toBe('the-code')
       expect(exchanged!.get('redirect_uri')).toBe('http://localhost:9/callback')
       expect(opened).toHaveLength(1)
+      expect(new URL(opened[0]).searchParams.get('state')).toBe('S')
       expect(readFileSync(join(home, '.claude', 'channels', 'slack', '.env'), 'utf8')).toContain('SLACK_BOT_TOKEN=xoxb-from-oauth\n')
       expect(askCalls.some(c => c.prompt.startsWith('Bot token'))).toBe(false)
+    })
+  })
+
+  test('--operator wins over the token owner, and a failed code exchange falls back to asking for the bot token', async () => {
+    await withTempHome(async (home, workdir) => {
+      const { io, askCalls, logs } = makeIO(home, 'slack', ['MyBot', 'xoxe.xoxp-cfg', 'xoxb-by-hand', workdir], {
+        oauthListener: () => ({ redirectUrl: 'http://localhost:9/callback', state: 'S', waitForCode: async () => 'bad-code', close: () => {} }),
+        fetch: async url => {
+          if (url.endsWith('/apps.manifest.create')) return new Response(JSON.stringify(CREATED))
+          if (url.endsWith('/oauth.v2.access')) return new Response(JSON.stringify({ ok: false, error: 'invalid_code' }))
+          return url.endsWith('/auth.test')
+            ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme', user_id: 'U0OWNER' }))
+            : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' }))
+        },
+      })
+      expect(await initPlatform('slack', { operator: 'U0FLAG' }, io)).toBe(0)
+      expect(readFileSync(join(home, '.claude', 'channels', 'slack', 'hydra.toml'), 'utf8')).toContain('slack:U0FLAG')
+      expect(askCalls.some(c => c.prompt.startsWith('Bot token'))).toBe(true)
+      expect(logs.join('\n')).toContain('invalid_code')
+    })
+  })
+
+  test('channelsEnabled is written only after .env and hydra.toml are', async () => {
+    await withTempHome(async (home, workdir) => {
+      const settings = join(home, 'managed-settings.json')
+      let envPresentAtSudo: boolean | undefined
+      const { io } = makeIO(home, 'slack', ['MyBot', '', 'xapp-1', 'xoxb-1', 'U0123456789', workdir, 'y'], {
+        managedSettingsPath: settings,
+        sudoWrite: () => { envPresentAtSudo = existsSync(join(home, '.claude', 'channels', 'slack', '.env')); return true },
+        fetch: async url => url.endsWith('/auth.test')
+          ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme' }))
+          : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' })),
+      })
+      expect(await initPlatform('slack', {}, io)).toBe(0)
+      expect(envPresentAtSudo).toBe(true)
     })
   })
 
