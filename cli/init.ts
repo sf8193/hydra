@@ -30,8 +30,8 @@ const INSTALL_WAIT_MS = 180_000
 const API_TIMEOUT_MS = 15_000
 
 const SLACK_GATEWAY_SCOPES = [
-  'app_mentions:read', 'assistant:write', 'channels:history', 'channels:read', 'chat:write',
-  'files:read', 'files:write', 'groups:history', 'groups:read',
+  'app_mentions:read', 'assistant:write', 'channels:history', 'channels:join', 'channels:manage', 'channels:read', 'chat:write',
+  'files:read', 'files:write', 'groups:history', 'groups:read', 'groups:write',
   'im:history', 'im:read', 'im:write', 'mpim:history',
   'reactions:read', 'reactions:write', 'users:read',
 ] as const
