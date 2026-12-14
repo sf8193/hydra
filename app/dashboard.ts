@@ -148,7 +148,7 @@ function buildSessionText(s: SessionRow): string {
   const parent = s.parent ? ` ← ${s.parent.url ? `<${s.parent.url}|${s.parent.name}>` : s.parent.name}` : ''
   // The card replaces the deliverable links under the button; the description stays.
   // What needs the operator is the call to action: full size, above the button. The rest of the card sits small below it.
-  const text = [`${s.emoji} *${link}*${parent} — ${escapeMrkdwn(s.desc)} · _${s.age}_`, ...(s.card?.needsYou ?? []).map(n => `🙋 *${linkPrs(escapeMrkdwn(clip(n)), knownPrs(s))}*`)].join('\n')
+  const text = [`${s.emoji} *${link}*${parent} — ${escapeMrkdwn(s.desc)} · _${s.age}_`, ...(s.card?.needsYou ?? []).map(n => `• 🙋 *${linkPrs(escapeMrkdwn(clip(n)), knownPrs(s))}*`)].join('\n')
   return text.length > SECTION_TEXT_MAX ? text.slice(0, SECTION_TEXT_MAX - 1) + '…' : text
 }
 
