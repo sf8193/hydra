@@ -44,6 +44,7 @@ The Claude sessions reach the daemon through a plugin. Install it into the confi
 
 ```bash
 bun install
+claude plugin marketplace add anthropics/claude-plugins-official   # a fresh config knows only the built-in directory
 claude plugin install discord@claude-plugins-official
 ```
 

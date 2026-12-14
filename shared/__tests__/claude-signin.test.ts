@@ -1,14 +1,15 @@
 // The fallback Claude sign-in (docs/claude-token.md): which sign-in a launch takes, how the login is read, and main's step and
 // preflight's lines, which take the same choice every session's launch does.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { decideSignIn, FALLBACK_TOKEN_VAR, LOGIN_MARGIN_MS, parseLoginStatus } from '../claude-signin.js'
 import { CLAUDE_OAUTH_TOKEN_VAR } from '../constants.js'
 import { _resetScrubbedForTesting, captureSpawnVars } from '../spawn-env.js'
 import { _resetSignInForTesting, claudeSignIn, loginStatusIO, noteLoginLapsed, signInSteps, STATUS_TTL_MS, statusEnv } from '../../infra/claude-signin.js'
-import { byteAuthExport, signInReport } from '../../cli/main-signin.js'
+import { byteAuthExport, mainSignInVerdict, signInReport } from '../../cli/main-signin.js'
+import { sourceStateDirEnv } from '../../cli/helpers.js'
 
 const NOW = Date.parse('2026-12-12T12:00:00Z')
 const FALLBACK = 'sk-ant-oat01-' + 'e'.repeat(40)
@@ -137,10 +138,40 @@ describe('reading the login', () => {
       expect(readFileSync(join(stateDir, '.byte-token'), 'utf8')).toBe(FALLBACK)
       expect(statSync(join(stateDir, '.byte-token')).mode & 0o777).toBe(0o600)
     })
+    // Regression: the persona swarm kept the token in the checkout's .env, which the daemon reads and the CLI did not, so a
+    // never-signed-in main came up "Not logged in" while every session the daemon spawned signed in with the token.
+    test("a never-signed-in config takes the fallback token from the checkout's .env, as the daemon's sessions do", () => {
+      const checkout = join(stateDir, 'hydra')
+      mkdirSync(checkout)
+      writeFileSync(join(checkout, '.env'), `${FALLBACK_TOKEN_VAR}=${FALLBACK}\n`)
+      sourceStateDirEnv(stateDir, checkout)
+      loginStatusIO.readSync = () => login(null, false, 'none')
+      expect(byteAuthExport(cfg()).signIn).toEqual({ via: 'fallback', why: 'no claude.ai login' })
+      expect(readFileSync(join(stateDir, '.byte-token'), 'utf8')).toBe(FALLBACK)
+    })
   })
 })
 
 describe('preflight', () => {
+  // Guards: preflight says what main's launch will do; a ✗ where main would sign in (or a ✓ where it stops at "Not logged in") misleads setup.
+  test("main's sign-in verdict: a token or a holding login signs it in; no login, not; an unreadable status is unknown", () => {
+    const saved = process.env[CLAUDE_OAUTH_TOKEN_VAR]
+    delete process.env[CLAUDE_OAUTH_TOKEN_VAR]
+    try {
+      const cfg = { platform: 'discord', configDir: '/cfg', byteAuth: 'auto' } as const
+      const never = () => { throw new Error('status read again') }
+      // Fallback set: the choice already read the status.
+      expect(mainSignInVerdict(cfg, { via: 'login', until: '2027-01-02T00:00:00Z' }, never)).toBe('signed-in')
+      expect(mainSignInVerdict(cfg, { via: 'fallback', why: 'the login ended' }, never)).toBe('signed-in')
+      expect(mainSignInVerdict(cfg, { via: 'login', until: null }, never)).toBe('unknown')
+      // No fallback: the login alone decides.
+      expect(mainSignInVerdict(cfg, null, () => login('2027-01-02T00:00:00Z'))).toBe('signed-in')
+      expect(mainSignInVerdict(cfg, null, () => login(null, false, 'none'))).toBe('not-signed-in')
+      expect(mainSignInVerdict(cfg, null, () => null)).toBe('unknown')
+      process.env[CLAUDE_OAUTH_TOKEN_VAR] = FALLBACK
+      expect(mainSignInVerdict(cfg, null, never)).toBe('signed-in')
+    } finally { if (saved === undefined) delete process.env[CLAUDE_OAUTH_TOKEN_VAR]; else process.env[CLAUDE_OAUTH_TOKEN_VAR] = saved }
+  })
   test('no fallback: no lines', () => expect(signInReport(null, NOW, false, '/cfg')).toEqual([]))
   test('the login with a status that could not be read: a warning that says what launches do', () => {
     expect(signInReport({ via: 'login', until: null }, NOW, false, '/cfg')).toEqual([['wrn', expect.stringContaining('its status could not be read')]])

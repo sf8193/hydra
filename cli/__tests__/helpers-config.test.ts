@@ -10,6 +10,8 @@ import { platformStateDir } from '../../shared/constants.js'
 import type { HydraConfig } from '../helpers.js'
 
 let savedEnv: NodeJS.ProcessEnv
+/** A checkout with no .env, so only the state dir's is read. */
+const NO_CHECKOUT = '/nonexistent-hydra-checkout'
 const PINNED = { path: '/pinned/bin/bun' }
 let stateDir: string
 
@@ -44,50 +46,61 @@ afterEach(() => {
   for (const [k, v] of Object.entries(savedEnv)) if (process.env[k] !== v) process.env[k] = v as string
 })
 
+// Regression: the CLI forwards BYTE_CHANNEL, CLAUDE_CONFIG_DIR, SPAWN_CWD and the like to the daemon it starts; the checkout's .env is
+// shared by every platform, so a value there must not outrank the platform's state .env (a Discord main would greet a Slack channel).
+test("the checkout's .env gives the CLI only the fallback token: the state .env's BYTE_CHANNEL stands", () => {
+  const checkout = join(stateDir, 'hydra')
+  mkdirSync(checkout)
+  writeFileSync(join(checkout, '.env'), 'BYTE_CHANNEL=C0SLACK\n')
+  writeEnv('BYTE_CHANNEL=123456789\n')
+  sourceStateDirEnv(stateDir, checkout)
+  expect(process.env.BYTE_CHANNEL).toBe('123456789')
+})
+
 test('configDir comes from the state-dir .env, not the ambient default', () => {
   writeEnv('CLAUDE_CONFIG_DIR=/tmp/byte-config\n')
-  expect(sourceStateDirEnv(stateDir).configDir).toBe('/tmp/byte-config')
+  expect(sourceStateDirEnv(stateDir, NO_CHECKOUT).configDir).toBe('/tmp/byte-config')
 })
 
 test('real env beats the state-dir .env', () => {
   process.env.CLAUDE_CONFIG_DIR = '/tmp/from-real-env'
   writeEnv('CLAUDE_CONFIG_DIR=/tmp/from-dotenv\n')
-  expect(sourceStateDirEnv(stateDir).configDir).toBe('/tmp/from-real-env')
+  expect(sourceStateDirEnv(stateDir, NO_CHECKOUT).configDir).toBe('/tmp/from-real-env')
 })
 
 test('a set-but-empty CLAUDE_CONFIG_DIR falls back instead of yielding an empty path', () => {
   process.env.CLAUDE_CONFIG_DIR = ''
-  expect(sourceStateDirEnv(stateDir).configDir).toBe(join(homedir(), '.claude'))
+  expect(sourceStateDirEnv(stateDir, NO_CHECKOUT).configDir).toBe(join(homedir(), '.claude'))
 })
 
 test('a missing .env leaves the defaults intact', () => {
-  const r = sourceStateDirEnv(stateDir)
+  const r = sourceStateDirEnv(stateDir, NO_CHECKOUT)
   expect(r.configDir).toBe(join(homedir(), '.claude'))
   expect(r.spawnCwdBlank).toBe(false)
 })
 
 test('inline comments are stripped from .env values', () => {
   writeEnv('CLAUDE_CONFIG_DIR=/tmp/byte-config  # bot config\n')
-  expect(sourceStateDirEnv(stateDir).configDir).toBe('/tmp/byte-config')
+  expect(sourceStateDirEnv(stateDir, NO_CHECKOUT).configDir).toBe('/tmp/byte-config')
 })
 
 test('indented and CRLF .env lines are still honoured', () => {
   writeEnv("  CLAUDE_CONFIG_DIR=/tmp/byte-config\r\n\tSPAWN_CWD=/tmp/projects\r\n")
-  const r = sourceStateDirEnv(stateDir)
+  const r = sourceStateDirEnv(stateDir, NO_CHECKOUT)
   expect(r.configDir).toBe('/tmp/byte-config')
   expect(r.spawnCwd).toBe('/tmp/projects')
 })
 
 test('a set-but-empty SPAWN_CWD is flagged rather than silently becoming homedir', () => {
   writeEnv('SPAWN_CWD=\n')
-  const r = sourceStateDirEnv(stateDir)
+  const r = sourceStateDirEnv(stateDir, NO_CHECKOUT)
   expect(r.spawnCwdBlank).toBe(true)
   expect(r.spawnCwd).toBe(homedir())
 })
 
 test('an unset SPAWN_CWD is not flagged', () => {
   writeEnv('CHAT_PLATFORM=slack\n')
-  expect(sourceStateDirEnv(stateDir).spawnCwdBlank).toBe(false)
+  expect(sourceStateDirEnv(stateDir, NO_CHECKOUT).spawnCwdBlank).toBe(false)
 })
 
 test('buildDaemonEnvs forwards HYDRA_MODEL so spawns do not fall back to the compiled default', () => {
@@ -108,7 +121,7 @@ test('buildDaemonEnvs carries the resolved config dir', () => {
 test('a blank SPAWN_CWD self-heals from the state-dir .env', () => {
   process.env.SPAWN_CWD = ''
   writeEnv('SPAWN_CWD=/tmp/projects\n')
-  const r = sourceStateDirEnv(stateDir)
+  const r = sourceStateDirEnv(stateDir, NO_CHECKOUT)
   expect(r.spawnCwd).toBe('/tmp/projects')
   expect(r.spawnCwdBlank).toBe(false)
   expect(buildDaemonEnvs(cfg(r), PINNED)).toContain(`SPAWN_CWD='/tmp/projects'`)
@@ -117,7 +130,7 @@ test('a blank SPAWN_CWD self-heals from the state-dir .env', () => {
 test('a blank SPAWN_CWD with nothing in .env stays flagged and is emitted explicitly', () => {
   process.env.SPAWN_CWD = ''
   writeEnv('CHAT_PLATFORM=slack\n')
-  const r = sourceStateDirEnv(stateDir)
+  const r = sourceStateDirEnv(stateDir, NO_CHECKOUT)
   expect(r.spawnCwdBlank).toBe(true)
   expect(buildDaemonEnvs(cfg(r), PINNED)).toContain("SPAWN_CWD=''")
 })
@@ -200,7 +213,7 @@ test('resolveConfig: state-dir HYDRA_MODEL wins over a stale ambient value (tmux
 
 test('a whitespace-only SPAWN_CWD never reaches byteCwd as whitespace', () => {
   process.env.SPAWN_CWD = '   '
-  const r = sourceStateDirEnv(stateDir)
+  const r = sourceStateDirEnv(stateDir, NO_CHECKOUT)
   expect(r.spawnCwdBlank).toBe(true)
   expect(r.spawnCwd).toBe(homedir())
   expect(buildDaemonEnvs(cfg({ ...r, byteCwd: r.spawnCwd }), PINNED)).toContain("SPAWN_CWD=''")
@@ -240,7 +253,7 @@ test('hydra health says a restricted specialist is refused on a macOS version th
 
 test('sourceStateDirEnv loads the .env but keeps no scrubbed token in this process', () => {
   writeEnv(`${SCRUBBED_SPAWN_VARS.map(v => `${v}=seeded`).join('\n')}\nSPAWN_CWD=/tmp/x\n`)
-  sourceStateDirEnv(stateDir)
+  sourceStateDirEnv(stateDir, NO_CHECKOUT)
   expect(process.env.SPAWN_CWD).toBe('/tmp/x')
   for (const v of SCRUBBED_SPAWN_VARS) expect(process.env[v]).toBeUndefined()
 })

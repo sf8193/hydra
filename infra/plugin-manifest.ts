@@ -8,7 +8,7 @@
  */
 
 import { execFile } from 'child_process'
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
 
 const PLUGIN_VERSION = '0.0.4'
@@ -29,6 +29,17 @@ export const BRIDGE_CHANNEL_FLAG = `plugin:${BRIDGE_PLUGIN}@${BRIDGE_MARKETPLACE
 export const BRIDGE_MCP_SERVER_KEY = `plugin:${BRIDGE_PLUGIN}:${BRIDGE_SERVER_NAME}`
 /** The plugin as `enabledPlugins` names it. */
 export const BRIDGE_PLUGIN_ID = `${BRIDGE_PLUGIN}@${BRIDGE_MARKETPLACE}`
+/**
+ * The commands that install the bridge plugin, in order. A fresh config dir knows only Claude's built-in plugin directory, so
+ * the marketplace is added first; only the install's result counts, since an add can fail where the marketplace is already there.
+ */
+export const BRIDGE_INSTALL_ARGV: readonly (readonly string[])[] = [
+  ['claude', 'plugin', 'marketplace', 'add', 'anthropics/claude-plugins-official'],
+  ['claude', 'plugin', 'install', BRIDGE_PLUGIN_ID],
+]
+/** The install commands for an operator to run by hand into `configDir`. */
+export const bridgeInstallHint = (configDir: string): string =>
+  BRIDGE_INSTALL_ARGV.map(argv => `CLAUDE_CONFIG_DIR='${configDir}' ${argv.join(' ')}`).join('; ')
 /**
  * Claude Code's built-in plugins that serve tools of their own, as an MCP server the session connects to.
  * A restricted or write-confined launch turns these off: its policy lists every server it may start, and the
@@ -186,6 +197,12 @@ export async function ensureBridgeReady(targetDir: string, install: InstallRunne
 
 /** The plugin cache directory that holds one folder per installed bridge plugin version. */
 export const bridgePluginCache = (claudeConfig: string): string => join(claudeConfig, 'plugins', 'cache', BRIDGE_MARKETPLACE, BRIDGE_PLUGIN)
+
+/** The bridge plugin's installed versions in a config dir (their folder names); none when it is not installed. */
+export function bridgePluginVersions(claudeConfig: string): string[] {
+  const cache = bridgePluginCache(claudeConfig)
+  try { return readdirSync(cache).filter(v => { try { return statSync(join(cache, v)).isDirectory() } catch { return false } }) } catch { return [] }
+}
 
 /** True when `serverTs` is a symlink to `bridgeSrc`. */
 export function isLinkedTo(serverTs: string, bridgeSrc: string): boolean {
