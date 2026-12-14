@@ -28,12 +28,17 @@ export function loadPersonas(path: string): Persona[] {
 export const REACHED = ['yes', 'partly', 'no'] as const
 export const WHERE = ['onboarding', 'chat', 'feature'] as const
 export const SEVERITY = ['blocked', 'slow', 'confusing', 'annoying'] as const
+export const ATTENTION = ['answer', 'check', 'unblock', 're-explain', 'wait', 'verify'] as const
 
 /** What the persona agent writes. The runner adds persona, transcripts and run around it. */
 export type AgentReport = {
   goals: Array<{ goal: string; reached: typeof REACHED[number]; minutes: number; steps: number }>
   frictions: Array<{ what: string; where: typeof WHERE[number]; severity: typeof SEVERITY[number]; fix: string }>
   praise: string[]
+  /** Every moment hydra took the persona's attention: the operator's goal is leverage over finite human attention. */
+  attention: Array<{ what: string; minutes: number; kind: typeof ATTENTION[number]; hydra_could_have: string }>
+  /** Why `attention` is empty; present only then. */
+  attention_empty_reason?: string
   org_gaps?: Array<{ gap: string; proposal: string }>
 }
 
@@ -41,7 +46,9 @@ const REPORT_SHAPE = `{
   "goals": [{"goal": "<your goal, as written>", "reached": "yes|partly|no", "minutes": <number>, "steps": <commands or messages it took>}],
   "frictions": [{"what": "<what happened, concrete: the exact command or message and what came back>", "where": "onboarding|chat|feature",
                  "severity": "blocked|slow|confusing|annoying", "fix": "<what would have helped>"}],
-  "praise": ["<what worked well>"]ORG
+  "praise": ["<what worked well>"],
+  "attention": [{"what": "<the moment, concrete>", "minutes": <number>, "kind": "answer|check|unblock|re-explain|wait|verify",
+                 "hydra_could_have": "<how hydra could have absorbed it, or \"nothing: needed me\" and why>"}]ORG
 }`
 const ORG_SHAPE = `,
   "org_gaps": [{"gap": "<what kept hydra from working like a team without you>", "proposal": "<a concrete change to hydra>"}]`
@@ -80,7 +87,8 @@ ${p.goal.map((g, i) => `${i + 1}. ${g.goal}\n   You reached it when: ${g.success
 
 When you are done, your last message must be only this JSON report in a \`\`\`json block:
 ${REPORT_SHAPE.replace('ORG', p.power_user ? ORG_SHAPE : '')}
-One "goals" entry per goal above, in order.${p.power_user ? ' org_gaps is required: list each thing that made you step in or kept hydra from running like a team that works without you, with a concrete proposal.' : ''}`
+One "goals" entry per goal above, in order.
+"attention" lists every moment you had to spend attention on hydra: answering its question, checking on progress, unblocking it, re-explaining, waiting on it, verifying its work. What matters most is how much a person's limited attention hydra saves, so be honest and complete; small moments count. If it is truly empty, add "attention_empty_reason": "<one line why>".${p.power_user ? ' org_gaps is required: list each thing that made you step in or kept hydra from running like a team that works without you, with a concrete proposal.' : ''}`
 }
 
 export const FINAL_ASK = 'Time is up. Stop working now and reply with only your JSON report in a ```json block, exactly in the format you were given.'
@@ -111,13 +119,22 @@ export function parseReport(text: string, o: { goals: number; powerUser: boolean
     if (!isStr(f?.what) || !oneOf(WHERE, f.where) || !oneOf(SEVERITY, f.severity) || !isStr(f.fix)) errors.push(`frictions[${i}] needs what, where (${WHERE.join('|')}), severity (${SEVERITY.join('|')}) and fix`)
   })
   if (!list('praise').every(isStr)) errors.push('praise must be a list of strings')
+  const attention = list('attention')
+  attention.forEach((a, i) => {
+    if (!isStr(a?.what) || !isNum(a.minutes) || !oneOf(ATTENTION, a.kind) || !isStr(a.hydra_could_have)) errors.push(`attention[${i}] needs what, minutes, kind (${ATTENTION.join('|')}) and hydra_could_have`)
+  })
+  if (Array.isArray(r.attention) && attention.length === 0 && (!isStr(r.attention_empty_reason) || /\n/.test(r.attention_empty_reason))) errors.push('attention is empty: give attention_empty_reason, one line')
   if (o.powerUser || r.org_gaps !== undefined) {
     const gaps = list('org_gaps')
     if (o.powerUser && Array.isArray(r.org_gaps) && gaps.length === 0) errors.push('org_gaps must list at least one gap')
     gaps.forEach((g, i) => { if (!isStr(g?.gap) || !isStr(g.proposal)) errors.push(`org_gaps[${i}] needs gap and proposal`) })
   }
   if (errors.length) return { ok: false, errors }
-  const report: AgentReport = { goals: r.goals as AgentReport['goals'], frictions: r.frictions as AgentReport['frictions'], praise: r.praise as string[] }
+  const report: AgentReport = {
+    goals: r.goals as AgentReport['goals'], frictions: r.frictions as AgentReport['frictions'], praise: r.praise as string[],
+    attention: r.attention as AgentReport['attention'],
+  }
+  if (attention.length === 0) report.attention_empty_reason = r.attention_empty_reason as string
   if (r.org_gaps !== undefined) report.org_gaps = r.org_gaps as AgentReport['org_gaps']
   return { ok: true, report }
 }

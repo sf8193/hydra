@@ -30,7 +30,7 @@ Each persona writes to `<out>/<persona>/`:
 
 | File | What |
 |---|---|
-| `report.json` | `goals` (reached yes/partly/no, minutes, steps), `frictions` (what, where, severity, fix), `praise`, `org_gaps` (power user only), plus `transcripts` and `run` (model, minutes, timed out, agent cost) |
+| `report.json` | `goals` (reached yes/partly/no, minutes, steps), `frictions` (what, where, severity, fix), `praise`, `attention` (each moment the persona spent attention: what, minutes, kind, how hydra could have absorbed it), `org_gaps` (power user only), plus `transcripts` and `run` (model, minutes, timed out, agent cost) |
 | `error.json` | Written instead of `report.json` when the agent gave no valid report, with the reasons |
 | `agent.jsonl` | The agent's stream (`--output-format stream-json`). `agent-final.jsonl` holds the follow-up that asks for the report when time ran out |
 | `chat.jsonl`, `daemon.log`, `main.log` | The local chat history, hydra's daemon log and main's log, copied out before the sandbox is deleted |
@@ -60,7 +60,7 @@ A sandbox folder (`/tmp/hydra-swarm-*`) has two parts:
 - **The keychain.** Its services are unreachable. `security find-generic-password` finds nothing.
 - **Launching apps.** `open` and LaunchServices are blocked. An app would run outside the sandbox. `osascript`, `osacompile`, `shortcuts` and `automator` cannot run.
 - **Unix sockets.** Only sockets inside `box/`, plus name lookup, can be reached. Your tmux server and your hydra daemons' sockets cannot.
-- **Localhost.** Only the sandbox's own two ports can be reached: its local chat (`LOCAL_CHAT_PORT`) and one for the persona's project (`PORT`).
+- **Localhost over IPv4.** Only the sandbox's own two ports can be reached at `127.0.0.1`: its local chat (`LOCAL_CHAT_PORT`) and one for the persona's project (`PORT`).
 - **Signals.** Nothing can signal a process outside its own sandbox.
 - **SSH.** `GIT_SSH_COMMAND` uses no ssh config, agent or key.
 
@@ -74,12 +74,17 @@ A sandbox folder (`/tmp/hydra-swarm-*`) has two parts:
 
 **Not walled off:**
 
+- **Localhost over IPv6.** `::1` and `::ffff:127.0.0.1` reach every local service of yours, which gets around the IPv4 rule. A Seatbelt rule that closes IPv6 also turns off the IPv4 localhost rule (tested on this Mac), so it is left open.
 - **The outside network.** It is fully open: Claude's API, any host on the internet, and your tailnet's hosts. Nothing in the sandbox holds a credential of yours. A service that trusts the network position alone could still be reached. Other addresses of this Mac, such as its LAN IP, are open too, so a service of yours listening on all interfaces can be reached that way.
 - **Reads outside your home.** `/etc`, `/Applications`, `/tmp` (other users' temp files included) and `/opt/homebrew` stay readable.
-- **Apple Events.** macOS does not enforce `appleevent-send` for this sandbox. A program the persona compiles can still send Apple Events to running apps. What those apps do is limited by macOS's own consent:
+- **Apple Events.** This is accepted as a known gap. macOS does not enforce `appleevent-send` for this sandbox. A program the persona compiles can still send Apple Events to running apps. What those apps do is limited by macOS's own consent:
   - Tested: asking Finder to open an app is refused ("privilege violation").
   - Tested: asking Terminal to run a command is refused ("not authorized").
   - Not tested: other apps your terminal app holds Automation consent for.
+- **Preferences and the clipboard.** `defaults write` reaches `~/Library/Preferences` through the preferences service, so it can create or change your preference files. `pbcopy` and `pbpaste` read and overwrite your clipboard.
+- **Your terminals.** The sandbox's own tmux must open new terminal devices (`/dev/ttys*`), and a sandbox cannot tell those apart from yours. So it can write text to, and read from, a terminal window of yours. The kernel refuses typing into a terminal that is not the process's own (TIOCSTI), so it cannot run a command there.
+- **A process that leaves its group.** One that calls `setsid` survives teardown. It stays inside the profile's walls, and teardown logs any process that still has the sandbox's `HOME`.
+- **Deliberate tricks at teardown.** Teardown checks that the tmux socket is a real socket inside `box/`, then stops that server. A persona that swaps the path for a link between the check and the stop can make it stop another tmux server, yours included. A reviewer's loop managed this in about 9% of teardowns. Do not leave other tmux servers running during a swarm you don't trust.
 - **Your account.** It all runs as your user, with your uid. Real separation needs a second macOS user or a VM.
 - **Hydra features that start their own sandbox-exec.** These cannot start: a nested `sandbox_apply` fails with "Operation not permitted". That means a restricted specialist's listed MCP servers, and Claude Code's own bash sandbox if it is turned on. A persona that hits this is meeting the test machine, not hydra.
 - **`ps` and other setuid programs.** A sandbox cannot run a setuid program, and `ps` is one. Inside, hydra cannot read the process table. Its vitals and the CLI's pid checks fail, and so does whatever tracks a job or Codex process by pid (unverified: schedule runs may never settle). A friction about schedules or process status may come from this.

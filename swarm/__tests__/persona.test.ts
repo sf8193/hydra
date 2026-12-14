@@ -6,6 +6,7 @@ const report = (over: Record<string, unknown> = {}) => ({
   goals: [{ goal: 'install it', reached: 'yes', minutes: 4, steps: 6 }, { goal: 'fix a bug', reached: 'partly', minutes: 9, steps: 12 }],
   frictions: [{ what: '`hydra up local` said "socket did not appear"', where: 'onboarding', severity: 'blocked', fix: 'say which log to read' }],
   praise: ['threads per task'],
+  attention: [{ what: 'checked whether spark had started', minutes: 2, kind: 'check', hydra_could_have: 'post when a session starts work' }],
   ...over,
 })
 const fenced = (r: object) => `Here is my report.\n\n\`\`\`json\n${JSON.stringify(r, null, 2)}\n\`\`\`\n`
@@ -33,6 +34,15 @@ describe('parseReport', () => {
     expect(parseReport(fenced(report({ org_gaps: [] })), { goals: 2, powerUser: true }).ok).toBe(false)
     const ok = parseReport(fenced(report({ org_gaps: [{ gap: 'reviews wait for me', proposal: 'a standing reviewer role' }] })), { goals: 2, powerUser: true })
     expect(ok.ok && ok.report.org_gaps?.length).toBe(1)
+  })
+
+  // Regression: the attention ledger is the operator's main measure; a report without it, or with an unexplained empty one, is not usable.
+  test('requires the attention list, and a reason when it is empty', () => {
+    const want = { goals: 2, powerUser: false }
+    expect(parseReport(fenced(report({ attention: undefined })), want).ok).toBe(false)
+    expect(parseReport(fenced(report({ attention: [] })), want).ok).toBe(false)
+    expect(parseReport(fenced(report({ attention: [], attention_empty_reason: 'hydra never needed me' })), want).ok).toBe(true)
+    expect(parseReport(fenced(report({ attention: [{ what: 'x', minutes: 1, kind: 'nap', hydra_could_have: 'y' }] })), want).ok).toBe(false)
   })
 
   test('prose with no JSON is not a report', () => expect(parseReport('I ran out of time.', { goals: 2, powerUser: false }).ok).toBe(false))
