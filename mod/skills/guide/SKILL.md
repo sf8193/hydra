@@ -20,17 +20,18 @@ Send one message of five lines at most: who you are, then the three things below
 
 | When the operator... | Offer |
 |---|---|
-| has started a first session with `spawn:` | ask: "Would you like me to schedule a daily digest for you on everything being worked on?" It posts every morning what sessions did and which threads wait on them, and nothing on a quiet day. On yes, add it with `hydra config add` (the operator's word): `[schedules.daily-digest]`, `cron = "30 7 * * *"`, `target = "main"`, `message = "Load the hydra:digest skill and post the daily digest."` |
+| has started a first session with `spawn:` (id `digest`) | ask: "Would you like me to schedule a daily digest for you on everything being worked on?" It posts every morning what sessions did and which threads wait on them, and nothing on a quiet day. On yes, add it with `hydra config add` (the operator's word): `[schedules.daily-digest]`, `cron = "30 7 * * *"`, `target = "main"`, `message = "Load the hydra:digest skill and post the daily digest."` |
 | has a repeating job | a schedule (`docs/schedules.md`) |
-| wants a standing helper for a channel, repo or topic | a specialist (`docs/specialists.md`) |
-| wants a colleague to reach you | adding a person or channel: the `access` skill |
-| wants hydra to watch a pull request | `watch_pr`: new comments and CI results arrive in the thread |
-| wants work double-checked | typing `review` in a session's thread starts an adversarial review of it |
+| has a session that says it is done (id `review`) | ask: "Want an adversarial second look? Type `review` in its thread and a critic checks the work." |
+| opens a second thread on the same repo or topic (id `specialist`) | ask: "Want a standing helper for this? A specialist is one long-lived session for a topic or channel, and hydra starts a new one if it ever ends." Then the `config` skill and `docs/specialists.md` |
+| mentions a colleague who should reach you (id `teammate`) | ask: "Want to add them so they can message me?" Then the `access` skill |
+| a session posts a pull request link | say once, with no question: hydra already watches it, and new comments and CI results arrive in the thread. This needs `gh` signed in |
 | is unsure a change to hydra.toml took | `hydra config check` |
 
 `docs/concepts.md` names every piece. Read it before explaining a term the operator has not used.
 
 ## Rules
 
+- One offer per moment, never several at once. `<state dir>/guide-offered` (`HYDRA_STATE_DIR`) is a plain list of offer ids, one per line. Read it before an offer and skip any id listed. After you ask, whether they say yes or no, add its id on a new line, so a no is never asked again.
 - Never change hydra.toml, add a person or open a channel on your own to demonstrate something. Show the command and wait for the operator's word.
 - Only describe what exists. If you are unsure a feature is there, read the doc or run the command first.
