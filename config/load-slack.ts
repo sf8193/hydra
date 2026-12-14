@@ -47,7 +47,7 @@ export function readSlack(doc: Table, r: Readers, env: LoadEnv) {
     if (claimEnv(v, join2(path, 'bot_token_env'))) gateways.discord = { botTokenEnv: v }
   }
   const gw = table(doc.gateways, 'gateways') ?? {}
-  unknownKeys(gw, ['discord', 'slack'], 'gateways')
+  unknownKeys(gw, ['discord', 'slack', 'local'], 'gateways')
   const gwDiscord = table(gw.discord, 'gateways.discord')
   if (gwDiscord) discordGateway(gwDiscord, 'gateways.discord')
   const gwSlack = table(gw.slack, 'gateways.slack')
@@ -56,6 +56,13 @@ export function readSlack(doc: Table, r: Readers, env: LoadEnv) {
     const settings = gateSettingsOf(gwSlack, 'gateways.slack')
     if (settings) gateSettings.slack = settings
     else error('gateways.slack', `sets nothing: it takes ${GATE_KEYS.join(', ')} (Slack's tokens stay in .env)`)
+  }
+  const gwLocal = table(gw.local, 'gateways.local')
+  if (gwLocal) {
+    unknownKeys(gwLocal, GATE_KEYS, 'gateways.local')
+    const settings = gateSettingsOf(gwLocal, 'gateways.local')
+    if (settings) gateSettings.local = settings
+    else error('gateways.local', `sets nothing: it takes ${GATE_KEYS.join(', ')}`)
   }
 
   const conns = table(doc.connectors, 'connectors') ?? {}

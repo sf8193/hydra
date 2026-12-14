@@ -35,6 +35,8 @@ const post = async <T>(url: string, token: string, body: object, bearer: string)
 export async function alertOperator(stateDir: string, platform: string, text: string): Promise<string | undefined> {
   try {
     const user = operatorId(stateDir, platform)
+    // The local chat lives in the daemon that refused to boot, so nothing can carry the alert.
+    if (platform === 'local') return 'the local chat is down with its daemon'
     if (!user) return 'no operator id in access.json or hydra.toml'
     if (platform === 'slack') {
       const token = envToken(stateDir, 'SLACK_BOT_TOKEN')

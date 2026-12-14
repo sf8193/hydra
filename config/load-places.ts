@@ -15,8 +15,8 @@ export function readPlaces(doc: Table, r: Readers, v: Values, people: Record<str
     const a = table(t.access, join2(path, 'access'))
     if (!a) return undefined
     const apath = join2(path, 'access')
-    if (p.kind !== 'channel' || (p.platform !== 'slack' && p.platform !== 'discord') || p.ref.startsWith('#')) {
-      error(apath, `${placeKey(p)} is not a Slack or Discord channel given by id: the gate sees ids, never names, so name it like slack:C0123ABC`)
+    if (p.kind !== 'channel' || (p.platform !== 'slack' && p.platform !== 'discord' && p.platform !== 'local') || p.ref.startsWith('#')) {
+      error(apath, `${placeKey(p)} is not a Slack, Discord or local chat channel given by id: the gate sees ids, never names, so name it like slack:C0123ABC or local:c:general`)
       return undefined
     }
     unknownKeys(a, ['mention', 'allow', 'listen'], apath)

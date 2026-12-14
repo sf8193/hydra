@@ -4,6 +4,7 @@ import { spawnSync } from 'child_process'
 import { randomUUID } from 'crypto'
 import { join, resolve } from 'path'
 import { resolveConfig, resolveSocket, sendRequest, printResponse, SPAWNING_REQUEST_TIMEOUT_MS } from './helpers.js'
+import { GATEWAY_PLATFORMS, isChatPlatform } from '../shared/gateways/index.js'
 import type { CLIResponse } from '../shared/cli-protocol.js'
 import {
   lifecycleUp, lifecycleDown, lifecycleRestart,
@@ -40,7 +41,7 @@ const BIND_REQUEST_TIMEOUT_MS = 120_000
 const USAGE = `hydra — manage hydra daemons and sessions
 
 Setup:
-  hydra init <discord|slack>           Guided first-time setup (tokens, operator pairing, .env, hydra.toml, install)
+  hydra init <discord|slack|local>     Guided first-time setup (tokens, operator pairing, .env, hydra.toml, install)
     --name <bot>                       Bot name for the Slack manifest
     --cwd <path>                       Working directory for spawned sessions
     --config-dir <path>                Claude config dir (default: ~/.claude)
@@ -326,8 +327,8 @@ async function main(): Promise<void> {
 
   if (command === 'init') {
     const platform = filtered[1]
-    if (platform !== 'discord' && platform !== 'slack') {
-      console.error('error: platform must be discord or slack (e.g. hydra init discord)')
+    if (!isChatPlatform(platform)) {
+      console.error(`error: platform must be ${GATEWAY_PLATFORMS.join(', ')} (e.g. hydra init discord)`)
       process.exit(1)
     }
     if (stateDirOpt) {

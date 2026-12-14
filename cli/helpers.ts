@@ -15,6 +15,7 @@ import { formatIssues, loadHydraConfig } from '../config/load.js'
 import { systemEnv } from '../infra/load-env.js'
 import { RESERVED_SESSION_NAMES } from '../shared/session-catalog.js'
 import { macosGateIssue } from '../config/server-sandbox.js'
+import { GATEWAY_PLATFORMS, isChatPlatform, type ChatPlatform } from '../shared/gateways/index.js'
 
 // ---------------------------------------------------------------------------
 // Config resolution (replaces env-setup.sh)
@@ -68,11 +69,11 @@ export function sourceStateDirEnv(stateDir: string): { configDir: string; spawnC
   }
 }
 
-/** CHAT_PLATFORM's value: undefined when unset or blank; throws on anything but discord or slack. */
-export function chatPlatformOf(value: string | undefined): 'discord' | 'slack' | undefined {
+/** CHAT_PLATFORM's value: undefined when unset or blank; throws on anything but a chat platform. */
+export function chatPlatformOf(value: string | undefined): ChatPlatform | undefined {
   const named = value?.trim()
   if (!named) return undefined
-  if (named !== 'discord' && named !== 'slack') throw new Error(`CHAT_PLATFORM must be discord or slack, not "${named}"`)
+  if (!isChatPlatform(named)) throw new Error(`CHAT_PLATFORM must be ${GATEWAY_PLATFORMS.join(', ')}, not "${named}"`)
   return named
 }
 
@@ -87,12 +88,12 @@ export function defaultPlatform(chatPlatform: string | undefined, channelsDir: s
   let dirs: string[] = []
   try {
     dirs = readdirSync(channelsDir).filter(d => {
-      if (d !== 'discord' && d !== 'slack') return false
+      if (!isChatPlatform(d)) return false
       try { return statSync(join(channelsDir, d)).isDirectory() } catch { return false }
     })
   } catch {}
   if (dirs.length === 1) return dirs[0]
-  if (dirs.length > 1) throw new Error(`CHAT_PLATFORM not set and ${dirs.length} platform state dirs exist\nset CHAT_PLATFORM (discord or slack), or pass --state-dir <dir>`)
+  if (dirs.length > 1) throw new Error(`CHAT_PLATFORM not set and ${dirs.length} platform state dirs exist\nset CHAT_PLATFORM (${GATEWAY_PLATFORMS.join(', ')}), or pass --state-dir <dir>`)
   return 'discord'
 }
 
@@ -763,7 +764,8 @@ export function slackHealthLines(s: SlackHealthView): string[] {
 }
 
 /** The chat platform a state dir belongs to: the one named, else the one the dir is called, else what the caller resolved (`cfg.platform`), else CHAT_PLATFORM. */
-export function statePlatform(stateDir: string, explicit?: string, resolved?: string): 'discord' | 'slack' {
-  const named = ['discord', 'slack'].includes(basename(stateDir)) ? basename(stateDir) : undefined
-  return (explicit ?? named ?? resolved ?? process.env.CHAT_PLATFORM) === 'slack' ? 'slack' : 'discord'
+export function statePlatform(stateDir: string, explicit?: string, resolved?: string): ChatPlatform {
+  const named = isChatPlatform(basename(stateDir)) ? basename(stateDir) : undefined
+  const platform = explicit ?? named ?? resolved ?? process.env.CHAT_PLATFORM ?? ''
+  return isChatPlatform(platform) ? platform : 'discord'
 }

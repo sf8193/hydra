@@ -39,15 +39,15 @@ class FakeSocket implements PairingSocket {
 
 describe('hydra init pure generators', () => {
   test('envFile single-quotes paths, includes optional CLAUDE_CONFIG_DIR, and survives both parseEnvLine and bash sourcing with spaces and $', () => {
-    expect(envFile('slack', { bot: 'xoxb-1', app: 'xapp-2' }, '/w')).toBe(
+    expect(envFile('slack', ['SLACK_BOT_TOKEN=xoxb-1', 'SLACK_APP_TOKEN=xapp-2'], '/w')).toBe(
       "CHAT_PLATFORM=slack\nSLACK_BOT_TOKEN=xoxb-1\nSLACK_APP_TOKEN=xapp-2\nSPAWN_CWD='/w'\n",
     )
-    expect(envFile('discord', { bot: 'tok' }, '/w', '/c')).toBe(
+    expect(envFile('discord', ['DISCORD_BOT_TOKEN=tok'], '/w', '/c')).toBe(
       "CHAT_PLATFORM=discord\nDISCORD_BOT_TOKEN=tok\nSPAWN_CWD='/w'\nCLAUDE_CONFIG_DIR='/c'\n",
     )
     const trickyCwd = '/tmp/My $Proj `dir`'
     const trickyCfg = '/tmp/cfg $dir'
-    const body = envFile('discord', { bot: 'tok' }, trickyCwd, trickyCfg)
+    const body = envFile('discord', ['DISCORD_BOT_TOKEN=tok'], trickyCwd, trickyCfg)
     const parsed = Object.fromEntries(body.split('\n').map(parseEnvLine).filter((x): x is [string, string] => x !== null))
     expect(parsed.SPAWN_CWD).toBe(trickyCwd)
     expect(parsed.CLAUDE_CONFIG_DIR).toBe(trickyCfg)
@@ -210,7 +210,7 @@ describe('initPlatform end-to-end flow', () => {
     return fn(home, workdir).finally(() => rmSync(home, { recursive: true, force: true }))
   }
 
-  function makeIO(home: string, platform: 'discord' | 'slack', answers: string[], overrides: Partial<InitIO> = {}): {
+  function makeIO(home: string, platform: 'discord' | 'slack' | 'local', answers: string[], overrides: Partial<InitIO> = {}): {
     io: InitIO; logs: string[]; errors: string[]; installed: Array<{ platform: string; cwd?: string; configDir?: string }>; askCalls: Array<{ prompt: string; secret?: boolean }>
   } {
     let idx = 0
@@ -327,6 +327,25 @@ describe('initPlatform end-to-end flow', () => {
         env: { ...process.env, HOME: home },
         timeout: 10_000,
       })
+      expect(check.exitCode).toBe(0)
+    })
+  })
+
+  // Guards: `hydra init local` must leave a state dir the daemon boots from: CHAT_PLATFORM=local with its port, and an operator address
+  // hydra.toml accepts. A bad one is found only when the daemon refuses to start.
+  test('local flow asks no token, takes the operator id (default me), and writes a .env and hydra.toml that pass config check', async () => {
+    await withTempHome(async (home, workdir) => {
+      const { io, installed, askCalls } = makeIO(home, 'local', ['', workdir])
+      expect(await initPlatform('local', {}, io)).toBe(0)
+      const dir = join(home, '.claude', 'channels', 'local')
+      expect(readFileSync(join(dir, '.env'), 'utf8')).toBe(`CHAT_PLATFORM=local\nLOCAL_CHAT_PORT=8787\nSPAWN_CWD='${workdir}'\n`)
+      expect(readFileSync(join(dir, 'hydra.toml'), 'utf8')).toBe('operator = "operator"\n\n[people.operator]\naddresses = ["local:me"]\n')
+      expect(askCalls.every(c => !c.secret)).toBe(true)
+      expect(installed).toEqual([{ platform: 'local', cwd: workdir }])
+
+      const cli = join(import.meta.dir, '..', 'hydra.ts')
+      const check = Bun.spawnSync(['bun', cli, '--state-dir', dir, 'config', 'check', 'local'], { env: { ...process.env, HOME: home }, timeout: 10_000 })
+      expect(check.stdout.toString()).toContain('loads clean')
       expect(check.exitCode).toBe(0)
     })
   })
@@ -715,7 +734,7 @@ describe('initPlatform end-to-end flow', () => {
     const cli = join(import.meta.dir, '..', 'hydra.ts')
     const badPlat = Bun.spawnSync(['bun', cli, 'init', 'teams'], { timeout: 10_000 })
     expect(badPlat.exitCode).toBe(1)
-    expect(badPlat.stderr.toString()).toContain('platform must be discord or slack')
+    expect(badPlat.stderr.toString()).toContain('platform must be discord, slack, local')
 
     const badDir = Bun.spawnSync(['bun', cli, '--state-dir', '/tmp/s', 'init', 'discord'], { timeout: 10_000 })
     expect(badDir.exitCode).toBe(1)

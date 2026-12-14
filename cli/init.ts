@@ -1,6 +1,6 @@
-// `hydra init <discord|slack> [--name <bot>] [--cwd <dir>] [--config-dir <dir>] [--operator <id>]`
+// `hydra init <discord|slack|local> [--name <bot>] [--cwd <dir>] [--config-dir <dir>] [--operator <id>]`
 // Guided first-time setup: validates tokens live, builds the Slack manifest URL or Discord invite link,
-// finds the operator (Slack: the config token's owner or a pasted member ID; Discord: pasted ID or a 6-digit DM code), writes .env + hydra.toml, installs the bridge plugin,
+// finds the operator (Slack: the config token's owner or a pasted member ID; Discord: pasted ID or a 6-digit DM code; local chat: a typed user id, no token), writes .env + hydra.toml, installs the bridge plugin,
 // and runs `hydra install` (watchdog + CLI link + preflight).
 
 import { randomInt } from 'crypto'
@@ -17,6 +17,8 @@ import { codexRoot } from '../shared/constants.js'
 import { codexSpawnEnv } from '../shared/spawn-env.js'
 import { SESSION_NAMES } from '../shared/session-catalog.js'
 import { WELCOME_PENDING_FILE } from '../shared/welcome.js'
+import type { ChatPlatform } from '../shared/gateways/index.js'
+import { LOCAL_BOT_ID, LOCAL_CHAT_DEFAULT_PORT, LOCAL_NAME_RE } from '../shared/gateways/local.js'
 import { resolveConfig, tmuxExists } from './helpers.js'
 import { seedByteConfig } from './init-claude.js'
 import { ensureEnginesSignedIn, type EngineState } from './init-engines.js'
@@ -26,7 +28,7 @@ import { INSTALL_WAIT_MS, configTokenOwner, createSlackGatewayApp, exchangeSlack
 import { MANAGED_SETTINGS_PATH, channelsEnabled } from './managed-settings.js'
 import { lifecycleInstall, plistPath, type InstallOpts } from './lifecycle.js'
 
-export type InitPlatform = 'discord' | 'slack'
+export type InitPlatform = ChatPlatform
 
 /**
  * Claude's channels feature is blocked on Team/Enterprise plans unless managed settings opt in, and blocked inbound is dropped without
@@ -86,11 +88,9 @@ export function expandHome(dir: string, home: string = homedir()): string {
   return resolve(trimmed)
 }
 
-export function envFile(platform: InitPlatform, tokens: { bot: string; app?: string }, spawnCwd: string, configDir?: string): string {
-  const vars = platform === 'slack'
-    ? [`SLACK_BOT_TOKEN=${tokens.bot}`, `SLACK_APP_TOKEN=${tokens.app ?? ''}`]
-    : [`DISCORD_BOT_TOKEN=${tokens.bot}`]
-  const lines = [`CHAT_PLATFORM=${platform}`, ...vars, `SPAWN_CWD='${spawnCwd}'`]
+/** `.env` for a daemon on `platform`: `gatewayVars` are the lines its gateway reads (its tokens, or the local chat's port). */
+export function envFile(platform: InitPlatform, gatewayVars: string[], spawnCwd: string, configDir?: string): string {
+  const lines = [`CHAT_PLATFORM=${platform}`, ...gatewayVars, `SPAWN_CWD='${spawnCwd}'`]
   if (configDir) lines.push(`CLAUDE_CONFIG_DIR='${configDir}'`)
   return [...lines, ''].join('\n')
 }
@@ -339,13 +339,19 @@ export async function initPlatform(
     return fail(`${platform}-daemon is already running — stop it with \`hydra down ${platform}\` first`)
   }
 
-  let tokens: { bot: string; app?: string }
+  let gatewayVars: string[]
   let botLabel: string
+  let discordToken = ''
   let userId = opts.operator?.trim() || ''
   let cwd: string
 
   try {
-    if (platform === 'slack') {
+    if (platform === 'local') {
+      userId ||= await io.ask('Your user id in the local chat [me]: ') || 'me'
+      if (!LOCAL_NAME_RE.test(userId) || userId === LOCAL_BOT_ID) return fail(`"${userId}" is not a local chat user id: lowercase letters, digits, _ and -, and not ${LOCAL_BOT_ID}`)
+      gatewayVars = [`LOCAL_CHAT_PORT=${LOCAL_CHAT_DEFAULT_PORT}`]
+      botLabel = `@${LOCAL_BOT_ID}`
+    } else if (platform === 'slack') {
       const suggested = io.defaultBotName()
       const botName = opts.name || await io.ask(`Bot name (unique in your Slack workspace) [${suggested}]: `) || suggested
       const configToken = await io.ask('App configuration token (api.slack.com/apps → "Your App Configuration Tokens"; Enter to create the app by hand): ', { secret: true })
@@ -398,7 +404,7 @@ export async function initPlatform(
       if (io.signal?.aborted) return fail('input closed before setup finished')
       if (!v.ok) return fail(v.error)
       io.log(`  ✓ Connected to ${v.teamName} as @${v.botName}\n`)
-      tokens = { bot: botToken, app: appToken }
+      gatewayVars = [`SLACK_BOT_TOKEN=${botToken}`, `SLACK_APP_TOKEN=${appToken}`]
       botLabel = `@${v.botName}`
     } else {
       io.log('\n1. Go to https://discord.com/developers/applications → New Application.')
@@ -413,7 +419,8 @@ export async function initPlatform(
       io.log('3. Open this link to add the bot to a server (needed so you can DM it):\n')
       io.log(`   ${discordInviteUrl(v.applicationId)}\n`)
       await io.ask('Press Enter once the bot is in your server: ')
-      tokens = { bot: botToken }
+      gatewayVars = [`DISCORD_BOT_TOKEN=${botToken}`]
+      discordToken = botToken
       botLabel = `@${v.botUsername}`
     }
 
@@ -427,7 +434,7 @@ export async function initPlatform(
         const code = io.generateCode()
         io.log(`\nDM ${botLabel} this 6-digit code: ${code}`)
         io.log('Waiting up to 2 minutes...')
-        const paired = await pairDiscordOperator(tokens.bot, code, { createSocket: io.createSocket, signal: io.signal })
+        const paired = await pairDiscordOperator(discordToken, code, { createSocket: io.createSocket, signal: io.signal })
         if (io.signal?.aborted) return fail('input closed before setup finished')
         if (!paired.ok) return fail(paired.error)
         userId = paired.userId
@@ -456,7 +463,7 @@ export async function initPlatform(
   const tomlPath = join(stateDir, 'hydra.toml')
   try {
     mkdirSync(stateDir, { recursive: true, mode: 0o700 })
-    writeFileSync(envPath, envFile(platform, tokens, cwd, opts.configDir ? configDir : undefined), { mode: 0o600, flag: 'wx' })
+    writeFileSync(envPath, envFile(platform, gatewayVars, cwd, opts.configDir ? configDir : undefined), { mode: 0o600, flag: 'wx' })
   } catch (err) {
     io.close()
     io.error(`error: could not write ${envPath}: ${err instanceof Error ? err.message : String(err)}; nothing written`)
@@ -496,7 +503,7 @@ export async function initPlatform(
 
   // Print before installWatchdog, because lifecyclePreflight exits non-zero on a fresh machine (e.g. Claude login/onboarding not done yet).
   io.log(`\nRunning install + preflight next. A failed preflight is normal on a fresh machine (e.g. Claude login/onboarding).`)
-  io.log(`The watchdog starts hydra on its own within a couple of minutes: then DM ${botLabel}. If preflight shows ✗, fix those and run \`hydra up ${platform}\`.\n`)
+  io.log(`The watchdog starts hydra on its own within a couple of minutes: then DM ${botLabel}${platform === 'local' ? ` (bun scripts/local-chat.ts send --as ${userId} --to dm:${userId} "hi")` : ''}. If preflight shows ✗, fix those and run \`hydra up ${platform}\`.\n`)
   await io.installWatchdog(platform, { cwd, ...(opts.configDir ? { configDir } : {}) })
   return 0
 }

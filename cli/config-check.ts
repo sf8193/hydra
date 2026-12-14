@@ -3,6 +3,7 @@
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { resolveConfig, statePlatform } from './helpers.js'
+import { GATEWAY_PLATFORMS, isChatPlatform } from '../shared/gateways/index.js'
 import { formatIssues, loadHydraConfig } from '../config/load.js'
 import { systemEnv } from '../infra/load-env.js'
 import { answersLines } from '../routing/route.js'
@@ -10,7 +11,7 @@ import { RESERVED_SESSION_NAMES } from '../shared/session-catalog.js'
 import { isKnownModel, resolveLaunchModel } from '../shared/constants.js'
 
 export function configCheckCommand(platformArg: string | undefined, stateDirOpt: string | undefined): number {
-  if (platformArg && platformArg !== 'discord' && platformArg !== 'slack') { console.error(`error: platform must be discord or slack, not "${platformArg}"`); return 1 }
+  if (platformArg && !isChatPlatform(platformArg)) { console.error(`error: platform must be ${GATEWAY_PLATFORMS.join(', ')}, not "${platformArg}"`); return 1 }
   const cfg = resolveConfig(platformArg, stateDirOpt)
   const stateDir = cfg.stateDir
   const platform = statePlatform(stateDir, platformArg, cfg.platform)

@@ -5,6 +5,7 @@
  * Each gateway handles its own connection lifecycle, message normalization,
  * and platform-specific API calls.
  */
+import type { ChatPlatform } from '../config/types.js'
 import type { InboxLimits } from '../config/write-confinement.js'
 
 export type AttachmentInfo = {
@@ -199,7 +200,7 @@ export type SendOptions = {
 }
 
 export interface ChatGateway {
-  readonly platform: 'discord' | 'slack'
+  readonly platform: ChatPlatform
   readonly botId: string | null
 
   readonly canThreadInDM: boolean

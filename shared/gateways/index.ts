@@ -3,6 +3,7 @@
 
 import type { ChatPlatform } from '../../config/types.js'
 import { discord } from './discord.js'
+import { local } from './local.js'
 import type { GatewayProfile } from './profile.js'
 import { slack } from './slack.js'
 
@@ -10,7 +11,7 @@ export type { ChatPlatform } from '../../config/types.js'
 export type { GatewayProfile } from './profile.js'
 export { utcClock } from './profile.js'
 
-export const GATEWAY_PROFILES = { discord, slack } as const satisfies Record<ChatPlatform, GatewayProfile>
+export const GATEWAY_PROFILES = { discord, slack, local } as const satisfies Record<ChatPlatform, GatewayProfile>
 
 /** Every platform that can be a daemon's gateway. */
 export const GATEWAY_PLATFORMS = Object.keys(GATEWAY_PROFILES) as readonly ChatPlatform[]
