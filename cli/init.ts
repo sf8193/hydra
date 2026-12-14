@@ -13,6 +13,7 @@ import { formatIssues, loadHydraConfig } from '../config/load.js'
 import { loginStatusIO, statusEnv } from '../infra/claude-signin.js'
 import { systemEnv } from '../infra/load-env.js'
 import { randomBotName } from '../shared/bot-names.js'
+import { codexRoot } from '../shared/constants.js'
 import { codexSpawnEnv } from '../shared/spawn-env.js'
 import { SESSION_NAMES } from '../shared/session-catalog.js'
 import { WELCOME_PENDING_FILE } from '../shared/welcome.js'
@@ -266,10 +267,10 @@ function defaultIO(platform: InitPlatform): InitIO {
       try { return Bun.spawnSync(['claude', 'auth', 'login'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', env: statusEnv(dir) }).exitCode === 0 } catch { return false } // `claude` not on PATH
     }),
     codexState: () => {
-      try { return Bun.spawnSync(['codex', 'login', 'status'], { stdout: 'ignore', stderr: 'ignore', env: codexSpawnEnv() }).exitCode === 0 ? 'signed-in' : 'signed-out' } catch { return 'missing' }
+      try { return Bun.spawnSync(['codex', 'login', 'status'], { stdout: 'ignore', stderr: 'ignore', env: codexSpawnEnv({ CODEX_HOME: codexRoot() }) }).exitCode === 0 ? 'signed-in' : 'signed-out' } catch { return 'missing' }
     },
     codexLogin: () => onTerminal(() => {
-      try { return Bun.spawnSync(['codex', 'login'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', env: codexSpawnEnv() }).exitCode === 0 } catch { return false }
+      try { return Bun.spawnSync(['codex', 'login'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', env: codexSpawnEnv({ CODEX_HOME: codexRoot() }) }).exitCode === 0 } catch { return false }
     }),
     agyInstalled: () => Bun.which('agy') !== null,
     signal: ac.signal,
@@ -463,7 +464,7 @@ export async function initPlatform(
   try { await ensureChannelsEnabled(io); await ensureClaudeSignedIn(io, configDir); await ensureEnginesSignedIn(io) } catch (err) {
     if (!(err instanceof InputClosedError)) throw err
     io.close()
-    io.error(`input closed at a setup question; ${envPath} and ${tomlPath} are written. Add "channelsEnabled": true to Claude's managed settings and run \`${signInCommand(configDir)}\` yourself if you skipped them, then run \`hydra install ${platform}\` to finish.`)
+    io.error(`input closed at a setup question; ${envPath} and ${tomlPath} are written. Add "channelsEnabled": true to Claude's managed settings and run \`${signInCommand(configDir)}\` (and \`codex login\` if you use Codex) yourself if you skipped them, then run \`hydra install ${platform}\` to finish.`)
     return 1
   }
   io.close()

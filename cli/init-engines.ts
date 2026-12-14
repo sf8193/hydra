@@ -1,5 +1,6 @@
 import { existsSync } from 'fs'
 import { join } from 'path'
+import { AGY_API_KEY_NAME } from '../shared/constants.js'
 
 export type EngineState = 'missing' | 'signed-in' | 'signed-out'
 
@@ -15,9 +16,9 @@ export type EngineIO = {
   agyInstalled: () => boolean
 }
 
-/** agy's own login file, or the Gemini key hydra reads from `<state>/agy-api-key` (engines/agy-engine.ts). */
+/** Whether a login file or Gemini key exists; an expired login still counts, so the log says "found". */
 export function agySignedIn(home: string, stateDir: string): boolean {
-  return existsSync(join(home, '.gemini', 'oauth_creds.json')) || existsSync(join(stateDir, 'agy-api-key'))
+  return existsSync(join(home, '.gemini', 'oauth_creds.json')) || existsSync(join(stateDir, AGY_API_KEY_NAME))
 }
 
 /**
@@ -33,6 +34,6 @@ export async function ensureEnginesSignedIn(io: EngineIO): Promise<void> {
     else io.log(io.codexLogin() ? '  ✓ Codex is signed in' : '  ! sign-in did not finish: run `codex login`')
   }
   if (!io.agyInstalled()) return
-  if (agySignedIn(io.home, io.stateDir)) io.log('  ✓ agy is signed in')
-  else io.log(`  ! agy is installed but not signed in: run \`agy\` once and sign in with a Google account, or put a Gemini API key in ${join(io.stateDir, 'agy-api-key')} (mode 0600)`)
+  if (agySignedIn(io.home, io.stateDir)) io.log('  ✓ agy login found')
+  else io.log(`  ! agy is installed but has no login: run \`agy\` once and sign in with a Google account, or put a Gemini API key in ${join(io.stateDir, AGY_API_KEY_NAME)} (mode 0600)`)
 }

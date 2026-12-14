@@ -21,7 +21,7 @@ describe('ensureEnginesSignedIn', () => {
   test('a missing engine is skipped and an existing login is reused without a prompt', async () => {
     expect(await run({})).toEqual({ logs: '', asked: [], logins: [] })
     const r = await run({ codexState: () => 'signed-in', agyInstalled: () => true, files: ['.gemini/oauth_creds.json'] })
-    expect(r.logs).toBe('  ✓ Codex is signed in\n  ✓ agy is signed in')
+    expect(r.logs).toBe('  ✓ Codex is signed in\n  ✓ agy login found')
     expect(r.asked).toEqual([])
   })
 
@@ -34,7 +34,7 @@ describe('ensureEnginesSignedIn', () => {
 
   test('an installed agy with no login is named, not run', async () => {
     const r = await run({ agyInstalled: () => true })
-    expect(r.logs).toContain('agy is installed but not signed in')
+    expect(r.logs).toContain('agy is installed but has no login')
     expect(r.asked).toEqual([])
   })
 })
