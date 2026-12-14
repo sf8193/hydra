@@ -18,7 +18,6 @@ export const COMMAND_PREFIXES = [
   '/commands', 'commands', '/help', 'help',
   '/usage', 'usage',
   '/history', 'history',
-  '/where', 'where',
 ]
 export const COMMAND_RE = new RegExp(
   `^(?:${COMMAND_PREFIXES.map(p => p.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&')).join('|')})(?:\\s|$)`, 'i',
@@ -69,7 +68,6 @@ export function isProtocolProse(content: string): boolean {
 export const USAGE_RE = /^(?:\/usage|usage)\s*$/i
 export const FORK_RE = /^(?:fork|\/fork)(?::\s*([\s\S]+))?$/i
 export const FORKS_RE = /^(?:forks|\/forks)\s*$/i
-export const WHERE_RE = /^\/?where\s*$/i
 // A model alias never starts with `+`: `review +op: topic` is a modifier, then the topic.
 export const REVIEW_RE = /^(?:\/review_v2|review_v2|\/review|review)\s*(?:([^\s+]\S*?):\s+)?(\d+)?\s*(?:([^\s+]\S*?):\s+)?([\s\S]+)?$/i
 export const BUILD_RE = /^(?:\/build_v2|build_v2|\/build|build)\s*(?:(\S+?):\s+)?(\d+)?\s*(?:(\S+?):\s+)?([\s\S]+)?$/i

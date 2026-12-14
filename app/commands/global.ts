@@ -272,7 +272,6 @@ export async function handleCommandsIntercept(msg: InboundMessage): Promise<void
     '• 🤝 `handoff [model][: note]` — hand off to a fresh session with optional model/note (also works in main)',
     '• 🍴 `fork` / `fork: <focus>` / `fork <model>: <focus>` — fork with optional model override',
     '• 🍽️ `forks` — list forks from this thread',
-    '• 📍 `where` — the session\'s card: what it is doing, what is next, what it needs from you',
     '• ☠️ `kill` — kill this session',
     '• 🧨 `kill!` / `kill --cascade` — kill this session (same as `kill`)',
     '• 💀 `destroy` — permanently delete this thread + anchor (Discord only)',

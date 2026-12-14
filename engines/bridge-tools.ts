@@ -4,7 +4,7 @@
 // Definitions live in shared/tool-definitions.ts. Name sets live in shared/constants.ts.
 import { BASE_TOOLS, ALL_CAPABILITY_TOOLS } from '../shared/constants.js'
 import type { ToolBase, Capability, DerivedCapability, ToolName } from '../shared/constants.js'
-import { REPLY_STATUS_TEXT, RESTRICTED_SEND_TYPES, UNIVERSAL_TOOLS } from '../shared/tool-definitions.js'
+import { REPLY_TEXT, RESTRICTED_SEND_TYPES, UNIVERSAL_TOOLS } from '../shared/tool-definitions.js'
 
 export { UNIVERSAL_TOOLS }
 
@@ -26,7 +26,7 @@ export function defaultToolDescription(name: string): string {
 function replyWithout(tool: SessionTool, arg: 'files' | 'status'): SessionTool {
   const schema = tool.inputSchema as { properties?: Record<string, unknown>; required?: string[] }
   const { [arg]: _gone, ...properties } = schema.properties ?? {}
-  const description = arg === 'status' ? tool.description.replace(` ${REPLY_STATUS_TEXT}`, '') : tool.description
+  const description = arg === 'status' ? REPLY_TEXT : tool.description
   return { ...tool, description, inputSchema: { ...schema, properties, ...(schema.required && { required: schema.required.filter(r => r !== arg) }) } }
 }
 

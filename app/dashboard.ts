@@ -6,17 +6,19 @@ import { gateway, PLATFORM } from '../infra/config.js'
 import type { HomeTabBlock } from '../gateways/gateway.js'
 import { registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
+import { transport } from '../sessions/bridge-transport.js'
 import { formatDuration } from '../infra/util.js'
 import { operatorIds } from '../sessions/access.js'
 import { getWatchesBySession, type WatchEntry } from '../connectors/github/pr-watch.js'
 import { assembleContextLines, checkStatusEmoji } from '../infra/artifacts.js'
-import { homeStatusAccessory, type HomeStatus } from '../infra/home-status.js'
-import { sessionStatus } from './session-status.js'
+import { sessionLiveAsync } from '../sessions/session-activity.js'
+import { homeRecoverable, homeStatus, homeStatusAccessory, type HomeStatus } from '../infra/home-status.js'
+import { confirmedStuckState, homeActionable } from './pane-probe.js'
+import type { BlockingState } from '../engines/engine-adapter.js'
 import { occupancy } from '../sessions/session-reachability.js'
-import { occupied } from '../sessions/occupancy.js'
+import { daemonPastOrphanGrace, occupied } from '../sessions/occupancy.js'
 import { timed } from '../shared/loop-watch.js'
-import { cardAge, cardFields, linkPrs, type Card } from './card.js'
-
+import { cardAge, cardFields, firstChars, linkPrs, type Card } from './card.js'
 const DEBOUNCE_MS = 2000
 const PERIODIC_REFRESH_MS = 5 * 60 * 1000
 const STATUS_CHECK_MS = 20_000
@@ -44,6 +46,27 @@ type SessionRow = {
   oauthUrl: string | null
   card?: Card
   now: number
+}
+
+async function sessionStatus(s: SessionInfo): Promise<{ status: HomeStatus; actionable: boolean; oauthUrl: string | null }> {
+  const { live, working } = await sessionLiveAsync(s)
+  const stuck = confirmedStuckState(s.tmuxName)
+  const status = homeStatus({
+    connected: transport.has(s.sessionId),
+    live,
+    working,
+    stuck: stuck?.kind ?? null,
+    lastReplyAt: s.lastReplyAt,
+    lastUserMessageAt: s.lastUserMessageAt,
+  })
+  return { status, ...buttonTarget(status, stuck, s.sessionType, daemonPastOrphanGrace()) }
+}
+
+function buttonTarget(status: HomeStatus, stuck: BlockingState | null, sessionType: string, daemonWarm: boolean): { actionable: boolean; oauthUrl: string | null } {
+  return {
+    actionable: status === 'disconnected' ? homeRecoverable(sessionType, stuck, daemonWarm) : !stuck || homeActionable(stuck),
+    oauthUrl: status === 'login_required' ? stuck?.oauthUrl ?? null : null,
+  }
 }
 
 async function getActiveSessions(): Promise<SessionRow[]> {
@@ -124,21 +147,25 @@ function buildSessionText(s: SessionRow): string {
   return `${s.emoji} *${link}*${parent} — ${escapeMrkdwn(s.desc)} · _${s.age}_`
 }
 
+const CARD_LINE_MAX = 140   // characters of a field, before escaping and links
+const CARD_TEXT_MAX = 2900  // the joined card text, under Slack's 3000 for one context element
+const CI_WATCHES_MAX = 10
+const clip = (t: string) => Array.from(t).length > CARD_LINE_MAX ? firstChars(t, CARD_LINE_MAX - 1) + '…' : t
 const ICON = { Doing: '▶️', Next: '⏭️', 'Needs you': '🙋' } as const
+
 /**
- * A row's card, in place of its links section: one bullet per field, each clipped and escaped before the PRs it names are linked, then its age,
- * then one line with each watched PR's CI mark and number. PRs link only to the session's own: its watches and deliverables.
+ * A row's card, in place of its links section: one bullet per field (clipped, then escaped, then the PRs it names linked to the session's own
+ * watches and deliverables), one line with each watched PR's CI mark and number, then its age. Whole lines are dropped from the end until
+ * the text fits one context element; the age line stays last.
  */
 function cardContextLines(c: Card, s: SessionRow): string[] {
   const prs = [...s.watches.map(w => w.prUrl), ...s.artifacts]
-  const ci = s.watches.map(w => `${checkStatusEmoji(w.lastCheckStatus)} <${w.prUrl}|#${w.prNumber}>`.trim()).join(' · ')
-  return [...cardFields(c).map(f => `• ${ICON[f.label]} *${f.label}:* ${linkPrs(escapeMrkdwn(clip(f.text)), prs)}`), `_updated ${cardAge(c, s.now)}_`, ...(ci ? [ci] : [])]
+  const ci = s.watches.slice(0, CI_WATCHES_MAX).map(w => `${checkStatusEmoji(w.lastCheckStatus)} <${w.prUrl}|#${w.prNumber}>`.trim()).join(' · ')
+  const lines = [...cardFields(c).map(f => `• ${ICON[f.label]} *${f.label}:* ${linkPrs(escapeMrkdwn(clip(f.text)), prs)}`), ...(ci ? [ci] : [])]
+  const age = `_updated ${cardAge(c, s.now)}_`
+  while (lines.length && [...lines, age].join('\n').length > CARD_TEXT_MAX) lines.pop()
+  return [...lines, age]
 }
-
-const CARD_LINE_MAX = 140   // Home tab only; `where` shows the whole field
-const clip = (t: string) => t.length > CARD_LINE_MAX ? t.slice(0, CARD_LINE_MAX - 1) + '…' : t
-
-
 
 function buildHomeBlocks(sessions: SessionRow[], recent: RecentRow[] = []): HomeTabBlock[] {
   const blocks: HomeTabBlock[] = [
@@ -291,4 +318,4 @@ export function startDashboardTimers(): void {
   setInterval(() => timed('dashboard-status', () => void doUpdate(true)), STATUS_CHECK_MS)
 }
 
-export const __test = process.env.NODE_ENV === 'test' ? { statusKey, coalesced, buildHomeBlocks } : undefined
+export const __test = process.env.NODE_ENV === 'test' ? { statusKey, coalesced, buttonTarget, buildHomeBlocks } : undefined

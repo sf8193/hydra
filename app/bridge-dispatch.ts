@@ -306,10 +306,10 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
     switch (call.name) {
       case 'reply': {
         const { chat_id, text = '', reply_to, files = [], idempotency_key, broadcast, status } = call.args
-        const info = registry.get(callerSessionId ?? ''), card = { note: '' }   // note: why a posted reply's status was ignored, for its result
+        const card = { note: '' }   // why a posted reply's status was ignored, for its result
         // A conversation id from a Slack delivery: the answer goes back into that conversation, and only there. `reply_to` is handed on as given: the conversation says what it can mean.
         if (chat_id.startsWith('slack:')) {
-          return { content: [{ type: 'text', text: await replyInConversation(callerSessionId, chat_id, text, files, reply_to, idempotency_key, broadcast === true, () => { if (!info) return; const r = recordCard(info, status); card.note = r.note; if (r.changed) refreshDashboard() }).then(posted => { noteReply(info, chat_id); return posted + card.note }) }] }
+          return { content: [{ type: 'text', text: await replyInConversation(callerSessionId, chat_id, text, files, reply_to, idempotency_key, broadcast === true, () => { const info = registry.get(callerSessionId ?? ''); if (!info) return; const r = recordCard(info, status); card.note = r.note; if (r.changed) refreshDashboard() }).then(posted => { noteReply(registry.get(callerSessionId ?? ''), chat_id); return posted + card.note }) }] }
         }
         if (idempotency_key !== undefined) throw new Error('idempotency_key is for Slack conversations only: nothing was posted')
         if (broadcast) throw new Error('broadcast is for Slack threads only: nothing was posted')
@@ -345,6 +345,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         })
 
         if (callerSessionId && sentIds.length > 0) {
+          const info = registry.get(callerSessionId)
           if (info) {
             noteReply(info, chat_id)
             card.note = recordCard(info, status).note   // the refresh below shows a new card

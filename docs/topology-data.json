@@ -1264,6 +1264,10 @@
     ],
     [
       "app_dashboard",
+      "sessions_bridge-transport"
+    ],
+    [
+      "app_dashboard",
       "infra_util"
     ],
     [
@@ -1537,10 +1541,6 @@
     [
       "app_commands_thread",
       "app_recovery"
-    ],
-    [
-      "app_commands_thread",
-      "connectors_github_pr-watch"
     ],
     [
       "app_commands_review",

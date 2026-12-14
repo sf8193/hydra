@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { homeStatus, homeStatusAccessory, parseHomeStatusClick, markUserMessaged, markYourTurn, type HomeStatus, type HomeStatusInputs } from '../../infra/home-status.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
-import { __test as sessionStatusTest } from '../../app/session-status.js'
 import { gateway } from '../../infra/config.js'
 import { sessionUrl } from '../../sessions/anchor-state.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../../shared/constants.js'
@@ -171,7 +170,19 @@ describe('Home tab link consolidation', () => {
     expect(lines[0]).toStartWith(`• ▶️ *Doing:* fixing &lt;b&gt; now in <${pr}|#12> yyy`)
     expect(lines[0]).toEndWith('y…')
     expect(lines[0]!.length).toBe('• ▶️ *Doing:* '.length + 140 - 'fixing <b> *now* in #12 '.length + `fixing &lt;b&gt; now in <${pr}|#12> `.length)
-    expect(lines.slice(1)).toEqual(['• ⏭️ *Next:* merge', '• 🙋 *Needs you:* a name', '_updated 2m ago_', `✗ <${pr}|#12>`])
+    expect(lines.slice(1)).toEqual(['• ⏭️ *Next:* merge', '• 🙋 *Needs you:* a name', `✗ <${pr}|#12>`, '_updated 2m ago_'])
+  })
+
+  // Guards: escaping and PR links growing a full card past Slack's 3000 characters for one context element, which fails the whole publish.
+  test('a card whose every field is full of escapes and owned PR numbers still fits one context element, its age line last', () => {
+    const watches = Array.from({ length: 20 }, (_, i) => ({ prUrl: `https://github.com/o/r/pull/${i + 1}`, prNumber: i + 1, lastCheckStatus: 'success' }))
+    const field = '&#1 '.repeat(35)
+    const row = makeRow({ card: { doing: field, next: field, needsYou: Array(5).fill(field), at: 0 }, now: 0, watches: watches as any })
+    const context = dashboardTest!.buildHomeBlocks([row]).find(b => b.type === 'context') as { elements: { text: string }[] }
+    const text = context.elements[0]!.text
+    expect(text.length).toBeLessThanOrEqual(3000)
+    expect(text).toStartWith('• ▶️ *Doing:* &amp;<https://github.com/o/r/pull/1|#1>')
+    expect(text).toEndWith('\n_updated just now_')
   })
 
   test('login_required with an OAuth URL overrides only the button URL', () => {
@@ -277,7 +288,7 @@ describe('parseHomeStatusClick', () => {
 })
 
 describe('dashboard buttonTarget', () => {
-  const target = (...args: Parameters<NonNullable<typeof sessionStatusTest>['buttonTarget']>) => sessionStatusTest!.buttonTarget(...args)
+  const target = (...args: Parameters<NonNullable<typeof dashboardTest>['buttonTarget']>) => dashboardTest!.buttonTarget(...args)
   const login = (loginStage: 'login-blocked' | 'oauth_url', oauthUrl: string | null = null) => ({ kind: 'login_required' as const, planPath: null, loginStage, oauthUrl })
   test('Recover is offered for a thread owner but not a guest', () => {
     expect(target('disconnected', null, 'thread_owner', true).actionable).toBe(true)

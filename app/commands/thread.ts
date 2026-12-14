@@ -30,9 +30,6 @@ import { targetKeyForThread, threadLockHeld, withThreadLock } from '../../sessio
 import { isForMain, mainContext, mainStartedAt, mainSubject, mainTmux } from '../../sessions/main.js'
 import { ENGINE_PROFILES } from '../../shared/engines/index.js'
 import { engineProgramRefusal } from '../../engines/engine-program.js'
-import { getWatchesBySession } from '../../connectors/github/pr-watch.js'
-import { sessionStatus } from '../session-status.js'
-import { formatCard } from '../card.js'
 
 function adapterFor(info: { engine?: ProviderId; adapter: EngineAdapter }): EngineAdapter {
   return info.adapter
@@ -434,14 +431,6 @@ export async function handleDestroyIntercept(msg: InboundMessage): Promise<void>
 
 // Peek — screenshot the tmux pane and post it to the thread
 // ---------------------------------------------------------------------------
-
-/** `where` in a session's thread: hydra posts the session's card itself, with no turn of the session, so it answers while the session is busy. */
-export async function handleWhereIntercept(msg: InboundMessage): Promise<void> {
-  const info = registry.resolveThreadSessionFromMsg(msg)
-  if (!info) return void gateway.react(msg.channelId, msg.id, '❌').catch(() => {})
-  const { status } = await sessionStatus(info)
-  await safeSend(msg.channelId, formatCard(info.card, { state: status, watches: getWatchesBySession(info.sessionId) }, Date.now()), { replyTo: msg.id })
-}
 
 export async function handlePeekIntercept(msg: InboundMessage, targetName?: string): Promise<void> {
   let info

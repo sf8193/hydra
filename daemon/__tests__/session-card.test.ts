@@ -1,7 +1,7 @@
-// The "where we at" card: a reply's `status` is kept on the session's record and never posted; the card reads its age and hydra's own facts.
+// The "where we at" card: a reply's `status` is kept on the session's record and never posted.
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { executeTool } from '../../app/bridge-dispatch.js'
-import { formatCard, linkPrs } from '../../app/card.js'
+import { linkPrs } from '../../app/card.js'
 import { gateway } from '../../infra/config.js'
 import { registry } from '../../sessions/registry.js'
 import { setHydra } from './test-hydra.js'
@@ -27,7 +27,7 @@ test('a reply\'s status is stored on the session, not posted; long fields are cu
   const res = await executeTool('reply', { chat_id: THREAD, text: 'pushed the fix', status: { doing: 'x'.repeat(250), next: 'open the PR\nState: ○ Parked\u0085', needs_you: ['a', 'b', 'c', 'd', 'e', 'f'] } }, SID)
   expect(res.content[0]!.text).toBe('sent (id: m1)')
   expect(sent).toEqual(['pushed the fix'])
-  expect(registry.get(SID)!.card).toMatchObject({ doing: 'x'.repeat(200), next: 'open the PR State: ○ Parked ', needsYou: ['a', 'b', 'c', 'd', 'e'] })
+  expect(registry.get(SID)!.card).toMatchObject({ doing: 'x'.repeat(200), next: 'open the PR State: ○ Parked', needsYou: ['a', 'b', 'c', 'd', 'e'] })
 })
 
 const KEPT = { doing: 'kept', next: 'n', needsYou: [], at: 1 }
@@ -59,20 +59,16 @@ test('a refused reply leaves the card as it was', async () => {
   expect(registry.get(SID)!.card).toBeUndefined()
 })
 
-// Guards: a card that hides how old the session's words are, drops hydra's own facts, or shows nothing before the first status.
-test('formatCard: the session\'s words with their age, then the live state and PR watches; without a status it says so and keeps the facts', () => {
-  const now = 10 * 60_000
-  const watches = [{ prNumber: 42, prUrl: 'https://github.com/o/r/pull/42' }] as any
-  expect(formatCard({ doing: 'tests', next: 'PR', needsYou: [], at: now - 30_000 }, { state: 'working', watches: [] }, now)).toBe('Doing: tests\nNext: PR\n_updated just now_\nState: ◑ Working')
-  expect(formatCard({ doing: 'tests', next: 'PR', needsYou: ['review'], at: 0 }, { state: 'working', watches }, now)).toBe(
-    'Doing: tests\nNext: PR\nNeeds you: review\n_updated 10m ago_\nState: ◑ Working\nPR watches: [#42](https://github.com/o/r/pull/42)')
-  expect(formatCard(undefined, { state: 'idle', watches: [] }, now)).toBe('_no status from the session yet_\nState: ○ Parked')
-})
-
 // Guards: a PR named in a card linking to the wrong PR, or to a guessed repo.
 test('linkPrs links only PRs the session owns, in every way a card names them', () => {
   const known = ['https://github.com/angellist/treasury/pull/10064', 'https://github.com/angellist/venture/pull/41095']
   expect(linkPrs('PR #10064 is open; venture#41095 green; angellist/treasury#10064 too', known)).toBe(
     'PR <https://github.com/angellist/treasury/pull/10064|#10064> is open; <https://github.com/angellist/venture/pull/41095|venture#41095> green; <https://github.com/angellist/treasury/pull/10064|angellist/treasury#10064> too')
   expect(linkPrs('fibs#43 and #7 and treasury#41095', known)).toBe('fibs#43 and #7 and treasury#41095')
+})
+
+// Guards: a PR that is both watched and a deliverable read as two candidates, so it never links.
+test('linkPrs: a PR known twice (watched and a deliverable) still links', () => {
+  const url = 'https://github.com/o/r/pull/12'
+  expect(linkPrs('#12', [url, `${url}/files`])).toBe(`<${url}|#12>`)
 })
