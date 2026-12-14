@@ -1,5 +1,5 @@
 /**
- * Dashboard — auto-updating session overview in Slack's App Home tab.
+ * Dashboard — the Home board: auto-updating in Slack's App Home tab, and on demand where a gateway offers it (Discord's `/home`).
  */
 
 import { gateway, PLATFORM } from '../infra/config.js'
@@ -19,6 +19,7 @@ import { occupancy } from '../sessions/session-reachability.js'
 import { daemonPastOrphanGrace, occupied } from '../sessions/occupancy.js'
 import { timed } from '../shared/loop-watch.js'
 import { firstChars, linkPrs, progressAge, progressFields } from './progress.js'
+import { homeScope } from './home-scope.js'
 const DEBOUNCE_MS = 2000
 const PERIODIC_REFRESH_MS = 5 * 60 * 1000
 const STATUS_CHECK_MS = 20_000
@@ -69,15 +70,16 @@ function buttonTarget(status: HomeStatus, stuck: BlockingState | null, sessionTy
   }
 }
 
-async function getActiveSessions(): Promise<SessionRow[]> {
-  const all = [...registry.values()]
+/** The live sessions, newest first, `first` (when given) ahead of the rest; a status is read for the first `limit`. */
+async function getActiveSessions(limit: number = MAX_SESSION_BLOCKS, include: (s: SessionInfo) => boolean = () => true, first?: string): Promise<SessionRow[]> {
+  const all = [...registry.values()].filter(include)
   const now = Date.now()
 
-  all.sort((a, b) => b.lastActive - a.lastActive)
+  all.sort((a, b) => Number(b.sessionId === first) - Number(a.sessionId === first) || b.lastActive - a.lastActive)
 
   const rows: SessionRow[] = []
   const live = all.filter(s => occupied(occupancy(s)))
-  const statuses = await Promise.all(live.slice(0, MAX_SESSION_BLOCKS).map(sessionStatus))
+  const statuses = await Promise.all(live.slice(0, limit).map(sessionStatus))
   for (const [i, s] of live.entries()) {
     const rawDesc = s.description || s.topic || s.tmuxName
     const desc = rawDesc.length > 80 ? rawDesc.slice(0, 77) + '...' : rawDesc
@@ -114,10 +116,10 @@ type RecentRow = {
   url: string
 }
 
-function getRecentCompleted(limit: number = MAX_RECENT_BLOCKS): RecentRow[] {
+function getRecentCompleted(limit: number = MAX_RECENT_BLOCKS, include: (sessionId: string) => boolean = () => true): RecentRow[] {
   const now = Date.now()
   const threads = [...threadRegistry.values()]
-    .filter(t => t.sessionHistory.some(h => h.endedAt != null))
+    .filter(t => t.sessionHistory.some(h => h.endedAt != null) && include(t.sessionHistory.at(-1)!.sessionId))
     .sort((a, b) => b.lastActive - a.lastActive)
     .slice(0, limit)
 
@@ -167,11 +169,13 @@ function progressContextLines(p: SessionProgress, s: SessionRow): string[] {
   return [...lines, age]
 }
 
-function buildHomeBlocks(sessions: SessionRow[], recent: RecentRow[] = []): HomeTabBlock[] {
+/** `max`: the most sessions shown (Slack's view holds 25); `title`: what the board is of, ahead of its count. */
+function buildHomeBlocks(sessions: SessionRow[], recent: RecentRow[] = [], opts: { max?: number; title?: string } = {}): HomeTabBlock[] {
+  const max = opts.max ?? MAX_SESSION_BLOCKS
   const blocks: HomeTabBlock[] = [
     {
       type: 'header',
-      text: { type: 'plain_text', text: `Active Sessions (${sessions.length})` },
+      text: { type: 'plain_text', text: `${opts.title ?? 'Active Sessions'} (${sessions.length})` },
     },
   ]
 
@@ -181,7 +185,7 @@ function buildHomeBlocks(sessions: SessionRow[], recent: RecentRow[] = []): Home
       text: { type: 'mrkdwn', text: '_No sessions running._' },
     })
   } else {
-    const shown = sessions.slice(0, MAX_SESSION_BLOCKS)
+    const shown = sessions.slice(0, max)
     for (let i = 0; i < shown.length; i++) {
       const s = shown[i]
       blocks.push({
@@ -201,10 +205,10 @@ function buildHomeBlocks(sessions: SessionRow[], recent: RecentRow[] = []): Home
       }
       if (i < shown.length - 1) blocks.push({ type: 'divider' })
     }
-    if (sessions.length > MAX_SESSION_BLOCKS) {
+    if (sessions.length > max) {
       blocks.push({
         type: 'context',
-        elements: [{ type: 'mrkdwn', text: `_+${sessions.length - MAX_SESSION_BLOCKS} more not shown_` }],
+        elements: [{ type: 'mrkdwn', text: `_+${sessions.length - max} more not shown_` }],
       })
     }
   }
@@ -248,6 +252,17 @@ function buildHomeBlocks(sessions: SessionRow[], recent: RecentRow[] = []): Home
   })
 
   return blocks
+}
+
+/**
+ * The board on demand, asked for in `channelId`: from a session's thread, that session and every session it spawned at any depth
+ * (homeScope), its own row first while it is live; anywhere else, or with `all`, every session. Every session is in it: the gateway that shows it fits it.
+ */
+export async function homeBlocksFor(channelId: string, all: boolean): Promise<HomeTabBlock[]> {
+  const scope = all ? null : homeScope(channelId)
+  if (!scope) return buildHomeBlocks(await getActiveSessions(Infinity), getRecentCompleted(), { max: Infinity })
+  const sessions = await getActiveSessions(Infinity, s => scope.has(s.sessionId), registry.getByThread(channelId))
+  return buildHomeBlocks(sessions, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has), { max: Infinity, title: `${scope.rootName} · Active Sessions` })
 }
 
 function homeTabUser(): string | null {

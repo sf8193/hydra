@@ -180,7 +180,8 @@ export function assembleContextLines(input: {
   for (const w of input.watches) {
     if (lines.length >= max) break
     if (!claim(w.prUrl)) continue
-    const title = w.title || `#${w.prNumber}`
+    // A PR's title as written: `*`, `~` and `` ` `` would open markup in the link text.
+    const title = w.title?.replace(/[*~`]/g, '') || `#${w.prNumber}`
     lines.push(`• <${w.prUrl}|${title}> ${checkStatusEmoji(w.lastCheckStatus)}`)
   }
 

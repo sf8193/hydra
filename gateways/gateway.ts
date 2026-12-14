@@ -186,6 +186,18 @@ export type HomeTabBlock =
       label: HomeTabPlainText
     }
 
+/** One use of the Home command: who typed it, where, and the two ways to answer them, each seen by them alone. */
+export type HomeRequest = {
+  userId: string
+  /** The channel or thread it was typed in. */
+  channelId: string
+  /** Asked for every session, even from a session's thread. */
+  all: boolean
+  /** Shows them the board, as much of it as the platform's message limits hold. */
+  answer(blocks: HomeTabBlock[]): Promise<void>
+  refuse(text: string): Promise<void>
+}
+
 /** How one message is sent. */
 export type SendOptions = {
   replyTo?: string
@@ -319,6 +331,11 @@ export interface ChatGateway {
   homeSpawnHandler?: ((topic: string, userId: string) => Promise<void>) | null
   homeStatusHandler?: ((sessionId: string, shown: string) => Promise<void>) | null
   publishHomeTab?(userId: string, blocks: HomeTabBlock[]): Promise<void>
+  /**
+   * Optional: the Home board on demand, where the platform has a command for it (Discord's `/home`). The gateway offers the command
+   * where `operators()` can reach it and hands every use of it to `handler`, whoever typed it; the handler decides.
+   */
+  onHomeRequest?(operators: () => string[], handler: (req: HomeRequest) => Promise<void>): void
   openDMChannel?(userId: string): Promise<string | null>
 
   // Thread structure
