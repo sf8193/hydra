@@ -13,6 +13,7 @@ import { formatIssues, loadHydraConfig } from '../config/load.js'
 import { loginStatusIO, statusEnv } from '../infra/claude-signin.js'
 import { systemEnv } from '../infra/load-env.js'
 import { randomBotName } from '../shared/bot-names.js'
+import { codexSpawnEnv } from '../shared/spawn-env.js'
 import { SESSION_NAMES } from '../shared/session-catalog.js'
 import { WELCOME_PENDING_FILE } from '../shared/welcome.js'
 import { resolveConfig, tmuxExists } from './helpers.js'
@@ -265,10 +266,10 @@ function defaultIO(platform: InitPlatform): InitIO {
       try { return Bun.spawnSync(['claude', 'auth', 'login'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', env: statusEnv(dir) }).exitCode === 0 } catch { return false } // `claude` not on PATH
     }),
     codexState: () => {
-      try { return Bun.spawnSync(['codex', 'login', 'status'], { stdout: 'ignore', stderr: 'ignore' }).exitCode === 0 ? 'signed-in' : 'signed-out' } catch { return 'missing' }
+      try { return Bun.spawnSync(['codex', 'login', 'status'], { stdout: 'ignore', stderr: 'ignore', env: codexSpawnEnv() }).exitCode === 0 ? 'signed-in' : 'signed-out' } catch { return 'missing' }
     },
     codexLogin: () => onTerminal(() => {
-      try { return Bun.spawnSync(['codex', 'login'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }).exitCode === 0 } catch { return false }
+      try { return Bun.spawnSync(['codex', 'login'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', env: codexSpawnEnv() }).exitCode === 0 } catch { return false }
     }),
     agyInstalled: () => Bun.which('agy') !== null,
     signal: ac.signal,
