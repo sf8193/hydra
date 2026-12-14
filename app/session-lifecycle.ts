@@ -32,6 +32,7 @@ export {
   killSession,
   killsInProgress,
   killTiming,
+  untilKilled,
   restoreIfNotStarted,
   scratchSessionIds,
   splitOwnFromHistory,

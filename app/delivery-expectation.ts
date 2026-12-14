@@ -26,7 +26,7 @@ export function dropsNotificationsNow(info: SessionInfo | undefined): boolean {
   return !!info && engineProfile(info.engine).dropsNotificationsAtStart && Date.now() - info.createdAt < FRESH_START_MS
 }
 
-export function landsAsTurn(turn: Turn | undefined): boolean {
+export function landsAsTurn(turn: Pick<Turn, 'live' | 'backgroundWork'> | undefined): boolean {
   return turn?.live === 'idle' || turn?.backgroundWork === true
 }
 
