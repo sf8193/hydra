@@ -200,9 +200,9 @@ function buildHomeBlocks(sessions: SessionRow[], recent: RecentRow[] = []): Home
         text: { type: 'mrkdwn', text: buildSessionText(s) },
         ...(s.status ? { accessory: homeStatusAccessory(s.status, s.sessionId, s.oauthUrl ?? s.url, s.actionable) } : {}),
       })
-      // A card replaces the deliverable links: only its age and the PR watches stay beneath it.
+      // A card replaces the whole links section (watches, deliverables, context links); PRs it names link from its text.
       const contextLines = s.card
-        ? [...cardContextLines(s.card, s.now, knownPrs(s)), ...assembleContextLines({ watches: s.watches, artifacts: [], contextLinks: [] })]
+        ? cardContextLines(s.card, s.now, knownPrs(s))
         : assembleContextLines({ watches: s.watches, artifacts: s.artifacts, contextLinks: s.contextLinks })
       if (contextLines.length > 0) {
         blocks.push({
