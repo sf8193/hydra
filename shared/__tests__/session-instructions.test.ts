@@ -57,6 +57,20 @@ describe('buildSessionInstructions (#908)', () => {
     }
   })
 
+  // Claude Code shows a server's instructions up to 4096 characters and cuts the rest (seen in a live session: the text stopped at character 4098 with a "[truncated]" marker).
+  // The formatting paragraph carries the lead-with-the-answer rule, so every Claude session kind must receive its last word before the cut.
+  test('the lead-with-the-answer sentence reaches every session kind in full, before the 4096-character cut', () => {
+    const sentence = "How much structure to use is your judgment; whatever you choose, lead with the answer to what was asked, in the reader's words, and use this syntax so it renders."
+    for (const [name, tools] of SESSION_TOOL_SETS) {
+      for (const platform of GATEWAY_PLATFORMS) {
+        const text = buildSessionInstructions({ tools, platform, engine: 'claude' })
+        const at = text.indexOf(sentence)
+        expect(at, `${name} on ${platform}`).toBeGreaterThan(-1)
+        expect(at + sentence.length, `${name} on ${platform}`).toBeLessThan(4096)
+      }
+    }
+  })
+
   test('create_thread appears only for sessions that have it (master_orchestrator, not thread_owner/guest/restricted/confined)', () => {
     expect(buildSessionInstructions({ tools: BASE_TOOLS.master_orchestrator, platform: 'discord' })).toContain('create_thread')
     expect(buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'discord' })).not.toContain('create_thread')
