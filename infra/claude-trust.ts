@@ -4,8 +4,10 @@ import { homedir } from 'os'
 import { join, resolve } from 'path'
 import { atomicWriteFileSync } from './atomic-write.js'
 
-/** The `<config dir>/.claude.json` flags that say Claude's first-run screens are done: `hydra init` sets them, `hydra preflight` checks them. */
-export const ONBOARDING_FLAGS = ['hasCompletedOnboarding', 'bypassPermissionsModeAccepted'] as const
+/** The `<config dir>/.claude.json` flag `hydra preflight` checks; Claude 2.1.291 moves the bypass flag out of `.claude.json` (BYPASS_ACCEPTED_SETTING is checked on its own). */
+export const ONBOARDED_FLAG = 'hasCompletedOnboarding'
+/** The `<config dir>/.claude.json` flags that say Claude's first-run screens are done; `hydra init` sets them all. */
+export const ONBOARDING_FLAGS = [ONBOARDED_FLAG, 'bypassPermissionsModeAccepted'] as const
 
 /**
  * The `<config dir>/settings.json` key that says the bypass-permissions screen was accepted; without it every session hydra

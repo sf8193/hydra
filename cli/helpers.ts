@@ -10,7 +10,7 @@ import { callerClaim } from '../shared/caller.js'
 import { parseCLIResponse, type HeldEntry, type CLIRequest, type CLIRequestFor, type CLIResponse, type CLIResponseView } from '../shared/cli-protocol.js'
 import { scrubTokenVarsInFile } from '../infra/token-vars-file.js'
 import { parseEnvLine } from '../shared/env-parse.js'
-import { sourceEnvFiles } from '../infra/env-files.js'
+import { sourceEnvFiles, sourceFallbackToken } from '../infra/env-files.js'
 import { formatIssues, loadHydraConfig } from '../config/load.js'
 import { systemEnv } from '../infra/load-env.js'
 import { RESERVED_SESSION_NAMES } from '../shared/session-catalog.js'
@@ -50,7 +50,8 @@ export function readEnvFileValue(path: string, key: string): string | undefined 
   return undefined
 }
 
-export function sourceStateDirEnv(stateDir: string): { configDir: string; spawnCwd: string; spawnCwdBlank: boolean } {
+export function sourceStateDirEnv(stateDir: string, hydraDir: string): { configDir: string; spawnCwd: string; spawnCwdBlank: boolean } {
+  sourceFallbackToken(hydraDir, stateDir)
   sourceEnvFiles([join(stateDir, '.env')])
   // sourceEnvFiles only backfills a blank var. A tmux server freezes its env at first
   // launch (see CLAUDE.md), so HYDRA_MODEL can sit stale in every session's ambient env
@@ -137,7 +138,7 @@ export function resolveConfig(platform?: string, stateDirOpt?: string): HydraCon
       ? platformStateDir(platform)
       : process.env.HYDRA_STATE_DIR ?? process.env.DISCORD_STATE_DIR ?? platformStateDir(platform)
 
-  const { configDir, spawnCwd, spawnCwdBlank } = sourceStateDirEnv(stateDir)
+  const { configDir, spawnCwd, spawnCwdBlank } = sourceStateDirEnv(stateDir, hydraDir)
 
   return {
     platform,

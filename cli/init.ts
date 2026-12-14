@@ -1,7 +1,7 @@
 // `hydra init <discord|slack> [--name <bot>] [--cwd <dir>] [--config-dir <dir>] [--operator <id>]`
 // Guided first-time setup: validates tokens live, builds the Slack manifest URL or Discord invite link,
-// finds the operator (Slack: the config token's owner or a pasted member ID; Discord: pasted ID or a 6-digit DM code), writes .env + hydra.toml, installs the bridge plugin,
-// and runs `hydra install` (watchdog + CLI link + preflight).
+// finds the operator (Slack: the config token's owner or a pasted member ID; Discord: pasted ID or a 6-digit DM code), writes .env + hydra.toml,
+// and runs `hydra install` (bridge plugin + watchdog + CLI link + preflight).
 
 import { randomInt } from 'crypto'
 import { existsSync, lstatSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'fs'
@@ -10,17 +10,16 @@ import { dirname, join, resolve } from 'path'
 import { createInterface } from 'readline'
 import { Writable } from 'stream'
 import { formatIssues, loadHydraConfig } from '../config/load.js'
-import { loginStatusIO, statusEnv } from '../infra/claude-signin.js'
+import { claudeLoggedIn, statusEnv } from '../infra/claude-signin.js'
 import { BYPASS_ACCEPTED_SETTING } from '../infra/claude-trust.js'
 import { systemEnv } from '../infra/load-env.js'
-import { bridgeInstallHint } from '../infra/plugin-manifest.js'
 import { randomBotName } from '../shared/bot-names.js'
 import { codexRoot } from '../shared/constants.js'
 import { codexSpawnEnv } from '../shared/spawn-env.js'
 import { SESSION_NAMES } from '../shared/session-catalog.js'
 import { WELCOME_PENDING_FILE } from '../shared/welcome.js'
 import { resolveConfig, tmuxExists } from './helpers.js'
-import { installBridgePlugin, seedByteConfig } from './init-claude.js'
+import { seedByteConfig } from './init-claude.js'
 import { ensureEnginesSignedIn, type EngineState } from './init-engines.js'
 import { pairDiscordOperator, verifyDiscordToken, discordInviteUrl, type SocketFactory, type PairingSocket } from './init-discord.js'
 import type { FetchLike } from './init-http.js'
@@ -51,7 +50,7 @@ export async function ensureChannelsEnabled(io: InitIO): Promise<void> {
   if (channelsEnabled(current)) return
   const answer = await io.ask(`Turn on Claude channels in ${path}? Team/Enterprise plans silently ignore the bot without it. Uses sudo. [Y/n]: `)
   if (/^n/i.test(answer.trim())) {
-    io.log(`  skipped: add "channelsEnabled": true to ${path}`)
+    io.log(`  skipped: on a Team or Enterprise plan Claude drops the bot's messages without it. Add "channelsEnabled": true to ${path} (needs sudo) if yours is one`)
     return
   }
   io.log(io.sudoWrite(path, JSON.stringify({ ...current, channelsEnabled: true }, null, 2) + '\n')
@@ -67,11 +66,11 @@ export async function ensureClaudeSignedIn(io: InitIO, configDir: string): Promi
   if (io.claudeSignedIn(configDir)) { io.log('  ✓ Claude is signed in'); return }
   const command = signInCommand(configDir)
   const answer = await io.ask(`Claude is not signed in for hydra's sessions (${configDir}). Sign in now? Opens your browser. [Y/n]: `)
-  if (/^n/i.test(answer.trim())) { io.log(`  skipped: run ${command}`); return }
+  if (/^n/i.test(answer.trim())) { io.log(`  skipped: main will stop at "Not logged in" until you run ${command} (or set a fallback token)`); return }
   io.log(io.claudeLogin(configDir) ? '  ✓ Claude is signed in' : `  ! sign-in did not finish: run ${command}`)
 }
 
-/** Piped input ending at a Codex or agy question declines it; a Ctrl-C (the signal is aborted) still stops init. */
+/** Piped input ending at a question asked after the files are written declines it, so setup goes on; a Ctrl-C (the signal is aborted) still stops init. */
 function declineWhenPiped(io: InitIO): InitIO {
   return { ...io, ask: async (prompt, opts) => {
     try { return await io.ask(prompt, opts) } catch (err) {
@@ -136,7 +135,6 @@ export type InitIO = {
   /** A one-shot local web server for Slack's install redirect; `redirectUrl` is where Slack sends the browser. */
   oauthListener: () => OAuthListener
   openUrl: (url: string) => void
-  installPlugin: (configDir: string) => boolean
   installWatchdog: (platform: InitPlatform, opts: InstallOpts) => Promise<void>
   stateDir: string
   configDir: string
@@ -256,9 +254,6 @@ function defaultIO(platform: InitPlatform): InitIO {
     openUrl: url => {
       try { Bun.spawn([process.platform === 'darwin' ? 'open' : 'xdg-open', url], { stdout: 'ignore', stderr: 'ignore' }) } catch {}
     },
-    installPlugin: configDir => installBridgePlugin(configDir, (argv, env) => {
-      try { return Bun.spawnSync([...argv], { stdout: 'inherit', stderr: 'inherit', env }).exitCode === 0 } catch { return false } // `claude` not on PATH
-    }),
     installWatchdog: (p, opts) => lifecycleInstall(p, opts),
     stateDir: cfg.stateDir,
     configDir: cfg.configDir,
@@ -270,7 +265,7 @@ function defaultIO(platform: InitPlatform): InitIO {
       const sudo = (args: string[], input?: string) => Bun.spawnSync(['sudo', ...args], { stdin: input === undefined ? 'inherit' : new TextEncoder().encode(input), stdout: 'ignore', stderr: 'inherit' }).exitCode === 0
       return sudo(['mkdir', '-p', dirname(path)]) && sudo(['tee', path], content)
     }),
-    claudeSignedIn: dir => loginStatusIO.readSync(dir)?.loggedIn === true,
+    claudeSignedIn: claudeLoggedIn,
     claudeLogin: dir => onTerminal(() => {
       try { return Bun.spawnSync(['claude', 'auth', 'login'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', env: statusEnv(dir) }).exitCode === 0 } catch { return false } // `claude` not on PATH
     }),
@@ -477,17 +472,14 @@ export async function initPlatform(
   if (!seeded.wrote) io.log(`  ! could not update ${claudeJson}: a fresh main may stop at a first-run screen`)
   else if (!seeded.trusted) io.log(`  Marked Claude's first run done in ${claudeJson}. Main will ask once to trust ${cwd} (a home folder is never pre-trusted): pick a narrower work directory to avoid it.`)
   else io.log(`  Marked Claude's first run done and ${cwd} trusted in ${claudeJson}.`)
-  try { await ensureChannelsEnabled(io); await ensureClaudeSignedIn(io, configDir); await ensureEnginesSignedIn(declineWhenPiped(io)) } catch (err) {
+  const asked = declineWhenPiped(io)
+  try { await ensureChannelsEnabled(asked); await ensureClaudeSignedIn(asked, configDir); await ensureEnginesSignedIn(asked) } catch (err) {
     if (!(err instanceof InputClosedError)) throw err
     io.close()
-    io.error(`input closed at a setup question; ${envPath} and ${tomlPath} are written. Add "channelsEnabled": true to Claude's managed settings and run \`${signInCommand(configDir)}\` (and \`codex login\` or \`gh auth login\` if you use them) yourself if you skipped them, then run \`hydra install ${platform}\` to finish.`)
+    io.error(`stopped at a setup question; ${envPath} and ${tomlPath} are written. Run \`hydra install ${platform}\` to finish (it installs the bridge plugin).`)
     return 1
   }
   io.close()
-
-  if (!io.installPlugin(configDir)) {
-    io.error(`warning: bridge plugin install failed — run: ${bridgeInstallHint(configDir)}`)
-  }
 
   // Print before installWatchdog, because lifecyclePreflight exits non-zero on a fresh machine (e.g. Claude login/onboarding not done yet).
   io.log(`\nRunning install + preflight next. A failed preflight is normal on a fresh machine (e.g. Claude login/onboarding).`)

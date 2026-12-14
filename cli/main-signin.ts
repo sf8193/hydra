@@ -1,13 +1,14 @@
 // Main's sign-in. The CLI starts main, not the daemon, so it takes the choice every session's launch takes (infra/claude-signin.ts)
 // here, at each start; preflight reports the same choice (docs/claude-token.md).
 
+import { execFileSync } from 'child_process'
 import { existsSync, rmSync } from 'fs'
 import { join } from 'path'
 import { homedir } from 'os'
 import type { HydraConfig } from './helpers.js'
 import { shq } from './helpers.js'
 import { CLAUDE_OAUTH_TOKEN_VAR } from '../shared/constants.js'
-import { claudeSignInSync, signInSteps } from '../infra/claude-signin.js'
+import { claudeSignInSync, loginStatusIO, signInSteps } from '../infra/claude-signin.js'
 import { writeExported } from '../infra/exported-file.js'
 import type { ClaudeSignIn } from '../shared/claude-signin.js'
 
@@ -22,11 +23,36 @@ export function byteAuthExport(cfg: HydraConfig): { step: string; signIn: Claude
   const stage = (token: string): string => writeExported(tokenFile, CLAUDE_OAUTH_TOKEN_VAR, token).load
   const signIn = claudeSignInSync(cfg.configDir)
   if (signIn) return { step: signInSteps(signIn, stage).join(' && '), signIn }
-  const oauthToken = process.env[CLAUDE_OAUTH_TOKEN_VAR]
-  if (oauthToken) return { step: stage(oauthToken), signIn }
-  const angellistToken = join(homedir(), '.angellist-claude-token')
-  if (cfg.platform === 'slack' && existsSync(angellistToken)) return { step: `export ${CLAUDE_OAUTH_TOKEN_VAR}="$(cat ${shq(angellistToken)})"`, signIn }
-  return { step: '', signIn }
+  const token = presetToken(cfg)
+  if (!token) return { step: '', signIn }
+  return { step: 'value' in token ? stage(token.value) : `export ${CLAUDE_OAUTH_TOKEN_VAR}="$(cat ${shq(token.file)})"`, signIn }
+}
+
+/** With no fallback token set, the token main's launch is handed: CLAUDE_CODE_OAUTH_TOKEN when this CLI has it, else on Slack the angellist file's. */
+function presetToken(cfg: Pick<HydraConfig, 'platform'>): { value: string } | { file: string } | null {
+  const value = process.env[CLAUDE_OAUTH_TOKEN_VAR]
+  if (value) return { value }
+  const file = join(homedir(), '.angellist-claude-token')
+  return cfg.platform === 'slack' && existsSync(file) ? { file } : null
+}
+
+/** Whether main is signed in once its launch runs; 'unknown' when it takes the login and the login's status could not be read. */
+export type MainSignInVerdict = 'signed-in' | 'not-signed-in' | 'unknown'
+
+/**
+ * Preflight's verdict on what main's launch (byteAuthExport) will do: signed in when it is handed a token (the fallback, or a preset
+ * one) or its config dir's login holds. HYDRA_AUTH=keychain copies the keychain's login into the config dir first.
+ */
+export function mainSignInVerdict(cfg: Pick<HydraConfig, 'platform' | 'configDir' | 'byteAuth'>, signIn: ClaudeSignIn | null, readStatus = loginStatusIO.readSync): MainSignInVerdict {
+  // With a fallback set, the choice already read the status: a login with an end time holds; with none, the status was unreadable.
+  if (signIn) return signIn.via === 'fallback' || signIn.until ? 'signed-in' : 'unknown'
+  if (presetToken(cfg)) return 'signed-in'
+  const status = readStatus(cfg.configDir)
+  if (status?.loggedIn) return 'signed-in'
+  if (cfg.byteAuth === 'keychain' && process.platform === 'darwin') {
+    try { execFileSync('security', ['find-generic-password', '-s', 'Claude Code-credentials'], { stdio: 'pipe' }); return 'signed-in' } catch {}
+  }
+  return status ? 'not-signed-in' : 'unknown'
 }
 
 const SIGN_IN_WARN_MS = 3 * 86_400_000

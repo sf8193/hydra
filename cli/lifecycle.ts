@@ -11,7 +11,9 @@ import {
 } from './helpers.js'
 import { CLAUDE_OAUTH_TOKEN_VAR, isKnownModel } from '../shared/constants.js'
 import { claudeSignInSync, describeSignIn } from '../infra/claude-signin.js'
-import { byteAuthExport, signInReport } from './main-signin.js'
+import { byteAuthExport, mainSignInVerdict, signInReport } from './main-signin.js'
+import { ensureBridgePlugin } from './init-claude.js'
+import { FALLBACK_TOKEN_VAR } from '../shared/claude-signin.js'
 import { modsExport, syncMods } from '../infra/mods.js'
 import { checkDaemonCpu } from './watchdog-cpu.js'
 import { noteRestart } from './watchdog-restarts.js'
@@ -19,10 +21,10 @@ import { bootRefusal } from '../infra/migrate.js'
 import { noteBootRefusal } from './boot-refusal.js'
 import { alertOperator, alertOperatorOnce } from './boot-refusal-alert.js'
 import { MANAGED_SETTINGS_PATH, channelsEnabled } from './managed-settings.js'
-import { BYPASS_ACCEPTED_SETTING, ONBOARDING_FLAGS, bypassScreenAccepted } from '../infra/claude-trust.js'
+import { BYPASS_ACCEPTED_SETTING, ONBOARDED_FLAG, bypassScreenAccepted } from '../infra/claude-trust.js'
 import { byteRevivalAllowed, heartbeatAt, networkUp, paneDaemon, reasonLine, runTick, systemProbes, tickVerdict, type RestartReason } from './watchdog-tick.js'
 import { clearMainRecord, writeMainRecord } from '../infra/main-record.js'
-import { bridgeInstallHint, bridgePluginCache, isLinkedTo, syncHydraBridge, type BridgeSyncResult } from '../infra/plugin-manifest.js'
+import { bridgeInstallHint, bridgePluginCache, bridgePluginVersions, isLinkedTo, syncHydraBridge, type BridgeSyncResult } from '../infra/plugin-manifest.js'
 
 // ---------------------------------------------------------------------------
 // Start byte (replaces start-byte.sh)
@@ -538,20 +540,13 @@ export async function lifecyclePreflight(platform: string, stateDirOpt?: string)
     wrn(`no operator in ${tomlPath}, so every DM is dropped — run: hydra ${stateDirOpt ? `--state-dir ${shq(cfg.stateDir)} ` : ''}migrate ${cfg.platform} --operator <your user id>`)
   }
 
-  const bridgeDir = bridgePluginCache(cfg.configDir)
-  const bridgeSrc = join(cfg.hydraDir, 'bridge.ts')
-  try {
-    const versions = readdirSync(bridgeDir).filter(v => { try { return statSync(join(bridgeDir, v)).isDirectory() } catch { return false } })
-    if (versions.length === 0) throw new Error('no version dirs')
-    ok('bridge plugin present in config dir')
-    // A copy of bridge.ts cannot find ./shared/*: every bridge started from it dies at load.
-    for (const v of versions) {
-      const serverTs = join(bridgeDir, v, 'server.ts')
-      const verdict = bridgeLinkVerdict(v, serverTs, bridgeSrc)
-      if (verdict.level === 'ok') ok(verdict.msg); else if (verdict.level === 'warn') wrn(verdict.msg); else bad(verdict.msg)
-    }
-  } catch {
-    bad(`bridge plugin NOT in ${cfg.configDir} — sessions can't reach the daemon. Install: ${bridgeInstallHint(cfg.configDir)}`)
+  const versions = bridgePluginVersions(cfg.configDir)
+  if (versions.length > 0) ok('bridge plugin present in config dir')
+  else bad(`bridge plugin NOT in ${cfg.configDir} — sessions can't reach the daemon. Install: ${bridgeInstallHint(cfg.configDir)}`)
+  // A copy of bridge.ts cannot find ./shared/*: every bridge started from it dies at load.
+  for (const v of versions) {
+    const verdict = bridgeLinkVerdict(v, join(bridgePluginCache(cfg.configDir), v, 'server.ts'), join(cfg.hydraDir, 'bridge.ts'))
+    if (verdict.level === 'ok') ok(verdict.msg); else if (verdict.level === 'warn') wrn(verdict.msg); else bad(verdict.msg)
   }
 
   if (existsSync(MANAGED_SETTINGS_PATH)) {
@@ -570,10 +565,10 @@ export async function lifecyclePreflight(platform: string, stateDirOpt?: string)
   const byteConfigJson = join(cfg.configDir, '.claude.json')
   try {
     const cj = JSON.parse(readFileSync(byteConfigJson, 'utf-8'))
-    if (ONBOARDING_FLAGS.every(f => cj[f])) {
+    if (cj[ONBOARDED_FLAG]) {
       ok('byte config dir onboarded (no first-run screen; the bypass screen is checked below)')
     } else {
-      wrn(`byte config dir not fully onboarded (${byteConfigJson}) — a detached byte will stop at a first-run screen. Set ${ONBOARDING_FLAGS.join(' + ')}, or complete once via tmux attach`)
+      wrn(`byte config dir not fully onboarded (${byteConfigJson}) — a detached byte will stop at a first-run screen. Set ${ONBOARDED_FLAG}, or complete once via tmux attach`)
     }
   } catch {
     wrn(`byte config state missing (${byteConfigJson}) — first byte start will hit interactive onboarding`)
@@ -582,18 +577,11 @@ export async function lifecyclePreflight(platform: string, stateDirOpt?: string)
   if (bypassScreenAccepted(cfg.configDir)) ok(`bypass-permissions screen pre-accepted (${settingsJson})`)
   else wrn(`${BYPASS_ACCEPTED_SETTING} is not true in ${settingsJson} — every session will stop at Claude's bypass-permissions screen. Add "${BYPASS_ACCEPTED_SETTING}": true there (hydra init does)`)
 
-  const credFile = join(cfg.configDir, '.credentials.json')
   const signIn = claudeSignInSync(cfg.configDir)
-  // With a fallback token set, a launch always has a sign-in: the login, else the token.
-  let authOk = signIn !== null || !!process.env[CLAUDE_OAUTH_TOKEN_VAR] || existsSync(credFile)
-  if (!authOk && process.platform === 'darwin') {
-    try {
-      execFileSync('security', ['find-generic-password', '-s', 'Claude Code-credentials'], { stdio: 'pipe', env: process.env as Record<string, string> })
-      authOk = true
-    } catch {}
-  }
-  if (authOk) ok('byte auth resolvable (token / keychain / credentials file)')
-  else wrn(`no resolvable byte auth — set ${CLAUDE_OAUTH_TOKEN_VAR}, or log in once via tmux attach (persists to keychain)`)
+  const mainSignIn = mainSignInVerdict(cfg, signIn)
+  if (mainSignIn === 'signed-in') ok('main will be signed in (a token its launch is handed, or the login in its config dir)')
+  else if (mainSignIn === 'unknown') wrn(`main's sign-in could not be read (claude auth status): main takes the login in ${cfg.configDir}, and stops at "Not logged in" if there is none`)
+  else bad(`main is not signed in and will stop at "Not logged in": run CLAUDE_CONFIG_DIR=${shq(cfg.configDir)} claude auth login, or add ${FALLBACK_TOKEN_VAR} to ${join(cfg.stateDir, '.env')} (docs/claude-token.md)`)
   for (const [level, line] of signInReport(signIn, Date.now(), !!process.env[CLAUDE_OAUTH_TOKEN_VAR], cfg.configDir)) (level === 'ok' ? ok : wrn)(line)
 
   console.log()
@@ -779,6 +767,9 @@ export async function lifecycleInstall(platform: string, opts?: InstallOpts): Pr
     }
     console.log()
   }
+
+  // Before the job loads, so its first tick never finds the plugin missing.
+  ensureBridgePlugin(cfg.configDir, line => console.log(line))
 
   // Generate and write plist
   const content = buildPlist(platform, {

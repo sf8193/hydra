@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync 
 import { join } from 'path'
 import { BYPASS_ACCEPTED_SETTING, ONBOARDING_FLAGS, preApproveClaudeTrust } from '../infra/claude-trust.js'
 import { atomicWriteFileSync } from '../infra/atomic-write.js'
-import { BRIDGE_INSTALL_ARGV } from '../infra/plugin-manifest.js'
+import { BRIDGE_INSTALL_ARGV, bridgeInstallHint, bridgePluginVersions } from '../infra/plugin-manifest.js'
 
 /**
  * Marks the config dir onboarded (ONBOARDING_FLAGS in `.claude.json`, BYPASS_ACCEPTED_SETTING in `settings.json`) and the
@@ -42,4 +42,16 @@ function mergeJsonObject(path: string, patch: Record<string, unknown>): boolean 
 export function installBridgePlugin(configDir: string, run: (argv: readonly string[], env: NodeJS.ProcessEnv) => boolean): boolean {
   const env = { ...process.env, CLAUDE_CONFIG_DIR: configDir }
   return BRIDGE_INSTALL_ARGV.map(argv => run(argv, env)).at(-1) === true
+}
+
+/** Runs one install command on the terminal; false when it exits non-zero or `claude` is not on PATH. */
+const runOnTerminal = (argv: readonly string[], env: NodeJS.ProcessEnv): boolean => {
+  try { return Bun.spawnSync([...argv], { stdout: 'inherit', stderr: 'inherit', env }).exitCode === 0 } catch { return false }
+}
+
+/** `hydra install`'s plugin step: installs the bridge plugin into `configDir` when no version of it is there, and says so. */
+export function ensureBridgePlugin(configDir: string, log: (line: string) => void, run = runOnTerminal): void {
+  if (bridgePluginVersions(configDir).length > 0) return
+  log(`installing the bridge plugin into ${configDir}`)
+  if (!installBridgePlugin(configDir, run)) log(`⚠ bridge plugin install failed — run: ${bridgeInstallHint(configDir)}`)
 }

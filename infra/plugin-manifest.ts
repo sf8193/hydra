@@ -8,7 +8,7 @@
  */
 
 import { execFile } from 'child_process'
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
 
 const PLUGIN_VERSION = '0.0.4'
@@ -197,6 +197,12 @@ export async function ensureBridgeReady(targetDir: string, install: InstallRunne
 
 /** The plugin cache directory that holds one folder per installed bridge plugin version. */
 export const bridgePluginCache = (claudeConfig: string): string => join(claudeConfig, 'plugins', 'cache', BRIDGE_MARKETPLACE, BRIDGE_PLUGIN)
+
+/** The bridge plugin's installed versions in a config dir (their folder names); none when it is not installed. */
+export function bridgePluginVersions(claudeConfig: string): string[] {
+  const cache = bridgePluginCache(claudeConfig)
+  try { return readdirSync(cache).filter(v => { try { return statSync(join(cache, v)).isDirectory() } catch { return false } }) } catch { return [] }
+}
 
 /** True when `serverTs` is a symlink to `bridgeSrc`. */
 export function isLinkedTo(serverTs: string, bridgeSrc: string): boolean {
