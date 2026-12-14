@@ -77,6 +77,21 @@ export function openDecisions(stateDir = STATE_DIR): Asked[] {
   return log.filter((e): e is Asked => e.event === 'asked' && !closedLine(log, e.id))
 }
 
+/** How often the session's pick, its guess at what the operator would choose, was what the operator chose, for each way of answering. */
+export function pickHits(stateDir = STATE_DIR): Partial<Record<Closed['how'], { hits: number; answered: number }>> {
+  const log = readLog(stateDir)
+  const out: Partial<Record<Closed['how'], { hits: number; answered: number }>> = {}
+  for (const a of log) {
+    if (a.event !== 'asked') continue
+    const c = closedLine(log, a.id)
+    if (!c) continue
+    const n = out[c.how] ??= { hits: 0, answered: 0 }
+    n.answered++
+    if (c.choice === a.pick) n.hits++
+  }
+  return out
+}
+
 export type DecisionClick =
   | { kind: 'not-ours' }
   | { kind: 'refuse'; text: string }
