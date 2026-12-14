@@ -199,11 +199,11 @@ describe('private delivery', () => {
   })
 
   test('public default: one line in each thread, the full text to the session', async () => {
-    const res = await executeTool('send_to_thread', { target: 'rh-stranger', type: 'progress', text: 'hi' }, 'rh-owner')
+    const res = await executeTool('send_to_thread', { target: 'rh-stranger', type: 'result', text: 'hi' }, 'rh-owner')
     expect(res.isError).toBeUndefined()
     expect(gwSends).toHaveLength(2)
     expect(res.sentIds).toEqual([])
-    expect(sends[0].msg.content).toContain('[progress from rh-owner · your thread shows: "hi"] hi')
+    expect(sends[0].msg.content).toContain('[result from rh-owner · your thread shows: "hi"] hi')
   })
 
   test('registered review helpers must use private; public is rejected', async () => {

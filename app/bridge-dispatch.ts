@@ -6,7 +6,7 @@ import { oweReport, reportSent } from './reply-guard.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { callerRefusal, endedDestroyRefusal, destroyDeclinedText, destroyThreadById, killThenDestroy, staleIdRefusal } from './destroy.js'
 import { maxChunkLimit } from '../sessions/access.js'
-import { quietSend, shouldQuiet } from '../infra/quiet-send.js'
+import { linesNote, quietSend, shouldQuiet, threadHolds } from '../infra/quiet-send.js'
 import { bylineFor, bylineRoom, partyOf } from './party.js'
 import { routeThreadId } from '../sessions/thread-route.js'
 import { beginMainHandoff } from './main-handoff.js'
@@ -830,10 +830,8 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
 
         const sendLimit = maxChunkLimit()
         const senderName = callerSessionId ? registry.get(callerSessionId)?.tmuxName ?? callerSessionId : 'unknown'
-        // A session-to-session send reaches the recipient session in full and shows one line in
-        // the recipient's thread. The recipient decides what, if anything, to tell the human. A
-        // protocol child's result must be posted in full to count as complete, and attachments
-        // need a real post, so both stay loud.
+        // The recipient session gets the text in full; what each thread shows is quiet-send.ts's (`showsLine`). A protocol
+        // child's result must be posted in full to count as complete, and attachments need a real post, so both stay loud.
         const wantsQuiet = shouldQuiet({ protocolParticipant: !!callerSessionId && isProtocolParticipant(callerSessionId), hasFiles: files.length > 0 })
         const echoThread = caller?.threadId && caller.threadId !== threadId ? caller.threadId : undefined
         const postSubtext = (t: string, line: string) => retrySend(() => gateway.send(t, line, { subtext: true }))
@@ -879,7 +877,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           // The recipient learns what the human already saw, so its reply can add rather than repeat.
           content: intoRestricted
             ? await envelopeFor({ from: senderName, type: msgType, ...(caller?.threadId && { conversation: caller.threadId }), text: delivered })
-            : `[${msgType} from ${senderName}${quietOutcome?.posted ? ` · your thread shows: ${JSON.stringify(quietOutcome.headline)}` : ''}] ${delivered}${replyInstruction}`,
+            : `[${msgType} from ${senderName}${quietOutcome?.lines?.posted ? ` · your thread shows: ${JSON.stringify(quietOutcome.lines.headline)}` : ''}] ${delivered}${replyInstruction}`,
           meta: {
             chat_id: threadId,
             message_id: sentIds[0] ?? '',
@@ -888,13 +886,13 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
             ...await operatorQuoteMeta(text, caller, targetSession),
             ts: new Date().toISOString(),
           },
-        }), quiet ? 'note' : 'text',
+        }), quietOutcome ? threadHolds(quietOutcome.lines) : 'text',
           // A reviewer result counts as complete only once it was posted to the parent thread and the parent's session took it:
           // a failed, refused or late-rejected send must not unlock step_passed.
           // Only a message the session took moves its idle clock (app/recover-idle.ts).
           () => { noteHeard(targetSession.threadId); oweReport(caller, targetSession, msgType); if (msgType === 'result' && callerSessionId) registerProtocolChildResult(callerSessionId, targetSession.sessionId, text) }))
 
-        if (quiet) return { content: [{ type: 'text', text: `delivered to ${target}${quietOutcome?.posted ? '' : ' (note failed, logged)'}; one-line note in their thread${quietOutcome?.echoed ? ' and yours' : ''}${redirectNote}${lateNote}` }], sentIds }
+        if (quietOutcome) return { content: [{ type: 'text', text: `delivered to ${target}${linesNote(quietOutcome.lines)}${redirectNote}${lateNote}` }], sentIds }
         const result = sentIds.length === 1
           ? `sent to ${target} (id: ${sentIds[0]})${redirectNote}${lateNote}`
           : `sent ${sentIds.length} parts to ${target} (ids: ${sentIds.join(', ')})${redirectNote}${lateNote}`

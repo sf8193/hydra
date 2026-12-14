@@ -4,8 +4,9 @@ import { join } from 'path'
 import { clean } from '../shared/untrusted-text.js'
 import type { SendType } from '../shared/tool-definitions.js'
 
-// Session-to-session sends reach the recipient's session in full. Each thread shows one
-// subtext line instead of the whole text: 📨 in the recipient's, 📤 in the sender's.
+// Session-to-session sends reach the recipient's session in full. A question or a result shows one
+// subtext line in each thread instead of the whole text: 📨 in the recipient's, 📤 in the sender's.
+// A progress send shows none: it is the sessions' own traffic, and its lines buried the threads.
 
 /** Past this many characters the recipient gets a file path and the opening lines, not the whole text. */
 export const SPILL_THRESHOLD = 4000
@@ -85,6 +86,11 @@ export function spillIfLong(text: string, dir: string, from: string, to: string,
   return { text: `${head}\n[full text: ${path}]`, path }
 }
 
+/** Whether a send of this type shows a line in the threads: a question or a result does; progress is between the sessions. */
+export function showsLine(type: SendType): boolean {
+  return type !== 'progress'
+}
+
 /** Whether a send is shown as a one-line note. A protocol child's result must be posted in full to count, so it stays loud. */
 export function shouldQuiet(o: { protocolParticipant: boolean; hasFiles: boolean }): boolean {
   return !o.protocolParticipant && !o.hasFiles
@@ -97,16 +103,30 @@ export type QuietIO = {
   log: (msg: string) => void
 }
 
+/** The lines a send posted: absent when its type shows none (`showsLine`). */
+export type Lines = { posted: boolean; echoed: boolean; headline: string }
+
+/** What the recipient's thread holds of a quiet send, for a refusal's wording: its line, or nothing for a type that shows none. */
+export function threadHolds(lines?: Lines): 'note' | 'nothing' {
+  return lines ? 'note' : 'nothing'
+}
+
+/** What the sender's tool result says the threads show of a quiet send. */
+export function linesNote(lines?: Lines): string {
+  if (!lines) return '; a progress send posts no line in either thread'
+  return `${lines.posted ? '' : ' (note failed, logged)'}; one-line note in their thread${lines.echoed ? ' and yours' : ''}`
+}
+
 /**
- * Prepares what the recipient session is shown and posts a line in each thread. None of
- * it may stop delivery: a spill failure delivers the full text, and a line failure is
- * logged (posted=false for the recipient's). The lines are notices, not the sender
+ * Prepares what the recipient session is shown and, for a type that shows one, posts a line in
+ * each thread. None of it may stop delivery: a spill failure delivers the full text, and a line
+ * failure is logged (posted=false for the recipient's). The lines are notices, not the sender
  * speaking to the human: only a session's own reply does that.
  */
 export async function quietSend(
   o: { from: Party; to: Party; type: SendType; text: string; summary?: string; dir: string },
   io: QuietIO,
-): Promise<{ delivered: string; posted: boolean; echoed: boolean; headline: string }> {
+): Promise<{ delivered: string; lines?: Lines }> {
   let delivered = o.text
   let path: string | undefined
   try {
@@ -116,6 +136,7 @@ export async function quietSend(
   } catch (err) {
     io.log(`quiet-send: spill failed, delivering full text: ${err instanceof Error ? err.message : err}`)
   }
+  if (!showsLine(o.type)) return { delivered }
   const post = async (what: string, send: () => Promise<unknown>) => {
     try {
       await send()
@@ -130,7 +151,7 @@ export async function quietSend(
     post('note', () => io.postLine(noteLine('from', o.from, o.type, o.text, o.summary, path, o.from.name))),
     echo ? post('echo', () => echo(noteLine('to', o.to, o.type, o.text, o.summary, undefined, o.from.name))) : false,
   ])
-  return { delivered, posted, echoed, headline: oneLine(o.text, o.summary, o.from.name) }
+  return { delivered, lines: { posted, echoed, headline: oneLine(o.text, o.summary, o.from.name) } }
 }
 
 /**
