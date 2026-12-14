@@ -157,6 +157,10 @@ export type CLIJobsSyncParams = Record<string, never>
 export type CLIConfigProposeParams = {
   text?: string
   why?: string
+  /** One of hydra.toml's `[operator_rules]` files, absolute: the file the text replaces. Absent: hydra.toml. */
+  file?: string
+  /** Comma-separated ids of the decision misses the edit answers; only with `file`. */
+  cites?: string
 }
 
 export type CLICommandMap = {
@@ -338,7 +342,7 @@ const COMMAND_SPECS: CommandSpecs = {
   'jobs-run': { name: 'string' },
   'jobs-mark-done': { name: 'string' },
   'jobs-sync': {},
-  'config-propose': { text: 'string', why: 'string' },
+  'config-propose': { text: 'string', why: 'string', file: 'string', cites: 'string' },
 }
 
 export type ParseCLIRequestResult =

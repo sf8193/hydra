@@ -1,6 +1,6 @@
 // A session proposes a hydra.toml change; only an operator's click writes it, exactly as shown, and only onto the file it was shown against.
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { STATE_DIR, gateway } from '../../infra/config.js'
@@ -16,6 +16,7 @@ import { withFakeTmux } from './fake-tmux.js'
 import { DiscordGateway } from '../../gateways/discord.js'
 import { slackMessageEdited } from '../../gateways/slack-buttons.js'
 import { ENV_FILE_MAX } from '../../config/change-summary.js'
+import { DECISIONS_LOG, unreviewedMisses } from '../../infra/decision-log.js'
 
 // The suite runs as the discord platform. Two addresses on the operator, as Dan's and Tania's are; 300 is someone else.
 const BASE = '# mine\noperator = "op"\n[people.op]\naddresses = ["discord:100", "discord:200"]\n'
@@ -152,7 +153,7 @@ describe('the click', () => {
     const id = await propose()
     const { c, out } = click('300', approve(id))
     await onConfigClick(c, NOW, STATE_DIR, tell)
-    expect(out.responded).toEqual(["Not authorized: only hydra.toml's operator can approve or reject a change to it."])
+    expect(out.responded).toEqual(["Not authorized: only hydra.toml's operator can approve or reject a proposed change."])
     expect(told).toEqual([])
     expect(out.cleared).toEqual([])
     expect(toml()).toBe(BASE)
@@ -441,4 +442,65 @@ test("no byte of an env file's content reaches the operator's message or the cha
     expect(seen).toContain('probe.env`, 5 lines; the variables it sets are not shown; review the file before approving')
     for (const part of ['TOTP_SEED', 'JBSWY3DPEHPK3PXP', 'QKEY', 'alphazq', 'HIDDEN_LOOKING_NAME', 'omegazq']) expect(seen).not.toContain(part)
   } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+// Regression guard for rule edits: a rules file is written only if hydra.toml still lists it, only onto the text the diff was taken from;
+// a cited miss stays offered to the daily review until the operator applies or rejects the edit (an expired one leaves it offered).
+test('a rules file listed in [operator_rules] is proposed, cited and written like hydra.toml; an unlisted one or a stray cite is refused', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rules-')), rules = join(dir, 'rules.md')
+  const listing = (files: string) => { writeFileSync(hydraConfigPath(), `${BASE}\n[operator_rules]\nfiles = [${files}]\n`); stopHydraConfig(); startHydraConfig({ env: { ...testLoadEnv({ home: '/h', sessionNames: [] }), isDir: () => true } }) }
+  writeFileSync(rules, '- Keep it simple.\n')
+  listing(`"${rules}"`)
+  const asked = { event: 'asked', id: 'aaaaaaaaaa', session: 's', thread: 't', messageId: 'm', question: 'Q?', options: ['x', 'y'], pick: 'a', at: '2026-12-13T00:00:00Z' }
+  const closed = { event: 'closed', id: asked.id, how: 'tap', choice: 'b', by: '100', evidence: { clickerId: '100', text: 'y', at: asked.at }, at: asked.at }
+  const other = { ...asked, id: 'bbbbbbbbbb' }
+  writeFileSync(join(STATE_DIR, DECISIONS_LOG), [asked, closed, other, { ...closed, id: other.id }].map(e => '\n' + JSON.stringify(e)).join(''))
+  const edit = { by: 'review', why: 'say when simple loses', text: '- Keep it simple, unless it costs money.\n' }
+  const refused = async (over: object, says: string) => expect(await proposeConfigChange({ ...edit, file: rules, ...over }, deps())).toMatchObject({ ok: false, error: expect.stringContaining(says) })
+  await refused({ file: join(dir, 'other.md') }, '[operator_rules]')
+  await refused({ cites: ['ffffffffff'] }, 'ffffffffff')
+  await refused({ by: 's', cites: [asked.id] }, asked.id)
+  const r = await proposeConfigChange({ ...edit, file: rules, cites: [asked.id] }, deps())
+  if (!r.ok) throw new Error(r.error)
+  expect(posts.at(-1)!.text).toContain(rules)
+  await refused({ cites: [asked.id] }, asked.id)
+  expect(unreviewedMisses(STATE_DIR).length).toBe(2)
+  const rejected = await proposeConfigChange({ ...edit, file: rules, cites: [other.id] }, deps())
+  if (!rejected.ok) throw new Error(rejected.error)
+  await onConfigClick(click('100', reject(rejected.id)).c, NOW, STATE_DIR, tell)
+  expect(unreviewedMisses(STATE_DIR).map(m => m.asked.id)).toEqual([asked.id])
+  writeFileSync(rules, '- Keep it simple. Edited by hand.\n')
+  await onConfigClick(click('100', approve(r.id)).c, NOW, STATE_DIR, tell)
+  expect(readFileSync(rules, 'utf8')).toBe('- Keep it simple. Edited by hand.\n')
+  expect(unreviewedMisses(STATE_DIR).length).toBe(1)
+  writeFileSync(rules, '- Keep it simple.\n')
+  const unlisted = await proposeConfigChange({ ...edit, file: rules }, deps())
+  if (!unlisted.ok) throw new Error(unlisted.error)
+  listing('')
+  await onConfigClick(click('100', approve(unlisted.id)).c, NOW, STATE_DIR, tell)
+  expect(readFileSync(rules, 'utf8')).toBe('- Keep it simple.\n')
+  listing(`"${rules}"`)
+  const again = await proposeConfigChange({ ...edit, file: rules, cites: [asked.id] }, deps())
+  if (!again.ok) throw new Error(again.error)
+  await onConfigClick(click('100', approve(again.id)).c, NOW, STATE_DIR, tell)
+  expect(readFileSync(rules, 'utf8')).toBe(edit.text)
+  expect(unreviewedMisses(STATE_DIR)).toEqual([])
+  expect(readdirSync(STATE_DIR).some(f => f.startsWith('rules.md.bak-'))).toBe(true)
+  for (const f of [DECISIONS_LOG, ...readdirSync(STATE_DIR).filter(f => f.startsWith('rules.md.bak-'))]) rmSync(join(STATE_DIR, f), { force: true })
+  rmSync(dir, { recursive: true })
+})
+
+// Regression: the write renamed a temp file over a symlinked rules file, so the link became a plain copy and its target never changed.
+test('an approved edit to a rules file kept as a symlink writes its target and leaves the link', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rules-')), real = join(dir, 'real.md'), link = join(dir, 'rules.md')
+  writeFileSync(real, '- Keep it simple.\n')
+  symlinkSync(real, link)
+  writeFileSync(hydraConfigPath(), `${BASE}\n[operator_rules]\nfiles = ["${link}"]\n`); stopHydraConfig(); startHydraConfig({ env: { ...testLoadEnv({ home: '/h', sessionNames: [] }), isDir: () => true } })
+  const r = await proposeConfigChange({ by: 'review', why: 'tighten', text: '- Keep it simpler.\n', file: link }, deps())
+  if (!r.ok) throw new Error(r.error)
+  await onConfigClick(click('100', approve(r.id)).c, NOW, STATE_DIR, tell)
+  expect(lstatSync(link).isSymbolicLink()).toBe(true)
+  expect(readFileSync(real, 'utf8')).toBe('- Keep it simpler.\n')
+  for (const f of readdirSync(STATE_DIR).filter(f => f.startsWith('rules.md.bak-'))) rmSync(join(STATE_DIR, f))
+  rmSync(dir, { recursive: true })
 })
