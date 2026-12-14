@@ -145,6 +145,7 @@ describe('Home tab link consolidation', () => {
     contextLinks: [],
     artifacts: [],
     sessionType: 'thread_owner',
+    card: [],
     ...over,
   })
 

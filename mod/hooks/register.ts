@@ -97,7 +97,7 @@ export function register(on: On) {
       ambiguous = false
     } else if (e.last_assistant_message && unanswered.size === 1) {
       const [chat_id] = unanswered
-      const r = await $.mcp.call(BRIDGE, 'reply', { chat_id, text: e.last_assistant_message })
+      const r = await $.mcp.call(BRIDGE, 'reply', { chat_id, text: e.last_assistant_message, status: { doing: '', next: '', needs_you: [] } })
       if (!r.isError) unanswered.clear()
     }
     return next(e)

@@ -28,6 +28,7 @@ const BUTTONS = {
 } as const
 
 export type HomeStatus = keyof typeof BUTTONS
+export const homeStatusLabel = (s: HomeStatus): string => `${BUTTONS[s].glyph} ${BUTTONS[s].label}`
 
 type YourTurnFields = { threadId: string; lastReplyAt?: number; lastUserMessageAt?: number }
 

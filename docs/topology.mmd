@@ -15,7 +15,6 @@ graph TD
     app_main-guard["main-guard.ts"]
     app_cli-handler["cli-handler.ts"]
     app_router["router.ts"]
-    app_dashboard["dashboard.ts"]
     app_advance-nudge["advance-nudge.ts"]
     app_session-health["session-health.ts"]
     app_usage-alerts["usage-alerts.ts"]
@@ -23,6 +22,7 @@ graph TD
     app_commands_thread["thread.ts"]
     app_recovery["recovery.ts"]
     app_templates["templates.ts"]
+    app_dashboard["dashboard.ts"]
     app_auto-handoff["auto-handoff.ts"]
     app_permission["permission.ts"]
     app_commands_status["status.ts"]
@@ -368,6 +368,8 @@ graph TD
   app_commands_thread --> app_templates
   app_commands_thread --> app_auto-handoff
   app_commands_thread --> app_recovery
+  app_commands_thread --> connectors_github_pr-watch
+  app_commands_thread --> app_dashboard
   app_commands_review --> infra_config
   app_commands_review --> infra_util
   app_commands_review --> sessions_registry

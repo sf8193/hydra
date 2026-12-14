@@ -32,7 +32,7 @@ import { bindConversation, unbindConversation, formatConversationsFor, replyInCo
 import { reactOrUnreact } from './react-message.js'
 import { parseArchiveUrl, conversationId, TOP_LEVEL } from '../shared/slack-conversation.js'
 import { refreshSessionVisual, emojiOf, emojiOfName, sessionUrl } from '../sessions/anchor-state.js'
-import { refreshDashboard } from './dashboard.js'
+import { recordCard, refreshDashboard } from './dashboard.js'
 import { extractArtifactLinks, mergeArtifacts, sanitizeArtifacts, cachePrTitle } from '../infra/artifacts.js'
 import { SEND_TYPES, type SendType } from '../shared/tool-definitions.js'
 import { currentArgNames, parseToolCall } from '../shared/tool-args.js'
@@ -304,10 +304,10 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
     const call = parsedCall.call
     switch (call.name) {
       case 'reply': {
-        const { chat_id, text = '', reply_to, files = [], idempotency_key, broadcast } = call.args
+        const { chat_id, text = '', reply_to, files = [], idempotency_key, broadcast, status } = call.args
         // A conversation id from a Slack delivery: the answer goes back into that conversation, and only there. `reply_to` is handed on as given: the conversation says what it can mean.
         if (chat_id.startsWith('slack:')) {
-          return { content: [{ type: 'text', text: await replyInConversation(callerSessionId, chat_id, text, files, reply_to, idempotency_key, broadcast === true).then(posted => { noteReply(registry.get(callerSessionId ?? ''), chat_id); return posted }) }] }
+          return { content: [{ type: 'text', text: await replyInConversation(callerSessionId, chat_id, text, files, reply_to, idempotency_key, broadcast === true).then(posted => { const info = registry.get(callerSessionId ?? ''); noteReply(info, chat_id); if (info) recordCard(info, status); return posted }) }] }
         }
         if (idempotency_key !== undefined) throw new Error('idempotency_key is for Slack conversations only: nothing was posted')
         if (broadcast) throw new Error('broadcast is for Slack threads only: nothing was posted')
@@ -346,6 +346,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           const info = registry.get(callerSessionId)
           if (info) {
             noteReply(info, chat_id)
+            recordCard(info, status)
             info.lastReplyId = sentIds[sentIds.length - 1]
             if (markYourTurn(info, chat_id)) registry.debouncedPersist()
             // lastReplyId drives the session's dashboard/list link — refresh (debounced) so it tracks the latest reply.

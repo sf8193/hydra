@@ -235,6 +235,7 @@ export function carryOver(dead: SessionInfo): NonNullable<SpawnOpts['carryOver']
     kickoffHash: dead.kickoffHash,
     conversation: dead.conversation,
     adoptedWorktrees: dead.adoptedWorktrees,
+    card: dead.card,
   }
 }
 

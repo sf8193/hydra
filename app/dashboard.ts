@@ -18,6 +18,7 @@ import type { BlockingState } from '../engines/engine-adapter.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { daemonPastOrphanGrace, occupied } from '../sessions/occupancy.js'
 import { timed } from '../shared/loop-watch.js'
+import { NO_UPDATE, parseCard, statusLines } from './card.js'
 
 const DEBOUNCE_MS = 2000
 const PERIODIC_REFRESH_MS = 5 * 60 * 1000
@@ -27,6 +28,7 @@ const STATUS_CHECK_MS = 20_000
 // Active: up to 25 sessions × 3 blocks = 75. Recent: up to 5 × 2 = 10. Total ≤ 100.
 const MAX_SESSION_BLOCKS = 25
 const MAX_RECENT_BLOCKS = 5
+const SECTION_TEXT_MAX = 3000   // Slack refuses a section whose text is longer
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
 
 type SessionRow = {
@@ -44,9 +46,10 @@ type SessionRow = {
   sessionType: string
   parent?: { name: string; url: string }
   oauthUrl: string | null
+  card: string[]
 }
 
-async function sessionStatus(s: SessionInfo): Promise<{ status: HomeStatus; actionable: boolean; oauthUrl: string | null }> {
+export async function sessionStatus(s: SessionInfo): Promise<{ status: HomeStatus; actionable: boolean; oauthUrl: string | null }> {
   const { live, working } = await sessionLiveAsync(s)
   const stuck = confirmedStuckState(s.tmuxName)
   const status = homeStatus({
@@ -95,6 +98,7 @@ async function getActiveSessions(): Promise<SessionRow[]> {
       contextLinks: s.contextLinks ?? [],
       artifacts: s.artifacts ?? [],
       sessionType: s.sessionType,
+      card: s.card ? statusLines(s.card, now) : [],
       parent: parentInfo ? { name: parentInfo.tmuxName, url: sessionUrl(parentInfo) } : undefined,
     })
   }
@@ -140,7 +144,18 @@ function escapeMrkdwn(text: string): string {
 function buildSessionText(s: SessionRow): string {
   const link = s.url ? `<${s.url}|${s.name}>` : s.name
   const parent = s.parent ? ` ← ${s.parent.url ? `<${s.parent.url}|${s.parent.name}>` : s.parent.name}` : ''
-  return `${s.emoji} *${link}*${parent} — ${escapeMrkdwn(s.desc)} · _${s.age}_`
+  const text = [`${s.emoji} *${link}*${parent} — ${escapeMrkdwn(s.desc)} · _${s.age}_`, ...s.card.map(escapeMrkdwn)].join('\n')
+  return text.length > SECTION_TEXT_MAX ? text.slice(0, SECTION_TEXT_MAX - 1) + '…' : text
+}
+
+/** Keep the `status` a session put on its reply as its card, and show it. A missing or malformed one is logged and the old card stays: the reply posts either way. */
+export function recordCard(info: SessionInfo, status: unknown): void {
+  const card = parseCard(status, Date.now())
+  if (card === NO_UPDATE) return
+  if (!card) return void process.stderr.write(`dashboard: ${info.tmuxName} replied without a valid status; its card is kept\n`)
+  info.card = card
+  registry.debouncedPersist()
+  refreshDashboard()
 }
 
 

@@ -17,6 +17,8 @@ export type ToolArgsMap = {
     files?: string[]
     idempotency_key?: string
     broadcast?: boolean
+    /** Required by the schema, not here: parseCard (app/card.ts) checks it, and a missing or bad one keeps the old card without refusing the reply. */
+    status?: unknown
   }
   react: {
     chat_id: string
@@ -201,6 +203,7 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
     files: 'string[]',
     idempotency_key: 'string',
     broadcast: 'boolean',
+    status: 'unknown',
   },
   react: {
     chat_id: { kind: 'string', required: true },

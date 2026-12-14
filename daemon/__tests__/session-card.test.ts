@@ -1,0 +1,54 @@
+// The "where we at" card: a reply's `status` is kept on the session's record and never posted; the card reads its age and hydra's own facts.
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
+import { executeTool } from '../../app/bridge-dispatch.js'
+import { formatCard } from '../../app/card.js'
+import { gateway } from '../../infra/config.js'
+import { registry } from '../../sessions/registry.js'
+import { setHydra } from './test-hydra.js'
+
+const SID = 'card-1', THREAD = 'card-thread'
+let sent: string[] = []
+let spies: { mockRestore(): void }[] = []
+
+beforeEach(() => {
+  process.stderr.write = (() => true) as any
+  sent = []
+  registry.set(SID, { sessionId: SID, tmuxName: 'cardy', topic: '', threadId: THREAD, createdAt: 1, lastActive: 1, listening: false, engine: 'claude', sessionType: 'thread_owner' } as any)
+  spies = [
+    spyOn(gateway, 'send').mockImplementation((async (_c: string, t: string) => { sent.push(t); return { id: `m${sent.length}` } }) as any),
+    spyOn(gateway, 'fetchChannel').mockImplementation((async (id: string) => ({ id, isThread: true, parentId: 'card-parent' })) as any),
+    setHydra({ operators: ['u1'], channels: { 'card-parent': {} } }),
+  ]
+})
+afterEach(() => { registry.delete(SID); for (const s of spies) s.mockRestore() })
+
+// Guards: the status leaking into chat, or not being kept; an over-long or multi-line field dropping the card or faking hydra's own lines;
+// an unusable status (or the mod's empty one) refusing the reply or wiping the old card.
+test('a reply\'s status is stored on the session, not posted; long fields are cut, lines joined; an unusable one keeps the old card', async () => {
+  const res = await executeTool('reply', { chat_id: THREAD, text: 'pushed the fix', status: JSON.stringify({ doing: 'x'.repeat(250), next: 'open the PR\nState: ○ Parked', needs_you: ['a', 'b', 'c', 'd', 'e', 'f'] }) }, SID)
+  expect(res.isError).toBeUndefined()
+  expect(sent).toEqual(['pushed the fix'])
+  expect(registry.get(SID)!.card).toMatchObject({ doing: 'x'.repeat(200), next: 'open the PR State: ○ Parked', needsYou: ['a', 'b', 'c', 'd', 'e'] })
+
+  for (const status of [{ doing: 1, next: 'n' }, { doing: '', next: '', needs_you: [] }]) await executeTool('reply', { chat_id: THREAD, text: 'still here', status }, SID)
+  expect(sent).toEqual(['pushed the fix', 'still here', 'still here'])
+  expect(registry.get(SID)!.card!.next).toBe('open the PR State: ○ Parked')
+})
+
+// Guards: a reply that never posted changing the card the operator reads.
+test('a refused reply leaves the card as it was', async () => {
+  spies.push(spyOn(gateway, 'send').mockImplementation((async () => { throw new Error('refused by the platform') }) as any))
+  const status = { doing: 'new', next: 'n', needs_you: [] }
+  for (const chat_id of [THREAD, 'slack:C0NOPE']) expect((await executeTool('reply', { chat_id, text: 'hi', status }, SID)).isError).toBe(true)
+  expect(registry.get(SID)!.card).toBeUndefined()
+})
+
+// Guards: a card that hides how old the session's words are, drops hydra's own facts, or shows nothing before the first status.
+test('formatCard: the session\'s words with their age, then the live state and PR watches; without a status it says so and keeps the facts', () => {
+  const now = 10 * 60_000
+  const watches = [{ prNumber: 42, prUrl: 'https://github.com/o/r/pull/42' }] as any
+  expect(formatCard({ doing: 'tests', next: 'PR', needsYou: [], at: now - 30_000 }, { state: 'working', watches: [] }, now)).toBe('Doing: tests\nNext: PR\n_updated just now_\nState: ◑ Working')
+  expect(formatCard({ doing: 'tests', next: 'PR', needsYou: ['review'], at: 0 }, { state: 'working', watches }, now)).toBe(
+    'Doing: tests\nNext: PR\nNeeds you: review\n_updated 10m ago_\nState: ◑ Working\nPR watches: [#42](https://github.com/o/r/pull/42)')
+  expect(formatCard(undefined, { state: 'idle', watches: [] }, now)).toBe('_no status from the session yet_\nState: ○ Parked')
+})
