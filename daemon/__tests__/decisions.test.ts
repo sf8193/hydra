@@ -3,7 +3,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { askDecision, decideDecisionClick, decisionClick, DECISIONS_LOG, type Asked, type Closed } from '../../app/decisions.js'
+import { askDecision, decideDecisionClick, decisionClick, DECISIONS_LOG, openDecisions, type Asked, type Closed } from '../../app/decisions.js'
 import { gateway } from '../../infra/config.js'
 import { safeSend } from '../../infra/util.js'
 import { registry } from '../../sessions/registry.js'
@@ -23,6 +23,13 @@ test('the operator answers an open decision; anyone else, a second click, an unk
   // Regression: the asking session could edit its card's options before the tap; an edited card, or one the platform can't vouch for, is refused.
   expect(decideDecisionClick('decision:0123456789:b', '100', ['100'], [asked], true).kind).toBe('refuse')
   expect(decideDecisionClick('decision:0123456789:b', '100', ['100'], [asked], undefined).kind).toBe('refuse')
+})
+
+test('the open list leaves out closed decisions', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  const b = { ...asked, id: 'bbbbbbbbbb' }
+  writeFileSync(join(dir, DECISIONS_LOG), [asked, b, closed].map(e => JSON.stringify(e) + '\n').join(''))
+  expect(openDecisions(dir)).toEqual([b])
 })
 
 const orig = { send: gateway.send, isThreadId: gateway.isThreadId, maxMessageLength: gateway.maxMessageLength }
