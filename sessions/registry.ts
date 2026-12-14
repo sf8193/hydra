@@ -71,8 +71,7 @@ export type SessionInfo = {
   lastReplyId?: string
   lastReplyAt?: number
   lastUserMessageAt?: number
-  /** The `status` on its latest posted reply that set one (app/card.ts): the operator's "where we at" card. */
-  card?: SessionCard
+  card?: SessionCard  // the `status` on its latest posted reply that set one (app/card.ts): the operator's "where we at" card
   /** The git worktree the session works in: present whole or not at all (see SessionWorktree). */
   worktree?: SessionWorktree
   /** Worktrees the session made itself with `git worktree add` (the mod reports each: adopt_worktree). A kill removes them when nothing is lost; absent means none. */
