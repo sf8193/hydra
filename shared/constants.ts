@@ -269,6 +269,9 @@ export function codexRoot(): string {
   return process.env.HYDRA_CODEX_ROOT ?? join(homedir(), '.codex')
 }
 
+/** agy's own login file, relative to the home folder. */
+export const AGY_LOGIN_FILE = join('.gemini', 'oauth_creds.json')
+
 /** The Gemini key file in a state dir; its presence puts every agy session in API-key mode. */
 export const AGY_API_KEY_NAME = 'agy-api-key'
 

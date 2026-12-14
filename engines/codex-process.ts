@@ -6,7 +6,6 @@ import { SESSION_TOKEN_VAR } from '../shared/caller.js'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 
-export { codexRoot }
 
 export function codexHomeDir(homeName: string): string {
   return join(codexRoot(), `hydra-${homeName}`)

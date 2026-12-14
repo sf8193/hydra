@@ -612,12 +612,13 @@ describe('initPlatform end-to-end flow', () => {
     })
   })
 
-  test('input closing at the Codex question skips Codex and still installs', async () => {
-    await withTempHome(async (home, workdir) => {
+  test('piped input ending at the Codex question skips Codex and installs; a Ctrl-C there stops init', async () => {
+   for (const ctrlC of [false, true]) await withTempHome(async (home, workdir) => {
       const answers = ['MyBot', 'xoxe.xoxp-cfg', workdir]
       let i = 0
       const { io, logs, installed } = makeIO(home, 'slack', [], {
         codexState: () => 'signed-out',
+        ...(ctrlC ? { signal: AbortSignal.abort(new InputClosedError()) } : {}),
         ask: async prompt => { if (prompt.includes('Codex')) throw new InputClosedError(); return answers[i++] ?? '' },
         fetch: async url => url.endsWith('/apps.manifest.create') ? new Response(JSON.stringify(CREATED))
           : url.endsWith('/auth.test') ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme', user_id: 'U0OWNER' }))
@@ -625,9 +626,9 @@ describe('initPlatform end-to-end flow', () => {
           : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' })),
         oauthListener: () => ({ redirectUrl: 'http://localhost:9/callback', state: 'S', waitForCode: async () => 'c', close: () => {} }),
       })
-      expect(await initPlatform('slack', {}, io)).toBe(0)
-      expect(logs.join('\n')).toContain('skipped: run `codex login`')
-      expect(installed).toHaveLength(1)
+      expect(await initPlatform('slack', {}, io)).toBe(ctrlC ? 1 : 0)
+      expect(logs.join('\n').includes('skipped: run `codex login`')).toBe(!ctrlC)
+      expect(installed).toHaveLength(ctrlC ? 0 : 1)
     })
   })
 

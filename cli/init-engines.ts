@@ -1,12 +1,13 @@
 import { existsSync } from 'fs'
 import { join } from 'path'
-import { AGY_API_KEY_NAME } from '../shared/constants.js'
+import { AGY_API_KEY_NAME, AGY_LOGIN_FILE } from '../shared/constants.js'
 
 export type EngineState = 'missing' | 'signed-in' | 'signed-out'
 
 /** What init needs to know about the optional engines (Codex, agy); Claude has its own step because main runs on it. */
 export type EngineIO = {
   log: (line: string) => void
+  /** A closed input answers `n` here: the engines are optional, so init skips them and goes on. A Ctrl-C still throws, so init stops. */
   ask: (prompt: string) => Promise<string>
   home: string
   stateDir: string
@@ -18,7 +19,7 @@ export type EngineIO = {
 
 /** Whether a login file or Gemini key exists; an expired login still counts, so the log says "found". */
 export function agySignedIn(home: string, stateDir: string): boolean {
-  return existsSync(join(home, '.gemini', 'oauth_creds.json')) || existsSync(join(stateDir, AGY_API_KEY_NAME))
+  return existsSync(join(home, AGY_LOGIN_FILE)) || existsSync(join(stateDir, AGY_API_KEY_NAME))
 }
 
 /**

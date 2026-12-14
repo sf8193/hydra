@@ -69,6 +69,16 @@ export async function ensureClaudeSignedIn(io: InitIO, configDir: string): Promi
   io.log(io.claudeLogin(configDir) ? '  ✓ Claude is signed in' : `  ! sign-in did not finish: run ${command}`)
 }
 
+/** Piped input ending at a Codex or agy question declines it; a Ctrl-C (the signal is aborted) still stops init. */
+function declineWhenPiped(io: InitIO): InitIO {
+  return { ...io, ask: async (prompt, opts) => {
+    try { return await io.ask(prompt, opts) } catch (err) {
+      if (err instanceof InputClosedError && !io.signal?.aborted) return 'n'
+      throw err
+    }
+  } }
+}
+
 export function expandHome(dir: string, home: string = homedir()): string {
   const trimmed = dir.trim()
   if (trimmed === '~') return home
@@ -143,6 +153,9 @@ export type InitIO = {
   agyInstalled: () => boolean
   signal?: AbortSignal
 }
+
+/** Codex reads ~/.codex on its own, and errors if CODEX_HOME names a folder that is not there yet; only a moved root needs naming. */
+const codexHome = (): NodeJS.ProcessEnv => process.env.HYDRA_CODEX_ROOT ? { CODEX_HOME: codexRoot() } : {}
 
 function defaultIO(platform: InitPlatform): InitIO {
   const cfg = resolveConfig(platform)
@@ -267,10 +280,10 @@ function defaultIO(platform: InitPlatform): InitIO {
       try { return Bun.spawnSync(['claude', 'auth', 'login'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', env: statusEnv(dir) }).exitCode === 0 } catch { return false } // `claude` not on PATH
     }),
     codexState: () => {
-      try { return Bun.spawnSync(['codex', 'login', 'status'], { stdout: 'ignore', stderr: 'ignore', env: codexSpawnEnv({ CODEX_HOME: codexRoot() }) }).exitCode === 0 ? 'signed-in' : 'signed-out' } catch { return 'missing' }
+      try { return Bun.spawnSync(['codex', 'login', 'status'], { stdout: 'ignore', stderr: 'ignore', env: codexSpawnEnv(codexHome()) }).exitCode === 0 ? 'signed-in' : 'signed-out' } catch { return 'missing' }
     },
     codexLogin: () => onTerminal(() => {
-      try { return Bun.spawnSync(['codex', 'login'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', env: codexSpawnEnv({ CODEX_HOME: codexRoot() }) }).exitCode === 0 } catch { return false }
+      try { return Bun.spawnSync(['codex', 'login'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', env: codexSpawnEnv(codexHome()) }).exitCode === 0 } catch { return false }
     }),
     agyInstalled: () => Bun.which('agy') !== null,
     signal: ac.signal,
@@ -461,16 +474,11 @@ export async function initPlatform(
   if (!seeded.wrote) io.log(`  ! could not update ${claudeJson}: a fresh main may stop at a first-run screen`)
   else if (!seeded.trusted) io.log(`  Marked Claude's first run done in ${claudeJson}. Main will ask once to trust ${cwd} (a home folder is never pre-trusted): pick a narrower work directory to avoid it.`)
   else io.log(`  Marked Claude's first run done and ${cwd} trusted in ${claudeJson}.`)
-  try { await ensureChannelsEnabled(io); await ensureClaudeSignedIn(io, configDir) } catch (err) {
+  try { await ensureChannelsEnabled(io); await ensureClaudeSignedIn(io, configDir); await ensureEnginesSignedIn(declineWhenPiped(io)) } catch (err) {
     if (!(err instanceof InputClosedError)) throw err
     io.close()
-    io.error(`input closed at a setup question; ${envPath} and ${tomlPath} are written. Add "channelsEnabled": true to Claude's managed settings and run \`${signInCommand(configDir)}\` yourself if you skipped them, then run \`hydra install ${platform}\` to finish.`)
+    io.error(`input closed at a setup question; ${envPath} and ${tomlPath} are written. Add "channelsEnabled": true to Claude's managed settings and run \`${signInCommand(configDir)}\` (and \`codex login\` if you use Codex) yourself if you skipped them, then run \`hydra install ${platform}\` to finish.`)
     return 1
-  }
-  // Codex and agy are optional: a closed input here skips them and still installs.
-  try { await ensureEnginesSignedIn(io) } catch (err) {
-    if (!(err instanceof InputClosedError)) throw err
-    io.log('  skipped: run `codex login`')
   }
   io.close()
 
