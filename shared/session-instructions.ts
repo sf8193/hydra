@@ -60,6 +60,13 @@ export function buildSessionInstructions(opts: SessionInstructionsOptions): stri
     )
   }
 
+  // Second, right after the reply rule: Claude Code cuts a server's instructions at about 2000 characters, and this must survive it.
+  if (tools.has('decision')) {
+    paragraphs.push(
+      `Any decision you put to the operator goes through the decision tool, one call per question, whatever format the operator's rules give for asking. With more than four choices, narrow to four; keep options short and put detail in context.${tools.has('answer_decision') ? ' Record a typed reply to one with answer_decision.' : ''}`,
+    )
+  }
+
   const envelopeParts = [
     'Messages arrive as <channel source="..." chat_id="..." message_id="..." user="..." user_id="..." ts="...">. If the tag has attachment_count, the attachments are pre-downloaded — the downloaded_files attribute contains local file paths (semicolon-separated) ready to read directly.',
   ]

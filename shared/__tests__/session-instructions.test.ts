@@ -65,6 +65,15 @@ describe('buildSessionInstructions (#908)', () => {
     expect(buildSessionInstructions({ tools: CONFINED_TOOLS, platform: 'discord' })).not.toContain('create_thread')
   })
 
+  // Regression: sessions followed the operator's prose format for asks and never called the decision tool, since nothing said to.
+  test('a session with the decision tool is told every decision goes through it; one without is not', () => {
+    // Claude Code cuts a server's instructions at about 2000 characters: the line must start well before that.
+    const owner = buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'discord' })
+    expect(owner.indexOf('Any decision you put to the operator goes through the decision tool')).toBeGreaterThan(-1)
+    expect(owner.indexOf('Any decision you put to the operator goes through the decision tool')).toBeLessThan(1000)
+    expect(buildSessionInstructions({ tools: BASE_TOOLS.thread_guest, platform: 'discord' })).not.toContain('decision tool')
+  })
+
   test('spawn_session / list_sessions / kill_session appear only for sessions with spawn_session, using spawn: syntax', () => {
     const ownerText = buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'discord' })
     expect(ownerText).toContain('spawn: <topic>')
@@ -147,13 +156,14 @@ describe('buildSessionInstructions (#908)', () => {
     // Full-structure pin for the canonical Discord thread_owner session
     const owner = buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'discord' })
     const paragraphs = owner.split('\n\n')
-    expect(paragraphs).toHaveLength(7)
+    expect(paragraphs).toHaveLength(8)
     expect(paragraphs[0]).toContain('The sender reads chat, not this session.')
-    expect(paragraphs[1]).toContain('<channel source=')
-    expect(paragraphs[2]).toContain('reply accepts file paths')
-    expect(paragraphs[3]).toContain('GitHub-flavored')
-    expect(paragraphs[4]).toContain('fetch_messages pulls real chat history.')
-    expect(paragraphs[5]).toContain('/hydra:access')
-    expect(paragraphs[6]).toContain('Session management:')
+    expect(paragraphs[1]).toContain('goes through the decision tool')
+    expect(paragraphs[2]).toContain('<channel source=')
+    expect(paragraphs[3]).toContain('reply accepts file paths')
+    expect(paragraphs[4]).toContain('GitHub-flavored')
+    expect(paragraphs[5]).toContain('fetch_messages pulls real chat history.')
+    expect(paragraphs[6]).toContain('/hydra:access')
+    expect(paragraphs[7]).toContain('Session management:')
   })
 })
