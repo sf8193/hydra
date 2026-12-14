@@ -10,14 +10,13 @@ Start a Haiku subagent (Agent tool, model haiku) to do the work, then post its r
 
 ## Subagent steps
 
-1. List live sessions (`list_sessions`). Keep this output out of the message.
-2. For each thread, fetch its messages from the last 24 hours. Skip threads with no activity.
+1. List live sessions (`list_sessions`): each entry has its `name` and the `emoji` it wears in its thread title. Keep this output out of the message.
+2. For each thread, fetch its messages from the last 24 hours. Skip threads with no activity. If none had any, post nothing and stop.
 3. Link each thread to its newest message. Read the session's entry in `<state dir>/sessions.json` (`HYDRA_STATE_DIR`, else `~/.claude/channels/<platform>`) and take its `threadUrl`. On Slack, replace the `p<digits>` part with `p` plus the newest message's timestamp without the dot (the id `fetch_messages` shows after "id:", like `1793161312.504679`); keep the rest of the URL. On Discord use `threadUrl` as is. Never use `list_sessions` URLs or the DM link.
-4. Use each session's own emoji, the one in its thread title. Look it up the way hydra does: a session born for a specialist wears that specialist's `emoji` from hydra.toml; any other wears the emoji next to its name in `shared/session-catalog.ts` (from this skill's base directory: `../../../shared/session-catalog.ts`). A name that is in neither gets 🔹.
-5. Write three parts under a one-line heading (`Daily digest`, plus ` for <name>` when you have a name):
+4. Write three parts under a one-line heading (`Daily digest`, plus ` for <name>` when you have a name):
    - **Yesterday:** 3 lines at most, plain words, what moved overall.
    - **Start here:** only threads where the operator must decide or approve something. One bullet each: `- <emoji> [name](newest-message link): the one question`. If none, write `Nothing needs you.`
    - **What we did:** one bullet per active thread: `- <emoji> [name](newest-message link): what got done, max 15 words`. If nothing is left open, end it with `(done, safe to kill)`.
-6. Never call a thread blocked unless it waits on the operator.
+5. Never call a thread blocked unless it waits on the operator.
 
-Post only those three parts. No session list, no tables, and no "nothing to report" message when no thread was active.
+Post only those three parts. No session list and no tables.
