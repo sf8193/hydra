@@ -20,6 +20,7 @@ Send one message of five lines at most: who you are, then the three things below
 
 | When the operator... | Offer |
 |---|---|
+| has started a first session with `spawn:` | the daily digest: every weekday morning, what sessions did and which threads wait on them. Add it with `hydra config add` after their word: `[schedules.daily-digest]`, `cron = "30 7 * * 1-5"`, `target = "main"`, `message = "Load the hydra:digest skill and post the daily digest."` (the `digest` skill does the work; it posts nothing on a quiet day) |
 | has a repeating job | a schedule (`docs/schedules.md`) |
 | wants a standing helper for a channel, repo or topic | a specialist (`docs/specialists.md`) |
 | wants a colleague to reach you | adding a person or channel: the `access` skill |
