@@ -147,7 +147,10 @@ function buildSessionText(s: SessionRow): string {
   const link = s.url ? `<${s.url}|${s.name}>` : s.name
   const parent = s.parent ? ` ← ${s.parent.url ? `<${s.parent.url}|${s.parent.name}>` : s.parent.name}` : ''
   // With a card, the card (under the button) replaces the description.
-  const text = s.card ? `${s.emoji} *${link}*${parent} · _${s.age}_` : `${s.emoji} *${link}*${parent} — ${escapeMrkdwn(s.desc)} · _${s.age}_`
+  // What needs the operator is the call to action: full size, above the button. The rest of the card sits small below it.
+  const text = s.card
+    ? [`${s.emoji} *${link}*${parent} · _${s.age}_`, ...s.card.needsYou.map(n => `🙋 *${escapeMrkdwn(clip(n))}*`)].join('\n')
+    : `${s.emoji} *${link}*${parent} — ${escapeMrkdwn(s.desc)} · _${s.age}_`
   return text.length > SECTION_TEXT_MAX ? text.slice(0, SECTION_TEXT_MAX - 1) + '…' : text
 }
 
@@ -156,7 +159,6 @@ function cardContextLines(c: Card, now: number): string[] {
   return [
     `• ▶️ *Doing:* ${escapeMrkdwn(clip(c.doing))}`,
     `• ⏭️ *Next:* ${escapeMrkdwn(clip(c.next))}`,
-    ...c.needsYou.map(n => `• 🙋 *Needs you:* ${escapeMrkdwn(clip(n))}`),
     `_updated ${cardAge(c, now)}_`,
   ]
 }
