@@ -39,3 +39,12 @@ describe('a button message on Slack', () => {
     expect(texts(blocks.filter(b => b.type === 'rich_text')).join('')).toBe(long)
   })
 })
+
+test('a button message keeps hydra\'s own clock time live and turns markdown bold into mrkdwn bold', () => {
+  const { blocks } = slackButtonMessage('☑️ **Resolve it?**\n⏳ Expires <!date^1765584000^{time}|04:00 UTC> <b>x</b> **a** `**code**`')
+  expect((blocks[0] as { text: { text: string } }).text.text).toBe('☑️ *Resolve it?*\n⏳ Expires <!date^1765584000^{time}|04:00 UTC> &lt;b&gt;x&lt;/b&gt; *a* `**code**`')
+  // Bold around a code span or a mention is bold too.
+  const text = (t: string) => (slackButtonMessage(t).blocks[0] as { text: { text: string } }).text.text
+  expect(text('☑️ **Merge `main` now?**')).toBe('☑️ *Merge `main` now?*')
+  expect(text('**Ask <@U0ABC> & go**')).toBe('*Ask <@U0ABC> &amp; go*')
+})

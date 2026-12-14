@@ -32,9 +32,12 @@ const escapeAll = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').
 /** The text a click's message carries back (`body.message.text`), as hydra wrote it before `slackButtonMessage` escaped it. */
 export const slackUnescape = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
 
-/** Prose as mrkdwn: a code span is escaped whole; outside one, only hydra's own `<@U…>` stays live. */
+/** Prose as mrkdwn: markdown's `**bold**` becomes mrkdwn's `*bold*`, also around a code span or a mention (a `**` inside a code span
+ *  stays); then a code span is escaped whole, and outside one only hydra's own `<@U…>` and `<!date^…>` (the profile's clockTime) stay live. */
 function mrkdwnSafe(prose: string): string {
-  return prose.split(/(`[^`\n]*`)/).map((part, i) => i % 2 ? escapeAll(part) : part.split(/(<@[A-Z0-9]+>)/).map((x, j) => j % 2 ? x : escapeAll(x)).join('')).join('')
+  const bold = prose.replace(/(`[^`\n]*`)|\*\*([^*\n]+?)\*\*/g, (m, code: string | undefined, inner: string | undefined) => code ?? `*${inner}*`)
+  return bold.split(/(`[^`\n]*`)/).map((part, i) => i % 2 ? escapeAll(part) : part.split(/(<@[A-Z0-9]+>|<!date\^\d+\^\{\w+\}\|[^<>|]*>)/)
+    .map((x, j) => j % 2 ? x : escapeAll(x)).join('')).join('')
 }
 
 /** Cuts text into pieces of at most `max` characters, at a line end where one is near. */

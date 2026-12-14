@@ -1,25 +1,65 @@
-// `decisions`: every decision still waiting on the operator, oldest first, each with a link to the thread that asked it; how often
-// sessions guessed the operator's pick; and how often the acts they reported held.
+// `decisions`: every decision still waiting on the operator, oldest first, each with a link to the thread that asked it; then the
+// measures (measuresFooter): how many decisions were posted, how often the sessions' guesses held, and how often the operator overrode.
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { formatDuration, safeSend } from '../../infra/util.js'
-import { openDecisions, outsideRule, pickHits, readLog, type Asked } from '../../infra/decision-log.js'
+import { KINDS, decisionMeasures, openDecisions, readLog, type Asked, type Entry, type Held, type Kind } from '../../infra/decision-log.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
 import { threadHasSession } from '../decisions.js'
 
 /** The case and topic a decision belongs to, before its question, so a case's decisions read together. */
 const caseLabel = (a: Asked) => a.case ? `[${a.case}${a.topic ? ` · ${a.topic}` : ''}] ` : ''
 
-export async function handleDecisionsIntercept(msg: InboundMessage, now = Date.now()): Promise<void> {
-  const open = openDecisions(STATE_DIR, threadHasSession)
+/** What each kind is called in the footer, singular and plural. */
+const KIND_WORDS: Record<Kind, [string, string]> = { ask: ['ask', 'asks'], confirm: ['confirm-first', 'confirm-firsts'], acted: ['act', 'acts'] }
+const count = (n: number, k: Kind) => `${n} ${KIND_WORDS[k][n === 1 ? 0 : 1]}`
+const pct = (n: Held) => `${Math.round(100 * n.held / n.of)}%`
+
+/** The most rules the footer lists by name; the rest are counted. */
+const RULES_SHOWN = 5
+/** The most characters of a rule the footer quotes: five rules and every other line still fit one message on any gateway. */
+export const RULE_QUOTED_MAX = 80
+/** A rule as the footer quotes it: a code span, so the markup a rules file's line carries (`**`, `_`) shows as written. A longer
+ *  line is cut at its last word inside the cap (by character, so no emoji is split), with the ellipsis outside the span. */
+function quoteRule(r: string): string {
+  const chars = Array.from(r.replaceAll('`', "'"))
+  if (chars.length <= RULE_QUOTED_MAX) return `\`${chars.join('')}\``
+  const head = chars.slice(0, RULE_QUOTED_MAX).join('')
+  const word = head.lastIndexOf(' ')
+  return `\`${(word > 0 ? head.slice(0, word) : head).trimEnd()}\`…`
+}
+
+/** The footer: the measures the operator reads together (infra/decision-log.ts decisionMeasures), one line each, a line only when it
+ *  has something to say. The goal is fewer asks while overrides stay low; the hit rate alone misleads. The first line counts the last
+ *  two weeks; every other line, the whole log, and says so. */
+export function measuresFooter(log: Entry[], now: number): string[] {
+  const m = decisionMeasures(log, now)
+  const [week, before] = m.weeks
+  const kinds = (w: Record<Kind, number>) => KINDS.map(k => count(w[k], k)).join(', ')
+  const heldKinds = KINDS.filter(k => m.held[k].of)
+  const all = heldKinds.reduce((t, k) => ({ held: t.held + m.held[k].held, of: t.of + m.held[k].of }), { held: 0, of: 0 })
   // A typed answer's letter is the session's reading of the operator's words, so its rate is labelled apart from taps.
-  const { acted, ...answers } = pickHits(STATE_DIR)
-  const pct = (n: { hits: number; answered: number }) => `${Math.round(100 * n.hits / n.answered)}%`
-  const rates = Object.entries(answers).map(([how, n]) => `${n.hits} of ${n.answered} by ${how === 'typed' ? 'typed reply (as the session read it)' : how} (${pct(n)})`)
-  const outside = outsideRule(readLog(STATE_DIR))
-  const footer = [...(rates.length ? [`Sessions guessed your pick in ${rates.join(', ')}.`] : []),
-    ...(acted ? [`${acted.hits} of ${acted.answered} acts held, not overridden and within their rules (${pct(acted)}).`] : []),
-    ...(outside ? [`${outside} ${outside === 1 ? 'act was outside your rules, so it' : 'acts were outside your rules, so they'} should have been asked first.`] : [])]
-    .map(l => `\n_${l}_`).join('')
+  const rates = (['tap', 'typed'] as const).flatMap(how => m.byHow[how] ? [`${how === 'typed' ? 'by typed reply, as the session read it,' : 'by tap'} in ${m.byHow[how].held} of ${m.byHow[how].of} (${pct(m.byHow[how])})`] : [])
+  // Most-cited first; a tie keeps the order the rules were first cited in.
+  const rules = [...m.byRule].sort(([, a], [, b]) => b.of - a.of).map(([rule, n]) => `${quoteRule(rule)} ${n.held} of ${n.of}`)
+  const more = rules.length - RULES_SHOWN
+  return [
+    ...(KINDS.some(k => week[k] || before[k]) ? [`Last 7 days: ${kinds(week)}; the 7 before: ${kinds(before)}.`] : []),
+    ...(all.of ? [`All time, guesses held: ${heldKinds.map(k => `${m.held[k].held} of ${count(m.held[k].of, k)}`).join(', ')}; ${all.held} of ${all.of} in all (${pct(all)}).`] : []),
+    ...(rates.length ? [`All time, sessions guessed your pick ${rates.join(', ')}.`] : []),
+    ...(m.overridden.of ? [`All time, you overrode ${m.overridden.held} of ${count(m.overridden.of, 'acted')} (${pct(m.overridden)}).`] : []),
+    ...(m.outside ? [`All time, ${m.outside} ${m.outside === 1 ? 'act was outside your rules, so it' : 'acts were outside your rules, so they'} should have been asked first.`] : []),
+    ...(rules.length ? [`All time, guesses held by rule: ${rules.slice(0, RULES_SHOWN).join('; ')}${more > 0 ? `; and ${more} more ${more === 1 ? 'rule' : 'rules'}` : ''}.`] : []),
+    ...(m.expired || m.voided ? [`All time, expired unanswered: ${m.expired}; voided by their session: ${m.voided}.`] : []),
+  ]
+}
+
+/** The footer as the `decisions` reply carries it: each line in italics, after the list. */
+export const footerText = (log: Entry[], now: number) => measuresFooter(log, now).map(l => `\n_${l}_`).join('')
+
+export async function handleDecisionsIntercept(msg: InboundMessage, now = Date.now()): Promise<void> {
+  const log = readLog(STATE_DIR)
+  const open = openDecisions(log, threadHasSession, now)
+  const footer = footerText(log, now)
   if (!open.length) return void await safeSend(msg.channelId, `No decisions waiting on you.${footer}`, { replyTo: msg.id })
   const lines = await Promise.all(open.map(async a =>
     `• ${gateway.threadMention?.(a.thread) ?? await gateway.getThreadUrl(a.thread)} \`${a.session}\`, ${formatDuration(now - Date.parse(a.at))} ago: ${caseLabel(a)}${a.question} (pick: ${a.pick})`))
