@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { APIEmbed } from 'discord.js'
-import { discordFromMrkdwn, discordHomePages, EMBED_LIMITS, HOME_COMMAND, MAX_PAGES } from '../discord-home.js'
+import { discordFromMrkdwn, discordHomePages, EMBED_LIMITS, HOME_COMMAND, MAX_PAGES, registerHomeCommand } from '../discord-home.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 
 type Row = Parameters<NonNullable<typeof dashboardTest>['buildHomeBlocks']>[0][number]
@@ -73,13 +73,30 @@ describe('discordHomePages: the board inside Discord\'s message limits', () => {
     expect(pages.flat().map(e => e.title).filter(Boolean)).toEqual(['Active Sessions (30)', 'Recent (5)'])
   })
 
-  test('what does not fit is counted, never dropped silently, and the pages stay inside the limits', () => {
-    const pages = discordHomePages(board(200), 1)
-    expect(pages).toHaveLength(1)
+  // Guards: one total that counted Recent rows and the footer as sessions, and the board's update time lost on a full page.
+  test('what does not fit is counted by group, the footer kept, and the pages stay inside the limits', () => {
+    for (const maxPages of [1, MAX_PAGES]) {
+      const pages = discordHomePages(board(200), maxPages)
+      expect(pages).toHaveLength(maxPages)
+      expectWithinLimits(pages)
+      const text = pages.flat().map(e => e.description ?? '').join('\n\n')
+      const shownActive = Array.from({ length: 200 }, (_, i) => text.includes(`**[${row(i).name}](${url(i)})**`)).filter(Boolean).length
+      const shownRecent = recent.filter(r => text.includes(`[${r.name}](`)).length
+      const counted = [200 - shownActive && `${200 - shownActive} more in Active Sessions`, 5 - shownRecent && `${5 - shownRecent} ${shownActive === 200 ? 'more ' : ''}in Recent`].filter(Boolean)
+      const last = pages.at(-1)!.at(-1)!.description!
+      expect(last).toMatch(new RegExp(`_Not shown: ${counted.join(', ')}_\\n\\nUpdated <t:\\d+:t>$`))
+    }
+  })
+
+  test('a row too big for any embed is cut at a line, and the board still answers', () => {
+    const huge = dashboardTest!.buildHomeBlocks([row(0)], [])
+    const section = huge.find(b => b.type === 'section') as { text: { text: string } }
+    section.text.text += ' ' + 'word '.repeat(900)  // 4,501 characters and more
+    const pages = discordHomePages(huge)
     expectWithinLimits(pages)
-    const last = pages[0]!.at(-1)!.description!
-    const shown = pages[0]!.map(e => e.description ?? '').join('\n\n').split('\n\n').length - 1
-    expect(last).toEndWith(`_+${200 + recent.length + 1 - shown} more not shown_`)
+    const first = pages[0]![0]!.description!
+    expect(first.length).toBeLessThanOrEqual(EMBED_LIMITS.description)
+    expect(first).toContain('…')
   })
 
   test("Slack's spawn box and blank spacer leave nothing behind; the board's time is the reader's own", () => {
@@ -99,4 +116,38 @@ describe('discordHomePages: the board inside Discord\'s message limits', () => {
 test('the command offers scope: all', () => {
   expect(HOME_COMMAND.name).toBe('home')
   expect(JSON.stringify(HOME_COMMAND.options)).toContain('"value":"all"')
+})
+
+describe('registerHomeCommand: /home in the guilds an operator is in, created only when missing or changed', () => {
+  type Cmd = { name: string; description: string; options: unknown[]; edit: (d: unknown) => Promise<void>; integrationTypes?: number[]; contexts?: number[] }
+  const calls: string[] = []
+  // What Discord returns: options in discord.js's own shape, and the fields Discord fills in itself.
+  const ours = (over: Partial<Cmd> = {}): Cmd => ({
+    name: 'home', description: HOME_COMMAND.description,
+    options: [{ type: 3, name: 'scope', description: (HOME_COMMAND.options![0] as { description: string }).description, required: false, choices: [{ name: 'all', value: 'all' }] }],
+    integrationTypes: [0], contexts: [0, 1, 2],
+    edit: async () => { calls.push('edit') }, ...over,
+  })
+  const guild = (name: string, opts: { member?: boolean; commands?: Cmd[]; fails?: boolean }) => ({
+    id: name, name,
+    members: { fetch: async (id: string) => { if (opts.member === false || id !== 'op') throw new Error('Unknown Member'); return { id } } },
+    commands: {
+      fetch: async () => { if (opts.fails) throw new Error('Missing Access'); return opts.commands ?? [] },
+      create: async () => { calls.push(`create ${name}`) },
+    },
+  })
+  const client = (...guilds: ReturnType<typeof guild>[]) => ({ guilds: { cache: new Map(guilds.map(g => [g.id, g])) } }) as never
+
+  test('missing: created; the same as ours (whatever Discord adds): left alone; changed: edited', async () => {
+    calls.length = 0
+    expect(await registerHomeCommand(client(guild('a', {}), guild('b', { commands: [ours()] }), guild('c', { commands: [ours({ description: 'old' })] })), ['op'])).toEqual(['a', 'b', 'c'])
+    expect(calls).toEqual(['create a', 'edit'])
+  })
+
+  test("a guild Discord refuses is logged and the next still registers; a guild without an operator is skipped; no operator, no guild", async () => {
+    calls.length = 0
+    expect(await registerHomeCommand(client(guild('a', { fails: true }), guild('b', { member: false }), guild('c', {})), ['op'])).toEqual(['c'])
+    expect(calls).toEqual(['create c'])
+    expect(await registerHomeCommand(client(guild('d', {})), [])).toEqual([])
+  })
 })

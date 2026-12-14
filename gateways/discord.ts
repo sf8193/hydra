@@ -49,7 +49,7 @@ import type {
 } from './gateway.js'
 import { shapeDiscordOutbound } from './discord-format.js'
 import { buttonRow } from './discord-buttons.js'
-import { answerHomeCommand, HOME_COMMAND, registerHomeCommand } from './discord-home.js'
+import { answerHomeCommand, HOME_COMMAND, registerHomeCommand, registerHomeIn } from './discord-home.js'
 import { readDiscordLink } from './discord-link.js'
 import { readDiscordMessage, readDiscordPage, readDiscordRecent } from './discord-history.js'
 import { ThrottledQueue } from '../throttled-queue.js'
@@ -207,6 +207,10 @@ export class DiscordGateway implements ChatGateway {
     })
 
     this.client.on('interactionCreate', interaction => this.handleInteraction(interaction))
+    // A guild the bot joins after boot gets /home then. (An operator joining later is not heard: that event needs the privileged members intent.)
+    this.client.on(Events.GuildCreate, guild => {
+      if (this.home) registerHomeIn(guild, this.home.operators()).catch(e => process.stderr.write(`discord gateway: /home registration failed in guild ${guild.id}: ${e}\n`))
+    })
 
     this.client.on('messageReactionAdd', async (reaction, user) => {
       if (!this.reactionHandler) return

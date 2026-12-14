@@ -10,7 +10,7 @@ sequenceDiagram
     participant dash as app/dashboard.ts
     participant scope as app/home-scope.ts
 
-    Note over gw,home: at boot: registerHomeCommand in each guild an operator is in<br/>(created only when missing or changed)
+    Note over gw,home: at boot, and when the bot joins a guild: registerHomeIn<br/>where an operator is (created only when missing or changed)
     op->>gw: /home [scope: all]
     gw->>home: answerHomeCommand
     home->>op: deferReply, ephemeral (inside Discord's 3 s)
@@ -28,6 +28,6 @@ sequenceDiagram
         end
         dash-->>cmd: HomeTabBlock[] (buildHomeBlocks, uncapped)
         cmd->>home: answer
-        Note over home: discordHomePages: embeds within Discord's limits,<br/>rows whole, what does not fit counted
+        Note over home: discordHomePages: embeds within Discord's limits,<br/>rows whole, what does not fit counted by group
         home->>op: editReply + follow-ups, ephemeral, no mentions
     end

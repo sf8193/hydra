@@ -262,7 +262,7 @@ export async function homeBlocksFor(channelId: string, all: boolean): Promise<Ho
   const scope = all ? null : homeScope(channelId)
   if (!scope) return buildHomeBlocks(await getActiveSessions(Infinity), getRecentCompleted(), { max: Infinity })
   const sessions = await getActiveSessions(Infinity, s => scope.has(s.sessionId), registry.getByThread(channelId))
-  return buildHomeBlocks(sessions, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has), { max: Infinity, title: `${scope.rootName} · Active Sessions` })
+  return buildHomeBlocks(sessions, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has), { max: Infinity, title: `${scope.rootName}'s board` })
 }
 
 function homeTabUser(): string | null {
