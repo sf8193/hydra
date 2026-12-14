@@ -380,12 +380,12 @@ export class DiscordGateway implements ChatGateway {
     return { id: sent.id, channelId: sent.channelId }
   }
 
-  async edit(channelId: string, messageId: string, text: string, opts?: Pick<SendOptions, 'byline'>): Promise<string> {
+  async edit(channelId: string, messageId: string, text: string, opts?: Pick<SendOptions, 'byline'> & { clearButtons?: boolean }): Promise<string> {
     const ch = await this.fetchTextChannel(channelId)
     const msg = await ch.messages.fetch(messageId)
     // An edit replaces the whole content, so a byline is written again; and it re-embeds links unless it says again that the place wants none.
     const content = withByline(text, opts?.byline)
-    const edited = await (linkPreviewsOff('discord', this.previewIds(ch), {}, content) ? msg.edit({ content, flags: MessageFlags.SuppressEmbeds }) : msg.edit(content))
+    const edited = await (linkPreviewsOff('discord', this.previewIds(ch), {}, content) ? msg.edit({ content, flags: MessageFlags.SuppressEmbeds, ...(opts?.clearButtons && { components: [] }) }) : msg.edit(opts?.clearButtons ? { content, components: [] } : content))
     return edited.id
   }
 
