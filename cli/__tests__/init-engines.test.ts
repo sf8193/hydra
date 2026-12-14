@@ -32,6 +32,11 @@ describe('ensureEnginesSignedIn', () => {
     expect(n.logins).toEqual([]); expect(n.logs).toContain('run `codex login`')
   })
 
+  test('a Gemini key file counts as an agy login, and a failed codex login names the command', async () => {
+    expect((await run({ agyInstalled: () => true, files: ['state/agy-api-key'] })).logs).toBe('  ✓ agy login found')
+    expect((await run({ codexState: () => 'signed-out', codexLogin: () => false })).logs).toContain('sign-in did not finish: run `codex login`')
+  })
+
   test('an installed agy with no login is named, not run', async () => {
     const r = await run({ agyInstalled: () => true })
     expect(r.logs).toContain('agy is installed but has no login')

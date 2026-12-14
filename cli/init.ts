@@ -461,11 +461,16 @@ export async function initPlatform(
   if (!seeded.wrote) io.log(`  ! could not update ${claudeJson}: a fresh main may stop at a first-run screen`)
   else if (!seeded.trusted) io.log(`  Marked Claude's first run done in ${claudeJson}. Main will ask once to trust ${cwd} (a home folder is never pre-trusted): pick a narrower work directory to avoid it.`)
   else io.log(`  Marked Claude's first run done and ${cwd} trusted in ${claudeJson}.`)
-  try { await ensureChannelsEnabled(io); await ensureClaudeSignedIn(io, configDir); await ensureEnginesSignedIn(io) } catch (err) {
+  try { await ensureChannelsEnabled(io); await ensureClaudeSignedIn(io, configDir) } catch (err) {
     if (!(err instanceof InputClosedError)) throw err
     io.close()
-    io.error(`input closed at a setup question; ${envPath} and ${tomlPath} are written. Add "channelsEnabled": true to Claude's managed settings and run \`${signInCommand(configDir)}\` (and \`codex login\` if you use Codex) yourself if you skipped them, then run \`hydra install ${platform}\` to finish.`)
+    io.error(`input closed at a setup question; ${envPath} and ${tomlPath} are written. Add "channelsEnabled": true to Claude's managed settings and run \`${signInCommand(configDir)}\` yourself if you skipped them, then run \`hydra install ${platform}\` to finish.`)
     return 1
+  }
+  // Codex and agy are optional: a closed input here skips them and still installs.
+  try { await ensureEnginesSignedIn(io) } catch (err) {
+    if (!(err instanceof InputClosedError)) throw err
+    io.log('  skipped: run `codex login`')
   }
   io.close()
 

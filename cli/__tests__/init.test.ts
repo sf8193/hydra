@@ -612,6 +612,25 @@ describe('initPlatform end-to-end flow', () => {
     })
   })
 
+  test('input closing at the Codex question skips Codex and still installs', async () => {
+    await withTempHome(async (home, workdir) => {
+      const answers = ['MyBot', 'xoxe.xoxp-cfg', workdir]
+      let i = 0
+      const { io, logs, installed } = makeIO(home, 'slack', [], {
+        codexState: () => 'signed-out',
+        ask: async prompt => { if (prompt.includes('Codex')) throw new InputClosedError(); return answers[i++] ?? '' },
+        fetch: async url => url.endsWith('/apps.manifest.create') ? new Response(JSON.stringify(CREATED))
+          : url.endsWith('/auth.test') ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme', user_id: 'U0OWNER' }))
+          : url.endsWith('/oauth.v2.access') ? new Response(JSON.stringify({ ok: true, access_token: 'xoxb-1' }))
+          : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' })),
+        oauthListener: () => ({ redirectUrl: 'http://localhost:9/callback', state: 'S', waitForCode: async () => 'c', close: () => {} }),
+      })
+      expect(await initPlatform('slack', {}, io)).toBe(0)
+      expect(logs.join('\n')).toContain('skipped: run `codex login`')
+      expect(installed).toHaveLength(1)
+    })
+  })
+
   test('ensureClaudeSignedIn asks only when signed out, signs in on yes, and names the command on no or failure', async () => {
     await withTempHome(async home => {
       const dir = join(home, '.claude-slack')
