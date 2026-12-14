@@ -242,6 +242,11 @@ describe('initPlatform end-to-end flow', () => {
       sudoWrite: () => { throw new Error('unexpected sudo') },
       claudeSignedIn: () => true,
       claudeLogin: () => { throw new Error('unexpected sign-in') },
+      codexState: () => 'missing',
+      ghState: () => 'missing',
+      ghLogin: () => { throw new Error('unexpected gh sign-in') },
+      codexLogin: () => { throw new Error('unexpected codex sign-in') },
+      agyInstalled: () => false,
       ...overrides,
     }
     return { io, logs, errors, installed, askCalls }
@@ -606,6 +611,26 @@ describe('initPlatform end-to-end flow', () => {
       })
       expect(await initPlatform('slack', {}, io)).toBe(1)
       expect(errors.join('\n')).toContain(`CLAUDE_CONFIG_DIR='${join(home, '.claude')}' claude auth login`)
+    })
+  })
+
+  test('piped input ending at the Codex question skips Codex and installs; a Ctrl-C there stops init', async () => {
+   for (const ctrlC of [false, true]) await withTempHome(async (home, workdir) => {
+      const answers = ['MyBot', 'xoxe.xoxp-cfg', workdir]
+      let i = 0
+      const { io, logs, installed } = makeIO(home, 'slack', [], {
+        codexState: () => 'signed-out',
+        ...(ctrlC ? { signal: AbortSignal.abort(new InputClosedError()) } : {}),
+        ask: async prompt => { if (prompt.includes('Codex')) throw new InputClosedError(); return answers[i++] ?? '' },
+        fetch: async url => url.endsWith('/apps.manifest.create') ? new Response(JSON.stringify(CREATED))
+          : url.endsWith('/auth.test') ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme', user_id: 'U0OWNER' }))
+          : url.endsWith('/oauth.v2.access') ? new Response(JSON.stringify({ ok: true, access_token: 'xoxb-1' }))
+          : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' })),
+        oauthListener: () => ({ redirectUrl: 'http://localhost:9/callback', state: 'S', waitForCode: async () => 'c', close: () => {} }),
+      })
+      expect(await initPlatform('slack', {}, io)).toBe(ctrlC ? 1 : 0)
+      expect(logs.join('\n').includes('skipped: run `codex login`')).toBe(!ctrlC)
+      expect(installed).toHaveLength(ctrlC ? 0 : 1)
     })
   })
 

@@ -13,10 +13,13 @@ import { formatIssues, loadHydraConfig } from '../config/load.js'
 import { loginStatusIO, statusEnv } from '../infra/claude-signin.js'
 import { systemEnv } from '../infra/load-env.js'
 import { randomBotName } from '../shared/bot-names.js'
+import { codexRoot } from '../shared/constants.js'
+import { codexSpawnEnv } from '../shared/spawn-env.js'
 import { SESSION_NAMES } from '../shared/session-catalog.js'
 import { WELCOME_PENDING_FILE } from '../shared/welcome.js'
 import { resolveConfig, tmuxExists } from './helpers.js'
 import { seedByteConfig } from './init-claude.js'
+import { ensureEnginesSignedIn, type EngineState } from './init-engines.js'
 import { pairDiscordOperator, verifyDiscordToken, discordInviteUrl, type SocketFactory, type PairingSocket } from './init-discord.js'
 import type { FetchLike } from './init-http.js'
 import { INSTALL_WAIT_MS, configTokenOwner, createSlackGatewayApp, exchangeSlackCode, slackAppUrl, slackGatewayManifest, slackManifestUrl, startOAuthListener, verifySlackTokens, type OAuthListener } from './init-slack.js'
@@ -64,6 +67,16 @@ export async function ensureClaudeSignedIn(io: InitIO, configDir: string): Promi
   const answer = await io.ask(`Claude is not signed in for hydra's sessions (${configDir}). Sign in now? Opens your browser. [Y/n]: `)
   if (/^n/i.test(answer.trim())) { io.log(`  skipped: run ${command}`); return }
   io.log(io.claudeLogin(configDir) ? '  ✓ Claude is signed in' : `  ! sign-in did not finish: run ${command}`)
+}
+
+/** Piped input ending at a Codex or agy question declines it; a Ctrl-C (the signal is aborted) still stops init. */
+function declineWhenPiped(io: InitIO): InitIO {
+  return { ...io, ask: async (prompt, opts) => {
+    try { return await io.ask(prompt, opts) } catch (err) {
+      if (err instanceof InputClosedError && !io.signal?.aborted) return 'n'
+      throw err
+    }
+  } }
 }
 
 export function expandHome(dir: string, home: string = homedir()): string {
@@ -134,8 +147,17 @@ export type InitIO = {
   /** Whether `claude` is signed in under this config dir, and a sign-in on the terminal (`claude auth login`: opens the browser). */
   claudeSignedIn: (configDir: string) => boolean
   claudeLogin: (configDir: string) => boolean
+  /** Codex: `codex login status` says signed in (exit 0), signed out, or the binary is missing. */
+  codexState: () => EngineState
+  codexLogin: () => boolean
+  ghState: () => EngineState
+  ghLogin: () => boolean
+  agyInstalled: () => boolean
   signal?: AbortSignal
 }
+
+/** Codex reads ~/.codex on its own, and errors if CODEX_HOME names a folder that is not there yet; only a moved root needs naming. */
+const codexHome = (): NodeJS.ProcessEnv => process.env.HYDRA_CODEX_ROOT ? { CODEX_HOME: codexRoot() } : {}
 
 function defaultIO(platform: InitPlatform): InitIO {
   const cfg = resolveConfig(platform)
@@ -259,6 +281,19 @@ function defaultIO(platform: InitPlatform): InitIO {
     claudeLogin: dir => onTerminal(() => {
       try { return Bun.spawnSync(['claude', 'auth', 'login'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', env: statusEnv(dir) }).exitCode === 0 } catch { return false } // `claude` not on PATH
     }),
+    codexState: () => {
+      try { return Bun.spawnSync(['codex', 'login', 'status'], { stdout: 'ignore', stderr: 'ignore', env: codexSpawnEnv(codexHome()) }).exitCode === 0 ? 'signed-in' : 'signed-out' } catch { return 'missing' }
+    },
+    codexLogin: () => onTerminal(() => {
+      try { return Bun.spawnSync(['codex', 'login'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', env: codexSpawnEnv(codexHome()) }).exitCode === 0 } catch { return false }
+    }),
+    ghState: () => {
+      try { return Bun.spawnSync(['gh', 'auth', 'status'], { stdout: 'ignore', stderr: 'ignore' }).exitCode === 0 ? 'signed-in' : 'signed-out' } catch { return 'missing' }
+    },
+    ghLogin: () => onTerminal(() => {
+      try { return Bun.spawnSync(['gh', 'auth', 'login'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }).exitCode === 0 } catch { return false }
+    }),
+    agyInstalled: () => Bun.which('agy') !== null,
     signal: ac.signal,
   }
 }
@@ -447,10 +482,10 @@ export async function initPlatform(
   if (!seeded.wrote) io.log(`  ! could not update ${claudeJson}: a fresh main may stop at a first-run screen`)
   else if (!seeded.trusted) io.log(`  Marked Claude's first run done in ${claudeJson}. Main will ask once to trust ${cwd} (a home folder is never pre-trusted): pick a narrower work directory to avoid it.`)
   else io.log(`  Marked Claude's first run done and ${cwd} trusted in ${claudeJson}.`)
-  try { await ensureChannelsEnabled(io); await ensureClaudeSignedIn(io, configDir) } catch (err) {
+  try { await ensureChannelsEnabled(io); await ensureClaudeSignedIn(io, configDir); await ensureEnginesSignedIn(declineWhenPiped(io)) } catch (err) {
     if (!(err instanceof InputClosedError)) throw err
     io.close()
-    io.error(`input closed at a setup question; ${envPath} and ${tomlPath} are written. Add "channelsEnabled": true to Claude's managed settings and run \`${signInCommand(configDir)}\` yourself if you skipped them, then run \`hydra install ${platform}\` to finish.`)
+    io.error(`input closed at a setup question; ${envPath} and ${tomlPath} are written. Add "channelsEnabled": true to Claude's managed settings and run \`${signInCommand(configDir)}\` (and \`codex login\` or \`gh auth login\` if you use them) yourself if you skipped them, then run \`hydra install ${platform}\` to finish.`)
     return 1
   }
   io.close()

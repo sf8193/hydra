@@ -1,15 +1,11 @@
 import { spawn, execFileSync } from 'child_process'
 import { engineCommand } from './engine-program.js'
+import { codexRoot } from '../shared/constants.js'
 import { codexSpawnEnv } from '../shared/spawn-env.js'
 import { SESSION_TOKEN_VAR } from '../shared/caller.js'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'fs'
-import { homedir } from 'os'
 import { dirname, join } from 'path'
 
-// ~/.codex — or HYDRA_CODEX_ROOT, which tests point at a temp dir (test-setup.ts).
-export function codexRoot(): string {
-  return process.env.HYDRA_CODEX_ROOT ?? join(homedir(), '.codex')
-}
 
 export function codexHomeDir(homeName: string): string {
   return join(codexRoot(), `hydra-${homeName}`)

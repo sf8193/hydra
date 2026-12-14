@@ -18,7 +18,8 @@ import type {
   ContextUsage, RecoverySource, RecoveryPlan, Turn,
 } from './engine-adapter.js'
 import { codexSocketPath, type CodexEngine } from './codex-engine.js'
-import { codexHomeDir as codexHomeDirFn, codexRoot, startCodexAppServer, stopCodexAppServer } from './codex-process.js'
+import { codexHomeDir as codexHomeDirFn, startCodexAppServer, stopCodexAppServer } from './codex-process.js'
+import { codexRoot } from '../shared/constants.js'
 import { parseContextPercent, safeSend } from '../infra/util.js'
 import { tmuxCreateSession, tmuxHasSession, tmuxSync, tmuxTimedOut, tmuxWindowActivity } from '../infra/tmux.js'
 import { sendTmuxKeys, type TmuxKeyAction } from './codex-key-queue.js'

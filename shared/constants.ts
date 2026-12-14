@@ -264,6 +264,17 @@ export function claudeConfigDir(): string {
   return process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
 }
 
+/** ~/.codex, or HYDRA_CODEX_ROOT, which tests point at a temp dir (test-setup.ts). Codex's login lives here as auth.json. */
+export function codexRoot(): string {
+  return process.env.HYDRA_CODEX_ROOT ?? join(homedir(), '.codex')
+}
+
+/** agy's own login file, relative to the home folder. */
+export const AGY_LOGIN_FILE = join('.gemini', 'oauth_creds.json')
+
+/** The Gemini key file in a state dir; its presence puts every agy session in API-key mode. */
+export const AGY_API_KEY_NAME = 'agy-api-key'
+
 /** The variable Claude Code signs in with ahead of a claude.ai login (a long-lived token from `claude setup-token`). */
 export const CLAUDE_OAUTH_TOKEN_VAR = 'CLAUDE_CODE_OAUTH_TOKEN'
 export type { ToolName }

@@ -63,7 +63,7 @@ hydra.toml never holds a token, only the names of the variables that do. Keep on
 
 ## Run
 
-Init installs the bridge plugin (`discord@claude-plugins-official`; the name is historical, it is platform-agnostic) and the launchd watchdog, and runs `hydra preflight slack`. Init signs Claude in for hydra's config dir (if you skipped that, run the command it printed) and marks Claude's first-run screens done, so a detached bot does not hang on them. Fix every ✗ preflight reports, then:
+Init installs the bridge plugin (`discord@claude-plugins-official`; the name is historical, it is platform-agnostic) and the launchd watchdog, and runs `hydra preflight slack`. Init signs Claude in for hydra's config dir (if you skipped that, run the command it printed). If Codex, agy or `gh` is installed, init reuses its existing login and only prompts when it has none (`gh` needs one for hydra to watch pull requests). Init also marks Claude's first-run screens done, so a detached bot does not hang on them. Fix every ✗ preflight reports, then:
 
 ```bash
 hydra up slack
