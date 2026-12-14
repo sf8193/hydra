@@ -10,6 +10,7 @@ import {
   waitForSocket, buildDaemonEnvs, pinnedBun, pinnedBunVersion, requireSpawnCwd, probeDaemonHealth, byteModel,
 } from './helpers.js'
 import { CLAUDE_OAUTH_TOKEN_VAR, isKnownModel } from '../shared/constants.js'
+import { GATEWAY_PLATFORMS } from '../shared/gateways/index.js'
 import { claudeSignInSync, describeSignIn } from '../infra/claude-signin.js'
 import { byteAuthExport, mainSignInVerdict, signInReport } from './main-signin.js'
 import { ensureBridgePlugin } from './init-claude.js'
@@ -233,7 +234,7 @@ export async function lifecycleDown(platform: string): Promise<void> {
   killOrphanBytes(cfg.sockPath, cfg.byteLog, '-9')
 
   tmuxKill(cfg.daemonTmux)
-  const otherDaemonAlive = ['slack', 'discord']
+  const otherDaemonAlive = GATEWAY_PLATFORMS
     .filter(p => p !== cfg.platform)
     .some(p => tmuxExists(`${p}-daemon`))
   if (!otherDaemonAlive) {
@@ -526,7 +527,7 @@ export async function lifecyclePreflight(platform: string, stateDirOpt?: string)
     if (platform === 'slack') {
       if (/^SLACK_BOT_TOKEN=xoxb-/m.test(envContent)) ok('SLACK_BOT_TOKEN set (xoxb-)'); else bad('SLACK_BOT_TOKEN missing or not xoxb- in .env')
       if (/^SLACK_APP_TOKEN=xapp-/m.test(envContent)) ok('SLACK_APP_TOKEN set (xapp-)'); else bad('SLACK_APP_TOKEN missing or not xapp- in .env')
-    } else {
+    } else if (platform !== 'local') {
       if (/^DISCORD_BOT_TOKEN=.+/m.test(envContent)) ok('DISCORD_BOT_TOKEN set'); else bad('DISCORD_BOT_TOKEN missing in .env')
     }
   } else {
@@ -619,9 +620,9 @@ function escapeXmlText(s: string): string {
 function buildPlist(platform: string, opts: { stateDir: string; spawnCwd: string; configDir: string }): string {
   const bunPath = execFileSync('which', ['bun'], { encoding: 'utf-8', env: process.env as Record<string, string> }).trim()
   const hydraTs = join(import.meta.dir, 'hydra.ts')
-  const logFile = platform === 'slack'
-    ? join(homedir(), 'hydra-watchdog-slack.log')
-    : join(homedir(), 'hydra-watchdog.log')
+  const logFile = platform === 'discord'
+    ? join(homedir(), 'hydra-watchdog.log')
+    : join(homedir(), `hydra-watchdog-${platform}.log`)
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -764,11 +765,7 @@ export async function lifecycleInstall(platform: string, opts?: InstallOpts): Pr
   if (!existsSync(envFile)) {
     console.log()
     console.log(`  ⚠ No .env found at ${envFile}`)
-    if (platform === 'slack') {
-      console.log(`  Create it with SLACK_BOT_TOKEN and SLACK_APP_TOKEN`)
-    } else {
-      console.log(`  Create it with DISCORD_BOT_TOKEN`)
-    }
+    console.log(`  Create it with ${platform === 'slack' ? 'SLACK_BOT_TOKEN and SLACK_APP_TOKEN' : platform === 'local' ? 'CHAT_PLATFORM=local' : 'DISCORD_BOT_TOKEN'}`)
     console.log()
   }
 

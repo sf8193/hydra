@@ -43,7 +43,7 @@ Talk to many Claude Code/Codex/AGY sessions from Slack or Discord. Each session 
 **Key design decisions:**
 - **One gateway connection per platform.** Prevents token race conditions (Discord) and simplifies state.
 - **Daemon ↔ Bridge separation.** The daemon is long-lived; Claude sessions come and go. The bridge reconnects automatically.
-- **Platform selection via env var.** Set `CHAT_PLATFORM=discord` or `CHAT_PLATFORM=slack`. Default: `discord`.
+- **Platform selection via env var.** Set `CHAT_PLATFORM=discord`, `CHAT_PLATFORM=slack` or `CHAT_PLATFORM=local` ([local chat](docs/local-chat.md)). Default: `discord`.
 - **Simultaneous platforms.** Run two daemons on different state dirs for Discord + Slack at the same time, or attach Slack workspaces to an existing daemon via the [Slack connector](docs/slack.md).
 
 ## Prerequisites
@@ -76,6 +76,7 @@ Manual setup without the wizard: see [Discord](docs/discord.md) or [Slack](docs/
 ## Platform Setup
 
 - **[Discord Setup](docs/discord.md)** — bot creation, token, permissions, first operator
+- **[Local chat](docs/local-chat.md)** — a chat hydra serves itself on 127.0.0.1, for people and agents without Slack or Discord (`hydra init local`)
 - **[Slack Setup](docs/slack.md)** — the Slack gateway (the operator's chat surface): app manifest, Socket Mode, tokens; and the Slack connector (events routed by hydra.toml)
 
 ## Docs

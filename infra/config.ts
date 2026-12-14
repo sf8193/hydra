@@ -3,12 +3,14 @@ import { homedir } from 'os'
 import { basename, join } from 'path'
 
 import type { ChatGateway } from '../gateways/gateway.js'
+import { LocalGateway } from '../gateways/local.js'
 import { sourceEnvFiles, sourceFallbackToken } from './env-files.js'
 import { captureSpawnVars, capturedSpawnVars } from '../shared/spawn-env.js'
 import { scrubTokenVarsInFile } from './token-vars-file.js'
 import { claudeConfigDir, DISCORD_GATEWAY_TOKEN_ENV, platformStateDir, SLACK_GATEWAY_TOKEN_ENVS } from '../shared/constants.js'
 import { isUnder } from './path-containment.js'
 import { GATEWAY_PLATFORMS, isChatPlatform } from '../shared/gateways/index.js'
+import { LOCAL_CHAT_DEFAULT_PORT, localChatPort } from '../shared/gateways/local.js'
 import type { ChatPlatform } from '../config/types.js'
 
 // ---------------------------------------------------------------------------
@@ -140,26 +142,28 @@ export const PLATFORM: ChatPlatform = requestedPlatform
 let TOKEN: string | undefined
 let SLACK_APP_TOKEN: string | undefined
 
-if (PLATFORM === 'slack') {
-  TOKEN = held[SLACK_GATEWAY_TOKEN_ENVS.bot]
-  SLACK_APP_TOKEN = held[SLACK_GATEWAY_TOKEN_ENVS.app]
-  if (!TOKEN || !SLACK_APP_TOKEN) {
-    process.stderr.write(
-      `daemon: SLACK_BOT_TOKEN and SLACK_APP_TOKEN required for slack platform\n` +
-      `  set in ${ENV_FILE}\n`,
-    )
-    process.exit(1)
-  }
-} else {
-  TOKEN = held[DISCORD_GATEWAY_TOKEN_ENV]
-  if (!TOKEN) {
-    process.stderr.write(
-      `daemon: DISCORD_BOT_TOKEN required for discord platform\n` +
-      `  set in ${ENV_FILE}\n`,
-    )
-    process.exit(1)
-  }
+const missing = (what: string): never => {
+  process.stderr.write(`daemon: ${what} required for ${PLATFORM} platform\n  set in ${ENV_FILE}\n`)
+  process.exit(1)
 }
+/** What each platform's gateway reads from .env, read once at boot. A gateway without what it needs cannot connect: the daemon exits. */
+const READ_TOKENS: Record<ChatPlatform, () => void> = {
+  slack: () => {
+    TOKEN = held[SLACK_GATEWAY_TOKEN_ENVS.bot]
+    SLACK_APP_TOKEN = held[SLACK_GATEWAY_TOKEN_ENVS.app]
+    if (!TOKEN || !SLACK_APP_TOKEN) missing('SLACK_BOT_TOKEN and SLACK_APP_TOKEN')
+  },
+  discord: () => {
+    TOKEN = held[DISCORD_GATEWAY_TOKEN_ENV]
+    if (!TOKEN) missing('DISCORD_BOT_TOKEN')
+  },
+  // The local chat takes no token; its port must be one.
+  local: () => {
+    TOKEN = ''
+    if (localChatPort(process.env.LOCAL_CHAT_PORT) === undefined) missing(`LOCAL_CHAT_PORT as a port number (1-65535, default ${LOCAL_CHAT_DEFAULT_PORT}), not "${process.env.LOCAL_CHAT_PORT}",`)
+  },
+}
+READ_TOKENS[PLATFORM]()
 
 export { TOKEN, SLACK_APP_TOKEN }
 
@@ -188,12 +192,17 @@ export const heartbeatPath = join(STATE_DIR, 'daemon.alive')
 
 export let gateway: ChatGateway
 
-if (PLATFORM === 'slack') {
-  const { SlackGateway } = await import('../gateways/slack.js')
-  gateway = new SlackGateway(SLACK_APP_TOKEN!, { heartbeatPath })
-} else {
-  const { DiscordGateway } = await import('../gateways/discord.js')
+const GATEWAYS: Record<ChatPlatform, () => Promise<ChatGateway>> = {
+  slack: async () => {
+    const { SlackGateway } = await import('../gateways/slack.js')
+    return new SlackGateway(SLACK_APP_TOKEN!, { heartbeatPath })
+  },
   // DiscordGateway owns its heartbeat via GatewayHealth — written only while the
   // socket is actually connected, so a wedged transport goes stale for the watchdog.
-  gateway = new DiscordGateway({ heartbeatPath })
+  discord: async () => {
+    const { DiscordGateway } = await import('../gateways/discord.js')
+    return new DiscordGateway({ heartbeatPath })
+  },
+  local: async () => new LocalGateway({ stateDir: STATE_DIR, port: localChatPort(process.env.LOCAL_CHAT_PORT)!, heartbeatPath }),
 }
+gateway = await GATEWAYS[PLATFORM]()

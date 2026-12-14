@@ -67,9 +67,9 @@ export function reachable(url: string, timeoutS = 5): boolean {
   return !NO_CONNECTION.has(r.status ?? 0)
 }
 
-/** The platform's API answers. While it doesn't, a stale heartbeat or a busy reconnecting daemon is the network's doing, and a restart may not help. */
+/** The platform's API answers (the local chat needs no network). While it doesn't, a stale heartbeat or a busy reconnecting daemon is the network's doing, and a restart may not help. */
 export const networkUp = (platform: string): boolean =>
-  reachable(platform === 'slack' ? 'https://slack.com/api/api.test' : 'https://discord.com/api/v10/gateway')
+  platform === 'local' || reachable(platform === 'slack' ? 'https://slack.com/api/api.test' : 'https://discord.com/api/v10/gateway')
 
 const HOLD_FILE = 'network-hold.json'
 /**

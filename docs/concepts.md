@@ -8,7 +8,7 @@ Twenty-six names carry the design. Each answers one question.
 
 | Name | Question | Sentence |
 |---|---|---|
-| Gateway | How does the operator talk to hydra? | A chat platform (Discord or Slack) that carries the operator's messages and commands. One identity: its bot. |
+| Gateway | How does the operator talk to hydra? | A chat platform (Discord, Slack, or the [local chat](local-chat.md)) that carries the operator's messages and commands. One identity: its bot. |
 | App | Who hears, who speaks? | A Slack app. Its bot hears where it is a member and is the only one that speaks. The operator's token, if given, hears every channel, DM and group DM the operator is in and never speaks; nothing it hears is delivered unless a place names it. A value that names one says its kind: `app:sales`. |
 | App › router | Where does a tag go that nothing else takes? | `router = "main"` or `"specialist:<name>"` on a Slack app: a tag of the app in a channel thread that no binding and no rule takes goes to it, third in order. A specialist so named, the router, hears whoever its own `reachable_by` lets in, may bind the thread to another session, and is never restricted or write-confined. |
 | Connector | Where does what arrives from outside come from? | A source of inbounds: Slack, GitHub, a clock. |

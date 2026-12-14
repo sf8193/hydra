@@ -5,9 +5,10 @@
 // reach is not: `restricted` says whether it runs in its folder alone, `tools` and `mcp_servers` (with `[mcp_servers.*]`) list what a restricted
 // specialist may use, and `sends_to` names the specialists it may send to.
 import type { EngineName } from '../shared/engines/index.js'
+import { LOCAL_CHANNEL_ID_RE } from '../shared/gateways/local.js'
 
 /** A platform hydra can connect to. A person's address and most places start with one. */
-export const PLATFORMS = ['discord', 'slack', 'github'] as const
+export const PLATFORMS = ['discord', 'slack', 'local', 'github'] as const
 export type Platform = typeof PLATFORMS[number]
 /** A platform a daemon can run as its chat gateway (`CHAT_PLATFORM`): every Platform but the code host. */
 export type ChatPlatform = Exclude<Platform, 'github'>
@@ -77,7 +78,7 @@ export const isDmPlace = (p: Place): boolean => p.kind === 'app-dm'
 /** A DM between other people: the operator's with one person, or a group DM. The bot is not part of the first. */
 export const namesDmWithOthers = (p: Place): boolean => p.kind === 'person-dm' || p.kind === 'group-dm'
 
-const PLACE_FORMS = 'slack:#channel, slack:<channel id>, slack:person-dm:<person>, slack:app-dm:<app>, slack:group-dm:<G id>, discord:#channel, discord:<channel id>, discord:app-dm:*, github:owner/repo or cli (person-dm, app-dm and group-dm also take * for every one)'
+const PLACE_FORMS = 'slack:#channel, slack:<channel id>, slack:person-dm:<person>, slack:app-dm:<app>, slack:group-dm:<G id>, discord:#channel, discord:<channel id>, discord:app-dm:*, local:c:<channel>, local:app-dm:*, github:owner/repo or cli (person-dm, app-dm and group-dm also take * for every one)'
 
 /**
  * The one reader of a place's toml string, `platform:thing` (or `cli`). Syntax only: whether a person, an app or a repo exists is the loader's to check.
@@ -103,13 +104,15 @@ export function parsePlace(raw: string): { ok: true; place: Place } | { ok: fals
     return bad(PERSON_ID_RE.test(person) ? `is the old form of the operator's DM with a person: write slack:person-dm:${person}` : `is not a place. ${gone}`)
   }
   if (platform === 'slack' && rest === 'group-dm') return bad('is the old form of every group DM: write slack:group-dm:* (or slack:group-dm:<G id> for one)')
-  if (CHANNEL_NAME_RE.test(rest) || (platform === 'slack' ? SLACK_CONVERSATION_ID_RE.test(rest) : /^\d+$/.test(rest))) return ok('channel', rest)
+  const channelId = platform === 'slack' ? SLACK_CONVERSATION_ID_RE : platform === 'local' ? LOCAL_CHANNEL_ID_RE : /^\d+$/
+  if (CHANNEL_NAME_RE.test(rest) || channelId.test(rest)) return ok('channel', rest)
   const kind = (['person-dm', 'app-dm', 'group-dm'] as const).find(k => rest.startsWith(`${k}:`))
   if (!kind) return bad(`is not a place: use ${PLACE_FORMS}`)
   const ref = rest.slice(kind.length + 1)
-  if (platform === 'discord') {
-    if (kind !== 'app-dm') return bad(`is not a Discord place: Discord has one bot, so there is no ${kind === 'person-dm' ? 'DM with one person' : 'group DM'} to name; its DM is discord:app-dm:*`)
-    return ref === EVERY ? ok(kind, ref) : bad('is not a Discord place: Discord has one bot, so its DM is discord:app-dm:*')
+  if (platform === 'discord' || platform === 'local') {
+    const label = platform === 'discord' ? 'Discord' : 'local chat'
+    if (kind !== 'app-dm') return bad(`is not a ${label} place: ${label} has one bot, so there is no ${kind === 'person-dm' ? 'DM with one person' : 'group DM'} to name; its DM is ${platform}:app-dm:*`)
+    return ref === EVERY ? ok(kind, ref) : bad(`is not a ${label} place: ${label} has one bot, so its DM is ${platform}:app-dm:*`)
   }
   if (ref === EVERY) return ok(kind, ref)
   if (kind === 'person-dm') return PERSON_ID_RE.test(ref) ? ok(kind, ref) : bad('is not a place: person-dm takes a person id from [people] (lowercase letters, digits, dashes) or *')
@@ -547,7 +550,7 @@ export type HydraConfig = {
   connectors: Connectors
   gateways: Gateways
   /** `[gateways.<platform>]` gate settings, by platform. Absent when none sets any. */
-  gateSettings?: Partial<Record<'discord' | 'slack', GateSettings>>
+  gateSettings?: Partial<Record<ChatPlatform, GateSettings>>
   /** Every Slack app, by id (no prototype: look one up with Object.hasOwn). */
   slackApps: Record<string, SlackApp>
   /** `[slack] line_emoji`: what stands for Slack in the lines a session's thread shows about its Slack traffic. Absent: `DEFAULT_LINE_EMOJI`. A custom emoji exists in one Discord server only: the line falls back when the gateway cannot render it. */

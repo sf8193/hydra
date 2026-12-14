@@ -319,7 +319,7 @@ describe('defaultPlatform: which platform a command without one targets', () => 
   })
 
   test('a CHAT_PLATFORM that is not discord or slack is refused, not turned into a state dir', () => {
-    for (const v of ['github', 'foo', '../x']) expect(() => defaultPlatform(v, channels)).toThrow(`CHAT_PLATFORM must be discord or slack, not "${v}"`)
+    for (const v of ['github', 'foo', '../x']) expect(() => defaultPlatform(v, channels)).toThrow(`CHAT_PLATFORM must be discord, slack, local, not "${v}"`)
   })
 
   test('a directory that is not a platform is no state dir', () => {
@@ -362,7 +362,7 @@ describe('pickSocket: which daemon a command talks to', () => {
   test('CHAT_PLATFORM naming no running daemon, or not a platform, is refused', () => {
     expect(() => pickSocket({ ...both, extra: '/e.sock' }, undefined, 'discord')).not.toThrow()
     expect(() => pickSocket({ slack: '/s.sock', other: '/o.sock' }, undefined, 'discord')).toThrow('daemon "discord" not found\ndiscovered: slack, other')
-    expect(() => pickSocket(both, undefined, 'github')).toThrow('CHAT_PLATFORM must be discord or slack, not "github"')
+    expect(() => pickSocket(both, undefined, 'github')).toThrow('CHAT_PLATFORM must be discord, slack, local, not "github"')
   })
 })
 

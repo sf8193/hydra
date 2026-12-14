@@ -24,8 +24,8 @@ export function wholeFileChecks(m: LoadedFile, r: Readers, env: LoadEnv) {
   const { operator, people, specialists, slackApps, mcpServers, rules, schedules, places, connectors, gateways } = m
   /** Where a specialist answers every message (see `placesAnsweredBy`). */
   const answered = (id: string): Place[] => placesAnsweredBy({ rules }, id)
-  /** Whether hydra connects the platform: Slack through any app it declares. */
-  const connected = (platform: Platform): boolean => platform === 'slack' ? Object.keys(slackApps).length > 0 : platform === 'discord' ? !!gateways.discord : !!connectors.github
+  /** Whether hydra connects the platform: Slack through any app it declares; the local chat needs nothing declared. */
+  const connected = (platform: Platform): boolean => platform === 'slack' ? Object.keys(slackApps).length > 0 : platform === 'discord' ? !!gateways.discord : platform === 'local' ? true : !!connectors.github
 
   // --- warnings that need the whole file -----------------------------------------------------------------------------
 

@@ -451,13 +451,13 @@ addresses = ["github:alice"]
     expect(errorsOf(spec('listen = ["slack:#x"]'))).toEqual(['specialists.ops.listen: unknown key "listen"'])
     expect(errorsOf(`${BASE}\n[connectors.irc]\nx = 1\n`)).toEqual(['connectors.irc: unknown key "irc"'])
     expect(errorsOf(`${BASE}\n[specialists.ops]\nworkdir = "~/agents/ops"\n[[rules]]\nplace = "slack:help"\ntarget = "specialist:ops"\n[[rules]]\nplace = "discord:#Feed"\ntarget = "specialist:ops"\n`)).toEqual([
-      'rules[0].place: "slack:help" is not a place: use slack:#channel, slack:<channel id>, slack:person-dm:<person>, slack:app-dm:<app>, slack:group-dm:<G id>, discord:#channel, discord:<channel id>, discord:app-dm:*, github:owner/repo or cli (person-dm, app-dm and group-dm also take * for every one)',
-      'rules[1].place: "discord:#Feed" is not a place: use slack:#channel, slack:<channel id>, slack:person-dm:<person>, slack:app-dm:<app>, slack:group-dm:<G id>, discord:#channel, discord:<channel id>, discord:app-dm:*, github:owner/repo or cli (person-dm, app-dm and group-dm also take * for every one)',
+      'rules[0].place: "slack:help" is not a place: use slack:#channel, slack:<channel id>, slack:person-dm:<person>, slack:app-dm:<app>, slack:group-dm:<G id>, discord:#channel, discord:<channel id>, discord:app-dm:*, local:c:<channel>, local:app-dm:*, github:owner/repo or cli (person-dm, app-dm and group-dm also take * for every one)',
+      'rules[1].place: "discord:#Feed" is not a place: use slack:#channel, slack:<channel id>, slack:person-dm:<person>, slack:app-dm:<app>, slack:group-dm:<G id>, discord:#channel, discord:<channel id>, discord:app-dm:*, local:c:<channel>, local:app-dm:*, github:owner/repo or cli (person-dm, app-dm and group-dm also take * for every one)',
     ])
     expect(errorsOf(`operator = "op"\n[people.op]\naddresses = ["U0OP", "discord:abc", "slack:u0op"]\n`)).toEqual([
-      'people.op.addresses[0]: "U0OP" is not an address: use discord:<user id>, slack:<user id> or github:<login>',
-      'people.op.addresses[1]: "discord:abc" is not an address: use discord:<user id>, slack:<user id> or github:<login>',
-      'people.op.addresses[2]: "slack:u0op" is not an address: use discord:<user id>, slack:<user id> or github:<login>',
+      'people.op.addresses[0]: "U0OP" is not an address: use discord:<user id>, slack:<user id>, local:<user id> or github:<login>',
+      'people.op.addresses[1]: "discord:abc" is not an address: use discord:<user id>, slack:<user id>, local:<user id> or github:<login>',
+      'people.op.addresses[2]: "slack:u0op" is not an address: use discord:<user id>, slack:<user id>, local:<user id> or github:<login>',
     ])
     expect(errorsOf(`${BASE}\n[places."slack:#ops"]\nmessages = "everything"\n`)).toEqual(['places."slack:#ops".messages: must be one of "addressed", "all"'])
   })
@@ -522,7 +522,7 @@ describe('found in the second review', () => {
   test('home_place is a place or a channel id', () => {
     expect(ok(`${BASE}\n[specialists.ops]\nworkdir = "~/agents/ops"\nhome_place = "discord:#ops"\n[[rules]]\nplace = "cli"\ntarget = "specialist:ops"\n`).config.specialists.ops.homePlace).toBe('discord:#ops')
     expect(ok(`${BASE}\n[specialists.ops]\nworkdir = "~/agents/ops"\nhome_place = "1234567890"\n[[rules]]\nplace = "cli"\ntarget = "specialist:ops"\n`).config.specialists.ops.homePlace).toBe('1234567890')
-    expect(errorsOf(`${BASE}\n[specialists.ops]\nworkdir = "~/agents/ops"\nhome_place = "my channel"\n[[rules]]\nplace = "cli"\ntarget = "specialist:ops"\n`)).toEqual(['specialists.ops.home_place: "my channel" is not a place: use slack:#channel, slack:<channel id>, slack:person-dm:<person>, slack:app-dm:<app>, slack:group-dm:<G id>, discord:#channel, discord:<channel id>, discord:app-dm:*, github:owner/repo or cli (person-dm, app-dm and group-dm also take * for every one); `home_place` may also be a bare channel id'])
+    expect(errorsOf(`${BASE}\n[specialists.ops]\nworkdir = "~/agents/ops"\nhome_place = "my channel"\n[[rules]]\nplace = "cli"\ntarget = "specialist:ops"\n`)).toEqual(['specialists.ops.home_place: "my channel" is not a place: use slack:#channel, slack:<channel id>, slack:person-dm:<person>, slack:app-dm:<app>, slack:group-dm:<G id>, discord:#channel, discord:<channel id>, discord:app-dm:*, local:c:<channel>, local:app-dm:*, github:owner/repo or cli (person-dm, app-dm and group-dm also take * for every one); `home_place` may also be a bare channel id'])
   })
 })
 
@@ -627,8 +627,8 @@ target = "specialist:ops"
 
   test('an address naming an inherited property is refused, not a crash', () => {
     expect(errorsOf(`operator = "op"\n[people.op]\naddresses = ["constructor:x", "__proto__:y"]\n`)).toEqual([
-      'people.op.addresses[0]: "constructor:x" is not an address: use discord:<user id>, slack:<user id> or github:<login>',
-      'people.op.addresses[1]: "__proto__:y" is not an address: use discord:<user id>, slack:<user id> or github:<login>',
+      'people.op.addresses[0]: "constructor:x" is not an address: use discord:<user id>, slack:<user id>, local:<user id> or github:<login>',
+      'people.op.addresses[1]: "__proto__:y" is not an address: use discord:<user id>, slack:<user id>, local:<user id> or github:<login>',
     ])
   })
 

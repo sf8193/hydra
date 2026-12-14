@@ -1,12 +1,14 @@
 import { spelledPerson, spelledRole } from '../shared/value-kind.js'
 import { BUILTIN_ROLES, type Address, type Person, type Platform } from './types.js'
 import { has, ID_RE, type Table, type Readers } from './readers.js'
+import { LOCAL_NAME_RE } from '../shared/gateways/local.js'
 
 // Reads [people]: who the daemon knows, their addresses and roles.
 const BUILTIN: readonly string[] = BUILTIN_ROLES
 const ADDRESS_RE: Record<Platform, RegExp> = {
   discord: /^discord:\d+$/,
   slack: /^slack:[UW][A-Z0-9]+$/,
+  local: new RegExp(`^local:${LOCAL_NAME_RE.source.slice(1)}`),
   github: /^github:[a-z0-9](?:[a-z0-9-]{0,38})$/,
 }
 
@@ -36,7 +38,7 @@ export function readPeople(doc: Table, r: Readers) {
     const addresses: Address[] = []
     for (const [i, raw] of (written ?? []).entries()) {
       const a = normalizeAddress(raw)
-      if (!a) { error(`${path}.addresses[${i}]`, `"${raw}" is not an address: use discord:<user id>, slack:<user id> or github:<login>`); continue }
+      if (!a) { error(`${path}.addresses[${i}]`, `"${raw}" is not an address: use discord:<user id>, slack:<user id>, local:<user id> or github:<login>`); continue }
       const other = owner.get(a)
       if (other && other !== id) error(`${path}.addresses[${i}]`, `${a} already belongs to ${other}: one address, one person`)
       owner.set(a, id)
