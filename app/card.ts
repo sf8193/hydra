@@ -28,8 +28,10 @@ export function parseCard(raw: unknown, at: number): Card | typeof NO_UPDATE | u
 }
 
 /** The session's own words and how old they are. */
+export const cardAge = (card: Card, now: number): string => now - card.at < 60_000 ? 'just now' : `${formatDuration(now - card.at)} ago`
+
 export function statusLines(card: Card, now: number): string[] {
-  const age = now - card.at < 60_000 ? 'just now' : `${formatDuration(now - card.at)} ago`
+  const age = cardAge(card, now)
   return [
     `Doing: ${card.doing}`,
     `Next: ${card.next}`,

@@ -18,7 +18,7 @@ import type { BlockingState } from '../engines/engine-adapter.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { daemonPastOrphanGrace, occupied } from '../sessions/occupancy.js'
 import { timed } from '../shared/loop-watch.js'
-import { NO_UPDATE, parseCard, statusLines } from './card.js'
+import { cardAge, NO_UPDATE, parseCard, type Card } from './card.js'
 
 const DEBOUNCE_MS = 2000
 const PERIODIC_REFRESH_MS = 5 * 60 * 1000
@@ -46,7 +46,8 @@ type SessionRow = {
   sessionType: string
   parent?: { name: string; url: string }
   oauthUrl: string | null
-  card: string[]
+  card?: Card
+  now: number
 }
 
 export async function sessionStatus(s: SessionInfo): Promise<{ status: HomeStatus; actionable: boolean; oauthUrl: string | null }> {
@@ -98,7 +99,8 @@ async function getActiveSessions(): Promise<SessionRow[]> {
       contextLinks: s.contextLinks ?? [],
       artifacts: s.artifacts ?? [],
       sessionType: s.sessionType,
-      card: s.card ? statusLines(s.card, now) : [],
+      card: s.card,
+      now,
       parent: parentInfo ? { name: parentInfo.tmuxName, url: sessionUrl(parentInfo) } : undefined,
     })
   }
@@ -144,9 +146,20 @@ function escapeMrkdwn(text: string): string {
 function buildSessionText(s: SessionRow): string {
   const link = s.url ? `<${s.url}|${s.name}>` : s.name
   const parent = s.parent ? ` ← ${s.parent.url ? `<${s.parent.url}|${s.parent.name}>` : s.parent.name}` : ''
-  const text = [`${s.emoji} *${link}*${parent} — ${escapeMrkdwn(s.desc)} · _${s.age}_`, ...s.card.map(escapeMrkdwn)].join('\n')
+  if (!s.card) return `${s.emoji} *${link}*${parent} — ${escapeMrkdwn(s.desc)} · _${s.age}_`
+  // With a card, it replaces the description: labelled lines, short enough to scan on a phone.
+  const c = s.card
+  const text = [
+    `${s.emoji} *${link}*${parent} · _${s.age}_`,
+    `▶️ *Doing*  ${escapeMrkdwn(clip(c.doing))}`,
+    `⏭️ *Next*  ${escapeMrkdwn(clip(c.next))}`,
+    ...(c.needsYou.length ? ['🙋 *Needs you*', ...c.needsYou.map(n => `      • ${escapeMrkdwn(clip(n))}`)] : []),
+  ].join('\n')
   return text.length > SECTION_TEXT_MAX ? text.slice(0, SECTION_TEXT_MAX - 1) + '…' : text
 }
+
+const CARD_LINE_MAX = 140   // Home tab only; `where` shows the whole field
+const clip = (t: string) => t.length > CARD_LINE_MAX ? t.slice(0, CARD_LINE_MAX - 1) + '…' : t
 
 /** Keep the `status` a session put on its reply as its card, and show it. A missing or malformed one is logged and the old card stays: the reply posts either way. */
 export function recordCard(info: SessionInfo, status: unknown): void {
@@ -181,11 +194,10 @@ function buildHomeBlocks(sessions: SessionRow[], recent: RecentRow[] = []): Home
         text: { type: 'mrkdwn', text: buildSessionText(s) },
         ...(s.status ? { accessory: homeStatusAccessory(s.status, s.sessionId, s.oauthUrl ?? s.url, s.actionable) } : {}),
       })
-      const contextLines = assembleContextLines({
-        watches: s.watches,
-        artifacts: s.artifacts,
-        contextLinks: s.contextLinks,
-      })
+      // A card replaces the deliverable links: only its age and the PR watches stay beneath it.
+      const contextLines = s.card
+        ? [`_updated ${cardAge(s.card, s.now)}_`, ...assembleContextLines({ watches: s.watches, artifacts: [], contextLinks: [] })]
+        : assembleContextLines({ watches: s.watches, artifacts: s.artifacts, contextLinks: s.contextLinks })
       if (contextLines.length > 0) {
         blocks.push({
           type: 'context',
