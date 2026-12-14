@@ -17,6 +17,7 @@ import { SESSION_NAMES } from '../shared/session-catalog.js'
 import { WELCOME_PENDING_FILE } from '../shared/welcome.js'
 import { resolveConfig, tmuxExists } from './helpers.js'
 import { seedByteConfig } from './init-claude.js'
+import { ensureEnginesSignedIn, type EngineState } from './init-engines.js'
 import { pairDiscordOperator, verifyDiscordToken, discordInviteUrl, type SocketFactory, type PairingSocket } from './init-discord.js'
 import type { FetchLike } from './init-http.js'
 import { INSTALL_WAIT_MS, configTokenOwner, createSlackGatewayApp, exchangeSlackCode, slackAppUrl, slackGatewayManifest, slackManifestUrl, startOAuthListener, verifySlackTokens, type OAuthListener } from './init-slack.js'
@@ -134,6 +135,10 @@ export type InitIO = {
   /** Whether `claude` is signed in under this config dir, and a sign-in on the terminal (`claude auth login`: opens the browser). */
   claudeSignedIn: (configDir: string) => boolean
   claudeLogin: (configDir: string) => boolean
+  /** Codex: `codex login status` says signed in (exit 0), signed out, or the binary is missing. */
+  codexState: () => EngineState
+  codexLogin: () => boolean
+  agyInstalled: () => boolean
   signal?: AbortSignal
 }
 
@@ -259,6 +264,13 @@ function defaultIO(platform: InitPlatform): InitIO {
     claudeLogin: dir => onTerminal(() => {
       try { return Bun.spawnSync(['claude', 'auth', 'login'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', env: statusEnv(dir) }).exitCode === 0 } catch { return false } // `claude` not on PATH
     }),
+    codexState: () => {
+      try { return Bun.spawnSync(['codex', 'login', 'status'], { stdout: 'ignore', stderr: 'ignore' }).exitCode === 0 ? 'signed-in' : 'signed-out' } catch { return 'missing' }
+    },
+    codexLogin: () => onTerminal(() => {
+      try { return Bun.spawnSync(['codex', 'login'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }).exitCode === 0 } catch { return false }
+    }),
+    agyInstalled: () => Bun.which('agy') !== null,
     signal: ac.signal,
   }
 }
@@ -447,7 +459,7 @@ export async function initPlatform(
   if (!seeded.wrote) io.log(`  ! could not update ${claudeJson}: a fresh main may stop at a first-run screen`)
   else if (!seeded.trusted) io.log(`  Marked Claude's first run done in ${claudeJson}. Main will ask once to trust ${cwd} (a home folder is never pre-trusted): pick a narrower work directory to avoid it.`)
   else io.log(`  Marked Claude's first run done and ${cwd} trusted in ${claudeJson}.`)
-  try { await ensureChannelsEnabled(io); await ensureClaudeSignedIn(io, configDir) } catch (err) {
+  try { await ensureChannelsEnabled(io); await ensureClaudeSignedIn(io, configDir); await ensureEnginesSignedIn(io) } catch (err) {
     if (!(err instanceof InputClosedError)) throw err
     io.close()
     io.error(`input closed at a setup question; ${envPath} and ${tomlPath} are written. Add "channelsEnabled": true to Claude's managed settings and run \`${signInCommand(configDir)}\` yourself if you skipped them, then run \`hydra install ${platform}\` to finish.`)

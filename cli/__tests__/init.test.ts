@@ -242,6 +242,9 @@ describe('initPlatform end-to-end flow', () => {
       sudoWrite: () => { throw new Error('unexpected sudo') },
       claudeSignedIn: () => true,
       claudeLogin: () => { throw new Error('unexpected sign-in') },
+      codexState: () => 'missing',
+      codexLogin: () => { throw new Error('unexpected codex sign-in') },
+      agyInstalled: () => false,
       ...overrides,
     }
     return { io, logs, errors, installed, askCalls }
