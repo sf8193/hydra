@@ -139,7 +139,7 @@ export function renderContextLink(link: string): string {
   return `• 🔗 <${link}|${label}>`
 }
 
-function checkStatusEmoji(status: string): string {
+export function checkStatusEmoji(status: string): string {
   switch (status) {
     case 'success': return '✓'
     case 'failure': return '✗'

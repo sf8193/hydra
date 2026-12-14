@@ -145,6 +145,7 @@ describe('Home tab link consolidation', () => {
     contextLinks: [],
     artifacts: [],
     sessionType: 'thread_owner',
+    now: 0,
     ...over,
   })
 
@@ -154,6 +155,34 @@ describe('Home tab link consolidation', () => {
     const section = blocks.find(b => b.type === 'section') as { type: 'section'; text: { text: string }; accessory?: { url?: string } }
     expect(section.text.text).toContain(`<${row.url}|${row.name}>`)
     expect(section.accessory?.url).toBe(row.url)
+  })
+
+  // Guards: the links section showing beside progress, a long field pushing Slack's limits, a session's `<`/`*` breaking the mrkdwn, a PR the session names
+  // linking nowhere, and the watched PRs' CI marks lost under it.
+  test('a row with progress shows it in place of its links: clipped, escaped before PRs are linked, then one CI line for its watches', () => {
+    const pr = 'https://github.com/o/r/pull/12'
+    const row = makeRow({
+      progress: { inFlight: `fixing <b> *now* in #12 ${'y'.repeat(150)}`, next: 'merge', needsYou: ['a name'], at: 0 }, now: 120_000,
+      watches: [{ prUrl: pr, prNumber: 12, lastCheckStatus: 'failure' }] as any, artifacts: ['https://claude.ai/artifact/x'], contextLinks: ['https://example.com/doc'],
+    })
+    const context = dashboardTest!.buildHomeBlocks([row]).find(b => b.type === 'context') as { elements: { text: string }[] }
+    const lines = context.elements[0]!.text.split('\n')
+    expect(lines[0]).toStartWith(`• ▶️ *In flight:* fixing &lt;b&gt; now in <${pr}|#12> yyy`)
+    expect(lines[0]).toEndWith('y…')
+    expect(lines[0]!.length).toBe('• ▶️ *In flight:* '.length + 140 - 'fixing <b> *now* in #12 '.length + `fixing &lt;b&gt; now in <${pr}|#12> `.length)
+    expect(lines.slice(1)).toEqual(['• ⏭️ *Next:* merge', '• 🙋 *Needs you:* a name', `✗ <${pr}|#12>`, '_updated 2m ago_'])
+  })
+
+  // Guards: escaping and PR links growing full progress past Slack's 3000 characters for one context element, which fails the whole publish.
+  test('progress whose every field is full of escapes and owned PR numbers still fits one context element, its age line last', () => {
+    const watches = Array.from({ length: 20 }, (_, i) => ({ prUrl: `https://github.com/o/r/pull/${i + 1}`, prNumber: i + 1, lastCheckStatus: 'success' }))
+    const field = '&#1 '.repeat(35)
+    const row = makeRow({ progress: { inFlight: field, next: field, needsYou: Array(5).fill(field), at: 0 }, now: 0, watches: watches as any })
+    const context = dashboardTest!.buildHomeBlocks([row]).find(b => b.type === 'context') as { elements: { text: string }[] }
+    const text = context.elements[0]!.text
+    expect(text.length).toBeLessThanOrEqual(3000)
+    expect(text).toStartWith('• ▶️ *In flight:* &amp;<https://github.com/o/r/pull/1|#1>')
+    expect(text).toEndWith('\n_updated just now_')
   })
 
   test('login_required with an OAuth URL overrides only the button URL', () => {

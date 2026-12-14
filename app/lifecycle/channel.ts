@@ -238,6 +238,9 @@ export function carryOver(dead: SessionInfo): NonNullable<SpawnOpts['carryOver']
   }
 }
 
+/** What recovery carries to every tier it tries: carryOver, plus the progress, which doSpawnSession keeps only on a resume (the same conversation). */
+export const recoveryCarry = (dead: SessionInfo): NonNullable<SpawnOpts['carryOver']> => ({ ...carryOver(dead), progress: dead.progress })
+
 /** The successor's local arrival text (<STATE_DIR>/actions/handoff/arriving.md), filled for this handoff; undefined → built-in prompt only. */
 export function handoffArrival(opts: SpawnOpts, vars: { from: string; session: string; cwd: string; worktree: string; branch: string }): string | undefined {
   return readHandoffTemplate('arriving', {

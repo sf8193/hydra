@@ -11,7 +11,7 @@ import { markDead, registry, threadRegistry } from '../sessions/registry.js'
 import { repointChildren } from '../sessions/lineage.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
 import type { ThreadMetadata, ThreadSessionEntry, SessionConversation, SessionInfo, SessionWorktree, SpawnOpts, SpawnResult } from '../sessions/registry.js'
-import { carryOver, doSpawnSession, killSession, restoreIfNotStarted, tryResume, tryRespawn, RECOVERY_REVERIFY_GUARD } from './session-lifecycle.js'
+import { recoveryCarry, doSpawnSession, killSession, restoreIfNotStarted, tryResume, tryRespawn, RECOVERY_REVERIFY_GUARD } from './session-lifecycle.js'
 import type { SessionEnd } from './parent-notice.js'
 import { baseNameFromBranch, safeSend } from '../infra/util.js'
 import { tmuxSessionState, TMUX_HOLD_MS } from '../infra/tmux.js'
@@ -206,7 +206,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   const label = deadSessionLabel(entry, dead)
   const claudeSessionId = entry?.claudeSessionId ?? dead?.claudeSessionId
   // The `respawn` command is a fresh start: it carries no restrictions, parent or launch dir from the dead session.
-  const carried = dead && !req.respawnOnly ? carryOver(dead) : undefined
+  const carried = dead && !req.respawnOnly ? recoveryCarry(dead) : undefined
   // A kill deleted the record: the parent comes from the history entry, if that session still has a record (a crashed one keeps its record, and its revive reuses the id).
   const entryParent = !dead && !req.respawnOnly && entry?.parentId && registry.get(entry.parentId) ? entry.parentId : undefined
   // What the launch policy is read from when no record is left (a kill deleted it): the history entry's. Carried even by `respawn`,
