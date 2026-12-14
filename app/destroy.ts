@@ -168,6 +168,9 @@ export function destroyDeclinedText(name: string, r: { killed: boolean; out: Des
     : `${name} was NOT killed and its thread was NOT deleted: ${r.out.text}`
 }
 
+/** Whether `callerId` is the session `info` itself: the one case where a review needs no spawner. */
+export const isSelf = (callerId: string | undefined, info: SessionInfo): boolean => callerId === info.sessionId
+
 /**
  * Why a session may not kill (or destroy) `info`, or undefined if it may. Applies to a
  * session acting on its own behalf: the `kill_session` and `review_session` tools, and
@@ -180,7 +183,7 @@ export function destroyDeclinedText(name: string, r: { killed: boolean; out: Des
  */
 export function callerRefusal(caller: SessionInfo | undefined, info: SessionInfo, verb: 'kill' | 'destroy' | 'review'): string | undefined {
   // A review is the one act a session may take on itself: it asks for a critic, nothing is killed or deleted.
-  const reviewingSelf = verb === 'review' && caller?.sessionId === info.sessionId
+  const reviewingSelf = verb === 'review' && isSelf(caller?.sessionId, info)
   if (!caller || !(reviewingSelf || isParentOf(caller, info))) return `cannot ${verb} ${info.tmuxName} — you can only ${verb} sessions you spawned${verb === 'review' ? ' or yourself' : ''}`
   // A protocol-managed participant (e.g. the review Critic) belongs to the protocol, not to whoever happened to spawn it.
   if (isProtocolParticipant(info.sessionId)) return `cannot ${verb} ${info.tmuxName} — it is a protocol participant`

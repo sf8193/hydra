@@ -7,7 +7,7 @@ import type { ProviderId } from '../engines/engine-adapter.js'
 import reviewProto from '../protocols/review.js'
 import { startProtocolRun, getRunByThread, takeStarterAnswer } from './protocol-runner.js'
 import type { SessionInfo } from '../sessions/registry.js'
-import { callerRefusal } from './destroy.js'
+import { callerRefusal, isSelf } from './destroy.js'
 
 export type ReviewRequest = {
   rounds: number; topic?: string; model?: string; modifierNames?: string[]; engine?: ProviderId
@@ -81,7 +81,7 @@ export async function reviewChildSession(callerSessionId: string | undefined, ar
   const found = [...registry.values()].find(s => s.tmuxName === name)
   if (!found) throw new Error(`no session named "${name}"`)
   if (args.answer !== undefined) return answerReviewPrelude(callerSessionId, found, args)
-  const self = callerSessionId === found.sessionId
+  const self = isSelf(callerSessionId, found)
   if (callerSessionId && callerSessionId !== 'main') {
     const refusal = callerRefusal(registry.get(callerSessionId), found, 'review')
     if (refusal) throw new Error(refusal)
