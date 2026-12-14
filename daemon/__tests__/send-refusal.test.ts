@@ -193,6 +193,14 @@ describe('a message the gate let through but the session did not take', () => {
       expect(results).toEqual([])
     })
   }
+  test('rejected (a plain progress send): claims no line in the thread, since a progress send posts none', async () => {
+    configure(); watch(); results.length = 0
+    const target = session('ut-progress', { adapter: adapterOf(async () => ({ status: 'rejected', retryable: true, reason: 'the session is busy' })) })
+    const t = textOf(await send(target.tmuxName, sender('u-progress'), { type: 'progress' }))
+    expect(t).toContain('The session did not take the message: the session is busy')
+    expect(t).not.toContain('one-line note')
+    expect(t).not.toContain('is posted')
+  })
   test('rejected and not retryable: no retry hint', async () => {
     configure(); watch()
     const target = session('u3', { adapter: adapterOf(async () => ({ status: 'rejected', retryable: false, reason: 'no' })) })

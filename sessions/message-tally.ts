@@ -5,7 +5,8 @@
 // typed-input paste hands one over (app/typed-delivery.ts), the two ways a message reaches a session once it runs (a spawn prompt is counted when the record is made, `launchCounts`). `messageTally` is the rest:
 // what the session sent, and the part of both that was exchanged with its owner (the parent session, `isParentOf`).
 // A record made before the tally has no `messageTally`: its count is received and nothing else, and it is shown as that.
-// The words every surface shows come from `formatMessageCounts`, so none can drift.
+// The words every surface shows come from `formatMessageCounts`, so none can drift. They count messages, not relay lines: a progress or
+// private send posts no 📨/📤 line in any thread and is counted all the same.
 
 import { isParentOf, parentSessionOf, registry, threadRegistry, type SessionInfo } from './registry.js'
 import type { Notification } from '../engines/engine-adapter.js'

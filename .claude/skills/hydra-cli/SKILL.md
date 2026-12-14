@@ -19,7 +19,7 @@ The machine channel into the hydra daemon — the same primitives as chat comman
 | A session whispering to another session | `hydra deliver` CLI (via Bash) |
 | A session posting visibly to another thread | `send_to_thread` tool (bridge) |
 
-Two CLI primitives: **spawn** creates sessions, **deliver** messages existing ones. `deliver` is the whisper channel — messages go to the session's context only, never to the chat thread. `send_to_thread` is the visible channel — messages appear in the thread AND reach the session.
+Two CLI primitives: **spawn** creates sessions, **deliver** messages existing ones. `deliver` is the whisper channel — messages go to the session's context only, never to the chat thread. `send_to_thread` reaches the session in full; a question or result also shows one line in each thread, a progress send none.
 
 ## Spawning a Session
 

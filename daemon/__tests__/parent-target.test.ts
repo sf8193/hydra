@@ -41,7 +41,7 @@ test('target="parent" resolves the caller\'s parent by id; errors with no parent
   mk('hd-parent', 'hdparent')
   mk('hd-imposter', 'hdparent2')
   mk('hd-child', 'hdchild', { parentId: 'hd-parent', initiator: 'hdparent2' })
-  expect((await send('hd-child', 'parent', 'progress')).isError).toBeFalsy()
+  expect((await send('hd-child', 'parent')).isError).toBeFalsy()
   expect(sent).toEqual(['hd-parent-thread', 'hd-child-thread'])
   expect(delivered.map(d => d.to)).toEqual(['hd-parent'])
 
