@@ -17,6 +17,8 @@ export type GatewayProfile = {
   postsReactions: boolean
   /** Slash-command skill that edits hydra.toml for this platform, if one exists. */
   accessSkill?: string
+  /** A button's style shows as its color (a `success` button is green), so a card can let its pick's color name it. */
+  colorsButtons: boolean
   /** `at` as a clock time the platform draws in the reader's own timezone; without it a caller writes `utcClock(at)`. Stays true once the moment has passed. */
   clockTime?: (at: Date) => string
 }

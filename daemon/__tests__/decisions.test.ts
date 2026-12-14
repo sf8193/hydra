@@ -3,13 +3,14 @@ import { afterEach, expect, spyOn, test } from 'bun:test'
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { actAndReport, answerDecision, askDecision, bindDecisionWithdrawals, decideDecisionClick, decisionClick, decisionMessage, expireDue, ruleHome, startDecisionExpiry, voidDecision, withdrawThread } from '../../app/decisions.js'
+import { actAndReport, answerDecision, askDecision, bindDecisionWithdrawals, cardDrawing, decideDecisionClick, decisionClick, decisionMessage, expireDue, ruleHome, startDecisionExpiry, voidDecision, withdrawThread } from '../../app/decisions.js'
 import * as targets from '../../app/targets.js'
 import { emit } from '../../infra/event-bus.js'
 import { parseToolCall } from '../../shared/tool-args.js'
 import { DECISIONS_LOG, closedLine, decisionMeasures, guessHeld, openDecisions, readLog, unreviewedMisses, type Asked, type Closed } from '../../infra/decision-log.js'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { safeSend } from '../../infra/util.js'
+import { utcClock } from '../../shared/gateways/index.js'
 import { registry } from '../../sessions/registry.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import type { HydraConfig } from '../../config/types.js'
@@ -92,7 +93,8 @@ test('the asked line is written only after the card posts, and carries the card\
   rulesConfig({ [join(dir, 'rules.md')]: '- **Simple**: keep it simple.\n' })
   await askDecision('s1', { question: 'Q?', options: ['x', full], pick: 'b', rule: 'keep it simple' }, dir)
   expect(buttons.map(b => [b.label, b.style])).toEqual([['x', 'secondary'], [full, 'success']])
-  expect(card.split('\n').at(-1)).toBe(`[my pick: ${full}]`)
+  // This gateway colors the pick's button green, so the card does not name the pick again; the rule names its file.
+  expect(card).toBe('🧭 **Q?**\n📜 "keep it simple" (rules.md)')
   const line = JSON.parse(readFileSync(join(dir, DECISIONS_LOG), 'utf8'))
   expect(line).toMatchObject({ event: 'asked', kind: 'ask', messageId: 'card-1', thread: 't1', pick: 'b', rule: 'keep it simple', options: ['x', full] })
 })
@@ -100,7 +102,7 @@ test('the asked line is written only after the card posts, and carries the card\
 // Regression: a click that wrote no closed line answered twice; an answer appended after a line a crash cut short was lost with it.
 test('two clicks record one answer and refuse the second, after a cut-short line', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
-  writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify(asked) + '\n{"event":"clo')
+  writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify({ ...asked, expiresAt: '2099-01-01T00:00:00Z' }) + '\n{"event":"clo')
   registry.setThread('t1', 's1')
   _setHydraConfigForTesting({ operator: 'op', connectors: {}, gateways: {}, slackApps: {}, specialists: {}, places: {}, schedules: {}, rules: [],
     people: { op: { id: 'op', addresses: ['discord:100'], roles: [], name: 'op' } } } as HydraConfig)
@@ -114,7 +116,8 @@ test('two clicks record one answer and refuse the second, after a cut-short line
   const lines = readFileSync(join(dir, DECISIONS_LOG), 'utf8').split('\n').filter(l => l.includes('"closed"'))
   expect(lines.length).toBe(1)
   expect(JSON.parse(lines[0])).toMatchObject({ how: 'tap', choice: 'b', by: '100', evidence: { clickerId: '100', text: 'outcomes first' } })
-  expect(seen).toEqual(['clear:card\n✅ You picked outcomes first (my pick was decisions first)', 'respond:This decision is already answered. To change it, say so in the thread.'])
+  // A closed card shows its outcome, not its expiry, which no longer applies.
+  expect(seen).toEqual(['clear:🧭 **Start where?**\n✅ You picked outcomes first (my pick was decisions first)', 'respond:This decision is already answered. To change it, say so in the thread.'])
 })
 
 // Regression: formatting grew a card into two messages, and the first, with no buttons, was recorded as the card.
@@ -261,7 +264,9 @@ test('an ask may carry a token and an expiry: the card says how long it waits, a
   await expect(ask('soon')).rejects.toThrow('expires_in is a duration')
   await expect(ask('8d')).rejects.toThrow('at most 7d')
   expect(await ask('4h')).toContain('2026-12-13T04:00:00.000Z')
-  expect(card.split('\n').at(-1)).toBe('⏳ Expires unanswered at 2026-12-13 04:00 UTC.')
+  // The gateway draws the time in the reader's own timezone, and how long until it, live.
+  const unix = Date.parse('2026-12-13T04:00:00Z') / 1000
+  expect(card.split('\n').at(-1)).toBe(`⏳ Expires <t:${unix}:t> (<t:${unix}:R>)`)
   expect(logOf(dir)[0]).toMatchObject({ token: 'v7', expiresAt: '2026-12-13T04:00:00.000Z', at: '2026-12-13T00:00:00.000Z' })
 })
 
@@ -311,6 +316,16 @@ test('the tap tells the session the time and its token', async () => {
   await decisionClick({ userId: '100', customId: 'decision:0123456789:a', messageContent: 'card', edited: async () => false, respond: async () => {}, clearButtons: async () => {} } as unknown as ButtonClick, dir, Date.parse('2026-12-13T00:02:00Z'))
   spy.mockRestore()
   expect(told).toEqual(['The operator picked (a) on decision 0123456789 ("Start where?") at 2026-12-13T00:02:00.000Z: decisions first (your token: v7)'])
+})
+
+test('a card closed by hydra drops its expiry and shows only how it ended', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify({ ...asked, context: 'one fact', expiresAt: '2099-01-01T00:00:00Z' }))
+  registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  let text = ''
+  ;(gateway as any).edit = async (_c: string, id: string, t: string) => { text = t; return id }
+  voidDecision('s1', { id: asked.id, why: 'moved on' }, dir)
+  expect(text).toBe('🧭 **Start where?**\none fact\n🚫 Voided by sloth: moved on')
 })
 
 // The asker owns its case's state: when the case moved on, it voids the decision, and the void is final and counted nowhere.
@@ -481,7 +496,7 @@ test('an ask is refused above its rule\'s file ceiling, an act above it is poste
   await expect(ask('acted', 'refund under $50')).rejects.toThrow('kind is ask or confirm')
   await expect(ask('ask', 'a rule nobody wrote')).rejects.toThrow('holds these exact words')
   await expect(actAndReport('s1', { did: 'refunded $20', rule: ' ' }, dir)).resolves.toContain('cites none of the operator\'s rules')
-  expect(decisionMessage({ did: 'refunded $20', rule: '', breach: 'it cites none of the operator\'s rules' })).toBe('⚡ Done: refunded $20\n[on no rule of the operator\'s]\n⚠️ Outside its rule, so this should have been asked first: it cites none of the operator\'s rules.')
+  expect(decisionMessage({ did: 'refunded $20', rule: '', breach: 'it cites none of the operator\'s rules' }, cardDrawing())).toBe('⚡ **Done: refunded $20**\n⚠️ On none of your rules, so it should have been asked first.')
   const log = logOf(dir)
   expect(log.map(e => e.kind ?? e.event)).toEqual(['ask', 'acted', 'confirm', 'acted', 'confirm', 'acted', 'acted'])
   expect(log.map(e => e.breach && e.breach.split(' ').slice(0, 3).join(' '))).toEqual([undefined, 'the rule is', undefined, 'the rule is', undefined, undefined, 'it cites none'])
@@ -502,7 +517,7 @@ test('an act reported with no rule is posted and recorded as outside its rule', 
   const parsed = parseToolCall('act_and_report', { did: 'Refunded $20' })
   expect(parsed.ok).toBe(true)
   await expect(actAndReport('s1', (parsed as any).call.args, dir)).resolves.toContain('cites none of the operator\'s rules')
-  expect(card).toBe('⚡ Done: Refunded $20\n[on no rule of the operator\'s]\n⚠️ Outside its rule, so this should have been asked first: it cites none of the operator\'s rules.')
+  expect(card).toBe('⚡ **Done: Refunded $20**\n⚠️ On none of your rules, so it should have been asked first.')
   const [act] = logOf(dir)
   expect(act.rule).toBeUndefined()
   expect(act.breach).toBe('it cites none of the operator\'s rules')
@@ -527,7 +542,7 @@ test('an act outside its rule says so on its card', async () => {
   let card = ''
   ;(gateway as any).send = async (c: string, t: string) => { card = t; return { id: 'card-1', channelId: c } }
   await actAndReport('s1', { did: 'Emailed the customer', rule: 'tell the customer within a day' }, dir)
-  expect(card).toBe(`⚡ Done: Emailed the customer\n[on the rule: tell the customer within a day]\n⚠️ Outside its rule, so this should have been asked first: the rule is in ${work}, which hydra.toml marks confirm: its rules back an ask or a confirm-first, not an act-and-report.`)
+  expect(card).toBe(`⚡ **Done: Emailed the customer**\n📜 "tell the customer within a day" (work.md)\n⚠️ Outside its rule, so this should have been asked first: the rule is in ${work}, which hydra.toml marks confirm: its rules back an ask or a confirm-first, not an act-and-report.`)
 })
 
 // Act-and-report: the act is reported with one Override; it is not waiting on the operator, it counts as a hit until overridden.
@@ -544,7 +559,8 @@ test('an act is posted with one Override button, is not open, counts as a hit; a
   expect(await actAndReport('s1', { did: 'Refunded $20 to the customer', rule: 'refund under $50', token: 'v3' }, dir)).toContain('reported')
   const act = logOf(dir)[0]
   expect(act).toMatchObject({ event: 'acted', did: 'Refunded $20 to the customer', rule: 'refund under $50', messageId: 'card-1', token: 'v3' })
-  expect(card).toBe('⚡ Done: Refunded $20 to the customer\n[on the rule: refund under $50]')
+  expect(card).toBe('⚡ **Done: Refunded $20 to the customer**\n📜 "refund under $50" (grant.md)')
+  expect(act).toMatchObject({ ruleLine: 'refund under $50', ruleFile: grant })
   expect(buttons).toEqual([{ id: `decision:${act.id}:override`, label: 'Override', style: 'danger' }])
   expect(openDecisions(readLog(dir), live)).toEqual([])
   expect(pickHits(dir)).toEqual({ acted: { hits: 1, answered: 1 } })
@@ -608,9 +624,28 @@ test('the decisions list ends with the measures footer', async () => {
     'All time, sessions guessed your pick by tap in 0 of 1 (0%).', 'All time, you overrode 1 of 3 acts (33%).', 'All time, 1 act was outside your rules, so it should have been asked first.', 'All time, guesses held by rule: `r` 1 of 3.'].map(l => `\n_${l}_`).join(''))
 })
 
-test('a confirm-first card is marked as a prepared act, and a card shows the rule it cites', () => {
-  expect(decisionMessage({ ...asked, kind: 'confirm', rule: 'refund under $50' })).toBe('☑️ Start where?\n[on the rule: refund under $50]\n[my pick: decisions first]')
-  expect(decisionMessage(asked)).toBe('🧭 Start where?\n[my pick: decisions first]')
+// A gateway that cannot color a button or draw a time: the card names the pick and writes the time out in UTC, with how long until it.
+const PLAIN = { clock: utcClock, colorsPick: false }
+test('a confirm-first card is marked as a prepared act, its question bold, and it quotes the rule it cites with its file', () => {
+  expect(decisionMessage({ ...asked, kind: 'confirm', rule: 'refund under $50', ruleFile: '/x/rotation.md' }, PLAIN)).toBe('☑️ **Start where?**\n📜 "refund under $50" (rotation.md)\nmy pick: decisions first')
+  // A line written before the file was recorded quotes the rule alone.
+  expect(decisionMessage({ ...asked, rule: 'refund under $50' }, PLAIN)).toBe('🧭 **Start where?**\n📜 "refund under $50"\nmy pick: decisions first')
+  expect(decisionMessage(asked, { ...PLAIN, colorsPick: true })).toBe('🧭 **Start where?**')
+})
+
+test('a card\'s context is one bullet per line, and a single line stays a line', () => {
+  expect(decisionMessage({ ...asked, context: 'Alert cleared 05:40Z\n- Errors at baseline for 10 min\n\n• No customer impact' }, PLAIN))
+    .toBe('🧭 **Start where?**\n- Alert cleared 05:40Z\n- Errors at baseline for 10 min\n- No customer impact\nmy pick: decisions first')
+  expect(decisionMessage({ ...asked, context: 'Errors at baseline' }, PLAIN)).toBe('🧭 **Start where?**\nErrors at baseline\nmy pick: decisions first')
+  expect(decisionMessage({ did: 'Resolved INC-1', context: 'Alert cleared\nNo impact', rule: 'refund under $50', ruleFile: '/x/rotation.md' }, PLAIN))
+    .toBe('⚡ **Done: Resolved INC-1**\n- Alert cleared\n- No impact\n📜 "refund under $50" (rotation.md)')
+})
+
+// A countdown written once would freeze while the card stays open for hours: only a gateway that draws it live shows one.
+test('where the gateway draws no live countdown, the expiry is its clock time alone', () => {
+  const at = new Date(NOW + 2 * 3_600_000)
+  expect(decisionMessage({ ...asked, expiresAt: at.toISOString() }, PLAIN).split('\n').at(-1)).toBe('⏳ Expires 02:30 UTC')
+  expect(decisionMessage({ ...asked, expiresAt: at.toISOString() }, { ...PLAIN, relative: () => 'LIVE' }).split('\n').at(-1)).toBe('⏳ Expires 02:30 UTC (LIVE)')
 })
 
 // The daily review reads this script's output: an act with no rule reads as the card does, never as "undefined".

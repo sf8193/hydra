@@ -17,20 +17,21 @@ export type Kind = typeof KINDS[number]
 
 /** Written once, after the card posted, so `messageId` is the card. `rule`: the operator's rule the session relied on, its exact words,
  *  found once in one listed rules file. `ruleLine`: the whole line of that file the words were found on, so the measures count two
- *  quotes of one rule as one rule; absent when the rule was not found, and on a line written before it (then `rule` stands for it). `case`: the matter the decision belongs to (an incident, a ticket), across threads and
+ *  quotes of one rule as one rule; absent when the rule was not found, and on a line written before it (then `rule` stands for it).
+ *  `ruleFile`: that file's path, which the card names; absent where `ruleLine` is. `case`: the matter the decision belongs to (an incident, a ticket), across threads and
  *  sessions; `topic`: what about the case it asks. Both opaque to hydra, which only compares them: one case holds one open decision
  *  per topic. `token`: the asking session's own, opaque, given back with the answer so it can tell whether its case moved on. */
 type Posted = { id: string; session: string; thread: string; messageId: string; case?: string; topic?: string; context?: string; token?: string; at: string }
 /** An ask or a confirm-first: a question waiting on the operator, with 2 to 4 options and the session's guess at the operator's pick.
  *  `kind` is absent on a line written before kinds: an ask. `rule` is required on a confirm. `expiresAt`: when hydra closes it
  *  unanswered (`expired`); absent, it waits until answered, voided or withdrawn. */
-export type Asked = Posted & { event: 'asked'; kind?: 'ask' | 'confirm'; question: string; options: string[]; pick: Letter; rule?: string; ruleLine?: string; expiresAt?: string }
+export type Asked = Posted & { event: 'asked'; kind?: 'ask' | 'confirm'; question: string; options: string[]; pick: Letter; rule?: string; ruleLine?: string; ruleFile?: string; expiresAt?: string }
 /** An act the session already did on a rule, reported with an Override button. Its own event, not an `asked` line: nothing waits on the
  *  operator, so no reader of what is asked (the open list, expiry, a case's open decision, answer_decision) meets it, and a build from
  *  before acts skips it and its closes whole. Its guess is that the operator lets it stand. `breach`: why its rule did not back an act
  *  (in no listed file, or in a file whose ceiling is lower). Hydra cannot undo an act it did not do, so it records and shows it, and
  *  it is a miss whatever the operator does. */
-export type Acted = Posted & { event: 'acted'; did: string; rule?: string; ruleLine?: string; breach?: string }
+export type Acted = Posted & { event: 'acted'; did: string; rule?: string; ruleLine?: string; ruleFile?: string; breach?: string }
 export type Decision = Asked | Acted
 /** A typed answer that rejects every option: a learnable miss. */
 export const NONE = 'none'
