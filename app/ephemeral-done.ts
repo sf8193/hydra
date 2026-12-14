@@ -6,7 +6,7 @@
 import { registry } from '../sessions/registry.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { on } from '../infra/event-bus.js'
-import { clearIdleLimit } from '../sessions/idle-limit.js'
+import { clearIdleLimit, holdIdleLimit } from '../sessions/idle-limit.js'
 import { killSession } from './session-lifecycle.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { landsAsTurn } from './delivery-expectation.js'
@@ -48,12 +48,13 @@ export function _endingForTesting(): ReadonlyMap<string, Pick<Ending, 'doneAt' |
 
 /**
  * The session posted [done]: end it once decideDoneEnd says so. A second [done] while it waits changes nothing. Its idle
- * clock stops now, as it did when [done] ended it on a timer: a nudge in the wait would be read as one more message to
- * answer, and a reap would end it under another reason.
+ * clock stops now, as it did when [done] ended it on a timer, and stays stopped for the whole wait (holdIdleLimit): a
+ * bridge re-register in the wait does not restart it. A nudge in the wait would be read as one more message to answer,
+ * and a reap would end it under another reason.
  */
 export function endOnDone(sessionId: string, now = Date.now()): void {
   if (ending.has(sessionId)) return
-  clearIdleLimit(sessionId)
+  holdIdleLimit(sessionId)
   const e: Ending = {
     doneAt: now, lastWrittenAt: 0, writtenSince: 0,
     timer: setInterval(() => checkDoneEnd(sessionId), DONE_POLL_MS),
@@ -71,6 +72,7 @@ function stopWatching(sessionId: string): void {
   clearInterval(e.timer)
   e.off()
   ending.delete(sessionId)
+  clearIdleLimit(sessionId)
 }
 
 /** One read of an ending session: kill it when decideDoneEnd says so; forget it if it ended some other way. */
@@ -85,7 +87,6 @@ export function checkDoneEnd(sessionId: string, now = Date.now()): void {
   process.stderr.write(now - e.doneAt >= DONE_CAP_MS
     ? `daemon: ephemeral session ${info.tmuxName} posted [done] ${Math.round(DONE_CAP_MS / 60_000)}m ago and is not done; the cap ends it with ${e.writtenSince} message(s) written to it since [done] and ${transport.messageQueues.get(sessionId)?.length ?? 0} held unwritten, which it may not have read, killing\n`
     : `daemon: ephemeral session ${info.tmuxName} is done and has read every message written to it, killing\n`)
-  clearIdleLimit(sessionId)
   void killSession(info, 'ephemeral [done]', { ended: 'finished' }).catch(err => {
     process.stderr.write(`daemon: ephemeral kill failed: ${err}\n`)
   })

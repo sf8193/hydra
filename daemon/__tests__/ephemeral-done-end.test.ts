@@ -13,10 +13,10 @@ import { _setRecoveryDeps, _resetRecoveryDeps, reviveDeps } from '../../app/reco
 import { _resetBackoff } from '../../infra/recovery-backoff.js'
 import { removeSpecialist, setSpecialist } from '../../sessions/specialists.js'
 import { deliverToTarget } from '../../app/targets.js'
-import { killsInProgress, untilKilled } from '../../app/session-lifecycle.js'
+import { killsInProgress, killTiming, untilKilled } from '../../app/session-lifecycle.js'
 import { __test as bridgeServerTest } from '../../app/bridge-server.js'
 import { checkDoneEnd, decideDoneEnd, endOnDone, DONE_CAP_MS, DONE_GRACE_MS, DONE_POLL_MS, _endingForTesting } from '../../app/ephemeral-done.js'
-import { clearIdleLimit, resumeIdleLimit, _idleTimersForTesting } from '../../sessions/idle-limit.js'
+import { clearIdleLimit, resumeIdleLimit, touchIdleLimit, _idleTimersForTesting } from '../../sessions/idle-limit.js'
 import { fakeAdapter } from './test-harness.js'
 import { _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
 import './arm-gate.js'
@@ -218,10 +218,24 @@ describe('a delivery that arrives while the session is ending goes to the next s
     expect(r.ok && r.sessionId).not.toBe(info.sessionId)
     expect(spawns).toHaveLength(1)
   }, 10_000)
+  test('the kill outlasts the wait: the delivery is refused (exit 5), nothing is written to the ending session and nothing is filled', async () => {
+    const { info, written } = occupy('ed-thread-stuck', { ephemeral: true })
+    const name = specialist('ed-thread-stuck')
+    killsInProgress.add(info.sessionId)
+    const saved = killTiming.untilKilledMs
+    killTiming.untilKilledMs = 200
+    try {
+      const r = await deliverToTarget({ to: name }, 'arrived during a stuck end', { initiator: 'tester' })
+      expect(r).toMatchObject({ ok: false, exit: 5 })
+      expect(!r.ok && r.reason).toContain('still ending; nothing was delivered')
+    } finally { killTiming.untilKilledMs = saved }
+    expect(written.some(l => l.includes('arrived during a stuck end'))).toBe(false)
+    expect(spawns).toHaveLength(0)
+  }, 10_000)
 })
 
 describe('untilKilled: the wait for an ending session is bounded', () => {
-  test('true once the kill finishes; false when it is still running at the cap (the delivery is then refused, never written to it)', async () => {
+  test('true once the kill finishes; false when it is still running at the cap; true at once for a session not being killed', async () => {
     killsInProgress.add('ed-uk-1')
     setTimeout(() => killsInProgress.delete('ed-uk-1'), 150)
     expect(await untilKilled('ed-uk-1', 2_000, 20)).toBe(true)
@@ -242,6 +256,23 @@ describe('the wait after [done] is the session\'s own: its idle clock stops at t
     expect(_endingForTesting().has(info.sessionId)).toBe(true)
     expect(stopped).not.toContain(info.sessionId)
     expect(_idleTimersForTesting().has(info.sessionId)).toBe(false)
+  })
+  test('the bridge re-registers in the wait: the idle clock stays stopped (it would re-arm from the deadline still on the record); a person\'s message still restarts it', async () => {
+    const { info } = occupy('ed-thread-rereg', { ephemeral: true, turn: { live: 'working', liveSince: Date.now() } })
+    resumeIdleLimit(info.sessionId)
+    expect(info.idleDeadline).toBeDefined()
+    await post(info, '[done]')
+    expect(_idleTimersForTesting().has(info.sessionId)).toBe(false)
+    // The bridge reconnects while the session is still in its turn, as after a bridge restart.
+    const conn = { sessionId: info.sessionId, socket: { destroyed: false, write: () => true, end: () => {} } } as any
+    bridgeServerTest!.handleBridgeMessage(conn, JSON.stringify({ type: 'register', sessionId: info.sessionId }))
+    await sleep(50)
+    expect(logged.some(l => l.includes(`bridge registered for session ${info.sessionId}`))).toBe(true)
+    expect(_endingForTesting().has(info.sessionId)).toBe(true)
+    expect(_idleTimersForTesting().has(info.sessionId)).toBe(false)
+    // A person posts in the thread: their window starts over, as it did after [done] before the wait.
+    touchIdleLimit(info.sessionId)
+    expect(_idleTimersForTesting().has(info.sessionId)).toBe(true)
   })
 })
 

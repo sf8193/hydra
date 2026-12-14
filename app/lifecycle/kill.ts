@@ -28,7 +28,7 @@ export const killsInProgress = new Set<string>()
  * Resolves once the session's kill has finished (true), or false if it is still running after `capMs`. A session being killed
  * still reads as connected until its engine stops, so a caller that must not hand it anything new waits here first.
  */
-export async function untilKilled(sessionId: string, capMs = 30_000, pollMs = 100): Promise<boolean> {
+export async function untilKilled(sessionId: string, capMs = killTiming.untilKilledMs, pollMs = 100): Promise<boolean> {
   const until = Date.now() + capMs
   while (killsInProgress.has(sessionId)) {
     if (Date.now() >= until) return false
@@ -104,8 +104,8 @@ export function splitOwnFromHistory(allIds: readonly string[], ownId: string | u
 // (a budget, a replaced spawn, a protocol closing: 'killed by hydra', the reason is its cause), a crash; 'finished' for a session that ended itself; 'handed off' when a successor took its thread (the reason would only repeat it);
 // left out, no one has classified the end and the notice says 'died'. keepWatches: the thread goes on (a handoff,
 // a replacement, a revive's teardown), so its PR watches do too; any other kill ends them.
-/** Deferred tmux kill delay after killSession. Test seam. */
-export const killTiming = { deferredKillMs: 3_000 }
+/** Test seams: the deferred tmux kill delay after killSession, and how long untilKilled waits for a kill by default. */
+export const killTiming = { deferredKillMs: 3_000, untilKilledMs: 30_000 }
 
 export async function killSession(info: SessionInfo, reason: string, opts?: { skipWorktreeDestroy?: boolean; keepMade?: boolean; keepScratch?: boolean; keepRecord?: boolean; keepWatches?: boolean; ended?: SessionEnd }): Promise<void> {
   if (killsInProgress.has(info.sessionId)) return
