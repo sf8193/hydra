@@ -62,7 +62,7 @@ BRIDGE_DIR="$CONFIG_DIR/plugins/cache/claude-plugins-official/discord"
 if ls "$BRIDGE_DIR"/*/server.ts >/dev/null 2>&1; then
   ok "bridge plugin present in config dir"
 else
-  bad "bridge plugin NOT in $CONFIG_DIR — sessions can't reach the daemon. Install: claude plugin install discord@claude-plugins-official"
+  bad "bridge plugin NOT in $CONFIG_DIR — sessions can't reach the daemon. Install: CLAUDE_CONFIG_DIR='$CONFIG_DIR' claude plugin marketplace add anthropics/claude-plugins-official; CLAUDE_CONFIG_DIR='$CONFIG_DIR' claude plugin install discord@claude-plugins-official"
 fi
 
 # --- channels feature gate (claude.ai Team/Enterprise: blocked unless managed-settings opts in) ---

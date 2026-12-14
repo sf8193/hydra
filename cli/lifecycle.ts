@@ -19,10 +19,10 @@ import { bootRefusal } from '../infra/migrate.js'
 import { noteBootRefusal } from './boot-refusal.js'
 import { alertOperator, alertOperatorOnce } from './boot-refusal-alert.js'
 import { MANAGED_SETTINGS_PATH, channelsEnabled } from './managed-settings.js'
-import { ONBOARDING_FLAGS } from '../infra/claude-trust.js'
+import { BYPASS_ACCEPTED_SETTING, ONBOARDING_FLAGS, bypassScreenAccepted } from '../infra/claude-trust.js'
 import { byteRevivalAllowed, heartbeatAt, networkUp, paneDaemon, reasonLine, runTick, systemProbes, tickVerdict, type RestartReason } from './watchdog-tick.js'
 import { clearMainRecord, writeMainRecord } from '../infra/main-record.js'
-import { bridgePluginCache, isLinkedTo, syncHydraBridge, type BridgeSyncResult } from '../infra/plugin-manifest.js'
+import { bridgeInstallHint, bridgePluginCache, isLinkedTo, syncHydraBridge, type BridgeSyncResult } from '../infra/plugin-manifest.js'
 
 // ---------------------------------------------------------------------------
 // Start byte (replaces start-byte.sh)
@@ -53,7 +53,7 @@ export async function startByte(cfg: HydraConfig): Promise<void> {
   } catch { sync = { dirs: [], relinked: [], failed: [], ready: Promise.resolve() } }
   if (sync.dirs.length === sync.failed.length) {
     console.error(`error: discord bridge plugin not found under ${cfg.configDir}`)
-    console.error(`Install it: claude plugin install discord@claude-plugins-official`)
+    console.error(`Install it: ${bridgeInstallHint(cfg.configDir)}`)
     process.exit(1)
   }
   await sync.ready
@@ -551,7 +551,7 @@ export async function lifecyclePreflight(platform: string, stateDirOpt?: string)
       if (verdict.level === 'ok') ok(verdict.msg); else if (verdict.level === 'warn') wrn(verdict.msg); else bad(verdict.msg)
     }
   } catch {
-    bad(`bridge plugin NOT in ${cfg.configDir} — sessions can't reach the daemon. Install: claude plugin install discord@claude-plugins-official`)
+    bad(`bridge plugin NOT in ${cfg.configDir} — sessions can't reach the daemon. Install: ${bridgeInstallHint(cfg.configDir)}`)
   }
 
   if (existsSync(MANAGED_SETTINGS_PATH)) {
@@ -571,13 +571,16 @@ export async function lifecyclePreflight(platform: string, stateDirOpt?: string)
   try {
     const cj = JSON.parse(readFileSync(byteConfigJson, 'utf-8'))
     if (ONBOARDING_FLAGS.every(f => cj[f])) {
-      ok('byte config dir onboarded (no first-run hang)')
+      ok('byte config dir onboarded (no first-run screen; the bypass screen is checked below)')
     } else {
-      wrn(`byte config dir not fully onboarded (${byteConfigJson}) — a detached byte will hang. Set ${ONBOARDING_FLAGS.join(' + ')}, or complete once via tmux attach`)
+      wrn(`byte config dir not fully onboarded (${byteConfigJson}) — a detached byte will stop at a first-run screen. Set ${ONBOARDING_FLAGS.join(' + ')}, or complete once via tmux attach`)
     }
   } catch {
     wrn(`byte config state missing (${byteConfigJson}) — first byte start will hit interactive onboarding`)
   }
+  const settingsJson = join(cfg.configDir, 'settings.json')
+  if (bypassScreenAccepted(cfg.configDir)) ok(`bypass-permissions screen pre-accepted (${settingsJson})`)
+  else wrn(`${BYPASS_ACCEPTED_SETTING} is not true in ${settingsJson} — every session will stop at Claude's bypass-permissions screen. Add "${BYPASS_ACCEPTED_SETTING}": true there (hydra init does)`)
 
   const credFile = join(cfg.configDir, '.credentials.json')
   const signIn = claudeSignInSync(cfg.configDir)

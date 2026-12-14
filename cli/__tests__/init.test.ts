@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
 import { homedir, tmpdir } from 'os'
 import { join } from 'path'
 import { loadHydraConfig } from '../../config/load.js'
@@ -14,7 +14,7 @@ import {
 } from '../init.js'
 import { discordInviteUrl, pairDiscordOperator, verifyDiscordToken, type PairingSocket } from '../init-discord.js'
 import type { FetchLike } from '../init-http.js'
-import { seedByteConfig } from '../init-claude.js'
+import { installBridgePlugin, seedByteConfig } from '../init-claude.js'
 import { channelsEnabled } from '../managed-settings.js'
 import {
   createSlackGatewayApp, exchangeSlackCode, slackGatewayManifest, slackGatewayManifestJson, slackManifestUrl,
@@ -578,6 +578,7 @@ describe('initPlatform end-to-end flow', () => {
         expect(await initPlatform('slack', {}, io)).toBe(0)
         const doc = JSON.parse(readFileSync(join(cfg, '.claude.json'), 'utf8'))
         expect(doc).toMatchObject({ keep: 1, hasCompletedOnboarding: true, bypassPermissionsModeAccepted: true })
+        expect(JSON.parse(readFileSync(join(cfg, 'settings.json'), 'utf8')).skipDangerousModePermissionPrompt).toBe(true)
         if (trusted) expect(doc.projects[realpathSync(workdir)].hasTrustDialogAccepted).toBe(true)
         else expect(doc.projects[homedir()]).toBeUndefined()
         expect(logs.join('\n')).toContain(trusted ? 'and ' + work + ' trusted' : 'Main will ask once to trust')
@@ -588,12 +589,53 @@ describe('initPlatform end-to-end flow', () => {
   test('seedByteConfig never trusts a home folder, and leaves a .claude.json that is not an object alone', () => {
     const dir = mkdtempSync(join(tmpdir(), 'hydra-seed-'))
     try {
-      expect(seedByteConfig(dir, homedir())).toEqual({ wrote: true, trusted: false })
+      expect(seedByteConfig(dir, homedir())).toEqual({ wrote: true, trusted: false, settings: true })
       expect(JSON.parse(readFileSync(join(dir, '.claude.json'), 'utf8')).projects ?? {}).toEqual({})
       writeFileSync(join(dir, '.claude.json'), '[1]')
-      expect(seedByteConfig(dir, '/tmp/work')).toEqual({ wrote: false, trusted: false })
+      expect(seedByteConfig(dir, '/tmp/work')).toEqual({ wrote: false, trusted: false, settings: true })
       expect(readFileSync(join(dir, '.claude.json'), 'utf8')).toBe('[1]')
     } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  // Guards: Claude reads the bypass-permissions acceptance only from settings.json, which also holds the operator's own settings
+  // (marketplaces, hooks); losing a key, its mode, or a hand-edited file that does not parse would cost the operator more than the screen.
+  test('seedByteConfig accepts the bypass screen in settings.json, keeping its other keys and mode, and leaves one that does not parse alone', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hydra-seed-'))
+    try {
+      const settings = join(dir, 'settings.json')
+      writeFileSync(settings, JSON.stringify({ hooks: { Stop: [] }, skipDangerousModePermissionPrompt: false }), { mode: 0o644 })
+      expect(seedByteConfig(dir, '/tmp/work').settings).toBe(true)
+      expect(JSON.parse(readFileSync(settings, 'utf8'))).toEqual({ hooks: { Stop: [] }, skipDangerousModePermissionPrompt: true })
+      expect(statSync(settings).mode & 0o777).toBe(0o644)
+      writeFileSync(settings, '')
+      expect(seedByteConfig(dir, '/tmp/work').settings).toBe(true)
+      writeFileSync(settings, '{ "hooks": ')
+      expect(seedByteConfig(dir, '/tmp/work').settings).toBe(false)
+      expect(readFileSync(settings, 'utf8')).toBe('{ "hooks": ')
+      // A settings.json kept as a link (dotfiles) stays a link; its target takes the key.
+      const target = join(dir, 'dotfile.json')
+      writeFileSync(target, JSON.stringify({ theme: 'dark' }))
+      rmSync(settings)
+      symlinkSync(target, settings)
+      expect(seedByteConfig(dir, '/tmp/work').settings).toBe(true)
+      expect(lstatSync(settings).isSymbolicLink()).toBe(true)
+      expect(JSON.parse(readFileSync(target, 'utf8'))).toEqual({ theme: 'dark', skipDangerousModePermissionPrompt: true })
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  // Guards: a fresh config dir knows only Claude's built-in plugin directory, so an install without the marketplace add first fails.
+  test('installBridgePlugin adds the marketplace before it installs the plugin, into the given config dir', () => {
+    const ran: string[] = []
+    const ok = installBridgePlugin('/cfg', (argv, env) => { ran.push(`${env.CLAUDE_CONFIG_DIR} ${argv.join(' ')}`); return true })
+    expect(ok).toBe(true)
+    expect(ran).toEqual([
+      '/cfg claude plugin marketplace add anthropics/claude-plugins-official',
+      '/cfg claude plugin install discord@claude-plugins-official',
+    ])
+    // A failed add (offline, or the marketplace already there on a Claude whose repeat add exits non-zero) still installs; the install decides.
+    ran.length = 0
+    expect(installBridgePlugin('/cfg', (argv, env) => { ran.push(argv[2]); return argv[2] !== 'marketplace' })).toBe(true)
+    expect(ran).toEqual(['marketplace', 'install'])
   })
 
   test('input closing at the sign-in question names the sign-in command for hydra\'s config dir', async () => {

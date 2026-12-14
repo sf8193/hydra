@@ -11,14 +11,16 @@ import { createInterface } from 'readline'
 import { Writable } from 'stream'
 import { formatIssues, loadHydraConfig } from '../config/load.js'
 import { loginStatusIO, statusEnv } from '../infra/claude-signin.js'
+import { BYPASS_ACCEPTED_SETTING } from '../infra/claude-trust.js'
 import { systemEnv } from '../infra/load-env.js'
+import { bridgeInstallHint } from '../infra/plugin-manifest.js'
 import { randomBotName } from '../shared/bot-names.js'
 import { codexRoot } from '../shared/constants.js'
 import { codexSpawnEnv } from '../shared/spawn-env.js'
 import { SESSION_NAMES } from '../shared/session-catalog.js'
 import { WELCOME_PENDING_FILE } from '../shared/welcome.js'
 import { resolveConfig, tmuxExists } from './helpers.js'
-import { seedByteConfig } from './init-claude.js'
+import { installBridgePlugin, seedByteConfig } from './init-claude.js'
 import { ensureEnginesSignedIn, type EngineState } from './init-engines.js'
 import { pairDiscordOperator, verifyDiscordToken, discordInviteUrl, type SocketFactory, type PairingSocket } from './init-discord.js'
 import type { FetchLike } from './init-http.js'
@@ -254,18 +256,9 @@ function defaultIO(platform: InitPlatform): InitIO {
     openUrl: url => {
       try { Bun.spawn([process.platform === 'darwin' ? 'open' : 'xdg-open', url], { stdout: 'ignore', stderr: 'ignore' }) } catch {}
     },
-    installPlugin: configDir => {
-      try {
-        const r = Bun.spawnSync(['claude', 'plugin', 'install', 'discord@claude-plugins-official'], {
-          stdout: 'inherit',
-          stderr: 'inherit',
-          env: { ...process.env, CLAUDE_CONFIG_DIR: configDir },
-        })
-        return r.exitCode === 0
-      } catch {
-        return false
-      }
-    },
+    installPlugin: configDir => installBridgePlugin(configDir, (argv, env) => {
+      try { return Bun.spawnSync([...argv], { stdout: 'inherit', stderr: 'inherit', env }).exitCode === 0 } catch { return false } // `claude` not on PATH
+    }),
     installWatchdog: (p, opts) => lifecycleInstall(p, opts),
     stateDir: cfg.stateDir,
     configDir: cfg.configDir,
@@ -479,6 +472,8 @@ export async function initPlatform(
   // After the files, so a failed write above never leaves a system file changed.
   const seeded = seedByteConfig(configDir, cwd)
   const claudeJson = join(configDir, '.claude.json')
+  if (seeded.settings) io.log(`  Set "${BYPASS_ACCEPTED_SETTING}": true in ${join(configDir, 'settings.json')}: hydra's sessions run with permissions bypassed, so Claude's warning screen for that is skipped for every Claude that uses this config dir.`)
+  else io.log(`  ! could not update ${join(configDir, 'settings.json')} (not valid JSON, not writable, or a broken link): add "${BYPASS_ACCEPTED_SETTING}": true to it, or every session stops at Claude's bypass-permissions screen`)
   if (!seeded.wrote) io.log(`  ! could not update ${claudeJson}: a fresh main may stop at a first-run screen`)
   else if (!seeded.trusted) io.log(`  Marked Claude's first run done in ${claudeJson}. Main will ask once to trust ${cwd} (a home folder is never pre-trusted): pick a narrower work directory to avoid it.`)
   else io.log(`  Marked Claude's first run done and ${cwd} trusted in ${claudeJson}.`)
@@ -491,7 +486,7 @@ export async function initPlatform(
   io.close()
 
   if (!io.installPlugin(configDir)) {
-    io.error('warning: bridge plugin install failed — run: claude plugin install discord@claude-plugins-official')
+    io.error(`warning: bridge plugin install failed — run: ${bridgeInstallHint(configDir)}`)
   }
 
   // Print before installWatchdog, because lifecyclePreflight exits non-zero on a fresh machine (e.g. Claude login/onboarding not done yet).

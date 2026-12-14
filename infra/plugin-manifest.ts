@@ -30,6 +30,17 @@ export const BRIDGE_MCP_SERVER_KEY = `plugin:${BRIDGE_PLUGIN}:${BRIDGE_SERVER_NA
 /** The plugin as `enabledPlugins` names it. */
 export const BRIDGE_PLUGIN_ID = `${BRIDGE_PLUGIN}@${BRIDGE_MARKETPLACE}`
 /**
+ * The commands that install the bridge plugin, in order. A fresh config dir knows only Claude's built-in plugin directory, so
+ * the marketplace is added first; only the install's result counts, since an add can fail where the marketplace is already there.
+ */
+export const BRIDGE_INSTALL_ARGV: readonly (readonly string[])[] = [
+  ['claude', 'plugin', 'marketplace', 'add', 'anthropics/claude-plugins-official'],
+  ['claude', 'plugin', 'install', BRIDGE_PLUGIN_ID],
+]
+/** The install commands for an operator to run by hand into `configDir`. */
+export const bridgeInstallHint = (configDir: string): string =>
+  BRIDGE_INSTALL_ARGV.map(argv => `CLAUDE_CONFIG_DIR='${configDir}' ${argv.join(' ')}`).join('; ')
+/**
  * Claude Code's built-in plugins that serve tools of their own, as an MCP server the session connects to.
  * A restricted or write-confined launch turns these off: its policy lists every server it may start, and the
  * launch check refuses any other (claude-verify.ts), so one left on stops every restricted session from starting.

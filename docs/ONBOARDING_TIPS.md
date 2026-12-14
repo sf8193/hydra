@@ -11,13 +11,13 @@
 
 For an interactive human setup on a fresh machine, run `bun install && bun cli/hydra.ts init <discord|slack>` (guided setup: writes `.env` and `hydra.toml`, installs the bridge plugin and watchdog, and runs preflight), then `hydra up <platform>`. For a scripted/agent bring-up, follow this exact order:
 
-1. **Deps + bridge plugin** — `bun install`; `claude plugin install discord@claude-plugins-official`.
+1. **Deps + bridge plugin** — `bun install`; `claude plugin marketplace add anthropics/claude-plugins-official`; `claude plugin install discord@claude-plugins-official` (a fresh config knows only the built-in plugin directory).
    - *Gotcha:* if `$CLAUDE_CONFIG_DIR/settings.json` is a **dangling symlink**, the install fails with an ENOENT on a `.tmp` file. Resolve the symlink target first.
 
 2. **State dir** — create `~/.claude/channels/<platform>/.env` (`DISCORD_BOT_TOKEN` or `SLACK_BOT_TOKEN` + `SLACK_APP_TOKEN`, `CHAT_PLATFORM`, `SPAWN_CWD`, plus optional `DEFAULT_SESSION_CHANNEL` if spawning from Discord DMs).
    - `SPAWN_CWD` **must be an existing directory** — a missing cwd fails every spawn silently.
 
-3. **Onboarding flags** — seed `$CLAUDE_CONFIG_DIR/.claude.json` with `hasCompletedOnboarding` + `bypassPermissionsModeAccepted`. `hydra preflight` checks both.
+3. **Onboarding flags** — seed `$CLAUDE_CONFIG_DIR/.claude.json` with `hasCompletedOnboarding`, and `$CLAUDE_CONFIG_DIR/settings.json` with `"skipDangerousModePermissionPrompt": true` (Claude ignores the old `.claude.json` flag `bypassPermissionsModeAccepted` in a config dir it has already run in). `hydra init` writes both; `hydra preflight <platform>` (the CLI, not `preflight.sh`) checks both.
 
 4. **Auth** — set `CLAUDE_CODE_OAUTH_TOKEN` or log in once via `tmux attach`. With the login, a fallback token keeps sessions running when it lapses ([claude-token.md](claude-token.md)). For detached environments that can't read the keychain, set `HYDRA_AUTH=keychain`.
 
