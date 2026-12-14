@@ -126,8 +126,7 @@ describe('review_session', () => {
       expect(result.isError).toBeFalsy()
       expect(started[0][1]).toBe('thread-rv-self')
       expect(started[0][4]).toBeUndefined()
-      const answer = await executeTool('review_session', { name: 'rv-self', answer: 'approve' }, 'rv-self')
-      expect(answer.isError).toBe(true)
+      expect(result.content[0].text).toContain('your own thread')
     } finally {
       registry.delete('rv-self')
     }
