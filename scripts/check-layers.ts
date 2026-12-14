@@ -1,6 +1,6 @@
 // Imports point down the tiers, never up. Every production .ts file has a tier; an import from a lower tier to a higher one is a violation (a cycle needs at least one).
 // The tiers are the target layout, so files that have not moved yet are placed by name below. Today's upward imports are listed in ALLOWED and the list only shrinks:
-// a new one fails, and so does an entry that no longer matches (delete it). Type-only imports are not counted. Tests, test-setup.ts and scripts/ are out of scope.
+// a new one fails, and so does an entry that no longer matches (delete it). Type-only imports are not counted. Tests, test-setup.ts, scripts/ and swarm/ (tooling) are out of scope.
 //   bun scripts/check-layers.ts            check
 //   bun scripts/check-layers.ts --list     print the violations in ALLOWED's format
 //
@@ -34,7 +34,7 @@ export function tierOf(path: string): number | undefined {
 export const ALLOWED: readonly string[] = [
 ]
 
-const skip = (p: string) => !p.endsWith('.ts') || p.endsWith('.d.ts') || p.endsWith('.test.ts') || /(^|\/)(__tests__|node_modules|docs|scripts|mods\.local|mod)\//.test(p) || p === 'test-setup.ts'
+const skip = (p: string) => !p.endsWith('.ts') || p.endsWith('.d.ts') || p.endsWith('.test.ts') || /(^|\/)(__tests__|node_modules|docs|scripts|swarm|mods\.local|mod)\//.test(p) || p === 'test-setup.ts'
 
 function resolveLocal(from: string, spec: string, files: Set<string>): string | undefined {
   if (!spec.startsWith('.')) return undefined

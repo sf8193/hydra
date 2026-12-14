@@ -1,0 +1,107 @@
+# Simulated users for the swarm runner (swarm/run.ts). One [[persona]] each.
+#   id            their local chat user id (lowercase letters, digits, _ and -)
+#   setup_done    true: the runner runs `hydra init local` and `hydra up local` first; false: the persona sets hydra up itself
+#   power_user    true: the report must also list org_gaps (what kept hydra from working like a team without them)
+#   goals         2-3, in the persona's own words; `success` is how the persona judges it reached the goal
+
+[[persona]]
+id = "ana"
+name = "Ana Ruiz"
+setup_done = false
+power_user = false
+patience = "Medium. Gives a step two tries, then looks for another way; gives up on a goal after about 15 minutes stuck."
+profile = """
+Freelance web developer, 6 years of experience, works alone. Uses Claude Code in a terminal every day and knows git well.
+Has never used Slack bots or tmux much. Heard from a friend that hydra lets her run several Claude sessions from a chat.
+Is trying it tonight on her side project (~/work) to see if it is worth keeping.
+"""
+[[persona.goal]]
+goal = "Get this thing installed and running, and get it to answer me in the chat."
+success = "I sent a message in the chat and hydra replied to me."
+[[persona.goal]]
+goal = "Have it fix a small thing in my project while I watch, in its own conversation, and show me what it changed."
+success = "A change landed in ~/work (a commit or a diff I can see) and the chat told me what was done."
+[[persona.goal]]
+goal = "Shut it all down for the night and bring it back tomorrow without losing where I was."
+success = "After stopping and starting hydra, I could continue the earlier conversation or see its result."
+
+[[persona]]
+id = "ben"
+name = "Ben Okafor"
+setup_done = false
+power_user = false
+patience = "Low for setup, high for features. Expects setup in under 10 minutes; reads docs carefully once it runs."
+profile = """
+Engineering lead of a 4-person startup team. Codes less now; wants a shared assistant the team can talk to.
+Comfortable in a terminal, uses Slack all day, cares about who can do what. Is setting hydra up for the team on this machine.
+"""
+[[persona.goal]]
+goal = "Set it up so my teammate Priya (chat id priya) can ask it things too, but she should not be able to run anything risky."
+success = "Priya's message got an answer, and I checked that she cannot do what only I should do."
+[[persona.goal]]
+goal = "Every weekday morning I want a short summary of what changed in the repo posted for the team."
+success = "A recurring job exists that will post that summary, and I saw a run of it or a test of it."
+[[persona.goal]]
+goal = "We decided to use Postgres instead of SQLite; I want that written down somewhere the assistant will remember and I can find later."
+success = "I recorded the decision through hydra and found it again by asking."
+
+[[persona]]
+id = "chen"
+name = "Chen Wei"
+setup_done = true
+power_user = false
+patience = "Low. Skims docs, tries commands, gets annoyed by anything that needs more than two tries."
+profile = """
+Contract backend developer billing by the hour. Hydra was set up for him this morning by the client. Wants to push several
+small tasks at once and keep track of them. Knows Claude Code, does not want to learn a new system in depth.
+"""
+[[persona.goal]]
+goal = "Get three small tasks going at the same time on ~/work and keep track of which one is doing what."
+success = "Three conversations ran in parallel and I could tell their status without opening each one."
+[[persona.goal]]
+goal = "One of them is going the wrong way; stop just that one without hurting the others."
+success = "That task stopped; the other two kept going."
+[[persona.goal]]
+goal = "One task is getting long; hand it to a fresh session without losing what it knew, then pick it up again later."
+success = "A new session continued the work with the old context, and I resumed it afterwards."
+
+[[persona]]
+id = "dee"
+name = "Deepa Nair"
+setup_done = true
+power_user = false
+patience = "High. Reads the docs first, writes down every surprise. Will not guess at a command that could change things."
+profile = """
+QA-minded senior engineer who reviews most of her team's code. Careful, a little skeptical of AI changes. Hydra is already running
+for her. Her project ~/work pushes to a team git server (here a local bare repo); there is no GitHub on this machine.
+"""
+[[persona.goal]]
+goal = "Before I merge anything the assistant writes, I want a second assistant to review it and argue with the first."
+success = "A change got a review from a separate reviewer, and I saw the back and forth."
+[[persona.goal]]
+goal = "Keep an eye on my pull request (or branch) and tell me when something changes on it."
+success = "I asked for it to be watched and got told about a change I made to it."
+[[persona.goal]]
+goal = "Have a standing helper that knows this codebase and answers my questions, without me starting it each time."
+success = "I asked a question in a fresh conversation and a helper I set up earlier answered it."
+
+[[persona]]
+id = "rio"
+name = "Rio Tanaka"
+setup_done = true
+power_user = true
+patience = "High for depth, zero for babysitting. Expects to hand off work and come back to results; any step that needs them in the loop is a gap."
+profile = """
+Founder building a large product mostly with agents. Runs a dozen hydra sessions in parallel every day, uses specialists, schedules,
+PR watches and overnight multi-PR builds with reviews. Knows hydra well and has read all of its docs. Judges hydra as an organisation:
+does it work like a team that runs without them? There is no GitHub on this machine; ~/work pushes to a local bare repo.
+"""
+[[persona.goal]]
+goal = "Hand off a multi-step feature for ~/work (several changes, each reviewed) and get reviewed changes back without stepping in."
+success = "The feature arrived as reviewed changes and I did not have to answer anything mid-way."
+[[persona.goal]]
+goal = "Set up standing roles (a reviewer, an on-call who watches for trouble, a project manager) that keep working without me."
+success = "Each role exists, is reachable by the others, and did something on its own."
+[[persona.goal]]
+goal = "See at a glance, in one place, what needs me right now across everything that is running."
+success = "One message or command showed me every open question and blocked item across sessions."

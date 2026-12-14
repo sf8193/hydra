@@ -85,10 +85,10 @@ export const RULES: Rule[] = [
     pattern: /\b(?:execFileSync|execSync|spawnSync)\s+tmux\b/g,
     // The daemon runs tmux synchronously only through tmuxSync (infra/tmux.ts): killed at its timeout, so a hung
     // server can't hold the loop. Session creation has its own owner, tmuxNewSession (infra/tmux-session.ts), which bounds
-    // itself. The CLI files and the recovery script are their own processes; test-setup kills the suite's server.
+    // itself. The CLI files, the recovery script and the swarm runner are their own processes; test-setup kills the suite's server.
     allowed: [
       'infra/tmux.ts', 'cli/helpers.ts', 'cli/peek.ts', 'cli/lifecycle.ts', 'cli/hydra.ts',
-      'scripts/check-codex-recovery.ts', 'test-setup.ts',
+      'scripts/check-codex-recovery.ts', 'test-setup.ts', 'swarm/sandbox.ts',
     ],
     tests: false, ts: true,
     why: 'run tmux through tmuxSync in infra/tmux.ts (bounded, SIGKILL), not a raw sync exec',
