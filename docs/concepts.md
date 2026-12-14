@@ -4,7 +4,7 @@ The words hydra uses, and how the pieces connect.
 
 ## Core abstractions
 
-Twenty-six names carry the design. Each answers one question.
+Twenty-seven names carry the design. Each answers one question.
 
 | Name | Question | Sentence |
 |---|---|---|
@@ -34,6 +34,7 @@ Twenty-six names carry the design. Each answers one question.
 | Operator quote | Did the operator write what this session passes on? | A session links an operator message in its own thread when it sends to another session. Hydra reads that message, checks an operator wrote it, and adds its exact words, the author's id and the time to the delivered message (`operator_quote`, `operator_id`, `operator_quote_at`). The recipient acts on those words as the operator's. The sender's own text carries no operator authority. Only a Claude, unrestricted recipient gets it, and not on a private send. |
 | Event | What did hydra decide? | One line the daemon appends to `<state dir>/events/<day>.jsonl` when a message is delivered (or a tag is stopped), or a conversation is bound, moved or let go, by someone or by hydra itself with a reason: ids, names and a bind's reason, never message text. Slack routing only for now. Read with `hydra events` (`--kind`, `--since`, `--conversation`, `--by`, `--to`, `--limit`); day files older than `[events] keep_days` days (default 30) are deleted. Its `kind` is `route`, `bind` or `unbind`; a route's `via` is `binding`, `rule`, `router`, `operator-dm`, or, for a tag or a DM with the bot nothing delivered, `none` (no step took it: its sender was refused, no place hears it, or it tags an app that cannot hear it), `guard`, `tag-cap` or `table-full`. |
 | Guard | May this sender's message go through? | The operator's command (`[guard]`) that judges a non-operator's Slack message after routing: deliver, redirect, hold or drop. |
+| Decision | What must the operator choose? | A question a session puts to the operator with the `decision` tool: 2 to 4 options, each a button's whole label; the session's guess at the operator's pick is green and named on the card (`[my pick: …]`). The operator's tap answers it, or the thread's session records a typed reply (`answer_decision`) by its message id, which hydra reads to check the operator sent it. The answer the operator gave last counts. It is open only while a session is in its thread; killing that session withdraws it. Logged in `<state dir>/decisions.jsonl` (`infra/decision-log.ts`), listed with `decisions`. Rule edits are not decisions: they are config proposals (`hydra config propose --file`). |
 
 A schedule is the one name for a clock that sends a message to a specialist; `job` is its old name. An audience is not a key: it is derived from who `reachable_by` lets reach a specialist, and the places its `[[rules]]` send to it.
 
@@ -56,10 +57,11 @@ flowchart LR
   TG --> SP["<b>Specialist</b><br/>a named session,<br/>refilled when it ends"]
   SP -.-> RS["<b>Restricted specialist</b><br/>knows only what its<br/>audience can already see"]
   SP -.-> WC["<b>Write-confined specialist</b><br/>the operator's account,<br/>writes only in its workdir"]
+  SP -. "asks" .-> DC["<b>Decision</b><br/>a choice put to<br/>the operator"]
   classDef core fill:#ecfdf5,stroke:#10b981,color:#1f2937
   classDef step fill:#eef2ff,stroke:#6366f1,color:#1f2937
   classDef gate fill:#fff7ed,stroke:#f97316,color:#1f2937
-  class TG,SP,RS,WC,MN core
+  class TG,SP,RS,WC,MN,DC core
   class GW,AP,CN,IN,PE,PL,TR,CV,EV step
   class RU gate
 ```

@@ -123,6 +123,7 @@ export class SlackGateway implements ChatGateway {
   readonly postsReactions = gatewayProfile('slack').postsReactions // a bot's reaction pushes a notification; reactions people post are heard regardless
   readonly healthCheckUrl = 'https://slack.com/api/api.test'
   readonly maxMessageLength = 4000 // what hydra cuts a message at; a button message's blocks are split at 3000 (slack-buttons.ts)
+  readonly maxButtonLabel = 75 // a button's plain_text limit
   readonly maxAttachments = 10 // what the daemon has always capped a message at
   private app: App | null = null
   private _botId: string | null = null

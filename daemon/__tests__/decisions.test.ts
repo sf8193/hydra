@@ -64,11 +64,20 @@ test('the asked line is written only after the card posts, and carries the card\
   ;(gateway as any).isThreadId = () => true
   ;(gateway as any).send = async () => { throw new Error('down') }
   await expect(askDecision('s1', { question: 'Q?', options: ['x', 'y'], pick: 'a' }, dir)).rejects.toThrow('nothing is open')
+  // Regression: an option longer than a button's label was cut on its button, so the operator tapped text they could not read whole.
+  await expect(askDecision('s1', { question: 'Q?', options: ['x', 'y'.repeat(gateway.maxButtonLabel + 1)], pick: 'a' }, dir)).rejects.toThrow('(b) is')
+  // A card must keep room for its outcome line: one that would leave none is refused before it is posted.
+  await expect(askDecision('s1', { question: 'Q'.repeat(gateway.maxMessageLength - 250), options: ['x', 'y'], pick: 'a' }, dir)).rejects.toThrow('one card holds')
   expect(() => readFileSync(join(dir, DECISIONS_LOG), 'utf8')).toThrow()
-  ;(gateway as any).send = async (c: string) => ({ id: 'card-1', channelId: c })
-  await askDecision('s1', { question: 'Q?', options: ['x', 'y'], pick: 'b', rule: 'keep it simple' }, dir)
+  let buttons: Array<{ label: string; style: string }> = []
+  let card = ''
+  ;(gateway as any).send = async (c: string, t: string, o: { buttons: typeof buttons }) => { card = t; buttons = o.buttons; return { id: 'card-1', channelId: c } }
+  const full = 'y'.repeat(gateway.maxButtonLabel)
+  await askDecision('s1', { question: 'Q?', options: ['x', full], pick: 'b', rule: 'keep it simple' }, dir)
+  expect(buttons.map(b => [b.label, b.style])).toEqual([['x', 'secondary'], [full, 'success']])
+  expect(card.split('\n').at(-1)).toBe(`[my pick: ${full}]`)
   const line = JSON.parse(readFileSync(join(dir, DECISIONS_LOG), 'utf8'))
-  expect(line).toMatchObject({ event: 'asked', messageId: 'card-1', thread: 't1', pick: 'b', rule: 'keep it simple' })
+  expect(line).toMatchObject({ event: 'asked', messageId: 'card-1', thread: 't1', pick: 'b', rule: 'keep it simple', options: ['x', full] })
 })
 
 // Regression: a click that wrote no closed line answered twice; an answer appended after a line a crash cut short was lost with it.
@@ -88,7 +97,7 @@ test('two clicks record one answer and refuse the second, after a cut-short line
   const lines = readFileSync(join(dir, DECISIONS_LOG), 'utf8').split('\n').filter(l => l.includes('"closed"'))
   expect(lines.length).toBe(1)
   expect(JSON.parse(lines[0])).toMatchObject({ how: 'tap', choice: 'b', by: '100', evidence: { clickerId: '100', text: 'outcomes first' } })
-  expect(seen).toEqual(['clear:card\n✅ <@100> picked (b)', 'respond:This decision is already answered. To change it, say so in the thread.'])
+  expect(seen).toEqual(['clear:card\n✅ You picked outcomes first (my pick was decisions first)', 'respond:This decision is already answered. To change it, say so in the thread.'])
 })
 
 // Regression: formatting grew a card into two messages, and the first, with no buttons, was recorded as the card.
@@ -126,7 +135,10 @@ test('a typed answer is recorded only from the operator\'s own message in the th
   await expect(answer('guest')).rejects.toThrow("not the operator's")
   await expect(answer('nope')).rejects.toThrow('no message')
   await expect(answer('first', 'e')).rejects.toThrow('choice is one of')
+  const edits: string[] = []
+  ;(gateway as any).edit = async (_c: string, id: string, text: string, opts: { clearButtons?: boolean }) => { edits.push(`${id}:${opts?.clearButtons}:${text.split('\n').at(-1)}`); return id }
   expect(await answer('first')).toContain('recorded')
+  expect(edits).toEqual(['m1:true:✅ Answered in the thread: outcomes first'])
   expect(await answer('second', 'none')).toContain('changed')
   await expect(answer('first')).rejects.toThrow('already has an answer')
   const c = closedLine(readFileSync(join(dir, DECISIONS_LOG), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)), asked.id)
