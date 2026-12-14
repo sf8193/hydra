@@ -732,6 +732,10 @@ export async function lifecycleInstall(platform: string, opts?: InstallOpts): Pr
   // Ensure state dir exists
   if (!existsSync(cfg.stateDir)) mkdirSync(cfg.stateDir, { recursive: true })
 
+  // Before the old job unloads, so a hung or interrupted plugin install leaves the running watchdog in place,
+  // and before the new one loads, so its first tick never finds the plugin missing.
+  ensureBridgePlugin(cfg.configDir, line => console.log(line))
+
   // Unload existing if present
   if (existsSync(dest)) {
     try { execSync(`launchctl unload ${shq(dest)} 2>/dev/null`, { stdio: 'pipe' }) } catch {}
@@ -767,9 +771,6 @@ export async function lifecycleInstall(platform: string, opts?: InstallOpts): Pr
     }
     console.log()
   }
-
-  // Before the job loads, so its first tick never finds the plugin missing.
-  ensureBridgePlugin(cfg.configDir, line => console.log(line))
 
   // Generate and write plist
   const content = buildPlist(platform, {

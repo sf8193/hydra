@@ -40,8 +40,9 @@ function presetToken(cfg: Pick<HydraConfig, 'platform'>): { value: string } | { 
 export type MainSignInVerdict = 'signed-in' | 'not-signed-in' | 'unknown'
 
 /**
- * Preflight's verdict on what main's launch (byteAuthExport) will do: signed in when it is handed a token (the fallback, or a preset
- * one) or its config dir's login holds. HYDRA_AUTH=keychain copies the keychain's login into the config dir first.
+ * Preflight's verdict on what main's launch (startByte, which takes its token step from byteAuthExport) will do: signed in when it
+ * is handed a token (the fallback, or a preset one) or its config dir's login holds. With HYDRA_AUTH=keychain, startByte first copies
+ * the keychain's login into the config dir; this checks only that the keychain entry exists, not that it parses.
  */
 export function mainSignInVerdict(cfg: Pick<HydraConfig, 'platform' | 'configDir' | 'byteAuth'>, signIn: ClaudeSignIn | null, readStatus = loginStatusIO.readSync): MainSignInVerdict {
   // With a fallback set, the choice already read the status: a login with an end time holds; with none, the status was unreadable.

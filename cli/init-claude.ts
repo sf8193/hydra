@@ -19,7 +19,8 @@ export function seedByteConfig(configDir: string, workDir: string): { wrote: boo
 }
 
 /**
- * Adds `patch` to the JSON object at `path`, keeping its other keys and its mode; a symlink is written through to its target.
+ * Adds `patch` to the JSON object at `path`, keeping its other keys and its mode; a symlink is written through to its target
+ * (here only: preApproveClaudeTrust's later write of `.claude.json` replaces a link with a regular file).
  * Returns false, and leaves the file alone, when it is not a JSON object or cannot be written.
  */
 function mergeJsonObject(path: string, patch: Record<string, unknown>): boolean {

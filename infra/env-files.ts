@@ -26,7 +26,7 @@ export function sourceFallbackToken(hydraDir: string, stateDir: string): void {
     if (process.env[FALLBACK_TOKEN_VAR]?.trim()) return
     let body = ''
     try { body = readFileSync(path, 'utf8') } catch { continue } // sourceEnvFiles says an unreadable file
-    const value = body.split('\n').map(parseEnvLine).find(kv => kv?.[0] === FALLBACK_TOKEN_VAR)?.[1].trim()
+    const value = body.split('\n').map(parseEnvLine).filter(kv => kv?.[0] === FALLBACK_TOKEN_VAR).map(kv => kv![1].trim()).find(Boolean)
     if (value) process.env[FALLBACK_TOKEN_VAR] = value
   }
 }
