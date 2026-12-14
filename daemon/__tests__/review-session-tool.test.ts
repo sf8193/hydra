@@ -140,6 +140,18 @@ describe('review_session', () => {
     expect(selfReviewNote('t', undefined)).not.toContain('check')
   })
 
+  // Guards: the self case is for review only; a session killing itself would destroy or end its own thread.
+  test('a session may not kill itself', async () => {
+    session('rv-self-k', 'rv-self-k')
+    try {
+      const result = await executeTool('kill_session', { session_id: 'rv-self-k' }, 'rv-self-k')
+      expect(result.isError).toBe(true)
+      expect(result.content[0].text).toContain('you can only kill sessions you spawned')
+    } finally {
+      registry.delete('rv-self-k')
+    }
+  })
+
   // Guards: a protocol participant (a review's critic) cannot start a review of itself.
   test('a protocol participant may not review itself', async () => {
     session('rv-self-p', 'rv-self-p')
