@@ -262,15 +262,15 @@ needs = ["internet"]                  # a bare precondition name (only `internet
 alert_after = "2d"                    # daemon runner only: how long a failure run lasts before it is alerted (default 1d)
 
 # Paused: still loaded and validated, shown as `paused` in `hydra schedules list`, and never fired (either runner). Remove the key to resume.
-[schedules.weekly-digest]
-cron = "0 9 * * MON"
+[schedules.daily-digest]
+cron = "30 7 * * *"
 target = "main"
-message = "Weekly digest."
+message = "Load the hydra:digest skill and post the daily digest."
 paused = true
 # A fresh session each run, no specialist; it ends on `[done]` (say so in the message) or after `idle` (docs/schedules.md).
 [schedules.weekly-signup]
 cron = "0 10 * * MON"
-message = "Sign Sam up for a massage slot. Post [done] when finished."
+message = "Sign the operator up for a massage slot. Post [done] when finished."
 spawn = { idle = "5m" }   # model = "sonnet" is optional
 
 # A schedule for another region: `timezone` makes `cron` that zone's wall-clock time, so it stays put when either side's clocks change.

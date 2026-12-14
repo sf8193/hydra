@@ -31,7 +31,7 @@ import { fileRefusal } from '../config/write-confinement.js'
 import { bindConversation, unbindConversation, formatConversationsFor, replyInConversation, editInConversation, deleteInConversation, fetchInConversation, ownConversationRefusal, type OwnUse } from '../connectors/slack/runtime.js'
 import { reactOrUnreact } from './react-message.js'
 import { parseArchiveUrl, conversationId, TOP_LEVEL } from '../shared/slack-conversation.js'
-import { refreshSessionVisual, emojiOfName, sessionUrl } from '../sessions/anchor-state.js'
+import { refreshSessionVisual, emojiOf, emojiOfName, sessionUrl } from '../sessions/anchor-state.js'
 import { refreshDashboard } from './dashboard.js'
 import { extractArtifactLinks, mergeArtifacts, sanitizeArtifacts, cachePrTitle } from '../infra/artifacts.js'
 import { SEND_TYPES, type SendType } from '../shared/tool-definitions.js'
@@ -578,6 +578,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           const desc = s.description ?? fallbackDescription(s.topic)
           return {
             name: s.tmuxName,
+            emoji: emojiOf(s),
             description: desc,
             thread_id: s.threadId,
             url: sessionUrl(s),
