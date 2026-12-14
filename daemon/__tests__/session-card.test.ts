@@ -1,7 +1,7 @@
 // The "where we at" card: a reply's `status` is kept on the session's record and never posted; the card reads its age and hydra's own facts.
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { executeTool } from '../../app/bridge-dispatch.js'
-import { formatCard } from '../../app/card.js'
+import { formatCard, linkPrs } from '../../app/card.js'
 import { gateway } from '../../infra/config.js'
 import { registry } from '../../sessions/registry.js'
 import { setHydra } from './test-hydra.js'
@@ -51,4 +51,12 @@ test('formatCard: the session\'s words with their age, then the live state and P
   expect(formatCard({ doing: 'tests', next: 'PR', needsYou: ['review'], at: 0 }, { state: 'working', watches }, now)).toBe(
     'Doing: tests\nNext: PR\nNeeds you: review\n_updated 10m ago_\nState: ◑ Working\nPR watches: [#42](https://github.com/o/r/pull/42)')
   expect(formatCard(undefined, { state: 'idle', watches: [] }, now)).toBe('_no status from the session yet_\nState: ○ Parked')
+})
+
+// Guards: a PR named in a card linking to the wrong PR, or to a guessed repo.
+test('linkPrs links only PRs the session owns, in every way a card names them', () => {
+  const known = ['https://github.com/angellist/treasury/pull/10064', 'https://github.com/angellist/venture/pull/41095']
+  expect(linkPrs('PR #10064 is open; venture#41095 green; angellist/treasury#10064 too', known)).toBe(
+    'PR <https://github.com/angellist/treasury/pull/10064|#10064> is open; <https://github.com/angellist/venture/pull/41095|venture#41095> green; <https://github.com/angellist/treasury/pull/10064|angellist/treasury#10064> too')
+  expect(linkPrs('fibs#43 and #7 and treasury#41095', known)).toBe('fibs#43 and #7 and treasury#41095')
 })

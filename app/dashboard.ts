@@ -18,7 +18,7 @@ import type { BlockingState } from '../engines/engine-adapter.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { daemonPastOrphanGrace, occupied } from '../sessions/occupancy.js'
 import { timed } from '../shared/loop-watch.js'
-import { cardAge, NO_UPDATE, parseCard, type Card } from './card.js'
+import { cardAge, linkPrs, NO_UPDATE, parseCard, type Card } from './card.js'
 
 const DEBOUNCE_MS = 2000
 const PERIODIC_REFRESH_MS = 5 * 60 * 1000
@@ -148,18 +148,21 @@ function buildSessionText(s: SessionRow): string {
   const parent = s.parent ? ` ← ${s.parent.url ? `<${s.parent.url}|${s.parent.name}>` : s.parent.name}` : ''
   // The card replaces the deliverable links under the button; the description stays.
   // What needs the operator is the call to action: full size, above the button. The rest of the card sits small below it.
-  const text = [`${s.emoji} *${link}*${parent} — ${escapeMrkdwn(s.desc)} · _${s.age}_`, ...(s.card?.needsYou ?? []).map(n => `🙋 *${escapeMrkdwn(clip(n))}*`)].join('\n')
+  const text = [`${s.emoji} *${link}*${parent} — ${escapeMrkdwn(s.desc)} · _${s.age}_`, ...(s.card?.needsYou ?? []).map(n => `🙋 *${linkPrs(escapeMrkdwn(clip(n)), knownPrs(s))}*`)].join('\n')
   return text.length > SECTION_TEXT_MAX ? text.slice(0, SECTION_TEXT_MAX - 1) + '…' : text
 }
 
 /** A card as the lines under a row's button, styled like the deliverable links it replaces. */
-function cardContextLines(c: Card, now: number): string[] {
+function cardContextLines(c: Card, now: number, prs: string[]): string[] {
   return [
-    `• ▶️ *Doing:* ${escapeMrkdwn(clip(c.doing))}`,
-    `• ⏭️ *Next:* ${escapeMrkdwn(clip(c.next))}`,
+    `• ▶️ *Doing:* ${linkPrs(escapeMrkdwn(clip(c.doing)), prs)}`,
+    `• ⏭️ *Next:* ${linkPrs(escapeMrkdwn(clip(c.next)), prs)}`,
     `_updated ${cardAge(c, now)}_`,
   ]
 }
+
+/** PR URLs this session is known to own: its watches, then its deliverables. */
+const knownPrs = (s: SessionRow): string[] => [...s.watches.map(w => w.prUrl), ...s.artifacts, ...s.contextLinks]
 
 const CARD_LINE_MAX = 140   // Home tab only; `where` shows the whole field
 const clip = (t: string) => t.length > CARD_LINE_MAX ? t.slice(0, CARD_LINE_MAX - 1) + '…' : t
@@ -199,7 +202,7 @@ function buildHomeBlocks(sessions: SessionRow[], recent: RecentRow[] = []): Home
       })
       // A card replaces the deliverable links: only its age and the PR watches stay beneath it.
       const contextLines = s.card
-        ? [...cardContextLines(s.card, s.now), ...assembleContextLines({ watches: s.watches, artifacts: [], contextLinks: [] })]
+        ? [...cardContextLines(s.card, s.now, knownPrs(s)), ...assembleContextLines({ watches: s.watches, artifacts: [], contextLinks: [] })]
         : assembleContextLines({ watches: s.watches, artifacts: s.artifacts, contextLinks: s.contextLinks })
       if (contextLines.length > 0) {
         blocks.push({

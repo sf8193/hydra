@@ -48,3 +48,16 @@ export function formatCard(card: Card | undefined, facts: { state: HomeStatus; w
     ...(facts.watches.length ? [`PR watches: ${facts.watches.map(w => `[#${w.prNumber}](${w.prUrl})`).join(', ')}`] : []),
   ].join('\n')
 }
+
+const PR_URL = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/
+/**
+ * Slack links for the PRs a card's text names (`owner/repo#12`, `repo#12`, `PR #12`, `#12`), resolved against PR URLs the session
+ * is known to own (its watches and deliverables). A name it can't resolve to one of them is left as text, never guessed.
+ */
+export function linkPrs(text: string, knownUrls: readonly string[]): string {
+  const known = knownUrls.flatMap(u => { const m = PR_URL.exec(u); return m ? [{ owner: m[1], repo: m[2], n: m[3], url: m[0] }] : [] })
+  return text.replace(/(?:\b([\w.-]+)\/)?(?:\b([\w.-]+))?#(\d+)\b/g, (whole, owner: string | undefined, repo: string | undefined, n: string) => {
+    const hits = known.filter(k => k.n === n && (!repo || k.repo === repo) && (!owner || k.owner === owner))
+    return hits.length === 1 ? `<${hits[0].url}|${whole}>` : whole
+  })
+}
