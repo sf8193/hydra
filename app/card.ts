@@ -13,7 +13,7 @@ const MAX_NEEDS = 5
 export const firstChars = (t: string, n: number): string => Array.from(t).slice(0, n).join('')
 
 // One line each, so the session's words cannot fake hydra's own lines (State:, PR watches:) beneath them.
-const clean = (v: unknown): string | undefined => typeof v === 'string' ? firstChars(v.replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, ' ').trim(), MAX_FIELD) : undefined
+const clean = (v: unknown): string | undefined => typeof v === 'string' ? firstChars(v.replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, ' ').trim(), MAX_FIELD).trimEnd() : undefined
 
 /** The card a reply's `status` carries, stamped `at`. The schema asks for this shape; the model may still send another, so it is checked here. */
 export function parseCard(status: ReplyStatus | null | undefined, at: number): CardResult {
