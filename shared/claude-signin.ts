@@ -7,7 +7,8 @@
 export const FALLBACK_TOKEN_VAR = 'HYDRA_FALLBACK_OAUTH_TOKEN'
 
 /** What `claude auth status --json` says of the login, read with no token in its environment. */
-export type ClaudeLoginStatus = { loggedIn: boolean; authMethod: string | null; loginExpiresAt: string | null }
+/** `subscriptionType` is the plan (`pro`, `max`, `team`, `enterprise`); null for an API-key login. */
+export type ClaudeLoginStatus = { loggedIn: boolean; authMethod: string | null; loginExpiresAt: string | null; subscriptionType?: string | null }
 
 /** The status from `claude auth status --json`'s output; null when it is not that shape. */
 export function parseLoginStatus(text: string): ClaudeLoginStatus | null {
@@ -19,6 +20,7 @@ export function parseLoginStatus(text: string): ClaudeLoginStatus | null {
     loggedIn: r.loggedIn as boolean,
     authMethod: typeof r.authMethod === 'string' ? r.authMethod : null,
     loginExpiresAt: typeof r.loginExpiresAt === 'string' ? r.loginExpiresAt : null,
+    subscriptionType: typeof r.subscriptionType === 'string' ? r.subscriptionType : null,
   }
 }
 

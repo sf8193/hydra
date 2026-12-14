@@ -241,6 +241,7 @@ describe('initPlatform end-to-end flow', () => {
       daemonRunning: () => false,
       sudoWrite: () => { throw new Error('unexpected sudo') },
       claudeSignedIn: () => true,
+      claudePlan: () => null,
       claudeLogin: () => { throw new Error('unexpected sign-in') },
       codexState: () => 'missing',
       ghState: () => 'missing',
@@ -677,6 +678,25 @@ describe('initPlatform end-to-end flow', () => {
       writeFileSync(path + '.x', 'not json')
       await ensureChannelsEnabled(bad.io)
       await ensureChannelsEnabled(makeIO(home, 'slack', []).io)
+      expect(writes).toEqual([])
+    })
+  })
+
+  test('ensureChannelsEnabled skips Pro and Max, names the org toggle on Team and Enterprise, and asks as before when the plan is unknown', async () => {
+    await withTempHome(async home => {
+      const path = join(home, 'managed-settings.json')
+      const writes: string[] = []
+      const run = async (plan: string | null) => {
+        const t = makeIO(home, 'slack', ['n'], { managedSettingsPath: path, sudoWrite: p => { writes.push(p); return true } })
+        await ensureChannelsEnabled(t.io, plan)
+        return { asked: t.askCalls.length, logs: t.logs.join('\n') }
+      }
+      expect(await run('max')).toEqual({ asked: 0, logs: '' })
+      expect(await run('pro')).toEqual({ asked: 0, logs: '' })
+      const ent = await run('enterprise')
+      expect(ent.asked).toBe(1)
+      expect(ent.logs).toContain('Organization settings > Claude Code > Channels')
+      expect((await run(null)).asked).toBe(1)
       expect(writes).toEqual([])
     })
   })

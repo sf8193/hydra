@@ -32,9 +32,14 @@ export type InitPlatform = 'discord' | 'slack'
  * Claude's channels feature is blocked on Team/Enterprise plans unless managed settings opt in, and blocked inbound is dropped without
  * an error, so the bot looks dead. Set it for the user, after asking, keeping whatever else the file holds.
  */
-export async function ensureChannelsEnabled(io: InitIO): Promise<void> {
+/** Claude's docs: only Team and Enterprise need `channelsEnabled`; Pro, Max and Ultra opt in per session with `--channels`. */
+const PLANS_NEEDING_CHANNELS_FLAG = new Set(['team', 'enterprise'])
+
+/** `plan` is the signed-in plan; null when unknown (an API-key login), which asks as before. */
+export async function ensureChannelsEnabled(io: InitIO, plan: string | null = null): Promise<void> {
   const path = io.managedSettingsPath
   if (!path) return
+  if (plan !== null && !PLANS_NEEDING_CHANNELS_FLAG.has(plan)) return
   let current: Record<string, unknown> = {}
   if (existsSync(path)) {
     try {
@@ -47,7 +52,8 @@ export async function ensureChannelsEnabled(io: InitIO): Promise<void> {
     }
   }
   if (channelsEnabled(current)) return
-  const answer = await io.ask(`Turn on Claude channels in ${path}? Team/Enterprise plans silently ignore the bot without it. Uses sudo. [Y/n]: `)
+  if (plan !== null) io.log(`  Your ${plan} plan ignores the bot unless Channels is on. An org Owner can enable it for everyone (Organization settings > Claude Code > Channels), or you can set it on this Mac.`)
+  const answer = await io.ask(`Turn on Claude channels in ${path} on this Mac? Team/Enterprise plans silently ignore the bot without it. Uses sudo. [Y/n]: `)
   if (/^n/i.test(answer.trim())) {
     io.log(`  skipped: add "channelsEnabled": true to ${path}`)
     return
@@ -147,6 +153,8 @@ export type InitIO = {
   /** Whether `claude` is signed in under this config dir, and a sign-in on the terminal (`claude auth login`: opens the browser). */
   claudeSignedIn: (configDir: string) => boolean
   claudeLogin: (configDir: string) => boolean
+  /** The signed-in plan for this config dir (`pro`, `max`, `team`, `enterprise`), or null when unknown. */
+  claudePlan: (configDir: string) => string | null
   /** Codex: `codex login status` says signed in (exit 0), signed out, or the binary is missing. */
   codexState: () => EngineState
   codexLogin: () => boolean
@@ -278,6 +286,7 @@ function defaultIO(platform: InitPlatform): InitIO {
       return sudo(['mkdir', '-p', dirname(path)]) && sudo(['tee', path], content)
     }),
     claudeSignedIn: dir => loginStatusIO.readSync(dir)?.loggedIn === true,
+    claudePlan: dir => loginStatusIO.readSync(dir)?.subscriptionType ?? null,
     claudeLogin: dir => onTerminal(() => {
       try { return Bun.spawnSync(['claude', 'auth', 'login'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', env: statusEnv(dir) }).exitCode === 0 } catch { return false } // `claude` not on PATH
     }),
@@ -482,7 +491,7 @@ export async function initPlatform(
   if (!seeded.wrote) io.log(`  ! could not update ${claudeJson}: a fresh main may stop at a first-run screen`)
   else if (!seeded.trusted) io.log(`  Marked Claude's first run done in ${claudeJson}. Main will ask once to trust ${cwd} (a home folder is never pre-trusted): pick a narrower work directory to avoid it.`)
   else io.log(`  Marked Claude's first run done and ${cwd} trusted in ${claudeJson}.`)
-  try { await ensureChannelsEnabled(io); await ensureClaudeSignedIn(io, configDir); await ensureEnginesSignedIn(declineWhenPiped(io)) } catch (err) {
+  try { await ensureClaudeSignedIn(io, configDir); await ensureChannelsEnabled(io, io.claudePlan(configDir)); await ensureEnginesSignedIn(declineWhenPiped(io)) } catch (err) {
     if (!(err instanceof InputClosedError)) throw err
     io.close()
     io.error(`input closed at a setup question; ${envPath} and ${tomlPath} are written. Add "channelsEnabled": true to Claude's managed settings and run \`${signInCommand(configDir)}\` (and \`codex login\` or \`gh auth login\` if you use them) yourself if you skipped them, then run \`hydra install ${platform}\` to finish.`)

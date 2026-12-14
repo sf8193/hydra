@@ -39,9 +39,9 @@ describe('decideSignIn', () => {
 })
 
 test('parseLoginStatus reads the fields it needs and nothing else; anything else is null', () => {
-  // The shape `claude auth status --json` prints (2.1.346), fields other than these three left out of the result.
-  const out = JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', loginExpiresAt: '2027-01-02T07:25:26.914Z', email: 'x@example.com', orgId: 'o' })
-  expect(parseLoginStatus(out)).toEqual({ loggedIn: true, authMethod: 'claude.ai', loginExpiresAt: '2027-01-02T07:25:26.914Z' })
+  // The shape `claude auth status --json` prints (2.1.346), fields other than these four left out of the result.
+  const out = JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', loginExpiresAt: '2027-01-02T07:25:26.914Z', subscriptionType: 'enterprise', email: 'x@example.com', orgId: 'o' })
+  expect(parseLoginStatus(out)).toEqual({ loggedIn: true, authMethod: 'claude.ai', loginExpiresAt: '2027-01-02T07:25:26.914Z', subscriptionType: 'enterprise' })
   expect(parseLoginStatus('not json')).toBeNull()
   expect(parseLoginStatus('{"authMethod":"none"}')).toBeNull()
 })
