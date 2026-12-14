@@ -150,6 +150,8 @@ export type InitIO = {
   /** Codex: `codex login status` says signed in (exit 0), signed out, or the binary is missing. */
   codexState: () => EngineState
   codexLogin: () => boolean
+  ghState: () => EngineState
+  ghLogin: () => boolean
   agyInstalled: () => boolean
   signal?: AbortSignal
 }
@@ -284,6 +286,12 @@ function defaultIO(platform: InitPlatform): InitIO {
     },
     codexLogin: () => onTerminal(() => {
       try { return Bun.spawnSync(['codex', 'login'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', env: codexSpawnEnv(codexHome()) }).exitCode === 0 } catch { return false }
+    }),
+    ghState: () => {
+      try { return Bun.spawnSync(['gh', 'auth', 'status'], { stdout: 'ignore', stderr: 'ignore' }).exitCode === 0 ? 'signed-in' : 'signed-out' } catch { return 'missing' }
+    },
+    ghLogin: () => onTerminal(() => {
+      try { return Bun.spawnSync(['gh', 'auth', 'login'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }).exitCode === 0 } catch { return false }
     }),
     agyInstalled: () => Bun.which('agy') !== null,
     signal: ac.signal,
@@ -477,7 +485,7 @@ export async function initPlatform(
   try { await ensureChannelsEnabled(io); await ensureClaudeSignedIn(io, configDir); await ensureEnginesSignedIn(declineWhenPiped(io)) } catch (err) {
     if (!(err instanceof InputClosedError)) throw err
     io.close()
-    io.error(`input closed at a setup question; ${envPath} and ${tomlPath} are written. Add "channelsEnabled": true to Claude's managed settings and run \`${signInCommand(configDir)}\` (and \`codex login\` if you use Codex) yourself if you skipped them, then run \`hydra install ${platform}\` to finish.`)
+    io.error(`input closed at a setup question; ${envPath} and ${tomlPath} are written. Add "channelsEnabled": true to Claude's managed settings and run \`${signInCommand(configDir)}\` (and \`codex login\` or \`gh auth login\` if you use them) yourself if you skipped them, then run \`hydra install ${platform}\` to finish.`)
     return 1
   }
   io.close()

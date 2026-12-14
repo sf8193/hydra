@@ -12,7 +12,7 @@ function run(over: Partial<EngineIO> & { files?: string[] }) {
   const logs: string[] = []; const asked: string[] = []; const logins: number[] = []
   const io: EngineIO = {
     log: l => logs.push(l), ask: async p => { asked.push(p); return '' }, home, stateDir,
-    codexState: () => 'missing' as EngineState, codexLogin: () => { logins.push(1); return true }, agyInstalled: () => false, ...over,
+    codexState: () => 'missing' as EngineState, codexLogin: () => { logins.push(1); return true }, ghState: () => 'missing' as EngineState, ghLogin: () => { logins.push(2); return true }, agyInstalled: () => false, ...over,
   }
   return ensureEnginesSignedIn(io).then(() => { rmSync(home, { recursive: true, force: true }); return { logs: logs.join('\n'), asked, logins } })
 }
@@ -35,6 +35,13 @@ describe('ensureEnginesSignedIn', () => {
   test('a Gemini key file counts as an agy login, and a failed codex login names the command', async () => {
     expect((await run({ agyInstalled: () => true, files: ['state/agy-api-key'] })).logs).toBe('  ✓ agy login found')
     expect((await run({ codexState: () => 'signed-out', codexLogin: () => false })).logs).toContain('sign-in did not finish: run `codex login`')
+  })
+
+  test('gh: a login is reused, a signed-out gh asks once and logs in, and a missing gh is silent', async () => {
+    expect((await run({ ghState: () => 'signed-in' })).logs).toBe('  ✓ GitHub (gh) is signed in')
+    const r = await run({ ghState: () => 'signed-out' })
+    expect(r.asked).toHaveLength(1); expect(r.logins).toEqual([2])
+    expect((await run({ ghState: () => 'signed-out', ask: async () => 'n' })).logs).toContain('run `gh auth login`')
   })
 
   test('an installed agy with no login is named, not run', async () => {

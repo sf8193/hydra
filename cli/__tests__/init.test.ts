@@ -243,6 +243,8 @@ describe('initPlatform end-to-end flow', () => {
       claudeSignedIn: () => true,
       claudeLogin: () => { throw new Error('unexpected sign-in') },
       codexState: () => 'missing',
+      ghState: () => 'missing',
+      ghLogin: () => { throw new Error('unexpected gh sign-in') },
       codexLogin: () => { throw new Error('unexpected codex sign-in') },
       agyInstalled: () => false,
       ...overrides,
