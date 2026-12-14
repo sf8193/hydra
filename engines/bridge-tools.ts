@@ -22,11 +22,11 @@ export function defaultToolDescription(name: string): string {
   return tool.description
 }
 
-/** `reply` without one argument: a restricted session's has no `files` (attachments are never posted for it); main's has no `status` (main has no card). */
-function replyWithout(tool: SessionTool, arg: 'files' | 'status'): SessionTool {
+/** `reply` without one argument: a restricted session's has no `files` (attachments are never posted for it); main's has no `progress` (nothing stores main's). */
+function replyWithout(tool: SessionTool, arg: 'files' | 'progress'): SessionTool {
   const schema = tool.inputSchema as { properties?: Record<string, unknown>; required?: string[] }
   const { [arg]: _gone, ...properties } = schema.properties ?? {}
-  const description = arg === 'status' ? REPLY_TEXT : tool.description
+  const description = arg === 'progress' ? REPLY_TEXT : tool.description
   return { ...tool, description, inputSchema: { ...schema, properties, ...(schema.required && { required: schema.required.filter(r => r !== arg) }) } }
 }
 
@@ -60,7 +60,7 @@ export function computeToolsForSession(type: ToolBase, capabilities: Set<Capabil
   }
   const base: SessionTool[] = UNIVERSAL_TOOLS.filter(t => allowed.has(t.name))
   const tools = type === 'restricted' ? base.map(t => t.name === 'reply' ? replyWithout(t, 'files') : t.name === 'send_to_thread' ? restrictedSend(t) : t)
-    : type === 'master_orchestrator' ? base.map(t => t.name === 'reply' ? replyWithout(t, 'status') : t) : base
+    : type === 'master_orchestrator' ? base.map(t => t.name === 'reply' ? replyWithout(t, 'progress') : t) : base
   if (!overrides?.descriptions && !overrides?.inputSchemas) return tools
   return tools.map(t => {
     const desc = overrides.descriptions?.[t.name]

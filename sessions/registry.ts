@@ -26,8 +26,8 @@ export type SessionMetadata = {
   platform: string
 }
 
-/** What a session last said it is doing; `at` epoch ms. */
-export type SessionCard = { doing: string; next: string; needsYou: string[]; at: number }
+/** What a session last said is in flight and next, and what it needs from the operator; `at` epoch ms. */
+export type SessionProgress = { inFlight: string; next: string; needsYou: string[]; at: number }
 
 export type SessionInfo = {
   sessionId: string
@@ -71,7 +71,7 @@ export type SessionInfo = {
   lastReplyId?: string
   lastReplyAt?: number
   lastUserMessageAt?: number
-  card?: SessionCard  // the `status` on its latest posted reply that set one (app/card.ts): the operator's "where we at" card
+  progress?: SessionProgress  // the `progress` on its latest posted reply that set one (app/progress.ts), shown on the Home tab
   /** The git worktree the session works in: present whole or not at all (see SessionWorktree). */
   worktree?: SessionWorktree
   /** Worktrees the session made itself with `git worktree add` (the mod reports each: adopt_worktree). A kill removes them when nothing is lost; absent means none. */
@@ -313,7 +313,7 @@ export type SpawnOpts = {
   worktreeBranchSuffix?: string // appended to `wt/<name>` to avoid branch collisions between same-named builders
   preserveWorktree?: boolean  // recovery: reuse the dead session's on-disk worktree instead of destroying+recreating it (keeps unpushed work + lets --resume find the transcript)
   reuseWorktree?: SessionWorktree  // recovery: explicit worktree to adopt in place — survives even after the dead record it came from is deleted (resume-fail fallback tiers)
-  carryOver?: { artifacts?: string[]; contextLinks?: string[]; description?: string; predecessor?: Predecessor; launchCwd?: string; disallowedTools?: string[]; parentId?: string | null; reportOwedSince?: number; initiator?: string; policy?: LaunchPolicy; kickoffHash?: string; conversation?: SessionConversation; sessionName?: string; adoptedWorktrees?: AdoptedWorktree[]; card?: SessionCard }  // recovery: deliverables/description (and a handoff successor's predecessor, a fork's launch dir and blocked tools) to re-apply — carried explicitly so fallback tiers keep them after the dead record is gone
+  carryOver?: { artifacts?: string[]; contextLinks?: string[]; description?: string; predecessor?: Predecessor; launchCwd?: string; disallowedTools?: string[]; parentId?: string | null; reportOwedSince?: number; initiator?: string; policy?: LaunchPolicy; kickoffHash?: string; conversation?: SessionConversation; sessionName?: string; adoptedWorktrees?: AdoptedWorktree[]; progress?: SessionProgress }  // recovery: deliverables/description (and a handoff successor's predecessor, a fork's launch dir and blocked tools) to re-apply — carried explicitly so fallback tiers keep them after the dead record is gone
 }
 
 // ---------------------------------------------------------------------------

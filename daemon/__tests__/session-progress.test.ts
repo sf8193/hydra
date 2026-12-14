@@ -1,0 +1,74 @@
+// A reply's `progress` (in flight, next, needs you) is kept on the session's record and never posted.
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
+import { executeTool } from '../../app/bridge-dispatch.js'
+import { linkPrs } from '../../app/progress.js'
+import { gateway } from '../../infra/config.js'
+import { registry } from '../../sessions/registry.js'
+import { setHydra } from './test-hydra.js'
+
+const SID = 'progress-1', THREAD = 'progress-thread'
+let sent: string[] = []
+let spies: { mockRestore(): void }[] = []
+
+beforeEach(() => {
+  process.stderr.write = (() => true) as any
+  sent = []
+  registry.set(SID, { sessionId: SID, tmuxName: 'proggy', topic: '', threadId: THREAD, createdAt: 1, lastActive: 1, listening: false, engine: 'claude', sessionType: 'thread_owner' } as any)
+  spies = [
+    spyOn(gateway, 'send').mockImplementation((async (_c: string, t: string) => { sent.push(t); return { id: `m${sent.length}` } }) as any),
+    spyOn(gateway, 'fetchChannel').mockImplementation((async (id: string) => ({ id, isThread: true, parentId: 'progress-parent' })) as any),
+    setHydra({ operators: ['u1'], channels: { 'progress-parent': {} } }),
+  ]
+})
+afterEach(() => { registry.delete(SID); for (const s of spies) s.mockRestore() })
+
+// Guards: the progress leaking into chat, or not being kept; an over-long or multi-line field dropping the progress or faking hydra's own lines.
+test('a reply\'s progress is stored on the session, not posted; long fields are cut, lines joined', async () => {
+  const res = await executeTool('reply', { chat_id: THREAD, text: 'pushed the fix', progress: { in_flight: 'x'.repeat(250), next: 'open the PR\nState: ○ Parked\u0085', needs_you: ['a', 'b', 'c', 'd', 'e', 'f'] } }, SID)
+  expect(res.content[0]!.text).toBe('sent (id: m1)')
+  expect(sent).toEqual(['pushed the fix'])
+  expect(registry.get(SID)!.progress).toMatchObject({ inFlight: 'x'.repeat(200), next: 'open the PR State: ○ Parked', needsYou: ['a', 'b', 'c', 'd', 'e'] })
+})
+
+const KEPT = { inFlight: 'kept', next: 'n', needsYou: [], at: 1 }
+
+// Guards: a bad progress refusing the reply, wiping the progress, or being dropped without the session hearing why.
+test('an unusable progress: the reply posts, the progress stays, and the result says why the progress was ignored', async () => {
+  registry.get(SID)!.progress = KEPT
+  for (const progress of [undefined, { in_flight: 1, next: 'n' }, { in_flight: '', next: '', needs_you: [] }]) {
+    const res = await executeTool('reply', { chat_id: THREAD, text: 'still here', progress }, SID)
+    expect(res.content[0]!.text).toMatch(/^sent \(id: m\d\)\nprogress ignored: \S/)
+  }
+  expect(sent).toEqual(['still here', 'still here', 'still here'])
+  expect(registry.get(SID)!.progress).toBe(KEPT)
+})
+
+// Guards: the mod's fallback reply (progress null) wiping the progress, or being told its progress was ignored.
+test('progress null keeps the progress, with nothing added to the result', async () => {
+  registry.get(SID)!.progress = KEPT
+  const res = await executeTool('reply', { chat_id: THREAD, text: 'the answer', progress: null }, SID)
+  expect(res.content[0]!.text).toBe('sent (id: m1)')
+  expect(registry.get(SID)!.progress).toBe(KEPT)
+})
+
+// Guards: a reply that never posted changing the progress the operator reads.
+test('a refused reply leaves the progress as it was', async () => {
+  spies.push(spyOn(gateway, 'send').mockImplementation((async () => { throw new Error('refused by the platform') }) as any))
+  const progress = { in_flight: 'new', next: 'n', needs_you: [] }
+  for (const chat_id of [THREAD, 'slack:C0NOPE']) expect((await executeTool('reply', { chat_id, text: 'hi', progress }, SID)).isError).toBe(true)
+  expect(registry.get(SID)!.progress).toBeUndefined()
+})
+
+// Guards: a PR named in progress linking to the wrong PR, or to a guessed repo.
+test('linkPrs links only PRs the session owns, in every way progress names them', () => {
+  const known = ['https://github.com/angellist/treasury/pull/10064', 'https://github.com/angellist/venture/pull/41095']
+  expect(linkPrs('PR #10064 is open; venture#41095 green; angellist/treasury#10064 too', known)).toBe(
+    'PR <https://github.com/angellist/treasury/pull/10064|#10064> is open; <https://github.com/angellist/venture/pull/41095|venture#41095> green; <https://github.com/angellist/treasury/pull/10064|angellist/treasury#10064> too')
+  expect(linkPrs('fibs#43 and #7 and treasury#41095', known)).toBe('fibs#43 and #7 and treasury#41095')
+})
+
+// Guards: a PR that is both watched and a deliverable read as two candidates, so it never links.
+test('linkPrs: a PR known twice (watched and a deliverable) still links', () => {
+  const url = 'https://github.com/o/r/pull/12'
+  expect(linkPrs('#12', [url, `${url}/files`])).toBe(`<${url}|#12>`)
+})

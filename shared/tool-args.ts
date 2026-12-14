@@ -3,8 +3,8 @@
 
 import type { ToolName } from './tool-definitions.js'
 
-/** A reply's card, as the schema asks for it; app/card.ts's parseCard checks what the model really sent. */
-export type ReplyStatus = { doing: string; next: string; needs_you: string[] }
+/** A reply's progress, as the schema asks for it; app/progress.ts's parseProgress checks what the model really sent. */
+export type ReplyProgress = { in_flight: string; next: string; needs_you: string[] }
 
 // ---------------------------------------------------------------------------
 // Per-tool argument types (one entry for every ToolName)
@@ -20,8 +20,8 @@ export type ToolArgsMap = {
     files?: string[]
     idempotency_key?: string
     broadcast?: boolean
-    /** Required by the schema, not here: a missing or bad one is ignored (and the result says so), never a refused reply. `null`: keep the card. */
-    status?: ReplyStatus | null
+    /** Required by the schema, not here: a missing or bad one is ignored (and the result says so), never a refused reply. `null`: keep what it last said. */
+    progress?: ReplyProgress | null
   }
   react: {
     chat_id: string
@@ -209,7 +209,7 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
     files: 'string[]',
     idempotency_key: 'string',
     broadcast: 'boolean',
-    status: 'unknown|null',
+    progress: 'unknown|null',
   },
   react: {
     chat_id: { kind: 'string', required: true },

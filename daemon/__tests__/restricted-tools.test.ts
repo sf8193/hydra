@@ -52,16 +52,16 @@ describe('the surface of a restricted session', () => {
     expect(loaded).toEqual(plain)
     expect(computeToolsForSession('thread_owner', new Set(['protocol_spawn', 'conversations'])).map(t => t.name)).toContain('bind_conversation')
   })
-  // Guards: main, which has no card, being asked for a status nothing stores.
-  test('main\'s reply has no status, in its schema or its description', () => {
+  // Guards: main, whose progress nothing stores, being asked for it.
+  test('main\'s reply has no progress, in its schema or its description', () => {
     const reply = computeToolsForSession('master_orchestrator', new Set()).find(t => t.name === 'reply')! as { description: string; inputSchema: { properties: Record<string, unknown>; required: string[] } }
-    expect(Object.keys(reply.inputSchema.properties)).not.toContain('status')
+    expect(Object.keys(reply.inputSchema.properties)).not.toContain('progress')
     expect(reply.inputSchema.required).toEqual(['chat_id', 'text'])
-    expect(reply.description).not.toContain('status')
+    expect(reply.description).not.toContain('progress')
   })
   test('reply is advertised without files', () => {
     const reply = getToolsForSession(restricted()).find(t => t.name === 'reply')! as { inputSchema: { properties: Record<string, unknown> } }
-    expect(Object.keys(reply.inputSchema.properties).sort()).toEqual(['broadcast', 'chat_id', 'idempotency_key', 'reply_to', 'status', 'text'])
+    expect(Object.keys(reply.inputSchema.properties).sort()).toEqual(['broadcast', 'chat_id', 'idempotency_key', 'progress', 'reply_to', 'text'])
   })
 })
 

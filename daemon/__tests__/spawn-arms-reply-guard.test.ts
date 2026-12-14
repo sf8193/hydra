@@ -72,24 +72,24 @@ test('a resume or respawn into an existing thread does not arm it', async () => 
   }
 })
 
-// Guards: the operator's card lost when the same conversation goes on (a resume, or recovery's resume after the record is gone), or a new
+// Guards: the operator's progress lost when the same conversation goes on (a resume, or recovery's resume after the record is gone), or a new
 // conversation (a handoff, recovery's fork or fresh tier) showing the old one's.
-test('a resume keeps the card with its original time; a handoff or a recovery tier that is not a resume starts blank', async () => {
-  const card = { doing: 'd', next: 'n', needsYou: [], at: 5 }
-  registry.set('old-1', { sessionId: 'old-1', tmuxName: 'oldname', threadId: 'thread-c', topic: 't', createdAt: 0, lastActive: 0, listening: false, engine: 'claude', sessionType: 'thread_owner', card, adapter: fakeClaude } as any)
+test('a resume keeps the progress with its original time; a handoff or a recovery tier that is not a resume starts blank', async () => {
+  const progress = { inFlight: 'd', next: 'n', needsYou: [], at: 5 }
+  registry.set('old-1', { sessionId: 'old-1', tmuxName: 'oldname', threadId: 'thread-c', topic: 't', createdAt: 0, lastActive: 0, listening: false, engine: 'claude', sessionType: 'thread_owner', progress, adapter: fakeClaude } as any)
   const old = registry.get('old-1')!
   const runs = [[{ existingThreadId: 'thread-h', handedOffFrom: 'oldname', carryOver: carryOver(old) }, undefined],
     [{ existingThreadId: 'thread-f', carryOver: recoveryCarry(old) }, undefined],
-    [{ resumeFrom: 'C-old', existingThreadId: 'thread-r', carryOver: recoveryCarry(old) }, card]] as const
+    [{ resumeFrom: 'C-old', existingThreadId: 'thread-r', carryOver: recoveryCarry(old) }, progress]] as const
   for (const [o, want] of runs) {
     const r = await doSpawnSession('t', undefined, undefined, o as any)
-    expect(registry.get(r.sessionId)!.card).toEqual(want as any)
+    expect(registry.get(r.sessionId)!.progress).toEqual(want as any)
     registry.delete(r.sessionId)
     registry.deleteThread(o.existingThreadId)
   }
   registry.setThread('thread-c', 'old-1')
   const resumed = await doSpawnSession('t', undefined, undefined, { resumeFrom: 'C-old', existingThreadId: 'thread-c' })
-  expect(registry.get(resumed.sessionId)!.card).toEqual(card)
+  expect(registry.get(resumed.sessionId)!.progress).toEqual(progress)
   registry.delete(resumed.sessionId); registry.deleteThread('thread-c'); registry.delete('old-1')
 })
 

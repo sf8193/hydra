@@ -4,7 +4,7 @@
 
 import { gateway, PLATFORM } from '../infra/config.js'
 import type { HomeTabBlock } from '../gateways/gateway.js'
-import { registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
+import { registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { formatDuration } from '../infra/util.js'
@@ -18,7 +18,7 @@ import type { BlockingState } from '../engines/engine-adapter.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { daemonPastOrphanGrace, occupied } from '../sessions/occupancy.js'
 import { timed } from '../shared/loop-watch.js'
-import { cardAge, cardFields, firstChars, linkPrs, type Card } from './card.js'
+import { firstChars, linkPrs, progressAge, progressFields } from './progress.js'
 const DEBOUNCE_MS = 2000
 const PERIODIC_REFRESH_MS = 5 * 60 * 1000
 const STATUS_CHECK_MS = 20_000
@@ -44,7 +44,7 @@ type SessionRow = {
   sessionType: string
   parent?: { name: string; url: string }
   oauthUrl: string | null
-  card?: Card
+  progress?: SessionProgress
   now: number
 }
 
@@ -97,7 +97,7 @@ async function getActiveSessions(): Promise<SessionRow[]> {
       contextLinks: s.contextLinks ?? [],
       artifacts: s.artifacts ?? [],
       sessionType: s.sessionType,
-      card: s.card,
+      progress: s.progress,
       now,
       parent: parentInfo ? { name: parentInfo.tmuxName, url: sessionUrl(parentInfo) } : undefined,
     })
@@ -147,23 +147,23 @@ function buildSessionText(s: SessionRow): string {
   return `${s.emoji} *${link}*${parent} — ${escapeMrkdwn(s.desc)} · _${s.age}_`
 }
 
-const CARD_LINE_MAX = 140   // characters of a field, before escaping and links
-const CARD_TEXT_MAX = 2900  // the joined card text, under Slack's 3000 for one context element
+const PROGRESS_LINE_MAX = 140   // characters of a field, before escaping and links
+const PROGRESS_TEXT_MAX = 2900  // the joined progress text, under Slack's 3000 for one context element
 const CI_WATCHES_MAX = 10
-const clip = (t: string) => Array.from(t).length > CARD_LINE_MAX ? firstChars(t, CARD_LINE_MAX - 1) + '…' : t
-const ICON = { Doing: '▶️', Next: '⏭️', 'Needs you': '🙋' } as const
+const clip = (t: string) => Array.from(t).length > PROGRESS_LINE_MAX ? firstChars(t, PROGRESS_LINE_MAX - 1) + '…' : t
+const ICON = { 'In flight': '▶️', Next: '⏭️', 'Needs you': '🙋' } as const
 
 /**
- * A row's card, in place of its links section: one bullet per field (clipped, then escaped, then the PRs it names linked to the session's own
+ * A row's progress, in place of its links section: one bullet per field (clipped, then escaped, then the PRs it names linked to the session's own
  * watches and deliverables), one line with each watched PR's CI mark and number, then its age. Whole lines are dropped from the end until
  * the text fits one context element; the age line stays last.
  */
-function cardContextLines(c: Card, s: SessionRow): string[] {
+function progressContextLines(p: SessionProgress, s: SessionRow): string[] {
   const prs = [...s.watches.map(w => w.prUrl), ...s.artifacts]
   const ci = s.watches.slice(0, CI_WATCHES_MAX).map(w => `${checkStatusEmoji(w.lastCheckStatus)} <${w.prUrl}|#${w.prNumber}>`.trim()).join(' · ')
-  const lines = [...cardFields(c).map(f => `• ${ICON[f.label]} *${f.label}:* ${linkPrs(escapeMrkdwn(clip(f.text)), prs)}`), ...(ci ? [ci] : [])]
-  const age = `_updated ${cardAge(c, s.now)}_`
-  while (lines.length && [...lines, age].join('\n').length > CARD_TEXT_MAX) lines.pop()
+  const lines = [...progressFields(p).map(f => `• ${ICON[f.label]} *${f.label}:* ${linkPrs(escapeMrkdwn(clip(f.text)), prs)}`), ...(ci ? [ci] : [])]
+  const age = `_updated ${progressAge(p, s.now)}_`
+  while (lines.length && [...lines, age].join('\n').length > PROGRESS_TEXT_MAX) lines.pop()
   return [...lines, age]
 }
 
@@ -189,9 +189,9 @@ function buildHomeBlocks(sessions: SessionRow[], recent: RecentRow[] = []): Home
         text: { type: 'mrkdwn', text: buildSessionText(s) },
         ...(s.status ? { accessory: homeStatusAccessory(s.status, s.sessionId, s.oauthUrl ?? s.url, s.actionable) } : {}),
       })
-      // A card replaces the links section; only its watched PRs' CI marks stay, on one line.
-      const contextLines = s.card
-        ? cardContextLines(s.card, s)
+      // Progress replaces the links section; only its watched PRs' CI marks stay, on one line.
+      const contextLines = s.progress
+        ? progressContextLines(s.progress, s)
         : assembleContextLines({ watches: s.watches, artifacts: s.artifacts, contextLinks: s.contextLinks })
       if (contextLines.length > 0) {
         blocks.push({
