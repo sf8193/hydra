@@ -76,9 +76,11 @@ describe("reply in a thread bound to a session's own thread", () => {
   test('so does reply through the dispatcher, the path a session\'s tool call takes', async () => {
     session('sw-mine', MINE)
     getConversationTable().bind(ELSEWHERE, TS, MINE, 'cli')
-    const out = await executeTool('reply', { chat_id: CONV, text: 'looking' }, 'sw-mine')
+    const out = await executeTool('reply', { chat_id: CONV, text: 'looking', status: { doing: 'reading the thread', next: 'answer', needs_you: [] } }, 'sw-mine')
     expect(out.content[0].text).toBe(`posted 1 message to ${CONV}; its link: https://x.slack.com/archives/C0ELSE/p1000001?thread_ts=1000.000001`)
     expect(posts).toEqual([`default|${ELSEWHERE}|${TS}|looking`])
+    // The status is the session's card once the reply has posted, and never in the posted text.
+    expect(registry.get('sw-mine')!.card).toMatchObject({ doing: 'reading the thread', next: 'answer' })
   })
 
   test('a session that bound the thread itself (bind_conversation) speaks there too', async () => {

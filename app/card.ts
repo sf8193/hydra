@@ -1,44 +1,45 @@
-import type { SessionInfo } from '../sessions/registry.js'
+import { registry, type SessionCard, type SessionInfo } from '../sessions/registry.js'
 import type { WatchEntry } from '../connectors/github/pr-watch.js'
+import type { ReplyStatus } from '../shared/tool-args.js'
 import { homeStatusLabel, type HomeStatus } from '../infra/home-status.js'
 import { formatDuration } from '../infra/util.js'
 
-/** What a session last said it is doing, on a reply's `status`: its "where we at" card. */
-export type Card = NonNullable<SessionInfo['card']>
-/** A status with neither doing nor next: the mod's fallback reply, which knows neither. The old card stays. */
-export const NO_UPDATE = 'no update'
+export type Card = SessionCard
+/** What a reply's `status` does to the card: replaces it, keeps it (`null`), or is ignored and the session told why. */
+export type CardResult = { kind: 'set'; card: Card } | { kind: 'keep' } | { kind: 'invalid'; why: string }
 
 const MAX_FIELD = 200
 const MAX_NEEDS = 5
 
 // One line each, so the session's words cannot fake hydra's own lines (State:, PR watches:) beneath them.
-const clean = (v: unknown): string | undefined => typeof v === 'string' ? v.replace(/[\r\n\u2028\u2029]+/g, ' ').slice(0, MAX_FIELD) : undefined
-const fromJson = (s: string): unknown => { try { return JSON.parse(s) } catch { return undefined } }
+const clean = (v: unknown): string | undefined => typeof v === 'string' ? v.replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, ' ').slice(0, MAX_FIELD) : undefined
 
-/** The card a reply's `status` carries, stamped `at`. Long fields are cut, not refused; undefined only for a shape with no doing/next strings. */
-export function parseCard(raw: unknown, at: number): Card | typeof NO_UPDATE | undefined {
-  const status = typeof raw === 'string' ? fromJson(raw) : raw
-  if (typeof status !== 'object' || status === null) return undefined
-  const { doing, next, needs_you } = status as Record<string, unknown>
-  const [d, n] = [clean(doing), clean(next)]
-  if (d === undefined || n === undefined) return undefined
-  if (!d && !n) return NO_UPDATE
-  const needsYou = (Array.isArray(needs_you) ? needs_you : []).map(clean).filter((x): x is string => !!x).slice(0, MAX_NEEDS)
-  return { doing: d, next: n, needsYou, at }
+/** The card a reply's `status` carries, stamped `at`. The schema asks for this shape; the model may still send another, so it is checked here. */
+export function parseCard(status: ReplyStatus | null | undefined, at: number): CardResult {
+  if (status === null) return { kind: 'keep' }
+  if (typeof status !== 'object') return { kind: 'invalid', why: 'status is required: { doing, next, needs_you }, or null to keep your card' }
+  const [doing, next] = [clean(status.doing), clean(status.next)]
+  if (doing === undefined || next === undefined) return { kind: 'invalid', why: 'doing and next must be strings' }
+  if (!doing && !next) return { kind: 'invalid', why: 'doing and next are both empty; send null to keep your card' }
+  const needsYou = (Array.isArray(status.needs_you) ? status.needs_you : []).map(clean).filter((x): x is string => !!x).slice(0, MAX_NEEDS)
+  return { kind: 'set', card: { doing, next, needsYou, at } }
 }
 
-/** The session's own words and how old they are. */
+/** Apply a posted reply's status to the session's card. `changed`: the card was replaced (the caller refreshes what shows it). `note`: a line for the reply's result when the status was ignored. */
+export function recordCard(info: SessionInfo, status: ReplyStatus | null | undefined): { changed: boolean; note: string } {
+  const r = parseCard(status, Date.now())
+  if (r.kind === 'set') { info.card = r.card; registry.debouncedPersist() }
+  return { changed: r.kind === 'set', note: r.kind === 'invalid' ? `\nstatus ignored: ${r.why}` : '' }
+}
+
+/** The card's fields in the order every surface shows them. */
+export const cardFields = (c: Card): { label: 'Doing' | 'Next' | 'Needs you'; text: string }[] =>
+  [{ label: 'Doing', text: c.doing }, { label: 'Next', text: c.next }, ...c.needsYou.map(text => ({ label: 'Needs you' as const, text }))]
+
 export const cardAge = (card: Card, now: number): string => now - card.at < 60_000 ? 'just now' : `${formatDuration(now - card.at)} ago`
 
-export function statusLines(card: Card, now: number): string[] {
-  const age = cardAge(card, now)
-  return [
-    `Doing: ${card.doing}`,
-    `Next: ${card.next}`,
-    ...(card.needsYou.length ? [`Needs you: ${card.needsYou.join('; ')}`] : []),
-    `_updated ${age}_`,
-  ]
-}
+/** The session's own words and how old they are, for `where`. */
+export const statusLines = (card: Card, now: number): string[] => [...cardFields(card).map(f => `${f.label}: ${f.text}`), `_updated ${cardAge(card, now)}_`]
 
 /** The whole card: the session's words, then what hydra itself knows now (its state, its PR watches), so the card is never stale. */
 export function formatCard(card: Card | undefined, facts: { state: HomeStatus; watches: WatchEntry[] }, now: number): string {

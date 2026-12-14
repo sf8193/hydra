@@ -6,19 +6,16 @@ import { gateway, PLATFORM } from '../infra/config.js'
 import type { HomeTabBlock } from '../gateways/gateway.js'
 import { registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
-import { transport } from '../sessions/bridge-transport.js'
 import { formatDuration } from '../infra/util.js'
 import { operatorIds } from '../sessions/access.js'
 import { getWatchesBySession, type WatchEntry } from '../connectors/github/pr-watch.js'
-import { assembleContextLines } from '../infra/artifacts.js'
-import { sessionLiveAsync } from '../sessions/session-activity.js'
-import { homeRecoverable, homeStatus, homeStatusAccessory, type HomeStatus } from '../infra/home-status.js'
-import { confirmedStuckState, homeActionable } from './pane-probe.js'
-import type { BlockingState } from '../engines/engine-adapter.js'
+import { assembleContextLines, checkStatusEmoji } from '../infra/artifacts.js'
+import { homeStatusAccessory, type HomeStatus } from '../infra/home-status.js'
+import { sessionStatus } from './session-status.js'
 import { occupancy } from '../sessions/session-reachability.js'
-import { daemonPastOrphanGrace, occupied } from '../sessions/occupancy.js'
+import { occupied } from '../sessions/occupancy.js'
 import { timed } from '../shared/loop-watch.js'
-import { cardAge, linkPrs, NO_UPDATE, parseCard, type Card } from './card.js'
+import { cardAge, cardFields, linkPrs, type Card } from './card.js'
 
 const DEBOUNCE_MS = 2000
 const PERIODIC_REFRESH_MS = 5 * 60 * 1000
@@ -28,7 +25,6 @@ const STATUS_CHECK_MS = 20_000
 // Active: up to 25 sessions × 3 blocks = 75. Recent: up to 5 × 2 = 10. Total ≤ 100.
 const MAX_SESSION_BLOCKS = 25
 const MAX_RECENT_BLOCKS = 5
-const SECTION_TEXT_MAX = 3000   // Slack refuses a section whose text is longer
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
 
 type SessionRow = {
@@ -48,27 +44,6 @@ type SessionRow = {
   oauthUrl: string | null
   card?: Card
   now: number
-}
-
-export async function sessionStatus(s: SessionInfo): Promise<{ status: HomeStatus; actionable: boolean; oauthUrl: string | null }> {
-  const { live, working } = await sessionLiveAsync(s)
-  const stuck = confirmedStuckState(s.tmuxName)
-  const status = homeStatus({
-    connected: transport.has(s.sessionId),
-    live,
-    working,
-    stuck: stuck?.kind ?? null,
-    lastReplyAt: s.lastReplyAt,
-    lastUserMessageAt: s.lastUserMessageAt,
-  })
-  return { status, ...buttonTarget(status, stuck, s.sessionType, daemonPastOrphanGrace()) }
-}
-
-function buttonTarget(status: HomeStatus, stuck: BlockingState | null, sessionType: string, daemonWarm: boolean): { actionable: boolean; oauthUrl: string | null } {
-  return {
-    actionable: status === 'disconnected' ? homeRecoverable(sessionType, stuck, daemonWarm) : !stuck || homeActionable(stuck),
-    oauthUrl: status === 'login_required' ? stuck?.oauthUrl ?? null : null,
-  }
 }
 
 async function getActiveSessions(): Promise<SessionRow[]> {
@@ -146,36 +121,23 @@ function escapeMrkdwn(text: string): string {
 function buildSessionText(s: SessionRow): string {
   const link = s.url ? `<${s.url}|${s.name}>` : s.name
   const parent = s.parent ? ` ← ${s.parent.url ? `<${s.parent.url}|${s.parent.name}>` : s.parent.name}` : ''
-  // The card replaces the deliverable links under the button; the description stays.
-  const text = `${s.emoji} *${link}*${parent} — ${escapeMrkdwn(s.desc)} · _${s.age}_`
-  return text.length > SECTION_TEXT_MAX ? text.slice(0, SECTION_TEXT_MAX - 1) + '…' : text
+  return `${s.emoji} *${link}*${parent} — ${escapeMrkdwn(s.desc)} · _${s.age}_`
 }
 
-/** A card as the lines under a row's button, styled like the deliverable links it replaces. */
-function cardContextLines(c: Card, now: number, prs: string[]): string[] {
-  return [
-    `• ▶️ *Doing:* ${linkPrs(escapeMrkdwn(clip(c.doing)), prs)}`,
-    `• ⏭️ *Next:* ${linkPrs(escapeMrkdwn(clip(c.next)), prs)}`,
-    ...c.needsYou.map(n => `• 🙋 *Needs you:* ${linkPrs(escapeMrkdwn(clip(n)), prs)}`),
-    `_updated ${cardAge(c, now)}_`,
-  ]
+const ICON = { Doing: '▶️', Next: '⏭️', 'Needs you': '🙋' } as const
+/**
+ * A row's card, in place of its links section: one bullet per field, each clipped and escaped before the PRs it names are linked, then its age,
+ * then one line with each watched PR's CI mark and number. PRs link only to the session's own: its watches and deliverables.
+ */
+function cardContextLines(c: Card, s: SessionRow): string[] {
+  const prs = [...s.watches.map(w => w.prUrl), ...s.artifacts]
+  const ci = s.watches.map(w => `${checkStatusEmoji(w.lastCheckStatus)} <${w.prUrl}|#${w.prNumber}>`.trim()).join(' · ')
+  return [...cardFields(c).map(f => `• ${ICON[f.label]} *${f.label}:* ${linkPrs(escapeMrkdwn(clip(f.text)), prs)}`), `_updated ${cardAge(c, s.now)}_`, ...(ci ? [ci] : [])]
 }
-
-/** PR URLs this session is known to own: its watches, then its deliverables. */
-const knownPrs = (s: SessionRow): string[] => [...s.watches.map(w => w.prUrl), ...s.artifacts, ...s.contextLinks]
 
 const CARD_LINE_MAX = 140   // Home tab only; `where` shows the whole field
 const clip = (t: string) => t.length > CARD_LINE_MAX ? t.slice(0, CARD_LINE_MAX - 1) + '…' : t
 
-/** Keep the `status` a session put on its reply as its card, and show it. A missing or malformed one is logged and the old card stays: the reply posts either way. */
-export function recordCard(info: SessionInfo, status: unknown): void {
-  const card = parseCard(status, Date.now())
-  if (card === NO_UPDATE) return
-  if (!card) return void process.stderr.write(`dashboard: ${info.tmuxName} replied without a valid status; its card is kept\n`)
-  info.card = card
-  registry.debouncedPersist()
-  refreshDashboard()
-}
 
 
 function buildHomeBlocks(sessions: SessionRow[], recent: RecentRow[] = []): HomeTabBlock[] {
@@ -200,9 +162,9 @@ function buildHomeBlocks(sessions: SessionRow[], recent: RecentRow[] = []): Home
         text: { type: 'mrkdwn', text: buildSessionText(s) },
         ...(s.status ? { accessory: homeStatusAccessory(s.status, s.sessionId, s.oauthUrl ?? s.url, s.actionable) } : {}),
       })
-      // A card replaces the whole links section (watches, deliverables, context links); PRs it names link from its text.
+      // A card replaces the links section; only its watched PRs' CI marks stay, on one line.
       const contextLines = s.card
-        ? cardContextLines(s.card, s.now, knownPrs(s))
+        ? cardContextLines(s.card, s)
         : assembleContextLines({ watches: s.watches, artifacts: s.artifacts, contextLinks: s.contextLinks })
       if (contextLines.length > 0) {
         blocks.push({
@@ -329,4 +291,4 @@ export function startDashboardTimers(): void {
   setInterval(() => timed('dashboard-status', () => void doUpdate(true)), STATUS_CHECK_MS)
 }
 
-export const __test = process.env.NODE_ENV === 'test' ? { statusKey, coalesced, buttonTarget, buildHomeBlocks } : undefined
+export const __test = process.env.NODE_ENV === 'test' ? { statusKey, coalesced, buildHomeBlocks } : undefined

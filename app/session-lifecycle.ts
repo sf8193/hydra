@@ -4,7 +4,7 @@
 export {
   backfillAnchorChannelIds,
   buildWorktreePromptAppend,
-  carryOver,
+  carryOver, recoveryCarry,
   claudeLaunchCwd,
   handoffArrival,
   nextResumeCount,

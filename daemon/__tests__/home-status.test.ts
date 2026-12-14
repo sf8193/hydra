@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { homeStatus, homeStatusAccessory, parseHomeStatusClick, markUserMessaged, markYourTurn, type HomeStatus, type HomeStatusInputs } from '../../infra/home-status.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
+import { __test as sessionStatusTest } from '../../app/session-status.js'
 import { gateway } from '../../infra/config.js'
 import { sessionUrl } from '../../sessions/anchor-state.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../../shared/constants.js'
@@ -157,6 +158,22 @@ describe('Home tab link consolidation', () => {
     expect(section.accessory?.url).toBe(row.url)
   })
 
+  // Guards: the links section showing beside a card, a long field pushing Slack's limits, a session's `<`/`*` breaking the mrkdwn, a PR the session names
+  // linking nowhere, and the watched PRs' CI marks lost under a card.
+  test('a row with a card shows the card in place of its links: clipped, escaped before PRs are linked, then one CI line for its watches', () => {
+    const pr = 'https://github.com/o/r/pull/12'
+    const row = makeRow({
+      card: { doing: `fixing <b> *now* in #12 ${'y'.repeat(150)}`, next: 'merge', needsYou: ['a name'], at: 0 }, now: 120_000,
+      watches: [{ prUrl: pr, prNumber: 12, lastCheckStatus: 'failure' }] as any, artifacts: ['https://claude.ai/artifact/x'], contextLinks: ['https://example.com/doc'],
+    })
+    const context = dashboardTest!.buildHomeBlocks([row]).find(b => b.type === 'context') as { elements: { text: string }[] }
+    const lines = context.elements[0]!.text.split('\n')
+    expect(lines[0]).toStartWith(`• ▶️ *Doing:* fixing &lt;b&gt; now in <${pr}|#12> yyy`)
+    expect(lines[0]).toEndWith('y…')
+    expect(lines[0]!.length).toBe('• ▶️ *Doing:* '.length + 140 - 'fixing <b> *now* in #12 '.length + `fixing &lt;b&gt; now in <${pr}|#12> `.length)
+    expect(lines.slice(1)).toEqual(['• ⏭️ *Next:* merge', '• 🙋 *Needs you:* a name', '_updated 2m ago_', `✗ <${pr}|#12>`])
+  })
+
   test('login_required with an OAuth URL overrides only the button URL', () => {
     const row = makeRow({ status: 'login_required', actionable: false, oauthUrl: 'https://claude.com/oauth' })
     const blocks = dashboardTest!.buildHomeBlocks([row])
@@ -260,7 +277,7 @@ describe('parseHomeStatusClick', () => {
 })
 
 describe('dashboard buttonTarget', () => {
-  const target = (...args: Parameters<NonNullable<typeof dashboardTest>['buttonTarget']>) => dashboardTest!.buttonTarget(...args)
+  const target = (...args: Parameters<NonNullable<typeof sessionStatusTest>['buttonTarget']>) => sessionStatusTest!.buttonTarget(...args)
   const login = (loginStage: 'login-blocked' | 'oauth_url', oauthUrl: string | null = null) => ({ kind: 'login_required' as const, planPath: null, loginStage, oauthUrl })
   test('Recover is offered for a thread owner but not a guest', () => {
     expect(target('disconnected', null, 'thread_owner', true).actionable).toBe(true)

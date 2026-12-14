@@ -3,6 +3,9 @@
 
 import type { ToolName } from './tool-definitions.js'
 
+/** A reply's card, as the schema asks for it; app/card.ts's parseCard checks what the model really sent. */
+export type ReplyStatus = { doing: string; next: string; needs_you: string[] }
+
 // ---------------------------------------------------------------------------
 // Per-tool argument types (one entry for every ToolName)
 // Fields marked optional here where tool-definitions.ts lists them required
@@ -17,8 +20,8 @@ export type ToolArgsMap = {
     files?: string[]
     idempotency_key?: string
     broadcast?: boolean
-    /** Required by the schema, not here: parseCard (app/card.ts) checks it, and a missing or bad one keeps the old card without refusing the reply. */
-    status?: unknown
+    /** Required by the schema, not here: a missing or bad one is ignored (and the result says so), never a refused reply. `null`: keep the card. */
+    status?: ReplyStatus | null
   }
   react: {
     chat_id: string
@@ -175,11 +178,14 @@ export type ParsedToolCall = { [N in ToolName]: { name: N; args: ToolArgsMap[N] 
 // Compiler-enforced runtime specs (cannot drift from ToolArgsMap)
 // ---------------------------------------------------------------------------
 
-type ArgKind = 'string' | 'number' | 'boolean' | 'string[]' | 'boolean|number' | 'unknown'
+// 'unknown|null': any value, and an explicit null is kept (every other kind reads null as not sent).
+type ArgKind = 'string' | 'number' | 'boolean' | 'string[]' | 'boolean|number' | 'unknown' | 'unknown|null'
 type FieldRule = ArgKind | { readonly kind: ArgKind; readonly required: true }
 
 type ArgKindFor<T> =
-  [Exclude<T, undefined>] extends [string] ? 'string'
+  unknown extends T ? 'unknown'
+  : null extends T ? 'unknown|null'
+  : [Exclude<T, undefined>] extends [string] ? 'string'
   : [Exclude<T, undefined>] extends [number] ? 'number'
   : [Exclude<T, undefined>] extends [boolean] ? 'boolean'
   : [Exclude<T, undefined>] extends [string[]] ? 'string[]'
@@ -203,7 +209,7 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
     files: 'string[]',
     idempotency_key: 'string',
     broadcast: 'boolean',
-    status: 'unknown',
+    status: 'unknown|null',
   },
   react: {
     chat_id: { kind: 'string', required: true },
@@ -352,6 +358,7 @@ function matchesKind(val: unknown, kind: ArgKind): boolean {
     case 'boolean|number':
       return typeof val === 'boolean' || (typeof val === 'number' && Number.isFinite(val))
     case 'unknown':
+    case 'unknown|null':
       return true
   }
 }
@@ -395,7 +402,7 @@ export function parseToolCall(name: string, rawArgs: Record<string, unknown>): P
     const kind = typeof rule === 'string' ? rule : rule.kind
     const required = typeof rule !== 'string' && rule.required
     const val = rawArgs[key]
-    if (val === undefined || val === null) {
+    if (val === undefined || (val === null && kind !== 'unknown|null')) {
       if (required) return { ok: false, error: `${key} is required` }
       continue
     }

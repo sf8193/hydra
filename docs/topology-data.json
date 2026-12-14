@@ -87,6 +87,12 @@
       "desc": "Inbound routing, command interception, COMMAND_PREFIXES"
     },
     {
+      "id": "app_dashboard",
+      "label": "app/dashboard.ts",
+      "tier": 4,
+      "desc": "Slack Home tab dashboard"
+    },
+    {
       "id": "app_advance-nudge",
       "label": "app/advance-nudge.ts",
       "tier": 4,
@@ -127,12 +133,6 @@
       "label": "app/templates.ts",
       "tier": 4,
       "desc": "Spawn templates (review:, fix:, design:)"
-    },
-    {
-      "id": "app_dashboard",
-      "label": "app/dashboard.ts",
-      "tier": 4,
-      "desc": "Slack Home tab dashboard"
     },
     {
       "id": "app_auto-handoff",
@@ -1264,10 +1264,6 @@
     ],
     [
       "app_dashboard",
-      "sessions_bridge-transport"
-    ],
-    [
-      "app_dashboard",
       "infra_util"
     ],
     [
@@ -1545,10 +1541,6 @@
     [
       "app_commands_thread",
       "connectors_github_pr-watch"
-    ],
-    [
-      "app_commands_thread",
-      "app_dashboard"
     ],
     [
       "app_commands_review",

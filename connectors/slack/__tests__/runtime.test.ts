@@ -774,7 +774,7 @@ describe('replies: posted only into the conversation they answer', () => {
     fakePost()
     session('r-tool', FOOD_THREAD)
     getConversationTable().bind('C1', '10.000001', FOOD)
-    const out = await executeTool('reply', { chat_id: 'slack:C1:10.000001', text: 'done' }, 'r-tool')
+    const out = await executeTool('reply', { chat_id: 'slack:C1:10.000001', text: 'done', status: null }, 'r-tool')
     expect((out.content[0] as { text: string }).text).toBe('posted 1 message to slack:C1:10.000001; its link: https://x.slack.com/archives/C1/p1000001?thread_ts=10.000001')
     expect(posts).toEqual(['C1|10.000001|done'])
   })

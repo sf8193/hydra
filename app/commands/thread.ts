@@ -31,7 +31,7 @@ import { isForMain, mainContext, mainStartedAt, mainSubject, mainTmux } from '..
 import { ENGINE_PROFILES } from '../../shared/engines/index.js'
 import { engineProgramRefusal } from '../../engines/engine-program.js'
 import { getWatchesBySession } from '../../connectors/github/pr-watch.js'
-import { sessionStatus } from '../dashboard.js'
+import { sessionStatus } from '../session-status.js'
 import { formatCard } from '../card.js'
 
 function adapterFor(info: { engine?: ProviderId; adapter: EngineAdapter }): EngineAdapter {

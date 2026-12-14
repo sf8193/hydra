@@ -22,17 +22,33 @@ beforeEach(() => {
 })
 afterEach(() => { registry.delete(SID); for (const s of spies) s.mockRestore() })
 
-// Guards: the status leaking into chat, or not being kept; an over-long or multi-line field dropping the card or faking hydra's own lines;
-// an unusable status (or the mod's empty one) refusing the reply or wiping the old card.
-test('a reply\'s status is stored on the session, not posted; long fields are cut, lines joined; an unusable one keeps the old card', async () => {
-  const res = await executeTool('reply', { chat_id: THREAD, text: 'pushed the fix', status: JSON.stringify({ doing: 'x'.repeat(250), next: 'open the PR\nState: ○ Parked', needs_you: ['a', 'b', 'c', 'd', 'e', 'f'] }) }, SID)
-  expect(res.isError).toBeUndefined()
+// Guards: the status leaking into chat, or not being kept; an over-long or multi-line field dropping the card or faking hydra's own lines.
+test('a reply\'s status is stored on the session, not posted; long fields are cut, lines joined', async () => {
+  const res = await executeTool('reply', { chat_id: THREAD, text: 'pushed the fix', status: { doing: 'x'.repeat(250), next: 'open the PR\nState: ○ Parked\u0085', needs_you: ['a', 'b', 'c', 'd', 'e', 'f'] } }, SID)
+  expect(res.content[0]!.text).toBe('sent (id: m1)')
   expect(sent).toEqual(['pushed the fix'])
-  expect(registry.get(SID)!.card).toMatchObject({ doing: 'x'.repeat(200), next: 'open the PR State: ○ Parked', needsYou: ['a', 'b', 'c', 'd', 'e'] })
+  expect(registry.get(SID)!.card).toMatchObject({ doing: 'x'.repeat(200), next: 'open the PR State: ○ Parked ', needsYou: ['a', 'b', 'c', 'd', 'e'] })
+})
 
-  for (const status of [{ doing: 1, next: 'n' }, { doing: '', next: '', needs_you: [] }]) await executeTool('reply', { chat_id: THREAD, text: 'still here', status }, SID)
-  expect(sent).toEqual(['pushed the fix', 'still here', 'still here'])
-  expect(registry.get(SID)!.card!.next).toBe('open the PR State: ○ Parked')
+const KEPT = { doing: 'kept', next: 'n', needsYou: [], at: 1 }
+
+// Guards: a bad status refusing the reply, wiping the card, or being dropped without the session hearing why.
+test('an unusable status: the reply posts, the card stays, and the result says why the status was ignored', async () => {
+  registry.get(SID)!.card = KEPT
+  for (const status of [undefined, { doing: 1, next: 'n' }, { doing: '', next: '', needs_you: [] }]) {
+    const res = await executeTool('reply', { chat_id: THREAD, text: 'still here', status }, SID)
+    expect(res.content[0]!.text).toMatch(/^sent \(id: m\d\)\nstatus ignored: \S/)
+  }
+  expect(sent).toEqual(['still here', 'still here', 'still here'])
+  expect(registry.get(SID)!.card).toBe(KEPT)
+})
+
+// Guards: the mod's fallback reply (status null) wiping the card, or being told its status was ignored.
+test('status null keeps the card, with nothing added to the result', async () => {
+  registry.get(SID)!.card = KEPT
+  const res = await executeTool('reply', { chat_id: THREAD, text: 'the answer', status: null }, SID)
+  expect(res.content[0]!.text).toBe('sent (id: m1)')
+  expect(registry.get(SID)!.card).toBe(KEPT)
 })
 
 // Guards: a reply that never posted changing the card the operator reads.

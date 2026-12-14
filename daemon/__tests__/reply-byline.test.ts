@@ -55,7 +55,7 @@ afterEach(() => {
 
 describe('reply byline', () => {
   test('a reply into another thread is one message: the reply, with a byline naming its author, linked to its thread', async () => {
-    const res = await executeTool('reply', { chat_id: 'byl-home', text: 'the folder is here' }, DOCS)
+    const res = await executeTool('reply', { chat_id: 'byl-home', text: 'the folder is here', status: null }, DOCS)
     expect(res.isError).toBeUndefined()
     expect(sends).toHaveLength(1)
     expect(sends[0]!.text).toBe('the folder is here')
