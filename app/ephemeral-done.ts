@@ -6,7 +6,7 @@
 import { registry } from '../sessions/registry.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { on } from '../infra/event-bus.js'
-import { clearIdleLimit, holdIdleLimit } from '../sessions/idle-limit.js'
+import { clearIdleLimit, holdIdleLimit, touchIdleLimit } from '../sessions/idle-limit.js'
 import { killSession } from './session-lifecycle.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { landsAsTurn } from './delivery-expectation.js'
@@ -26,10 +26,12 @@ export type DoneChoice = 'end' | 'wait'
  * that began after the post and after the last message written to it (`lastWrittenAt`, 0 for none): a message queued in the
  * [done] turn is read in that turn or the next, so the session is busy again before that grace runs out. An engine that
  * cannot say whether the session is idle (`live` null and no background work), or says idle but not since when, keeps the
- * old rule: DONE_GRACE_MS after the post and the last message.
+ * old rule: DONE_GRACE_MS after the post and the last message. A message queued for it and not yet written (`queued`)
+ * holds the end as one written and unread does: it is written once the bridge can take it, and read after that.
  */
-export function decideDoneEnd(o: { turn: Pick<Turn, 'live' | 'backgroundWork' | 'liveSince'> | undefined; doneAt: number; lastWrittenAt: number; now: number }): DoneChoice {
+export function decideDoneEnd(o: { turn: Pick<Turn, 'live' | 'backgroundWork' | 'liveSince'> | undefined; doneAt: number; lastWrittenAt: number; queued: number; now: number }): DoneChoice {
   if (o.now - o.doneAt >= DONE_CAP_MS) return 'end'
+  if (o.queued > 0) return 'wait'
   const after = Math.max(o.doneAt, o.lastWrittenAt)
   const t = o.turn
   const quietForGrace: DoneChoice = o.now - after >= DONE_GRACE_MS ? 'end' : 'wait'
@@ -81,13 +83,17 @@ export function checkDoneEnd(sessionId: string, now = Date.now()): void {
   if (!e) return
   const info = registry.get(sessionId)
   if (!info || occupancy(info) === 'dead') { stopWatching(sessionId); return }
-  const turn = info.adapter?.turn(info, 0)
-  if (decideDoneEnd({ turn, doneAt: e.doneAt, lastWrittenAt: e.lastWrittenAt, now }) === 'wait') return
+  // At the cap the turn is not read: a read that throws on every poll must not keep the session from ending.
+  const capped = now - e.doneAt >= DONE_CAP_MS
+  const turn = capped ? undefined : info.adapter?.turn(info, 0)
+  const queued = transport.messageQueues.get(sessionId)?.length ?? 0
+  if (decideDoneEnd({ turn, doneAt: e.doneAt, lastWrittenAt: e.lastWrittenAt, queued, now }) === 'wait') return
   stopWatching(sessionId)
-  process.stderr.write(now - e.doneAt >= DONE_CAP_MS
-    ? `daemon: ephemeral session ${info.tmuxName} posted [done] ${Math.round(DONE_CAP_MS / 60_000)}m ago and is not done; the cap ends it with ${e.writtenSince} message(s) written to it since [done] and ${transport.messageQueues.get(sessionId)?.length ?? 0} held unwritten, which it may not have read, killing\n`
+  process.stderr.write(capped
+    ? `daemon: ephemeral session ${info.tmuxName} posted [done] ${Math.round(DONE_CAP_MS / 60_000)}m ago and is not done; the cap ends it with ${e.writtenSince} message(s) written to it since [done] and ${queued} held unwritten, which it may not have read, killing\n`
     : `daemon: ephemeral session ${info.tmuxName} is done and has read every message written to it, killing\n`)
   void killSession(info, 'ephemeral [done]', { ended: 'finished' }).catch(err => {
     process.stderr.write(`daemon: ephemeral kill failed: ${err}\n`)
+    touchIdleLimit(sessionId)   // the watch is gone: its idle clock ends it instead
   })
 }

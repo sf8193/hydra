@@ -107,8 +107,8 @@ afterEach(() => {
 
 describe('decideDoneEnd: [done] ends a session only after its turn is over and every message written to it is read', () => {
   const doneAt = 1_000_000
-  const at = (o: { live: 'working' | 'idle' | 'blocked' | null; liveSince?: number; backgroundWork?: boolean; lastWrittenAt?: number; now: number }) =>
-    decideDoneEnd({ turn: { live: o.live, liveSince: o.liveSince, backgroundWork: o.backgroundWork ?? false }, doneAt, lastWrittenAt: o.lastWrittenAt ?? 0, now: o.now })
+  const at = (o: { live: 'working' | 'idle' | 'blocked' | null; liveSince?: number; backgroundWork?: boolean; lastWrittenAt?: number; queued?: number; now: number }) =>
+    decideDoneEnd({ turn: { live: o.live, liveSince: o.liveSince, backgroundWork: o.backgroundWork ?? false }, doneAt, lastWrittenAt: o.lastWrittenAt ?? 0, queued: o.queued ?? 0, now: o.now })
 
   test('still in its turn (it may be reading a message queued behind the one it answered): wait, however long since the post', () => {
     expect(at({ live: 'working', liveSince: doneAt - 500, now: doneAt + 60_000 })).toBe('wait')
@@ -130,13 +130,18 @@ describe('decideDoneEnd: [done] ends a session only after its turn is over and e
     expect(at({ live: null, now: doneAt + DONE_GRACE_MS - 1 })).toBe('wait')
     expect(at({ live: null, now: doneAt + DONE_GRACE_MS })).toBe('end')
     expect(at({ live: null, lastWrittenAt: doneAt + 1_000, now: doneAt + 1_000 + DONE_GRACE_MS - 1 })).toBe('wait')
-    expect(decideDoneEnd({ turn: undefined, doneAt, lastWrittenAt: 0, now: doneAt + DONE_GRACE_MS })).toBe('end')
+    expect(decideDoneEnd({ turn: undefined, doneAt, lastWrittenAt: 0, queued: 0, now: doneAt + DONE_GRACE_MS })).toBe('end')
   })
   test('an engine that says idle but not since when: the grace after the post and after the last message; working: wait', () => {
     expect(at({ live: 'idle', now: doneAt + DONE_GRACE_MS - 1 })).toBe('wait')
     expect(at({ live: 'idle', now: doneAt + DONE_GRACE_MS })).toBe('end')
     expect(at({ live: 'idle', lastWrittenAt: doneAt + 1_000, now: doneAt + 1_000 + DONE_GRACE_MS - 1 })).toBe('wait')
     expect(at({ live: 'working', now: doneAt + 60_000 })).toBe('wait')
+  })
+  test('a message queued for it and not yet written: wait, however long it has been idle; at the cap: end', () => {
+    expect(at({ live: 'idle', liveSince: doneAt + 100, queued: 1, now: doneAt + 60_000 })).toBe('wait')
+    expect(at({ live: null, queued: 1, now: doneAt + 60_000 })).toBe('wait')
+    expect(at({ live: 'idle', liveSince: doneAt + 100, queued: 1, now: doneAt + DONE_CAP_MS })).toBe('end')
   })
   test('bounded: a turn that never ends still ends DONE_CAP_MS after the post', () => {
     expect(at({ live: 'working', liveSince: doneAt, now: doneAt + DONE_CAP_MS })).toBe('end')
@@ -200,6 +205,22 @@ describe('a fresh session ends on [done] only after it has read the messages hel
     await sleep(DONE_GRACE_MS + 2 * DONE_POLL_MS)
     expect(stopped).toContain(info.sessionId)
   }, 20_000)
+})
+
+describe('a message queued for the session and not yet written holds the end', () => {
+  test('the bridge is gone in the wait: the queued message holds the end, however long the session has been idle; with none queued, it ends', () => {
+    const { info } = occupy('ed-thread-queued', { ephemeral: true, connected: false, turn: { live: 'idle' } })
+    const doneAt = Date.now()
+    endOnDone(info.sessionId, doneAt)
+    info.adapter!.turn = (() => ({ activityAt: null, confirmedComplete: false, answer: () => null, live: 'idle', backgroundWork: false, liveSince: doneAt + 10 })) as any
+    expect(transport.writeOrQueue(info.sessionId, { type: 'notification', content: 'queued in the wait' })).toBe('queued')
+    checkDoneEnd(info.sessionId, doneAt + 60_000)
+    expect(_endingForTesting().has(info.sessionId)).toBe(true)
+    // The queue empties (dropped here, so the idle from before still counts): the session ends.
+    transport.messageQueues.delete(info.sessionId)
+    checkDoneEnd(info.sessionId, doneAt + 60_000)
+    expect(_endingForTesting().has(info.sessionId)).toBe(false)
+  })
 })
 
 describe('a delivery that arrives while the session is ending goes to the next session at once', () => {
@@ -287,6 +308,18 @@ describe('the cap ends a session honestly: it says the cap forced the end, and h
     const ending = logged.filter(l => l.includes(info.tmuxName))
     expect(ending).toEqual([`daemon: ephemeral session ${info.tmuxName} posted [done] 10m ago and is not done; the cap ends it with 1 message(s) written to it since [done] and 2 held unwritten, which it may not have read, killing\n`])
     expect(_endingForTesting().has(info.sessionId)).toBe(false)
+  })
+  test('a turn read that throws on every poll does not keep the session from ending at the cap', () => {
+    const { info } = occupy('ed-thread-throws', { ephemeral: true })
+    info.adapter!.turn = (() => { throw new Error('unreadable transcript') }) as any
+    const doneAt = Date.now()
+    endOnDone(info.sessionId, doneAt)
+    expect(() => checkDoneEnd(info.sessionId, doneAt + DONE_CAP_MS - 1)).toThrow('unreadable transcript')
+    expect(_endingForTesting().has(info.sessionId)).toBe(true)
+    logged.length = 0
+    expect(() => checkDoneEnd(info.sessionId, doneAt + DONE_CAP_MS)).not.toThrow()
+    expect(_endingForTesting().has(info.sessionId)).toBe(false)
+    expect(logged.some(l => l.includes(`ephemeral session ${info.tmuxName} posted [done] 10m ago and is not done; the cap ends it`))).toBe(true)
   })
   test('a session that is done says it has read every message, in one line', () => {
     const { info } = occupy('ed-thread-done-log', { ephemeral: true, turn: { live: 'idle', liveSince: Date.now() + 10 } })
