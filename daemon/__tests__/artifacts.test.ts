@@ -3,11 +3,17 @@ import {
   extractArtifactLinks,
   sanitizeArtifacts,
   mergeArtifacts,
-  renderArtifactLink,
-  renderContextLink,
-  assembleContextLines,
+  artifactLink,
+  contextLink,
+  boardLinks,
   type WatchLine,
 } from '../../infra/artifacts.js'
+import { slackLinkLine } from '../../gateways/slack-home.js'
+
+// The board's links as the Slack Home tab shows them.
+const slackArtifactLine = (url: string) => slackLinkLine(artifactLink(url))
+const slackContextLine = (url: string) => slackLinkLine(contextLink(url))
+const slackLinkLines = (input: Parameters<typeof boardLinks>[0]) => boardLinks(input).map(slackLinkLine)
 
 // ---------------------------------------------------------------------------
 // extractArtifactLinks
@@ -196,57 +202,57 @@ describe('mergeArtifacts', () => {
 })
 
 // ---------------------------------------------------------------------------
-// renderArtifactLink
+// artifactLink, as the Slack Home tab draws it
 // ---------------------------------------------------------------------------
 
-describe('renderArtifactLink', () => {
+describe('slackArtifactLine', () => {
   test('renders a PR as repo#num', () => {
-    expect(renderArtifactLink('https://github.com/AngelList/treasury/pull/8210'))
+    expect(slackArtifactLine('https://github.com/AngelList/treasury/pull/8210'))
       .toBe('• 📎 <https://github.com/AngelList/treasury/pull/8210|treasury#8210>')
   })
 
   test('labels an Arti doc with its slug', () => {
-    expect(renderArtifactLink('https://arti.internal.angellist.com/s/mmf-architecture'))
+    expect(slackArtifactLine('https://arti.internal.angellist.com/s/mmf-architecture'))
       .toBe('• 📎 <https://arti.internal.angellist.com/s/mmf-architecture|Arti: mmf-architecture>')
   })
 
   test('labels a Claude artifact', () => {
-    expect(renderArtifactLink('https://claude.ai/public/artifacts/abc-123'))
+    expect(slackArtifactLine('https://claude.ai/public/artifacts/abc-123'))
       .toBe('• 📎 <https://claude.ai/public/artifacts/abc-123|Claude artifact>')
   })
 
   test('falls back to hostname for unknown artifact URLs', () => {
-    expect(renderArtifactLink('https://example.com/x')).toBe('• 📎 <https://example.com/x|example.com>')
+    expect(slackArtifactLine('https://example.com/x')).toBe('• 📎 <https://example.com/x|example.com>')
   })
 })
 
 // ---------------------------------------------------------------------------
-// renderContextLink (moved from dashboard.ts — behavior preserved)
+// contextLink, as the Slack Home tab draws it
 // ---------------------------------------------------------------------------
 
-describe('renderContextLink', () => {
+describe('slackContextLine', () => {
   test('renders a slack channel mention', () => {
-    expect(renderContextLink('slack:channel:C0ABC123:general')).toBe('• 🔗 <#C0ABC123|general>')
+    expect(slackContextLine('slack:channel:C0ABC123:general')).toBe('• 🔗 <#C0ABC123|general>')
   })
 
   test('labels known domains', () => {
-    expect(renderContextLink('https://linear.app/x/issue/BANK-1')).toBe('• 🔗 <https://linear.app/x/issue/BANK-1|Linear>')
-    expect(renderContextLink('https://acme.slack.com/archives/C1/p1')).toBe('• 🔗 <https://acme.slack.com/archives/C1/p1|Slack thread>')
-    expect(renderContextLink('https://app.datadoghq.com/x')).toContain('|Datadog>')
+    expect(slackContextLine('https://linear.app/x/issue/BANK-1')).toBe('• 🔗 <https://linear.app/x/issue/BANK-1|Linear>')
+    expect(slackContextLine('https://acme.slack.com/archives/C1/p1')).toBe('• 🔗 <https://acme.slack.com/archives/C1/p1|Slack thread>')
+    expect(slackContextLine('https://app.datadoghq.com/x')).toContain('|Datadog>')
   })
 
   test('a channel link without a message is not a thread, even in a known channel', () => {
     cacheSlackChannel('C0FOOD', 'food')
-    expect(renderContextLink('https://acme.slack.com/archives/C0FOOD')).toBe('• 🔗 <https://acme.slack.com/archives/C0FOOD|Slack thread>')
+    expect(slackContextLine('https://acme.slack.com/archives/C0FOOD')).toBe('• 🔗 <https://acme.slack.com/archives/C0FOOD|Slack thread>')
   })
 
   test('a link that is no archive link (a lowercase channel id) is labelled by its host, as parseArchiveUrl reads links everywhere', () => {
-    expect(renderContextLink('https://acme.slack.com/archives/c0food')).toBe('• 🔗 <https://acme.slack.com/archives/c0food|acme.slack.com>')
+    expect(slackContextLine('https://acme.slack.com/archives/c0food')).toBe('• 🔗 <https://acme.slack.com/archives/c0food|acme.slack.com>')
   })
 })
 
 // ---------------------------------------------------------------------------
-// assembleContextLines
+// boardLinks, as the Slack Home tab draws them
 // ---------------------------------------------------------------------------
 
 const watch = (over: Partial<WatchLine> = {}): WatchLine => ({
@@ -257,14 +263,14 @@ const watch = (over: Partial<WatchLine> = {}): WatchLine => ({
   ...over,
 })
 
-describe('assembleContextLines', () => {
+describe('slackLinkLines', () => {
   test('renders watches first with a check emoji', () => {
-    const lines = assembleContextLines({ watches: [watch()], artifacts: [], contextLinks: [] })
+    const lines = slackLinkLines({ watches: [watch()], artifacts: [], contextLinks: [] })
     expect(lines).toEqual(['• <https://github.com/o/r/pull/1|my PR> ✓'])
   })
 
   test('appends artifacts after watches, context links last', () => {
-    const lines = assembleContextLines({
+    const lines = slackLinkLines({
       watches: [watch()],
       artifacts: ['https://arti.internal.angellist.com/s/design'],
       contextLinks: ['https://linear.app/x/issue/BANK-1'],
@@ -278,13 +284,13 @@ describe('assembleContextLines', () => {
 
   test('dedupes a PR that is both watched and captured as an artifact (watch wins)', () => {
     const url = 'https://github.com/o/r/pull/1'
-    const lines = assembleContextLines({ watches: [watch({ prUrl: url })], artifacts: [url], contextLinks: [] })
+    const lines = slackLinkLines({ watches: [watch({ prUrl: url })], artifacts: [url], contextLinks: [] })
     expect(lines).toEqual([`• <${url}|my PR> ✓`])
   })
 
   test('dedupes watched PR vs artifact by PR identity even when URL forms differ', () => {
     // Watch stores the canonical URL; artifact captured a variant (trailing slash / extra path / legacy "] junk).
-    const lines = assembleContextLines({
+    const lines = slackLinkLines({
       watches: [watch({ prUrl: 'https://github.com/o/r/pull/1' })],
       artifacts: [
         'https://github.com/o/r/pull/1/files',
@@ -297,18 +303,18 @@ describe('assembleContextLines', () => {
 
   test('dedupes an artifact URL that also appears in context links', () => {
     const url = 'https://claude.ai/public/artifacts/abc-123'
-    const lines = assembleContextLines({ watches: [], artifacts: [url], contextLinks: [url] })
-    expect(lines).toEqual([renderArtifactLink(url)])
+    const lines = slackLinkLines({ watches: [], artifacts: [url], contextLinks: [url] })
+    expect(lines).toEqual([slackArtifactLine(url)])
   })
 
   test('preserves existing behavior: a watched PR URL in context links is skipped', () => {
     const url = 'https://github.com/o/r/pull/1'
-    const lines = assembleContextLines({ watches: [watch({ prUrl: url })], artifacts: [], contextLinks: [url] })
+    const lines = slackLinkLines({ watches: [watch({ prUrl: url })], artifacts: [], contextLinks: [url] })
     expect(lines).toEqual([`• <${url}|my PR> ✓`])
   })
 
   test('caps total lines at max (default 5), dropping lowest-priority first', () => {
-    const lines = assembleContextLines({
+    const lines = slackLinkLines({
       watches: [watch({ prUrl: 'https://github.com/o/r/pull/1' }), watch({ prUrl: 'https://github.com/o/r/pull/2', prNumber: 2 })],
       artifacts: ['https://arti.internal.angellist.com/s/a/1', 'https://claude.ai/public/artifacts/b'],
       contextLinks: ['https://linear.app/1', 'https://notion.so/2', 'https://sentry.io/3'],
@@ -320,7 +326,7 @@ describe('assembleContextLines', () => {
   })
 
   test('respects a custom max', () => {
-    const lines = assembleContextLines({
+    const lines = slackLinkLines({
       watches: [watch()],
       artifacts: ['https://arti.internal.angellist.com/s/a/1'],
       contextLinks: [],
@@ -330,7 +336,7 @@ describe('assembleContextLines', () => {
   })
 
   test('returns empty when all sources are empty', () => {
-    expect(assembleContextLines({ watches: [], artifacts: [], contextLinks: [] })).toEqual([])
+    expect(slackLinkLines({ watches: [], artifacts: [], contextLinks: [] })).toEqual([])
   })
 })
 
@@ -358,7 +364,7 @@ describe('cache eviction', () => {
       cachePrTitle(`https://github.com/o/r/pull/evict${i}`, `t${i}`)
     }
     // firstUrl was evicted — render falls back to repo#N format (no title lookup)
-    const rendered = renderArtifactLink(firstUrl)
+    const rendered = slackArtifactLine(firstUrl)
     expect(rendered).toBe('• 📎 <https://github.com/o/r/pull/777777|r#777777>')
     expect(rendered).not.toContain('first')
   })
@@ -374,7 +380,7 @@ describe('cache eviction', () => {
     // Render a Slack thread URL that references firstId — since the channel name
     // was evicted, it renders without the cached name.
     const threadUrl = `https://ws.slack.com/archives/${firstId}/p12345`
-    const rendered = renderContextLink(threadUrl)
+    const rendered = slackContextLine(threadUrl)
     // Should fall back to generic "Slack thread" (no cached name)
     expect(rendered).toBe(`• 🔗 <${threadUrl}|Slack thread>`)
     expect(rendered).not.toContain('evicted-channel')
@@ -387,7 +393,7 @@ describe('cache eviction', () => {
       cacheSlackThread(`https://ws.slack.com/archives/C000/p${String(i).padStart(10, '0')}`, `s${i}`)
     }
     // firstUrl was evicted — render falls back (no summary in cache)
-    const rendered = renderContextLink(firstUrl)
+    const rendered = slackContextLine(firstUrl)
     expect(rendered).not.toContain('evicted summary')
   })
 })

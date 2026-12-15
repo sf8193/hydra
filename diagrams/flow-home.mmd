@@ -1,0 +1,36 @@
+%% The Home board on demand: the operator types /home and sees the board, alone. The gateway offers the command and
+%% shows the answer; app/home-command.ts decides who gets it; app/dashboard.ts builds the same board (shared/home-board.ts) as the
+%% Slack Home tab, and each gateway draws it. Only gateways/discord.ts implements onHomeRequest; Slack keeps its Home tab live instead
+%% (publishHomeTab, drawn by gateways/slack-home.ts).
+
+sequenceDiagram
+    participant op as the operator
+    participant gw as gateways/discord.ts
+    participant home as gateways/discord-home.ts
+    participant cmd as app/home-command.ts
+    participant dash as app/dashboard.ts
+    participant scope as app/home-scope.ts
+
+    Note over gw,home: at boot, and when the bot joins a guild: registerHomeIn<br/>where an operator is (created only when missing or changed)
+    op->>gw: /home [scope: all]
+    gw->>home: answerHomeCommand
+    home->>op: deferReply, ephemeral (inside Discord's 3 s)
+    home->>cmd: answerHomeRequest {userId, channelId, all, rows: 40}
+    alt not the operator (operatorIds)
+        cmd->>home: refuse
+        home->>op: the refusal, ephemeral
+    else the operator
+        cmd->>dash: homeBoardFor(channelId, all, rows)
+        Note over dash: an ask that arrives while the same board<br/>is being built shares it
+        alt in a session's thread, without all
+            dash->>scope: homeScope(channelId)
+            scope-->>dash: that session and every session under it
+        else anywhere else, or all
+            Note over dash: every session
+        end
+        Note over dash: a status read for the first 40 rows,<br/>the rest counted
+        dash-->>cmd: HomeBoard (plain text)
+        cmd->>home: answer
+        Note over home: discordHomePages: the text escaped, embeds within<br/>Discord's limits, rows whole, what does not fit counted by group
+        home->>op: editReply + follow-ups, ephemeral, no mentions
+    end

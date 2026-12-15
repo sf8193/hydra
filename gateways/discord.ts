@@ -12,9 +12,6 @@ import {
   GatewayIntentBits,
   Partials,
   ChannelType,
-  ButtonBuilder,
-  ButtonStyle,
-  ActionRowBuilder,
   MessageFlags,
   MessageReferenceType,
   type AnyThreadChannel,
@@ -48,8 +45,11 @@ import type {
   Outbound,
   ReplyContext,
   SendOptions,
+  HomeRequest,
 } from './gateway.js'
 import { shapeDiscordOutbound } from './discord-format.js'
+import { buttonRow } from './discord-buttons.js'
+import { answerHomeCommand, HOME_COMMAND, registerHomeCommand, registerHomeIn } from './discord-home.js'
 import { readDiscordLink } from './discord-link.js'
 import { readDiscordMessage, readDiscordPage, readDiscordRecent } from './discord-history.js'
 import { ThrottledQueue } from '../throttled-queue.js'
@@ -152,6 +152,7 @@ export class DiscordGateway implements ChatGateway {
   private messageDeleteHandler: ((messageId: string, threadId: string | null) => void) | null = null
   private buttonClickHandler: ((click: ButtonClick) => void) | null = null
   private reactionHandler: ((event: ReactionEvent) => Promise<void>) | null = null
+  private home: { operators: () => string[]; handler: (req: HomeRequest) => Promise<void> } | null = null
   private recentSentIds = new Set<string>()
   private readonly health: GatewayHealth
   private token: string | null = null
@@ -206,6 +207,10 @@ export class DiscordGateway implements ChatGateway {
     })
 
     this.client.on('interactionCreate', interaction => this.handleInteraction(interaction))
+    // A guild the bot joins after boot gets /home then. (An operator joining later is not heard: that event needs the privileged members intent.)
+    this.client.on(Events.GuildCreate, guild => {
+      if (this.home) registerHomeIn(guild, this.home.operators()).catch(e => process.stderr.write(`discord gateway: /home registration failed in guild ${guild.id}: ${e}\n`))
+    })
 
     this.client.on('messageReactionAdd', async (reaction, user) => {
       if (!this.reactionHandler) return
@@ -271,6 +276,11 @@ export class DiscordGateway implements ChatGateway {
 
     this.health.markAlive()
     this.startHeartbeatTicker()
+    if (this.home) void registerHomeCommand(this.client, this.home.operators()).then(g => process.stderr.write(`discord gateway: /home offered in ${g.join(', ') || 'no guild'}\n`))
+  }
+
+  onHomeRequest(operators: () => string[], handler: (req: HomeRequest) => Promise<void>): void {
+    this.home = { operators, handler }
   }
 
   // Connectivity-aware heartbeat: only refresh while the socket is actually Ready,
@@ -358,20 +368,7 @@ export class DiscordGateway implements ChatGateway {
       payload.reply = { messageReference: opts.replyTo, failIfNotExists: false }
     }
     if (opts?.buttons?.length) {
-      const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-        ...opts.buttons.map(b => {
-          const btn = new ButtonBuilder()
-            .setCustomId(b.id)
-            .setLabel(b.label)
-            .setStyle(
-              b.style === 'success' ? ButtonStyle.Success :
-              b.style === 'danger' ? ButtonStyle.Danger :
-              ButtonStyle.Secondary,
-            )
-          if (b.emoji) btn.setEmoji({ name: b.emoji })
-          return btn
-        }),
-      )
+      const row = buttonRow(opts.buttons)
       payload.components = [row]
     }
 
@@ -550,20 +547,7 @@ export class DiscordGateway implements ChatGateway {
     const user = await this.client.users.fetch(userId)
     const payload: Record<string, unknown> = { content: text }
     if (buttons?.length) {
-      const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-        ...buttons.map(b => {
-          const btn = new ButtonBuilder()
-            .setCustomId(b.id)
-            .setLabel(b.label)
-            .setStyle(
-              b.style === 'success' ? ButtonStyle.Success :
-              b.style === 'danger' ? ButtonStyle.Danger :
-              ButtonStyle.Secondary,
-            )
-          if (b.emoji) btn.setEmoji({ name: b.emoji })
-          return btn
-        }),
-      )
+      const row = buttonRow(buttons)
       payload.components = [row]
     }
     await user.send(this.previewPolicy(payload, [DISCORD_DM_ID], text))
@@ -768,9 +752,14 @@ export class DiscordGateway implements ChatGateway {
     }
   }
 
-  /** A button click: hands it to the registered handler, whose respond and clearButtons edit or answer the message it was on. */
+  /** A button click: hands it to the registered handler, whose respond and clearButtons edit or answer the message it was on. `/home` goes to discord-home.ts. */
   private handleInteraction(interaction: import('discord.js').Interaction): void {
-    if (!interaction.isButton()) return
+    if (!interaction.isButton()) {
+      if (interaction.isChatInputCommand() && interaction.commandName === HOME_COMMAND.name && this.home) {
+        answerHomeCommand(interaction, this.home.handler).catch(e => process.stderr.write(`discord gateway: /home failed: ${e}\n`))
+      }
+      return
+    }
     if (!this.buttonClickHandler) return
     // The message a button click edits or answers is in the same place as the message it was on: the same previews rule.
     const ids = this.previewIds({ id: interaction.channelId ?? '', isThread: () => !!interaction.channel?.isThread?.(), parentId: (interaction.channel as { parentId?: string | null } | null)?.parentId, isDMBased: () => !!interaction.channel?.isDMBased?.() })
@@ -781,20 +770,7 @@ export class DiscordGateway implements ChatGateway {
       edited: async () => interaction.message.editedTimestamp !== null,
       respond: async (text, buttons) => {
         if (buttons) {
-          const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-            ...buttons.map(b => {
-              const btn = new ButtonBuilder()
-                .setCustomId(b.id)
-                .setLabel(b.label)
-                .setStyle(
-                  b.style === 'success' ? ButtonStyle.Success :
-                  b.style === 'danger' ? ButtonStyle.Danger :
-                  ButtonStyle.Secondary,
-                )
-              if (b.emoji) btn.setEmoji({ name: b.emoji })
-              return btn
-            }),
-          )
+          const row = buttonRow(buttons)
           await interaction.update(this.previewPolicy({ content: text, components: [row] }, ids, text)).catch(() => {})
         } else {
           await interaction.reply(this.previewPolicy({ content: text, ephemeral: true }, ids, text)).catch(() => {})

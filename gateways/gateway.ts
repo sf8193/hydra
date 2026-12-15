@@ -6,6 +6,7 @@
  * and platform-specific API calls.
  */
 import type { InboxLimits } from '../config/write-confinement.js'
+import type { HomeBoard } from '../shared/home-board.js'
 
 export type AttachmentInfo = {
   id: string
@@ -151,40 +152,19 @@ export type SessionVisualOpts = {
 /** Text on its way out, as a gateway's shapeOutbound left it, with the files that made (attached to the first chunk). */
 export type Outbound = { text: string; files: string[] }
 
-/** Block Kit subset built by the home-tab dashboard (app/dashboard.ts) and published by gateways with a home tab (Slack). */
-export type HomeTabPlainText = { type: 'plain_text'; text: string; emoji?: boolean }
-export type HomeTabMrkdwnText = { type: 'mrkdwn'; text: string }
-export type HomeTabButton = {
-  type: 'button'
-  action_id: string
-  text: HomeTabPlainText
-  style?: 'primary' | 'danger'
-  value?: string
-  url?: string
-  confirm?: {
-    title: HomeTabPlainText
-    text: HomeTabPlainText
-    confirm: HomeTabPlainText
-    deny: HomeTabPlainText
-  }
+/** One use of the Home command: who typed it, where, and the two ways to answer them, each seen by them alone. */
+export type HomeRequest = {
+  userId: string
+  /** The channel or thread it was typed in. */
+  channelId: string
+  /** Asked for every session, even from a session's thread. */
+  all: boolean
+  /** The most sessions the answer can show: past them, sessions are counted and their status is not read. */
+  rows: number
+  /** Shows them the board, as much of it as the platform's message limits hold. */
+  answer(board: HomeBoard): Promise<void>
+  refuse(text: string): Promise<void>
 }
-export type HomeTabBlock =
-  | { type: 'header'; text: HomeTabPlainText }
-  | { type: 'section'; text: HomeTabMrkdwnText; accessory?: HomeTabButton }
-  | { type: 'context'; elements: HomeTabMrkdwnText[] }
-  | { type: 'divider' }
-  | {
-      type: 'input'
-      dispatch_action: true
-      element: {
-        type: 'plain_text_input'
-        action_id: string
-        placeholder: HomeTabPlainText
-        max_length: number
-        dispatch_action_config: { trigger_actions_on: ['on_enter_pressed'] }
-      }
-      label: HomeTabPlainText
-    }
 
 /** How one message is sent. */
 export type SendOptions = {
@@ -318,7 +298,12 @@ export interface ChatGateway {
   homeTabHandler?: ((userId: string) => Promise<void>) | null
   homeSpawnHandler?: ((topic: string, userId: string) => Promise<void>) | null
   homeStatusHandler?: ((sessionId: string, shown: string) => Promise<void>) | null
-  publishHomeTab?(userId: string, blocks: HomeTabBlock[]): Promise<void>
+  publishHomeTab?(userId: string, board: HomeBoard): Promise<void>
+  /**
+   * Optional: the Home board on demand, where the platform has a command for it (Discord's `/home`). The gateway offers the command
+   * where `operators()` can reach it and hands every use of it to `handler`, whoever typed it; the handler decides.
+   */
+  onHomeRequest?(operators: () => string[], handler: (req: HomeRequest) => Promise<void>): void
   openDMChannel?(userId: string): Promise<string | null>
 
   // Thread structure

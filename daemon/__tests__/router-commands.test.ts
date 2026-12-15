@@ -1,6 +1,8 @@
 import { describe, test, expect, spyOn } from 'bun:test'
 import { PERMISSION_REPLY_RE, gateway } from '../../infra/config.js'
-import { renderContextLink } from '../../infra/artifacts.js'
+import { contextLink } from '../../infra/artifacts.js'
+import { slackLinkLine } from '../../gateways/slack-home.js'
+const slackContextLine = (url: string) => slackLinkLine(contextLink(url))
 import { extractModifiers, modifiersLast } from '../../protocols/modifiers.js'
 import {
   SPAWN_RE, SPAWN_WT_RE, KILL_RE, LIST_RE, RESTART_RE, HEALTH_RE, RECONNECT_RE, COMMANDS_RE,
@@ -647,7 +649,18 @@ describe('warmContextLink: what a context link is shown as', () => {
       expect(await warmContextLink(url)).toBe(2)
       expect(s.channel).toHaveBeenCalledWith('C0DINNER')
       expect(s.messages).toHaveBeenCalledWith('C0DINNER:1793732224.093059', 1)
-      expect(renderContextLink(url)).toBe(`• 🔗 <${url}|dinner plans>`)
+      expect(slackContextLine(url)).toBe(`• 🔗 <${url}|dinner plans>`)
+    } finally { s.restore() }
+  })
+
+  // Guards: Slack's entities kept in the summary, then escaped again by the Home tab (it would show "&amp;amp;").
+  test("a message's text is kept as plain text: its markup dropped, Slack's entities decoded", async () => {
+    const s = stub('supper', '*fish &amp; chips* at <https://x.test|the pub> &lt;8pm&gt;')
+    try {
+      const url = 'https://acme.slack.com/archives/C0SUPPER/p1793732224093060'
+      expect(await warmContextLink(url)).toBe(2)
+      expect(contextLink(url)).toEqual({ kind: 'context', url, label: 'fish & chips at the pub <8pm>' })
+      expect(slackContextLine(url)).toBe(`• 🔗 <${url}|fish &amp; chips at the pub &lt;8pm&gt;>`)
     } finally { s.restore() }
   })
 
@@ -675,7 +688,7 @@ describe('warmContextLink: the channel is asked of Slack once, and nothing it me
     try {
       const url = 'https://acme.slack.com/archives/C0BRUNCH/p1793732224093059'
       expect(await warmContextLink(url)).toBe(1)
-      expect(renderContextLink(url)).toBe(`• 🔗 <${url}|thread in #brunch>`)
+      expect(slackContextLine(url)).toBe(`• 🔗 <${url}|thread in #brunch>`)
       expect(await warmContextLink('https://acme.slack.com/archives/C0BRUNCH/p1793732225000001')).toBe(0)
       expect(channel).toHaveBeenCalledTimes(1)
     } finally { channel.mockRestore(); messages.mockRestore() }

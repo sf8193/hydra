@@ -38,17 +38,3 @@ export const progressFields = (p: SessionProgress): { label: 'In flight' | 'Next
   [{ label: 'In flight', text: p.inFlight }, { label: 'Next', text: p.next }, ...p.needsYou.map(text => ({ label: 'Needs you' as const, text }))]
 
 export const progressAge = (p: SessionProgress, now: number): string => now - p.at < 60_000 ? 'just now' : `${formatDuration(now - p.at)} ago`
-
-const PR_URL = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/
-/**
- * Slack links for the PRs a progress line names (`owner/repo#12`, `repo#12`, `PR #12`, `#12`), resolved against PR URLs the session
- * is known to own (its watches and deliverables). A name it can't resolve to one of them is left as text, never guessed.
- */
-export function linkPrs(text: string, knownUrls: readonly string[]): string {
-  // One entry per PR: a PR both watched and a deliverable is still one match.
-  const known = [...new Map(knownUrls.flatMap(u => { const m = PR_URL.exec(u); return m ? [[m[0], { owner: m[1], repo: m[2], n: m[3], url: m[0] }] as const] : [] })).values()]
-  return text.replace(/(?:\b([\w.-]+)\/)?(?:\b([\w.-]+))?#(\d+)\b/g, (whole, owner: string | undefined, repo: string | undefined, n: string) => {
-    const hits = known.filter(k => k.n === n && (!repo || k.repo === repo) && (!owner || k.owner === owner))
-    return hits.length === 1 ? `<${hits[0].url}|${whole}>` : whole
-  })
-}

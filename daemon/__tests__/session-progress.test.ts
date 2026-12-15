@@ -1,7 +1,7 @@
 // A reply's `progress` (in flight, next, needs you) is kept on the session's record and never posted.
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { executeTool } from '../../app/bridge-dispatch.js'
-import { linkPrs } from '../../app/progress.js'
+import { prMentions } from '../../shared/home-board.js'
 import { gateway } from '../../infra/config.js'
 import { registry } from '../../sessions/registry.js'
 import { setHydra } from './test-hydra.js'
@@ -59,8 +59,11 @@ test('a refused reply leaves the progress as it was', async () => {
   expect(registry.get(SID)!.progress).toBeUndefined()
 })
 
+// The runs as Slack links, to read them in one string.
+const linkPrs = (text: string, known: string[]) => prMentions(text, known).map(r => r.url ? `<${r.url}|${r.text}>` : r.text).join('')
+
 // Guards: a PR named in progress linking to the wrong PR, or to a guessed repo.
-test('linkPrs links only PRs the session owns, in every way progress names them', () => {
+test('prMentions links only PRs the session owns, in every way progress names them', () => {
   const known = ['https://github.com/angellist/treasury/pull/10064', 'https://github.com/angellist/venture/pull/41095']
   expect(linkPrs('PR #10064 is open; venture#41095 green; angellist/treasury#10064 too', known)).toBe(
     'PR <https://github.com/angellist/treasury/pull/10064|#10064> is open; <https://github.com/angellist/venture/pull/41095|venture#41095> green; <https://github.com/angellist/treasury/pull/10064|angellist/treasury#10064> too')
@@ -68,7 +71,7 @@ test('linkPrs links only PRs the session owns, in every way progress names them'
 })
 
 // Guards: a PR that is both watched and a deliverable read as two candidates, so it never links.
-test('linkPrs: a PR known twice (watched and a deliverable) still links', () => {
+test('prMentions: a PR known twice (watched and a deliverable) still links', () => {
   const url = 'https://github.com/o/r/pull/12'
   expect(linkPrs('#12', [url, `${url}/files`])).toBe(`<${url}|#12>`)
 })

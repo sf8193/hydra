@@ -1,7 +1,7 @@
 import type { LiveState } from '../engines/engine-adapter.js'
 import type { BlockingKind, BlockingState } from '../engines/engine-adapter.js'
-import type { HomeTabButton } from '../gateways/gateway.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
+import type { HomeStatus } from '../shared/home-board.js'
 
 export type HomeStatusInputs = {
   connected: boolean
@@ -14,20 +14,19 @@ export type HomeStatusInputs = {
 
 const EN_SPACE = String.fromCharCode(0x2002)
 
+/** How each status reads: its glyph and label, and `tone`, whether it wants the operator (danger) or is their turn (primary). */
 const BUTTONS = {
-  disconnected: { glyph: '◌', label: 'Disconnected', style: 'danger' },
+  disconnected: { glyph: '◌', label: 'Disconnected', tone: 'danger' },
   working: { glyph: '◑', label: 'Working' },
-  blocked: { glyph: '■', label: 'Blocked', style: 'danger' },
-  login_required: { glyph: '■', label: 'Login needed', style: 'danger' },
-  usage_limit: { glyph: '■', label: 'Usage limit', style: 'danger' },
-  plan_mode: { glyph: '■', label: 'Plan approval', style: 'danger' },
-  resume_prompt: { glyph: '■', label: 'Resume prompt', style: 'danger' },
-  unknown_dialog: { glyph: '■', label: 'Dialog open', style: 'danger' },
-  your_turn: { glyph: '●', label: 'Your turn', style: 'primary' },
+  blocked: { glyph: '■', label: 'Blocked', tone: 'danger' },
+  login_required: { glyph: '■', label: 'Login needed', tone: 'danger' },
+  usage_limit: { glyph: '■', label: 'Usage limit', tone: 'danger' },
+  plan_mode: { glyph: '■', label: 'Plan approval', tone: 'danger' },
+  resume_prompt: { glyph: '■', label: 'Resume prompt', tone: 'danger' },
+  unknown_dialog: { glyph: '■', label: 'Dialog open', tone: 'danger' },
+  your_turn: { glyph: '●', label: 'Your turn', tone: 'primary' },
   idle: { glyph: '○', label: 'Parked' },
-} as const
-
-export type HomeStatus = keyof typeof BUTTONS
+} as const satisfies Record<HomeStatus, { glyph: string; label: string; tone?: 'danger' | 'primary' }>
 
 type YourTurnFields = { threadId: string; lastReplyAt?: number; lastUserMessageAt?: number }
 
@@ -50,7 +49,9 @@ export function homeStatus(s: HomeStatusInputs): HomeStatus {
   return 'idle'
 }
 
-const ACTIONS: Partial<Record<HomeStatus, { title: string; text: string; confirm: string }>> = {
+/** What pressing a status does, for the statuses it acts on: a confirmation's title, text and button. */
+export type HomeStatusAction = { title: string; text: string; confirm: string }
+const ACTIONS: Partial<Record<HomeStatus, HomeStatusAction>> = {
   disconnected: { title: 'Recover session?', text: 'Same as typing resume in the thread: tries resume, then fork, then respawn.', confirm: 'Recover' },
   plan_mode: { title: 'Approve plan?', text: 'Same as typing approve in the thread.', confirm: 'Approve' },
   resume_prompt: { title: 'Resume from summary?', text: 'Presses Enter on the resume prompt.', confirm: 'Resume' },
@@ -68,24 +69,8 @@ export function parseHomeStatusClick(actionId: string, value: string | undefined
   return { sessionId: actionId.slice(HOME_STATUS_ACTION_PREFIX.length), shown: value }
 }
 
-export function homeStatusAccessory(status: HomeStatus, sessionId: string, url: string, actionable = true): HomeTabButton {
-  const button: { glyph: string; label: string; style?: 'primary' | 'danger' } = BUTTONS[status]
-  const action = actionable ? ACTIONS[status] : undefined
-  return {
-    type: 'button',
-    action_id: `${HOME_STATUS_ACTION_PREFIX}${sessionId}`,
-    text: { type: 'plain_text', text: `${button.glyph}${EN_SPACE}${button.label}`, emoji: true },
-    ...(button.style ? { style: button.style } : {}),
-    ...(action
-      ? {
-          value: status,
-          confirm: {
-            title: { type: 'plain_text', text: action.title },
-            text: { type: 'plain_text', text: action.text },
-            confirm: { type: 'plain_text', text: action.confirm },
-            deny: { type: 'plain_text', text: 'Cancel' },
-          },
-        }
-      : url ? { url } : {}),
-  }
-}
+/** A status as its button reads: glyph, then label. */
+export const homeStatusLabel = (status: HomeStatus): string => `${BUTTONS[status].glyph}${EN_SPACE}${BUTTONS[status].label}`
+export const homeStatusTone = (status: HomeStatus): 'primary' | 'danger' | undefined => (BUTTONS[status] as { tone?: 'primary' | 'danger' }).tone
+/** What pressing `status` does, when it acts. */
+export const homeStatusAction = (status: HomeStatus): HomeStatusAction | undefined => ACTIONS[status]

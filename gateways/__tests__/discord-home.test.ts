@@ -1,0 +1,175 @@
+import { describe, expect, test } from 'bun:test'
+import type { APIEmbed } from 'discord.js'
+import { discordHomePages, EMBED_LIMITS, HOME_COMMAND, MAX_PAGES, registerHomeCommand } from '../discord-home.js'
+import { __test as dashboardTest } from '../../app/dashboard.js'
+import type { HomeBoard } from '../../shared/home-board.js'
+
+type Row = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[0][number]
+type Recent = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[2][number]
+const boardOf = (rows: Row[], recent: Recent[] = [], more = 0): HomeBoard => dashboardTest!.buildBoard(rows, more, recent)
+const NAMES = ['lead', 'builder', 'reviewer', 'tester', 'writer', 'scout', 'fixer', 'porter', 'keeper', 'runner']
+const url = (i: number) => `https://discord.com/channels/1350000000000000000/${1582166272206970952n + BigInt(i)}/${1582166310195036234n + BigInt(i)}`
+/** A session as the board shows it, its progress fields as long as sessions write them. */
+const row = (i: number): Row => ({
+  name: `${NAMES[i % NAMES.length]}${i >= NAMES.length ? i : ''}`, sessionId: `s${i}`, emoji: '🧭', desc: `Discord /home command PR, part ${i} of the board work`,
+  age: '2h 5m', status: i % 3 ? 'working' : 'your_turn', actionable: false, url: url(i), oauthUrl: null,
+  watches: [{ prUrl: `https://github.com/o/hydra/pull/${1150 + i}`, prNumber: 1150 + i, lastCheckStatus: 'pending' }] as Row['watches'],
+  contextLinks: [], artifacts: [], sessionType: 'thread_owner', now: 600_000,
+  progress: {
+    inFlight: `Writing the renderer tests for #${1150 + i}; the page packer keeps every row whole and under the embed limits`,
+    next: 'Render a real sample, run every check-* gate and the three builds, then open the PR against main',
+    needsYou: i % 4 === 0 ? ['Say whether the board should also answer in DMs (needs a global command)'] : [],
+    at: 0,
+  },
+})
+const recent = Array.from({ length: 5 }, (_, i) => ({ name: `old${i}`, desc: 'a finished review', duration: '41m', model: 'opus-5-5', url: url(100 + i) }))
+const board = (n: number, more = 0) => boardOf(Array.from({ length: n }, (_, i) => row(i)), recent, more)
+const textOf = (pages: APIEmbed[][]) => pages.flat().map(e => e.description ?? '').join('\n\n')
+const size = (e: APIEmbed) => (e.title?.length ?? 0) + (e.description?.length ?? 0)
+
+function expectWithinLimits(pages: APIEmbed[][]): void {
+  for (const page of pages) {
+    expect(page.length).toBeLessThanOrEqual(EMBED_LIMITS.embeds)
+    expect(page.reduce((n, e) => n + size(e), 0)).toBeLessThanOrEqual(EMBED_LIMITS.total)
+    for (const e of page) expect(e.description?.length ?? 0).toBeLessThanOrEqual(EMBED_LIMITS.description)
+  }
+}
+
+describe('the board as Discord markdown', () => {
+  test('a row: its link in bold, the status as a label; the time is drawn in the reader\'s zone', () => {
+    const pages = discordHomePages(boardOf([{ ...row(0), progress: undefined, watches: [] }]))
+    const [first, footer] = pages[0]![0]!.description!.split('\n\n')
+    expect(first).toBe(`🧭 **[lead](${url(0)})** — Discord /home command PR, part 0 of the board work · _2h 5m_ · \`●\u2002Your turn\``)
+    expect(footer).toMatch(/^Updated <t:\d+:t>$/)
+  })
+
+  // Guards: session text quoting a ping. The board's text is model output, and nothing in it may become a Discord mention, markup or a link of its own.
+  test('session text stays text: no user, role or channel mention, no @everyone or @here, no masked link, no markup', () => {
+    const out = textOf(discordHomePages(boardOf([{ ...row(0), desc: 'ping <@123> <@&456> <#789> @everyone @here [click](https://evil.test) a||b|| *bold* _it_ ~s~ `c`' }])))
+    expect(out).not.toMatch(/(?<!\\)<[@#]/)
+    expect(out).not.toMatch(/@(everyone|here)/)
+    expect(out).not.toMatch(/(?<!\\)\[click(?<!\\)\]/)
+    expect(out).toContain('\\<@123\\> \\<@&456\\> \\<#789\\>')
+    expect(out).toContain('a\\|\\|b\\|\\| \\*bold\\* \\_it\\_ \\~s\\~ \\`c\\`')
+  })
+
+  // Guards: a session's topic (its spawn prompt, often several lines) turning its row into a heading or a list.
+  test('a description on several lines is one line in its row', () => {
+    const text = textOf(discordHomePages(boardOf([{ ...row(0), desc: 'fix login\n# Plan\n- step\n> quote' }])))
+    expect(text).toContain('— fix login # Plan - step \\> quote ·')
+  })
+
+  // Guards: a watched PR's title (written by its author) turning words bold.
+  test("a PR title's own markup stays text", () => {
+    const pages = discordHomePages(boardOf([{ ...row(0), progress: undefined, watches: [{ prUrl: 'https://github.com/o/r/pull/7', prNumber: 7, title: 'Fix a*b and c*d', lastCheckStatus: 'success' }] as Row['watches'] }]))
+    expect(textOf(pages)).toContain('• [Fix a\\*b and c\\*d](https://github.com/o/r/pull/7) ✓')
+  })
+
+  test("a link's text is escaped, and its URL cannot close the link early", () => {
+    const pages = discordHomePages(boardOf([{ ...row(0), progress: undefined, watches: [{ prUrl: 'https://x.test/a_(b)', prNumber: 1, title: '[pr] #1', lastCheckStatus: 'unknown' }] as Row['watches'] }]))
+    expect(textOf(pages)).toContain('\n• [\\[pr\\] #1](https://x.test/a_(b%29)\n')
+  })
+
+  test('progress: PRs the session owns are linked, its CI marks on one line, its age last', () => {
+    const text = textOf(discordHomePages(boardOf([row(0)])))
+    expect(text).toContain('• ▶️ **In flight:** Writing the renderer tests for [#1150](https://github.com/o/hydra/pull/1150); the page packer')
+    expect(text).toContain('\n⏳ [#1150](https://github.com/o/hydra/pull/1150)\n_updated 10m ago_')
+  })
+})
+
+describe('discordHomePages: the board inside Discord\'s message limits', () => {
+  test('thirty sessions with full progress fit in the pages, every row whole and in board order, the status as a label', () => {
+    const pages = discordHomePages(board(30))
+    expect(pages.length).toBeLessThanOrEqual(MAX_PAGES)
+    expectWithinLimits(pages)
+    const text = textOf(pages)
+    expect(text).not.toContain('more not shown')
+    const order = Array.from({ length: 30 }, (_, i) => text.indexOf(`**[${row(i).name}](${url(i)})**`))
+    expect(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1]!))).toBe(true)
+    expect(text).toContain('`●\u2002Your turn`')
+    expect(text).toContain('• ▶️ **In flight:** Writing the renderer tests for [#1150](https://github.com/o/hydra/pull/1150)')
+    expect(pages[0]![0]!.title).toBe('Active Sessions (30)')
+    expect(pages.flat().map(e => e.title).filter(Boolean)).toEqual(['Active Sessions (30)', 'Recent (5)'])
+  })
+
+  // Guards: one total that counted Recent rows and the footer as sessions, the board's update time lost on a full page, and the
+  // sessions the board counted without a row left out of the count.
+  test('what does not fit is counted by group, with the sessions the board only counted, the footer kept, and the pages stay inside the limits', () => {
+    for (const maxPages of [1, MAX_PAGES]) {
+      const pages = discordHomePages(board(150, 50), maxPages)
+      expect(pages).toHaveLength(maxPages)
+      expectWithinLimits(pages)
+      const text = textOf(pages)
+      expect(pages[0]![0]!.title).toBe('Active Sessions (200)')
+      const shownActive = Array.from({ length: 150 }, (_, i) => text.includes(`**[${row(i).name}](${url(i)})**`)).filter(Boolean).length
+      const shownRecent = recent.filter(r => text.includes(`[${r.name}](`)).length
+      const counted = [`${200 - shownActive} more in Active Sessions`, 5 - shownRecent && `${5 - shownRecent} in Recent`].filter(Boolean)
+      const last = pages.at(-1)!.at(-1)!.description!
+      expect(last).toMatch(new RegExp(`_Not shown: ${counted.join(', ')}_\\n\\nUpdated <t:\\d+:t>$`))
+    }
+  })
+
+  // Guards: the group's title put into the line raw, so a scoped board's session name could open italics or a mention in it.
+  test('a title with markup in it is escaped in the line that counts what does not fit', () => {
+    const scoped = board(150)
+    scoped.title = "a_b *c* <@1>'s board"
+    const last = discordHomePages(scoped, 1).at(-1)!.at(-1)!.description!
+    expect(last).toContain('more in a\\_b \\*c\\* \\<@1\\>\'s board')
+    expect(last).not.toContain('a_b')
+  })
+
+  test('a row too big for any embed is cut at a line, and the board still answers', () => {
+    const huge = boardOf([row(0)])
+    huge.sessions[0]!.description += ' ' + 'word '.repeat(900)  // 4,501 characters and more
+    const pages = discordHomePages(huge)
+    expectWithinLimits(pages)
+    const first = pages[0]![0]!.description!
+    expect(first.length).toBeLessThanOrEqual(EMBED_LIMITS.description)
+    expect(first).toContain('…')
+  })
+
+  test('an empty board says so', () => {
+    const [embed] = discordHomePages(boardOf([]))[0]!
+    expect(embed!.title).toBe('Active Sessions (0)')
+    expect(embed!.description).toStartWith('_No sessions running._')
+  })
+})
+
+test('the command offers scope: all', () => {
+  expect(HOME_COMMAND.name).toBe('home')
+  expect(JSON.stringify(HOME_COMMAND.options)).toContain('"value":"all"')
+})
+
+describe('registerHomeCommand: /home in the guilds an operator is in, created only when missing or changed', () => {
+  type Cmd = { name: string; description: string; options: unknown[]; edit: (d: unknown) => Promise<void>; integrationTypes?: number[]; contexts?: number[] }
+  const calls: string[] = []
+  // What Discord returns: options in discord.js's own shape, and the fields Discord fills in itself.
+  const ours = (over: Partial<Cmd> = {}): Cmd => ({
+    name: 'home', description: HOME_COMMAND.description,
+    options: [{ type: 3, name: 'scope', description: (HOME_COMMAND.options![0] as { description: string }).description, required: false, choices: [{ name: 'all', value: 'all' }] }],
+    integrationTypes: [0], contexts: [0, 1, 2],
+    edit: async () => { calls.push('edit') }, ...over,
+  })
+  const guild = (name: string, opts: { member?: boolean; commands?: Cmd[]; fails?: boolean }) => ({
+    id: name, name,
+    members: { fetch: async (id: string) => { if (opts.member === false || id !== 'op') throw new Error('Unknown Member'); return { id } } },
+    commands: {
+      fetch: async () => { if (opts.fails) throw new Error('Missing Access'); return opts.commands ?? [] },
+      create: async () => { calls.push(`create ${name}`) },
+    },
+  })
+  const client = (...guilds: ReturnType<typeof guild>[]) => ({ guilds: { cache: new Map(guilds.map(g => [g.id, g])) } }) as never
+
+  test('missing: created; the same as ours (whatever Discord adds): left alone; changed: edited', async () => {
+    calls.length = 0
+    expect(await registerHomeCommand(client(guild('a', {}), guild('b', { commands: [ours()] }), guild('c', { commands: [ours({ description: 'old' })] })), ['op'])).toEqual(['a', 'b', 'c'])
+    expect(calls).toEqual(['create a', 'edit'])
+  })
+
+  test("a guild Discord refuses is logged and the next still registers; a guild without an operator is skipped; no operator, no guild", async () => {
+    calls.length = 0
+    expect(await registerHomeCommand(client(guild('a', { fails: true }), guild('b', { member: false }), guild('c', {})), ['op'])).toEqual(['c'])
+    expect(calls).toEqual(['create c'])
+    expect(await registerHomeCommand(client(guild('d', {})), [])).toEqual([])
+  })
+})
