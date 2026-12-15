@@ -113,6 +113,8 @@ test('a vacant specialist thread: the specialist is started, the message lands i
   expect(heldCount('st-thread-1')).toBe(0)
   // The operator wrote it: landed, it answers what the session waits on (the Home board's Needs you).
   expect(started.lastOperatorMessageAt).toBeGreaterThan(0)
+  // Guards: a held release also stamping lastUserMessageAt, which defers the idle reap and makes the login fallback report busy.
+  expect(started.lastUserMessageAt).toBeUndefined()
 })
 
 test('an ended session record in a specialist thread is vacant too: started again, not main', async () => {

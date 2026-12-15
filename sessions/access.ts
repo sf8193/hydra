@@ -39,6 +39,9 @@ export function operatorIds(): string[] {
   return cfg.people[cfg.operator].addresses.filter(a => a.startsWith(prefix)).map(a => a.slice(prefix.length))
 }
 
+/** Whether the operator wrote this message. */
+export const fromOperator = (msg: { authorId: string }): boolean => operatorIds().includes(msg.authorId)
+
 /** hydra.toml's gate settings for this platform (`[gateways.<platform>]`): the one reader of them. */
 function gateSettings(): GateSettings | undefined {
   return currentHydraConfig().gateSettings?.[PLATFORM]
@@ -136,7 +139,7 @@ const refusedAdmits = new Set<string>()
  * True when it admitted. Anyone else's tag admits nothing.
  */
 export async function admitTaggedChannel(msg: InboundMessage): Promise<boolean> {
-  if (msg.isDM || !operatorIds().includes(msg.authorId)) return false
+  if (msg.isDM || !fromOperator(msg)) return false
   // Only an explicit @-tag admits: a reply to the bot or a mentionPatterns match does not.
   if (!(await gateway.isMentioned({ ...msg, referenceMessageId: null }))) return false
   // A tag that arrived just before this one may have admitted the channel while we awaited.

@@ -22,6 +22,8 @@ import { join } from 'path'
 import type { InboundMessage } from '../gateways/gateway.js'
 import type { SessionInfo } from '../sessions/registry.js'
 import { STATE_DIR } from '../infra/config.js'
+import { markOperatorWrote } from '../infra/home-status.js'
+import { fromOperator } from '../sessions/access.js'
 import { ensureSpecialist, SpecialistError } from './specialist-deliver.js'
 import { specialistForThread } from '../sessions/specialists.js'
 import { atomicWriteFileSync, safeSend } from '../infra/util.js'
@@ -192,6 +194,7 @@ async function drain(threadId: string, hold: Hold): Promise<void> {
       const item = hold.items[0]
       try {
         if (!deliver) throw new Error('no delivery is set')
+        if (fromOperator(item.msg)) markOperatorWrote(info)   // only the Home board: a held message changes neither the idle reaper nor the login fallback
         await deliver(item.msg, info)
       } catch (err) {
         process.stderr.write(`daemon: specialist ${hold.specialist}: could not deliver a waiting message to ${info.tmuxName}: ${err}\n`)
