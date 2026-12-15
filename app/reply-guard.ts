@@ -48,8 +48,7 @@ import { blockedReason, readClaudeStatus } from '../engines/claude-status.js'
 import { markYourTurn } from '../infra/home-status.js'
 import { engineProfile } from '../shared/engines/index.js'
 import { isParentOf, parentSessionOf } from '../sessions/registry.js'
-import { isRestrictedSession, isWriteConfinedSession } from '../sessions/tool-surface.js'
-import { isRestricted } from '../shared/policy-record.js'
+import { confinedToWorkdir } from '../sessions/tool-surface.js'
 import { routeThreadId } from '../sessions/thread-route.js'
 import { boundReport } from '../shared/constants.js'
 import { isSessionWorking } from '../sessions/session-activity.js'
@@ -448,7 +447,7 @@ const IDLE_CONFIRM_MS = 15_000
  * raw into the parent: for a restricted session, text from the people it serves, out of the restricted layer.
  */
 const mayOweReport = (info: SessionInfo): boolean =>
-  !isRestricted(info) && !info.policy?.canOnlyWriteTo && !isRestrictedSession(info.sessionId) && !isWriteConfinedSession(info.sessionId)
+  !confinedToWorkdir(info)
 
 /**
  * Owe the parent a report since `since`. 'asked': its spawn prompt, or the parent's question or result to it, now. 'carried':

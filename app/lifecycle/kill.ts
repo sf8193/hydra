@@ -15,7 +15,7 @@ import { unwatchBySession } from '../../connectors/github/pr-watch.js'
 import { emit } from '../../infra/event-bus.js'
 import { clearInterceptsForSession } from '../pane-probe.js'
 import { cleanScratchWorktrees, destroyWorktree, removeAdoptedWorktree, sessionScratchpads, staleReason } from '../../infra/worktree-manager.js'
-import { sessionsNaming } from '../session-worktrees.js'
+import { sessionsNaming, worktreeSuccession } from '../session-worktrees.js'
 import { runKillHook } from './hooks.js'
 
 // ---------------------------------------------------------------------------
@@ -164,9 +164,13 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
       // Async worktree cleanup — fire-and-forget (killSession is sync, cleanup is best-effort).
       // Work at risk (uncommitted, mid-operation, not on a remote) is kept, never destroyed —
       // unless info.forceWorktreeCleanup (see SpawnOpts).
+      // Another live session using it (a fork started in it) keeps it, even with forceWorktreeCleanup; its heir removes it at its own end.
       void (async () => {
-        const kept = await destroyWorktree(wt.repo, wt.path, wt.branch, info.forceWorktreeCleanup)
-        if (kept) void safeSend(info.threadId, `⚠️ Worktree \`${wt.path}\` (branch \`${wt.branch}\`) kept: ${kept}. Remove it once the work is safe.`)
+        const succession = worktreeSuccession(wt, info)
+        if (succession?.heir && !succession.heir.worktree) { succession.heir.worktree = wt; registry.persist() }
+        const kept = succession?.kept ?? await destroyWorktree(wt.repo, wt.path, wt.branch, info.forceWorktreeCleanup)
+        const then = !succession ? 'Remove it once the work is safe.' : succession.heir ? `${succession.heir.tmuxName} holds it now, and removes it when it ends if no work there is at risk.` : 'It stays while they use it.'
+        if (kept) void safeSend(info.threadId, `⚠️ Worktree \`${wt.path}\` (branch \`${wt.branch}\`) kept: ${kept}. ${then}`)
       })().catch(err => {
         process.stderr.write(`daemon: worktree cleanup failed for ${info.tmuxName}: ${err}\n`)
       })
