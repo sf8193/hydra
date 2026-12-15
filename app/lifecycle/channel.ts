@@ -240,11 +240,11 @@ export function carryOver(dead: SessionInfo): NonNullable<SpawnOpts['carryOver']
 }
 
 /**
- * What recovery carries to every tier it tries: carryOver, plus the progress and when the operator last answered it, which doSpawnSession
+ * What recovery carries to every tier it tries: carryOver, plus the progress, when the operator last answered it and when hydra last called for them, which doSpawnSession
  * keeps only on a resume (the same conversation).
  */
 export const recoveryCarry = (dead: SessionInfo): NonNullable<SpawnOpts['carryOver']> =>
-  ({ ...carryOver(dead), progress: dead.progress, lastOperatorMessageAt: answeredAt(dead) })
+  ({ ...carryOver(dead), progress: dead.progress, lastOperatorMessageAt: answeredAt(dead), attentionAt: dead.attentionAt })
 
 /** The successor's local arrival text (<STATE_DIR>/actions/handoff/arriving.md), filled for this handoff; undefined → built-in prompt only. */
 export function handoffArrival(opts: SpawnOpts, vars: { from: string; session: string; cwd: string; worktree: string; branch: string }): string | undefined {

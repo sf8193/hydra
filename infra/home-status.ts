@@ -76,7 +76,7 @@ type WaitFields = { progress?: { needsYou: string[]; at: number }; attentionAt?:
 /**
  * When the operator last answered the session. Every record this build makes carries `lastOperatorMessageAt` (0 until they write), so
  * only one saved by an older build has none: it falls back to its last message from anyone, so a need answered before the upgrade
- * does not show again (#1162 drops the fallback after one release). A resume carries this, not the raw field.
+ * does not show again. A resume carries this, not the raw field.
  */
 export const answeredAt = (info: WaitFields): number => info.lastOperatorMessageAt ?? info.lastUserMessageAt ?? 0
 

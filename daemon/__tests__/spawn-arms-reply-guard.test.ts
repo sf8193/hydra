@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { gateway } from '../../infra/config.js'
 import { carryOver, doSpawnSession, recoveryCarry } from '../../app/session-lifecycle.js'
+import { markOperatorWrote, needsOperator } from '../../infra/home-status.js'
 import { parentSessionOf, registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { engines } from '../../sessions/engine-instances.js'
@@ -106,6 +107,28 @@ test("a resumed record from an older build carries its last message from anyone 
   const inPlace = await doSpawnSession('t', undefined, undefined, { resumeFrom: 'C-old', existingThreadId: 'thread-o' })
   expect(registry.get(inPlace.sessionId)!.lastOperatorMessageAt).toBe(9)
   registry.delete(inPlace.sessionId); registry.deleteThread('thread-o'); registry.delete('old-2')
+})
+
+// Guards: a need hydra raised (attentionAt) vanishing from the board on recovery although the operator never answered.
+test('a resumed record keeps attentionAt and needsOperator stays true until the operator replies; a handoff or recovery tier that is not a resume starts without it', async () => {
+  const mk = (id: string, thread: string) => registry.set(id, { sessionId: id, tmuxName: id, threadId: thread, topic: 't', createdAt: 0, lastActive: 0, listening: false, engine: 'claude', sessionType: 'thread_owner', attentionAt: 50, lastOperatorMessageAt: 10, adapter: fakeClaude } as any)
+  mk('old-3', 'thread-a'); const old = registry.get('old-3')!
+  const runs = [[{ existingThreadId: 'thread-ah', handedOffFrom: 'old-3', carryOver: carryOver(old) }, false],
+    [{ existingThreadId: 'thread-af', carryOver: recoveryCarry(old) }, false],
+    [{ resumeFrom: 'C-old', existingThreadId: 'thread-ar', carryOver: recoveryCarry(old) }, true]] as const
+  for (const [o, kept] of runs) {
+    const r = registry.get((await doSpawnSession('t', undefined, undefined, o as any)).sessionId)!
+    expect(r.attentionAt).toBe(kept ? 50 : undefined)
+    expect(needsOperator(r)).toBe(kept)
+    registry.delete(r.sessionId); registry.deleteThread(o.existingThreadId)
+  }
+  registry.setThread('thread-a', 'old-3')
+  const inPlace = registry.get((await doSpawnSession('t', undefined, undefined, { resumeFrom: 'C-old', existingThreadId: 'thread-a' })).sessionId)!
+  expect(inPlace.attentionAt).toBe(50)
+  expect(needsOperator(inPlace)).toBe(true)
+  markOperatorWrote(inPlace, 60)
+  expect(needsOperator(inPlace)).toBe(false)
+  registry.delete(inPlace.sessionId); registry.deleteThread('thread-a'); registry.delete('old-3')
 })
 
 // A session's spawn by another session owes that session a report, whatever the child says in its own thread (#1065).

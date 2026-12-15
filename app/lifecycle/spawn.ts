@@ -69,6 +69,7 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
     // The session's progress, from recovery (its record may be gone); a resume also takes it off the record it replaces (resolveOrCreateThread).
     progress: opts?.carryOver?.progress,
     lastOperatorMessageAt: opts?.carryOver?.lastOperatorMessageAt,
+    attentionAt: opts?.carryOver?.attentionAt,
     // The launch policy of the conversation this start continues or replaces (resume, fork): see restricted.ts.
     // The records it continues or replaces, for resolvePolicy: what a recovery carries, then the record in the thread.
     actingRecords: [opts?.carryOver],
@@ -227,6 +228,7 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
       ...(phaseBudgetMs ? { budgetDeadline: now + phaseBudgetMs } : {}),
       ...(carry.predecessor ? { predecessor: carry.predecessor } : {}),
       ...(resume && carry.progress ? { progress: carry.progress } : {}),   // the same conversation goes on; a handoff, fork or fresh start begins blank
+      ...(resume && carry.attentionAt ? { attentionAt: carry.attentionAt } : {}),   // hydra's call for the operator stands until they answer it
       lastOperatorMessageAt: resume ? carry.lastOperatorMessageAt ?? 0 : 0,   // and when the operator answered in it; 0, never: the mark a record of this build carries
       ...(launchCwd ? { launchCwd } : {}),
       ...(carry.disallowedTools?.length ? { disallowedTools: carry.disallowedTools } : {}),
