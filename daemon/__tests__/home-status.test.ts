@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { homeStatus, homeStatusAccessory, parseHomeStatusClick, markUserMessaged, markYourTurn, type HomeStatus, type HomeStatusInputs } from '../../infra/home-status.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
+import { slackHomeBlocks } from '../../gateways/slack-home.js'
 import { gateway } from '../../infra/config.js'
 import { sessionUrl } from '../../sessions/anchor-state.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../../shared/constants.js'
@@ -130,7 +131,8 @@ describe('Home tab change detection', () => {
 })
 
 describe('Home tab link consolidation', () => {
-  type Row = Parameters<NonNullable<typeof dashboardTest>['buildHomeBlocks']>[0][number]
+  type Row = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[0][number]
+  const slack = (rows: Row[]) => slackHomeBlocks(dashboardTest!.buildBoard(rows, 0, []))
   const makeRow = (over: Partial<Row>): Row => ({
     name: 'bison',
     sessionId: 's1',
@@ -151,7 +153,7 @@ describe('Home tab link consolidation', () => {
 
   test('session link and status button share the same message URL', () => {
     const row = makeRow({ status: 'your_turn' })
-    const blocks = dashboardTest!.buildHomeBlocks([row])
+    const blocks = slack([row])
     const section = blocks.find(b => b.type === 'section') as { type: 'section'; text: { text: string }; accessory?: { url?: string } }
     expect(section.text.text).toContain(`<${row.url}|${row.name}>`)
     expect(section.accessory?.url).toBe(row.url)
@@ -165,7 +167,7 @@ describe('Home tab link consolidation', () => {
       progress: { inFlight: `fixing <b> *now* in #12 ${'y'.repeat(150)}`, next: 'merge', needsYou: ['a name'], at: 0 }, now: 120_000,
       watches: [{ prUrl: pr, prNumber: 12, lastCheckStatus: 'failure' }] as any, artifacts: ['https://claude.ai/artifact/x'], contextLinks: ['https://example.com/doc'],
     })
-    const context = dashboardTest!.buildHomeBlocks([row]).find(b => b.type === 'context') as { elements: { text: string }[] }
+    const context = slack([row]).find(b => b.type === 'context') as { elements: { text: string }[] }
     const lines = context.elements[0]!.text.split('\n')
     expect(lines[0]).toStartWith(`• ▶️ *In flight:* fixing &lt;b&gt; now in <${pr}|#12> yyy`)
     expect(lines[0]).toEndWith('y…')
@@ -178,7 +180,7 @@ describe('Home tab link consolidation', () => {
     const watches = Array.from({ length: 20 }, (_, i) => ({ prUrl: `https://github.com/o/r/pull/${i + 1}`, prNumber: i + 1, lastCheckStatus: 'success' }))
     const field = '&#1 '.repeat(35)
     const row = makeRow({ progress: { inFlight: field, next: field, needsYou: Array(5).fill(field), at: 0 }, now: 0, watches: watches as any })
-    const context = dashboardTest!.buildHomeBlocks([row]).find(b => b.type === 'context') as { elements: { text: string }[] }
+    const context = slack([row]).find(b => b.type === 'context') as { elements: { text: string }[] }
     const text = context.elements[0]!.text
     expect(text.length).toBeLessThanOrEqual(3000)
     expect(text).toStartWith('• ▶️ *In flight:* &amp;<https://github.com/o/r/pull/1|#1>')
@@ -187,7 +189,7 @@ describe('Home tab link consolidation', () => {
 
   test('login_required with an OAuth URL overrides only the button URL', () => {
     const row = makeRow({ status: 'login_required', actionable: false, oauthUrl: 'https://claude.com/oauth' })
-    const blocks = dashboardTest!.buildHomeBlocks([row])
+    const blocks = slack([row])
     const section = blocks.find(b => b.type === 'section') as { type: 'section'; text: { text: string }; accessory?: { url?: string } }
     expect(section.text.text).toContain(`<${row.url}|${row.name}>`)
     expect(section.accessory?.url).toBe('https://claude.com/oauth')

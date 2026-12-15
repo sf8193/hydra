@@ -1,5 +1,5 @@
 /**
- * Artifacts + context-line rendering for the Home dashboard.
+ * Artifacts and context links, as the Home board lists them.
  *
  * Pure module (no config/gateway/registry imports) so it stays test-importable.
  *
@@ -10,6 +10,7 @@
  */
 
 import { parseArchiveUrl } from '../shared/slack-conversation.js'
+import type { BoardLink } from '../shared/home-board.js'
 
 export const MAX_ARTIFACTS = 10
 
@@ -95,37 +96,30 @@ export function mergeArtifacts(
   return { next: [...set].slice(-max), changed: true }
 }
 
-/** Render one artifact URL as a Slack mrkdwn context line (leading bullet + 📎). */
-export function renderArtifactLink(link: string): string {
+/** One artifact URL as a board link: a PR by its title (or repo#N), an Arti doc by its slug, a Claude artifact, else its host. */
+export function artifactLink(link: string): BoardLink {
   const pr = link.match(/github\.com\/[^/]+\/([^/]+)\/pull\/(\d+)/)
-  if (pr) {
-    const title = prTitleCache.get(link)
-    const label = title || `${pr[1]}#${pr[2]}`
-    return `• 📎 <${link}|${label}>`
-  }
+  if (pr) return { kind: 'artifact', url: link, label: prTitleCache.get(link) || `${pr[1]}#${pr[2]}` }
   const arti = link.match(/arti\.(?:internal\.)?angellist\.com\/s\/([^/\s]+)/)
-  if (arti) return `• 📎 <${link}|Arti: ${arti[1]}>`
-  if (/claude\.ai\/public\/artifacts/.test(link)) return `• 📎 <${link}|Claude artifact>`
-  let label: string
-  try { label = new URL(link).hostname.replace(/^www\./, '') } catch { label = 'link' }
-  return `• 📎 <${link}|${label}>`
+  if (arti) return { kind: 'artifact', url: link, label: `Arti: ${arti[1]}` }
+  if (/claude\.ai\/public\/artifacts/.test(link)) return { kind: 'artifact', url: link, label: 'Claude artifact' }
+  return { kind: 'artifact', url: link, label: hostOf(link) }
 }
 
-/** Render one context (inbound-reference) URL as a Slack mrkdwn context line. */
-export function renderContextLink(link: string): string {
+const hostOf = (link: string): string => { try { return new URL(link).hostname.replace(/^www\./, '') } catch { return 'link' } }
+
+/** One context (inbound-reference) URL as a board link: a Slack channel by name, a Slack thread by its first message, else by its service. */
+export function contextLink(link: string): BoardLink {
   // Slack channel mention: slack:channel:C0ABC123:channel-name
   const channelMatch = link.match(/^slack:channel:([A-Z0-9]+):(.+)$/)
-  if (channelMatch) {
-    return `• 🔗 <#${channelMatch[1]}|${channelMatch[2]}>`
-  }
+  if (channelMatch) return { kind: 'channel', channelId: channelMatch[1]!, name: channelMatch[2]! }
   // Slack thread/message — use thread root summary if available, else channel name
   const archive = parseArchiveUrl(link, true)
   if (archive) {
     const summary = slackThreadSummaries.get(link)
-    if (summary) return `• 🔗 <${link}|${summary}>`
+    if (summary) return { kind: 'context', url: link, label: summary }
     const channelName = slackChannelNames.get(archive.channel)
-    const label = channelName ? `thread in #${channelName}` : 'Slack thread'
-    return `• 🔗 <${link}|${label}>`
+    return { kind: 'context', url: link, label: channelName ? `thread in #${channelName}` : 'Slack thread' }
   }
   let label: string
   if (parseArchiveUrl(link)) label = 'Slack thread'
@@ -135,36 +129,25 @@ export function renderContextLink(link: string): string {
   else if (/sentry\.io/.test(link)) label = 'Sentry'
   else if (/notion\.so/.test(link)) label = 'Notion'
   else if (/pagerduty\.com/.test(link)) label = 'PagerDuty'
-  else { try { label = new URL(link).hostname.replace(/^www\./, '') } catch { label = 'link' } }
-  return `• 🔗 <${link}|${label}>`
-}
-
-export function checkStatusEmoji(status: string): string {
-  switch (status) {
-    case 'success': return '✓'
-    case 'failure': return '✗'
-    case 'pending': return '⏳'
-    default: return ''
-  }
+  else label = hostOf(link)
+  return { kind: 'context', url: link, label }
 }
 
 export type WatchLine = { prUrl: string; title?: string; prNumber: number; lastCheckStatus: string }
 
 /**
- * Merge the three per-session link sources into the rendered context lines for a
- * Home item, in priority order (watches → artifacts → context links), deduped
- * across sources and capped at `max` total lines. Dedup is by exact URL *and* by
- * PR identity (owner/repo/#), so a PR that is both watched and captured as an
- * artifact shows once — as the watch (with its title + CI status).
+ * A session's three link sources as one list, in priority order (watches → artifacts → context links), deduped
+ * across sources and capped at `max`. Dedup is by exact URL *and* by PR identity (owner/repo/#), so a PR that is
+ * both watched and captured as an artifact shows once — as the watch (with its title + CI status).
  */
-export function assembleContextLines(input: {
+export function boardLinks(input: {
   watches: WatchLine[]
   artifacts: string[]
   contextLinks: string[]
   max?: number
-}): string[] {
+}): BoardLink[] {
   const max = input.max ?? 5
-  const lines: string[] = []
+  const links: BoardLink[] = []
   const seen = new Set<string>()
 
   // Mark a URL (and its PR identity, if any) as seen. Returns false if it was
@@ -178,24 +161,22 @@ export function assembleContextLines(input: {
   }
 
   for (const w of input.watches) {
-    if (lines.length >= max) break
+    if (links.length >= max) break
     if (!claim(w.prUrl)) continue
-    // A PR's title as written: `*`, `~` and `` ` `` would open markup in the link text.
-    const title = w.title?.replace(/[*~`]/g, '') || `#${w.prNumber}`
-    lines.push(`• <${w.prUrl}|${title}> ${checkStatusEmoji(w.lastCheckStatus)}`)
+    links.push({ kind: 'watch', url: w.prUrl, label: w.title || `#${w.prNumber}`, check: w.lastCheckStatus })
   }
 
   for (const link of input.artifacts) {
-    if (lines.length >= max) break
+    if (links.length >= max) break
     if (!claim(link)) continue
-    lines.push(renderArtifactLink(link))
+    links.push(artifactLink(link))
   }
 
   for (const link of input.contextLinks) {
-    if (lines.length >= max) break
+    if (links.length >= max) break
     if (!claim(link)) continue
-    lines.push(renderContextLink(link))
+    links.push(contextLink(link))
   }
 
-  return lines
+  return links
 }

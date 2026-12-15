@@ -5,14 +5,14 @@
 
 import { gateway } from '../infra/config.js'
 import { operatorIds } from '../sessions/access.js'
-import { homeBlocksFor } from './dashboard.js'
+import { homeBoardFor } from './dashboard.js'
 import type { HomeRequest } from '../gateways/gateway.js'
 
 export const HOME_REFUSAL = "Not authorized: only hydra.toml's operator can open the Home board."
 
 export async function answerHomeRequest(req: HomeRequest): Promise<void> {
   if (!operatorIds().includes(req.userId)) return req.refuse(HOME_REFUSAL)
-  await req.answer(await homeBlocksFor(req.channelId, req.all))
+  await req.answer(await homeBoardFor(req.channelId, req.all, req.rows))
 }
 
 export function bindHomeCommand(): void {

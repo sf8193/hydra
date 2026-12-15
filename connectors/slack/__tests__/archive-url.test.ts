@@ -16,7 +16,7 @@ test('archiveUrl builds each shape the old call sites built', () => {
 })
 
 test('parseArchiveUrl reads back what each old parser read', () => {
-  // router.fetchSlackThreadSummary and artifacts.renderContextLink: a message link, a dot before the last six digits
+  // router.fetchSlackThreadSummary and artifacts.contextLink: a message link, a dot before the last six digits
   expect(parseArchiveUrl(`${WS}/archives/C0FOOD/p1793732224093059`, true)).toEqual({ channel: 'C0FOOD', ts: '1793732224.093059' })
   expect(parseArchiveUrl(`${WS}/archives/C0FOOD`, true)).toBeUndefined()
   // router's channel-name cache and daemon.ts backfill: any [A-Z0-9]+ id, with or without a message

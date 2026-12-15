@@ -6,8 +6,10 @@ const CONTEXT_LINK_DOMAINS = /slack\.com\/archives|linear\.app|notion\.so|incide
 export const MAX_CONTEXT_LINKS = 5
 const MAX_THREAD_SUMMARY_LEN = 60
 
+/** Slack mrkdwn as the plain text the Home board stores: links as their text, other tokens and markup dropped, entities decoded. */
 function stripMrkdwn(text: string): string {
-  return text.replace(/<[^|>]+\|([^>]+)>/g, '$1').replace(/<[^>]+>/g, '').replace(/[*_~`]/g, '').trim()
+  return text.replace(/<[^|>]+\|([^>]+)>/g, '$1').replace(/<[^>]+>/g, '').replace(/[*_~`]/g, '')
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').trim()
 }
 
 export async function fetchSlackThreadSummary(url: string): Promise<string | null> {

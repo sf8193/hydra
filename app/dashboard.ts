@@ -3,27 +3,27 @@
  */
 
 import { gateway, PLATFORM } from '../infra/config.js'
-import type { HomeTabBlock } from '../gateways/gateway.js'
+import type { BoardSession, HomeBoard } from '../shared/home-board.js'
 import { registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { formatDuration } from '../infra/util.js'
 import { operatorIds } from '../sessions/access.js'
 import { getWatchesBySession, type WatchEntry } from '../connectors/github/pr-watch.js'
-import { assembleContextLines, checkStatusEmoji } from '../infra/artifacts.js'
+import { boardLinks } from '../infra/artifacts.js'
 import { sessionLiveAsync } from '../sessions/session-activity.js'
-import { homeRecoverable, homeStatus, homeStatusAccessory, type HomeStatus } from '../infra/home-status.js'
+import { homeRecoverable, homeStatus, type HomeStatus } from '../infra/home-status.js'
 import { confirmedStuckState, homeActionable } from './pane-probe.js'
 import type { BlockingState } from '../engines/engine-adapter.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { daemonPastOrphanGrace, occupied } from '../sessions/occupancy.js'
 import { timed } from '../shared/loop-watch.js'
-import { firstChars, linkPrs, progressAge, progressFields } from './progress.js'
+import { firstChars, progressAge, progressFields } from './progress.js'
 import { homeScope } from './home-scope.js'
 const DEBOUNCE_MS = 2000
 const PERIODIC_REFRESH_MS = 5 * 60 * 1000
 const STATUS_CHECK_MS = 20_000
-// Each session = up to 3 blocks (section + context + divider). Slack caps views at 100.
+// The Home tab's rows. Each session = up to 3 blocks (section + context + divider). Slack caps views at 100.
 // Fixed blocks: header, dividers, spacer, input, timestamp, recent header = ~10.
 // Active: up to 25 sessions × 3 blocks = 75. Recent: up to 5 × 2 = 10. Total ≤ 100.
 const MAX_SESSION_BLOCKS = 25
@@ -36,7 +36,7 @@ type SessionRow = {
   emoji: string
   desc: string
   age: string
-  status: HomeStatus | null
+  status: HomeStatus
   actionable: boolean
   url: string
   watches: WatchEntry[]
@@ -49,7 +49,9 @@ type SessionRow = {
   now: number
 }
 
-async function sessionStatus(s: SessionInfo): Promise<{ status: HomeStatus; actionable: boolean; oauthUrl: string | null }> {
+type Probe = (s: SessionInfo) => Promise<{ status: HomeStatus; actionable: boolean; oauthUrl: string | null }>
+
+const sessionStatus: Probe = async s => {
   const { live, working } = await sessionLiveAsync(s)
   const stuck = confirmedStuckState(s.tmuxName)
   const status = homeStatus({
@@ -70,31 +72,29 @@ function buttonTarget(status: HomeStatus, stuck: BlockingState | null, sessionTy
   }
 }
 
-/** The live sessions, newest first, `first` (when given) ahead of the rest; a status is read for the first `limit`. */
-async function getActiveSessions(limit: number = MAX_SESSION_BLOCKS, include: (s: SessionInfo) => boolean = () => true, first?: string): Promise<SessionRow[]> {
-  const all = [...registry.values()].filter(include)
+/** The live sessions `include` keeps, newest first, `first` (when given) ahead of the rest. */
+function liveSessions(include: (s: SessionInfo) => boolean = () => true, first?: string): SessionInfo[] {
+  return [...registry.values()].filter(include)
+    .sort((a, b) => Number(b.sessionId === first) - Number(a.sessionId === first) || b.lastActive - a.lastActive)
+    .filter(s => occupied(occupancy(s)))
+}
+
+/** Rows for the first `limit` of `live`, each with its status read by `probe`; the rest are counted, not read. */
+async function rowsOf(live: SessionInfo[], limit: number, probe: Probe = sessionStatus): Promise<{ rows: SessionRow[]; more: number }> {
   const now = Date.now()
-
-  all.sort((a, b) => Number(b.sessionId === first) - Number(a.sessionId === first) || b.lastActive - a.lastActive)
-
-  const rows: SessionRow[] = []
-  const live = all.filter(s => occupied(occupancy(s)))
-  const statuses = await Promise.all(live.slice(0, limit).map(sessionStatus))
-  for (const [i, s] of live.entries()) {
+  const shown = live.slice(0, limit)
+  const statuses = await Promise.all(shown.map(probe))
+  const rows = shown.map((s, i): SessionRow => {
     const rawDesc = s.description || s.topic || s.tmuxName
-    const desc = rawDesc.length > 80 ? rawDesc.slice(0, 77) + '...' : rawDesc
-    const url = sessionUrl(s)
     const parentInfo = s.parentId ? registry.get(s.parentId) : undefined
-    rows.push({
+    return {
       name: s.tmuxName,
       sessionId: s.sessionId,
       emoji: emojiOf(s),
-      desc,
+      desc: rawDesc.length > 80 ? rawDesc.slice(0, 77) + '...' : rawDesc,
       age: formatDuration(now - s.createdAt),
-      status: statuses[i]?.status ?? null,
-      actionable: statuses[i]?.actionable ?? false,
-      url,
-      oauthUrl: statuses[i]?.oauthUrl ?? null,
+      ...statuses[i]!,
+      url: sessionUrl(s),
       watches: getWatchesBySession(s.sessionId),
       contextLinks: s.contextLinks ?? [],
       artifacts: s.artifacts ?? [],
@@ -102,10 +102,9 @@ async function getActiveSessions(limit: number = MAX_SESSION_BLOCKS, include: (s
       progress: s.progress,
       now,
       parent: parentInfo ? { name: parentInfo.tmuxName, url: sessionUrl(parentInfo) } : undefined,
-    })
-  }
-
-  return rows
+    }
+  })
+  return { rows, more: live.length - shown.length }
 }
 
 type RecentRow = {
@@ -139,131 +138,72 @@ function getRecentCompleted(limit: number = MAX_RECENT_BLOCKS, include: (session
   })
 }
 
-function escapeMrkdwn(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/[*~`]/g, '')
-}
-
-function buildSessionText(s: SessionRow): string {
-  const link = s.url ? `<${s.url}|${s.name}>` : s.name
-  const parent = s.parent ? ` ← ${s.parent.url ? `<${s.parent.url}|${s.parent.name}>` : s.parent.name}` : ''
-  return `${s.emoji} *${link}*${parent} — ${escapeMrkdwn(s.desc)} · _${s.age}_`
-}
-
-const PROGRESS_LINE_MAX = 140   // characters of a field, before escaping and links
-const PROGRESS_TEXT_MAX = 2900  // the joined progress text, under Slack's 3000 for one context element
+const PROGRESS_LINE_MAX = 140   // characters of a field
 const CI_WATCHES_MAX = 10
 const clip = (t: string) => Array.from(t).length > PROGRESS_LINE_MAX ? firstChars(t, PROGRESS_LINE_MAX - 1) + '…' : t
-const ICON = { 'In flight': '▶️', Next: '⏭️', 'Needs you': '🙋' } as const
 
-/**
- * A row's progress, in place of its links section: one bullet per field (clipped, then escaped, then the PRs it names linked to the session's own
- * watches and deliverables), one line with each watched PR's CI mark and number, then its age. Whole lines are dropped from the end until
- * the text fits one context element; the age line stays last.
- */
-function progressContextLines(p: SessionProgress, s: SessionRow): string[] {
-  const prs = [...s.watches.map(w => w.prUrl), ...s.artifacts]
-  const ci = s.watches.slice(0, CI_WATCHES_MAX).map(w => `${checkStatusEmoji(w.lastCheckStatus)} <${w.prUrl}|#${w.prNumber}>`.trim()).join(' · ')
-  const lines = [...progressFields(p).map(f => `• ${ICON[f.label]} *${f.label}:* ${linkPrs(escapeMrkdwn(clip(f.text)), prs)}`), ...(ci ? [ci] : [])]
-  const age = `_updated ${progressAge(p, s.now)}_`
-  while (lines.length && [...lines, age].join('\n').length > PROGRESS_TEXT_MAX) lines.pop()
-  return [...lines, age]
+function boardSession(r: SessionRow): BoardSession {
+  const p = r.progress
+  return {
+    sessionId: r.sessionId,
+    name: r.name,
+    emoji: r.emoji,
+    url: r.url,
+    ...(r.parent ? { parent: r.parent } : {}),
+    description: r.desc,
+    age: r.age,
+    status: { state: r.status, actionable: r.actionable, url: r.oauthUrl ?? r.url },
+    ...(p ? {
+      progress: {
+        fields: progressFields(p).map(f => ({ label: f.label, text: clip(f.text) })),
+        prs: [...r.watches.map(w => w.prUrl), ...r.artifacts],
+        ci: r.watches.slice(0, CI_WATCHES_MAX).map(w => ({ url: w.prUrl, number: w.prNumber, check: w.lastCheckStatus })),
+        age: progressAge(p, r.now),
+      },
+    } : {}),
+    links: boardLinks({ watches: r.watches, artifacts: r.artifacts, contextLinks: r.contextLinks }),
+  }
 }
 
-/** `max`: the most sessions shown (Slack's view holds 25); `title`: what the board is of, ahead of its count. */
-function buildHomeBlocks(sessions: SessionRow[], recent: RecentRow[] = [], opts: { max?: number; title?: string } = {}): HomeTabBlock[] {
-  const max = opts.max ?? MAX_SESSION_BLOCKS
-  const blocks: HomeTabBlock[] = [
-    {
-      type: 'header',
-      text: { type: 'plain_text', text: `${opts.title ?? 'Active Sessions'} (${sessions.length})` },
-    },
-  ]
-
-  if (sessions.length === 0) {
-    blocks.push({
-      type: 'section',
-      text: { type: 'mrkdwn', text: '_No sessions running._' },
-    })
-  } else {
-    const shown = sessions.slice(0, max)
-    for (let i = 0; i < shown.length; i++) {
-      const s = shown[i]
-      blocks.push({
-        type: 'section',
-        text: { type: 'mrkdwn', text: buildSessionText(s) },
-        ...(s.status ? { accessory: homeStatusAccessory(s.status, s.sessionId, s.oauthUrl ?? s.url, s.actionable) } : {}),
-      })
-      // Progress replaces the links section; only its watched PRs' CI marks stay, on one line.
-      const contextLines = s.progress
-        ? progressContextLines(s.progress, s)
-        : assembleContextLines({ watches: s.watches, artifacts: s.artifacts, contextLinks: s.contextLinks })
-      if (contextLines.length > 0) {
-        blocks.push({
-          type: 'context',
-          elements: [{ type: 'mrkdwn', text: contextLines.join('\n') }],
-        })
-      }
-      if (i < shown.length - 1) blocks.push({ type: 'divider' })
-    }
-    if (sessions.length > max) {
-      blocks.push({
-        type: 'context',
-        elements: [{ type: 'mrkdwn', text: `_+${sessions.length - max} more not shown_` }],
-      })
-    }
+/** The board of `rows` (and `more` counted past them), the finished sessions in `recent`, as of `at`. */
+function buildBoard(rows: SessionRow[], more: number, recent: RecentRow[], title = 'Active Sessions', at = Date.now()): HomeBoard {
+  return {
+    title,
+    sessions: rows.map(boardSession),
+    more,
+    recent: recent.map(r => ({ name: r.name, description: r.desc, duration: r.duration, model: r.model, url: r.url })),
+    at,
   }
-
-  if (recent.length > 0) {
-    blocks.push({ type: 'divider' })
-    blocks.push({
-      type: 'header',
-      text: { type: 'plain_text', text: `Recent (${recent.length})` },
-    })
-    for (const r of recent) {
-      const link = r.url ? `<${r.url}|${escapeMrkdwn(r.name)}>` : escapeMrkdwn(r.name)
-      const modelTag = r.model ? ` · \`${r.model}\`` : ''
-      blocks.push({
-        type: 'section',
-        text: { type: 'mrkdwn', text: `${link} — ${escapeMrkdwn(r.desc)} · _${r.duration}_${modelTag}` },
-      })
-    }
-  }
-
-  blocks.push({ type: 'divider' })
-  blocks.push({ type: 'section', text: { type: 'mrkdwn', text: ' ' } })
-  blocks.push({
-    type: 'input',
-    dispatch_action: true,
-    element: {
-      type: 'plain_text_input',
-      action_id: 'home:spawn',
-      placeholder: { type: 'plain_text', text: 'describe task... (prefix wt:repo for worktree)' },
-      max_length: 500,
-      dispatch_action_config: { trigger_actions_on: ['on_enter_pressed'] },
-    },
-    label: { type: 'plain_text', text: 'Spawn Session' },
-  })
-  blocks.push({
-    type: 'context',
-    elements: [{
-      type: 'mrkdwn',
-      text: `<!date^${Math.floor(Date.now() / 1000)}^Updated {time}|Updated just now>`,
-    }],
-  })
-
-  return blocks
 }
 
 /**
- * The board on demand, asked for in `channelId`: from a session's thread, that session and every session it spawned at any depth
- * (homeScope), its own row first while it is live; anywhere else, or with `all`, every session. Every session is in it: the gateway that shows it fits it.
+ * The board on demand, asked for in `channelId`, at most `rows` sessions read (the rest counted): from a session's thread, that session
+ * and every session it spawned at any depth (homeScope), its own row first while it is live; anywhere else, or with `all`, every session.
+ * Asks that arrive while the same board is being built share it, so a burst of them reads each status once.
  */
-export async function homeBlocksFor(channelId: string, all: boolean): Promise<HomeTabBlock[]> {
-  const scope = all ? null : homeScope(channelId)
-  if (!scope) return buildHomeBlocks(await getActiveSessions(Infinity), getRecentCompleted(), { max: Infinity })
-  const sessions = await getActiveSessions(Infinity, s => scope.has(s.sessionId), registry.getByThread(channelId))
-  return buildHomeBlocks(sessions, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has), { max: Infinity, title: `${scope.rootName}'s board` })
+function homeBoards(probe: Probe = sessionStatus): (channelId: string, all: boolean, rows: number) => Promise<HomeBoard> {
+  const building = new Map<string, Promise<HomeBoard>>()
+  const build = async (scope: ReturnType<typeof homeScope>, channelId: string, rows: number): Promise<HomeBoard> => {
+    if (!scope) {
+      const { rows: shown, more } = await rowsOf(liveSessions(), rows, probe)
+      return buildBoard(shown, more, getRecentCompleted())
+    }
+    const { rows: shown, more } = await rowsOf(liveSessions(s => scope.has(s.sessionId), registry.getByThread(channelId)), rows, probe)
+    return buildBoard(shown, more, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has), `${scope.rootName}'s board`)
+  }
+  return (channelId, all, rows) => {
+    const scope = all ? null : homeScope(channelId)
+    const key = `${scope ? channelId : 'all'} ${rows}`
+    let board = building.get(key)
+    if (!board) {
+      board = build(scope, channelId, rows).finally(() => building.delete(key))
+      building.set(key, board)
+    }
+    return board
+  }
 }
+
+export const homeBoardFor = homeBoards()
 
 function homeTabUser(): string | null {
   if (!gateway.publishHomeTab) return null
@@ -272,18 +212,17 @@ function homeTabUser(): string | null {
 
 let publishedStatuses = ''
 const statusKey = (rows: SessionRow[]) =>
-  rows.slice(0, MAX_SESSION_BLOCKS).map(r => `${r.sessionId}=${r.status ?? ''}:${r.actionable}:${r.oauthUrl ?? ''}`).sort().join('|')
+  rows.map(r => `${r.sessionId}=${r.status}:${r.actionable}:${r.oauthUrl ?? ''}`).sort().join('|')
 
 async function publish(onlyIfStatusChanged: boolean): Promise<void> {
   const userId = homeTabUser()
   if (!userId || !gateway.publishHomeTab) return
-  const sessions = await getActiveSessions()
-  const key = statusKey(sessions)
+  const { rows, more } = await rowsOf(liveSessions(), MAX_SESSION_BLOCKS)
+  const key = statusKey(rows)
   if (onlyIfStatusChanged && key === publishedStatuses) return
-  const blocks = buildHomeBlocks(sessions, getRecentCompleted())
 
   try {
-    await gateway.publishHomeTab(userId, blocks)
+    await gateway.publishHomeTab(userId, buildBoard(rows, more, getRecentCompleted()))
     publishedStatuses = key
   } catch (err) {
     process.stderr.write(`dashboard: home tab publish failed for ${userId}: ${err}\n`)
@@ -333,4 +272,4 @@ export function startDashboardTimers(): void {
   setInterval(() => timed('dashboard-status', () => void doUpdate(true)), STATUS_CHECK_MS)
 }
 
-export const __test = process.env.NODE_ENV === 'test' ? { statusKey, coalesced, buttonTarget, buildHomeBlocks } : undefined
+export const __test = process.env.NODE_ENV === 'test' ? { statusKey, coalesced, buttonTarget, buildBoard, rowsOf, liveSessions, homeBoards } : undefined

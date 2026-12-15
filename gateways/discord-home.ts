@@ -1,6 +1,6 @@
 /**
- * Discord's `/home`: the Home board (app/dashboard.ts builds it as Slack Block Kit, `HomeTabBlock[]`) shown to the one who typed it,
- * as embeds in an ephemeral reply. The command is registered per guild an operator is in: a guild command is live at once.
+ * Discord's `/home`: the Home board (shared/home-board.ts) shown to the one who typed it, as embeds in an ephemeral reply, its plain
+ * text escaped here and nowhere else. The command is registered per guild an operator is in: a guild command is live at once.
  */
 
 import {
@@ -14,7 +14,9 @@ import {
   type Guild,
   type MessageMentionOptions,
 } from 'discord.js'
-import type { HomeRequest, HomeTabBlock } from './gateway.js'
+import type { HomeRequest } from './gateway.js'
+import { ciMark, prMentions, PROGRESS_ICON, type BoardSession, type HomeBoard } from '../shared/home-board.js'
+import { homeStatusLabel } from '../infra/home-status.js'
 
 export const HOME_COMMAND: ChatInputApplicationCommandData = {
   name: 'home',
@@ -32,72 +34,53 @@ export const HOME_COMMAND: ChatInputApplicationCommandData = {
 export const EMBED_LIMITS = { description: 4096, title: 256, total: 6000, embeds: 10 }
 /** The most messages one `/home` answers with: the reply and its follow-ups. */
 export const MAX_PAGES = 4
+/** The most sessions one `/home` shows: MAX_PAGES hold about 47 rows when every row carries progress. Past it, sessions are counted and their status is not read. */
+export const HOME_ROWS = 40
 const COLOR = 0x5865f2
 const NO_MENTIONS = { parse: [] } satisfies MessageMentionOptions
-const ESCAPED = /[[\]|\\]/g
 
-/**
- * Text from a Block Kit mrkdwn run that is not a `<…>` token: Slack's entities decoded, Discord's markup in it escaped, @everyone/@here
- * unpinged. Every `*` left is a bold marker the board wrote (it strips them from session text and PR titles; names have none), so each is Discord's `**`.
- */
-function plain(text: string): string {
-  return text
-    .replace(ESCAPED, c => `\\${c}`)
-    .replace(/&lt;/g, '\\<').replace(/&gt;/g, '\\>').replace(/&amp;/g, '&')
-    .replace(/\*/g, '**')
-    .replace(/@(everyone|here)/g, '@\u200b$1')
-}
+/** Plain text as Discord markdown: every character that opens markup, a link or a mention escaped, @everyone and @here unpinged. */
+const esc = (text: string): string => text.replace(/[\\*_~`|[\]<>]/g, '\\$&').replace(/@(everyone|here)/g, '@\u200b$1')
+/** Free text on one line: a heading, list or quote marker it starts a line with would be read as markup. */
+const oneLine = (text: string): string => esc(text.replace(/\s*\n\s*/g, ' '))
+const link = (url: string, text: string): string => url ? `[${esc(text)}](${url.replace(/\)/g, '%29')})` : esc(text)
 
-/** One `<…>` token of Block Kit mrkdwn as Discord markdown: a link, a time Discord draws in the reader's zone, a custom emoji; anything else shown as text. */
-function token(inner: string): string {
-  const date = /^!date\^(\d+)\^([^^|]*)/.exec(inner)
-  if (date) return plain(date[2]!).replace(/\{\w+\}/g, `<t:${date[1]}:t>`)
-  if (/^a?:\w+:\d+$/.test(inner)) return `<${inner}>`
-  const link = /^(https?:\/\/[^|\s]+)\|(.+)$/.exec(inner)
-  if (link) return `[${plain(link[2]!)}](${link[1]!.replace(/\)/g, '%29')})`
-  if (/^https?:\/\/\S+$/.test(inner)) return `<${inner}>`
-  return plain(`&lt;${inner}&gt;`)
-}
-
-/** Block Kit mrkdwn (what the Home board is written in) as Discord markdown. */
-export function discordFromMrkdwn(text: string): string {
-  let out = ''
-  let at = 0
-  for (const m of text.matchAll(/<([^<>\n]+)>/g)) {
-    out += plain(text.slice(at, m.index)) + token(m[1]!)
-    at = m.index! + m[0].length
+function rowText(s: BoardSession): string {
+  const parent = s.parent ? ` ← ${link(s.parent.url, s.parent.name)}` : ''
+  const lines = [`${s.emoji} **${link(s.url, s.name)}**${parent} — ${oneLine(s.description)} · _${s.age}_ · \`${homeStatusLabel(s.status.state)}\``]
+  const p = s.progress
+  if (p) {
+    const linked = (text: string) => prMentions(text, p.prs).map(r => r.url ? link(r.url, r.text) : esc(r.text)).join('')
+    lines.push(...p.fields.map(f => `• ${PROGRESS_ICON[f.label]} **${f.label}:** ${linked(f.text)}`))
+    const ci = p.ci.map(c => `${ciMark(c.check)} ${link(c.url, `#${c.number}`)}`.trim()).join(' · ')
+    if (ci) lines.push(ci)
+    lines.push(`_updated ${p.age}_`)
+  } else {
+    lines.push(...s.links.map(l => {
+      switch (l.kind) {
+        case 'watch': return `• ${link(l.url, l.label)} ${ciMark(l.check)}`.trimEnd()
+        case 'artifact': return `• 📎 ${link(l.url, l.label)}`
+        case 'context': return `• 🔗 ${link(l.url, l.label)}`
+        case 'channel': return `• 🔗 #${esc(l.name)}`
+      }
+    }))
   }
-  return out + plain(text.slice(at))
+  return lines.join('\n')
 }
 
-type Group = { title?: string; rows: string[] }
+type Group = { title: string; rows: string[] }
 
-/**
- * The board as titled groups of rows, and its footer: a section with what follows it up to a divider is one row; its button, which
- * Discord cannot place in an embed, becomes a label. A closing line no section leads (the board's update time) is the footer.
- */
-function boardOf(blocks: HomeTabBlock[]): { groups: Group[]; footer?: string } {
-  const out: Group[] = [{ rows: [] }]
-  let row: string[] | null = null
-  let led = false
-  let footer: string | undefined
-  const end = () => { if (row) out.at(-1)!.rows.push(row.join('\n')); row = null }
-  for (const b of blocks) {
-    footer = undefined
-    if (b.type === 'header') { end(); out.push({ title: b.text.text.slice(0, EMBED_LIMITS.title), rows: [] }) }
-    else if (b.type === 'divider') end()
-    else if (b.type === 'section') {
-      end()
-      led = !!b.text.text.trim()
-      if (led) row = [discordFromMrkdwn(b.text.text) + (b.accessory ? ` · \`${b.accessory.text.text.replace(/`/g, '')}\`` : '')]
-    } else if (b.type === 'context') {
-      const lines = b.elements.map(e => discordFromMrkdwn(e.text))
-      if (row) row.push(...lines)
-      else if (!led) footer = lines.join('\n')
-    }
+/** The board as titled groups of rows (its sessions, then the finished ones), and the line that closes it. */
+function groupsOf(board: HomeBoard): { groups: Group[]; footer: string } {
+  const count = board.sessions.length + board.more
+  const groups: Group[] = [{ title: `${board.title} (${count})`.slice(0, EMBED_LIMITS.title), rows: count ? board.sessions.map(rowText) : ['_No sessions running._'] }]
+  if (board.recent.length) {
+    groups.push({
+      title: `Recent (${board.recent.length})`,
+      rows: board.recent.map(r => `${link(r.url, r.name)} — ${oneLine(r.description)} · _${r.duration}_${r.model ? ` · \`${r.model.replace(/`/g, '')}\`` : ''}`),
+    })
   }
-  end()
-  return { groups: out.filter(g => g.title || g.rows.length), footer }
+  return { groups, footer: `Updated <t:${Math.floor(board.at / 1000)}:t>` }
 }
 
 const ROW_GAP = '\n\n'
@@ -120,19 +103,20 @@ const sizeOf = (e: Embed, extra: string[] = []) => (e.title?.length ?? 0) + desc
 
 /** What did not fit, by group: "Not shown: 152 more in Active Sessions, 5 in Recent". */
 function notShown(groups: Group[], hidden: number[]): string | undefined {
-  const parts = groups.flatMap((g, i) => hidden[i] ? [`${hidden[i]} ${i === hidden.findIndex(Boolean) ? 'more ' : ''}in ${g.title?.replace(/ \(\d+\)$/, '') ?? 'the board'}`] : [])
+  const parts = groups.flatMap((g, i) => hidden[i] ? [`${hidden[i]} ${i === hidden.findIndex(Boolean) ? 'more ' : ''}in ${g.title.replace(/ \(\d+\)$/, '')}`] : [])
   return parts.length ? `_Not shown: ${parts.join(', ')}_` : undefined
 }
 
 /**
  * The board as pages of embeds, one page per message, each inside Discord's limits: a group starts an embed under its title, rows
  * fill it and go on in the next embed, then the next page. A row is never split (one too big for any embed is clipped). Rows beyond
- * `maxPages` are counted by group on the last embed, then the footer: rows come off the end until both fit.
+ * `maxPages`, and the sessions the board counted without a row, are counted by group on the last embed, then the footer: rows come
+ * off the end until both fit.
  */
-export function discordHomePages(blocks: HomeTabBlock[], maxPages = MAX_PAGES): APIEmbed[][] {
-  const { groups, footer } = boardOf(blocks)
+export function discordHomePages(board: HomeBoard, maxPages = MAX_PAGES): APIEmbed[][] {
+  const { groups, footer } = groupsOf(board)
   const pages: Embed[][] = [[]]
-  const hidden = groups.map(() => 0)
+  const hidden = groups.map((_, i) => i === 0 ? board.more : 0)
   const page = () => pages.at(-1)!
   const pageSize = (p: Embed[]) => p.reduce((n, e) => n + sizeOf(e), 0)
   const fits = (e: Embed, p: Embed[], add: string) =>
@@ -185,8 +169,9 @@ export async function answerHomeCommand(interaction: ChatInputCommandInteraction
       userId: interaction.user.id,
       channelId: interaction.channelId,
       all: interaction.options.getString('scope') === 'all',
-      answer: async blocks => {
-        const [first, ...rest] = discordHomePages(blocks)
+      rows: HOME_ROWS,
+      answer: async board => {
+        const [first, ...rest] = discordHomePages(board)
         await interaction.editReply({ embeds: first!, allowedMentions: NO_MENTIONS })
         shown = true
         for (const embeds of rest) await interaction.followUp({ embeds, flags: MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS })

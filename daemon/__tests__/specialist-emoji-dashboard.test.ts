@@ -1,4 +1,4 @@
-// The Slack home-tab dashboard shows each live session with its emoji (app/dashboard.ts `getActiveSessions`): a session born for a specialist with
+// The Slack home-tab dashboard shows each live session with its emoji (app/dashboard.ts `rowsOf`): a session born for a specialist with
 // `emoji = "🔐"` wears it there, and an ordinary session, a specialist with no emoji, and a name outside the catalog keep their catalog prism (🌈, 🌈, 🔹).
 // The dashboard publishes only on the Slack platform, a module-load constant, so this file is its own: it sets CHAT_PLATFORM before the first daemon import
 // (the suite runs each file isolated) and drives `refreshDashboardNow` into a stubbed `publishHomeTab`.
@@ -14,6 +14,8 @@ const { registry } = await import('../../sessions/registry.js')
 const { _setHydraConfigForTesting } = await import('../../infra/hydra-config.js')
 const { refreshDashboardNow } = await import('../../app/dashboard.js')
 const { fakeAdapter } = await import('./test-harness.js')
+const { slackHomeBlocks } = await import('../../gateways/slack-home.js')
+type HomeBoard = import('../../shared/home-board.js').HomeBoard
 
 process.stderr.write = (() => true) as any
 
@@ -22,10 +24,10 @@ const ACCESS = join(STATE_DIR, 'access.json')
 writeFileSync(ACCESS, JSON.stringify({ dmPolicy: 'pairing', allowFrom: ['U1'], groups: {}, pending: {} }))
 afterAll(() => { rmSync(ACCESS, { force: true }); _setHydraConfigForTesting(undefined) })
 
-/** The home tab as the dashboard publishes it: every block's text, one string. */
+/** The home tab as the dashboard publishes it and Slack draws it: every block's text, one string. */
 function published(): Promise<string> {
   return new Promise((resolve, reject) => {
-    ;(gateway as any).publishHomeTab = async (_user: string, blocks: unknown) => { resolve(JSON.stringify(blocks)) }
+    ;(gateway as any).publishHomeTab = async (_user: string, board: HomeBoard) => { resolve(JSON.stringify(slackHomeBlocks(board))) }
     setTimeout(() => reject(new Error('the dashboard did not publish')), 5000).unref()
     refreshDashboardNow()
   })
