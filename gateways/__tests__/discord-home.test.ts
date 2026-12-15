@@ -109,6 +109,15 @@ describe('discordHomePages: the board inside Discord\'s message limits', () => {
     }
   })
 
+  // Guards: the group's title put into the line raw, so a scoped board's session name could open italics or a mention in it.
+  test('a title with markup in it is escaped in the line that counts what does not fit', () => {
+    const scoped = board(150)
+    scoped.title = "a_b *c* <@1>'s board"
+    const last = discordHomePages(scoped, 1).at(-1)!.at(-1)!.description!
+    expect(last).toContain('more in a\\_b \\*c\\* \\<@1\\>\'s board')
+    expect(last).not.toContain('a_b')
+  })
+
   test('a row too big for any embed is cut at a line, and the board still answers', () => {
     const huge = boardOf([row(0)])
     huge.sessions[0]!.description += ' ' + 'word '.repeat(900)  // 4,501 characters and more

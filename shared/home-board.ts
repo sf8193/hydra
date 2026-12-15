@@ -3,7 +3,11 @@
  * Block Kit (gateways/slack-home.ts), Discord as embeds (gateways/discord-home.ts); each escapes the text for its own markup.
  */
 
-import type { HomeStatus } from '../infra/home-status.js'
+/** What a session's status button says: connected or not, working, stuck on a dialog (one per blocking kind), the operator's turn, or parked. */
+export type HomeStatus =
+  | 'disconnected' | 'working' | 'blocked'
+  | 'login_required' | 'usage_limit' | 'plan_mode' | 'resume_prompt' | 'unknown_dialog'
+  | 'your_turn' | 'idle'
 
 export type HomeBoard = {
   /** What the board is of: every session, or one session's tree ("lead's board"). */

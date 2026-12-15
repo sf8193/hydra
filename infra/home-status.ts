@@ -1,6 +1,7 @@
 import type { LiveState } from '../engines/engine-adapter.js'
 import type { BlockingKind, BlockingState } from '../engines/engine-adapter.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
+import type { HomeStatus } from '../shared/home-board.js'
 
 export type HomeStatusInputs = {
   connected: boolean
@@ -25,9 +26,7 @@ const BUTTONS = {
   unknown_dialog: { glyph: '■', label: 'Dialog open', tone: 'danger' },
   your_turn: { glyph: '●', label: 'Your turn', tone: 'primary' },
   idle: { glyph: '○', label: 'Parked' },
-} as const
-
-export type HomeStatus = keyof typeof BUTTONS
+} as const satisfies Record<HomeStatus, { glyph: string; label: string; tone?: 'danger' | 'primary' }>
 
 type YourTurnFields = { threadId: string; lastReplyAt?: number; lastUserMessageAt?: number }
 

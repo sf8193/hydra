@@ -2,8 +2,8 @@
  * The Home board (shared/home-board.ts) as Slack's App Home tab: Block Kit, the board's plain text escaped here and nowhere else.
  */
 
-import { ciMark, prMentions, PROGRESS_ICON, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard } from '../shared/home-board.js'
-import { homeStatusAction, homeStatusLabel, homeStatusTone, type HomeStatus } from '../infra/home-status.js'
+import { ciMark, prMentions, PROGRESS_ICON, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus } from '../shared/home-board.js'
+import { homeStatusAction, homeStatusLabel, homeStatusTone } from '../infra/home-status.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
 
 /** The Block Kit the Home tab is drawn in. */

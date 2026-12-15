@@ -103,7 +103,7 @@ const sizeOf = (e: Embed, extra: string[] = []) => (e.title?.length ?? 0) + desc
 
 /** What did not fit, by group: "Not shown: 152 more in Active Sessions, 5 in Recent". */
 function notShown(groups: Group[], hidden: number[]): string | undefined {
-  const parts = groups.flatMap((g, i) => hidden[i] ? [`${hidden[i]} ${i === hidden.findIndex(Boolean) ? 'more ' : ''}in ${g.title.replace(/ \(\d+\)$/, '')}`] : [])
+  const parts = groups.flatMap((g, i) => hidden[i] ? [`${hidden[i]} ${i === hidden.findIndex(Boolean) ? 'more ' : ''}in ${oneLine(g.title.replace(/ \(\d+\)$/, ''))}`] : [])
   return parts.length ? `_Not shown: ${parts.join(', ')}_` : undefined
 }
 

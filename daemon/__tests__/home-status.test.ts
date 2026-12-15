@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { homeStatus, parseHomeStatusClick, markUserMessaged, markYourTurn, type HomeStatus, type HomeStatusInputs } from '../../infra/home-status.js'
+import { homeStatus, parseHomeStatusClick, markUserMessaged, markYourTurn, type HomeStatusInputs } from '../../infra/home-status.js'
+import type { HomeStatus } from '../../shared/home-board.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { homeStatusAccessory, slackHomeBlocks } from '../../gateways/slack-home.js'
 import { gateway } from '../../infra/config.js'
