@@ -18,6 +18,9 @@ import { bindCodexRuntime } from '../../app/codex-runtime.js'
 import { codexAdapter } from './codex-adapter.js'
 import './arm-gate.js'
 import { bindDeliveryNotice } from '../../sessions/delivery-notice.js'
+import { OPERATOR_QUOTE_HOWTO } from '../../shared/tool-definitions.js'
+import { readDiscordLink } from '../../gateways/discord-link.js'
+import { readSlackLink } from '../../gateways/slack-link.js'
 import { _setDaemonStartedAtForTesting, paneProbe } from '../../sessions/occupancy.js'
 
 process.stderr.write = (() => true) as any
@@ -401,6 +404,45 @@ describe('a send whose text links an operator message', () => {
     chat({ 'https://x.slack.com/archives/C1/p1': [OP, 'old', '2026-12-01T00:00:00Z'], 'https://x.slack.com/archives/C1/p2': [OP, 'new', '2026-12-04T00:00:00Z'], 'https://x.slack.com/archives/C1/p3': [OP, 'older', '2026-11-01T00:00:00Z'] })
     await say(target.tmuxName, from, 'https://x.slack.com/archives/C1/p1 https://x.slack.com/archives/C1/p2 https://x.slack.com/archives/C1/p3')
     expect(got[1].meta.operator_quote).toBe('new')
+  })
+  // The send_to_thread description names a link form for each chat; a session that builds it from its delivery's chat_id and message_id
+  // must get the quote, and the same message reached any other way must not. The platform readers run for real behind the gateway here.
+  test('the Discord link form the tool description names gives the fields, bare or marked up; another thread or a bare message id gives none', async () => {
+    const FORM = 'https://discord.com/channels/@me/<chat_id>/<message_id>'
+    expect(OPERATOR_QUOTE_HOWTO).toContain(FORM)
+    configure(); watch()
+    const channelOf = async () => ({ messages: { fetch: async (id: string) => ({ id, author: { id: OP, username: 'op' }, content: 'ship it', attachments: { size: 0 }, createdAt: new Date('2026-12-04T06:14:00Z') }) as any } })
+    ;(gateway as any).readLinkedMessage = (url: string, within: string) => readDiscordLink(url, within, channelOf)
+    const { got, target } = seen(); const from = sender('oq-dc', { threadId: '222' })
+    const link = (thread: string) => FORM.replace('<chat_id>', thread).replace('<message_id>', '444')
+    await say(target.tmuxName, from, `the operator decided: ${link('222')}`)
+    expect(got[0].meta).toMatchObject({ operator_id: OP, operator_quote: 'ship it', operator_quote_at: '2026-12-04T06:14:00.000Z' })
+    for (const marked of [`\`${link('222')}\``, `**${link('222')}**`, `_${link('222')}_`, `[the decision](${link('222')})`]) {
+      await say(target.tmuxName, from, `the operator decided: ${marked}`)
+      expect(got.at(-1).meta.operator_quote).toBe('ship it')
+    }
+    const before = got.length
+    await say(target.tmuxName, from, `the operator decided: ${link('333')}`)
+    await say(target.tmuxName, from, 'the operator decided in message 444')
+    for (const m of got.slice(before)) expect(Object.keys(m.meta).filter(k => k.startsWith('operator'))).toEqual([])
+  })
+  test('the Slack link form the tool description names gives the fields, bare or marked up; a link into another thread gives none', async () => {
+    const FORM = 'https://<workspace>.slack.com/archives/<channel>/p<message ts without its dot>?thread_ts=<thread ts>'
+    expect(OPERATOR_QUOTE_HOWTO).toContain(FORM)
+    configure(); watch()
+    const reply = { ts: '1796000000.123456', user: OP, text: 'ship it' }
+    const client = { conversations: { replies: async () => ({ messages: [reply] }), history: async () => ({ messages: [reply] }) } } as any
+    ;(gateway as any).readLinkedMessage = (url: string, within: string) => { const [channel, threadTs] = within.split(':'); return readSlackLink(client, url, { channel, threadTs }) }
+    const { got, target } = seen(); const from = sender('oq-sl', { threadId: 'C1:1795000000.000001' })
+    const link = (thread: string) => FORM.replace('<workspace>', 'acme').replace('<channel>', 'C1').replace('<message ts without its dot>', '1796000000123456').replace('<thread ts>', thread)
+    await say(target.tmuxName, from, `the operator decided: ${link('1795000000.000001')}`)
+    expect(got[0].meta).toMatchObject({ operator_id: OP, operator_quote: 'ship it' })
+    for (const marked of [`\`${link('1795000000.000001')}\``, `<${link('1795000000.000001')}|the decision>`]) {
+      await say(target.tmuxName, from, `the operator decided: ${marked}`)
+      expect(got.at(-1).meta.operator_quote).toBe('ship it')
+    }
+    await say(target.tmuxName, from, `the operator decided: ${link('1790000000.000001')}`)
+    expect(Object.keys(got.at(-1).meta).filter(k => k.startsWith('operator'))).toEqual([])
   })
   test('hydra reads at most 5 links of one message', async () => {
     configure(); watch(); chat({})

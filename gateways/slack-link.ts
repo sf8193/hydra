@@ -10,8 +10,9 @@ export async function readSlackLink(client: WebClient, url: string, here: { chan
   const link = parseArchiveUrl(url, true)
   if (!link || link.channel !== here.channel || (here.threadTs ? (link.threadTs ?? link.ts) !== here.threadTs : !!link.threadTs)) return undefined
   try {
-    const one = { channel: link.channel, oldest: link.ts, inclusive: true, limit: 1 }
-    const r = here.threadTs ? await client.conversations.replies({ ...one, ts: here.threadTs }) : await client.conversations.history({ ...one, latest: link.ts })
+    const one = { channel: link.channel, oldest: link.ts, inclusive: true }
+    // A thread's replies may come with its parent first whatever `oldest` says, so two are read: the parent and the reply linked.
+    const r = here.threadTs ? await client.conversations.replies({ ...one, ts: here.threadTs, limit: 2 }) : await client.conversations.history({ ...one, latest: link.ts, limit: 1 })
     const m = (r.messages ?? []).find(x => x.ts === link.ts)
     const authorId = m?.user ?? m?.bot_id
     return m && authorId ? { id: link.ts, authorId, authorUsername: authorId, content: m.text ?? '', attachmentCount: (m.files ?? []).length, createdAt: new Date(parseFloat(link.ts) * 1000) } : undefined

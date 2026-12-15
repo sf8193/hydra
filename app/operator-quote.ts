@@ -18,7 +18,8 @@ const READ_DEADLINE_MS = 2000
  */
 export async function operatorQuoteMeta(text: string, sender: SessionInfo | undefined, to: SessionInfo): Promise<Record<string, string>> {
   if (!sender || isRestrictedSession(to.sessionId) || !to.engine || !engineProfile(to.engine).distrustsMidTurnChannel) return {}
-  const urls = [...new Set(text.match(/https:\/\/[^\s<>()[\]"']+/g)?.map(u => u.replace(/[.,;:!?]+$/, '')))].slice(0, LINKS_READ)
+  // A link as agents write it: bare, in backticks, bold or italic, in a markdown link or Slack's <url|label>; the marks around it are not part of it.
+  const urls = [...new Set(text.match(/https:\/\/[^\s<>()[\]"'`|*~]+/g)?.map(u => u.replace(/[.,;:!?_]+$/, '')))].slice(0, LINKS_READ)
   const read = Promise.all(urls.map(url => gateway.readLinkedMessage(url, sender.threadId)))
   const found = await Promise.race([read, new Promise<undefined>(done => AbortSignal.timeout(READ_DEADLINE_MS).addEventListener('abort', () => done(undefined)))])
   const ops = (found ?? []).flatMap(m => m && m.content.trim() && operatorIds().includes(m.authorId) ? [m] : [])
