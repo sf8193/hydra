@@ -54,8 +54,8 @@ export type DeliverOutcome =
   | { ok: false; exit: 3 | 4 | 5 | 6 | 7 | 8; reason: string; permanent?: true; wait?: true; malformed?: true }
 
 /** `lowPriority`: an engine where every delivery is a priced turn (Codex) may hold it for the next turn. `wanted`: a sender
- *  that can withdraw (a PR watch ended by a kill), asked under the thread's lock just before a revive; false is exit 3. */
-/** `fromOperator`: the operator wrote the message (the Slack connector knows its senders); landed, it answers what waits on them. */
+ *  that can withdraw (a PR watch ended by a kill), asked under the thread's lock just before a revive; false is exit 3.
+ *  `fromOperator`: the operator wrote a message (not a reaction) in it, which the Slack connector knows from its senders; landed, it answers what waits on them. */
 export type DeliverOpts = { initiator: string; sender?: string; idempotencyKey?: string; idempotencyTtlMs?: number; queue?: boolean; source?: string; lowPriority?: boolean; wanted?: () => boolean; fromOperator?: boolean }
 
 /**
