@@ -23,6 +23,7 @@ import { aboutToRevive, currentRecoveryDeps, reviveThreadForDelivery } from './r
 import { noteHeard } from './recover-idle.js'
 import { readTarget, spelledTo, TARGET_FORMS, type TargetValue } from '../shared/target-kind.js'
 import { STUCK_PREFIX } from '../shared/exit-codes.js'
+import { markOperatorWrote } from '../infra/home-status.js'
 import { SESSION_NAMES } from '../shared/session-catalog.js'
 import { sessionNameForms } from '../shared/session-name.js'
 
@@ -54,7 +55,8 @@ export type DeliverOutcome =
 
 /** `lowPriority`: an engine where every delivery is a priced turn (Codex) may hold it for the next turn. `wanted`: a sender
  *  that can withdraw (a PR watch ended by a kill), asked under the thread's lock just before a revive; false is exit 3. */
-export type DeliverOpts = { initiator: string; sender?: string; idempotencyKey?: string; idempotencyTtlMs?: number; queue?: boolean; source?: string; lowPriority?: boolean; wanted?: () => boolean }
+/** `fromOperator`: the operator wrote the message (the Slack connector knows its senders); landed, it answers what waits on them. */
+export type DeliverOpts = { initiator: string; sender?: string; idempotencyKey?: string; idempotencyTtlMs?: number; queue?: boolean; source?: string; lowPriority?: boolean; wanted?: () => boolean; fromOperator?: boolean }
 
 /**
  * What a `to` names, for delivery. Typed values (hydra.toml, the CLI) say their kind through `readTarget`: `main`, `specialist:<name>`,
@@ -236,6 +238,7 @@ export async function toSession(info: SessionInfo, text: string, opts: DeliverOp
 async function land(info: SessionInfo, text: string, opts: DeliverOpts, revived: boolean, specialist?: string): Promise<DeliverOutcome> {
   const r = await deliverToSession(info, text, { ...opts, ...(specialist && { meta: { specialist } }) })
   if (!r.ok) return r
+  if (opts.fromOperator) { markOperatorWrote(info); registry.debouncedPersist() }
   return { ok: true, status: r.status, ...(r.proof && { proof: r.proof }), sessionId: info.sessionId, sessionName: info.tmuxName, threadId: info.threadId, revived, ...(specialist && { specialist }) }
 }
 

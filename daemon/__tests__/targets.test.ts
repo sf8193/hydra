@@ -115,6 +115,16 @@ describe('deliverToTarget: `to` resolves main, then a specialist, then a thread 
     expect(await deliverToTarget({ to: name }, 'm', opts)).toMatchObject({ ok: true, sessionId: live.sessionId, specialist: name })
   })
 
+  // Guards: the operator answering a session through a bound Slack thread while the Home board still says it needs them.
+  test("the Slack connector's delivery of the operator's words answers what waits on them; anyone else's does not", async () => {
+    const live = occupy('987654322')
+    expect(await deliverForSlack({ to: '987654322' }, 'from a teammate', `tg-op-${++n}`)).toMatchObject({ ok: true, sessionId: live.sessionId })
+    expect(live.lastOperatorMessageAt).toBeUndefined()
+    const before = Date.now()
+    expect(await deliverForSlack({ to: '987654322' }, 'from the operator', `tg-op-${++n}`, true)).toMatchObject({ ok: true, sessionId: live.sessionId })
+    expect(live.lastOperatorMessageAt).toBeGreaterThanOrEqual(before)
+  })
+
   test('A: first use of a declared specialist opens its thread in its channel, starts a session and queues the message', async () => {
     const name = specialist(undefined)
     const r = await deliverToTarget({ to: name }, 'nightly: 3 failures', opts)

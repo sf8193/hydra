@@ -72,11 +72,11 @@ test('a resume or respawn into an existing thread does not arm it', async () => 
   }
 })
 
-// Guards: the operator's progress lost when the same conversation goes on (a resume, or recovery's resume after the record is gone), or a new
+// Guards: the operator's progress, or when they last wrote (a resumed record lit as Needs you again), lost when the same conversation goes on (a resume, or recovery's resume after the record is gone), or a new
 // conversation (a handoff, recovery's fork or fresh tier) showing the old one's.
-test('a resume keeps the progress with its original time; a handoff or a recovery tier that is not a resume starts blank', async () => {
+test('a resume keeps the progress with its original time, and when the operator last wrote; a handoff or a recovery tier that is not a resume starts blank', async () => {
   const progress = { inFlight: 'd', next: 'n', needsYou: [], at: 5 }
-  registry.set('old-1', { sessionId: 'old-1', tmuxName: 'oldname', threadId: 'thread-c', topic: 't', createdAt: 0, lastActive: 0, listening: false, engine: 'claude', sessionType: 'thread_owner', progress, adapter: fakeClaude } as any)
+  registry.set('old-1', { sessionId: 'old-1', tmuxName: 'oldname', threadId: 'thread-c', topic: 't', createdAt: 0, lastActive: 0, listening: false, engine: 'claude', sessionType: 'thread_owner', progress, lastOperatorMessageAt: 7, adapter: fakeClaude } as any)
   const old = registry.get('old-1')!
   const runs = [[{ existingThreadId: 'thread-h', handedOffFrom: 'oldname', carryOver: carryOver(old) }, undefined],
     [{ existingThreadId: 'thread-f', carryOver: recoveryCarry(old) }, undefined],
@@ -84,13 +84,28 @@ test('a resume keeps the progress with its original time; a handoff or a recover
   for (const [o, want] of runs) {
     const r = await doSpawnSession('t', undefined, undefined, o as any)
     expect(registry.get(r.sessionId)!.progress).toEqual(want as any)
+    expect(registry.get(r.sessionId)!.lastOperatorMessageAt).toBe(want ? 7 : 0)   // 0: a record of this build, never answered by anyone's message
     registry.delete(r.sessionId)
     registry.deleteThread(o.existingThreadId)
   }
   registry.setThread('thread-c', 'old-1')
   const resumed = await doSpawnSession('t', undefined, undefined, { resumeFrom: 'C-old', existingThreadId: 'thread-c' })
   expect(registry.get(resumed.sessionId)!.progress).toEqual(progress)
+  expect(registry.get(resumed.sessionId)!.lastOperatorMessageAt).toBe(7)
   registry.delete(resumed.sessionId); registry.deleteThread('thread-c'); registry.delete('old-1')
+})
+
+// Guards: a record an older build saved (no lastOperatorMessageAt) resumed after the upgrade, showing again a need answered before it.
+test("a resumed record from an older build carries its last message from anyone as the operator's answer", async () => {
+  registry.set('old-2', { sessionId: 'old-2', tmuxName: 'oldname2', threadId: 'thread-o', topic: 't', createdAt: 0, lastActive: 0, listening: false, engine: 'claude', sessionType: 'thread_owner', lastUserMessageAt: 9, adapter: fakeClaude } as any)
+  const old = registry.get('old-2')!
+  const viaRecovery = await doSpawnSession('t', undefined, undefined, { resumeFrom: 'C-old', existingThreadId: 'thread-o2', carryOver: recoveryCarry(old) })
+  expect(registry.get(viaRecovery.sessionId)!.lastOperatorMessageAt).toBe(9)
+  registry.delete(viaRecovery.sessionId); registry.deleteThread('thread-o2')
+  registry.setThread('thread-o', 'old-2')
+  const inPlace = await doSpawnSession('t', undefined, undefined, { resumeFrom: 'C-old', existingThreadId: 'thread-o' })
+  expect(registry.get(inPlace.sessionId)!.lastOperatorMessageAt).toBe(9)
+  registry.delete(inPlace.sessionId); registry.deleteThread('thread-o'); registry.delete('old-2')
 })
 
 // A session's spawn by another session owes that session a report, whatever the child says in its own thread (#1065).

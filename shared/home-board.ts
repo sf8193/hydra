@@ -3,18 +3,28 @@
  * Block Kit (gateways/slack-home.ts), Discord as embeds (gateways/discord-home.ts); each escapes the text for its own markup.
  */
 
-/** What a session's status button says: connected or not, working, stuck on a dialog (one per blocking kind), the operator's turn, or parked. */
+/**
+ * What a session's status button says: connected or not, working, stuck on a dialog (one per blocking kind), waiting on the operator
+ * (its Progress names a need they have not answered), or idle at its prompt with nothing asked.
+ */
 export type HomeStatus =
   | 'disconnected' | 'working' | 'blocked'
   | 'login_required' | 'usage_limit' | 'plan_mode' | 'resume_prompt' | 'unknown_dialog'
-  | 'your_turn' | 'idle'
+  | 'needs_you' | 'idle'
+
+/** How long a session sits idle, nothing asked, before the board stops giving it a row and names it in one line instead. */
+export const LONG_IDLE_MS = 24 * 60 * 60 * 1000
+/** That line's title. */
+export const LONG_IDLE_TITLE = 'Idle over a day'
 
 export type HomeBoard = {
   /** What the board is of: every session, or one session's tree ("lead's board"). */
   title: string
   sessions: BoardSession[]
-  /** Live sessions past the rows shown: counted, not read. */
+  /** Live sessions past the rows read: counted, not read. */
   more: number
+  /** Sessions idle past LONG_IDLE_MS with nothing asked: named, without a row. */
+  longIdle: { name: string; url: string }[]
   recent: BoardRecent[]
   /** When it was built, ms. */
   at: number
@@ -27,6 +37,7 @@ export type BoardSession = {
   url: string
   parent?: { name: string; url: string }
   description: string
+  /** Since its last activity, as hydra sees it: a chat message the router gives it in its thread, a call it makes to hydra's tools (a reply, a send) or, for Codex, its streamed output. A delivery by `hydra deliver`, the Slack connector or a PR watch does not count, nor work in its own shell or files. "2h ago". */
   age: string
   /** The status the button shows, whether pressing it acts, and where it links when it does not. */
   status: { state: HomeStatus; actionable: boolean; url: string }
@@ -53,7 +64,8 @@ export type BoardLink =
   | { kind: 'artifact' | 'context'; url: string; label: string }
   | { kind: 'channel'; channelId: string; name: string }
 
-export type BoardRecent = { name: string; description: string; duration: string; model: string; url: string }
+/** A finished session: how long its last run lasted, when that is known. */
+export type BoardRecent = { name: string; description: string; duration?: string; url: string }
 
 /** A CI state as one mark, or nothing for a state with none. */
 export function ciMark(check: string): string {

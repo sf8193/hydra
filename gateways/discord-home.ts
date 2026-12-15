@@ -15,7 +15,7 @@ import {
   type MessageMentionOptions,
 } from 'discord.js'
 import type { HomeRequest } from './gateway.js'
-import { ciMark, prMentions, PROGRESS_ICON, type BoardSession, type HomeBoard } from '../shared/home-board.js'
+import { ciMark, LONG_IDLE_TITLE, prMentions, PROGRESS_ICON, type BoardSession, type HomeBoard } from '../shared/home-board.js'
 import { homeStatusLabel } from '../infra/home-status.js'
 
 export const HOME_COMMAND: ChatInputApplicationCommandData = {
@@ -68,16 +68,32 @@ function rowText(s: BoardSession): string {
   return lines.join('\n')
 }
 
-type Group = { title: string; rows: string[] }
+/** `each`: how many sessions one of its rows stands for, when not one (the idle line names them all), so what does not fit is counted in sessions. */
+type Group = { title: string; rows: string[]; each?: number }
 
-/** The board as titled groups of rows (its sessions, then the finished ones), and the line that closes it. */
+/** The sessions idle over a day as one row, each name its link; the names past what one row holds are counted. */
+function longIdleRow(sessions: HomeBoard['longIdle']): string {
+  const names: string[] = []
+  for (const [i, s] of sessions.entries()) {
+    const rest = sessions.length - i - 1
+    if ([...names, link(s.url, s.name)].join(' · ').length + (rest ? ` · +${rest} more`.length : 0) > ROW_MAX) {
+      names.push(`+${sessions.length - i} more`)
+      break
+    }
+    names.push(link(s.url, s.name))
+  }
+  return names.join(' · ')
+}
+
+/** The board as titled groups of rows (its sessions, those idle over a day, then the finished ones), and the line that closes it. */
 function groupsOf(board: HomeBoard): { groups: Group[]; footer: string } {
-  const count = board.sessions.length + board.more
+  const count = board.sessions.length + board.more + board.longIdle.length
   const groups: Group[] = [{ title: `${board.title} (${count})`.slice(0, EMBED_LIMITS.title), rows: count ? board.sessions.map(rowText) : ['_No sessions running._'] }]
+  if (board.longIdle.length) groups.push({ title: `${LONG_IDLE_TITLE} (${board.longIdle.length})`, rows: [longIdleRow(board.longIdle)], each: board.longIdle.length })
   if (board.recent.length) {
     groups.push({
       title: `Recent (${board.recent.length})`,
-      rows: board.recent.map(r => `${link(r.url, r.name)} — ${oneLine(r.description)} · _${r.duration}_${r.model ? ` · \`${r.model.replace(/`/g, '')}\`` : ''}`),
+      rows: board.recent.map(r => `${link(r.url, r.name)} — ${oneLine(r.description)}${r.duration ? ` · _${r.duration}_` : ''}`),
     })
   }
   return { groups, footer: `Updated <t:${Math.floor(board.at / 1000)}:t>` }
@@ -135,10 +151,11 @@ export function discordHomePages(board: HomeBoard, maxPages = MAX_PAGES): APIEmb
   groups.forEach((g, gi) => {
     const rows = g.rows.map(clipRow)
     let e = full ? null : open(g.title, gi, rows[0] ?? '')
-    if (!e) { full = true; hidden[gi] += rows.length; return }
+    const each = g.each ?? 1
+    if (!e) { full = true; hidden[gi] += rows.length * each; return }
     for (const row of rows) {
       if (!full && !fits(e!, page(), row)) e = open(undefined, gi, row) ?? (full = true, e)
-      if (full) hidden[gi]++
+      if (full) hidden[gi] += each
       else e!.rows.push(row)
     }
   })
@@ -150,7 +167,7 @@ export function discordHomePages(board: HomeBoard, maxPages = MAX_PAGES): APIEmb
     const from = [...page()].reverse().find(x => x.rows.length)
     if (!from) break
     from.rows.pop()
-    hidden[from.group]++
+    hidden[from.group] += groups[from.group]!.each ?? 1
     if (!last.rows.length && !last.title && page().length > 1) page().pop()
   }
   const lastEmbed = page().at(-1)!

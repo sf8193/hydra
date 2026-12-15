@@ -1,16 +1,19 @@
-/** Boards the Home tab was built from before the board model; slack-home.golden.json is what the Slack renderer made of each. */
+/** Boards the Home tab is built from; slack-home.golden.json is what the Slack renderer makes of each. */
 const thread = (i: number) => `https://acme.slack.com/archives/D1/p178650300000${100 + i}?thread_ts=1786502966.648539&cid=D1`
 const pr = (n: number) => `https://github.com/o/r/pull/${n}`
 
 export const NOW = 1_786_503_000_000
 
+const MIN = 60_000
+const HOUR = 60 * MIN
+
 const row = (i: number, over: Record<string, unknown> = {}) => ({
-  name: `s${i}name`, sessionId: `s${i}`, emoji: '🦬', desc: `consolidate home links ${i}`, age: '5m',
-  status: (['your_turn', 'working', 'idle', 'disconnected', 'login_required', 'plan_mode'] as const)[i % 6],
+  name: `s${i}name`, sessionId: `s${i}`, emoji: '🦬', desc: `consolidate home links ${i}`, lastActive: 120_000 - 5 * MIN - i * MIN,
+  status: (['needs_you', 'working', 'idle', 'disconnected', 'login_required', 'plan_mode'] as const)[i % 6],
   actionable: i % 2 === 0, url: thread(i), oauthUrl: null, watches: [], contextLinks: [], artifacts: [],
-  sessionType: 'thread_owner', now: 120_000, ...over,
+  sessionType: 'thread_owner', openNeed: true, now: 120_000, ...over,
 })
-const recent = (i: number, over: Record<string, unknown> = {}) => ({ name: `old${i}`, desc: `a finished review & <more>`, duration: '41m', model: 'opus-5-5', url: thread(50 + i), ...over })
+const recent = (i: number, over: Record<string, unknown> = {}) => ({ name: `old${i}`, desc: `a finished review & <more>`, duration: '41m', url: thread(50 + i), ...over })
 
 export const CASES: { name: string; sessions: ReturnType<typeof row>[]; recent: ReturnType<typeof recent>[]; opts?: { title?: string } }[] = [
   { name: 'empty', sessions: [], recent: [] },
@@ -20,7 +23,7 @@ export const CASES: { name: string; sessions: ReturnType<typeof row>[]; recent: 
     row(1, { parent: { name: 'gone', url: '' }, desc: 'fix <b> & *bold* ~strike~ `code`' }),
     row(2, { url: '' }),
     row(3), row(4, { oauthUrl: 'https://claude.com/oauth' }), row(5),
-  ], recent: [recent(0), recent(1, { url: '', model: '' }), recent(2, { name: 'a*b<c>' })] },
+  ], recent: [recent(0), recent(1, { url: '' }), recent(2, { name: 'a*b<c>' })] },
   { name: 'links: watches, artifacts, context links, deduped and capped', sessions: [
     row(0, {
       watches: [
@@ -48,4 +51,33 @@ export const CASES: { name: string; sessions: ReturnType<typeof row>[]; recent: 
   ], recent: [] },
   { name: 'more than the tab holds', sessions: Array.from({ length: 27 }, (_, i) => row(i)), recent: Array.from({ length: 5 }, (_, i) => recent(i)) },
   { name: 'a scoped board', sessions: [row(0), row(1, { parent: { name: 's0name', url: thread(0) } })], recent: [recent(0)], opts: { title: "s0name's board" } },
+  { name: 'ordered: what wants the operator, then working, then idle, each by last activity', sessions: [
+    row(0, { status: 'idle', lastActive: 0 }),
+    row(1, { status: 'working', lastActive: -2 * HOUR }),
+    row(2, { status: 'needs_you', lastActive: -3 * HOUR }),
+    row(3, { status: 'working', lastActive: 60_000 }),
+    row(4, { status: 'disconnected', lastActive: -HOUR }),
+    row(5, { status: 'idle', lastActive: -20 * HOUR }),
+  ], recent: [] },
+  { name: 'idle over a day: named on one line, not given rows', sessions: [
+    row(0, { status: 'working' }),
+    row(1, { status: 'idle', lastActive: -23 * HOUR }),
+    ...Array.from({ length: 12 }, (_, i) => row(2 + i, { status: 'idle', lastActive: -(25 + i * 24) * HOUR, ...(i === 3 ? { url: '' } : {}) })),
+    row(14, { status: 'needs_you', lastActive: -9 * 24 * HOUR }),
+    row(15, { status: 'disconnected', lastActive: -9 * 24 * HOUR }),
+  ], recent: [] },
+  { name: 'link labels: a Linear issue by key and title words, a Slack thread by its channel, one link per issue or thread', sessions: [
+    row(0, { status: 'idle', contextLinks: [
+      'https://linear.app/acme/issue/BANK-12/fix-the-board-so-that-each-session-shows-where-it-stands',
+      'https://linear.app/acme/issue/BANK-12/fix-the-board#comment-1',
+      'https://linear.app/acme/issue/eng-7',
+      'https://linear.app/acme/project/roadmap',
+      'https://acme.slack.com/archives/C0NAMED/p1786503000000100',
+      'https://acme.slack.com/archives/C0NAMED/p1786503000000200?thread_ts=1786503000.000100&cid=C0NAMED',
+    ] }),
+  ], recent: [] },
+  { name: 'recent: cut at a word, no unknown duration', sessions: [], recent: [
+    recent(0, { desc: 'investigate the daemon pulling stale state after a restart and fix it' }),
+    recent(1, { duration: undefined }),
+  ] },
 ]

@@ -163,7 +163,7 @@ async function deliverToSession(msg: InboundMessage, targetSessionId: string, be
 
   const sessionInfo = registry.get(targetSessionId)
   if (sessionInfo) {
-    markUserMessaged(sessionInfo)
+    markUserMessaged(sessionInfo, operatorIds().includes(msg.authorId))
     registry.debouncedPersist()
 
     const links = extractContextLinks(msg.content)
@@ -205,9 +205,10 @@ function enqueueUserMessage(msg: InboundMessage, targetSessionId: string, chatId
 
 /** Registers the router's gateway handlers and the held-message delivery. */
 export function bindRouter(): void {
-  // A held message lands in the started session as any message in its thread does; one restored at boot lands the same way.
+  // A held message lands in the started session as any message in its thread does (its activity, and whether the operator wrote it); one restored at boot lands the same way.
   setHeldDelivery(async (msg, info) => {
     info.lastActive = Date.now()
+    markUserMessaged(info, operatorIds().includes(msg.authorId))
     registry.debouncedPersist()
     await enqueueUserMessage(msg, info.sessionId, info.threadId)
   })

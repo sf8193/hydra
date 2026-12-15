@@ -44,7 +44,7 @@ import { isRestrictedSession, isToolAllowed, isWriteConfinedSession, predecessor
 import { deliveryRefusal } from './restricted.js'
 import { operatorQuoteMeta } from './operator-quote.js'
 import { parseRateLimits, reportUsage } from './usage-alerts.js'
-import { markYourTurn } from '../infra/home-status.js'
+import { markReplied } from '../infra/home-status.js'
 import { noteHeard } from './recover-idle.js'
 import { assertPostable } from './postable.js'
 import { bindHearing } from './hears.js'
@@ -351,7 +351,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
             noteReply(info, chat_id)
             said.note = recordProgress(info, progress).note   // the refresh below shows new progress
             info.lastReplyId = sentIds[sentIds.length - 1]
-            if (markYourTurn(info, chat_id)) registry.debouncedPersist()
+            if (markReplied(info, chat_id)) registry.debouncedPersist()
             // lastReplyId drives the session's dashboard/list link — refresh (debounced) so it tracks the latest reply.
             refreshDashboard()
             // A live reply means the session is working: clear a stale suppressAutoRecover so a

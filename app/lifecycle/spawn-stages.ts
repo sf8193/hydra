@@ -11,6 +11,7 @@ import { PolicyRefusal, remedy, type LaunchPolicy } from '../../shared/launch-po
 import { refusalNoticeKey, threadNotices } from '../../shared/notice-limit.js'
 import { notifyOperator } from '../../sessions/access.js'
 import { currentHydraConfig, hydraLoadEnv } from '../../infra/hydra-config.js'
+import { answeredAt } from '../../infra/home-status.js'
 import { workdirRestrictionIssues } from '../../config/restricted-workdir.js'
 import { capturedSpawnVars } from '../../shared/spawn-env.js'
 import { authorityId, registry, threadRegistry } from '../../sessions/registry.js'
@@ -121,6 +122,7 @@ export type SpawnCarry = {
   reuseWorktree?: SessionWorktree
   adoptedWorktrees?: AdoptedWorktree[]
   progress?: SessionInfo['progress']
+  lastOperatorMessageAt?: number
   actingRecords: Array<Pick<SessionInfo, 'policy' | 'kickoffHash'> | undefined>
   /** The conversation the start is the own session of: named at birth (a fill), else carried by the revive or handoff that continues it. */
   conversation?: SessionConversation
@@ -317,6 +319,7 @@ export async function resolveOrCreateThread(
           carry.reportOwedSince ??= existing.reportOwedSince
           carry.initiator ??= existing.initiator
           carry.progress ??= existing.progress
+          carry.lastOperatorMessageAt ??= answeredAt(existing)
         }
         // Recovery reuses the existing worktree in place; skip destruction so unpushed
         // work survives and --resume can find the transcript under the same CWD.

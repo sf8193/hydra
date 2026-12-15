@@ -2,7 +2,7 @@
  * The Home board (shared/home-board.ts) as Slack's App Home tab: Block Kit, the board's plain text escaped here and nowhere else.
  */
 
-import { ciMark, prMentions, PROGRESS_ICON, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus } from '../shared/home-board.js'
+import { ciMark, LONG_IDLE_TITLE, prMentions, PROGRESS_ICON, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus } from '../shared/home-board.js'
 import { homeStatusAction, homeStatusLabel, homeStatusTone } from '../infra/home-status.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
 
@@ -68,7 +68,7 @@ export function homeStatusAccessory(status: HomeStatus, sessionId: string, url: 
 const esc = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/[*~`]/g, '')
 const link = (url: string, text: string): string => url ? `<${url}|${esc(text)}>` : esc(text)
 
-const PROGRESS_TEXT_MAX = 2900  // the joined progress text, under Slack's 3000 for one context element
+const CONTEXT_TEXT_MAX = 2900  // the text of one context element, under Slack's 3000
 
 function rowText(s: BoardSession): string {
   const parent = s.parent ? ` ← ${link(s.parent.url, s.parent.name)}` : ''
@@ -81,7 +81,7 @@ function progressLines(p: BoardProgress): string[] {
   const linked = (text: string) => prMentions(esc(text), p.prs).map(r => r.url ? `<${r.url}|${r.text}>` : r.text).join('')
   const lines = [...p.fields.map(f => `• ${PROGRESS_ICON[f.label]} *${f.label}:* ${linked(f.text)}`), ...(ci ? [ci] : [])]
   const age = `_updated ${p.age}_`
-  while (lines.length && [...lines, age].join('\n').length > PROGRESS_TEXT_MAX) lines.pop()
+  while (lines.length && [...lines, age].join('\n').length > CONTEXT_TEXT_MAX) lines.pop()
   return [...lines, age]
 }
 
@@ -95,8 +95,24 @@ export function slackLinkLine(l: BoardLink): string {
   }
 }
 
+/** The sessions idle over a day, on one line, each name its link; the names past what one context element holds are counted. */
+function longIdleLine(sessions: HomeBoard['longIdle']): string {
+  const head = `_${LONG_IDLE_TITLE} (${sessions.length}):_ `
+  const names: string[] = []
+  for (const [i, s] of sessions.entries()) {
+    const rest = sessions.length - i - 1
+    const tail = rest ? `, +${rest} more` : ''
+    if ((head + [...names, link(s.url, s.name)].join(', ') + tail).length > CONTEXT_TEXT_MAX) {
+      names.push(`+${sessions.length - i} more`)
+      break
+    }
+    names.push(link(s.url, s.name))
+  }
+  return head + names.join(', ')
+}
+
 export function slackHomeBlocks(board: HomeBoard): HomeTabBlock[] {
-  const count = board.sessions.length + board.more
+  const count = board.sessions.length + board.more + board.longIdle.length
   const blocks: HomeTabBlock[] = [{ type: 'header', text: { type: 'plain_text', text: `${board.title} (${count})` } }]
 
   if (count === 0) {
@@ -113,6 +129,10 @@ export function slackHomeBlocks(board: HomeBoard): HomeTabBlock[] {
       if (lines.length > 0) blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: lines.join('\n') }] })
       if (i < board.sessions.length - 1) blocks.push({ type: 'divider' })
     })
+    if (board.longIdle.length) {
+      if (board.sessions.length) blocks.push({ type: 'divider' })
+      blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: longIdleLine(board.longIdle) }] })
+    }
     if (board.more) blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `_+${board.more} more not shown_` }] })
   }
 
@@ -120,8 +140,8 @@ export function slackHomeBlocks(board: HomeBoard): HomeTabBlock[] {
     blocks.push({ type: 'divider' })
     blocks.push({ type: 'header', text: { type: 'plain_text', text: `Recent (${board.recent.length})` } })
     for (const r of board.recent) {
-      const model = r.model ? ` · \`${r.model}\`` : ''
-      blocks.push({ type: 'section', text: { type: 'mrkdwn', text: `${link(r.url, r.name)} — ${esc(r.description)} · _${r.duration}_${model}` } })
+      const duration = r.duration ? ` · _${r.duration}_` : ''
+      blocks.push({ type: 'section', text: { type: 'mrkdwn', text: `${link(r.url, r.name)} — ${esc(r.description)}${duration}` } })
     }
   }
 

@@ -170,9 +170,9 @@ export type ConversationDeps = {
    * The delivery's outcome as targets.ts gives it. A refusal that is `permanent` (it can never be delivered: too large) is dropped,
    * never retried. Exit 8 (the binding names no such specialist, or, `malformed`, a target hydra cannot read) is kept owed, since a
    * fixed config delivers it, and alerted. `wait` (its specialist runs `max_sessions` conversation sessions already) is kept owed,
-   * and never expires while it waits.
+   * and never expires while it waits. `fromOperator`: the operator wrote one of the messages in it.
    */
-  deliver: (target: RouteTarget, message: string, idempotencyKey: string) => Promise<DeliverOutcome>
+  deliver: (target: RouteTarget, message: string, idempotencyKey: string, fromOperator?: boolean) => Promise<DeliverOutcome>
   /** One app's view, read per event so edits apply without a restart. Null: that app isn't connected, nothing is heard through it. Absent `app`: `default`. */
   config: (app?: string) => ConversationConfig | null
   /** Every app hydra.toml declares now, to name one in a message. Absent: each is named by its id. */

@@ -236,9 +236,18 @@ describe('slackContextLine', () => {
   })
 
   test('labels known domains', () => {
-    expect(slackContextLine('https://linear.app/x/issue/BANK-1')).toBe('• 🔗 <https://linear.app/x/issue/BANK-1|Linear>')
+    expect(slackContextLine('https://linear.app/x/project/roadmap')).toBe('• 🔗 <https://linear.app/x/project/roadmap|Linear>')
     expect(slackContextLine('https://acme.slack.com/archives/C1/p1')).toBe('• 🔗 <https://acme.slack.com/archives/C1/p1|Slack thread>')
     expect(slackContextLine('https://app.datadoghq.com/x')).toContain('|Datadog>')
+  })
+
+  // Guards: every Linear link labelled "Linear", every Slack thread "Slack thread", so a row's links could not be told apart.
+  test('a Linear issue by its key and its title words; a Slack thread by its channel when the name is known', () => {
+    expect(slackContextLine('https://linear.app/x/issue/BANK-1')).toBe('• 🔗 <https://linear.app/x/issue/BANK-1|BANK-1>')
+    expect(slackContextLine('https://linear.app/x/issue/bank-12/fix-the-home-board-links')).toBe('• 🔗 <https://linear.app/x/issue/bank-12/fix-the-home-board-links|BANK-12 fix the home board links>')
+    expect(slackContextLine('https://linear.app/x/issue/BANK-12/a-title-far-longer-than-a-board-row-has-room-for-in-one-link')).toBe('• 🔗 <https://linear.app/x/issue/BANK-12/a-title-far-longer-than-a-board-row-has-room-for-in-one-link|BANK-12 a title far longer than a board row has room…>')
+    cacheSlackChannel('C0OPS', 'ops')
+    expect(slackContextLine('https://acme.slack.com/archives/C0OPS/p1786503000000100')).toBe('• 🔗 <https://acme.slack.com/archives/C0OPS/p1786503000000100|Slack thread in #ops>')
   })
 
   test('a channel link without a message is not a thread, even in a known channel', () => {
@@ -278,8 +287,31 @@ describe('slackLinkLines', () => {
     expect(lines).toEqual([
       '• <https://github.com/o/r/pull/1|my PR> ✓',
       '• 📎 <https://arti.internal.angellist.com/s/design|Arti: design>',
-      '• 🔗 <https://linear.app/x/issue/BANK-1|Linear>',
+      '• 🔗 <https://linear.app/x/issue/BANK-1|BANK-1>',
     ])
+  })
+
+  // Guards: the same issue or thread listed twice because it was linked twice, from a comment anchor or a reply inside the thread.
+  test('one link per Linear issue and per Slack thread, the first kept', () => {
+    const lines = slackLinkLines({
+      watches: [], artifacts: [],
+      contextLinks: [
+        'https://linear.app/x/issue/BANK-1/fix-it', 'https://linear.app/x/issue/BANK-1/fix-it#comment-9', 'https://linear.app/x/issue/bank-1',
+        'https://acme.slack.com/archives/C1/p1786503000000100', 'https://acme.slack.com/archives/C1/p1786503000000200?thread_ts=1786503000.000100&cid=C1',
+        'https://acme.slack.com/archives/C1/p1786503000000300',
+      ],
+    })
+    expect(lines).toEqual([
+      '• 🔗 <https://linear.app/x/issue/BANK-1/fix-it|BANK-1 fix it>',
+      '• 🔗 <https://acme.slack.com/archives/C1/p1786503000000100|Slack thread>',
+      '• 🔗 <https://acme.slack.com/archives/C1/p1786503000000300|Slack thread>',
+    ])
+  })
+
+  // Guards: two workspaces' issues that share a key folded into one link, the second never shown.
+  test('the same issue key in two Linear workspaces is two issues', () => {
+    const lines = slackLinkLines({ watches: [], artifacts: [], contextLinks: ['https://linear.app/x/issue/BANK-1', 'https://linear.app/y/issue/BANK-1', 'https://linear.app/X/issue/bank-1'] })
+    expect(lines).toEqual(['• 🔗 <https://linear.app/x/issue/BANK-1|BANK-1>', '• 🔗 <https://linear.app/y/issue/BANK-1|BANK-1>'])
   })
 
   test('dedupes a PR that is both watched and captured as an artifact (watch wins)', () => {

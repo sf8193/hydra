@@ -11,6 +11,7 @@ import type { EngineAdapter, ResumeContinuation } from '../../engines/engine-ada
 import type { ToolBase } from '../../shared/constants.js'
 import { readHandoffTemplate } from '../handoff-templates.js'
 import { projectDirName, transcriptPathFor } from '../../infra/usage.js'
+import { answeredAt } from '../../infra/home-status.js'
 import { channelListen, defaultListenOf } from '../../sessions/access.js'
 
 // ---------------------------------------------------------------------------
@@ -238,8 +239,12 @@ export function carryOver(dead: SessionInfo): NonNullable<SpawnOpts['carryOver']
   }
 }
 
-/** What recovery carries to every tier it tries: carryOver, plus the progress, which doSpawnSession keeps only on a resume (the same conversation). */
-export const recoveryCarry = (dead: SessionInfo): NonNullable<SpawnOpts['carryOver']> => ({ ...carryOver(dead), progress: dead.progress })
+/**
+ * What recovery carries to every tier it tries: carryOver, plus the progress and when the operator last answered it, which doSpawnSession
+ * keeps only on a resume (the same conversation).
+ */
+export const recoveryCarry = (dead: SessionInfo): NonNullable<SpawnOpts['carryOver']> =>
+  ({ ...carryOver(dead), progress: dead.progress, lastOperatorMessageAt: answeredAt(dead) })
 
 /** The successor's local arrival text (<STATE_DIR>/actions/handoff/arriving.md), filled for this handoff; undefined → built-in prompt only. */
 export function handoffArrival(opts: SpawnOpts, vars: { from: string; session: string; cwd: string; worktree: string; branch: string }): string | undefined {

@@ -287,6 +287,7 @@ describe('handleSilenceEvent — no nudge message, but a real grace window befor
     noteActivityForSession('cedar', T0 + 1000)
     expect(armThenAdvance('cedar', T0 + 60_000)).toBe(1)
     expect(info.lastReplyAt).toBe(T0 + 60_000 + _ESCALATION_GRACE_MS)
+    expect(info.attentionAt).toBe(T0 + 60_000 + _ESCALATION_GRACE_MS)
     expect(persists).toBe(1)
   })
 
@@ -297,6 +298,7 @@ describe('handleSilenceEvent — no nudge message, but a real grace window befor
     noteActivityForSession('cedar', T0 + 1000)
     expect(armThenAdvance('cedar', T0 + 60_000)).toBe(1)
     expect(info.lastReplyAt).toBeUndefined()
+    expect(info.attentionAt).toBeUndefined()
     expect(persists).toBe(0)
   })
 

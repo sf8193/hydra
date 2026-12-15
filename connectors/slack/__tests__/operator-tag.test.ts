@@ -44,12 +44,12 @@ afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, f
 function setup(toml: string) {
   const dir = mkdtempSync(join(tmpdir(), 'operator-tag-'))
   dirs.push(dir)
-  const sent: { to: string; msg: string }[] = []
+  const sent: { to: string; msg: string; fromOperator?: boolean }[] = []
   const logs: string[] = []
   const config: ConversationConfig = view(toml, { coalesceMs: 1, dms: { D0ALICE01: 'UALICE', D0BOT0001: 'bot' }, groupDms: ['G0GROUP01'] })
   const w = new ConversationTable({
     now: () => 1_000_000_000_000, file: join(dir, 'w.json'), log: l => logs.push(l), config: () => config, alert: () => {},
-    deliver: async ({ to }, msg): Promise<DeliverOutcome> => { sent.push({ to, msg }); return LANDED },
+    deliver: async ({ to }, msg, _key, fromOperator): Promise<DeliverOutcome> => { sent.push({ to, msg, fromOperator }); return LANDED },
   })
   return { w, sent, logs }
 }
@@ -103,6 +103,8 @@ describe("the operator's tag of their own app, in a thread nothing holds", () =>
     expect(s.w.handle(ev({ ts: '1002.000001', threadTs: '1000.000001', user: 'UALICE', text: 'from a colleague' }))).toBe('follow-up')
     await s.w.flush()
     expect(s.sent.map(x => x.to)).toEqual(['main', 'main', SESSION])
+    // Each delivery says whether the operator wrote in it: what marks the session answered on the Home board.
+    expect(s.sent.map(x => x.fromOperator)).toEqual([true, true, false])
   })
 
   test('main is told what it may do with a thread new to it, once: the first delivery carries the note, the next does not', async () => {

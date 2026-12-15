@@ -206,7 +206,7 @@ export function getConversationTable(): ConversationTable {
  * The Slack connector's delivery: the conversation's target, after the connector's own turn order for per-conversation places.
  * The outcome is targets.ts's, unchanged.
  */
-export async function deliverForSlack(target: RouteTarget, message: string, idempotencyKey: string): Promise<DeliverOutcome> {
+export async function deliverForSlack(target: RouteTarget, message: string, idempotencyKey: string, fromOperator = false): Promise<DeliverOutcome> {
   const t = targetFor(target.to, target.conversation)
   // First come, first served, when places are short: a newer conversation without a session takes a place only if
   // one is left over after every older waiter has had theirs.
@@ -217,7 +217,7 @@ export async function deliverForSlack(target: RouteTarget, message: string, idem
     const before = ahead === -1 ? waiters.length : ahead
     if (before > 0 && delivery.placesFree(t.perConversation) <= before) return { ok: false, exit: 5, reason: `${t.perConversation} is at max with ${before} conversation${before === 1 ? '' : 's'} waiting ahead of ${t.conversation}`, wait: true }
   }
-  return delivery.deliverToTarget(t, message, { initiator: 'slack-watch', idempotencyKey, source: 'slack-watch' })
+  return delivery.deliverToTarget(t, message, { initiator: 'slack-watch', idempotencyKey, source: 'slack-watch', ...(fromOperator && { fromOperator }) })
 }
 
 /**

@@ -8,13 +8,13 @@ export type HomeStatusInputs = {
   live: LiveState | null
   working: boolean
   stuck: BlockingKind | null
-  lastReplyAt?: number
-  lastUserMessageAt?: number
+  /** needsOperator: something the operator has not answered since it was asked. */
+  waitsOnOperator: boolean
 }
 
 const EN_SPACE = String.fromCharCode(0x2002)
 
-/** How each status reads: its glyph and label, and `tone`, whether it wants the operator (danger) or is their turn (primary). */
+/** How each status reads: its glyph and label, and `tone`, whether something is wrong (danger) or the session waits on the operator (primary). */
 const BUTTONS = {
   disconnected: { glyph: '◌', label: 'Disconnected', tone: 'danger' },
   working: { glyph: '◑', label: 'Working' },
@@ -24,20 +24,71 @@ const BUTTONS = {
   plan_mode: { glyph: '■', label: 'Plan approval', tone: 'danger' },
   resume_prompt: { glyph: '■', label: 'Resume prompt', tone: 'danger' },
   unknown_dialog: { glyph: '■', label: 'Dialog open', tone: 'danger' },
-  your_turn: { glyph: '●', label: 'Your turn', tone: 'primary' },
-  idle: { glyph: '○', label: 'Parked' },
+  needs_you: { glyph: '●', label: 'Needs you', tone: 'primary' },
+  idle: { glyph: '○', label: 'Idle' },
 } as const satisfies Record<HomeStatus, { glyph: string; label: string; tone?: 'danger' | 'primary' }>
 
-type YourTurnFields = { threadId: string; lastReplyAt?: number; lastUserMessageAt?: number }
+/** When a session last replied and was written to, and was said to need the operator: on its record (SessionInfo), set by the marks below (a deleted reply also clears lastReplyAt: app/router.ts). */
+export type ReplyMarks = {
+  lastReplyAt?: number
+  lastUserMessageAt?: number
+  /** The operator's latest message delivered to it: it answers what waits on them (needsOperator). */
+  lastOperatorMessageAt?: number
+  /** When hydra last told the operator, in the session's thread, that it needs them (a stalled turn, a silent session). */
+  attentionAt?: number
+}
+type ReplyFields = ReplyMarks & { threadId: string }
 
-export function markYourTurn(info: YourTurnFields, chatId: string, now = Date.now()): boolean {
+/**
+ * A reply posted in `chatId`: in the session's own thread it is the session's latest reply (`awaitingReply` reads it), and one after
+ * hydra's call for attention ends that call for good: deleting the reply (which clears lastReplyAt) does not bring it back.
+ */
+export function markReplied(info: ReplyFields, chatId: string, now = Date.now()): boolean {
   if (chatId !== info.threadId) return false
   info.lastReplyAt = now
+  if (info.attentionAt !== undefined && now > info.attentionAt) delete info.attentionAt
   return true
 }
 
-export function markUserMessaged(info: YourTurnFields, now = Date.now()): void {
+/** A message delivered to the session; `fromOperator` when the operator wrote it, which answers what waits on them (needsOperator). */
+export function markUserMessaged(info: ReplyFields, fromOperator: boolean, now = Date.now()): void {
   info.lastUserMessageAt = now
+  if (fromOperator) markOperatorWrote(info, now)
+}
+
+/** The operator's message reached the session, by any path: it answers what waits on them (needsOperator). */
+export function markOperatorWrote(info: ReplyMarks, now = Date.now()): void {
+  info.lastOperatorMessageAt = now
+}
+
+/**
+ * Hydra told the operator, in `chatId`, that the session needs them (a stalled turn, a silent session). In the session's own thread
+ * it counts as the session's latest reply (markReplied) and waits on the operator from then; anywhere else it marks nothing.
+ */
+export function markAttention(info: ReplyFields, chatId: string, now = Date.now()): boolean {
+  if (!markReplied(info, chatId, now)) return false
+  info.attentionAt = now
+  return true
+}
+
+type WaitFields = { progress?: { needsYou: string[]; at: number }; attentionAt?: number; lastOperatorMessageAt?: number; lastUserMessageAt?: number }
+
+/**
+ * When the operator last answered the session. Every record this build makes carries `lastOperatorMessageAt` (0 until they write), so
+ * only one saved by an older build has none: it falls back to its last message from anyone, so a need answered before the upgrade
+ * does not show again (#1162 drops the fallback after one release). A resume carries this, not the raw field.
+ */
+export const answeredAt = (info: WaitFields): number => info.lastOperatorMessageAt ?? info.lastUserMessageAt ?? 0
+
+/** A need the session named in its Progress that the operator has not answered since. */
+export const openNeed = (info: WaitFields): boolean => !!info.progress?.needsYou.length && info.progress.at > answeredAt(info)
+
+/**
+ * Something waits on the operator: a need the session named (openNeed), or hydra's own call for their attention that neither the
+ * operator has answered (a session that recovers and replies clears it: markReplied).
+ */
+export function needsOperator(info: WaitFields): boolean {
+  return openNeed(info) || (info.attentionAt ?? 0) > answeredAt(info)
 }
 
 export function homeStatus(s: HomeStatusInputs): HomeStatus {
@@ -45,9 +96,12 @@ export function homeStatus(s: HomeStatusInputs): HomeStatus {
   if (s.stuck) return s.stuck
   if (s.working) return 'working'
   if (s.live === 'blocked') return 'blocked'
-  if (s.lastReplyAt && s.lastReplyAt > (s.lastUserMessageAt ?? 0)) return 'your_turn'
+  if (s.waitsOnOperator) return 'needs_you'
   return 'idle'
 }
+
+/** Where a status sorts on the board: first what wants the operator (any status with a tone), then working, then idle. */
+export const homeStatusRank = (status: HomeStatus): number => homeStatusTone(status) ? 0 : status === 'working' ? 1 : 2
 
 /** What pressing a status does, for the statuses it acts on: a confirmation's title, text and button. */
 export type HomeStatusAction = { title: string; text: string; confirm: string }

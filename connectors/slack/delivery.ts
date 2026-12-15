@@ -469,7 +469,7 @@ export class Delivery {
     const note = fresh ? NEW_TO_MAIN_NOTE : toSession ? boundSessionNote(items, appName(cfg.hydra.slackApps, appOfEntry(entry)), !!this.host.deps.speaksIn?.(target.to)) : undefined
     const message = formatDelivery(entry, items, { place: placeName(cfg, entry.channel), ...(cfg.workspaceUrl && { workspaceUrl: cfg.workspaceUrl }), ...(note && { note }) })
     const idempotencyKey = `slack-watch-${appPrefix(entry.app, '-')}${entry.channel}-${entry.threadTs}-${batch[0].ts}-${batch[batch.length - 1].ts}-${target.to}`
-    try { return await this.host.deps.deliver({ ...target, conversation: conversationId(entry) }, message, idempotencyKey) } catch (err) {
+    try { return await this.host.deps.deliver({ ...target, conversation: conversationId(entry) }, message, idempotencyKey, batch.some(i => i.operator)) } catch (err) {
       // A deliver that threw: exit 6 (failed), as targets.ts's `deliverVia` answers a throw.
       return { ok: false, exit: 6, reason: err instanceof Error ? err.message : String(err) }
     }

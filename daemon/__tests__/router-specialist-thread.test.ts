@@ -12,6 +12,7 @@ import { setSpecialistThread } from '../../sessions/specialists.js'
 import { _forgetMemory, _resetHeld, drainRestored, heldCount, loadHeld, MAX_HOLD_MS, _restoreHeldForTesting, RETRY_MS, specialistThreadDeps } from '../../app/specialist-thread.js'
 import { fakeAdapter } from './test-harness.js'
 import { setHydra } from './test-hydra.js'
+import { needsOperator } from '../../infra/home-status.js'
 
 process.stderr.write = (() => true) as any
 
@@ -110,6 +111,8 @@ test('a vacant specialist thread: the specialist is started, the message lands i
   expect(landed[0].content).toContain('proceed with it')
   expect(toMain()).toHaveLength(0)
   expect(heldCount('st-thread-1')).toBe(0)
+  // The operator wrote it: landed, it answers what the session waits on (the Home board's Needs you).
+  expect(started.lastOperatorMessageAt).toBeGreaterThan(0)
 })
 
 test('an ended session record in a specialist thread is vacant too: started again, not main', async () => {
@@ -145,6 +148,25 @@ test('a message that reaches a session marks its thread in use: boot recovery me
   } finally { transport.bridges.delete(live.sessionId); threadRegistry.delete('st-plain-heard') }
   expect(landed.map(l => l.to)).toEqual([live.sessionId])
   expect(heard).toBeGreaterThan(1)
+})
+
+// Guards: a teammate's message in a listening thread clearing the operator's Needs you on the Home board, or the operator's not clearing it.
+// Only the operator's message takes the route that stamps (deliverToSession, under isAllowed); a guest's is queued by another that
+// never reaches markUserMessaged, so the route is what this checks.
+test("a chat message from the operator answers what waits on them; a guest's reaches the session by a route that answers nothing", async () => {
+  const live = occupy('st-plain-op', { listening: true })
+  const rec = () => registry.get(live.sessionId)!
+  Object.assign(rec(), { lastOperatorMessageAt: 5, progress: { inFlight: 'd', next: 'n', needsYou: ['pick one'], at: 10 } })
+  transport.bridges.set(live.sessionId, { sessionId: live.sessionId, socket: { destroyed: false, write: () => true } } as any)
+  try {
+    await say('st-plain-op', 'a teammate chimes in', 'someone-else'); await settle()
+    expect(landed.map(l => l.to)).toEqual([live.sessionId])
+    expect(rec().lastUserMessageAt).toBeUndefined()   // never reached markUserMessaged
+    expect(needsOperator(rec())).toBe(true)
+    await say('st-plain-op'); await settle()
+    expect(rec().lastOperatorMessageAt).toBeGreaterThan(5)
+    expect(needsOperator(rec())).toBe(false)
+  } finally { transport.bridges.delete(live.sessionId) }
 })
 
 test('golden: an ordinary session thread is unchanged. Occupied goes to its session; vacant still goes to main, nothing started', async () => {
