@@ -116,4 +116,54 @@ describe('review_session', () => {
       registry.delete('rv-s-parent'); registry.delete('rv-s-kid')
     }
   })
+
+  // Guards: a session may start a review of itself, and it is no starter: the owner-prompted check stays the operator's.
+  test('a session may review itself', async () => {
+    session('rv-self', 'rv-self')
+    try {
+      started.length = 0
+      const result = await executeTool('review_session', { name: 'rv-self', modifiers: ['op'] }, 'rv-self')
+      expect(result.isError).toBeFalsy()
+      expect(started[0][1]).toBe('thread-rv-self')
+      expect(started[0][4]).toBeUndefined()
+      expect(result.content[0].text).toContain('your own thread')
+    } finally {
+      registry.delete('rv-self')
+    }
+  })
+
+  // Guards: a self-reviewer is told of a check only when there is one to leave to the operator (`+op`, not `+op!`).
+  test('the self-review note names the operator\'s check only for `+op`', async () => {
+    const { selfReviewNote } = await import('../../app/review-start.js')
+    expect(selfReviewNote('t', true)).toContain('Only the operator can answer its check')
+    expect(selfReviewNote('t', 'approved')).not.toContain('check')
+    expect(selfReviewNote('t', undefined)).not.toContain('check')
+  })
+
+  // Guards: the self case is for review only; a session killing itself would destroy or end its own thread.
+  test('a session may not kill itself', async () => {
+    session('rv-self-k', 'rv-self-k')
+    try {
+      const result = await executeTool('kill_session', { session_id: 'rv-self-k' }, 'rv-self-k')
+      expect(result.isError).toBe(true)
+      expect(result.content[0].text).toContain('you can only kill sessions you spawned')
+    } finally {
+      registry.delete('rv-self-k')
+    }
+  })
+
+  // Guards: a protocol participant (a review's critic) cannot start a review of itself.
+  test('a protocol participant may not review itself', async () => {
+    session('rv-self-p', 'rv-self-p')
+    registerProtocol('test-protocol', { isParticipant: (id: string) => id === 'rv-self-p', getByThread: () => false } as any)
+    try {
+      started.length = 0
+      const result = await executeTool('review_session', { name: 'rv-self-p' }, 'rv-self-p')
+      expect(result.isError).toBe(true)
+      expect(result.content[0].text).toContain('protocol participant')
+      expect(started).toHaveLength(0)
+    } finally {
+      _resetForTesting(); registry.delete('rv-self-p')
+    }
+  })
 })

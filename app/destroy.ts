@@ -168,18 +168,23 @@ export function destroyDeclinedText(name: string, r: { killed: boolean; out: Des
     : `${name} was NOT killed and its thread was NOT deleted: ${r.out.text}`
 }
 
+/** Whether `callerId` is the session `info` itself: the one case where a review needs no spawner. */
+export const isSelf = (callerId: string | undefined, info: SessionInfo): boolean => callerId === info.sessionId
+
 /**
  * Why a session may not kill (or destroy) `info`, or undefined if it may. Applies to a
  * session acting on its own behalf: the `kill_session` and `review_session` tools, and
  * `hydra kill --destroy` run from inside a session. Main and the operator's shell never come through here.
  *
- * Authority is the spawner's (isParentOf). A destroy also deletes a thread and its anchor
+ * Authority is the spawner's (isParentOf); a review may also be of oneself. A destroy also deletes a thread and its anchor
  * message, so it needs a thread hydra made for the spawn (not one spawned into, nor one
  * anchored on someone's message) that no other session answers in (the caller, its parent,
  * a sibling). Every refusal precedes any kill.
  */
 export function callerRefusal(caller: SessionInfo | undefined, info: SessionInfo, verb: 'kill' | 'destroy' | 'review'): string | undefined {
-  if (!caller || !isParentOf(caller, info)) return `cannot ${verb} ${info.tmuxName} — you can only ${verb} sessions you spawned`
+  // A review is the one act a session may take on itself: it asks for a critic, nothing is killed or deleted.
+  const reviewingSelf = verb === 'review' && isSelf(caller?.sessionId, info)
+  if (!caller || !(reviewingSelf || isParentOf(caller, info))) return `cannot ${verb} ${info.tmuxName} — you can only ${verb} sessions you spawned${verb === 'review' ? ' or yourself' : ''}`
   // A protocol-managed participant (e.g. the review Critic) belongs to the protocol, not to whoever happened to spawn it.
   if (isProtocolParticipant(info.sessionId)) return `cannot ${verb} ${info.tmuxName} — it is a protocol participant`
   if (verb !== 'destroy') return undefined
