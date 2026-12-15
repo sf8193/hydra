@@ -39,6 +39,8 @@ export type WorktreeConfig = {
   spawnCwd: string      // e.g. "/Users/sam/trading"
   branchName: string    // e.g. "wt/vale" or "sf/build-topic"
   dirSuffix: string     // e.g. "options_bot-vale" or "options_bot-build-abc123"
+  /** Why a folder at a candidate path must stay for a live session working in it, or null: such a folder is stepped aside like kept work, never cleared. */
+  inUse?: (path: string) => string | null
 }
 
 export type WorktreeResult = {
@@ -123,15 +125,15 @@ export async function createWorktree(config: WorktreeConfig): Promise<WorktreeRe
   // Serialize per-repo so concurrent spawns/recoveries on the same repo don't race the
   // worktree admin lock.
   return withRepoLock(repoDir, async () => {
-    // A stale worktree/branch from a previous run is cleaned up — unless it holds work
-    // (a killed session's worktree is kept then, and its name is free for reuse): step
+    // A stale worktree/branch from a previous run is cleaned up — unless it holds work, or a live
+    // session works in it (a killed session's worktree is kept then, and its name is free for reuse): step
     // aside to <name>-2, -3, … instead of touching it.
     let wtDir = '', branch = '', free = false
     for (let n = 1; n <= 5 && !free; n++) {
       const suffix = n === 1 ? '' : `-${n}`
       wtDir = resolve(repoDir, '..', '.worktrees', dirSuffix + suffix)
       branch = branchName + suffix
-      const risk = await workAtRisk(repoDir, wtDir, branch)
+      const risk = config.inUse?.(wtDir) ?? await workAtRisk(repoDir, wtDir, branch)
       if (risk) process.stderr.write(`daemon: worktree: ${wtDir} (${branch}) kept from an earlier session (${risk}); trying the next name\n`)
       free = !risk
     }

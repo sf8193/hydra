@@ -1,8 +1,9 @@
 // The worktrees a session made itself with `git worktree add` (SessionInfo.adoptedWorktrees): taking one on, who else is
-// using one, and the `hydra worktrees` list. Removal at kill is in kill.ts, through infra/worktree-manager.ts.
+// using a folder (and so who takes over a dying session's own worktree), and the `hydra worktrees` list. Removal at kill is in kill.ts, through infra/worktree-manager.ts.
 import { occupancy } from '../sessions/session-reachability.js'
-import { registry, type SessionInfo } from '../sessions/registry.js'
+import { registry, type SessionInfo, type SessionWorktree } from '../sessions/registry.js'
 import { adoptedKeepReason, linkedWorktreeAt, processCwds, real, staleReason, workAtRisk } from '../infra/worktree-manager.js'
+import { confinedToWorkdir } from '../sessions/tool-surface.js'
 
 /** adopt_worktree: record the folder against the calling session. git, not the caller, says what the folder is (linkedWorktreeAt), so a wrong path is refused. */
 export async function adoptWorktree(sessionId: string | undefined, path: string): Promise<string> {
@@ -24,26 +25,57 @@ export async function adoptWorktree(sessionId: string | undefined, path: string)
 }
 
 /**
- * Names of the other sessions whose record names this folder, as their own worktree or one they made: the one definition kill,
- * the list and adoption share. An adopted entry for a folder since removed and created again names nothing. `liveOnly`: kill
- * and the list ask only about live sessions (a dead record's claim must not keep a folder); adoption asks about all.
+ * The other sessions whose record names this folder: as their own worktree, one they made, or the directory they work in (a fork
+ * starts where its source ran, so it can sit inside the source's worktree with no claim of its own). The one definition kill, the list
+ * and adoption share. An adopted entry for a folder since removed and created again names nothing. `liveOnly`: kill and the list ask
+ * only about live sessions (a dead record's claim must not keep a folder); adoption asks about all. A working directory counts only for
+ * a live session in every case: it is no claim, and a dead fork's old one must not block a newer folder made at a reused path.
  */
-export async function sessionsNaming(path: string, self: SessionInfo, { liveOnly }: { liveOnly?: boolean } = {}): Promise<string[]> {
-  const names: string[] = []
-  for (const s of registry.values()) {
-    if (s === self || (liveOnly && occupancy(s) === 'dead')) continue
-    if (s.worktree && real(s.worktree.path) === real(path)) names.push(s.tmuxName) // its own: the session may have switched branches in it, which is its right
-    else if (s.adoptedWorktrees?.some(w => real(w.path) === real(path) && !staleReason(w))) names.push(s.tmuxName)
-  }
-  return names
+export function sessionsUsing(path: string, self: SessionInfo | undefined, { liveOnly }: { liveOnly?: boolean } = {}): SessionInfo[] {
+  const root = real(path)
+  const inside = (dir: string | undefined) => !!dir && (real(dir) === root || real(dir).startsWith(root + '/'))
+  return [...registry.values()].filter(s => {
+    if (s === self) return false
+    const live = occupancy(s) !== 'dead'
+    return (live || !liveOnly) && (
+      (s.worktree && real(s.worktree.path) === root) // its own: the session may have switched branches in it, which is its right
+      || s.adoptedWorktrees?.some(w => real(w.path) === root && !staleReason(w))
+      || (live && inside(s.sessionMetadata?.cwd)))
+  })
 }
+
+/** The names of sessionsUsing's sessions. */
+export async function sessionsNaming(path: string, self: SessionInfo, opts: { liveOnly?: boolean } = {}): Promise<string[]> {
+  return sessionsUsing(path, self, opts).map(s => s.tmuxName)
+}
+
+/**
+ * What kill does with a session's own worktree that other live sessions use: keep it (`kept`, why, for the thread and the list), and
+ * leave it to `heir`, one of them that holds it as its own already or holds no worktree and may hold one (a restricted or write-confined
+ * session never runs in a git worktree). The heir's end removes it under this same rule: the last session out removes it. No heir
+ * when none of them can hold it. Null when no other live session uses it: kill removes it if no work is at risk.
+ */
+export function worktreeSuccession(wt: SessionWorktree, self: SessionInfo): { kept: string; heir?: SessionInfo } | null {
+  const users = sessionsUsing(wt.path, self, { liveOnly: true })
+  if (!users.length) return null
+  const mayHold = (s: SessionInfo) => s.worktree ? real(s.worktree.path) === real(wt.path) : !confinedToWorkdir(s)
+  return { kept: workingIn(users), heir: users.find(mayHold) }
+}
+
+/** Why a folder must stay for the live sessions working in it ("<names> is working in it"), or null when none is. A spawn asks this before it clears a worktree left at its name. */
+export function keptFor(path: string): string | null {
+  const users = sessionsUsing(path, undefined, { liveOnly: true })
+  return users.length ? workingIn(users) : null
+}
+
+const workingIn = (users: readonly SessionInfo[]): string => `${users.map(s => s.tmuxName).join(', ')} ${users.length > 1 ? 'are' : 'is'} working in it`
 
 /** `reason`: what would keep the worktree at kill, null when a kill would remove it. */
 export type WorktreeRow = { session: string; dead: boolean; kind: 'own' | 'made'; path: string; branch: string; reason: string | null }
 
 /**
- * One row per worktree each session holds, with the decision a kill would take. A session's own worktree goes through destroyWorktree
- * (work at risk only); the ones it made go through adoptedKeepReason, as kill does, without kill's wait for a process to exit.
+ * One row per worktree each session holds, with the decision a kill would take. A session's own worktree goes through worktreeSuccession
+ * and destroyWorktree (work at risk); the ones it made go through adoptedKeepReason, as kill does, without kill's wait for a process to exit.
  */
 export async function worktreeRows(): Promise<WorktreeRow[]> {
   const rows: WorktreeRow[] = []
@@ -51,7 +83,7 @@ export async function worktreeRows(): Promise<WorktreeRow[]> {
   const cwdsOnce = () => cwds ??= processCwds()
   for (const s of registry.values()) {
     const dead = occupancy(s) === 'dead'
-    if (s.worktree) rows.push({ session: s.tmuxName, dead, kind: 'own', path: s.worktree.path, branch: s.worktree.branch, reason: await workAtRisk(s.worktree.repo, s.worktree.path, s.worktree.branch) })
+    if (s.worktree) rows.push({ session: s.tmuxName, dead, kind: 'own', path: s.worktree.path, branch: s.worktree.branch, reason: worktreeSuccession(s.worktree, s)?.kept ?? await workAtRisk(s.worktree.repo, s.worktree.path, s.worktree.branch) })
     for (const w of s.adoptedWorktrees ?? []) rows.push({ session: s.tmuxName, dead, kind: 'made', path: w.path, branch: w.branch, reason: await adoptedKeepReason(w, await sessionsNaming(w.path, s, { liveOnly: true }), undefined, cwdsOnce) })
   }
   return rows

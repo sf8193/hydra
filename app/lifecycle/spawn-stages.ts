@@ -29,7 +29,8 @@ import { resumeHomeOwner } from '../../engines/codex-engine-adapter.js'
 import { buildForkPrompt, buildHandoffPrompt, buildResurrectPrompt, buildSpawnPrompt, buildResumedNotice, withDoneNotice } from '../../shared/prompts/session.js'
 import { hydraPrompt } from '../../shared/prompts/request.js'
 import { emojiOf, emojiOfName, refreshSessionVisual } from '../../sessions/anchor-state.js'
-import { createWorktree } from '../../infra/worktree-manager.js'
+import { createWorktree, real } from '../../infra/worktree-manager.js'
+import { keptFor } from '../session-worktrees.js'
 import { buildWorktreePromptAppend, carryOver, claudeLaunchCwd, handoffArrival, nextResumeCount, preApproveClaudeTrust, resolveForkSpawnCwd, resolveSpawnChannel } from './channel.js'
 import { killSession, restoreIfNotStarted } from './kill.js'
 
@@ -484,6 +485,8 @@ export async function prepareSpawnWorkspace(params: {
     // A fork (and its resume) must start where its source started, or --resume can't find the transcript.
     if (!existsSync(launchCwd)) throw new Error(`cannot fork: the source's launch directory ${launchCwd} no longer exists`)
     effectiveCwd = launchCwd
+    // A fork that took over its source's worktree (kill.ts) launched inside it: its resume keeps holding it.
+    if (reuseWorktree && (real(launchCwd) === real(reuseWorktree.path) || real(launchCwd).startsWith(real(reuseWorktree.path) + '/'))) worktree = reuseWorktree
   } else if (reuseWorktree) {
     // Recovery adopts the dead session's worktree in place. reviveThread (resolveWorktree) has
     // already resolved availability (reattached the dir, or refused) BEFORE this cascade — so the
@@ -504,6 +507,7 @@ export async function prepareSpawnWorkspace(params: {
       spawnCwd,
       branchName: opts?.worktreeBranchSuffix ? `wt/${tmuxName}-${opts.worktreeBranchSuffix}` : `wt/${tmuxName}`,
       dirSuffix: `${worktreeTarget}-${tmuxName}`,
+      inUse: keptFor,
     })
 
     worktree = { repo: wt.repoDir, path: wt.worktreePath, branch: wt.branch }
