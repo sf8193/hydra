@@ -81,6 +81,7 @@ async function startGateway(startupGapMs: number | null, attempt = 0): Promise<v
     await gateway.start(TOKEN!)
     process.stderr.write(`daemon: ${PLATFORM} gateway started\n`)
     await resolveDefaultChannel(operatorIds())
+    if (DEFAULT_SESSION_CHANNEL) emit('operator-dm:resolved', {})
     void announceRestartComplete()
     void deliverWatchdogAlert()
     void retryHydraConfigAlert()

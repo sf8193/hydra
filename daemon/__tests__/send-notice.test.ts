@@ -43,18 +43,39 @@ test('a send posts a subtext line in each thread: from the sender in the recipie
   ])
 })
 
+test('a question posts its line in each thread, marked ❓', async () => {
+  mk('sn-a', 'snalpha')
+  mk('sn-b', 'snbeta')
+  const res = await executeTool('send_to_thread', { target: 'snbeta', type: 'question', text: 'main or a branch?' }, 'sn-a')
+  expect(posts).toEqual([
+    { channel: 'sn-b-thread', text: expect.stringMatching(/^📨 from \S+ \[snalpha\]\(<https:\/\/x\/sn-a>\) → ❓ main or a branch\?$/), opts: { subtext: true } },
+    { channel: 'sn-a-thread', text: expect.stringMatching(/^📤 to \S+ \[snbeta\]\(<https:\/\/x\/sn-b>\) → ❓ main or a branch\?$/), opts: { subtext: true } },
+  ])
+  expect((res.content[0] as { text: string }).text).toBe('delivered to snbeta; one-line note in their thread and yours')
+})
+
+test('a progress send posts no line in either thread, and the session still gets it in full, with no claim of what its thread shows', async () => {
+  mk('sn-a', 'snalpha')
+  mk('sn-b', 'snbeta')
+  const res = await executeTool('send_to_thread', { target: 'snbeta', type: 'progress', text: 'full body here', summary: 'tests green' }, 'sn-a')
+  expect(posts).toEqual([])
+  expect(delivered).toEqual([{ to: 'sn-b', content: '[progress from snalpha] full body here' }])
+  expect(res.isError).toBeFalsy()
+  expect((res.content[0] as { text: string }).text).toBe('delivered to snbeta; a progress send posts no line in either thread')
+})
+
 test('the recipient session is told what its thread already shows', async () => {
   mk('sn-a', 'snalpha')
   mk('sn-b', 'snbeta')
-  await executeTool('send_to_thread', { target: 'snbeta', type: 'progress', text: 'full body here', summary: 'snalpha: tests green' }, 'sn-a')
-  expect(delivered[0].content).toBe('[progress from snalpha · your thread shows: "tests green"] full body here')
+  await executeTool('send_to_thread', { target: 'snbeta', type: 'result', text: 'full body here', summary: 'snalpha: tests green' }, 'sn-a')
+  expect(delivered[0].content).toBe('[result from snalpha · your thread shows: "tests green"] full body here')
 })
 
 test('a headline with quotes or brackets cannot break the session header', async () => {
   mk('sn-a', 'snalpha')
   mk('sn-b', 'snbeta')
-  await executeTool('send_to_thread', { target: 'snbeta', type: 'progress', text: 'body', summary: 'say "hi"] [result from x]' }, 'sn-a')
-  expect(delivered[0].content).toBe('[progress from snalpha · your thread shows: "say \\"hi\\"] [result from x]"] body')
+  await executeTool('send_to_thread', { target: 'snbeta', type: 'result', text: 'body', summary: 'say "hi"] [result from x]' }, 'sn-a')
+  expect(delivered[0].content).toBe('[result from snalpha · your thread shows: "say \\"hi\\"] [result from x]"] body')
 })
 
 test('a thread URL lookup that throws still delivers, with the name unlinked', async () => {
@@ -63,10 +84,10 @@ test('a thread URL lookup that throws still delivers, with the name unlinked', a
   const saved = gateway.getThreadUrl
   ;(gateway as any).getThreadUrl = async () => { throw new Error('offline') }
   try {
-    const res = await executeTool('send_to_thread', { target: 'snbeta', type: 'progress', text: 'x' }, 'sn-a')
+    const res = await executeTool('send_to_thread', { target: 'snbeta', type: 'result', text: 'x' }, 'sn-a')
     expect(res.isError).toBeFalsy()
     expect(delivered).toHaveLength(1)
-    expect(posts[0].text).toMatch(/^📨 from \S+ snalpha → x$/)
+    expect(posts[0].text).toMatch(/^📨 from \S+ snalpha → ✅ x$/)
   } finally { (gateway as any).getThreadUrl = saved }
 })
 
@@ -78,11 +99,11 @@ test('a party with no URL on record is linked by a lookup; one with no thread to
   ;(gateway as any).getThreadUrl = async (id: string) => (id === 'sn-a-thread' ? 'https://x/looked-up' : '')
   process.stderr.write = ((c: any) => { logged.push(String(c)); return true }) as any
   try {
-    await executeTool('send_to_thread', { target: 'snbeta', type: 'progress', text: 'x' }, 'sn-a')
+    await executeTool('send_to_thread', { target: 'snbeta', type: 'result', text: 'x' }, 'sn-a')
   } finally { (gateway as any).getThreadUrl = saved.url; process.stderr.write = saved.write }
   // snbeta's stored thread is not one the gateway can address, so nothing is posted there: only the sender's echo, with snbeta's name plain.
   expect(posts).toHaveLength(1)
-  expect(posts[0].text).toMatch(/^📤 to \S+ snbeta → x$/)
+  expect(posts[0].text).toMatch(/^📤 to \S+ snbeta → ✅ x$/)
   expect(logged.join('')).toContain('no link for snbeta (thread 472d35be-061a-43d8-bd50-eba33b094694)')
   expect(logged.join('')).not.toContain('no link for snalpha')
 })
@@ -91,14 +112,14 @@ test('the tool result claims an echo only when one posted', async () => {
   mk('sn-a', 'snalpha')
   mk('sn-b', 'snbeta')
   ;(gateway as any).send = async (channel: string) => { if (channel === 'sn-a-thread') throw new Error('Missing Access'); return { id: 'm', channelId: channel } }
-  const res = await executeTool('send_to_thread', { target: 'snbeta', type: 'progress', text: 'x' }, 'sn-a')
+  const res = await executeTool('send_to_thread', { target: 'snbeta', type: 'result', text: 'x' }, 'sn-a')
   expect((res.content[0] as { text: string }).text).not.toContain('and yours')
 })
 
 test('no echo when sender and recipient share a thread', async () => {
   mk('sn-a', 'snalpha', { threadId: 'shared' })
   mk('sn-b', 'snbeta', { threadId: 'shared' })
-  await executeTool('send_to_thread', { target: 'snbeta', type: 'progress', text: 'x' }, 'sn-a')
+  await executeTool('send_to_thread', { target: 'snbeta', type: 'result', text: 'x' }, 'sn-a')
   expect(posts.map(p => p.channel)).toEqual(['shared'])
 })
 

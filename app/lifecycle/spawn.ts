@@ -66,6 +66,8 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
     reuseWorktree: opts?.reuseWorktree,
     // Worktrees the session made itself: a successor that replaces it answers for them too.
     adoptedWorktrees: opts?.carryOver?.adoptedWorktrees,
+    // The session's progress, from recovery (its record may be gone); a resume also takes it off the record it replaces (resolveOrCreateThread).
+    progress: opts?.carryOver?.progress,
     // The launch policy of the conversation this start continues or replaces (resume, fork): see restricted.ts.
     // The records it continues or replaces, for resolvePolicy: what a recovery carries, then the record in the thread.
     actingRecords: [opts?.carryOver],
@@ -223,6 +225,7 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
       forceWorktreeCleanup: opts?.forceWorktreeCleanup,
       ...(phaseBudgetMs ? { budgetDeadline: now + phaseBudgetMs } : {}),
       ...(carry.predecessor ? { predecessor: carry.predecessor } : {}),
+      ...(resume && carry.progress ? { progress: carry.progress } : {}),   // the same conversation goes on; a handoff, fork or fresh start begins blank
       ...(launchCwd ? { launchCwd } : {}),
       ...(carry.disallowedTools?.length ? { disallowedTools: carry.disallowedTools } : {}),
       adapter,

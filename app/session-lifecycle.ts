@@ -4,7 +4,7 @@
 export {
   backfillAnchorChannelIds,
   buildWorktreePromptAppend,
-  carryOver,
+  carryOver, recoveryCarry,
   claudeLaunchCwd,
   handoffArrival,
   nextResumeCount,
@@ -32,6 +32,7 @@ export {
   killSession,
   killsInProgress,
   killTiming,
+  untilKilled,
   restoreIfNotStarted,
   scratchSessionIds,
   splitOwnFromHistory,

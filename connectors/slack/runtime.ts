@@ -675,9 +675,9 @@ async function amendInConversation(callerSessionId: string | undefined, conversa
  * `reply` with a conversation id as its chat_id: the specialist answers a Slack conversation. Hydra posts the text
  * as given, and only into a conversation bound to the caller's specialist (with `replyTo`, in a DM, into the thread of that message, bound to the caller): a reply goes back where its question came from. A thread
  * bound to a session's own thread is that session's to answer when it is a plain session (assertOwnConversation); when the bot isn't in its channel,
- * the answer goes to the operator's DM with a link, as main's does. With `key`, after the same guards, it is one message posted once per key and thread (post-once.ts).
+ * the answer goes to the operator's DM with a link, as main's does. With `key`, after the same guards, it is one message posted once per key and thread (post-once.ts). `onPosted`: its text is in Slack (landed now, found by its key, or in the operator's DM).
  */
-export async function replyInConversation(callerSessionId: string | undefined, conversation: unknown, text: string, files: string[] = [], replyTo?: string, key?: string, broadcast = false): Promise<string> {
+export async function replyInConversation(callerSessionId: string | undefined, conversation: unknown, text: string, files: string[] = [], replyTo?: string, key?: string, broadcast = false, onPosted?: () => void): Promise<string> {
   if (!text.trim()) throw new Error('nothing to post: the text is empty')
   if (broadcast && key === undefined) throw new Error(BROADCAST_UNKEYED)   // an unkeyed reply may be several messages: only a keyed post is one
   const h = hydraConfig()
@@ -699,7 +699,7 @@ export async function replyInConversation(callerSessionId: string | undefined, c
     const stillHome = () => homePlaceChannel(hydraConfig(), me!, speaks) === homePlaceId
     const uploads = checkUploads(files)
     return postThenFiles(config(speaks)?.workspaceUrl, homePlaceId, undefined, async landed => {
-      await postParts(speaks!, homePlaceId, undefined, text, where, true, stillHome, ts => { landed(ts); bindThread(ts) })
+      await postParts(speaks!, homePlaceId, undefined, text, where, true, stillHome, ts => { landed(ts); bindThread(ts) }).then(() => onPosted?.())
       return unbound ? `posted to ${where}, but its thread is not bound to ${me}: ${unbound}` : `posted to ${where}; replies in its thread come back to ${me}`
     }, replyFiles(uploads, speaks!, stillHome, true))
   }
@@ -735,7 +735,7 @@ export async function replyInConversation(callerSessionId: string | undefined, c
   // so the person's answer in it comes back to the session that asked, not to whoever the rules name for that place.
   const opening = (): string | undefined => opened ? bindOpenedThread(h, me!, c.channel, opened, app, `reply in the thread of message ${opened}`, 'tool') : undefined
   const afterPost = () => {
-    getConversationTable().touch(c.channel, c.threadTs, app)
+    getConversationTable().touch(c.channel, c.threadTs, app); onPosted?.()
     // 📤 in the replier's own thread, where 📨 is shown: a conversation bound to a plain session's own thread (a specialist's conversation gets neither).
     const own = plain && bound && isSessionThread(bound) && caller ? routeThreadId(caller) : undefined
     const link = slackConversationLink(id)
@@ -745,7 +745,7 @@ export async function replyInConversation(callerSessionId: string | undefined, c
   if (key !== undefined) {
     if (!thread) throw new Error(KEYED_TOP_LEVEL)
     const r = await postOnce(onceSlack(slackRuntimeDeps, app), { channel: c.channel, root: thread, key, text, files, ...(broadcast && { broadcast }), ...(opened !== undefined || nested ? { toRoot: (root: string) => `answer with reply_to ${root}` } : {}) }, stillMine).catch((err: unknown) => { throw err instanceof BroadcastNotInChannel && opened !== undefined ? new BroadcastNotInChannel(binds(err.message, opening())) : err })
-    if (r.reused) return binds(reusedLine(key, r), opening())   // an earlier call may have posted it and heard no answer: its thread is bound all the same (and for a broadcast refused on such a post, the catch above)
+    if (r.reused) { onPosted?.(); return binds(reusedLine(key, r), opening()) }   // an earlier call may have posted it and heard no answer: its thread is bound all the same (and for a broadcast refused on such a post, the catch above)
     afterPost()
     return binds(`posted to ${id}${how}: ${r.permalink}`, opening())
   }
@@ -756,7 +756,7 @@ export async function replyInConversation(callerSessionId: string | undefined, c
     } catch (err) {
       // A restricted specialist's words go only where its conversation is: never to the operator's DM in its place.
       if (!(err instanceof NotInChannel) || (me !== MAIN && h.specialists[me ?? '']?.restricted)) throw err
-      return `${await toOperatorDm(app, id, err.message, text, stillMine, `From ${me === MAIN ? 'main' : me && isSessionThread(me) ? sessionNameIn(me) ?? `the session in thread ${me}` : me ?? 'a session'}`)}`
+      return await toOperatorDm(app, id, err.message, text, stillMine, `From ${me === MAIN ? 'main' : me && isSessionThread(me) ? sessionNameIn(me) ?? `the session in thread ${me}` : me ?? 'a session'}`).then(said => { onPosted?.(); return said })
     }
     if (posted) afterPost()
     return binds(`posted ${posted} message${posted === 1 ? '' : 's'} to ${id}${how}`, unbound)

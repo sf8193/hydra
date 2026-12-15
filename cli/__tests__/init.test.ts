@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
-import { tmpdir } from 'os'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
+import { homedir, tmpdir } from 'os'
 import { join } from 'path'
 import { loadHydraConfig } from '../../config/load.js'
 import { systemEnv } from '../../infra/load-env.js'
@@ -8,11 +8,18 @@ import { parseEnvLine } from '../../shared/env-parse.js'
 import { BOT_NAMES } from '../../shared/bot-names.js'
 import { SESSION_NAMES } from '../../shared/session-catalog.js'
 import {
-  discordInviteUrl, envFile, expandHome, generatePairingCode, hydraToml,
-  initPlatform, pairDiscordOperator, startOAuthListener,
-  createSlackApp, ensureChannelsEnabled, exchangeSlackCode, slackGatewayManifest, slackGatewayManifestJson, slackManifestUrl, verifyDiscordToken, verifySlackTokens,
-  type FetchLike, type InitIO, type PairingSocket,
+  envFile, expandHome, generatePairingCode, hydraToml,
+  initPlatform, ensureChannelsEnabled, ensureClaudeSignedIn, InputClosedError,
+  type InitIO,
 } from '../init.js'
+import { discordInviteUrl, pairDiscordOperator, verifyDiscordToken, type PairingSocket } from '../init-discord.js'
+import type { FetchLike } from '../init-http.js'
+import { ensureBridgePlugin, installBridgePlugin, seedByteConfig } from '../init-claude.js'
+import { channelsEnabled } from '../managed-settings.js'
+import {
+  createSlackGatewayApp, exchangeSlackCode, slackGatewayManifest, slackGatewayManifestJson, slackManifestUrl,
+  startOAuthListener, verifySlackTokens,
+} from '../init-slack.js'
 
 /** What Slack's apps.manifest.create returns. */
 const CREATED = { ok: true, app_id: 'A0TEST', app_token: 'xapp-1', oauth_authorize_url: 'https://slack.com/oauth/v2/authorize?client_id=1', credentials: { client_id: '1', client_secret: 'sec' } }
@@ -225,7 +232,6 @@ describe('initPlatform end-to-end flow', () => {
       defaultBotName: () => 'Nibble',
       oauthListener: () => ({ redirectUrl: 'http://localhost:9/callback', state: 'S', waitForCode: async () => null, close: () => {} }),
       openUrl: () => {},
-      installPlugin: () => true,
       installWatchdog: async (p, opts) => { installed.push({ platform: p, cwd: opts.cwd, ...(opts.configDir ? { configDir: opts.configDir } : {}) }) },
       stateDir: join(home, '.claude', 'channels', platform),
       configDir: join(home, '.claude'),
@@ -233,6 +239,13 @@ describe('initPlatform end-to-end flow', () => {
       plistPath: join(home, 'Library', 'LaunchAgents', `com.hydra.watchdog.${platform}.plist`),
       daemonRunning: () => false,
       sudoWrite: () => { throw new Error('unexpected sudo') },
+      claudeSignedIn: () => true,
+      claudeLogin: () => { throw new Error('unexpected sign-in') },
+      codexState: () => 'missing',
+      ghState: () => 'missing',
+      ghLogin: () => { throw new Error('unexpected gh sign-in') },
+      codexLogin: () => { throw new Error('unexpected codex sign-in') },
+      agyInstalled: () => false,
       ...overrides,
     }
     return { io, logs, errors, installed, askCalls }
@@ -304,6 +317,7 @@ describe('initPlatform end-to-end flow', () => {
       expect(readFileSync(join(dir, 'hydra.toml'), 'utf8')).toBe('operator = "operator"\n\n[people.operator]\naddresses = ["discord:123456789012345678"]\n')
       expect(logs.join('\n')).toContain(discordInviteUrl('555666777'))
       expect(installed).toEqual([{ platform: 'discord', cwd: workdir }])
+      expect(existsSync(join(dir, 'welcome-pending'))).toBe(false)
       expect(askCalls[0].secret).toBe(true)
       expect(askCalls.slice(1).every(c => !c.secret)).toBe(true)
 
@@ -368,13 +382,13 @@ describe('initPlatform end-to-end flow', () => {
     expect(JSON.parse(slackGatewayManifestJson('My "Bot"'))).toEqual(Bun.YAML.parse(slackGatewayManifest('My "Bot"')) as any)
   })
 
-  test('createSlackApp posts the manifest with generate_app_token and returns the xapp- token; Slack refusals and a missing token are errors', async () => {
+  test('createSlackGatewayApp posts the manifest with generate_app_token and returns the xapp- token; Slack refusals and a missing token are errors', async () => {
     let sent: { url: string; auth: string; body: URLSearchParams } | undefined
     const ok: FetchLike = async (url, init) => {
       sent = { url, auth: String((init!.headers as Record<string, string>).Authorization), body: init!.body as URLSearchParams }
       return new Response(JSON.stringify({ ...CREATED, app_token: 'xapp-1-A0TEST-1-abc' }))
     }
-    const r = await createSlackApp('xoxe.xoxp-cfg', 'MyBot', 'http://localhost:9/callback', ok)
+    const r = await createSlackGatewayApp('xoxe.xoxp-cfg', 'MyBot', 'http://localhost:9/callback', ok)
     expect(r).toEqual({ ok: true, appId: 'A0TEST', appToken: 'xapp-1-A0TEST-1-abc', appUrl: 'https://api.slack.com/apps/A0TEST', clientId: '1', clientSecret: 'sec', installUrl: 'https://slack.com/oauth/v2/authorize?client_id=1&redirect_uri=http%3A%2F%2Flocalhost%3A9%2Fcallback' })
     expect(JSON.parse(sent!.body.get('manifest')!).oauth_config.redirect_urls).toEqual(['http://localhost:9/callback'])
     expect(sent!.url).toBe('https://slack.com/api/apps.manifest.create')
@@ -382,10 +396,35 @@ describe('initPlatform end-to-end flow', () => {
     expect(sent!.body.get('generate_app_token')).toBe('true')
     expect(JSON.parse(sent!.body.get('manifest')!).settings.socket_mode_enabled).toBe(true)
 
-    const refused = await createSlackApp('bad', 'MyBot', 'http://localhost:9/callback', async () => new Response(JSON.stringify({ ok: false, error: 'invalid_auth' })))
+    const refused = await createSlackGatewayApp('bad', 'MyBot', 'http://localhost:9/callback', async () => new Response(JSON.stringify({ ok: false, error: 'invalid_auth' })))
     expect(refused).toEqual({ ok: false, error: 'Slack refused to create the app (invalid_auth)' })
-    const noToken = await createSlackApp('xoxe.xoxp-cfg', 'MyBot', 'http://localhost:9/callback', async () => new Response(JSON.stringify({ ok: true, app_id: 'A0TEST' })))
+    const noToken = await createSlackGatewayApp('xoxe.xoxp-cfg', 'MyBot', 'http://localhost:9/callback', async () => new Response(JSON.stringify({ ok: true, app_id: 'A0TEST' })))
     expect(noToken.ok).toBe(false)
+    expect(await createSlackGatewayApp('t', 'MyBot', 'http://localhost:9/callback', async () => new Response('', { status: 503 })))
+      .toEqual({ ok: false, error: 'Slack apps.manifest.create returned HTTP 503' })
+    const down = await createSlackGatewayApp('t', 'MyBot', 'http://localhost:9/callback', async () => { throw new Error('boom') })
+    expect(down).toEqual({ ok: false, error: 'could not reach Slack API (apps.manifest.create): boom' })
+  })
+
+  test('no output line carries a token or the client secret, and the DM guidance prints before the install runs', async () => {
+    await withTempHome(async (home, workdir) => {
+      let logsAtInstall: string[] = []
+      const ref: { logs: string[] } = { logs: [] }
+      const { io, logs, errors } = makeIO(home, 'slack', ['MyBot', 'xoxe.xoxp-cfg', 'xoxb-1', 'U0123456789', workdir], {
+        fetch: async url => url.endsWith('/apps.manifest.create')
+          ? new Response(JSON.stringify(CREATED))
+          : url.endsWith('/auth.test')
+            ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme' }))
+            : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' })),
+        installWatchdog: async () => { logsAtInstall = [...ref.logs] },
+      })
+      ref.logs = logs
+      expect(await initPlatform('slack', {}, io)).toBe(0)
+      expect(existsSync(join(home, '.claude', 'channels', 'slack', 'welcome-pending'))).toBe(true)
+      const all = [...logs, ...errors].join('\n')
+      for (const secret of ['xoxe.xoxp-cfg', 'xoxb-1', 'xapp-1', CREATED.credentials.client_secret]) expect(all).not.toContain(secret)
+      expect(logsAtInstall.join('\n')).toContain('watchdog starts hydra on its own')
+    })
   })
 
   test('slack flow with a configuration token creates the app and asks only for the bot token', async () => {
@@ -511,6 +550,171 @@ describe('initPlatform end-to-end flow', () => {
       expect(await initPlatform('slack', {}, io)).toBe(1)
       expect(errors.join('\n')).toContain('A0TEST')
       expect(existsSync(join(home, '.claude', 'channels', 'slack', '.env'))).toBe(false)
+    })
+  })
+
+  test('channelsEnabled is true only for an object whose channelsEnabled is true (preflight no longer passes on a stray "true")', () => {
+    expect(channelsEnabled({ channelsEnabled: true })).toBe(true)
+    expect(channelsEnabled({ channelsEnabled: false, other: true })).toBe(false)
+    expect(channelsEnabled(null)).toBe(false)
+  })
+
+  test('init seeds the first-run state and says what it did, and says so when the work dir is a home folder', async () => {
+    for (const [workFor, trusted] of [[(w: string) => w, true], [() => homedir(), false]] as const) {
+      await withTempHome(async (home, workdir) => {
+        const cfg = join(home, '.claude')
+        mkdirSync(cfg, { recursive: true })
+        const work = workFor(workdir)
+        writeFileSync(join(cfg, '.claude.json'), JSON.stringify({ keep: 1, projects: { [workdir]: { other: true } } }))
+        const { io, logs } = makeIO(home, 'slack', ['MyBot', 'xoxe.xoxp-cfg', work], {
+          fetch: async url => url.endsWith('/apps.manifest.create') ? new Response(JSON.stringify(CREATED))
+            : url.endsWith('/auth.test') ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme', user_id: 'U0OWNER' }))
+            : url.endsWith('/oauth.v2.access') ? new Response(JSON.stringify({ ok: true, access_token: 'xoxb-1' }))
+            : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' })),
+          oauthListener: () => ({ redirectUrl: 'http://localhost:9/callback', state: 'S', waitForCode: async () => 'c', close: () => {} }),
+        })
+        expect(work === workdir || existsSync(work)).toBe(true)
+        expect(await initPlatform('slack', {}, io)).toBe(0)
+        const doc = JSON.parse(readFileSync(join(cfg, '.claude.json'), 'utf8'))
+        expect(doc).toMatchObject({ keep: 1, hasCompletedOnboarding: true, bypassPermissionsModeAccepted: true })
+        expect(JSON.parse(readFileSync(join(cfg, 'settings.json'), 'utf8')).skipDangerousModePermissionPrompt).toBe(true)
+        if (trusted) expect(doc.projects[realpathSync(workdir)].hasTrustDialogAccepted).toBe(true)
+        else expect(doc.projects[homedir()]).toBeUndefined()
+        expect(logs.join('\n')).toContain(trusted ? 'and ' + work + ' trusted' : 'Main will ask once to trust')
+      })
+    }
+  })
+
+  test('seedByteConfig never trusts a home folder, and leaves a .claude.json that is not an object alone', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hydra-seed-'))
+    try {
+      expect(seedByteConfig(dir, homedir())).toEqual({ wrote: true, trusted: false, settings: true })
+      expect(JSON.parse(readFileSync(join(dir, '.claude.json'), 'utf8')).projects ?? {}).toEqual({})
+      writeFileSync(join(dir, '.claude.json'), '[1]')
+      expect(seedByteConfig(dir, '/tmp/work')).toEqual({ wrote: false, trusted: false, settings: true })
+      expect(readFileSync(join(dir, '.claude.json'), 'utf8')).toBe('[1]')
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  // Guards: Claude reads the bypass-permissions acceptance only from settings.json, which also holds the operator's own settings
+  // (marketplaces, hooks); losing a key, its mode, or a hand-edited file that does not parse would cost the operator more than the screen.
+  test('seedByteConfig accepts the bypass screen in settings.json, keeping its other keys and mode, and leaves one that does not parse alone', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hydra-seed-'))
+    try {
+      const settings = join(dir, 'settings.json')
+      writeFileSync(settings, JSON.stringify({ hooks: { Stop: [] }, skipDangerousModePermissionPrompt: false }), { mode: 0o644 })
+      expect(seedByteConfig(dir, '/tmp/work').settings).toBe(true)
+      expect(JSON.parse(readFileSync(settings, 'utf8'))).toEqual({ hooks: { Stop: [] }, skipDangerousModePermissionPrompt: true })
+      expect(statSync(settings).mode & 0o777).toBe(0o644)
+      writeFileSync(settings, '')
+      expect(seedByteConfig(dir, '/tmp/work').settings).toBe(true)
+      writeFileSync(settings, '{ "hooks": ')
+      expect(seedByteConfig(dir, '/tmp/work').settings).toBe(false)
+      expect(readFileSync(settings, 'utf8')).toBe('{ "hooks": ')
+      // A settings.json kept as a link (dotfiles) stays a link; its target takes the key.
+      const target = join(dir, 'dotfile.json')
+      writeFileSync(target, JSON.stringify({ theme: 'dark' }))
+      rmSync(settings)
+      symlinkSync(target, settings)
+      expect(seedByteConfig(dir, '/tmp/work').settings).toBe(true)
+      expect(lstatSync(settings).isSymbolicLink()).toBe(true)
+      expect(JSON.parse(readFileSync(target, 'utf8'))).toEqual({ theme: 'dark', skipDangerousModePermissionPrompt: true })
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  // Guards: a fresh config dir knows only Claude's built-in plugin directory, so an install without the marketplace add first fails.
+  test('installBridgePlugin adds the marketplace before it installs the plugin, into the given config dir', () => {
+    const ran: string[] = []
+    const ok = installBridgePlugin('/cfg', (argv, env) => { ran.push(`${env.CLAUDE_CONFIG_DIR} ${argv.join(' ')}`); return true })
+    expect(ok).toBe(true)
+    expect(ran).toEqual([
+      '/cfg claude plugin marketplace add anthropics/claude-plugins-official',
+      '/cfg claude plugin install discord@claude-plugins-official',
+    ])
+    // A failed add (offline, or the marketplace already there on a Claude whose repeat add exits non-zero) still installs; the install decides.
+    ran.length = 0
+    expect(installBridgePlugin('/cfg', (argv, env) => { ran.push(argv[2]); return argv[2] !== 'marketplace' })).toBe(true)
+    expect(ran).toEqual(['marketplace', 'install'])
+  })
+
+  // Regression: both from-scratch personas stopped here (input ended at the sudo question), so the bridge plugin was never installed.
+  test('a no, or input ending, at the sudo question says what that costs and still runs hydra install (which installs the bridge plugin)', async () => {
+    for (const closed of [false, true]) await withTempHome(async (home, workdir) => {
+      const managed = join(home, 'managed-settings.json')
+      writeFileSync(managed, '{}')
+      const answers = ['MyBot', 'xoxe.xoxp-cfg', workdir]
+      let i = 0
+      const { io, logs, installed } = makeIO(home, 'slack', [], {
+        managedSettingsPath: managed,
+        sudoWrite: () => { throw new Error('unexpected sudo') },
+        ask: async prompt => {
+          if (!prompt.includes('Turn on Claude channels')) return answers[i++] ?? ''
+          if (closed) throw new InputClosedError()
+          return 'n'
+        },
+        fetch: async url => url.endsWith('/apps.manifest.create') ? new Response(JSON.stringify(CREATED))
+          : url.endsWith('/auth.test') ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme', user_id: 'U0OWNER' }))
+          : url.endsWith('/oauth.v2.access') ? new Response(JSON.stringify({ ok: true, access_token: 'xoxb-1' }))
+          : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' })),
+        oauthListener: () => ({ redirectUrl: 'http://localhost:9/callback', state: 'S', waitForCode: async () => 'c', close: () => {} }),
+      })
+      expect(await initPlatform('slack', {}, io)).toBe(0)
+      expect(logs.join('\n')).toContain('skipped: on a Team or Enterprise plan Claude drops the bot\'s messages without it')
+      expect(installed).toHaveLength(1)
+    })
+  })
+
+  // Regression: `hydra install` after an init that stopped early left the plugin missing; preflight only named it.
+  test('ensureBridgePlugin installs the bridge plugin when no version of it is in the config dir, and leaves an installed one alone', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hydra-plugin-'))
+    try {
+      const ran: string[] = []
+      const run = (argv: readonly string[]) => { ran.push(argv.join(' ')); return true }
+      ensureBridgePlugin(dir, () => {}, run)
+      expect(ran.at(-1)).toBe('claude plugin install discord@claude-plugins-official')
+      ran.length = 0
+      mkdirSync(join(dir, 'plugins', 'cache', 'claude-plugins-official', 'discord', '0.0.6'), { recursive: true })
+      ensureBridgePlugin(dir, () => {}, run)
+      expect(ran).toEqual([])
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  test('piped input ending at the Codex question skips Codex and installs; a Ctrl-C there stops init', async () => {
+   for (const ctrlC of [false, true]) await withTempHome(async (home, workdir) => {
+      const answers = ['MyBot', 'xoxe.xoxp-cfg', workdir]
+      let i = 0
+      const { io, logs, installed } = makeIO(home, 'slack', [], {
+        codexState: () => 'signed-out',
+        ...(ctrlC ? { signal: AbortSignal.abort(new InputClosedError()) } : {}),
+        ask: async prompt => { if (prompt.includes('Codex')) throw new InputClosedError(); return answers[i++] ?? '' },
+        fetch: async url => url.endsWith('/apps.manifest.create') ? new Response(JSON.stringify(CREATED))
+          : url.endsWith('/auth.test') ? new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme', user_id: 'U0OWNER' }))
+          : url.endsWith('/oauth.v2.access') ? new Response(JSON.stringify({ ok: true, access_token: 'xoxb-1' }))
+          : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' })),
+        oauthListener: () => ({ redirectUrl: 'http://localhost:9/callback', state: 'S', waitForCode: async () => 'c', close: () => {} }),
+      })
+      expect(await initPlatform('slack', {}, io)).toBe(ctrlC ? 1 : 0)
+      expect(logs.join('\n').includes('skipped: run `codex login`')).toBe(!ctrlC)
+      expect(installed).toHaveLength(ctrlC ? 0 : 1)
+    })
+  })
+
+  test('ensureClaudeSignedIn asks only when signed out, signs in on yes, and names the command on no or failure', async () => {
+    await withTempHome(async home => {
+      const dir = join(home, '.claude-slack')
+      const logins: string[] = []
+      const run = async (signedIn: boolean, answer: string, loginOk = true) => {
+        const { io, logs, askCalls } = makeIO(home, 'slack', [answer], { claudeSignedIn: () => signedIn, claudeLogin: d => { logins.push(d); return loginOk } })
+        await ensureClaudeSignedIn(io, dir)
+        return { out: logs.join('\n'), asked: askCalls.length }
+      }
+      expect(await run(true, '')).toEqual({ out: '  ✓ Claude is signed in', asked: 0 })
+      expect(logins).toEqual([])
+      expect((await run(false, '')).out).toBe('  ✓ Claude is signed in')
+      expect(logins).toEqual([dir])
+      expect((await run(false, 'n')).out).toContain(`until you run CLAUDE_CONFIG_DIR='${dir}' claude auth login`)
+      expect(logins).toHaveLength(1)
+      expect((await run(false, 'y', false)).out).toContain('sign-in did not finish')
     })
   })
 

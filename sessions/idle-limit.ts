@@ -41,6 +41,9 @@ let reaper: Reaper | undefined
 
 type Timers = { nudge?: ReturnType<typeof setTimeout>; reap?: ReturnType<typeof setTimeout> }
 const timers = new Map<string, Timers>()
+// Sessions that posted [done] and wait to end (app/ephemeral-done.ts). Their clock stays stopped for the whole wait: a
+// bridge re-register would otherwise re-arm it from the deadline still on the record. A person's message still restarts it.
+const held = new Set<string>()
 
 type Kind = 'ephemeral' | 'idle-reap'
 
@@ -80,7 +83,7 @@ export function touchIdleLimit(sessionId: string): void {
  */
 export function resumeIdleLimit(sessionId: string): void {
   const info = registry.get(sessionId)
-  if (!applies(info) || timers.has(sessionId)) return
+  if (!applies(info) || timers.has(sessionId) || held.has(sessionId)) return
   if (info.idleDeadline === undefined) return touchIdleLimit(sessionId)
   schedule(sessionId)
 }
@@ -181,9 +184,19 @@ function clearTimers(sessionId: string): void {
   timers.delete(sessionId)
 }
 
-/** The session is ending ([done] or kill): stop its clock. */
+/** The session has ended, or its wait after [done] is over: stop its clock and drop any hold. */
 export function clearIdleLimit(sessionId: string): void {
   clearTimers(sessionId)
+  held.delete(sessionId)
+}
+
+/**
+ * The session posted [done] and waits to end: stop its clock, and keep a bridge (re)connect from restarting it until
+ * clearIdleLimit. A person's message in the thread restarts it, as it did after [done] before the wait existed.
+ */
+export function holdIdleLimit(sessionId: string): void {
+  clearTimers(sessionId)
+  held.add(sessionId)
 }
 
 /**
@@ -208,6 +221,7 @@ export function _idleTimersForTesting(): Map<string, Timers> {
 
 export function _resetIdleLimitsForTesting(reap?: Reaper, busy: BusyCheck = async () => false): void {
   for (const id of [...timers.keys()]) clearTimers(id)
+  held.clear()
   reaper = reap
   isBusy = busy
 }

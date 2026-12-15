@@ -20,14 +20,14 @@ import { FRESH_START_MS, SOCK_PATH, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR } from '
 import { removeTokenFiles, removeSpawnPrompt, shq, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
 import { tmuxCreateSession, tmuxSync, tmuxWindowActivity } from '../infra/tmux.js'
 import { currentHydraConfig, hydraConfigLoadedOk } from '../infra/hydra-config.js'
-import { claudeConfigDir, contextWindowOf, formatNotification } from '../shared/constants.js'
+import { AGY_API_KEY_NAME, claudeConfigDir, contextWindowOf, formatNotification } from '../shared/constants.js'
 import { buildSessionInstructions, initialToolsForBridgeEnv, parseChatPlatform } from '../shared/session-instructions.js'
 import { withRaisedFdLimit } from '../shared/spawn-env.js'
 import { AGY_CONFIG, copyClaudeMcpServers, hooksConfigIn, linkClaudeCustomizations, mcpConfigIn, registerHydraHooks, registerHydraTools } from './agy-config.js'
 import { agyContextTokens, agyState, agyStateDir, agyStateFile, agyTurn } from './agy-session.js'
 
 /** A Gemini API key, if the operator keeps one: agy then runs in its API-key mode, else on its own login. Only this file's path is on a command line. */
-export const AGY_API_KEY_FILE = join(STATE_DIR, 'agy-api-key')
+export const AGY_API_KEY_FILE = join(STATE_DIR, AGY_API_KEY_NAME)
 const PASTE_DIR = join(STATE_DIR, 'agy-paste')
 const LANDED_WAIT_MS = 8_000
 // A session still in FRESH_START_MS may be on agy's boot, login or folder-trust screen: its first hook event (turn().live is null until then) says agy takes input.

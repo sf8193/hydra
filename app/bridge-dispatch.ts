@@ -6,7 +6,7 @@ import { oweReport, reportSent } from './reply-guard.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { callerRefusal, endedDestroyRefusal, destroyDeclinedText, destroyThreadById, killThenDestroy, staleIdRefusal } from './destroy.js'
 import { maxChunkLimit } from '../sessions/access.js'
-import { quietSend, shouldQuiet } from '../infra/quiet-send.js'
+import { linesNote, quietSend, shouldQuiet, threadHolds } from '../infra/quiet-send.js'
 import { bylineFor, bylineRoom, partyOf } from './party.js'
 import { routeThreadId } from '../sessions/thread-route.js'
 import { beginMainHandoff } from './main-handoff.js'
@@ -31,8 +31,9 @@ import { fileRefusal } from '../config/write-confinement.js'
 import { bindConversation, unbindConversation, formatConversationsFor, replyInConversation, editInConversation, deleteInConversation, fetchInConversation, ownConversationRefusal, type OwnUse } from '../connectors/slack/runtime.js'
 import { reactOrUnreact } from './react-message.js'
 import { parseArchiveUrl, conversationId, TOP_LEVEL } from '../shared/slack-conversation.js'
-import { refreshSessionVisual, emojiOfName, sessionUrl } from '../sessions/anchor-state.js'
+import { refreshSessionVisual, emojiOf, emojiOfName, sessionUrl } from '../sessions/anchor-state.js'
 import { refreshDashboard } from './dashboard.js'
+import { recordProgress } from './progress.js'
 import { extractArtifactLinks, mergeArtifacts, sanitizeArtifacts, cachePrTitle } from '../infra/artifacts.js'
 import { SEND_TYPES, type SendType } from '../shared/tool-definitions.js'
 import { currentArgNames, parseToolCall } from '../shared/tool-args.js'
@@ -304,10 +305,11 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
     const call = parsedCall.call
     switch (call.name) {
       case 'reply': {
-        const { chat_id, text = '', reply_to, files = [], idempotency_key, broadcast } = call.args
+        const { chat_id, text = '', reply_to, files = [], idempotency_key, broadcast, progress } = call.args
+        const said = { note: '' }   // why a posted reply's progress was ignored, for its result
         // A conversation id from a Slack delivery: the answer goes back into that conversation, and only there. `reply_to` is handed on as given: the conversation says what it can mean.
         if (chat_id.startsWith('slack:')) {
-          return { content: [{ type: 'text', text: await replyInConversation(callerSessionId, chat_id, text, files, reply_to, idempotency_key, broadcast === true).then(posted => { noteReply(registry.get(callerSessionId ?? ''), chat_id); return posted }) }] }
+          return { content: [{ type: 'text', text: await replyInConversation(callerSessionId, chat_id, text, files, reply_to, idempotency_key, broadcast === true, () => { const info = registry.get(callerSessionId ?? ''); if (!info) return; const r = recordProgress(info, progress); said.note = r.note; if (r.changed) refreshDashboard() }).then(posted => { noteReply(registry.get(callerSessionId ?? ''), chat_id); return posted + said.note }) }] }
         }
         if (idempotency_key !== undefined) throw new Error('idempotency_key is for Slack conversations only: nothing was posted')
         if (broadcast) throw new Error('broadcast is for Slack threads only: nothing was posted')
@@ -346,6 +348,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           const info = registry.get(callerSessionId)
           if (info) {
             noteReply(info, chat_id)
+            said.note = recordProgress(info, progress).note   // the refresh below shows new progress
             info.lastReplyId = sentIds[sentIds.length - 1]
             if (markYourTurn(info, chat_id)) registry.debouncedPersist()
             // lastReplyId drives the session's dashboard/list link — refresh (debounced) so it tracks the latest reply.
@@ -386,7 +389,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           sentIds.length === 1
             ? `sent (id: ${sentIds[0]})`
             : `sent ${sentIds.length} parts (ids: ${sentIds.join(', ')})`
-        return { content: [{ type: 'text', text: result }], sentIds }
+        return { content: [{ type: 'text', text: result + said.note }], sentIds }
       }
 
       case 'fetch_messages': {
@@ -578,6 +581,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           const desc = s.description ?? fallbackDescription(s.topic)
           return {
             name: s.tmuxName,
+            emoji: emojiOf(s),
             description: desc,
             thread_id: s.threadId,
             url: sessionUrl(s),
@@ -829,10 +833,8 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
 
         const sendLimit = maxChunkLimit()
         const senderName = callerSessionId ? registry.get(callerSessionId)?.tmuxName ?? callerSessionId : 'unknown'
-        // A session-to-session send reaches the recipient session in full and shows one line in
-        // the recipient's thread. The recipient decides what, if anything, to tell the human. A
-        // protocol child's result must be posted in full to count as complete, and attachments
-        // need a real post, so both stay loud.
+        // The recipient session gets the text in full; what each thread shows is quiet-send.ts's (`showsLine`). A protocol
+        // child's result must be posted in full to count as complete, and attachments need a real post, so both stay loud.
         const wantsQuiet = shouldQuiet({ protocolParticipant: !!callerSessionId && isProtocolParticipant(callerSessionId), hasFiles: files.length > 0 })
         const echoThread = caller?.threadId && caller.threadId !== threadId ? caller.threadId : undefined
         const postSubtext = (t: string, line: string) => retrySend(() => gateway.send(t, line, { subtext: true }))
@@ -878,7 +880,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           // The recipient learns what the human already saw, so its reply can add rather than repeat.
           content: intoRestricted
             ? await envelopeFor({ from: senderName, type: msgType, ...(caller?.threadId && { conversation: caller.threadId }), text: delivered })
-            : `[${msgType} from ${senderName}${quietOutcome?.posted ? ` · your thread shows: ${JSON.stringify(quietOutcome.headline)}` : ''}] ${delivered}${replyInstruction}`,
+            : `[${msgType} from ${senderName}${quietOutcome?.lines?.posted ? ` · your thread shows: ${JSON.stringify(quietOutcome.lines.headline)}` : ''}] ${delivered}${replyInstruction}`,
           meta: {
             chat_id: threadId,
             message_id: sentIds[0] ?? '',
@@ -887,13 +889,13 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
             ...await operatorQuoteMeta(text, caller, targetSession),
             ts: new Date().toISOString(),
           },
-        }), quiet ? 'note' : 'text',
+        }), quietOutcome ? threadHolds(quietOutcome.lines) : 'text',
           // A reviewer result counts as complete only once it was posted to the parent thread and the parent's session took it:
           // a failed, refused or late-rejected send must not unlock step_passed.
           // Only a message the session took moves its idle clock (app/recover-idle.ts).
           () => { noteHeard(targetSession.threadId); oweReport(caller, targetSession, msgType); if (msgType === 'result' && callerSessionId) registerProtocolChildResult(callerSessionId, targetSession.sessionId, text) }))
 
-        if (quiet) return { content: [{ type: 'text', text: `delivered to ${target}${quietOutcome?.posted ? '' : ' (note failed, logged)'}; one-line note in their thread${quietOutcome?.echoed ? ' and yours' : ''}${redirectNote}${lateNote}` }], sentIds }
+        if (quietOutcome) return { content: [{ type: 'text', text: `delivered to ${target}${linesNote(quietOutcome.lines)}${redirectNote}${lateNote}` }], sentIds }
         const result = sentIds.length === 1
           ? `sent to ${target} (id: ${sentIds[0]})${redirectNote}${lateNote}`
           : `sent ${sentIds.length} parts to ${target} (ids: ${sentIds.join(', ')})${redirectNote}${lateNote}`

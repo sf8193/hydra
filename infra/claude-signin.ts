@@ -53,6 +53,9 @@ export const loginStatusIO = {
   },
 }
 
+/** Whether the login in `configDir` holds, read now (what `claude` there would sign in with, given no token). */
+export const claudeLoggedIn = (configDir: string): boolean => loginStatusIO.readSync(configDir)?.loggedIn === true
+
 // A read that failed is not kept: the next launch tries again.
 let cached: { configDir: string; at: number; status: ClaudeLoginStatus } | null = null
 // The login seen stopping a session, as read then (its end time; null when that read failed); undefined while none was seen. The

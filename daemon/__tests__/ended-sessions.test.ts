@@ -77,6 +77,15 @@ describe('list_sessions and hydra list', () => {
     expect(narrow.map(x => x.name)).not.toContain('ended-fixture-gone')
   })
 
+  test('a live session lists the emoji it wears in its thread title', async () => {
+    registry.set('live-emoji', { sessionId: 'live-emoji', tmuxName: 'spark', topic: 'emoji fixture', threadId: '9170', sessionType: 'thread_owner', engine: 'claude', createdAt: Date.now(), lastActive: Date.now(), adapter: fakeAdapter({ usage: () => undefined }) } as any)
+    transport.bridges.set('live-emoji', {} as any)
+    try {
+      const live = JSON.parse(textOf(await executeTool('list_sessions', {}, 'main'))) as { name: string; emoji: string }[]
+      expect(live.find(x => x.name === 'spark')?.emoji).toBe('⚡')
+    } finally { registry.delete('live-emoji'); transport.bridges.delete('live-emoji') }
+  })
+
   test('the CLI: --ended appends them; a bad window is an error; a dead record already listed is not listed twice', async () => {
     put(thread('9150', { name: 'ended-fixture-cli', endedAt: Date.now() - DAY }))
     const res = (params: Record<string, unknown>) => handleCLIRequest({ type: 'cli', command: 'list', id: 'l1', params })

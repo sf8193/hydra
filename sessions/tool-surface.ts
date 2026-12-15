@@ -67,6 +67,10 @@ export const isRestrictedSession = (sessionId: string): boolean => {
   return isRestricted(registry.get(sessionId))
 }
 
+/** Whether a session runs only in its own workdir (restricted or write-confined), by its record or its bridge's word: never in a git worktree, and never owes a report. Fails closed, as each part does. */
+export const confinedToWorkdir = (info: SessionInfo): boolean =>
+  isRestricted(info) || !!info.policy?.canOnlyWriteTo || isRestrictedSession(info.sessionId) || isWriteConfinedSession(info.sessionId)
+
 /** Whether this session's record says its writes are confined (`can_only_write_to`), or its bridge declared it: it holds CONFINED_TOOLS and nothing a capability would add. */
 export const isWriteConfinedSession = (sessionId: string): boolean => sessionId !== 'main' && (declaredConfined.has(sessionId) || !!registry.get(sessionId)?.policy?.canOnlyWriteTo)
 

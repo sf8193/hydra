@@ -29,7 +29,8 @@ import { resumeHomeOwner } from '../../engines/codex-engine-adapter.js'
 import { buildForkPrompt, buildHandoffPrompt, buildResurrectPrompt, buildSpawnPrompt, buildResumedNotice, withDoneNotice } from '../../shared/prompts/session.js'
 import { hydraPrompt } from '../../shared/prompts/request.js'
 import { emojiOf, emojiOfName, refreshSessionVisual } from '../../sessions/anchor-state.js'
-import { createWorktree } from '../../infra/worktree-manager.js'
+import { createWorktree, real } from '../../infra/worktree-manager.js'
+import { keptFor } from '../session-worktrees.js'
 import { buildWorktreePromptAppend, carryOver, claudeLaunchCwd, handoffArrival, nextResumeCount, preApproveClaudeTrust, resolveForkSpawnCwd, resolveSpawnChannel } from './channel.js'
 import { killSession, restoreIfNotStarted } from './kill.js'
 
@@ -119,6 +120,7 @@ export type SpawnCarry = {
   replacedName?: string
   reuseWorktree?: SessionWorktree
   adoptedWorktrees?: AdoptedWorktree[]
+  progress?: SessionInfo['progress']
   actingRecords: Array<Pick<SessionInfo, 'policy' | 'kickoffHash'> | undefined>
   /** The conversation the start is the own session of: named at birth (a fill), else carried by the revive or handoff that continues it. */
   conversation?: SessionConversation
@@ -314,6 +316,7 @@ export async function resolveOrCreateThread(
           if (carry.parentId === undefined) carry.parentId = authorityId(existing)
           carry.reportOwedSince ??= existing.reportOwedSince
           carry.initiator ??= existing.initiator
+          carry.progress ??= existing.progress
         }
         // Recovery reuses the existing worktree in place; skip destruction so unpushed
         // work survives and --resume can find the transcript under the same CWD.
@@ -482,6 +485,8 @@ export async function prepareSpawnWorkspace(params: {
     // A fork (and its resume) must start where its source started, or --resume can't find the transcript.
     if (!existsSync(launchCwd)) throw new Error(`cannot fork: the source's launch directory ${launchCwd} no longer exists`)
     effectiveCwd = launchCwd
+    // A fork that took over its source's worktree (kill.ts) launched inside it: its resume keeps holding it.
+    if (reuseWorktree && (real(launchCwd) === real(reuseWorktree.path) || real(launchCwd).startsWith(real(reuseWorktree.path) + '/'))) worktree = reuseWorktree
   } else if (reuseWorktree) {
     // Recovery adopts the dead session's worktree in place. reviveThread (resolveWorktree) has
     // already resolved availability (reattached the dir, or refused) BEFORE this cascade — so the
@@ -502,6 +507,7 @@ export async function prepareSpawnWorkspace(params: {
       spawnCwd,
       branchName: opts?.worktreeBranchSuffix ? `wt/${tmuxName}-${opts.worktreeBranchSuffix}` : `wt/${tmuxName}`,
       dirSuffix: `${worktreeTarget}-${tmuxName}`,
+      inUse: keptFor,
     })
 
     worktree = { repo: wt.repoDir, path: wt.worktreePath, branch: wt.branch }
