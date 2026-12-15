@@ -186,7 +186,7 @@ export async function gate(msg: InboundMessage): Promise<GateResult> {
 
   const senderId = msg.authorId
 
-  if (msg.isDM) return operatorIds().includes(senderId) ? { action: 'deliver' } : { action: 'drop' }
+  if (msg.isDM) return fromOperator(msg) ? { action: 'deliver' } : { action: 'drop' }
 
   const policy = channelPolicy(msg)
   if (!policy) return { action: 'drop' }

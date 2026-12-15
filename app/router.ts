@@ -268,7 +268,7 @@ export function bindRouter(): void {
     // The one chokepoint: nothing below, operator command or not, acts in a place this daemon is not allowed in.
     if (!channelAllowed(inbound) && !(await admitTaggedChannel(inbound))) return
     const senderId = inbound.authorId
-    const isAllowed = operatorIds().includes(senderId)
+    const isAllowed = fromOperator(inbound)
     // The operator's tagged command is the command: the command handlers see it without the tag. Everything after them
     // (thread delivery, the gate) reads the message as it came, tag included: Slack finds the tag in the text.
     const bare = withoutLeadingTag(inbound.content, gateway.botId)
