@@ -3,7 +3,8 @@
  */
 
 import { ciMark, prMentions, PROGRESS_ICON, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard } from '../shared/home-board.js'
-import { homeStatusAccessory } from '../infra/home-status.js'
+import { homeStatusAction, homeStatusLabel, homeStatusTone, type HomeStatus } from '../infra/home-status.js'
+import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
 
 /** The Block Kit the Home tab is drawn in. */
 export type HomeTabPlainText = { type: 'plain_text'; text: string; emoji?: boolean }
@@ -39,6 +40,29 @@ export type HomeTabBlock =
       }
       label: HomeTabPlainText
     }
+
+/** A row's status as its button: pressing it confirms then acts (`actionable` and a status that acts), or else opens `url`. */
+export function homeStatusAccessory(status: HomeStatus, sessionId: string, url: string, actionable = true): HomeTabButton {
+  const style = homeStatusTone(status)
+  const action = actionable ? homeStatusAction(status) : undefined
+  return {
+    type: 'button',
+    action_id: `${HOME_STATUS_ACTION_PREFIX}${sessionId}`,
+    text: { type: 'plain_text', text: homeStatusLabel(status), emoji: true },
+    ...(style ? { style } : {}),
+    ...(action
+      ? {
+          value: status,
+          confirm: {
+            title: { type: 'plain_text', text: action.title },
+            text: { type: 'plain_text', text: action.text },
+            confirm: { type: 'plain_text', text: action.confirm },
+            deny: { type: 'plain_text', text: 'Cancel' },
+          },
+        }
+      : url ? { url } : {}),
+  }
+}
 
 /** Plain text as mrkdwn: Slack's three entities escaped, and the marks that would open bold, strike or code dropped. */
 const esc = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/[*~`]/g, '')
