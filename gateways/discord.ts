@@ -455,11 +455,12 @@ export class DiscordGateway implements ChatGateway {
   async threadExists(threadId: string): Promise<boolean> {
     if (!this.isThreadId(threadId)) return false
     try {
-      await this.fetchChannel(threadId)
+      // `force` asks Discord, not discord.js's cache: a thread deleted moments ago is still cached and would read as there.
+      await this.client.channels.fetch(threadId, { force: true })
       return true
     } catch (err) {
-      // Gone only on Discord's definitive answer. Anything else (a transient failure, or fetchChannel's own
-      // "not found or not text-based") is not proof: a revive treats it as a failed attempt, never opens a new thread.
+      // Gone only on Discord's definitive answer. Any other failure is not proof: a revive treats it as a failed
+      // attempt, never opens a new thread.
       return (err as { code?: unknown })?.code !== 10003
     }
   }
