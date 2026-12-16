@@ -14,11 +14,15 @@ import { assertPostable } from './postable.js'
  * of its own, even a dead one, is that session's: its messages are never taken from it.
  */
 export function hearerOf(msg: Pick<InboundMessage, 'channelId' | 'effectiveThreadId' | 'parentChannelId'>): SessionInfo | undefined {
-  if (registry.getByThread(registry.resolveThreadId(msg))) return undefined
-  const home = threadRegistry.hearerOf([registry.resolveThreadId(msg), msg.parentChannelId])
-  const session = home && registry.get(registry.getByThread(home.threadId) ?? '')
+  const thread = registry.resolveThreadId(msg)
+  if (registry.getByThread(thread)) return undefined
+  const home = threadRegistry.hearerOf([thread, msg.parentChannelId])
+  const session = home && sessionIn(home.threadId)
   return session && occupied(occupancy(session)) ? session : undefined
 }
+
+/** The session recorded in a thread, live or dead. */
+const sessionIn = (threadId: string): SessionInfo | undefined => registry.get(registry.getByThread(threadId) ?? '')
 
 /**
  * `bind_session`: a session also hears `chat_id` (a thread or channel), or stops. A session binds itself; main binds any live session.
@@ -35,10 +39,10 @@ export async function bindHearing(callerSessionId: string | undefined, args: { c
   if ((await gateway.fetchChannel(chatId)).isDM) throw new Error('a DM cannot be bound: its messages go to main')
   await assertPostable(chatId)
   if (chatId === target.threadId) throw new Error(`${chatId} is ${target.tmuxName}'s own thread: it hears it already`)
-  const home = registry.get(registry.getByThread(chatId) ?? '')
+  const home = sessionIn(chatId)
   if (live(home)) throw new Error(`${chatId} is ${home.tmuxName}'s own thread: it hears every message there, so a bind would never fire`)
   const other = threadRegistry.hearerOf([chatId])
-  if (other && other.threadId !== target.threadId) throw new Error(`${chatId} is already heard by ${registry.get(registry.getByThread(other.threadId) ?? '')?.tmuxName ?? other.threadId}: unbind it first`)
+  if (other && other.threadId !== target.threadId) throw new Error(`${chatId} is already heard by ${sessionIn(other.threadId)?.tmuxName ?? other.threadId}: unbind it first`)
   threadRegistry.setHears(target.threadId, chatId, true)
   void safeSend(target.threadId, `Now also hearing ${chatId}: a message there arrives here tagged with that chat_id. Answer with reply(chat_id="${chatId}"); this thread stays your home.`)
   return `${target.tmuxName} now also hears ${chatId}; main no longer gets its messages`
@@ -48,7 +52,7 @@ export async function bindHearing(callerSessionId: string | undefined, args: { c
 function unbindHearing(callerSessionId: string | undefined, chatId: string, named: SessionInfo | undefined): string {
   const owner = threadRegistry.hearerOf([chatId])
   if (!owner) throw new Error(`${chatId} is not bound to any session`)
-  const ownerName = registry.get(registry.getByThread(owner.threadId) ?? '')?.tmuxName ?? owner.threadId
+  const ownerName = sessionIn(owner.threadId)?.tmuxName ?? owner.threadId
   if (callerSessionId !== 'main' && owner.threadId !== named?.threadId) throw new Error(`${chatId} is heard by ${ownerName}, not you: only main unbinds another session`)
   threadRegistry.setHears(owner.threadId, chatId, false)
   return `${ownerName} no longer hears ${chatId}`
