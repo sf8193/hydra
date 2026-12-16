@@ -1,0 +1,52 @@
+// The production router: a message in a chat a session was bound to (bind_session) goes to that session, tagged with that chat's id, and not
+// to main; unbound again, it goes to main.
+import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test'
+import { gateway } from '../../infra/config.js'
+import { transport } from '../../sessions/bridge-transport.js'
+import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
+import { ClaudeEngine } from '../../engines/claude-engine.js'
+import { bindHearing } from '../../app/hears.js'
+import { setHydra } from './test-hydra.js'
+
+process.stderr.write = (() => true) as any
+
+const CHAN = '300000000000000002'
+const OP = '100000000000000001'
+const HOME = '300000000000000009'
+let onMessage: (msg: any) => Promise<void>
+const spies: Array<{ mockRestore(): void }> = []
+const delivered: Array<{ to: string; chat_id: string }> = []
+
+beforeAll(async () => {
+  spies.push(spyOn(gateway, 'onMessage').mockImplementation(((cb: any) => { onMessage = cb }) as any))
+  spies.push(spyOn(gateway, 'send').mockImplementation((async () => ({ id: 'x' })) as any))
+  spies.push(spyOn(gateway, 'typing').mockImplementation((async () => {}) as any))
+  spies.push(spyOn(gateway, 'react').mockImplementation((async () => {}) as any))
+  spies.push(spyOn(gateway, 'fetchChannel').mockImplementation((async (id: string) => ({ id, isThread: false, isDM: false, parentId: null })) as any))
+  spies.push(setHydra({ operators: [OP], channels: { [CHAN]: { requireMention: false } } }))
+  spies.push(spyOn(transport, 'sendOrQueue').mockImplementation(((to: string, m: any) => { if (m.type === 'notification') delivered.push({ to, chat_id: m.meta.chat_id }) }) as any))
+  ;(await import('../../app/router.js')).bindRouter()
+  const info = { sessionId: 'acorn-id', tmuxName: 'acorn', topic: 't', threadId: HOME, createdAt: Date.now(), lastActive: Date.now(), listening: false, engine: 'claude', sessionType: 'thread_owner', parentId: null,
+    adapter: Object.assign(new ClaudeEngine(transport), { isAlive: () => true }) } as unknown as SessionInfo
+  registry.set(info.sessionId, info)
+  registry.setThread(HOME, info.sessionId)
+  threadRegistry.set(HOME, { threadId: HOME, sessionHistory: [], totalMessages: 0, lastHeard: 1 } as any)
+})
+afterAll(() => {
+  threadRegistry.delete(HOME); registry.delete('acorn-id')
+  for (const s of spies) s.mockRestore()
+})
+
+const say = async (): Promise<void> => {
+  await onMessage({ id: `${Date.now()}`, channelId: CHAN, authorId: OP, authorUsername: 'u', content: 'hello', isBot: false, isDM: false, isThread: false, parentChannelId: null, effectiveThreadId: null, hasExistingThread: false, existingThreadId: null, attachments: [], createdAt: new Date() })
+  for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r))
+}
+
+test('a channel message goes to main until a session is bound to the channel, then to that session with the channel id, and to main again once unbound', async () => {
+  await say()
+  await bindHearing('main', { chat_id: CHAN, session: 'acorn' })
+  await say()
+  await bindHearing('main', { chat_id: CHAN, session: 'acorn', unbind: true })
+  await say()
+  expect(delivered).toEqual([{ to: 'main', chat_id: CHAN }, { to: 'acorn-id', chat_id: CHAN }, { to: 'main', chat_id: CHAN }])
+})

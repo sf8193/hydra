@@ -57,6 +57,7 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
   "g-orch": {
     "advertised": [
       "adopt_worktree",
+      "bind_session",
       "create_thread",
       "delete_message",
       "download_attachment",
@@ -81,6 +82,7 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
     ],
     "allowed": [
       "adopt_worktree",
+      "bind_session",
       "create_thread",
       "delete_message",
       "download_attachment",
@@ -107,6 +109,7 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
   "g-owner": {
     "advertised": [
       "adopt_worktree",
+      "bind_session",
       "delete_message",
       "download_attachment",
       "edit_message",
@@ -130,6 +133,7 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
     ],
     "allowed": [
       "adopt_worktree",
+      "bind_session",
       "delete_message",
       "download_attachment",
       "edit_message",
@@ -155,6 +159,7 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
   "g-owner-spawn": {
     "advertised": [
       "adopt_worktree",
+      "bind_session",
       "delete_message",
       "download_attachment",
       "edit_message",
@@ -178,6 +183,7 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
     ],
     "allowed": [
       "adopt_worktree",
+      "bind_session",
       "delete_message",
       "download_attachment",
       "edit_message",
@@ -203,6 +209,7 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
   "main": {
     "advertised": [
       "adopt_worktree",
+      "bind_session",
       "create_thread",
       "delete_message",
       "download_attachment",
@@ -228,6 +235,7 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
     ],
     "allowed": [
       "adopt_worktree",
+      "bind_session",
       "create_thread",
       "delete_message",
       "download_attachment",
@@ -255,6 +263,7 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
   "unregistered-id": {
     "advertised": [
       "adopt_worktree",
+      "bind_session",
       "delete_message",
       "download_attachment",
       "edit_message",
@@ -278,6 +287,7 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
     ],
     "allowed": [
       "adopt_worktree",
+      "bind_session",
       "delete_message",
       "download_attachment",
       "edit_message",

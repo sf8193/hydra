@@ -257,6 +257,8 @@ export type ThreadMetadata = {
   listenOverride?: boolean
   /** Non-operators the operator has acknowledged in this thread: their messages reach the session here and nowhere else. */
   allowedSenders?: string[]
+  /** Threads and channels this thread's session also hears (app/hears.ts); a message there that no thread's own session takes comes to it, not to main. */
+  hears?: string[]
   parentChannelId?: string
   /** Hydra posted the anchor message and made the thread itself, so the anchor is hydra's to delete. Absent for a thread spawned into, or
    *  anchored on, someone's message or thread. Who may destroy reads each entry's own `hydraMade` (madeFor); this stands in for an old entry. */
@@ -665,6 +667,23 @@ export class ThreadRegistry {
 
   has(threadId: string): boolean {
     return this.threads.has(threadId)
+  }
+
+  /** The thread whose session also hears one of these chats; the earlier chat wins (a thread before its channel). */
+  hearerOf(chatIds: readonly (string | null)[]): ThreadMetadata | undefined {
+    for (const id of chatIds) {
+      if (!id) continue
+      for (const t of this.threads.values()) if (t.hears?.includes(id)) return t
+    }
+    return undefined
+  }
+
+  setHears(threadId: string, chatId: string, on: boolean): void {
+    const thread = this.threads.get(threadId)
+    if (!thread) throw new Error(`no thread ${threadId}`)
+    const rest = (thread.hears ?? []).filter(c => c !== chatId)
+    thread.hears = on ? [...rest, chatId] : rest
+    this.persist()
   }
 
   set(threadId: string, info: ThreadMetadata): void {

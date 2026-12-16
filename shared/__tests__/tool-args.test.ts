@@ -31,6 +31,7 @@ describe('parseToolCall', () => {
       unbind_conversation: { conversation: 'slack:C1:1.0' },
       list_watches: { all: true },
       advance: { content: 'done', verdict: 'approve' },
+      bind_session: { chat_id: '123' },
       extend_phase: { reason: 'more time', minutes: 10 },
       report_usage: { rate_limits: [{ kind: 'five_hour', percent_used: 50 }] },
     }

@@ -47,6 +47,7 @@ import { parseRateLimits, reportUsage } from './usage-alerts.js'
 import { markYourTurn } from '../infra/home-status.js'
 import { noteHeard } from './recover-idle.js'
 import { assertPostable } from './postable.js'
+import { bindHearing } from './hears.js'
 import { reviewChildSession } from './review-start.js'
 import { assertMayPeek } from './child-access.js'
 import { pinOrUnpin } from './pin-message.js'
@@ -660,6 +661,9 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           askingPredecessor.delete(caller.sessionId)
         }
       }
+
+      case 'bind_session':
+        return { content: [{ type: 'text', text: await bindHearing(callerSessionId, call.args) }] }
 
       case 'set_description': {
         const { session_id: sessionId, description } = call.args
