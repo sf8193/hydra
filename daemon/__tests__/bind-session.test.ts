@@ -7,6 +7,7 @@ import { transport } from '../../sessions/bridge-transport.js'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { ClaudeEngine } from '../../engines/claude-engine.js'
 import { bindHearing, hearerOf } from '../../app/hears.js'
+import { noteMainChannel } from '../../sessions/main.js'
 import './arm-gate.js'
 
 const realStderr = process.stderr.write
@@ -84,5 +85,14 @@ describe('bind_session', () => {
     await bindHearing('main', { chat_id: 'CH', unbind: true })
     expect(threadRegistry.hearerOf(['CH'])).toBeUndefined()
     await expect(bindHearing('main', { chat_id: 'CH', unbind: true })).rejects.toThrow('not bound to any session')
+  })
+
+  test("a session cannot bind itself to the channel main hears the operator in; main can bind it there", async () => {
+    const acorn = make('acorn')
+    noteMainChannel('OPS')
+    await expect(bindHearing(acorn.sessionId, { chat_id: 'OPS' })).rejects.toThrow('only main binds a session there')
+    await bindHearing('main', { chat_id: 'OPS', session: 'acorn' })
+    expect(hearerOf(inChat('OPS'))?.tmuxName).toBe('acorn')
+    noteMainChannel('')
   })
 })

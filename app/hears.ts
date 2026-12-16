@@ -7,6 +7,7 @@ import type { InboundMessage } from '../gateways/gateway.js'
 import { registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
+import { mainChannel } from '../sessions/main.js'
 import { assertPostable } from './postable.js'
 
 /**
@@ -38,6 +39,7 @@ export async function bindHearing(callerSessionId: string | undefined, args: { c
   if (!live(target)) throw new Error(name ? `no live session "${name}": name one from list_sessions` : 'main has no thread of its own: pass session')
   if ((await gateway.fetchChannel(chatId)).isDM) throw new Error('a DM cannot be bound: its messages go to main')
   await assertPostable(chatId)
+  if (callerSessionId !== 'main' && chatId === mainChannel()) throw new Error(`${chatId} is the channel main hears the operator in: only main binds a session there`)
   if (chatId === target.threadId) throw new Error(`${chatId} is ${target.tmuxName}'s own thread: it hears it already`)
   const home = sessionIn(chatId)
   if (live(home)) throw new Error(`${chatId} is ${home.tmuxName}'s own thread: it hears every message there, so a bind would never fire`)
