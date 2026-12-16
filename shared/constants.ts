@@ -285,14 +285,14 @@ export type { ToolName }
  */
 export type SessionType = 'master_orchestrator' | 'thread_owner' | 'thread_guest'
 
+/** Message meta a session gets for a chat it is bound to (bind_session): whether the bot was tagged. The reply guard expects no answer to an untagged one. */
+export const BOT_TAGGED = { key: 'bot_tagged', yes: 'yes', no: 'no' } as const
+
 /**
  * Where a session's base tools come from: its type, or `restricted`, a restricted specialist's. It speaks only in its own conversation, so it has none
  * of the tools that reach another thread, watch or the operator's account (spawn, kill, peek, list, handoff, bind, watch, ask_predecessor),
  * and no capability grants it any. `send_to_thread` it keeps only toward the specialists its `sends_to` names (app/sends-to.ts).
  */
-/** Message meta a session gets for a chat it is bound to (bind_session): whether the bot was tagged. The reply guard expects no answer to an untagged one. */
-export const BOT_TAGGED = { key: 'bot_tagged', yes: 'yes', no: 'no' } as const
-
 export type ToolBase = SessionType | 'restricted'
 
 export const BASE_TOOLS: Readonly<Record<ToolBase, ReadonlySet<ToolName>>> = {
