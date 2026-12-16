@@ -9,8 +9,12 @@ import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
 import { assertPostable } from './postable.js'
 
-/** The live session that also hears where this message was posted: its thread first, then the channel it is in. */
+/**
+ * The live session that also hears where this message was posted: its thread first, then the channel it is in. A thread that has a home session
+ * of its own, even a dead one, is that session's: its messages are never taken from it.
+ */
 export function hearerOf(msg: Pick<InboundMessage, 'channelId' | 'effectiveThreadId' | 'parentChannelId'>): SessionInfo | undefined {
+  if (registry.getByThread(registry.resolveThreadId(msg))) return undefined
   const home = threadRegistry.hearerOf([registry.resolveThreadId(msg), msg.parentChannelId])
   const session = home && registry.get(registry.getByThread(home.threadId) ?? '')
   return session && occupied(occupancy(session)) ? session : undefined
@@ -22,22 +26,30 @@ export function hearerOf(msg: Pick<InboundMessage, 'channelId' | 'effectiveThrea
  */
 export async function bindHearing(callerSessionId: string | undefined, args: { chat_id: string; session?: string; unbind?: boolean }): Promise<string> {
   const name = args.session?.trim()
-  if (name && callerSessionId !== 'main') throw new Error('only main binds another session: leave session out to bind yourself')
-  const target = name ? registry.findByName(name) : registry.get(callerSessionId ?? '')
-  if (!target || !occupied(occupancy(target))) throw new Error(name ? `no live session "${name}": name one from list_sessions` : 'main has no thread of its own: pass session')
   const chatId = args.chat_id.trim()
-  if (args.unbind) {
-    threadRegistry.setHears(target.threadId, chatId, false)
-    return `${target.tmuxName} no longer hears ${chatId}`
-  }
+  if (name && callerSessionId !== 'main') throw new Error('only main binds another session: leave session out to bind yourself')
+  const live = (s: SessionInfo | undefined): s is SessionInfo => !!s && occupied(occupancy(s))
+  const target = name ? [...registry.values()].find(s => s.tmuxName === name && live(s)) : registry.get(callerSessionId ?? '')
+  if (args.unbind) return unbindHearing(callerSessionId, chatId, target)
+  if (!live(target)) throw new Error(name ? `no live session "${name}": name one from list_sessions` : 'main has no thread of its own: pass session')
   if ((await gateway.fetchChannel(chatId)).isDM) throw new Error('a DM cannot be bound: its messages go to main')
   await assertPostable(chatId)
   if (chatId === target.threadId) throw new Error(`${chatId} is ${target.tmuxName}'s own thread: it hears it already`)
   const home = registry.get(registry.getByThread(chatId) ?? '')
-  if (home && occupied(occupancy(home))) throw new Error(`${chatId} is ${home.tmuxName}'s own thread: it hears every message there, so a bind would never fire`)
+  if (live(home)) throw new Error(`${chatId} is ${home.tmuxName}'s own thread: it hears every message there, so a bind would never fire`)
   const other = threadRegistry.hearerOf([chatId])
   if (other && other.threadId !== target.threadId) throw new Error(`${chatId} is already heard by ${registry.get(registry.getByThread(other.threadId) ?? '')?.tmuxName ?? other.threadId}: unbind it first`)
   threadRegistry.setHears(target.threadId, chatId, true)
   void safeSend(target.threadId, `Now also hearing ${chatId}: a message there arrives here tagged with that chat_id. Answer with reply(chat_id="${chatId}"); this thread stays your home.`)
   return `${target.tmuxName} now also hears ${chatId}; main no longer gets its messages`
+}
+
+/** Ends whoever's bind of `chatId` it is, live or not (a dead session's bind comes back when it revives). A session ends only its own; main ends any. */
+function unbindHearing(callerSessionId: string | undefined, chatId: string, named: SessionInfo | undefined): string {
+  const owner = threadRegistry.hearerOf([chatId])
+  if (!owner) throw new Error(`${chatId} is not bound to any session`)
+  const ownerName = registry.get(registry.getByThread(owner.threadId) ?? '')?.tmuxName ?? owner.threadId
+  if (callerSessionId !== 'main' && owner.threadId !== named?.threadId) throw new Error(`${chatId} is heard by ${ownerName}, not you: only main unbinds another session`)
+  threadRegistry.setHears(owner.threadId, chatId, false)
+  return `${ownerName} no longer hears ${chatId}`
 }

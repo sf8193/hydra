@@ -64,4 +64,25 @@ describe('bind_session', () => {
     await expect(bindHearing('main', { chat_id: registry.get('moss')!.threadId, session: 'acorn' })).rejects.toThrow('own thread')
     expect(hearerOf(inChat('CH'))?.tmuxName).toBe('acorn')
   })
+
+  test("a thread with a home session of its own, live or dead, is never taken from it by a bound channel", async () => {
+    const acorn = make('acorn'); const moss = make('moss')
+    await bindHearing('main', { chat_id: 'CH', session: 'acorn' })
+    expect(hearerOf(inChat(moss.threadId, 'CH'))).toBeUndefined()
+    ;(moss.adapter as any).isAlive = () => false
+    registry.get('moss')!.deadAt = Date.now()
+    expect(hearerOf(inChat(moss.threadId, 'CH'))).toBeUndefined()
+    expect(hearerOf(inChat('NEW', 'CH'))?.tmuxName).toBe(acorn.tmuxName)
+  })
+
+  test("unbind: main clears a dead session's bind; a session clears only its own; a chat nobody hears is an error", async () => {
+    const acorn = make('acorn'); const moss = make('moss')
+    await bindHearing(acorn.sessionId, { chat_id: 'CH' })
+    await expect(bindHearing(moss.sessionId, { chat_id: 'CH', unbind: true })).rejects.toThrow('only main unbinds another session')
+    registry.get('acorn')!.deadAt = Date.now()
+    ;(acorn.adapter as any).isAlive = () => false
+    await bindHearing('main', { chat_id: 'CH', unbind: true })
+    expect(threadRegistry.hearerOf(['CH'])).toBeUndefined()
+    await expect(bindHearing('main', { chat_id: 'CH', unbind: true })).rejects.toThrow('not bound to any session')
+  })
 })
