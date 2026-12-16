@@ -47,6 +47,7 @@ import { parseRateLimits, reportUsage } from './usage-alerts.js'
 import { markYourTurn } from '../infra/home-status.js'
 import { noteHeard } from './recover-idle.js'
 import { assertPostable } from './postable.js'
+import { bindHearing } from './hears.js'
 import { reviewChildSession } from './review-start.js'
 import { assertMayPeek } from './child-access.js'
 import { pinOrUnpin } from './pin-message.js'
@@ -661,6 +662,9 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         }
       }
 
+      case 'bind_session':
+        return { content: [{ type: 'text', text: await bindHearing(callerSessionId, call.args) }] }
+
       case 'set_description': {
         const { session_id: sessionId, description } = call.args
         if (!sessionId || !description) throw new Error('session_id and description are required')
@@ -749,15 +753,11 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         return { content: [{ type: 'text', text: [...lines, ...slack].join('\n') }] }
       }
 
-      case 'bind_conversation': {
-        const caller = callerSessionId ? registry.get(callerSessionId) : undefined
-        return { content: [{ type: 'text', text: await bindConversation(caller, call.args.conversation, { target: call.args.target, why: call.args.why, callerSessionId }) }] }
-      }
+      case 'bind_conversation':
+        return { content: [{ type: 'text', text: await bindConversation(registry.get(callerSessionId ?? ''), call.args.conversation, { target: call.args.target, why: call.args.why, callerSessionId }) }] }
 
-      case 'unbind_conversation': {
-        const caller = callerSessionId ? registry.get(callerSessionId) : undefined
-        return { content: [{ type: 'text', text: unbindConversation(caller, call.args.conversation) }] }
-      }
+      case 'unbind_conversation':
+        return { content: [{ type: 'text', text: unbindConversation(registry.get(callerSessionId ?? ''), call.args.conversation) }] }
 
       case 'send_to_thread': {
         // A restricted caller was held to its sends_to above (restrictedRefusal): what it sends is rendered and landed by sends-to.ts, not by the route below.

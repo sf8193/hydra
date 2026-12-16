@@ -285,6 +285,9 @@ export type { ToolName }
  */
 export type SessionType = 'master_orchestrator' | 'thread_owner' | 'thread_guest'
 
+/** Message meta a session gets for a chat it is bound to (bind_session): whether the bot was tagged. The reply guard expects no answer to an untagged one. */
+export const BOT_TAGGED = { key: 'bot_tagged', yes: 'yes', no: 'no' } as const
+
 /**
  * Where a session's base tools come from: its type, or `restricted`, a restricted specialist's. It speaks only in its own conversation, so it has none
  * of the tools that reach another thread, watch or the operator's account (spawn, kill, peek, list, handoff, bind, watch, ask_predecessor),
@@ -298,14 +301,14 @@ export const BASE_TOOLS: Readonly<Record<ToolBase, ReadonlySet<ToolName>>> = {
     'download_attachment', 'send_to_thread', 'set_description',
     'list_sessions', 'peek_session', 'create_thread',
     'watch_pr', 'unwatch_pr', 'list_watches', 'adopt_worktree', 'report_github_post',
-    'spawn_session', 'kill_session', 'review_session',
+    'spawn_session', 'kill_session', 'review_session', 'bind_session',
     // Account-wide usage: byte's mod reports it, so one reporter feeds the alerts.
     'report_usage',
   ]),
   thread_owner: new Set([
     'reply', 'react', 'edit_message', 'delete_message', 'pin_message', 'unpin_message', 'fetch_messages',
     'download_attachment', 'send_to_thread', 'set_description',
-    'list_sessions', 'peek_session', 'spawn_session', 'kill_session', 'review_session',
+    'list_sessions', 'peek_session', 'spawn_session', 'kill_session', 'review_session', 'bind_session',
     'watch_pr', 'unwatch_pr', 'list_watches', 'adopt_worktree', 'report_github_post', 'handoff',
   ]),
   thread_guest: new Set([

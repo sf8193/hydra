@@ -130,6 +130,11 @@ export type ToolArgsMap = {
   unwatch_pr: {
     pr_url: string
   }
+  bind_session: {
+    chat_id: string
+    session?: string
+    unbind?: boolean
+  }
   adopt_worktree: {
     path: string
   }
@@ -310,6 +315,11 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
   },
   unwatch_pr: {
     pr_url: { kind: 'string', required: true },
+  },
+  bind_session: {
+    chat_id: { kind: 'string', required: true },
+    session: 'string',
+    unbind: 'boolean',
   },
   adopt_worktree: {
     path: { kind: 'string', required: true },

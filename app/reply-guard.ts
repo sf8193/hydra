@@ -50,7 +50,7 @@ import { engineProfile } from '../shared/engines/index.js'
 import { isParentOf, parentSessionOf } from '../sessions/registry.js'
 import { confinedToWorkdir } from '../sessions/tool-surface.js'
 import { routeThreadId } from '../sessions/thread-route.js'
-import { boundReport } from '../shared/constants.js'
+import { BOT_TAGGED, boundReport } from '../shared/constants.js'
 import { isSessionWorking } from '../sessions/session-activity.js'
 
 export type ReplyGuardDeps = {
@@ -138,6 +138,8 @@ export function notePendingReply(sessionId: string, meta: Record<string, string>
   if (!chatId || !messageId) return
   // FYI notifications never demand replies — no nag loops.
   if (meta.user === 'system' || meta.user_id === 'system') return
+  // Heard in a chat it is only bound to, without a tag: nobody asked it anything (bind_session).
+  if (meta[BOT_TAGGED.key] === BOT_TAGGED.no) return
   // Deliveries interleave (attachment downloads await before arming) — never
   // let an older message overwrite a newer expectation. ISO ts orders lexically.
   const ts = meta.ts ?? ''
