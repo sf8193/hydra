@@ -5,6 +5,7 @@ import type { InboundMessage } from '../gateways/gateway.js'
 import { registry, threadRegistry, type SessionInfo, type ThreadMetadata } from './registry.js'
 import { occupancy } from './session-reachability.js'
 import { occupied } from './occupancy.js'
+import { mentionsUs } from './access.js'
 
 type Hearing = ThreadMetadata & { hears?: string[] }
 
@@ -38,4 +39,13 @@ export function hearerOf(msg: Pick<InboundMessage, 'channelId' | 'effectiveThrea
   const home = hearerThread([thread, msg.parentChannelId])
   const session = home && sessionIn(home.threadId)
   return session && occupied(occupancy(session)) ? session : undefined
+}
+
+/**
+ * Meta for a message the target hears only because it is bound to the chat (bind_session): where it was heard, and whether the bot was tagged.
+ * Empty for a message in the target's own thread. The reply guard expects no answer to an untagged one (`bot_tagged: no`).
+ */
+export async function heardMeta(msg: InboundMessage, chatId: string, targetSessionId: string | undefined): Promise<Record<string, string>> {
+  if (!targetSessionId || hearerOf(msg)?.sessionId !== targetSessionId) return {}
+  return { heard_in: chatId, bot_tagged: (await mentionsUs(msg)) ? 'yes' : 'no' }
 }

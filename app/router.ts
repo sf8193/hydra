@@ -15,7 +15,7 @@ import { transcribeDownloads, mergeTranscripts } from '../infra/transcription.js
 import { handleSpawnIntercept, handleTemplateSpawn, handleKillIntercept, handleRestartIntercept, handleReconnectIntercept, handleCommandsIntercept } from './commands/global.js'
 import { handleRecoverIntercept } from './recovery.js'
 import { resolveModelAlias, resolveEngineAlias, resolveAnyEngineAlias, isDeleteReaction, thumbOf, unknownModelMessage, DEFAULT_REVIEW_ROUNDS } from '../shared/constants.js'
-import { hearerOf, isForMain, noteMainChannel } from '../sessions/main.js'
+import { hearerOf, heardMeta, isForMain, noteMainChannel } from '../sessions/main.js'
 import { handleMainHandoffIntercept } from './main-handoff.js'
 import { handleThreadKillIntercept, handleHandoffIntercept, handleDestroyIntercept, handleForkIntercept, handleForksIntercept, handleResumeIntercept, handleRespawnIntercept, handlePeekIntercept } from './commands/thread.js'
 import { handleReviewIntercept, handleCancelReviewIntercept } from './commands/review.js'
@@ -133,7 +133,7 @@ export async function buildNotificationPayload(
     ...(downloadedFiles.length > 0 ? { downloaded_files: downloadedFiles.map(f => f.path).join('; ') } : {}),
     ...(transcripts.length > 0 ? { voice_transcript_count: String(transcripts.length) } : {}),
     ...replyContextMeta(replyContext),
-    ...threadContext,
+    ...threadContext, ...await heardMeta(msg, chatId, targetSessionId),
   }
 
   return { content, meta }

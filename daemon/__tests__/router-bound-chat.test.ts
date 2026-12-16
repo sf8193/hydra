@@ -6,6 +6,7 @@ import { transport } from '../../sessions/bridge-transport.js'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { ClaudeEngine } from '../../engines/claude-engine.js'
 import { bindHearing } from '../../app/hears.js'
+import { notePendingReply, _pendingForTesting, _resetReplyGuardForTesting } from '../../app/reply-guard.js'
 import { setHydra } from './test-hydra.js'
 
 process.stderr.write = (() => true) as any
@@ -15,16 +16,18 @@ const OP = '100000000000000001'
 const HOME = '300000000000000009'
 let onMessage: (msg: any) => Promise<void>
 const spies: Array<{ mockRestore(): void }> = []
-const delivered: Array<{ to: string; chat_id: string }> = []
+const delivered: Array<{ to: string; chat_id: string; bot_tagged?: string }> = []
+let tagged = false
 
 beforeAll(async () => {
   spies.push(spyOn(gateway, 'onMessage').mockImplementation(((cb: any) => { onMessage = cb }) as any))
   spies.push(spyOn(gateway, 'send').mockImplementation((async () => ({ id: 'x' })) as any))
+  spies.push(spyOn(gateway, 'isMentioned').mockImplementation((async () => tagged) as any))
   spies.push(spyOn(gateway, 'typing').mockImplementation((async () => {}) as any))
   spies.push(spyOn(gateway, 'react').mockImplementation((async () => {}) as any))
   spies.push(spyOn(gateway, 'fetchChannel').mockImplementation((async (id: string) => ({ id, isThread: false, isDM: false, parentId: null })) as any))
   spies.push(setHydra({ operators: [OP], channels: { [CHAN]: { requireMention: false } } }))
-  spies.push(spyOn(transport, 'sendOrQueue').mockImplementation(((to: string, m: any) => { if (m.type === 'notification') delivered.push({ to, chat_id: m.meta.chat_id }) }) as any))
+  spies.push(spyOn(transport, 'sendOrQueue').mockImplementation(((to: string, m: any) => { if (m.type === 'notification') delivered.push({ to, chat_id: m.meta.chat_id, bot_tagged: m.meta.bot_tagged }) }) as any))
   ;(await import('../../app/router.js')).bindRouter()
   const info = { sessionId: 'acorn-id', tmuxName: 'acorn', topic: 't', threadId: HOME, createdAt: Date.now(), lastActive: Date.now(), listening: false, engine: 'claude', sessionType: 'thread_owner', parentId: null,
     adapter: Object.assign(new ClaudeEngine(transport), { isAlive: () => true }) } as unknown as SessionInfo
@@ -48,5 +51,19 @@ test('a channel message goes to main until a session is bound to the channel, th
   await say()
   await bindHearing('main', { chat_id: CHAN, session: 'acorn', unbind: true })
   await say()
-  expect(delivered).toEqual([{ to: 'main', chat_id: CHAN }, { to: 'acorn-id', chat_id: CHAN }, { to: 'main', chat_id: CHAN }])
+  expect(delivered).toEqual([{ to: 'main', chat_id: CHAN }, { to: 'acorn-id', chat_id: CHAN, bot_tagged: 'no' }, { to: 'main', chat_id: CHAN }])
+})
+
+test('a bound chat tells the session where the message was heard and whether the bot was tagged; the reply guard expects an answer only to a tagged one', async () => {
+  delivered.length = 0
+  await bindHearing('main', { chat_id: CHAN, session: 'acorn' })
+  tagged = false; await say()
+  tagged = true; await say()
+  expect(delivered.map(d => d.bot_tagged)).toEqual(['no', 'yes'])
+  _resetReplyGuardForTesting()
+  notePendingReply('acorn-id', { chat_id: CHAN, message_id: 'a', user: 'u', bot_tagged: 'no' })
+  expect(_pendingForTesting().size).toBe(0)
+  notePendingReply('acorn-id', { chat_id: CHAN, message_id: 'b', user: 'u', bot_tagged: 'yes' })
+  expect(_pendingForTesting().size).toBe(1)
+  _resetReplyGuardForTesting()
 })

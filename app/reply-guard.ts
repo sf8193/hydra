@@ -138,6 +138,8 @@ export function notePendingReply(sessionId: string, meta: Record<string, string>
   if (!chatId || !messageId) return
   // FYI notifications never demand replies — no nag loops.
   if (meta.user === 'system' || meta.user_id === 'system') return
+  // Heard in a chat it is only bound to, without a tag: nobody asked it anything (bind_session).
+  if (meta.bot_tagged === 'no') return
   // Deliveries interleave (attachment downloads await before arming) — never
   // let an older message overwrite a newer expectation. ISO ts orders lexically.
   const ts = meta.ts ?? ''

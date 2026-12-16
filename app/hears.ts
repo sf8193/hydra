@@ -29,7 +29,7 @@ export async function bindHearing(callerSessionId: string | undefined, args: { c
   const other = hearerThread([chatId])
   if (other && other.threadId !== target.threadId) throw new Error(`${chatId} is already heard by ${sessionIn(other.threadId)?.tmuxName ?? other.threadId}: unbind it first`)
   setHears(target.threadId, chatId, true)
-  void safeSend(target.threadId, `Now also hearing ${chatId}: a message there arrives here tagged with that chat_id. Answer with reply(chat_id="${chatId}"); this thread stays your home.`)
+  void safeSend(target.threadId, `Now also hearing ${chatId}; this thread stays your home. Its messages arrive with heard_in and bot_tagged. Answer with reply(chat_id="${chatId}") when bot_tagged is yes. Otherwise stay silent unless it is high-signal: someone is stuck and nobody has answered, or a bug turns up.`)
   return `${target.tmuxName} now also hears ${chatId}; main no longer gets its messages`
 }
 
