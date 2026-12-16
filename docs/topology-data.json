@@ -1116,10 +1116,6 @@
     ],
     [
       "app_recovery",
-      "infra_worktree-manager"
-    ],
-    [
-      "app_recovery",
       "sessions_access"
     ],
     [

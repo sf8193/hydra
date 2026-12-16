@@ -5,12 +5,11 @@
 // Manual `recover [name]` (handleRecoverIntercept, router-dispatched) and automatic post-reboot
 // recovery (autoRecoverAfterBoot, boot-wired in daemon.ts) share the recoverOne cascade,
 // work-key dedup, and the single-flight guard here.
-import { existsSync } from 'fs'
 import { gateway } from '../infra/config.js'
 import { markDead, registry, threadRegistry } from '../sessions/registry.js'
 import { repointChildren } from '../sessions/lineage.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
-import type { ThreadMetadata, ThreadSessionEntry, SessionConversation, SessionInfo, SessionWorktree, SpawnOpts, SpawnResult } from '../sessions/registry.js'
+import type { ThreadMetadata, ThreadSessionEntry, SessionConversation, SessionInfo, SpawnOpts, SpawnResult } from '../sessions/registry.js'
 import { recoveryCarry, doSpawnSession, killSession, restoreIfNotStarted, tryResume, tryRespawn, RECOVERY_REVERIFY_GUARD } from './session-lifecycle.js'
 import type { SessionEnd } from './parent-notice.js'
 import { baseNameFromBranch, safeSend } from '../infra/util.js'
@@ -18,7 +17,7 @@ import { tmuxSessionState, TMUX_HOLD_MS } from '../infra/tmux.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
 import { unwatchBySession } from '../connectors/github/pr-watch.js'
-import { reattachWorktree } from '../infra/worktree-manager.js'
+import { resolveWorktree, type WorktreeRefusal } from './revive-worktree.js'
 import { dedupForRecovery } from './recovery-dedup.js'
 import { notifyOperator } from '../sessions/access.js'
 import { deadSessionLabel, recoveryEntry, recoveryModel } from '../infra/recovery-selection.js'
@@ -27,7 +26,7 @@ import { engineOfModel, parseIdleTtl } from '../shared/constants.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import type { ProviderId } from '../engines/engine-adapter.js'
 import { activeBackoff, clearBackoff, recordFailure, type Backoff } from '../infra/recovery-backoff.js'
-import { conversationOf, isOwnSessionOf, currentKickoff, getSpecialist, kickoffHash, specialistForThread, targetKeyForThread, withTargetLock, withThreadLock } from '../sessions/specialists.js'
+import { conversationOf, isOwnSessionOf, currentKickoff, declaredEngineOf, declaredInToml, getSpecialist, kickoffHash, readKickoff, setSpecialistThread, specialistForThread, targetKeyForThread, withTargetLock, withThreadLock, type Specialist } from '../sessions/specialists.js'
 import { leftIdleLines, leftIdleNote, markListed, seedHeard, splitIdle, type LeftIdle } from './recover-idle.js'
 import { PolicyRefusal } from '../shared/launch-policy.js'
 import { contestedReason, heldElsewhere, reviveIdentity } from './revive-identity.js'
@@ -90,41 +89,6 @@ export type ReviveRequest = {
   backoffKey?: string
   /** An operator asking by hand: not held back by the back-off (a failure still counts). */
   ignoreBackoff?: boolean
-}
-
-/** Why a revive was refused for its worktree: `unavailable`, the folder could not be put back just now (its branch is still
- *  there); `gone`, the folder and its branch are both gone and the caller named no folder for a fresh start. */
-export type WorktreeRefusal = 'unavailable' | 'gone'
-
-/** Where a revived session works: `ready`, its worktree (on disk now) or none (it never had one); `fresh`, a new start in the
- *  caller's folder, its worktree and branch being gone; `refused`, nowhere, with why. */
-export type RevivePlace =
-  | { kind: 'ready'; worktree?: SessionWorktree }
-  | { kind: 'fresh' }
-  | { kind: 'refused'; refusal: WorktreeRefusal; reason: string }
-
-/**
- * The one place that decides where a revived session works. A session that had a worktree works there and nowhere else: a
- * folder pruned while it was dead is put back on its branch; if that cannot be done just now (the branch is still there) the
- * revive is refused and can be tried again. If the branch is gone too, there is nothing to continue: a caller that names a folder
- * for a fresh start (`freshIn`, a specialist's workdir) gets a fresh start there, and any other is refused. Never the main
- * checkout, where a fresh agent would edit the shared tree. It changes nothing: a refusal leaves everything as it was.
- */
-export async function resolveWorktree(dead: SessionInfo | undefined, name: string, freshIn?: string): Promise<RevivePlace> {
-  const wt = dead?.worktree
-  if (!wt || existsSync(wt.path)) return { kind: 'ready', worktree: wt }
-  const st = await reattachWorktree(wt.repo, wt.path, wt.branch)
-  if (st === 'attached') return { kind: 'ready', worktree: wt }
-  if (st === 'failed') {
-    process.stderr.write(`daemon: revive ${name}: worktree ${wt.path} is missing and could not be put back on ${wt.branch} just now — not revived\n`)
-    return { kind: 'refused', refusal: 'unavailable', reason: `the session's worktree ${wt.path} is missing and could not be put back just now (branch ${wt.branch} is still there), so it was not revived. It is never started in the main checkout instead: try again shortly` }
-  }
-  if (freshIn) {
-    process.stderr.write(`daemon: revive ${name}: worktree ${wt.path} and branch ${wt.branch} are gone — a fresh start in ${freshIn}\n`)
-    return { kind: 'fresh' }
-  }
-  process.stderr.write(`daemon: revive ${name}: worktree ${wt.path} and branch ${wt.branch} are gone — not revived\n`)
-  return { kind: 'refused', refusal: 'gone', reason: `the session's worktree ${wt.path} and branch ${wt.branch} are both gone (merged or pruned?), so it was not revived: a session that worked in a worktree is never restarted in the main checkout. Spawn a new session for further work` }
 }
 
 export type ReviveMethod = 'resumed' | 'forked' | 'respawned'
@@ -431,6 +395,43 @@ export function threadStub(threadId: string, topic: string): ThreadMetadata {
   return { threadId, topic, sessionHistory: [], respawnCount: 0 } as unknown as ThreadMetadata
 }
 
+/**
+ * A specialist's session started by the rule: in its thread while the platform has it, so the session resumes the conversation or reads
+ * the history; in a new thread in its channel when `onPlatform` is false. The one copy of what that asks of `reviveThread`, for a refill
+ * (`fill`) and for boot recovery of a session whose thread is gone, so both start the same session. Where the session ends up becomes the
+ * specialist's thread, unless the specialist is `unstored` (a conversation's own session, never written to specialists.json). The caller
+ * holds the specialist's lock and has checked there is somewhere to start it.
+ */
+export async function reviveSpecialist(name: string, specialist: Specialist, onPlatform: boolean, o: { initiator?: string; key: string; ignoreBackoff?: boolean; unstored?: boolean; conversation?: SessionConversation }): Promise<ReviveOutcome> {
+  const thread = (specialist.threadId && threadRegistry.get(specialist.threadId)) || threadStub(specialist.threadId ?? '', name)
+  const idle = specialist.idle ? parseIdleTtl(specialist.idle) : null
+  const outcome = await reviveThread({
+    thread,
+    ...(!onPlatform && { newThreadIn: specialist.channel }),
+    respawnTopic: () => {
+      const kickoff = readKickoff(specialist)
+      if (!kickoff) throw new Error(`the specialist has no kickoff: ${declaredInToml() ? `give [specialists.${name}] a kickoff or kickoff_file in hydra.toml` : `set one with \`hydra specialist set ${name} --kickoff-file <file>\``}`)
+      return kickoff
+    },
+    name, model: specialist.model, declaredEngine: declaredEngineOf(specialist), ...(specialist.workdir && { cwd: specialist.workdir }),
+    // A quiet session ends: nudged, then reaped once it has been idle this long (idle-limit.ts). Applied by reviveThread, on every tier.
+    ...(idle && { idleMs: idle }),
+    // Whose account the session runs under comes from this id: a conversation's own session names its specialist (a session
+    // it replaces from before that was kept, by its `<id>_…` name).
+    specialist: o.conversation?.specialist ?? conversationOf({ tmuxName: name })?.specialist ?? name,
+    ...(o.conversation && { conversation: o.conversation }),
+    initiator: o.initiator ?? `specialist:${name}`, trigger: `specialist:${name}`,
+    backoffKey: o.key, ignoreBackoff: o.ignoreBackoff,
+  })
+  if (outcome.ok && !o.unstored && outcome.result.threadId !== specialist.threadId) {
+    // The session is already running in the new thread; a failed write must not fail the revive.
+    try { setSpecialistThread(name, outcome.result.threadId) } catch (err) {
+      process.stderr.write(`daemon: specialist ${name}: could not record its new thread ${outcome.result.threadId}: ${err}\n`)
+    }
+  }
+  return outcome
+}
+
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
@@ -509,6 +510,27 @@ async function recoverOne(dead: { sessionId?: string; thread: ThreadMetadata; cl
   return { name: lastTmuxName, method, newName: outcome.result.name, threadUrl: thread.threadUrl, displayName }
 }
 
+/**
+ * A dead session whose thread the platform no longer has (deleted while it was down): resuming it there would only fail every post,
+ * and would leave the thread occupied so no refill came. A declared specialist with a channel starts the way a refill starts it, in a
+ * new thread in that channel, and the pointer moves (only while the pointer is still this thread); anything else is not revived, and boot recovery stops trying it
+ * (a `recover` by hand asks again). Runs under the lock `recoverLocked` holds.
+ */
+async function recoverFromGoneThread(info: SessionInfo, own: string | undefined, input: Parameters<typeof recoverOne>[0]): Promise<RecoverResult> {
+  const { thread } = input
+  const displayName = input.description || thread.description || thread.topic
+  const specialist = own ? getSpecialist(own) : undefined
+  // The specialist's own pointer decides where it lives, as in `fill`: a record in another thread is superseded, and must not move it.
+  if (own && specialist?.channel && specialist.threadId === info.threadId) {
+    const outcome = await reviveSpecialist(own, specialist, false, { key: own, ignoreBackoff: true })
+    if (outcome.ok) return { name: info.tmuxName, method: 'resurrected', newName: outcome.result.name, threadUrl: outcome.result.url, displayName }
+    return { name: info.tmuxName, method: 'failed', reason: outcome.reason, threadUrl: thread.threadUrl, displayName }
+  }
+  info.suppressAutoRecover = true
+  registry.persist()
+  return { name: info.tmuxName, method: 'failed', reason: `thread ${info.threadId} is gone`, threadUrl: thread.threadUrl, displayName }
+}
+
 // Only while nobody is home, under the lock a delivery's fill takes (a specialist's own session, named for it: the specialist's;
 // else the thread's): a resume or a fill may have filled it since the candidates were listed, in this thread or, for a specialist
 // whose thread was gone from the platform, in the new one the fill moved it to. A conversation's own session is filled under its
@@ -521,7 +543,7 @@ function recoverLocked(info: SessionInfo, input: Parameters<typeof recoverOne>[0
   return withTargetLock(own ?? targetKeyForThread(info.threadId), async () => {
     const home = [info.threadId, own && getSpecialist(own)?.threadId].map(t => t ? registry.get(registry.getByThread(t) ?? '') : undefined).find(h => h && occupied(occupancy(h)))
       ?? (conversationOf(info) ? [...registry.values()].find(i => i !== info && sameConversation(i) && occupied(occupancy(i))) : undefined)
-    if (!home) return recoverOne(input)
+    if (!home) return gateway.isThreadId(info.threadId) && !(await reviveDeps.threadExists(info.threadId)) ? recoverFromGoneThread(info, own, input) : recoverOne(input)
     // Home elsewhere: the record is superseded, so no later boot revives it in its old thread (a `recover` by hand asks again).
     if (home.threadId !== info.threadId) { info.suppressAutoRecover = true; registry.persist() }
     return { name: info.tmuxName, method: 'already-live', liveAs: home.tmuxName, threadUrl: threadRegistry.get(home.threadId)?.threadUrl ?? input.thread.threadUrl }
