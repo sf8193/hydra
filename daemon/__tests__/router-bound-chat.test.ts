@@ -18,11 +18,12 @@ let onMessage: (msg: any) => Promise<void>
 const spies: Array<{ mockRestore(): void }> = []
 const delivered: Array<{ to: string; chat_id: string; bot_tagged?: string }> = []
 let tagged = false
+let mentionLookupFails = false
 
 beforeAll(async () => {
   spies.push(spyOn(gateway, 'onMessage').mockImplementation(((cb: any) => { onMessage = cb }) as any))
   spies.push(spyOn(gateway, 'send').mockImplementation((async () => ({ id: 'x' })) as any))
-  spies.push(spyOn(gateway, 'isMentioned').mockImplementation((async () => tagged) as any))
+  spies.push(spyOn(gateway, 'isMentioned').mockImplementation((async () => { if (mentionLookupFails) throw new Error('429'); return tagged }) as any))
   spies.push(spyOn(gateway, 'typing').mockImplementation((async () => {}) as any))
   spies.push(spyOn(gateway, 'react').mockImplementation((async () => {}) as any))
   spies.push(spyOn(gateway, 'fetchChannel').mockImplementation((async (id: string) => ({ id, isThread: false, isDM: false, parentId: null })) as any))
@@ -66,4 +67,12 @@ test('a bound chat tells the session where the message was heard and whether the
   notePendingReply('acorn-id', { chat_id: CHAN, message_id: 'b', user: 'u', bot_tagged: 'yes' })
   expect(_pendingForTesting().size).toBe(1)
   _resetReplyGuardForTesting()
+})
+
+test('a failed mention lookup still delivers the message, counted as tagged', async () => {
+  delivered.length = 0
+  mentionLookupFails = true
+  await say()
+  mentionLookupFails = false
+  expect(delivered.map(d => [d.to, d.bot_tagged])).toEqual([['acorn-id', 'yes']])
 })

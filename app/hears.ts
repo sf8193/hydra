@@ -1,5 +1,6 @@
 // bind_session: a session also hears another thread or channel. The store and the routing lookup are in sessions/hears.ts.
 import { gateway } from '../infra/config.js'
+import { channelPolicy } from '../sessions/access.js'
 import { safeSend } from '../infra/util.js'
 import { registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
 import { occupancy } from '../sessions/session-reachability.js'
@@ -20,7 +21,8 @@ export async function bindHearing(callerSessionId: string | undefined, args: { c
   const target = name ? [...registry.values()].find(s => s.tmuxName === name && live(s)) : registry.get(callerSessionId ?? '')
   if (args.unbind) return unbindHearing(callerSessionId, chatId, target)
   if (!live(target)) throw new Error(name ? `no live session "${name}": name one from list_sessions` : 'main has no thread of its own: pass session')
-  if ((await gateway.fetchChannel(chatId)).isDM) throw new Error('a DM cannot be bound: its messages go to main')
+  const chat = await gateway.fetchChannel(chatId)
+  if (chat.isDM) throw new Error('a DM cannot be bound: its messages go to main')
   await assertPostable(chatId)
   if (callerSessionId !== 'main' && chatId === mainChannel()) throw new Error(`${chatId} is the channel main hears the operator in: only main binds a session there`)
   if (chatId === target.threadId) throw new Error(`${chatId} is ${target.tmuxName}'s own thread: it hears it already`)
@@ -29,8 +31,9 @@ export async function bindHearing(callerSessionId: string | undefined, args: { c
   const other = hearerThread([chatId])
   if (other && other.threadId !== target.threadId) throw new Error(`${chatId} is already heard by ${sessionIn(other.threadId)?.tmuxName ?? other.threadId}: unbind it first`)
   setHears(target.threadId, chatId, true)
-  void safeSend(target.threadId, `Now also hearing ${chatId}; this thread stays your home. Its messages arrive with heard_in and bot_tagged. Answer with reply(chat_id="${chatId}") when bot_tagged is yes. Otherwise stay silent unless it is high-signal: someone is stuck and nobody has answered, or a bug turns up.`)
-  return `${target.tmuxName} now also hears ${chatId}; main no longer gets its messages`
+  void safeSend(target.threadId, `Now also hearing ${chatId}; this thread stays your home. Its messages arrive with bot_tagged: answer a tag with reply(chat_id), otherwise speak only when it is high-signal.`)
+  const tagOnly = channelPolicy({ isDM: false, channelId: chat.id, parentChannelId: chat.parentId })?.requireMention ? ' That chat requires a tag, so it will hear tagged messages only.' : ''
+  return `${target.tmuxName} now also hears ${chatId}; main no longer gets its messages.${tagOnly}`
 }
 
 /** Ends whoever's bind of `chatId` it is, live or not (a dead session's bind comes back when it revives). A session ends only its own; main ends any. */

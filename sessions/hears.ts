@@ -6,6 +6,7 @@ import { registry, threadRegistry, type SessionInfo, type ThreadMetadata } from 
 import { occupancy } from './session-reachability.js'
 import { occupied } from './occupancy.js'
 import { mentionsUs } from './access.js'
+import { BOT_TAGGED } from '../shared/constants.js'
 
 type Hearing = ThreadMetadata & { hears?: string[] }
 
@@ -42,10 +43,12 @@ export function hearerOf(msg: Pick<InboundMessage, 'channelId' | 'effectiveThrea
 }
 
 /**
- * Meta for a message the target hears only because it is bound to the chat (bind_session): where it was heard, and whether the bot was tagged.
- * Empty for a message in the target's own thread. The reply guard expects no answer to an untagged one (`bot_tagged: no`).
+ * Meta for a message that reaches the target outside its own thread, because it is bound to the chat (bind_session): whether the bot was tagged.
+ * Empty for a message in the target's own thread. The reply guard expects no answer to an untagged one (`BOT_TAGGED.no`).
+ * A lookup that fails counts as a tag: a missed question costs more than a needless answer.
  */
 export async function heardMeta(msg: InboundMessage, chatId: string, targetSessionId: string | undefined): Promise<Record<string, string>> {
-  if (!targetSessionId || hearerOf(msg)?.sessionId !== targetSessionId) return {}
-  return { heard_in: chatId, bot_tagged: (await mentionsUs(msg)) ? 'yes' : 'no' }
+  const home = registry.get(targetSessionId ?? '')?.threadId
+  if (!home || home === chatId) return {}
+  return { [BOT_TAGGED.key]: await mentionsUs(msg).then(tagged => tagged ? BOT_TAGGED.yes : BOT_TAGGED.no, () => BOT_TAGGED.yes) }
 }
