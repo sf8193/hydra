@@ -5,11 +5,11 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { gateway } from '../../infra/config.js'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { engines } from '../../sessions/engine-instances.js'
-import { handleRecoverIntercept, autoRecoverAfterBoot, bootRecoveryCandidate, _setRecoveryDeps, _resetRecoveryDeps } from '../../app/recovery.js'
+import { handleRecoverIntercept, autoRecoverAfterBoot, bootRecoveryCandidate, reviveDeps, _setRecoveryDeps, _resetRecoveryDeps } from '../../app/recovery.js'
 import { addThreadHolder, threadHeld } from '../../sessions/thread-holders.js'
 import { _setWatchForTesting, unwatchThread, watchedThread, type WatchEntry } from '../../connectors/github/pr-watch.js'
 import { _setTmuxForTesting, TMUX_HOLD_MS } from '../../infra/tmux.js'
-import { removeSpecialist, setSpecialist, withTargetLock } from '../../sessions/specialists.js'
+import { getSpecialist, removeSpecialist, setSpecialist, withTargetLock } from '../../sessions/specialists.js'
 import { deliverToTarget, placesFree } from '../../app/targets.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import { hydra } from '../../connectors/slack/__tests__/slack-config.js'
@@ -259,6 +259,75 @@ test("auto-recover at boot: a specialist's dead session whose thread a delivery 
     expect(summary).toContain('already live as `rgspec-live`')
     expect(summary).not.toContain('❌')
   } finally { removeSpecialist('rgspec'); t.done() }
+})
+
+// A thread deleted while the daemon was down: the platform no longer has it, so a resume there only fails every post.
+const GONE = '1100000000000000001'
+const GONE_2 = '1100000000000000002'
+const NEW_THREAD = '1100000000000000003'
+
+/** A dead record in a platform thread, with no worktree: what a plain session or a specialist's own session leaves when the daemon stops. */
+function deadIn(sessionId: string, threadId: string): void {
+  dead(sessionId, 'claude')
+  const info = registry.get(sessionId)!
+  delete info.worktree
+  threadRegistry.delete(info.threadId)
+  info.threadId = threadId
+  threadRegistry.set(threadId, { threadId, topic: 't', respawnCount: 0, createdAt: 1, lastActive: 1, totalMessages: 0, sessionHistory: [] } as any)
+}
+
+test("auto-recover at boot: a declared specialist's dead session whose thread is gone starts in a new thread in its channel, and the pointer moves", async () => {
+  const t = autoRecoverEnv()
+  const realExists = reviveDeps.threadExists
+  const spawns: unknown[][] = []
+  try {
+    reviveDeps.threadExists = async () => false
+    _setRecoveryDeps({
+      doSpawnSession: (async (...args: unknown[]) => { spawns.push(args); return { name: 'rgspec2', sessionId: 'rgspec2-new', threadId: NEW_THREAD, url: 'https://x/new' } }) as any,
+    })
+    deadIn('rgspec2', GONE)
+    setSpecialist('rgspec2', { threadId: GONE, channel: 'chan-1', kickoff: 'be the helper' })
+    await autoRecoverAfterBoot()
+    expect(spawns).toHaveLength(1)
+    expect(spawns[0]![1]).toBe('chan-1')   // opened in the specialist's channel, not resumed in the gone thread
+    expect(getSpecialist('rgspec2')!.threadId).toBe(NEW_THREAD)
+    expect(sent.find(s => s.includes('Fleet recovered'))).not.toContain('❌')
+  } finally { reviveDeps.threadExists = realExists; removeSpecialist('rgspec2'); t.done() }
+})
+
+test("auto-recover at boot: a specialist's superseded record in a gone thread does not move the pointer the operator set elsewhere", async () => {
+  const t = autoRecoverEnv()
+  const realExists = reviveDeps.threadExists
+  const spawns: unknown[][] = []
+  try {
+    reviveDeps.threadExists = async () => false
+    _setRecoveryDeps({ doSpawnSession: (async (...args: unknown[]) => { spawns.push(args); return { name: 'x', sessionId: 'x', threadId: NEW_THREAD, url: '' } }) as any })
+    deadIn('rgspec3', GONE)
+    setSpecialist('rgspec3', { threadId: GONE_2, channel: 'chan-1', kickoff: 'be the helper' })   // set to another thread since
+    await autoRecoverAfterBoot()
+    expect(spawns).toEqual([])
+    expect(getSpecialist('rgspec3')!.threadId).toBe(GONE_2)
+    expect(registry.get('rgspec3')!.suppressAutoRecover).toBe(true)
+  } finally { reviveDeps.threadExists = realExists; removeSpecialist('rgspec3'); t.done() }
+})
+
+test('auto-recover at boot: a session that is not a specialist, in a gone thread, is not revived and is not tried again at the next boot', async () => {
+  const t = autoRecoverEnv()
+  const realExists = reviveDeps.threadExists
+  const spawns: unknown[][] = []
+  try {
+    reviveDeps.threadExists = async () => false
+    _setRecoveryDeps({
+      doSpawnSession: (async (...args: unknown[]) => { spawns.push(args); return { name: 'x', sessionId: 'x', threadId: NEW_THREAD, url: '' } }) as any,
+      tryResume: (async (...args: unknown[]) => { spawns.push(args); return null }) as any,
+    })
+    deadIn('rgplain', GONE_2)
+    await autoRecoverAfterBoot()
+    expect(spawns).toEqual([])
+    expect(registry.get('rgplain')!.suppressAutoRecover).toBe(true)
+    expect(bootRecoveryCandidate(registry.get('rgplain')!)).toBe(false)
+    expect(sent.find(s => s.includes('Fleet recovered'))).toContain(`thread ${GONE_2} is gone`)
+  } finally { reviveDeps.threadExists = realExists; t.done() }
 })
 
 /** A live session under `tmuxName` in another thread, as a delivery's fill leaves it when the dead record's thread was gone. */

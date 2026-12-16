@@ -1,15 +1,14 @@
-import { registry, threadRegistry } from '../sessions/registry.js'
+import { registry } from '../sessions/registry.js'
 import { repointChildren } from '../sessions/lineage.js'
 import type { SessionConversation, SessionInfo } from '../sessions/registry.js'
 import { transport } from '../sessions/bridge-transport.js'
-import { backoffRefusal, reviveDeps, reviveThread, threadStub } from './recovery.js'
+import { backoffRefusal, reviveDeps, reviveSpecialist } from './recovery.js'
 import { contestedReason, lastOwnSession, lastThreadOf } from './revive-identity.js'
 import { backoffClock, getBackoff } from '../infra/recovery-backoff.js'
 import { liveOccupant } from '../sessions/session-reachability.js'
 import { pushToolSurface } from '../sessions/tool-surface.js'
-import { actsFor, conversationOf, getSpecialist, setSpecialistThread, readKickoff, declaredInToml, specialistOf, declaredEngineOf, withTargetLock, type Specialist } from '../sessions/specialists.js'
+import { actsFor, conversationOf, getSpecialist, specialistOf, withTargetLock, type Specialist } from '../sessions/specialists.js'
 import { safeSend } from '../infra/util.js'
-import { parseIdleTtl } from '../shared/constants.js'
 import { endForFreshStart, untilKilled } from './session-lifecycle.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { declaredSpecialist } from '../config/types.js'
@@ -59,35 +58,9 @@ async function fill(name: string, specialist: Specialist, initiator: string | un
       ? `specialist "${name}": thread ${specialist.threadId} is gone and the specialist has no channel to open a new one in`
       : `specialist "${name}" has no thread and no channel to open one in`, 3)
   }
-  const thread = (specialist.threadId && threadRegistry.get(specialist.threadId)) || threadStub(specialist.threadId ?? '', name)
-  const idle = specialist.idle ? parseIdleTtl(specialist.idle) : null
-  const outcome = await reviveThread({
-    thread,
-    ...(!onPlatform && { newThreadIn: specialist.channel }),
-    respawnTopic: () => {
-      const kickoff = readKickoff(specialist)
-      if (!kickoff) throw new Error(`the specialist has no kickoff: ${declaredInToml() ? `give [specialists.${name}] a kickoff or kickoff_file in hydra.toml` : `set one with \`hydra specialist set ${name} --kickoff-file <file>\``}`)
-      return kickoff
-    },
-    name, model: specialist.model, declaredEngine: declaredEngineOf(specialist), ...(specialist.workdir && { cwd: specialist.workdir }),
-    // A quiet session ends: nudged, then reaped once it has been idle this long (idle-limit.ts). Applied by reviveThread, on every tier.
-    ...(idle && { idleMs: idle }),
-    // Whose account the session runs under comes from this id: a conversation's own session names its specialist (a session
-    // it replaces from before that was kept, by its `<id>_…` name).
-    specialist: opts.conversation?.specialist ?? conversationOf({ tmuxName: name })?.specialist ?? name,
-    ...(opts.conversation && { conversation: opts.conversation }),
-    initiator: initiator ?? `specialist:${name}`, trigger: `specialist:${name}`,
-    backoffKey: key, ignoreBackoff: opts.ignoreBackoff,
-  })
+  const outcome = await reviveSpecialist(name, specialist, onPlatform, { initiator, key, ignoreBackoff: opts.ignoreBackoff, unstored: opts.unstored, conversation: opts.conversation })
   if (!outcome.ok) throw new SpecialistError(`specialist "${name}": ${outcome.reason}`, outcome.heldIn || outcome.contested ? 3 : outcome.busy ? 5 : 6)
   const result = outcome.result
-
-  if (!opts.unstored && result.threadId !== specialist.threadId) {
-    // The session is already running in the new thread; a failed write must not fail this delivery.
-    try { setSpecialistThread(name, result.threadId) } catch (err) {
-      process.stderr.write(`daemon: specialist ${name}: could not record its new thread ${result.threadId}: ${err}\n`)
-    }
-  }
   const info = registry.get(result.sessionId)
   if (!info) throw new Error(`specialist "${name}": spawned session ${result.sessionId} is gone before delivery`)
   // The occupant's tools depend on the specialist it now fills (see tool-surface.ts).
