@@ -15,7 +15,7 @@ import { transcribeDownloads, mergeTranscripts } from '../infra/transcription.js
 import { handleSpawnIntercept, handleTemplateSpawn, handleKillIntercept, handleRestartIntercept, handleReconnectIntercept, handleCommandsIntercept } from './commands/global.js'
 import { handleRecoverIntercept } from './recovery.js'
 import { resolveModelAlias, resolveEngineAlias, resolveAnyEngineAlias, isDeleteReaction, thumbOf, unknownModelMessage, DEFAULT_REVIEW_ROUNDS } from '../shared/constants.js'
-import { isForMain, noteMainChannel } from '../sessions/main.js'
+import { hearerOf, isForMain, noteMainChannel } from '../sessions/main.js'
 import { handleMainHandoffIntercept } from './main-handoff.js'
 import { handleThreadKillIntercept, handleHandoffIntercept, handleDestroyIntercept, handleForkIntercept, handleForksIntercept, handleResumeIntercept, handleRespawnIntercept, handlePeekIntercept } from './commands/thread.js'
 import { handleReviewIntercept, handleCancelReviewIntercept } from './commands/review.js'
@@ -39,7 +39,6 @@ import { takeLoginWord } from './login-outage.js'
 import { reportError, safeSend } from '../infra/util.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
-import { hearerOf } from './hears.js'
 import type { ProviderId, TmuxKeyAction } from '../engines/engine-adapter.js'
 import { RESPAWN_RE } from '../infra/recovery-selection.js'
 import { listTemplates, getTemplate } from './templates.js'
@@ -1001,9 +1000,7 @@ export function bindRouter(): void {
         return
       }
     }
-    // No thread's own session took it: a session bound to this thread or channel (bind_session) hears it before main does.
-    const hearer = targetSessionId === 'main' ? hearerOf(msg) : undefined
-    if (hearer) targetSessionId = hearer.sessionId
+    if (targetSessionId === 'main') targetSessionId = hearerOf(msg)?.sessionId ?? 'main'   // a session bound to this chat (bind_session) hears it before main
     if (targetSessionId === 'main' && !msg.isThread) noteMainChannel(msg.channelId)
     await enqueueUserMessage(msg, targetSessionId, effectiveChatId)
   }

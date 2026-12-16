@@ -6,7 +6,8 @@ import * as access from '../../sessions/access.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { ClaudeEngine } from '../../engines/claude-engine.js'
-import { bindHearing, hearerOf } from '../../app/hears.js'
+import { bindHearing } from '../../app/hears.js'
+import { hearerOf, hearerThread } from '../../sessions/hears.js'
 import { noteMainChannel } from '../../sessions/main.js'
 import './arm-gate.js'
 
@@ -83,7 +84,7 @@ describe('bind_session', () => {
     registry.get('acorn')!.deadAt = Date.now()
     ;(acorn.adapter as any).isAlive = () => false
     await bindHearing('main', { chat_id: 'CH', unbind: true })
-    expect(threadRegistry.hearerOf(['CH'])).toBeUndefined()
+    expect(hearerThread(['CH'])).toBeUndefined()
     await expect(bindHearing('main', { chat_id: 'CH', unbind: true })).rejects.toThrow('not bound to any session')
   })
 
