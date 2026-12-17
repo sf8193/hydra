@@ -12,6 +12,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { gateway } from '../../infra/config.js'
 import { doSpawnSession } from '../../app/session-lifecycle.js'
 import { registry, threadRegistry, type SessionInfo, type SpawnOpts } from '../../sessions/registry.js'
+import { spawnIntoRefusal } from '../../sessions/lineage.js'
+import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
+import type { HydraConfig, Specialist } from '../../config/types.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { executeTool } from '../../app/bridge-dispatch.js'
@@ -325,5 +328,34 @@ describe('every launch is given a token; its record keeps only the hash', () => 
     expect(registry.get(a.sessionId)!.sessionTokenHash).toBe(sessionTokenHash(la.sessionToken!))
     expect(registry.get(b.sessionId)!.sessionTokenHash).toBe(sessionTokenHash(lb.sessionToken!))
     expect(JSON.stringify(registry.get(a.sessionId))).not.toContain(la.sessionToken!)
+  })
+})
+
+// A specialist's session answers to nobody (app/recovery.ts carries `parentId: null` into every fill). Here the start itself holds to it: a
+// debt to a parent that is not there is never armed, and the thread no longer names the placeholder's spawner as its lineage.
+describe('a specialist that takes over a thread a session spawned', () => {
+  const NAME = 'tk-helper'
+  beforeEach(() => {
+    _setHydraConfigForTesting({
+      operator: 'op', connectors: {}, gateways: {}, slackApps: {}, places: {}, schedules: {}, rules: [], people: {},
+      specialists: { [NAME]: { id: NAME, workdir: process.cwd(), kickoff: 'help', homePlace: KID_T, reachableBy: ['people'], sessions: 'shared', maxSessions: 20, renamedFrom: [], restricted: false, handoffProtocol: 'letter', handoffAtPct: 25 } as Specialist },
+    } as unknown as HydraConfig)
+  })
+  afterEach(() => _setHydraConfigForTesting(undefined))
+
+  test('it owes no report for a debt it is handed: a carried debt is armed only for a parent that is there', async () => {
+    endedChild(PM_T)
+    const r = await doSpawnSession('t', KID_T, undefined, { specialist: NAME, carryOver: { parentId: null, reportOwedSince: 1234 } })
+    expect(registry.get(r.sessionId)!.parentId).toBeNull()
+    expect(registry.get(r.sessionId)!.reportOwedSince).toBeUndefined()
+  })
+
+  test('the thread is not the placeholder\'s spawner\'s to spawn into once the specialist ends', async () => {
+    const pm = live('pm', PM_T)
+    endedChild(PM_T)
+    const r = await doSpawnSession('t', KID_T, undefined, { specialist: NAME, resurrectFrom: 'kid', carryOver: { parentId: null } })
+    expect(lastEntry(KID_T).spawnerThreadId).toBeUndefined()
+    registry.delete(r.sessionId)
+    expect(spawnIntoRefusal(pm.sessionId, KID_T, false)).toContain('cannot spawn into thread')
   })
 })

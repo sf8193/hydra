@@ -178,7 +178,13 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   const carriedPolicy = dead?.policy ?? entry?.policy
   // The kickoff the conversation was born under, from its record or (a kill deleted that) its history entry. Carried by a resume or fork.
   const bornKickoff = dead?.kickoffHash ?? entry?.kickoffHash
-  const carriedOut = carried || entryParent || carriedPolicy || bornKickoff ? { ...carried, ...(entryParent && { parentId: entryParent }), ...(carriedPolicy && { policy: carriedPolicy }), ...(bornKickoff && { kickoffHash: bornKickoff }), sessionName: lastTmuxName } : undefined
+  // A specialist's session answers to nobody and owes no report: it is the stable address a sender means, not a child of whoever opened its
+  // thread. So a fill into a thread another session held (a placeholder a session spawned to make the thread) takes not that session's
+  // parent (the report it owed is armed only with a parent: spawn-stages); `null` is "no parent" (absent would let a legacy record's name-matched parent come back).
+  const ownerless = identity.specialist !== undefined ? { parentId: null } : undefined
+  const carriedOut = carried || entryParent || carriedPolicy || bornKickoff || ownerless
+    ? { ...carried, ...(entryParent && { parentId: entryParent }), ...(carriedPolicy && { policy: carriedPolicy }), ...(bornKickoff && { kickoffHash: bornKickoff }), ...ownerless, sessionName: lastTmuxName }
+    : undefined
   // A specialist's kickoff is its definition: a conversation born under another kickoff is not continued under this one. This is the one
   // place that decides it, for every way a specialist's conversation is continued (a fill, resume, respawn, recover, vacant hold). A
   // conversation with no stored hash (born before it was kept) is taken as unchanged.
