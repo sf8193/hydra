@@ -2,9 +2,10 @@
 // Pure Tier-0 module: types and runtime parsers only, no I/O.
 
 import type { ToolName } from './tool-definitions.js'
+import type { ProgressOverview } from './home-board.js'
 
 /** A reply's progress, as the schema asks for it; app/progress.ts's parseProgress checks what the model really sent. */
-export type ReplyProgress = { in_flight: string; next: string; needs_you: string[] }
+export type ReplyProgress = { in_flight: string; next: string; needs_you: string[]; overview?: ProgressOverview | null }
 
 // ---------------------------------------------------------------------------
 // Per-tool argument types (one entry for every ToolName)

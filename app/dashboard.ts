@@ -165,6 +165,7 @@ function boardSession(r: SessionRow): BoardSession {
         prs: [...r.watches.map(w => w.prUrl), ...r.artifacts],
         ci: r.watches.slice(0, CI_WATCHES_MAX).map(w => ({ url: w.prUrl, number: w.prNumber, check: w.lastCheckStatus })),
         age: progressAge(p, r.now),
+        ...(p.overview ? { overview: p.overview } : {}),
       },
     } : {}),
     links: boardLinks({ watches: r.watches, artifacts: r.artifacts, contextLinks: r.contextLinks }),

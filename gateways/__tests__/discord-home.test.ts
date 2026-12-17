@@ -203,3 +203,54 @@ describe('registerHomeCommand: /home in the guilds an operator is in, created on
     expect(await registerHomeCommand(client(guild('d', {})), [])).toEqual([])
   })
 })
+
+describe('a session\'s overview on the Discord board', () => {
+  const thread = (i: number) => url(50 + i)
+  const overview = { headline: '3 open: 1 on you, 1 on me — BANK-1 <first> *now*', groups: [
+    { label: 'On you', items: [{ text: 'BANK-1 · approve the refund', url: 'https://linear.app/x/issue/BANK-1' }] },
+    { label: 'On me', items: [{ text: 'BANK-2 · reconcile the ledger', url: 'https://linear.app/x/issue/BANK-2', thread: thread(7) }] },
+    { label: 'On ops', items: [{ text: 'BANK-3 · wait for the bank [x](https://evil.test)' }] },
+  ] }
+  const withOverview = (o: typeof overview | Record<string, unknown>): Row => ({ ...row(1), watches: [], progress: { ...row(1).progress!, overview: o as never } })
+
+  // Guards: the overview's look as the operator reads it, and its text becoming markup or a link of its own.
+  test('golden: headline, labels, linked items, the worker\'s thread bare beneath; the fields still follow', () => {
+    const [first] = discordHomePages(boardOf([withOverview(overview)]))[0]![0]!.description!.split('\n\n')
+    expect(first).toBe([
+      `🧭 **[builder](${url(1)})** — Discord /home command PR, part 1 of the board work · _2h 5m ago_ · \`◑\u2002Working\``,
+      '**3 open: 1 on you, 1 on me — BANK-1 \\<first\\> \\*now\\***',
+      '__On you__',
+      '• [BANK-1 · approve the refund](https://linear.app/x/issue/BANK-1)',
+      '__On me__',
+      '• [BANK-2 · reconcile the ledger](https://linear.app/x/issue/BANK-2)',
+      thread(7),
+      '__On ops__',
+      '• BANK-3 · wait for the bank \\[x\\](https://evil.test)',
+      '• ▶️ **In flight:** Writing the renderer tests for #1151; the page packer keeps every row whole and under the embed limits',
+      '• ⏭️ **Next:** Render a real sample, run every check-\\* gate and the three builds, then open the PR against main',
+      '_updated 10m ago_',
+    ].join('\n'))
+  })
+
+  // Guards: an overview taller than a row overflowing the embed, or being cut mid-link, or cut without saying so.
+  test('too tall for a row: items come off the last groups, and the row says how many', () => {
+    const big = { headline: 'many cases', groups: ['On you', 'On me', 'On ops', 'Later'].map(label => ({ label, items: Array.from({ length: 8 }, (_, i) => ({ text: `${label} case ${i} ${'word '.repeat(30).trim()}`, url: `https://linear.app/x/issue/C-${i}`, thread: thread(i) })) })) }
+    const pages = discordHomePages(boardOf([withOverview(big)]))
+    expectWithinLimits(pages)
+    const text = textOf(pages)
+    expect(text).toMatch(/\n_\+\d+ more_\n/)
+    const shown = (text.match(/\n• \[/g) ?? []).length
+    expect(shown + Number(/_\+(\d+) more_/.exec(text)![1])).toBe(32)
+    expect(text).toContain('__On you__')
+    expect(text).not.toContain('__Later__')
+    expect(text.split('\n').filter(l => l.startsWith('• [')).every(l => /\]\(https:\/\/linear\.app\/x\/issue\/C-\d\)$/.test(l))).toBe(true)
+  })
+
+  // Guards: an overview with no groups (a headline alone) or none at all changing a row that has none.
+  test('a headline alone is one line; no overview leaves the row as it was', () => {
+    const [first] = discordHomePages(boardOf([withOverview({ headline: 'all quiet', groups: [] })]))[0]![0]!.description!.split('\n\n')
+    expect(first!.split('\n')[1]).toBe('**all quiet**')
+    const plain = discordHomePages(boardOf([{ ...row(1), watches: [] }]))[0]![0]!.description!
+    expect(plain).not.toContain('__')
+  })
+})

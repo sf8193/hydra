@@ -49,6 +49,27 @@ export const CASES: { name: string; sessions: ReturnType<typeof row>[]; recent: 
       watches: Array.from({ length: 20 }, (_, i) => ({ prUrl: pr(i + 1), prNumber: i + 1, lastCheckStatus: 'success' })),
     }),
   ], recent: [] },
+  { name: 'progress with an overview: groups, linked items, worker threads, still the fields beneath', sessions: [
+    row(0, {
+      progress: {
+        inFlight: 'sweeping the open cases', next: 'check #12 after the deploy', needsYou: ['approve the refund'], at: 0,
+        overview: { headline: '3 open: 1 on you, 1 on me, 1 on others — BANK-1 first <urgent> & *now*', groups: [
+          { label: 'On you', items: [{ text: 'BANK-1 · approve the refund', url: 'https://linear.app/x/issue/BANK-1?a=1&b=2' }] },
+          { label: 'On me', items: [{ text: 'BANK-2 · reconcile the ledger', url: 'https://linear.app/x/issue/BANK-2', thread: thread(7) }] },
+          { label: 'On ops', items: [{ text: 'BANK-3 · waiting for the bank | no link' }] },
+        ] },
+      },
+      watches: [{ prUrl: pr(12), prNumber: 12, lastCheckStatus: 'success' }],
+    }),
+  ], recent: [] },
+  { name: 'an overview past one context element: items cut from the last groups, counted', sessions: [
+    row(0, {
+      progress: {
+        inFlight: 'x', next: 'y', needsYou: [], at: 0,
+        overview: { headline: 'many cases', groups: ['On you', 'On me', 'On ops', 'Later'].map(label => ({ label, items: Array.from({ length: 8 }, (_, i) => ({ text: `${label} case ${i} · ${'word '.repeat(30).trim()}`, url: `https://linear.app/x/issue/C-${i}`, thread: thread(i) })) })) },
+      }, now: 0,
+    }),
+  ], recent: [] },
   { name: 'more than the tab holds', sessions: Array.from({ length: 27 }, (_, i) => row(i)), recent: Array.from({ length: 5 }, (_, i) => recent(i)) },
   { name: 'a scoped board', sessions: [row(0), row(1, { parent: { name: 's0name', url: thread(0) } })], recent: [recent(0)], opts: { title: "s0name's board" } },
   { name: 'ordered: what wants the operator, then working, then idle, each by last activity', sessions: [

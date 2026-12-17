@@ -15,7 +15,7 @@ import {
   type MessageMentionOptions,
 } from 'discord.js'
 import type { HomeRequest } from './gateway.js'
-import { ciMark, LONG_IDLE_TITLE, prMentions, PROGRESS_ICON, type BoardSession, type HomeBoard } from '../shared/home-board.js'
+import { ciMark, cutOverview, LONG_IDLE_TITLE, prMentions, PROGRESS_ICON, type BoardSession, type HomeBoard, type ProgressOverview } from '../shared/home-board.js'
 import { homeStatusLabel } from '../infra/home-status.js'
 
 export const HOME_COMMAND: ChatInputApplicationCommandData = {
@@ -45,16 +45,32 @@ const esc = (text: string): string => text.replace(/[\\*_~`|[\]<>]/g, '\\$&').re
 const oneLine = (text: string): string => esc(text.replace(/\s*\n\s*/g, ' '))
 const link = (url: string, text: string): string => url ? `[${esc(text)}](${url.replace(/\)/g, '%29')})` : esc(text)
 
+/** An overview as lines: the headline, then each group's label over its items (the text its link, the worker's thread bare beneath it, which Discord draws as a chip), then what was cut. */
+function overviewLines(o: ProgressOverview, hidden: number): string[] {
+  return [
+    `**${oneLine(o.headline)}**`,
+    ...o.groups.flatMap(g => [`__${oneLine(g.label)}__`, ...g.items.flatMap(i => [`• ${i.url ? link(i.url, i.text) : esc(i.text)}`, ...(i.thread ? [i.thread] : [])])]),
+    ...(hidden ? [`_+${hidden} more_`] : []),
+  ]
+}
+
 function rowText(s: BoardSession): string {
   const parent = s.parent ? ` ← ${link(s.parent.url, s.parent.name)}` : ''
   const lines = [`${s.emoji} **${link(s.url, s.name)}**${parent} — ${oneLine(s.description)} · _${s.age}_ · \`${homeStatusLabel(s.status.state)}\``]
   const p = s.progress
   if (p) {
     const linked = (text: string) => prMentions(text, p.prs).map(r => r.url ? link(r.url, r.text) : esc(r.text)).join('')
-    lines.push(...p.fields.map(f => `• ${PROGRESS_ICON[f.label]} **${f.label}:** ${linked(f.text)}`))
+    const rest = p.fields.map(f => `• ${PROGRESS_ICON[f.label]} **${f.label}:** ${linked(f.text)}`)
     const ci = p.ci.map(c => `${ciMark(c.check)} ${link(c.url, `#${c.number}`)}`.trim()).join(' · ')
-    if (ci) lines.push(ci)
-    lines.push(`_updated ${p.age}_`)
+    if (ci) rest.push(ci)
+    rest.push(`_updated ${p.age}_`)
+    // The overview comes first and takes what the rest of the row leaves, its items cut from the end.
+    if (p.overview) {
+      const room = ROW_MAX - [...lines, ...rest].join('\n').length - 1
+      const cut = cutOverview(p.overview, (o, hidden) => overviewLines(o, hidden).join('\n').length <= room)
+      lines.push(...overviewLines(cut.overview, cut.hidden))
+    }
+    lines.push(...rest)
   } else {
     lines.push(...s.links.map(l => {
       switch (l.kind) {

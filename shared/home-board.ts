@@ -46,6 +46,30 @@ export type BoardSession = {
   links: BoardLink[]
 }
 
+/**
+ * What a session says about its work as a headline over labelled groups of lines ("On you", "On me"), each line optionally linked
+ * (`url`) and naming the thread of the worker behind it (`thread`). Parsed by app/progress.ts, stored on the session's progress.
+ */
+export type ProgressOverview = { headline: string; groups: { label: string; items: { text: string; url?: string; thread?: string }[] }[] }
+
+/**
+ * `overview` cut so `fits` it: items come off the end of the last groups (a group left empty goes with its label), and `hidden` counts
+ * them for the "+N more" the gateway draws. `fits` is the gateway's own measure of the overview as it would draw it with that count.
+ * The headline is never cut here: when even it does not fit, the groups are all hidden and the gateway clips.
+ */
+export function cutOverview(overview: ProgressOverview, fits: (o: ProgressOverview, hidden: number) => boolean): { overview: ProgressOverview; hidden: number } {
+  const groups = overview.groups.map(g => ({ ...g, items: [...g.items] }))
+  let hidden = 0
+  for (;;) {
+    const o = { headline: overview.headline, groups: groups.filter(g => g.items.length) }
+    if (fits(o, hidden)) return { overview: o, hidden }
+    const last = groups.findLast(g => g.items.length)
+    if (!last) return { overview: o, hidden }
+    last.items.pop()
+    hidden++
+  }
+}
+
 export type BoardProgress = {
   fields: { label: ProgressLabel; text: string }[]
   /** The PRs the fields may name, the session's own (its watches and deliverables): what `prMentions` links. */
@@ -53,6 +77,7 @@ export type BoardProgress = {
   /** Each watched PR's CI. */
   ci: { url: string; number: number; check: string }[]
   age: string
+  overview?: ProgressOverview
 }
 
 export type ProgressLabel = 'In flight' | 'Next' | 'Needs you'

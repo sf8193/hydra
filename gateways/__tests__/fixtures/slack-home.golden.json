@@ -649,6 +649,160 @@
    ]
   }
  ],
+ "progress with an overview: groups, linked items, worker threads, still the fields beneath": [
+  {
+   "type": "header",
+   "text": {
+    "type": "plain_text",
+    "text": "Active Sessions (1)"
+   }
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name>* — consolidate home links 0 · _5m ago_"
+   },
+   "accessory": {
+    "type": "button",
+    "action_id": "home:status:s0",
+    "text": {
+     "type": "plain_text",
+     "text": "● Needs you",
+     "emoji": true
+    },
+    "style": "primary",
+    "url": "https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1"
+   }
+  },
+  {
+   "type": "context",
+   "elements": [
+    {
+     "type": "mrkdwn",
+     "text": "*3 open: 1 on you, 1 on me, 1 on others — BANK-1 first &lt;urgent&gt; &amp; now*\n_On you_\n• <https://linear.app/x/issue/BANK-1?a=1&amp;b=2|BANK-1 · approve the refund>\n_On me_\n• <https://linear.app/x/issue/BANK-2|BANK-2 · reconcile the ledger>\n   ↳ <https://acme.slack.com/archives/D1/p178650300000107?thread_ts=1786502966.648539&amp;cid=D1|thread>\n_On ops_\n• BANK-3 · waiting for the bank | no link\n• ▶️ *In flight:* sweeping the open cases\n• ⏭️ *Next:* check <https://github.com/o/r/pull/12|#12> after the deploy\n• 🙋 *Needs you:* approve the refund\n✓ <https://github.com/o/r/pull/12|#12>\n_updated 2m ago_"
+    }
+   ]
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": " "
+   }
+  },
+  {
+   "type": "input",
+   "dispatch_action": true,
+   "element": {
+    "type": "plain_text_input",
+    "action_id": "home:spawn",
+    "placeholder": {
+     "type": "plain_text",
+     "text": "describe task... (prefix wt:repo for worktree)"
+    },
+    "max_length": 500,
+    "dispatch_action_config": {
+     "trigger_actions_on": [
+      "on_enter_pressed"
+     ]
+    }
+   },
+   "label": {
+    "type": "plain_text",
+    "text": "Spawn Session"
+   }
+  },
+  {
+   "type": "context",
+   "elements": [
+    {
+     "type": "mrkdwn",
+     "text": "<!date^1786503000^Updated {time}|Updated just now>"
+    }
+   ]
+  }
+ ],
+ "an overview past one context element: items cut from the last groups, counted": [
+  {
+   "type": "header",
+   "text": {
+    "type": "plain_text",
+    "text": "Active Sessions (1)"
+   }
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name>* — consolidate home links 0 · _3m ago_"
+   },
+   "accessory": {
+    "type": "button",
+    "action_id": "home:status:s0",
+    "text": {
+     "type": "plain_text",
+     "text": "● Needs you",
+     "emoji": true
+    },
+    "style": "primary",
+    "url": "https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1"
+   }
+  },
+  {
+   "type": "context",
+   "elements": [
+    {
+     "type": "mrkdwn",
+     "text": "*many cases*\n_On you_\n• <https://linear.app/x/issue/C-0|On you case 0 · word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word>\n   ↳ <https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&amp;cid=D1|thread>\n• <https://linear.app/x/issue/C-1|On you case 1 · word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word>\n   ↳ <https://acme.slack.com/archives/D1/p178650300000101?thread_ts=1786502966.648539&amp;cid=D1|thread>\n• <https://linear.app/x/issue/C-2|On you case 2 · word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word>\n   ↳ <https://acme.slack.com/archives/D1/p178650300000102?thread_ts=1786502966.648539&amp;cid=D1|thread>\n• <https://linear.app/x/issue/C-3|On you case 3 · word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word>\n   ↳ <https://acme.slack.com/archives/D1/p178650300000103?thread_ts=1786502966.648539&amp;cid=D1|thread>\n• <https://linear.app/x/issue/C-4|On you case 4 · word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word>\n   ↳ <https://acme.slack.com/archives/D1/p178650300000104?thread_ts=1786502966.648539&amp;cid=D1|thread>\n• <https://linear.app/x/issue/C-5|On you case 5 · word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word>\n   ↳ <https://acme.slack.com/archives/D1/p178650300000105?thread_ts=1786502966.648539&amp;cid=D1|thread>\n• <https://linear.app/x/issue/C-6|On you case 6 · word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word>\n   ↳ <https://acme.slack.com/archives/D1/p178650300000106?thread_ts=1786502966.648539&amp;cid=D1|thread>\n• <https://linear.app/x/issue/C-7|On you case 7 · word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word>\n   ↳ <https://acme.slack.com/archives/D1/p178650300000107?thread_ts=1786502966.648539&amp;cid=D1|thread>\n_On me_\n• <https://linear.app/x/issue/C-0|On me case 0 · word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word>\n   ↳ <https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&amp;cid=D1|thread>\n_+23 more_\n• ▶️ *In flight:* x\n• ⏭️ *Next:* y\n_updated just now_"
+    }
+   ]
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": " "
+   }
+  },
+  {
+   "type": "input",
+   "dispatch_action": true,
+   "element": {
+    "type": "plain_text_input",
+    "action_id": "home:spawn",
+    "placeholder": {
+     "type": "plain_text",
+     "text": "describe task... (prefix wt:repo for worktree)"
+    },
+    "max_length": 500,
+    "dispatch_action_config": {
+     "trigger_actions_on": [
+      "on_enter_pressed"
+     ]
+    }
+   },
+   "label": {
+    "type": "plain_text",
+    "text": "Spawn Session"
+   }
+  },
+  {
+   "type": "context",
+   "elements": [
+    {
+     "type": "mrkdwn",
+     "text": "<!date^1786503000^Updated {time}|Updated just now>"
+    }
+   ]
+  }
+ ],
  "more than the tab holds": [
   {
    "type": "header",

@@ -2,7 +2,7 @@
  * The Home board (shared/home-board.ts) as Slack's App Home tab: Block Kit, the board's plain text escaped here and nowhere else.
  */
 
-import { ciMark, LONG_IDLE_TITLE, prMentions, PROGRESS_ICON, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus } from '../shared/home-board.js'
+import { ciMark, cutOverview, LONG_IDLE_TITLE, prMentions, PROGRESS_ICON, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type ProgressOverview } from '../shared/home-board.js'
 import { homeStatusAction, homeStatusLabel, homeStatusTone } from '../infra/home-status.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
 
@@ -75,14 +75,30 @@ function rowText(s: BoardSession): string {
   return `${s.emoji} *${link(s.url, s.name)}*${parent} — ${esc(s.description)} · _${s.age}_`
 }
 
-/** A row's progress: one bullet per field (escaped, then the PRs it names linked), one line of CI marks, then its age, which stays last when lines are dropped to fit. */
+/** An overview as lines: the headline, then each group's label over its items (the text its link, the worker's thread on a line beneath), then what was cut. */
+function overviewLines(o: ProgressOverview, hidden: number): string[] {
+  const url = (u: string) => u.replace(/&/g, '&amp;').replace(/\|/g, '%7C')
+  return [
+    `*${esc(o.headline)}*`,
+    ...o.groups.flatMap(g => [`_${esc(g.label)}_`, ...g.items.flatMap(i => [`• ${i.url ? `<${url(i.url)}|${esc(i.text)}>` : esc(i.text)}`, ...(i.thread ? [`   ↳ <${url(i.thread)}|thread>`] : [])])]),
+    ...(hidden ? [`_+${hidden} more_`] : []),
+  ]
+}
+
+/**
+ * A row's progress: its overview, then one bullet per field (escaped, then the PRs it names linked), one line of CI marks, then its age,
+ * which stays last. Lines are dropped to fit one context element: the overview's headline is kept over the bullets, and its items are cut from the end.
+ */
 function progressLines(p: BoardProgress): string[] {
   const ci = p.ci.map(c => `${ciMark(c.check)} <${c.url}|#${c.number}>`.trim()).join(' · ')
   const linked = (text: string) => prMentions(esc(text), p.prs).map(r => r.url ? `<${r.url}|${r.text}>` : r.text).join('')
-  const lines = [...p.fields.map(f => `• ${PROGRESS_ICON[f.label]} *${f.label}:* ${linked(f.text)}`), ...(ci ? [ci] : [])]
+  const rest = [...p.fields.map(f => `• ${PROGRESS_ICON[f.label]} *${f.label}:* ${linked(f.text)}`), ...(ci ? [ci] : [])]
   const age = `_updated ${p.age}_`
-  while (lines.length && [...lines, age].join('\n').length > CONTEXT_TEXT_MAX) lines.pop()
-  return [...lines, age]
+  const size = (lines: string[]) => [...lines, age].join('\n').length
+  const head = p.overview ? overviewLines({ ...p.overview, groups: [] }, 0) : []
+  while (rest.length && size([...head, ...rest]) > CONTEXT_TEXT_MAX) rest.pop()
+  const cut = p.overview ? cutOverview(p.overview, (o, hidden) => size([...overviewLines(o, hidden), ...rest]) <= CONTEXT_TEXT_MAX) : undefined
+  return [...(cut ? overviewLines(cut.overview, cut.hidden) : []), ...rest, age]
 }
 
 /** One of a row's links as its context line. */

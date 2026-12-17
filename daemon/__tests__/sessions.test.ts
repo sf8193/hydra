@@ -86,6 +86,29 @@ describe('SessionRegistry', () => {
     } finally { if (saved === null) rmSync(file, { force: true }); else writeFileSync(file, saved) }
   })
 
+  // Guards: the overview on a stored progress breaking a load either way. The loader reads `progress` as stored and never looks inside
+  // it, so a build from before the overview loads a record that has one (its four fields intact, the rest ignored), and this build
+  // loads a record that has none.
+  test('a stored progress loads with or without an overview; the four older fields are the same either way', () => {
+    const file = join(STATE_DIR, 'sessions.json')
+    const saved = existsSync(file) ? readFileSync(file, 'utf8') : null
+    try {
+      const old = { inFlight: 'a', next: 'b', needsYou: ['c'], at: 7 }
+      const overview = { headline: 'h', groups: [{ label: 'On you', items: [{ text: 't', url: 'https://a.b/c' }] }] }
+      writeFileSync(file, JSON.stringify([
+        { ...makeInfo({ sessionId: 'test-pr-old', tmuxName: 'test-pr-old' }), progress: old },
+        { ...makeInfo({ sessionId: 'test-pr-new', tmuxName: 'test-pr-new' }), progress: { ...old, overview } },
+      ]))
+      const reg = new SessionRegistry()
+      expect(reg.get('test-pr-old')!.progress).toEqual(old)
+      expect(reg.get('test-pr-new')!.progress).toEqual({ ...old, overview })
+      const { overview: _o, ...asOldBuildReadsIt } = reg.get('test-pr-new')!.progress!
+      expect(asOldBuildReadsIt).toEqual(old)
+      reg.persist()
+      expect(new SessionRegistry().get('test-pr-new')!.progress).toEqual({ ...old, overview })
+    } finally { if (saved === null) rmSync(file, { force: true }); else writeFileSync(file, saved) }
+  })
+
   test('a tmux that does not answer at load leaves each record as it was saved: a dead one stays dead', () => {
     const file = join(STATE_DIR, 'sessions.json')
     const saved = existsSync(file) ? readFileSync(file, 'utf8') : null
