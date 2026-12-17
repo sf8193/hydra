@@ -22,7 +22,7 @@ import {
 } from '../init-slack.js'
 
 /** What Slack's apps.manifest.create returns. */
-const CREATED = { ok: true, app_id: 'A0TEST', app_token: 'xapp-1', oauth_authorize_url: 'https://slack.com/oauth/v2/authorize?client_id=1', credentials: { client_id: '1', client_secret: 'sec' } }
+const CREATED = { ok: true, app_id: 'A0TEST', app_token: 'xapp-1', oauth_authorize_url: 'https://slack.com/oauth/v2/authorize?client_id=1', credentials: { client_id: '1', client_secret: 'cs-fixture-7f3e9' } }
 const load = (text: string, platform: 'discord' | 'slack') =>
   loadHydraConfig(text, systemEnv(SESSION_NAMES, '/s', platform, '/c'))
 
@@ -389,7 +389,7 @@ describe('initPlatform end-to-end flow', () => {
       return new Response(JSON.stringify({ ...CREATED, app_token: 'xapp-1-A0TEST-1-abc' }))
     }
     const r = await createSlackGatewayApp('xoxe.xoxp-cfg', 'MyBot', 'http://localhost:9/callback', ok)
-    expect(r).toEqual({ ok: true, appId: 'A0TEST', appToken: 'xapp-1-A0TEST-1-abc', appUrl: 'https://api.slack.com/apps/A0TEST', clientId: '1', clientSecret: 'sec', installUrl: 'https://slack.com/oauth/v2/authorize?client_id=1&redirect_uri=http%3A%2F%2Flocalhost%3A9%2Fcallback' })
+    expect(r).toEqual({ ok: true, appId: 'A0TEST', appToken: 'xapp-1-A0TEST-1-abc', appUrl: 'https://api.slack.com/apps/A0TEST', clientId: '1', clientSecret: 'cs-fixture-7f3e9', installUrl: 'https://slack.com/oauth/v2/authorize?client_id=1&redirect_uri=http%3A%2F%2Flocalhost%3A9%2Fcallback' })
     expect(JSON.parse(sent!.body.get('manifest')!).oauth_config.redirect_urls).toEqual(['http://localhost:9/callback'])
     expect(sent!.url).toBe('https://slack.com/api/apps.manifest.create')
     expect(sent!.auth).toBe('Bearer xoxe.xoxp-cfg')
