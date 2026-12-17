@@ -86,7 +86,7 @@ const when = (ms: number): string => `<!date^${Math.floor(ms / 1000)}^{ago}|${ne
 function itemLines(i: OverviewItem, kind: OverviewGroup['kind'], compact: boolean): string[] {
   const key = i.url ? `<${url(i.url)}|${esc(i.key)}>` : `*${esc(i.key)}*`
   const parts = [key, ...(kind === 'others' && typeof i.holder === 'object' ? [`*${esc(i.holder.external)}*`] : []), esc(i.move),
-    ...(i.since ? [`${kind === 'you' ? 'waiting ' : ''}${when(i.since)}`] : [])]
+    ...(i.since ? [when(i.since)] : [])]
   return [`• ${parts.join(' · ')}`, ...(!compact && i.links?.length ? [`   ↳ ${i.links.map(l => `<${url(l)}|${esc(linkLabel(l))}>`).join(' · ')}`] : [])]
 }
 
@@ -151,24 +151,22 @@ function longIdleLine(sessions: HomeBoard['longIdle']): string {
   return head + names.join(', ')
 }
 
-const onYouLine = (n: BoardNeed): string => `• *${link(n.session.url, n.session.name)}* · ${n.key ? `${n.url ? `<${url(n.url)}|${esc(n.key)}>` : esc(n.key)} · ${esc(n.text)}` : esc(n.text)} · ${when(n.since)}`
-const onYouBody = (needs: BoardNeed[], more: number): string[] => [...needs.map(onYouLine), ...(more ? [`_+${more} more_`] : [])]
+const onYouLine = (n: BoardNeed): string => `• ${n.session ? `*${link(n.session.url, n.session.name)}* · ` : ''}${n.key ? `${n.url ? `<${url(n.url)}|${esc(n.key)}>` : esc(n.key)} · ${esc(n.text)}` : esc(n.text)} · ${when(n.since)}`
+const onYouBody = (needs: BoardNeed[], more: number, older: number): string[] => [...needs.map(onYouLine), ...(more ? [`_+${more} more_`] : []), ...(older ? [`_+${older} older_`] : [])]
 
-/** Whether the On you section has room for the board-wide On you with these `needs` listed and `more` counted past them (its head line is the longest, 'nothing on you'). */
-export const onYouFits: OnYouFits = (needs, more) => ['*🫵 nothing on you*', ...onYouBody(needs, more)].join('\n').length <= SECTION_TEXT_MAX
+/** Whether the On you section has room for the On you with these `needs` listed, `more` counted past them and `older` folded (its head line is the longest, 'nothing on you'). */
+export const onYouFits: OnYouFits = (needs, more, older) => ['*🫵 nothing on you*', ...onYouBody(needs, more, older)].join('\n').length <= SECTION_TEXT_MAX
 
-/** The board-wide On you as one section's text: how many, then one line per thing waiting, oldest first, then the count of the rest. */
+/** The On you as one section's text: how many, then one line per thing waiting, oldest first, then the counts of the rest. */
 function onYouText(o: BoardOnYou): string {
-  const total = o.needs.length + o.more
-  return [`*🫵 ${total ? `${total} on you` : 'nothing on you'}*`, ...onYouBody(o.needs, o.more)].join('\n')
+  const total = o.needs.length + o.more + o.older
+  return [`*🫵 ${total ? `${total} on you` : 'nothing on you'}*`, ...onYouBody(o.needs, o.more, o.older)].join('\n')
 }
 
 export function slackHomeBlocks(board: HomeBoard): HomeTabBlock[] {
   const count = board.sessions.length + board.more + board.longIdle.length
-  const blocks: HomeTabBlock[] = [
-    { type: 'section', text: { type: 'mrkdwn', text: onYouText(board.onYou) } },
-    { type: 'divider' },
-  ]
+  // No On you section when the board's own row draws it all.
+  const blocks: HomeTabBlock[] = board.onYou ? [{ type: 'section', text: { type: 'mrkdwn', text: onYouText(board.onYou) } }, { type: 'divider' }] : []
   // The heading is left out when there is nothing under it.
   if (board.sessions.length || board.more) blocks.push({ type: 'header', text: { type: 'plain_text', text: firstChars(board.sessions.length ? `${board.title} (${board.sessions.length})` : board.title, HEADER_MAX) } })
 

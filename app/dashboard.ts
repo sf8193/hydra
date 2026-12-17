@@ -3,7 +3,7 @@
  */
 
 import { gateway, PLATFORM } from '../infra/config.js'
-import { boardOverview, LONG_IDLE_MS, onYouOf, type BoardSession, type HomeBoard, type HomeStatus, type OnYouFits } from '../shared/home-board.js'
+import { boardOverview, LONG_IDLE_MS, linesAreNeeds, onYouOf, type BoardSession, type HomeBoard, type HomeStatus, type OnYouFits } from '../shared/home-board.js'
 import { registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
 import { transport } from '../sessions/bridge-transport.js'
@@ -168,8 +168,9 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
     status: { state: r.status, actionable: r.actionable, url: r.oauthUrl ?? r.url },
     ...(p ? {
       progress: {
-        // An answered need is not shown: the row would say Needs you beside a status that says nothing does.
-        fields: progressFields(p).filter(f => f.label !== 'Needs you' || (r.openLines && !shown.has(`${r.sessionId}\n${f.text}`))).map(f => ({ label: f.label, text: cutAtWord(f.text, PROGRESS_LINE_MAX) })),
+        // An answered need is not shown: the row would say Needs you beside a status that says nothing does. A line older than the session's overview is not a need (linesAreNeeds). Each line says how long ago it was asked.
+        fields: progressFields(p).filter(f => f.label !== 'Needs you' || (linesAreNeeds(p) && r.openLines && !shown.has(`${r.sessionId}\n${f.text}`)))
+          .map(f => ({ label: f.label, text: cutAtWord(f.text, PROGRESS_LINE_MAX), ...(f.label === 'Needs you' ? { age: ago(p.needsSeen?.[f.text.toLowerCase()] ?? p.at, r.now) } : {}) })),
         prs: [...r.watches.map(w => w.prUrl), ...r.artifacts],
         ci: r.watches.slice(0, CI_WATCHES_MAX).map(w => ({ url: w.prUrl, number: w.prNumber, check: w.lastCheckStatus })),
         ...(r.status === 'working' && r.lastActive - p.at > PROGRESS_STALE_MS ? { stale: ago(p.at, r.now) } : {}),
@@ -188,13 +189,16 @@ const isLongIdle = (r: SessionRow) => r.status === 'idle' && r.now - r.lastActiv
 
 /**
  * The board of `rows` (and `more` counted past them), the finished sessions in `recent`, as of `at`. Rows go what wants the operator
- * first, then working, then idle, each most recently active first; `first` (a scoped board's own session) stays ahead of them all and
- * keeps its row. A row idle past LONG_IDLE_MS is named in `longIdle` instead.
+ * first, then working, then idle, each most recently active first. `scope` is set on a board of one session's tree (its `rows` are
+ * that tree's): `own`, that session while it is live, stays ahead of the rest and keeps its row. A row idle past LONG_IDLE_MS is named
+ * in `longIdle` instead.
  */
-function buildBoard(rows: SessionRow[], more: number, recent: RecentRow[], opts: { title?: string; at?: number; first?: string; fits: OnYouFits }): HomeBoard {
-  const own = rows.filter(r => r.sessionId === opts.first)
-  const rest = rows.filter(r => r.sessionId !== opts.first).sort(byRankThenActivity)
-  const { onYou, shown, listed } = onYouOf(rows, opts.fits)
+function buildBoard(rows: SessionRow[], more: number, recent: RecentRow[], opts: { title?: string; at?: number; scope?: { own?: string }; fits: OnYouFits }): HomeBoard {
+  const first = opts.scope?.own
+  const at = opts.at ?? Date.now()
+  const own = rows.filter(r => r.sessionId === first)
+  const rest = rows.filter(r => r.sessionId !== first).sort(byRankThenActivity)
+  const { onYou, shown, listed } = onYouOf(rows, opts.fits, at, opts.scope)
   return {
     title: opts.title ?? 'Active Sessions',
     sessions: [...own.map(r => boardSession(r, shown, listed, true)), ...rest.filter(r => !isLongIdle(r)).map(r => boardSession(r, shown, listed))],
@@ -202,7 +206,7 @@ function buildBoard(rows: SessionRow[], more: number, recent: RecentRow[], opts:
     longIdle: rest.filter(isLongIdle).map(r => ({ name: r.name, url: r.url })),
     onYou,
     recent: recent.map(r => ({ name: r.name, description: cutAtWord(r.desc, RECENT_DESCRIPTION_MAX), ...(r.duration ? { duration: r.duration } : {}), url: r.url })),
-    at: opts.at ?? Date.now(),
+    at,
   }
 }
 
@@ -220,7 +224,7 @@ function homeBoards(probe: Probe = sessionStatus): (channelId: string, all: bool
     }
     const own = registry.getByThread(channelId)
     const { rows: shown, more } = await rowsOf(liveSessions(s => scope.has(s.sessionId), own), rows, probe)
-    return buildBoard(shown, more, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has, channelId), { title: `${scope.rootName}'s board`, first: own, fits: homeFits() })
+    return buildBoard(shown, more, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has, channelId), { title: `${scope.rootName}'s board`, scope: { own }, fits: homeFits() })
   }
   return (channelId, all, rows) => {
     const scope = all ? null : homeScope(channelId)

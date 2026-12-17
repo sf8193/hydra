@@ -67,7 +67,7 @@ export const CASES: { name: string; sessions: ReturnType<typeof row>[]; recent: 
       progress: {
         inFlight: 'sweeping', next: 'n', needsYou: [], at: 1_786_502_000_000,
         overview: { at: 1_786_502_000_000, lead: 'ignored here', items: [
-          { key: 'BANK-1', move: 'approve the refund', holder: 'you', since: 1_786_400_000_000, links: [thread(7)] },
+          { key: 'BANK-1', move: 'approve the refund', holder: 'you', since: 1_786_450_000_000, links: [thread(7)] },
           { key: 'BANK-2', move: 'reconcile the ledger', holder: 'me' },
         ] },
       },

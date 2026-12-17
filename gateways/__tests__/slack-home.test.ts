@@ -15,7 +15,7 @@ describe('the Slack Home tab, drawn from the board, is the golden tab', () => {
   cacheSlackChannel('C0NAMED', 'ops-desk')
   for (const c of CASES) {
     test(c.name, () => {
-      const board = dashboardTest!.buildBoard(c.sessions.slice(0, TAB_ROWS) as never, Math.max(0, c.sessions.length - TAB_ROWS), c.recent, { title: c.opts?.title, first: c.opts?.first, at: NOW, fits: onYouFits })
+      const board = dashboardTest!.buildBoard(c.sessions.slice(0, TAB_ROWS) as never, Math.max(0, c.sessions.length - TAB_ROWS), c.recent, { title: c.opts?.title, scope: c.opts ? { own: c.opts.first } : undefined, at: NOW, fits: onYouFits })
       expect(JSON.stringify(slackHomeBlocks(board), null, 1)).toBe(JSON.stringify((golden as Record<string, unknown>)[c.name], null, 1))
     })
   }
@@ -92,7 +92,7 @@ describe('the limits Slack puts on the tab\'s own text', () => {
     const rows = Array.from({ length: 10 }, (_, i) => ({ ...row!, name: `session-${i}-${'n'.repeat(80)}`, sessionId: `s${i}`, now: NOW,
       progress: { inFlight: 'a', next: 'b', needsYou: [], at: NOW, overview: { at: NOW - i, items: [{ key: `CASE-${i}`, url: `https://linear.app/x/issue/CASE-${i}`, move: 'm'.repeat(i % 2 ? 60 : 200), holder: 'you' as const, seen: NOW - i * 1000, links: ['https://a.b/1', 'https://a.b/2'] }] } } }))
     const board = dashboardTest!.buildBoard(rows as never, 0, [], { at: NOW, fits: onYouFits })
-    const drawn = board.onYou.needs.length
+    const drawn = board.onYou!.needs.length
     expect(drawn).toBeLessThan(10)
     expect(drawn).toBeGreaterThan(0)
     const [top] = sections(slackHomeBlocks(board))
@@ -116,6 +116,22 @@ describe('the limits Slack puts on the tab\'s own text', () => {
     expect(lines.at(-1)).toMatch(/^_\+\d+ more_$/)
     expect(lines[1]).toContain('need 11')
     expect(lines[2]).toContain('need 10')
+  })
+
+  // Guards: a session's own board naming it on each line of its block; the heading counting fewer than the lines and folds below it; a need waiting for days heading the block of every session.
+  test('On you: a session\'s own lines do not name it; older needs are one closing line and counted in the heading', () => {
+    const day = 24 * 3_600_000
+    const asking = (id: string, at: number, text: string) => ({ ...row!, name: id, sessionId: id, openLines: true, now: NOW, progress: { inFlight: 'a', next: 'b', needsYou: [text], at } })
+    const rows = [asking('own', NOW - 1000, 'pick one'), asking('kid', NOW - 2000, 'sign it'), asking('stale', NOW - 3 * day, 'old one')]
+    const lines = (opts: object) => sections(slackHomeBlocks(dashboardTest!.buildBoard(rows as never, 0, [], { at: NOW, fits: onYouFits, ...opts })))[0]!.split('\n')
+    const scoped = lines({ scope: { own: 'own' } })
+    expect(scoped[0]).toBe('*🫵 3 on you*')
+    // Oldest first: the stale and the child's lines name their session, the board's own does not (and a scoped board folds nothing).
+    expect(scoped.filter(l => l.startsWith('• ')).map(l => l.startsWith('• *<'))).toEqual([true, true, false])
+    const all = lines({})
+    expect(all[0]).toBe('*🫵 3 on you*')
+    expect(all.at(-1)).toBe('_+1 older_')
+    expect(all.filter(l => l.startsWith('• '))).toHaveLength(2)
   })
 
   test('nothing waiting: the block says so', () => {

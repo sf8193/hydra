@@ -1,7 +1,7 @@
 // A reply's `progress.overview` (a lead and items, each held by you, me or someone else): parsed, bounded, kept, cleared, derived.
 import { expect, test } from 'bun:test'
 import { parseProgress, recordProgress } from '../../app/progress.js'
-import { boardOverview, coveredByOverview, cutGroups, linkLabel, onYouOf, overviewGroups, type ProgressOverview } from '../../shared/home-board.js'
+import { boardOverview, cutGroups, linesAreNeeds, linkLabel, OLD_NEED_MS, onYouOf as onYouAt, overviewGroups, type ProgressOverview } from '../../shared/home-board.js'
 import { homeStatus, needsOperator, openLines, openNeed } from '../../infra/home-status.js'
 import type { SessionInfo, SessionProgress } from '../../sessions/registry.js'
 
@@ -12,6 +12,8 @@ const OK = { lead: 'BANK-1 first', items: [item('BANK-1', 'you', { url: 'https:/
 const STORED: ProgressOverview = { at: 5, lead: 'BANK-1 first', items: [{ key: 'BANK-1', url: 'https://linear.app/x/issue/BANK-1', move: 'do BANK-1', seen: 5, holder: 'you', since: T0, links: ['https://discord.com/channels/1/2/3'] }] }
 const ovOf = (items: ProgressOverview['items']): ProgressOverview => ({ items, at: 5 })
 const prog = (overview: ProgressOverview): SessionProgress => ({ inFlight: '', next: '', needsYou: [], at: 0, overview })
+// The On you as of a time before anything is older than a day, its block never null (the tests of null and of age call onYouAt).
+const onYouOf = (rows: Parameters<typeof onYouAt>[0], fits: Parameters<typeof onYouAt>[1], scope?: Parameters<typeof onYouAt>[3]) => { const r = onYouAt(rows, fits, 1000, scope); return { ...r, onYou: r.onYou! } }
 const set = (r: ReturnType<typeof parseProgress>) => { if (r.kind !== 'set') throw new Error(`not set: ${JSON.stringify(r)}`); return r }
 
 // Guards: the overview not reaching the stored progress, or a time left as text.
@@ -166,12 +168,38 @@ test('a link is named short: PR number, issue number, Linear key, thread, else i
   expect(linkLabel('https://www.example.com/a/b')).toBe('example.com')
 })
 
-// Guards: key `A-1` taking a line about `A-10` (or `A-1-2`, or `XA-1`) for its own.
-test('a needs_you line is covered when it names an item\'s key as a whole token', () => {
-  const o: ProgressOverview = { at: 5, items: [{ key: 'A-1', move: 'x', seen: 5, holder: 'you' }, { key: 'a.b (c)', move: 'x', seen: 5, holder: 'you' }, { key: 'C', move: 'x', seen: 5, holder: 'you' }] }
-  for (const yes of ['A-1', 'sign a-1 today', 'A-1: sign', '(A-1)', 'see A-1, then A-10', 'ping a.b (c).', 'sign C today', 'C']) expect(coveredByOverview(yes, o)).toBe(true)
-  for (const no of ['A-10 needs a signature', 'A-1-2', 'XA-1', 'A-1x', 'A_1', 'a-1b', 'sign the vendor contract', 'Check C-2', 'ABC']) expect(coveredByOverview(no, o)).toBe(false)
-  expect(coveredByOverview('A-1', undefined)).toBe(false)
+// Guards: a session that sends an overview also drawing its older needs_you lines (one case twice, perhaps held by someone else), or a kept overview hiding the session's newer line from every surface.
+test('with an overview, a needs_you line counts only when sent after it', () => {
+  expect(linesAreNeeds({ at: 1 })).toBe(true)
+  expect(linesAreNeeds({ at: 5, overview: ovOf([]) })).toBe(false)
+  expect(linesAreNeeds({ at: 6, overview: ovOf([]) })).toBe(true)
+  const sent = set(parseProgress({ ...base, needs_you: ['CASE-83 needs a nod', 'approve the plan'], overview: { items: [item('CASE-83', { external: 'legal' }), item('K-2', 'you', { since: '2026-12-17T10:00:00Z' })] } } as any, 100)).progress
+  const r1 = onYouOf([{ ...rowOf('a', {}), progress: sent }], () => true)
+  expect(r1.onYou.needs.map(n => n.key ?? n.text)).toEqual(['K-2'])
+  expect(r1.shown.size).toBe(0)
+  // A later reply that leaves the overview out and asks something new: the line shows beside the kept items, and the status says Needs you.
+  const later = set(parseProgress({ ...base, needs_you: ['pick a vendor'] } as any, 900, sent)).progress
+  expect(later.overview!.at).toBe(100)
+  const info = { progress: later, lastOperatorMessageAt: 0, attentionAt: 0 }
+  const r2 = onYouOf([{ ...rowOf('a', {}), progress: later }], () => true)
+  expect(r2.onYou.needs.map(n => n.key ?? n.text)).toEqual(['pick a vendor', 'K-2'])   // oldest first
+  expect(needsOperator(info)).toBe(true)
+  // With the overview holding nothing for the operator, the newer line alone is what shows.
+  const nothing = set(parseProgress({ ...base, overview: { items: [item('K-9', 'me')] } } as any, 100)).progress
+  const later2 = set(parseProgress({ ...base, needs_you: ['pick a vendor'] } as any, 900, nothing)).progress
+  expect(openNeed({ progress: later2, lastOperatorMessageAt: 0 })).toBe(true)
+  expect(onYouOf([{ ...rowOf('a', {}), progress: later2 }], () => true).onYou.needs.map(n => n.text)).toEqual(['pick a vendor'])
+  expect(openNeed({ progress: nothing, lastOperatorMessageAt: 0 })).toBe(false)
+})
+
+// Guards: a needs_you sent in the same reply as an overview vanishing without a word (the overview speaks for the operator's needs, so the line is not shown).
+test('a needs_you beside an overview sent in the same reply is noted; one in a later reply, or an overview-less reply, is not', () => {
+  const same = set(parseProgress({ ...base, needs_you: ['pick one'], overview: OK } as any, 5))
+  expect(same.note).toBe('needs_you is not shown beside an overview sent in the same reply; put it in the overview as an item held by "you"')
+  const later = set(parseProgress({ ...base, needs_you: ['pick one'] } as any, 9, same.progress))
+  expect(later.note).toBeUndefined()
+  expect(set(parseProgress({ ...base, needs_you: ['pick one'] } as any, 9)).note).toBeUndefined()
+  expect(set(parseProgress({ ...base, overview: OK } as any, 9)).note).toBeUndefined()
 })
 
 // Guards: a reply that leaves the overview out making its items newer (an item with no `since` was dated by the reply's time).
@@ -239,14 +267,52 @@ test('links that are not a list get their own note', () => {
 
 const rowOf = (sessionId: string, progress: object, openLines = true) => ({ sessionId, name: sessionId, url: `u/${sessionId}`, openLines, progress: { needsYou: [] as string[], at: 50, ...progress } as any })
 
-// Guards: a line that names no key being lost beside an item, and two sessions asking the same thing becoming one need.
-test('On you: a line that names no key stays beside an item; equal lines from two sessions are two entries, each in its own row', () => {
-  const a = rowOf('a', { needsYou: ['approve the plan', 'K-1 needs a nod'], overview: { at: 40, items: [{ key: 'K-1', move: 'nod', holder: 'you', since: 10 }] } })
+// Guards: two sessions asking the same thing becoming one need.
+test('On you: equal lines from two sessions are two entries, each in its own row; a session with an overview adds none', () => {
+  const a = rowOf('a', { needsYou: ['approve the plan', 'K-1 needs a nod'], overview: { at: 60, items: [{ key: 'K-1', move: 'nod', holder: 'you', since: 10, seen: 10 }] } })
   const b = rowOf('b', { needsYou: ['approve the plan'] })
-  const { onYou, shown, listed } = onYouOf([a, b], () => true)
-  expect(onYou.needs.map(n => [n.session.name, n.key ?? n.text])).toEqual([['a', 'K-1'], ['a', 'approve the plan'], ['b', 'approve the plan']])
-  expect([...shown].sort()).toEqual(['a\nK-1 needs a nod', 'a\napprove the plan', 'b\napprove the plan'])
+  const c = rowOf('c', { needsYou: ['approve the plan'] })
+  const { onYou, shown, listed } = onYouOf([a, b, c], () => true)
+  expect(onYou.needs.map(n => [n.session?.name, n.key ?? n.text])).toEqual([['a', 'K-1'], ['b', 'approve the plan'], ['c', 'approve the plan']])
+  expect([...shown].sort()).toEqual(['b\napprove the plan', 'c\napprove the plan'])
   expect([...listed]).toEqual(['a\nK-1'])
+})
+
+// Guards: a board of one session's tree showing a block that only repeats its own row, or naming its own session on every line.
+test('On you on a scoped board: its own lines do not name it; with an overview of its own there is no block', () => {
+  const own = rowOf('own', { needsYou: ['pick one'] })
+  const kid = rowOf('kid', { needsYou: ['sign it'], at: 60 })
+  const scoped = onYouOf([own, kid], () => true, { own: 'own' })
+  expect(scoped.onYou.needs.map(n => [n.session?.name, n.text])).toEqual([[undefined, 'pick one'], ['kid', 'sign it']])
+  const ov = { at: 40, items: [{ key: 'K-1', move: 'nod', holder: 'you' as const, since: 10, seen: 10 }] }
+  expect(onYouAt([rowOf('own', { overview: ov }), kid], () => true, 1000, { own: 'own' })).toEqual({ onYou: null, shown: new Set(), listed: new Set() })
+  // A line it sent after its overview is not in that overview: the block is drawn, and has it.
+  const newer = onYouAt([rowOf('own', { overview: ov, needsYou: ['pick a vendor'], at: 90 })], () => true, 1000, { own: 'own' }).onYou
+  expect(newer?.needs.map(n => [n.session, n.key ?? n.text])).toEqual([[undefined, 'K-1'], [undefined, 'pick a vendor']])
+  // An all-sessions board, and a scoped board whose own session is not live (it has no row): the block is drawn.
+  expect(onYouAt([rowOf('own', { overview: ov })], () => true, 1000).onYou?.needs.map(n => n.key)).toEqual(['K-1'])
+  expect(onYouAt([kid], () => true, 1000, { own: undefined }).onYou?.needs.map(n => n.text)).toEqual(['sign it'])
+})
+
+// Guards: a need waiting for days taking the top of the block of every session, past the ones that need the operator now.
+test('On you: a need older than a day is counted as older, not listed, on an all-sessions board only; its row still draws it', () => {
+  const NOW = 10 * OLD_NEED_MS
+  const rows = [rowOf('old', { needsYou: ['stale'], at: NOW - OLD_NEED_MS - 1 }), rowOf('edge', { needsYou: ['a day'], at: NOW - OLD_NEED_MS }), rowOf('new', { needsYou: ['fresh'], at: NOW - 1000 })]
+  const all = onYouAt(rows, () => true, NOW)
+  expect(all.onYou!.needs.map(n => n.text)).toEqual(['a day', 'fresh'])
+  expect(all.onYou).toMatchObject({ more: 0, older: 1 })
+  expect([...all.shown].sort()).toEqual(['edge\na day', 'new\nfresh'])
+  expect(onYouAt(rows, () => true, NOW, { own: 'new' }).onYou).toMatchObject({ older: 0, more: 0 })
+  expect(onYouAt(rows, () => true, NOW, {}).onYou!.needs).toHaveLength(3)
+})
+
+// Guards: the status saying Needs you for a line the board no longer draws.
+test('a needs_you line older than the overview is not a need: the status follows the items', () => {
+  const info = { progress: { needsYou: ['pick one'], at: 30, overview: { at: 40, items: [{ key: 'K-1', move: 'wait', holder: 'me' as const, seen: 10 }] } }, lastOperatorMessageAt: 0, attentionAt: 0 }
+  expect(openLines(info)).toBe(true)
+  expect(openNeed(info)).toBe(false)
+  expect(needsOperator(info)).toBe(false)
+  expect(openNeed({ ...info, progress: { ...info.progress, overview: undefined } })).toBe(true)
 })
 
 // Guards: the view saying On you while the status says nothing is needed: the two are one rule, so an operator's reply moves neither for an item.

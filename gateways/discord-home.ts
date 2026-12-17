@@ -52,7 +52,7 @@ const linkText = (url: string): string => isDiscordThread(url) ? url : `[${esc(l
 function itemLines(i: OverviewItem, kind: OverviewGroup['kind'], compact: boolean): string[] {
   const key = i.url ? `[${esc(i.key)}](<${i.url}>)` : `**${esc(i.key)}**`
   const parts = [key, ...(kind === 'others' && typeof i.holder === 'object' ? [`**${esc(i.holder.external)}**`] : []), oneLine(i.move),
-    ...(i.since ? [`${kind === 'you' ? 'waiting ' : ''}${when(i.since)}`] : [])]
+    ...(i.since ? [when(i.since)] : [])]
   return [`- ${parts.join(' · ')}`, ...(!compact && i.links?.length ? [`-# ${i.links.map(linkText).join(' · ')}`] : [])]
 }
 
@@ -123,16 +123,18 @@ function longIdleRow(sessions: HomeBoard['longIdle']): string {
   return names.join(' · ')
 }
 
-const onYouLine = (n: BoardNeed): string => `- **${link(n.session.url, n.session.name)}** · ${n.key ? `${n.url ? `[${esc(n.key)}](<${n.url}>)` : esc(n.key)} · ${oneLine(n.text)}` : oneLine(n.text)} · ${when(n.since)}`
-const onYouText = (needs: BoardNeed[], more: number): string => [...needs.map(onYouLine), ...(more ? [`_+${more} more_`] : [])].join('\n')
+const onYouLine = (n: BoardNeed): string => `- ${n.session ? `**${link(n.session.url, n.session.name)}** · ` : ''}${n.key ? `${n.url ? `[${esc(n.key)}](<${n.url}>)` : esc(n.key)} · ${oneLine(n.text)}` : oneLine(n.text)} · ${when(n.since)}`
+const onYouText = (needs: BoardNeed[], more: number, older: number): string =>
+  [...needs.map(onYouLine), ...(more ? [`_+${more} more_`] : []), ...(older ? [`_+${older} older_`] : [])].join('\n')
 
-/** Whether one row has room for the board-wide On you with these `needs` listed and `more` counted past them. */
-export const onYouFits: OnYouFits = (needs, more) => onYouText(needs, more).length <= ROW_MAX
+/** Whether one row has room for the On you with these `needs` listed, `more` counted past them and `older` folded. */
+export const onYouFits: OnYouFits = (needs, more, older) => onYouText(needs, more, older).length <= ROW_MAX
 
-/** The board-wide On you as one group: its title says how many, and under it one line per thing waiting, oldest first, then the count of the rest. */
-function onYouGroup(o: BoardOnYou): Group {
-  const total = o.needs.length + o.more
-  return { title: `🫵 ${total ? `${total} on you` : 'nothing on you'}`, rows: total ? [onYouText(o.needs, o.more)] : [] }
+/** The On you as one group (none when the board's own row draws it): its title says how many, and under it one line per thing waiting, oldest first, then the counts of the rest. */
+function onYouGroup(o: BoardOnYou | null): Group {
+  if (!o) return { title: '', rows: [] }
+  const total = o.needs.length + o.more + o.older
+  return { title: `🫵 ${total ? `${total} on you` : 'nothing on you'}`, rows: total ? [onYouText(o.needs, o.more, o.older)] : [] }
 }
 
 /** The board as titled groups of rows (its sessions, those idle over a day, then the finished ones), and the line that closes it. */
