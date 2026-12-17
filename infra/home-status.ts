@@ -129,6 +129,8 @@ export function parseHomeStatusClick(actionId: string, value: string | undefined
   return { sessionId: actionId.slice(HOME_STATUS_ACTION_PREFIX.length), shown: value }
 }
 
+/** A status as a row names it: the label alone, with no glyph (the Home button carries the glyph). */
+export const homeStatusName = (status: HomeStatus): string => BUTTONS[status].label
 /** A status as its button reads: glyph, then label. */
 export const homeStatusLabel = (status: HomeStatus): string => `${BUTTONS[status].glyph}${EN_SPACE}${BUTTONS[status].label}`
 export const homeStatusTone = (status: HomeStatus): 'primary' | 'danger' | undefined => (BUTTONS[status] as { tone?: 'primary' | 'danger' }).tone

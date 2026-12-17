@@ -18,7 +18,7 @@ import type { BlockingState } from '../engines/engine-adapter.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { daemonPastOrphanGrace, occupied } from '../sessions/occupancy.js'
 import { timed } from '../shared/loop-watch.js'
-import { ago, progressAge, progressFields } from './progress.js'
+import { ago, progressFields } from './progress.js'
 import { cutAtWord } from '../shared/text.js'
 import { homeScope } from './home-scope.js'
 const DEBOUNCE_MS = 2000
@@ -121,10 +121,15 @@ type RecentRow = {
   url: string
 }
 
-function getRecentCompleted(limit: number = MAX_RECENT_BLOCKS, include: (sessionId: string) => boolean = () => true): RecentRow[] {
+/**
+ * The most recently finished threads, each with what its session said it did (its description). A thread whose session never described
+ * itself (a placeholder opened to make a thread, a session that did nothing worth saying) has no outcome and is not listed; the prompt a
+ * session was spawned with is what it was asked, never what was done, so it is not a stand-in. `except`: the thread of the board's own session.
+ */
+function getRecentCompleted(limit: number = MAX_RECENT_BLOCKS, include: (sessionId: string) => boolean = () => true, except?: string): RecentRow[] {
   const now = Date.now()
   const threads = [...threadRegistry.values()]
-    .filter(t => t.sessionHistory.some(h => h.endedAt != null) && include(t.sessionHistory.at(-1)!.sessionId))
+    .filter(t => t.description && t.threadId !== except && t.sessionHistory.at(-1)?.endedAt != null && include(t.sessionHistory.at(-1)!.sessionId))
     .sort((a, b) => b.lastActive - a.lastActive)
     .slice(0, limit)
 
@@ -135,7 +140,7 @@ function getRecentCompleted(limit: number = MAX_RECENT_BLOCKS, include: (session
       : last?.endedAt ? formatDuration(now - t.createdAt) : undefined
     return {
       name: last?.tmuxName ?? t.topic?.split('\n')[0].slice(0, 20) ?? '?',
-      desc: t.description || t.topic || '',
+      desc: t.description!,
       ...(duration ? { duration } : {}),
       url: t.threadUrl ?? '',
     }
@@ -146,6 +151,8 @@ const PROGRESS_LINE_MAX = 140   // characters of a field
 const DESCRIPTION_MAX = 80
 const RECENT_DESCRIPTION_MAX = 60
 const CI_WATCHES_MAX = 10
+/** A row flags its progress as stale when the session is working and has been active this long after it last said it (a resume or a message to a finished session moves `lastActive` without work, so only a working one is asked). */
+const PROGRESS_STALE_MS = 30 * 60_000
 
 /** `own`: the board is of this session (its own thread's), so its overview is drawn in full; in a list of sessions it is compact. */
 function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: ReadonlySet<string>, own = false): BoardSession {
@@ -165,7 +172,7 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
         fields: progressFields(p).filter(f => f.label !== 'Needs you' || (r.openLines && !shown.has(`${r.sessionId}\n${f.text}`))).map(f => ({ label: f.label, text: cutAtWord(f.text, PROGRESS_LINE_MAX) })),
         prs: [...r.watches.map(w => w.prUrl), ...r.artifacts],
         ci: r.watches.slice(0, CI_WATCHES_MAX).map(w => ({ url: w.prUrl, number: w.prNumber, check: w.lastCheckStatus })),
-        age: progressAge(p, r.now),
+        ...(r.status === 'working' && r.lastActive - p.at > PROGRESS_STALE_MS ? { stale: ago(p.at, r.now) } : {}),
         ...(p.overview ? { overview: boardOverview(p.overview, !own, i => listed.has(`${r.sessionId}\n${i.key}`)) } : {}),
       },
     } : {}),
@@ -213,7 +220,7 @@ function homeBoards(probe: Probe = sessionStatus): (channelId: string, all: bool
     }
     const own = registry.getByThread(channelId)
     const { rows: shown, more } = await rowsOf(liveSessions(s => scope.has(s.sessionId), own), rows, probe)
-    return buildBoard(shown, more, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has), { title: `${scope.rootName}'s board`, first: own, fits: homeFits() })
+    return buildBoard(shown, more, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has, channelId), { title: `${scope.rootName}'s board`, first: own, fits: homeFits() })
   }
   return (channelId, all, rows) => {
     const scope = all ? null : homeScope(channelId)

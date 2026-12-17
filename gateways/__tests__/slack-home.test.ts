@@ -70,6 +70,14 @@ describe('the limits Slack puts on the tab\'s own text', () => {
     expect(rowSection).toMatch(/^\S+ \*<[^<>|]+\|n{100}>\* — .* · _[^_]+_$/)
   })
 
+  // Guards: a header counting sessions the tab has no row for (the idle line and "more not shown" say their own counts).
+  test('the header counts the rows drawn, not the sessions the board counted without one', () => {
+    const live = Array.from({ length: 3 }, (_, i) => ({ ...row!, name: `l${i}`, sessionId: `l${i}` }))
+    const idle = Array.from({ length: 2 }, (_, i) => ({ ...row!, name: `i${i}`, sessionId: `i${i}`, status: 'idle', lastActive: NOW - 3 * 86_400_000, now: NOW }))
+    const blocks = slackHomeBlocks(dashboardTest!.buildBoard([...live, ...idle] as never, 4, [], { at: NOW, fits: onYouFits }))
+    expect(blocks.find(b => b.type === 'header')).toMatchObject({ text: { text: 'Active Sessions (3)' } })
+  })
+
   // Guards: the tab past Slack's 100 blocks once the board-wide On you, the idle line and the count line are in it.
   test('the fullest tab (25 rows, idle line, more line, 5 recent) stays at 91 blocks', () => {
     const rows = Array.from({ length: 25 }, (_, i) => ({ ...row!, name: `s${i}`, sessionId: `s${i}`, progress: { inFlight: 'a', next: 'b', needsYou: [], at: NOW } }))
@@ -114,4 +122,12 @@ describe('the limits Slack puts on the tab\'s own text', () => {
     const [top] = sections(slackHomeBlocks(dashboardTest!.buildBoard([row] as never, 0, [], { at: NOW, fits: onYouFits })))
     expect(top).toBe('*🫵 nothing on you*')
   })
+})
+
+// Guards: "Active Sessions (0)" drawn over nothing when every live session is idle over a day and the idle line follows.
+test('a board with no row to draw has no sessions header', () => {
+  const idle = { ...CASES.find(c => c.sessions.length)!.sessions[0]!, status: 'idle', lastActive: 0, now: 3 * 86_400_000, progress: undefined, openLines: false }
+  const blocks = slackHomeBlocks(dashboardTest!.buildBoard([idle] as never, 0, [], { at: 3 * 86_400_000, fits: onYouFits }))
+  expect(blocks.filter(b => b.type === 'header')).toEqual([])
+  expect(JSON.stringify(blocks)).toContain('Idle over a day')
 })

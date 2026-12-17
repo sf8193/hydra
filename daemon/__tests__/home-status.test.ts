@@ -242,22 +242,22 @@ describe('Home tab link consolidation', () => {
     })
     const context = slack([row]).find(b => b.type === 'context') as { elements: { text: string }[] }
     const lines = context.elements[0]!.text.split('\n')
-    expect(lines[0]).toStartWith(`• ▶️ *In flight:* fixing &lt;b&gt; now in <${pr}|#12> yyy`)
-    expect(lines[0]).toEndWith('y…')
-    expect(lines[0]!.length).toBe('• ▶️ *In flight:* '.length + 140 - 'fixing <b> *now* in #12 '.length + `fixing &lt;b&gt; now in <${pr}|#12> `.length)
-    expect(lines.slice(1)).toEqual(['• ⏭️ *Next:* merge', `✗ <${pr}|#12>`, '_updated 2m ago_'])
+    expect(lines[0]).toStartWith(`Now: fixing &lt;b&gt; now in <${pr}|#12> yyy`)
+    expect(lines[0]).toEndWith('y… · Next: merge')
+    expect(lines[0]!.length).toBe('Now: '.length + 140 - 'fixing <b> *now* in #12 '.length + `fixing &lt;b&gt; now in <${pr}|#12> `.length + ' · Next: merge'.length)
+    expect(lines.slice(1)).toEqual([`✗ <${pr}|#12>`])
   })
 
   // Guards: escaping and PR links growing full progress past Slack's 3000 characters for one context element, which fails the whole publish.
-  test('progress whose every field is full of escapes and owned PR numbers still fits one context element, its age line last', () => {
+  test('progress whose every field is full of escapes and owned PR numbers still fits one context element, the stale flag last', () => {
     const watches = Array.from({ length: 20 }, (_, i) => ({ prUrl: `https://github.com/o/r/pull/${i + 1}`, prNumber: i + 1, lastCheckStatus: 'success' }))
     const field = '&#1 '.repeat(35)
-    const row = makeRow({ progress: { inFlight: field, next: field, needsYou: Array(5).fill(field), at: 0 }, now: 0, watches: watches as any })
+    const row = makeRow({ status: 'working', progress: { inFlight: field, next: field, needsYou: Array(5).fill(field), at: 0 }, now: 3 * 3_600_000, lastActive: 3 * 3_600_000, watches: watches as any })
     const context = slack([row]).find(b => b.type === 'context') as { elements: { text: string }[] }
     const text = context.elements[0]!.text
     expect(text.length).toBeLessThanOrEqual(3000)
-    expect(text).toStartWith('• ▶️ *In flight:* &amp;<https://github.com/o/r/pull/1|#1>')
-    expect(text).toEndWith('\n_updated just now_')
+    expect(text).toStartWith('Now: &amp;<https://github.com/o/r/pull/1|#1>')
+    expect(text).toEndWith('\n_⚠ progress last updated 3h ago_')
   })
 
   test('login_required with an OAuth URL overrides only the button URL', () => {

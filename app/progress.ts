@@ -103,5 +103,3 @@ export const progressFields = (p: SessionProgress): { label: 'In flight' | 'Next
 
 /** How long ago `at` was, to the minute: "just now", "5m ago", "2d 3h ago". */
 export const ago = (at: number, now: number): string => now - at < 60_000 ? 'just now' : `${formatDuration(now - at)} ago`
-
-export const progressAge = (p: SessionProgress, now: number): string => ago(p.at, now)

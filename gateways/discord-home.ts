@@ -15,8 +15,8 @@ import {
   type MessageMentionOptions,
 } from 'discord.js'
 import type { HomeRequest } from './gateway.js'
-import { ciMark, cutGroups, isDiscordThread, linkLabel, LONG_IDLE_TITLE, prMentions, PROGRESS_ICON, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type OverviewItem } from '../shared/home-board.js'
-import { homeStatusLabel } from '../infra/home-status.js'
+import { ciMark, cutGroups, isDiscordThread, linkLabel, LONG_IDLE_TITLE, prMentions, fieldLines, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type OverviewItem } from '../shared/home-board.js'
+import { homeStatusName } from '../infra/home-status.js'
 
 export const HOME_COMMAND: ChatInputApplicationCommandData = {
   name: 'home',
@@ -75,14 +75,14 @@ function overviewLines(o: BoardOverview, groups: OverviewGroup[], hidden: number
 
 function rowText(s: BoardSession): string {
   const parent = s.parent ? ` ← ${link(s.parent.url, s.parent.name)}` : ''
-  const lines = [`${s.emoji} **${link(s.url, s.name)}**${parent} — ${oneLine(s.description)} · _${s.age}_ · \`${homeStatusLabel(s.status.state)}\``]
+  const lines = [`${s.emoji} **${link(s.url, s.name)}**${parent} — ${oneLine(s.description)} · _${s.age}_ · ${homeStatusName(s.status.state)}`]
   const p = s.progress
   if (p) {
     const linked = (text: string) => prMentions(text, p.prs).map(r => r.url ? link(r.url, r.text) : esc(r.text)).join('')
-    const rest = p.fields.map(f => `• ${PROGRESS_ICON[f.label]} **${f.label}:** ${linked(f.text)}`)
+    const rest = fieldLines(p.fields, linked)
     const ci = p.ci.map(c => `${ciMark(c.check)} ${link(c.url, `#${c.number}`)}`.trim()).join(' · ')
     if (ci) rest.push(ci)
-    rest.push(`_updated ${p.age}_`)
+    if (p.stale) rest.push(`_⚠ progress last updated ${p.stale}_`)
     // The overview comes first and takes what the rest of the row leaves, its items cut from the end.
     if (p.overview) {
       const room = ROW_MAX - [...lines, ...rest].join('\n').length - 1
@@ -96,10 +96,10 @@ function rowText(s: BoardSession): string {
   } else {
     lines.push(...s.links.map(l => {
       switch (l.kind) {
-        case 'watch': return `• ${link(l.url, l.label)} ${ciMark(l.check)}`.trimEnd()
-        case 'artifact': return `• 📎 ${link(l.url, l.label)}`
-        case 'context': return `• 🔗 ${link(l.url, l.label)}`
-        case 'channel': return `• 🔗 #${esc(l.name)}`
+        case 'watch': return `${link(l.url, l.label)} ${ciMark(l.check)}`.trimEnd()
+        case 'artifact': return `📎 ${link(l.url, l.label)}`
+        case 'context': return `🔗 ${link(l.url, l.label)}`
+        case 'channel': return `🔗 #${esc(l.name)}`
       }
     }))
   }
@@ -138,7 +138,9 @@ function onYouGroup(o: BoardOnYou): Group {
 /** The board as titled groups of rows (its sessions, those idle over a day, then the finished ones), and the line that closes it. */
 function groupsOf(board: HomeBoard): { groups: Group[]; footer: string } {
   const count = board.sessions.length + board.more + board.longIdle.length
-  const groups: Group[] = [onYouGroup(board.onYou), { title: `${board.title} (${count})`.slice(0, EMBED_LIMITS.title), rows: count ? board.sessions.map(rowText) : ['_No sessions running._'] }]
+  // The heading is left out when there is nothing under it; once drawn, discordHomePages counts the rows that fit under it.
+  const heading = board.sessions.length || board.more ? board.title.slice(0, EMBED_LIMITS.title) : ''
+  const groups: Group[] = [onYouGroup(board.onYou), { title: heading, rows: count ? board.sessions.map(rowText) : ['_No sessions running._'] }]
   if (board.longIdle.length) groups.push({ title: `${LONG_IDLE_TITLE} (${board.longIdle.length})`, rows: [longIdleRow(board.longIdle)], each: board.longIdle.length })
   if (board.recent.length) {
     groups.push({
@@ -200,6 +202,7 @@ export function discordHomePages(board: HomeBoard, maxPages = MAX_PAGES): APIEmb
   let full = false
   groups.forEach((g, gi) => {
     const rows = g.rows.map(clipRow)
+    if (!g.title && !rows.length) return
     let e = full ? null : open(g.title, gi, rows[0] ?? '')
     const each = g.each ?? 1
     if (!e) { full = true; hidden[gi] += rows.length * each; return }
@@ -221,9 +224,12 @@ export function discordHomePages(board: HomeBoard, maxPages = MAX_PAGES): APIEmb
     if (!last.rows.length && !last.title && page().length > 1) page().pop()
   }
   const lastEmbed = page().at(-1)!
+  // The sessions heading counts the rows drawn under it: those left off the pages are in the line that counts what did not fit.
+  const drawn = pages.flat().filter(e => e.group === 1).reduce((n, e) => n + e.rows.length, 0)
   return pages.map(p => p.map(e => {
     const description = descOf(e, e === lastEmbed ? extras() : [])
-    return { color: COLOR, ...(e.title ? { title: e.title } : {}), ...(description ? { description } : {}) }
+    const title = e.group === 1 && e.title ? `${e.title}${drawn ? ` (${drawn})` : ''}` : e.title
+    return { color: COLOR, ...(title ? { title } : {}), ...(description ? { description } : {}) }
   }))
 }
 
