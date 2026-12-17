@@ -28,7 +28,8 @@ sequenceDiagram
         else anywhere else, or all
             Note over dash: every session
         end
-        Note over dash: a status read for the first 40 rows,<br/>the rest counted
+        Note over dash: a status read for the first 40 rows (needs you first),<br/>the rest counted
+        Note over dash: buildBoard: needs you and dialogs, then working, then idle,<br/>each by last activity, and idle over a day named on one line
         dash-->>cmd: HomeBoard (plain text)
         cmd->>home: answer
         Note over home: discordHomePages: the text escaped, embeds within<br/>Discord's limits, rows whole, what does not fit counted by group

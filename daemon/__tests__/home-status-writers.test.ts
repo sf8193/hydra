@@ -27,8 +27,8 @@ afterEach(() => {
   for (const s of spies) s.mockRestore()
 })
 
-describe('your-turn writers', () => {
-  test('a reply into the session’s own thread makes it your turn', async () => {
+describe('latest-reply writers', () => {
+  test('a reply into the session’s own thread is its latest reply', async () => {
     const res = await executeTool('reply', { chat_id: 'hsw-thread', text: 'done' }, SID)
     expect(res.isError).toBeUndefined()
     expect(registry.get(SID)!.lastReplyAt).toBeGreaterThan(0)

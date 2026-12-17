@@ -11,6 +11,7 @@
 
 import { parseArchiveUrl } from '../shared/slack-conversation.js'
 import type { BoardLink } from '../shared/home-board.js'
+import { cutAtWord } from '../shared/text.js'
 
 export const MAX_ARTIFACTS = 10
 
@@ -72,10 +73,24 @@ export function sanitizeArtifacts(list: string[]): string[] {
   return [...new Set(out)]
 }
 
-/** Normalized identity for a GitHub PR URL (owner/repo#N), for cross-source dedup. */
-function prIdentity(url: string): string | null {
-  const m = url.match(/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)/)
-  return m ? `pr:${m[1]}/${m[2]}#${m[3]}` : null
+/** What a link points at, where two URLs can name the same thing: a PR (owner/repo#N), a Linear issue (its key), a Slack thread (channel and root). */
+function linkIdentity(url: string): string | null {
+  const pr = url.match(/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)/)
+  if (pr) return `pr:${pr[1]}/${pr[2]}#${pr[3]}`
+  const issue = linearIssue(url)
+  if (issue) return `linear:${issue.workspace}/${issue.key}`
+  const archive = parseArchiveUrl(url, true)
+  return archive ? `slack:${archive.channel}:${archive.threadTs ?? archive.ts}` : null
+}
+
+const LINEAR_TITLE_MAX = 48
+
+/** A Linear issue link's workspace, key (`ENG-123`) and the words of its URL's slug, which Linear makes from the issue's title. */
+function linearIssue(url: string): { workspace: string; key: string; slugWords?: string } | null {
+  const m = url.match(/^https?:\/\/linear\.app\/([^/\s]+)\/issue\/([A-Za-z][A-Za-z0-9]*-\d+)(?:\/([a-z0-9-]+))?/)
+  if (!m) return null
+  const words = m[3]?.split('-').filter(Boolean).join(' ')
+  return { workspace: m[1]!.toLowerCase(), key: m[2]!.toUpperCase(), ...(words ? { slugWords: words } : {}) }
 }
 
 /**
@@ -108,7 +123,7 @@ export function artifactLink(link: string): BoardLink {
 
 const hostOf = (link: string): string => { try { return new URL(link).hostname.replace(/^www\./, '') } catch { return 'link' } }
 
-/** One context (inbound-reference) URL as a board link: a Slack channel by name, a Slack thread by its first message, else by its service. */
+/** One context (inbound-reference) URL as a board link: a Slack channel by name, a Slack thread by its first message or its channel, a Linear issue by its key and title words, else by its service. */
 export function contextLink(link: string): BoardLink {
   // Slack channel mention: slack:channel:C0ABC123:channel-name
   const channelMatch = link.match(/^slack:channel:([A-Z0-9]+):(.+)$/)
@@ -119,8 +134,10 @@ export function contextLink(link: string): BoardLink {
     const summary = slackThreadSummaries.get(link)
     if (summary) return { kind: 'context', url: link, label: summary }
     const channelName = slackChannelNames.get(archive.channel)
-    return { kind: 'context', url: link, label: channelName ? `thread in #${channelName}` : 'Slack thread' }
+    return { kind: 'context', url: link, label: channelName ? `Slack thread in #${channelName}` : 'Slack thread' }
   }
+  const issue = linearIssue(link)
+  if (issue) return { kind: 'context', url: link, label: issue.slugWords ? `${issue.key} ${cutAtWord(issue.slugWords, LINEAR_TITLE_MAX)}` : issue.key }
   let label: string
   if (parseArchiveUrl(link)) label = 'Slack thread'
   else if (/linear\.app/.test(link)) label = 'Linear'
@@ -150,13 +167,13 @@ export function boardLinks(input: {
   const links: BoardLink[] = []
   const seen = new Set<string>()
 
-  // Mark a URL (and its PR identity, if any) as seen. Returns false if it was
+  // Mark a URL (and what it points at, where known) as seen. Returns false if either was
   // already seen — caller skips it.
   const claim = (url: string): boolean => {
-    const pr = prIdentity(url)
-    if (seen.has(url) || (pr && seen.has(pr))) return false
+    const id = linkIdentity(url)
+    if (seen.has(url) || (id && seen.has(id))) return false
     seen.add(url)
-    if (pr) seen.add(pr)
+    if (id) seen.add(id)
     return true
   }
 

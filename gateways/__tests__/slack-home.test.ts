@@ -1,19 +1,21 @@
 import { describe, expect, test } from 'bun:test'
 import { slackHomeBlocks } from '../slack-home.js'
-import { cachePrTitle, cacheSlackThread } from '../../infra/artifacts.js'
+import { cachePrTitle, cacheSlackChannel, cacheSlackThread } from '../../infra/artifacts.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { CASES, NOW } from './fixtures/home-board-cases.js'
 import golden from './fixtures/slack-home.golden.json'
 
 const TAB_ROWS = 25
 
-// Guards: the board model changing what the Slack Home tab shows. slack-home.golden.json is what the dashboard wrote for each case at
-// 8221e9ef, the commit before the model, when it wrote Block Kit itself; every case but "a scoped board" (which main cannot build) is
-// also main's output. Drawn from the model, every case is the same, byte for byte.
-describe('the Slack Home tab, drawn from the board, is what the dashboard wrote before', () => {
+// Guards: an unmeant change to what the Slack Home tab shows. slack-home.golden.json is the tab for each case, byte for byte. It was
+// first what the dashboard wrote at 8221e9ef, before the board model; it changed on purpose once since, when each status came to mean
+// something (Needs you, Working, Idle in that order, ages since last activity, a day's idle folded to one line, Linear and Slack links
+// by key and channel, Recent rows cut at a word with no model or unknown duration). Change it only as deliberately.
+describe('the Slack Home tab, drawn from the board, is the golden tab', () => {
+  cacheSlackChannel('C0NAMED', 'ops-desk')
   for (const c of CASES) {
     test(c.name, () => {
-      const board = dashboardTest!.buildBoard(c.sessions.slice(0, TAB_ROWS) as never, Math.max(0, c.sessions.length - TAB_ROWS), c.recent, c.opts?.title, NOW)
+      const board = dashboardTest!.buildBoard(c.sessions.slice(0, TAB_ROWS) as never, Math.max(0, c.sessions.length - TAB_ROWS), c.recent, { title: c.opts?.title, at: NOW })
       expect(JSON.stringify(slackHomeBlocks(board), null, 1)).toBe(JSON.stringify((golden as Record<string, unknown>)[c.name], null, 1))
     })
   }
@@ -31,7 +33,7 @@ test('every label is escaped: a PR title, an artifact label, a thread summary, a
     watches: [{ prUrl: 'https://github.com/o/r/pull/7', prNumber: 7, title: 'Fix <b> & `code` | pipe > end', lastCheckStatus: 'success' }],
     artifacts: ['https://github.com/o/r/pull/8'],
     contextLinks: [thread, 'slack:channel:C0HOST:a<b>&c'],
-  }] as never, 0, [], undefined, NOW)
+  }] as never, 0, [], { at: NOW })
   const context = slackHomeBlocks(board).find(b => b.type === 'context') as { elements: { text: string }[] }
   expect(context.elements[0]!.text.split('\n')).toEqual([
     '• <https://github.com/o/r/pull/7|Fix &lt;b&gt; &amp; code | pipe &gt; end> ✓',
@@ -39,4 +41,16 @@ test('every label is escaped: a PR title, an artifact label, a thread summary, a
     `• 🔗 <${thread}|lunch &lt;today&gt; &amp; later>`,
     '• 🔗 <#C0HOST|a&lt;b&gt;&amp;c>',
   ])
+})
+
+// Guards: a long idle line past Slack's 3000 characters for one context element, which makes Slack refuse the whole tab.
+test('so many idle names that one context element cannot hold them: the rest are counted, and it stays inside the limit', () => {
+  const [row] = CASES.find(c => c.name === 'one plain row')!.sessions
+  const quiet = Array.from({ length: 60 }, (_, i) => ({ ...row!, name: `quiet${i}`, sessionId: `q${i}`, status: 'idle', lastActive: -3 * 86_400_000,
+    url: `https://acme.slack.com/archives/C0LONGCHANNEL/p17865030000${String(i).padStart(5, '0')}?thread_ts=1786502966.648539&cid=C0LONGCHANNEL` }))
+  const blocks = slackHomeBlocks(dashboardTest!.buildBoard(quiet as never, 0, [], { at: NOW }))
+  const line = blocks.flatMap(b => b.type === 'context' ? b.elements.map(e => e.text) : []).find(t => t.startsWith('_Idle over a day (60):_'))!
+  expect(line.length).toBeLessThanOrEqual(3000)
+  expect(line).toMatch(/, \+\d+ more$/)
+  expect(line).toContain('|quiet0>')
 })

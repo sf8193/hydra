@@ -688,7 +688,7 @@ describe('warmContextLink: the channel is asked of Slack once, and nothing it me
     try {
       const url = 'https://acme.slack.com/archives/C0BRUNCH/p1793732224093059'
       expect(await warmContextLink(url)).toBe(1)
-      expect(slackContextLine(url)).toBe(`• 🔗 <${url}|thread in #brunch>`)
+      expect(slackContextLine(url)).toBe(`• 🔗 <${url}|Slack thread in #brunch>`)
       expect(await warmContextLink('https://acme.slack.com/archives/C0BRUNCH/p1793732225000001')).toBe(0)
       expect(channel).toHaveBeenCalledTimes(1)
     } finally { channel.mockRestore(); messages.mockRestore() }

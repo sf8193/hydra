@@ -68,14 +68,14 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name>* — consolidate home links 0 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name>* — consolidate home links 0 · _5m ago_"
    },
    "accessory": {
     "type": "button",
     "action_id": "home:status:s0",
     "text": {
      "type": "plain_text",
-     "text": "● Your turn",
+     "text": "● Needs you",
      "emoji": true
     },
     "style": "primary",
@@ -136,14 +136,14 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name>* ← <https://acme.slack.com/archives/D1/p178650300000109?thread_ts=1786502966.648539&cid=D1|lead> — consolidate home links 0 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name>* ← <https://acme.slack.com/archives/D1/p178650300000109?thread_ts=1786502966.648539&cid=D1|lead> — consolidate home links 0 · _5m ago_"
    },
    "accessory": {
     "type": "button",
     "action_id": "home:status:s0",
     "text": {
      "type": "plain_text",
-     "text": "● Your turn",
+     "text": "● Needs you",
      "emoji": true
     },
     "style": "primary",
@@ -157,46 +157,7 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000101?thread_ts=1786502966.648539&cid=D1|s1name>* ← gone — fix &lt;b&gt; &amp; bold strike code · _5m_"
-   },
-   "accessory": {
-    "type": "button",
-    "action_id": "home:status:s1",
-    "text": {
-     "type": "plain_text",
-     "text": "◑ Working",
-     "emoji": true
-    },
-    "url": "https://acme.slack.com/archives/D1/p178650300000101?thread_ts=1786502966.648539&cid=D1"
-   }
-  },
-  {
-   "type": "divider"
-  },
-  {
-   "type": "section",
-   "text": {
-    "type": "mrkdwn",
-    "text": "🦬 *s2name* — consolidate home links 2 · _5m_"
-   },
-   "accessory": {
-    "type": "button",
-    "action_id": "home:status:s2",
-    "text": {
-     "type": "plain_text",
-     "text": "○ Parked",
-     "emoji": true
-    }
-   }
-  },
-  {
-   "type": "divider"
-  },
-  {
-   "type": "section",
-   "text": {
-    "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000103?thread_ts=1786502966.648539&cid=D1|s3name>* — consolidate home links 3 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000103?thread_ts=1786502966.648539&cid=D1|s3name>* — consolidate home links 3 · _8m ago_"
    },
    "accessory": {
     "type": "button",
@@ -217,7 +178,7 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000104?thread_ts=1786502966.648539&cid=D1|s4name>* — consolidate home links 4 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000104?thread_ts=1786502966.648539&cid=D1|s4name>* — consolidate home links 4 · _9m ago_"
    },
    "accessory": {
     "type": "button",
@@ -256,7 +217,7 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000105?thread_ts=1786502966.648539&cid=D1|s5name>* — consolidate home links 5 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000105?thread_ts=1786502966.648539&cid=D1|s5name>* — consolidate home links 5 · _10m ago_"
    },
    "accessory": {
     "type": "button",
@@ -274,6 +235,45 @@
    "type": "divider"
   },
   {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000101?thread_ts=1786502966.648539&cid=D1|s1name>* ← gone — fix &lt;b&gt; &amp; bold strike code · _6m ago_"
+   },
+   "accessory": {
+    "type": "button",
+    "action_id": "home:status:s1",
+    "text": {
+     "type": "plain_text",
+     "text": "◑ Working",
+     "emoji": true
+    },
+    "url": "https://acme.slack.com/archives/D1/p178650300000101?thread_ts=1786502966.648539&cid=D1"
+   }
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "🦬 *s2name* — consolidate home links 2 · _7m ago_"
+   },
+   "accessory": {
+    "type": "button",
+    "action_id": "home:status:s2",
+    "text": {
+     "type": "plain_text",
+     "text": "○ Idle",
+     "emoji": true
+    }
+   }
+  },
+  {
+   "type": "divider"
+  },
+  {
    "type": "header",
    "text": {
     "type": "plain_text",
@@ -284,7 +284,7 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "<https://acme.slack.com/archives/D1/p178650300000150?thread_ts=1786502966.648539&cid=D1|old0> — a finished review &amp; &lt;more&gt; · _41m_ · `opus-5-5`"
+    "text": "<https://acme.slack.com/archives/D1/p178650300000150?thread_ts=1786502966.648539&cid=D1|old0> — a finished review &amp; &lt;more&gt; · _41m_"
    }
   },
   {
@@ -298,7 +298,7 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "<https://acme.slack.com/archives/D1/p178650300000152?thread_ts=1786502966.648539&cid=D1|ab&lt;c&gt;> — a finished review &amp; &lt;more&gt; · _41m_ · `opus-5-5`"
+    "text": "<https://acme.slack.com/archives/D1/p178650300000152?thread_ts=1786502966.648539&cid=D1|ab&lt;c&gt;> — a finished review &amp; &lt;more&gt; · _41m_"
    }
   },
   {
@@ -355,14 +355,14 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name>* — consolidate home links 0 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name>* — consolidate home links 0 · _5m ago_"
    },
    "accessory": {
     "type": "button",
     "action_id": "home:status:s0",
     "text": {
      "type": "plain_text",
-     "text": "● Your turn",
+     "text": "● Needs you",
      "emoji": true
     },
     "style": "primary",
@@ -385,7 +385,7 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000101?thread_ts=1786502966.648539&cid=D1|s1name>* — consolidate home links 1 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000101?thread_ts=1786502966.648539&cid=D1|s1name>* — consolidate home links 1 · _6m ago_"
    },
    "accessory": {
     "type": "button",
@@ -461,14 +461,14 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name>* — consolidate home links 0 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name>* — consolidate home links 0 · _5m ago_"
    },
    "accessory": {
     "type": "button",
     "action_id": "home:status:s0",
     "text": {
      "type": "plain_text",
-     "text": "● Your turn",
+     "text": "● Needs you",
      "emoji": true
     },
     "style": "primary",
@@ -491,7 +491,7 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000101?thread_ts=1786502966.648539&cid=D1|s1name>* — consolidate home links 1 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000101?thread_ts=1786502966.648539&cid=D1|s1name>* — consolidate home links 1 · _6m ago_"
    },
    "accessory": {
     "type": "button",
@@ -527,7 +527,7 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "<https://acme.slack.com/archives/D1/p178650300000150?thread_ts=1786502966.648539&cid=D1|old0> — a finished review &amp; &lt;more&gt; · _41m_ · `opus-5-5`"
+    "text": "<https://acme.slack.com/archives/D1/p178650300000150?thread_ts=1786502966.648539&cid=D1|old0> — a finished review &amp; &lt;more&gt; · _41m_"
    }
   },
   {
@@ -584,14 +584,14 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name>* — consolidate home links 0 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name>* — consolidate home links 0 · _3m ago_"
    },
    "accessory": {
     "type": "button",
     "action_id": "home:status:s0",
     "text": {
      "type": "plain_text",
-     "text": "● Your turn",
+     "text": "● Needs you",
      "emoji": true
     },
     "style": "primary",
@@ -661,14 +661,14 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name>* — consolidate home links 0 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name>* — consolidate home links 0 · _5m ago_"
    },
    "accessory": {
     "type": "button",
     "action_id": "home:status:s0",
     "text": {
      "type": "plain_text",
-     "text": "● Your turn",
+     "text": "● Needs you",
      "emoji": true
     },
     "style": "primary",
@@ -682,47 +682,7 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000101?thread_ts=1786502966.648539&cid=D1|s1name>* — consolidate home links 1 · _5m_"
-   },
-   "accessory": {
-    "type": "button",
-    "action_id": "home:status:s1",
-    "text": {
-     "type": "plain_text",
-     "text": "◑ Working",
-     "emoji": true
-    },
-    "url": "https://acme.slack.com/archives/D1/p178650300000101?thread_ts=1786502966.648539&cid=D1"
-   }
-  },
-  {
-   "type": "divider"
-  },
-  {
-   "type": "section",
-   "text": {
-    "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000102?thread_ts=1786502966.648539&cid=D1|s2name>* — consolidate home links 2 · _5m_"
-   },
-   "accessory": {
-    "type": "button",
-    "action_id": "home:status:s2",
-    "text": {
-     "type": "plain_text",
-     "text": "○ Parked",
-     "emoji": true
-    },
-    "url": "https://acme.slack.com/archives/D1/p178650300000102?thread_ts=1786502966.648539&cid=D1"
-   }
-  },
-  {
-   "type": "divider"
-  },
-  {
-   "type": "section",
-   "text": {
-    "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000103?thread_ts=1786502966.648539&cid=D1|s3name>* — consolidate home links 3 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000103?thread_ts=1786502966.648539&cid=D1|s3name>* — consolidate home links 3 · _8m ago_"
    },
    "accessory": {
     "type": "button",
@@ -743,7 +703,7 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000104?thread_ts=1786502966.648539&cid=D1|s4name>* — consolidate home links 4 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000104?thread_ts=1786502966.648539&cid=D1|s4name>* — consolidate home links 4 · _9m ago_"
    },
    "accessory": {
     "type": "button",
@@ -782,7 +742,7 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000105?thread_ts=1786502966.648539&cid=D1|s5name>* — consolidate home links 5 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000105?thread_ts=1786502966.648539&cid=D1|s5name>* — consolidate home links 5 · _10m ago_"
    },
    "accessory": {
     "type": "button",
@@ -803,14 +763,14 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000106?thread_ts=1786502966.648539&cid=D1|s6name>* — consolidate home links 6 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000106?thread_ts=1786502966.648539&cid=D1|s6name>* — consolidate home links 6 · _11m ago_"
    },
    "accessory": {
     "type": "button",
     "action_id": "home:status:s6",
     "text": {
      "type": "plain_text",
-     "text": "● Your turn",
+     "text": "● Needs you",
      "emoji": true
     },
     "style": "primary",
@@ -824,47 +784,7 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000107?thread_ts=1786502966.648539&cid=D1|s7name>* — consolidate home links 7 · _5m_"
-   },
-   "accessory": {
-    "type": "button",
-    "action_id": "home:status:s7",
-    "text": {
-     "type": "plain_text",
-     "text": "◑ Working",
-     "emoji": true
-    },
-    "url": "https://acme.slack.com/archives/D1/p178650300000107?thread_ts=1786502966.648539&cid=D1"
-   }
-  },
-  {
-   "type": "divider"
-  },
-  {
-   "type": "section",
-   "text": {
-    "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000108?thread_ts=1786502966.648539&cid=D1|s8name>* — consolidate home links 8 · _5m_"
-   },
-   "accessory": {
-    "type": "button",
-    "action_id": "home:status:s8",
-    "text": {
-     "type": "plain_text",
-     "text": "○ Parked",
-     "emoji": true
-    },
-    "url": "https://acme.slack.com/archives/D1/p178650300000108?thread_ts=1786502966.648539&cid=D1"
-   }
-  },
-  {
-   "type": "divider"
-  },
-  {
-   "type": "section",
-   "text": {
-    "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000109?thread_ts=1786502966.648539&cid=D1|s9name>* — consolidate home links 9 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000109?thread_ts=1786502966.648539&cid=D1|s9name>* — consolidate home links 9 · _14m ago_"
    },
    "accessory": {
     "type": "button",
@@ -885,7 +805,7 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000110?thread_ts=1786502966.648539&cid=D1|s10name>* — consolidate home links 10 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000110?thread_ts=1786502966.648539&cid=D1|s10name>* — consolidate home links 10 · _15m ago_"
    },
    "accessory": {
     "type": "button",
@@ -924,7 +844,7 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000111?thread_ts=1786502966.648539&cid=D1|s11name>* — consolidate home links 11 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000111?thread_ts=1786502966.648539&cid=D1|s11name>* — consolidate home links 11 · _16m ago_"
    },
    "accessory": {
     "type": "button",
@@ -945,14 +865,14 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000112?thread_ts=1786502966.648539&cid=D1|s12name>* — consolidate home links 12 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000112?thread_ts=1786502966.648539&cid=D1|s12name>* — consolidate home links 12 · _17m ago_"
    },
    "accessory": {
     "type": "button",
     "action_id": "home:status:s12",
     "text": {
      "type": "plain_text",
-     "text": "● Your turn",
+     "text": "● Needs you",
      "emoji": true
     },
     "style": "primary",
@@ -966,47 +886,7 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000113?thread_ts=1786502966.648539&cid=D1|s13name>* — consolidate home links 13 · _5m_"
-   },
-   "accessory": {
-    "type": "button",
-    "action_id": "home:status:s13",
-    "text": {
-     "type": "plain_text",
-     "text": "◑ Working",
-     "emoji": true
-    },
-    "url": "https://acme.slack.com/archives/D1/p178650300000113?thread_ts=1786502966.648539&cid=D1"
-   }
-  },
-  {
-   "type": "divider"
-  },
-  {
-   "type": "section",
-   "text": {
-    "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000114?thread_ts=1786502966.648539&cid=D1|s14name>* — consolidate home links 14 · _5m_"
-   },
-   "accessory": {
-    "type": "button",
-    "action_id": "home:status:s14",
-    "text": {
-     "type": "plain_text",
-     "text": "○ Parked",
-     "emoji": true
-    },
-    "url": "https://acme.slack.com/archives/D1/p178650300000114?thread_ts=1786502966.648539&cid=D1"
-   }
-  },
-  {
-   "type": "divider"
-  },
-  {
-   "type": "section",
-   "text": {
-    "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000115?thread_ts=1786502966.648539&cid=D1|s15name>* — consolidate home links 15 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000115?thread_ts=1786502966.648539&cid=D1|s15name>* — consolidate home links 15 · _20m ago_"
    },
    "accessory": {
     "type": "button",
@@ -1027,7 +907,7 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000116?thread_ts=1786502966.648539&cid=D1|s16name>* — consolidate home links 16 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000116?thread_ts=1786502966.648539&cid=D1|s16name>* — consolidate home links 16 · _21m ago_"
    },
    "accessory": {
     "type": "button",
@@ -1066,7 +946,7 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000117?thread_ts=1786502966.648539&cid=D1|s17name>* — consolidate home links 17 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000117?thread_ts=1786502966.648539&cid=D1|s17name>* — consolidate home links 17 · _22m ago_"
    },
    "accessory": {
     "type": "button",
@@ -1087,14 +967,14 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000118?thread_ts=1786502966.648539&cid=D1|s18name>* — consolidate home links 18 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000118?thread_ts=1786502966.648539&cid=D1|s18name>* — consolidate home links 18 · _23m ago_"
    },
    "accessory": {
     "type": "button",
     "action_id": "home:status:s18",
     "text": {
      "type": "plain_text",
-     "text": "● Your turn",
+     "text": "● Needs you",
      "emoji": true
     },
     "style": "primary",
@@ -1108,47 +988,7 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000119?thread_ts=1786502966.648539&cid=D1|s19name>* — consolidate home links 19 · _5m_"
-   },
-   "accessory": {
-    "type": "button",
-    "action_id": "home:status:s19",
-    "text": {
-     "type": "plain_text",
-     "text": "◑ Working",
-     "emoji": true
-    },
-    "url": "https://acme.slack.com/archives/D1/p178650300000119?thread_ts=1786502966.648539&cid=D1"
-   }
-  },
-  {
-   "type": "divider"
-  },
-  {
-   "type": "section",
-   "text": {
-    "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000120?thread_ts=1786502966.648539&cid=D1|s20name>* — consolidate home links 20 · _5m_"
-   },
-   "accessory": {
-    "type": "button",
-    "action_id": "home:status:s20",
-    "text": {
-     "type": "plain_text",
-     "text": "○ Parked",
-     "emoji": true
-    },
-    "url": "https://acme.slack.com/archives/D1/p178650300000120?thread_ts=1786502966.648539&cid=D1"
-   }
-  },
-  {
-   "type": "divider"
-  },
-  {
-   "type": "section",
-   "text": {
-    "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000121?thread_ts=1786502966.648539&cid=D1|s21name>* — consolidate home links 21 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000121?thread_ts=1786502966.648539&cid=D1|s21name>* — consolidate home links 21 · _26m ago_"
    },
    "accessory": {
     "type": "button",
@@ -1169,7 +1009,7 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000122?thread_ts=1786502966.648539&cid=D1|s22name>* — consolidate home links 22 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000122?thread_ts=1786502966.648539&cid=D1|s22name>* — consolidate home links 22 · _27m ago_"
    },
    "accessory": {
     "type": "button",
@@ -1208,7 +1048,7 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000123?thread_ts=1786502966.648539&cid=D1|s23name>* — consolidate home links 23 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000123?thread_ts=1786502966.648539&cid=D1|s23name>* — consolidate home links 23 · _28m ago_"
    },
    "accessory": {
     "type": "button",
@@ -1229,18 +1069,178 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000124?thread_ts=1786502966.648539&cid=D1|s24name>* — consolidate home links 24 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000124?thread_ts=1786502966.648539&cid=D1|s24name>* — consolidate home links 24 · _29m ago_"
    },
    "accessory": {
     "type": "button",
     "action_id": "home:status:s24",
     "text": {
      "type": "plain_text",
-     "text": "● Your turn",
+     "text": "● Needs you",
      "emoji": true
     },
     "style": "primary",
     "url": "https://acme.slack.com/archives/D1/p178650300000124?thread_ts=1786502966.648539&cid=D1"
+   }
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000101?thread_ts=1786502966.648539&cid=D1|s1name>* — consolidate home links 1 · _6m ago_"
+   },
+   "accessory": {
+    "type": "button",
+    "action_id": "home:status:s1",
+    "text": {
+     "type": "plain_text",
+     "text": "◑ Working",
+     "emoji": true
+    },
+    "url": "https://acme.slack.com/archives/D1/p178650300000101?thread_ts=1786502966.648539&cid=D1"
+   }
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000107?thread_ts=1786502966.648539&cid=D1|s7name>* — consolidate home links 7 · _12m ago_"
+   },
+   "accessory": {
+    "type": "button",
+    "action_id": "home:status:s7",
+    "text": {
+     "type": "plain_text",
+     "text": "◑ Working",
+     "emoji": true
+    },
+    "url": "https://acme.slack.com/archives/D1/p178650300000107?thread_ts=1786502966.648539&cid=D1"
+   }
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000113?thread_ts=1786502966.648539&cid=D1|s13name>* — consolidate home links 13 · _18m ago_"
+   },
+   "accessory": {
+    "type": "button",
+    "action_id": "home:status:s13",
+    "text": {
+     "type": "plain_text",
+     "text": "◑ Working",
+     "emoji": true
+    },
+    "url": "https://acme.slack.com/archives/D1/p178650300000113?thread_ts=1786502966.648539&cid=D1"
+   }
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000119?thread_ts=1786502966.648539&cid=D1|s19name>* — consolidate home links 19 · _24m ago_"
+   },
+   "accessory": {
+    "type": "button",
+    "action_id": "home:status:s19",
+    "text": {
+     "type": "plain_text",
+     "text": "◑ Working",
+     "emoji": true
+    },
+    "url": "https://acme.slack.com/archives/D1/p178650300000119?thread_ts=1786502966.648539&cid=D1"
+   }
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000102?thread_ts=1786502966.648539&cid=D1|s2name>* — consolidate home links 2 · _7m ago_"
+   },
+   "accessory": {
+    "type": "button",
+    "action_id": "home:status:s2",
+    "text": {
+     "type": "plain_text",
+     "text": "○ Idle",
+     "emoji": true
+    },
+    "url": "https://acme.slack.com/archives/D1/p178650300000102?thread_ts=1786502966.648539&cid=D1"
+   }
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000108?thread_ts=1786502966.648539&cid=D1|s8name>* — consolidate home links 8 · _13m ago_"
+   },
+   "accessory": {
+    "type": "button",
+    "action_id": "home:status:s8",
+    "text": {
+     "type": "plain_text",
+     "text": "○ Idle",
+     "emoji": true
+    },
+    "url": "https://acme.slack.com/archives/D1/p178650300000108?thread_ts=1786502966.648539&cid=D1"
+   }
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000114?thread_ts=1786502966.648539&cid=D1|s14name>* — consolidate home links 14 · _19m ago_"
+   },
+   "accessory": {
+    "type": "button",
+    "action_id": "home:status:s14",
+    "text": {
+     "type": "plain_text",
+     "text": "○ Idle",
+     "emoji": true
+    },
+    "url": "https://acme.slack.com/archives/D1/p178650300000114?thread_ts=1786502966.648539&cid=D1"
+   }
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000120?thread_ts=1786502966.648539&cid=D1|s20name>* — consolidate home links 20 · _25m ago_"
+   },
+   "accessory": {
+    "type": "button",
+    "action_id": "home:status:s20",
+    "text": {
+     "type": "plain_text",
+     "text": "○ Idle",
+     "emoji": true
+    },
+    "url": "https://acme.slack.com/archives/D1/p178650300000120?thread_ts=1786502966.648539&cid=D1"
    }
   },
   {
@@ -1266,35 +1266,35 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "<https://acme.slack.com/archives/D1/p178650300000150?thread_ts=1786502966.648539&cid=D1|old0> — a finished review &amp; &lt;more&gt; · _41m_ · `opus-5-5`"
+    "text": "<https://acme.slack.com/archives/D1/p178650300000150?thread_ts=1786502966.648539&cid=D1|old0> — a finished review &amp; &lt;more&gt; · _41m_"
    }
   },
   {
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "<https://acme.slack.com/archives/D1/p178650300000151?thread_ts=1786502966.648539&cid=D1|old1> — a finished review &amp; &lt;more&gt; · _41m_ · `opus-5-5`"
+    "text": "<https://acme.slack.com/archives/D1/p178650300000151?thread_ts=1786502966.648539&cid=D1|old1> — a finished review &amp; &lt;more&gt; · _41m_"
    }
   },
   {
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "<https://acme.slack.com/archives/D1/p178650300000152?thread_ts=1786502966.648539&cid=D1|old2> — a finished review &amp; &lt;more&gt; · _41m_ · `opus-5-5`"
+    "text": "<https://acme.slack.com/archives/D1/p178650300000152?thread_ts=1786502966.648539&cid=D1|old2> — a finished review &amp; &lt;more&gt; · _41m_"
    }
   },
   {
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "<https://acme.slack.com/archives/D1/p178650300000153?thread_ts=1786502966.648539&cid=D1|old3> — a finished review &amp; &lt;more&gt; · _41m_ · `opus-5-5`"
+    "text": "<https://acme.slack.com/archives/D1/p178650300000153?thread_ts=1786502966.648539&cid=D1|old3> — a finished review &amp; &lt;more&gt; · _41m_"
    }
   },
   {
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "<https://acme.slack.com/archives/D1/p178650300000154?thread_ts=1786502966.648539&cid=D1|old4> — a finished review &amp; &lt;more&gt; · _41m_ · `opus-5-5`"
+    "text": "<https://acme.slack.com/archives/D1/p178650300000154?thread_ts=1786502966.648539&cid=D1|old4> — a finished review &amp; &lt;more&gt; · _41m_"
    }
   },
   {
@@ -1351,14 +1351,14 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name>* — consolidate home links 0 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name>* — consolidate home links 0 · _5m ago_"
    },
    "accessory": {
     "type": "button",
     "action_id": "home:status:s0",
     "text": {
      "type": "plain_text",
-     "text": "● Your turn",
+     "text": "● Needs you",
      "emoji": true
     },
     "style": "primary",
@@ -1372,7 +1372,7 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000101?thread_ts=1786502966.648539&cid=D1|s1name>* ← <https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name> — consolidate home links 1 · _5m_"
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000101?thread_ts=1786502966.648539&cid=D1|s1name>* ← <https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name> — consolidate home links 1 · _6m ago_"
    },
    "accessory": {
     "type": "button",
@@ -1399,7 +1399,492 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "<https://acme.slack.com/archives/D1/p178650300000150?thread_ts=1786502966.648539&cid=D1|old0> — a finished review &amp; &lt;more&gt; · _41m_ · `opus-5-5`"
+    "text": "<https://acme.slack.com/archives/D1/p178650300000150?thread_ts=1786502966.648539&cid=D1|old0> — a finished review &amp; &lt;more&gt; · _41m_"
+   }
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": " "
+   }
+  },
+  {
+   "type": "input",
+   "dispatch_action": true,
+   "element": {
+    "type": "plain_text_input",
+    "action_id": "home:spawn",
+    "placeholder": {
+     "type": "plain_text",
+     "text": "describe task... (prefix wt:repo for worktree)"
+    },
+    "max_length": 500,
+    "dispatch_action_config": {
+     "trigger_actions_on": [
+      "on_enter_pressed"
+     ]
+    }
+   },
+   "label": {
+    "type": "plain_text",
+    "text": "Spawn Session"
+   }
+  },
+  {
+   "type": "context",
+   "elements": [
+    {
+     "type": "mrkdwn",
+     "text": "<!date^1786503000^Updated {time}|Updated just now>"
+    }
+   ]
+  }
+ ],
+ "ordered: what wants the operator, then working, then idle, each by last activity": [
+  {
+   "type": "header",
+   "text": {
+    "type": "plain_text",
+    "text": "Active Sessions (6)"
+   }
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000104?thread_ts=1786502966.648539&cid=D1|s4name>* — consolidate home links 4 · _1h 2m ago_"
+   },
+   "accessory": {
+    "type": "button",
+    "action_id": "home:status:s4",
+    "text": {
+     "type": "plain_text",
+     "text": "◌ Disconnected",
+     "emoji": true
+    },
+    "style": "danger",
+    "value": "disconnected",
+    "confirm": {
+     "title": {
+      "type": "plain_text",
+      "text": "Recover session?"
+     },
+     "text": {
+      "type": "plain_text",
+      "text": "Same as typing resume in the thread: tries resume, then fork, then respawn."
+     },
+     "confirm": {
+      "type": "plain_text",
+      "text": "Recover"
+     },
+     "deny": {
+      "type": "plain_text",
+      "text": "Cancel"
+     }
+    }
+   }
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000102?thread_ts=1786502966.648539&cid=D1|s2name>* — consolidate home links 2 · _3h 2m ago_"
+   },
+   "accessory": {
+    "type": "button",
+    "action_id": "home:status:s2",
+    "text": {
+     "type": "plain_text",
+     "text": "● Needs you",
+     "emoji": true
+    },
+    "style": "primary",
+    "url": "https://acme.slack.com/archives/D1/p178650300000102?thread_ts=1786502966.648539&cid=D1"
+   }
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000103?thread_ts=1786502966.648539&cid=D1|s3name>* — consolidate home links 3 · _1m ago_"
+   },
+   "accessory": {
+    "type": "button",
+    "action_id": "home:status:s3",
+    "text": {
+     "type": "plain_text",
+     "text": "◑ Working",
+     "emoji": true
+    },
+    "url": "https://acme.slack.com/archives/D1/p178650300000103?thread_ts=1786502966.648539&cid=D1"
+   }
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000101?thread_ts=1786502966.648539&cid=D1|s1name>* — consolidate home links 1 · _2h 2m ago_"
+   },
+   "accessory": {
+    "type": "button",
+    "action_id": "home:status:s1",
+    "text": {
+     "type": "plain_text",
+     "text": "◑ Working",
+     "emoji": true
+    },
+    "url": "https://acme.slack.com/archives/D1/p178650300000101?thread_ts=1786502966.648539&cid=D1"
+   }
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name>* — consolidate home links 0 · _2m ago_"
+   },
+   "accessory": {
+    "type": "button",
+    "action_id": "home:status:s0",
+    "text": {
+     "type": "plain_text",
+     "text": "○ Idle",
+     "emoji": true
+    },
+    "url": "https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1"
+   }
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000105?thread_ts=1786502966.648539&cid=D1|s5name>* — consolidate home links 5 · _20h 2m ago_"
+   },
+   "accessory": {
+    "type": "button",
+    "action_id": "home:status:s5",
+    "text": {
+     "type": "plain_text",
+     "text": "○ Idle",
+     "emoji": true
+    },
+    "url": "https://acme.slack.com/archives/D1/p178650300000105?thread_ts=1786502966.648539&cid=D1"
+   }
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": " "
+   }
+  },
+  {
+   "type": "input",
+   "dispatch_action": true,
+   "element": {
+    "type": "plain_text_input",
+    "action_id": "home:spawn",
+    "placeholder": {
+     "type": "plain_text",
+     "text": "describe task... (prefix wt:repo for worktree)"
+    },
+    "max_length": 500,
+    "dispatch_action_config": {
+     "trigger_actions_on": [
+      "on_enter_pressed"
+     ]
+    }
+   },
+   "label": {
+    "type": "plain_text",
+    "text": "Spawn Session"
+   }
+  },
+  {
+   "type": "context",
+   "elements": [
+    {
+     "type": "mrkdwn",
+     "text": "<!date^1786503000^Updated {time}|Updated just now>"
+    }
+   ]
+  }
+ ],
+ "idle over a day: named on one line, not given rows": [
+  {
+   "type": "header",
+   "text": {
+    "type": "plain_text",
+    "text": "Active Sessions (16)"
+   }
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000114?thread_ts=1786502966.648539&cid=D1|s14name>* — consolidate home links 14 · _9d ago_"
+   },
+   "accessory": {
+    "type": "button",
+    "action_id": "home:status:s14",
+    "text": {
+     "type": "plain_text",
+     "text": "● Needs you",
+     "emoji": true
+    },
+    "style": "primary",
+    "url": "https://acme.slack.com/archives/D1/p178650300000114?thread_ts=1786502966.648539&cid=D1"
+   }
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000115?thread_ts=1786502966.648539&cid=D1|s15name>* — consolidate home links 15 · _9d ago_"
+   },
+   "accessory": {
+    "type": "button",
+    "action_id": "home:status:s15",
+    "text": {
+     "type": "plain_text",
+     "text": "◌ Disconnected",
+     "emoji": true
+    },
+    "style": "danger",
+    "url": "https://acme.slack.com/archives/D1/p178650300000115?thread_ts=1786502966.648539&cid=D1"
+   }
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name>* — consolidate home links 0 · _5m ago_"
+   },
+   "accessory": {
+    "type": "button",
+    "action_id": "home:status:s0",
+    "text": {
+     "type": "plain_text",
+     "text": "◑ Working",
+     "emoji": true
+    },
+    "url": "https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1"
+   }
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000101?thread_ts=1786502966.648539&cid=D1|s1name>* — consolidate home links 1 · _23h 2m ago_"
+   },
+   "accessory": {
+    "type": "button",
+    "action_id": "home:status:s1",
+    "text": {
+     "type": "plain_text",
+     "text": "○ Idle",
+     "emoji": true
+    },
+    "url": "https://acme.slack.com/archives/D1/p178650300000101?thread_ts=1786502966.648539&cid=D1"
+   }
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "context",
+   "elements": [
+    {
+     "type": "mrkdwn",
+     "text": "_Idle over a day (12):_ <https://acme.slack.com/archives/D1/p178650300000102?thread_ts=1786502966.648539&cid=D1|s2name>, <https://acme.slack.com/archives/D1/p178650300000103?thread_ts=1786502966.648539&cid=D1|s3name>, <https://acme.slack.com/archives/D1/p178650300000104?thread_ts=1786502966.648539&cid=D1|s4name>, s5name, <https://acme.slack.com/archives/D1/p178650300000106?thread_ts=1786502966.648539&cid=D1|s6name>, <https://acme.slack.com/archives/D1/p178650300000107?thread_ts=1786502966.648539&cid=D1|s7name>, <https://acme.slack.com/archives/D1/p178650300000108?thread_ts=1786502966.648539&cid=D1|s8name>, <https://acme.slack.com/archives/D1/p178650300000109?thread_ts=1786502966.648539&cid=D1|s9name>, <https://acme.slack.com/archives/D1/p178650300000110?thread_ts=1786502966.648539&cid=D1|s10name>, <https://acme.slack.com/archives/D1/p178650300000111?thread_ts=1786502966.648539&cid=D1|s11name>, <https://acme.slack.com/archives/D1/p178650300000112?thread_ts=1786502966.648539&cid=D1|s12name>, <https://acme.slack.com/archives/D1/p178650300000113?thread_ts=1786502966.648539&cid=D1|s13name>"
+    }
+   ]
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": " "
+   }
+  },
+  {
+   "type": "input",
+   "dispatch_action": true,
+   "element": {
+    "type": "plain_text_input",
+    "action_id": "home:spawn",
+    "placeholder": {
+     "type": "plain_text",
+     "text": "describe task... (prefix wt:repo for worktree)"
+    },
+    "max_length": 500,
+    "dispatch_action_config": {
+     "trigger_actions_on": [
+      "on_enter_pressed"
+     ]
+    }
+   },
+   "label": {
+    "type": "plain_text",
+    "text": "Spawn Session"
+   }
+  },
+  {
+   "type": "context",
+   "elements": [
+    {
+     "type": "mrkdwn",
+     "text": "<!date^1786503000^Updated {time}|Updated just now>"
+    }
+   ]
+  }
+ ],
+ "link labels: a Linear issue by key and title words, a Slack thread by its channel, one link per issue or thread": [
+  {
+   "type": "header",
+   "text": {
+    "type": "plain_text",
+    "text": "Active Sessions (1)"
+   }
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "🦬 *<https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name>* — consolidate home links 0 · _5m ago_"
+   },
+   "accessory": {
+    "type": "button",
+    "action_id": "home:status:s0",
+    "text": {
+     "type": "plain_text",
+     "text": "○ Idle",
+     "emoji": true
+    },
+    "url": "https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1"
+   }
+  },
+  {
+   "type": "context",
+   "elements": [
+    {
+     "type": "mrkdwn",
+     "text": "• 🔗 <https://linear.app/acme/issue/BANK-12/fix-the-board-so-that-each-session-shows-where-it-stands|BANK-12 fix the board so that each session shows where…>\n• 🔗 <https://linear.app/acme/issue/eng-7|ENG-7>\n• 🔗 <https://linear.app/acme/project/roadmap|Linear>\n• 🔗 <https://acme.slack.com/archives/C0NAMED/p1786503000000100|Slack thread in #ops-desk>"
+    }
+   ]
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": " "
+   }
+  },
+  {
+   "type": "input",
+   "dispatch_action": true,
+   "element": {
+    "type": "plain_text_input",
+    "action_id": "home:spawn",
+    "placeholder": {
+     "type": "plain_text",
+     "text": "describe task... (prefix wt:repo for worktree)"
+    },
+    "max_length": 500,
+    "dispatch_action_config": {
+     "trigger_actions_on": [
+      "on_enter_pressed"
+     ]
+    }
+   },
+   "label": {
+    "type": "plain_text",
+    "text": "Spawn Session"
+   }
+  },
+  {
+   "type": "context",
+   "elements": [
+    {
+     "type": "mrkdwn",
+     "text": "<!date^1786503000^Updated {time}|Updated just now>"
+    }
+   ]
+  }
+ ],
+ "recent: cut at a word, no unknown duration": [
+  {
+   "type": "header",
+   "text": {
+    "type": "plain_text",
+    "text": "Active Sessions (0)"
+   }
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "_No sessions running._"
+   }
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "header",
+   "text": {
+    "type": "plain_text",
+    "text": "Recent (2)"
+   }
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "<https://acme.slack.com/archives/D1/p178650300000150?thread_ts=1786502966.648539&cid=D1|old0> — investigate the daemon pulling stale state after a restart… · _41m_"
+   }
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "<https://acme.slack.com/archives/D1/p178650300000151?thread_ts=1786502966.648539&cid=D1|old1> — a finished review &amp; &lt;more&gt;"
    }
   },
   {

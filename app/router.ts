@@ -6,7 +6,7 @@ import { refreshDashboard } from './dashboard.js'
 import { registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
 import { flagStranger, notePrompt, decide } from './stranger.js'
 import { transport } from '../sessions/bridge-transport.js'
-import { operatorIds, gate, channelAllowed, channelPolicy, admitTaggedChannel, ackReactionOf, mentionsUs, droppedApp } from '../sessions/access.js'
+import { operatorIds, fromOperator, gate, channelAllowed, channelPolicy, admitTaggedChannel, ackReactionOf, mentionsUs, droppedApp } from '../sessions/access.js'
 import type { DownloadedFile } from '../gateways/gateway.js'
 import type { InboundMessage } from '../gateways/gateway.js'
 import { COMMAND_RE, withoutLeadingTag, SPAWN_MODEL_RE, SPAWN_CODEX_RE, ENGINE_ALIAS_FORMS, SPAWN_WT_MODEL_RE, FORK_MODEL_RE, BARE_ALIAS_RE, BARE_CODEX_RE, SPAWN_RE, SPAWN_WT_RE, KILL_RE, LIST_RE, RESTART_RE, HEALTH_RE, RECONNECT_RE, COMMANDS_RE, THREAD_KILL_RE, DESTROY_RE, KILL_REVIEW_RE, isProtocolProse, USAGE_RE, FORK_RE, FORKS_RE, REVIEW_RE, BUILD_RE, misplacedModelHint, LISTEN_RE, PAUSE_RE, KEYS_RE, TMUX_KEY_MAP, resolveTmuxKey, parseHandoffCommand, isHandoffNearMiss } from './command-patterns.js'
@@ -127,7 +127,7 @@ export async function buildNotificationPayload(
     message_id: msg.id,
     user: msg.authorUsername,
     user_id: msg.authorId,
-    ...(operatorIds().includes(msg.authorId) && { operator: 'true' }),
+    ...(fromOperator(msg) && { operator: 'true' }),
     ts: msg.createdAt.toISOString(),
     ...(atts.length > 0 ? { attachment_count: String(atts.length), attachments: atts.join('; ') } : {}),
     ...(downloadedFiles.length > 0 ? { downloaded_files: downloadedFiles.map(f => f.path).join('; ') } : {}),
@@ -163,7 +163,7 @@ async function deliverToSession(msg: InboundMessage, targetSessionId: string, be
 
   const sessionInfo = registry.get(targetSessionId)
   if (sessionInfo) {
-    markUserMessaged(sessionInfo)
+    markUserMessaged(sessionInfo, fromOperator(msg))
     registry.debouncedPersist()
 
     const links = extractContextLinks(msg.content)
@@ -268,7 +268,7 @@ export function bindRouter(): void {
     // The one chokepoint: nothing below, operator command or not, acts in a place this daemon is not allowed in.
     if (!channelAllowed(inbound) && !(await admitTaggedChannel(inbound))) return
     const senderId = inbound.authorId
-    const isAllowed = operatorIds().includes(senderId)
+    const isAllowed = fromOperator(inbound)
     // The operator's tagged command is the command: the command handlers see it without the tag. Everything after them
     // (thread delivery, the gate) reads the message as it came, tag included: Slack finds the tag in the text.
     const bare = withoutLeadingTag(inbound.content, gateway.botId)

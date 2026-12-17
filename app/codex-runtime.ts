@@ -23,7 +23,7 @@ import { refreshSessionVisual } from '../sessions/anchor-state.js'
 import { notifyParentOfEnd } from './parent-notice.js'
 import type { EngineAdapter } from '../engines/engine-adapter.js'
 import type { CodexEngineAdapter } from '../engines/codex-engine-adapter.js'
-import { markYourTurn } from '../infra/home-status.js'
+import { markAttention } from '../infra/home-status.js'
 
 // The reconnect attempts are Codex-internal: not on EngineAdapter, but on every Codex record's adapter.
 // A typed guard rather than instanceof: test fixtures stand in duck-typed adapters.
@@ -219,7 +219,7 @@ export function bindCodexRuntime(): void {
   codexEngine.on('turnStalled', (sessionId: string, reason: string) => {
     const info = registry.get(sessionId)
     if (!info) return
-    markYourTurn(info, info.threadId)
+    markAttention(info, info.threadId)
     registry.debouncedPersist()
     void safeSend(info.threadId, `⚠️ Codex needs attention: ${reason || 'turn progress is unresolved.'}`)
   })

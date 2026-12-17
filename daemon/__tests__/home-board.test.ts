@@ -26,3 +26,17 @@ test('200 live sessions: 40 rows read once for two asks at the same time, the ot
   await boardFor('C-general', false, 40)
   expect(probes).toBe(80)
 })
+
+// Guards: a session waiting on the operator, least recently active of all, left past the 40 rows a /home reads and so never shown.
+test('a session whose Progress waits on the operator is read first, however long since it was active', async () => {
+  const last = registry.get(ids.at(-1)!)!
+  last.progress = { inFlight: 'x', next: 'y', needsYou: ['pick one'], at: Date.now() }
+  try {
+    const boardFor = dashboardTest!.homeBoards(async s => ({ status: s.progress?.needsYou.length ? 'needs_you' : 'idle', actionable: false, oauthUrl: null }))
+    const board = await boardFor('C-general', false, 40)
+    expect(board.sessions[0]!.sessionId).toBe(ids.at(-1)!)
+    expect(board.sessions[0]!.status.state).toBe('needs_you')
+    expect(board.sessions).toHaveLength(40)
+    expect(board.more).toBe(160)
+  } finally { last.progress = undefined }
+})

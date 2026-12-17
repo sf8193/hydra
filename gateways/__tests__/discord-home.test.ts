@@ -12,9 +12,9 @@ const url = (i: number) => `https://discord.com/channels/1350000000000000000/${1
 /** A session as the board shows it, its progress fields as long as sessions write them. */
 const row = (i: number): Row => ({
   name: `${NAMES[i % NAMES.length]}${i >= NAMES.length ? i : ''}`, sessionId: `s${i}`, emoji: '🧭', desc: `Discord /home command PR, part ${i} of the board work`,
-  age: '2h 5m', status: i % 3 ? 'working' : 'your_turn', actionable: false, url: url(i), oauthUrl: null,
+  lastActive: 600_000 - 125 * 60_000, status: i % 3 ? 'working' : 'needs_you', actionable: false, url: url(i), oauthUrl: null,
   watches: [{ prUrl: `https://github.com/o/hydra/pull/${1150 + i}`, prNumber: 1150 + i, lastCheckStatus: 'pending' }] as Row['watches'],
-  contextLinks: [], artifacts: [], sessionType: 'thread_owner', now: 600_000,
+  contextLinks: [], artifacts: [], sessionType: 'thread_owner', openNeed: true, now: 600_000,
   progress: {
     inFlight: `Writing the renderer tests for #${1150 + i}; the page packer keeps every row whole and under the embed limits`,
     next: 'Render a real sample, run every check-* gate and the three builds, then open the PR against main',
@@ -22,7 +22,7 @@ const row = (i: number): Row => ({
     at: 0,
   },
 })
-const recent = Array.from({ length: 5 }, (_, i) => ({ name: `old${i}`, desc: 'a finished review', duration: '41m', model: 'opus-5-5', url: url(100 + i) }))
+const recent = Array.from({ length: 5 }, (_, i) => ({ name: `old${i}`, desc: 'a finished review', duration: '41m', url: url(100 + i) }))
 const board = (n: number, more = 0) => boardOf(Array.from({ length: n }, (_, i) => row(i)), recent, more)
 const textOf = (pages: APIEmbed[][]) => pages.flat().map(e => e.description ?? '').join('\n\n')
 const size = (e: APIEmbed) => (e.title?.length ?? 0) + (e.description?.length ?? 0)
@@ -39,13 +39,16 @@ describe('the board as Discord markdown', () => {
   test('a row: its link in bold, the status as a label; the time is drawn in the reader\'s zone', () => {
     const pages = discordHomePages(boardOf([{ ...row(0), progress: undefined, watches: [] }]))
     const [first, footer] = pages[0]![0]!.description!.split('\n\n')
-    expect(first).toBe(`🧭 **[lead](${url(0)})** — Discord /home command PR, part 0 of the board work · _2h 5m_ · \`●\u2002Your turn\``)
+    expect(first).toBe(`🧭 **[lead](${url(0)})** — Discord /home command PR, part 0 of the board work · _2h 5m ago_ · \`●\u2002Needs you\``)
     expect(footer).toMatch(/^Updated <t:\d+:t>$/)
   })
 
   // Guards: session text quoting a ping. The board's text is model output, and nothing in it may become a Discord mention, markup or a link of its own.
   test('session text stays text: no user, role or channel mention, no @everyone or @here, no masked link, no markup', () => {
-    const out = textOf(discordHomePages(boardOf([{ ...row(0), desc: 'ping <@123> <@&456> <#789> @everyone @here [click](https://evil.test) a||b|| *bold* _it_ ~s~ `c`' }])))
+    const out = textOf(discordHomePages(boardOf([
+      { ...row(0), desc: 'ping <@123> <@&456> <#789> @everyone @here [click](https://evil.test)' },
+      { ...row(1), desc: 'a||b|| *bold* _it_ ~s~ `c`' },
+    ])))
     expect(out).not.toMatch(/(?<!\\)<[@#]/)
     expect(out).not.toMatch(/@(everyone|here)/)
     expect(out).not.toMatch(/(?<!\\)\[click(?<!\\)\]/)
@@ -79,14 +82,16 @@ describe('the board as Discord markdown', () => {
 
 describe('discordHomePages: the board inside Discord\'s message limits', () => {
   test('thirty sessions with full progress fit in the pages, every row whole and in board order, the status as a label', () => {
-    const pages = discordHomePages(board(30))
+    const thirty = board(30)
+    const pages = discordHomePages(thirty)
     expect(pages.length).toBeLessThanOrEqual(MAX_PAGES)
     expectWithinLimits(pages)
     const text = textOf(pages)
     expect(text).not.toContain('more not shown')
-    const order = Array.from({ length: 30 }, (_, i) => text.indexOf(`**[${row(i).name}](${url(i)})**`))
+    const order = thirty.sessions.map(s => text.indexOf(`**[${s.name}](${s.url})**`))
+    expect(order).toHaveLength(30)
     expect(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1]!))).toBe(true)
-    expect(text).toContain('`●\u2002Your turn`')
+    expect(text).toContain('`●\u2002Needs you`')
     expect(text).toContain('• ▶️ **In flight:** Writing the renderer tests for [#1150](https://github.com/o/hydra/pull/1150)')
     expect(pages[0]![0]!.title).toBe('Active Sessions (30)')
     expect(pages.flat().map(e => e.title).filter(Boolean)).toEqual(['Active Sessions (30)', 'Recent (5)'])
@@ -126,6 +131,31 @@ describe('discordHomePages: the board inside Discord\'s message limits', () => {
     const first = pages[0]![0]!.description!
     expect(first.length).toBeLessThanOrEqual(EMBED_LIMITS.description)
     expect(first).toContain('…')
+  })
+
+  // Guards: a dozen sessions idle for days filling the board and pushing the live work down.
+  test('sessions idle over a day are one group of linked names after the live rows, counted in the total', () => {
+    const quiet = Array.from({ length: 12 }, (_, i) => ({ ...row(10 + i), progress: undefined, watches: [], status: 'idle' as const, lastActive: 600_000 - (2 + i) * 86_400_000 }))
+    const pages = discordHomePages(boardOf([row(0), ...quiet]))
+    const embeds = pages.flat()
+    expect(embeds.map(e => e.title)).toEqual(['Active Sessions (13)', 'Idle over a day (12)'])
+    expect(embeds[1]!.description).toStartWith(`[${quiet[0]!.name}](${url(10)}) · [${quiet[1]!.name}](${url(11)})`)
+    expect(embeds[0]!.description).not.toContain(quiet[0]!.name)
+  })
+
+  // Guards: the idle line, dropped from a full page, counted as one session when it names many.
+  test('an idle line that does not fit is counted as the sessions it names', () => {
+    const quiet = Array.from({ length: 12 }, (_, i) => ({ ...row(200 + i), progress: undefined, watches: [], status: 'idle' as const, lastActive: -86_400_000 * 2 }))
+    const pages = discordHomePages(boardOf([...Array.from({ length: 150 }, (_, i) => row(i)), ...quiet]), 1)
+    expect(pages.flat().at(-1)!.description).toMatch(/_Not shown: \d+ more in Active Sessions, 12 in Idle over a day_/)
+  })
+
+  test('so many idle names that one row cannot hold them: the rest are counted', () => {
+    const quiet = Array.from({ length: 200 }, (_, i) => ({ ...row(10 + i), progress: undefined, watches: [], status: 'idle' as const, lastActive: -86_400_000 * 2 }))
+    const pages = discordHomePages(boardOf(quiet))
+    expectWithinLimits(pages)
+    const idle = pages.flat().find(e => e.title === 'Idle over a day (200)')!.description!
+    expect(idle).toMatch(/ · \+\d+ more/)
   })
 
   test('an empty board says so', () => {

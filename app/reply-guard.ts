@@ -45,7 +45,7 @@ import { safeSend } from '../infra/util.js'
 import { hasFreeze, paneScreenshot, tmuxSync, tmuxWindowActivity } from '../infra/tmux.js'
 import { probeByteTmuxName } from './pane-probe.js'
 import { blockedReason, readClaudeStatus } from '../engines/claude-status.js'
-import { markYourTurn } from '../infra/home-status.js'
+import { markAttention } from '../infra/home-status.js'
 import { engineProfile } from '../shared/engines/index.js'
 import { isParentOf, parentSessionOf } from '../sessions/registry.js'
 import { confinedToWorkdir } from '../sessions/tool-surface.js'
@@ -263,7 +263,8 @@ export function handleSilenceEvent(tmuxName: string, now: number = Date.now(), o
     const name = info?.tmuxName ?? p.sessionId
 
     process.stderr.write(`daemon: reply guard: ${name} silent on message ${p.messageId} in ${p.chatId}, escalating\n`)
-    if (info && markYourTurn(info, p.chatId, now)) deps.persist?.()
+    // Into the session's own thread, the escalation tells the operator: it waits on them until they write or the session replies.
+    if (info && markAttention(info, p.chatId, now)) deps.persist?.()
     void escalateWithCapture(name, p.chatId, p.user, p.messageId, mins, outcome)
     pending.delete(key)
     silenceFirstSeenAt.delete(key)

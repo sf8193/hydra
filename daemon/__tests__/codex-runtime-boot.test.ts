@@ -209,6 +209,7 @@ describe('T0.7 engine events', () => {
       const before = Date.now()
       codexEngine.emit('turnStalled', 't07-warn', 'no progress for 20 minutes')
       expect(info.lastReplyAt).toBeGreaterThanOrEqual(before)
+      expect(info.attentionAt).toBeGreaterThanOrEqual(before)  // the Home board shows it as Needs you
       codexEngine.emit('turnStalled', 't07-warn', '')
       codexEngine.emit('turnDeliveryUnknown', 't07-warn', 'text', new Error('socket lost'))
       codexEngine.emit('usageWarning', 't07-warn', 87)

@@ -137,12 +137,12 @@ const TIER2_FAIL = 'resume tier 2 (fork-from-dead) failed'
 // ---------------------------------------------------------------------------
 
 describe('resume tier matrix — Claude', () => {
-  test('id → tryResume with the dead session\'s id, model, label and progress; announces full context', async () => {
+  test('id → tryResume with the dead session\'s id, model, label, progress and when the operator last wrote; announces full context', async () => {
     const progress = { inFlight: 'd', next: 'n', needsYou: [], at: 5 }
-    seedHistory({ claudeSessionId: 'C-1' }, { engine: 'claude', progress })
+    seedHistory({ claudeSessionId: 'C-1' }, { engine: 'claude', progress, lastOperatorMessageAt: 4 })
     await handleResumeIntercept(msg())
     expect(fns()).toEqual(['tryResume'])
-    expect(calls[0].args[0]).toEqual({ topic: TOPIC, threadId: THREAD, claudeSessionId: 'C-1', threadUrl: URL, model: 'dead-model', label: 'build', reuseName: expect.any(String), carryOver: expect.objectContaining({ progress }) })
+    expect(calls[0].args[0]).toEqual({ topic: TOPIC, threadId: THREAD, claudeSessionId: 'C-1', threadUrl: URL, model: 'dead-model', label: 'build', reuseName: expect.any(String), carryOver: expect.objectContaining({ progress, lastOperatorMessageAt: 4 }) })
     expect(sent.some(s => s.includes('`resumed-name` resumed — full context restored'))).toBe(true)
     expect(logged()).not.toContain(TIER1_FAIL)
   })

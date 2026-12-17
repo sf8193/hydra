@@ -1,6 +1,6 @@
 import { gateway } from '../infra/config.js'
 import { engineProfile } from '../shared/engines/index.js'
-import { operatorIds } from '../sessions/access.js'
+import { fromOperator } from '../sessions/access.js'
 import type { SessionInfo } from '../sessions/registry.js'
 import { isRestrictedSession } from '../sessions/tool-surface.js'
 
@@ -22,7 +22,7 @@ export async function operatorQuoteMeta(text: string, sender: SessionInfo | unde
   const urls = [...new Set(text.match(/https:\/\/[^\s<>()[\]"'`|*~]+/g)?.map(u => u.replace(/[.,;:!?_]+$/, '')))].slice(0, LINKS_READ)
   const read = Promise.all(urls.map(url => gateway.readLinkedMessage(url, sender.threadId)))
   const found = await Promise.race([read, new Promise<undefined>(done => AbortSignal.timeout(READ_DEADLINE_MS).addEventListener('abort', () => done(undefined)))])
-  const ops = (found ?? []).flatMap(m => m && m.content.trim() && operatorIds().includes(m.authorId) ? [m] : [])
+  const ops = (found ?? []).flatMap(m => m && m.content.trim() && fromOperator(m) ? [m] : [])
   const m = ops.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0]
   return m ? { operator_id: m.authorId, operator_quote: m.content, operator_quote_at: m.createdAt.toISOString() } : {}
 }

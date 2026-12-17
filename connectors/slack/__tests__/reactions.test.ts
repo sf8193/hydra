@@ -43,6 +43,28 @@ function setup(config: ConversationConfig, deliver?: (key: string) => DeliverOut
 }
 const react = (over: Partial<SlackReactionEvent> = {}): SlackReactionEvent => ({ channel: CH, itemTs: OWN, itemUser: BOT, reaction: 'white_check_mark', user: 'UALICE', eventTs: '4000.000001', ...over })
 
+// Guards: an operator's emoji on any old message of a bound thread marking the session answered, which clears an open Needs you.
+describe("the operator's reaction does not answer a need; their message does", () => {
+  test('a delivery of an operator reaction says fromOperator false, of an operator text message true', async () => {
+    const fromOperator: (boolean | undefined)[] = []
+    const dir = mkdtempSync(join(tmpdir(), 'slack-reactions-op-'))
+    dirs.push(dir)
+    const w = new ConversationTable({
+      now: () => 1_000_000_000_000, file: join(dir, 'slack-watches.json'), log: () => {}, config: () => cfg('all'),
+      deliver: async (_t, _m, _k, op) => { fromOperator.push(op); return LANDED },
+    })
+    w.handle({ channel: CH, ts: OWN, user: BOT, text: 'daily post' })
+    w.handle({ channel: CH, ts: THEIRS, user: 'UALICE', text: `<@${BOT}> hi` })
+    await w.flush(); fromOperator.length = 0
+    expect(w.handleReaction(react({ user: 'UOP', itemTs: THEIRS, itemUser: 'UALICE' }))).toBe('accepted')
+    await w.flush()
+    expect(fromOperator).toEqual([false])
+    w.handle({ channel: CH, ts: '5000.000001', threadTs: THEIRS, user: 'UOP', text: 'an answer' })
+    await w.flush()
+    expect(fromOperator).toEqual([false, true])
+  })
+})
+
 describe('inbound reactions', () => {
   test('a person\'s reaction on a bot post is delivered once, to the conversation\'s session, as one line with a link', async () => {
     const { w, sent } = setup(cfg('bot-messages'))

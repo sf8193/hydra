@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { homeStatus, parseHomeStatusClick, markUserMessaged, markYourTurn, type HomeStatusInputs } from '../../infra/home-status.js'
+import { homeStatus, homeStatusRank, needsOperator, parseHomeStatusClick, markAttention, markUserMessaged, markReplied, type HomeStatusInputs } from '../../infra/home-status.js'
 import type { HomeStatus } from '../../shared/home-board.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { homeStatusAccessory, slackHomeBlocks } from '../../gateways/slack-home.js'
@@ -7,39 +7,109 @@ import { gateway } from '../../infra/config.js'
 import { sessionUrl } from '../../sessions/anchor-state.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../../shared/constants.js'
 
-const idle: HomeStatusInputs = { connected: true, live: 'idle', working: false, stuck: null }
+const idle: HomeStatusInputs = { connected: true, live: 'idle', working: false, stuck: null, waitsOnOperator: false }
 
 describe('homeStatus', () => {
   test('idle with nothing waiting on you', () => {
     expect(homeStatus(idle)).toBe('idle')
   })
 
-  test('your turn: the last reply is newer than your last message', () => {
-    expect(homeStatus({ ...idle, lastReplyAt: 200, lastUserMessageAt: 100 })).toBe('your_turn')
-    expect(homeStatus({ ...idle, lastReplyAt: 200 })).toBe('your_turn')
+  test('needs you: its Progress names a need', () => {
+    expect(homeStatus({ ...idle, waitsOnOperator: true })).toBe('needs_you')
   })
 
-  test('your reply clears your turn', () => {
-    expect(homeStatus({ ...idle, lastReplyAt: 100, lastUserMessageAt: 200 })).toBe('idle')
-    expect(homeStatus({ ...idle, lastReplyAt: 100, lastUserMessageAt: 100 })).toBe('idle')
+  test('working beats needs you: a session mid-turn is not waiting on you', () => {
+    expect(homeStatus({ ...idle, live: 'working', working: true, waitsOnOperator: true })).toBe('working')
   })
 
-  test('working beats your turn: a session mid-turn is not waiting on you', () => {
-    expect(homeStatus({ ...idle, live: 'working', working: true, lastReplyAt: 200, lastUserMessageAt: 100 })).toBe('working')
-  })
-
-  test('blocked comes from the provider status and beats your turn', () => {
-    expect(homeStatus({ ...idle, live: 'blocked', lastReplyAt: 200 })).toBe('blocked')
+  test('blocked comes from the provider status and beats needs you', () => {
+    expect(homeStatus({ ...idle, live: 'blocked', waitsOnOperator: true })).toBe('blocked')
   })
 
   test('disconnected beats everything', () => {
-    expect(homeStatus({ ...idle, connected: false, working: true, live: 'blocked', stuck: 'usage_limit', lastReplyAt: 200 })).toBe('disconnected')
+    expect(homeStatus({ ...idle, connected: false, working: true, live: 'blocked', stuck: 'usage_limit', waitsOnOperator: true })).toBe('disconnected')
   })
 
-  test('a stuck screen beats working, blocked and your turn', () => {
-    expect(homeStatus({ ...idle, live: 'working', working: true, stuck: 'login_required', lastReplyAt: 200 })).toBe('login_required')
+  test('a stuck screen beats working, blocked and needs you', () => {
+    expect(homeStatus({ ...idle, live: 'working', working: true, stuck: 'login_required', waitsOnOperator: true })).toBe('login_required')
     expect(homeStatus({ ...idle, live: 'blocked', stuck: 'plan_mode' })).toBe('plan_mode')
   })
+})
+
+// Guards: "Your turn" on every session that had replied last, which said nothing: a session idle nine days and one with a question
+// waiting looked the same. Now only a need the session named, or hydra's own call for attention, unanswered by the operator, waits on them.
+describe('needsOperator', () => {
+  const progress = (needsYou: string[], at: number) => ({ inFlight: 'x', next: 'y', needsYou, at })
+  type Info = { threadId: string; progress?: ReturnType<typeof progress>; lastUserMessageAt?: number; lastOperatorMessageAt?: number; attentionAt?: number }
+  test('a need in its Progress, said after the operator last wrote to it', () => {
+    expect(needsOperator({ progress: progress(['pick a name'], 200), lastOperatorMessageAt: 100 })).toBe(true)
+    expect(needsOperator({ progress: progress(['pick a name'], 200) })).toBe(true)
+  })
+  test('no need named, or no Progress: nothing waits on the operator', () => {
+    expect(needsOperator({ progress: progress([], 200) })).toBe(false)
+    expect(needsOperator({})).toBe(false)
+  })
+  test("the operator's message since answers it, until the session names a need again", () => {
+    const info: Info = { threadId: 't1', progress: progress(['pick a name'], 200) }
+    markUserMessaged(info, true, 300)
+    expect(needsOperator(info)).toBe(false)
+    info.progress = progress(['and a colour'], 400)
+    expect(needsOperator(info)).toBe(true)
+  })
+  // Guards: a teammate's message in a listening thread clearing the row while the operator had still not answered.
+  test("anyone else's message answers nothing", () => {
+    // A record this build makes starts at 0 (doSpawnSession); only an older build's has no mark, and is answered by anyone's, below.
+    const info: Info = { threadId: 't1', progress: progress(['pick a name'], 200), lastOperatorMessageAt: 0 }
+    markUserMessaged(info, false, 300)
+    expect(info.lastUserMessageAt).toBe(300)
+    expect(needsOperator(info)).toBe(true)
+  })
+  // Guards: a stalled Codex turn or a silent session, which hydra tells the operator about, showing as plain Idle.
+  test("hydra's own call for attention waits on the operator until they write", () => {
+    const info: Info = { threadId: 't1' }
+    expect(markAttention(info, 't1', 500)).toBe(true)
+    expect(needsOperator(info)).toBe(true)
+    markUserMessaged(info, true, 600)
+    expect(needsOperator(info)).toBe(false)
+  })
+  // Guards: a session that recovered by itself still showing Needs you until the operator wrote.
+  test('a call for attention ends when the session replies, with no need named', () => {
+    const info: Info & { lastReplyAt?: number } = { threadId: 't1' }
+    markAttention(info, 't1', 500)
+    markReplied(info, 't1', 700)
+    expect(needsOperator(info)).toBe(false)
+  })
+  // Guards: a Needs you the session already replied past coming back when that reply is deleted (app/router.ts clears lastReplyAt).
+  test('a call for attention the session replied past stays ended when the reply is deleted', () => {
+    const info: Info & { lastReplyAt?: number } = { threadId: 't1' }
+    markAttention(info, 't1', 500)
+    markReplied(info, 't1', 700)
+    info.lastReplyAt = undefined
+    expect(info.attentionAt).toBeUndefined()
+    expect(needsOperator(info)).toBe(false)
+    // A reply in the same moment is the call itself (markAttention stamps both): it stands.
+    markAttention(info, 't1', 900)
+    expect(needsOperator(info)).toBe(true)
+  })
+  test('a call for attention in another chat marks nothing', () => {
+    const info: Info = { threadId: 't1' }
+    expect(markAttention(info, 'elsewhere', 500)).toBe(false)
+    expect(needsOperator(info)).toBe(false)
+  })
+  // Guards: deploy day, when no record has lastOperatorMessageAt yet, lighting up every need ever answered.
+  test('a record from before lastOperatorMessageAt is answered by its last message from anyone', () => {
+    expect(needsOperator({ progress: progress(['pick a name'], 200), lastUserMessageAt: 300 })).toBe(false)
+    expect(needsOperator({ progress: progress(['pick a name'], 400), lastUserMessageAt: 300 })).toBe(true)
+    // Once the operator has written under this build, only their messages count.
+    expect(needsOperator({ progress: progress(['pick a name'], 400), lastUserMessageAt: 500, lastOperatorMessageAt: 300 })).toBe(true)
+  })
+})
+
+describe('homeStatusRank: what wants the operator, then working, then idle', () => {
+  test.each([
+    ['needs_you', 0], ['disconnected', 0], ['blocked', 0], ['login_required', 0], ['usage_limit', 0], ['plan_mode', 0], ['resume_prompt', 0], ['unknown_dialog', 0],
+    ['working', 1], ['idle', 2],
+  ] as const)('%s sorts in group %d', (status, rank) => { expect(homeStatusRank(status)).toBe(rank) })
 })
 
 describe('homeStatusAccessory', () => {
@@ -59,25 +129,25 @@ describe('homeStatusAccessory', () => {
     expect(button.confirm).toBeUndefined()
   })
 
-  test.each(['working', 'blocked', 'your_turn', 'idle'] as const)('%s stays a link to the thread with no value', (status) => {
+  test.each(['working', 'blocked', 'needs_you', 'idle'] as const)('%s stays a link to the thread with no value', (status) => {
     const button = homeStatusAccessory(status, 's1', 'https://slack/p1') as { url?: string; value?: string }
     expect(button.url).toBe('https://slack/p1')
     expect(button.value).toBeUndefined()
   })
 
   test('a link button to the last message, with an action id unique to the session', () => {
-    expect(homeStatusAccessory('your_turn', 's1', 'https://slack/p1')).toEqual({
+    expect(homeStatusAccessory('needs_you', 's1', 'https://slack/p1')).toEqual({
       type: 'button',
       action_id: `${HOME_STATUS_ACTION_PREFIX}s1`,
-      text: { type: 'plain_text', text: `●${String.fromCharCode(0x2002)}Your turn`, emoji: true },
+      text: { type: 'plain_text', text: `●${String.fromCharCode(0x2002)}Needs you`, emoji: true },
       style: 'primary',
       url: 'https://slack/p1',
     })
   })
 
-  test('green for your turn, red for blocked and disconnected, plain otherwise', () => {
+  test('green for needs you, red for blocked and disconnected, plain otherwise', () => {
     const style = (s: Parameters<typeof homeStatusAccessory>[0]) => (homeStatusAccessory(s, 's1', '') as { style?: string }).style
-    expect(style('your_turn')).toBe('primary')
+    expect(style('needs_you')).toBe('primary')
     expect(style('blocked')).toBe('danger')
     expect(style('disconnected')).toBe('danger')
     expect(style('working')).toBeUndefined()
@@ -85,7 +155,7 @@ describe('homeStatusAccessory', () => {
   })
 
   test.each([
-    ['your_turn', '●'], ['blocked', '■'], ['disconnected', '◌'], ['working', '◑'], ['idle', '○'],
+    ['needs_you', '●'], ['blocked', '■'], ['disconnected', '◌'], ['working', '◑'], ['idle', '○'],
   ] as const)('%s leads with %s and a label', (status, glyph) => {
     const text = (homeStatusAccessory(status, 's1', '') as { text: { text: string } }).text.text
     expect(text.startsWith(glyph + String.fromCharCode(0x2002))).toBe(true)
@@ -112,7 +182,7 @@ describe('Home tab change detection', () => {
   test('a status change on any shown row changes the key, and row order does not', () => {
     const { statusKey } = dashboardTest!
     const base = statusKey([row('a', 'idle'), row('b', 'working')])
-    expect(statusKey([row('a', 'your_turn'), row('b', 'working')])).not.toBe(base)
+    expect(statusKey([row('a', 'needs_you'), row('b', 'working')])).not.toBe(base)
     expect(statusKey([row('b', 'working'), row('a', 'idle')])).toBe(base)
   })
 
@@ -139,8 +209,9 @@ describe('Home tab link consolidation', () => {
     sessionId: 's1',
     emoji: '🦬',
     desc: 'consolidate home links',
-    age: '5m',
-    status: 'your_turn',
+    lastActive: 0,
+    openNeed: true,
+    status: 'needs_you',
     actionable: false,
     url: 'https://acme.slack.com/archives/D1/p1786503000000100?thread_ts=1786502966.648539&cid=D1',
     oauthUrl: null,
@@ -153,7 +224,7 @@ describe('Home tab link consolidation', () => {
   })
 
   test('session link and status button share the same message URL', () => {
-    const row = makeRow({ status: 'your_turn' })
+    const row = makeRow({ status: 'needs_you' })
     const blocks = slack([row])
     const section = blocks.find(b => b.type === 'section') as { type: 'section'; text: { text: string }; accessory?: { url?: string } }
     expect(section.text.text).toContain(`<${row.url}|${row.name}>`)
@@ -214,19 +285,13 @@ describe('sessionUrl', () => {
   })
 })
 
-describe('your-turn marker', () => {
-  test('a reply in the session thread marks your turn; one elsewhere does not', () => {
+describe('reply marker', () => {
+  test("a reply in the session's thread is its latest reply; one elsewhere is not", () => {
     const info: { threadId: string; lastReplyAt?: number } = { threadId: 't1' }
-    expect(markYourTurn(info, 'other', 100)).toBe(false)
+    expect(markReplied(info, 'other', 100)).toBe(false)
     expect(info.lastReplyAt).toBeUndefined()
-    expect(markYourTurn(info, 't1', 200)).toBe(true)
+    expect(markReplied(info, 't1', 200)).toBe(true)
     expect(info.lastReplyAt).toBe(200)
-  })
-
-  test('your message clears your turn', () => {
-    const info: { threadId: string; lastReplyAt?: number; lastUserMessageAt?: number } = { threadId: 't1', lastReplyAt: 100 }
-    markUserMessaged(info, 200)
-    expect(homeStatus({ ...idle, lastReplyAt: info.lastReplyAt, lastUserMessageAt: info.lastUserMessageAt })).toBe('idle')
   })
 })
 
