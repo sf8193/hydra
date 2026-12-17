@@ -3,7 +3,7 @@
  */
 
 import { gateway, PLATFORM } from '../infra/config.js'
-import { LONG_IDLE_MS, type BoardSession, type HomeBoard, type HomeStatus } from '../shared/home-board.js'
+import { boardOverview, LONG_IDLE_MS, onYouOf, type BoardSession, type HomeBoard, type HomeStatus } from '../shared/home-board.js'
 import { registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
 import { transport } from '../sessions/bridge-transport.js'
@@ -147,7 +147,8 @@ const DESCRIPTION_MAX = 80
 const RECENT_DESCRIPTION_MAX = 60
 const CI_WATCHES_MAX = 10
 
-function boardSession(r: SessionRow): BoardSession {
+/** `own`: the board is of this session (its own thread's), so its overview is drawn in full; in a list of sessions it is compact. */
+function boardSession(r: SessionRow, shown: ReadonlySet<string>, own = false): BoardSession {
   const p = r.progress
   return {
     sessionId: r.sessionId,
@@ -161,11 +162,11 @@ function boardSession(r: SessionRow): BoardSession {
     ...(p ? {
       progress: {
         // An answered need is not shown: the row would say Needs you beside a status that says nothing does.
-        fields: progressFields(p).filter(f => f.label !== 'Needs you' || r.openNeed).map(f => ({ label: f.label, text: cutAtWord(f.text, PROGRESS_LINE_MAX) })),
+        fields: progressFields(p).filter(f => f.label !== 'Needs you' || (r.openNeed && !shown.has(`${r.sessionId}\n${f.text}`))).map(f => ({ label: f.label, text: cutAtWord(f.text, PROGRESS_LINE_MAX) })),
         prs: [...r.watches.map(w => w.prUrl), ...r.artifacts],
         ci: r.watches.slice(0, CI_WATCHES_MAX).map(w => ({ url: w.prUrl, number: w.prNumber, check: w.lastCheckStatus })),
         age: progressAge(p, r.now),
-        ...(p.overview ? { overview: p.overview } : {}),
+        ...(p.overview ? { overview: boardOverview(p.overview, p.at, !own) } : {}),
       },
     } : {}),
     links: boardLinks({ watches: r.watches, artifacts: r.artifacts, contextLinks: r.contextLinks }),
@@ -183,11 +184,13 @@ const isLongIdle = (r: SessionRow) => r.status === 'idle' && r.now - r.lastActiv
 function buildBoard(rows: SessionRow[], more: number, recent: RecentRow[], opts: { title?: string; at?: number; first?: string } = {}): HomeBoard {
   const own = rows.filter(r => r.sessionId === opts.first)
   const rest = rows.filter(r => r.sessionId !== opts.first).sort(byRankThenActivity)
+  const { onYou, shown } = onYouOf(rows)
   return {
     title: opts.title ?? 'Active Sessions',
-    sessions: [...own, ...rest.filter(r => !isLongIdle(r))].map(boardSession),
+    sessions: [...own.map(r => boardSession(r, shown, true)), ...rest.filter(r => !isLongIdle(r)).map(r => boardSession(r, shown))],
     more,
     longIdle: rest.filter(isLongIdle).map(r => ({ name: r.name, url: r.url })),
+    onYou,
     recent: recent.map(r => ({ name: r.name, description: cutAtWord(r.desc, RECENT_DESCRIPTION_MAX), ...(r.duration ? { duration: r.duration } : {}), url: r.url })),
     at: opts.at ?? Date.now(),
   }

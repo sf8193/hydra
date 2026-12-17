@@ -1,7 +1,7 @@
 import type { LiveState } from '../engines/engine-adapter.js'
 import type { BlockingKind, BlockingState } from '../engines/engine-adapter.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
-import type { HomeStatus } from '../shared/home-board.js'
+import { youKeys, type HomeStatus, type ProgressOverview } from '../shared/home-board.js'
 
 export type HomeStatusInputs = {
   connected: boolean
@@ -71,7 +71,7 @@ export function markAttention(info: ReplyFields, chatId: string, now = Date.now(
   return true
 }
 
-type WaitFields = { progress?: { needsYou: string[]; at: number }; attentionAt?: number; lastOperatorMessageAt?: number; lastUserMessageAt?: number }
+type WaitFields = { progress?: { needsYou: string[]; at: number; overview?: ProgressOverview }; attentionAt?: number; lastOperatorMessageAt?: number; lastUserMessageAt?: number }
 
 /**
  * When the operator last answered the session. Every record this build makes carries `lastOperatorMessageAt` (0 until they write), so
@@ -80,8 +80,8 @@ type WaitFields = { progress?: { needsYou: string[]; at: number }; attentionAt?:
  */
 export const answeredAt = (info: WaitFields): number => info.lastOperatorMessageAt ?? info.lastUserMessageAt ?? 0
 
-/** A need the session named in its Progress that the operator has not answered since. */
-export const openNeed = (info: WaitFields): boolean => !!info.progress?.needsYou.length && info.progress.at > answeredAt(info)
+/** A need the session named in its Progress (a `needs_you` line, or an overview item held by "you") that the operator has not answered since. */
+export const openNeed = (info: WaitFields): boolean => !!info.progress && (!!info.progress.needsYou.length || youKeys(info.progress.overview).length > 0) && info.progress.at > answeredAt(info)
 
 /**
  * Something waits on the operator: a need the session named (openNeed), or hydra's own call for their attention that neither the

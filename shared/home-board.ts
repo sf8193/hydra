@@ -26,8 +26,39 @@ export type HomeBoard = {
   /** Sessions idle past LONG_IDLE_MS with nothing asked: named, without a row. */
   longIdle: { name: string; url: string }[]
   recent: BoardRecent[]
+  /** Everything on the board waiting on the operator, oldest first. */
+  onYou: BoardOnYou
   /** When it was built, ms. */
   at: number
+}
+
+/** One thing waiting on the operator: a `needs_you` line or an overview item held by "you", with the session it is in. */
+export type BoardNeed = { session: { name: string; url: string }; text: string; /** The item's key, when it is one. */ key?: string; url?: string; /** When it began waiting, ms. */ since: number }
+export type BoardOnYou = { needs: BoardNeed[]; /** Past the lines kept: counted, not listed. */ more: number }
+/** The most lines the board-wide On you lists. */
+export const ON_YOU_LINES = 10
+
+/**
+ * The board-wide On you: each open `needs_you` line and each overview item held by "you" across `rows` (sessions whose need the
+ * operator has not answered), one entry per key (an item's key, else the line's text; the oldest kept), oldest first. A `needs_you`
+ * line that names an item's key in its own overview is that item. The first ON_YOU_LINES are listed; `shown` tells a row which of its
+ * own lines are there, so it does not repeat them.
+ */
+export function onYouOf(rows: { sessionId: string; name: string; url: string; openNeed: boolean; progress?: { needsYou: string[]; at: number; overview?: ProgressOverview } }[]): { onYou: BoardOnYou; shown: Set<string> } {
+  const all = new Map<string, BoardNeed>()
+  const add = (k: string, n: BoardNeed) => { const old = all.get(k); if (!old || n.since < old.since) all.set(k, n) }
+  const open = rows.filter(r => r.openNeed && r.progress)
+  for (const r of open) {
+    const p = r.progress!
+    const session = { name: r.name, url: r.url }
+    for (const i of p.overview?.items ?? []) if (i.holder === 'you') add(`k:${i.key.toLowerCase()}`, { session, text: i.move, key: i.key, ...(i.url ? { url: i.url } : {}), since: i.since ?? p.at })
+    for (const text of p.needsYou) if (!coveredByOverview(text, p.overview)) add(`t:${text.toLowerCase()}`, { session, text, since: p.at })
+  }
+  const sorted = [...all.values()].sort((a, b) => a.since - b.since)
+  const kept = new Set(sorted.slice(0, ON_YOU_LINES))
+  const shown = new Set<string>()
+  for (const r of open) for (const t of r.progress!.needsYou) if (coveredByOverview(t, r.progress!.overview) || kept.has(all.get(`t:${t.toLowerCase()}`)!)) shown.add(`${r.sessionId}\n${t}`)
+  return { onYou: { needs: [...kept], more: sorted.length - kept.size }, shown }
 }
 
 export type BoardSession = {
@@ -46,28 +77,89 @@ export type BoardSession = {
   links: BoardLink[]
 }
 
+/** Who an item waits on: the operator, the session itself, or someone else by name. */
+export type OverviewHolder = 'you' | 'me' | { external: string }
+/** One thing the session is carrying: `key` names it (a case, a ticket), `url` is where it lives, `move` the next step in plain words, `since` (epoch ms) when it began waiting, `links` the threads and pages around it. */
+export type OverviewItem = { key: string; url?: string; move: string; holder: OverviewHolder; since?: number; links?: string[] }
 /**
- * What a session says about its work as a headline over labelled groups of lines ("On you", "On me"), each line optionally linked
- * (`url`) and naming the thread of the worker behind it (`thread`). Parsed by app/progress.ts, stored on the session's progress.
+ * What a session says about the work it carries: an optional lead line and its items, nothing else. The groups, their order and the
+ * counts are not the session's to say; hydra derives them (overviewGroups). Parsed by app/progress.ts, stored on the session's progress.
  */
-export type ProgressOverview = { headline: string; groups: { label: string; items: { text: string; url?: string; thread?: string }[] }[] }
+export type ProgressOverview = { lead?: string; items: OverviewItem[] }
+
+export type OverviewGroup = { kind: 'you' | 'me' | 'others'; title: string; items: OverviewItem[]; /** Shown when there are no items. */ empty?: string }
+
+const GROUP_TITLES = { you: '🫵 On you', me: '🤖 On me', others: '🤼 On others' } as const
 
 /**
- * `overview` cut so `fits` it: items come off the end of the last groups (a group left empty goes with its label), and `hidden` counts
- * them for the "+N more" the gateway draws. `fits` is the gateway's own measure of the overview as it would draw it with that count.
- * The headline is never cut here: when even it does not fit, the groups are all hidden and the gateway clips.
+ * The overview's groups, fixed and in this order: On you (always there, saying so when empty), On me, On others (each only when it has
+ * items). Items keep the order sent. The headline counts them: "1 on you · 1 on me · 2 on others", a zero left out except on you.
  */
-export function cutOverview(overview: ProgressOverview, fits: (o: ProgressOverview, hidden: number) => boolean): { overview: ProgressOverview; hidden: number } {
-  const groups = overview.groups.map(g => ({ ...g, items: [...g.items] }))
+export function overviewGroups(o: ProgressOverview): { headline: string; groups: OverviewGroup[] } {
+  const kindOf = (i: OverviewItem): OverviewGroup['kind'] => i.holder === 'you' ? 'you' : i.holder === 'me' ? 'me' : 'others'
+  const of = (kind: OverviewGroup['kind']) => o.items.filter(i => kindOf(i) === kind)
+  const [you, me, others] = [of('you'), of('me'), of('others')]
+  const headline = [`${you.length} on you`, ...(me.length ? [`${me.length} on me`] : []), ...(others.length ? [`${others.length} on others`] : [])].join(' · ')
+  const groups: OverviewGroup[] = [
+    { kind: 'you', title: GROUP_TITLES.you, items: you, empty: 'nothing on you' },
+    ...(me.length ? [{ kind: 'me' as const, title: GROUP_TITLES.me, items: me }] : []),
+    ...(others.length ? [{ kind: 'others' as const, title: GROUP_TITLES.others, items: others }] : []),
+  ]
+  return { headline, groups }
+}
+
+/** The items waiting on the operator, by key. */
+export const youKeys = (o: ProgressOverview | undefined): string[] => o?.items.filter(i => i.holder === 'you').map(i => i.key) ?? []
+
+/** Whether a `needs_you` line is one the overview already shows under On you: it names the item's key. */
+export const coveredByOverview = (need: string, o: ProgressOverview | undefined): boolean => {
+  const n = need.toLowerCase()
+  return youKeys(o).some(k => n.includes(k.toLowerCase()))
+}
+
+/**
+ * `groups` cut so `fits` them: items come off the end of the last groups, and `hidden` counts them for the "+N more" a gateway draws.
+ * A group left without items goes with its title; one that had none to begin with (On you, "nothing on you") stays.
+ */
+export function cutGroups(groups: OverviewGroup[], fits: (groups: OverviewGroup[], hidden: number) => boolean): { groups: OverviewGroup[]; hidden: number } {
+  const work = groups.map(g => ({ ...g, items: [...g.items] }))
+  const wasEmpty = new Set(groups.filter(g => !g.items.length).map(g => g.kind))
+  const kept = () => work.filter(g => g.items.length || wasEmpty.has(g.kind))
   let hidden = 0
   for (;;) {
-    const o = { headline: overview.headline, groups: groups.filter(g => g.items.length) }
-    if (fits(o, hidden)) return { overview: o, hidden }
-    const last = groups.findLast(g => g.items.length)
-    if (!last) return { overview: o, hidden }
+    if (fits(kept(), hidden)) return { groups: kept(), hidden }
+    const last = work.findLast(g => g.items.length)
+    if (!last) return { groups: kept(), hidden }
     last.items.pop()
     hidden++
   }
+}
+
+/** An overview as the board draws it. `compact` (a row in a list of sessions): the headline and the On you items only. */
+export type BoardOverview = { headline: string; lead?: string; groups: OverviewGroup[]; compact: boolean; /** When the session last said it, ms. */ asOf: number }
+
+/** The overview as a board row shows it: in full on a session's own board, compact elsewhere. */
+export function boardOverview(o: ProgressOverview, asOf: number, compact: boolean): BoardOverview {
+  const { headline, groups } = overviewGroups(o)
+  if (!compact) return { headline, ...(o.lead ? { lead: o.lead } : {}), groups, compact, asOf }
+  const you = groups[0]!
+  return { headline, groups: you.items.length ? [{ ...you, items: you.items.map(({ links: _l, ...i }) => i) }] : [], compact, asOf }
+}
+
+const THREAD_LINK = /^https:\/\/(?:(?:ptb\.|canary\.)?discord(?:app)?\.com\/channels\/|[\w-]+\.slack\.com\/archives\/)/
+/** A link to a chat thread: Discord draws it as a chip when bare; Slack names it "thread". */
+export const isDiscordThread = (url: string): boolean => /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/channels\//.test(url)
+
+/** A short name for a link: "PR #10216", "Issue #4", a Linear key, a chat "thread", else its host. */
+export function linkLabel(url: string): string {
+  if (THREAD_LINK.test(url)) return 'thread'
+  const u = new URL(url)
+  const path = u.pathname
+  const gh = u.hostname === 'github.com' ? /^\/[^/]+\/[^/]+\/(pull|issues)\/(\d+)/.exec(path) : null
+  if (gh) return `${gh[1] === 'pull' ? 'PR' : 'Issue'} #${gh[2]}`
+  const lin = u.hostname === 'linear.app' ? /\/issue\/([A-Za-z]+-\d+)/.exec(path) : null
+  if (lin) return lin[1]!
+  return u.hostname.replace(/^www\./, '').slice(0, 30)
 }
 
 export type BoardProgress = {
@@ -77,7 +169,7 @@ export type BoardProgress = {
   /** Each watched PR's CI. */
   ci: { url: string; number: number; check: string }[]
   age: string
-  overview?: ProgressOverview
+  overview?: BoardOverview
 }
 
 export type ProgressLabel = 'In flight' | 'Next' | 'Needs you'

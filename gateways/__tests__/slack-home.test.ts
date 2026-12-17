@@ -15,7 +15,7 @@ describe('the Slack Home tab, drawn from the board, is the golden tab', () => {
   cacheSlackChannel('C0NAMED', 'ops-desk')
   for (const c of CASES) {
     test(c.name, () => {
-      const board = dashboardTest!.buildBoard(c.sessions.slice(0, TAB_ROWS) as never, Math.max(0, c.sessions.length - TAB_ROWS), c.recent, { title: c.opts?.title, at: NOW })
+      const board = dashboardTest!.buildBoard(c.sessions.slice(0, TAB_ROWS) as never, Math.max(0, c.sessions.length - TAB_ROWS), c.recent, { title: c.opts?.title, first: c.opts?.first, at: NOW })
       expect(JSON.stringify(slackHomeBlocks(board), null, 1)).toBe(JSON.stringify((golden as Record<string, unknown>)[c.name], null, 1))
     })
   }
@@ -53,4 +53,35 @@ test('so many idle names that one context element cannot hold them: the rest are
   expect(line.length).toBeLessThanOrEqual(3000)
   expect(line).toMatch(/, \+\d+ more$/)
   expect(line).toContain('|quiet0>')
+})
+
+// Guards: Slack refusing the whole tab for a header past 150 characters or a section past 3000, which a long scoped title, a long session name or many needs would make.
+describe('the limits Slack puts on the tab\'s own text', () => {
+  const [row] = CASES.find(c => c.name === 'one plain row')!.sessions
+  const sections = (blocks: ReturnType<typeof slackHomeBlocks>) => blocks.flatMap(b => b.type === 'section' ? [b.text.text] : [])
+
+  test('a header is cut at 150 characters; a row\'s section at 3000', () => {
+    const board = dashboardTest!.buildBoard([{ ...row!, name: 'n'.repeat(3500) }] as never, 0, [], { at: NOW, title: 't'.repeat(400) })
+    const blocks = slackHomeBlocks(board)
+    for (const b of blocks) if (b.type === 'header') expect(b.text.text.length).toBeLessThanOrEqual(150)
+    for (const t of sections(blocks)) expect(t.length).toBeLessThanOrEqual(3000)
+  })
+
+  // Guards: the board-wide On you listing a need twice, out of order, or past what one section holds without saying so.
+  test('the board-wide On you: how many, oldest first, cut to one section with the rest counted', () => {
+    const rows = Array.from({ length: 12 }, (_, i) => ({ ...row!, name: `s${i}`, sessionId: `s${i}`, openNeed: true, now: NOW,
+      progress: { inFlight: 'a', next: 'b', needsYou: [`need ${i} ${'word '.repeat(40).trim()}`], at: NOW - (i + 1) * 60_000 } }))
+    const [top] = sections(slackHomeBlocks(dashboardTest!.buildBoard(rows as never, 0, [], { at: NOW })))
+    const lines = top!.split('\n')
+    expect(lines[0]).toBe('*🫵 12 on you*')
+    expect(top!.length).toBeLessThanOrEqual(3000)
+    expect(lines.at(-1)).toMatch(/^_\+\d+ more_$/)
+    expect(lines[1]).toContain('need 11')
+    expect(lines[2]).toContain('need 10')
+  })
+
+  test('nothing waiting: the block says so', () => {
+    const [top] = sections(slackHomeBlocks(dashboardTest!.buildBoard([row] as never, 0, [], { at: NOW })))
+    expect(top).toBe('*🫵 nothing on you*')
+  })
 })

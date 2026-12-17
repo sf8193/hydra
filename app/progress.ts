@@ -1,6 +1,6 @@
 import { registry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import type { ReplyProgress } from '../shared/tool-args.js'
-import type { ProgressOverview } from '../shared/home-board.js'
+import type { OverviewHolder, OverviewItem, ProgressOverview } from '../shared/home-board.js'
 import { formatDuration } from '../infra/util.js'
 import { firstChars } from '../shared/text.js'
 
@@ -9,9 +9,9 @@ export type ProgressResult = { kind: 'set'; progress: SessionProgress; note?: st
 
 const MAX_FIELD = 200
 const MAX_NEEDS = 5
-const OVERVIEW_GROUPS = 4
-const OVERVIEW_ITEMS = 8
-const MAX_LABEL = 40
+const OVERVIEW_ITEMS = 24
+const OVERVIEW_LINKS = 3
+const MAX_KEY = 40
 const MAX_URL = 500
 
 // One line each, so the session's words cannot fake hydra's own lines (State:, PR watches:) beneath them.
@@ -30,32 +30,36 @@ function link(v: unknown, dropped: { n: number }): string | undefined {
 
 const record = (v: unknown): Record<string, unknown> | undefined => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : undefined
 
-/** The overview a reply carries: cut to the bounds and its bad links dropped (both said in `note`), or refused whole (`why`). */
+/** The overview a reply carries: cut to the bounds and its bad links and times dropped (both said in `note`), or refused whole (`why`). */
 function parseOverview(raw: unknown): { overview: ProgressOverview; note: string } | { why: string } {
   const o = record(raw)
-  const headline = clean(o?.headline)
-  if (!o || !headline) return { why: 'overview needs { headline, groups: [{ label, items: [{ text, url?, thread? }] }] }' }
-  if (!Array.isArray(o.groups)) return { why: 'overview.groups must be a list' }
+  if (!o || !Array.isArray(o.items)) return { why: 'overview needs { lead?, items: [{ key, url?, move, holder, since?, links? }] }' }
   const dropped = { n: 0 }
-  const cuts: string[] = []
-  const groups: ProgressOverview['groups'] = []
-  for (const g of o.groups.slice(0, OVERVIEW_GROUPS)) {
-    const label = clean(record(g)?.label)
-    const items: unknown = record(g)?.items
-    if (!label || !Array.isArray(items)) return { why: 'each overview group needs a label and a list of items' }
-    const kept: ProgressOverview['groups'][number]['items'] = []
-    for (const it of items.slice(0, OVERVIEW_ITEMS)) {
-      const text = clean(record(it)?.text)
-      if (!text) return { why: 'each overview item needs text' }
-      const [url, thread] = [link(record(it)?.url, dropped), link(record(it)?.thread, dropped)]
-      kept.push({ text, ...(url ? { url } : {}), ...(thread ? { thread } : {}) })
-    }
-    if (items.length > OVERVIEW_ITEMS) cuts.push(`${label}: ${items.length} items, kept ${OVERVIEW_ITEMS}`)
-    groups.push({ label: firstChars(label, MAX_LABEL).trimEnd(), items: kept })
+  let badTimes = 0, cutLinks = 0
+  const items: OverviewItem[] = []
+  for (const raw of o.items.slice(0, OVERVIEW_ITEMS)) {
+    const it = record(raw)
+    const [key, move] = [clean(it?.key), clean(it?.move)]
+    const h = it?.holder
+    const ext = clean(record(h)?.external)
+    const holder: OverviewHolder | undefined = h === 'you' || h === 'me' ? h : ext ? { external: firstChars(ext, MAX_KEY).trimEnd() } : undefined
+    if (!it || !key || !move || !holder) return { why: 'each overview item needs a key, a move and a holder ("you", "me" or { external: name })' }
+    const url = link(it.url, dropped)
+    const rawLinks = it.links === undefined || it.links === null ? [] : Array.isArray(it.links) ? it.links : (dropped.n++, [])
+    if (rawLinks.length > OVERVIEW_LINKS) cutLinks++
+    const links = rawLinks.slice(0, OVERVIEW_LINKS).map(l => link(l, dropped)).filter((l): l is string => !!l)
+    const since = it.since === undefined || it.since === null ? NaN : typeof it.since === 'string' ? Date.parse(it.since) : (badTimes++, NaN)
+    if (it.since !== undefined && it.since !== null && Number.isNaN(since) && typeof it.since === 'string') badTimes++
+    items.push({ key: firstChars(key, MAX_KEY).trimEnd(), ...(url ? { url } : {}), move, holder, ...(Number.isNaN(since) ? {} : { since }), ...(links.length ? { links } : {}) })
   }
-  if (o.groups.length > OVERVIEW_GROUPS) cuts.push(`${o.groups.length} groups, kept ${OVERVIEW_GROUPS}`)
-  const notes = [...(cuts.length ? [`overview cut: ${cuts.join('; ')}`] : []), ...(dropped.n ? [`overview dropped ${dropped.n} links that are not http(s) URLs`] : [])]
-  return { overview: { headline, groups }, note: notes.join('; ') }
+  const lead = clean(o.lead)
+  const notes = [
+    ...(o.items.length > OVERVIEW_ITEMS ? [`overview cut: ${o.items.length} items, kept ${OVERVIEW_ITEMS}`] : []),
+    ...(cutLinks ? [`overview cut: ${cutLinks} items had more than ${OVERVIEW_LINKS} links, kept ${OVERVIEW_LINKS}`] : []),
+    ...(dropped.n ? [`overview dropped ${dropped.n} links that are not http(s) URLs`] : []),
+    ...(badTimes ? [`overview dropped ${badTimes} times that are not ISO 8601`] : []),
+  ]
+  return { overview: { ...(lead ? { lead } : {}), items }, note: notes.join('; ') }
 }
 
 /**

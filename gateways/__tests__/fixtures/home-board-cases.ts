@@ -15,7 +15,7 @@ const row = (i: number, over: Record<string, unknown> = {}) => ({
 })
 const recent = (i: number, over: Record<string, unknown> = {}) => ({ name: `old${i}`, desc: `a finished review & <more>`, duration: '41m', url: thread(50 + i), ...over })
 
-export const CASES: { name: string; sessions: ReturnType<typeof row>[]; recent: ReturnType<typeof recent>[]; opts?: { title?: string } }[] = [
+export const CASES: { name: string; sessions: ReturnType<typeof row>[]; recent: ReturnType<typeof recent>[]; opts?: { title?: string; first?: string } }[] = [
   { name: 'empty', sessions: [], recent: [] },
   { name: 'one plain row', sessions: [row(0)], recent: [] },
   { name: 'every status, parents, no url, unescaped text', sessions: [
@@ -49,27 +49,39 @@ export const CASES: { name: string; sessions: ReturnType<typeof row>[]; recent: 
       watches: Array.from({ length: 20 }, (_, i) => ({ prUrl: pr(i + 1), prNumber: i + 1, lastCheckStatus: 'success' })),
     }),
   ], recent: [] },
-  { name: 'progress with an overview: groups, linked items, worker threads, still the fields beneath', sessions: [
+  { name: 'progress with an overview: on you, on me, on others, links, still the fields beneath; the scoped board draws it in full', sessions: [
     row(0, {
       progress: {
-        inFlight: 'sweeping the open cases', next: 'check #12 after the deploy', needsYou: ['approve the refund'], at: 0,
-        overview: { headline: '3 open: 1 on you, 1 on me, 1 on others — BANK-1 first <urgent> & *now*', groups: [
-          { label: 'On you', items: [{ text: 'BANK-1 · approve the refund', url: 'https://linear.app/x/issue/BANK-1?a=1&b=2' }] },
-          { label: 'On me', items: [{ text: 'BANK-2 · reconcile the ledger', url: 'https://linear.app/x/issue/BANK-2', thread: thread(7) }] },
-          { label: 'On ops', items: [{ text: 'BANK-3 · waiting for the bank | no link' }] },
+        inFlight: 'sweeping the open cases', next: 'check #12 after the deploy', needsYou: ['approve the refund', 'BANK-1 needs a signature'], at: 1_786_502_000_000,
+        overview: { lead: 'BANK-1 first <urgent> & *now*', items: [
+          { key: 'BANK-1', url: 'https://linear.app/x/issue/BANK-1?a=1&b=2', move: 'approve the refund', holder: 'you', since: 1_786_400_000_000 },
+          { key: 'BANK-2', url: 'https://linear.app/x/issue/BANK-2', move: 'reconcile the ledger', holder: 'me', since: 1_786_450_000_000, links: [thread(7), pr(12)] },
+          { key: 'BANK-3', move: 'waiting for the bank | no link', holder: { external: 'Acme <bank>' } },
         ] },
       },
       watches: [{ prUrl: pr(12), prNumber: 12, lastCheckStatus: 'success' }],
     }),
+  ], recent: [], opts: { title: "s0name's board", first: 's0' } },
+  { name: 'the same overview in a list of sessions: the headline and On you only', sessions: [
+    row(0, {
+      progress: {
+        inFlight: 'sweeping', next: 'n', needsYou: [], at: 1_786_502_000_000,
+        overview: { lead: 'ignored here', items: [
+          { key: 'BANK-1', move: 'approve the refund', holder: 'you', since: 1_786_400_000_000, links: [thread(7)] },
+          { key: 'BANK-2', move: 'reconcile the ledger', holder: 'me' },
+        ] },
+      },
+    }),
+    row(1, { progress: { inFlight: 'a', next: 'b', needsYou: ['pick one'], at: 1_786_501_000_000 } }),
   ], recent: [] },
   { name: 'an overview past one context element: items cut from the last groups, counted', sessions: [
     row(0, {
       progress: {
-        inFlight: 'x', next: 'y', needsYou: [], at: 0,
-        overview: { headline: 'many cases', groups: ['On you', 'On me', 'On ops', 'Later'].map(label => ({ label, items: Array.from({ length: 8 }, (_, i) => ({ text: `${label} case ${i} · ${'word '.repeat(30).trim()}`, url: `https://linear.app/x/issue/C-${i}`, thread: thread(i) })) })) },
+        inFlight: 'x', next: 'y', needsYou: [], at: 1_786_502_000_000,
+        overview: { items: Array.from({ length: 24 }, (_, i) => ({ key: `C-${i}`, url: `https://linear.app/x/issue/C-${i}`, move: `case ${i} ${'word '.repeat(30).trim()}`, holder: i % 3 === 0 ? 'you' as const : i % 3 === 1 ? 'me' as const : { external: 'ops' }, since: 1_786_400_000_000 + i, links: [thread(i)] })) },
       }, now: 0,
     }),
-  ], recent: [] },
+  ], recent: [], opts: { first: 's0' } },
   { name: 'more than the tab holds', sessions: Array.from({ length: 27 }, (_, i) => row(i)), recent: Array.from({ length: 5 }, (_, i) => recent(i)) },
   { name: 'a scoped board', sessions: [row(0), row(1, { parent: { name: 's0name', url: thread(0) } })], recent: [recent(0)], opts: { title: "s0name's board" } },
   { name: 'ordered: what wants the operator, then working, then idle, each by last activity', sessions: [

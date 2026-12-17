@@ -2,7 +2,8 @@
  * The Home board (shared/home-board.ts) as Slack's App Home tab: Block Kit, the board's plain text escaped here and nowhere else.
  */
 
-import { ciMark, cutOverview, LONG_IDLE_TITLE, prMentions, PROGRESS_ICON, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type ProgressOverview } from '../shared/home-board.js'
+import { ciMark, cutGroups, linkLabel, LONG_IDLE_TITLE, prMentions, PROGRESS_ICON, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OverviewGroup, type OverviewItem } from '../shared/home-board.js'
+import { firstChars } from '../shared/text.js'
 import { homeStatusAction, homeStatusLabel, homeStatusTone } from '../infra/home-status.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
 
@@ -68,20 +69,33 @@ export function homeStatusAccessory(status: HomeStatus, sessionId: string, url: 
 const esc = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/[*~`]/g, '')
 const link = (url: string, text: string): string => url ? `<${url}|${esc(text)}>` : esc(text)
 
+const HEADER_MAX = 150  // a header's text, Slack's limit
+const SECTION_TEXT_MAX = 3000
 const CONTEXT_TEXT_MAX = 2900  // the text of one context element, under Slack's 3000
 
 function rowText(s: BoardSession): string {
   const parent = s.parent ? ` ← ${link(s.parent.url, s.parent.name)}` : ''
-  return `${s.emoji} *${link(s.url, s.name)}*${parent} — ${esc(s.description)} · _${s.age}_`
+  return `${s.emoji} *${link(s.url, s.name)}*${parent} — ${esc(s.description)} · _${s.age}_`.slice(0, SECTION_TEXT_MAX)
 }
 
-/** An overview as lines: the headline, then each group's label over its items (the text its link, the worker's thread on a line beneath), then what was cut. */
-function overviewLines(o: ProgressOverview, hidden: number): string[] {
-  const url = (u: string) => u.replace(/&/g, '&amp;').replace(/\|/g, '%7C')
+const url = (u: string): string => u.replace(/&/g, '&amp;').replace(/\|/g, '%7C')
+const when = (ms: number): string => `<!date^${Math.floor(ms / 1000)}^{ago}|${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC>`
+
+function itemLines(i: OverviewItem, kind: OverviewGroup['kind'], compact: boolean): string[] {
+  const key = i.url ? `<${url(i.url)}|${esc(i.key)}>` : `*${esc(i.key)}*`
+  const parts = [key, ...(kind === 'others' && typeof i.holder === 'object' ? [`*${esc(i.holder.external)}*`] : []), esc(i.move),
+    ...(i.since ? [`${kind === 'you' ? 'waiting ' : ''}${when(i.since)}`] : [])]
+  return [`• ${parts.join(' · ')}`, ...(!compact && i.links?.length ? [`   ↳ ${i.links.map(l => `<${url(l)}|${esc(linkLabel(l))}>`).join(' · ')}`] : [])]
+}
+
+/** An overview as lines: the headline, the lead, then each group's title over its items, then what was cut and when the session said it. */
+function overviewLines(o: BoardOverview, groups: OverviewGroup[], hidden: number): string[] {
   return [
     `*${esc(o.headline)}*`,
-    ...o.groups.flatMap(g => [`_${esc(g.label)}_`, ...g.items.flatMap(i => [`• ${i.url ? `<${url(i.url)}|${esc(i.text)}>` : esc(i.text)}`, ...(i.thread ? [`   ↳ <${url(i.thread)}|thread>`] : [])])]),
+    ...(o.lead ? [esc(o.lead)] : []),
+    ...groups.flatMap(g => [`*${g.title}*`, ...(g.items.length ? g.items.flatMap(i => itemLines(i, g.kind, o.compact)) : [`_${g.empty}_`])]),
     ...(hidden ? [`_+${hidden} more_`] : []),
+    ...(o.compact ? [] : [`_as of ${when(o.asOf)}_`]),
   ]
 }
 
@@ -95,10 +109,10 @@ function progressLines(p: BoardProgress): string[] {
   const rest = [...p.fields.map(f => `• ${PROGRESS_ICON[f.label]} *${f.label}:* ${linked(f.text)}`), ...(ci ? [ci] : [])]
   const age = `_updated ${p.age}_`
   const size = (lines: string[]) => [...lines, age].join('\n').length
-  const head = p.overview ? overviewLines({ ...p.overview, groups: [] }, 0) : []
-  while (rest.length && size([...head, ...rest]) > CONTEXT_TEXT_MAX) rest.pop()
-  const cut = p.overview ? cutOverview(p.overview, (o, hidden) => size([...overviewLines(o, hidden), ...rest]) <= CONTEXT_TEXT_MAX) : undefined
-  return [...(cut ? overviewLines(cut.overview, cut.hidden) : []), ...rest, age]
+  const ov = p.overview
+  while (rest.length && size([...(ov ? overviewLines(ov, [], 0) : []), ...rest]) > CONTEXT_TEXT_MAX) rest.pop()
+  const cut = ov ? cutGroups(ov.groups, (groups, hidden) => size([...overviewLines(ov, groups, hidden), ...rest]) <= CONTEXT_TEXT_MAX) : undefined
+  return [...(ov && cut ? overviewLines(ov, cut.groups, cut.hidden) : []), ...rest, age]
 }
 
 /** One of a row's links as its context line. */
@@ -127,9 +141,25 @@ function longIdleLine(sessions: HomeBoard['longIdle']): string {
   return head + names.join(', ')
 }
 
+/** The board-wide On you as one section's text: how many, then one line per thing waiting, oldest first, cut to the section's room with the rest counted. */
+function onYouText(o: BoardOnYou): string {
+  const total = o.needs.length + o.more
+  const line = (n: BoardNeed) => `• *${link(n.session.url, n.session.name)}* · ${n.key ? `${n.url ? `<${url(n.url)}|${esc(n.key)}>` : esc(n.key)} · ${esc(n.text)}` : esc(n.text)} · ${when(n.since)}`
+  const lines = o.needs.map(line)
+  let hidden = o.more
+  const head = `*🫵 ${total ? `${total} on you` : 'nothing on you'}*`
+  const text = (): string => [head, ...lines, ...(hidden ? [`_+${hidden} more_`] : [])].join('\n')
+  while (lines.length && text().length > SECTION_TEXT_MAX) { lines.pop(); hidden++ }
+  return text()
+}
+
 export function slackHomeBlocks(board: HomeBoard): HomeTabBlock[] {
   const count = board.sessions.length + board.more + board.longIdle.length
-  const blocks: HomeTabBlock[] = [{ type: 'header', text: { type: 'plain_text', text: `${board.title} (${count})` } }]
+  const blocks: HomeTabBlock[] = [
+    { type: 'section', text: { type: 'mrkdwn', text: onYouText(board.onYou) } },
+    { type: 'divider' },
+    { type: 'header', text: { type: 'plain_text', text: firstChars(`${board.title} (${count})`, HEADER_MAX) } },
+  ]
 
   if (count === 0) {
     blocks.push({ type: 'section', text: { type: 'mrkdwn', text: '_No sessions running._' } })
