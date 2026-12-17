@@ -53,6 +53,23 @@ describe('the board order', () => {
     expect(board.sessions.map(s => s.age)).toEqual(['just now', '2h 5m ago'])
   })
 
+  // Guards: a row that says nothing of its progress's age until it is behind the session's work, or one that flags every idle session, a resumed
+  // one (a resume moves lastActive and keeps the old progress) or a finished one the operator wrote to.
+  test('a row flags its progress as stale only when the session has been active well past it', () => {
+    const at = NOW - 3 * 3_600_000
+    const withProgress = (name: string, activeAgo: number, said: number, status: 'working' | 'idle' = 'working') =>
+      ({ ...row(name, status, activeAgo), progress: { inFlight: 'a', next: 'b', needsYou: [], at: said } })
+    const board = build([
+      withProgress('behind', 0, at),                       // worked up to now, last said 3h ago
+      withProgress('current', 0, NOW - 5 * 60_000),        // said it 5m ago
+      withProgress('quiet', 3 * 3_600_000, at),            // said it 3h ago and has done nothing since
+      withProgress('edge', 0, NOW - 30 * 60_000),          // exactly 30 minutes: not yet
+      withProgress('resumed', 0, at, 'idle'),              // active now only because it was resumed or written to, and not working
+    ])
+    const stale = Object.fromEntries(board.sessions.map(s => [s.name, s.progress!.stale]))
+    expect(stale).toEqual({ behind: '3h ago', current: undefined, quiet: undefined, edge: undefined, resumed: undefined })
+  })
+
   // Guards: a row that contradicts itself, an Idle chip beside a "Needs you" line the operator already answered; and a need listed twice, in the On you at the top and in its row.
   test('a need the operator answered is nowhere; an open one is in the board-wide On you and not repeated in its row', () => {
     const progress = { inFlight: 'build', next: 'ship', needsYou: ['pick a name'], at: NOW - 60_000 }

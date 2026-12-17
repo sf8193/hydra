@@ -31,6 +31,14 @@ describe('a session found alive at boot has an open history entry', () => {
     threads.boot({ values: () => [recordOf('s-2', 'th-2', { deadAt: 7 })][Symbol.iterator]() } as unknown as SessionRegistry)
     expect(threads.get('th-2')!.sessionHistory[0].endedAt).toBe(7)
   })
+
+  // Guards: Home's Recent blank for a session that died across a restart, where only the runtime close copied what it said it did.
+  test('a session dead at boot leaves what it said it did on its thread', () => {
+    const threads = threadsIn()
+    threads.recordSpawn('th-3', { topic: 't', respawnCount: 0, sessionId: 's-3', tmuxName: 'three', originType: 'spawn', label: undefined, engine: 'claude' })
+    threads.boot({ values: () => [recordOf('s-3', 'th-3', { deadAt: 9, description: 'Fixed the retry loop' })][Symbol.iterator]() } as unknown as SessionRegistry)
+    expect(threads.get('th-3')!.description).toBe('Fixed the retry loop')
+  })
 })
 
 describe('markRevived', () => {

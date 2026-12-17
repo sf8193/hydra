@@ -2,7 +2,7 @@
  * The Home board (shared/home-board.ts) as Slack's App Home tab: Block Kit, the board's plain text escaped here and nowhere else.
  */
 
-import { ciMark, cutGroups, linkLabel, LONG_IDLE_TITLE, prMentions, PROGRESS_ICON, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type OverviewItem } from '../shared/home-board.js'
+import { ciMark, cutGroups, linkLabel, LONG_IDLE_TITLE, prMentions, fieldLines, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type OverviewItem } from '../shared/home-board.js'
 import { firstChars } from '../shared/text.js'
 import { homeStatusAction, homeStatusLabel, homeStatusTone } from '../infra/home-status.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
@@ -108,21 +108,21 @@ function overviewLines(o: BoardOverview, groups: OverviewGroup[], hidden: number
 }
 
 /**
- * A row's progress: its overview, then one bullet per field (escaped, then the PRs it names linked), one line of CI marks, then its age,
- * which stays last. Lines are dropped to fit one context element, the fixed lines first kept: the overview takes what they leave, its items cut from the end.
+ * A row's progress: its overview, then what it is on now and next (escaped, then the PRs it names linked), a line for each need, one line of CI marks, then the
+ * flag when its progress is stale, which stays last. Lines are dropped to fit one context element, the fixed lines first kept: the overview takes what they leave, its items cut from the end.
  */
 function progressLines(p: BoardProgress): string[] {
   const ci = p.ci.map(c => `${ciMark(c.check)} <${c.url}|#${c.number}>`.trim()).join(' · ')
   const linked = (text: string) => prMentions(esc(text), p.prs).map(r => r.url ? `<${r.url}|${r.text}>` : r.text).join('')
-  const rest = [...p.fields.map(f => `• ${PROGRESS_ICON[f.label]} *${f.label}:* ${linked(f.text)}`), ...(ci ? [ci] : [])]
-  const age = `_updated ${p.age}_`
-  const size = (lines: string[]) => [...lines, age].join('\n').length
+  const rest = [...fieldLines(p.fields, linked), ...(ci ? [ci] : [])]
+  const stale = p.stale ? [`_⚠ progress last updated ${p.stale}_`] : []
+  const size = (lines: string[]) => [...lines, ...stale].join('\n').length
   const ov = p.overview
   while (rest.length && size(rest) > CONTEXT_TEXT_MAX) rest.pop()
   const cut = ov ? cutGroups(ov.groups, (groups, hidden) => size([...overviewLines(ov, groups, hidden), ...rest]) <= CONTEXT_TEXT_MAX) : undefined
   // An overview that cannot fit beside the fixed lines is left out whole.
   const drawn = ov && cut ? overviewLines(ov, cut.groups, cut.hidden) : []
-  return [...(size([...drawn, ...rest]) <= CONTEXT_TEXT_MAX ? drawn : []), ...rest, age]
+  return [...(size([...drawn, ...rest]) <= CONTEXT_TEXT_MAX ? drawn : []), ...rest, ...stale]
 }
 
 /** One of a row's links as its context line. */
@@ -168,8 +168,9 @@ export function slackHomeBlocks(board: HomeBoard): HomeTabBlock[] {
   const blocks: HomeTabBlock[] = [
     { type: 'section', text: { type: 'mrkdwn', text: onYouText(board.onYou) } },
     { type: 'divider' },
-    { type: 'header', text: { type: 'plain_text', text: firstChars(`${board.title} (${count})`, HEADER_MAX) } },
   ]
+  // The heading is left out when there is nothing under it.
+  if (board.sessions.length || board.more) blocks.push({ type: 'header', text: { type: 'plain_text', text: firstChars(board.sessions.length ? `${board.title} (${board.sessions.length})` : board.title, HEADER_MAX) } })
 
   if (count === 0) {
     blocks.push({ type: 'section', text: { type: 'mrkdwn', text: '_No sessions running._' } })

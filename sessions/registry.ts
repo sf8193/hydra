@@ -767,8 +767,7 @@ export class ThreadRegistry {
 
   // The durable record a later resume reads; killSession drops the registry entry.
   closeHistoryEntry(threadId: string, info: SessionInfo): void {
-    const thread = this.threads.get(threadId)
-    if (!thread) return
+    const thread = this.threads.get(threadId); if (!thread) return
     const entry = thread.sessionHistory.find(h => h.sessionId === info.sessionId && !h.endedAt)
     if (entry) this.closeEntry(entry, info, Date.now())
     this.persist()
@@ -776,6 +775,7 @@ export class ThreadRegistry {
 
   private closeEntry(entry: ThreadSessionEntry, info: SessionInfo, at: number): void {
     entry.endedAt = at
+    const thread = this.threads.get(info.threadId); if (thread && info.description) thread.description = info.description   // what it said it did outlives it: Recent and the ended-session list read it
     entry.messageCount = info.messageCount ?? 0
     if (info.messageTally) entry.messageTally = { ...info.messageTally }   // a copy: a revive reopens the record, which goes on counting
     if (info.claudeSessionId) entry.claudeSessionId = info.claudeSessionId

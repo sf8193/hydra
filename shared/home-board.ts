@@ -177,12 +177,19 @@ export type BoardProgress = {
   prs: string[]
   /** Each watched PR's CI. */
   ci: { url: string; number: number; check: string }[]
-  age: string
+  /** How long ago the session last updated its progress, when that is long behind its work (its threshold is PROGRESS_STALE_MS in app/dashboard.ts); else absent and the row says nothing of it. */
+  stale?: string
   overview?: BoardOverview
 }
 
 export type ProgressLabel = 'In flight' | 'Next' | 'Needs you'
-export const PROGRESS_ICON: Record<ProgressLabel, string> = { 'In flight': '▶️', Next: '⏭️', 'Needs you': '🙋' }
+
+/** A progress's fields as a row's lines: what it is on now and what is next on one line, then one line for each need not listed above. `text` draws a field's words in the platform's markup. */
+export function fieldLines(fields: BoardProgress['fields'], text: (s: string) => string): string[] {
+  const [now, next] = (['In flight', 'Next'] as const).map(l => fields.find(f => f.label === l)?.text)
+  const head = [...(now ? [`Now: ${text(now)}`] : []), ...(next ? [`Next: ${text(next)}`] : [])].join(' · ')
+  return [...(head ? [head] : []), ...fields.filter(f => f.label === 'Needs you').map(f => `Needs you: ${text(f.text)}`)]
+}
 
 /** A watched PR (with its CI), a deliverable the session made, a link it was sent, or a Slack channel it was sent. */
 export type BoardLink =
