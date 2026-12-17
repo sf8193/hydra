@@ -49,7 +49,7 @@ import type {
 } from './gateway.js'
 import { shapeDiscordOutbound } from './discord-format.js'
 import { buttonRow } from './discord-buttons.js'
-import { answerHomeCommand, HOME_COMMAND, registerHomeCommand, registerHomeIn } from './discord-home.js'
+import { answerHomeCommand, HOME_COMMAND, onYouFits, registerHomeCommand, registerHomeIn } from './discord-home.js'
 import { readDiscordLink } from './discord-link.js'
 import { readDiscordMessage, readDiscordPage, readDiscordRecent } from './discord-history.js'
 import { ThrottledQueue } from '../throttled-queue.js'
@@ -278,6 +278,8 @@ export class DiscordGateway implements ChatGateway {
     this.startHeartbeatTicker()
     if (this.home) void registerHomeCommand(this.client, this.home.operators()).then(g => process.stderr.write(`discord gateway: /home offered in ${g.join(', ') || 'no guild'}\n`))
   }
+
+  homeOnYouFits = onYouFits
 
   onHomeRequest(operators: () => string[], handler: (req: HomeRequest) => Promise<void>): void {
     this.home = { operators, handler }

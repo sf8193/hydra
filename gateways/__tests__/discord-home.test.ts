@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 import type { APIEmbed } from 'discord.js'
-import { discordHomePages, EMBED_LIMITS, HOME_COMMAND, MAX_PAGES, registerHomeCommand } from '../discord-home.js'
+import { discordHomePages, EMBED_LIMITS, HOME_COMMAND, MAX_PAGES, onYouFits, registerHomeCommand } from '../discord-home.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import type { HomeBoard } from '../../shared/home-board.js'
 
 type Row = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[0][number]
 type Recent = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[2][number]
-const boardOf = (rows: Row[], recent: Recent[] = [], more = 0): HomeBoard => dashboardTest!.buildBoard(rows, more, recent)
+const boardOf = (rows: Row[], recent: Recent[] = [], more = 0): HomeBoard => dashboardTest!.buildBoard(rows, more, recent, { fits: onYouFits })
 const NAMES = ['lead', 'builder', 'reviewer', 'tester', 'writer', 'scout', 'fixer', 'porter', 'keeper', 'runner']
 const url = (i: number) => `https://discord.com/channels/1350000000000000000/${1582166272206970952n + BigInt(i)}/${1582166310195036234n + BigInt(i)}`
 /** A session as the board shows it, its progress fields as long as sessions write them. */
@@ -14,7 +14,7 @@ const row = (i: number): Row => ({
   name: `${NAMES[i % NAMES.length]}${i >= NAMES.length ? i : ''}`, sessionId: `s${i}`, emoji: '🧭', desc: `Discord /home command PR, part ${i} of the board work`,
   lastActive: 600_000 - 125 * 60_000, status: i % 3 ? 'working' : 'needs_you', actionable: false, url: url(i), oauthUrl: null,
   watches: [{ prUrl: `https://github.com/o/hydra/pull/${1150 + i}`, prNumber: 1150 + i, lastCheckStatus: 'pending' }] as Row['watches'],
-  contextLinks: [], artifacts: [], sessionType: 'thread_owner', openNeed: true, now: 600_000,
+  contextLinks: [], artifacts: [], sessionType: 'thread_owner', openLines: true, now: 600_000,
   progress: {
     inFlight: `Writing the renderer tests for #${1150 + i}; the page packer keeps every row whole and under the embed limits`,
     next: 'Render a real sample, run every check-* gate and the three builds, then open the PR against main',
@@ -24,7 +24,10 @@ const row = (i: number): Row => ({
 })
 const recent = Array.from({ length: 5 }, (_, i) => ({ name: `old${i}`, desc: 'a finished review', duration: '41m', url: url(100 + i) }))
 const board = (n: number, more = 0) => boardOf(Array.from({ length: n }, (_, i) => row(i)), recent, more)
-const textOf = (pages: APIEmbed[][]) => pages.flat().map(e => e.description ?? '').join('\n\n')
+/** The first embed that is not the board-wide On you. */
+const sessionsEmbed = (pages: APIEmbed[][]) => pages.flat().find(e => !e.title?.startsWith('🫵'))!
+/** The board's text without its On you embed (whose lines name sessions too). */
+const textOf = (pages: APIEmbed[][]) => pages.flat().filter(e => !e.title?.startsWith('🫵')).map(e => e.description ?? '').join('\n\n')
 const size = (e: APIEmbed) => (e.title?.length ?? 0) + (e.description?.length ?? 0)
 
 function expectWithinLimits(pages: APIEmbed[][]): void {
@@ -38,7 +41,7 @@ function expectWithinLimits(pages: APIEmbed[][]): void {
 describe('the board as Discord markdown', () => {
   test('a row: its link in bold, the status as a label; the time is drawn in the reader\'s zone', () => {
     const pages = discordHomePages(boardOf([{ ...row(0), progress: undefined, watches: [] }]))
-    const [first, footer] = pages[0]![0]!.description!.split('\n\n')
+    const [first, footer] = sessionsEmbed(pages).description!.split('\n\n')
     expect(first).toBe(`🧭 **[lead](${url(0)})** — Discord /home command PR, part 0 of the board work · _2h 5m ago_ · \`●\u2002Needs you\``)
     expect(footer).toMatch(/^Updated <t:\d+:t>$/)
   })
@@ -93,8 +96,8 @@ describe('discordHomePages: the board inside Discord\'s message limits', () => {
     expect(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1]!))).toBe(true)
     expect(text).toContain('`●\u2002Needs you`')
     expect(text).toContain('• ▶️ **In flight:** Writing the renderer tests for [#1150](https://github.com/o/hydra/pull/1150)')
-    expect(pages[0]![0]!.title).toBe('Active Sessions (30)')
-    expect(pages.flat().map(e => e.title).filter(Boolean)).toEqual(['Active Sessions (30)', 'Recent (5)'])
+    expect(sessionsEmbed(pages).title).toBe('Active Sessions (30)')
+    expect(pages.flat().map(e => e.title).filter(Boolean)).toEqual(['🫵 8 on you', 'Active Sessions (30)', 'Recent (5)'])
   })
 
   // Guards: one total that counted Recent rows and the footer as sessions, the board's update time lost on a full page, and the
@@ -105,7 +108,7 @@ describe('discordHomePages: the board inside Discord\'s message limits', () => {
       expect(pages).toHaveLength(maxPages)
       expectWithinLimits(pages)
       const text = textOf(pages)
-      expect(pages[0]![0]!.title).toBe('Active Sessions (200)')
+      expect(sessionsEmbed(pages).title).toBe('Active Sessions (200)')
       const shownActive = Array.from({ length: 150 }, (_, i) => text.includes(`**[${row(i).name}](${url(i)})**`)).filter(Boolean).length
       const shownRecent = recent.filter(r => text.includes(`[${r.name}](`)).length
       const counted = [`${200 - shownActive} more in Active Sessions`, 5 - shownRecent && `${5 - shownRecent} in Recent`].filter(Boolean)
@@ -128,7 +131,7 @@ describe('discordHomePages: the board inside Discord\'s message limits', () => {
     huge.sessions[0]!.description += ' ' + 'word '.repeat(900)  // 4,501 characters and more
     const pages = discordHomePages(huge)
     expectWithinLimits(pages)
-    const first = pages[0]![0]!.description!
+    const first = sessionsEmbed(pages).description!
     expect(first.length).toBeLessThanOrEqual(EMBED_LIMITS.description)
     expect(first).toContain('…')
   })
@@ -138,9 +141,9 @@ describe('discordHomePages: the board inside Discord\'s message limits', () => {
     const quiet = Array.from({ length: 12 }, (_, i) => ({ ...row(10 + i), progress: undefined, watches: [], status: 'idle' as const, lastActive: 600_000 - (2 + i) * 86_400_000 }))
     const pages = discordHomePages(boardOf([row(0), ...quiet]))
     const embeds = pages.flat()
-    expect(embeds.map(e => e.title)).toEqual(['Active Sessions (13)', 'Idle over a day (12)'])
-    expect(embeds[1]!.description).toStartWith(`[${quiet[0]!.name}](${url(10)}) · [${quiet[1]!.name}](${url(11)})`)
-    expect(embeds[0]!.description).not.toContain(quiet[0]!.name)
+    expect(embeds.map(e => e.title)).toEqual(['🫵 1 on you', 'Active Sessions (13)', 'Idle over a day (12)'])
+    expect(embeds[2]!.description).toStartWith(`[${quiet[0]!.name}](${url(10)}) · [${quiet[1]!.name}](${url(11)})`)
+    expect(embeds[1]!.description).not.toContain(quiet[0]!.name)
   })
 
   // Guards: the idle line, dropped from a full page, counted as one session when it names many.
@@ -159,9 +162,11 @@ describe('discordHomePages: the board inside Discord\'s message limits', () => {
   })
 
   test('an empty board says so', () => {
-    const [embed] = discordHomePages(boardOf([]))[0]!
-    expect(embed!.title).toBe('Active Sessions (0)')
-    expect(embed!.description).toStartWith('_No sessions running._')
+    const pages = discordHomePages(boardOf([]))
+    expect(pages[0]![0]!.title).toBe('🫵 nothing on you')
+    const embed = sessionsEmbed(pages)
+    expect(embed.title).toBe('Active Sessions (0)')
+    expect(embed.description).toStartWith('_No sessions running._')
   })
 })
 
@@ -201,5 +206,110 @@ describe('registerHomeCommand: /home in the guilds an operator is in, created on
     expect(await registerHomeCommand(client(guild('a', { fails: true }), guild('b', { member: false }), guild('c', {})), ['op'])).toEqual(['c'])
     expect(calls).toEqual(['create c'])
     expect(await registerHomeCommand(client(guild('d', {})), [])).toEqual([])
+  })
+})
+
+describe('a session\'s overview, and the board-wide On you, on the Discord board', () => {
+  const thread = (i: number) => url(50 + i)
+  const SENT = 600_000 - 10 * 60_000   // the row's `at`, 0
+  const overview = { at: SENT, lead: 'BANK-1 first <urgent> *now*', items: [
+    { key: 'BANK-1', url: 'https://linear.app/x/issue/BANK-1', move: 'approve the refund', holder: 'you' as const, since: 120_000 },
+    { key: 'BANK-2', url: 'https://linear.app/x/issue/BANK-2', move: 'reconcile the ledger', holder: 'me' as const, since: 240_000, links: [thread(7), 'https://github.com/o/hydra/pull/10216'] },
+    { key: 'BANK-3', move: 'wait for the bank [x](https://evil.test)', holder: { external: 'Acme *Bank*' }, since: 360_000 },
+    { key: 'BANK-4', url: 'https://linear.app/x/issue/BANK-4', move: 'sign off', holder: { external: 'legal' } },
+  ] }
+  const own = (o: unknown, over: Partial<Row> = {}): Row => ({ ...row(1), watches: [], progress: { ...row(1).progress!, needsYou: [], overview: o as never }, ...over })
+  const scoped = (rows: Row[]) => dashboardTest!.buildBoard(rows, 0, [], { first: rows[0]!.sessionId, title: "builder's board", fits: onYouFits })
+
+  // Guards: the look the operator reads, as one real message: derived groups in order, the headline, the lead, masked and bare links, the holder of others' items in bold, session text staying text.
+  test('golden: a session\'s own board draws the overview in full', () => {
+    const pages = discordHomePages(scoped([own(overview)]))
+    expect(pages[0]![0]!).toEqual({ color: 0x5865f2, title: '🫵 1 on you', description: `- **[builder](${url(1)})** · [BANK-1](<https://linear.app/x/issue/BANK-1>) · approve the refund · <t:120:R>` })
+    expect(sessionsEmbed(pages).description!.split('\n\n')[0]).toBe([
+      `🧭 **[builder](${url(1)})** — Discord /home command PR, part 1 of the board work · _2h 5m ago_ · \`◑\u2002Working\``,
+      '**1 on you · 1 on me · 2 on others**',
+      'BANK-1 first \\<urgent\\> \\*now\\*',
+      '**🫵 On you**',
+      '_+1 listed above_',
+      '**🤖 On me**',
+      '- [BANK-2](<https://linear.app/x/issue/BANK-2>) · reconcile the ledger · <t:240:R>',
+      `-# ${thread(7)} · [PR #10216](<https://github.com/o/hydra/pull/10216>)`,
+      '**🤼 On others**',
+      '- **BANK-3** · **Acme \\*Bank\\*** · wait for the bank \\[x\\](https://evil.test) · <t:360:R>',
+      '- [BANK-4](<https://linear.app/x/issue/BANK-4>) · **legal** · sign off',
+      `-# as of <t:${SENT / 1000}:R>`,
+      '• ▶️ **In flight:** Writing the renderer tests for #1151; the page packer keeps every row whole and under the embed limits',
+      '• ⏭️ **Next:** Render a real sample, run every check-\\* gate and the three builds, then open the PR against main',
+      '_updated 10m ago_',
+    ].join('\n'))
+  })
+
+  // Guards: the all-sessions list carrying a session's whole overview.
+  test('in a list of sessions the row has the headline and its On you count, its items being listed at the top', () => {
+    const rows = [own(overview), { ...own(undefined), sessionId: 's9', name: 'other' }]
+    const text = sessionsEmbed(discordHomePages(dashboardTest!.buildBoard(rows, 0, [], { fits: onYouFits }))).description!.split('\n\n')[0]!
+    expect(text).toContain('**1 on you · 1 on me · 2 on others**\n**🫵 On you**\n_+1 listed above_\n• ▶️')
+    for (const absent of ['BANK-1', 'BANK-2', 'BANK-3', 'On me', 'On others', 'as of', 'urgent']) expect(text).not.toContain(absent)
+  })
+
+  // Guards: the empty On you hiding, or an empty me/others group drawn.
+  test('nothing on you says so; empty me and others groups are not drawn', () => {
+    const pages = discordHomePages(scoped([own({ at: SENT, items: [{ key: 'K', move: 'm', holder: 'me' }] })]))
+    expect(pages[0]![0]!.title).toBe('🫵 nothing on you')
+    const text = sessionsEmbed(pages).description!
+    expect(text).toContain('**🫵 On you**\n_nothing on you_\n**🤖 On me**\n- **K** · m')
+    expect(text).not.toContain('On others')
+  })
+
+  // Guards: a row saying "listed above" of an On you line the embed had no room to draw (the top block cut by the gateway's own measure, the rows told by the board).
+  test('On you at the field limits: fewer than ten lines fit one row, and the rows say "listed above" of those alone', () => {
+    const rows = Array.from({ length: 10 }, (_, i) => own({ at: SENT, items: [{ key: `CASE-${i}-${'k'.repeat(30)}`, url: `https://linear.app/x/issue/CASE-${i}`, move: 'm'.repeat(i % 3 ? 200 : 60), holder: 'you', since: 1000 * (i + 1), links: ['https://a.b/1', 'https://a.b/2'] }] },
+      { name: `session-${i}-${'n'.repeat(90)}`, sessionId: `s${i}` }))
+    const board = dashboardTest!.buildBoard(rows, 0, [], { fits: onYouFits })
+    const drawn = board.onYou.needs.length
+    expect(drawn).toBeLessThan(10)
+    expect(drawn).toBeGreaterThan(0)
+    const pages = discordHomePages(board)
+    expectWithinLimits(pages)
+    const top = pages[0]![0]!
+    expect(top.title).toBe('🫵 10 on you')
+    expect(top.description!.split('\n').filter(l => l.startsWith('- '))).toHaveLength(drawn)
+    expect(top.description!.split('\n').at(-1)).toBe(`_+${10 - drawn} more_`)
+    expect((textOf(pages).match(/_\+1 listed above_/g) ?? []).length).toBe(drawn)
+    expect((textOf(pages).match(/\n- \[CASE-/g) ?? []).length).toBe(10 - drawn)
+  })
+
+  // Guards: the top block missing a need, listing one twice, or not oldest first; a session's needs listed twice (top and row).
+  test('the board-wide On you: needs_you lines and items held by you, oldest first, each once, not repeated in the rows', () => {
+    const a = own({ at: SENT, items: [{ key: 'K-1', move: 'approve', holder: 'you', since: 300_000 }] }, { name: 'alpha', sessionId: 'a' })
+    const b = { ...own(undefined, { name: 'beta', sessionId: 'b' }), progress: { inFlight: 'x', next: 'y', needsYou: ['pick one'], at: 200_000 } }
+    const pages = discordHomePages(dashboardTest!.buildBoard([a, b], 0, [], { fits: onYouFits }))
+    expect(pages[0]![0]!.title).toBe('🫵 2 on you')
+    expect(pages[0]![0]!.description!.split('\n')).toEqual([
+      `- **[beta](${url(1)})** · pick one · <t:200:R>`,
+      `- **[alpha](${url(1)})** · K-1 · approve · <t:300:R>`,
+    ])
+    expect(textOf(pages)).not.toContain('**Needs you:**')
+  })
+
+  // Guards: an overview taller than a row overflowing the embed, or cut mid-link, or cut without saying so.
+  test('too tall for a row: items come off the last groups, and the row says how many', () => {
+    const items = Array.from({ length: 24 }, (_, i) => ({ key: `C-${i}`, url: `https://linear.app/x/issue/C-${i}`, move: `case ${i} ${'word '.repeat(30).trim()}`, holder: i % 3 === 0 ? 'you' : i % 3 === 1 ? 'me' : { external: 'ops' }, since: 1000 + i, links: [thread(i)] }))
+    const pages = discordHomePages(scoped([own({ at: SENT, items })]))
+    expectWithinLimits(pages)
+    const text = sessionsEmbed(pages).description!
+    const hidden = Number(/_\+(\d+) more_/.exec(text)![1])
+    expect(hidden).toBeGreaterThan(0)
+    expect((text.match(/\n- \[C-/g) ?? []).length + hidden).toBe(16)   // the 8 held by you are listed above
+    expect(text).toContain('**🫵 On you**\n_+8 listed above_')
+    expect(text).toMatch(/-# as of /)
+    expect(text).toContain('\n_updated 10m ago_')   // the row's own fields are kept, the overview is what is cut
+    expect(text.split('\n').filter(l => l.startsWith('- [C-')).every(l => /<t:\d+:R>$/.test(l))).toBe(true)
+  })
+
+  // Guards: a headline alone (no items) changing the row, or an overview-less row changing.
+  test('no overview leaves the row as it was', () => {
+    const text = sessionsEmbed(discordHomePages(scoped([own(undefined)]))).description!
+    expect(text).not.toContain('On you')
   })
 })

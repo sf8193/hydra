@@ -15,7 +15,7 @@ import {
   type MessageMentionOptions,
 } from 'discord.js'
 import type { HomeRequest } from './gateway.js'
-import { ciMark, LONG_IDLE_TITLE, prMentions, PROGRESS_ICON, type BoardSession, type HomeBoard } from '../shared/home-board.js'
+import { ciMark, cutGroups, isDiscordThread, linkLabel, LONG_IDLE_TITLE, prMentions, PROGRESS_ICON, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type OverviewItem } from '../shared/home-board.js'
 import { homeStatusLabel } from '../infra/home-status.js'
 
 export const HOME_COMMAND: ChatInputApplicationCommandData = {
@@ -45,16 +45,54 @@ const esc = (text: string): string => text.replace(/[\\*_~`|[\]<>]/g, '\\$&').re
 const oneLine = (text: string): string => esc(text.replace(/\s*\n\s*/g, ' '))
 const link = (url: string, text: string): string => url ? `[${esc(text)}](${url.replace(/\)/g, '%29')})` : esc(text)
 
+const when = (ms: number): string => `<t:${Math.floor(ms / 1000)}:R>`
+/** A link as the line shows it: a Discord thread bare (Discord draws it as a chip), any other masked under a short name. */
+const linkText = (url: string): string => isDiscordThread(url) ? url : `[${esc(linkLabel(url))}](<${url}>)`
+
+function itemLines(i: OverviewItem, kind: OverviewGroup['kind'], compact: boolean): string[] {
+  const key = i.url ? `[${esc(i.key)}](<${i.url}>)` : `**${esc(i.key)}**`
+  const parts = [key, ...(kind === 'others' && typeof i.holder === 'object' ? [`**${esc(i.holder.external)}**`] : []), oneLine(i.move),
+    ...(i.since ? [`${kind === 'you' ? 'waiting ' : ''}${when(i.since)}`] : [])]
+  return [`- ${parts.join(' · ')}`, ...(!compact && i.links?.length ? [`-# ${i.links.map(linkText).join(' · ')}`] : [])]
+}
+
+/** A group's title over its items, then how many are listed in the top On you. */
+function groupLines(g: OverviewGroup, compact: boolean): string[] {
+  const items = g.items.flatMap(i => itemLines(i, g.kind, compact))
+  return [`**${g.title}**`, ...(items.length ? items : g.empty ? [`_${g.empty}_`] : []), ...(g.above ? [`_+${g.above} listed above_`] : [])]
+}
+
+/** An overview as lines: the headline, the lead, then each group's title over its items, then what was cut and when the session said it. */
+function overviewLines(o: BoardOverview, groups: OverviewGroup[], hidden: number): string[] {
+  return [
+    `**${esc(o.headline)}**`,
+    ...(o.lead ? [oneLine(o.lead)] : []),
+    ...groups.flatMap(g => groupLines(g, o.compact)),
+    ...(hidden ? [`_+${hidden} more_`] : []),
+    ...(o.compact ? [] : [`-# as of ${when(o.asOf)}`]),
+  ]
+}
+
 function rowText(s: BoardSession): string {
   const parent = s.parent ? ` ← ${link(s.parent.url, s.parent.name)}` : ''
   const lines = [`${s.emoji} **${link(s.url, s.name)}**${parent} — ${oneLine(s.description)} · _${s.age}_ · \`${homeStatusLabel(s.status.state)}\``]
   const p = s.progress
   if (p) {
     const linked = (text: string) => prMentions(text, p.prs).map(r => r.url ? link(r.url, r.text) : esc(r.text)).join('')
-    lines.push(...p.fields.map(f => `• ${PROGRESS_ICON[f.label]} **${f.label}:** ${linked(f.text)}`))
+    const rest = p.fields.map(f => `• ${PROGRESS_ICON[f.label]} **${f.label}:** ${linked(f.text)}`)
     const ci = p.ci.map(c => `${ciMark(c.check)} ${link(c.url, `#${c.number}`)}`.trim()).join(' · ')
-    if (ci) lines.push(ci)
-    lines.push(`_updated ${p.age}_`)
+    if (ci) rest.push(ci)
+    rest.push(`_updated ${p.age}_`)
+    // The overview comes first and takes what the rest of the row leaves, its items cut from the end.
+    if (p.overview) {
+      const room = ROW_MAX - [...lines, ...rest].join('\n').length - 1
+      const ov = p.overview
+      const cut = cutGroups(ov.groups, (groups, hidden) => overviewLines(ov, groups, hidden).join('\n').length <= room)
+      const drawn = overviewLines(ov, cut.groups, cut.hidden)
+      // The row's other lines come first: an overview that cannot fit beside them is left out whole rather than clipped over them.
+      if (drawn.join('\n').length <= room) lines.push(...drawn)
+    }
+    lines.push(...rest)
   } else {
     lines.push(...s.links.map(l => {
       switch (l.kind) {
@@ -85,10 +123,22 @@ function longIdleRow(sessions: HomeBoard['longIdle']): string {
   return names.join(' · ')
 }
 
+const onYouLine = (n: BoardNeed): string => `- **${link(n.session.url, n.session.name)}** · ${n.key ? `${n.url ? `[${esc(n.key)}](<${n.url}>)` : esc(n.key)} · ${oneLine(n.text)}` : oneLine(n.text)} · ${when(n.since)}`
+const onYouText = (needs: BoardNeed[], more: number): string => [...needs.map(onYouLine), ...(more ? [`_+${more} more_`] : [])].join('\n')
+
+/** Whether one row has room for the board-wide On you with these `needs` listed and `more` counted past them. */
+export const onYouFits: OnYouFits = (needs, more) => onYouText(needs, more).length <= ROW_MAX
+
+/** The board-wide On you as one group: its title says how many, and under it one line per thing waiting, oldest first, then the count of the rest. */
+function onYouGroup(o: BoardOnYou): Group {
+  const total = o.needs.length + o.more
+  return { title: `🫵 ${total ? `${total} on you` : 'nothing on you'}`, rows: total ? [onYouText(o.needs, o.more)] : [] }
+}
+
 /** The board as titled groups of rows (its sessions, those idle over a day, then the finished ones), and the line that closes it. */
 function groupsOf(board: HomeBoard): { groups: Group[]; footer: string } {
   const count = board.sessions.length + board.more + board.longIdle.length
-  const groups: Group[] = [{ title: `${board.title} (${count})`.slice(0, EMBED_LIMITS.title), rows: count ? board.sessions.map(rowText) : ['_No sessions running._'] }]
+  const groups: Group[] = [onYouGroup(board.onYou), { title: `${board.title} (${count})`.slice(0, EMBED_LIMITS.title), rows: count ? board.sessions.map(rowText) : ['_No sessions running._'] }]
   if (board.longIdle.length) groups.push({ title: `${LONG_IDLE_TITLE} (${board.longIdle.length})`, rows: [longIdleRow(board.longIdle)], each: board.longIdle.length })
   if (board.recent.length) {
     groups.push({
@@ -132,7 +182,7 @@ function notShown(groups: Group[], hidden: number[]): string | undefined {
 export function discordHomePages(board: HomeBoard, maxPages = MAX_PAGES): APIEmbed[][] {
   const { groups, footer } = groupsOf(board)
   const pages: Embed[][] = [[]]
-  const hidden = groups.map((_, i) => i === 0 ? board.more : 0)
+  const hidden = groups.map((_, i) => i === 1 ? board.more : 0)  // the sessions group, after On you
   const page = () => pages.at(-1)!
   const pageSize = (p: Embed[]) => p.reduce((n, e) => n + sizeOf(e), 0)
   const fits = (e: Embed, p: Embed[], add: string) =>

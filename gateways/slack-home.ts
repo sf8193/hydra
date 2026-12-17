@@ -2,7 +2,8 @@
  * The Home board (shared/home-board.ts) as Slack's App Home tab: Block Kit, the board's plain text escaped here and nowhere else.
  */
 
-import { ciMark, LONG_IDLE_TITLE, prMentions, PROGRESS_ICON, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus } from '../shared/home-board.js'
+import { ciMark, cutGroups, linkLabel, LONG_IDLE_TITLE, prMentions, PROGRESS_ICON, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type OverviewItem } from '../shared/home-board.js'
+import { firstChars } from '../shared/text.js'
 import { homeStatusAction, homeStatusLabel, homeStatusTone } from '../infra/home-status.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
 
@@ -68,21 +69,60 @@ export function homeStatusAccessory(status: HomeStatus, sessionId: string, url: 
 const esc = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/[*~`]/g, '')
 const link = (url: string, text: string): string => url ? `<${url}|${esc(text)}>` : esc(text)
 
+const HEADER_MAX = 150  // a header's text, Slack's limit
+const SECTION_TEXT_MAX = 3000
+const NAME_MAX = 100
 const CONTEXT_TEXT_MAX = 2900  // the text of one context element, under Slack's 3000
 
+/** A row's line. A name is cut before it is escaped (so no entity, link or emoji is cut through): 100 characters each, which stays under SECTION_TEXT_MAX. */
 function rowText(s: BoardSession): string {
-  const parent = s.parent ? ` ← ${link(s.parent.url, s.parent.name)}` : ''
-  return `${s.emoji} *${link(s.url, s.name)}*${parent} — ${esc(s.description)} · _${s.age}_`
+  const parent = s.parent ? ` ← ${link(s.parent.url, firstChars(s.parent.name, NAME_MAX))}` : ''
+  return `${s.emoji} *${link(s.url, firstChars(s.name, NAME_MAX))}*${parent} — ${esc(s.description)} · _${s.age}_`
 }
 
-/** A row's progress: one bullet per field (escaped, then the PRs it names linked), one line of CI marks, then its age, which stays last when lines are dropped to fit. */
+const url = (u: string): string => u.replace(/&/g, '&amp;').replace(/\|/g, '%7C')
+const when = (ms: number): string => `<!date^${Math.floor(ms / 1000)}^{ago}|${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC>`
+
+function itemLines(i: OverviewItem, kind: OverviewGroup['kind'], compact: boolean): string[] {
+  const key = i.url ? `<${url(i.url)}|${esc(i.key)}>` : `*${esc(i.key)}*`
+  const parts = [key, ...(kind === 'others' && typeof i.holder === 'object' ? [`*${esc(i.holder.external)}*`] : []), esc(i.move),
+    ...(i.since ? [`${kind === 'you' ? 'waiting ' : ''}${when(i.since)}`] : [])]
+  return [`• ${parts.join(' · ')}`, ...(!compact && i.links?.length ? [`   ↳ ${i.links.map(l => `<${url(l)}|${esc(linkLabel(l))}>`).join(' · ')}`] : [])]
+}
+
+/** A group's title over its items, then how many are listed in the top On you. */
+function groupLines(g: OverviewGroup, compact: boolean): string[] {
+  const items = g.items.flatMap(i => itemLines(i, g.kind, compact))
+  return [`*${g.title}*`, ...(items.length ? items : g.empty ? [`_${g.empty}_`] : []), ...(g.above ? [`_+${g.above} listed above_`] : [])]
+}
+
+/** An overview as lines: the headline, the lead, then each group's title over its items, then what was cut and when the session said it. */
+function overviewLines(o: BoardOverview, groups: OverviewGroup[], hidden: number): string[] {
+  return [
+    `*${esc(o.headline)}*`,
+    ...(o.lead ? [esc(o.lead)] : []),
+    ...groups.flatMap(g => groupLines(g, o.compact)),
+    ...(hidden ? [`_+${hidden} more_`] : []),
+    ...(o.compact ? [] : [`_as of ${when(o.asOf)}_`]),
+  ]
+}
+
+/**
+ * A row's progress: its overview, then one bullet per field (escaped, then the PRs it names linked), one line of CI marks, then its age,
+ * which stays last. Lines are dropped to fit one context element, the fixed lines first kept: the overview takes what they leave, its items cut from the end.
+ */
 function progressLines(p: BoardProgress): string[] {
   const ci = p.ci.map(c => `${ciMark(c.check)} <${c.url}|#${c.number}>`.trim()).join(' · ')
   const linked = (text: string) => prMentions(esc(text), p.prs).map(r => r.url ? `<${r.url}|${r.text}>` : r.text).join('')
-  const lines = [...p.fields.map(f => `• ${PROGRESS_ICON[f.label]} *${f.label}:* ${linked(f.text)}`), ...(ci ? [ci] : [])]
+  const rest = [...p.fields.map(f => `• ${PROGRESS_ICON[f.label]} *${f.label}:* ${linked(f.text)}`), ...(ci ? [ci] : [])]
   const age = `_updated ${p.age}_`
-  while (lines.length && [...lines, age].join('\n').length > CONTEXT_TEXT_MAX) lines.pop()
-  return [...lines, age]
+  const size = (lines: string[]) => [...lines, age].join('\n').length
+  const ov = p.overview
+  while (rest.length && size(rest) > CONTEXT_TEXT_MAX) rest.pop()
+  const cut = ov ? cutGroups(ov.groups, (groups, hidden) => size([...overviewLines(ov, groups, hidden), ...rest]) <= CONTEXT_TEXT_MAX) : undefined
+  // An overview that cannot fit beside the fixed lines is left out whole.
+  const drawn = ov && cut ? overviewLines(ov, cut.groups, cut.hidden) : []
+  return [...(size([...drawn, ...rest]) <= CONTEXT_TEXT_MAX ? drawn : []), ...rest, age]
 }
 
 /** One of a row's links as its context line. */
@@ -111,9 +151,25 @@ function longIdleLine(sessions: HomeBoard['longIdle']): string {
   return head + names.join(', ')
 }
 
+const onYouLine = (n: BoardNeed): string => `• *${link(n.session.url, n.session.name)}* · ${n.key ? `${n.url ? `<${url(n.url)}|${esc(n.key)}>` : esc(n.key)} · ${esc(n.text)}` : esc(n.text)} · ${when(n.since)}`
+const onYouBody = (needs: BoardNeed[], more: number): string[] => [...needs.map(onYouLine), ...(more ? [`_+${more} more_`] : [])]
+
+/** Whether the On you section has room for the board-wide On you with these `needs` listed and `more` counted past them (its head line is the longest, 'nothing on you'). */
+export const onYouFits: OnYouFits = (needs, more) => ['*🫵 nothing on you*', ...onYouBody(needs, more)].join('\n').length <= SECTION_TEXT_MAX
+
+/** The board-wide On you as one section's text: how many, then one line per thing waiting, oldest first, then the count of the rest. */
+function onYouText(o: BoardOnYou): string {
+  const total = o.needs.length + o.more
+  return [`*🫵 ${total ? `${total} on you` : 'nothing on you'}*`, ...onYouBody(o.needs, o.more)].join('\n')
+}
+
 export function slackHomeBlocks(board: HomeBoard): HomeTabBlock[] {
   const count = board.sessions.length + board.more + board.longIdle.length
-  const blocks: HomeTabBlock[] = [{ type: 'header', text: { type: 'plain_text', text: `${board.title} (${count})` } }]
+  const blocks: HomeTabBlock[] = [
+    { type: 'section', text: { type: 'mrkdwn', text: onYouText(board.onYou) } },
+    { type: 'divider' },
+    { type: 'header', text: { type: 'plain_text', text: firstChars(`${board.title} (${count})`, HEADER_MAX) } },
+  ]
 
   if (count === 0) {
     blocks.push({ type: 'section', text: { type: 'mrkdwn', text: '_No sessions running._' } })

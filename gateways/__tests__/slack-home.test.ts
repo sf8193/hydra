@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { slackHomeBlocks } from '../slack-home.js'
+import { onYouFits, slackHomeBlocks } from '../slack-home.js'
 import { cachePrTitle, cacheSlackChannel, cacheSlackThread } from '../../infra/artifacts.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { CASES, NOW } from './fixtures/home-board-cases.js'
@@ -15,7 +15,7 @@ describe('the Slack Home tab, drawn from the board, is the golden tab', () => {
   cacheSlackChannel('C0NAMED', 'ops-desk')
   for (const c of CASES) {
     test(c.name, () => {
-      const board = dashboardTest!.buildBoard(c.sessions.slice(0, TAB_ROWS) as never, Math.max(0, c.sessions.length - TAB_ROWS), c.recent, { title: c.opts?.title, at: NOW })
+      const board = dashboardTest!.buildBoard(c.sessions.slice(0, TAB_ROWS) as never, Math.max(0, c.sessions.length - TAB_ROWS), c.recent, { title: c.opts?.title, first: c.opts?.first, at: NOW, fits: onYouFits })
       expect(JSON.stringify(slackHomeBlocks(board), null, 1)).toBe(JSON.stringify((golden as Record<string, unknown>)[c.name], null, 1))
     })
   }
@@ -33,7 +33,7 @@ test('every label is escaped: a PR title, an artifact label, a thread summary, a
     watches: [{ prUrl: 'https://github.com/o/r/pull/7', prNumber: 7, title: 'Fix <b> & `code` | pipe > end', lastCheckStatus: 'success' }],
     artifacts: ['https://github.com/o/r/pull/8'],
     contextLinks: [thread, 'slack:channel:C0HOST:a<b>&c'],
-  }] as never, 0, [], { at: NOW })
+  }] as never, 0, [], { at: NOW, fits: onYouFits })
   const context = slackHomeBlocks(board).find(b => b.type === 'context') as { elements: { text: string }[] }
   expect(context.elements[0]!.text.split('\n')).toEqual([
     '• <https://github.com/o/r/pull/7|Fix &lt;b&gt; &amp; code | pipe &gt; end> ✓',
@@ -48,9 +48,70 @@ test('so many idle names that one context element cannot hold them: the rest are
   const [row] = CASES.find(c => c.name === 'one plain row')!.sessions
   const quiet = Array.from({ length: 60 }, (_, i) => ({ ...row!, name: `quiet${i}`, sessionId: `q${i}`, status: 'idle', lastActive: -3 * 86_400_000,
     url: `https://acme.slack.com/archives/C0LONGCHANNEL/p17865030000${String(i).padStart(5, '0')}?thread_ts=1786502966.648539&cid=C0LONGCHANNEL` }))
-  const blocks = slackHomeBlocks(dashboardTest!.buildBoard(quiet as never, 0, [], { at: NOW }))
+  const blocks = slackHomeBlocks(dashboardTest!.buildBoard(quiet as never, 0, [], { at: NOW, fits: onYouFits }))
   const line = blocks.flatMap(b => b.type === 'context' ? b.elements.map(e => e.text) : []).find(t => t.startsWith('_Idle over a day (60):_'))!
   expect(line.length).toBeLessThanOrEqual(3000)
   expect(line).toMatch(/, \+\d+ more$/)
   expect(line).toContain('|quiet0>')
+})
+
+// Guards: Slack refusing the whole tab for a header past 150 characters or a section past 3000, which a long scoped title, a long session name or many needs would make.
+describe('the limits Slack puts on the tab\'s own text', () => {
+  const [row] = CASES.find(c => c.name === 'one plain row')!.sessions
+  const sections = (blocks: ReturnType<typeof slackHomeBlocks>) => blocks.flatMap(b => b.type === 'section' ? [b.text.text] : [])
+
+  test('a header is cut at 150 characters; a row\'s section at 3000', () => {
+    const board = dashboardTest!.buildBoard([{ ...row!, name: 'n'.repeat(3500) }] as never, 0, [], { at: NOW, title: 't'.repeat(400), fits: onYouFits })
+    const blocks = slackHomeBlocks(board)
+    for (const b of blocks) if (b.type === 'header') expect(b.text.text.length).toBeLessThanOrEqual(150)
+    for (const t of sections(blocks)) expect(t.length).toBeLessThanOrEqual(3000)
+    // Cut before escaping, so the row's link and entities are whole.
+    const rowSection = sections(blocks).find(t => t.includes('nnnn'))!
+    expect(rowSection).toMatch(/^\S+ \*<[^<>|]+\|n{100}>\* — .* · _[^_]+_$/)
+  })
+
+  // Guards: the tab past Slack's 100 blocks once the board-wide On you, the idle line and the count line are in it.
+  test('the fullest tab (25 rows, idle line, more line, 5 recent) stays at 91 blocks', () => {
+    const rows = Array.from({ length: 25 }, (_, i) => ({ ...row!, name: `s${i}`, sessionId: `s${i}`, progress: { inFlight: 'a', next: 'b', needsYou: [], at: NOW } }))
+    const idle = Array.from({ length: 3 }, (_, i) => ({ ...row!, name: `i${i}`, sessionId: `i${i}`, status: 'idle', lastActive: NOW - 3 * 86_400_000, now: NOW }))
+    const recent = Array.from({ length: 5 }, (_, i) => ({ name: `old${i}`, desc: 'done', duration: '1m', url: 'https://a.b' }))
+    const blocks = slackHomeBlocks(dashboardTest!.buildBoard([...rows, ...idle] as never, 4, recent, { at: NOW, fits: onYouFits }))
+    expect(blocks).toHaveLength(91)
+  })
+
+  // Guards: a row saying "listed above" of an On you line the section had no room to draw (the top block cut by the gateway's own measure, the rows told by the board).
+  test('On you at the field limits: fewer than ten lines fit, and the rows say "listed above" of those alone', () => {
+    const rows = Array.from({ length: 10 }, (_, i) => ({ ...row!, name: `session-${i}-${'n'.repeat(80)}`, sessionId: `s${i}`, now: NOW,
+      progress: { inFlight: 'a', next: 'b', needsYou: [], at: NOW, overview: { at: NOW - i, items: [{ key: `CASE-${i}`, url: `https://linear.app/x/issue/CASE-${i}`, move: 'm'.repeat(i % 2 ? 60 : 200), holder: 'you' as const, seen: NOW - i * 1000, links: ['https://a.b/1', 'https://a.b/2'] }] } } }))
+    const board = dashboardTest!.buildBoard(rows as never, 0, [], { at: NOW, fits: onYouFits })
+    const drawn = board.onYou.needs.length
+    expect(drawn).toBeLessThan(10)
+    expect(drawn).toBeGreaterThan(0)
+    const [top] = sections(slackHomeBlocks(board))
+    expect(top!.split('\n').filter(l => l.startsWith('•'))).toHaveLength(drawn)
+    expect(top!.length).toBeLessThanOrEqual(3000)
+    expect(top!.split('\n')[0]).toBe('*🫵 10 on you*')
+    expect(top!.split('\n').at(-1)).toBe(`_+${10 - drawn} more_`)
+    const above = board.sessions.reduce((n, s) => n + (s.progress?.overview?.groups[0]?.above ?? 0), 0)
+    expect(above).toBe(drawn)
+    expect(board.sessions.filter(s => s.progress?.overview?.groups[0]?.items.length).length).toBe(10 - drawn)
+  })
+
+  // Guards: the board-wide On you listing a need twice, out of order, or past what one section holds without saying so.
+  test('the board-wide On you: how many, oldest first, cut to one section with the rest counted', () => {
+    const rows = Array.from({ length: 12 }, (_, i) => ({ ...row!, name: `s${i}`, sessionId: `s${i}`, openLines: true, now: NOW,
+      progress: { inFlight: 'a', next: 'b', needsYou: [`need ${i} ${'word '.repeat(40).trim()}`], at: NOW - (i + 1) * 60_000 } }))
+    const [top] = sections(slackHomeBlocks(dashboardTest!.buildBoard(rows as never, 0, [], { at: NOW, fits: onYouFits })))
+    const lines = top!.split('\n')
+    expect(lines[0]).toBe('*🫵 12 on you*')
+    expect(top!.length).toBeLessThanOrEqual(3000)
+    expect(lines.at(-1)).toMatch(/^_\+\d+ more_$/)
+    expect(lines[1]).toContain('need 11')
+    expect(lines[2]).toContain('need 10')
+  })
+
+  test('nothing waiting: the block says so', () => {
+    const [top] = sections(slackHomeBlocks(dashboardTest!.buildBoard([row] as never, 0, [], { at: NOW, fits: onYouFits })))
+    expect(top).toBe('*🫵 nothing on you*')
+  })
 })

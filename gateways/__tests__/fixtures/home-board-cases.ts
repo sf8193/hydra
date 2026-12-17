@@ -11,11 +11,11 @@ const row = (i: number, over: Record<string, unknown> = {}) => ({
   name: `s${i}name`, sessionId: `s${i}`, emoji: '🦬', desc: `consolidate home links ${i}`, lastActive: 120_000 - 5 * MIN - i * MIN,
   status: (['needs_you', 'working', 'idle', 'disconnected', 'login_required', 'plan_mode'] as const)[i % 6],
   actionable: i % 2 === 0, url: thread(i), oauthUrl: null, watches: [], contextLinks: [], artifacts: [],
-  sessionType: 'thread_owner', openNeed: true, now: 120_000, ...over,
+  sessionType: 'thread_owner', openLines: true, now: 120_000, ...over,
 })
 const recent = (i: number, over: Record<string, unknown> = {}) => ({ name: `old${i}`, desc: `a finished review & <more>`, duration: '41m', url: thread(50 + i), ...over })
 
-export const CASES: { name: string; sessions: ReturnType<typeof row>[]; recent: ReturnType<typeof recent>[]; opts?: { title?: string } }[] = [
+export const CASES: { name: string; sessions: ReturnType<typeof row>[]; recent: ReturnType<typeof recent>[]; opts?: { title?: string; first?: string } }[] = [
   { name: 'empty', sessions: [], recent: [] },
   { name: 'one plain row', sessions: [row(0)], recent: [] },
   { name: 'every status, parents, no url, unescaped text', sessions: [
@@ -49,6 +49,39 @@ export const CASES: { name: string; sessions: ReturnType<typeof row>[]; recent: 
       watches: Array.from({ length: 20 }, (_, i) => ({ prUrl: pr(i + 1), prNumber: i + 1, lastCheckStatus: 'success' })),
     }),
   ], recent: [] },
+  { name: 'progress with an overview: on you, on me, on others, links, still the fields beneath; the scoped board draws it in full', sessions: [
+    row(0, {
+      progress: {
+        inFlight: 'sweeping the open cases', next: 'check #12 after the deploy', needsYou: ['approve the refund', 'BANK-1 needs a signature'], at: 1_786_502_000_000,
+        overview: { at: 1_786_502_000_000, lead: 'BANK-1 first <urgent> & *now*', items: [
+          { key: 'BANK-1', url: 'https://linear.app/x/issue/BANK-1?a=1&b=2', move: 'approve the refund', holder: 'you', since: 1_786_400_000_000 },
+          { key: 'BANK-2', url: 'https://linear.app/x/issue/BANK-2', move: 'reconcile the ledger', holder: 'me', since: 1_786_450_000_000, links: [thread(7), pr(12)] },
+          { key: 'BANK-3', move: 'waiting for the bank | no link', holder: { external: 'Acme <bank>' } },
+        ] },
+      },
+      watches: [{ prUrl: pr(12), prNumber: 12, lastCheckStatus: 'success' }],
+    }),
+  ], recent: [], opts: { title: "s0name's board", first: 's0' } },
+  { name: 'the same overview in a list of sessions: the headline and On you only', sessions: [
+    row(0, {
+      progress: {
+        inFlight: 'sweeping', next: 'n', needsYou: [], at: 1_786_502_000_000,
+        overview: { at: 1_786_502_000_000, lead: 'ignored here', items: [
+          { key: 'BANK-1', move: 'approve the refund', holder: 'you', since: 1_786_400_000_000, links: [thread(7)] },
+          { key: 'BANK-2', move: 'reconcile the ledger', holder: 'me' },
+        ] },
+      },
+    }),
+    row(1, { progress: { inFlight: 'a', next: 'b', needsYou: ['pick one'], at: 1_786_501_000_000 } }),
+  ], recent: [] },
+  { name: 'an overview past one context element: items cut from the last groups, counted', sessions: [
+    row(0, {
+      progress: {
+        inFlight: 'x', next: 'y', needsYou: [], at: 1_786_502_000_000,
+        overview: { at: 1_786_502_000_000, items: Array.from({ length: 24 }, (_, i) => ({ key: `C-${i}`, url: `https://linear.app/x/issue/C-${i}`, move: `case ${i} ${'word '.repeat(30).trim()}`, holder: i % 3 === 0 ? 'you' as const : i % 3 === 1 ? 'me' as const : { external: 'ops' }, since: 1_786_400_000_000 + i, links: [thread(i)] })) },
+      }, now: 0,
+    }),
+  ], recent: [], opts: { first: 's0' } },
   { name: 'more than the tab holds', sessions: Array.from({ length: 27 }, (_, i) => row(i)), recent: Array.from({ length: 5 }, (_, i) => recent(i)) },
   { name: 'a scoped board', sessions: [row(0), row(1, { parent: { name: 's0name', url: thread(0) } })], recent: [recent(0)], opts: { title: "s0name's board" } },
   { name: 'ordered: what wants the operator, then working, then idle, each by last activity', sessions: [

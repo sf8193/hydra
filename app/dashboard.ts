@@ -3,7 +3,7 @@
  */
 
 import { gateway, PLATFORM } from '../infra/config.js'
-import { LONG_IDLE_MS, type BoardSession, type HomeBoard, type HomeStatus } from '../shared/home-board.js'
+import { boardOverview, LONG_IDLE_MS, onYouOf, type BoardSession, type HomeBoard, type HomeStatus, type OnYouFits } from '../shared/home-board.js'
 import { registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
 import { transport } from '../sessions/bridge-transport.js'
@@ -12,7 +12,7 @@ import { operatorIds } from '../sessions/access.js'
 import { getWatchesBySession, type WatchEntry } from '../connectors/github/pr-watch.js'
 import { boardLinks } from '../infra/artifacts.js'
 import { sessionLiveAsync } from '../sessions/session-activity.js'
-import { homeRecoverable, homeStatus, homeStatusRank, needsOperator, openNeed } from '../infra/home-status.js'
+import { homeRecoverable, homeStatus, homeStatusRank, needsOperator, openLines } from '../infra/home-status.js'
 import { confirmedStuckState, homeActionable } from './pane-probe.js'
 import type { BlockingState } from '../engines/engine-adapter.js'
 import { occupancy } from '../sessions/session-reachability.js'
@@ -25,8 +25,8 @@ const DEBOUNCE_MS = 2000
 const PERIODIC_REFRESH_MS = 5 * 60 * 1000
 const STATUS_CHECK_MS = 20_000
 // The Home tab's rows. Each session = up to 3 blocks (section + context + divider). Slack caps views at 100.
-// Fixed blocks: header, dividers, spacer, input, timestamp, recent header = ~10.
-// Active: up to 25 sessions × 3 blocks = 75. Recent: up to 5 × 2 = 10. Total ≤ 100.
+// Counted out: 25 sessions = 74 (a divider between rows), the header and the On you section with its divider = 3, the idle line and its
+// divider = 2, "more not shown" = 1, Recent = 7, the spawn input with its divider, spacer and timestamp = 4: 91. slack-home.test.ts holds it.
 const MAX_SESSION_BLOCKS = 25
 const MAX_RECENT_BLOCKS = 5
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
@@ -48,8 +48,8 @@ type SessionRow = {
   parent?: { name: string; url: string }
   oauthUrl: string | null
   progress?: SessionProgress
-  /** Its Progress names a need the operator has not answered (openNeed): only then are its needs shown. */
-  openNeed: boolean
+  /** Its Progress has `needs_you` lines the operator has not answered (openLines): only then are they shown. */
+  openLines: boolean
   now: number
 }
 
@@ -106,7 +106,7 @@ async function rowsOf(live: SessionInfo[], limit: number, probe: Probe = session
       artifacts: s.artifacts ?? [],
       sessionType: s.sessionType,
       progress: s.progress,
-      openNeed: openNeed(s),
+      openLines: openLines(s),
       now,
       parent: parentInfo ? { name: parentInfo.tmuxName, url: sessionUrl(parentInfo) } : undefined,
     }
@@ -147,7 +147,8 @@ const DESCRIPTION_MAX = 80
 const RECENT_DESCRIPTION_MAX = 60
 const CI_WATCHES_MAX = 10
 
-function boardSession(r: SessionRow): BoardSession {
+/** `own`: the board is of this session (its own thread's), so its overview is drawn in full; in a list of sessions it is compact. */
+function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: ReadonlySet<string>, own = false): BoardSession {
   const p = r.progress
   return {
     sessionId: r.sessionId,
@@ -161,15 +162,19 @@ function boardSession(r: SessionRow): BoardSession {
     ...(p ? {
       progress: {
         // An answered need is not shown: the row would say Needs you beside a status that says nothing does.
-        fields: progressFields(p).filter(f => f.label !== 'Needs you' || r.openNeed).map(f => ({ label: f.label, text: cutAtWord(f.text, PROGRESS_LINE_MAX) })),
+        fields: progressFields(p).filter(f => f.label !== 'Needs you' || (r.openLines && !shown.has(`${r.sessionId}\n${f.text}`))).map(f => ({ label: f.label, text: cutAtWord(f.text, PROGRESS_LINE_MAX) })),
         prs: [...r.watches.map(w => w.prUrl), ...r.artifacts],
         ci: r.watches.slice(0, CI_WATCHES_MAX).map(w => ({ url: w.prUrl, number: w.prNumber, check: w.lastCheckStatus })),
         age: progressAge(p, r.now),
+        ...(p.overview ? { overview: boardOverview(p.overview, !own, i => listed.has(`${r.sessionId}\n${i.key}`)) } : {}),
       },
     } : {}),
     links: boardLinks({ watches: r.watches, artifacts: r.artifacts, contextLinks: r.contextLinks }),
   }
 }
+
+/** The room the active gateway has for the board-wide On you; a platform with no Home draws no board, and a missing measure lists nothing rather than everything. */
+const homeFits = (): OnYouFits => gateway.homeOnYouFits ?? (() => false)
 
 const byRankThenActivity = (a: SessionRow, b: SessionRow) => homeStatusRank(a.status) - homeStatusRank(b.status) || b.lastActive - a.lastActive
 const isLongIdle = (r: SessionRow) => r.status === 'idle' && r.now - r.lastActive > LONG_IDLE_MS
@@ -179,14 +184,16 @@ const isLongIdle = (r: SessionRow) => r.status === 'idle' && r.now - r.lastActiv
  * first, then working, then idle, each most recently active first; `first` (a scoped board's own session) stays ahead of them all and
  * keeps its row. A row idle past LONG_IDLE_MS is named in `longIdle` instead.
  */
-function buildBoard(rows: SessionRow[], more: number, recent: RecentRow[], opts: { title?: string; at?: number; first?: string } = {}): HomeBoard {
+function buildBoard(rows: SessionRow[], more: number, recent: RecentRow[], opts: { title?: string; at?: number; first?: string; fits: OnYouFits }): HomeBoard {
   const own = rows.filter(r => r.sessionId === opts.first)
   const rest = rows.filter(r => r.sessionId !== opts.first).sort(byRankThenActivity)
+  const { onYou, shown, listed } = onYouOf(rows, opts.fits)
   return {
     title: opts.title ?? 'Active Sessions',
-    sessions: [...own, ...rest.filter(r => !isLongIdle(r))].map(boardSession),
+    sessions: [...own.map(r => boardSession(r, shown, listed, true)), ...rest.filter(r => !isLongIdle(r)).map(r => boardSession(r, shown, listed))],
     more,
     longIdle: rest.filter(isLongIdle).map(r => ({ name: r.name, url: r.url })),
+    onYou,
     recent: recent.map(r => ({ name: r.name, description: cutAtWord(r.desc, RECENT_DESCRIPTION_MAX), ...(r.duration ? { duration: r.duration } : {}), url: r.url })),
     at: opts.at ?? Date.now(),
   }
@@ -202,11 +209,11 @@ function homeBoards(probe: Probe = sessionStatus): (channelId: string, all: bool
   const build = async (scope: ReturnType<typeof homeScope>, channelId: string, rows: number): Promise<HomeBoard> => {
     if (!scope) {
       const { rows: shown, more } = await rowsOf(liveSessions(), rows, probe)
-      return buildBoard(shown, more, getRecentCompleted())
+      return buildBoard(shown, more, getRecentCompleted(), { fits: homeFits() })
     }
     const own = registry.getByThread(channelId)
     const { rows: shown, more } = await rowsOf(liveSessions(s => scope.has(s.sessionId), own), rows, probe)
-    return buildBoard(shown, more, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has), { title: `${scope.rootName}'s board`, first: own })
+    return buildBoard(shown, more, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has), { title: `${scope.rootName}'s board`, first: own, fits: homeFits() })
   }
   return (channelId, all, rows) => {
     const scope = all ? null : homeScope(channelId)
@@ -239,7 +246,7 @@ async function publish(onlyIfStatusChanged: boolean): Promise<void> {
   if (onlyIfStatusChanged && key === publishedStatuses) return
 
   try {
-    await gateway.publishHomeTab(userId, buildBoard(rows, more, getRecentCompleted()))
+    await gateway.publishHomeTab(userId, buildBoard(rows, more, getRecentCompleted(), { fits: homeFits() }))
     publishedStatuses = key
   } catch (err) {
     process.stderr.write(`dashboard: home tab publish failed for ${userId}: ${err}\n`)

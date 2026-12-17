@@ -13,6 +13,7 @@ import type { SessionType, Capability, ToolName, SessionLabel } from '../shared/
 import { classifyPersisted } from '../engines/boot.js'
 import type { EngineAdapter, ProviderId, SignInVia } from '../engines/engine-adapter.js'
 import type { MessageTally } from './message-tally.js'
+import type { ProgressOverview } from '../shared/home-board.js'
 import type { ReplyMarks } from '../infra/home-status.js'
 
 // ---------------------------------------------------------------------------
@@ -28,7 +29,7 @@ export type SessionMetadata = {
 }
 
 /** What a session last said is in flight and next, and what it needs from the operator; `at` epoch ms. */
-export type SessionProgress = { inFlight: string; next: string; needsYou: string[]; at: number }
+export type SessionProgress = { inFlight: string; next: string; needsYou: string[]; at: number; /** When each `needsYou` line was first seen by hydra (ms), by its lowercased text: a line sent again keeps its age. Absent on a record from before; `at` stands then. */ needsSeen?: Record<string, number>; overview?: ProgressOverview }
 
 export type SessionInfo = ReplyMarks & {
   sessionId: string

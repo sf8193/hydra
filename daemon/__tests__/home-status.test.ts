@@ -203,14 +203,14 @@ describe('Home tab change detection', () => {
 
 describe('Home tab link consolidation', () => {
   type Row = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[0][number]
-  const slack = (rows: Row[]) => slackHomeBlocks(dashboardTest!.buildBoard(rows, 0, []))
+  const slack = (rows: Row[]) => slackHomeBlocks(dashboardTest!.buildBoard(rows, 0, [], { fits: () => true }))
   const makeRow = (over: Partial<Row>): Row => ({
     name: 'bison',
     sessionId: 's1',
     emoji: '🦬',
     desc: 'consolidate home links',
     lastActive: 0,
-    openNeed: true,
+    openLines: true,
     status: 'needs_you',
     actionable: false,
     url: 'https://acme.slack.com/archives/D1/p1786503000000100?thread_ts=1786502966.648539&cid=D1',
@@ -226,7 +226,8 @@ describe('Home tab link consolidation', () => {
   test('session link and status button share the same message URL', () => {
     const row = makeRow({ status: 'needs_you' })
     const blocks = slack([row])
-    const section = blocks.find(b => b.type === 'section') as { type: 'section'; text: { text: string }; accessory?: { url?: string } }
+    // The first section is the board-wide On you.
+    const section = blocks.filter(b => b.type === 'section')[1] as { type: 'section'; text: { text: string }; accessory?: { url?: string } }
     expect(section.text.text).toContain(`<${row.url}|${row.name}>`)
     expect(section.accessory?.url).toBe(row.url)
   })
@@ -244,7 +245,7 @@ describe('Home tab link consolidation', () => {
     expect(lines[0]).toStartWith(`• ▶️ *In flight:* fixing &lt;b&gt; now in <${pr}|#12> yyy`)
     expect(lines[0]).toEndWith('y…')
     expect(lines[0]!.length).toBe('• ▶️ *In flight:* '.length + 140 - 'fixing <b> *now* in #12 '.length + `fixing &lt;b&gt; now in <${pr}|#12> `.length)
-    expect(lines.slice(1)).toEqual(['• ⏭️ *Next:* merge', '• 🙋 *Needs you:* a name', `✗ <${pr}|#12>`, '_updated 2m ago_'])
+    expect(lines.slice(1)).toEqual(['• ⏭️ *Next:* merge', `✗ <${pr}|#12>`, '_updated 2m ago_'])
   })
 
   // Guards: escaping and PR links growing full progress past Slack's 3000 characters for one context element, which fails the whole publish.
@@ -262,7 +263,8 @@ describe('Home tab link consolidation', () => {
   test('login_required with an OAuth URL overrides only the button URL', () => {
     const row = makeRow({ status: 'login_required', actionable: false, oauthUrl: 'https://claude.com/oauth' })
     const blocks = slack([row])
-    const section = blocks.find(b => b.type === 'section') as { type: 'section'; text: { text: string }; accessory?: { url?: string } }
+    // The first section is the board-wide On you.
+    const section = blocks.filter(b => b.type === 'section')[1] as { type: 'section'; text: { text: string }; accessory?: { url?: string } }
     expect(section.text.text).toContain(`<${row.url}|${row.name}>`)
     expect(section.accessory?.url).toBe('https://claude.com/oauth')
   })
