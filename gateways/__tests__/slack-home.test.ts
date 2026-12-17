@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { slackHomeBlocks } from '../slack-home.js'
+import { onYouFits, slackHomeBlocks } from '../slack-home.js'
 import { cachePrTitle, cacheSlackChannel, cacheSlackThread } from '../../infra/artifacts.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { CASES, NOW } from './fixtures/home-board-cases.js'
@@ -79,11 +79,29 @@ describe('the limits Slack puts on the tab\'s own text', () => {
     expect(blocks).toHaveLength(91)
   })
 
+  // Guards: a row saying "listed above" of an On you line the section had no room to draw (the top block cut by the gateway's own measure, the rows told by the board).
+  test('On you at the field limits: fewer than ten lines fit, and the rows say "listed above" of those alone', () => {
+    const rows = Array.from({ length: 10 }, (_, i) => ({ ...row!, name: `session-${i}-${'n'.repeat(80)}`, sessionId: `s${i}`, now: NOW,
+      progress: { inFlight: 'a', next: 'b', needsYou: [], at: NOW, overview: { at: NOW - i, items: [{ key: `CASE-${i}`, url: `https://linear.app/x/issue/CASE-${i}`, move: 'm'.repeat(i % 2 ? 60 : 200), holder: 'you' as const, seen: NOW - i * 1000, links: ['https://a.b/1', 'https://a.b/2'] }] } } }))
+    const board = dashboardTest!.buildBoard(rows as never, 0, [], { at: NOW, fits: onYouFits })
+    const drawn = board.onYou.needs.length
+    expect(drawn).toBeLessThan(10)
+    expect(drawn).toBeGreaterThan(0)
+    const [top] = sections(slackHomeBlocks(board))
+    expect(top!.split('\n').filter(l => l.startsWith('•'))).toHaveLength(drawn)
+    expect(top!.length).toBeLessThanOrEqual(3000)
+    expect(top!.split('\n')[0]).toBe('*🫵 10 on you*')
+    expect(top!.split('\n').at(-1)).toBe(`_+${10 - drawn} more_`)
+    const above = board.sessions.reduce((n, s) => n + (s.progress?.overview?.groups[0]?.above ?? 0), 0)
+    expect(above).toBe(drawn)
+    expect(board.sessions.filter(s => s.progress?.overview?.groups[0]?.items.length).length).toBe(10 - drawn)
+  })
+
   // Guards: the board-wide On you listing a need twice, out of order, or past what one section holds without saying so.
   test('the board-wide On you: how many, oldest first, cut to one section with the rest counted', () => {
     const rows = Array.from({ length: 12 }, (_, i) => ({ ...row!, name: `s${i}`, sessionId: `s${i}`, openLines: true, now: NOW,
       progress: { inFlight: 'a', next: 'b', needsYou: [`need ${i} ${'word '.repeat(40).trim()}`], at: NOW - (i + 1) * 60_000 } }))
-    const [top] = sections(slackHomeBlocks(dashboardTest!.buildBoard(rows as never, 0, [], { at: NOW })))
+    const [top] = sections(slackHomeBlocks(dashboardTest!.buildBoard(rows as never, 0, [], { at: NOW, fits: onYouFits })))
     const lines = top!.split('\n')
     expect(lines[0]).toBe('*🫵 12 on you*')
     expect(top!.length).toBeLessThanOrEqual(3000)

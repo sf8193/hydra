@@ -37,25 +37,30 @@ export type BoardNeed = { session: { name: string; url: string }; text: string; 
 export type BoardOnYou = { needs: BoardNeed[]; /** Past the lines kept: counted, not listed. */ more: number }
 /** The most lines the board-wide On you lists. */
 export const ON_YOU_LINES = 10
+/** Whether a gateway has room to draw the board-wide On you with these `needs` listed and `more` counted past them. */
+export type OnYouFits = (needs: BoardNeed[], more: number) => boolean
 
 /**
  * The board-wide On you: each open `needs_you` line (one the operator has not answered since) and each overview item held by "you"
  * (open for as long as the session still sends it) across `rows`, one entry per key (an item's key: the oldest kept, from any session) or per line (its session and text), oldest first. A `needs_you`
  * line that names an item's key in its own overview is that item; equal lines from two sessions are two entries (each session's need).
- * The first ON_YOU_LINES are listed; `shown` and `listed` tell a row which of its own lines and items are there, so it does not repeat them.
+ * The first ON_YOU_LINES that `fits` the gateway's room are listed, the rest counted in `more`; `shown` and `listed` tell a row which of its
+ * own lines and items are there, so it does not repeat them. The gateway draws exactly the lines returned, and cuts none.
  */
-export function onYouOf(rows: { sessionId: string; name: string; url: string; openLines: boolean; progress?: { needsYou: string[]; at: number; overview?: ProgressOverview } }[]): { onYou: BoardOnYou; shown: Set<string>; listed: Set<string> } {
+export function onYouOf(rows: { sessionId: string; name: string; url: string; openLines: boolean; progress?: { needsYou: string[]; at: number; overview?: ProgressOverview } }[], fits: OnYouFits = () => true): { onYou: BoardOnYou; shown: Set<string>; listed: Set<string> } {
   const all = new Map<string, BoardNeed>()
   const add = (k: string, n: BoardNeed) => { const old = all.get(k); if (!old || n.since < old.since) all.set(k, n) }
   const open = rows.filter(r => r.progress && (r.openLines || youKeys(r.progress.overview).length))
   for (const r of open) {
     const p = r.progress!
     const session = { name: r.name, url: r.url }
-    for (const i of p.overview?.items ?? []) if (i.holder === 'you') add(`k:${i.key.toLowerCase()}`, { session, text: i.move, key: i.key, ...(i.url ? { url: i.url } : {}), since: i.since ?? p.overview!.at })
+    for (const i of p.overview?.items ?? []) if (i.holder === 'you') add(`k:${i.key.toLowerCase()}`, { session, text: i.move, key: i.key, ...(i.url ? { url: i.url } : {}), since: i.since ?? i.seen })
     for (const text of r.openLines ? p.needsYou : []) if (!coveredByOverview(text, p.overview)) add(`t:${r.sessionId}\n${text.toLowerCase()}`, { session, text, since: p.at })
   }
   const sorted = [...all.values()].sort((a, b) => a.since - b.since)
-  const kept = new Set(sorted.slice(0, ON_YOU_LINES))
+  const drawn = sorted.slice(0, ON_YOU_LINES)
+  while (drawn.length && !fits(drawn, sorted.length - drawn.length)) drawn.pop()
+  const kept = new Set(drawn)
   const shown = new Set<string>()
   for (const r of open) for (const t of r.openLines ? r.progress!.needsYou : []) if (coveredByOverview(t, r.progress!.overview) || kept.has(all.get(`t:${r.sessionId}\n${t.toLowerCase()}`)!)) shown.add(`${r.sessionId}\n${t}`)
   // An item is listed when the entry for its key (the oldest, from any session) is.
@@ -82,12 +87,12 @@ export type BoardSession = {
 /** Who an item waits on: the operator, the session itself, or someone else by name. */
 export type OverviewHolder = 'you' | 'me' | { external: string }
 /** One thing the session is carrying: `key` names it (a case, a ticket), `url` is where it lives, `move` the next step in plain words, `since` (epoch ms) when it began waiting, `links` the threads and pages around it. */
-export type OverviewItem = { key: string; url?: string; move: string; holder: OverviewHolder; since?: number; links?: string[] }
+export type OverviewItem = { key: string; url?: string; move: string; holder: OverviewHolder; since?: number; /** When hydra first saw this key with this holder, ms: an item with no `since` is as old as this, however often the session sends it again. */ seen: number; links?: string[] }
 /**
  * What a session says about the work it carries: an optional lead line and its items, nothing else. The groups, their order and the
  * counts are not the session's to say; hydra derives them (overviewGroups). Parsed by app/progress.ts, stored on the session's progress.
  */
-export type ProgressOverview = { lead?: string; items: OverviewItem[]; /** When the session last sent this overview, ms: kept by a reply that leaves it out, so an item with no `since` is not made newer by it. */ at: number }
+export type ProgressOverview = { lead?: string; items: OverviewItem[]; /** When the session last sent this overview, ms: kept by a reply that leaves it out. */ at: number }
 
 export type OverviewGroup = { kind: 'you' | 'me' | 'others'; title: string; items: OverviewItem[]; /** Shown when there are no items. */ empty?: string; /** Items held back because the board's top On you already lists them: counted, not drawn again. */ above?: number }
 
@@ -119,12 +124,13 @@ export const coveredByOverview = (need: string, o: ProgressOverview | undefined)
 
 /**
  * `groups` cut so `fits` them: items come off the end of the last groups, and `hidden` counts them for the "+N more" a gateway draws.
- * A group left without items goes with its title; one that had none to begin with (On you, "nothing on you") stays.
+ * A group left without items goes with its title; one that had none to begin with (On you, "nothing on you") stays, as does one that says
+ * how many of its items are listed above.
  */
 export function cutGroups(groups: OverviewGroup[], fits: (groups: OverviewGroup[], hidden: number) => boolean): { groups: OverviewGroup[]; hidden: number } {
   const work = groups.map(g => ({ ...g, items: [...g.items] }))
   const wasEmpty = new Set(groups.filter(g => !g.items.length).map(g => g.kind))
-  const kept = () => work.filter(g => g.items.length || wasEmpty.has(g.kind))
+  const kept = () => work.filter(g => g.items.length || g.above || wasEmpty.has(g.kind))
   let hidden = 0
   for (;;) {
     if (fits(kept(), hidden)) return { groups: kept(), hidden }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { APIEmbed } from 'discord.js'
-import { discordHomePages, EMBED_LIMITS, HOME_COMMAND, MAX_PAGES, registerHomeCommand } from '../discord-home.js'
+import { discordHomePages, EMBED_LIMITS, HOME_COMMAND, MAX_PAGES, onYouFits, registerHomeCommand } from '../discord-home.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import type { HomeBoard } from '../../shared/home-board.js'
 
@@ -258,6 +258,24 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     const text = sessionsEmbed(pages).description!
     expect(text).toContain('**🫵 On you**\n_nothing on you_\n**🤖 On me**\n- **K** · m')
     expect(text).not.toContain('On others')
+  })
+
+  // Guards: a row saying "listed above" of an On you line the embed had no room to draw (the top block cut by the gateway's own measure, the rows told by the board).
+  test('On you at the field limits: fewer than ten lines fit one row, and the rows say "listed above" of those alone', () => {
+    const rows = Array.from({ length: 10 }, (_, i) => own({ at: SENT, items: [{ key: `CASE-${i}-${'k'.repeat(30)}`, url: `https://linear.app/x/issue/CASE-${i}`, move: 'm'.repeat(i % 3 ? 200 : 60), holder: 'you', since: 1000 * (i + 1), links: ['https://a.b/1', 'https://a.b/2'] }] },
+      { name: `session-${i}-${'n'.repeat(90)}`, sessionId: `s${i}` }))
+    const board = dashboardTest!.buildBoard(rows, 0, [], { fits: onYouFits })
+    const drawn = board.onYou.needs.length
+    expect(drawn).toBeLessThan(10)
+    expect(drawn).toBeGreaterThan(0)
+    const pages = discordHomePages(board)
+    expectWithinLimits(pages)
+    const top = pages[0]![0]!
+    expect(top.title).toBe('🫵 10 on you')
+    expect(top.description!.split('\n').filter(l => l.startsWith('- '))).toHaveLength(drawn)
+    expect(top.description!.split('\n').at(-1)).toBe(`_+${10 - drawn} more_`)
+    expect((textOf(pages).match(/_\(listed above\)_/g) ?? []).length).toBe(drawn)
+    expect((textOf(pages).match(/\n- \[CASE-/g) ?? []).length).toBe(10 - drawn)
   })
 
   // Guards: the top block missing a need, listing one twice, or not oldest first; a session's needs listed twice (top and row).

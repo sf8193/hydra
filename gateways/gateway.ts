@@ -6,7 +6,7 @@
  * and platform-specific API calls.
  */
 import type { InboxLimits } from '../config/write-confinement.js'
-import type { HomeBoard } from '../shared/home-board.js'
+import type { HomeBoard, OnYouFits } from '../shared/home-board.js'
 
 export type AttachmentInfo = {
   id: string
@@ -299,6 +299,8 @@ export interface ChatGateway {
   homeSpawnHandler?: ((topic: string, userId: string) => Promise<void>) | null
   homeStatusHandler?: ((sessionId: string, shown: string) => Promise<void>) | null
   publishHomeTab?(userId: string, board: HomeBoard): Promise<void>
+  /** Optional: whether this platform's Home has room for the board-wide On you with some lines listed and the rest counted. The board is built with it, so a row never says "listed above" of a line the platform did not draw. */
+  homeOnYouFits?: OnYouFits
   /**
    * Optional: the Home board on demand, where the platform has a command for it (Discord's `/home`). The gateway offers the command
    * where `operators()` can reach it and hands every use of it to `handler`, whoever typed it; the handler decides.

@@ -15,7 +15,7 @@ import {
   type MessageMentionOptions,
 } from 'discord.js'
 import type { HomeRequest } from './gateway.js'
-import { ciMark, cutGroups, isDiscordThread, linkLabel, LONG_IDLE_TITLE, prMentions, PROGRESS_ICON, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OverviewGroup, type OverviewItem } from '../shared/home-board.js'
+import { ciMark, cutGroups, isDiscordThread, linkLabel, LONG_IDLE_TITLE, prMentions, PROGRESS_ICON, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type OverviewItem } from '../shared/home-board.js'
 import { homeStatusLabel } from '../infra/home-status.js'
 
 export const HOME_COMMAND: ChatInputApplicationCommandData = {
@@ -124,16 +124,16 @@ function longIdleRow(sessions: HomeBoard['longIdle']): string {
   return names.join(' · ')
 }
 
-/** The board-wide On you as one group: its title says how many, and under it one line per thing waiting, oldest first, cut to one row's room with the rest counted. */
+const onYouLine = (n: BoardNeed): string => `- **${link(n.session.url, n.session.name)}** · ${n.key ? `${n.url ? `[${esc(n.key)}](<${n.url}>)` : esc(n.key)} · ${oneLine(n.text)}` : oneLine(n.text)} · ${when(n.since)}`
+const onYouText = (needs: BoardNeed[], more: number): string => [...needs.map(onYouLine), ...(more ? [`_+${more} more_`] : [])].join('\n')
+
+/** Whether one row has room for the board-wide On you with these `needs` listed and `more` counted past them. */
+export const onYouFits: OnYouFits = (needs, more) => onYouText(needs, more).length <= ROW_MAX
+
+/** The board-wide On you as one group: its title says how many, and under it one line per thing waiting, oldest first, then the count of the rest. */
 function onYouGroup(o: BoardOnYou): Group {
   const total = o.needs.length + o.more
-  const title = `🫵 ${total ? `${total} on you` : 'nothing on you'}`
-  const line = (n: BoardNeed) => `- **${link(n.session.url, n.session.name)}** · ${n.key ? `${n.url ? `[${esc(n.key)}](<${n.url}>)` : esc(n.key)} · ${oneLine(n.text)}` : oneLine(n.text)} · ${when(n.since)}`
-  const lines = o.needs.map(line)
-  let hidden = o.more
-  const text = (): string => [...lines, ...(hidden ? [`_+${hidden} more_`] : [])].join('\n')
-  while (lines.length && text().length > ROW_MAX) { lines.pop(); hidden++ }
-  return { title, rows: lines.length ? [text()] : [] }
+  return { title: `🫵 ${total ? `${total} on you` : 'nothing on you'}`, rows: total ? [onYouText(o.needs, o.more)] : [] }
 }
 
 /** The board as titled groups of rows (its sessions, those idle over a day, then the finished ones), and the line that closes it. */

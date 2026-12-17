@@ -2,7 +2,7 @@
  * The Home board (shared/home-board.ts) as Slack's App Home tab: Block Kit, the board's plain text escaped here and nowhere else.
  */
 
-import { ciMark, cutGroups, linkLabel, LONG_IDLE_TITLE, prMentions, PROGRESS_ICON, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OverviewGroup, type OverviewItem } from '../shared/home-board.js'
+import { ciMark, cutGroups, linkLabel, LONG_IDLE_TITLE, prMentions, PROGRESS_ICON, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type OverviewItem } from '../shared/home-board.js'
 import { firstChars } from '../shared/text.js'
 import { homeStatusAction, homeStatusLabel, homeStatusTone } from '../infra/home-status.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
@@ -152,16 +152,16 @@ function longIdleLine(sessions: HomeBoard['longIdle']): string {
   return head + names.join(', ')
 }
 
-/** The board-wide On you as one section's text: how many, then one line per thing waiting, oldest first, cut to the section's room with the rest counted. */
+const onYouLine = (n: BoardNeed): string => `• *${link(n.session.url, n.session.name)}* · ${n.key ? `${n.url ? `<${url(n.url)}|${esc(n.key)}>` : esc(n.key)} · ${esc(n.text)}` : esc(n.text)} · ${when(n.since)}`
+const onYouBody = (needs: BoardNeed[], more: number): string[] => [...needs.map(onYouLine), ...(more ? [`_+${more} more_`] : [])]
+
+/** Whether the On you section has room for the board-wide On you with these `needs` listed and `more` counted past them (its head line is the longest, 'nothing on you'). */
+export const onYouFits: OnYouFits = (needs, more) => ['*🫵 nothing on you*', ...onYouBody(needs, more)].join('\n').length <= SECTION_TEXT_MAX
+
+/** The board-wide On you as one section's text: how many, then one line per thing waiting, oldest first, then the count of the rest. */
 function onYouText(o: BoardOnYou): string {
   const total = o.needs.length + o.more
-  const line = (n: BoardNeed) => `• *${link(n.session.url, n.session.name)}* · ${n.key ? `${n.url ? `<${url(n.url)}|${esc(n.key)}>` : esc(n.key)} · ${esc(n.text)}` : esc(n.text)} · ${when(n.since)}`
-  const lines = o.needs.map(line)
-  let hidden = o.more
-  const head = `*🫵 ${total ? `${total} on you` : 'nothing on you'}*`
-  const text = (): string => [head, ...lines, ...(hidden ? [`_+${hidden} more_`] : [])].join('\n')
-  while (lines.length && text().length > SECTION_TEXT_MAX) { lines.pop(); hidden++ }
-  return text()
+  return [`*🫵 ${total ? `${total} on you` : 'nothing on you'}*`, ...onYouBody(o.needs, o.more)].join('\n')
 }
 
 export function slackHomeBlocks(board: HomeBoard): HomeTabBlock[] {

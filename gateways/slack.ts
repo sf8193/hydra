@@ -41,7 +41,7 @@ import type {
   SendOptions,
 } from './gateway.js'
 import type { HomeBoard } from '../shared/home-board.js'
-import { slackHomeBlocks } from './slack-home.js'
+import { onYouFits, slackHomeBlocks } from './slack-home.js'
 
 const RECENT_SENT_CAP = 200
 
@@ -863,6 +863,8 @@ export class SlackGateway implements ChatGateway {
       writeFileSync(this.heartbeatPath, String(Date.now()) + '\n')
     } catch {}
   }
+
+  homeOnYouFits = onYouFits
 
   async publishHomeTab(userId: string, board: HomeBoard): Promise<void> {
     if (!this.visualApi) throw new Error('not connected')

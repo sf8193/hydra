@@ -3,7 +3,7 @@
  */
 
 import { gateway, PLATFORM } from '../infra/config.js'
-import { boardOverview, LONG_IDLE_MS, onYouOf, type BoardSession, type HomeBoard, type HomeStatus } from '../shared/home-board.js'
+import { boardOverview, LONG_IDLE_MS, onYouOf, type BoardSession, type HomeBoard, type HomeStatus, type OnYouFits } from '../shared/home-board.js'
 import { registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
 import { transport } from '../sessions/bridge-transport.js'
@@ -25,8 +25,6 @@ const DEBOUNCE_MS = 2000
 const PERIODIC_REFRESH_MS = 5 * 60 * 1000
 const STATUS_CHECK_MS = 20_000
 // The Home tab's rows. Each session = up to 3 blocks (section + context + divider). Slack caps views at 100.
-// Fixed blocks: header, dividers, spacer, input, timestamp, recent header = ~10.
-// Active: up to 25 sessions × 3 blocks = 75. Recent: up to 5 × 2 = 10. Total ≤ 100.
 // Counted out: 25 sessions = 74 (a divider between rows), the header and the On you section with its divider = 3, the idle line and its
 // divider = 2, "more not shown" = 1, Recent = 7, the spawn input with its divider, spacer and timestamp = 4: 91. slack-home.test.ts holds it.
 const MAX_SESSION_BLOCKS = 25
@@ -183,10 +181,10 @@ const isLongIdle = (r: SessionRow) => r.status === 'idle' && r.now - r.lastActiv
  * first, then working, then idle, each most recently active first; `first` (a scoped board's own session) stays ahead of them all and
  * keeps its row. A row idle past LONG_IDLE_MS is named in `longIdle` instead.
  */
-function buildBoard(rows: SessionRow[], more: number, recent: RecentRow[], opts: { title?: string; at?: number; first?: string } = {}): HomeBoard {
+function buildBoard(rows: SessionRow[], more: number, recent: RecentRow[], opts: { title?: string; at?: number; first?: string; fits?: OnYouFits } = {}): HomeBoard {
   const own = rows.filter(r => r.sessionId === opts.first)
   const rest = rows.filter(r => r.sessionId !== opts.first).sort(byRankThenActivity)
-  const { onYou, shown, listed } = onYouOf(rows)
+  const { onYou, shown, listed } = onYouOf(rows, opts.fits)
   return {
     title: opts.title ?? 'Active Sessions',
     sessions: [...own.map(r => boardSession(r, shown, listed, true)), ...rest.filter(r => !isLongIdle(r)).map(r => boardSession(r, shown, listed))],
@@ -208,11 +206,11 @@ function homeBoards(probe: Probe = sessionStatus): (channelId: string, all: bool
   const build = async (scope: ReturnType<typeof homeScope>, channelId: string, rows: number): Promise<HomeBoard> => {
     if (!scope) {
       const { rows: shown, more } = await rowsOf(liveSessions(), rows, probe)
-      return buildBoard(shown, more, getRecentCompleted())
+      return buildBoard(shown, more, getRecentCompleted(), { fits: gateway.homeOnYouFits })
     }
     const own = registry.getByThread(channelId)
     const { rows: shown, more } = await rowsOf(liveSessions(s => scope.has(s.sessionId), own), rows, probe)
-    return buildBoard(shown, more, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has), { title: `${scope.rootName}'s board`, first: own })
+    return buildBoard(shown, more, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has), { title: `${scope.rootName}'s board`, first: own, fits: gateway.homeOnYouFits })
   }
   return (channelId, all, rows) => {
     const scope = all ? null : homeScope(channelId)
@@ -245,7 +243,7 @@ async function publish(onlyIfStatusChanged: boolean): Promise<void> {
   if (onlyIfStatusChanged && key === publishedStatuses) return
 
   try {
-    await gateway.publishHomeTab(userId, buildBoard(rows, more, getRecentCompleted()))
+    await gateway.publishHomeTab(userId, buildBoard(rows, more, getRecentCompleted(), { fits: gateway.homeOnYouFits }))
     publishedStatuses = key
   } catch (err) {
     process.stderr.write(`dashboard: home tab publish failed for ${userId}: ${err}\n`)

@@ -31,7 +31,7 @@ function link(v: unknown, dropped: { n: number }): string | undefined {
 const record = (v: unknown): Record<string, unknown> | undefined => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : undefined
 
 /** The overview a reply carries: cut to the bounds and its bad links and times dropped (both said in `note`), or refused whole (`why`). */
-function parseOverview(raw: unknown, at: number): { overview: ProgressOverview; note: string } | { why: string } {
+function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { overview: ProgressOverview; note: string } | { why: string } {
   const o = record(raw)
   if (!o || !Array.isArray(o.items)) return { why: 'overview needs { lead?, items: [{ key, url?, move, holder, since?, links? }] }' }
   const dropped = { n: 0 }
@@ -50,7 +50,10 @@ function parseOverview(raw: unknown, at: number): { overview: ProgressOverview; 
     const links = rawLinks.slice(0, OVERVIEW_LINKS).map(l => link(l, dropped)).filter((l): l is string => !!l)
     const since = it.since === undefined || it.since === null ? NaN : typeof it.since === 'string' ? Date.parse(it.since) : (badTimes++, NaN)
     if (it.since !== undefined && it.since !== null && Number.isNaN(since) && typeof it.since === 'string') badTimes++
-    items.push({ key: firstChars(key, MAX_KEY).trimEnd(), ...(url ? { url } : {}), move, holder, ...(Number.isNaN(since) ? {} : { since }), ...(links.length ? { links } : {}) })
+    const name = firstChars(key, MAX_KEY).trimEnd()
+    // The same key with the same holder, sent again, is the same item: it keeps the time hydra first saw it.
+    const before = prior?.items.find(p => p.key.toLowerCase() === name.toLowerCase() && JSON.stringify(p.holder) === JSON.stringify(holder))
+    items.push({ key: name, seen: before?.seen ?? at, ...(url ? { url } : {}), move, holder, ...(Number.isNaN(since) ? {} : { since }), ...(links.length ? { links } : {}) })
   }
   const lead = clean(o.lead)
   const notes = [
@@ -78,7 +81,7 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
   let overview = prior, note = ''
   if (progress.overview === null) overview = undefined
   else if (progress.overview !== undefined) {
-    const r = parseOverview(progress.overview, at)
+    const r = parseOverview(progress.overview, at, prior)
     if ('why' in r) note = `overview dropped: ${r.why}`
     else ({ overview, note } = r)
   }
