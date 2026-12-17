@@ -85,6 +85,8 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
     if ('why' in r) note = `overview dropped: ${r.why}`
     else ({ overview, note } = r)
   }
+  // The overview speaks for the operator's needs in the reply that sends it (linesAreNeeds): a line beside it is not shown, and the session is told.
+  if (needsYou.length && overview && overview.at >= at) note = [note, 'needs_you is not shown beside an overview sent in the same reply; put it in the overview as an item held by "you"'].filter(Boolean).join('; ')
   // A line sent again keeps the time it was first seen; one the session stopped sending is forgotten.
   const needsSeen = Object.fromEntries(needsYou.map(t => [t.toLowerCase(), prior?.needsSeen?.[t.toLowerCase()] ?? (prior?.needsYou.some(p => p.toLowerCase() === t.toLowerCase()) ? prior.at : at)]))
   return { kind: 'set', progress: { inFlight, next, needsYou, at, needsSeen, ...(overview ? { overview } : {}) }, ...(note ? { note } : {}) }

@@ -1,7 +1,7 @@
 import type { LiveState } from '../engines/engine-adapter.js'
 import type { BlockingKind, BlockingState } from '../engines/engine-adapter.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
-import { youKeys, type HomeStatus, type ProgressOverview } from '../shared/home-board.js'
+import { linesAreNeeds, youKeys, type HomeStatus, type ProgressOverview } from '../shared/home-board.js'
 
 export type HomeStatusInputs = {
   connected: boolean
@@ -84,10 +84,11 @@ export const answeredAt = (info: WaitFields): number => info.lastOperatorMessage
 export const openLines = (info: WaitFields): boolean => !!info.progress?.needsYou.length && info.progress.at > answeredAt(info)
 
 /**
- * A need the session named in its Progress: an open `needs_you` line (openLines), or an overview item held by "you", which stays open
- * for as long as the session still sends it (the operator writing to the session does not move the item).
+ * A need the session named in its Progress: an overview item held by "you", which stays open for as long as the session still sends it
+ * (the operator writing to the session does not move the item), or an open `needs_you` line that counts (linesAreNeeds, openLines).
  */
-export const openNeed = (info: WaitFields): boolean => openLines(info) || youKeys(info.progress?.overview).length > 0
+export const openNeed = (info: WaitFields): boolean =>
+  youKeys(info.progress?.overview).length > 0 || (!!info.progress && linesAreNeeds(info.progress) && openLines(info))
 
 /**
  * Something waits on the operator: a need the session named (openNeed), or hydra's own call for their attention that neither the

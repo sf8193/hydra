@@ -26,46 +26,64 @@ export type HomeBoard = {
   /** Sessions idle past LONG_IDLE_MS with nothing asked: named, without a row. */
   longIdle: { name: string; url: string }[]
   recent: BoardRecent[]
-  /** Everything on the board waiting on the operator, oldest first. */
-  onYou: BoardOnYou
+  /** Everything on the board waiting on the operator, oldest first; null when the board's own row draws it all (onYouOf). */
+  onYou: BoardOnYou | null
   /** When it was built, ms. */
   at: number
 }
 
-/** One thing waiting on the operator: a `needs_you` line or an overview item held by "you", with the session it is in. */
-export type BoardNeed = { session: { name: string; url: string }; text: string; /** The item's key, when it is one. */ key?: string; url?: string; /** When it began waiting, ms. */ since: number }
-export type BoardOnYou = { needs: BoardNeed[]; /** Past the lines kept: counted, not listed. */ more: number }
+/** One thing waiting on the operator: a `needs_you` line or an overview item held by "you", with the session it is in (absent on that session's own board, where every line is its). */
+export type BoardNeed = { session?: { name: string; url: string }; text: string; /** The item's key, when it is one. */ key?: string; url?: string; /** When it began waiting, ms. */ since: number }
+export type BoardOnYou = { needs: BoardNeed[]; /** Past the lines kept: counted, not listed. */ more: number; /** Waiting longer than OLD_NEED_MS on an all-sessions board: counted, not listed; each is still in its session's row. */ older: number }
+/** How long a need waits before the all-sessions board folds it into "+N older". */
+export const OLD_NEED_MS = 24 * 60 * 60 * 1000
 /** The most lines the board-wide On you lists. */
 export const ON_YOU_LINES = 10
-/** Whether a gateway has room to draw the board-wide On you with these `needs` listed and `more` counted past them. */
-export type OnYouFits = (needs: BoardNeed[], more: number) => boolean
+/** Whether a gateway has room to draw the On you with these `needs` listed, `more` counted past them and `older` folded. */
+export type OnYouFits = (needs: BoardNeed[], more: number, older: number) => boolean
 
 /**
- * The board-wide On you: each open `needs_you` line (one the operator has not answered since) and each overview item held by "you"
- * (open for as long as the session still sends it) across `rows`, one entry per key (an item's key: the oldest kept, from any session) or per line (its session and text), oldest first. A `needs_you`
- * line that names an item's key in its own overview is that item; equal lines from two sessions are two entries (each session's need).
- * The first ON_YOU_LINES that `fits` the gateway's room are listed, the rest counted in `more`; `shown` and `listed` tell a row which of its
+ * Whether a session's `needs_you` lines are needs of the operator: with no overview they are; with one, only the lines sent after it
+ * (a reply that omits the overview keeps the last one, so a newer line is the session's latest word and must not vanish). The one rule
+ * of it: the overview says what it holds for the operator, a newer line adds to that, and an older line never does, so a case is drawn once.
+ */
+export const linesAreNeeds = (p: { at: number; overview?: ProgressOverview }): boolean => !p.overview || p.at > p.overview.at
+
+type OnYouRow = { sessionId: string; name: string; url: string; openLines: boolean; progress?: { needsYou: string[]; at: number; needsSeen?: Record<string, number>; overview?: ProgressOverview } }
+
+/** What one session puts on the operator: its overview's items held by "you", then its `needs_you` lines when they count (linesAreNeeds) and are open. */
+function needsOf(r: OnYouRow): Omit<BoardNeed, 'session'>[] {
+  const p = r.progress
+  if (!p) return []
+  const items = (p.overview?.items ?? []).filter(i => i.holder === 'you').map(i => ({ text: i.move, key: i.key, ...(i.url ? { url: i.url } : {}), since: i.since ?? i.seen }))
+  const lines = linesAreNeeds(p) && r.openLines ? p.needsYou.map(text => ({ text, since: p.needsSeen?.[text.toLowerCase()] ?? p.at })) : []
+  return [...items, ...lines]
+}
+
+/**
+ * The On you at the top of the board: what `rows` put on the operator (needsOf), one entry per item key (the oldest kept, from any
+ * session) or per `needs_you` line (its session and text; equal lines from two sessions are two entries), oldest first. `scope` is set on
+ * a board of one session's tree, `own` being that session: its lines do not name it, and when it sends an overview its own row draws
+ * every item, so there is no block (null). Elsewhere a need older than OLD_NEED_MS is counted in `older`, not listed. The first
+ * ON_YOU_LINES that `fits` the gateway's room are listed, the rest counted in `more`; `shown` and `listed` tell a row which of its
  * own lines and items are there, so it does not repeat them. The gateway draws exactly the lines returned, and cuts none.
  */
-export function onYouOf(rows: { sessionId: string; name: string; url: string; openLines: boolean; progress?: { needsYou: string[]; at: number; needsSeen?: Record<string, number>; overview?: ProgressOverview } }[], fits: OnYouFits): { onYou: BoardOnYou; shown: Set<string>; listed: Set<string> } {
+export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: { own?: string }): { onYou: BoardOnYou | null; shown: Set<string>; listed: Set<string> } {
+  if (scope?.own && rows.some(r => r.sessionId === scope.own && r.progress?.overview && !needsOf(r).some(n => !n.key))) return { onYou: null, shown: new Set(), listed: new Set() }
   const all = new Map<string, BoardNeed>()
   const add = (k: string, n: BoardNeed) => { const old = all.get(k); if (!old || n.since < old.since) all.set(k, n) }
-  const open = rows.filter(r => r.progress && (r.openLines || youKeys(r.progress.overview).length))
-  for (const r of open) {
-    const p = r.progress!
-    const session = { name: r.name, url: r.url }
-    for (const i of p.overview?.items ?? []) if (i.holder === 'you') add(`k:${i.key.toLowerCase()}`, { session, text: i.move, key: i.key, ...(i.url ? { url: i.url } : {}), since: i.since ?? i.seen })
-    for (const text of r.openLines ? p.needsYou : []) if (!coveredByOverview(text, p.overview)) add(`t:${r.sessionId}\n${text.toLowerCase()}`, { session, text, since: p.needsSeen?.[text.toLowerCase()] ?? p.at })
-  }
+  const keyOf = (r: OnYouRow, n: Omit<BoardNeed, 'session'>) => n.key ? `k:${n.key.toLowerCase()}` : `t:${r.sessionId}\n${n.text.toLowerCase()}`
+  for (const r of rows) for (const n of needsOf(r)) add(keyOf(r, n), { ...n, ...(r.sessionId === scope?.own ? {} : { session: { name: r.name, url: r.url } }) })
   const sorted = [...all.values()].sort((a, b) => a.since - b.since)
-  const drawn = sorted.slice(0, ON_YOU_LINES)
-  while (drawn.length && !fits(drawn, sorted.length - drawn.length)) drawn.pop()
+  const older = scope ? [] : sorted.filter(n => now - n.since > OLD_NEED_MS)
+  const fresh = sorted.filter(n => !older.includes(n))
+  const drawn = fresh.slice(0, ON_YOU_LINES)
+  while (drawn.length && !fits(drawn, fresh.length - drawn.length, older.length)) drawn.pop()
   const kept = new Set(drawn)
   const shown = new Set<string>()
-  for (const r of open) for (const t of r.openLines ? r.progress!.needsYou : []) if (coveredByOverview(t, r.progress!.overview) || kept.has(all.get(`t:${r.sessionId}\n${t.toLowerCase()}`)!)) shown.add(`${r.sessionId}\n${t}`)
-  // An item is listed when the entry for its key (the oldest, from any session) is.
-  const listed = new Set(open.flatMap(r => (r.progress!.overview?.items ?? []).filter(i => i.holder === 'you' && kept.has(all.get(`k:${i.key.toLowerCase()}`)!)).map(i => `${r.sessionId}\n${i.key}`)))
-  return { onYou: { needs: [...kept], more: sorted.length - kept.size }, shown, listed }
+  const listed = new Set<string>()
+  for (const r of rows) for (const n of needsOf(r)) if (kept.has(all.get(keyOf(r, n))!)) (n.key ? listed : shown).add(`${r.sessionId}\n${n.key ?? n.text}`)
+  return { onYou: { needs: drawn, more: fresh.length - drawn.length, older: older.length }, shown, listed }
 }
 
 export type BoardSession = {
@@ -118,10 +136,6 @@ export function overviewGroups(o: ProgressOverview): { headline: string; groups:
 /** The items waiting on the operator, by key. */
 export const youKeys = (o: ProgressOverview | undefined): string[] => o?.items.filter(i => i.holder === 'you').map(i => i.key) ?? []
 
-/** Whether a `needs_you` line is one the overview already shows under On you: it names an item's key as a whole token (`A-1` is not in `A-10`). */
-export const coveredByOverview = (need: string, o: ProgressOverview | undefined): boolean =>
-  youKeys(o).some(k => new RegExp(`(?<![\\w-])${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'i').test(need))
-
 /**
  * `groups` cut so `fits` them: items come off the end of the last groups, and `hidden` counts them for the "+N more" a gateway draws.
  * A group left without items goes with its title; one that had none to begin with (On you, "nothing on you") stays, as does one that says
@@ -172,7 +186,7 @@ export function linkLabel(url: string): string {
 }
 
 export type BoardProgress = {
-  fields: { label: ProgressLabel; text: string }[]
+  fields: { label: ProgressLabel; text: string; /** How long ago a need was asked: shown after a `Needs you` line. */ age?: string }[]
   /** The PRs the fields may name, the session's own (its watches and deliverables): what `prMentions` links. */
   prs: string[]
   /** Each watched PR's CI. */
@@ -188,7 +202,7 @@ export type ProgressLabel = 'In flight' | 'Next' | 'Needs you'
 export function fieldLines(fields: BoardProgress['fields'], text: (s: string) => string): string[] {
   const [now, next] = (['In flight', 'Next'] as const).map(l => fields.find(f => f.label === l)?.text)
   const head = [...(now ? [`Now: ${text(now)}`] : []), ...(next ? [`Next: ${text(next)}`] : [])].join(' · ')
-  return [...(head ? [head] : []), ...fields.filter(f => f.label === 'Needs you').map(f => `Needs you: ${text(f.text)}`)]
+  return [...(head ? [head] : []), ...fields.filter(f => f.label === 'Needs you').map(f => `Needs you: ${text(f.text)}${f.age ? ` · ${f.age}` : ''}`)]
 }
 
 /** A watched PR (with its CI), a deliverable the session made, a link it was sent, or a Slack channel it was sent. */

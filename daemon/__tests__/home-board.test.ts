@@ -40,3 +40,21 @@ test('a session whose Progress waits on the operator is read first, however long
     expect(board.more).toBe(160)
   } finally { last.progress = undefined }
 })
+
+// Guards: a board asked for in one session's thread listing what other sessions wait on the operator for.
+test('a board asked for in a thread lists the needs of that thread\'s tree only; /home all lists every session\'s', async () => {
+  const mk = (id: string, threadId: string, needs: string[], parentId?: string) => { registry.setThread(threadId, id); registry.set(id, {
+    sessionId: id, tmuxName: id, threadId, topic: 't', createdAt: Date.now(), lastActive: Date.now(), listening: false, engine: 'claude', sessionType: 'thread_owner',
+    ...(parentId ? { parentId } : {}), progress: { inFlight: 'x', next: 'y', needsYou: needs, at: Date.now() }, adapter: fakeAdapter({ isAlive: () => true, usage: () => null }),
+  } as never) }
+  mk('tree-root', 'tree-root-thread', ['root asks'])
+  mk('tree-kid', 'tree-kid-thread', ['kid asks'], 'tree-root')
+  mk('tree-outsider', 'tree-outsider-thread', ['outsider asks'])
+  try {
+    const boardFor = dashboardTest!.homeBoards(async () => ({ status: 'needs_you', actionable: false, oauthUrl: null }))
+    const scoped = await boardFor('tree-root-thread', false, 40)
+    expect(scoped.onYou!.needs.map(n => [n.session?.name, n.text])).toEqual([[undefined, 'root asks'], ['tree-kid', 'kid asks']])
+    const all = await boardFor('tree-root-thread', true, 40)
+    expect(all.onYou!.needs.map(n => n.text).sort()).toEqual(['kid asks', 'outsider asks', 'root asks'])
+  } finally { for (const id of ['tree-root', 'tree-kid', 'tree-outsider']) { registry.delete(id); registry.deleteThread(`${id}-thread`) } }
+})
