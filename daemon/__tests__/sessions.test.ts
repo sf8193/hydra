@@ -94,7 +94,7 @@ describe('SessionRegistry', () => {
     const saved = existsSync(file) ? readFileSync(file, 'utf8') : null
     try {
       const old = { inFlight: 'a', next: 'b', needsYou: ['c'], at: 7 }
-      const overview = { lead: 'l', items: [{ key: 'k', move: 'm', holder: 'you' as const, since: 5, links: ['https://a.b/c'] }] }
+      const overview = { at: 9, lead: 'l', items: [{ key: 'k', move: 'm', holder: 'you' as const, since: 5, links: ['https://a.b/c'] }] }
       writeFileSync(file, JSON.stringify([
         { ...makeInfo({ sessionId: 'test-pr-old', tmuxName: 'test-pr-old' }), progress: old },
         { ...makeInfo({ sessionId: 'test-pr-new', tmuxName: 'test-pr-new' }), progress: { ...old, overview } },

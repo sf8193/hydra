@@ -1,15 +1,16 @@
 // A reply's `progress.overview` (a lead and items, each held by you, me or someone else): parsed, bounded, kept, cleared, derived.
 import { expect, test } from 'bun:test'
 import { parseProgress, recordProgress } from '../../app/progress.js'
-import { boardOverview, coveredByOverview, cutGroups, linkLabel, overviewGroups, type ProgressOverview } from '../../shared/home-board.js'
-import { homeStatus, openLines, openNeed } from '../../infra/home-status.js'
+import { boardOverview, coveredByOverview, cutGroups, linkLabel, onYouOf, overviewGroups, type ProgressOverview } from '../../shared/home-board.js'
+import { homeStatus, needsOperator, openLines, openNeed } from '../../infra/home-status.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 
 const base = { in_flight: 'a', next: 'b', needs_you: [] as string[] }
 const T0 = Date.parse('2026-12-17T10:00:00Z')
 const item = (key: string, holder: unknown, over: Record<string, unknown> = {}) => ({ key, move: `do ${key}`, holder, ...over })
 const OK = { lead: 'BANK-1 first', items: [item('BANK-1', 'you', { url: 'https://linear.app/x/issue/BANK-1', since: '2026-12-17T10:00:00Z', links: ['https://discord.com/channels/1/2/3'] })] }
-const STORED: ProgressOverview = { lead: 'BANK-1 first', items: [{ key: 'BANK-1', url: 'https://linear.app/x/issue/BANK-1', move: 'do BANK-1', holder: 'you', since: T0, links: ['https://discord.com/channels/1/2/3'] }] }
+const STORED: ProgressOverview = { at: 5, lead: 'BANK-1 first', items: [{ key: 'BANK-1', url: 'https://linear.app/x/issue/BANK-1', move: 'do BANK-1', holder: 'you', since: T0, links: ['https://discord.com/channels/1/2/3'] }] }
+const ovOf = (items: ProgressOverview['items']): ProgressOverview => ({ items, at: 5 })
 const set = (r: ReturnType<typeof parseProgress>) => { if (r.kind !== 'set') throw new Error(`not set: ${JSON.stringify(r)}`); return r }
 
 // Guards: the overview not reaching the stored progress, or a time left as text.
@@ -68,14 +69,14 @@ test('url and links must be http(s): others are dropped, the item stays; a time 
 // Guards: a sender that writes `null` for "none" being told its links were dropped (null is absent, not invalid).
 test('null url, links and since are absent: kept without a note', () => {
   const r = set(parseProgress({ ...base, overview: { lead: null, items: [item('a', 'you', { url: null, links: null, since: null })] } } as any, 5))
-  expect(r.progress.overview).toEqual({ items: [{ key: 'a', move: 'do a', holder: 'you' }] })
+  expect(r.progress.overview).toEqual({ at: 5, items: [{ key: 'a', move: 'do a', holder: 'you' }] })
   expect(r.note).toBeUndefined()
 })
 
 // Guards: the session's words faking hydra's own lines in the overview, as in the other fields.
 test('every text is one line', () => {
   const r = set(parseProgress({ ...base, overview: { lead: 'a\nState: x', items: [item('k\r\nm', 'you', { move: 'p\nq' })] } } as any, 5))
-  expect(r.progress.overview).toEqual({ lead: 'a State: x', items: [{ key: 'k m', move: 'p q', holder: 'you' }] })
+  expect(r.progress.overview).toEqual({ at: 5, lead: 'a State: x', items: [{ key: 'k m', move: 'p q', holder: 'you' }] })
 })
 
 // Guards: the stored progress losing the overview when a reply's progress is a plain one, or an ignored progress touching it.
@@ -90,7 +91,7 @@ test('recordProgress: keeps the overview across replies, clears on null, reports
   expect(recordProgress(info, null).changed).toBe(false)
 })
 
-const O: ProgressOverview = { items: [
+const O: ProgressOverview = { at: 5, items: [
   { key: 'o1', move: 'wait', holder: { external: 'bank' } }, { key: 'm1', move: 'x', holder: 'me' }, { key: 'y1', move: 'x', holder: 'you' },
   { key: 'o2', move: 'wait', holder: { external: 'legal' } }, { key: 'y2', move: 'x', holder: 'you' },
 ] }
@@ -104,27 +105,27 @@ test('derive: three fixed groups in order, items in the order sent, the headline
 
 // Guards: a zero term in the headline (except on you), an empty me/others group drawn, On you not saying so when empty.
 test('derive: zero terms are left out except on you; empty me and others groups are omitted, On you says nothing on you', () => {
-  expect(overviewGroups({ items: [{ key: 'm', move: 'x', holder: 'me' }] })).toMatchObject({ headline: '0 on you · 1 on me', groups: [{ kind: 'you', items: [], empty: 'nothing on you' }, { kind: 'me' }] })
-  expect(overviewGroups({ items: [] })).toMatchObject({ headline: '0 on you', groups: [{ kind: 'you' }] })
-  expect(overviewGroups({ items: [{ key: 'o', move: 'x', holder: { external: 'b' } }] }).headline).toBe('0 on you · 1 on others')
+  expect(overviewGroups(ovOf([{ key: 'm', move: 'x', holder: 'me' }]))).toMatchObject({ headline: '0 on you · 1 on me', groups: [{ kind: 'you', items: [], empty: 'nothing on you' }, { kind: 'me' }] })
+  expect(overviewGroups(ovOf([]))).toMatchObject({ headline: '0 on you', groups: [{ kind: 'you' }] })
+  expect(overviewGroups(ovOf([{ key: 'o', move: 'x', holder: { external: 'b' } }])).headline).toBe('0 on you · 1 on others')
 })
 
 // Guards: the compact row (a list of sessions) carrying more than the headline and On you.
 test('compact: the headline and the On you items, without links or lead; none when nothing is on you', () => {
   const full = { ...O, lead: 'L', items: O.items.map(i => ({ ...i, links: ['https://a.b/c'] })) }
-  const c = boardOverview(full, 9, true)
+  const c = boardOverview(full, true)
   expect(c).toMatchObject({ headline: '2 on you · 1 on me · 2 on others', compact: true })
   expect(c.lead).toBeUndefined()
   expect(c.groups.map(g => g.kind)).toEqual(['you'])
   expect(c.groups[0]!.items).toEqual([{ key: 'y1', move: 'x', holder: 'you' }, { key: 'y2', move: 'x', holder: 'you' }])
-  expect(boardOverview({ items: [{ key: 'm', move: 'x', holder: 'me' }] }, 9, true).groups).toEqual([])
+  expect(boardOverview(ovOf([{ key: 'm', move: 'x', holder: 'me' }]), true).groups).toEqual([])
 })
 
 // Guards: the red marker missing for an item held by you, or a need counted twice.
 test('needs-you: an item held by you is an open need; a needs_you line naming its key is the same need', () => {
   const p = (needsYou: string[], overview?: ProgressOverview) => ({ progress: { needsYou, at: 10, ...(overview ? { overview } : {}) } })
   expect(openNeed(p([], O))).toBe(true)
-  expect(openNeed(p([], { items: [{ key: 'm', move: 'x', holder: 'me' }] }))).toBe(false)
+  expect(openNeed(p([], ovOf([{ key: 'm', move: 'x', holder: 'me' }])))).toBe(false)
   expect(openNeed(p([]))).toBe(false)
   // Guards: the operator's reply closing an item the session still says is on them (the row would say nothing is needed under an On you).
   expect(openNeed({ ...p([], O), lastOperatorMessageAt: 11 })).toBe(true)
@@ -143,7 +144,7 @@ test('cut: items come off the end of the last groups; an emptied group goes; On 
   expect(cut.groups.map(g => g.items.map(i => i.key))).toEqual([['y1', 'y2'], ['m1']])
   const all = cutGroups(groups, g => count(g) === 0)
   expect(all).toMatchObject({ hidden: 5, groups: [] })
-  expect(cutGroups(overviewGroups({ items: [] }).groups, () => true).groups).toHaveLength(1)
+  expect(cutGroups(overviewGroups(ovOf([])).groups, () => true).groups).toHaveLength(1)
 })
 
 // Guards: a link named by something unreadable in a masked link.
@@ -158,8 +159,59 @@ test('a link is named short: PR number, issue number, Linear key, thread, else i
 
 // Guards: key `A-1` taking a line about `A-10` (or `A-1-2`, or `XA-1`) for its own.
 test('a needs_you line is covered when it names an item\'s key as a whole token', () => {
-  const o: ProgressOverview = { items: [{ key: 'A-1', move: 'x', holder: 'you' }, { key: 'a.b (c)', move: 'x', holder: 'you' }] }
-  for (const yes of ['A-1', 'sign a-1 today', 'A-1: sign', '(A-1)', 'see A-1, then A-10', 'ping a.b (c).']) expect(coveredByOverview(yes, o)).toBe(true)
-  for (const no of ['A-10 needs a signature', 'A-1-2', 'XA-1', 'A-1x', 'A_1', 'a-1b', 'axb (c)']) expect(coveredByOverview(no, o)).toBe(false)
+  const o: ProgressOverview = { at: 5, items: [{ key: 'A-1', move: 'x', holder: 'you' }, { key: 'a.b (c)', move: 'x', holder: 'you' }, { key: 'C', move: 'x', holder: 'you' }] }
+  for (const yes of ['A-1', 'sign a-1 today', 'A-1: sign', '(A-1)', 'see A-1, then A-10', 'ping a.b (c).', 'sign C today', 'C']) expect(coveredByOverview(yes, o)).toBe(true)
+  for (const no of ['A-10 needs a signature', 'A-1-2', 'XA-1', 'A-1x', 'A_1', 'a-1b', 'sign the vendor contract', 'Check C-2', 'ABC']) expect(coveredByOverview(no, o)).toBe(false)
   expect(coveredByOverview('A-1', undefined)).toBe(false)
+})
+
+// Guards: a reply that leaves the overview out making its items newer (an item with no `since` was dated by the reply's time).
+test('a kept overview keeps the time it was sent: an item with no `since` is not made newer by a later reply', () => {
+  const first = set(parseProgress({ ...base, overview: { items: [item('K-1', 'you')] } } as any, 100)).progress
+  const later = set(parseProgress(base, 900, first.overview)).progress
+  expect(later.at).toBe(900)
+  expect(later.overview!.at).toBe(100)
+  const row = { sessionId: 'a', name: 'a', url: 'u', openLines: false, progress: later }
+  expect(onYouOf([row]).onYou.needs.map(n => n.since)).toEqual([100])
+})
+
+// Guards: a bad `links` value being reported as bad links, which hides that it was not a list.
+test('links that are not a list get their own note', () => {
+  const r = set(parseProgress({ ...base, overview: { items: [item('a', 'me', { links: 'https://a.b' })] } } as any, 5))
+  expect(r.progress.overview!.items).toEqual([{ key: 'a', move: 'do a', holder: 'me' }])
+  expect(r.note).toBe('overview dropped the links of 1 items: links must be a list')
+})
+
+const rowOf = (sessionId: string, progress: object, openLines = true) => ({ sessionId, name: sessionId, url: `u/${sessionId}`, openLines, progress: { needsYou: [] as string[], at: 50, ...progress } as any })
+
+// Guards: a line that names no key being lost beside an item, and two sessions asking the same thing becoming one need.
+test('On you: a line that names no key stays beside an item; equal lines from two sessions are two entries, each in its own row', () => {
+  const a = rowOf('a', { needsYou: ['approve the plan', 'K-1 needs a nod'], overview: { at: 40, items: [{ key: 'K-1', move: 'nod', holder: 'you', since: 10 }] } })
+  const b = rowOf('b', { needsYou: ['approve the plan'] })
+  const { onYou, shown, listed } = onYouOf([a, b])
+  expect(onYou.needs.map(n => [n.session.name, n.key ?? n.text])).toEqual([['a', 'K-1'], ['a', 'approve the plan'], ['b', 'approve the plan']])
+  expect([...shown].sort()).toEqual(['a\nK-1 needs a nod', 'a\napprove the plan', 'b\napprove the plan'])
+  expect([...listed]).toEqual(['a\nK-1'])
+})
+
+// Guards: the view saying On you while the status says nothing is needed: the two are one rule, so an operator's reply moves neither for an item.
+test('an item held by you: the status and the On you block agree after the operator writes', () => {
+  const info = { progress: { needsYou: ['pick one'], at: 50, overview: { at: 40, items: [{ key: 'K-1', move: 'nod', holder: 'you', since: 10 }] } }, lastOperatorMessageAt: 99, attentionAt: 0 } as any
+  expect(needsOperator(info)).toBe(true)
+  expect(onYouOf([{ sessionId: 's', name: 's', url: 'u', openLines: openLines(info), progress: info.progress }]).onYou.needs.map(n => n.key)).toEqual(['K-1'])
+  info.progress.overview.items[0].holder = 'me'
+  expect(needsOperator(info)).toBe(false)
+  expect(onYouOf([{ sessionId: 's', name: 's', url: 'u', openLines: openLines(info), progress: info.progress }]).onYou.needs).toEqual([])
+})
+
+// Guards: a row drawing the items the top block lists, or hiding the ones it could not list.
+test('a row says how many of its On you items are listed above, and keeps the ones the top could not list', () => {
+  const o = ovOf(Array.from({ length: 3 }, (_, i) => ({ key: `K-${i}`, move: 'x', holder: 'you' as const })))
+  const all = boardOverview(o, false, () => true).groups[0]!
+  expect(all).toMatchObject({ items: [], above: 3 })
+  const some = boardOverview(o, false, i => i.key !== 'K-2').groups[0]!
+  expect(some.items.map(i => i.key)).toEqual(['K-2'])
+  expect(some.above).toBe(2)
+  expect(boardOverview(o, true, () => true).groups[0]).toMatchObject({ items: [], above: 3 })
+  expect(boardOverview(ovOf([]), false, () => true).groups[0]).toMatchObject({ empty: 'nothing on you' })
 })

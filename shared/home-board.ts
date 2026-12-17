@@ -40,25 +40,27 @@ export const ON_YOU_LINES = 10
 
 /**
  * The board-wide On you: each open `needs_you` line (one the operator has not answered since) and each overview item held by "you"
- * (open for as long as the session still sends it) across `rows`, one entry per key (an item's key, else the line's text; the oldest kept), oldest first. A `needs_you`
- * line that names an item's key in its own overview is that item. The first ON_YOU_LINES are listed; `shown` tells a row which of its
- * own lines are there, so it does not repeat them.
+ * (open for as long as the session still sends it) across `rows`, one entry per key (an item's key: the oldest kept, from any session) or per line (its session and text), oldest first. A `needs_you`
+ * line that names an item's key in its own overview is that item; equal lines from two sessions are two entries (each session's need).
+ * The first ON_YOU_LINES are listed; `shown` and `listed` tell a row which of its own lines and items are there, so it does not repeat them.
  */
-export function onYouOf(rows: { sessionId: string; name: string; url: string; openLines: boolean; progress?: { needsYou: string[]; at: number; overview?: ProgressOverview } }[]): { onYou: BoardOnYou; shown: Set<string> } {
+export function onYouOf(rows: { sessionId: string; name: string; url: string; openLines: boolean; progress?: { needsYou: string[]; at: number; overview?: ProgressOverview } }[]): { onYou: BoardOnYou; shown: Set<string>; listed: Set<string> } {
   const all = new Map<string, BoardNeed>()
   const add = (k: string, n: BoardNeed) => { const old = all.get(k); if (!old || n.since < old.since) all.set(k, n) }
   const open = rows.filter(r => r.progress && (r.openLines || youKeys(r.progress.overview).length))
   for (const r of open) {
     const p = r.progress!
     const session = { name: r.name, url: r.url }
-    for (const i of p.overview?.items ?? []) if (i.holder === 'you') add(`k:${i.key.toLowerCase()}`, { session, text: i.move, key: i.key, ...(i.url ? { url: i.url } : {}), since: i.since ?? p.at })
-    for (const text of r.openLines ? p.needsYou : []) if (!coveredByOverview(text, p.overview)) add(`t:${text.toLowerCase()}`, { session, text, since: p.at })
+    for (const i of p.overview?.items ?? []) if (i.holder === 'you') add(`k:${i.key.toLowerCase()}`, { session, text: i.move, key: i.key, ...(i.url ? { url: i.url } : {}), since: i.since ?? p.overview!.at })
+    for (const text of r.openLines ? p.needsYou : []) if (!coveredByOverview(text, p.overview)) add(`t:${r.sessionId}\n${text.toLowerCase()}`, { session, text, since: p.at })
   }
   const sorted = [...all.values()].sort((a, b) => a.since - b.since)
   const kept = new Set(sorted.slice(0, ON_YOU_LINES))
   const shown = new Set<string>()
-  for (const r of open) for (const t of r.openLines ? r.progress!.needsYou : []) if (coveredByOverview(t, r.progress!.overview) || kept.has(all.get(`t:${t.toLowerCase()}`)!)) shown.add(`${r.sessionId}\n${t}`)
-  return { onYou: { needs: [...kept], more: sorted.length - kept.size }, shown }
+  for (const r of open) for (const t of r.openLines ? r.progress!.needsYou : []) if (coveredByOverview(t, r.progress!.overview) || kept.has(all.get(`t:${r.sessionId}\n${t.toLowerCase()}`)!)) shown.add(`${r.sessionId}\n${t}`)
+  // An item is listed when the entry for its key (the oldest, from any session) is.
+  const listed = new Set(open.flatMap(r => (r.progress!.overview?.items ?? []).filter(i => i.holder === 'you' && kept.has(all.get(`k:${i.key.toLowerCase()}`)!)).map(i => `${r.sessionId}\n${i.key}`)))
+  return { onYou: { needs: [...kept], more: sorted.length - kept.size }, shown, listed }
 }
 
 export type BoardSession = {
@@ -85,9 +87,9 @@ export type OverviewItem = { key: string; url?: string; move: string; holder: Ov
  * What a session says about the work it carries: an optional lead line and its items, nothing else. The groups, their order and the
  * counts are not the session's to say; hydra derives them (overviewGroups). Parsed by app/progress.ts, stored on the session's progress.
  */
-export type ProgressOverview = { lead?: string; items: OverviewItem[] }
+export type ProgressOverview = { lead?: string; items: OverviewItem[]; /** When the session last sent this overview, ms: kept by a reply that leaves it out, so an item with no `since` is not made newer by it. */ at: number }
 
-export type OverviewGroup = { kind: 'you' | 'me' | 'others'; title: string; items: OverviewItem[]; /** Shown when there are no items. */ empty?: string }
+export type OverviewGroup = { kind: 'you' | 'me' | 'others'; title: string; items: OverviewItem[]; /** Shown when there are no items. */ empty?: string; /** Items held back because the board's top On you already lists them: counted, not drawn again. */ above?: number }
 
 const GROUP_TITLES = { you: '🫵 On you', me: '🤖 On me', others: '🤼 On others' } as const
 
@@ -137,11 +139,14 @@ export function cutGroups(groups: OverviewGroup[], fits: (groups: OverviewGroup[
 export type BoardOverview = { headline: string; lead?: string; groups: OverviewGroup[]; compact: boolean; /** When the session last said it, ms. */ asOf: number }
 
 /** The overview as a board row shows it: in full on a session's own board, compact elsewhere. */
-export function boardOverview(o: ProgressOverview, asOf: number, compact: boolean): BoardOverview {
+export function boardOverview(o: ProgressOverview, compact: boolean, listed: (item: OverviewItem) => boolean = () => false): BoardOverview {
   const { headline, groups } = overviewGroups(o)
-  if (!compact) return { headline, ...(o.lead ? { lead: o.lead } : {}), groups, compact, asOf }
-  const you = groups[0]!
-  return { headline, groups: you.items.length ? [{ ...you, items: you.items.map(({ links: _l, ...i }) => i) }] : [], compact, asOf }
+  // The top On you lists an item held by you: its row says how many, and keeps only the ones the top could not list.
+  const [you, ...rest] = groups
+  const above = you!.items.filter(listed).length
+  const own: OverviewGroup = { ...you!, items: you!.items.filter(i => !listed(i)), ...(above ? { above, empty: undefined } : {}) }
+  if (!compact) return { headline, ...(o.lead ? { lead: o.lead } : {}), groups: [own, ...rest], compact, asOf: o.at }
+  return { headline, groups: you!.items.length ? [{ ...own, items: own.items.map(({ links: _l, ...i }) => i) }] : [], compact, asOf: o.at }
 }
 
 const THREAD_LINK = /^https:\/\/(?:(?:ptb\.|canary\.)?discord(?:app)?\.com\/channels\/|[\w-]+\.slack\.com\/archives\/)/

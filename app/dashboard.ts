@@ -27,6 +27,8 @@ const STATUS_CHECK_MS = 20_000
 // The Home tab's rows. Each session = up to 3 blocks (section + context + divider). Slack caps views at 100.
 // Fixed blocks: header, dividers, spacer, input, timestamp, recent header = ~10.
 // Active: up to 25 sessions × 3 blocks = 75. Recent: up to 5 × 2 = 10. Total ≤ 100.
+// Counted out: 25 sessions = 74 (a divider between rows), the header and the On you section with its divider = 3, the idle line and its
+// divider = 2, "more not shown" = 1, Recent = 7, the spawn input with its divider, spacer and timestamp = 4: 91. slack-home.test.ts holds it.
 const MAX_SESSION_BLOCKS = 25
 const MAX_RECENT_BLOCKS = 5
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
@@ -148,7 +150,7 @@ const RECENT_DESCRIPTION_MAX = 60
 const CI_WATCHES_MAX = 10
 
 /** `own`: the board is of this session (its own thread's), so its overview is drawn in full; in a list of sessions it is compact. */
-function boardSession(r: SessionRow, shown: ReadonlySet<string>, own = false): BoardSession {
+function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: ReadonlySet<string>, own = false): BoardSession {
   const p = r.progress
   return {
     sessionId: r.sessionId,
@@ -166,7 +168,7 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, own = false): B
         prs: [...r.watches.map(w => w.prUrl), ...r.artifacts],
         ci: r.watches.slice(0, CI_WATCHES_MAX).map(w => ({ url: w.prUrl, number: w.prNumber, check: w.lastCheckStatus })),
         age: progressAge(p, r.now),
-        ...(p.overview ? { overview: boardOverview(p.overview, p.at, !own) } : {}),
+        ...(p.overview ? { overview: boardOverview(p.overview, !own, i => listed.has(`${r.sessionId}\n${i.key}`)) } : {}),
       },
     } : {}),
     links: boardLinks({ watches: r.watches, artifacts: r.artifacts, contextLinks: r.contextLinks }),
@@ -184,10 +186,10 @@ const isLongIdle = (r: SessionRow) => r.status === 'idle' && r.now - r.lastActiv
 function buildBoard(rows: SessionRow[], more: number, recent: RecentRow[], opts: { title?: string; at?: number; first?: string } = {}): HomeBoard {
   const own = rows.filter(r => r.sessionId === opts.first)
   const rest = rows.filter(r => r.sessionId !== opts.first).sort(byRankThenActivity)
-  const { onYou, shown } = onYouOf(rows)
+  const { onYou, shown, listed } = onYouOf(rows)
   return {
     title: opts.title ?? 'Active Sessions',
-    sessions: [...own.map(r => boardSession(r, shown, true)), ...rest.filter(r => !isLongIdle(r)).map(r => boardSession(r, shown))],
+    sessions: [...own.map(r => boardSession(r, shown, listed, true)), ...rest.filter(r => !isLongIdle(r)).map(r => boardSession(r, shown, listed))],
     more,
     longIdle: rest.filter(isLongIdle).map(r => ({ name: r.name, url: r.url })),
     onYou,

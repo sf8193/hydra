@@ -53,7 +53,7 @@ export const CASES: { name: string; sessions: ReturnType<typeof row>[]; recent: 
     row(0, {
       progress: {
         inFlight: 'sweeping the open cases', next: 'check #12 after the deploy', needsYou: ['approve the refund', 'BANK-1 needs a signature'], at: 1_786_502_000_000,
-        overview: { lead: 'BANK-1 first <urgent> & *now*', items: [
+        overview: { at: 1_786_502_000_000, lead: 'BANK-1 first <urgent> & *now*', items: [
           { key: 'BANK-1', url: 'https://linear.app/x/issue/BANK-1?a=1&b=2', move: 'approve the refund', holder: 'you', since: 1_786_400_000_000 },
           { key: 'BANK-2', url: 'https://linear.app/x/issue/BANK-2', move: 'reconcile the ledger', holder: 'me', since: 1_786_450_000_000, links: [thread(7), pr(12)] },
           { key: 'BANK-3', move: 'waiting for the bank | no link', holder: { external: 'Acme <bank>' } },
@@ -66,7 +66,7 @@ export const CASES: { name: string; sessions: ReturnType<typeof row>[]; recent: 
     row(0, {
       progress: {
         inFlight: 'sweeping', next: 'n', needsYou: [], at: 1_786_502_000_000,
-        overview: { lead: 'ignored here', items: [
+        overview: { at: 1_786_502_000_000, lead: 'ignored here', items: [
           { key: 'BANK-1', move: 'approve the refund', holder: 'you', since: 1_786_400_000_000, links: [thread(7)] },
           { key: 'BANK-2', move: 'reconcile the ledger', holder: 'me' },
         ] },
@@ -78,7 +78,7 @@ export const CASES: { name: string; sessions: ReturnType<typeof row>[]; recent: 
     row(0, {
       progress: {
         inFlight: 'x', next: 'y', needsYou: [], at: 1_786_502_000_000,
-        overview: { items: Array.from({ length: 24 }, (_, i) => ({ key: `C-${i}`, url: `https://linear.app/x/issue/C-${i}`, move: `case ${i} ${'word '.repeat(30).trim()}`, holder: i % 3 === 0 ? 'you' as const : i % 3 === 1 ? 'me' as const : { external: 'ops' }, since: 1_786_400_000_000 + i, links: [thread(i)] })) },
+        overview: { at: 1_786_502_000_000, items: Array.from({ length: 24 }, (_, i) => ({ key: `C-${i}`, url: `https://linear.app/x/issue/C-${i}`, move: `case ${i} ${'word '.repeat(30).trim()}`, holder: i % 3 === 0 ? 'you' as const : i % 3 === 1 ? 'me' as const : { external: 'ops' }, since: 1_786_400_000_000 + i, links: [thread(i)] })) },
       }, now: 0,
     }),
   ], recent: [], opts: { first: 's0' } },

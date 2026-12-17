@@ -31,11 +31,11 @@ function link(v: unknown, dropped: { n: number }): string | undefined {
 const record = (v: unknown): Record<string, unknown> | undefined => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : undefined
 
 /** The overview a reply carries: cut to the bounds and its bad links and times dropped (both said in `note`), or refused whole (`why`). */
-function parseOverview(raw: unknown): { overview: ProgressOverview; note: string } | { why: string } {
+function parseOverview(raw: unknown, at: number): { overview: ProgressOverview; note: string } | { why: string } {
   const o = record(raw)
   if (!o || !Array.isArray(o.items)) return { why: 'overview needs { lead?, items: [{ key, url?, move, holder, since?, links? }] }' }
   const dropped = { n: 0 }
-  let badTimes = 0, cutLinks = 0
+  let badTimes = 0, cutLinks = 0, badLists = 0
   const items: OverviewItem[] = []
   for (const raw of o.items.slice(0, OVERVIEW_ITEMS)) {
     const it = record(raw)
@@ -45,7 +45,7 @@ function parseOverview(raw: unknown): { overview: ProgressOverview; note: string
     const holder: OverviewHolder | undefined = h === 'you' || h === 'me' ? h : ext ? { external: firstChars(ext, MAX_KEY).trimEnd() } : undefined
     if (!it || !key || !move || !holder) return { why: 'each overview item needs a key, a move and a holder ("you", "me" or { external: name })' }
     const url = link(it.url, dropped)
-    const rawLinks = it.links === undefined || it.links === null ? [] : Array.isArray(it.links) ? it.links : (dropped.n++, [])
+    const rawLinks = it.links === undefined || it.links === null ? [] : Array.isArray(it.links) ? it.links : (badLists++, [])
     if (rawLinks.length > OVERVIEW_LINKS) cutLinks++
     const links = rawLinks.slice(0, OVERVIEW_LINKS).map(l => link(l, dropped)).filter((l): l is string => !!l)
     const since = it.since === undefined || it.since === null ? NaN : typeof it.since === 'string' ? Date.parse(it.since) : (badTimes++, NaN)
@@ -56,10 +56,11 @@ function parseOverview(raw: unknown): { overview: ProgressOverview; note: string
   const notes = [
     ...(o.items.length > OVERVIEW_ITEMS ? [`overview cut: ${o.items.length} items, kept ${OVERVIEW_ITEMS}`] : []),
     ...(cutLinks ? [`overview cut: ${cutLinks} items had more than ${OVERVIEW_LINKS} links, kept ${OVERVIEW_LINKS}`] : []),
+    ...(badLists ? [`overview dropped the links of ${badLists} items: links must be a list`] : []),
     ...(dropped.n ? [`overview dropped ${dropped.n} links that are not http(s) URLs`] : []),
     ...(badTimes ? [`overview dropped ${badTimes} times that are not ISO 8601`] : []),
   ]
-  return { overview: { ...(lead ? { lead } : {}), items }, note: notes.join('; ') }
+  return { overview: { ...(lead ? { lead } : {}), items, at }, note: notes.join('; ') }
 }
 
 /**
@@ -77,7 +78,7 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
   let overview = prior, note = ''
   if (progress.overview === null) overview = undefined
   else if (progress.overview !== undefined) {
-    const r = parseOverview(progress.overview)
+    const r = parseOverview(progress.overview, at)
     if ('why' in r) note = `overview dropped: ${r.why}`
     else ({ overview, note } = r)
   }

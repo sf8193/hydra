@@ -65,6 +65,18 @@ describe('the limits Slack puts on the tab\'s own text', () => {
     const blocks = slackHomeBlocks(board)
     for (const b of blocks) if (b.type === 'header') expect(b.text.text.length).toBeLessThanOrEqual(150)
     for (const t of sections(blocks)) expect(t.length).toBeLessThanOrEqual(3000)
+    // Cut before escaping, so the row's link and entities are whole.
+    const rowSection = sections(blocks).find(t => t.includes('nnnn'))!
+    expect(rowSection).toMatch(/^\S+ \*<[^<>|]+\|n{100}>\* — .* · _[^_]+_$/)
+  })
+
+  // Guards: the tab past Slack's 100 blocks once the board-wide On you, the idle line and the count line are in it.
+  test('the fullest tab (25 rows, idle line, more line, 5 recent) stays at 91 blocks', () => {
+    const rows = Array.from({ length: 25 }, (_, i) => ({ ...row!, name: `s${i}`, sessionId: `s${i}`, progress: { inFlight: 'a', next: 'b', needsYou: [], at: NOW } }))
+    const idle = Array.from({ length: 3 }, (_, i) => ({ ...row!, name: `i${i}`, sessionId: `i${i}`, status: 'idle', lastActive: NOW - 3 * 86_400_000, now: NOW }))
+    const recent = Array.from({ length: 5 }, (_, i) => ({ name: `old${i}`, desc: 'done', duration: '1m', url: 'https://a.b' }))
+    const blocks = slackHomeBlocks(dashboardTest!.buildBoard([...rows, ...idle] as never, 4, recent, { at: NOW }))
+    expect(blocks).toHaveLength(91)
   })
 
   // Guards: the board-wide On you listing a need twice, out of order, or past what one section holds without saying so.

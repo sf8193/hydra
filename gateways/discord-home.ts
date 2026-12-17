@@ -56,12 +56,19 @@ function itemLines(i: OverviewItem, kind: OverviewGroup['kind'], compact: boolea
   return [`- ${parts.join(' · ')}`, ...(!compact && i.links?.length ? [`-# ${i.links.map(linkText).join(' · ')}`] : [])]
 }
 
+/** A group's title over its items; or, with its items listed in the board's top On you, the count and where they are. */
+function groupLines(g: OverviewGroup, compact: boolean): string[] {
+  const items = g.items.flatMap(i => itemLines(i, g.kind, compact))
+  if (g.above && !g.items.length) return [`**🫵 ${g.above} on you** _(listed above)_`]
+  return [`**${g.title}**`, ...(items.length ? items : g.empty ? [`_${g.empty}_`] : []), ...(g.above ? [`_+${g.above} listed above_`] : [])]
+}
+
 /** An overview as lines: the headline, the lead, then each group's title over its items, then what was cut and when the session said it. */
 function overviewLines(o: BoardOverview, groups: OverviewGroup[], hidden: number): string[] {
   return [
     `**${esc(o.headline)}**`,
     ...(o.lead ? [oneLine(o.lead)] : []),
-    ...groups.flatMap(g => [`**${g.title}**`, ...(g.items.length ? g.items.flatMap(i => itemLines(i, g.kind, o.compact)) : [`_${g.empty}_`])]),
+    ...groups.flatMap(g => groupLines(g, o.compact)),
     ...(hidden ? [`_+${hidden} more_`] : []),
     ...(o.compact ? [] : [`-# as of ${when(o.asOf)}`]),
   ]
@@ -82,7 +89,9 @@ function rowText(s: BoardSession): string {
       const room = ROW_MAX - [...lines, ...rest].join('\n').length - 1
       const ov = p.overview
       const cut = cutGroups(ov.groups, (groups, hidden) => overviewLines(ov, groups, hidden).join('\n').length <= room)
-      lines.push(...overviewLines(ov, cut.groups, cut.hidden))
+      const drawn = overviewLines(ov, cut.groups, cut.hidden)
+      // The row's other lines come first: an overview that cannot fit beside them is left out whole rather than clipped over them.
+      if (drawn.join('\n').length <= room) lines.push(...drawn)
     }
     lines.push(...rest)
   } else {

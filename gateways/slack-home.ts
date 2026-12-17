@@ -71,11 +71,13 @@ const link = (url: string, text: string): string => url ? `<${url}|${esc(text)}>
 
 const HEADER_MAX = 150  // a header's text, Slack's limit
 const SECTION_TEXT_MAX = 3000
+const NAME_MAX = 100
 const CONTEXT_TEXT_MAX = 2900  // the text of one context element, under Slack's 3000
 
+/** A row's line. A name is cut before it is escaped (so no entity, link or emoji is cut through): 100 characters each, which stays under SECTION_TEXT_MAX. */
 function rowText(s: BoardSession): string {
-  const parent = s.parent ? ` ← ${link(s.parent.url, s.parent.name)}` : ''
-  return `${s.emoji} *${link(s.url, s.name)}*${parent} — ${esc(s.description)} · _${s.age}_`.slice(0, SECTION_TEXT_MAX)
+  const parent = s.parent ? ` ← ${link(s.parent.url, firstChars(s.parent.name, NAME_MAX))}` : ''
+  return `${s.emoji} *${link(s.url, firstChars(s.name, NAME_MAX))}*${parent} — ${esc(s.description)} · _${s.age}_`
 }
 
 const url = (u: string): string => u.replace(/&/g, '&amp;').replace(/\|/g, '%7C')
@@ -88,12 +90,19 @@ function itemLines(i: OverviewItem, kind: OverviewGroup['kind'], compact: boolea
   return [`• ${parts.join(' · ')}`, ...(!compact && i.links?.length ? [`   ↳ ${i.links.map(l => `<${url(l)}|${esc(linkLabel(l))}>`).join(' · ')}`] : [])]
 }
 
+/** A group's title over its items; or, with its items listed in the board's top On you, the count and where they are. */
+function groupLines(g: OverviewGroup, compact: boolean): string[] {
+  const items = g.items.flatMap(i => itemLines(i, g.kind, compact))
+  if (g.above && !g.items.length) return [`*🫵 ${g.above} on you* _(listed above)_`]
+  return [`*${g.title}*`, ...(items.length ? items : g.empty ? [`_${g.empty}_`] : []), ...(g.above ? [`_+${g.above} listed above_`] : [])]
+}
+
 /** An overview as lines: the headline, the lead, then each group's title over its items, then what was cut and when the session said it. */
 function overviewLines(o: BoardOverview, groups: OverviewGroup[], hidden: number): string[] {
   return [
     `*${esc(o.headline)}*`,
     ...(o.lead ? [esc(o.lead)] : []),
-    ...groups.flatMap(g => [`*${g.title}*`, ...(g.items.length ? g.items.flatMap(i => itemLines(i, g.kind, o.compact)) : [`_${g.empty}_`])]),
+    ...groups.flatMap(g => groupLines(g, o.compact)),
     ...(hidden ? [`_+${hidden} more_`] : []),
     ...(o.compact ? [] : [`_as of ${when(o.asOf)}_`]),
   ]
@@ -101,7 +110,7 @@ function overviewLines(o: BoardOverview, groups: OverviewGroup[], hidden: number
 
 /**
  * A row's progress: its overview, then one bullet per field (escaped, then the PRs it names linked), one line of CI marks, then its age,
- * which stays last. Lines are dropped to fit one context element: the overview's headline is kept over the bullets, and its items are cut from the end.
+ * which stays last. Lines are dropped to fit one context element, the fixed lines first kept: the overview takes what they leave, its items cut from the end.
  */
 function progressLines(p: BoardProgress): string[] {
   const ci = p.ci.map(c => `${ciMark(c.check)} <${c.url}|#${c.number}>`.trim()).join(' · ')
@@ -110,9 +119,11 @@ function progressLines(p: BoardProgress): string[] {
   const age = `_updated ${p.age}_`
   const size = (lines: string[]) => [...lines, age].join('\n').length
   const ov = p.overview
-  while (rest.length && size([...(ov ? overviewLines(ov, [], 0) : []), ...rest]) > CONTEXT_TEXT_MAX) rest.pop()
+  while (rest.length && size(rest) > CONTEXT_TEXT_MAX) rest.pop()
   const cut = ov ? cutGroups(ov.groups, (groups, hidden) => size([...overviewLines(ov, groups, hidden), ...rest]) <= CONTEXT_TEXT_MAX) : undefined
-  return [...(ov && cut ? overviewLines(ov, cut.groups, cut.hidden) : []), ...rest, age]
+  // An overview that cannot fit beside the fixed lines is left out whole.
+  const drawn = ov && cut ? overviewLines(ov, cut.groups, cut.hidden) : []
+  return [...(size([...drawn, ...rest]) <= CONTEXT_TEXT_MAX ? drawn : []), ...rest, age]
 }
 
 /** One of a row's links as its context line. */
