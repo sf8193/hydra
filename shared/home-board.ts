@@ -20,6 +20,8 @@ export const LONG_IDLE_TITLE = 'Idle over a day'
 export type HomeBoard = {
   /** What the board is of: every session, or one session's tree ("lead's board"). */
   title: string
+  /** A board of one session's tree, not of every session: its title carries no count. */
+  scoped: boolean
   sessions: BoardSession[]
   /** Live sessions past the rows read: counted, not read. */
   more: number
@@ -33,10 +35,18 @@ export type HomeBoard = {
 }
 
 /** One thing waiting on the operator: a `needs_you` line or an overview item held by "you", with the session it is in (absent on that session's own board, where every line is its). */
-export type BoardNeed = { session?: { name: string; url: string }; text: string; /** The item's key, when it is one. */ key?: string; url?: string; /** When it began waiting, ms. */ since: number }
+export type BoardNeed = { session?: { name: string; url: string }; text: string; /** The item's key, when it is one. */ key?: string; url?: string; /** When it began waiting, ms. */ since: number; /** How long it has waited, when that is long (waitMark). */ wait?: string }
 export type BoardOnYou = { needs: BoardNeed[]; /** Past the lines kept: counted, not listed. */ more: number; /** Waiting longer than OLD_NEED_MS on an all-sessions board: counted, not listed; each is still in its session's row. */ older: number }
 /** How long a need waits before the all-sessions board folds it into "+N older". */
 export const OLD_NEED_MS = 24 * 60 * 60 * 1000
+/** Whether a need or item has waited a day or more: the one test of the mark (waitMark) and of the all-sessions board's fold into "+N older". A missing time is not long. */
+export const isLongWait = (since: number, now: number): boolean => now - since >= OLD_NEED_MS
+/**
+ * How long a need or item has waited, drawn only when long: nothing under OLD_NEED_MS, then "⚠ 2d" in whole days. The one age style of
+ * the board's needs, so a short wait is quiet and a long one is the only thing that carries a mark. A session row's own last activity
+ * is another fact and keeps its own age.
+ */
+export const waitMark = (since: number, now: number): string | undefined => isLongWait(since, now) ? `⚠ ${Math.floor((now - since) / OLD_NEED_MS)}d` : undefined
 /** The most lines the board-wide On you lists. */
 export const ON_YOU_LINES = 10
 /** Whether a gateway has room to draw the On you with these `needs` listed, `more` counted past them and `older` folded. */
@@ -71,11 +81,12 @@ function needsOf(r: OnYouRow): Omit<BoardNeed, 'session'>[] {
 export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: { own?: string }): { onYou: BoardOnYou | null; shown: Set<string>; listed: Set<string> } {
   if (scope?.own && rows.some(r => r.sessionId === scope.own && r.progress?.overview && !needsOf(r).some(n => !n.key))) return { onYou: null, shown: new Set(), listed: new Set() }
   const all = new Map<string, BoardNeed>()
+  const wait = (since: number) => { const w = waitMark(since, now); return w ? { wait: w } : {} }
   const add = (k: string, n: BoardNeed) => { const old = all.get(k); if (!old || n.since < old.since) all.set(k, n) }
   const keyOf = (r: OnYouRow, n: Omit<BoardNeed, 'session'>) => n.key ? `k:${n.key.toLowerCase()}` : `t:${r.sessionId}\n${n.text.toLowerCase()}`
-  for (const r of rows) for (const n of needsOf(r)) add(keyOf(r, n), { ...n, ...(r.sessionId === scope?.own ? {} : { session: { name: r.name, url: r.url } }) })
+  for (const r of rows) for (const n of needsOf(r)) add(keyOf(r, n), { ...n, ...wait(n.since), ...(r.sessionId === scope?.own ? {} : { session: { name: r.name, url: r.url } }) })
   const sorted = [...all.values()].sort((a, b) => a.since - b.since)
-  const older = scope ? [] : sorted.filter(n => now - n.since > OLD_NEED_MS)
+  const older = scope ? [] : sorted.filter(n => isLongWait(n.since, now))
   const fresh = sorted.filter(n => !older.includes(n))
   const drawn = fresh.slice(0, ON_YOU_LINES)
   while (drawn.length && !fits(drawn, fresh.length - drawn.length, older.length)) drawn.pop()
@@ -86,8 +97,28 @@ export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: 
   return { onYou: { needs: drawn, more: fresh.length - drawn.length, older: older.length }, shown, listed }
 }
 
+/** The board's own session with an overview: the title names it, so its row opens with the overview and has no header line. */
+export const ownOverview = (s: BoardSession): boolean => !!s.own && !!s.progress?.overview
+/** The statuses that header-less own row needs no line for: its overview and fields already say them. */
+const OWN_QUIET: readonly HomeStatus[] = ['working', 'idle', 'needs_you']
+/** Whether a header-less own row says its status (it is blocked, disconnected, at a login, ...): the one thing the dropped header carried that nothing else shows. */
+export const ownStatusShown = (s: BoardSession): boolean => ownOverview(s) && !OWN_QUIET.includes(s.status.state)
+
+/** The needs as one run per session, drawn under the session's name once: the board's own lines first (no name, `session` absent, so no named run seems to hold them), then the sessions' runs, the run with the oldest need first, each run's needs oldest first. */
+export function runsOf(needs: BoardNeed[]): { session?: { name: string; url: string }; needs: BoardNeed[] }[] {
+  const runs = new Map<string, { session?: { name: string; url: string }; needs: BoardNeed[] }>()
+  for (const n of [...needs].sort((a, b) => a.since - b.since)) {
+    const k = n.session ? `${n.session.name}\n${n.session.url}` : ''
+    const run = runs.get(k) ?? (runs.set(k, { ...(n.session ? { session: n.session } : {}), needs: [] }), runs.get(k)!)
+    run.needs.push(n)
+  }
+  return [...runs.values()].sort((a, b) => Number(!!a.session) - Number(!!b.session))
+}
+
 export type BoardSession = {
   sessionId: string
+  /** The board is of this session (its own thread's). */
+  own?: true
   name: string
   emoji: string
   url: string
@@ -112,7 +143,9 @@ export type OverviewItem = { key: string; url?: string; move: string; holder: Ov
  */
 export type ProgressOverview = { lead?: string; items: OverviewItem[]; /** When the session last sent this overview, ms: kept by a reply that leaves it out. */ at: number }
 
-export type OverviewGroup = { kind: 'you' | 'me' | 'others'; title: string; items: OverviewItem[]; /** Shown when there are no items. */ empty?: string; /** Items held back because the board's top On you already lists them: counted, not drawn again. */ above?: number }
+/** An item as the board draws it: its `wait` is its waitMark, when long. */
+export type BoardItem = OverviewItem & { wait?: string }
+export type OverviewGroup = { kind: 'you' | 'me' | 'others'; title: string; items: BoardItem[]; /** Shown when there are no items. */ empty?: string; /** Items held back because the board's top On you already lists them: counted, not drawn again. */ above?: number }
 
 const GROUP_TITLES = { you: '🫵 On you', me: '🤖 On me', others: '🤼 On others' } as const
 
@@ -156,23 +189,21 @@ export function cutGroups(groups: OverviewGroup[], fits: (groups: OverviewGroup[
 }
 
 /** An overview as the board draws it. `compact` (a row in a list of sessions): the headline and the On you items only. */
-export type BoardOverview = { headline: string; lead?: string; groups: OverviewGroup[]; compact: boolean; /** When the session last said it, ms. */ asOf: number }
+export type BoardOverview = { headline: string; lead?: string; groups: OverviewGroup[]; compact: boolean }
 
-/** The overview as a board row shows it: in full on a session's own board, compact elsewhere. */
-export function boardOverview(o: ProgressOverview, compact: boolean, listed: (item: OverviewItem) => boolean = () => false): BoardOverview {
-  const { headline, groups } = overviewGroups(o)
+/** The overview as a board row shows it, `now` being the board's time: in full on a session's own board, compact elsewhere. */
+export function boardOverview(o: ProgressOverview, compact: boolean, now: number, listed: (item: OverviewItem) => boolean = () => false): BoardOverview {
+  const { headline, groups: plain } = overviewGroups(o)
+  const groups = plain.map(g => ({ ...g, items: g.items.map((i): BoardItem => { const w = waitMark(i.since ?? i.seen, now); return w ? { ...i, wait: w } : i }) }))
   // The top On you lists an item held by you: its row says how many, and keeps only the ones the top could not list.
   const [you, ...rest] = groups
   const above = you!.items.filter(listed).length
   const own: OverviewGroup = { ...you!, items: you!.items.filter(i => !listed(i)), ...(above ? { above, empty: undefined } : {}) }
-  if (!compact) return { headline, ...(o.lead ? { lead: o.lead } : {}), groups: [own, ...rest], compact, asOf: o.at }
-  return { headline, groups: you!.items.length ? [{ ...own, items: own.items.map(({ links: _l, ...i }) => i) }] : [], compact, asOf: o.at }
+  if (!compact) return { headline, ...(o.lead ? { lead: o.lead } : {}), groups: [own, ...rest], compact }
+  return { headline, groups: you!.items.length ? [{ ...own, items: own.items.map(({ links: _l, ...i }) => i) }] : [], compact }
 }
 
 const THREAD_LINK = /^https:\/\/(?:(?:ptb\.|canary\.)?discord(?:app)?\.com\/channels\/|[\w-]+\.slack\.com\/archives\/)/
-/** A link to a chat thread: Discord draws it as a chip when bare; Slack names it "thread". */
-export const isDiscordThread = (url: string): boolean => /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/channels\//.test(url)
-
 /** A short name for a link: "PR #10216", "Issue #4", a Linear key, a chat "thread", else its host. */
 export function linkLabel(url: string): string {
   if (THREAD_LINK.test(url)) return 'thread'
@@ -186,7 +217,7 @@ export function linkLabel(url: string): string {
 }
 
 export type BoardProgress = {
-  fields: { label: ProgressLabel; text: string; /** How long ago a need was asked: shown after a `Needs you` line. */ age?: string }[]
+  fields: { label: ProgressLabel; text: string; /** How long a need has waited, when that is long (waitMark): shown after a `Needs you` line. */ wait?: string }[]
   /** The PRs the fields may name, the session's own (its watches and deliverables): what `prMentions` links. */
   prs: string[]
   /** Each watched PR's CI. */
@@ -202,7 +233,7 @@ export type ProgressLabel = 'In flight' | 'Next' | 'Needs you'
 export function fieldLines(fields: BoardProgress['fields'], text: (s: string) => string): string[] {
   const [now, next] = (['In flight', 'Next'] as const).map(l => fields.find(f => f.label === l)?.text)
   const head = [...(now ? [`Now: ${text(now)}`] : []), ...(next ? [`Next: ${text(next)}`] : [])].join(' · ')
-  return [...(head ? [head] : []), ...fields.filter(f => f.label === 'Needs you').map(f => `Needs you: ${text(f.text)}${f.age ? ` · ${f.age}` : ''}`)]
+  return [...(head ? [head] : []), ...fields.filter(f => f.label === 'Needs you').map(f => `Needs you: ${text(f.text)}${f.wait ? ` · ${f.wait}` : ''}`)]
 }
 
 /** A watched PR (with its CI), a deliverable the session made, a link it was sent, or a Slack channel it was sent. */

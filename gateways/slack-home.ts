@@ -2,9 +2,9 @@
  * The Home board (shared/home-board.ts) as Slack's App Home tab: Block Kit, the board's plain text escaped here and nowhere else.
  */
 
-import { ciMark, cutGroups, linkLabel, LONG_IDLE_TITLE, prMentions, fieldLines, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type OverviewItem } from '../shared/home-board.js'
+import { ciMark, cutGroups, linkLabel, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, fieldLines, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type BoardItem } from '../shared/home-board.js'
 import { firstChars } from '../shared/text.js'
-import { homeStatusAction, homeStatusLabel, homeStatusTone } from '../infra/home-status.js'
+import { homeStatusAction, homeStatusLabel, homeStatusName, homeStatusTone } from '../infra/home-status.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
 
 /** The Block Kit the Home tab is drawn in. */
@@ -81,29 +81,28 @@ function rowText(s: BoardSession): string {
 }
 
 const url = (u: string): string => u.replace(/&/g, '&amp;').replace(/\|/g, '%7C')
-const when = (ms: number): string => `<!date^${Math.floor(ms / 1000)}^{ago}|${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC>`
 
-function itemLines(i: OverviewItem, kind: OverviewGroup['kind'], compact: boolean): string[] {
+/** An item on one line, the move first and its links last: "• KEY · the move · ⚠ 2d · PR #12 · thread". */
+function itemLine(i: BoardItem, kind: OverviewGroup['kind'], compact: boolean): string {
   const key = i.url ? `<${url(i.url)}|${esc(i.key)}>` : `*${esc(i.key)}*`
   const parts = [key, ...(kind === 'others' && typeof i.holder === 'object' ? [`*${esc(i.holder.external)}*`] : []), esc(i.move),
-    ...(i.since ? [when(i.since)] : [])]
-  return [`• ${parts.join(' · ')}`, ...(!compact && i.links?.length ? [`   ↳ ${i.links.map(l => `<${url(l)}|${esc(linkLabel(l))}>`).join(' · ')}`] : [])]
+    ...(i.wait ? [i.wait] : []), ...(!compact ? (i.links ?? []).filter(l => l !== i.url).map(l => `<${url(l)}|${esc(linkLabel(l))}>`) : [])]
+  return `• ${parts.join(' · ')}`
 }
 
 /** A group's title over its items, then how many are listed in the top On you. */
 function groupLines(g: OverviewGroup, compact: boolean): string[] {
-  const items = g.items.flatMap(i => itemLines(i, g.kind, compact))
+  const items = g.items.map(i => itemLine(i, g.kind, compact))
   return [`*${g.title}*`, ...(items.length ? items : g.empty ? [`_${g.empty}_`] : []), ...(g.above ? [`_+${g.above} listed above_`] : [])]
 }
 
-/** An overview as lines: the headline, the lead, then each group's title over its items, then what was cut and when the session said it. */
+/** An overview as lines: the headline, the lead, then each group's title over its items, then what was cut. */
 function overviewLines(o: BoardOverview, groups: OverviewGroup[], hidden: number): string[] {
   return [
     `*${esc(o.headline)}*`,
     ...(o.lead ? [esc(o.lead)] : []),
     ...groups.flatMap(g => groupLines(g, o.compact)),
     ...(hidden ? [`_+${hidden} more_`] : []),
-    ...(o.compact ? [] : [`_as of ${when(o.asOf)}_`]),
   ]
 }
 
@@ -151,8 +150,9 @@ function longIdleLine(sessions: HomeBoard['longIdle']): string {
   return head + names.join(', ')
 }
 
-const onYouLine = (n: BoardNeed): string => `• ${n.session ? `*${link(n.session.url, n.session.name)}* · ` : ''}${n.key ? `${n.url ? `<${url(n.url)}|${esc(n.key)}>` : esc(n.key)} · ${esc(n.text)}` : esc(n.text)} · ${when(n.since)}`
-const onYouBody = (needs: BoardNeed[], more: number, older: number): string[] => [...needs.map(onYouLine), ...(more ? [`_+${more} more_`] : []), ...(older ? [`_+${older} older_`] : [])]
+const onYouLine = (n: BoardNeed): string => `• ${n.key ? `${n.url ? `<${url(n.url)}|${esc(n.key)}>` : esc(n.key)} · ${esc(n.text)}` : esc(n.text)}${n.wait ? ` · ${n.wait}` : ''}`
+/** One line per need, a session's run under its name once. */
+const onYouBody = (needs: BoardNeed[], more: number, older: number): string[] => [...runsOf(needs).flatMap(r => [...(r.session ? [`*${link(r.session.url, r.session.name)}*`] : []), ...r.needs.map(onYouLine)]), ...(more ? [`_+${more} more_`] : []), ...(older ? [`_+${older} older_`] : [])]
 
 /** Whether the On you section has room for the On you with these `needs` listed, `more` counted past them and `older` folded (its head line is the longest, 'nothing on you'). */
 export const onYouFits: OnYouFits = (needs, more, older) => ['*🫵 nothing on you*', ...onYouBody(needs, more, older)].join('\n').length <= SECTION_TEXT_MAX
@@ -167,16 +167,17 @@ export function slackHomeBlocks(board: HomeBoard): HomeTabBlock[] {
   const count = board.sessions.length + board.more + board.longIdle.length
   // No On you section when the board's own row draws it all.
   const blocks: HomeTabBlock[] = board.onYou ? [{ type: 'section', text: { type: 'mrkdwn', text: onYouText(board.onYou) } }, { type: 'divider' }] : []
-  // The heading is left out when there is nothing under it.
-  if (board.sessions.length || board.more) blocks.push({ type: 'header', text: { type: 'plain_text', text: firstChars(board.sessions.length ? `${board.title} (${board.sessions.length})` : board.title, HEADER_MAX) } })
+  // The heading counts the rows on a board of every session (a scoped board's title names its session, and says no count), and is left out when there is nothing under it.
+  if (board.sessions.length || board.more) blocks.push({ type: 'header', text: { type: 'plain_text', text: firstChars(board.sessions.length && !board.scoped ? `${board.title} (${board.sessions.length})` : board.title, HEADER_MAX) } })
 
   if (count === 0) {
     blocks.push({ type: 'section', text: { type: 'mrkdwn', text: '_No sessions running._' } })
   } else {
     board.sessions.forEach((s, i) => {
-      blocks.push({
+      // The own row with an overview has no header section; a status nothing else on it says keeps a section for its button.
+      if (!ownOverview(s) || ownStatusShown(s)) blocks.push({
         type: 'section',
-        text: { type: 'mrkdwn', text: rowText(s) },
+        text: { type: 'mrkdwn', text: ownOverview(s) ? `*${homeStatusName(s.status.state)}*` : rowText(s) },
         accessory: homeStatusAccessory(s.status.state, s.sessionId, s.status.url, s.status.actionable),
       })
       // Progress replaces the links section; only its watched PRs' CI marks stay, on one line.

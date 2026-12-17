@@ -3,7 +3,7 @@
  */
 
 import { gateway, PLATFORM } from '../infra/config.js'
-import { boardOverview, LONG_IDLE_MS, linesAreNeeds, onYouOf, type BoardSession, type HomeBoard, type HomeStatus, type OnYouFits } from '../shared/home-board.js'
+import { boardOverview, LONG_IDLE_MS, linesAreNeeds, onYouOf, waitMark, type BoardSession, type HomeBoard, type HomeStatus, type OnYouFits } from '../shared/home-board.js'
 import { registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
 import { transport } from '../sessions/bridge-transport.js'
@@ -147,6 +147,8 @@ function getRecentCompleted(limit: number = MAX_RECENT_BLOCKS, include: (session
   })
 }
 
+const waitOf = (since: number, now: number) => { const wait = waitMark(since, now); return wait ? { wait } : {} }
+
 const PROGRESS_LINE_MAX = 140   // characters of a field
 const DESCRIPTION_MAX = 80
 const RECENT_DESCRIPTION_MAX = 60
@@ -159,6 +161,7 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
   const p = r.progress
   return {
     sessionId: r.sessionId,
+    ...(own ? { own: true as const } : {}),
     name: r.name,
     emoji: r.emoji,
     url: r.url,
@@ -168,13 +171,14 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
     status: { state: r.status, actionable: r.actionable, url: r.oauthUrl ?? r.url },
     ...(p ? {
       progress: {
-        // An answered need is not shown: the row would say Needs you beside a status that says nothing does. A line older than the session's overview is not a need (linesAreNeeds). Each line says how long ago it was asked.
-        fields: progressFields(p).filter(f => f.label !== 'Needs you' || (linesAreNeeds(p) && r.openLines && !shown.has(`${r.sessionId}\n${f.text}`)))
-          .map(f => ({ label: f.label, text: cutAtWord(f.text, PROGRESS_LINE_MAX), ...(f.label === 'Needs you' ? { age: ago(p.needsSeen?.[f.text.toLowerCase()] ?? p.at, r.now) } : {}) })),
+        // An answered need is not shown: the row would say Needs you beside a status that says nothing does. A line older than the session's overview is not a need (linesAreNeeds). Each line says how long it has waited, when that is long.
+        // The board's own overview says what it is on: its Now and Next lines would say it twice.
+        fields: progressFields(p).filter(f => !(own && p.overview && f.label !== 'Needs you')).filter(f => f.label !== 'Needs you' || (linesAreNeeds(p) && r.openLines && !shown.has(`${r.sessionId}\n${f.text}`)))
+          .map(f => ({ label: f.label, text: cutAtWord(f.text, PROGRESS_LINE_MAX), ...(f.label === 'Needs you' ? waitOf(p.needsSeen?.[f.text.toLowerCase()] ?? p.at, r.now) : {}) })),
         prs: [...r.watches.map(w => w.prUrl), ...r.artifacts],
         ci: r.watches.slice(0, CI_WATCHES_MAX).map(w => ({ url: w.prUrl, number: w.prNumber, check: w.lastCheckStatus })),
         ...(r.status === 'working' && r.lastActive - p.at > PROGRESS_STALE_MS ? { stale: ago(p.at, r.now) } : {}),
-        ...(p.overview ? { overview: boardOverview(p.overview, !own, i => listed.has(`${r.sessionId}\n${i.key}`)) } : {}),
+        ...(p.overview ? { overview: boardOverview(p.overview, !own, r.now, i => listed.has(`${r.sessionId}\n${i.key}`)) } : {}),
       },
     } : {}),
     links: boardLinks({ watches: r.watches, artifacts: r.artifacts, contextLinks: r.contextLinks }),
@@ -201,6 +205,7 @@ function buildBoard(rows: SessionRow[], more: number, recent: RecentRow[], opts:
   const { onYou, shown, listed } = onYouOf(rows, opts.fits, at, opts.scope)
   return {
     title: opts.title ?? 'Active Sessions',
+    scoped: !!opts.scope,
     sessions: [...own.map(r => boardSession(r, shown, listed, true)), ...rest.filter(r => !isLongIdle(r)).map(r => boardSession(r, shown, listed))],
     more,
     longIdle: rest.filter(isLongIdle).map(r => ({ name: r.name, url: r.url })),

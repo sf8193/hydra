@@ -21,6 +21,47 @@ describe('the Slack Home tab, drawn from the board, is the golden tab', () => {
   }
 })
 
+// Guards: the Discord board's 12-17 fixes missing from the tab: links on a line under the bullet, a thread named otherwise than "thread", an age on every item,
+// the header (and its status button) of the session the title names, and a title counting it.
+test('an overview item is one line with its links last, a wait is marked only past a day, the own row has no header section and the title counts the others', () => {
+  const c = CASES.find(x => x.name.startsWith('an overview item that has waited'))!
+  const blocks = slackHomeBlocks(dashboardTest!.buildBoard(c.sessions as never, 0, c.recent, { title: c.opts?.title, scope: { own: c.opts!.first }, at: NOW, fits: onYouFits }))
+  const header = blocks.find(b => b.type === 'header') as { text: { text: string } }
+  expect(header.text.text).toBe("s0name's board")   // a scoped title carries no count
+  const sections = blocks.flatMap(b => b.type === 'section' ? [b.text.text] : [])
+  expect(sections.filter(t => t.includes('*<'))).toHaveLength(1)   // only the child's row opens with a header
+  const items = (blocks.find(b => b.type === 'context') as { elements: { text: string }[] }).elements[0]!.text.split('\n').filter(l => l.startsWith('•'))
+  expect(items.map(l => l.replace(/<[^|>]+\|([^>]+)>/g, '[$1]'))).toEqual([
+    '• [BANK-1] · merge the fix · [PR #12] · [thread]',
+    '• [BANK-2] · merge the other fix · ⚠ 1d · [PR #13]',
+    '• *BANK-3* · cancel the wire · ⚠ 3d',
+  ])
+})
+
+// Guards: the top On you (scoped boards list past a day) and a row's Needs you drawing a long wait another way, or a short one at all.
+test('a need waiting over a day reads "⚠ 3d" in the top On you and in its row; one under a day has no age', () => {
+  const [row] = CASES.find(c => c.name === 'one plain row')!.sessions
+  const asks = (id: string, ago: number) => ({ ...row!, name: id, sessionId: id, now: 10 * 86_400_000, progress: { inFlight: 'x', next: 'y', needsYou: [`pick ${id}`], at: 10 * 86_400_000 - ago } })
+  const board = dashboardTest!.buildBoard([asks('a', 1000), asks('b', 3 * 86_400_000 + 1000), asks('c', 3_600_000)] as never, 0, [], { at: 10 * 86_400_000, scope: { own: 'a' }, title: "a's board", fits: onYouFits })
+  const text = JSON.stringify(slackHomeBlocks(board))
+  expect(text).toContain('pick b · ⚠ 3d')
+  expect(text).not.toMatch(/pick [ac] ·/)
+})
+
+// Guards: the dropped own header having been the only place a blocked own session's status was drawn; an item's own url drawn again as a link.
+test('the own row keeps a section (and its button) only for a status nothing else on it says; a link equal to the item\'s url is not repeated', () => {
+  const [row] = CASES.find(c => c.name === 'one plain row')!.sessions
+  const item = { key: 'K-1', url: 'https://linear.app/x/issue/K-1', move: 'm', holder: 'you', since: 0, seen: 0, links: ['https://linear.app/x/issue/K-1', 'https://github.com/o/r/pull/9'] }
+  const own = (status: string) => ({ ...row!, status, progress: { inFlight: 'a', next: 'b', needsYou: [], at: 0, overview: { at: 0, items: [item] } } })
+  const blocks = (status: string) => slackHomeBlocks(dashboardTest!.buildBoard([own(status)] as never, 0, [], { at: NOW, scope: { own: row!.sessionId }, title: 'x board', fits: onYouFits }))
+  const sectionsOf = (status: string) => blocks(status).flatMap(b => b.type === 'section' && b.accessory ? [b.text.text] : [])
+  for (const quiet of ['working', 'idle', 'needs_you']) expect(sectionsOf(quiet)).toEqual([])
+  expect(sectionsOf('login_required')).toEqual(['*Login needed*'])
+  const text = (blocks('working').find(b => b.type === 'context') as { elements: { text: string }[] }).elements[0]!.text
+  expect(text).toContain('• <https://linear.app/x/issue/K-1|K-1> · m · <https://github.com/o/r/pull/9|PR #9>')
+  expect(text.match(/linear\.app\/x\/issue\/K-1/g)).toHaveLength(1)
+})
+
 // Guards: a label's own `<`, `>` or `&` ending its link early or showing as an entity, and its `*`, `~` or backticks opening markup.
 // The one change from the old dashboard, which put labels into links as they were: every label is now escaped like the rest of the text.
 test('every label is escaped: a PR title, an artifact label, a thread summary, a channel name', () => {
@@ -114,8 +155,9 @@ describe('the limits Slack puts on the tab\'s own text', () => {
     expect(lines[0]).toBe('*🫵 12 on you*')
     expect(top!.length).toBeLessThanOrEqual(3000)
     expect(lines.at(-1)).toMatch(/^_\+\d+ more_$/)
-    expect(lines[1]).toContain('need 11')
-    expect(lines[2]).toContain('need 10')
+    expect(lines[1]).toContain('|s11>')   // a session's name over its run, once
+    expect(lines[2]).toContain('need 11')
+    expect(lines[4]).toContain('need 10')
   })
 
   // Guards: a session's own board naming it on each line of its block; the heading counting fewer than the lines and folds below it; a need waiting for days heading the block of every session.
@@ -126,8 +168,9 @@ describe('the limits Slack puts on the tab\'s own text', () => {
     const lines = (opts: object) => sections(slackHomeBlocks(dashboardTest!.buildBoard(rows as never, 0, [], { at: NOW, fits: onYouFits, ...opts })))[0]!.split('\n')
     const scoped = lines({ scope: { own: 'own' } })
     expect(scoped[0]).toBe('*🫵 3 on you*')
-    // Oldest first: the stale and the child's lines name their session, the board's own does not (and a scoped board folds nothing).
-    expect(scoped.filter(l => l.startsWith('• ')).map(l => l.startsWith('• *<'))).toEqual([true, true, false])
+    // The board's own lines first, unnamed; then each other session's run under its name once, the oldest first (and a scoped board folds nothing).
+    expect(scoped.slice(1).map(l => l.startsWith('• ') ? '•' : l.startsWith('*<') ? 'name' : l)).toEqual(['•', 'name', '•', 'name', '•'])
+    expect(scoped[1]).toContain('pick one')
     const all = lines({})
     expect(all[0]).toBe('*🫵 3 on you*')
     expect(all.at(-1)).toBe('_+1 older_')

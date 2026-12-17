@@ -523,7 +523,7 @@
    "elements": [
     {
      "type": "mrkdwn",
-     "text": "Now: fixing &lt;b&gt; now in <https://github.com/o/r/pull/12|#12> and <https://github.com/o/r/pull/13|o/r#13> yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\u2026 \u00b7 Next: merge <https://github.com/o/r/pull/14|r#14> after #99\nNeeds you: a name \u00b7 2m ago\nNeeds you: a &amp; b \u00b7 2m ago\n\u2717 <https://github.com/o/r/pull/12|#12> \u00b7 \u23f3 <https://github.com/o/r/pull/13|#13>"
+     "text": "Now: fixing &lt;b&gt; now in <https://github.com/o/r/pull/12|#12> and <https://github.com/o/r/pull/13|o/r#13> yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\u2026 \u00b7 Next: merge <https://github.com/o/r/pull/14|r#14> after #99\nNeeds you: a name\nNeeds you: a &amp; b\n\u2717 <https://github.com/o/r/pull/12|#12> \u00b7 \u23f3 <https://github.com/o/r/pull/13|#13>"
     }
    ]
   },
@@ -707,25 +707,7 @@
    "type": "header",
    "text": {
     "type": "plain_text",
-    "text": "s0name's board (1)"
-   }
-  },
-  {
-   "type": "section",
-   "text": {
-    "type": "mrkdwn",
-    "text": "\ud83e\uddac *<https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name>* \u2014 consolidate home links 0 \u00b7 _5m ago_"
-   },
-   "accessory": {
-    "type": "button",
-    "action_id": "home:status:s0",
-    "text": {
-     "type": "plain_text",
-     "text": "\u25cf\u2002Needs you",
-     "emoji": true
-    },
-    "style": "primary",
-    "url": "https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1"
+    "text": "s0name's board"
    }
   },
   {
@@ -733,9 +715,88 @@
    "elements": [
     {
      "type": "mrkdwn",
-     "text": "*1 on you \u00b7 1 on me \u00b7 1 on others*\nBANK-1 first &lt;urgent&gt; &amp; now\n*\ud83e\udef5 On you*\n\u2022 <https://linear.app/x/issue/BANK-1?a=1&amp;b=2|BANK-1> \u00b7 approve the refund \u00b7 <!date^1786400000^{ago}|2026-08-10 22:13 UTC>\n*\ud83e\udd16 On me*\n\u2022 <https://linear.app/x/issue/BANK-2|BANK-2> \u00b7 reconcile the ledger \u00b7 <!date^1786450000^{ago}|2026-08-11 12:06 UTC>\n   \u21b3 <https://acme.slack.com/archives/D1/p178650300000107?thread_ts=1786502966.648539&amp;cid=D1|thread> \u00b7 <https://github.com/o/r/pull/12|PR #12>\n*\ud83e\udd3c On others*\n\u2022 *BANK-3* \u00b7 *Acme &lt;bank&gt;* \u00b7 waiting for the bank | no link\n_as of <!date^1786502000^{ago}|2026-08-12 02:33 UTC>_\nNow: sweeping the open cases \u00b7 Next: check <https://github.com/o/r/pull/12|#12> after the deploy\n\u2713 <https://github.com/o/r/pull/12|#12>"
+     "text": "*1 on you \u00b7 1 on me \u00b7 1 on others*\nBANK-1 first &lt;urgent&gt; &amp; now\n*\ud83e\udef5 On you*\n\u2022 <https://linear.app/x/issue/BANK-1?a=1&amp;b=2|BANK-1> \u00b7 approve the refund\n*\ud83e\udd16 On me*\n\u2022 <https://linear.app/x/issue/BANK-2|BANK-2> \u00b7 reconcile the ledger \u00b7 <https://acme.slack.com/archives/D1/p178650300000107?thread_ts=1786502966.648539&amp;cid=D1|thread> \u00b7 <https://github.com/o/r/pull/12|PR #12>\n*\ud83e\udd3c On others*\n\u2022 *BANK-3* \u00b7 *Acme &lt;bank&gt;* \u00b7 waiting for the bank | no link\n\u2713 <https://github.com/o/r/pull/12|#12>"
     }
    ]
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": " "
+   }
+  },
+  {
+   "type": "input",
+   "dispatch_action": true,
+   "element": {
+    "type": "plain_text_input",
+    "action_id": "home:spawn",
+    "placeholder": {
+     "type": "plain_text",
+     "text": "describe task... (prefix wt:repo for worktree)"
+    },
+    "max_length": 500,
+    "dispatch_action_config": {
+     "trigger_actions_on": [
+      "on_enter_pressed"
+     ]
+    }
+   },
+   "label": {
+    "type": "plain_text",
+    "text": "Spawn Session"
+   }
+  },
+  {
+   "type": "context",
+   "elements": [
+    {
+     "type": "mrkdwn",
+     "text": "<!date^1786503000^Updated {time}|Updated just now>"
+    }
+   ]
+  }
+ ],
+ "an overview item that has waited: nothing under a day, then a plain \"\u26a0 2d\"; links last, on the item's line; the scoped board has no header line for its own session": [
+  {
+   "type": "header",
+   "text": {
+    "type": "plain_text",
+    "text": "s0name's board"
+   }
+  },
+  {
+   "type": "context",
+   "elements": [
+    {
+     "type": "mrkdwn",
+     "text": "*3 on you*\n*\ud83e\udef5 On you*\n\u2022 <https://linear.app/x/issue/BANK-1|BANK-1> \u00b7 merge the fix \u00b7 <https://github.com/o/r/pull/12|PR #12> \u00b7 <https://acme.slack.com/archives/D1/p178650300000107?thread_ts=1786502966.648539&amp;cid=D1|thread>\n\u2022 <https://linear.app/x/issue/BANK-2|BANK-2> \u00b7 merge the other fix \u00b7 \u26a0 1d \u00b7 <https://github.com/o/r/pull/13|PR #13>\n\u2022 *BANK-3* \u00b7 cancel the wire \u00b7 \u26a0 3d"
+    }
+   ]
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "type": "section",
+   "text": {
+    "type": "mrkdwn",
+    "text": "\ud83e\uddac *<https://acme.slack.com/archives/D1/p178650300000101?thread_ts=1786502966.648539&cid=D1|s1name>* \u2190 <https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name> \u2014 consolidate home links 1 \u00b7 _6m ago_"
+   },
+   "accessory": {
+    "type": "button",
+    "action_id": "home:status:s1",
+    "text": {
+     "type": "plain_text",
+     "text": "\u25d1\u2002Working",
+     "emoji": true
+    },
+    "url": "https://acme.slack.com/archives/D1/p178650300000101?thread_ts=1786502966.648539&cid=D1"
+   }
   },
   {
    "type": "divider"
@@ -784,7 +845,7 @@
    "type": "section",
    "text": {
     "type": "mrkdwn",
-    "text": "*\ud83e\udef5 2 on you*\n\u2022 *<https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name>* \u00b7 BANK-1 \u00b7 approve the refund \u00b7 <!date^1786450000^{ago}|2026-08-11 12:06 UTC>\n\u2022 *<https://acme.slack.com/archives/D1/p178650300000101?thread_ts=1786502966.648539&cid=D1|s1name>* \u00b7 pick one \u00b7 <!date^1786501000^{ago}|2026-08-12 02:16 UTC>"
+    "text": "*\ud83e\udef5 2 on you*\n*<https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name>*\n\u2022 BANK-1 \u00b7 approve the refund\n*<https://acme.slack.com/archives/D1/p178650300000101?thread_ts=1786502966.648539&cid=D1|s1name>*\n\u2022 pick one"
    }
   },
   {
@@ -900,25 +961,7 @@
    "type": "header",
    "text": {
     "type": "plain_text",
-    "text": "Active Sessions (1)"
-   }
-  },
-  {
-   "type": "section",
-   "text": {
-    "type": "mrkdwn",
-    "text": "\ud83e\uddac *<https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1|s0name>* \u2014 consolidate home links 0 \u00b7 _3m ago_"
-   },
-   "accessory": {
-    "type": "button",
-    "action_id": "home:status:s0",
-    "text": {
-     "type": "plain_text",
-     "text": "\u25cf\u2002Needs you",
-     "emoji": true
-    },
-    "style": "primary",
-    "url": "https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&cid=D1"
+    "text": "Active Sessions"
    }
   },
   {
@@ -926,7 +969,7 @@
    "elements": [
     {
      "type": "mrkdwn",
-     "text": "*8 on you \u00b7 8 on me \u00b7 8 on others*\n*\ud83e\udef5 On you*\n\u2022 <https://linear.app/x/issue/C-0|C-0> \u00b7 case 0 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \u00b7 <!date^1786400000^{ago}|2026-08-10 22:13 UTC>\n   \u21b3 <https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&amp;cid=D1|thread>\n\u2022 <https://linear.app/x/issue/C-3|C-3> \u00b7 case 3 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \u00b7 <!date^1786400000^{ago}|2026-08-10 22:13 UTC>\n   \u21b3 <https://acme.slack.com/archives/D1/p178650300000103?thread_ts=1786502966.648539&amp;cid=D1|thread>\n\u2022 <https://linear.app/x/issue/C-6|C-6> \u00b7 case 6 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \u00b7 <!date^1786400000^{ago}|2026-08-10 22:13 UTC>\n   \u21b3 <https://acme.slack.com/archives/D1/p178650300000106?thread_ts=1786502966.648539&amp;cid=D1|thread>\n\u2022 <https://linear.app/x/issue/C-9|C-9> \u00b7 case 9 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \u00b7 <!date^1786400000^{ago}|2026-08-10 22:13 UTC>\n   \u21b3 <https://acme.slack.com/archives/D1/p178650300000109?thread_ts=1786502966.648539&amp;cid=D1|thread>\n\u2022 <https://linear.app/x/issue/C-12|C-12> \u00b7 case 12 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \u00b7 <!date^1786400000^{ago}|2026-08-10 22:13 UTC>\n   \u21b3 <https://acme.slack.com/archives/D1/p178650300000112?thread_ts=1786502966.648539&amp;cid=D1|thread>\n\u2022 <https://linear.app/x/issue/C-15|C-15> \u00b7 case 15 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \u00b7 <!date^1786400000^{ago}|2026-08-10 22:13 UTC>\n   \u21b3 <https://acme.slack.com/archives/D1/p178650300000115?thread_ts=1786502966.648539&amp;cid=D1|thread>\n\u2022 <https://linear.app/x/issue/C-18|C-18> \u00b7 case 18 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \u00b7 <!date^1786400000^{ago}|2026-08-10 22:13 UTC>\n   \u21b3 <https://acme.slack.com/archives/D1/p178650300000118?thread_ts=1786502966.648539&amp;cid=D1|thread>\n_+17 more_\n_as of <!date^1786502000^{ago}|2026-08-12 02:33 UTC>_\nNow: x \u00b7 Next: y"
+     "text": "*8 on you \u00b7 8 on me \u00b7 8 on others*\n*\ud83e\udef5 On you*\n\u2022 <https://linear.app/x/issue/C-0|C-0> \u00b7 case 0 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \u00b7 <https://acme.slack.com/archives/D1/p178650300000100?thread_ts=1786502966.648539&amp;cid=D1|thread>\n\u2022 <https://linear.app/x/issue/C-3|C-3> \u00b7 case 3 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \u00b7 <https://acme.slack.com/archives/D1/p178650300000103?thread_ts=1786502966.648539&amp;cid=D1|thread>\n\u2022 <https://linear.app/x/issue/C-6|C-6> \u00b7 case 6 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \u00b7 <https://acme.slack.com/archives/D1/p178650300000106?thread_ts=1786502966.648539&amp;cid=D1|thread>\n\u2022 <https://linear.app/x/issue/C-9|C-9> \u00b7 case 9 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \u00b7 <https://acme.slack.com/archives/D1/p178650300000109?thread_ts=1786502966.648539&amp;cid=D1|thread>\n\u2022 <https://linear.app/x/issue/C-12|C-12> \u00b7 case 12 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \u00b7 <https://acme.slack.com/archives/D1/p178650300000112?thread_ts=1786502966.648539&amp;cid=D1|thread>\n\u2022 <https://linear.app/x/issue/C-15|C-15> \u00b7 case 15 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \u00b7 <https://acme.slack.com/archives/D1/p178650300000115?thread_ts=1786502966.648539&amp;cid=D1|thread>\n\u2022 <https://linear.app/x/issue/C-18|C-18> \u00b7 case 18 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \u00b7 <https://acme.slack.com/archives/D1/p178650300000118?thread_ts=1786502966.648539&amp;cid=D1|thread>\n\u2022 <https://linear.app/x/issue/C-21|C-21> \u00b7 case 21 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \u00b7 <https://acme.slack.com/archives/D1/p178650300000121?thread_ts=1786502966.648539&amp;cid=D1|thread>\n*\ud83e\udd16 On me*\n\u2022 <https://linear.app/x/issue/C-1|C-1> \u00b7 case 1 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \u00b7 <https://acme.slack.com/archives/D1/p178650300000101?thread_ts=1786502966.648539&amp;cid=D1|thread>\n_+15 more_"
     }
    ]
   },
@@ -1687,7 +1730,7 @@
    "type": "header",
    "text": {
     "type": "plain_text",
-    "text": "s0name's board (2)"
+    "text": "s0name's board"
    }
   },
   {

@@ -1,7 +1,7 @@
 // A reply's `progress.overview` (a lead and items, each held by you, me or someone else): parsed, bounded, kept, cleared, derived.
 import { expect, test } from 'bun:test'
 import { parseProgress, recordProgress } from '../../app/progress.js'
-import { boardOverview, cutGroups, linesAreNeeds, linkLabel, OLD_NEED_MS, onYouOf as onYouAt, overviewGroups, type ProgressOverview } from '../../shared/home-board.js'
+import { boardOverview, cutGroups, linesAreNeeds, linkLabel, OLD_NEED_MS, onYouOf as onYouAt, overviewGroups, waitMark, type ProgressOverview } from '../../shared/home-board.js'
 import { homeStatus, needsOperator, openLines, openNeed } from '../../infra/home-status.js'
 import type { SessionInfo, SessionProgress } from '../../sessions/registry.js'
 
@@ -116,12 +116,12 @@ test('derive: zero terms are left out except on you; empty me and others groups 
 // Guards: the compact row (a list of sessions) carrying more than the headline and On you.
 test('compact: the headline and the On you items, without links or lead; none when nothing is on you', () => {
   const full = { ...O, lead: 'L', items: O.items.map(i => ({ ...i, links: ['https://a.b/c'] })) }
-  const c = boardOverview(full, true)
+  const c = boardOverview(full, true, 0)
   expect(c).toMatchObject({ headline: '2 on you · 1 on me · 2 on others', compact: true })
   expect(c.lead).toBeUndefined()
   expect(c.groups.map(g => g.kind)).toEqual(['you'])
   expect(c.groups[0]!.items).toEqual([{ key: 'y1', move: 'x', seen: 5, holder: 'you' }, { key: 'y2', move: 'x', seen: 5, holder: 'you' }])
-  expect(boardOverview(ovOf([{ key: 'm', move: 'x', seen: 5, holder: 'me' }]), true).groups).toEqual([])
+  expect(boardOverview(ovOf([{ key: 'm', move: 'x', seen: 5, holder: 'me' }]), true, 0).groups).toEqual([])
 })
 
 // Guards: the red marker missing for an item held by you, or a need counted twice.
@@ -294,14 +294,21 @@ test('On you on a scoped board: its own lines do not name it; with an overview o
   expect(onYouAt([kid], () => true, 1000, { own: undefined }).onYou?.needs.map(n => n.text)).toEqual(['sign it'])
 })
 
+// Guards: a wait drawn from 23 hours, a mark at 24 hours differing from the fold's, or "⚠ NaNd" for an item with no time.
+test('waitMark: nothing under a day, whole days from a day, nothing for a time that is missing', () => {
+  expect([waitMark(0, OLD_NEED_MS - 1), waitMark(0, OLD_NEED_MS), waitMark(0, 3 * OLD_NEED_MS + 1)]).toEqual([undefined, '⚠ 1d', '⚠ 3d'])
+  expect(waitMark(Number.NaN, 5 * OLD_NEED_MS)).toBeUndefined()
+  expect(waitMark(undefined as unknown as number, 5 * OLD_NEED_MS)).toBeUndefined()
+})
+
 // Guards: a need waiting for days taking the top of the block of every session, past the ones that need the operator now.
 test('On you: a need older than a day is counted as older, not listed, on an all-sessions board only; its row still draws it', () => {
   const NOW = 10 * OLD_NEED_MS
   const rows = [rowOf('old', { needsYou: ['stale'], at: NOW - OLD_NEED_MS - 1 }), rowOf('edge', { needsYou: ['a day'], at: NOW - OLD_NEED_MS }), rowOf('new', { needsYou: ['fresh'], at: NOW - 1000 })]
   const all = onYouAt(rows, () => true, NOW)
-  expect(all.onYou!.needs.map(n => n.text)).toEqual(['a day', 'fresh'])
-  expect(all.onYou).toMatchObject({ more: 0, older: 1 })
-  expect([...all.shown].sort()).toEqual(['edge\na day', 'new\nfresh'])
+  expect(all.onYou!.needs.map(n => n.text)).toEqual(['fresh'])   // a day exactly is old: the same test as the wait mark
+  expect(all.onYou).toMatchObject({ more: 0, older: 2 })
+  expect([...all.shown].sort()).toEqual(['new\nfresh'])
   expect(onYouAt(rows, () => true, NOW, { own: 'new' }).onYou).toMatchObject({ older: 0, more: 0 })
   expect(onYouAt(rows, () => true, NOW, {}).onYou!.needs).toHaveLength(3)
 })
@@ -328,11 +335,11 @@ test('an item held by you: the status and the On you block agree after the opera
 // Guards: a row drawing the items the top block lists, or hiding the ones it could not list.
 test('a row says how many of its On you items are listed above, and keeps the ones the top could not list', () => {
   const o = ovOf(Array.from({ length: 3 }, (_, i) => ({ key: `K-${i}`, move: 'x', seen: 5, holder: 'you' as const })))
-  const all = boardOverview(o, false, () => true).groups[0]!
+  const all = boardOverview(o, false, 0, () => true).groups[0]!
   expect(all).toMatchObject({ items: [], above: 3 })
-  const some = boardOverview(o, false, i => i.key !== 'K-2').groups[0]!
+  const some = boardOverview(o, false, 0, i => i.key !== 'K-2').groups[0]!
   expect(some.items.map(i => i.key)).toEqual(['K-2'])
   expect(some.above).toBe(2)
-  expect(boardOverview(o, true, () => true).groups[0]).toMatchObject({ items: [], above: 3 })
-  expect(boardOverview(ovOf([]), false, () => true).groups[0]).toMatchObject({ empty: 'nothing on you' })
+  expect(boardOverview(o, true, 0, () => true).groups[0]).toMatchObject({ items: [], above: 3 })
+  expect(boardOverview(ovOf([]), false, 0, () => true).groups[0]).toMatchObject({ empty: 'nothing on you' })
 })

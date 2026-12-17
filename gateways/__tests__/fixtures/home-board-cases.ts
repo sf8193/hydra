@@ -56,11 +56,24 @@ export const CASES: { name: string; sessions: ReturnType<typeof row>[]; recent: 
         overview: { at: 1_786_502_000_000, lead: 'BANK-1 first <urgent> & *now*', items: [
           { key: 'BANK-1', url: 'https://linear.app/x/issue/BANK-1?a=1&b=2', move: 'approve the refund', holder: 'you', since: 1_786_400_000_000 },
           { key: 'BANK-2', url: 'https://linear.app/x/issue/BANK-2', move: 'reconcile the ledger', holder: 'me', since: 1_786_450_000_000, links: [thread(7), pr(12)] },
-          { key: 'BANK-3', move: 'waiting for the bank | no link', holder: { external: 'Acme <bank>' } },
+          { key: 'BANK-3', move: 'waiting for the bank | no link', holder: { external: 'Acme <bank>' }, seen: 1_786_450_000_000 },
         ] },
       },
       watches: [{ prUrl: pr(12), prNumber: 12, lastCheckStatus: 'success' }],
     }),
+  ], recent: [], opts: { title: "s0name's board", first: 's0' } },
+  { name: 'an overview item that has waited: nothing under a day, then a plain "⚠ 2d"; links last, on the item\'s line; the scoped board has no header line for its own session', sessions: [
+    row(0, {
+      progress: {
+        inFlight: 'x', next: 'y', needsYou: [], at: 1_786_502_000_000,
+        overview: { at: 1_786_502_000_000, items: [
+          { key: 'BANK-1', url: 'https://linear.app/x/issue/BANK-1', move: 'merge the fix', holder: 'you', since: 120_000 - 23 * HOUR - 59 * MIN, seen: 0, links: [pr(12), thread(7)] },
+          { key: 'BANK-2', url: 'https://linear.app/x/issue/BANK-2', move: 'merge the other fix', holder: 'you', since: 120_000 - 24 * HOUR, seen: 0, links: [pr(13)] },
+          { key: 'BANK-3', move: 'cancel the wire', holder: 'you', since: 120_000 - 3 * 24 * HOUR - 5 * HOUR, seen: 0 },
+        ] },
+      }, now: 120_000,
+    }),
+    row(1, { parent: { name: 's0name', url: thread(0) } }),
   ], recent: [], opts: { title: "s0name's board", first: 's0' } },
   { name: 'the same overview in a list of sessions: the headline and On you only', sessions: [
     row(0, {
@@ -68,7 +81,7 @@ export const CASES: { name: string; sessions: ReturnType<typeof row>[]; recent: 
         inFlight: 'sweeping', next: 'n', needsYou: [], at: 1_786_502_000_000,
         overview: { at: 1_786_502_000_000, lead: 'ignored here', items: [
           { key: 'BANK-1', move: 'approve the refund', holder: 'you', since: 1_786_450_000_000, links: [thread(7)] },
-          { key: 'BANK-2', move: 'reconcile the ledger', holder: 'me' },
+          { key: 'BANK-2', move: 'reconcile the ledger', holder: 'me', seen: 1_786_450_000_000 },
         ] },
       },
     }),
