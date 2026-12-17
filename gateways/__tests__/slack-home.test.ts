@@ -69,7 +69,7 @@ describe('the limits Slack puts on the tab\'s own text', () => {
 
   // Guards: the board-wide On you listing a need twice, out of order, or past what one section holds without saying so.
   test('the board-wide On you: how many, oldest first, cut to one section with the rest counted', () => {
-    const rows = Array.from({ length: 12 }, (_, i) => ({ ...row!, name: `s${i}`, sessionId: `s${i}`, openNeed: true, now: NOW,
+    const rows = Array.from({ length: 12 }, (_, i) => ({ ...row!, name: `s${i}`, sessionId: `s${i}`, openLines: true, now: NOW,
       progress: { inFlight: 'a', next: 'b', needsYou: [`need ${i} ${'word '.repeat(40).trim()}`], at: NOW - (i + 1) * 60_000 } }))
     const [top] = sections(slackHomeBlocks(dashboardTest!.buildBoard(rows as never, 0, [], { at: NOW })))
     const lines = top!.split('\n')

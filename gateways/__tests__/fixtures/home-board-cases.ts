@@ -11,7 +11,7 @@ const row = (i: number, over: Record<string, unknown> = {}) => ({
   name: `s${i}name`, sessionId: `s${i}`, emoji: '🦬', desc: `consolidate home links ${i}`, lastActive: 120_000 - 5 * MIN - i * MIN,
   status: (['needs_you', 'working', 'idle', 'disconnected', 'login_required', 'plan_mode'] as const)[i % 6],
   actionable: i % 2 === 0, url: thread(i), oauthUrl: null, watches: [], contextLinks: [], artifacts: [],
-  sessionType: 'thread_owner', openNeed: true, now: 120_000, ...over,
+  sessionType: 'thread_owner', openLines: true, now: 120_000, ...over,
 })
 const recent = (i: number, over: Record<string, unknown> = {}) => ({ name: `old${i}`, desc: `a finished review & <more>`, duration: '41m', url: thread(50 + i), ...over })
 

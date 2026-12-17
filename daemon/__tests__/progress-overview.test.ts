@@ -1,8 +1,8 @@
 // A reply's `progress.overview` (a lead and items, each held by you, me or someone else): parsed, bounded, kept, cleared, derived.
 import { expect, test } from 'bun:test'
 import { parseProgress, recordProgress } from '../../app/progress.js'
-import { boardOverview, cutGroups, linkLabel, overviewGroups, type ProgressOverview } from '../../shared/home-board.js'
-import { homeStatus, openNeed } from '../../infra/home-status.js'
+import { boardOverview, coveredByOverview, cutGroups, linkLabel, overviewGroups, type ProgressOverview } from '../../shared/home-board.js'
+import { homeStatus, openLines, openNeed } from '../../infra/home-status.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 
 const base = { in_flight: 'a', next: 'b', needs_you: [] as string[] }
@@ -126,7 +126,11 @@ test('needs-you: an item held by you is an open need; a needs_you line naming it
   expect(openNeed(p([], O))).toBe(true)
   expect(openNeed(p([], { items: [{ key: 'm', move: 'x', holder: 'me' }] }))).toBe(false)
   expect(openNeed(p([]))).toBe(false)
-  expect(openNeed({ ...p([], O), lastOperatorMessageAt: 11 })).toBe(false)
+  // Guards: the operator's reply closing an item the session still says is on them (the row would say nothing is needed under an On you).
+  expect(openNeed({ ...p([], O), lastOperatorMessageAt: 11 })).toBe(true)
+  expect(openNeed({ ...p(['pick one']), lastOperatorMessageAt: 11 })).toBe(false)
+  expect(openLines({ ...p(['pick one'], O), lastOperatorMessageAt: 11 })).toBe(false)
+  expect(openLines(p(['pick one'], O))).toBe(true)
   expect(homeStatus({ connected: true, waitsOnOperator: openNeed(p([], O)) } as any)).toBe('needs_you')
 })
 
@@ -150,4 +154,12 @@ test('a link is named short: PR number, issue number, Linear key, thread, else i
   expect(linkLabel('https://discord.com/channels/1/2/3')).toBe('thread')
   expect(linkLabel('https://acme.slack.com/archives/C1/p2')).toBe('thread')
   expect(linkLabel('https://www.example.com/a/b')).toBe('example.com')
+})
+
+// Guards: key `A-1` taking a line about `A-10` (or `A-1-2`, or `XA-1`) for its own.
+test('a needs_you line is covered when it names an item\'s key as a whole token', () => {
+  const o: ProgressOverview = { items: [{ key: 'A-1', move: 'x', holder: 'you' }, { key: 'a.b (c)', move: 'x', holder: 'you' }] }
+  for (const yes of ['A-1', 'sign a-1 today', 'A-1: sign', '(A-1)', 'see A-1, then A-10', 'ping a.b (c).']) expect(coveredByOverview(yes, o)).toBe(true)
+  for (const no of ['A-10 needs a signature', 'A-1-2', 'XA-1', 'A-1x', 'A_1', 'a-1b', 'axb (c)']) expect(coveredByOverview(no, o)).toBe(false)
+  expect(coveredByOverview('A-1', undefined)).toBe(false)
 })

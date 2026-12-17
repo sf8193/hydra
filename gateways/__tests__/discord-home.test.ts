@@ -14,7 +14,7 @@ const row = (i: number): Row => ({
   name: `${NAMES[i % NAMES.length]}${i >= NAMES.length ? i : ''}`, sessionId: `s${i}`, emoji: '🧭', desc: `Discord /home command PR, part ${i} of the board work`,
   lastActive: 600_000 - 125 * 60_000, status: i % 3 ? 'working' : 'needs_you', actionable: false, url: url(i), oauthUrl: null,
   watches: [{ prUrl: `https://github.com/o/hydra/pull/${1150 + i}`, prNumber: 1150 + i, lastCheckStatus: 'pending' }] as Row['watches'],
-  contextLinks: [], artifacts: [], sessionType: 'thread_owner', openNeed: true, now: 600_000,
+  contextLinks: [], artifacts: [], sessionType: 'thread_owner', openLines: true, now: 600_000,
   progress: {
     inFlight: `Writing the renderer tests for #${1150 + i}; the page packer keeps every row whole and under the embed limits`,
     next: 'Render a real sample, run every check-* gate and the three builds, then open the PR against main',

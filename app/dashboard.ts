@@ -12,7 +12,7 @@ import { operatorIds } from '../sessions/access.js'
 import { getWatchesBySession, type WatchEntry } from '../connectors/github/pr-watch.js'
 import { boardLinks } from '../infra/artifacts.js'
 import { sessionLiveAsync } from '../sessions/session-activity.js'
-import { homeRecoverable, homeStatus, homeStatusRank, needsOperator, openNeed } from '../infra/home-status.js'
+import { homeRecoverable, homeStatus, homeStatusRank, needsOperator, openLines } from '../infra/home-status.js'
 import { confirmedStuckState, homeActionable } from './pane-probe.js'
 import type { BlockingState } from '../engines/engine-adapter.js'
 import { occupancy } from '../sessions/session-reachability.js'
@@ -48,8 +48,8 @@ type SessionRow = {
   parent?: { name: string; url: string }
   oauthUrl: string | null
   progress?: SessionProgress
-  /** Its Progress names a need the operator has not answered (openNeed): only then are its needs shown. */
-  openNeed: boolean
+  /** Its Progress has `needs_you` lines the operator has not answered (openLines): only then are they shown. */
+  openLines: boolean
   now: number
 }
 
@@ -106,7 +106,7 @@ async function rowsOf(live: SessionInfo[], limit: number, probe: Probe = session
       artifacts: s.artifacts ?? [],
       sessionType: s.sessionType,
       progress: s.progress,
-      openNeed: openNeed(s),
+      openLines: openLines(s),
       now,
       parent: parentInfo ? { name: parentInfo.tmuxName, url: sessionUrl(parentInfo) } : undefined,
     }
@@ -162,7 +162,7 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, own = false): B
     ...(p ? {
       progress: {
         // An answered need is not shown: the row would say Needs you beside a status that says nothing does.
-        fields: progressFields(p).filter(f => f.label !== 'Needs you' || (r.openNeed && !shown.has(`${r.sessionId}\n${f.text}`))).map(f => ({ label: f.label, text: cutAtWord(f.text, PROGRESS_LINE_MAX) })),
+        fields: progressFields(p).filter(f => f.label !== 'Needs you' || (r.openLines && !shown.has(`${r.sessionId}\n${f.text}`))).map(f => ({ label: f.label, text: cutAtWord(f.text, PROGRESS_LINE_MAX) })),
         prs: [...r.watches.map(w => w.prUrl), ...r.artifacts],
         ci: r.watches.slice(0, CI_WATCHES_MAX).map(w => ({ url: w.prUrl, number: w.prNumber, check: w.lastCheckStatus })),
         age: progressAge(p, r.now),

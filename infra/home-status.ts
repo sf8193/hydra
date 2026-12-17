@@ -80,8 +80,14 @@ type WaitFields = { progress?: { needsYou: string[]; at: number; overview?: Prog
  */
 export const answeredAt = (info: WaitFields): number => info.lastOperatorMessageAt ?? info.lastUserMessageAt ?? 0
 
-/** A need the session named in its Progress (a `needs_you` line, or an overview item held by "you") that the operator has not answered since. */
-export const openNeed = (info: WaitFields): boolean => !!info.progress && (!!info.progress.needsYou.length || youKeys(info.progress.overview).length > 0) && info.progress.at > answeredAt(info)
+/** A `needs_you` line the session named in its Progress that the operator has not answered since. */
+export const openLines = (info: WaitFields): boolean => !!info.progress?.needsYou.length && info.progress.at > answeredAt(info)
+
+/**
+ * A need the session named in its Progress: an open `needs_you` line (openLines), or an overview item held by "you", which stays open
+ * for as long as the session still sends it (the operator writing to the session does not move the item).
+ */
+export const openNeed = (info: WaitFields): boolean => openLines(info) || youKeys(info.progress?.overview).length > 0
 
 /**
  * Something waits on the operator: a need the session named (openNeed), or hydra's own call for their attention that neither the

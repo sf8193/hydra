@@ -210,7 +210,7 @@ describe('Home tab link consolidation', () => {
     emoji: '🦬',
     desc: 'consolidate home links',
     lastActive: 0,
-    openNeed: true,
+    openLines: true,
     status: 'needs_you',
     actionable: false,
     url: 'https://acme.slack.com/archives/D1/p1786503000000100?thread_ts=1786502966.648539&cid=D1',

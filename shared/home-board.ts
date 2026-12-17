@@ -39,25 +39,25 @@ export type BoardOnYou = { needs: BoardNeed[]; /** Past the lines kept: counted,
 export const ON_YOU_LINES = 10
 
 /**
- * The board-wide On you: each open `needs_you` line and each overview item held by "you" across `rows` (sessions whose need the
- * operator has not answered), one entry per key (an item's key, else the line's text; the oldest kept), oldest first. A `needs_you`
+ * The board-wide On you: each open `needs_you` line (one the operator has not answered since) and each overview item held by "you"
+ * (open for as long as the session still sends it) across `rows`, one entry per key (an item's key, else the line's text; the oldest kept), oldest first. A `needs_you`
  * line that names an item's key in its own overview is that item. The first ON_YOU_LINES are listed; `shown` tells a row which of its
  * own lines are there, so it does not repeat them.
  */
-export function onYouOf(rows: { sessionId: string; name: string; url: string; openNeed: boolean; progress?: { needsYou: string[]; at: number; overview?: ProgressOverview } }[]): { onYou: BoardOnYou; shown: Set<string> } {
+export function onYouOf(rows: { sessionId: string; name: string; url: string; openLines: boolean; progress?: { needsYou: string[]; at: number; overview?: ProgressOverview } }[]): { onYou: BoardOnYou; shown: Set<string> } {
   const all = new Map<string, BoardNeed>()
   const add = (k: string, n: BoardNeed) => { const old = all.get(k); if (!old || n.since < old.since) all.set(k, n) }
-  const open = rows.filter(r => r.openNeed && r.progress)
+  const open = rows.filter(r => r.progress && (r.openLines || youKeys(r.progress.overview).length))
   for (const r of open) {
     const p = r.progress!
     const session = { name: r.name, url: r.url }
     for (const i of p.overview?.items ?? []) if (i.holder === 'you') add(`k:${i.key.toLowerCase()}`, { session, text: i.move, key: i.key, ...(i.url ? { url: i.url } : {}), since: i.since ?? p.at })
-    for (const text of p.needsYou) if (!coveredByOverview(text, p.overview)) add(`t:${text.toLowerCase()}`, { session, text, since: p.at })
+    for (const text of r.openLines ? p.needsYou : []) if (!coveredByOverview(text, p.overview)) add(`t:${text.toLowerCase()}`, { session, text, since: p.at })
   }
   const sorted = [...all.values()].sort((a, b) => a.since - b.since)
   const kept = new Set(sorted.slice(0, ON_YOU_LINES))
   const shown = new Set<string>()
-  for (const r of open) for (const t of r.progress!.needsYou) if (coveredByOverview(t, r.progress!.overview) || kept.has(all.get(`t:${t.toLowerCase()}`)!)) shown.add(`${r.sessionId}\n${t}`)
+  for (const r of open) for (const t of r.openLines ? r.progress!.needsYou : []) if (coveredByOverview(t, r.progress!.overview) || kept.has(all.get(`t:${t.toLowerCase()}`)!)) shown.add(`${r.sessionId}\n${t}`)
   return { onYou: { needs: [...kept], more: sorted.length - kept.size }, shown }
 }
 
@@ -111,11 +111,9 @@ export function overviewGroups(o: ProgressOverview): { headline: string; groups:
 /** The items waiting on the operator, by key. */
 export const youKeys = (o: ProgressOverview | undefined): string[] => o?.items.filter(i => i.holder === 'you').map(i => i.key) ?? []
 
-/** Whether a `needs_you` line is one the overview already shows under On you: it names the item's key. */
-export const coveredByOverview = (need: string, o: ProgressOverview | undefined): boolean => {
-  const n = need.toLowerCase()
-  return youKeys(o).some(k => n.includes(k.toLowerCase()))
-}
+/** Whether a `needs_you` line is one the overview already shows under On you: it names an item's key as a whole token (`A-1` is not in `A-10`). */
+export const coveredByOverview = (need: string, o: ProgressOverview | undefined): boolean =>
+  youKeys(o).some(k => new RegExp(`(?<![\\w-])${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'i').test(need))
 
 /**
  * `groups` cut so `fits` them: items come off the end of the last groups, and `hidden` counts them for the "+N more" a gateway draws.

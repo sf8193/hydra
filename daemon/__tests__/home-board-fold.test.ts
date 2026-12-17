@@ -8,7 +8,7 @@ type Row = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[0][number
 const NOW = 10 * LONG_IDLE_MS
 const row = (name: string, status: HomeStatus, idleFor: number): Row => ({
   name, sessionId: name, emoji: '🦬', desc: name, lastActive: NOW - idleFor, status, actionable: false, url: `https://x.test/${name}`,
-  oauthUrl: null, watches: [], contextLinks: [], artifacts: [], sessionType: 'thread_owner', openNeed: false, now: NOW,
+  oauthUrl: null, watches: [], contextLinks: [], artifacts: [], sessionType: 'thread_owner', openLines: false, now: NOW,
 })
 const build = (rows: Row[], first?: string) => dashboardTest!.buildBoard(rows, 0, [], { at: NOW, first })
 
@@ -56,7 +56,7 @@ describe('the board order', () => {
   // Guards: a row that contradicts itself, an Idle chip beside a "Needs you" line the operator already answered; and a need listed twice, in the On you at the top and in its row.
   test('a need the operator answered is nowhere; an open one is in the board-wide On you and not repeated in its row', () => {
     const progress = { inFlight: 'build', next: 'ship', needsYou: ['pick a name'], at: NOW - 60_000 }
-    const boardOf = (openNeed: boolean) => build([{ ...row('s', openNeed ? 'needs_you' : 'idle', 0), progress, openNeed }])
+    const boardOf = (openNeed: boolean) => build([{ ...row('s', openNeed ? 'needs_you' : 'idle', 0), progress, openLines: openNeed }])
     expect(boardOf(true).onYou.needs.map(n => [n.session.name, n.text, n.since])).toEqual([['s', 'pick a name', NOW - 60_000]])
     expect(boardOf(true).sessions[0].progress!.fields.map(f => f.label)).toEqual(['In flight', 'Next'])
     expect(boardOf(false).onYou).toEqual({ needs: [], more: 0 })
@@ -65,7 +65,7 @@ describe('the board order', () => {
 
   // Guards: a need dropped from both places when the block at the top is full.
   test('past the lines the On you lists, the need stays in its row and the rest is counted', () => {
-    const rows = Array.from({ length: 12 }, (_, i) => ({ ...row(`s${i}`, 'needs_you', 0), progress: { inFlight: 'a', next: 'b', needsYou: [`need ${i}`], at: NOW - (12 - i) * 60_000 }, openNeed: true }))
+    const rows = Array.from({ length: 12 }, (_, i) => ({ ...row(`s${i}`, 'needs_you', 0), progress: { inFlight: 'a', next: 'b', needsYou: [`need ${i}`], at: NOW - (12 - i) * 60_000 }, openLines: true }))
     const board = build(rows)
     expect(board.onYou.needs).toHaveLength(10)
     expect(board.onYou.more).toBe(2)
@@ -79,11 +79,26 @@ describe('the board order', () => {
   test('On you: an item held by you and a needs_you line naming its key are one; the same key in two sessions is one, the oldest', () => {
     const item = (since: number) => ({ key: 'BANK-1', move: 'approve', holder: 'you' as const, since })
     const rows = [
-      { ...row('a', 'needs_you', 0), openNeed: true, progress: { inFlight: 'a', next: 'b', needsYou: ['BANK-1 needs approval'], at: NOW, overview: { items: [item(NOW - 5000)] } } },
-      { ...row('b', 'needs_you', 0), openNeed: true, progress: { inFlight: 'a', next: 'b', needsYou: [], at: NOW, overview: { items: [item(NOW - 9000)] } } },
+      { ...row('a', 'needs_you', 0), openLines: true, progress: { inFlight: 'a', next: 'b', needsYou: ['BANK-1 needs approval'], at: NOW, overview: { items: [item(NOW - 5000)] } } },
+      { ...row('b', 'needs_you', 0), openLines: true, progress: { inFlight: 'a', next: 'b', needsYou: [], at: NOW, overview: { items: [item(NOW - 9000)] } } },
     ]
     const board = build(rows)
     expect(board.onYou.needs.map(n => [n.session.name, n.key, n.since])).toEqual([['b', 'BANK-1', NOW - 9000]])
     expect(board.sessions.find(s => s.name === 'a')!.progress!.fields.map(f => f.label)).not.toContain('Needs you')
+  })
+
+  // Guards: A-1 taking A-10's line for its own, so that need vanished from the top block and the row.
+  test('On you: a line about A-10 is not the item A-1', () => {
+    const rows = [{ ...row('a', 'needs_you', 0), openLines: true, progress: { inFlight: 'a', next: 'b', needsYou: ['A-10 needs a signature', 'A-1 needs approval'], at: NOW, overview: { items: [{ key: 'A-1', move: 'approve', holder: 'you' as const, since: NOW - 5000 }] } } }]
+    expect(build(rows).onYou.needs.map(n => n.key ?? n.text)).toEqual(['A-1', 'A-10 needs a signature'])
+  })
+
+  // Guards: an operator's reply clearing an item the session still holds on them, which left an On you above a row that said nothing was needed.
+  test('an item held by you stays on the board after the operator writes; a needs_you line goes', () => {
+    const progress = { inFlight: 'a', next: 'b', needsYou: ['pick one'], at: NOW - 1000, overview: { items: [{ key: 'K-1', move: 'approve', holder: 'you' as const, since: NOW - 5000 }] } }
+    const board = build([{ ...row('a', 'needs_you', 0), openLines: false, progress }])
+    expect(board.onYou.needs.map(n => n.key)).toEqual(['K-1'])
+    expect(board.onYou.more).toBe(0)
+    expect(board.sessions[0].progress!.fields.map(f => f.label)).not.toContain('Needs you')
   })
 })
