@@ -132,7 +132,7 @@ test('a resumed record keeps attentionAt and needsOperator stays true until the 
 })
 
 // A session's spawn by another session owes that session a report, whatever the child says in its own thread (#1065).
-test('a spawn a session asked for owes it a report; a spawn by nobody, or a human fork, owes none; a successor owes what its record owed', async () => {
+test('a spawn a session asked for owes it a report; a spawn by nobody, or a human fork, owes none; a successor owes what its record owed, to the parent it has', async () => {
   registry.set('pm-1', { sessionId: 'pm-1', tmuxName: 'pmname', threadId: 'pm-thread', topic: 't', createdAt: 0, lastActive: 0, listening: false, engine: 'claude' } as any)
   const r = await doSpawnSession('t', 'P', 'spawn-msg-2', { initiator: 'pmname', parentId: 'pm-1', owesReport: true })
   expect(_reportsForTesting().get(r.sessionId)).toMatchObject({ idleTrusted: true })
@@ -154,7 +154,7 @@ test('a spawn a session asked for owes it a report; a spawn by nobody, or a huma
   registry.delete('pm-1')
 
   // A recovery or handoff carries it (carryOver), and the successor owes it from the same moment.
-  const next = await doSpawnSession('t', undefined, undefined, { existingThreadId: 'thread-9', carryOver: { reportOwedSince: 1234 } })
+  const next = await doSpawnSession('t', undefined, undefined, { existingThreadId: 'thread-9', carryOver: { parentId: 'pm-1', reportOwedSince: 1234 } })
   expect(_reportsForTesting().get(next.sessionId)).toMatchObject({ owedSince: 1234, idleTrusted: false })
   expect(registry.get(next.sessionId)!.reportOwedSince).toBe(1234)
   registry.delete(next.sessionId)

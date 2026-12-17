@@ -677,11 +677,12 @@ export function recordAndAnnounceSpawn(params: {
   if (!isJoin) {
     registry.setThread(threadId, sessionId)
     // A session that asked for this one (spawn_session, a fork included) is owed a report (send_to_thread), whatever the new one
-    // says in its own thread. A start that continues a session (handoff, recovery, resume) owes what that session owed.
+    // says in its own thread. A start that continues a session (handoff, recovery, resume) owes what that session owed, to the parent it
+    // still has: a debt to nobody (a specialist's session has no parent) is never armed.
     const created = registry.get(sessionId)
     const asked = !!opts?.owesReport && !!carry.parentId && !!registry.get(carry.parentId)
     const owesReport = created && asked ? noteReportOwed(created)
-      : created && carry.reportOwedSince !== undefined ? noteReportOwed(created, carry.reportOwedSince, 'carried')
+      : created && carry.reportOwedSince !== undefined && carry.parentId ? noteReportOwed(created, carry.reportOwedSince, 'carried')
       : false
     // The spawn prompt is a request like any user message: a text-only first answer must still reach the thread. A session that owes
     // its spawner a report answers the prompt with that report, so the report guard alone holds it: one guard, one notice per silence.
@@ -712,7 +713,8 @@ export function recordAndAnnounceSpawn(params: {
     const continues = originType === 'handoff' || originType === 'resurrect'
     // A guest in a thread has no thread of its own to answer from (its record's threadId is its host's): its children name none.
     const spawner = carry.parentId ? registry.get(carry.parentId) : undefined
-    const spawnerThread = (spawner && spawner.sessionType !== 'thread_guest' ? spawner.threadId : undefined)
+    // A specialist's session answers to nobody, so its thread has no spawner (ownsLineage would let the placeholder's spawner spawn into it).
+    const spawnerThread = policy?.specialist ? undefined : (spawner && spawner.sessionType !== 'thread_guest' ? spawner.threadId : undefined)
       ?? (continues ? threadRegistry.get(threadId)?.sessionHistory.findLast(h => h.spawnerThreadId)?.spawnerThreadId : undefined)
     threadRegistry.recordSpawn(threadId, {
       anchorMessageId, anchorChannelId, threadUrl: url || undefined, topic, respawnCount,

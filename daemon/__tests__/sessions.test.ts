@@ -2,7 +2,7 @@ import { describe, test, expect } from 'bun:test'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { STATE_DIR } from '../../infra/config.js'
-import { SessionRegistry, ThreadRegistry, SESSION_NAMES, sessionEmoji, ensureSessionType, type SessionInfo, type ThreadMetadata } from '../../sessions/registry.js'
+import { authorityId, parentSessionOf, SessionRegistry, ThreadRegistry, SESSION_NAMES, sessionEmoji, ensureSessionType, type SessionInfo, type ThreadMetadata } from '../../sessions/registry.js'
 import { _setTmuxForTesting } from '../../infra/tmux.js'
 
 // Suppress stderr
@@ -83,6 +83,27 @@ describe('SessionRegistry', () => {
       expect(written.worktree).toEqual({ repo: '/r', path: '/p', branch: 'wt/b' })
       for (const k of Object.keys(old)) expect(written).not.toHaveProperty(k)
       expect(new SessionRegistry().get('test-wt-old')!.worktree).toEqual(written.worktree)   // the loader (unchanged from main) reads `worktree` first
+    } finally { if (saved === null) rmSync(file, { force: true }); else writeFileSync(file, saved) }
+  })
+
+  // Guards: a specialist's record with `parentId: null` (the form a fill now writes, where it used to inherit the placeholder's parent) not
+  // loading, or an older build giving it a parent back. `null` is the existing "no parent" form: the loader keeps it and authorityId and
+  // parentSessionOf (what recovery and /home read) answer none, even with a session in the registry that a legacy name match could pick.
+  test('a record with parentId null loads, round-trips, and has no parent for recovery or /home', () => {
+    const file = join(STATE_DIR, 'sessions.json')
+    const saved = existsSync(file) ? readFileSync(file, 'utf8') : null
+    try {
+      writeFileSync(file, JSON.stringify([
+        { ...makeInfo({ sessionId: 'test-sp-owner', tmuxName: 'test-sp-owner' }) },
+        { ...makeInfo({ sessionId: 'test-sp-new', tmuxName: 'test-sp-new' }), parentId: null, policy: { specialist: 'ops', restricted: false, id: 'operator' } },
+      ]))
+      const reg = new SessionRegistry()
+      const info = reg.get('test-sp-new')!
+      expect(info.parentId).toBeNull()
+      expect(authorityId(info)).toBeNull()
+      expect(parentSessionOf(info)).toBeUndefined()
+      reg.persist()
+      expect(new SessionRegistry().get('test-sp-new')!.parentId).toBeNull()
     } finally { if (saved === null) rmSync(file, { force: true }); else writeFileSync(file, saved) }
   })
 
