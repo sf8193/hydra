@@ -10,7 +10,7 @@ const row = (name: string, status: HomeStatus, idleFor: number): Row => ({
   name, sessionId: name, emoji: '🦬', desc: name, lastActive: NOW - idleFor, status, actionable: false, url: `https://x.test/${name}`,
   oauthUrl: null, watches: [], contextLinks: [], artifacts: [], sessionType: 'thread_owner', openLines: false, now: NOW,
 })
-const build = (rows: Row[], first?: string) => dashboardTest!.buildBoard(rows, 0, [], { at: NOW, first })
+const build = (rows: Row[], first?: string) => dashboardTest!.buildBoard(rows, 0, [], { at: NOW, first, fits: () => true })
 
 describe('the board fold', () => {
   test('idle a day exactly keeps its row; a minute more is named in the line instead', () => {

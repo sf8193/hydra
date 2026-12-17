@@ -70,7 +70,7 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { ov
  * The progress a reply carries, stamped `at`. Its overview: absent keeps `prior` (the session's last), null clears, an object replaces;
  * one that cannot be read leaves `prior` and the note says why. The schema asks for this shape; the model may still send another, so it is checked here.
  */
-export function parseProgress(progress: ReplyProgress | null | undefined, at: number, prior?: ProgressOverview): ProgressResult {
+export function parseProgress(progress: ReplyProgress | null | undefined, at: number, prior?: SessionProgress): ProgressResult {
   if (progress === null) return { kind: 'keep' }
   if (typeof progress !== 'object') return { kind: 'invalid', why: 'progress is required: { in_flight, next, needs_you }, or null to keep what you last said' }
   const [inFlight, next] = [clean(progress.in_flight), clean(progress.next)]
@@ -78,19 +78,21 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
   if (!inFlight && !next) return { kind: 'invalid', why: 'in_flight and next are both empty; send null to keep what you last said' }
   const needs: unknown = progress.needs_you
   const needsYou = (Array.isArray(needs) ? needs : [needs]).map(clean).filter((x): x is string => !!x).slice(0, MAX_NEEDS)
-  let overview = prior, note = ''
+  let overview = prior?.overview, note = ''
   if (progress.overview === null) overview = undefined
   else if (progress.overview !== undefined) {
-    const r = parseOverview(progress.overview, at, prior)
+    const r = parseOverview(progress.overview, at, prior?.overview)
     if ('why' in r) note = `overview dropped: ${r.why}`
     else ({ overview, note } = r)
   }
-  return { kind: 'set', progress: { inFlight, next, needsYou, at, ...(overview ? { overview } : {}) }, ...(note ? { note } : {}) }
+  // A line sent again keeps the time it was first seen; one the session stopped sending is forgotten.
+  const needsSeen = Object.fromEntries(needsYou.map(t => [t.toLowerCase(), prior?.needsSeen?.[t.toLowerCase()] ?? (prior?.needsYou.some(p => p.toLowerCase() === t.toLowerCase()) ? prior.at : at)]))
+  return { kind: 'set', progress: { inFlight, next, needsYou, at, needsSeen, ...(overview ? { overview } : {}) }, ...(note ? { note } : {}) }
 }
 
 /** Apply a posted reply's progress to the session. `changed`: it was replaced (the caller refreshes what shows it). `note`: a line for the reply's result when it was ignored. */
 export function recordProgress(info: SessionInfo, progress: ReplyProgress | null | undefined): { changed: boolean; note: string } {
-  const r = parseProgress(progress, Date.now(), info.progress?.overview)
+  const r = parseProgress(progress, Date.now(), info.progress)
   if (r.kind === 'set') { info.progress = r.progress; registry.debouncedPersist() }
   return { changed: r.kind === 'set', note: r.kind === 'invalid' ? `\nprogress ignored: ${r.why}` : r.kind === 'set' && r.note ? `\n${r.note}` : '' }
 }

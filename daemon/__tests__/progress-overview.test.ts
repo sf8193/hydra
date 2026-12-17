@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { parseProgress, recordProgress } from '../../app/progress.js'
 import { boardOverview, coveredByOverview, cutGroups, linkLabel, onYouOf, overviewGroups, type ProgressOverview } from '../../shared/home-board.js'
 import { homeStatus, needsOperator, openLines, openNeed } from '../../infra/home-status.js'
-import type { SessionInfo } from '../../sessions/registry.js'
+import type { SessionInfo, SessionProgress } from '../../sessions/registry.js'
 
 const base = { in_flight: 'a', next: 'b', needs_you: [] as string[] }
 const T0 = Date.parse('2026-12-17T10:00:00Z')
@@ -11,6 +11,7 @@ const item = (key: string, holder: unknown, over: Record<string, unknown> = {}) 
 const OK = { lead: 'BANK-1 first', items: [item('BANK-1', 'you', { url: 'https://linear.app/x/issue/BANK-1', since: '2026-12-17T10:00:00Z', links: ['https://discord.com/channels/1/2/3'] })] }
 const STORED: ProgressOverview = { at: 5, lead: 'BANK-1 first', items: [{ key: 'BANK-1', url: 'https://linear.app/x/issue/BANK-1', move: 'do BANK-1', seen: 5, holder: 'you', since: T0, links: ['https://discord.com/channels/1/2/3'] }] }
 const ovOf = (items: ProgressOverview['items']): ProgressOverview => ({ items, at: 5 })
+const prog = (overview: ProgressOverview): SessionProgress => ({ inFlight: '', next: '', needsYou: [], at: 0, overview })
 const set = (r: ReturnType<typeof parseProgress>) => { if (r.kind !== 'set') throw new Error(`not set: ${JSON.stringify(r)}`); return r }
 
 // Guards: the overview not reaching the stored progress, or a time left as text.
@@ -22,8 +23,8 @@ test('a valid overview is stored on the progress, its time as epoch ms', () => {
 
 // Guards: an absent overview wiping the last one (null is how a session says "keep"; only an explicit null clears).
 test('absent keeps the last overview, null clears it', () => {
-  expect(set(parseProgress(base, 5, STORED)).progress.overview).toEqual(STORED)
-  expect(set(parseProgress({ ...base, overview: null }, 5, STORED)).progress.overview).toBeUndefined()
+  expect(set(parseProgress(base, 5, prog(STORED))).progress.overview).toEqual(STORED)
+  expect(set(parseProgress({ ...base, overview: null }, 5, prog(STORED))).progress.overview).toBeUndefined()
   expect(set(parseProgress(base, 5)).progress.overview).toBeUndefined()
   expect('overview' in set(parseProgress(base, 5)).progress).toBe(false)
 })
@@ -38,7 +39,7 @@ test.each([
   ['a holder that is no one', { items: [item('k', 'them')] }],
   ['an external holder without a name', { items: [item('k', { external: ' ' })] }],
 ])('%s: the progress is set, the last overview kept, the note says why', (_n, overview) => {
-  const r = set(parseProgress({ ...base, overview } as any, 5, STORED))
+  const r = set(parseProgress({ ...base, overview } as any, 5, prog(STORED)))
   expect(r.progress).toMatchObject({ inFlight: 'a', next: 'b', overview: STORED })
   expect(r.note).toMatch(/^overview dropped: \S/)
 })
@@ -176,23 +177,46 @@ test('a needs_you line is covered when it names an item\'s key as a whole token'
 // Guards: a reply that leaves the overview out making its items newer (an item with no `since` was dated by the reply's time).
 test('a kept overview keeps the time it was sent: an item with no `since` is not made newer by a later reply', () => {
   const first = set(parseProgress({ ...base, overview: { items: [item('K-1', 'you')] } } as any, 100)).progress
-  const later = set(parseProgress(base, 900, first.overview)).progress
+  const later = set(parseProgress(base, 900, first)).progress
   expect(later.at).toBe(900)
   expect(later.overview!.at).toBe(100)
   const row = { sessionId: 'a', name: 'a', url: 'u', openLines: false, progress: later }
-  expect(onYouOf([row]).onYou.needs.map(n => n.since)).toEqual([100])
+  expect(onYouOf([row], () => true).onYou.needs.map(n => n.since)).toEqual([100])
 })
 
 // Guards: re-sending an overview making every item with no `since` as new as the reply, which resets how long it has waited on the operator.
 test('an item sent again with the same key and holder keeps the time it was first seen; a new key or another holder starts again', () => {
-  const send = (items: unknown[], at: number, prior?: ProgressOverview) => set(parseProgress({ ...base, overview: { items } } as any, at, prior)).progress.overview!
+  const send = (items: unknown[], at: number, prior?: ProgressOverview) => set(parseProgress({ ...base, overview: { items } } as any, at, prior && prog(prior))).progress.overview!
   const first = send([item('K-1', 'you'), item('K-2', 'me')], 100)
   const again = send([item('k-1', 'you', { move: 'reworded' }), item('K-2', 'you'), item('K-3', 'you')], 900, first)
   expect(again.items.map(i => [i.key, i.seen])).toEqual([['k-1', 100], ['K-2', 900], ['K-3', 900]])
   expect(again.at).toBe(900)
   const dated = send([item('K-1', 'you', { since: '2026-12-17T10:00:00Z' })], 1500, again)
   expect(dated.items[0]).toMatchObject({ since: T0, seen: 100 })
-  expect(onYouOf([{ sessionId: 'a', name: 'a', url: 'u', openLines: false, progress: { needsYou: [], at: 900, overview: again } }]).onYou.needs.map(n => n.since)).toEqual([100, 900, 900])
+  expect(onYouOf([{ sessionId: 'a', name: 'a', url: 'u', openLines: false, progress: { needsYou: [], at: 900, overview: again } }], () => true).onYou.needs.map(n => n.since)).toEqual([100, 900, 900])
+})
+
+// Guards: sending a `needs_you` line again making it as new as the reply, which puts a long-waiting line first into "+N more".
+test('a needs_you line sent again keeps the time it was first seen; one dropped and sent later starts again', () => {
+  const send = (lines: string[], at: number, prior?: SessionProgress) => set(parseProgress({ ...base, needs_you: lines } as any, at, prior)).progress
+  const first = send(['Pick one', 'Sign it'], 100)
+  const again = send(['pick ONE', 'New one'], 900, first)
+  expect(again.needsSeen).toEqual({ 'pick one': 100, 'new one': 900 })
+  const back = send(['Sign it'], 1500, again)
+  expect(back.needsSeen).toEqual({ 'sign it': 1500 })
+  const row = (progress: SessionProgress) => ({ sessionId: 'a', name: 'a', url: 'u', openLines: true, progress })
+  expect(onYouOf([row(again)], () => true).onYou.needs.map(n => [n.text, n.since])).toEqual([['pick ONE', 100], ['New one', 900]])
+  // A record from before the field: the line is as old as the progress was.
+  const { needsSeen: _n, ...old } = first
+  expect(send(['Pick one'], 900, old).needsSeen).toEqual({ 'pick one': 100 })
+  expect(onYouOf([row(old)], () => true).onYou.needs.map(n => n.since)).toEqual([100, 100])
+})
+
+// Guards: a gateway with no measure listing every line, which on Slack fails the whole publish.
+test('On you: a measure that fits nothing lists nothing and counts all', () => {
+  const r = onYouOf([{ sessionId: 'a', name: 'a', url: 'u', openLines: true, progress: { needsYou: ['x', 'y'], at: 1 } }], () => false)
+  expect(r.onYou).toMatchObject({ needs: [], more: 2 })
+  expect(r.shown.size).toBe(0)
 })
 
 // Guards: the top block drawing fewer lines than it counted, or a row saying "listed above" of a line that was cut for room.
@@ -219,7 +243,7 @@ const rowOf = (sessionId: string, progress: object, openLines = true) => ({ sess
 test('On you: a line that names no key stays beside an item; equal lines from two sessions are two entries, each in its own row', () => {
   const a = rowOf('a', { needsYou: ['approve the plan', 'K-1 needs a nod'], overview: { at: 40, items: [{ key: 'K-1', move: 'nod', holder: 'you', since: 10 }] } })
   const b = rowOf('b', { needsYou: ['approve the plan'] })
-  const { onYou, shown, listed } = onYouOf([a, b])
+  const { onYou, shown, listed } = onYouOf([a, b], () => true)
   expect(onYou.needs.map(n => [n.session.name, n.key ?? n.text])).toEqual([['a', 'K-1'], ['a', 'approve the plan'], ['b', 'approve the plan']])
   expect([...shown].sort()).toEqual(['a\nK-1 needs a nod', 'a\napprove the plan', 'b\napprove the plan'])
   expect([...listed]).toEqual(['a\nK-1'])
@@ -229,10 +253,10 @@ test('On you: a line that names no key stays beside an item; equal lines from tw
 test('an item held by you: the status and the On you block agree after the operator writes', () => {
   const info = { progress: { needsYou: ['pick one'], at: 50, overview: { at: 40, items: [{ key: 'K-1', move: 'nod', holder: 'you', since: 10 }] } }, lastOperatorMessageAt: 99, attentionAt: 0 } as any
   expect(needsOperator(info)).toBe(true)
-  expect(onYouOf([{ sessionId: 's', name: 's', url: 'u', openLines: openLines(info), progress: info.progress }]).onYou.needs.map(n => n.key)).toEqual(['K-1'])
+  expect(onYouOf([{ sessionId: 's', name: 's', url: 'u', openLines: openLines(info), progress: info.progress }], () => true).onYou.needs.map(n => n.key)).toEqual(['K-1'])
   info.progress.overview.items[0].holder = 'me'
   expect(needsOperator(info)).toBe(false)
-  expect(onYouOf([{ sessionId: 's', name: 's', url: 'u', openLines: openLines(info), progress: info.progress }]).onYou.needs).toEqual([])
+  expect(onYouOf([{ sessionId: 's', name: 's', url: 'u', openLines: openLines(info), progress: info.progress }], () => true).onYou.needs).toEqual([])
 })
 
 // Guards: a row drawing the items the top block lists, or hiding the ones it could not list.

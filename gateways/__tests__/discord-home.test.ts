@@ -6,7 +6,7 @@ import type { HomeBoard } from '../../shared/home-board.js'
 
 type Row = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[0][number]
 type Recent = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[2][number]
-const boardOf = (rows: Row[], recent: Recent[] = [], more = 0): HomeBoard => dashboardTest!.buildBoard(rows, more, recent)
+const boardOf = (rows: Row[], recent: Recent[] = [], more = 0): HomeBoard => dashboardTest!.buildBoard(rows, more, recent, { fits: onYouFits })
 const NAMES = ['lead', 'builder', 'reviewer', 'tester', 'writer', 'scout', 'fixer', 'porter', 'keeper', 'runner']
 const url = (i: number) => `https://discord.com/channels/1350000000000000000/${1582166272206970952n + BigInt(i)}/${1582166310195036234n + BigInt(i)}`
 /** A session as the board shows it, its progress fields as long as sessions write them. */
@@ -219,7 +219,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     { key: 'BANK-4', url: 'https://linear.app/x/issue/BANK-4', move: 'sign off', holder: { external: 'legal' } },
   ] }
   const own = (o: unknown, over: Partial<Row> = {}): Row => ({ ...row(1), watches: [], progress: { ...row(1).progress!, needsYou: [], overview: o as never }, ...over })
-  const scoped = (rows: Row[]) => dashboardTest!.buildBoard(rows, 0, [], { first: rows[0]!.sessionId, title: "builder's board" })
+  const scoped = (rows: Row[]) => dashboardTest!.buildBoard(rows, 0, [], { first: rows[0]!.sessionId, title: "builder's board", fits: onYouFits })
 
   // Guards: the look the operator reads, as one real message: derived groups in order, the headline, the lead, masked and bare links, the holder of others' items in bold, session text staying text.
   test('golden: a session\'s own board draws the overview in full', () => {
@@ -229,7 +229,8 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
       `🧭 **[builder](${url(1)})** — Discord /home command PR, part 1 of the board work · _2h 5m ago_ · \`◑\u2002Working\``,
       '**1 on you · 1 on me · 2 on others**',
       'BANK-1 first \\<urgent\\> \\*now\\*',
-      '**🫵 1 on you** _(listed above)_',
+      '**🫵 On you**',
+      '_+1 listed above_',
       '**🤖 On me**',
       '- [BANK-2](<https://linear.app/x/issue/BANK-2>) · reconcile the ledger · <t:240:R>',
       `-# ${thread(7)} · [PR #10216](<https://github.com/o/hydra/pull/10216>)`,
@@ -246,8 +247,8 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
   // Guards: the all-sessions list carrying a session's whole overview.
   test('in a list of sessions the row has the headline and its On you count, its items being listed at the top', () => {
     const rows = [own(overview), { ...own(undefined), sessionId: 's9', name: 'other' }]
-    const text = sessionsEmbed(discordHomePages(dashboardTest!.buildBoard(rows, 0, []))).description!.split('\n\n')[0]!
-    expect(text).toContain('**1 on you · 1 on me · 2 on others**\n**🫵 1 on you** _(listed above)_\n• ▶️')
+    const text = sessionsEmbed(discordHomePages(dashboardTest!.buildBoard(rows, 0, [], { fits: onYouFits }))).description!.split('\n\n')[0]!
+    expect(text).toContain('**1 on you · 1 on me · 2 on others**\n**🫵 On you**\n_+1 listed above_\n• ▶️')
     for (const absent of ['BANK-1', 'BANK-2', 'BANK-3', 'On me', 'On others', 'as of', 'urgent']) expect(text).not.toContain(absent)
   })
 
@@ -274,7 +275,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     expect(top.title).toBe('🫵 10 on you')
     expect(top.description!.split('\n').filter(l => l.startsWith('- '))).toHaveLength(drawn)
     expect(top.description!.split('\n').at(-1)).toBe(`_+${10 - drawn} more_`)
-    expect((textOf(pages).match(/_\(listed above\)_/g) ?? []).length).toBe(drawn)
+    expect((textOf(pages).match(/_\+1 listed above_/g) ?? []).length).toBe(drawn)
     expect((textOf(pages).match(/\n- \[CASE-/g) ?? []).length).toBe(10 - drawn)
   })
 
@@ -282,7 +283,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
   test('the board-wide On you: needs_you lines and items held by you, oldest first, each once, not repeated in the rows', () => {
     const a = own({ at: SENT, items: [{ key: 'K-1', move: 'approve', holder: 'you', since: 300_000 }] }, { name: 'alpha', sessionId: 'a' })
     const b = { ...own(undefined, { name: 'beta', sessionId: 'b' }), progress: { inFlight: 'x', next: 'y', needsYou: ['pick one'], at: 200_000 } }
-    const pages = discordHomePages(dashboardTest!.buildBoard([a, b], 0, []))
+    const pages = discordHomePages(dashboardTest!.buildBoard([a, b], 0, [], { fits: onYouFits }))
     expect(pages[0]![0]!.title).toBe('🫵 2 on you')
     expect(pages[0]![0]!.description!.split('\n')).toEqual([
       `- **[beta](${url(1)})** · pick one · <t:200:R>`,
@@ -300,7 +301,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     const hidden = Number(/_\+(\d+) more_/.exec(text)![1])
     expect(hidden).toBeGreaterThan(0)
     expect((text.match(/\n- \[C-/g) ?? []).length + hidden).toBe(16)   // the 8 held by you are listed above
-    expect(text).toContain('**🫵 8 on you** _(listed above)_')
+    expect(text).toContain('**🫵 On you**\n_+8 listed above_')
     expect(text).toMatch(/-# as of /)
     expect(text).toContain('\n_updated 10m ago_')   // the row's own fields are kept, the overview is what is cut
     expect(text.split('\n').filter(l => l.startsWith('- [C-')).every(l => /<t:\d+:R>$/.test(l))).toBe(true)

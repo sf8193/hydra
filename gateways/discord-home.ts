@@ -59,7 +59,6 @@ function itemLines(i: OverviewItem, kind: OverviewGroup['kind'], compact: boolea
 /** A group's title over its items; or, with its items listed in the board's top On you, the count and where they are. */
 function groupLines(g: OverviewGroup, compact: boolean): string[] {
   const items = g.items.flatMap(i => itemLines(i, g.kind, compact))
-  if (g.above && !g.items.length) return [`**🫵 ${g.above} on you** _(listed above)_`]
   return [`**${g.title}**`, ...(items.length ? items : g.empty ? [`_${g.empty}_`] : []), ...(g.above ? [`_+${g.above} listed above_`] : [])]
 }
 

@@ -47,7 +47,7 @@ export type OnYouFits = (needs: BoardNeed[], more: number) => boolean
  * The first ON_YOU_LINES that `fits` the gateway's room are listed, the rest counted in `more`; `shown` and `listed` tell a row which of its
  * own lines and items are there, so it does not repeat them. The gateway draws exactly the lines returned, and cuts none.
  */
-export function onYouOf(rows: { sessionId: string; name: string; url: string; openLines: boolean; progress?: { needsYou: string[]; at: number; overview?: ProgressOverview } }[], fits: OnYouFits = () => true): { onYou: BoardOnYou; shown: Set<string>; listed: Set<string> } {
+export function onYouOf(rows: { sessionId: string; name: string; url: string; openLines: boolean; progress?: { needsYou: string[]; at: number; needsSeen?: Record<string, number>; overview?: ProgressOverview } }[], fits: OnYouFits): { onYou: BoardOnYou; shown: Set<string>; listed: Set<string> } {
   const all = new Map<string, BoardNeed>()
   const add = (k: string, n: BoardNeed) => { const old = all.get(k); if (!old || n.since < old.since) all.set(k, n) }
   const open = rows.filter(r => r.progress && (r.openLines || youKeys(r.progress.overview).length))
@@ -55,7 +55,7 @@ export function onYouOf(rows: { sessionId: string; name: string; url: string; op
     const p = r.progress!
     const session = { name: r.name, url: r.url }
     for (const i of p.overview?.items ?? []) if (i.holder === 'you') add(`k:${i.key.toLowerCase()}`, { session, text: i.move, key: i.key, ...(i.url ? { url: i.url } : {}), since: i.since ?? i.seen })
-    for (const text of r.openLines ? p.needsYou : []) if (!coveredByOverview(text, p.overview)) add(`t:${r.sessionId}\n${text.toLowerCase()}`, { session, text, since: p.at })
+    for (const text of r.openLines ? p.needsYou : []) if (!coveredByOverview(text, p.overview)) add(`t:${r.sessionId}\n${text.toLowerCase()}`, { session, text, since: p.needsSeen?.[text.toLowerCase()] ?? p.at })
   }
   const sorted = [...all.values()].sort((a, b) => a.since - b.since)
   const drawn = sorted.slice(0, ON_YOU_LINES)

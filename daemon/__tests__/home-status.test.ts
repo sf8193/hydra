@@ -203,7 +203,7 @@ describe('Home tab change detection', () => {
 
 describe('Home tab link consolidation', () => {
   type Row = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[0][number]
-  const slack = (rows: Row[]) => slackHomeBlocks(dashboardTest!.buildBoard(rows, 0, []))
+  const slack = (rows: Row[]) => slackHomeBlocks(dashboardTest!.buildBoard(rows, 0, [], { fits: () => true }))
   const makeRow = (over: Partial<Row>): Row => ({
     name: 'bison',
     sessionId: 's1',

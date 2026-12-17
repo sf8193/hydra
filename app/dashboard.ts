@@ -173,6 +173,9 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
   }
 }
 
+/** The room the active gateway has for the board-wide On you; a platform with no Home draws no board, and a missing measure lists nothing rather than everything. */
+const homeFits = (): OnYouFits => gateway.homeOnYouFits ?? (() => false)
+
 const byRankThenActivity = (a: SessionRow, b: SessionRow) => homeStatusRank(a.status) - homeStatusRank(b.status) || b.lastActive - a.lastActive
 const isLongIdle = (r: SessionRow) => r.status === 'idle' && r.now - r.lastActive > LONG_IDLE_MS
 
@@ -181,7 +184,7 @@ const isLongIdle = (r: SessionRow) => r.status === 'idle' && r.now - r.lastActiv
  * first, then working, then idle, each most recently active first; `first` (a scoped board's own session) stays ahead of them all and
  * keeps its row. A row idle past LONG_IDLE_MS is named in `longIdle` instead.
  */
-function buildBoard(rows: SessionRow[], more: number, recent: RecentRow[], opts: { title?: string; at?: number; first?: string; fits?: OnYouFits } = {}): HomeBoard {
+function buildBoard(rows: SessionRow[], more: number, recent: RecentRow[], opts: { title?: string; at?: number; first?: string; fits: OnYouFits }): HomeBoard {
   const own = rows.filter(r => r.sessionId === opts.first)
   const rest = rows.filter(r => r.sessionId !== opts.first).sort(byRankThenActivity)
   const { onYou, shown, listed } = onYouOf(rows, opts.fits)
@@ -206,11 +209,11 @@ function homeBoards(probe: Probe = sessionStatus): (channelId: string, all: bool
   const build = async (scope: ReturnType<typeof homeScope>, channelId: string, rows: number): Promise<HomeBoard> => {
     if (!scope) {
       const { rows: shown, more } = await rowsOf(liveSessions(), rows, probe)
-      return buildBoard(shown, more, getRecentCompleted(), { fits: gateway.homeOnYouFits })
+      return buildBoard(shown, more, getRecentCompleted(), { fits: homeFits() })
     }
     const own = registry.getByThread(channelId)
     const { rows: shown, more } = await rowsOf(liveSessions(s => scope.has(s.sessionId), own), rows, probe)
-    return buildBoard(shown, more, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has), { title: `${scope.rootName}'s board`, first: own, fits: gateway.homeOnYouFits })
+    return buildBoard(shown, more, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has), { title: `${scope.rootName}'s board`, first: own, fits: homeFits() })
   }
   return (channelId, all, rows) => {
     const scope = all ? null : homeScope(channelId)
@@ -243,7 +246,7 @@ async function publish(onlyIfStatusChanged: boolean): Promise<void> {
   if (onlyIfStatusChanged && key === publishedStatuses) return
 
   try {
-    await gateway.publishHomeTab(userId, buildBoard(rows, more, getRecentCompleted(), { fits: gateway.homeOnYouFits }))
+    await gateway.publishHomeTab(userId, buildBoard(rows, more, getRecentCompleted(), { fits: homeFits() }))
     publishedStatuses = key
   } catch (err) {
     process.stderr.write(`dashboard: home tab publish failed for ${userId}: ${err}\n`)
