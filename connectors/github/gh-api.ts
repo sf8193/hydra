@@ -15,17 +15,23 @@ export function loadGhToken(): string | null {
   }
 }
 
+type Cached = { etag: string; body: unknown; usedAt: number }
+const cache = new Map<string, Cached>()
+const CACHE_IDLE_MS = 15 * 60 * 1000
+
 // null: no token, the rate limit spent, or the call failed (each logged); the caller holds its read position.
 export async function ghApiFetch(endpoint: string): Promise<unknown> {
   const token = loadGhToken()
   if (!token) return null
 
+  const hit = cache.get(endpoint)
   try {
     const resp = await fetch(`https://api.github.com/${endpoint}`, {
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: 'application/vnd.github+json',
         'X-GitHub-Api-Version': '2022-11-28',
+        ...hit && { 'If-None-Match': hit.etag },
       },
       signal: AbortSignal.timeout(15_000),
     })
@@ -48,12 +54,22 @@ export async function ghApiFetch(endpoint: string): Promise<unknown> {
       }
     }
 
+    const now = Date.now()
+    if (resp.status === 304 && hit) {
+      hit.usedAt = now
+      return hit.body
+    }
+
     if (!resp.ok) {
       process.stderr.write(`daemon: pr-watch: gh api ${resp.status} for ${endpoint}: ${(await resp.text()).slice(0, 200)}\n`)
       return null
     }
 
-    return await resp.json()
+    const body = await resp.json()
+    const etag = resp.headers.get('ETag')
+    if (etag) cache.set(endpoint, { etag, body, usedAt: now })
+    for (const [key, entry] of cache) if (entry.usedAt < now - CACHE_IDLE_MS) cache.delete(key)
+    return body
   } catch (err) {
     process.stderr.write(`daemon: pr-watch: gh api failed for ${endpoint}: ${err instanceof Error ? err.message : err}\n`)
     return null
@@ -70,3 +86,5 @@ export async function ghLogin(api: (endpoint: string) => Promise<unknown> = ghAp
   return login
 }
 export const _resetGhLoginForTesting = (): void => { login = undefined }
+export const _setGhTokenForTesting = (token: string | null): void => { ghToken = token }
+export const _clearGhCacheForTesting = (): void => { cache.clear() }

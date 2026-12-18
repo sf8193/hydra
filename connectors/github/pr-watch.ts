@@ -48,6 +48,8 @@ export type WatchEntry = {
   revive?: true
   threadId: string  // where the pin and the green notice are posted
   lastCheckedAt: string
+  reviewCommentsSince?: string
+  issueCommentsSince?: string
   lastReviewCommentId: number
   lastIssueCommentId: number
   lastReviewId: number
@@ -105,6 +107,7 @@ type GhReviewComment = {
   line?: number
   pull_request_review_id?: number | null
   created_at: string
+  updated_at: string
   html_url: string
 }
 
@@ -121,6 +124,7 @@ type GhIssueComment = {
   user?: GhUser | null
   body?: string | null
   created_at: string
+  updated_at: string
   html_url: string
 }
 
@@ -333,15 +337,21 @@ export function maxId(items: ReadonlyArray<{ id?: number; [key: string]: unknown
 // Fetch helpers
 // ---------------------------------------------------------------------------
 
-async function fetchNewReviewComments(entry: WatchEntry): Promise<PRComment[] | null> {
-  const data = await ghApi<GhReviewComment[]>(`${prPath(entry)}/comments?since=${entry.lastCheckedAt}&per_page=100`)
+type CommentPage = { items: PRComment[]; newest: string }
+
+const newestUpdate = (data: ReadonlyArray<{ updated_at: string }>): string | undefined =>
+  data.reduce<string | undefined>((max, c) => max === undefined || c.updated_at > max ? c.updated_at : max, undefined)
+
+async function fetchNewReviewComments(entry: WatchEntry): Promise<CommentPage | null> {
+  const since = entry.reviewCommentsSince ?? entry.lastCheckedAt
+  const data = await ghApi<GhReviewComment[]>(`${prPath(entry)}/comments?since=${since}&per_page=100`)
   if (!data || !Array.isArray(data)) return null
 
   if (data.length >= 100) {
     process.stderr.write(`daemon: pr-watch: ${entry.prUrl} hit 100 review comments in one poll — some may be missed\n`)
   }
 
-  return data
+  const items = data
     .filter(c => c.id > entry.lastReviewCommentId)
     .map(c => ({
       id: c.id,
@@ -353,6 +363,7 @@ async function fetchNewReviewComments(entry: WatchEntry): Promise<PRComment[] | 
       url: c.html_url,
       anchors: [`discussion_r${c.id}`, ...c.pull_request_review_id ? [`pullrequestreview-${c.pull_request_review_id}`] : []],
     }))
+  return { items, newest: newestUpdate(data) ?? since }
 }
 
 // GitHub's /reviews endpoint ignores sort/direction and returns oldest-first, so take the
@@ -376,15 +387,16 @@ async function fetchNewReviews(entry: WatchEntry): Promise<PRReview[] | null> {
   return selectNewReviews(data, entry)
 }
 
-async function fetchNewIssueComments(entry: WatchEntry): Promise<PRComment[] | null> {
-  const data = await ghApi<GhIssueComment[]>(`repos/${entry.owner}/${entry.repo}/issues/${entry.prNumber}/comments?since=${entry.lastCheckedAt}&per_page=100`)
+async function fetchNewIssueComments(entry: WatchEntry): Promise<CommentPage | null> {
+  const since = entry.issueCommentsSince ?? entry.lastCheckedAt
+  const data = await ghApi<GhIssueComment[]>(`repos/${entry.owner}/${entry.repo}/issues/${entry.prNumber}/comments?since=${since}&per_page=100`)
   if (!data || !Array.isArray(data)) return null
 
   if (data.length >= 100) {
     process.stderr.write(`daemon: pr-watch: ${entry.prUrl} hit 100 issue comments in one poll — some may be missed\n`)
   }
 
-  return data
+  const items = data
     .filter(c => c.id > entry.lastIssueCommentId)
     .map(c => ({
       id: c.id,
@@ -394,6 +406,7 @@ async function fetchNewIssueComments(entry: WatchEntry): Promise<PRComment[] | n
       url: c.html_url,
       anchors: [`issuecomment-${c.id}`],
     }))
+  return { items, newest: newestUpdate(data) ?? since }
 }
 
 // ---------------------------------------------------------------------------
@@ -512,21 +525,22 @@ async function pollPr(entry: WatchEntry): Promise<void> {
     process.stderr.write(`daemon: pr-watch: pollPr #${entry.prNumber} fetch failed: ${err}\n`)
   }
 
-  const [reviewCommentsRaw, reviewsRaw, issueCommentsRaw, checkResult] = await Promise.all([
+  const [reviewCommentPage, reviewsRaw, issueCommentPage, checkResult] = await Promise.all([
     fetchNewReviewComments(entry),
     fetchNewReviews(entry),
     fetchNewIssueComments(entry),
     fetchCheckStatus(entry, prData),
   ])
+  const reviewCommentsRaw = reviewCommentPage?.items ?? null
+  const issueCommentsRaw = issueCommentPage?.items ?? null
 
-  // Only advance timestamp when all comment fetches succeeded.
-  // null = API failure; [] = success with no new items. If we advance
-  // on failure, the next poll's ?since= skips comments permanently.
-  const commentFetchesOk = reviewCommentsRaw !== null && reviewsRaw !== null && issueCommentsRaw !== null
+  // Advance the read position only when all comment fetches succeeded (null = API failure, [] = nothing new):
+  // advancing on a failure would skip what the failed fetch missed.
+  const commentFetchesOk = reviewCommentPage !== null && reviewsRaw !== null && issueCommentPage !== null
   if (commentFetchesOk) {
     entry.lastCheckedAt = pollTime
   } else {
-    process.stderr.write(`daemon: pr-watch: ${entry.prUrl} — one or more fetches failed, holding lastCheckedAt\n`)
+    process.stderr.write(`daemon: pr-watch: ${entry.prUrl} — one or more fetches failed, holding the read position\n`)
   }
 
   // What the session posted itself is not sent back to it (own-posts.ts). While one of its posts is still running, this
@@ -539,6 +553,10 @@ async function pollPr(entry: WatchEntry): Promise<void> {
     for (const c of reviewCommentsRaw ?? []) if (c.id > entry.lastReviewCommentId) entry.lastReviewCommentId = c.id
     for (const c of issueCommentsRaw ?? []) if (c.id > entry.lastIssueCommentId) entry.lastIssueCommentId = c.id
     for (const r of reviewsRaw ?? []) if (r.id > entry.lastReviewId) entry.lastReviewId = r.id
+    if (commentFetchesOk) {
+      entry.reviewCommentsSince = reviewCommentPage.newest
+      entry.issueCommentsSince = issueCommentPage.newest
+    }
   }
   const others = <T extends PRComment | PRReview>(items: T[] | null): T[] => pending ? [] : (items ?? []).filter(i => whose(i) === 'other')
   const reviewComments = others(reviewCommentsRaw)
@@ -646,11 +664,11 @@ function fitToCap(parts: string[], prUrl: string): string {
   return [...head, tail].join('\n')
 }
 
-type ReadPosition = Pick<WatchEntry, 'lastCheckedAt' | 'lastReviewCommentId' | 'lastIssueCommentId' | 'lastReviewId' | 'lastHeadSha' | 'lastCheckStatus' | 'lastConflict'>
+type ReadPosition = Pick<WatchEntry, 'lastCheckedAt' | 'reviewCommentsSince' | 'issueCommentsSince' | 'lastReviewCommentId' | 'lastIssueCommentId' | 'lastReviewId' | 'lastHeadSha' | 'lastCheckStatus' | 'lastConflict'>
 
 function readPosition(e: WatchEntry): ReadPosition {
-  const { lastCheckedAt, lastReviewCommentId, lastIssueCommentId, lastReviewId, lastHeadSha, lastCheckStatus, lastConflict } = e
-  return { lastCheckedAt, lastReviewCommentId, lastIssueCommentId, lastReviewId, lastHeadSha, lastCheckStatus, lastConflict }
+  const { lastCheckedAt, reviewCommentsSince, issueCommentsSince, lastReviewCommentId, lastIssueCommentId, lastReviewId, lastHeadSha, lastCheckStatus, lastConflict } = e
+  return { lastCheckedAt, reviewCommentsSince, issueCommentsSince, lastReviewCommentId, lastIssueCommentId, lastReviewId, lastHeadSha, lastCheckStatus, lastConflict }
 }
 
 function dropWatch(entry: WatchEntry): void {
