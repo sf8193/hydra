@@ -31,9 +31,10 @@ import { fileRefusal } from '../config/write-confinement.js'
 import { bindConversation, unbindConversation, formatConversationsFor, replyInConversation, editInConversation, deleteInConversation, fetchInConversation, ownConversationRefusal, type OwnUse } from '../connectors/slack/runtime.js'
 import { reactOrUnreact } from './react-message.js'
 import { parseArchiveUrl, conversationId, TOP_LEVEL } from '../shared/slack-conversation.js'
-import { refreshSessionVisual, emojiOf, emojiOfName, sessionUrl } from '../sessions/anchor-state.js'
+import { emojiOf, emojiOfName, sessionUrl } from '../sessions/anchor-state.js'
 import { refreshDashboard } from './dashboard.js'
 import { recordProgress } from './progress.js'
+import { setDescription, setProgress } from './own-record.js'
 import { extractArtifactLinks, mergeArtifacts, sanitizeArtifacts, cachePrTitle } from '../infra/artifacts.js'
 import { SEND_TYPES, type SendType } from '../shared/tool-definitions.js'
 import { currentArgNames, parseToolCall } from '../shared/tool-args.js'
@@ -57,7 +58,7 @@ const SEND_RETRY_BASE_MS = 1_000
 const RETRYABLE_PATTERNS = /ECONNREFUSED|ECONNRESET|ENOTFOUND|EPIPE|socket hang up|not connected|network/i
 const PRIVATE_HELPER_ALLOWED_TOOLS = new Set([
   'fetch_messages', 'list_sessions', 'peek_session', 'download_attachment',
-  'set_description', 'send_to_thread',
+  'set_description', 'set_progress', 'send_to_thread',
 ])
 
 function resolveProtocolSpawnMode(callerSessionId: string | undefined) {
@@ -230,6 +231,7 @@ export function restrictedRefusal(callerSessionId: string, name: string, args: R
 /** The place rule a restricted and a write-confined session share: it describes only itself and acts only in its own conversation (or a Slack one bound to its specialist). */
 export function ownPlaceRefusal(callerSessionId: string, name: string, args: Record<string, unknown>, who: string): string | undefined {
   if (name === 'set_description') return args.session_id === callerSessionId ? undefined : `set_description: ${who} describes only itself; session_id must be this session's own`
+  if (name === 'set_progress') return undefined   // it names no place: it sets only the caller's own progress
   const arg = PLACE_ARG[name]
   const target = arg ? args[arg] : undefined
   const own = registry.get(callerSessionId)
@@ -665,17 +667,8 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
       case 'bind_session':
         return { content: [{ type: 'text', text: await bindHearing(callerSessionId, call.args) }] }
 
-      case 'set_description': {
-        const { session_id: sessionId, description } = call.args
-        if (!sessionId || !description) throw new Error('session_id and description are required')
-        const info = registry.get(sessionId)
-        if (!info) throw new Error('session not found')
-        info.description = description.slice(0, 120)
-        registry.persist()
-        refreshSessionVisual(info.threadId)
-        refreshDashboard()
-        return { content: [{ type: 'text', text: `description set for ${info.tmuxName}` }] }
-      }
+      case 'set_description': return { content: [{ type: 'text', text: setDescription(call.args) }] }
+      case 'set_progress': return { content: [{ type: 'text', text: setProgress(callerSessionId, call.args) }] }
 
       case 'kill_session': {
         const sessionId = call.args.session_id

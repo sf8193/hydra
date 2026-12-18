@@ -65,6 +65,8 @@ On any reply, in `progress`:
 
 `overview` omitted keeps the last one; `null` clears it. `in_flight`, `next` and `needs_you` stay the minimal form: a session with one thing to say never needs an overview. The `reply` tool's schema text says this shape, so every agent that calls it inherits it.
 
+In a quiet stretch, when its work moved but nothing is worth a message, a session sends the same `progress` with `set_progress`: the board updates and nothing is posted. It answers no one, so a message waiting for the session's reply still waits, and the reply guard escalates it as before. A later reply's progress replaces it; `progress: null` on that reply keeps it. Main has neither: nothing stores main's progress.
+
 This is a data shape that sessions send, not a language to parse, and it does not live in `hydra.toml`. Board state changes on every reply; the toml is the operator's rarely changed settings.
 
 **What a session's progress keeps.** On the Home board a session's progress takes the place of its links. An overview left out keeps the last one, shown with the time it was sent; `overview: null` clears it. A `needs_you` line is answered once the operator writes to the session, and a need stays open while the session still sends it.

@@ -21,6 +21,7 @@ describe('parseToolCall', () => {
       review_session: { name: 'cedar', rounds: 5, topic: 'the hedge path', model: 'opus', modifiers: ['subagent'] },
       kill_session: { session_id: 's1', thread_id: 't1', destroy: true },
       set_description: { session_id: 's1', description: 'desc' },
+      set_progress: { progress: { in_flight: 'i', next: 'n', needs_you: [] } },
       handoff: { path: '/tmp/h.md' },
       ask_predecessor: { question: 'why?' },
       watch_pr: { pr_url: 'https://github.com/o/r/pull/1', chat_id: 'c1', notify_green: true },

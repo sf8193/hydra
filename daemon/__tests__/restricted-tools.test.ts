@@ -14,7 +14,7 @@ process.stderr.write = (() => true) as any
 
 const ALL: string[] = UNIVERSAL_TOOLS.map(t => t.name)
 const namesOf = (id: string): string[] => getToolsForSession(id).map(t => t.name).sort()
-const KEPT = ['reply', 'react', 'edit_message', 'delete_message', 'pin_message', 'unpin_message', 'fetch_messages', 'download_attachment', 'set_description', 'send_to_thread']
+const KEPT = ['reply', 'react', 'edit_message', 'delete_message', 'pin_message', 'unpin_message', 'fetch_messages', 'download_attachment', 'set_description', 'set_progress', 'send_to_thread']
 /** Advertised to a specialist with no sends_to: send_to_thread is held back (the gate refuses it either way). */
 const NO_SENDS = KEPT.filter(n => n !== 'send_to_thread')
 const REMOVED = ['spawn_session', 'kill_session', 'peek_session', 'list_sessions', 'handoff', 'bind_conversation', 'watch_pr', 'ask_predecessor']
@@ -39,7 +39,7 @@ describe('the surface of a restricted session', () => {
     expect(isToolAllowed(id, tool)).toBe(false)
     const r = await executeTool(tool, {}, id)
     expect(r.isError).toBe(true)
-    expect(r.content[0].text).toBe(`${tool} is not available to a restricted session: it has set_description (on itself) and, each only in its own conversation, reply, react, edit_message, delete_message, pin_message, unpin_message, fetch_messages, download_attachment`)   // once: the wrapper does not repeat the tool name; send_to_thread is not listed for a specialist with no sends_to
+    expect(r.content[0].text).toBe(`${tool} is not available to a restricted session: it has set_description and set_progress (on itself) and, each only in its own conversation, reply, react, edit_message, delete_message, pin_message, unpin_message, fetch_messages, download_attachment`)   // once: the wrapper does not repeat the tool name; send_to_thread is not listed for a specialist with no sends_to
   })
   test('no capability or predecessor grants a restricted session a removed tool', () => {
     const id = restricted({ capabilities: ['protocol_spawn', 'protocol_context', 'main_handoff'], predecessor: { engine: 'claude', fork: { claudeSessionId: 'p', parentName: 'x' }, cwd: '/x' } })
@@ -119,6 +119,10 @@ describe('a kept tool works only in the session\'s own conversation', () => {
     const id = restricted(); const other = restricted()
     expect(restrictedRefusal(id, 'set_description', { session_id: other, description: 'x' })).toBe("set_description: a restricted session describes only itself; session_id must be this session's own")
     expect(restrictedRefusal(id, 'set_description', { session_id: id, description: 'x' })).toBeUndefined()
+  })
+  // Guards: the place rule refusing set_progress for naming no conversation (it has no chat_id: it sets only the caller's own progress).
+  test('set_progress, which names no place, is not refused', () => {
+    expect(restrictedRefusal(restricted(), 'set_progress', { progress: { in_flight: 'i', next: 'n', needs_you: [] } })).toBeUndefined()
   })
   test('another session\'s thread is not its own, even by the same specialist', () => {
     const a = restricted(); const b = restricted()

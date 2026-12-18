@@ -71,7 +71,7 @@ export type SessionInfo = ReplyMarks & {
   resumeCount?: number
   threadUrl?: string
   lastReplyId?: string
-  progress?: SessionProgress  // the `progress` on its latest posted reply that set one (app/progress.ts), shown on the Home tab
+  progress?: SessionProgress  // the latest `progress` it set, on a posted reply or with set_progress (app/progress.ts), shown on the Home tab
   /** The git worktree the session works in: present whole or not at all (see SessionWorktree). */
   worktree?: SessionWorktree
   /** Worktrees the session made itself with `git worktree add` (the mod reports each: adopt_worktree). A kill removes them when nothing is lost; absent means none. */

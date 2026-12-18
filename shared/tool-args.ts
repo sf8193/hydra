@@ -117,6 +117,10 @@ export type ToolArgsMap = {
     session_id?: string
     description?: string
   }
+  set_progress: {
+    /** Required by the schema, not here: parseProgress says what is wrong with a missing or bad one. */
+    progress?: ReplyProgress | null
+  }
   handoff: {
     path?: string
   }
@@ -302,6 +306,9 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
   set_description: {
     session_id: 'string',
     description: 'string',
+  },
+  set_progress: {
+    progress: 'unknown|null',
   },
   handoff: {
     path: 'string',
