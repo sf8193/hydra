@@ -4,6 +4,9 @@ import { join } from 'path'
 import { threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { repointChildren } from '../../sessions/lineage.js'
 import { STATE_DIR } from '../../infra/config.js'
+import { bootSharedRegistries } from './loaded-registry.js'
+
+await bootSharedRegistries()
 
 const cleanups: Array<() => void> = []
 afterEach(() => { while (cleanups.length) { try { cleanups.pop()!() } catch {} } })

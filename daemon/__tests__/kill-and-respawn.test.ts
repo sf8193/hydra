@@ -16,6 +16,9 @@ import { _resetHeld, holdForSpecialist, setHeldDelivery } from '../../app/specia
 import { ensureSpecialist, killAndRespawn, NotReplaced, specialistDeps } from '../../app/specialist-deliver.js'
 import { setSpecialistThread } from '../../sessions/specialists.js'
 import type { HydraConfig, Specialist } from '../../config/types.js'
+import { bootSharedRegistries } from './loaded-registry.js'
+
+await bootSharedRegistries()
 
 process.stderr.write = (() => true) as any
 
