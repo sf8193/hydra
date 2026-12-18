@@ -213,6 +213,7 @@ Everything not listed draws as today. The code PR pins each line below with a go
 | A plain row's Needs-you lines under its overview | an item in the row's `🫵 On you` group | One drawing for every session. |
 | A parent that states no overview | folds the sessions under it into `+N other builders` | Everything rolls up, stated or not. |
 | A row that cannot fit all its needs | counts what it cut (`+N more`) | Today a default row dropped its last lines without saying so. |
+| Sessions that name each other as parent (a cycle) | a member that sends an overview keeps its row, and the others fold into the nearest one that does; if none sends one, the first member read that has progress and isn't idle over a day keeps its row (the board's own session first, then one that needs the operator, then the most recently active) and the others fold into it | A cycle has no ancestor to fold into; at least one row must stay. |
 | A session folded into one that is itself folded | the row that is drawn: it follows its parent up to the nearest session that keeps a row | A chain of rows with no overview drew the grandchild nowhere. |
 | A row's own item on the board's own row, when it states an overview | not drawn | The overview is the board; its lead and items say what the session is on. |
 | A row's own line when the row is too long | cut at a word, down to 50 characters, before any item is cut | The asks under it are what the operator needs; the own line is the cheapest to shorten. |
