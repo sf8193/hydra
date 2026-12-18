@@ -27,7 +27,8 @@ import { isThreadOccupied } from '../sessions/protocol-registry.js'
 import { getRunByThread, cancelRun, takeOperatorAnswer } from './protocol-runner.js'
 import { refreshSessionVisual } from '../sessions/anchor-state.js'
 import { handleListIntercept, handleUsageIntercept, handleHealthIntercept, handleProtocolsIntercept, handleHistoryIntercept } from './commands/status.js'
-import { handleWatchIntercept, handleUnwatchIntercept, handleWatchesIntercept, parseWatchCommand } from './commands/watch.js'
+import { handleWatchIntercept, handleUnwatchIntercept, parseWatchCommand } from './commands/watch.js'
+import { handleWatchesOrDecisionsIntercept } from './commands/lists.js'
 import { killSession } from './session-lifecycle.js'
 import { touchIdleLimit } from '../sessions/idle-limit.js'
 import { pendingPermissions } from './permission.js'
@@ -728,11 +729,7 @@ export function bindRouter(): void {
           return
         }
 
-        const watchesMatch = msg.content.match(/^(?:\/watches|watches)\s*$/i)
-        if (watchesMatch) {
-          void handleWatchesIntercept(msg)
-          return
-        }
+        if (handleWatchesOrDecisionsIntercept(msg)) return
 
       }
 

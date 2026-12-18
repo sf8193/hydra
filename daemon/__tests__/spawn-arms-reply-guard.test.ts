@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { gateway } from '../../infra/config.js'
+import { on } from '../../infra/event-bus.js'
 import { carryOver, doSpawnSession, recoveryCarry } from '../../app/session-lifecycle.js'
 import { markOperatorWrote, needsOperator } from '../../infra/home-status.js'
 import { parentSessionOf, registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
@@ -54,6 +55,17 @@ test('spawning a thread session arms the reply guard on the spawn message', asyn
   expect(p).toMatchObject({ chatId: r.threadId, messageId: 'spawn-msg-1', user: 'sam' })
   expect(_reportsForTesting().has(r.sessionId)).toBe(false)
   registry.delete(r.sessionId)
+})
+
+// A notice held for a thread is told when its owner takes it: a restricted session's bridge registers before that, and is told nothing.
+test('the session that owns a spawned thread announces taking it', async () => {
+  const claimed: Array<{ threadId: string; sessionId: string }> = []
+  const off = on('thread:claimed', e => { claimed.push(e) }, 'test: the thread was taken')
+  try {
+    const r = await doSpawnSession('t', 'P', 'spawn-msg-c', { initiator: 'sam' })
+    expect(claimed).toEqual([{ threadId: r.threadId, sessionId: r.sessionId }])
+    registry.delete(r.sessionId)
+  } finally { off() }
 })
 
 // CLI spawns (weekly-replay-cron) pass no message id: the anchor message the daemon posts stands in.

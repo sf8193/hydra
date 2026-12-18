@@ -309,7 +309,7 @@ export const BASE_TOOLS: Readonly<Record<ToolBase, ReadonlySet<ToolName>>> = {
     'reply', 'react', 'edit_message', 'delete_message', 'pin_message', 'unpin_message', 'fetch_messages',
     'download_attachment', 'send_to_thread', 'set_description', 'set_progress',
     'list_sessions', 'peek_session', 'spawn_session', 'kill_session', 'disown_session', 'review_session', 'bind_session',
-    'watch_pr', 'unwatch_pr', 'list_watches', 'adopt_worktree', 'report_github_post', 'handoff',
+    'watch_pr', 'unwatch_pr', 'list_watches', 'adopt_worktree', 'report_github_post', 'handoff', 'decision', 'answer_decision', 'void_decision',
   ]),
   thread_guest: new Set([
     'reply', 'fetch_messages', 'react', 'edit_message', 'pin_message', 'unpin_message',
@@ -451,3 +451,6 @@ export const REPORT_MAX_CHARS = 64 * 1024
 /** `text`, cut to REPORT_MAX_CHARS with a note naming what was cut (`what`: "private result"). */
 export const boundReport = (text: string, what: string): string =>
   text.length > REPORT_MAX_CHARS ? `${text.slice(0, REPORT_MAX_CHARS)}\n[${what} truncated at ${REPORT_MAX_CHARS} characters]` : text
+
+/** Room kept on a message that carries buttons for the line its close adds, so the edit that adds it still fits: a decision card's outcome, a config proposal's Approve or Reject line. */
+export const OUTCOME_ROOM = 300

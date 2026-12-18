@@ -1,0 +1,49 @@
+// `kill_session`: a session ends another by id or by thread (main: any; a session: what it spawned), and may delete its thread too.
+// Split out of bridge-dispatch.ts, which is at its size cap (#893): the tool's whole policy is here, the dispatch only calls it.
+import { callerRefusal, endedDestroyRefusal, destroyDeclinedText, destroyThreadById, killThenDestroy, staleIdRefusal } from './destroy.js'
+import { killSession } from './session-lifecycle.js'
+import { registry, threadRegistry } from '../sessions/registry.js'
+import { resolveSessionId } from '../sessions/session-reachability.js'
+import type { ToolArgsMap } from '../shared/tool-args.js'
+
+export async function killSessionTool(callerSessionId: string | undefined, args: ToolArgsMap['kill_session']): Promise<{ content: Array<{ type: 'text'; text: string }>; isError?: boolean }> {
+  const { session_id: sessionId, thread_id: threadId } = args
+  const byId = sessionId ? resolveSessionId(sessionId) : undefined
+  const caller = callerSessionId ? registry.get(callerSessionId) : undefined
+  const destroy = args.destroy === true
+  const staleRefusal = sessionId && byId ? staleIdRefusal(sessionId, byId, caller, destroy ? 'destroy' : 'kill') : undefined
+  if (staleRefusal) throw new Error(staleRefusal)
+  const targetId = byId ? byId.occupant?.sessionId : threadId ? registry.getByThread(threadId) : undefined
+
+  if (!targetId || !registry.has(targetId)) {
+    // A thread id with no live session in it, and destroy: with no session left, a destroy by thread id (`[threads] allow_destroy`).
+    // Main, or the session that spawned the ended one (endedDestroyRefusal): the ended session's history names its spawner's thread.
+    if (!sessionId && threadId && destroy) {
+      const refusal = endedDestroyRefusal(callerSessionId, threadId, threadRegistry.get(threadId)?.sessionHistory.at(-1)?.tmuxName ?? threadId)
+      if (refusal) throw new Error(refusal)
+      const out = await destroyThreadById(threadId, callerSessionId && callerSessionId !== 'main' ? (registry.get(callerSessionId)?.tmuxName ?? 'agent') : 'main')
+      if (!out.ok) return { content: [{ type: 'text', text: out.text }], isError: true }
+      return { content: [{ type: 'text', text: `deleted thread ${threadId}` }] }
+    }
+    throw new Error('session not found')
+  }
+
+  const info = registry.get(targetId)!
+  const killedText = `killed session ${targetId}${byId?.endedThread ? `, which had replaced ended session ${sessionId} in its thread` : ''}`
+
+  // Non-main sessions can only kill (and destroy) sessions they spawned
+  let reason = 'session ended'
+  if (callerSessionId && callerSessionId !== 'main') {
+    // Distinct from a human's 'session ended' so the on-kill hook can tell them apart
+    reason = `session ended by ${caller?.tmuxName ?? 'agent'}`
+    const refusal = callerRefusal(caller, info, destroy ? 'destroy' : 'kill')
+    if (refusal) throw new Error(refusal)
+  }
+  if (!destroy) {
+    await killSession(info, reason, { ended: 'killed' })
+    return { content: [{ type: 'text', text: killedText }] }
+  }
+  const res = await killThenDestroy(info, reason, callerSessionId && callerSessionId !== 'main' ? (registry.get(callerSessionId)?.tmuxName ?? 'agent') : 'main')
+  if (!res.out.ok) return { content: [{ type: 'text', text: destroyDeclinedText(info.tmuxName, res) }], ...(res.killed ? {} : { isError: true }) }
+  return { content: [{ type: 'text', text: `killed session ${targetId} and deleted its thread ${info.threadId}` }] }
+}

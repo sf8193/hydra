@@ -16,6 +16,8 @@ export type AfterGatewayDeps = {
   resumeRuns(): Promise<void>
   /** Starts the specialists of the answers loadHeld read back. */
   drainRestored(): void
+  /** Closes the decisions past their expiry and starts the sweep (app/decisions.ts). An expiry edits its card, which needs the gateway, and tells the thread's session, which recovery may have just revived. */
+  startDecisionExpiry(): void
   log(line: string): void
 }
 
@@ -26,7 +28,14 @@ export async function afterGatewayUp(d: AfterGatewayDeps): Promise<void> {
   void d.resumeRuns().catch(err => d.log(`daemon: resuming runs failed: ${err instanceof Error ? err.message : err}\n`))
   // Never throws, never blocks the boot.
   void d.startSlack().catch(err => d.log(`daemon: slack connector failed to start: ${err instanceof Error ? err.message : err}\n`))
-  await d.backfills()
-  // Opt-in (HYDRA_AUTO_RECOVER=1): revive dead workers after a reboot. Runs after the gateway is up (respawns post to their threads).
-  await d.recover().catch(err => d.log(`daemon: auto-recovery failed: ${err instanceof Error ? err.message : err}\n`))
+  // The expiry sweep starts whether or not a backfill throws: a decision that ran out must not wait for the next restart.
+  try {
+    await d.backfills()
+    // Opt-in (HYDRA_AUTO_RECOVER=1): revive dead workers after a reboot. Runs after the gateway is up (respawns post to their threads).
+    await d.recover().catch(err => d.log(`daemon: auto-recovery failed: ${err instanceof Error ? err.message : err}\n`))
+  } finally {
+    // After recovery: an expiry is told to the thread's session, held for the next one if none can hear it, so a decision that ran out during the downtime, in a thread recovery
+    // just revived, reaches the session that must apply its default.
+    d.startDecisionExpiry()
+  }
 }

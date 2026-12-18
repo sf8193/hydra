@@ -106,8 +106,8 @@ export type ButtonClick = {
    * Absent: this gateway can't tell. A feature whose message is never edited until it is decided reads any edit as tampering.
    */
   edited?: () => Promise<boolean | undefined>
-  respond: (text: string, buttons?: ButtonDef[]) => Promise<void>
-  clearButtons: (text: string) => Promise<void>
+  respond: (text: string, buttons?: ButtonDef[], opts?: Pick<SendOptions, 'card'>) => Promise<void>
+  clearButtons: (text: string, opts?: Pick<SendOptions, 'card'>) => Promise<void>
 }
 
 export type ReactionEvent = {
@@ -184,6 +184,8 @@ export type SendOptions = {
   subtext?: boolean
   /** One line naming who wrote the message, shown above it as subtext in the same message, so the two cannot come apart. */
   byline?: string
+  /** The text is a decision card, hydra's own markdown: Slack draws its `**bold**` and clock time. Any other text, a tool's input among it, is shown exactly as written. */
+  card?: boolean
 }
 
 export interface ChatGateway {
@@ -227,8 +229,9 @@ export interface ChatGateway {
    */
   shapeOutbound?<R>(text: string, maxFiles: number, post: (out: Outbound) => Promise<R>): Promise<R>
   send(channelId: string, text: string, opts?: SendOptions): Promise<SentMessage>
-  /** Rewrites a message's text. An edit replaces the whole message, so a byline it carries is given again. */
-  edit(channelId: string, messageId: string, text: string, opts?: Pick<SendOptions, 'byline'>): Promise<string>
+  /** Rewrites a message's text. An edit replaces the whole message, so a byline it carries is given again. `clearButtons`: the
+   *  message's buttons go too (otherwise an edit keeps them). */
+  edit(channelId: string, messageId: string, text: string, opts?: Pick<SendOptions, 'byline' | 'card'> & { clearButtons?: boolean }): Promise<string>
   delete(channelId: string, messageId: string): Promise<void>
   pin?(channelId: string, messageId: string): Promise<void>
   unpin?(channelId: string, messageId: string): Promise<void>
