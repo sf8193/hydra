@@ -32,9 +32,13 @@ const escapeAll = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').
 /** The text a click's message carries back (`body.message.text`), as hydra wrote it before `slackButtonMessage` escaped it. */
 export const slackUnescape = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
 
-/** Prose as mrkdwn: a code span is escaped whole; outside one, only hydra's own `<@U…>` stays live. */
-function mrkdwnSafe(prose: string): string {
-  return prose.split(/(`[^`\n]*`)/).map((part, i) => i % 2 ? escapeAll(part) : part.split(/(<@[A-Z0-9]+>)/).map((x, j) => j % 2 ? x : escapeAll(x)).join('')).join('')
+/** Prose as mrkdwn: a code span is escaped whole; outside one, only hydra's own `<@U…>` stays live. A `card` (a decision card, hydra's own
+ *  markdown) also turns `**bold**` into mrkdwn's `*bold*`, around a code span or a mention too (a `**` inside a code span stays), and
+ *  keeps the profile's `<!date^…>` clock live. Any other text, a tool's input among it, is shown exactly as written. */
+function mrkdwnSafe(prose: string, card: boolean): string {
+  const bold = card ? prose.replace(/(`[^`\n]*`)|\*\*([^*\n]+?)\*\*/g, (m, code: string | undefined, inner: string | undefined) => code ?? `*${inner}*`) : prose
+  const live = card ? /(<@[A-Z0-9]+>|<!date\^\d+\^\{\w+\}\|[^<>|]*>)/ : /(<@[A-Z0-9]+>)/
+  return bold.split(/(`[^`\n]*`)/).map((part, i) => i % 2 ? escapeAll(part) : part.split(live).map((x, j) => j % 2 ? x : escapeAll(x)).join('')).join('')
 }
 
 /** Cuts text into pieces of at most `max` characters, at a line end where one is near. */
@@ -50,14 +54,14 @@ function cut(text: string, max: number): string[] {
   return out
 }
 
-export function slackButtonBlocks(text: string, buttons?: ButtonDef[]): Array<Record<string, unknown>> {
+export function slackButtonBlocks(text: string, buttons?: ButtonDef[], card = false): Array<Record<string, unknown>> {
   const blocks: Array<Record<string, unknown>> = []
   // Odd parts are a fence's body (its language tag dropped); even parts are prose.
   text.split(/```[a-z]*\n?([\s\S]*?)\n?```/).forEach((part, i) => {
     if (i % 2) {
       for (const piece of cut(part, SLACK_SECTION_MAX)) blocks.push({ type: 'rich_text', elements: [{ type: 'rich_text_preformatted', elements: [{ type: 'text', text: piece }] }] })
     } else if (part.trim()) {
-      for (const piece of cut(mrkdwnSafe(part.replace(/^\n+|\n+$/g, '')), SLACK_SECTION_MAX)) blocks.push({ type: 'section', text: { type: 'mrkdwn', text: piece } })
+      for (const piece of cut(mrkdwnSafe(part.replace(/^\n+|\n+$/g, ''), card), SLACK_SECTION_MAX)) blocks.push({ type: 'section', text: { type: 'mrkdwn', text: piece } })
     }
   })
   if (buttons?.length) blocks.push({
@@ -73,6 +77,6 @@ export function slackButtonBlocks(text: string, buttons?: ButtonDef[]): Array<Re
 }
 
 /** A button message's payload: its blocks, and its fallback text (notifications) escaped whole. */
-export function slackButtonMessage(text: string, buttons?: ButtonDef[]): { text: string; blocks: Array<Record<string, unknown>> } {
-  return { text: escapeAll(text), blocks: slackButtonBlocks(text, buttons) }
+export function slackButtonMessage(text: string, buttons?: ButtonDef[], card = false): { text: string; blocks: Array<Record<string, unknown>> } {
+  return { text: escapeAll(text), blocks: slackButtonBlocks(text, buttons, card) }
 }

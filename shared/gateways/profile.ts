@@ -17,6 +17,8 @@ export type GatewayProfile = {
   postsReactions: boolean
   /** Slash-command skill that edits hydra.toml for this platform, if one exists. */
   accessSkill?: string
+  /** The longest button label, in characters, the platform shows whole. */
+  maxButtonLabel: number
   /** `at` as a clock time the platform draws in the reader's own timezone; without it a caller writes `utcClock(at)`. Stays true once the moment has passed. */
   clockTime?: (at: Date) => string
 }

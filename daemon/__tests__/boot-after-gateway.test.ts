@@ -12,6 +12,7 @@ function steps(over: Partial<AfterGatewayDeps> = {}) {
     recover: async () => { order.push('recover started'); await recovered; order.push('recover done') },
     resumeRuns: async () => { order.push('runs') },
     drainRestored: () => { order.push('held') },
+    startDecisionExpiry: () => { order.push('expiry') },
     log: line => { order.push(`log: ${line.trim()}`) },
     ...over,
   }
@@ -27,7 +28,7 @@ test('the answers held at the last stop are read back before Slack connects, and
   expect(order).toEqual(['held', 'runs', 'slack', 'backfills', 'recover started'])
   finishRecovery()
   await done
-  expect(order).toEqual(['held', 'runs', 'slack', 'backfills', 'recover started', 'recover done'])
+  expect(order).toEqual(['held', 'runs', 'slack', 'backfills', 'recover started', 'recover done', 'expiry'])
 })
 
 test('a run that cannot be taken up is logged and blocks nothing', async () => {
@@ -49,4 +50,24 @@ test('a Slack connector that fails to start is logged and blocks nothing; a reco
   expect(order).toContain('log: daemon: slack connector failed to start: no tokens')
   expect(order).toContain('log: daemon: auto-recovery failed: tmux gone')
   expect(order[0]).toBe('held')
+})
+
+// Guards: an expiry tells the thread's session only if one is in the thread, so one that ran out while the daemon was down, in a thread
+// recovery revives, was closed silently and the session never applied its default.
+test('the decision expiry sweeps after recovery has revived the sessions, and still when recovery fails', async () => {
+  const ok = steps()
+  ok.finishRecovery()
+  await afterGatewayUp(ok.deps)
+  expect(ok.order.indexOf('expiry')).toBeGreaterThan(ok.order.indexOf('recover done'))
+  const failed = steps({ recover: async () => { throw new Error('tmux gone') } })
+  failed.finishRecovery()
+  await afterGatewayUp(failed.deps)
+  expect(failed.order.at(-1)).toBe('expiry')
+})
+
+test('the decision expiry sweep starts even when a backfill throws', async () => {
+  const { order, deps, finishRecovery } = steps({ backfills: async () => { throw new Error('bad backfill') } })
+  finishRecovery()
+  await expect(afterGatewayUp(deps)).rejects.toThrow('bad backfill')
+  expect(order).toContain('expiry')
 })

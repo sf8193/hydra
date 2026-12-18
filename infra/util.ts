@@ -401,7 +401,7 @@ export function tellOnce(key: string, line: string): boolean {
  */
 export async function safeSend(
   channelId: string, text: string,
-  opts?: { replyTo?: string; unfurl?: boolean; files?: string[]; buttons?: ButtonDef[]; subtext?: boolean },
+  opts?: { replyTo?: string; unfurl?: boolean; files?: string[]; buttons?: ButtonDef[]; subtext?: boolean; oneMessage?: boolean; card?: boolean },
 ): Promise<string[]> {
   // A thread the gateway cannot address (a record that stored a session id as its thread) fails every post forever: dropped, and told once.
   if (!gateway.isThreadId(channelId)) {
@@ -414,6 +414,11 @@ export async function safeSend(
     return await withOutbound(text, maxExtra, async ({ text: formatted, files }) => {
       const allFiles = [...callerFiles, ...files]
       const chunks = chunk(formatted, gateway.maxMessageLength, 'markdown')
+      // `oneMessage`: a message whose parts must stay together (buttons under their question) is sent whole or not at all.
+      if (opts?.oneMessage && chunks.length > 1) {
+        process.stderr.write(`daemon: safeSend: ${formatted.length} characters once formatted for ${channelId}; one message was required, nothing sent\n`)
+        return []
+      }
       const sentIds: string[] = []
       for (let i = 0; i < chunks.length; i++) {
         try {
@@ -423,6 +428,7 @@ export async function safeSend(
             ...(i === chunks.length - 1 && opts?.buttons?.length ? { buttons: opts.buttons } : {}),
             ...(opts?.unfurl !== undefined ? { unfurl: opts.unfurl } : {}),
             ...(opts?.subtext ? { subtext: opts.subtext } : {}),
+            ...(opts?.card ? { card: true } : {}),
           })
           sentIds.push(sent.id)
         } catch (err) {

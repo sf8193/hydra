@@ -19,11 +19,12 @@ flowchart LR
   IT --> LA["<b>Layout</b><br/>the modules a surface draws,<br/>in order, from a closed list"]
   LA --> BD["<b>Home board</b><br/>every session's items,<br/>one renderer per platform"]
   GW -. "draws" .-> BD
+  SP -. "asks" .-> DC["<b>Decision</b><br/>a choice put to<br/>the operator"]
   classDef core fill:#ecfdf5,stroke:#10b981,color:#1f2937
   classDef step fill:#eef2ff,stroke:#6366f1,color:#1f2937
   classDef gate fill:#fff7ed,stroke:#f97316,color:#1f2937
   classDef board fill:#fdf2f8,stroke:#ec4899,color:#1f2937
-  class TG,SP,RS,WC,MN core
+  class TG,SP,RS,WC,MN,DC core
   class GW,AP,CN,IN,PE,PL,TR,CV,EV step
   class SE,IT,LA,BD board
   class RU gate

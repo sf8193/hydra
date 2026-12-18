@@ -3,6 +3,7 @@ import { basename, dirname, join } from 'path'
 import { oneLine } from '../../shared/untrusted-text.js'
 import { DEFAULT_SESSION_CHANNEL, ENV_FILE, gateway, PLATFORM } from '../../infra/config.js'
 import { formatSpawnLine, safeSend } from '../../infra/util.js'
+import { emit } from '../../infra/event-bus.js'
 import { occupancy } from '../../sessions/session-reachability.js'
 import { occupied } from '../../sessions/occupancy.js'
 import { browserProfileProblem, managedMcpNameClashes, unreadableWorkdir } from '../../config/write-confinement.js'
@@ -676,6 +677,7 @@ export function recordAndAnnounceSpawn(params: {
   // use addMember and must never touch the mapping, or they'd hijack routing.
   if (!isJoin) {
     registry.setThread(threadId, sessionId)
+    emit('thread:claimed', { threadId, sessionId })
     // A session that asked for this one (spawn_session, a fork included) is owed a report (send_to_thread), whatever the new one
     // says in its own thread. A start that continues a session (handoff, recovery, resume) owes what that session owed, to the parent it
     // still has: a debt to nobody (a specialist's session has no parent) is never armed.

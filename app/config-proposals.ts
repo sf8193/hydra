@@ -23,6 +23,7 @@ import { hydraTomlInUse } from '../infra/migrate.js'
 import { formatIssues, loadHydraConfig } from '../config/load.js'
 import { hydraLoadEnv, reloadHydraConfig } from '../infra/hydra-config.js'
 import { notifyOperator, operatorIds } from '../sessions/access.js'
+import { OUTCOME_ROOM } from '../shared/constants.js'
 import { lineDiff } from '../shared/line-diff.js'
 import { ENV_FILE_MAX, summarizeChange, type ChangeSummary, type SummaryFiles } from '../config/change-summary.js'
 import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
@@ -34,8 +35,6 @@ export const MAX_PENDING = 10
 export const MAX_PENDING_PER_PROPOSER = 3
 export const MAX_WHY_CHARS = 300
 export const MAX_TOML_BYTES = 256 * 1024
-/** Room kept in the approval message for the line its decision adds, so the edit that adds it still fits. */
-const DECISION_ROOM = 300
 /** Each decision, one JSON line: who proposed, why, who decided, the diff, the backup. */
 export const CONFIG_CHANGES_LOG = 'config-changes.jsonl'
 
@@ -137,7 +136,7 @@ export async function proposeConfigChange(input: { by: string; thread?: string; 
   const summary = summarizeChange(now, loaded, summaryFiles(d.stateDir))
   const p: Proposal = { id: randomBytes(5).toString('hex'), by: input.by, ...(input.thread && { thread: input.thread }), why, base, text: input.text, at: d.now, diff, summary }
   const message = proposalMessage(p)
-  if (message.length > d.maxMessage - DECISION_ROOM) return { ok: false, error: `the change takes ${message.length} characters to show, and one approval message holds ${d.maxMessage - DECISION_ROOM}; the operator must see all of it before approving, so propose it in smaller steps` }
+  if (message.length > d.maxMessage - OUTCOME_ROOM) return { ok: false, error: `the change takes ${message.length} characters to show, and one approval message holds ${d.maxMessage - OUTCOME_ROOM}; the operator must see all of it before approving, so propose it in smaller steps` }
   pending.set(p.id, p)
   const buttons: ButtonDef[] = [
     { id: `cfgprop:approve:${p.id}`, label: 'Approve', style: 'success', emoji: '✅' },
@@ -237,7 +236,7 @@ export async function onConfigClick(click: ButtonClick, now: number, stateDir: s
     record(stateDir, { event: 'not-applied', ...base, error: r.error })
     process.stderr.write(`daemon: config proposal ${d.p.id} from ${d.p.by} approved by ${click.userId} but not applied: ${r.error}\n`)
     const line = `\n⚠️ Approved by ${who}, not applied: ${r.error}`
-    await onMessage(d.p.id, () => click.clearButtons(click.messageContent + (line.length > DECISION_ROOM ? `${line.slice(0, DECISION_ROOM - 40)}… (in full: ${CONFIG_CHANGES_LOG})` : line)))
+    await onMessage(d.p.id, () => click.clearButtons(click.messageContent + (line.length > OUTCOME_ROOM ? `${line.slice(0, OUTCOME_ROOM - 40)}… (in full: ${CONFIG_CHANGES_LOG})` : line)))
     return tellProposer(d.p, `approved, but not applied: ${r.error}`, tell)
   }
   reloadHydraConfig()
