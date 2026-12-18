@@ -4,7 +4,7 @@ import { asksOf } from '../sessions/asks.js'
 import { registry, type SessionInfo } from '../sessions/registry.js'
 import { sessionUrl } from '../sessions/anchor-state.js'
 import { effectiveTurn, homeStatusMove, standingProgress, type EffectiveTurn } from '../infra/home-status.js'
-import type { HomeStatus } from '../shared/home-board.js'
+import type { HomeStatus, ProgressOverview } from '../shared/home-board.js'
 import { occupied } from '../sessions/occupancy.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { owesReply } from './reply-guard.js'
@@ -37,6 +37,12 @@ export function effectiveTurnOf(info: SessionInfo, status?: HomeStatus, now: num
     owesReply: owesReply(info.sessionId) && occupied(occupancy(info)),
     asked: asksOf(info.sessionId).flatMap(a => { const t = registry.get(a.sessionId); return t ? [{ name: t.tmuxName, url: sessionUrl(t), since: a.since }] : [] }),
   })
+}
+
+/** What a session says it carries, as `hydra list --json` reads it: its last overview as stored (lead, items, and `at`, when it was sent). Absent for a session that has sent none. */
+export const overviewOf = (info: SessionInfo): { overview?: ProgressOverview } => {
+  const overview = info.progress?.overview
+  return overview ? { overview } : {}
 }
 
 /** A session's turn as a script reads it (list_sessions, `hydra list --json`): whose it is (absent: it has not said), the next step and where it is done. Absent entirely for a session with no progress and no fact. */

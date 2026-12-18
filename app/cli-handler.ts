@@ -1,5 +1,5 @@
 import { registry, threadRegistry } from '../sessions/registry.js'
-import { turnOf } from './turn.js'
+import { overviewOf, turnOf } from './turn.js'
 import { listedStatus } from './dashboard.js'
 import { isToolAllowed, pushChangedToolSurfaces, refusalText } from '../sessions/tool-surface.js'
 import { transport } from '../sessions/bridge-transport.js'
@@ -183,6 +183,7 @@ async function handleList(req: CLIRequestFor<'list'>): Promise<CLIResponse> {
     ...cpuField(s.sessionId),
     ...(s.initiator && { initiator: s.initiator }),
     ...turnOf(s, statuses[i]),
+    ...overviewOf(s),
   }))
   // A dead record still in the registry is already listed above.
   return respond(req, true, [...list, ...ended.filter(e => !list.some(l => l.threadId === e.thread_id))])

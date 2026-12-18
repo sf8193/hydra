@@ -384,4 +384,14 @@ describe('list_sessions and `hydra list --json`', () => {
     expect(row).toMatchObject({ holder: 'me', next: 'answer the operator' })
     expect(row).not.toHaveProperty('next_url')
   })
+
+  test('`hydra list --json` carries the overview as stored, and no overview field for a session that sent none', async () => {
+    const overview = { lead: 'two cases', at: NOW - 4000, items: [{ key: 'INC-1', name: 'Stuck wire', label: 'cause fixed · impact restoring', builder: 'frog', url: 'https://x.test/i', move: 'call the bank', moveUrl: 'https://x.test/m', holder: { external: 'the bank' }, since: NOW - 9000, seen: NOW - 9000, links: ['https://x.test/l'] }] }
+    mk('et-ov', 'etov', { progress: progress({ overview }) })
+    mk('et-no', 'etno', { progress: progress() })
+    const rows = (await handleCLIRequest({ type: 'cli', id: 'x', command: 'list', params: {} } as any)).data as any[]
+    expect(rows.find(r => r.name === 'etov').overview).toEqual(overview)
+    expect(rows.find(r => r.name === 'etno')).not.toHaveProperty('overview')
+    expect(rows.find(r => r.name === 'etov')).toMatchObject({ next: 'open the PR', status: 'disconnected' })
+  })
 })
