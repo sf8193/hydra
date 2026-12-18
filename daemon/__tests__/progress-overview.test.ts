@@ -373,3 +373,26 @@ test('fitOverview: the session\'s own line is cut before any item is; it keeps a
   // Nothing to cut: no own line is cut.
   expect(fitOverview(ov, () => true)).toMatchObject({ hidden: 0, selfLimit: Infinity })
 })
+
+// Guards: the label lost between the reply and the stored item, a label past its bound cut mid-word, and an item with no label changing.
+test('label: kept as sent, a label of more than 40 characters refuses the overview whole, none sent adds no field', () => {
+  const label = 'cause fixed · impact restoring'
+  const sent = (over: Record<string, unknown>) => parseProgress({ ...base, overview: { items: [item('INC-1', 'me', over)] } } as any, 5, prog(STORED))
+  expect(set(sent({ name: 'Stuck wire', label })).progress.overview!.items[0]).toMatchObject({ name: 'Stuck wire', label })
+  expect('label' in set(sent({ name: 'Stuck wire' })).progress.overview!.items[0]!).toBe(false)
+  expect('label' in set(sent({ label: '  ' })).progress.overview!.items[0]!).toBe(false)
+  expect(set(sent({ label: 'x'.repeat(40) })).progress.overview!.items[0]!.label).toHaveLength(40)
+  const r = set(sent({ label: 'x'.repeat(41) }))
+  expect(r.progress.overview).toEqual(STORED)
+  expect(r.note).toMatch(/^overview dropped: item INC-1 has a label of more than 40 characters/)
+})
+
+// Guards: a label reaching the board model (the item, and the On you need it is) and drawn after the name; no label, the same line as before.
+test('label: the board item and the On you need carry it, and a board with no label has no label field', () => {
+  const ov = ovOf([{ key: 'INC-1', name: 'Stuck wire', label: 'cause fixed · impact restoring', move: 'call', seen: 5, holder: 'you' }, { key: 'INC-2', move: 'call', seen: 5, holder: 'me' }])
+  const b = boardOverview(ov, true, false, 0)
+  expect(b.groups.flatMap(g => g.items).map(i => i.label)).toEqual(['cause fixed · impact restoring', undefined])
+  const r = onYouAt([{ sessionId: 'a', name: 'a', url: 'u', openLines: false, progress: { needsYou: [], at: 5, overview: ov } }], () => true, 1000)
+  expect(r.onYou!.needs[0]).toMatchObject({ key: 'INC-1', name: 'Stuck wire', label: 'cause fixed · impact restoring' })
+  expect(JSON.stringify(boardOverview(ovOf([{ key: 'K', move: 'm', seen: 5, holder: 'me' }]), true, false, 0))).not.toContain('label')
+})

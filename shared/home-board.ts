@@ -37,7 +37,7 @@ export type HomeBoard = {
 }
 
 /** One thing waiting on the operator: a `needs_you` line or an overview item held by "you", with the session it is in (absent on that session's own board, where every line is its). */
-export type BoardNeed = { session?: { name: string; url: string }; text: string; /** Where the move is done, when the item has it: the text is drawn as a link. */ moveUrl?: string; /** The item's key, when it is one. */ key?: string; url?: string; /** The item's short name and the builder working on it, when it has them. */ name?: string; chip?: BoardChip; /** When it began waiting, ms. */ since: number; /** How long it has waited, when that is long (waitMark). */ wait?: string }
+export type BoardNeed = { session?: { name: string; url: string }; text: string; /** Where the move is done, when the item has it: the text is drawn as a link. */ moveUrl?: string; /** The item's key, when it is one. */ key?: string; url?: string; /** The item's short name, its label and the builder working on it, when it has them. */ name?: string; label?: string; chip?: BoardChip; /** When it began waiting, ms. */ since: number; /** How long it has waited, when that is long (waitMark). */ wait?: string }
 export type BoardOnYou = { needs: BoardNeed[]; /** Past the lines kept: counted, not listed. */ more: number; /** Waiting longer than OLD_NEED_MS on an all-sessions board: counted, not listed; each is still in its session's row. */ older: number }
 /** How long a need waits before the all-sessions board folds it into "+N older". */
 export const OLD_NEED_MS = 24 * 60 * 60 * 1000
@@ -107,7 +107,7 @@ export function needsOf(r: OnYouRow): Omit<BoardNeed, 'session'>[] {
   const items = itemsOf(r).items.filter(i => i.holder === 'you').map(i => {
     if (i.derived) return { text: i.move, since: i.since ?? i.seen }
     const kid = i.builder ? r.kids?.find(k => k.name.toLowerCase() === i.builder!.toLowerCase()) : undefined
-    return { text: i.move, ...(i.moveUrl ? { moveUrl: i.moveUrl } : {}), key: i.key, ...(i.url ? { url: i.url } : {}), ...(i.name ? { name: i.name } : {}), ...(i.builder ? { chip: chipOf(i.builder, kid) } : {}), since: i.since ?? i.seen }
+    return { text: i.move, ...(i.moveUrl ? { moveUrl: i.moveUrl } : {}), key: i.key, ...(i.url ? { url: i.url } : {}), ...(i.name ? { name: i.name } : {}), ...(i.label ? { label: i.label } : {}), ...(i.builder ? { chip: chipOf(i.builder, kid) } : {}), since: i.since ?? i.seen }
   })
   const turn = holderNeed(r.progress)
   const asked: Omit<BoardNeed, 'session'>[] = turn ? [{ text: turn, moveUrl: r.progress!.nextUrl ?? r.url, since: r.progress!.needsSeen?.[turn.toLowerCase()] ?? r.progress!.at }] : []
@@ -179,6 +179,8 @@ export type BoardSession = {
 
 /** The longest short name an item may carry. */
 export const ITEM_NAME_MAX = 28
+/** The most characters an item's `label` (where it stands: "cause fixed · impact restoring") may have. */
+export const ITEM_LABEL_MAX = 40
 
 /** Who an item waits on: the operator, the session itself, or someone else by name. */
 export type OverviewHolder = 'you' | 'me' | { external: string }
@@ -187,7 +189,7 @@ export type TurnFact = 'status' | 'reply' | 'ask'
 /** What a chip says of a folded session that owes its parent a report and holds no other turn. */
 export const OWES_REPORT = 'Owes a report'
 /** One thing the session is carrying: `key` names it (a case, a ticket), `url` is where it lives, `move` the next step in plain words, `since` (epoch ms) when it began waiting, `links` the threads and pages around it. */
-export type OverviewItem = { key: string; url?: string; /** Where the move is done: the board draws the move text as a link to it (the key keeps linking to `url`). */ moveUrl?: string; /** A short name for it (2–4 words, at most ITEM_NAME_MAX characters), drawn after the key. */ name?: string; /** The session working on it, by name: drawn as a chip linking to its thread. */ builder?: string; move: string; holder: OverviewHolder; since?: number; /** When hydra first saw this key with this holder, ms: an item with no `since` is as old as this, however often the session sends it again. */ seen: number; links?: string[]; /** Written by hydra from the session's own fields (itemsOf), not sent: its key names the session and is not drawn, since the row or run already does. */ derived?: true }
+export type OverviewItem = { key: string; url?: string; /** Where the move is done: the board draws the move text as a link to it (the key keeps linking to `url`). */ moveUrl?: string; /** A short name for it (2–4 words, at most ITEM_NAME_MAX characters), drawn after the key. */ name?: string; /** Where it stands, in a few words (at most ITEM_LABEL_MAX characters), drawn as a tag after the name; the name says what it is, the label how it is going. */ label?: string; /** The session working on it, by name: drawn as a chip linking to its thread. */ builder?: string; move: string; holder: OverviewHolder; since?: number; /** When hydra first saw this key with this holder, ms: an item with no `since` is as old as this, however often the session sends it again. */ seen: number; links?: string[]; /** Written by hydra from the session's own fields (itemsOf), not sent: its key names the session and is not drawn, since the row or run already does. */ derived?: true }
 /** The session's own item: `declared` when its holder is the session's own word (`progress.holder`), so a row says "On <holder> · " before its move. */
 export type OwnItem = OverviewItem & { declared?: true }
 /**

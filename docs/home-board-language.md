@@ -29,18 +29,19 @@ One thing a session carries. A line on the board.
 |---|---|---|---|---|
 | `key` | What names it: the case or ticket. Its identity: the same key with the same holder, sent again, is the same item. Drawn as a link when `url` is given. | string | required, 40 chars | `INC-2041` |
 | `name` | The words the operator reads beside the key: 2 to 4 words. | string | optional, 28 chars | `Stuck wire` |
+| `label` | Where it stands, in a few words, drawn as a tag after the name; the name says what it is, the label how it is going. | string | optional, 40 chars | `cause fixed · impact restoring` |
 | `move` | The next act, verb first, in plain words. | string | required, 200 chars | `Call the bank to release it` |
 | `move_url` | Where the move is done (an admin page, a form, a PR to merge). The board draws the `move` text as a link to it, so the act is one tap away; the text stays escaped, only the URL is wrapped. A `links` entry equal to it is not drawn again. Stored as `moveUrl`. | http(s) URL | optional, 500 chars | `https://admin.example.com/tasks/9` |
-| `holder` | Who the move waits on: `"you"` (the operator), `"me"` (this session), or `{ external: "<who>" }`. | enum or object | required; `external` 40 chars | `{ external: "the bank" }` |
+| `holder` | Who the move waits on: `"you"` (the operator, never a session: a move waiting on the spawning session or another session is `{ external: "<session name>" }`), `"me"` (this session), or `{ external: "<who>" }`. | enum or object | required; `external` 40 chars | `{ external: "the bank" }` |
 | `since` | When it began waiting. Drawn only past a day, as `⚠ 2d`. Absent: hydra uses when it first saw this key with this holder (`seen`). | ISO 8601 string | optional | `2026-12-15T09:00:00Z` |
 | `url` | Where the item lives. `key` links to it. | http(s) URL | optional, 500 chars | `https://linear.app/…/INC-2041` |
 | `links` | Threads and pages around it, drawn last on the line. A PR's link carries its CI mark (✓ ✗ ⏳) when the session watches that PR. | list of http(s) URLs | optional, 3 | `["https://github.com/o/r/pull/12"]` |
 | `builder` | The child session carrying it, drawn as its emoji and name. See roll-up. | session name | optional, 40 chars | `worker-a` |
 
 A line reads: `- INC-2041 Stuck wire · Call the bank to release it · the bank · ⚠ 2d · 🛠 worker-a · PR #12 ✓`.
-The order is fixed: key and name (joined by a space, the name plain text), move (linked when `move_url` is given), who (the name, when others hold it), wait, builder, links.
+The order is fixed: key, name and label (joined by spaces, the name plain text, the label a code tag), move (linked when `move_url` is given), who (the name, when others hold it), wait, builder, links.
 
-Text past its bound is cut, except `name`: a `name` over 28 characters refuses the whole overview, like a missing key, and the reply is told why (`why`), so a name is never cut mid-word. A bad link, `move_url` or time is dropped (the item stays, its move drawn plain) and the reply says so. An item without a key, a move or a holder refuses the whole overview (`parseOverview`, `app/progress.ts`). At most 24 items.
+Text past its bound is cut, except `name` and `label`: a `name` over 28 characters or a `label` over 40 refuses the whole overview, like a missing key, and the reply is told why (`why`), so neither is cut mid-word. A bad link, `move_url` or time is dropped (the item stays, its move drawn plain) and the reply says so. An item without a key, a move or a holder refuses the whole overview (`parseOverview`, `app/progress.ts`). At most 24 items.
 
 ## The overview
 

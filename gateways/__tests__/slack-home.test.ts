@@ -190,3 +190,16 @@ test('a board with no row to draw has no sessions header', () => {
   expect(blocks.filter(b => b.type === 'header')).toEqual([])
   expect(JSON.stringify(blocks)).toContain('Idle over a day')
 })
+
+// Guards: the label lost from the item line on Slack, or a line with no label drawn differently.
+test('an item\'s label is drawn as a tag after its name; none sent, the line is as before', () => {
+  const [row] = CASES.find(c => c.name === 'one plain row')!.sessions
+  const text = (item: Record<string, unknown>) => {
+    const own = { ...row!, progress: { inFlight: 'a', next: 'b', needsYou: [], at: 0, overview: { at: 0, items: [{ move: 'm', holder: 'me', since: 0, seen: 0, ...item }] } } }
+    const blocks = slackHomeBlocks(dashboardTest!.buildBoard([own] as never, 0, [], { at: NOW, scope: { own: row!.sessionId }, title: 'x board', fits: onYouFits }))
+    return (blocks.find(b => b.type === 'context') as { elements: { text: string }[] }).elements[0]!.text
+  }
+  expect(text({ key: 'K-1', name: 'Stuck wire', label: 'cause fixed · impact restoring' })).toContain('• *K-1* Stuck wire `cause fixed · impact restoring` · m')
+  expect(text({ key: 'K-1', name: 'Stuck wire' })).toContain('• *K-1* Stuck wire · m')
+  expect(text({ key: 'K-1' })).not.toContain('`')
+})

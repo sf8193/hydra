@@ -284,6 +284,21 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     expect((textOf(pages).match(/\n- \[CASE-/g) ?? []).length).toBe(10 - drawn)
   })
 
+  // Guards: the label lost from either line (the top On you, the row's own), or a board with no label drawn differently.
+  test('an item\'s label is drawn as a tag after its name, in the top On you and in the row; none sent, the line is as before', () => {
+    const board = (items: Record<string, unknown>[], scope?: { own: string }) => textOf(discordHomePages(dashboardTest!.buildBoard([own({ at: SENT, items: items as never }, { name: 'alpha', sessionId: 'a' }), { ...own(undefined), sessionId: 'b', name: 'beta' }], 0, [], { at: 600_000, fits: onYouFits, ...(scope ? { scope } : {}) })))
+    const withLabel = [{ key: 'K-1', name: 'Stuck wire', label: 'cause fixed · impact restoring', move: 'approve', holder: 'you', since: 300_000 }, { key: 'K-2', name: 'Late fee', label: 'waiting `bank`', move: 'wait', holder: 'me', since: 300_000 }]
+    const without = [{ key: 'K-1', name: 'Stuck wire', move: 'approve', holder: 'you', since: 300_000 }, { key: 'K-2', move: 'wait', holder: 'me', since: 300_000 }]
+    // The top On you line, then an item line in a row drawn in full (the board's own).
+    const top = (items: Record<string, unknown>[]) => discordHomePages(dashboardTest!.buildBoard([own({ at: SENT, items: items as never }, { name: 'alpha', sessionId: 'a' }), { ...own(undefined), sessionId: 'b', name: 'beta' }], 0, [], { at: 600_000, fits: onYouFits }))[0]![0]!.description!
+    expect(top(withLabel)).toContain('- K-1 Stuck wire `cause fixed · impact restoring` · approve')
+    expect(top(without)).toContain('- K-1 Stuck wire · approve')
+    expect(board(withLabel, { own: 'a' })).toContain("- **K-2** Late fee `waiting 'bank'` · wait")
+    expect(board(without, { own: 'a' })).toContain('- **K-2** · wait')
+    expect(top(without)).not.toContain('`')
+    expect(board(without, { own: 'a' })).not.toContain('`')
+  })
+
   // Guards: the top block missing a need, listing one twice, or not oldest first; a session's needs listed twice (top and row).
   test('the board-wide On you: needs_you lines and items held by you, oldest first, each once, not repeated in the rows', () => {
     const a = own({ at: SENT, items: [{ key: 'K-1', move: 'approve', holder: 'you', since: 300_000 }] }, { name: 'alpha', sessionId: 'a' })
