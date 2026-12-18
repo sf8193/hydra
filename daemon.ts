@@ -133,7 +133,7 @@ function shutdown(): void {
 
   setTimeout(() => process.exit(0), 2000)
   // A save still waiting on the platform dies with this process: say so in its thread first.
-  void announceUnsavedTranscripts().finally(() => Promise.allSettled([recordStore.flush(), Promise.resolve(gateway.stop())]).finally(() => process.exit(0)))
+  void Promise.allSettled([recordStore.flush(), announceUnsavedTranscripts().finally(() => gateway.stop())]).finally(() => process.exit(0))
 }
 
 /** Explicit daemon boot sequence — runs every startup gate, bind, engine start, and timer in order. */

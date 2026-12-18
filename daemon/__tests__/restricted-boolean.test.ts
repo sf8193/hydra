@@ -56,6 +56,7 @@ describe('records on disk hold the boolean and nothing older', () => {
     expect(policyProblem(stored.policy)).toBeUndefined()
 
     const threads = new ThreadRegistry()
+    await threads.boot(new SessionRegistry())
     ;(threads as any).threads.set('th-rt', { threadId: 'th-rt', topic: 't', respawnCount: 0, createdAt: 1, lastActive: 1, totalMessages: 0, sessionHistory: [{ sessionId: SID, tmuxName: 'x', originType: 'spawn', startedAt: 1, messageCount: 0, policy: policy() }] })
     threads.persist()
     const onDisk = JSON.parse(readFileSync(threadsFile, 'utf8')).find((t: any) => t.threadId === 'th-rt').sessionHistory[0]

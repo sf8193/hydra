@@ -13,10 +13,8 @@ export interface RecordStore {
 
 export function fileRecordStore(dir: string): RecordStore {
   const file = (kind: RecordKind) => join(dir, `${kind}.json`)
-  const loaded = new Set<RecordKind>()
   return {
     async load(kind) {
-      loaded.add(kind)
       try {
         return JSON.parse(readFileSync(file(kind), 'utf8'))
       } catch (err) {
@@ -25,10 +23,6 @@ export function fileRecordStore(dir: string): RecordStore {
       }
     },
     save(kind, records) {
-      if (!loaded.has(kind)) {
-        process.stderr.write(`hydra: not saving ${kind} to ${file(kind)}: they were never loaded, so this save would overwrite them\n`)
-        return
-      }
       atomicWriteFileSync(file(kind), JSON.stringify(records, null, 2) + '\n')
     },
     async flush() {},
@@ -36,3 +30,7 @@ export function fileRecordStore(dir: string): RecordStore {
 }
 
 export const recordStore = fileRecordStore(STATE_DIR)
+
+export function refuseSaveBeforeLoad(kind: RecordKind): void {
+  process.stderr.write(`hydra: not saving ${kind}: they are not loaded yet, so this save would overwrite them\n`)
+}

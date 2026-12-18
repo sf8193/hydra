@@ -229,6 +229,14 @@ describe('SessionRegistry', () => {
 describe('RecordStore', () => {
   const unansweredTmux = () => _setTmuxForTesting({ exec: (() => { throw Object.assign(new Error('tmux ETIMEDOUT'), { code: 'ETIMEDOUT' }) }) as any })
 
+  function capturingStderr(run: () => void): string[] {
+    const logged: string[] = []
+    const write = process.stderr.write
+    process.stderr.write = ((line: string) => { logged.push(line); return true }) as typeof process.stderr.write
+    try { run() } finally { process.stderr.write = write }
+    return logged
+  }
+
   function memoryStore(saved: Partial<Record<RecordKind, unknown[]>>) {
     const writes: Partial<Record<RecordKind, readonly object[]>> = {}
     const loads: RecordKind[] = []
@@ -289,31 +297,51 @@ describe('RecordStore', () => {
     expect(daemon.indexOf('const refused = bootRefusal(')).toBeGreaterThan(daemon.indexOf('export async function boot()'))
   })
 
-  test('a save before its records were loaded writes nothing and says why', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'record-store-'))
-    const logged: string[] = []
-    const write = process.stderr.write
-    process.stderr.write = ((line: string) => { logged.push(line); return true }) as typeof process.stderr.write
-    try {
-      const saved = JSON.stringify([makeInfo({ sessionId: 'rs-kept', tmuxName: 'rs-kept' })])
-      writeFileSync(join(dir, 'sessions.json'), saved)
-      const store = fileRecordStore(dir)
+  test('a registry saves nothing until its records are loaded, and says why', () => {
+    const { store, writes } = memoryStore({ sessions: [makeInfo()], threads: [makeThread()] })
+    const logged = capturingStderr(() => {
       new SessionRegistry(store).persist()
       new ThreadRegistry(store).persist()
-      expect(readFileSync(join(dir, 'sessions.json'), 'utf8')).toBe(saved)
-      expect(existsSync(join(dir, 'threads.json'))).toBe(false)
-      expect(logged).toEqual([
-        `hydra: not saving sessions to ${join(dir, 'sessions.json')}: they were never loaded, so this save would overwrite them\n`,
-        `hydra: not saving threads to ${join(dir, 'threads.json')}: they were never loaded, so this save would overwrite them\n`,
-      ])
-      await store.load('threads')
-      new ThreadRegistry(store).persist()
-      expect(readFileSync(join(dir, 'threads.json'), 'utf8')).toBe('[]\n')
-      expect(readFileSync(join(dir, 'sessions.json'), 'utf8')).toBe(saved)
-    } finally {
-      process.stderr.write = write
-      rmSync(dir, { recursive: true, force: true })
-    }
+    })
+    expect(writes).toEqual({})
+    expect(logged).toEqual([
+      'hydra: not saving sessions: they are not loaded yet, so this save would overwrite them\n',
+      'hydra: not saving threads: they are not loaded yet, so this save would overwrite them\n',
+    ])
+  })
+
+  test('a save while the load is still in flight writes nothing; once loaded, saves carry the loaded records', async () => {
+    unansweredTmux()
+    try {
+      let release!: () => void
+      const gate = new Promise<void>(r => { release = r })
+      const { store, writes } = memoryStore({ sessions: [makeInfo({ sessionId: 'rs-held', tmuxName: 'rs-held', threadId: 'rs-th-held' })], threads: [makeThread({ threadId: 'rs-th-held' })] })
+      const load = store.load
+      store.load = async kind => { await gate; return load(kind) }
+      const reg = new SessionRegistry(store)
+      const threads = new ThreadRegistry(store)
+      const loading = Promise.all([reg.load(), threads.boot(reg)])
+      capturingStderr(() => { reg.persist(); threads.persist() })
+      expect(writes).toEqual({})
+      release()
+      await loading
+      reg.persist()
+      threads.persist()
+      expect((writes.sessions as SessionInfo[]).map(r => r.sessionId)).toEqual(['rs-held'])
+      expect((writes.threads as ThreadMetadata[]).map(t => t.threadId)).toEqual(['rs-th-held'])
+    } finally { _setTmuxForTesting() }
+  })
+
+  test('a load that fails still lets later saves write, as before', async () => {
+    const { store, writes } = memoryStore({})
+    store.load = async () => { throw new Error('unreadable') }
+    const reg = new SessionRegistry(store)
+    const threads = new ThreadRegistry(store)
+    await reg.load()
+    await threads.boot(reg)
+    reg.persist()
+    threads.persist()
+    expect(writes).toEqual({ sessions: [], threads: [] })
   })
 
   test('the file store: nothing saved loads as undefined, a save loads back, and an unreadable file throws', async () => {
