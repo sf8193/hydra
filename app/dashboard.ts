@@ -102,9 +102,8 @@ function liveSessions(include: (s: SessionInfo) => boolean = () => true, first?:
 /** A session's Home status as list_sessions and `hydra list --json` say it: what the board's probe reads, except that a session with no bridge is Disconnected without a probe of its screen (the status says so first, whatever the screen shows). */
 export const listedStatus = async (s: SessionInfo): Promise<HomeStatus> => transport.has(s.sessionId) ? (await sessionStatus(s)).status : 'disconnected'
 
-/** Rows for the first `limit` of `live`, each with its status read by `probe`; the rest are counted, not read. */
-async function rowsOf(live: SessionInfo[], limit: number, probe: Probe = sessionStatus): Promise<{ rows: SessionRow[]; more: number }> {
-  const now = Date.now()
+/** Rows for the first `limit` of `live`, each with its status read by `probe`; the rest are counted, not read. `now` is the clock every row's ages are drawn against (a test fixes it). */
+async function rowsOf(live: SessionInfo[], limit: number, probe: Probe = sessionStatus, now: number = Date.now()): Promise<{ rows: SessionRow[]; more: number }> {
   const shown = live.slice(0, limit)
   const statuses = await Promise.all(shown.map(probe))
   const turns = shown.map((s, i) => effectiveTurnOf(s, statuses[i]!.status, now))
