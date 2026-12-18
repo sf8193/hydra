@@ -18,7 +18,7 @@ import { maybeNudgeMissingAdvance } from './advance-nudge.js'
 import { clearPendingReply, settlePendingOnReact, notePendingFromQueue } from './reply-guard.js'
 import { refreshSessionVisual } from '../sessions/anchor-state.js'
 import { handleCLIRequest } from './cli-handler.js'
-import { watchPr, getWatchesBySession } from '../connectors/github/pr-watch.js'
+import { autoWatch } from '../connectors/github/pr-watch.js'
 import { sessionFlapAction, shouldHoldIncumbentMain } from './main-guard.js'
 import { buildAutopsy, logCorrelation, tailSpawnLog, buildCrashNotice, getVitalsSample } from '../sessions/observability.js'
 import { clearInterceptsForSession } from './pane-probe.js'
@@ -42,12 +42,6 @@ const BRIDGE_LIFE_READ_DELAY_MS = BRIDGE_SHUTDOWN_GRACE_MS + 1_000
 const BRIDGE_LIFE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 
 // ---------------------------------------------------------------------------
-// Auto-watch: scan session replies for GitHub PR URLs
-// ---------------------------------------------------------------------------
-
-const PR_URL_RE = /https?:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/g
-
-// ---------------------------------------------------------------------------
 // request_tools floor — the daemon's own guard against a client that won't stop
 // ---------------------------------------------------------------------------
 
@@ -58,30 +52,6 @@ const PR_URL_RE = /https?:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/g
 // This is a floor on a pathological rate, not a debounce on a normal one — no
 // legitimate caller comes back inside a second.
 const TOOLS_PUSH_FLOOR_MS = 1_000
-
-function autoWatchPrUrls(sessionId: string, text: string): void {
-  if (!text) return
-  const info = registry.get(sessionId)
-  if (!info) return
-
-  const urls = text.match(PR_URL_RE)
-  if (!urls) return
-
-  const existingWatches = new Set(getWatchesBySession(sessionId).map(w => w.prUrl))
-
-  for (const url of new Set(urls)) {
-    if (existingWatches.has(url)) continue
-
-    watchPr(url, sessionId, info.threadId).then(msg => {
-      process.stderr.write(`daemon: auto-watch: ${msg}\n`)
-      if (!msg.startsWith('already watching')) {
-        void safeSend(info.threadId, `_Auto-watching_ ${url}`)
-      }
-    }).catch(err => {
-      process.stderr.write(`daemon: auto-watch failed for ${url}: ${err instanceof Error ? err.message : err}\n`)
-    })
-  }
-}
 
 // ---------------------------------------------------------------------------
 // Bridge flap circuit breaker — kill sessions that reconnect too rapidly, unless another
@@ -397,7 +367,7 @@ function handleBridgeMessage(conn: BridgeConn, raw: string): void {
             clearPendingReply(conn.sessionId, args.chat_id as string)
 
             if (replyInfo && !replyInfo.ephemeral) {
-              autoWatchPrUrls(conn.sessionId, replyText)
+              autoWatch(conn.sessionId, replyText)
             }
 
             await dispatchSessionReply(conn.sessionId, replyText, args.chat_id as string, result.sentIds ?? [])

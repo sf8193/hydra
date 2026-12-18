@@ -23,7 +23,8 @@ import { endedSessions, endedWithinDays } from '../sessions/ended-sessions.js'
 import { formatContextPercent, type DeliveryResult } from '../engines/engine-adapter.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import { dispatchAdvance, finishPrivateProtocolChildLaunch, isProtocolParticipant, markPrivateProtocolChildLaunching, protocolChildRequiresPrivate, protocolSpawnRequiresPrivate, registerProtocolChild, registerProtocolChildResult } from '../sessions/protocol-registry.js'
-import { watchPr, unwatchPr, reportGithubPost, listWatches, getWatchesBySession, formatWatchEntry, detectPrUrl, fetchPrTitle, parsePrUrl, WATCH_ERRORS } from '../connectors/github/pr-watch.js'
+import { watchPr, unwatchPr, reportGithubPost, listWatches, getWatchesBySession, formatWatchEntry, fetchPrTitle, parsePrUrl } from '../connectors/github/pr-watch.js'
+import { resolvePrUrl } from '../connectors/github/detect-pr.js'
 import { adoptWorktree } from './session-worktrees.js'
 import { fileArgTools, snapshotConfinedFiles } from '../engines/write-confinement.js'
 import { attachmentTarget } from './attachment-target.js'
@@ -723,16 +724,11 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
       }
 
       case 'watch_pr': {
-        let prUrl = call.args.pr_url
         const sessionId = callerSessionId ?? 'main'
         const info = registry.get(sessionId)
-        if (!prUrl) {
-          const cwd = info?.sessionMetadata?.cwd
-          if (!cwd) throw new Error(WATCH_ERRORS.NO_CWD)
-          const detected = await detectPrUrl(cwd)
-          if (!detected.ok) throw new Error(detected.reason)
-          prUrl = detected.url
-        }
+        const found = await resolvePrUrl(call.args.pr_url, info?.sessionMetadata?.cwd)
+        if (!found.ok) throw new Error(found.reason)
+        const prUrl = found.url
         const threadId = call.args.chat_id ?? info?.threadId ?? ''
         if (!threadId) throw new Error('could not determine thread — pass chat_id')
         return { content: [{ type: 'text', text: await watchPr(prUrl, sessionId, threadId, { notifyGreen: call.args.notify_green === true }) }] }

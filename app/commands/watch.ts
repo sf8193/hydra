@@ -1,6 +1,7 @@
 import { gateway } from '../../infra/config.js'
 import { registry } from '../../sessions/registry.js'
-import { watchPr, unwatchPr, listWatches, formatWatchEntry, detectPrUrl, WATCH_ERRORS, type WatchOpts } from '../../connectors/github/pr-watch.js'
+import { watchPr, unwatchPr, listWatches, formatWatchEntry, type WatchOpts } from '../../connectors/github/pr-watch.js'
+import { resolvePrUrl, WATCH_ERRORS } from '../../connectors/github/detect-pr.js'
 import { reportError, safeSend } from '../../infra/util.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
 
@@ -24,24 +25,16 @@ export async function handleWatchIntercept(msg: InboundMessage, url?: string, op
   const threadId = info?.threadId ?? resolvedThreadId
 
   // Auto-detect PR from session's cwd if no URL provided
-  let resolvedUrl = url
-  if (!resolvedUrl) {
-    if (!sessionId) {
-      await reportError(msg.channelId, msg.id, 'watch', WATCH_ERRORS.NO_SESSION)
-      return
-    }
-    const cwd = info?.sessionMetadata?.cwd
-    if (!cwd) {
-      await reportError(msg.channelId, msg.id, 'watch', WATCH_ERRORS.NO_CWD)
-      return
-    }
-    const detected = await detectPrUrl(cwd)
-    if (!detected.ok) {
-      await reportError(msg.channelId, msg.id, 'watch', detected.reason)
-      return
-    }
-    resolvedUrl = detected.url
+  if (!url && !sessionId) {
+    await reportError(msg.channelId, msg.id, 'watch', WATCH_ERRORS.NO_SESSION)
+    return
   }
+  const found = await resolvePrUrl(url, info?.sessionMetadata?.cwd)
+  if (!found.ok) {
+    await reportError(msg.channelId, msg.id, 'watch', found.reason)
+    return
+  }
+  const resolvedUrl = found.url
 
   try {
     const result = await watchPr(resolvedUrl, targetSessionId, threadId, opts)

@@ -62,6 +62,9 @@ export type WatchEntry = {
   greenAnnouncedSha?: string
   // Last seen merge-conflict state (GitHub mergeable === false). Alert only on the flip to true.
   lastConflict?: boolean
+  // Started by a link in a reply (autoWatch), not asked for: the first session to name a PR is not always the one
+  // working on it, so an explicit watch from another target takes this watch over (rewatch).
+  auto?: true
 }
 
 // GitHub computes `mergeable` lazily: null right after a push, so keep the last value then.
@@ -236,14 +239,21 @@ function persist(): void {
 async function pinWatch(entry: WatchEntry): Promise<void> {
   if (!gateway?.pin) return
   try {
-    const [id] = await safeSend(entry.threadId, `[#${entry.prNumber}](${entry.prUrl})${entry.title ? ` ${entry.title}` : ''}`)
+    // The thread is read once. A watch that moves while its pin is posted (moveWatch) is pinned again in its new
+    // thread, and one that ended meanwhile (unwatched, merged) has nothing left to pin: either way this pin comes off.
+    const thread = entry.threadId
+    const [id] = await safeSend(thread, `[#${entry.prNumber}](${entry.prUrl})${entry.title ? ` ${entry.title}` : ''}`)
     if (!id) {
       process.stderr.write(`daemon: pr-watch: pin failed for ${entry.prUrl}: post did not land\n`)
       return
     }
-    await gateway.pin(entry.threadId, id)
+    await gateway.pin(thread, id)
+    if (entry.threadId !== thread || watches.get(entry.prUrl) !== entry) {
+      gateway.unpin?.(thread, id).catch(err => process.stderr.write(`daemon: pr-watch: unpin failed for ${entry.prUrl}: ${err}\n`))
+      return
+    }
     entry.pinMessageId = id
-    if (watches.get(entry.prUrl) === entry) persist()
+    persist()
   } catch (err) {
     process.stderr.write(`daemon: pr-watch: pin failed for ${entry.prUrl}: ${err}\n`)
   }
@@ -489,8 +499,8 @@ async function pollPr(entry: WatchEntry): Promise<void> {
   let prData: GhPullRequest | null = null
   try {
     prData = await fetchPr(entry)
-    if (prData?.merged || prData?.state === 'closed') {
-      const reason = prData.merged ? 'merged' : 'closed'
+    const reason = endedAs(prData)
+    if (reason) {
       process.stderr.write(`daemon: pr-watch: #${entry.prNumber} ${reason}, auto-unwatching\n`)
       watches.delete(entry.prUrl)
       persist()
@@ -672,75 +682,44 @@ async function pollAll(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// PR detection — auto-detect PR URL from a working directory
-// ---------------------------------------------------------------------------
-
-export const WATCH_ERRORS = {
-  NO_SESSION: 'bare `watch` only works in a session thread — provide a PR URL',
-  NO_CWD: 'no URL provided and could not determine session cwd — provide a PR URL',
-  NO_PR: 'no open PR found on current branch — provide a PR URL',
-  PR_CLOSED: (url: string, state: string) => `PR ${url} is ${state} — provide a URL for the current PR`,
-  INVALID_URL: (url: string) => `detected URL from current branch but it doesn't look like a GitHub PR: ${url}`,
-} as const
-
-export type DetectResult =
-  | { ok: true; url: string }
-  | { ok: false; reason: string }
-
-export async function detectPrUrl(cwd: string): Promise<DetectResult> {
-  process.stderr.write(`daemon: pr-watch: detecting PR from cwd=${cwd}\n`)
-  try {
-    const proc = Bun.spawn(['gh', 'pr', 'view', '--json', 'url,state', '-q', '[.url, .state] | join("\\t")'], {
-      cwd,
-      stdout: 'pipe',
-      stderr: 'pipe',
-    })
-    const result = await Promise.race([
-      (async () => {
-        const stdout = await new Response(proc.stdout).text()
-        const exitCode = await proc.exited
-        return { stdout, exitCode }
-      })(),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => { proc.kill(); reject(new Error('timeout')) }, 15_000)
-      ),
-    ])
-    if (result.exitCode !== 0) return { ok: false, reason: WATCH_ERRORS.NO_PR }
-
-    const [url, state] = result.stdout.trim().split('\t')
-    if (!url || !url.startsWith('https://')) return { ok: false, reason: WATCH_ERRORS.NO_PR }
-
-    if (!parsePrUrl(url)) return { ok: false, reason: WATCH_ERRORS.INVALID_URL(url) }
-
-    if (state && state.toLowerCase() !== 'open') {
-      return { ok: false, reason: WATCH_ERRORS.PR_CLOSED(url, state) }
-    }
-
-    return { ok: true, url }
-  } catch {
-    return { ok: false, reason: WATCH_ERRORS.NO_PR }
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
 export type WatchOpts = { notifyGreen?: boolean }
 
 export async function watchPr(prUrl: string, sessionId: string, threadId: string, opts: WatchOpts = {}): Promise<string> {
-  const existing = watches.get(prUrl)
-  if (existing) {
-    // Opting in to green notices upgrades the existing watch in place (its owner
-    // and thread are kept). Plain re-watches stay a no-op; nothing downgrades.
-    if (opts.notifyGreen && !existing.notifyGreen) {
-      existing.notifyGreen = true
-      persist()
-      process.stderr.write(`daemon: pr-watch: ${prUrl} upgraded to notify-green\n`)
-      return `already watching ${prUrl} (→ ${targetName(existing)}) — will now post when CI goes green`
-    }
-    return `already watching ${prUrl} (→ ${targetName(existing)})`
+  return (await startWatch(prUrl, sessionId, threadId, opts)).text
+}
+
+const PR_URL_RE = /https?:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/g
+
+/**
+ * A reply that links a PR watches it for the replying session, announced in its thread once: when the watch starts.
+ * A PR already watched (by anyone) or already ended posts nothing, so a board that links the same PRs every hour is quiet.
+ */
+export function autoWatch(sessionId: string, text: string): void {
+  const info = registry.get(sessionId)
+  const urls = text?.match(PR_URL_RE)
+  if (!info || !urls) return
+  for (const url of new Set(urls)) {
+    startWatch(url, sessionId, info.threadId, { auto: true }).then(({ started, text }) => {
+      process.stderr.write(`daemon: auto-watch: ${text}\n`)
+      if (started) void safeSend(info.threadId, `_Auto-watching_ ${url}`)
+    }).catch(err => {
+      process.stderr.write(`daemon: auto-watch failed for ${url}: ${err instanceof Error ? err.message : err}\n`)
+    })
   }
+}
+
+/** Why a PR has nothing left to watch, or undefined while it is open. */
+function endedAs(pr: GhPullRequest | null): 'merged' | 'closed' | undefined {
+  return pr?.merged ? 'merged' : pr?.state === 'closed' ? 'closed' : undefined
+}
+
+async function startWatch(prUrl: string, sessionId: string, threadId: string, opts: WatchOpts & { auto?: true }): Promise<{ started: boolean; text: string }> {
+  const watched = (e: WatchEntry) => ({ started: false, text: opts.auto ? `already watching ${prUrl} (→ ${targetName(e)})` : rewatch(e, { sessionId, threadId }, opts) })
+  const existing = watches.get(prUrl)
+  if (existing) return watched(existing)
 
   const parsed = parsePrUrl(prUrl)
   if (!parsed) {
@@ -762,16 +741,20 @@ export async function watchPr(prUrl: string, sessionId: string, threadId: string
     lastCheckStatus: 'unknown',
     createdAt: Date.now(),
     ...(opts.notifyGreen ? { notifyGreen: true } : {}),
+    ...(opts.auto ? { auto: true as const } : {}),
   }
 
   // Seed watermarks with max IDs so we only report NEW comments/status
   try {
-    const [reviewComments, issueComments, reviews, checkResult, prData] = await Promise.all([
+    // Nothing more will happen on an ended PR: a watch would pin it, announce it, and end at its first poll.
+    const prData = await fetchPr(parsed)
+    const ended = endedAs(prData)
+    if (ended) return { started: false, text: `not watching ${prUrl} — it is ${ended}` }
+    const [reviewComments, issueComments, reviews, checkResult] = await Promise.all([
       ghApi<GhReviewComment[]>(`${prPath(parsed)}/comments?per_page=1&sort=created&direction=desc`),
       ghApi<GhIssueComment[]>(`repos/${parsed.owner}/${parsed.repo}/issues/${parsed.prNumber}/comments?per_page=1&sort=created_at&direction=desc`),
       ghApi<GhReview[]>(`${prPath(parsed)}/reviews?per_page=100`),
-      fetchCheckStatus(entry),
-      fetchPr(parsed),
+      fetchCheckStatus(entry, prData),
     ])
     entry.lastReviewCommentId = maxId(reviewComments)
     entry.lastIssueCommentId = maxId(issueComments)
@@ -785,11 +768,43 @@ export async function watchPr(prUrl: string, sessionId: string, threadId: string
     process.stderr.write(`daemon: pr-watch: failed to seed watermarks for ${prUrl}: ${err}\n`)
   }
 
+  // Another call for this PR may have started its watch while this one read GitHub: that one stands.
+  const raced = watches.get(prUrl)
+  if (raced) return watched(raced)
+
   watches.set(prUrl, entry)
   persist()
   void pinWatch(entry)
   process.stderr.write(`daemon: pr-watch: watching ${prUrl} → ${spelledBare(entry.to)}, thread ${threadId}${entry.notifyGreen ? ' (notify-green)' : ''}\n`)
-  return `watching ${prUrl} — will poll every ${POLL_INTERVAL_MS / 60000} minutes${entry.notifyGreen ? ' and post when CI goes green' : ''}`
+  return { started: true, text: `watching ${prUrl} — will poll every ${POLL_INTERVAL_MS / 60000} minutes${entry.notifyGreen ? ' and post when CI goes green' : ''}` }
+}
+
+/**
+ * An explicit watch of a PR already watched. A watch a link started belongs to whoever asks for it: it moves to the
+ * caller (pin, updates, CI lines) and is no longer a guess. Opting in to green notices upgrades it in place; nothing
+ * downgrades. Any other re-watch changes nothing.
+ */
+function rewatch(entry: WatchEntry, who: Watcher, opts: WatchOpts): string {
+  const from = targetName(entry)
+  const moves = !!entry.auto && entry.to !== targetOf(who.sessionId, who.threadId).to
+  const greens = !!opts.notifyGreen && !entry.notifyGreen
+  if (!entry.auto && !greens) return `already watching ${entry.prUrl} (→ ${from})`
+  delete entry.auto
+  if (moves) moveWatch(entry, who)
+  if (greens) entry.notifyGreen = true
+  persist()
+  process.stderr.write(`daemon: pr-watch: ${entry.prUrl} claimed by ${spelledBare(entry.to)}${moves ? ` from ${from}` : ''}${greens ? ', notify-green' : ''}\n`)
+  const green = greens ? ' — will now post when CI goes green' : ''
+  return moves ? `watching ${entry.prUrl} — moved here from ${from}${green}` : `already watching ${entry.prUrl} (→ ${from})${green}`
+}
+
+/** A watch delivers to `who` from now on, its read position kept (a poll in flight holds this object); the pin moves. */
+function moveWatch(entry: WatchEntry, who: Watcher): void {
+  unpinWatch(entry)
+  delete entry.revive
+  Object.assign(entry, targetOf(who.sessionId, who.threadId), { threadId: who.threadId, pinMessageId: undefined })
+  toldUnreadable.delete(entry)
+  void pinWatch(entry)
 }
 
 export function unwatchPr(prUrl: string, callerSessionId?: string): string {
@@ -848,13 +863,8 @@ export function unwatchThread(threadId: string): number {
 export function retargetWatches(from: Watcher, to: Watcher): number {
   carryOwnPosts(targetOf(from.sessionId, from.threadId).to, targetOf(to.sessionId, to.threadId).to)
   let moved = 0
-  // In place: a poll in flight holds this object, and its read position must stay the one it restores.
   for (const entry of [...watches.values()].filter(e => watchedBy(e, from))) {
-    unpinWatch(entry)
-    delete entry.revive
-    Object.assign(entry, targetOf(to.sessionId, to.threadId), { threadId: to.threadId, pinMessageId: undefined })
-    toldUnreadable.delete(entry)
-    void pinWatch(entry)
+    moveWatch(entry, to)
     moved++
   }
   if (moved > 0) persist()

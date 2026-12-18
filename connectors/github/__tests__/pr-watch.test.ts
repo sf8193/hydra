@@ -1,6 +1,7 @@
 import { describe, test, expect, afterEach, beforeEach } from 'bun:test'
 import { gateway } from '../../../infra/config.js'
-import { parsePrUrl, maxId, WATCH_ERRORS, watchPr, unwatchPr, listWatches, parsePersistedWatches, applyCheckResult, formatWatchEntry, selectNewReviews, _setWatchForTesting, type WatchEntry, type CheckResult } from '../pr-watch.js'
+import { parsePrUrl, maxId, watchPr, unwatchPr, listWatches, parsePersistedWatches, applyCheckResult, formatWatchEntry, selectNewReviews, _setWatchForTesting, type WatchEntry, type CheckResult } from '../pr-watch.js'
+import { WATCH_ERRORS } from '../detect-pr.js'
 import { parseWatchCommand } from '../../../app/commands/watch.js'
 import { UNIVERSAL_TOOLS } from '../../../shared/tool-definitions.js'
 import { registry } from '../../../sessions/registry.js'
