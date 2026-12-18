@@ -114,13 +114,14 @@ test('derive: zero terms are left out except on you; empty me and others groups 
 })
 
 // Guards: the compact row (a list of sessions) carrying more than the headline and On you.
-test('compact: the headline and the On you items, without links or lead; none when nothing is on you', () => {
-  const full = { ...O, lead: 'L', items: O.items.map(i => ({ ...i, links: ['https://a.b/c'] })) }
+test('compact: the headline, the On you items and the items that have a builder, links inline, no lead; none when nothing else is drawn', () => {
+  const full = { ...O, lead: 'L', items: [...O.items.map(i => ({ ...i, links: ['https://a.b/c'] })), { key: 'b1', move: 'x', seen: 5, holder: 'me' as const, builder: 'frog' }] }
   const c = boardOverview(full, true, 0)
-  expect(c).toMatchObject({ headline: '2 on you · 1 on me · 2 on others', compact: true })
+  expect(c).toMatchObject({ headline: '2 on you · 2 on me · 2 on others', compact: true })
   expect(c.lead).toBeUndefined()
-  expect(c.groups.map(g => g.kind)).toEqual(['you'])
-  expect(c.groups[0]!.items).toEqual([{ key: 'y1', move: 'x', seen: 5, holder: 'you' }, { key: 'y2', move: 'x', seen: 5, holder: 'you' }])
+  expect(c.groups.map(g => g.kind)).toEqual(['you', 'me'])
+  expect(c.groups[0]!.items.map(i => [i.key, i.links])).toEqual([['y1', [{ url: 'https://a.b/c', label: 'a.b' }]], ['y2', [{ url: 'https://a.b/c', label: 'a.b' }]]])
+  expect(c.groups[1]!.items.map(i => i.key)).toEqual(['b1'])
   expect(boardOverview(ovOf([{ key: 'm', move: 'x', seen: 5, holder: 'me' }]), true, 0).groups).toEqual([])
 })
 
@@ -342,4 +343,16 @@ test('a row says how many of its On you items are listed above, and keeps the on
   expect(some.above).toBe(2)
   expect(boardOverview(o, true, 0, () => true).groups[0]).toMatchObject({ items: [], above: 3 })
   expect(boardOverview(ovOf([]), false, 0, () => true).groups[0]).toMatchObject({ empty: 'nothing on you' })
+})
+
+// Guards: a short name or a builder not reaching the stored item, a long name cut to half a name, or refused without the session being told.
+test('an item keeps its short name and its builder; a name past 28 characters refuses the overview, and the reply says why', () => {
+  const ok = set(parseProgress({ ...base, overview: { items: [item('C-1', 'you', { name: 'Refund approval', builder: ' frog ' })] } } as any, 5))
+  expect(ok.progress.overview!.items[0]).toMatchObject({ key: 'C-1', name: 'Refund approval', builder: 'frog' })
+  expect(ok.note).toBeUndefined()
+  const exact = 'x'.repeat(28)
+  expect(set(parseProgress({ ...base, overview: { items: [item('C-1', 'you', { name: exact })] } } as any, 5)).progress.overview!.items[0]!.name).toBe(exact)
+  const long = set(parseProgress({ ...base, overview: { items: [item('C-1', 'you', { name: 'x'.repeat(29) })] } } as any, 5, prog(STORED)))
+  expect(long.progress.overview).toEqual(STORED)   // refused: the last one is kept
+  expect(long.note).toBe('overview dropped: item C-1 has a name of more than 28 characters: a name is 2 to 4 words')
 })

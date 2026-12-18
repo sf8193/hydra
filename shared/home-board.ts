@@ -3,6 +3,8 @@
  * Block Kit (gateways/slack-home.ts), Discord as embeds (gateways/discord-home.ts); each escapes the text for its own markup.
  */
 
+import { cutAtWord } from './text.js'
+
 /**
  * What a session's status button says: connected or not, working, stuck on a dialog (one per blocking kind), waiting on the operator
  * (its Progress names a need they have not answered), or idle at its prompt with nothing asked.
@@ -35,7 +37,7 @@ export type HomeBoard = {
 }
 
 /** One thing waiting on the operator: a `needs_you` line or an overview item held by "you", with the session it is in (absent on that session's own board, where every line is its). */
-export type BoardNeed = { session?: { name: string; url: string }; text: string; /** The item's key, when it is one. */ key?: string; url?: string; /** When it began waiting, ms. */ since: number; /** How long it has waited, when that is long (waitMark). */ wait?: string }
+export type BoardNeed = { session?: { name: string; url: string }; text: string; /** The item's key, when it is one. */ key?: string; url?: string; /** The item's short name and the builder working on it, when it has them. */ name?: string; chip?: BoardChip; /** When it began waiting, ms. */ since: number; /** How long it has waited, when that is long (waitMark). */ wait?: string }
 export type BoardOnYou = { needs: BoardNeed[]; /** Past the lines kept: counted, not listed. */ more: number; /** Waiting longer than OLD_NEED_MS on an all-sessions board: counted, not listed; each is still in its session's row. */ older: number }
 /** How long a need waits before the all-sessions board folds it into "+N older". */
 export const OLD_NEED_MS = 24 * 60 * 60 * 1000
@@ -59,15 +61,18 @@ export type OnYouFits = (needs: BoardNeed[], more: number, older: number) => boo
  */
 export const linesAreNeeds = (p: { at: number; overview?: ProgressOverview }): boolean => !p.overview || p.at > p.overview.at
 
-type OnYouRow = { sessionId: string; name: string; url: string; openLines: boolean; progress?: { needsYou: string[]; at: number; needsSeen?: Record<string, number>; overview?: ProgressOverview } }
+type OnYouRow = { sessionId: string; name: string; url: string; openLines: boolean; /** The sessions folded into this row's overview, which its items' `builder` names. */ kids?: readonly BoardKid[]; /** Set (ms: its last activity) for a folded session whose status is Needs you with no line to say it: the top On you gives it one, so it counts there as in the headline. */ silentSince?: number; progress?: { needsYou: string[]; at: number; needsSeen?: Record<string, number>; overview?: ProgressOverview } }
 
 /** What one session puts on the operator: its overview's items held by "you", then its `needs_you` lines when they count (linesAreNeeds) and are open. */
-function needsOf(r: OnYouRow): Omit<BoardNeed, 'session'>[] {
+export function needsOf(r: OnYouRow): Omit<BoardNeed, 'session'>[] {
   const p = r.progress
-  if (!p) return []
-  const items = (p.overview?.items ?? []).filter(i => i.holder === 'you').map(i => ({ text: i.move, key: i.key, ...(i.url ? { url: i.url } : {}), since: i.since ?? i.seen }))
+  if (!p) return r.silentSince !== undefined ? [{ text: 'needs you', since: r.silentSince }] : []
+  const items = (p.overview?.items ?? []).filter(i => i.holder === 'you').map(i => {
+    const kid = i.builder ? r.kids?.find(k => k.name.toLowerCase() === i.builder!.toLowerCase()) : undefined
+    return { text: i.move, key: i.key, ...(i.url ? { url: i.url } : {}), ...(i.name ? { name: i.name } : {}), ...(i.builder ? { chip: chipOf(i.builder, kid) } : {}), since: i.since ?? i.seen }
+  })
   const lines = linesAreNeeds(p) && r.openLines ? p.needsYou.map(text => ({ text, since: p.needsSeen?.[text.toLowerCase()] ?? p.at })) : []
-  return [...items, ...lines]
+  return [...items, ...lines, ...(r.silentSince !== undefined && !items.length && !lines.length ? [{ text: 'needs you', since: r.silentSince }] : [])]
 }
 
 /**
@@ -133,19 +138,33 @@ export type BoardSession = {
   links: BoardLink[]
 }
 
+/** The longest short name an item may carry. */
+export const ITEM_NAME_MAX = 28
+
 /** Who an item waits on: the operator, the session itself, or someone else by name. */
 export type OverviewHolder = 'you' | 'me' | { external: string }
 /** One thing the session is carrying: `key` names it (a case, a ticket), `url` is where it lives, `move` the next step in plain words, `since` (epoch ms) when it began waiting, `links` the threads and pages around it. */
-export type OverviewItem = { key: string; url?: string; move: string; holder: OverviewHolder; since?: number; /** When hydra first saw this key with this holder, ms: an item with no `since` is as old as this, however often the session sends it again. */ seen: number; links?: string[] }
+export type OverviewItem = { key: string; url?: string; /** A short name for it (2–4 words, at most ITEM_NAME_MAX characters), drawn after the key. */ name?: string; /** The session working on it, by name: drawn as a chip linking to its thread. */ builder?: string; move: string; holder: OverviewHolder; since?: number; /** When hydra first saw this key with this holder, ms: an item with no `since` is as old as this, however often the session sends it again. */ seen: number; links?: string[] }
 /**
  * What a session says about the work it carries: an optional lead line and its items, nothing else. The groups, their order and the
  * counts are not the session's to say; hydra derives them (overviewGroups). Parsed by app/progress.ts, stored on the session's progress.
  */
 export type ProgressOverview = { lead?: string; items: OverviewItem[]; /** When the session last sent this overview, ms: kept by a reply that leaves it out. */ at: number }
 
-/** An item as the board draws it: its `wait` is its waitMark, when long. */
-export type BoardItem = OverviewItem & { wait?: string }
+/** A session folded into an overview-sending session's row (rollUp): drawn as the chip of the item that names it, or in the line of the builders no item names. `lines`: the `needs_you` lines it holds open. */
+export type BoardKid = { sessionId: string; name: string; emoji: string; url: string; lines: string[]; /** Its status is Needs you, whether or not it holds lines. */ asks: boolean; /** Its status when that is trouble (anything but Working, Idle or Needs you: a dialog, a login, gone), in the words of its row. */ trouble?: string }
+/** A builder as an item draws it. `url` and `emoji` are absent for a name no live session answers to. `needs`: it holds a need open (the chip is marked); `lines`: the ones the top On you does not list, drawn under the chip. */
+export type BoardChip = { name: string; emoji?: string; url?: string; needs?: true; trouble?: string; lines?: string[] }
+/** The chip of `name`, the kid it names when there is one. */
+export const chipOf = (name: string, kid?: BoardKid): BoardChip => kid ? { name: kid.name, emoji: kid.emoji, url: kid.url, ...(kid.lines.length || kid.asks ? { needs: true as const } : {}), ...(kid.trouble ? { trouble: kid.trouble } : {}) } : { name }
+/** A link an item draws: `mark` is the CI state hydra knows of the PR it is (ciMark). */
+export type BoardItemLink = { url: string; label: string; mark?: string }
+/** An item as the board draws it: its `wait` is its waitMark, when long; its links carry their CI mark, with the builder's thread left to its chip. */
+export type BoardItem = Omit<OverviewItem, 'links' | 'builder'> & { wait?: string; links?: BoardItemLink[]; chip?: BoardChip }
 export type OverviewGroup = { kind: 'you' | 'me' | 'others'; title: string; items: BoardItem[]; /** Shown when there are no items. */ empty?: string; /** Items held back because the board's top On you already lists them: counted, not drawn again. */ above?: number }
+
+/** A group as the session sent it, before the board draws its items. */
+type PlainGroup = Omit<OverviewGroup, 'items'> & { items: OverviewItem[] }
 
 const GROUP_TITLES = { you: '🫵 On you', me: '🤖 On me', others: '🤼 On others' } as const
 
@@ -153,12 +172,12 @@ const GROUP_TITLES = { you: '🫵 On you', me: '🤖 On me', others: '🤼 On ot
  * The overview's groups, fixed and in this order: On you (always there, saying so when empty), On me, On others (each only when it has
  * items). Items keep the order sent. The headline counts them: "1 on you · 1 on me · 2 on others", a zero left out except on you.
  */
-export function overviewGroups(o: ProgressOverview): { headline: string; groups: OverviewGroup[] } {
+export function overviewGroups(o: ProgressOverview, asking = 0): { headline: string; groups: PlainGroup[] } {
   const kindOf = (i: OverviewItem): OverviewGroup['kind'] => i.holder === 'you' ? 'you' : i.holder === 'me' ? 'me' : 'others'
   const of = (kind: OverviewGroup['kind']) => o.items.filter(i => kindOf(i) === kind)
   const [you, me, others] = [of('you'), of('me'), of('others')]
-  const headline = [`${you.length} on you`, ...(me.length ? [`${me.length} on me`] : []), ...(others.length ? [`${others.length} on others`] : [])].join(' · ')
-  const groups: OverviewGroup[] = [
+  const headline = [`${you.length + asking} on you`, ...(me.length ? [`${me.length} on me`] : []), ...(others.length ? [`${others.length} on others`] : [])].join(' · ')
+  const groups: PlainGroup[] = [
     { kind: 'you', title: GROUP_TITLES.you, items: you, empty: 'nothing on you' },
     ...(me.length ? [{ kind: 'me' as const, title: GROUP_TITLES.me, items: me }] : []),
     ...(others.length ? [{ kind: 'others' as const, title: GROUP_TITLES.others, items: others }] : []),
@@ -172,35 +191,156 @@ export const youKeys = (o: ProgressOverview | undefined): string[] => o?.items.f
 /**
  * `groups` cut so `fits` them: items come off the end of the last groups, and `hidden` counts them for the "+N more" a gateway draws.
  * A group left without items goes with its title; one that had none to begin with (On you, "nothing on you") stays, as does one that says
- * how many of its items are listed above.
+ * how many of its items are listed above. An item `pinned` is never cut (one that carries a folded session's need, which has no row to
+ * fall back to): when only pinned items remain the groups come back as they are, over `fits` if need be.
  */
-export function cutGroups(groups: OverviewGroup[], fits: (groups: OverviewGroup[], hidden: number) => boolean): { groups: OverviewGroup[]; hidden: number } {
+export function cutGroups<G extends { kind: OverviewGroup['kind']; items: unknown[]; above?: number }>(groups: G[], fits: (groups: G[], hidden: number) => boolean, pinned: (item: G['items'][number]) => boolean = () => false): { groups: G[]; hidden: number } {
   const work = groups.map(g => ({ ...g, items: [...g.items] }))
   const wasEmpty = new Set(groups.filter(g => !g.items.length).map(g => g.kind))
   const kept = () => work.filter(g => g.items.length || g.above || wasEmpty.has(g.kind))
   let hidden = 0
   for (;;) {
     if (fits(kept(), hidden)) return { groups: kept(), hidden }
-    const last = work.findLast(g => g.items.length)
+    const last = work.findLast(g => g.items.some(i => !pinned(i)))
     if (!last) return { groups: kept(), hidden }
-    last.items.pop()
+    last.items.splice(last.items.findLastIndex(i => !pinned(i)), 1)
     hidden++
   }
 }
 
-/** An overview as the board draws it. `compact` (a row in a list of sessions): the headline and the On you items only. */
-export type BoardOverview = { headline: string; lead?: string; groups: OverviewGroup[]; compact: boolean }
+/** An overview as the board draws it. `compact` (a row in a list of sessions): the headline, the On you items and the items that have a builder. `others`: the folded sessions no drawn item names. */
+export type BoardOverview = { headline: string; lead?: string; groups: OverviewGroup[]; compact: boolean; others?: BoardChip[] }
+
+/** What a row's overview draws from the sessions folded into it: `kids` (rollUp), `shown` the `sessionId\nline` needs the top On you lists, `ci` the CI state of the PRs it knows by URL. */
+export type OverviewContext = { kids: readonly BoardKid[]; /** Other sessions on the board, which keep their own rows: a builder naming one is a chip to its thread too. */ known?: readonly BoardKid[]; shown: ReadonlySet<string>; ci: ReadonlyMap<string, string> }
+const NO_CONTEXT: OverviewContext = { kids: [], shown: new Set(), ci: new Map() }
+
+/** A URL as one key, so the same page spelled two ways is one link. */
+export const linkKey = (url: string): string => { try { return new URL(url).href } catch { return url } }
 
 /** The overview as a board row shows it, `now` being the board's time: in full on a session's own board, compact elsewhere. */
-export function boardOverview(o: ProgressOverview, compact: boolean, now: number, listed: (item: OverviewItem) => boolean = () => false): BoardOverview {
-  const { headline, groups: plain } = overviewGroups(o)
-  const groups = plain.map(g => ({ ...g, items: g.items.map((i): BoardItem => { const w = waitMark(i.since ?? i.seen, now); return w ? { ...i, wait: w } : i }) }))
+export function boardOverview(o: ProgressOverview, compact: boolean, now: number, listed: (item: OverviewItem) => boolean = () => false, ctx: OverviewContext = NO_CONTEXT): BoardOverview {
+  const asking = ctx.kids.filter(k => k.lines.length || k.asks).length
+  const { headline, groups: plain } = overviewGroups(o, asking)
+  const kids = new Map(ctx.kids.map(k => [k.name.toLowerCase(), k]))
+  const known = new Map((ctx.known ?? []).map(k => [k.name.toLowerCase(), k]))
+  const ci = new Map([...ctx.ci].map(([u, c]) => [linkKey(u), c]))
+  const placed = new Set<BoardKid>()
+  // The item as drawn: its wait, its links with their CI mark, the builder as a chip. A builder's thread is its chip, not also a link; a folded session's open lines are drawn under the first chip that names it.
+  const drawn = (i: OverviewItem): BoardItem => {
+    const { links, builder, ...rest } = i
+    const kid = builder ? kids.get(builder.toLowerCase()) : undefined
+    const live = kid ?? (builder ? known.get(builder.toLowerCase()) : undefined)
+    const chip = builder ? chipOf(builder, live) : undefined
+    if (!kid && chip) delete chip.trouble   // a session with a row of its own says its status there
+    if (kid && chip && !placed.has(kid)) {
+      placed.add(kid)
+      const lines = kid.lines.filter(t => !ctx.shown.has(`${kid.sessionId}\n${t}`))
+      if (lines.length) chip.lines = lines
+    }
+    const w = waitMark(i.since ?? i.seen, now)
+    const shownLinks = (links ?? []).filter(l => !(i.url && linkKey(l) === linkKey(i.url)) && !(live && linkKey(l) === linkKey(live.url))).map((url): BoardItemLink => ({ url, label: linkLabel(url), ...(ciMark(ci.get(linkKey(url)) ?? '') ? { mark: ciMark(ci.get(linkKey(url))!) } : {}) }))
+    return { ...rest, ...(w ? { wait: w } : {}), ...(shownLinks.length ? { links: shownLinks } : {}), ...(chip ? { chip } : {}) }
+  }
   // The top On you lists an item held by you: its row says how many, and keeps only the ones the top could not list.
-  const [you, ...rest] = groups
+  const [you, ...others] = plain
   const above = you!.items.filter(listed).length
-  const own: OverviewGroup = { ...you!, items: you!.items.filter(i => !listed(i)), ...(above ? { above, empty: undefined } : {}) }
-  if (!compact) return { headline, ...(o.lead ? { lead: o.lead } : {}), groups: [own, ...rest], compact }
-  return { headline, groups: you!.items.length ? [{ ...own, items: own.items.map(({ links: _l, ...i }) => i) }] : [], compact }
+  const own = { ...you!, items: you!.items.filter(i => !listed(i)), ...(above ? { above, empty: undefined } : {}) }
+  // A compact row (in a list of sessions) draws the On you items and the items that have a builder, so each builder is seen on the item it works.
+  // A you group with nothing in it is left out when a builder is asking: the headline counts it, and the builder's chip says so where it sits.
+  const visible = compact ? [...(you!.items.length ? [own] : []), ...others.map(g => ({ ...g, items: g.items.filter(i => i.builder) })).filter(g => g.items.length)] : [...(own.items.length || above || !asking ? [own] : []), ...others]
+  const groups = visible.map(g => ({ ...g, items: g.items.map(drawn) }))
+  // A folded session no drawn item names is in the line of the other builders: one that no item names at all, or a named one whose need is drawn nowhere else.
+  const named = new Set(o.items.flatMap(i => i.builder ? [i.builder.toLowerCase()] : []))
+  const rest = ctx.kids.filter(k => !placed.has(k)).flatMap((k): BoardChip[] => {
+    const lines = k.lines.filter(t => !ctx.shown.has(`${k.sessionId}\n${t}`))
+    return named.has(k.name.toLowerCase()) && !lines.length && !k.trouble ? [] : [{ ...chipOf(k.name, k), ...(lines.length ? { lines } : {}) }]
+  })
+  return { headline, ...(o.lead && !compact ? { lead: o.lead } : {}), groups, compact, ...(rest.length ? { others: troubleFirst(rest) } : {}) }
+}
+
+/** The chips of the other-builders line, the ones in trouble first (each keeping its order among its kind). */
+const troubleFirst = (chips: BoardChip[]): BoardChip[] => [...chips.filter(c => c.trouble), ...chips.filter(c => !c.trouble)]
+
+/**
+ * The sessions that fold into an overview-sending session's row: each row that does not `stay` (it keeps its own row) goes into the
+ * nearest ancestor among `rows` that is a `root`. A session with no such ancestor, or one that stays, is not in the map. Key: the
+ * folded session's id; value: the root's.
+ */
+export type RollRow = { sessionId: string; parentId?: string | null; root: boolean; stays: boolean }
+export function rollUp(rows: readonly RollRow[]): Map<string, string> {
+  const by = new Map(rows.map(r => [r.sessionId, r]))
+  const into = new Map<string, string>()
+  for (const r of rows) {
+    if (r.stays) continue
+    const seen = new Set([r.sessionId])
+    for (let p = r.parentId ? by.get(r.parentId) : undefined; p && !seen.has(p.sessionId); p = p.parentId ? by.get(p.parentId) : undefined) {
+      if (p.root) { into.set(r.sessionId, p.sessionId); break }
+      seen.add(p.sessionId)
+    }
+  }
+  return into
+}
+
+/** An item the cut never drops: it draws a folded session's need or trouble, and that session has no row to say it. */
+export const pinned = (i: BoardItem): boolean => !!(i.chip?.lines?.length || i.chip?.trouble)
+
+const LIMITS = [Infinity, 120, 80, 50, 30, 15] as const
+
+/** `ov` with the pinned items' words and the other builders' lines cut at a word to `limit` characters, and, with `bare`, the pinned items' links dropped. */
+function shortened(ov: BoardOverview, limit: number, bare = false): BoardOverview {
+  if (limit === Infinity && !bare) return ov
+  const cut = (c: BoardChip): BoardChip => c.lines ? { ...c, lines: c.lines.map(t => cutAtWord(t, limit)) } : c
+  return {
+    ...ov,
+    groups: ov.groups.map(g => ({ ...g, items: g.items.map(i => {
+      if (!pinned(i)) return i
+      const { links: _links, ...rest } = i
+      return { ...(bare ? rest : i), move: cutAtWord(i.move, limit), ...(i.chip ? { chip: cut(i.chip) } : {}) }
+    }) })),
+    ...(ov.others ? { others: ov.others.map(cut) } : {}),
+  }
+}
+
+/** The chips an overview draws, each session once, in trouble first. */
+const allChips = (ov: BoardOverview): BoardChip[] => troubleFirst([...new Map([...ov.groups.flatMap(g => g.items.flatMap(i => i.chip?.url ? [i.chip] : [])), ...(ov.others ?? [])].map(c => [c.name, c])).values()])
+
+/**
+ * The overview fitted by `fits` (which takes the overview as it would be drawn and how many items were cut), by a ladder that never
+ * gives up what a folded session says, only how much room it takes. Rungs, each tried only when the one before did not fit:
+ * unpinned items come off the end, counted in `hidden`, a chip whose item was cut moving to the line of the other builders; the pinned
+ * items' words are cut at a word, at 120 down to 15 characters; their links are dropped too; at last only the line of the builders is
+ * drawn, every session in it with its trouble and its ❗, its lines cut at a word, then without them. The last rung is returned even
+ * over `fits`: it is never nothing.
+ */
+export function fitOverview(ov: BoardOverview, fits: (o: BoardOverview, hidden: number) => boolean): { overview: BoardOverview; hidden: number } {
+  for (const bare of [false, true]) for (const limit of LIMITS) {
+    const o = shortened(ov, limit, bare)
+    const view = (groups: OverviewGroup[]): BoardOverview => {
+      const kept = new Set(groups.flatMap(g => g.items))
+      const drawn = new Set(groups.flatMap(g => g.items.flatMap(i => i.chip ? [i.chip.name] : [])))
+      const listed = new Set((o.others ?? []).map(c => c.name))
+      const cutChips = o.groups.flatMap(g => g.items).filter(i => !kept.has(i) && i.chip?.url && !drawn.has(i.chip.name) && !listed.has(i.chip.name)).map(i => i.chip!)
+      const others = troubleFirst([...(o.others ?? []), ...[...new Map(cutChips.map(c => [c.name, c])).values()]])
+      return { ...o, groups, ...(others.length ? { others } : {}) }
+    }
+    const cut = cutGroups(o.groups, (groups, hidden) => fits(view(groups), hidden), pinned)
+    if (fits(view(cut.groups), cut.hidden)) return { overview: view(cut.groups), hidden: cut.hidden }
+  }
+  const total = ov.groups.reduce((n, g) => n + g.items.length, 0)
+  let last: BoardOverview = ov
+  for (const limit of [...LIMITS, 0]) {
+    const chips = allChips(ov).map(c => limit === 0 ? { ...c, lines: undefined } : c.lines ? { ...c, lines: c.lines.map(t => cutAtWord(t, limit)) } : c)
+    last = { ...ov, groups: [], others: chips.map(c => c.lines ? c : (({ lines: _l, ...rest }) => rest)(c)) }
+    if (fits(last, total)) break
+  }
+  return { overview: last, hidden: total }
+}
+
+/** The watched PRs a row's CI line still lists once `groups` draw their items: one an item draws as a link is on that item, with its mark. */
+export const looseCi = (ci: BoardProgress['ci'], groups: readonly OverviewGroup[]): BoardProgress['ci'] => {
+  const held = new Set(groups.flatMap(g => g.items.flatMap(i => (i.links ?? []).map(l => linkKey(l.url)))))
+  return ci.filter(c => !held.has(linkKey(c.url)))
 }
 
 const THREAD_LINK = /^https:\/\/(?:(?:ptb\.|canary\.)?discord(?:app)?\.com\/channels\/|[\w-]+\.slack\.com\/archives\/)/

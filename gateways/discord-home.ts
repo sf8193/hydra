@@ -15,7 +15,7 @@ import {
   type MessageMentionOptions,
 } from 'discord.js'
 import type { HomeRequest } from './gateway.js'
-import { ciMark, cutGroups, linkLabel, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, fieldLines, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem } from '../shared/home-board.js'
+import { ciMark, fitOverview, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, fieldLines, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
 import { homeStatusName } from '../infra/home-status.js'
 
 export const HOME_COMMAND: ChatInputApplicationCommandData = {
@@ -45,30 +45,36 @@ const esc = (text: string): string => text.replace(/[\\*_~`|[\]<>]/g, '\\$&').re
 const oneLine = (text: string): string => esc(text.replace(/\s*\n\s*/g, ' '))
 const link = (url: string, text: string): string => url ? `[${esc(text)}](${url.replace(/\)/g, '%29')})` : esc(text)
 
-/** A link as the line shows it: masked under a short name, never bare (Discord would draw a thread as a wrapping channel chip). */
-const linkText = (url: string): string => `[${esc(linkLabel(url))}](<${url}>)`
+/** A link as the line shows it: masked under a short name, never bare (Discord would draw a thread as a wrapping channel chip). A PR carries its CI mark. */
+const linkText = (l: BoardItemLink): string => `[${esc(l.label)}](<${l.url}>)${l.mark ? ` ${l.mark}` : ''}`
 
-/** An item on one line, the move first and its links last: "- KEY · the move · ⚠ 2d · PR #12 · thread". */
-function itemLine(i: BoardItem, kind: OverviewGroup['kind'], compact: boolean): string {
+/** A builder as a chip: its emoji and name linking to its thread, a ❗ after it when it holds a need open. A name no live session answers to is plain text. */
+const chipText = (c: BoardChip): string => `${c.emoji ? `${c.emoji} ` : ''}${c.url ? `[${esc(c.name)}](<${c.url}>)` : esc(c.name)}${c.trouble ? ` (${esc(c.trouble)})` : ''}${c.needs ? ' ❗' : ''}`
+/** What a builder holds open for the operator, one line each under the item (or the line of other builders) that draws it. */
+const needLines = (c: BoardChip): string[] => (c.lines ?? []).map(t => `  ↳ ${esc(c.name)}: ${oneLine(t)}`)
+
+/** An item on one line: "- [KEY](url) Name · the move · ⚠ 2d · PR #12 ✓ · 🐸 frog", then under it what its builder holds open. */
+function itemLine(i: BoardItem, kind: OverviewGroup['kind']): string {
   const key = i.url ? `[${esc(i.key)}](<${i.url}>)` : `**${esc(i.key)}**`
-  const parts = [key, ...(kind === 'others' && typeof i.holder === 'object' ? [`**${esc(i.holder.external)}**`] : []), oneLine(i.move),
-    ...(i.wait ? [i.wait] : []), ...(!compact ? (i.links ?? []).filter(l => l !== i.url).map(linkText) : [])]
-  return `- ${parts.join(' · ')}`
+  const parts = [i.name ? `${key} ${esc(i.name)}` : key, ...(kind === 'others' && typeof i.holder === 'object' ? [`**${esc(i.holder.external)}**`] : []), oneLine(i.move),
+    ...(i.wait ? [i.wait] : []), ...(i.chip ? [chipText(i.chip)] : []), ...(i.links ?? []).map(linkText)]
+  return [`- ${parts.join(' · ')}`, ...(i.chip ? needLines(i.chip) : [])].join('\n')
 }
 
 /** A group's title over its items, then how many are listed in the top On you. */
-function groupLines(g: OverviewGroup, compact: boolean): string[] {
-  const items = g.items.map(i => itemLine(i, g.kind, compact))
+function groupLines(g: OverviewGroup): string[] {
+  const items = g.items.map(i => itemLine(i, g.kind))
   return [`**${g.title}**`, ...(items.length ? items : g.empty ? [`_${g.empty}_`] : []), ...(g.above ? [`_+${g.above} listed above_`] : [])]
 }
 
 /** An overview as lines: the headline, the lead, then each group's title over its items, then what was cut. */
-function overviewLines(o: BoardOverview, groups: OverviewGroup[], hidden: number): string[] {
+function overviewLines(o: BoardOverview, hidden: number): string[] {
   return [
     `**${esc(o.headline)}**`,
     ...(o.lead ? [oneLine(o.lead)] : []),
-    ...groups.flatMap(g => groupLines(g, o.compact)),
+    ...o.groups.flatMap(groupLines),
     ...(hidden ? [`_+${hidden} more_`] : []),
+    ...(o.others ? [`+${o.others.length} other builder${o.others.length === 1 ? '' : 's'}: ${o.others.map(chipText).join(' · ')}`, ...o.others.flatMap(needLines)] : []),
   ]
 }
 
@@ -79,20 +85,16 @@ function rowText(s: BoardSession): string {
   const p = s.progress
   if (p) {
     const linked = (text: string) => prMentions(text, p.prs).map(r => r.url ? link(r.url, r.text) : esc(r.text)).join('')
-    const rest = fieldLines(p.fields, linked)
-    const ci = p.ci.map(c => `${ciMark(c.check)} ${link(c.url, `#${c.number}`)}`.trim()).join(' · ')
-    if (ci) rest.push(ci)
-    if (p.stale) rest.push(`_⚠ progress last updated ${p.stale}_`)
-    // The overview comes first and takes what the rest of the row leaves, its items cut from the end.
-    if (p.overview) {
-      const room = ROW_MAX - [...lines, ...rest].join('\n').length - 1
-      const ov = p.overview
-      const cut = cutGroups(ov.groups, (groups, hidden) => overviewLines(ov, groups, hidden).join('\n').length <= room)
-      const drawn = overviewLines(ov, cut.groups, cut.hidden)
-      // The row's other lines come first: an overview that cannot fit beside them is left out whole rather than clipped over them.
-      if (drawn.join('\n').length <= room) lines.push(...drawn)
+    const fields = fieldLines(p.fields, linked)
+    // The watched PRs no drawn item holds, on one line (labelled when an overview is drawn above it); then the flag when the progress is stale, which stays last.
+    const restOf = (o?: BoardOverview): string[] => {
+      const ci = looseCi(p.ci, o?.groups ?? []).map(c => `${ciMark(c.check)} ${link(c.url, `#${c.number}`)}`.trim()).join(' · ')
+      return [...fields, ...(ci ? [`${o ? 'Other PRs: ' : ''}${ci}`] : []), ...(p.stale ? [`_⚠ progress last updated ${p.stale}_`] : [])]
     }
-    lines.push(...rest)
+    // The overview comes first and takes what the rest of the row leaves: unpinned items cut from the end, then what a folded session said cut at a word (fitOverview).
+    const fitted = p.overview ? fitOverview(p.overview, (o, hidden) => [...lines, ...overviewLines(o, hidden), ...restOf(o)].join('\n').length <= ROW_MAX) : undefined
+    if (fitted) lines.push(...overviewLines(fitted.overview, fitted.hidden))
+    lines.push(...restOf(fitted?.overview))
   } else {
     lines.push(...s.links.map(l => {
       switch (l.kind) {
@@ -123,7 +125,7 @@ function longIdleRow(sessions: HomeBoard['longIdle']): string {
   return names.join(' · ')
 }
 
-const onYouLine = (n: BoardNeed): string => `- ${n.key ? `${n.url ? `[${esc(n.key)}](<${n.url}>)` : esc(n.key)} · ${oneLine(n.text)}` : oneLine(n.text)}${n.wait ? ` · ${n.wait}` : ''}`
+const onYouLine = (n: BoardNeed): string => `- ${n.key ? `${n.url ? `[${esc(n.key)}](<${n.url}>)` : esc(n.key)}${n.name ? ` ${esc(n.name)}` : ''} · ${oneLine(n.text)}` : oneLine(n.text)}${n.wait ? ` · ${n.wait}` : ''}${n.chip ? ` · ${chipText(n.chip)}` : ''}`
 /** One line per need, a session's run under its name once. */
 const onYouText = (needs: BoardNeed[], more: number, older: number): string =>
   [...runsOf(needs).flatMap(r => [...(r.session ? [`**${link(r.session.url, r.session.name)}**`] : []), ...r.needs.map(onYouLine)]), ...(more ? [`_+${more} more_`] : []), ...(older ? [`_+${older} older_`] : [])].join('\n')
