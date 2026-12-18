@@ -151,7 +151,17 @@ describe('the sessions under an overview-sending one are rolled into its items',
     const rows = [row('a', '🐙', { parentId: 'b', progress: { inFlight: 'x', next: '', needsYou: [], at: NOW } }), row('b', '🦊', { parentId: 'a', progress: { inFlight: 'y', next: '', needsYou: [], at: NOW } })]
     expect(() => board(rows, false)).not.toThrow()
     expect(() => slack(rows, false)).not.toThrow()
-    expect(board(rows, false).sessions.length).toBeGreaterThan(0)
+  })
+
+  test('a parent cycle is one row: the first member keeps it, the other is a chip on it and its ask is on On you', () => {
+    const rows = [row('a', '🐙', { parentId: 'b', progress: { inFlight: 'x', next: '', needsYou: [], at: NOW } }),
+      row('b', '🦊', { parentId: 'a', status: 'needs_you', progress: { inFlight: '', next: '', needsYou: ['pick one'], at: NOW } })]
+    const b = board(rows, false)
+    expect(b.sessions.map(s => s.name)).toEqual(['a'])
+    const t = discord(rows, false)
+    expect(t).toContain('+1 other builder: 🦊 [b]')
+    expect(b.onYou!.needs.map(n => n.text)).toContain('pick one')
+    expect(t).toContain('pick one')
   })
 
   test('a row that draws its asks as plain items has its CI line unlabelled (Discord, all sessions)', () => {
