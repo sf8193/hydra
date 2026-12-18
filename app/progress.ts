@@ -1,6 +1,7 @@
 import { registry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import type { ReplyProgress } from '../shared/tool-args.js'
-import { ITEM_LABEL_MAX, ITEM_NAME_MAX, linkKey, type OverviewHolder, type OverviewItem, type ProgressOverview } from '../shared/home-board.js'
+import { ITEM_LABEL_MAX, ITEM_NAME_MAX, linkKey, type OverviewHolder, type ProgressOverview, type SentItem } from '../shared/home-board.js'
+import { turnSeenOf } from '../infra/home-status.js'
 import { formatDuration } from '../infra/util.js'
 import { firstChars } from '../shared/text.js'
 
@@ -45,15 +46,18 @@ const record = (v: unknown): Record<string, unknown> | undefined => v && typeof 
 /** The overview a reply carries: cut to the bounds and its bad links and times dropped (both said in `note`), or refused whole (`why`). */
 function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { overview: ProgressOverview; note: string } | { why: string } {
   const o = record(raw)
-  if (!o || !Array.isArray(o.items)) return { why: 'overview needs { lead?, items: [{ key, name?, label?, builder?, url?, move, move_url?, holder, since?, links? }] }' }
+  if (!o || !Array.isArray(o.items)) return { why: 'overview needs { lead?, items: [{ key, name?, label?, builder?, url?, move, move_url?, holder, since?, links? }] }; holder may be left out only on an item that names a builder (it then follows that session\'s turn)' }
   const dropped = { n: 0 }, badMoveUrls = { n: 0 }
   let badTimes = 0, cutLinks = 0, badLists = 0
-  const items: OverviewItem[] = []
+  const items: SentItem[] = []
   for (const raw of o.items.slice(0, OVERVIEW_ITEMS)) {
     const it = record(raw)
     const [key, move] = [clean(it?.key), clean(it?.move)]
     const holder = holderOf(it?.holder)
-    if (!it || !key || !move || !holder) return { why: 'each overview item needs a key, a move and a holder ("you", "me" or { external: name })' }
+    const builder = clean(it?.builder) ? firstChars(clean(it?.builder)!, MAX_KEY).trimEnd() : undefined
+    // A holder is the session's word, so a bad one is refused, never read as left out. Left out, it is only for an item that names a builder: the item then follows that session's turn (itemsOf).
+    const sentHolder = it?.holder !== undefined && it?.holder !== null
+    if (!it || !key || !move || (sentHolder ? !holder : !builder)) return { why: 'each overview item needs a key, a move and a holder ("you", "me" or { external: name }); only an item that names a builder may leave the holder out, to follow that session\'s turn' }
     const url = link(it.url, dropped)
     const asked = link(it.move_url, badMoveUrls)
     // A move_url that is the item's own url would link the key and the move to one place: the key keeps it.
@@ -69,10 +73,9 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { ov
     if (short && [...short].length > ITEM_NAME_MAX) return { why: `item ${itemKey} has a name of more than ${ITEM_NAME_MAX} characters: a name is 2 to 4 words` }
     const label = clean(it.label)
     if (label && [...label].length > ITEM_LABEL_MAX) return { why: `item ${itemKey} has a label of more than ${ITEM_LABEL_MAX} characters: a label is a few words` }
-    const builder = clean(it.builder) ? firstChars(clean(it.builder)!, MAX_KEY).trimEnd() : undefined
     // The same key with the same holder, sent again, is the same item: it keeps the time hydra first saw it.
     const before = prior?.items.find(p => p.key.toLowerCase() === itemKey.toLowerCase() && JSON.stringify(p.holder) === JSON.stringify(holder))
-    items.push({ key: itemKey, seen: before?.seen ?? at, ...(short ? { name: short } : {}), ...(label ? { label } : {}), ...(builder ? { builder } : {}), ...(url ? { url } : {}), move, ...(moveUrl ? { moveUrl } : {}), holder, ...(Number.isNaN(since) ? {} : { since }), ...(links.length ? { links } : {}) })
+    items.push({ key: itemKey, seen: before?.seen ?? at, ...(short ? { name: short } : {}), ...(label ? { label } : {}), ...(builder ? { builder } : {}), ...(url ? { url } : {}), move, ...(moveUrl ? { moveUrl } : {}), ...(holder ? { holder } : {}), ...(Number.isNaN(since) ? {} : { since }), ...(links.length ? { links } : {}) })
   }
   const lead = clean(o.lead)
   const notes = [
@@ -117,7 +120,9 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
   const asked = (x: { holder?: OverviewHolder; next: string; needsYou: string[] }) => x.holder === 'you' && !x.needsYou.length && x.next ? [x.next] : []
   const [lines, priorLines] = [[...needsYou, ...asked({ holder, next, needsYou })], prior ? [...prior.needsYou, ...asked(prior)] : []]
   const needsSeen = Object.fromEntries(lines.map(t => [t.toLowerCase(), prior?.needsSeen?.[t.toLowerCase()] ?? (priorLines.some(p => p.toLowerCase() === t.toLowerCase()) ? prior!.at : at)]))
-  return { kind: 'set', progress: { inFlight, next, needsYou, at, needsSeen, ...(holder ? { holder } : {}), ...(nextUrl ? { nextUrl } : {}), ...(overview ? { overview } : {}) }, ...(note ? { note } : {}), ...(refused ? { refused } : {}) }
+  // The same holder with the same next step (wording and case apart: for someone else's turn the holder alone), sent again, is the same turn: it keeps the time hydra first saw it (an item that follows this session counts its wait from it).
+  const turnSeen = prior && sameTurn(prior, { holder, next }) ? turnSeenOf(prior) : at
+  return { kind: 'set', progress: { inFlight, next, needsYou, at, needsSeen, turnSeen, ...(holder ? { holder } : {}), ...(nextUrl ? { nextUrl } : {}), ...(overview ? { overview } : {}) }, ...(note ? { note } : {}), ...(refused ? { refused } : {}) }
 }
 
 /** What of a progress was stored, by the names the session sent it under (a refused overview is not among them): the second half of a refusal's answer. */
@@ -125,6 +130,10 @@ export const storedParts = (p: SessionProgress): string => ['in_flight', 'next',
 
 /** The refusal, leading, then what was stored anyway: one wording for a script's stderr, set_progress's error and a reply's first line. */
 export const refusalLead = (r: Extract<ProgressResult, { kind: 'set' }>): string => `${r.refused}\nstored anyway: ${storedParts(r.progress)}`
+
+/** Whether two declared turns are one: the same holder and, unless it is someone else's (a wait the operator tracks by who), the same next step, case apart (needsSeen). */
+const sameTurn = (a: { holder?: OverviewHolder; next: string }, b: { holder?: OverviewHolder; next: string }): boolean =>
+  JSON.stringify(a.holder) === JSON.stringify(b.holder) && (typeof a.holder === 'object' || a.next.toLowerCase() === b.next.toLowerCase())
 
 /** Store a progress on the session when it replaces the last one, from a posted reply or from set_progress: the one place a session's progress is written. The caller refreshes what shows it. */
 export function applyProgress(info: SessionInfo, progress: ReplyProgress | null | undefined): ProgressResult {

@@ -3,7 +3,7 @@
  */
 
 import { gateway, PLATFORM } from '../infra/config.js'
-import { boardOverview, itemsOf, LONG_IDLE_MS, needsOf, onYouOf, rollUp, waitMark, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type TurnFact, type OnYouFits, type OverviewContext } from '../shared/home-board.js'
+import { boardOverview, type BuilderTurn, carriedText, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, needsOf, onYouOf, rollUp, waitMark, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type TurnFact, type OnYouFits, type OverviewContext } from '../shared/home-board.js'
 import { authorityId, registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
 import { transport } from '../sessions/bridge-transport.js'
@@ -13,7 +13,7 @@ import { getWatchesBySession, type WatchEntry } from '../connectors/github/pr-wa
 import { boardLinks } from '../infra/artifacts.js'
 import { sessionLiveAsync } from '../sessions/session-activity.js'
 import { homeRecoverable, homeStatus, homeStatusName, homeStatusRank, needsOperator, openLines, standingProgress, withTurn } from '../infra/home-status.js'
-import { effectiveTurnOf } from './turn.js'
+import { effectiveTurnOf, lenderOf } from './turn.js'
 import { confirmedStuckState, homeActionable } from './pane-probe.js'
 import type { BlockingState } from '../engines/engine-adapter.js'
 import { occupancy } from '../sessions/session-reachability.js'
@@ -53,6 +53,12 @@ type SessionRow = {
   progress?: SessionProgress & { by?: TurnFact }
   /** What its status holds it on the operator for, and since when hydra first read it (OnYouRow.statusNeed). */
   statusNeed?: { move: string; moveUrl?: string; since: number }
+  /** Its effective turn, when it has one: an overview item that names it as `builder` draws this (itemsOf). */
+  /** What it lends an item that follows it (lenderOf), when its turn is read. */
+  lender?: TurnLender
+  /** The turn of every live session on the board, and whether an item takes this session's (buildBoard). */
+  turns?: ReadonlyMap<string, BuilderTurn>
+  turnCarried?: true
   /** It owes its parent a report (the report guard's debt): a chip of it in the parent's overview says so. */
   owesReport?: true
   /** Its Progress has `needs_you` lines the operator has not answered (openLines): only then are they shown. */
@@ -117,6 +123,7 @@ async function rowsOf(live: SessionInfo[], limit: number, probe: Probe = session
       artifacts: s.artifacts ?? [],
       sessionType: s.sessionType,
       progress: withTurn(standingProgress(s), turns[i]!),
+      lender: lenderOf(s, turns[i]!),
       ...(turns[i]!.fact === 'status' ? { statusNeed: { move: turns[i]!.next!, moveUrl: turns[i]!.nextUrl, since: turns[i]!.since! } } : {}),
       ...(s.reportOwedSince !== undefined ? { owesReport: true as const } : {}),
       openLines: openLines(s),
@@ -173,7 +180,7 @@ const PROGRESS_STALE_MS = 30 * 60_000
 /** What a row's overview draws of the sessions folded into it, and the CI of the PRs it and they watch. */
 function overviewContext(r: SessionRow, kids: readonly SessionRow[], shown: ReadonlySet<string>, others: readonly SessionRow[]): OverviewContext {
   return {
-    ...(r.statusNeed ? { statusNeed: true as const } : {}),
+    ...(r.statusNeed && !r.turnCarried ? { statusNeed: true as const } : {}),
     kids: kids.map(boardKid),
     known: others.map(boardKid),
     shown,
@@ -181,11 +188,12 @@ function overviewContext(r: SessionRow, kids: readonly SessionRow[], shown: Read
   }
 }
 const boardKid = (k: SessionRow): BoardKid => {
-  const lines = needsOf(k).map(n => n.text)
+  // What an item that took this session's turn says (carriedText) is on that item, not again under its chip.
+  const lines = needsOf(k).filter(n => carriedText(k, n) === undefined).map(n => n.text)
   // Needs you with no line to say it (its progress holds no open need) is still said, on its chip.
   const trouble = !QUIET.includes(k.status) ? homeStatusName(k.status) : k.status === 'needs_you' && !lines.length ? homeStatusName(k.status) : undefined
   const holder = k.progress?.holder
-  return { sessionId: k.sessionId, name: k.name, emoji: k.emoji, url: k.url, lines, asks: k.status === 'needs_you', ...(holder && holder !== 'me' ? { holder } : {}), ...(k.owesReport ? { owesReport: true as const } : {}), ...(trouble ? { trouble } : {}) }
+  return { sessionId: k.sessionId, name: k.name, emoji: k.emoji, url: k.url, lines, asks: k.status === 'needs_you', ...(k.turnCarried ? { carried: true as const } : {}), ...(holder && holder !== 'me' ? { holder } : {}), ...(k.owesReport ? { owesReport: true as const } : {}), ...(trouble ? { trouble } : {}) }
 }
 
 /** `own`: the board is of this session (its own thread's), so its overview is drawn in full; in a list of sessions it is compact. `kids`: the sessions folded into its overview (foldRows). */
@@ -233,6 +241,19 @@ const QUIET: readonly HomeStatus[] = ['working', 'idle', 'needs_you']
  * with no item naming it (the idle line takes it). The board's own session roots its tree even when it too is idle; any other
  * root idle over a day has no row to fold into.
  */
+/**
+ * Every row with the turns of the sessions under it beside it (`turns`, turnsUnder), for an overview item that names one as its builder and sends no holder
+ * to follow (itemsFollowing); and `turnCarried` on a session whose turn some item took, so a status or declared "you" of it that the item says is counted
+ * and listed once, as that item. A row's own status stays what needsOperator says of its items as stored: an item that follows a builder is not read there.
+ */
+function withBuilderTurns(rows: SessionRow[]): SessionRow[] {
+  if (!rows.some(r => r.progress?.overview?.items.some(i => !i.holder))) return rows
+  const lenders = rows.flatMap(r => r.lender ? [r.lender] : [])
+  const withTurns = rows.map(r => ({ ...r, turns: turnsUnder(r.sessionId, lenders) }))
+  const took = new Set(withTurns.flatMap(o => itemsFollowing(o.progress?.overview?.items ?? [], o).flatMap(f => f.took ? [f.took.sessionId] : [])))
+  return withTurns.map(r => took.has(r.sessionId) ? { ...r, turnCarried: true as const } : r)
+}
+
 function foldRows(rows: SessionRow[], own?: string): Map<string, SessionRow[]> {
   const sends = (r: SessionRow) => !!r.progress?.overview
   // A row with any progress says what it carries (its overview, stated or derived: itemsOf), so the sessions under it fold into it; one that states an overview itself keeps its row.
@@ -263,7 +284,8 @@ function foldRows(rows: SessionRow[], own?: string): Map<string, SessionRow[]> {
  * that tree's): `own`, that session while it is live, stays ahead of the rest and keeps its row. A row idle past LONG_IDLE_MS is named
  * in `longIdle` instead.
  */
-function buildBoard(rows: SessionRow[], more: number, recent: RecentRow[], opts: { title?: string; at?: number; scope?: { own?: string }; fits: OnYouFits }): HomeBoard {
+function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], opts: { title?: string; at?: number; scope?: { own?: string }; fits: OnYouFits }): HomeBoard {
+  const rows = withBuilderTurns(listed0)
   const first = opts.scope?.own
   const at = opts.at ?? Date.now()
   const folded = foldRows(rows, first)
@@ -385,4 +407,4 @@ export function startDashboardTimers(): void {
   setInterval(() => timed('dashboard-status', () => void doUpdate(true)), STATUS_CHECK_MS)
 }
 
-export const __test = process.env.NODE_ENV === 'test' ? { statusKey, coalesced, buttonTarget, buildBoard, rowsOf, liveSessions, homeBoards } : undefined
+export const __test = process.env.NODE_ENV === 'test' ? { statusKey, coalesced, buttonTarget, buildBoard, rowsOf, liveSessions, homeBoards, withBuilderTurns } : undefined

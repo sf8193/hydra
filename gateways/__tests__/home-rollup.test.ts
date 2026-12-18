@@ -106,9 +106,9 @@ describe('the sessions under an overview-sending one are rolled into its items',
     expect(t).not.toContain('**[stuck]')
   })
 
-  // Guards: a session in trouble counted nowhere, once its row is gone.
-  test('the headline counts a folded session that asks the operator, beside the items held by you', () => {
-    expect(discord(pmRows())).toContain('**9 on you · 2 on others**')   // 7 items, frog and squid
+  // Guards: the headline counts items, never a builder's chip: a folded session that asks is on its item and its chip, and in the top On you, not a count of its own.
+  test('the headline counts the items held by you, not a folded session that asks the operator', () => {
+    expect(discord(pmRows())).toContain('**7 on you · 2 on others**')   // 7 items; frog and squid ask, as chips
     expect(discord(without(without(pmRows(), 'frog'), 'squid'))).toContain('**7 on you · 2 on others**')
   })
 
@@ -331,15 +331,14 @@ describe('the sessions under an overview-sending one are rolled into its items',
     expect(all).not.toContain('CASE-100')   // the items held by me went
   })
 
-  // Guards: the top On you count one short of the headline, the silent builder having no line there.
+  // Guards: the silent builder is a line in the top On you, though the headline counts items only.
   for (const [what, progress] of [['no progress', undefined], ['an empty progress', { inFlight: '', next: '', needsYou: [] as string[], at: NOW }]] as [string, Row['progress']][]) {
-    test(`on the all-sessions board a builder that Needs you with no line (${what}) is in the top On you, so its count matches the headline`, () => {
+    test(`on the all-sessions board a builder that Needs you with no line (${what}) is in the top On you, and the headline counts items only`, () => {
       const rows = [...pmRows(), row('octo', '🐙', { parentId: 'pm', status: 'needs_you', progress })]
       const pages = discordHomePages(board(rows, false))
       const top = pages.flat().find(e => e.title?.startsWith('🫵'))!
       expect(top.description).toMatch(/octo[^\n]*\n- needs you/)
-      const headline = /\*\*(\d+) on you/.exec(text(pages))![1]
-      expect(Number(/(\d+)/.exec(top.title!)![1])).toBe(Number(headline))
+      expect(/\*\*(\d+) on you/.exec(text(pages))![1]).toBe('7')   // the items held by you, octo being no item
     })
   }
 
@@ -364,11 +363,11 @@ describe('the sessions under an overview-sending one are rolled into its items',
     expect(lines(t).find(l => l.includes('other builder'))).toContain('🦉 [owl]')
   })
 
-  // Guards (never hidden): a child that Needs you by status alone (no open line) a silent chip, and missing from the headline.
-  test('a child that Needs you with no open line is counted and its chip says so', () => {
+  // Guards (never hidden): a child that Needs you by status alone (no open line) has a silent chip, and is in the headline only through the item that names it.
+  test('a child that Needs you with no open line says so on its chip, and is not a count of its own', () => {
     const rows = edit(pmRows(), 'frog', { progress: { inFlight: '', next: '', needsYou: [], at: NOW } })
     const t = discord(rows)
-    expect(t).toContain('**9 on you · 2 on others**')   // 7 items, frog by its status, squid by its line
+    expect(t).toContain('**7 on you · 2 on others**')   // 7 items
     expect(t).toContain(`🐸 [frog](<${frogThread}>) (Needs you) ❗`)
     expect(t).not.toContain('↳ frog')
   })

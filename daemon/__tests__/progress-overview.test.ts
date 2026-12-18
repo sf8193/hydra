@@ -104,28 +104,28 @@ const O: ProgressOverview = { at: 5, items: [
 
 // Guards: the groups, their order and the counts coming from anything but the items.
 test('derive: three fixed groups in order, items in the order sent, the headline counts them', () => {
-  const { headline, groups } = overviewGroups(O)
+  const { headline, groups } = overviewGroups(O as never)
   expect(headline).toBe('2 on you · 1 on me · 2 on others')
   expect(groups.map(g => [g.title, g.items.map(i => i.key)])).toEqual([['🫵 On you', ['y1', 'y2']], ['🤖 On me', ['m1']], ['🤼 On others', ['o1', 'o2']]])
 })
 
 // Guards: a zero term in the headline (except on you), an empty me/others group drawn, On you not saying so when empty.
 test('derive: zero terms are left out except on you; empty me and others groups are omitted, On you says nothing on you', () => {
-  expect(overviewGroups(ovOf([{ key: 'm', move: 'x', seen: 5, holder: 'me' }]))).toMatchObject({ headline: '0 on you · 1 on me', groups: [{ kind: 'you', items: [], empty: 'nothing on you' }, { kind: 'me' }] })
-  expect(overviewGroups(ovOf([]))).toMatchObject({ headline: '0 on you', groups: [{ kind: 'you' }] })
-  expect(overviewGroups(ovOf([{ key: 'o', move: 'x', seen: 5, holder: { external: 'b' } }])).headline).toBe('0 on you · 1 on others')
+  expect(overviewGroups(ovOf([{ key: 'm', move: 'x', seen: 5, holder: 'me' }]) as never)).toMatchObject({ headline: '0 on you · 1 on me', groups: [{ kind: 'you', items: [], empty: 'nothing on you' }, { kind: 'me' }] })
+  expect(overviewGroups(ovOf([]) as never)).toMatchObject({ headline: '0 on you', groups: [{ kind: 'you' }] })
+  expect(overviewGroups(ovOf([{ key: 'o', move: 'x', seen: 5, holder: { external: 'b' } }]) as never).headline).toBe('0 on you · 1 on others')
 })
 
 // Guards: the compact row (a list of sessions) carrying more than the headline and On you.
 test('compact: the headline, the On you items and the items that have a builder, links inline, no lead; none when nothing else is drawn', () => {
   const full = { ...O, lead: 'L', items: [...O.items.map(i => ({ ...i, links: ['https://a.b/c'] })), { key: 'b1', move: 'x', seen: 5, holder: 'me' as const, builder: 'frog' }] }
-  const c = boardOverview(full, true, true, 0)
+  const c = boardOverview(full as never, true, true, 0)
   expect(c).toMatchObject({ headline: '2 on you · 2 on me · 2 on others', compact: true })
   expect(c.lead).toBeUndefined()
   expect(c.groups.map(g => g.kind)).toEqual(['you', 'me'])
   expect(c.groups[0]!.items.map(i => [i.key, i.links])).toEqual([['y1', [{ url: 'https://a.b/c', label: 'a.b' }]], ['y2', [{ url: 'https://a.b/c', label: 'a.b' }]]])
   expect(c.groups[1]!.items.map(i => i.key)).toEqual(['b1'])
-  expect(boardOverview(ovOf([{ key: 'm', move: 'x', seen: 5, holder: 'me' }]), true, true, 0).groups).toEqual([])
+  expect(boardOverview(ovOf([{ key: 'm', move: 'x', seen: 5, holder: 'me' }]) as never, true, true, 0).groups).toEqual([])
 })
 
 // Guards: the red marker missing for an item held by you, or a need counted twice.
@@ -144,19 +144,19 @@ test('needs-you: an item held by you is an open need; a needs_you line naming it
 
 // Guards: the overflow cut taking from the first group, leaving a title with no items, or calling an overflow "nothing on you".
 test('cut: items come off the end of the last groups; an emptied group goes; On you that had items never says nothing', () => {
-  const { groups } = overviewGroups(O)
+  const { groups } = overviewGroups(O as never)
   const count = (g: typeof groups) => g.reduce((n, x) => n + x.items.length, 0)
   const cut = cutGroups(groups, g => count(g) <= 3)
   expect(cut.hidden).toBe(2)
   expect(cut.groups.map(g => g.items.map(i => i.key))).toEqual([['y1', 'y2'], ['m1']])
   const all = cutGroups(groups, g => count(g) === 0)
   expect(all).toMatchObject({ hidden: 5, groups: [] })
-  expect(cutGroups(overviewGroups(ovOf([])).groups, () => true).groups).toHaveLength(1)
+  expect(cutGroups(overviewGroups(ovOf([]) as never).groups, () => true).groups).toHaveLength(1)
 })
 
 // Guards: the cut emptying On you of its unlisted items and taking the "listed above" count with it.
 test('cut: an On you group that says how many are listed above stays when every item of it is cut', () => {
-  const [you, ...rest] = overviewGroups(O).groups
+  const [you, ...rest] = overviewGroups(O as never).groups
   const cut = cutGroups([{ ...you!, items: you!.items.slice(0, 1), above: 3 }, ...rest], g => g.every(x => x.items.length === 0))
   expect(cut.groups.map(g => g.kind)).toEqual(['you'])
   expect(cut.groups[0]).toMatchObject({ above: 3 })
@@ -339,14 +339,14 @@ test('an item held by you: the status and the On you block agree after the opera
 // Guards: a row drawing the items the top block lists, or hiding the ones it could not list.
 test('a row leaves out the On you items the top lists (the headline counts them), and keeps the ones the top could not list', () => {
   const o = ovOf(Array.from({ length: 3 }, (_, i) => ({ key: `K-${i}`, move: 'x', seen: 5, holder: 'you' as const })))
-  const all = boardOverview(o, true, false, 0, () => true)
+  const all = boardOverview(o as never, true, false, 0, () => true)
   expect(all.groups).toEqual([])
   expect(all.headline).toBe('3 on you')
-  const some = boardOverview(o, true, false, 0, i => i.key !== 'K-2').groups[0]!
+  const some = boardOverview(o as never, true, false, 0, i => i.key !== 'K-2').groups[0]!
   expect(some.items.map(i => i.key)).toEqual(['K-2'])
   expect(some.above).toBe(2)
-  expect(boardOverview(o, true, true, 0, () => true).groups).toEqual([])
-  expect(boardOverview(ovOf([]), true, false, 0, () => true).groups[0]).toMatchObject({ empty: 'nothing on you' })
+  expect(boardOverview(o as never, true, true, 0, () => true).groups).toEqual([])
+  expect(boardOverview(ovOf([]) as never, true, false, 0, () => true).groups[0]).toMatchObject({ empty: 'nothing on you' })
 })
 
 // Guards: a short name or a builder not reaching the stored item, a long name cut to half a name, or refused without the session being told.
@@ -393,9 +393,44 @@ test('label: kept as sent, a label of more than 40 characters refuses the overvi
 // Guards: a label reaching the board model (the item, and the On you need it is) and drawn after the name; no label, the same line as before.
 test('label: the board item and the On you need carry it, and a board with no label has no label field', () => {
   const ov = ovOf([{ key: 'INC-1', name: 'Stuck wire', label: 'cause fixed · impact restoring', move: 'call', seen: 5, holder: 'you' }, { key: 'INC-2', move: 'call', seen: 5, holder: 'me' }])
-  const b = boardOverview(ov, true, false, 0)
+  const b = boardOverview(ov as never, true, false, 0)
   expect(b.groups.flatMap(g => g.items).map(i => i.label)).toEqual(['cause fixed · impact restoring', undefined])
   const r = onYouAt([{ sessionId: 'a', name: 'a', url: 'u', openLines: false, progress: { needsYou: [], at: 5, overview: ov } }], () => true, 1000)
   expect(r.onYou!.needs[0]).toMatchObject({ key: 'INC-1', name: 'Stuck wire', label: 'cause fixed · impact restoring' })
-  expect(JSON.stringify(boardOverview(ovOf([{ key: 'K', move: 'm', seen: 5, holder: 'me' }]), true, false, 0))).not.toContain('label')
+  expect(JSON.stringify(boardOverview(ovOf([{ key: 'K', move: 'm', seen: 5, holder: 'me' }]) as never, true, false, 0))).not.toContain('label')
+})
+
+// Guards: an item leaving its holder out without a builder to follow, a bad holder read as left out, and a followed turn's age starting again on every send.
+test('an item may leave its holder out only when it names a builder; a holder that is none of the three is refused, not read as left out', () => {
+  const kept = set(parseProgress({ ...base, overview: { items: [{ key: 'k', move: 'm', builder: 'crab' }] } } as any, 5))
+  expect(kept.progress.overview!.items).toEqual([{ key: 'k', seen: 5, builder: 'crab', move: 'm' }])
+  for (const bad of [{ key: 'k', move: 'm' }, { key: 'k', move: 'm', holder: 'someone', builder: 'crab' }, { key: 'k', move: 'm', holder: {}, builder: 'crab' }]) {
+    const r = set(parseProgress({ ...base, overview: { items: [bad] } } as any, 5, prog(STORED)))
+    expect(r.progress.overview).toEqual(STORED)
+    expect(r.refused).toMatch(/^overview refused, the last one stays: \S/)
+  }
+})
+
+test('an item that follows keeps the time hydra first saw it, while it sends no holder', () => {
+  const first = set(parseProgress({ ...base, overview: { items: [{ key: 'k', move: 'm', builder: 'crab' }] } } as any, 5))
+  const again = set(parseProgress({ ...base, overview: { items: [{ key: 'k', move: 'm2', builder: 'crab' }] } } as any, 900, first.progress))
+  expect(again.progress.overview!.items[0]!.seen).toBe(5)
+})
+
+test('a declared turn keeps the time hydra first saw it while the same holder and next are sent again, and starts again when either changes', () => {
+  const first = set(parseProgress({ ...base, holder: 'me' } as any, 5))
+  expect(first.progress.turnSeen).toBe(5)
+  const same = set(parseProgress({ ...base, holder: 'me' } as any, 900, first.progress))
+  expect(same.progress.turnSeen).toBe(5)
+  expect(set(parseProgress({ ...base, holder: 'you' } as any, 901, same.progress)).progress.turnSeen).toBe(901)
+  expect(set(parseProgress({ ...base, holder: 'me', next: 'other' } as any, 902, same.progress)).progress.turnSeen).toBe(902)
+})
+
+test('a turn keeps its age when only the wording changes: the case of a next step, and any next step of someone else\'s turn', () => {
+  const you = set(parseProgress({ ...base, holder: 'you', next: 'Approve the refund' } as any, 5))
+  expect(set(parseProgress({ ...base, holder: 'you', next: 'approve the refund' } as any, 900, you.progress)).progress.turnSeen).toBe(5)
+  expect(set(parseProgress({ ...base, holder: 'you', next: 'approve the refund today' } as any, 901, you.progress)).progress.turnSeen).toBe(901)
+  const bank = set(parseProgress({ ...base, holder: { external: 'bank' }, next: 'bank confirms the return' } as any, 5))
+  expect(set(parseProgress({ ...base, holder: { external: 'bank' }, next: 'waiting on the bank' } as any, 900, bank.progress)).progress.turnSeen).toBe(5)
+  expect(set(parseProgress({ ...base, holder: { external: 'legal' }, next: 'waiting on the bank' } as any, 901, bank.progress)).progress.turnSeen).toBe(901)
 })

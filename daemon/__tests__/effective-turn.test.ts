@@ -70,7 +70,7 @@ describe('effectiveTurn: the order of facts', () => {
   test('then a reply owed to the operator (me), then an ask made since it last said its turn (that session, linked), then its own word', () => {
     const asked = [cedar, { name: 'fir', url: 'F', since: 300 }]
     expect(effectiveTurn({ ...base, owesReply: true, asked })).toEqual({ holder: 'me', next: 'answer the operator', fact: 'reply' })
-    expect(effectiveTurn({ ...base, asked })).toEqual({ holder: { external: 'cedar' }, next: 'answer to my question', nextUrl: 'C', fact: 'ask' })
+    expect(effectiveTurn({ ...base, asked })).toEqual({ holder: { external: 'cedar' }, next: 'answer to my question', nextUrl: 'C', fact: 'ask', since: 200 })
     expect(effectiveTurn(base)).toEqual({ holder: { external: 'legal' }, next: 'review', nextUrl: 'https://x.test/r' })
     expect(effectiveTurn({ declared: {}, threadUrl: 'T' })).toEqual({})
   })
@@ -243,7 +243,7 @@ describe('the session owes the operator an answer (rule 2)', () => {
     const out = await call('et-r3', 'reply', { chat_id: 'et-r3-thread', text: 'on it' })
     expect(JSON.stringify(out)).not.toContain('isError')
     expect(owesReply('et-r3')).toBe(false)
-    expect(effectiveTurnOf(s)).toEqual({ holder: { external: 'legal' }, next: 'open the PR' })
+    expect(effectiveTurnOf(s)).toEqual({ holder: { external: 'legal' }, next: 'open the PR', since: expect.any(Number) })
   })
   test('it ends on a reaction to that message, where the platform posts reactions, and not on a reaction to another', async () => {
     const s = mk('et-r4', 'etr4')

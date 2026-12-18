@@ -91,7 +91,7 @@ export function standingProgress<P extends { at: number; holder?: OverviewHolder
   return rest as unknown as P
 }
 
-/** The turn a session has: whose it is, the next step and where it is done. `fact`: set when hydra's reading of a fact decided it (effectiveTurn), absent when it is the session's own word (or nothing). `since`: for a status, when hydra first read it (ms). */
+/** The turn a session has: whose it is, the next step and where it is done. `fact`: set when hydra's reading of a fact decided it (effectiveTurn), absent when it is the session's own word (or nothing). `since`: when hydra first saw the turn (ms): the status's first read, the question's ask, or the declared turn's first send; absent for an owed reply. */
 export type EffectiveTurn = { holder?: OverviewHolder; next?: string; nextUrl?: string; fact?: TurnFact; since?: number }
 
 /** The statuses in which the session cannot go on until the operator does something: a dialog, a login, a usage limit, a plan to approve, a resume prompt. Each has a button that does it (ACTIONS). */
@@ -104,7 +104,7 @@ export const homeStatusMove = (status: HomeStatus): string | undefined => status
 /** What hydra holds that decides whose turn a session has. */
 export type TurnFacts = {
   /** The session's own word, as the board reads it (standingProgress), and when it said it (ms). */
-  declared: { holder?: OverviewHolder; next?: string; nextUrl?: string; at?: number }
+  declared: { holder?: OverviewHolder; next?: string; nextUrl?: string; at?: number; /** When hydra first saw this turn (turnSeenOf), ms. */ since?: number }
   /** The session's thread: where the operator does a move at its status, since nothing else says where. */
   threadUrl: string
   /** Its status, when it has been read. `statusSince`: when hydra first read it. */
@@ -131,8 +131,8 @@ export function effectiveTurn(f: TurnFacts): EffectiveTurn {
   const mine = f.declared.holder === 'you'
   if (f.owesReply && !mine) return { holder: 'me', next: 'answer the operator', fact: 'reply' }
   const asked = mine ? undefined : f.asked?.find(a => !f.declared.holder || a.since >= (f.declared.at ?? 0))
-  if (asked) return { holder: { external: asked.name }, next: 'answer to my question', nextUrl: asked.url, fact: 'ask' }
-  return { ...(f.declared.holder ? { holder: f.declared.holder } : {}), ...(f.declared.next !== undefined ? { next: f.declared.next } : {}), ...(f.declared.nextUrl ? { nextUrl: f.declared.nextUrl } : {}) }
+  if (asked) return { holder: { external: asked.name }, next: 'answer to my question', nextUrl: asked.url, fact: 'ask', since: asked.since }
+  return { ...(f.declared.holder ? { holder: f.declared.holder } : {}), ...(f.declared.next !== undefined ? { next: f.declared.next } : {}), ...(f.declared.nextUrl ? { nextUrl: f.declared.nextUrl } : {}), ...(f.declared.holder && f.declared.since !== undefined ? { since: f.declared.since } : {}) }
 }
 
 /**
@@ -145,6 +145,9 @@ export function withTurn<P extends { next: string; holder?: OverviewHolder; next
   const { nextUrl: _own, ...rest } = p
   return { ...rest, next: t.next!, holder: t.holder!, ...(t.nextUrl ? { nextUrl: t.nextUrl } : {}), by: t.fact } as unknown as P & { by: TurnFact }
 }
+
+/** When hydra first saw a session's declared turn (its holder with its next step): kept while the same is sent again (parseProgress). A record from before keeps the age of its `needs_you` line for a turn of "you", else when it was sent. */
+export const turnSeenOf = (p: { turnSeen?: number; holder?: OverviewHolder; next: string; needsSeen?: Record<string, number>; at: number }): number => p.turnSeen ?? (p.holder === 'you' ? p.needsSeen?.[p.next.toLowerCase()] : undefined) ?? p.at
 
 /** A `needs_you` line the session named in its Progress that the operator has not answered since. */
 export const openLines = (info: WaitFields): boolean => !!info.progress?.needsYou.length && info.progress.at > answeredAt(info)
