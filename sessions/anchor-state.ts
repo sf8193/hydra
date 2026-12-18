@@ -103,21 +103,22 @@ export function sessionUrl(s: Pick<SessionInfo, 'threadId' | 'lastReplyId' | 'th
   return (s.lastReplyId ? gateway.getMessageUrl(s.threadId, s.lastReplyId) : '') || s.threadUrl || ''
 }
 
-export function refreshSessionVisual(threadId: string, opts?: { state?: AnchorState, badge?: string }): void {
-  if (!gateway.updateSessionVisual) return
+/** Repaints the thread. Resolves once the gateway has taken the repaint (queued or done), so a caller that must act after it can wait. */
+export function refreshSessionVisual(threadId: string, opts?: { state?: AnchorState, badge?: string }): Promise<void> {
+  if (!gateway.updateSessionVisual) return Promise.resolve()
   // A thread the gateway cannot address has no anchor to repaint; it is named once at boot (reportUnaddressableThreads), never retried.
-  if (!gateway.isThreadId(threadId)) return
+  if (!gateway.isThreadId(threadId)) return Promise.resolve()
   const sessionId = registry.getByThread(threadId)
-  if (!sessionId) return
+  if (!sessionId) return Promise.resolve()
   const info = registry.get(sessionId)
-  if (!info) return
+  if (!info) return Promise.resolve()
 
   const emoji = emojiOf(info)
   const badge = opts?.badge ?? getActiveProtocolBadge(threadId)
   const state = opts?.state ?? (occupancy(info) === 'dead' ? 'crashed' : info.respawnCount ? 'respawned_session' : 'live')
   const anchor = gateway.getThreadAnchor(threadId)
 
-  void gateway.updateSessionVisual(threadId, {
+  return gateway.updateSessionVisual(threadId, {
     state,
     emoji,
     sessionName: info.tmuxName,
@@ -128,5 +129,5 @@ export function refreshSessionVisual(threadId: string, opts?: { state?: AnchorSt
     paused: info.paused,
     anchorChannelId: anchor?.channelId ?? info.anchorChannelId ?? DEFAULT_SESSION_CHANNEL,
     anchorMessageId: info.anchorMessageId,
-  }).catch(e => process.stderr.write(`daemon: visual update failed: ${e}\n`))
+  }).catch(e => { process.stderr.write(`daemon: visual update failed: ${e}\n`) })
 }

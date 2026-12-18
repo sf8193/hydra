@@ -1,4 +1,4 @@
-// The anchor state of a session's thread: which of the four a session is in, and what the Discord anchor shows for each. `respawned_session` is the
+// The anchor state of a session's thread: which of the five a session is in, and what the Discord anchor shows for each. `respawned_session` is the
 // running session that has been respawned at least once; it is computed from `respawnCount` each time and stored nowhere.
 import { describe, test, expect, afterEach } from 'bun:test'
 import { gateway } from '../../infra/config.js'
@@ -32,8 +32,8 @@ async function anchorReaction(opts: SessionVisualOpts) {
 }
 
 describe('anchor state', () => {
-  test('the four states, as one set', () => {
-    expect([...ANCHOR_STATES]).toEqual(['live', 'crashed', 'killed', 'respawned_session'])
+  test('the five states, as one set', () => {
+    expect([...ANCHOR_STATES]).toEqual(['live', 'crashed', 'killed', 'done', 'respawned_session'])
   })
 
   test('a running session is live until it has been respawned, then respawned_session', () => {

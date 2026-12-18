@@ -79,7 +79,7 @@ const SLACK_VISUAL_TIMEOUT_MS = 10_000
 const SLACK_VISUALS_UNAVAILABLE = new Set(['missing_scope', 'feature_disabled'])
 
 export function slackSessionStatus(state: SessionVisualOpts['state']): 'active' | 'suspended' | 'closed' {
-  return state === 'killed' ? 'closed' : state === 'crashed' ? 'suspended' : 'active'
+  return state === 'killed' || state === 'done' ? 'closed' : state === 'crashed' ? 'suspended' : 'active'
 }
 
 /** Slack's title validator rejects characters it never documents, so callers try each title until one is accepted. */
@@ -93,8 +93,8 @@ export function slackSessionTitles(opts: SessionVisualOpts): string[] {
     return out.trim()
   }
   const clean = (s = '') => cap(s.normalize('NFC').replace(SLACK_TITLE_UNSAFE, ' ').replace(/\s+/g, ' ').trim())
-  const dead = opts.state === 'killed' || opts.state === 'crashed'
-  const icon = opts.state === 'killed' ? '☠️' : opts.state === 'crashed' ? '💥' : opts.emoji
+  const dead = opts.state === 'done' || opts.state === 'killed' || opts.state === 'crashed'
+  const icon = opts.state === 'done' ? '✅' : opts.state === 'killed' ? '☠️' : opts.state === 'crashed' ? '💥' : opts.emoji
   const name = clean(opts.sessionName)
   const focus = clean(opts.description || opts.topic)
   const text = cap((focus ? `${name} - ${focus}` : name) + (opts.paused && !dead ? ' (paused)' : ''))
@@ -772,7 +772,7 @@ export class SlackGateway implements ChatGateway {
 
   async updateSessionVisual(threadId: string, opts: SessionVisualOpts): Promise<void> {
     if (this.visualsUnavailable || !this.getThreadAnchor(threadId)) return
-    const urgent = opts.state === 'killed' || opts.state === 'crashed' || !!opts.paused
+    const urgent = opts.state === 'done' || opts.state === 'killed' || opts.state === 'crashed' || !!opts.paused
     this.visualQueue.enqueue(threadId, opts, urgent ? 'high' : 'normal')
   }
 

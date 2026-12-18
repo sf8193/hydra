@@ -107,6 +107,35 @@ export function splitOwnFromHistory(allIds: readonly string[], ownId: string | u
 /** Test seams: the deferred tmux kill delay after killSession, and how long untilKilled waits for a kill by default. */
 export const killTiming = { deferredKillMs: 3_000, untilKilledMs: 30_000 }
 
+/**
+ * How a kill leaves its thread: `done` (repainted ✅, then archived) for an end on purpose that nothing continues: a kill by a person, a parent or hydra. (`finished` is an
+ * ephemeral session's end, which has no thread: it is not here.) Everything else keeps the thread in the list: a crash (💥, it may need the operator), a handoff, a replacement or a revive's teardown (a successor owns the
+ * thread), a resumable idle end (`resume` continues it), an end nobody classified, and a destroy (the thread is deleted, not archived). `deliberate` is killSession's own
+ * (not a handoff, respawn, revive, resumable end, guest or replaced record). The one place that decides it; killSession carries it out.
+ */
+export function endMark(deliberate: boolean, ended: SessionEnd | undefined): { state: 'done' | 'killed' | 'crashed'; archive: boolean } {
+  if (ended === 'died from crash') return { state: 'crashed', archive: false }
+  const done = deliberate && (ended === 'killed' || ended === 'killed by hydra')
+  return done ? { state: 'done', archive: true } : { state: 'killed', archive: false }
+}
+
+/**
+ * Archives an ended session's thread once nothing there needs reading: every cleanup has finished and kept nothing (a kept worktree's warning, or a cleanup that
+ * failed, stays visible in the list), and no session lives in the thread now (a replacement or a revive began there meanwhile). A daemon restart before this runs
+ * loses the archive; hydra's own later posts into the thread unarchive it.
+ */
+async function archiveWhenClear(info: SessionInfo, cleanups: Promise<boolean>[]): Promise<void> {
+  try {
+    if ((await Promise.all(cleanups)).some(Boolean)) return
+    const holder = registry.getByThread(info.threadId)
+    const there = holder && holder !== info.sessionId ? registry.get(holder) : undefined
+    if (there && occupancy(there) !== 'dead') return
+    await gateway.archiveThread?.(info.threadId)
+  } catch (err) {
+    process.stderr.write(`daemon: archive ${info.tmuxName}: ${err}\n`)
+  }
+}
+
 export async function killSession(info: SessionInfo, reason: string, opts?: { skipWorktreeDestroy?: boolean; keepMade?: boolean; keepScratch?: boolean; keepRecord?: boolean; keepWatches?: boolean; ended?: SessionEnd }): Promise<void> {
   if (killsInProgress.has(info.sessionId)) return
   killsInProgress.add(info.sessionId)
@@ -121,12 +150,19 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
     if (removedWatches > 0) process.stderr.write(`daemon: removed ${removedWatches} PR watch(es) for session ${info.sessionId}\n`)
   }
 
+  // Each cleanup below posts its own warning into the thread when it keeps something; it resolves true when it kept anything (or failed: work at risk).
+  // A thread with a warning in it is not archived, and the archive waits for every cleanup, so the warning is never hidden.
+  const cleanups: Promise<boolean>[] = []
+  let archive = false
+
   try {
     // Join members and ephemeral sessions don't own a real thread
     if (info.sessionType !== 'thread_guest' && !info.ephemeral) {
       await safeSend(info.threadId, `_${reason}_`)
 
-      refreshSessionVisual(info.threadId, { state: 'killed' })
+      const mark = endMark(deliberate, opts?.ended)
+      await refreshSessionVisual(info.threadId, { state: mark.state })
+      archive = mark.archive
     }
 
     // Notify the parent session when a live child ends, gated on authority (parentId) rather than originFrom (#736).
@@ -165,15 +201,17 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
       // Work at risk (uncommitted, mid-operation, not on a remote) is kept, never destroyed —
       // unless info.forceWorktreeCleanup (see SpawnOpts).
       // Another live session using it (a fork started in it) keeps it, even with forceWorktreeCleanup; its heir removes it at its own end.
-      void (async () => {
+      cleanups.push((async () => {
         const succession = worktreeSuccession(wt, info)
         if (succession?.heir && !succession.heir.worktree) { succession.heir.worktree = wt; registry.persist() }
         const kept = succession?.kept ?? await destroyWorktree(wt.repo, wt.path, wt.branch, info.forceWorktreeCleanup)
         const then = !succession ? 'Remove it once the work is safe.' : succession.heir ? `${succession.heir.tmuxName} holds it now, and removes it when it ends if no work there is at risk.` : 'It stays while they use it.'
         if (kept) void safeSend(info.threadId, `⚠️ Worktree \`${wt.path}\` (branch \`${wt.branch}\`) kept: ${kept}. ${then}`)
+        return !!kept
       })().catch(err => {
         process.stderr.write(`daemon: worktree cleanup failed for ${info.tmuxName}: ${err}\n`)
-      })
+        return true
+      }))
     }
 
     // Worktrees the session made itself (`git worktree add`, reported by the mod): removed when unused and nothing is lost,
@@ -181,14 +219,15 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
     // its own processes are exiting: the in-use check waits for them (a nohup'd one stays, keeps the folder, and is reported once).
     const made = info.adoptedWorktrees
     if (made?.length && !keepWorktree && !opts?.keepMade) {
-      void (async () => {
+      cleanups.push((async () => {
         const kept: Array<{ path: string; branch: string; reason: string }> = []
         for (const w of made) {
           const reason = await removeAdoptedWorktree(w, await sessionsNaming(w.path, info, { liveOnly: true }), undefined, info.forceWorktreeCleanup)
           if (reason) kept.push({ path: w.path, branch: w.branch, reason })
         }
         if (kept.length) void safeSend(info.threadId, `⚠️ Kept ${kept.length} worktree(s) the session made:\n${kept.map(k => `- \`${k.path}\` (branch \`${k.branch}\`) — ${k.reason}`).join('\n')}\nRemove them once the work is safe.`)
-      })().catch(err => process.stderr.write(`daemon: made-worktree cleanup failed for ${info.tmuxName}: ${err}\n`))
+        return kept.length > 0
+      })().catch(err => { process.stderr.write(`daemon: made-worktree cleanup failed for ${info.tmuxName}: ${err}\n`); return true }))
     }
 
     // Worktrees the session — and, for a thread owner, its handoff predecessors, whose
@@ -200,7 +239,7 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
     const allScratchIds = !keepWorktree && !opts?.keepScratch ? scratchSessionIds(info, registry.values(), threadRegistry.get(info.threadId)?.sessionHistory ?? []) : []
     const { own: ownScratchIds, history: historyScratchIds } = splitOwnFromHistory(allScratchIds, info.claudeSessionId)
     if (allScratchIds.length) {
-      void Promise.all([
+      cleanups.push(Promise.all([
         cleanScratchWorktrees(ownScratchIds.flatMap(id => sessionScratchpads(id)), info.forceWorktreeCleanup, madePaths),
         cleanScratchWorktrees(historyScratchIds.flatMap(id => sessionScratchpads(id)), undefined, madePaths),
       ]).then(([own, history]) => {
@@ -211,7 +250,8 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
           process.stderr.write(`daemon: ${info.tmuxName}: kept scratchpad worktree(s): ${kept.map(k => `${k.path} (${k.reason})`).join(', ')}\n`)
           void safeSend(info.threadId, `⚠️ Kept ${kept.length} worktree(s) with work not on a remote:\n${kept.map(k => `- \`${k.path}\` — ${k.reason}`).join('\n')}`)
         }
-      }).catch(err => process.stderr.write(`daemon: scratchpad worktree cleanup failed for ${info.tmuxName}: ${err}\n`))
+        return kept.length > 0
+      }).catch(err => { process.stderr.write(`daemon: scratchpad worktree cleanup failed for ${info.tmuxName}: ${err}\n`); return true }))
     }
 
     // Update thread metadata before deleting session
@@ -235,6 +275,7 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
     removeLaunchFiles(info)
     emitSessionDeath(info, deliberate)
     runKillHook(info, reason)
+    if (archive) void archiveWhenClear(info, cleanups)
 
     setTimeout(() => {
       try {

@@ -66,22 +66,27 @@ const HEARTBEAT_TICK_MS = 30_000
 // Position 4 (suffix):    lineage — respawn count as superscript
 //
 // Precedence for position 1 (highest wins):
-//   1. Dead/crashed: › ☠️ / › 💥         (session is gone — everything else is moot)
+//   1. Dead:         › ✅ ended on purpose, thread archived / › ☠️ ended, thread goes on / › 💥 crashed (may need the operator)
 //   2. Paused:       › ⏸                  (alive but not listening)
 //   3. Protocol:     {emoji}{badge}        (identity + protocol as compound: 🔣⚔²⁄³)
 //   4. Identity:     session emoji         (default — alive and idle)
 // Turn archetypes: ✦ = self/owner/builder, ⚔ = critic/outsider/challenger
 // ---------------------------------------------------------------------------
 
+/** The mark a dead session wears on its thread name and anchor reaction. */
+function deadMark(state: SessionVisualOpts['state']): string {
+  return state === 'done' ? '✅' : state === 'killed' ? '☠️' : '💥'
+}
+
 export function formatThreadName(opts: SessionVisualOpts): { name: string; priority: 'high' | 'normal' } {
-  const dead = opts.state === 'killed' || opts.state === 'crashed'
+  const dead = opts.state === 'done' || opts.state === 'killed' || opts.state === 'crashed'
   const paused = !!opts.paused && !dead
   const isStateOverride = dead || paused
 
   // Position 1 — presence indicator (precedence: dead > paused > identity • protocol > identity)
   let position1: string
   if (dead) {
-    position1 = opts.state === 'killed' ? '› ☠️' : '› 💥'
+    position1 = `› ${deadMark(opts.state)}`
   } else if (paused) {
     position1 = '› ⏸'
   } else if (opts.badge) {
@@ -352,6 +357,8 @@ export class DiscordGateway implements ChatGateway {
   async send(channelId: string, text: string, opts?: SendOptions): Promise<SentMessage> {
     const ch = await this.fetchTextChannel(channelId)
     if (!('send' in ch)) throw new Error('channel is not sendable')
+    if (ch.isThread() && ch.archived) // a post into an archived thread (a revive) brings it back first
+      await ch.setArchived(false).catch(err => process.stderr.write(`discord gateway: unarchive ${channelId} before a post failed: ${err}\n`))
 
     // A message that is only attachments (a reply that was only a table) carries no content: Discord takes files alone.
     const content = withByline(opts?.subtext ? discordSubtext(text) : text, opts?.byline)
@@ -637,9 +644,17 @@ export class DiscordGateway implements ChatGateway {
   // Scope (per-channel vs global to the bot) is unconfirmed empirically.
   // discord.js retries 429s internally. ThrottledQueue coalesces rapid updates
   // (latest value wins) and retries on non-429 failures (network, deleted thread).
-  private renameQueue = new ThrottledQueue<string>(async (threadId, name) => {
+  // One slot per thread: its name, and `archive` true (archive), false (bring it back: a live repaint) or absent (leave it). The archive carries the latest requested
+  // name, so it names the thread even when the rename ahead of it was dropped; what the thread already has is not sent. A plain rename keeps a pending archive.
+  private wantedName = new Map<string, string>(); private archiveWanted = new Set<string>()
+  private threadEditQueue = new ThrottledQueue<{ name?: string; archive?: boolean }>(async (threadId, edit) => {
     const ch = await this.client.channels.fetch(threadId)
-    if (ch?.isThread()) await ch.setName(name.slice(0, 100))
+    if (!ch?.isThread()) return
+    const name = edit.name?.slice(0, 100)
+    const archived = edit.archive === true ? true : edit.archive === false && ch.archived ? false : undefined
+    const patch = { ...(name !== undefined && name !== ch.name && { name }), ...(archived !== undefined && archived !== ch.archived && { archived }) }
+    if (Object.keys(patch).length) await ch.edit(patch)
+    if (edit.archive === true) this.archiveWanted.delete(threadId)
   }, 1_000)
 
   private reactionQueue = new ThrottledQueue<{ channelId: string; emoji: string; countEmoji?: string }>(
@@ -665,8 +680,15 @@ export class DiscordGateway implements ChatGateway {
     }, 500,
   )
 
-  async renameThread(threadId: string, name: string, priority: 'high' | 'normal' = 'normal'): Promise<void> {
-    this.renameQueue.enqueue(threadId, name, priority)
+  async renameThread(threadId: string, name: string, priority: 'high' | 'normal' = 'normal', opts?: { live?: boolean }): Promise<void> {
+    this.wantedName.set(threadId, name)
+    if (opts?.live) this.archiveWanted.delete(threadId)
+    this.threadEditQueue.enqueue(threadId, { name, archive: this.archiveWanted.has(threadId) ? true : opts?.live ? false : undefined }, priority)
+  }
+
+  async archiveThread(threadId: string): Promise<void> {
+    this.archiveWanted.add(threadId)
+    this.threadEditQueue.enqueue(threadId, { name: this.wantedName.get(threadId), archive: true }, 'high')
   }
 
   private static readonly COUNT_EMOJI = COUNT_EMOJI
@@ -674,14 +696,14 @@ export class DiscordGateway implements ChatGateway {
   async updateSessionVisual(threadId: string, opts: SessionVisualOpts): Promise<void> {
     const { name, priority } = formatThreadName(opts)
     process.stderr.write(`discord gateway: visual update: state=${opts.state} paused=${opts.paused} priority=${priority}\n`)
-    await this.renameThread(threadId, name, priority)
+    await this.renameThread(threadId, name, priority, { live: opts.state === 'live' || opts.state === 'respawned_session' })
 
     if (!opts.anchorMessageId) {
       process.stderr.write(`discord gateway: no anchorMessageId for thread ${threadId} — skipping anchor reactions\n`)
     }
     if (opts.anchorChannelId && opts.anchorMessageId) {
-      const dead = opts.state === 'killed' || opts.state === 'crashed'
-      const emoji = dead ? (opts.state === 'killed' ? '☠️' : '💥') : opts.emoji
+      const dead = opts.state === 'done' || opts.state === 'killed' || opts.state === 'crashed'
+      const emoji = dead ? deadMark(opts.state) : opts.emoji
       const countEmoji = opts.state === 'respawned_session' && opts.respawnCount && opts.respawnCount > 0
         ? DiscordGateway.COUNT_EMOJI[Math.min(opts.respawnCount - 1, DiscordGateway.COUNT_EMOJI.length - 1)]
         : undefined
