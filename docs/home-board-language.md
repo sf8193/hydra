@@ -48,7 +48,7 @@ What a session says about the work it carries, and how hydra draws it.
 | Part | Who writes it | What it is |
 |---|---|---|
 | `lead` | the session, optional | The one thing that matters most, one line, 200 chars. |
-| `items` | the session | The items above, the most urgent first. |
+| `items` | the session | The items above, the oldest first (see Order). |
 | headline | hydra | Counts by holder: `1 on you · 1 on me · 2 on others`. A zero is left out except on you. |
 | groups | hydra | `🫵 On you`, `🤖 On me`, `🤼 On others`, in that order. On you is always there and says `nothing on you` when empty; the others appear only with items. |
 
@@ -86,11 +86,13 @@ By holder, always. A session may not declare `group_by` or `order`.
 | Knob considered | Decision | Why |
 |---|---|---|
 | `group_by` | no | The operator reads the board for one question, "what is on me". A second axis is a second language to learn on every board. |
-| `order` | no | The order sent is the order (the most urgent first, as the tool says); the board's own blocks sort oldest wait first, a rule the operator can predict. |
+| `order` | no | The order sent is the order, and the renderer does not re-sort it (see Order). |
 | per-item `priority`, `status`, `due` | no | `holder` and `since` already say who and how long. |
 | `then` (the step after `move`) | no | The default's own item joins `in_flight` and `next` in one `move`. Add the field when a stated item needs it. |
 
 A knob is added when a real board needs it and not before. `group_by`, if it ever arrives, is a closed list that defaults to `holder`, so no session already sending items changes.
+
+**Order.** Within a holder group, items keep the order the session sent them in; the renderer does not re-sort them. A session sends the oldest first, and the `reply` tool's schema text says so (it says "most urgent first" today; the code PR changes it). In the all-sessions top block each session's run lists its items oldest first, and the runs are ordered by their oldest item (`runsOf`, as #1172 does).
 
 **Between boards.** Rows go what wants the operator first, then working, then idle, each by last activity. The all-sessions board has a block on top, `🫵 On you`, with every item held by `"you"`, one entry per key across sessions, oldest first, under each session's name once. Older than a day: folded into `+N older` (each stays in its row). Past ten lines or the platform's room: counted in `+N more`.
 
