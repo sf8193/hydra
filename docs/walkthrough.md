@@ -1,6 +1,6 @@
 # Walkthrough: one project, one PM, many implementers
 
-One way to run a project on hydra, end to end: a PM session that owns the project, implementer sessions it spawns for each ticket, and the team's channel the PM listens to. Each step shows what you type, what the sessions do, and what you see. Every feature used here has its own page; this one shows how they fit.
+One way to run a project on hydra, end to end: a PM session that owns the project, implementer sessions it spawns for each ticket, and the team's channel the PM listens to. Each step shows what you type, what the sessions do, and what you see. Every feature used here has its own page; this one shows how they fit. It assumes the gateway setup ([Slack](slack.md), [Discord](discord.md)), not the Slack connector's router.
 
 ```
 you ──► PM session (its own thread, bound to #project)
@@ -12,17 +12,17 @@ teammates in #project ──tag the bot──► PM session
 
 ## 1. Start the PM
 
-In your DM with main, or a channel main hears:
+In your DM with main (or a channel already admitted, see step 2):
 
 ```
 spawn: PM for the billing project. Read the open tickets, plan the order, and hand each to an implementer.
 ```
 
-Hydra opens a thread for the new session (say `otter`). That thread is where you talk to the PM: decisions, blockers and results land there. Put what the PM should always know (the repo, the ticket tracker, your merge rules) in the session's first message or in the repo's `CLAUDE.md`/`AGENTS.md`, so a handoff keeps it.
+Hydra opens a thread for the new session (say `otter`). That thread is where you talk to the PM: decisions, blockers and results land there. Put what the PM should always know (the repo, the ticket tracker, any rules you want kept, such as who merges) in the repo's `CLAUDE.md`/`AGENTS.md`; a handoff's letter carries the plan, not the first message.
 
 ## 2. Bind the PM to the project's channel
 
-In the project's channel, at the top level, tag the bot: "@bot bind otter to this channel". The first tag there also admits the channel. The PM keeps its own thread and now also hears that channel, and every thread in it that is not a session's own thread ([ACCESS.md](../ACCESS.md#binding-a-session-to-a-thread)).
+Invite the bot to the project's channel (on Slack it never joins by itself), and leave `thread_reply` off there: with it on, your tag opens a thread and main binds that thread instead. Then, at the top level, tag the bot: "@bot bind otter to this channel". The first tag there also admits the channel. Main's answer should say the PM now hears the channel. The PM keeps its own thread and now also hears that channel, and every thread in it that is not a session's own thread ([ACCESS.md](../ACCESS.md#binding-a-session-to-a-thread)).
 
 From then on main no longer gets that channel's messages: a request you type there goes to the PM. Commands (`spawn:`, `kill`, `peek`) still work. So don't bind the channel you use to talk to main; talk to main in your DM.
 
@@ -45,11 +45,11 @@ When it is done or stuck, it reports to the PM with `send_to_thread`. Its result
 
 ## 5. The PM keeps the project moving
 
-The PM reads each report, checks it, gives the next ticket, and tells you in its thread only what needs you: a decision with its recommendation, a blocker, a PR ready to merge. When its context fills, type `handoff` in its thread (or turn on `AUTO_HANDOFF_FULL`): a fresh session continues in the same thread with the plan, the channel bind and its implementers ([handoff.md](handoff.md)).
+The PM reads each report, checks it, gives the next ticket, and tells you in its thread only what needs you: a decision with its recommendation, a blocker, a PR ready to merge. When its context fills, type `handoff` in its thread (or set `AUTO_HANDOFF_FULL=1` in the state dir's `.env`, which hands off an idle session at 85% context): a fresh session continues in the same thread with the plan, the channel bind and its implementers ([handoff.md](handoff.md)).
 
 ## 6. Teammates ask the PM
 
-A teammate tags the bot in the project channel: "is the export ticket done?" The message goes to the PM, not to main, and the PM answers there from what it knows of the project. With `mention = true`, a message reaches it only if it tags the bot, replies to one of the bot's messages, or matches `mention_patterns`. That holds for your messages too. Other chatter doesn't reach it, so the team can talk without waking it.
+A teammate tags the bot in the project channel: "is the export ticket done?" The message goes to the PM, not to main, and the PM answers there from what it knows of the project. With `mention = true`, a message reaches it only if it tags the bot, replies to one of the bot's messages, or matches `mention_patterns` (set under `[gateways.<platform>]`). That holds for your messages too. Other chatter doesn't reach it, so the team can talk without waking it.
 
 By default only you may speak there: a teammate's tag is dropped without any prompt. Add each teammate with `hydra people add <name> <platform>:<id>`, then add them to the channel's `allow`. A bound session runs with your account and tools, so allow only people whose questions you want it to answer.
 
