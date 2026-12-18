@@ -55,6 +55,6 @@ export class SaveGate {
   get notice(): string | undefined {
     if (typeof this.state !== 'object') return undefined
     const Kind = this.kind[0].toUpperCase() + this.kind.slice(1)
-    return `${Kind} are not being saved. ${this.where} couldn't be loaded (${this.state.unreadable}), so hydra started without the ${this.kind} saved in it. Anything that changes from now on is lost at the next restart. Fix: repair the file and restart, or move it aside to restart with no saved ${this.kind}.`
+    return `${Kind} are not being saved. ${this.where} couldn't be loaded (${this.state.unreadable}), so hydra started without some or all of the ${this.kind} saved in it. Anything that changes from now on is lost at the next restart. Fix: repair the file and restart. Moving it aside instead restarts with none of the saved ${this.kind}.`
   }
 }

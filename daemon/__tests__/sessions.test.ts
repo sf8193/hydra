@@ -349,9 +349,9 @@ describe('RecordStore', () => {
       expect(readFileSync(join(dir, 'sessions.json'), 'utf8')).toBe('{not json')
       expect(readFileSync(join(dir, 'threads.json'), 'utf8')).toBe('{not json')
       expect(reg.saves.notice).toStartWith(`Sessions are not being saved. ${join(dir, 'sessions.json')} couldn't be loaded (`)
-      expect(reg.saves.notice).toEndWith('), so hydra started without the sessions saved in it. Anything that changes from now on is lost at the next restart. Fix: repair the file and restart, or move it aside to restart with no saved sessions.')
+      expect(reg.saves.notice).toEndWith('), so hydra started without some or all of the sessions saved in it. Anything that changes from now on is lost at the next restart. Fix: repair the file and restart. Moving it aside instead restarts with none of the saved sessions.')
       expect(threads.saves.notice).toStartWith(`Threads are not being saved. ${join(dir, 'threads.json')} couldn't be loaded (`)
-      expect(threads.saves.notice).toEndWith('), so hydra started without the threads saved in it. Anything that changes from now on is lost at the next restart. Fix: repair the file and restart, or move it aside to restart with no saved threads.')
+      expect(threads.saves.notice).toEndWith('), so hydra started without some or all of the threads saved in it. Anything that changes from now on is lost at the next restart. Fix: repair the file and restart. Moving it aside instead restarts with none of the saved threads.')
       expect(reg.saves.notice!.split(join(dir, 'sessions.json')).length).toBe(2)
       expect(logged).toEqual([`daemon: ${reg.saves.notice}\n`, `daemon: ${threads.saves.notice}\n`])
 
