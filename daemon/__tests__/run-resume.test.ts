@@ -1,4 +1,4 @@
-import { describe, test, expect, afterEach, beforeEach, spyOn } from 'bun:test'
+import { describe, test, expect, afterEach, beforeAll, beforeEach, spyOn } from 'bun:test'
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { engines } from '../../sessions/engine-instances.js'
@@ -14,7 +14,8 @@ import { persistRun } from '../../app/protocol/persist.js'
 import * as protocolTools from '../../app/protocol/tools.js'
 import { resumeRuns, planResume } from '../../app/protocol/resume.js'
 import { runsInProgress } from '../../app/protocol/state.js'
-import { registry, SessionRegistry, type SessionInfo } from '../../sessions/registry.js'
+import { registry, type SessionInfo } from '../../sessions/registry.js'
+import { bootSharedRegistries, loadedRegistry } from './loaded-registry.js'
 import { RUN_FILE_VERSION, readRunRecords, guestsClaimedByRuns, hasUnreadableRunFiles, type RunRecord } from '../../sessions/run-store.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { STATE_DIR } from '../../infra/config.js'
@@ -28,6 +29,7 @@ const { runs, threadToRun, sessionToRun } = __test
 
 let h: TestHarness
 let aliveSpy: ReturnType<typeof spyOn>
+beforeAll(bootSharedRegistries)
 beforeEach(() => { aliveSpy = spyOn(engines.claude, 'liveness').mockReturnValue('alive') })
 afterEach(() => {
   aliveSpy.mockRestore()
@@ -66,18 +68,18 @@ function restartDaemon(opts: { forgetTools?: boolean } = {}): { threadId: string
 
 /**
  * The registry's half of a boot, as the daemon does it: sessions.json as the registry last wrote it, `gone` (session ids) with their tmux
- * not answering, and the registry loaded from it (loadPersisted) in place of what the old process held. Bridges are not reconnected.
+ * not answering, and the registry loaded from it in place of what the old process held. Bridges are not reconnected.
  */
-function bootRegistry(opts: { gone?: string[] } = {}): void {
+async function bootRegistry(opts: { gone?: string[] } = {}): Promise<void> {
   const tmuxOf = new Set((opts.gone ?? []).map(sid => registry.get(sid)!.tmuxName))
   registry.persist()
   _setTmuxForTesting({ exec: ((cmd: string, args: string[]) => {
     if (args[0] === 'has-session' && [...tmuxOf].some(n => args.includes(`=${n}`))) throw Object.assign(new Error('no such session'), { status: 1 })
     return ''
   }) as any })
-  const reg = registry as unknown as { sessions: Map<string, SessionInfo>; loadPersisted(): void }
+  const reg = registry as unknown as { sessions: Map<string, SessionInfo> }
   reg.sessions.clear(); registry.threadToSession.clear()
-  reg.loadPersisted()
+  await registry.load()
 }
 
 describe('a run is kept on disk', () => {
@@ -128,7 +130,7 @@ describe('a run is kept on disk', () => {
     try {
       writeFileSync(file, JSON.stringify([guest(critic), guest('orphan-guest')]))
       _setTmuxForTesting({ exec: ((cmd: string, args: string[]) => { if (args[0] === 'kill-session') killed.push(args); return '' }) as any })
-      const reg = new SessionRegistry()
+      const reg = await loadedRegistry()
       expect(reg.has(critic)).toBe(true)
       expect(reg.has('orphan-guest')).toBe(false)
       expect(reg.getByThread('host-thread')).toBeUndefined()   // a guest never takes its host's thread
@@ -137,7 +139,7 @@ describe('a run is kept on disk', () => {
 
       // Its tmux gone, the claimed guest is dropped like any: the run resumes it from the id in its file.
       _setTmuxForTesting({ exec: ((cmd: string, args: string[]) => { if (args[0] === 'has-session') throw Object.assign(new Error('no'), { status: 1 }); return '' }) as any })
-      expect(new SessionRegistry().has(critic)).toBe(false)
+      expect((await loadedRegistry()).has(critic)).toBe(false)
     } finally {
       _setTmuxForTesting()
       if (saved === null) rmSync(file, { force: true }); else writeFileSync(file, saved)
@@ -174,7 +176,7 @@ describe('a restart in the middle of the critic\'s turn', () => {
     const spawnedBefore = h.spawnOptsSeen.length
 
     // The next daemon boots (the registry loads sessions.json; the guest's process survived), both bridges reconnect, the runs are taken up.
-    bootRegistry()
+    await bootRegistry()
     expect(registry.has(critic), 'the booting registry leaves the critic running').toBe(true)
     h.reconnect('critic'); h.reconnect('owner')
     await resumeRuns()
@@ -218,7 +220,7 @@ describe('a restart in the middle of the critic\'s turn', () => {
     const capMs = review.windowMs('critic_turn')! * TOTAL_PHASE_CAP_FACTOR
     // The phase began a minute short of its cap ago.
     writeFileSync(runFile(id), JSON.stringify({ ...readRun(id), phaseStartedAt: Date.now() - capMs + 60_000 }))
-    restartDaemon(); bootRegistry(); h.reconnect('critic'); h.reconnect('owner')
+    restartDaemon(); await bootRegistry(); h.reconnect('critic'); h.reconnect('owner')
     await resumeRuns()
     const resumed = getRunByThread(h.run.threadId)!
     expect(resumed._phaseStartedAt).toBe(readRun(id).phaseStartedAt)
@@ -250,7 +252,7 @@ describe('a run that cannot be taken up is ended in the open', () => {
     const critic = h.run.participants.get('critic')!
     registry.get(critic)!.claudeSessionId = 'claude-critic-9'   // the record holds it (its bridge connected); the run file was last written before that
     restartDaemon()
-    bootRegistry({ gone: [critic] })   // its tmux was gone at boot
+    await bootRegistry({ gone: [critic] })   // its tmux was gone at boot
     expect(registry.has(critic)).toBe(false)
     h.reconnect('owner')
     const before = h.spawnOptsSeen.length
@@ -265,7 +267,7 @@ describe('a run that cannot be taken up is ended in the open', () => {
     registry.get(second)!.claudeSessionId = 'claude-critic-10'
     expect(readRun(resumed.id).participants.find(p => p.sessionId === second)?.claudeSessionId).toBeUndefined()
     restartDaemon()
-    bootRegistry({ gone: [second] })
+    await bootRegistry({ gone: [second] })
     h.reconnect('owner')
     const beforeSecond = h.spawnOptsSeen.length
     await resumeRuns()
@@ -279,7 +281,7 @@ describe('a run that cannot be taken up is ended in the open', () => {
     registry.get(critic)!.claudeSessionId = 'claude-critic-9'
     restartDaemon()
     registry.delete(critic)   // the older build's boot ended it and wrote sessions.json without it
-    bootRegistry()
+    await bootRegistry()
     h.reconnect('owner')
     const before = h.spawnOptsSeen.length
     await resumeRuns()
@@ -292,7 +294,7 @@ describe('a run that cannot be taken up is ended in the open', () => {
   test('a critic gone with nothing to resume it from falls back to the owner\'s own review, and says so', async () => {
     h = await createStartedHarness(review, { rounds: 2 })
     const critic = h.run.participants.get('critic')!
-    restartDaemon(); bootRegistry({ gone: [critic] }); h.reconnect('owner')
+    restartDaemon(); await bootRegistry({ gone: [critic] }); h.reconnect('owner')
     await resumeRuns()
     const resumed = getRunByThread(h.run.threadId)!
     expect(resumed.phase).toBe('subagent_review')
@@ -303,7 +305,7 @@ describe('a run that cannot be taken up is ended in the open', () => {
     h = await createStartedHarness(review, { rounds: 2, params: { noFallback: true } })
     const id = h.run.id, threadId = h.run.threadId
     const critic = h.run.participants.get('critic')!
-    restartDaemon(); bootRegistry({ gone: [critic] }); h.reconnect('owner')
+    restartDaemon(); await bootRegistry({ gone: [critic] }); h.reconnect('owner')
     await resumeRuns()
     expect(getRunByThread(threadId)).toBeUndefined()
     expect(existsSync(runFile(id))).toBe(false)
@@ -353,7 +355,7 @@ describe('what a resume has to get right beyond the critic\'s turn', () => {
     const critic = h.run.participants.get('critic')!, owner = h.run.ownerSessionId, id = h.run.id
     const rec = readRun(id)
     writeFileSync(runFile(id), JSON.stringify({ ...rec, begun: false, participants: rec.participants.filter(p => p.sessionId === owner) }))
-    restartDaemon(); bootRegistry({ gone: [critic] }); h.reconnect('owner')
+    restartDaemon(); await bootRegistry({ gone: [critic] }); h.reconnect('owner')
     const before = h.spawnOptsSeen.length
     await resumeRuns()
     expect(h.spawnOptsSeen.length).toBeGreaterThan(before)
@@ -365,7 +367,7 @@ describe('what a resume has to get right beyond the critic\'s turn', () => {
     const critic = h.run.participants.get('critic')!
     await h.advance('critic', 'A hole.\nStructural: 1 · Bounded: 0', 'request_changes')
     expect(h.phase).toBe('owner_turn')
-    restartDaemon(); bootRegistry({ gone: [critic] }); h.reconnect('owner')
+    restartDaemon(); await bootRegistry({ gone: [critic] }); h.reconnect('owner')
     await resumeRuns()
     const resumed = getRunByThread(h.run.threadId)!
     expect(resumed.phase).toBe('owner_turn')
@@ -411,7 +413,7 @@ describe('what a resume has to get right beyond the critic\'s turn', () => {
   test('the owner\'s advance is refused while a guest is being resumed', async () => {
     h = await createStartedHarness(review, { rounds: 2 })
     const critic = h.run.participants.get('critic')!, owner = h.run.ownerSessionId
-    restartDaemon(); bootRegistry({ gone: [critic] }); h.reconnect('owner')
+    restartDaemon(); await bootRegistry({ gone: [critic] }); h.reconnect('owner')
     const resuming = resumeRuns()   // runs up to its first await: the run is registered, the critic's spawn is pending
     const refused = await onRunAdvance(owner, 'too early')
     await resuming
@@ -423,7 +425,7 @@ describe('what a resume has to get right beyond the critic\'s turn', () => {
     const id = h.run.id, critic = h.run.participants.get('critic')!, threadId = h.run.threadId
     writeFileSync(runFile(id), '{"v": 99, "from": "a later format"')   // damaged
     restartDaemon()
-    bootRegistry()
+    await bootRegistry()
     expect(registry.has(critic), 'the registry cannot tell whose it is, so it keeps it for resume to end in the open').toBe(true)
     h.reconnect('owner')
     await resumeRuns()
@@ -441,7 +443,7 @@ describe('what a resume has to get right beyond the critic\'s turn', () => {
     h = await createStartedHarness(review, { rounds: 2 })
     const id = h.run.id, capMs = review.windowMs('critic_turn')! * TOTAL_PHASE_CAP_FACTOR
     writeFileSync(runFile(id), JSON.stringify({ ...readRun(id), phaseStartedAt: Date.now() - capMs - 1000 }))
-    restartDaemon(); bootRegistry(); h.reconnect('critic'); h.reconnect('owner')
+    restartDaemon(); await bootRegistry(); h.reconnect('critic'); h.reconnect('owner')
     const before = h.threadMessages.length
     await resumeRuns()
     await h.tick(10)
