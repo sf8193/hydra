@@ -119,7 +119,7 @@ describe('DiscordGateway.send', () => {
     const gw = new DiscordGateway({ heartbeatPath: null }) as any
     const client = gw.client
     let payload: any
-    gw.fetchTextChannel = async () => ({ id: 'c', send: async (p: any) => { payload = p; return { id: 'm1' } } })
+    gw.fetchTextChannel = async () => ({ id: 'c', isThread: () => false, send: async (p: any) => { payload = p; return { id: 'm1' } } })
     const file = join(mkdtempSync(join(tmpdir(), 'discord-format-test-')), 't.png')
     writeFileSync(file, 'png')
     await gw.send('c', '', { files: [file] })

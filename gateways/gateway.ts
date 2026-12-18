@@ -132,8 +132,8 @@ export const COUNT_EMOJI = ['2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣
 export const SUPERSCRIPT = ['⁰','¹','²','³','⁴','⁵','⁶','⁷','⁸','⁹']
 export const SUBSCRIPT = ['₀','₁','₂','₃','₄','₅','₆','₇','₈','₉']
 
-/** What a session's thread shows about its life. `respawned_session`: the session runs and has been respawned at least once (the Discord anchor shows the count as a digit). In memory only, recomputed from `respawnCount`: nothing stores it. */
-export const ANCHOR_STATES = ['live', 'crashed', 'killed', 'respawned_session'] as const
+/** What a session's thread shows about its life. `respawned_session`: the session runs and has been respawned at least once (the Discord anchor shows the count as a digit). `done`: it ended on purpose (a kill that keeps nothing) and the thread is finished with; `killed`: it ended but the thread goes on or is going (a handoff, a replacement, a resumable idle end, a destroy). In memory only, recomputed from `respawnCount`: nothing stores it. */
+export const ANCHOR_STATES = ['live', 'crashed', 'killed', 'done', 'respawned_session'] as const
 export type AnchorState = typeof ANCHOR_STATES[number]
 
 export type SessionVisualOpts = {
@@ -292,6 +292,11 @@ export interface ChatGateway {
 
   // Session lifecycle visual — platform-specific rendering of lifecycle state
   updateSessionVisual?(threadId: string, opts: SessionVisualOpts): Promise<void>
+  /**
+   * Optional: take a finished thread out of the platform's list of live threads (Discord: archive it). Called after the `done` repaint; the archive
+   * carries the repainted name. A later post in the thread, or a later repaint of it, brings it back. Absent: nothing to do.
+   */
+  archiveThread?(threadId: string): Promise<void>
 
   // Home tab dashboard & operator DM (optional — Slack App Home)
   operators?: () => string[]
