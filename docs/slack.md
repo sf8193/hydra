@@ -11,6 +11,24 @@ Hydra bridges a Slack app to a Claude Code session: you DM the bot (or @mention 
 | Configured by | `.env` (`SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`) and `hydra.toml` (`operator`, `[places.…access]`, `[gateways.slack]`) | `[slack.apps.<id>]`, `[[rules]]`, `reachable_by` in hydra.toml |
 | Connections | one, on the gateway's app | one per app declared, each with an optional operator token (reads; rewrites the operator's own messages from main) |
 
+## Which setup do you want?
+
+Start with the gateway alone. Add a connector app only when you need what it does. Most single-operator setups never do.
+
+| | **Gateway only** (default) | **Gateway + connector app with a router** (advanced) |
+|---|---|---|
+| hydra.toml | `operator`, `[people]`, `[gateways.slack]`, one `[places."slack:<channel>".access]` per channel. No `[slack.apps.*]`, no `[[rules]]`, no router specialist | all of that, plus `[slack.apps.<id>]` with `router = …`, a router specialist and `[[rules]]` |
+| Slack apps | one | two: the gateway's and a separate connector app (never the same token pair) |
+| Who can reach it | the operator, and anyone a place's `allow` lists | roles in `reachable_by`, so people outside the operator can tag the app and get a session |
+| What picks the session | you: you tag the bot or spawn in a thread, and that thread is the session | the router reads an untaken tag and binds the thread to a live, revived or new session |
+| Hears threads the bot is not in | no: the bot must be a member of the channel | yes, with `operator_token_env` (your user token) |
+| Cost | none | a second app and its tokens, a router session that runs on the operator's account, and routing rules to tune (`hydra events`, `hydra conversations bind`) |
+| Failure mode | a message nobody tags is ignored | reusing the gateway's tokens for the app splits events between two connections; hydra refuses to load that file |
+
+**Router, in short.** Pros: people other than the operator can tag the app and get a session (limited by `reachable_by`); with your user token it hears threads the bot never joined; it reuses or revives the session that already fits instead of making a new one; every decision is auditable (`hydra events`). Cons: a second Slack app and tokens; a router session that runs on the operator's account, unconfined; tiers you tune by hand; and a single operator gets nothing from it. **Gateway only:** one app and nothing to debug, but only the operator and a place's `allow` list can reach it, and a thread the bot is not in is invisible.
+
+**Moving from connector back to gateway only:** delete every `[slack.apps.*]` block, the router specialist and the `[[rules]]` that name it, keep `[gateways.slack] listen = true` and the `[places]` blocks, then run `hydra config check slack` and restart. No `.env` change is needed.
+
 The sections below set up the gateway. [Apps in hydra.toml](slack-connector.md#apps-in-hydratoml) onward is the connector.
 
 **Flow (gateway):** `Slack ⇄ SlackGateway ⇄ daemon ⇄ bridge (MCP plugin) ⇄ Claude Code`. The bridge is an MCP server loaded into Claude that relays messages and tool calls over a unix socket.
