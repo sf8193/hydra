@@ -3,7 +3,7 @@
 import { spawnSync } from 'child_process'
 import { randomUUID } from 'crypto'
 import { join, resolve } from 'path'
-import { resolveConfig, resolveSocket, sendRequest, printResponse, SPAWNING_REQUEST_TIMEOUT_MS } from './helpers.js'
+import { resolveConfig, resolveSocket, discoverSockets, pickSocket, sendRequest, printResponse, SPAWNING_REQUEST_TIMEOUT_MS } from './helpers.js'
 import type { CLIResponse } from '../shared/cli-protocol.js'
 import {
   lifecycleUp, lifecycleDown, lifecycleRestart,
@@ -19,6 +19,7 @@ import { browserMain } from './browser.js'
 import { peopleCommand } from './people.js'
 import { configAddCommand } from './config-add.js'
 import { configProposeCommand } from './config-propose.js'
+import { progressCommand } from './progress.js'
 import { configCheckCommand } from './config-check.js'
 import { slackCommand } from './slack.js'
 import { eventsCommand } from './events.js'
@@ -145,6 +146,11 @@ Config:
                                        keeping each file it changes or retires as *.migrated; --dry-run prints it and writes
                                        nothing. Stop the daemon first; an interrupted run is finished by running it again
 
+  hydra progress <platform>            A session sets its own /home progress from a script: one progress object as JSON on stdin
+                                       ({"in_flight","next","needs_you"[,"overview"]}, as the set_progress tool takes it), applied for the session
+                                       whose HYDRA_SESSION_ID and HYDRA_SESSION_TOKEN the shell holds (a script it runs inherits them). Posts
+                                       nothing and answers no one. Exit 0 set · 1 refused (reason on stderr, old progress kept; a restricted or
+                                       write-confined session cannot reach the daemon) · 75 the daemon did not answer: not confirmed, send it again on the next write
   hydra config check [<platform>]      load hydra.toml as the daemon would; print errors and warnings
   hydra config propose --why "<reason>" <file | ->
                                        propose a whole new hydra.toml: the operator gets its diff with Approve/Reject buttons,
@@ -301,6 +307,12 @@ async function main(): Promise<void> {
     if (sub === 'propose') process.exit(await configProposeCommand(filtered.slice(2), () => stateDirOpt ? join(stateDirOpt, 'daemon.sock') : resolveSocket(daemonName)))
     if (sub !== 'check') { console.error('usage: hydra [--state-dir <dir>] config check [<platform>] | config add <fragment.toml> [--dry-run] | config propose --why "<reason>" <file | ->'); process.exit(1) }
     process.exit(configCheckCommand(platform, stateDirOpt))
+  }
+
+  // `progress <platform>` names its daemon itself; a daemon that is down is its exit 75, not a usage error, so it does not take resolveSocket's exit.
+  if (command === 'progress') {
+    if (daemonName) { console.error('error: progress takes the platform (hydra progress <discord|slack>), not --daemon'); process.exit(1) }
+    process.exit(await progressCommand(filtered.slice(1), () => stateDirOpt ? join(stateDirOpt, 'daemon.sock') : pickSocket(discoverSockets(), filtered[1], process.env.CHAT_PLATFORM)))
   }
 
   // `specialist browser` reads hydra.toml and opens a browser on this machine: no daemon is asked.

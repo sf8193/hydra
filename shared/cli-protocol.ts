@@ -159,6 +159,12 @@ export type CLIConfigProposeParams = {
   why?: string
 }
 
+/** `hydra progress`: the caller session's own progress, as set_progress takes it. `sessionId` is the HYDRA_SESSION_ID the caller's environment holds: it must be the session its token proves, so no flag can name another. */
+export type CLIProgressParams = {
+  sessionId?: string
+  progress?: unknown
+}
+
 export type CLICommandMap = {
   spawn: CLISpawnParams
   list: CLIListParams
@@ -177,6 +183,7 @@ export type CLICommandMap = {
   'jobs-mark-done': CLIJobsMarkDoneParams
   'jobs-sync': CLIJobsSyncParams
   'config-propose': CLIConfigProposeParams
+  progress: CLIProgressParams
 }
 
 export type CLICommand = keyof CLICommandMap
@@ -339,6 +346,7 @@ const COMMAND_SPECS: CommandSpecs = {
   'jobs-mark-done': { name: 'string' },
   'jobs-sync': {},
   'config-propose': { text: 'string', why: 'string' },
+  progress: { sessionId: 'string', progress: 'unknown' },
 }
 
 export type ParseCLIRequestResult =
