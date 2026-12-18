@@ -2,9 +2,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { gateway } from '../../infra/config.js'
 import { executeTool } from '../../app/bridge-dispatch.js'
-import { __test as bridgeServerTest } from '../../app/bridge-server.js'
-import { notePendingReply, _pendingForTesting, _resetReplyGuardForTesting } from '../../app/reply-guard.js'
-import { registry, type SessionInfo } from '../../sessions/registry.js'
 
 process.stderr.write = (() => true) as any
 
@@ -37,23 +34,4 @@ describe('react tool', () => {
     expect(r.content[0]!.text).toBe('unreacted')
     expect(calls).toEqual(['unreact 👍'])
   })
-})
-
-// Regression: Slack's react posts nothing, so the bridge once never let it settle the reply guard, and a session that chose silence on a remark
-// in a shared thread was chased anyway. Through the bridge, a Slack react settles an untagged message in the session's own thread.
-test('on Slack, a react through the bridge settles the reply guard for an untagged own-thread message', async () => {
-  set('platform', 'slack')
-  set('postsReactions', false)
-  g.react = async () => {}
-  const info = { sessionId: 'rbp-s', tmuxName: 'rbp', threadId: 'C1:1700000000.000100', sessionType: 'thread_owner' } as SessionInfo
-  registry.set(info.sessionId, info)
-  try {
-    _resetReplyGuardForTesting()
-    notePendingReply(info.sessionId, { chat_id: info.threadId, message_id: '1700000001.000200', user: 'kevin', bot_tagged: 'no' })
-    expect(_pendingForTesting().size).toBe(1)
-    const conn = { sessionId: info.sessionId, socket: { destroyed: false, write: () => true } } as any
-    bridgeServerTest!.handleBridgeMessage(conn, JSON.stringify({ type: 'tool_call', id: 'rbp-1', name: 'react', args: { chat_id: info.threadId, message_id: '1700000001.000200', emoji: 'eyes' } }))
-    for (let i = 0; i < 20 && _pendingForTesting().size > 0; i++) await new Promise(r => setTimeout(r, 5))
-    expect(_pendingForTesting().size).toBe(0)
-  } finally { registry.delete(info.sessionId); _resetReplyGuardForTesting() }
 })

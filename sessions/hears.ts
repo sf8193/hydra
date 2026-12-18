@@ -5,7 +5,7 @@ import type { InboundMessage } from '../gateways/gateway.js'
 import { registry, threadRegistry, type SessionInfo, type ThreadMetadata } from './registry.js'
 import { occupancy } from './session-reachability.js'
 import { occupied } from './occupancy.js'
-import { mentionsUs } from './access.js'
+import { fromOperator, mentionsUs } from './access.js'
 import { BOT_TAGGED } from '../shared/constants.js'
 import { gateway } from '../infra/config.js'
 
@@ -47,17 +47,18 @@ export function hearerOf(msg: Pick<InboundMessage, 'channelId' | 'effectiveThrea
 export const opensWithName = (info: SessionInfo, msg: InboundMessage): boolean => msg.content.toLowerCase().startsWith(info.tmuxName)
 
 /**
- * Whether the bot was tagged (`BOT_TAGGED`), for a message to a session:
- * - in a chat it is bound to (bind_session): the reply guard expects no answer to an untagged one;
- * - in its own thread, only where a reaction does not show (Slack): there a react settles the guard for an untagged one alone.
- *   An @-tag, a mention pattern or the session's name first counts; a reply does not: every Slack thread reply points at the thread's root, which the bot often posted.
+ * Whether the bot was tagged (`BOT_TAGGED`); the reply guard expects no answer to an untagged message. Set for a message to a session:
+ * - in a chat it is bound to (bind_session);
+ * - in its own thread, from anyone but the operator, whose messages always need an answer. There a tag is an @-tag, a mention pattern,
+ *   the session's name first, or a reply to one of the bot's messages as the gateway reads it (`isReplyToUs`).
  * Empty otherwise. A lookup that fails counts as a tag: a missed question costs more than a needless answer.
  */
 export async function heardMeta(msg: InboundMessage, chatId: string, targetSessionId: string | undefined): Promise<Record<string, string>> {
   const info = registry.get(targetSessionId ?? '')
   if (!info?.threadId) return {}
   const own = info.threadId === chatId
-  if (own && gateway.postsReactions) return {}
-  const tagged = own && opensWithName(info, msg) ? Promise.resolve(true) : mentionsUs(own ? { ...msg, referenceMessageId: null } : msg)
+  if (own && fromOperator(msg)) return {}
+  const tagged = own && (opensWithName(info, msg) || gateway.isReplyToUs(msg)) ? Promise.resolve(true)
+    : mentionsUs(own ? { ...msg, referenceMessageId: null } : msg)
   return { [BOT_TAGGED.key]: await tagged.then(t => t ? BOT_TAGGED.yes : BOT_TAGGED.no, () => BOT_TAGGED.yes) }
 }

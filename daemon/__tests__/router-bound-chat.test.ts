@@ -78,28 +78,22 @@ test('a failed mention lookup still delivers the message, counted as tagged', as
   expect(delivered.map(d => [d.to, d.bot_tagged])).toEqual([['acorn-id', 'yes']])
 })
 
-// Regression: on Slack a react settles the reply guard only for an untagged message, so the session's own thread must say which messages tagged
-// the bot, and a reply pointing at the thread's root must not count as a tag (every Slack thread reply does).
-test('in its own thread, a session is told whether the bot was tagged only where a reaction does not show', async () => {
-  const g = gateway as unknown as { postsReactions: boolean }
-  const shows = g.postsReactions
+// Regression: in a thread where others talk too, the reply guard chased the session for every remark; it must still chase a silence on
+// the operator's messages and on a tag. A Slack reply points at the thread's root, which the bot often posted, so that is not a tag.
+test("in its own thread, others' messages say whether the bot was tagged; the operator's say nothing, so they always arm the guard", async () => {
+  const OTHER = '100000000000000002'
   const info = registry.get('acorn-id')!
   info.listening = true // untagged messages reach it, as in a thread where people talk
-  const inThread = async (content = 'hello'): Promise<void> => {
-    await onMessage({ id: `${Date.now()}`, channelId: CHAN, authorId: OP, authorUsername: 'u', content, isBot: false, isDM: false, isThread: true, parentChannelId: CHAN, effectiveThreadId: HOME, hasExistingThread: true, existingThreadId: HOME, referenceMessageId: ROOT, attachments: [], createdAt: new Date() })
+  const inThread = async (authorId: string, content = 'hello'): Promise<void> => {
+    await onMessage({ id: `${Date.now()}`, channelId: CHAN, authorId, authorUsername: 'u', content, isBot: false, isDM: false, isThread: true, parentChannelId: CHAN, effectiveThreadId: HOME, hasExistingThread: true, existingThreadId: HOME, referenceMessageId: ROOT, attachments: [], createdAt: new Date() })
     for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r))
   }
   try {
     delivered.length = 0
-    Object.defineProperty(gateway, 'postsReactions', { value: false, configurable: true, writable: true })
-    tagged = false; await inThread()
-    tagged = true; await inThread()
-    tagged = false; await inThread('acorn, status?') // the session's name first addresses it as a tag does
-    Object.defineProperty(gateway, 'postsReactions', { value: true, configurable: true, writable: true })
-    tagged = false; await inThread()
+    tagged = false; await inThread(OTHER)
+    tagged = true; await inThread(OTHER)
+    tagged = false; await inThread(OTHER, 'acorn, status?') // the session's name first addresses it as a tag does
+    tagged = false; await inThread(OP)
     expect(delivered.map(d => [d.chat_id, d.bot_tagged])).toEqual([[HOME, 'no'], [HOME, 'yes'], [HOME, 'yes'], [HOME, undefined]])
-  } finally {
-    Object.defineProperty(gateway, 'postsReactions', { value: shows, configurable: true, writable: true })
-    info.listening = false; tagged = false
-  }
+  } finally { info.listening = false; tagged = false }
 })

@@ -7,7 +7,7 @@ import { BASE_TOOLS, CONFINED_TOOLS } from '../constants.js'
 import { GATEWAY_PLATFORMS, gatewayProfile } from '../gateways/index.js'
 import { ENGINES, engineProfile, type EngineName } from '../engines/index.js'
 import { UNIVERSAL_TOOLS } from '../tool-definitions.js'
-import { buildSessionInstructions, initialToolsForBridgeEnv, parseChatPlatform, SLACK_SILENCE } from '../session-instructions.js'
+import { buildSessionInstructions, initialToolsForBridgeEnv, parseChatPlatform } from '../session-instructions.js'
 
 const ALL_TOOL_NAMES = UNIVERSAL_TOOLS.map(t => t.name)
 
@@ -32,7 +32,7 @@ describe('buildSessionInstructions (#908)', () => {
         expect(tools.has(named as never), `${named} mentioned for ${_kind} on ${platform} but not in tool set`).toBe(true)
       }
       if (!gatewayProfile(platform).postsReactions) {
-        expect(mentionedTools(text.replace(SLACK_SILENCE, ''))).not.toContain('react')
+        expect(mentionedTools(text)).not.toContain('react')
       }
     }
   })
@@ -95,18 +95,16 @@ describe('buildSessionInstructions (#908)', () => {
     }
   })
 
-  test('react is mentioned on Discord (postsReactions=true) and omitted on Slack (postsReactions=false)', () => {
-    expect(buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'discord' })).toContain('react to add emoji reactions')
-    expect(buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'slack' })).not.toContain('react to add emoji reactions')
+  // Regression: a session that thinks every message in a shared thread needs an answer talks over people; one that doesn't know the
+  // operator's untagged messages count goes silent on them.
+  test('a session with reply is told a message with bot_tagged="no" may go unanswered', () => {
+    const text = buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'slack' })
+    expect(text).toContain('a message with bot_tagged="no" needs no answer')
   })
 
-  // Regression: a Slack session told react shows a reaction would use it as a visible answer to a tagged question.
-  test('each platform tells a session how to stay silent; Slack in its own words', () => {
-    const slack = buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'slack' })
-    expect(slack).toContain('message with bot_tagged="no"')
-    expect(slack).toContain('the reaction does not show in chat')
-    expect(slack).toContain('A message that tags you needs a reply.')
-    expect(buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'discord' })).toContain('To stay silent on a message that needs no answer from you, react to it')
+  test('react is mentioned on Discord (postsReactions=true) and omitted on Slack (postsReactions=false)', () => {
+    expect(buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'discord' })).toContain('react to add emoji reactions')
+    expect(buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'slack' })).not.toContain('react')
   })
 
   test('restricted sessions are not told reply accepts files; write-confined and normal sessions are', () => {

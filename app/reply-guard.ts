@@ -78,8 +78,6 @@ export type ReplyGuardDeps = {
   parentOf?: (info: SessionInfo) => SessionInfo | undefined
   // The thread the session is reached through (its own, or the one it reports to). Optional so tests need not fake it.
   threadOf?: (info: SessionInfo) => string | undefined
-  // Whether a reaction the session posts shows in chat (the gateway's postsReactions). Optional so tests need not fake it.
-  reactionsShow?: () => boolean
 }
 
 /** The adapter's answer. */
@@ -103,7 +101,6 @@ const defaultDeps: ReplyGuardDeps = {
   persist: () => registry.debouncedPersist(),
   parentOf: (info) => parentSessionOf(info),
   threadOf: (info) => routeThreadId(info),
-  reactionsShow: () => gateway.postsReactions,
 }
 
 let deps: ReplyGuardDeps = defaultDeps
@@ -119,7 +116,6 @@ type PendingReply = {
   ts: string // sender-side ISO timestamp — orders interleaved deliveries
   deliveredAt: number
   activitySeenAfterDelivery: boolean
-  tagged: boolean // a pending message tagged the bot, so its sender needs to see an answer: a later untagged one keeps it
 }
 
 // Keyed per session+chat: one live expectation per conversation. A newer
@@ -142,16 +138,15 @@ export function notePendingReply(sessionId: string, meta: Record<string, string>
   if (!chatId || !messageId) return
   // FYI notifications never demand replies — no nag loops.
   if (meta.user === 'system' || meta.user_id === 'system') return
-  const untagged = meta[BOT_TAGGED.key] === BOT_TAGGED.no
   // Heard in a chat it is only bound to, without a tag: nobody asked it anything (bind_session).
-  if (untagged && deps.registryGet(sessionId)?.threadId !== chatId) return
+  if (meta[BOT_TAGGED.key] === BOT_TAGGED.no) return
   // Deliveries interleave (attachment downloads await before arming) — never
   // let an older message overwrite a newer expectation. ISO ts orders lexically.
   const ts = meta.ts ?? ''
   const key = keyOf(sessionId, chatId)
   const existing = pending.get(key)
   if (existing && ts && existing.ts > ts) return
-  pending.set(key, { sessionId, chatId, messageId, user: meta.user ?? '', ts, deliveredAt: now, activitySeenAfterDelivery: false, tagged: !untagged || existing?.tagged === true })
+  pending.set(key, { sessionId, chatId, messageId, user: meta.user ?? '', ts, deliveredAt: now, activitySeenAfterDelivery: false })
   // New message resets the grace window — this is a fresh expectation.
   silenceFirstSeenAt.delete(key)
 }
@@ -163,15 +158,11 @@ export function clearPendingReply(sessionId: string, chatId: string): void {
   silenceFirstSeenAt.delete(key)
 }
 
-/**
- * A reaction to the pending message settles it where the reaction shows in chat.
- * Where it does not (Slack), it settles only a message that did not tag the bot:
- * the session chose not to answer, and nobody asked it to.
- */
+/** A reaction to the offending message is an acknowledgment — settle it. */
 export function settlePendingOnReact(sessionId: string, chatId: string, messageId: string): void {
   const key = keyOf(sessionId, chatId)
   const p = pending.get(key)
-  if (p && p.messageId === messageId && (deps.reactionsShow?.() !== false || !p.tagged)) {
+  if (p && p.messageId === messageId) {
     pending.delete(key)
     silenceFirstSeenAt.delete(key)
   }
