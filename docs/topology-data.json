@@ -712,6 +712,10 @@
     ],
     [
       "app_protocol_state",
+      "sessions_registry"
+    ],
+    [
+      "app_protocol_state",
       "app_session-lifecycle"
     ],
     [
@@ -845,6 +849,10 @@
     [
       "app_cli-handler",
       "connectors_clock_jobs-clock"
+    ],
+    [
+      "app_cli-handler",
+      "app_protocol_state"
     ],
     [
       "app_session-lifecycle",

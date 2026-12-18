@@ -237,6 +237,9 @@ describe('status commands', () => {
     expect('/restart'.match(RESTART_RE)).not.toBeNull()
     expect('restart daemon'.match(RESTART_RE)).not.toBeNull()
     expect('restart'.match(RESTART_RE)).not.toBeNull()
+    expect('restart +force'.match(RESTART_RE)).not.toBeNull()
+    expect('restart +fast +force'.match(RESTART_RE)).not.toBeNull()
+    expect('restart +nope'.match(RESTART_RE)).toBeNull()
   })
 
   test('reconnect', () => {

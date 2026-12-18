@@ -119,6 +119,8 @@ export type ProtocolSpec<
 > = {
   emoji: string
   display: string
+  /** What a person does to start this run again, for the notice that says one was lost (`say \`review\` in this thread`). */
+  restart?: string
   roles: Roles
   /** What the run's header calls the session the run spawns, in `reviewer: <model>`. Default: the first non-owner role, `The Critic` → `critic`. */
   spawnedLabel?: string
@@ -224,6 +226,8 @@ export type Protocol<
   name: string
   emoji: string
   display: string
+  /** See ProtocolSpec.restart. */
+  restart?: string
   roles: RoleDef
   /** What the run's header calls the session the run spawns (see ProtocolSpec.spawnedLabel). */
   spawnedLabel?: string
@@ -480,6 +484,7 @@ export function protocol<
     name,
     emoji: spec.emoji,
     display: spec.display,
+    restart: spec.restart,
     roles: spec.roles,
     spawnedLabel: spec.spawnedLabel ?? roleNames.filter(r => r !== ownerRole).map(r => spec.roles[r].replace(/^The\s+/i, '').toLowerCase())[0],
     phases: spec.phases as Record<string, PhaseDef>,

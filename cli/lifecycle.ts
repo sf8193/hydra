@@ -9,6 +9,7 @@ import {
   compileCheck, killOrphanBytes, hasOrphanBytes, appendLog, shq,
   waitForSocket, buildDaemonEnvs, pinnedBun, pinnedBunVersion, requireSpawnCwd, probeDaemonHealth, byteModel,
 } from './helpers.js'
+import { restartRefusedBy } from './restart-guard.js'
 import { CLAUDE_OAUTH_TOKEN_VAR, isKnownModel } from '../shared/constants.js'
 import { claudeSignInSync, describeSignIn } from '../infra/claude-signin.js'
 import { byteAuthExport, mainSignInVerdict, signInReport } from './main-signin.js'
@@ -259,13 +260,16 @@ export async function lifecycleDown(platform: string): Promise<void> {
 // restart — fast by default, +v opts into module validation before kill
 // ---------------------------------------------------------------------------
 
-export async function lifecycleRestart(platform: string, opts?: { validate?: boolean; dryRun?: boolean }): Promise<void> {
+export async function lifecycleRestart(platform: string, opts?: { validate?: boolean; dryRun?: boolean; force?: boolean }): Promise<void> {
   const cfg = resolveConfig(platform)
   const validate = opts?.validate ?? false
 
   requireSpawnCwd(cfg)
   // Before anything is stopped: a daemon that would refuse to start must not replace one that runs.
   refuseIfBootWouldBeRefused(cfg, true)
+  // A restart cuts the turn a run's holder is in the middle of: name what is running, and stop unless told to go on.
+  const refusal = opts?.force ? undefined : await restartRefusedBy(platform, cfg.sockPath, cfg.stateDir)
+  if (refusal) { console.error(`${refusal}\nnothing was stopped: the running daemon is left as it is`); process.exit(1) }
   if (opts?.dryRun) { console.log('ok: the daemon would start'); return }
 
   appendLog(cfg.daemonLog, `Restart requested${validate ? ' (+v)' : ''}`)

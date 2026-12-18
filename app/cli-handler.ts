@@ -43,6 +43,7 @@ import { jobsClock } from '../connectors/clock/jobs-clock.js'
 import { loopHealth } from '../shared/loop-watch.js'
 import { formatWorktrees, worktreeRows } from './session-worktrees.js'
 import { proposeConfigChange } from './config-proposals.js'
+import { runsInProgress } from './protocol/state.js'
 import { setProgress } from './own-record.js'
 
 // ---------------------------------------------------------------------------
@@ -286,6 +287,7 @@ function handleHealth(req: CLIRequestFor<'health'>): CLIResponse {
   const refused = refusedLaunches()
   const macosGate = macosGateHealth()
   const slack = slackConversationHealth()
+  const runs = runsInProgress()
   return respond(req, true, {
     sessions: { total: sessions.length, connected, disconnected },
     tmux: tmuxServerState(),
@@ -295,6 +297,7 @@ function handleHealth(req: CLIRequestFor<'health'>): CLIResponse {
     ...(refused.length ? { refusedLaunches: refused } : {}),
     ...(macosGate ? { macosGate } : {}),
     ...(slack ? { slack } : {}),
+    runs,
     ...(jobsClock() ? { jobs: jobsClock()!.health() } : {}),
   })
 }

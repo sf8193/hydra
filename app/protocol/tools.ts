@@ -1,6 +1,7 @@
 import { registry, type SessionInfo } from '../../sessions/registry.js'
 import { addCapability, removeCapability, setToolDescription, removeToolDescriptions, setToolInputSchema, removeToolInputSchemas } from '../../sessions/tool-surface.js'
 import { killsInProgress } from '../session-lifecycle.js'
+import { forgetRun, persistRun } from './persist.js'
 import type { ProtocolChildSpawnMetadata } from '../../sessions/protocol-registry.js'
 import { pushToolSurface } from '../../sessions/tool-surface.js'
 import { requiredLenses } from '../../protocols/modifiers.js'
@@ -93,6 +94,7 @@ export function registerParticipant(run: ProtocolRun, role: string, sessionId: s
   run.sessionToRole.set(sessionId, role)
   sessionToRun.set(sessionId, run.id)
   setProtocolTools(run, sessionId)
+  persistRun(run)
 }
 
 export function registerChild(run: ProtocolRun, parentSessionId: string, childSessionId: string, metadata: ProtocolChildSpawnMetadata): boolean {
@@ -101,6 +103,7 @@ export function registerChild(run: ProtocolRun, parentSessionId: string, childSe
   if (role !== phase?.actor || !phase.capabilities?.includes('protocol_spawn')) return false
   ;(run.protocolChildren ??= new Map()).set(childSessionId, { phase: run.phase, parentSessionId, ...metadata })
   if (phase.privateChildren) privateProtocolChildren.add(childSessionId)
+  persistRun(run)
   return true
 }
 
@@ -117,6 +120,7 @@ export function registerChildResult(run: ProtocolRun, childSessionId: string, ta
   const child = run.protocolChildren.get(childSessionId)
   if (!child || child.phase !== run.phase || child.parentSessionId !== targetSessionId) return false
   child.result = text.trim()
+  persistRun(run)
   return true
 }
 
@@ -250,6 +254,7 @@ export function advancePhase(run: ProtocolRun, to: string, from: string): boolea
   if (run._warningTimeout) { clearTimeout(run._warningTimeout); run._warningTimeout = undefined }
   if (run._totalTimeout) { clearTimeout(run._totalTimeout); run._totalTimeout = undefined }
   if (!isTerminal(run)) setRunTools(run)
+  persistRun(run)
   return true
 }
 
@@ -265,4 +270,5 @@ export function cleanupRun(run: ProtocolRun): void {
   for (const sid of run.sessionToRole.keys()) sessionToRun.delete(sid)
   threadToRun.delete(run.threadId)
   runs.delete(run.id)
+  forgetRun(run)
 }

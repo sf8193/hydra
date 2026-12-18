@@ -22,6 +22,7 @@ import {
   registerChildResult, registerParticipant, releasePrivateChildWhenGone, retireProtocolChildren,
   setProtocolTools, setRunTools, criticStuckTwice, validateCriticVerdict, validateDelegatedBuildVerification, validateRequestedReviewLenses,
 } from './protocol/tools.js'
+import { persistRun } from './protocol/persist.js'
 import {
   notifyActorOfTimeout, notifyKickoff, notifyNextActor, notifyParticipant, postStatusLine, runHeader,
 } from './protocol/notify.js'
@@ -31,7 +32,7 @@ import {
 } from './protocol/transitions.js'
 
 export type { ProtocolRun } from './protocol/state.js'
-export { formatAdvanceUsagePattern, getActiveRuns, getProtocolContext, getRunByThread, protocolEvents } from './protocol/state.js'
+export { formatAdvanceUsagePattern, getActiveRuns, getProtocolContext, getRunByThread, protocolEvents, runsInProgress } from './protocol/state.js'
 export { cancelRun, onRunDisconnect } from './protocol/transitions.js'
 
 export async function startProtocolRun(
@@ -83,6 +84,7 @@ export async function startProtocolRun(
     registerParticipant(run, ownerRole, ownerSessionId)
   }
 
+  persistRun(run)
   refreshSessionVisual(threadId)
 
   const owner = registry.get(ownerSessionId)
@@ -222,6 +224,8 @@ export async function onRunAdvance(sessionId: string, content: string, verdict?:
       run._repliesBeforeBrief = briefVersion && briefVersion > 1 ? notesFrom + notes.length : run.operatorReplies?.length ?? 0
     }
 
+    persistRun(run)
+
     // Post content to thread — after state advance so a safeSend failure
     // doesn't leave the agent thinking advance failed when state moved.
     const sentIds = attachment === undefined
@@ -236,6 +240,7 @@ export async function onRunAdvance(sessionId: string, content: string, verdict?:
       run.summary = content
     } else {
       run.messageIds.push(...sentIds)
+      persistRun(run)
     }
 
     // A terminal review result needs no deferred critic fallback. Clear the
@@ -331,6 +336,7 @@ export function onRunExtend(sessionId: string, reason: string, minutes: number):
   run.decisions.push({ phase: run.phase, role, value: EXTEND_RECORD, because: reason, context: `+${minutes}m` })
   resetTimeout(run)
   setProtocolTools(run, sessionId)
+  persistRun(run)
 
   const info = registry.get(sessionId)
   const name = info?.tmuxName ?? sessionId.slice(0, 8)
@@ -424,7 +430,7 @@ async function answerPrelude(run: ProtocolRun, said: string, { by }: Speaker = {
   if (!run.protocol.phases[run.phase].awaitsOperator) {
     // The owner is writing: there is nothing to approve yet.
     if (word === 'approve') return undefined
-    if (!by) (run.operatorReplies ??= []).push(said)
+    if (!by) { (run.operatorReplies ??= []).push(said); persistRun(run) }
     const owner = run.participants.get(run.protocol.ownerRole)
     if (owner) notifyParticipant(run, owner, `[system] ${by ? `${by}, who started this review and answers for the operator,` : 'The operator'} added, while you write:\n\n${quoted(said)}\n\nFold it into what you post.${by ? " Where it differs from the operator's words, theirs win." : ''}`)
     return 'noted'
@@ -437,7 +443,7 @@ async function answerPrelude(run: ProtocolRun, said: string, { by }: Speaker = {
   // Anything else asks for a revision: the words go to the next actor. The operator's are also kept for the
   // roles spawned once the prelude ends; the starter's are not, since they are not the operator's own words.
   if (by) run.replyFrom = by
-  else (run.operatorReplies ??= []).push(said)
+  else { (run.operatorReplies ??= []).push(said); persistRun(run) }
   await fireTransition(run, 'revision_requested', said, 'revision could not reach the owner')
   return 'revision_requested'
 }
