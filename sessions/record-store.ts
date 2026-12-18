@@ -16,12 +16,16 @@ export function fileRecordStore(dir: string): RecordStore {
   const file = (kind: RecordKind) => join(dir, `${kind}.json`)
   return {
     async load(kind) {
+      let text: string
       try {
-        return JSON.parse(readFileSync(file(kind), 'utf8'))
+        text = readFileSync(file(kind), 'utf8')
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined
         throw err
       }
+      const records: unknown = JSON.parse(text)
+      if (!Array.isArray(records)) throw new Error(`it holds ${JSON.stringify(records).slice(0, 40)}, not a list of ${kind}`)
+      return records
     },
     save(kind, records) {
       atomicWriteFileSync(file(kind), JSON.stringify(records, null, 2) + '\n')
