@@ -90,11 +90,11 @@ describe('sampleCpu', () => {
     expect(states[0].bridgePct).toBeUndefined()   // first reading has no percentage
     expect(states[1].spinning).toBeNull()         // one hot sample is not enough
     expect(states.at(-1)!.spinning).toBe('bridge')
+    expect(getCpuVitals(s.sessionId)?.spinning).toBe('bridge')
     await sampleNow([s], () => PANE, PRESSURE)
     expect(dms.length).toBe(1)
     expect(dms[0]).toContain('1 idle process is spinning')
     expect(dms[0]).toContain(`bridge pid ${busy.pid}`)
-    expect(getCpuVitals(s.sessionId)?.spinning).toBe('bridge')
   }, LOOP_TIMEOUT_MS)
 
   test('main (byte) is sampled from its `main` records, though it has no registry record, and alerted by name', async () => {
