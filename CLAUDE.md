@@ -12,6 +12,8 @@ Import topology: `docs/topology.html` (interactive analysis dashboard) + `docs/t
 
 Flow diagrams: `diagrams/` — Mermaid `.mmd` sources with rendered `.png` for key command flows (spawn, fork, recovery, protocols) and structural topologies (command routing, health checks). See `diagrams/README.md` for conventions. When adding a new command or protocol that routes through multiple daemon layers, add a corresponding flow diagram.
 
+User-facing docs: a feature a person can use (a chat command, a CLI command, a hydra.toml table, a reaction, or something main does when asked, like `bind_session`) gets a row in the README's "Do I need this?" table (when you need it, what to use until then) and a human section that says what it is for. Tool text in `shared/tool-definitions.ts` is for the model, not people: it never counts as the doc.
+
 ## Build & Test
 
 ```sh
