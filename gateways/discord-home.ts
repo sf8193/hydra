@@ -15,7 +15,7 @@ import {
   type MessageMentionOptions,
 } from 'discord.js'
 import type { HomeRequest } from './gateway.js'
-import { ciMark, cutGroups, isDiscordThread, linkLabel, LONG_IDLE_TITLE, prMentions, fieldLines, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type OverviewItem } from '../shared/home-board.js'
+import { ciMark, cutGroups, linkLabel, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, fieldLines, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem } from '../shared/home-board.js'
 import { homeStatusName } from '../infra/home-status.js'
 
 export const HOME_COMMAND: ChatInputApplicationCommandData = {
@@ -45,37 +45,37 @@ const esc = (text: string): string => text.replace(/[\\*_~`|[\]<>]/g, '\\$&').re
 const oneLine = (text: string): string => esc(text.replace(/\s*\n\s*/g, ' '))
 const link = (url: string, text: string): string => url ? `[${esc(text)}](${url.replace(/\)/g, '%29')})` : esc(text)
 
-const when = (ms: number): string => `<t:${Math.floor(ms / 1000)}:R>`
-/** A link as the line shows it: a Discord thread bare (Discord draws it as a chip), any other masked under a short name. */
-const linkText = (url: string): string => isDiscordThread(url) ? url : `[${esc(linkLabel(url))}](<${url}>)`
+/** A link as the line shows it: masked under a short name, never bare (Discord would draw a thread as a wrapping channel chip). */
+const linkText = (url: string): string => `[${esc(linkLabel(url))}](<${url}>)`
 
-function itemLines(i: OverviewItem, kind: OverviewGroup['kind'], compact: boolean): string[] {
+/** An item on one line, the move first and its links last: "- KEY · the move · ⚠ 2d · PR #12 · thread". */
+function itemLine(i: BoardItem, kind: OverviewGroup['kind'], compact: boolean): string {
   const key = i.url ? `[${esc(i.key)}](<${i.url}>)` : `**${esc(i.key)}**`
   const parts = [key, ...(kind === 'others' && typeof i.holder === 'object' ? [`**${esc(i.holder.external)}**`] : []), oneLine(i.move),
-    ...(i.since ? [when(i.since)] : [])]
-  return [`- ${parts.join(' · ')}`, ...(!compact && i.links?.length ? [`-# ${i.links.map(linkText).join(' · ')}`] : [])]
+    ...(i.wait ? [i.wait] : []), ...(!compact ? (i.links ?? []).filter(l => l !== i.url).map(linkText) : [])]
+  return `- ${parts.join(' · ')}`
 }
 
 /** A group's title over its items, then how many are listed in the top On you. */
 function groupLines(g: OverviewGroup, compact: boolean): string[] {
-  const items = g.items.flatMap(i => itemLines(i, g.kind, compact))
+  const items = g.items.map(i => itemLine(i, g.kind, compact))
   return [`**${g.title}**`, ...(items.length ? items : g.empty ? [`_${g.empty}_`] : []), ...(g.above ? [`_+${g.above} listed above_`] : [])]
 }
 
-/** An overview as lines: the headline, the lead, then each group's title over its items, then what was cut and when the session said it. */
+/** An overview as lines: the headline, the lead, then each group's title over its items, then what was cut. */
 function overviewLines(o: BoardOverview, groups: OverviewGroup[], hidden: number): string[] {
   return [
     `**${esc(o.headline)}**`,
     ...(o.lead ? [oneLine(o.lead)] : []),
     ...groups.flatMap(g => groupLines(g, o.compact)),
     ...(hidden ? [`_+${hidden} more_`] : []),
-    ...(o.compact ? [] : [`-# as of ${when(o.asOf)}`]),
   ]
 }
 
 function rowText(s: BoardSession): string {
   const parent = s.parent ? ` ← ${link(s.parent.url, s.parent.name)}` : ''
-  const lines = [`${s.emoji} **${link(s.url, s.name)}**${parent} — ${oneLine(s.description)} · _${s.age}_ · ${homeStatusName(s.status.state)}`]
+  // The board's own session, with an overview, has no header: the title names it. A status that nothing else on the row says (blocked, disconnected) takes its place.
+  const lines = ownOverview(s) ? (ownStatusShown(s) ? [`**${homeStatusName(s.status.state)}**`] : []) : [`${s.emoji} **${link(s.url, s.name)}**${parent} — ${oneLine(s.description)} · _${s.age}_ · ${homeStatusName(s.status.state)}`]
   const p = s.progress
   if (p) {
     const linked = (text: string) => prMentions(text, p.prs).map(r => r.url ? link(r.url, r.text) : esc(r.text)).join('')
@@ -123,9 +123,10 @@ function longIdleRow(sessions: HomeBoard['longIdle']): string {
   return names.join(' · ')
 }
 
-const onYouLine = (n: BoardNeed): string => `- ${n.session ? `**${link(n.session.url, n.session.name)}** · ` : ''}${n.key ? `${n.url ? `[${esc(n.key)}](<${n.url}>)` : esc(n.key)} · ${oneLine(n.text)}` : oneLine(n.text)} · ${when(n.since)}`
+const onYouLine = (n: BoardNeed): string => `- ${n.key ? `${n.url ? `[${esc(n.key)}](<${n.url}>)` : esc(n.key)} · ${oneLine(n.text)}` : oneLine(n.text)}${n.wait ? ` · ${n.wait}` : ''}`
+/** One line per need, a session's run under its name once. */
 const onYouText = (needs: BoardNeed[], more: number, older: number): string =>
-  [...needs.map(onYouLine), ...(more ? [`_+${more} more_`] : []), ...(older ? [`_+${older} older_`] : [])].join('\n')
+  [...runsOf(needs).flatMap(r => [...(r.session ? [`**${link(r.session.url, r.session.name)}**`] : []), ...r.needs.map(onYouLine)]), ...(more ? [`_+${more} more_`] : []), ...(older ? [`_+${older} older_`] : [])].join('\n')
 
 /** Whether one row has room for the On you with these `needs` listed, `more` counted past them and `older` folded. */
 export const onYouFits: OnYouFits = (needs, more, older) => onYouText(needs, more, older).length <= ROW_MAX
@@ -230,7 +231,7 @@ export function discordHomePages(board: HomeBoard, maxPages = MAX_PAGES): APIEmb
   const drawn = pages.flat().filter(e => e.group === 1).reduce((n, e) => n + e.rows.length, 0)
   return pages.map(p => p.map(e => {
     const description = descOf(e, e === lastEmbed ? extras() : [])
-    const title = e.group === 1 && e.title ? `${e.title}${drawn ? ` (${drawn})` : ''}` : e.title
+    const title = e.group === 1 && e.title ? `${e.title}${drawn && !board.scoped ? ` (${drawn})` : ''}` : e.title
     return { color: COLOR, ...(title ? { title } : {}), ...(description ? { description } : {}) }
   }))
 }
