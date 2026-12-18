@@ -2,20 +2,27 @@
 // button per option, then records it in decisions.jsonl; an operator's click records the answer and tells the session. The log is the
 // one owner of whether a decision is closed, and it survives a daemon restart.
 // The thread's session records a typed answer (`answer_decision`) by the operator's message id; hydra reads that message itself.
+// A confirm-first is an ask behind one tap; `act_and_report` posts what the session already did, with one Override button. Hydra checks
+// the rule each cites against the operator's listed rules files: it refuses an ask the file's ceiling does not allow, and shows an act
+// outside its rule as such (the act is done; hiding it would only take away the operator's Override). Hydra never acts.
 import { randomBytes } from 'crypto'
+import { readFileSync } from 'fs'
+import { rulesApproval } from '../infra/rules-approval.js'
+import { basename } from 'path'
 import { STATE_DIR, gateway } from '../infra/config.js'
 import { formatDuration, safeSend } from '../infra/util.js'
 import { operatorIds } from '../sessions/access.js'
 import { registry, type SessionInfo } from '../sessions/registry.js'
 import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
 import { deliverAllHeld, notTold, tellThread } from './decision-notices.js'
-import { LETTERS, NONE, appendLog as append, closedLine, decisionOf, expiredBy, isAnswer, openDecisions, readLog, type Answer, type Asked, type Closed, type Entry, type Letter } from '../infra/decision-log.js'
+import { KINDS, LETTERS, NONE, appendLog as append, closedLine, decisionOf, expiredBy, isAnswer, openDecisions, readLog, type Acted, type Answer, type Asked, type Closed, type Decision, type Entry, type Kind, type Letter, type Override } from '../infra/decision-log.js'
 import { OUTCOME_ROOM, parseDuration } from '../shared/constants.js'
 import type { ParsedToolCall, ToolArgsMap } from '../shared/tool-args.js'
 import { gatewayProfile, utcClock } from '../shared/gateways/index.js'
+import { currentHydraConfig } from '../infra/hydra-config.js'
 
-/** A button on a card: an option's letter. */
-const CLICK_RE = new RegExp(`^decision:([0-9a-f]{10}):([${LETTERS.join('')}])$`)
+/** A button on a card: an option's letter, or an act's Override. */
+const CLICK_RE = new RegExp(`^decision:([0-9a-f]{10}):([${LETTERS.join('')}]|override)$`)
 /** How this gateway draws a card: a clock time in the reader's own timezone (else UTC), a live relative time if it draws one, and
  *  whether its buttons show their color, so the pick's green button names the pick. */
 export type CardDrawing = { clock: (at: Date) => string; relative?: (at: Date) => string }
@@ -29,14 +36,68 @@ function contextLines(context: string | undefined): string[] {
   const lines = (context ?? '').split('\n').map(l => l.trim().replace(/^[-*•]\s+/, '')).filter(Boolean)
   return lines.length > 1 ? lines.map(l => `- ${l}`) : lines
 }
+/** The rule a card rests on: its words, quoted, and the file it was found in, when it was. */
+const ruleText = (rule: string, file: string | undefined) => `📜 "${rule}"${file ? ` (${basename(file)})` : ''}`
 
-/** The card: the question in bold, its context as bullets, and when it expires, if it does; the options are on the buttons, the session's
- *  pick the green one. The expiry's countdown only where the gateway draws it live: a written one would go stale on a card left open.
- *  No id: the id is the session's. */
-export function decisionMessage(a: Pick<Asked, 'question' | 'context' | 'expiresAt'>, draw: CardDrawing): string {
+/** The card. An ask (🧭) or a confirm (☑️, a prepared act): the question in bold, its context as bullets, the rule it rests on if it
+ *  cites one, and when it expires, if it does; the options are on the buttons, the session's pick the green one. An act: what the session did, in bold, its context, the rule it acted on, and why that rule did not
+ *  back it, if it did not (one line when it cites none); Override is the one button. The expiry's countdown only where the gateway
+ *  draws it live: a written one would go stale on a card left open. No id: the id is the session's. */
+export function decisionMessage(a: Pick<Asked, 'kind' | 'question' | 'context' | 'rule' | 'ruleFile' | 'expiresAt'> | Pick<Acted, 'did' | 'context' | 'rule' | 'ruleFile' | 'breach'>, draw: CardDrawing): string {
+  if ('did' in a) return [`⚡ **Done: ${a.did}**`, ...contextLines(a.context), ...(a.rule ? [ruleText(a.rule, a.ruleFile), ...(a.breach ? [`⚠️ Outside its rule, so this should have been asked first: ${a.breach}.`] : [])] : ['⚠️ On none of your rules, so it should have been asked first.'])].join('\n')
   const at = a.expiresAt ? new Date(a.expiresAt) : undefined
-  return [`🧭 **${a.question}**`, ...contextLines(a.context),
+  return [`${a.kind === 'confirm' ? '☑️' : '🧭'} **${a.question}**`, ...contextLines(a.context), ...(a.rule ? [ruleText(a.rule, a.ruleFile)] : []),
     ...(at ? [`⏳ Expires ${draw.clock(at)}${draw.relative ? ` (${draw.relative(at)})` : ''}`] : [])].join('\n')
+}
+
+/** The fewest words (runs of letters or digits, not markup) a quote of a rule may have: fewer could be a heading or a fragment, not a rule. */
+export const MIN_RULE_WORDS = 3
+
+/** Which listed rules file holds the rule a session cites, by its exact words, and the highest kind that file's rules may back; or why
+ *  none does. The words must be on one line, at least MIN_RULE_WORDS of them, and occur exactly once across the listed files, so they name one rule. A file
+ *  hydra cannot read refuses: it may hold the words. No refusal repeats the quote: the caller has it, and an act's card shows it.
+ *  `line`: the whole line the words are on, trimmed, so two quotes of one rule count as one rule. */
+export function ruleHome(rule: string): { file: string; ceiling: Kind; line: string } | string {
+  if (/[\r\n]/.test(rule)) return 'a rule is quoted from one line of its file: a quote across lines may join a heading to a rule'
+  if ((rule.match(/[\p{L}\p{N}]+/gu) ?? []).length < MIN_RULE_WORDS) return `a rule is quoted by at least ${MIN_RULE_WORDS} of its words, so the quote names a rule, not a heading or a fragment`
+  const cfg = currentHydraConfig()
+  let found: { file: string; text: string }[] = []
+  for (const file of cfg.operatorRules ?? []) {
+    let text: string
+    try { text = readFileSync(file, 'utf8') } catch (e) { return `hydra cannot read the rules file ${file} (${(e as NodeJS.ErrnoException).code ?? (e as Error).message}), so it cannot check the rule` }
+    found = [...found, ...Array(text.split(rule).length - 1).fill({ file, text })]
+  }
+  if (!found.length) return `no rules file listed in hydra.toml's [operator_rules] holds these exact words`
+  if (found.length > 1) return `these words occur ${found.length} times in the listed rules files, so they do not name one rule (quote more of it)`
+  const { file, text } = found[0]
+  // The words are on one line and occur once in this file, so exactly one line holds them.
+  return { file, ceiling: cfg.operatorRuleCeilings?.[file] ?? 'act', line: text.split(/\r?\n/).find(l => l.includes(rule))!.trim() }
+}
+
+/** What the rule a kind cites comes to: `refusal`, if the rule does not allow the kind (a rule is required beyond an ask, and its
+ *  file's ceiling caps the kind); `ruleLine` and `ruleFile`, the line and the rules file the rule is on, when it was found (ruleHome). */
+function ruleStanding(kind: Kind, rule: string | undefined, stateDir: string): { refusal?: string; ruleLine?: string; ruleFile?: string; changedFile?: string } {
+  if (!rule) return kind === 'ask' ? {} : { refusal: kind === 'confirm' ? 'a confirm-first cites the operator\'s rule it rests on (rule)' : 'it cites none of the operator\'s rules' }
+  const home = ruleHome(rule)
+  if (typeof home === 'string') return { refusal: home }
+  // Beyond an ask, a rule backs the act: only as the operator approved its file (infra/rules-approval.ts), since a session can write it.
+  if (kind !== 'ask') {
+    const approval = rulesApproval(stateDir, home.file, readFileSync(home.file, 'utf8'))
+    if (approval === 'unrecorded') return { refusal: `the rules file ${home.file} has no approval on record, so its rules back no confirm-first or act; the operator approves it by hydra init, or by approving an edit of it (hydra config propose --file)` }
+    if (approval === 'changed') return { changedFile: home.file, refusal: `the rules file ${home.file} changed since the operator approved it, outside a config proposal, so its rules back no confirm-first or act; edit it only with hydra config propose --file` }
+  }
+  if (KINDS.indexOf(kind) > KINDS.indexOf(home.ceiling)) return { ruleLine: home.line, ruleFile: home.file, refusal: `the rule is in ${home.file}, which hydra.toml marks ${home.ceiling === 'ask' ? 'ask_only: its rules back only an ask' : 'confirm: its rules back an ask or a confirm-first, not an act-and-report'}` }
+  return { ruleLine: home.line, ruleFile: home.file }
+}
+
+const toldChanged = new Set<string>()
+
+/** Tells the operator, once per file while the daemon runs, in the thread of the session that cited it, that a rules file changed
+ *  outside a config proposal: the refusal reaches only the session, which may be the one that edited it. */
+async function tellRulesChanged(threadId: string, file: string): Promise<void> {
+  if (toldChanged.has(file)) return
+  toldChanged.add(file)
+  await safeSend(threadId, `⚠️ The rules file ${file} changed outside a config proposal, so its rules back no confirm-first or act until you approve it again. Edit it with \`hydra config propose --file\`.`)
 }
 
 /** The longest a decision may wait before it expires: a case that needs longer asks again. */
@@ -46,16 +107,17 @@ const optionOf = (a: Asked, choice: Letter) => a.options[LETTERS.indexOf(choice)
 
 /** A closed card: the card without its expiry, which no longer applies, and how it ended. Drawn from the record, which a tap's card
  *  matches (a tap on an edited card is refused). */
-const closedCard = (a: Asked, outcome: string) => `${decisionMessage({ ...a, expiresAt: undefined }, cardDrawing())}\n${outcome}`
+const closedCard = (a: Decision, outcome: string) => `${decisionMessage({ ...a, expiresAt: undefined }, cardDrawing())}\n${outcome}`
 
-/** How the operator closed a card, as its last line says: their option and whether it was the session's pick. */
-function outcomeOf(d: Asked, c: Answer): string {
+/** How the operator closed a card, as its last line says: their option and whether it was the session's pick, or their override. */
+function outcomeOf(d: Decision, c: Answer | Override): string {
+  if (c.how === 'override' || d.event === 'acted') return '↩️ You overrode this; the session is told to reverse it.'
   if (c.how === 'typed') return `✅ Answered in the thread: ${c.choice === NONE ? 'none of these' : optionOf(d, c.choice)}`
   return `✅ You chose ${optionOf(d, c.choice as Letter)}${c.choice === d.pick ? ' (my pick)' : ` (my pick was ${optionOf(d, d.pick)})`}`
 }
 
 /** Takes a card's buttons off when something other than a tap closes it (a tap clears its own), saying how it ended. */
-function closeCard(a: Asked, outcome: string): void {
+function closeCard(a: Decision, outcome: string): void {
   gateway.edit(a.thread, a.messageId, closedCard(a, outcome), { clearButtons: true, card: true })
     .catch(e => process.stderr.write(`daemon: decision ${a.id}: card not updated: ${(e as Error).message}\n`))
 }
@@ -79,13 +141,21 @@ function assertFitsCard(tool: string, text: string, shorten: string): void {
 }
 
 /** Posts the decision in the caller's own thread, then records it. Returns the tool's answer text; throws what the session got wrong. */
-export async function askDecision(callerSessionId: string | undefined, args: { question: string; options: string[]; pick: string; case?: string; topic?: string; context?: string; token?: string; expires_in?: string }, stateDir = STATE_DIR, now = Date.now()): Promise<string> {
+export async function askDecision(callerSessionId: string | undefined, args: { kind?: string; question: string; options: string[]; pick: string; case?: string; topic?: string; rule?: string; context?: string; token?: string; expires_in?: string }, stateDir = STATE_DIR, now = Date.now()): Promise<string> {
   const caller = callerOf(callerSessionId, 'decision', 'ask one')
   if (!args.question.trim()) throw new Error('decision: say the question; it is the first line of the card')
+  const kind = (args.kind?.trim().toLowerCase() || 'ask') as NonNullable<Asked['kind']>
+  if (kind !== 'ask' && kind !== 'confirm') throw new Error('decision: kind is ask or confirm (an act the session already did is act_and_report)')
   const options = args.options.map(o => o.trim())
   const empty = options.findIndex(o => !o)
   if (empty >= 0) throw new Error(`decision: option (${LETTERS[empty] ?? empty + 1}) is empty; each option is a button's whole label, and the letters follow the order you give`)
   if (options.length < 2 || options.length > LETTERS.length) throw new Error(`decision: give 2 to ${LETTERS.length} options; got ${options.length}`)
+  // A confirm-first is a prepared act behind one tap: its two options are doing it and not doing it.
+  if (kind === 'confirm' && options.length !== 2) throw new Error(`decision: a confirm-first has two options, such as "Do it" and "Not now"; got ${options.length}`)
+  const rule = args.rule?.trim() || undefined
+  const { refusal, ruleLine, ruleFile, changedFile } = ruleStanding(kind, rule, stateDir)
+  if (changedFile) await tellRulesChanged(caller.threadId, changedFile)
+  if (refusal) throw new Error(`decision: ${refusal}`)
   const valid: readonly string[] = LETTERS.slice(0, options.length)
   const pick = args.pick.trim().toLowerCase()
   if (!valid.includes(pick)) throw new Error(`decision: pick is one of ${valid.join(', ')}`)
@@ -101,7 +171,7 @@ export async function askDecision(callerSessionId: string | undefined, args: { q
   const id = randomBytes(5).toString('hex')
   const fields = { ...(kase && { case: kase }), ...(topic && { topic }), question: args.question.trim(), ...(args.context?.trim() && { context: args.context.trim() }), options,
     ...(expiresIn && { expiresAt: new Date(now + expiresIn).toISOString() }), at }
-  const text = decisionMessage(fields, cardDrawing())
+  const text = decisionMessage({ ...fields, kind, ...(rule && { rule, ruleFile }) }, cardDrawing())
   const buttons: ButtonDef[] = options.map((o, i) => ({ id: `decision:${id}:${LETTERS[i]}`, label: o, style: LETTERS[i] === pick ? 'success' : 'secondary' }))
   // One message, never chunked, so the buttons sit under the question; formatting can grow it past the length checked here.
   assertFitsCard('decision', text, 'the question or context')
@@ -116,11 +186,29 @@ export async function askDecision(callerSessionId: string | undefined, args: { q
     const [sent] = await safeSend(caller.threadId, text, { buttons, oneMessage: true, card: true })
     if (!sent) throw new Error('decision: the message could not be posted as one message (too long once formatted, or the post failed); nothing is open')
     // A crash between the post and this line leaves buttons that refuse ("no record"): accepted.
-    append(stateDir, { event: 'asked', id, session: caller.tmuxName, thread: caller.threadId, messageId: sent, ...fields, pick: pick as Letter, ...(args.token?.trim() && { token: args.token.trim() }) })
+    append(stateDir, { event: 'asked', kind, id, session: caller.tmuxName, thread: caller.threadId, messageId: sent, ...fields, pick: pick as Letter, ...(rule && { rule }), ...(ruleLine && { ruleLine }), ...(ruleFile && { ruleFile }), ...(args.token?.trim() && { token: args.token.trim() }) })
   } finally {
     if (key) posting.delete(key)
   }
   return `decision ${id} posted; the operator's click comes back to you as a message${expiresIn ? `. Unanswered by ${fields.expiresAt}, it expires and you are told: apply your own default` : ''}`
+}
+
+/** `act_and_report`: the session already acted on one of the operator's rules and reports it in its own thread, with one Override
+ *  button. Hydra does not gate the act, which is done: one whose rule is in no listed file, or in a file whose ceiling is below an act,
+ *  is still posted and recorded, with why (`breach`), and is a miss. An Override tells the session to reverse what it did, and is a miss. */
+export async function actAndReport(callerSessionId: string | undefined, args: { did: string; rule?: string; context?: string; token?: string }, stateDir = STATE_DIR, now = Date.now()): Promise<string> {
+  const caller = callerOf(callerSessionId, 'act_and_report', 'report one')
+  const did = args.did.trim(), rule = args.rule?.trim() || undefined
+  if (!did) throw new Error('act_and_report: say what you did (did)')
+  const { refusal: breach, ruleLine, ruleFile } = ruleStanding('act', rule, stateDir)
+  const id = randomBytes(5).toString('hex')
+  const fields = { did, ...(args.context?.trim() && { context: args.context.trim() }), ...(rule && { rule }), ...(ruleLine && { ruleLine }), ...(ruleFile && { ruleFile }), ...(breach && { breach }), ...(args.token?.trim() && { token: args.token.trim() }) }
+  const text = decisionMessage(fields, cardDrawing())
+  assertFitsCard('act_and_report', text, 'what you did or the context')
+  const [sent] = await safeSend(caller.threadId, text, { buttons: [{ id: `decision:${id}:override`, label: 'Override', style: 'danger' }], oneMessage: true, card: true })
+  if (!sent) throw new Error('act_and_report: the message could not be posted as one message (too long once formatted, or the post failed); nothing was recorded')
+  append(stateDir, { event: 'acted', id, session: caller.tmuxName, thread: caller.threadId, messageId: sent, ...fields, at: new Date(now).toISOString() })
+  return `act ${id} reported${breach ? `, outside its rule: ${breach}. The operator sees that on the card and it counts as a miss; next time, ask first with decision` : ''}; if the operator overrides it, you are told as a message: then reverse what you did`
 }
 
 /** `answer_decision`: the thread's session records the operator's typed reply to a decision asked in its thread (a successor may record
@@ -128,7 +216,9 @@ export async function askDecision(callerSessionId: string | undefined, args: { q
 export async function answerDecision(callerSessionId: string | undefined, args: { id: string; choice: string; message_id: string }, stateDir = STATE_DIR, now = Date.now()): Promise<string> {
   const caller = callerOf(callerSessionId, 'answer_decision', 'use it')
   const log = readLog(stateDir)
-  const asked = decisionOf(log, args.id)
+  const found = decisionOf(log, args.id)
+  if (found?.event === 'acted' && found.thread === caller.threadId) throw new Error(`answer_decision: ${found.id} is an act you reported, not a question; the operator overrides it with its button`)
+  const asked = found?.event === 'asked' ? found : undefined
   if (!asked || asked.thread !== caller.threadId) {
     const open = openDecisions(log, now).filter(a => a.thread === caller.threadId).map(a => `${a.id} "${a.question}" (${a.options.map((o, i) => `${LETTERS[i]}: ${o}`).join(', ')})`)
     throw new Error(`answer_decision: no decision ${args.id} was asked in your thread. Open here: ${open.join('; ') || 'none'}`)
@@ -152,15 +242,17 @@ export async function answerDecision(callerSessionId: string | undefined, args: 
   append(stateDir, line)
   // No why row: the operator's words are in the thread already.
   closeCard(asked, outcomeOf(asked, line))
+  // The session reads the operator's words, and the counts take its reading: say it back in the thread, where the operator can correct it.
+  await safeSend(asked.thread, `Recorded: ${choice === NONE ? 'none of these' : `${choice.toUpperCase()} · ${optionOf(asked, choice as Letter)}`}. If that is not what you meant, say so and it is corrected.`)
   // A reply sent before the expiry outranks it, though the sweep closed the decision first and told this session to apply its default.
   const reconcile = current?.how === 'expired' ? '. It had expired and you were told to apply your default; the operator replied before the expiry, so this answer stands: act on it, and undo the default if you applied it' : ''
   return `decision ${asked.id} ${answered ? 'changed' : 'recorded'}: ${choice}${tokenNote(asked)}${reconcile}`
 }
 
 /** The asking session's token, given back with every answer and close so it can re-check its case before acting. */
-const tokenNote = (a: Asked) => a.token ? ` (your token: ${a.token})` : ''
+const tokenNote = (a: Decision) => a.token ? ` (your token: ${a.token})` : ''
 
-/** Closes every decision past its `expiresAt` with no close yet: an `expired` line (never an answer), the card's buttons
+/** Closes every decision past its `expiresAt` with no close yet: an `expired` line (never an answer, in no rate), the card's buttons
  *  off, and the asking thread's session told, which then applies its own default. Hydra does nothing else. */
 export function expireDue(stateDir = STATE_DIR, now = Date.now()): Asked[] {
   const log = readLog(stateDir)
@@ -199,7 +291,7 @@ export function startDecisionExpiry(stateDir = STATE_DIR): () => void {
 const VOID_REASON_MAX = OUTCOME_ROOM - 150
 
 /** `void_decision`: the session in a decision's thread says the decision, or the operator's answer to it, no longer stands (its case
- *  moved on). Final: nothing after a void counts, and the answer, if any, no longer counts. */
+ *  moved on). Final: nothing after a void counts, and the decision is left out of every rate. */
 export function voidDecision(callerSessionId: string | undefined, args: { id: string; reason: string }, stateDir = STATE_DIR, now = Date.now()): string {
   const caller = callerOf(callerSessionId, 'void_decision', 'use it')
   const reason = args.reason.trim()
@@ -208,6 +300,8 @@ export function voidDecision(callerSessionId: string | undefined, args: { id: st
   const log = readLog(stateDir)
   const found = decisionOf(log, args.id)
   if (!found || found.thread !== caller.threadId) throw new Error(`void_decision: no decision ${args.id} was asked in your thread`)
+  // The Override is the operator's veto on an act; a void would take it away and drop a likely miss from every rate.
+  if (found.event === 'acted') throw new Error(`void_decision: ${found.id} is an act; it stands until the operator overrides it. If you reversed it yourself, say so in the thread`)
   const asked = found
   const current = closedLine(log, asked.id)
   if (current && !isAnswer(current)) throw new Error(`void_decision: decision ${asked.id} is already closed (${current.how})`)
@@ -215,13 +309,13 @@ export function voidDecision(callerSessionId: string | undefined, args: { id: st
   append(stateDir, { event: 'closed', id: asked.id, how: 'voided', by: caller.tmuxName, evidence: { text: reason, at }, at })
   const had = current ? ` (the operator had chosen ${current.choice === NONE ? 'none of these' : optionOf(asked, current.choice)})` : ''
   closeCard(asked, `🚫 Voided by ${caller.tmuxName}${had}: ${reason}`)
-  return `decision ${asked.id} voided${current ? '; the operator\'s answer no longer counts' : ''}`
+  return `decision ${asked.id} voided${current ? '; the operator\'s answer still counts in the measures' : ''}`
 }
 
 /** The tools a session calls on its decisions, by name: the one table the bridge dispatch looks up. */
-type DecisionToolName = 'decision' | 'answer_decision' | 'void_decision'
+type DecisionToolName = 'decision' | 'answer_decision' | 'act_and_report' | 'void_decision'
 type DecisionTools = { [N in DecisionToolName]: (callerSessionId: string | undefined, args: ToolArgsMap[N]) => string | Promise<string> }
-export const DECISION_TOOLS: DecisionTools = { decision: askDecision, answer_decision: answerDecision, void_decision: voidDecision }
+export const DECISION_TOOLS: DecisionTools = { decision: askDecision, answer_decision: answerDecision, act_and_report: actAndReport, void_decision: voidDecision }
 type DecisionCall = Extract<ParsedToolCall, { name: DecisionToolName }>
 export const isDecisionTool = (call: ParsedToolCall): call is DecisionCall => call.name in DECISION_TOOLS
 export const runDecisionTool = <N extends DecisionToolName>(call: { name: N; args: ToolArgsMap[N] }, callerSessionId: string | undefined) => (DECISION_TOOLS[call.name] as DecisionTools[N])(callerSessionId, call.args)
@@ -232,12 +326,14 @@ const CLOSED_REFUSAL: Record<Closed['how'], string> = {
   typed: 'This decision is already answered. To change it, say so in the thread.',
   expired: 'This decision expired unanswered, and the session was told. Nothing was recorded.',
   voided: 'The session voided this decision: its case moved on. Nothing was recorded.',
+  override: 'You already overrode this; the session was told to reverse it.',
 }
 
 export type DecisionClick =
   | { kind: 'not-ours' }
   | { kind: 'refuse'; text: string }
   | { kind: 'answer'; asked: Asked; choice: Letter }
+  | { kind: 'override'; act: Acted }
 
 /** What a click means, from the log alone: only the operator answers, and only an open decision. */
 export function decideDecisionClick(customId: string, userId: string, operators: string[], log: Entry[], edited: boolean | undefined, now: number): DecisionClick {
@@ -249,9 +345,9 @@ export function decideDecisionClick(customId: string, userId: string, operators:
   const closed = closedLine(log, m[1])
   if (closed) return { kind: 'refuse', text: CLOSED_REFUSAL[closed.how] }
   // Past its expiry, a decision is closed whether or not the sweep has written it yet: silence was its answer.
-  if (expiredBy(asked, now)) return { kind: 'refuse', text: CLOSED_REFUSAL.expired }
+  if (asked.event === 'asked' && expiredBy(asked, now)) return { kind: 'refuse', text: CLOSED_REFUSAL.expired }
   if (edited !== false) return { kind: 'refuse', text: edited ? 'This card was edited after hydra posted it, so it may not show what you would be choosing. Nothing was recorded; ask the session to post it again.' : "hydra can't tell whether this card was edited after it was posted. Nothing was recorded; ask the session to post it again." }
-  return { kind: 'answer', asked, choice: m[2] as Letter }
+  return asked.event === 'acted' ? { kind: 'override', act: asked } : { kind: 'answer', asked, choice: m[2] as Letter }
 }
 
 export async function decisionClick(click: ButtonClick, stateDir = STATE_DIR, now = Date.now()): Promise<void> {
@@ -264,6 +360,16 @@ export async function decisionClick(click: ButtonClick, stateDir = STATE_DIR, no
     if (d.kind === 'not-ours') return
     if (d.kind === 'refuse') return await click.respond(d.text)
     const at = new Date(now).toISOString()
+    if (d.kind === 'override') {
+      // Recorded before any await, so a second click reads it as overridden.
+      const close: Override = { event: 'closed', id: d.act.id, how: 'override', by: click.userId, evidence: { clickerId: click.userId, text: 'Override', at }, at }
+      append(stateDir, close)
+      await click.clearButtons(closedCard(d.act, outcomeOf(d.act, close)), { card: true })
+        .catch(e => process.stderr.write(`daemon: decision ${d.act.id}: card not updated: ${(e as Error).message}\n`))
+      const r = await tellThread(d.act.thread, `The operator overrode act ${d.act.id} ("${d.act.did}") at ${at}: reverse what you did${tokenNote(d.act)}`, stateDir)
+      if (!r.ok) await safeSend(d.act.thread, `⚠️ ${d.act.session} could not be told of the override of act ${d.act.id}: ${r.reason}. It is held for the next session in this thread.`)
+      return
+    }
     // Recorded before any await, so a second click reads it as answered.
     const option = optionOf(d.asked, d.choice)
     const close: Answer & { how: 'tap' } = { event: 'closed', id: d.asked.id, how: 'tap', choice: d.choice, by: click.userId, evidence: { clickerId: click.userId, text: option, at }, at }

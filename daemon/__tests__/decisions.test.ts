@@ -5,7 +5,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { answerDecision, askDecision, decideDecisionClick, decisionClick, decisionMessage, expireDue, startDecisionExpiry, voidDecision } from '../../app/decisions.js'
 import * as targets from '../../app/targets.js'
-import { DECISIONS_LOG, closedLine, openDecisions, readLog, type Closed } from '../../infra/decision-log.js'
+import { DECISIONS_LOG, closedLine, guessHeld, openDecisions, readLog, unreviewedMisses, type Closed } from '../../infra/decision-log.js'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { safeSend } from '../../infra/util.js'
 import { gatewayProfile, utcClock } from '../../shared/gateways/index.js'
@@ -137,7 +137,11 @@ test('a typed answer is recorded only from the operator\'s own message in the th
   await expect(answer('first', 'e')).rejects.toThrow('choice is one of')
   const edits: string[] = []
   ;(gateway as any).edit = async (_c: string, id: string, text: string, opts: { clearButtons?: boolean }) => { edits.push(`${id}:${opts?.clearButtons}:${text.split('\n').at(-1)}`); return id }
+  const said: string[] = []
+  ;(gateway as any).send = async (c: string, text: string) => { said.push(text); return { id: 'e1', channelId: c } }
   expect(await answer('first')).toContain('recorded')
+  // The operator sees the session's reading of their words, where they can correct it.
+  expect(said.filter(t => t.startsWith('Recorded: B · '))).toHaveLength(1)
   expect(edits).toHaveLength(1)
   expect(edits[0]).toStartWith('m1:true:')
   expect(edits[0]).toContain('outcomes first')
@@ -269,8 +273,9 @@ test('a card closed by hydra drops its expiry and shows only how it ended', () =
   voidDecision('s1', { id: asked.id, reason: 'moved on' }, dir)
   expect(text).toBe('🧭 **Start where?**\none fact\n🚫 Voided by sloth: moved on')
 })
-// The asker owns its case's state: when the case moved on, it voids the decision, and the void is final and counted nowhere.
-test('the thread\'s session voids a decision, open or answered: final, the card says why, and no rate includes it', async () => {
+// The asker owns its case's state: when the case moved on, it voids the decision, and the void is final. What the operator had chosen
+// still counts in the measures: a session cannot void away a miss.
+test('the thread\'s session voids a decision, open or answered: final, the card says why, and an answer given before it still counts as a miss', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
   const answered = { ...asked, id: 'aaaaaaaaaa' }, expired = { ...asked, id: 'xxxxxxxxxx' }
   writeFileSync(join(dir, DECISIONS_LOG), [asked, answered, { ...closed, id: answered.id }, expired, { event: 'closed', id: expired.id, how: 'expired', by: 'hydra', evidence: { text: 'no answer', at: asked.at }, at: asked.at }].map(e => '\n' + JSON.stringify(e)).join(''))
@@ -282,13 +287,18 @@ test('the thread\'s session voids a decision, open or answered: final, the card 
   expect(() => voidDecision('s1', { id: asked.id, reason: ' ' }, dir)).toThrow('say why')
   expect(() => voidDecision('s1', { id: expired.id, reason: 'moved on' }, dir)).toThrow('already closed (expired)')
   expect(voidDecision('s1', { id: asked.id, reason: 'the grant was revoked' }, dir)).toBe(`decision ${asked.id} voided`)
-  expect(voidDecision('s1', { id: answered.id, reason: 'the customer withdrew' }, dir)).toContain("the operator's answer no longer counts")
+  expect(voidDecision('s1', { id: answered.id, reason: 'the customer withdrew' }, dir)).toContain("the operator's answer still counts in the measures")
   expect(edits[0]).toContain('the grant was revoked')
   expect(edits[1]).toContain('the operator had chosen outcomes first')
   expect(edits[1]).toContain('the customer withdrew')
   expect(() => voidDecision('s1', { id: asked.id, reason: 'again' }, dir)).toThrow('already closed (voided)')
   const log = logOf(dir)
   expect(closedLine(log, answered.id)).toMatchObject({ how: 'voided', by: 'sloth', evidence: { text: 'the customer withdrew' } })
+  // The void closed it; the operator's tap against the pick is still a miss, in the rates and in what a review is offered.
+  expect(guessHeld(log, answered)).toBe(false)
+  expect(guessHeld(log, asked)).toBeUndefined()
+  writeFileSync(join(dir, DECISIONS_LOG), log.map(e => '\n' + JSON.stringify(e)).join(''))
+  expect(unreviewedMisses(dir).map(m => m.decision.id)).toEqual([answered.id])
   expect(openDecisions(readLog(dir))).toEqual([])
   expect(decideDecisionClick(`decision:${asked.id}:a`, '100', ['100'], log, false, NOW)).toMatchObject({ kind: 'refuse', text: expect.stringContaining('voided') })
   // A later operator answer does not revive it.

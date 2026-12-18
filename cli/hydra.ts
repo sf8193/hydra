@@ -77,7 +77,7 @@ Session management:
   hydra list [--ended [--within <days>]]  List active sessions; --ended adds the sessions that ended (the latest of each thread nobody is in now,
                                        newest first, within 14 days or --within 1-90 days, at most 50: name, thread id, description, when)
   hydra status <name>                  Session details
-  hydra kill <name|thread id> [--destroy]  Kill a session; --destroy (or +d) then deletes its Discord thread, permanently; with [threads] allow_destroy it also deletes the thread of a session that has ended
+  hydra kill <name|thread id> [--destroy]  Kill a session; --destroy (or +d) then deletes its Discord thread, permanently; with [threads] allow_destroy it also deletes the thread of a session that has ended.
   hydra disown <name>                  Disown a session: it then answers to the operator alone (no kill, peek or report for the old spawner), through handoffs and revives. Run from a session, only the spawner may
   hydra worktrees                      Each session's worktrees (its own, and ones it made with git worktree add) and whether a kill would remove it: safe, or why it is kept
   hydra peek [name]                    Read-only view of live sessions
@@ -154,8 +154,9 @@ Config:
                                        nothing and answers no one. Exit 0 set · 1 refused (reason on stderr, old progress kept; also an overview refused whole: the rest stored, the last overview kept; a restricted or
                                        write-confined session cannot reach the daemon) · 75 the daemon did not answer: not confirmed, send it again on the next write
   hydra config check [<platform>]      load hydra.toml as the daemon would; print errors and warnings
-  hydra config propose --why "<reason>" <file | ->
-                                       propose a whole new hydra.toml: the operator gets its diff with Approve/Reject buttons,
+  hydra config propose --why "<reason>" [--file <rules file> [--cites <id,...>]] <file | ->
+                                       propose a whole new hydra.toml, or with --file one of its [operator_rules] files (--cites:
+                                       the decision misses it answers): the operator gets its diff with Approve/Reject buttons,
                                        and only an operator's click writes it (a backup is kept)
   hydra config add <fragment.toml> [--dry-run]
                                        add a fragment's [specialists.<id>], [schedules.<id>] and [[rules]] to hydra.toml while the daemon runs:
@@ -307,7 +308,7 @@ async function main(): Promise<void> {
       process.exit(configAddCommand(filtered.slice(2), stateDirOpt))
     }
     if (sub === 'propose') process.exit(await configProposeCommand(filtered.slice(2), () => stateDirOpt ? join(stateDirOpt, 'daemon.sock') : resolveSocket(daemonName)))
-    if (sub !== 'check') { console.error('usage: hydra [--state-dir <dir>] config check [<platform>] | config add <fragment.toml> [--dry-run] | config propose --why "<reason>" <file | ->'); process.exit(1) }
+    if (sub !== 'check') { console.error('usage: hydra [--state-dir <dir>] config check [<platform>] | config add <fragment.toml> [--dry-run] | config propose --why "<reason>" [--file <rules file> [--cites <id,...>]] <file | ->'); process.exit(1) }
     process.exit(configCheckCommand(platform, stateDirOpt))
   }
 

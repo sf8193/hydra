@@ -114,6 +114,7 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
   },
   "g-owner": {
     "advertised": [
+      "act_and_report",
       "adopt_worktree",
       "answer_decision",
       "bind_session",
@@ -143,6 +144,7 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
       "watch_pr",
     ],
     "allowed": [
+      "act_and_report",
       "adopt_worktree",
       "answer_decision",
       "bind_session",
@@ -174,6 +176,7 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
   },
   "g-owner-spawn": {
     "advertised": [
+      "act_and_report",
       "adopt_worktree",
       "answer_decision",
       "bind_session",
@@ -203,6 +206,7 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
       "watch_pr",
     ],
     "allowed": [
+      "act_and_report",
       "adopt_worktree",
       "answer_decision",
       "bind_session",
@@ -290,6 +294,7 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
   },
   "unregistered-id": {
     "advertised": [
+      "act_and_report",
       "adopt_worktree",
       "answer_decision",
       "bind_session",
@@ -319,6 +324,7 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
       "watch_pr",
     ],
     "allowed": [
+      "act_and_report",
       "adopt_worktree",
       "answer_decision",
       "bind_session",
