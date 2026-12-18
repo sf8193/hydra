@@ -164,6 +164,15 @@ describe('the sessions under an overview-sending one are rolled into its items',
     expect(t).toContain('pick one')
   })
 
+  test('a parent cycle: the member that sends an overview keeps the row, though another is read first', () => {
+    const rows = [row('a', '🐙', { parentId: 'b', status: 'needs_you', progress: { inFlight: '', next: '', needsYou: ['pick one'], at: NOW } }),
+      row('b', '🦊', { parentId: 'a', progress: { inFlight: 'y', next: '', needsYou: [], at: NOW, overview: { at: NOW, items: [{ key: 'B-1', move: 'm', holder: 'me', seen: NOW }] } as never } })]
+    expect(board(rows, false).sessions.map(s => s.name)).toEqual(['b'])
+    const t = discord(rows, false)
+    expect(t).toContain('🐙 [a]')
+    expect(t).toContain('pick one')
+  })
+
   test('a row that draws its asks as plain items has its CI line unlabelled (Discord, all sessions)', () => {
     const asks = Array.from({ length: 14 }, (_, i) => `ask ${i}`)
     const busy = row('solo', '🐙', { status: 'needs_you', progress: { inFlight: 'sorting', next: '', needsYou: asks, at: NOW } as never, openLines: true, watches: [{ prUrl: pr(5), prNumber: 5, lastCheckStatus: 'success' }] as never })
