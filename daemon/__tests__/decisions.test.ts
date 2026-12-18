@@ -3,7 +3,7 @@ import { afterEach, expect, spyOn, test } from 'bun:test'
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { actAndReport, answerDecision, askDecision, bindDecisionWithdrawals, cardDrawing, decideDecisionClick, decisionClick, decisionMessage, expireDue, ruleHome, startDecisionExpiry, voidDecision, withdrawThread } from '../../app/decisions.js'
+import { actAndReport, answerDecision, askDecision, bindDecisionWithdrawals, cardDrawing, decideDecisionClick, decideWhyClick, decisionClick, decisionMessage, expireDue, ruleHome, startDecisionExpiry, voidDecision, withdrawThread } from '../../app/decisions.js'
 import * as targets from '../../app/targets.js'
 import { emit } from '../../infra/event-bus.js'
 import { parseToolCall } from '../../shared/tool-args.js'
@@ -110,14 +110,15 @@ test('two clicks record one answer and refuse the second, after a cut-short line
   ;(gateway as any).send = async (c: string) => ({ id: 'x', channelId: c })
   const seen: string[] = []
   const click = { userId: '100', customId: 'decision:0123456789:b', messageContent: 'card', edited: async () => false,
-    respond: async (t: string) => { seen.push(`respond:${t}`) }, clearButtons: async (t: string) => { seen.push(`clear:${t}`) } } as ButtonClick
+    respond: async (t: string, b?: { id: string }[]) => { seen.push(`respond:${t}${b ? ` [${b.map(x => x.id).join(' ')}]` : ''}`) }, clearButtons: async (t: string) => { seen.push(`clear:${t}`) } } as ButtonClick
   await decisionClick(click, dir)
   await decisionClick(click, dir)
   const lines = readFileSync(join(dir, DECISIONS_LOG), 'utf8').split('\n').filter(l => l.includes('"closed"'))
   expect(lines.length).toBe(1)
   expect(JSON.parse(lines[0])).toMatchObject({ how: 'tap', choice: 'b', by: '100', evidence: { clickerId: '100', text: 'outcomes first' } })
   // A closed card shows its outcome, not its expiry, which no longer applies.
-  expect(seen).toEqual(['clear:🧭 **Start where?**\n✅ You picked outcomes first (my pick was decisions first)', 'respond:This decision is already answered. To change it, say so in the thread.'])
+  // A miss keeps a why row on the card.
+  expect(seen).toEqual(['respond:🧭 **Start where?**\n✅ You picked outcomes first (my pick was decisions first)\nWhy, if it helps? [decision:0123456789:why:once decision:0123456789:why:never decision:0123456789:why:other]', 'respond:This decision is already answered. To change it, say so in the thread.'])
 })
 
 // Regression: formatting grew a card into two messages, and the first, with no buttons, was recorded as the card.
@@ -313,8 +314,11 @@ test('the tap tells the session the time and its token', async () => {
   operatorConfig()
   const told: string[] = []
   const spy = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => { told.push(text); return { ok: true } as any })
-  await decisionClick({ userId: '100', customId: 'decision:0123456789:a', messageContent: 'card', edited: async () => false, respond: async () => {}, clearButtons: async () => {} } as unknown as ButtonClick, dir, Date.parse('2026-12-13T00:02:00Z'))
+  const seen: string[] = []
+  await decisionClick({ userId: '100', customId: 'decision:0123456789:a', messageContent: 'card', edited: async () => false, respond: async (t: string) => { seen.push(`respond:${t}`) }, clearButtons: async (t: string) => { seen.push(`clear:${t.split('\n').at(-1)}`) } } as unknown as ButtonClick, dir, Date.parse('2026-12-13T00:02:00Z'))
   spy.mockRestore()
+  // A held guess is never asked why: the card closes with no row.
+  expect(seen).toEqual(['clear:✅ You picked decisions first (my pick)'])
   expect(told).toEqual(['The operator picked (a) on decision 0123456789 ("Start where?") at 2026-12-13T00:02:00.000Z: decisions first (your token: v7)'])
 })
 
@@ -571,11 +575,11 @@ test('an act is posted with one Override button, is not open, counts as a hit; a
   const told: string[] = [], seen: string[] = []
   const spy = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => { told.push(text); return { ok: true } as any })
   const click = { userId: '100', customId: `decision:${act.id}:override`, messageContent: card, edited: async () => false,
-    respond: async (t: string) => { seen.push(`respond:${t}`) }, clearButtons: async (t: string) => { seen.push(`clear:${t.split('\n').at(-1)}`) } } as unknown as ButtonClick
+    respond: async (t: string, b?: unknown[]) => { seen.push(`respond:${b ? t.split('\n').slice(-2).join(' / ') + ` [${b.length}]` : t}`) }, clearButtons: async (t: string) => { seen.push(`clear:${t.split('\n').at(-1)}`) } } as unknown as ButtonClick
   await decisionClick(click, dir, NOW)
   await decisionClick(click, dir, NOW)
   spy.mockRestore()
-  expect(seen).toEqual(['clear:↩️ You overrode this; the session is told to reverse it.', 'respond:You already overrode this; the session was told to reverse it.'])
+  expect(seen).toEqual(['respond:↩️ You overrode this; the session is told to reverse it. / Why, if it helps? [3]', 'respond:You already overrode this; the session was told to reverse it.'])
   expect(told).toEqual([`The operator overrode act ${act.id} ("Refunded $20 to the customer") at 2026-12-13T00:30:00.000Z: reverse what you did (your token: v3)`])
   expect(closedLine(logOf(dir), act.id)).toMatchObject({ how: 'override', by: '100' })
   expect(pickHits(dir)).toEqual({ acted: { hits: 0, answered: 1 } })
@@ -668,4 +672,39 @@ test('a withdrawal returns what it withdrew and names it in the thread; with not
   expect(withdrawThread('t1', dir, NOW)).toEqual([])
   await new Promise(r => setTimeout(r, 5))
   expect(posted).toEqual(['t1: Withdrawn with the kill: decision 0123456789 "Start where?"; act aaaaaaaaaa "Refunded $20".'])
+})
+
+test('a missed tap keeps a why row; the operator says why once, the session is told the lesson, and a one-off leaves the misses a review reads', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify(asked))
+  registry.setThread('t1', 's1')
+  operatorConfig()
+  const told: string[] = [], seen: string[] = []
+  const spy = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => { told.push(text); return { ok: true } as any })
+  const click = (customId: string, edited = true) => ({ userId: '100', customId, messageContent: 'card', edited: async () => edited,
+    respond: async (t: string, b?: unknown[]) => { seen.push(`respond:${t.split('\n').at(-1)}${b ? ` [${b.length}]` : ''}`) }, clearButtons: async (t: string) => { seen.push(`clear:${t.split('\n').slice(-2).join(' / ')}`) } }) as unknown as ButtonClick
+  // A held guess has no why row, and no why to give.
+  expect(decideWhyClick('decision:0123456789:why:never', '100', ['100'], [asked, { ...closed, choice: 'a' }])).toMatchObject({ kind: 'refuse', text: expect.stringContaining('no longer has a miss') })
+  expect(decideWhyClick('decision:0123456789:why:never', '100', ['100'], [asked])).toMatchObject({ kind: 'refuse' })
+  expect(decideWhyClick('decision:0123456789:why:never', '200', ['100'], [asked, closed])).toMatchObject({ kind: 'refuse', text: expect.stringContaining('operator') })
+  expect(decideWhyClick('decision:9999999999:why:never', '100', ['100'], [asked, closed])).toMatchObject({ kind: 'refuse', text: expect.stringContaining('no record') })
+  expect(decideWhyClick('decision:0123456789:why:sometimes', '100', ['100'], [asked, closed])).toEqual({ kind: 'not-ours' })
+  expect(decideDecisionClick('decision:0123456789:why:never', '100', ['100'], [asked, closed], false, live, NOW)).toEqual({ kind: 'not-ours' })
+  await decisionClick(click('decision:0123456789:b', false), dir, NOW)
+  // The why row is on a card hydra redrew, so an edited card still takes it.
+  await decisionClick(click('decision:0123456789:why:never'), dir, NOW)
+  await decisionClick(click('decision:0123456789:why:once'), dir, NOW)
+  spy.mockRestore()
+  expect(seen).toEqual(['respond:Why, if it helps? [3]', 'clear:✅ You picked outcomes first (my pick was decisions first) / Why: Never this kind', 'respond:You already said why on this one. Nothing was recorded.'])
+  expect(told.at(-1)).toBe('The operator said why your guess on decision 0123456789 missed: never this kind without asking: ask first on decisions like this one; a review of misses drafts the ask-only rule line')
+  expect(logOf(dir).filter(e => e.event === 'why')).toEqual([{ event: 'why', id: '0123456789', why: 'never', by: '100', at: new Date(NOW).toISOString() }])
+  expect(unreviewedMisses(dir).map(m => [m.decision.id, m.why])).toEqual([['0123456789', 'never']])
+  expect(decisionMeasures(readLog(dir), NOW).why).toEqual({ once: 0, never: 1, other: 0 })
+  // "Not this time": no lesson, so the miss leaves the list a review reads, and still counts as a miss.
+  const once = mkdtempSync(join(tmpdir(), 'decisions-'))
+  writeFileSync(join(once, DECISIONS_LOG), [asked, closed, { event: 'why', id: asked.id, why: 'once', by: '100', at: closed.at }].map(e => '\n' + JSON.stringify(e)).join(''))
+  expect(unreviewedMisses(once)).toEqual([])
+  expect(decisionMeasures(readLog(once), NOW)).toMatchObject({ why: { once: 1, never: 0, other: 0 }, held: { ask: { held: 0, of: 1 } } })
+  const { measuresFooter } = await import('../../app/commands/decisions.js')
+  expect(measuresFooter(readLog(once), NOW)).toContain('All time, you said why on 1 of 1 misses: Not this time 1.')
 })
