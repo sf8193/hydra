@@ -67,6 +67,10 @@ On any reply, in `progress`:
 
 This is a data shape that sessions send, not a language to parse, and it does not live in `hydra.toml`. Board state changes on every reply; the toml is the operator's rarely changed settings.
 
+**What a session's progress keeps.** On the Home board a session's progress takes the place of its links. An overview left out keeps the last one, shown with the time it was sent; `overview: null` clears it. A `needs_you` line is answered once the operator writes to the session, and a need stays open while the session still sends it.
+
+**A board of one session's tree** draws that session's overview with no header line: the title names it, with no count, and a status other than Working, Idle or Needs you takes the header's place on one line. It has no Now/Next fields and no "as of" line, lists that tree only, does not name its own session, and has no On you block when the session's overview draws every item in its own row.
+
 ## How the default `/home` writes every session
 
 A session with no overview is read through the same language. `itemsOf(session)`:

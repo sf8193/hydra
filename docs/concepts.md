@@ -8,13 +8,13 @@ Read these first: each word below is used in more than one sense across the docs
 
 | Word | Meanings |
 |---|---|
-| main, byte | **main** is the operator's own session: it hears your DMs and the tags no session thread takes. **byte** is the same session as a process: `hydra up` starts it, and its log is `~/hydra-<platform>-byte.log`. |
-| listen | 1. `listen` on a place or `[gateways.*]` in hydra.toml: a session thread started there hears your untagged messages ([ACCESS.md](../ACCESS.md)). 2. The `listen` / `unlisten` chat command: the same switch for one thread ([commands.md](commands.md)). 3. "I'll listen to them" in the stranger prompt: that person may speak in that thread. 4. In the Slack connector: which app receives a channel's events, and a session that binds a conversation "listens to" it ([slack-connector.md](slack-connector.md)). |
-| bind | 1. Main binds a session to a chat thread: the session also hears it from its own thread (`bind_session`). 2. A Slack connector conversation is bound to a session: by its first message's rule, by the router, by a session calling `bind_conversation`, or by `hydra conversations bind`. 3. `hydra deliver --bind` binds the conversation it posts into. |
+| main, byte | **main** is the operator's own session: it hears your DMs and the channel messages that no session's thread or bind takes. **byte** is the same session as a process: `hydra up` starts it, and its log is `~/hydra-<platform>-byte.log`. |
+| listen | 1. `listen` on a place or `[gateways.*]` in hydra.toml: a session thread started there hears untagged messages ([ACCESS.md](../ACCESS.md)). 2. The `listen` / `unlisten` chat command: the same switch for one thread ([commands.md](commands.md)). 3. "I'll listen to them" in the stranger prompt: that person may speak in that thread. 4. In the Slack connector: which app receives a channel's events, and a session that binds a conversation "listens to" it ([slack-connector.md](slack-connector.md)). |
+| bind | 1. `bind_session`: a session (or main, for any live session) also hears another thread or channel from its own thread, and main stops getting its messages. 2. A Slack connector conversation is bound to a session: by its first message's rule, by the router, by a session calling `bind_conversation`, or by `hydra conversations bind`. 3. `hydra deliver --bind` binds the conversation it posts into. |
 | hear, deliver | **Hear**: a Slack app receives a message. **Deliver**: hydra passes it to a session. A message can be heard and not delivered ("hearing is not delivering"). |
 | place | A channel, DM or repository (`slack:#ops`), and its `[places."…"]` table in hydra.toml. Not the "credential places" (`~/.ssh`, `~/.aws`) a write-confined specialist may not read. |
 | app | A Slack app: the gateway's own, or a connector app in `[slack.apps.*]`. In `[people]`, "another app" is a bot whose messages hydra hears like a person's. |
-| job | The old name for a schedule (`jobs.toml`). |
+| job | The old name for a schedule (`jobs.toml`). In specialists.md, also a specialist's standing role. |
 
 ## Core abstractions
 
