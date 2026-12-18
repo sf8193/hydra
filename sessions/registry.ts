@@ -12,7 +12,7 @@ import { classifyPersisted } from '../engines/boot.js'
 import { keepGuest } from './run-store.js'
 import type { EngineAdapter, ProviderId, SignInVia } from '../engines/engine-adapter.js'
 import type { MessageTally } from './message-tally.js'
-import { recordStore, refuseSaveBeforeLoad, type RecordStore } from './record-store.js'
+import { recordStore, SaveGate, type RecordStore } from './record-store.js'
 import type { OverviewHolder, ProgressOverview } from '../shared/home-board.js'
 import type { ReplyMarks } from '../infra/home-status.js'
 import type { AdoptedWorktree, HostName, SessionWorktree } from '../shared/host-protocol.js'
@@ -332,7 +332,7 @@ export class SessionRegistry {
   readonly reservedNames = new Set<string>() // in-flight session names pickSessionName must avoid (recovery kill→persist window); in-memory only
   private readonly threadMembers = new Map<string, ThreadMember[]>() // in-memory only — not persisted across daemon restarts
 
-  private loaded = false
+  readonly saves = new SaveGate('sessions')
 
   constructor(private readonly store: RecordStore = recordStore) {}
 
@@ -423,7 +423,7 @@ export class SessionRegistry {
   }
 
   persist(): void {
-    if (!this.loaded) return refuseSaveBeforeLoad('sessions')
+    if (!this.saves.allowsSave()) return
     try {
       const data = [...this.sessions.values()].map(({ adapter, ...rest }) => rest)
       this.store.save('sessions', data)
@@ -515,8 +515,7 @@ export class SessionRegistry {
   async load(): Promise<void> {
     try {
       const data = await this.store.load('sessions') as SessionInfo[] | undefined
-      this.loaded = true
-      if (!data) return
+      if (!data) return this.saves.loaded()
       let restored = 0
       let dead = 0
       let pruned = 0
@@ -601,10 +600,10 @@ export class SessionRegistry {
       if (restored > 0 || dead > 0 || pruned > 0) {
         process.stderr.write(`daemon: restored ${restored} session(s), marked ${dead} dead, pruned ${pruned}\n`)
       }
+      this.saves.loaded()
       this.persist()
     } catch (err) {
-      this.loaded = true
-      process.stderr.write(`daemon: failed to load sessions: ${err}\n`)
+      this.saves.unreadable(err)
     }
   }
 }
@@ -635,7 +634,7 @@ export function reattachAdapters(resolve: (provider: ProviderId) => EngineAdapte
 
 export class ThreadRegistry {
   readonly threads = new Map<string, ThreadMetadata>()
-  private loaded = false
+  readonly saves = new SaveGate('threads')
 
   constructor(private readonly store: RecordStore = recordStore) {}
 
@@ -787,7 +786,7 @@ export class ThreadRegistry {
   unseenCrashes(): Array<{ thread: ThreadMetadata; last: ThreadSessionEntry }> { return [...this.threads.values()].flatMap(thread => { const last = thread.sessionHistory.at(-1); return last && endIsTrouble(last) ? [{ thread, last }] : [] }) }   // the threads whose last session ended in a crash nobody has seen: the one place that reads it off the registry (the board, the gone-thread sweep and markEndSeen ask it)
 
   persist(): void {
-    if (!this.loaded) return refuseSaveBeforeLoad('threads')
+    if (!this.saves.allowsSave()) return
     try {
       const data = [...this.threads.values()]
       this.store.save('threads', data)
@@ -799,16 +798,15 @@ export class ThreadRegistry {
   async boot(sessionRegistry: SessionRegistry): Promise<void> {
     try {
       const data = (await this.store.load('threads') ?? []) as ThreadMetadata[]
-      this.loaded = true
       for (const info of data) {
         this.threads.set(info.threadId, info)
       }
       if (data.length > 0) {
         process.stderr.write(`daemon: restored ${data.length} thread(s)\n`)
       }
+      this.saves.loaded()
     } catch (err) {
-      this.loaded = true
-      process.stderr.write(`daemon: failed to load threads: ${err}\n`)
+      this.saves.unreadable(err)
     }
 
     // An entry from before the engine was recorded gets it once, here, and keeps it on disk. In order of evidence: its session's record if one
@@ -889,6 +887,10 @@ export class ThreadRegistry {
 }
 
 export const threadRegistry = new ThreadRegistry()
+
+export function unsavedRecordNotices(): string[] {
+  return [registry.saves.notice, threadRegistry.saves.notice].filter(n => n !== undefined)
+}
 
 /** The one writer of a death (markRevived is its undoing): `deadAt` on the record and `endedAt` on its history entry, together, with how it ended (`ended`, said at every call; null for a kept-record end nobody classified, which records none). Keeps the first stamp. Returns true on the alive -> dead transition. */
 export function markDead(info: SessionInfo, ended: SessionEnd | null, at = Date.now()): boolean {

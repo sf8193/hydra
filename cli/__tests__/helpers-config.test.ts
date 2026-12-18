@@ -453,3 +453,9 @@ test('`hydra conversations` without --json prints the lines and health as before
   expect(print(false)).toBe(JSON.stringify(view, null, 2))
   expect(JSON.parse(print(true)).data.entries).toEqual(entries)
 })
+
+test('hydra health says which saved records are not being saved and why; none reported, no line', () => {
+  const notice = "sessions are not being saved: /s/sessions.json couldn't be read: JSON Parse error. Fix the file or move it aside, then restart the daemon."
+  expect(capturedHealth({ ...HEALTH, unsavedRecords: [notice] })).toContain(`REFUSED: ${notice}`)
+  expect(capturedHealth(HEALTH)).not.toContain('not being saved')
+})
