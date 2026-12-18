@@ -97,6 +97,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | Decision cards (the `decision` tool; `decisions` in chat, [decisions.md](docs/decisions.md)) | sessions should put a choice to you as buttons, and you want to see what waits on you | nothing to add: sessions are told to use the tool; without it a session asks in prose and you reply in the thread |
 | Your rules files (`[operator_rules]` in hydra.toml, [decisions.md](docs/decisions.md#rules-files-and-kinds)) | you want sessions to guess your pick from rules you wrote, to act on one and report it, and to propose edits to those files that only your Approve writes (`hydra init` starts one) | sessions ask with no rule behind their pick; you edit your rules yourself |
 | Decisions waiting at a kill (`hydra kill --drop-decisions`, [decisions.md](docs/decisions.md#kills)) | a session's destroy (`kill_session` with `destroy`, or `hydra kill --destroy`) is refused because decisions wait on you, and you want it to go anyway | answer them, or end the session from your own shell or chat: your kill is never held |
+| The measures and the why row (`decisions`, [decisions.md](docs/decisions.md#measures-and-the-why-row)) | you want to see whether sessions' guesses hold and how often you override, and tell a session why one missed | `decisions` lists what is open; say why in the thread |
 | A connector app, router, `[[rules]]` and `[guard]` ([slack.md](docs/slack.md#which-setup-do-you-want)) | people other than you tag a bot and need a session picked for them | the gateway alone |
 
 ## Docs

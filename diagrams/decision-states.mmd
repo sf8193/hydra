@@ -12,10 +12,11 @@ stateDiagram-v2
   asked --> hidden: the thread has no session (not open)
   hidden --> asked: a session takes the thread again
   [*] --> acted: act_and_report, its own acted line (the session already acted, one Override button)
-  acted --> withdrawn: the thread's session killed on purpose (Override off for good)
+  acted --> withdrawn: the thread's session killed on purpose (Override off for good, in no rate unless outside its rule)
   acted --> overridden: operator taps Override (a miss, the session is told to reverse it)
   note left of acted: never open, never expires, and the session cannot void it. Held while it stands. Outside its rule (breach), a miss whatever happens. A rule's file caps the kind, ask_only to ask, confirm to confirm-first
-  note right of voided: final. Expired and withdrawn are hydra's closes, so an answer outranks them
+  note right of overridden: a miss by tap or Override keeps a why row, optional and one tap. Not this time, no lesson, off the misses a review reads, the session not told. Never this kind, on a confirm-first or an act only, a review drafts the ask-only rule line. Other reason, said in the thread. A held guess or a typed answer is never asked why
+  note right of voided: final and in no rate. Expired and withdrawn are in no rate either (bar an act outside its rule, a miss), but an answer outranks them
   answered --> [*]
   withdrawn --> [*]
   expired --> [*]
