@@ -150,7 +150,7 @@ Config:
                                        propose a whole new hydra.toml: the operator gets its diff with Approve/Reject buttons,
                                        and only an operator's click writes it (a backup is kept)
   hydra config add <fragment.toml> [--dry-run]
-                                       add a fragment's [specialists.<id>] and [schedules.<id>] to hydra.toml while the daemon runs:
+                                       add a fragment's [specialists.<id>], [schedules.<id>] and [[rules]] to hydra.toml while the daemon runs:
                                        new tables are appended, identical ones are already there, a changed one is refused
   hydra people add <id> <address> [--role <r>]... [--name <n>] [--dry-run]
                                        add a person to hydra.toml's roster (appended; written only if it loads)

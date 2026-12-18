@@ -73,7 +73,7 @@ Delete the `DISCORD_BOT_TOKEN=` line (or the file if that's the only line).
 
 - The channels dir might not exist if the server hasn't run yet. Missing file
   = not configured, not an error.
-- The server reads `.env` once at boot. Token changes need a session restart
-  or `/reload-plugins`. Say so after saving.
+- The daemon reads `.env` once at boot. Token changes need `hydra restart
+  <platform>`. Say so after saving.
 - `hydra.toml` is re-read within a second of a change: access changes via
   `/hydra:access` take effect without a restart.

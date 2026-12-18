@@ -80,7 +80,7 @@ To let the bot into a channel, tag it there as the operator: it adds the channel
 
 ## Discord-specific behavior
 
-- **Threads:** Bot creates threads on messages when `threadReply: true` is set in the channel policy. Replies go to the thread, keeping the main channel clean.
+- **Threads:** Bot creates threads on messages when `thread_reply = true` is set on the channel's place in hydra.toml. Replies go to the thread, keeping the main channel clean.
 - **Typing indicator:** Automatic while Claude is processing.
 - **Gateway singleton:** Discord enforces one WebSocket per bot token. The daemon architecture prevents race conditions from multiple sessions.
 - **DM spawning:** Discord DMs don't support threads, so `spawn:` from a DM creates the session thread in `DEFAULT_SESSION_CHANNEL` instead.
