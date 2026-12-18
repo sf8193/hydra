@@ -94,6 +94,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 ## Docs
 
 - [Concepts](docs/concepts.md): the words hydra uses and how the pieces connect.
+- [Chat commands by goal](docs/commands.md): what to type to start, steer, review, recover and end sessions.
 - [Reference](docs/reference.md): CLI, configuration, tools, sessions, troubleshooting.
 - [Access control](ACCESS.md): who the bot hears, and upgrading from `access.json`.
 - [Discord](docs/discord.md) and [Slack](docs/slack.md) setup; [Slack connector](docs/slack-connector.md), [specialists](docs/specialists.md) (and, optionally, [laying out a specialist's workdir](docs/specialist-workdir.md)), [schedules](docs/schedules.md), [handoff](docs/handoff.md).
