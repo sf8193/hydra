@@ -47,7 +47,7 @@ export type WorktreeResult = {
   repoDir: string       // absolute path to the repo
   worktreePath: string  // absolute path to the worktree dir
   branch: string        // the branch name created
-  baseBranch: string    // the branch it was created from
+  baseBranch: string    // the ref it was created from (origin/<default> when the repo has a remote)
 }
 
 // ---------------------------------------------------------------------------
@@ -142,12 +142,12 @@ export async function createWorktree(config: WorktreeConfig): Promise<WorktreeRe
     try { await execAsync('git', ['-C', repoDir, 'worktree', 'prune'], { timeout: 5_000 }) } catch {}
     try { await execAsync('git', ['-C', repoDir, 'branch', '-D', branch], { timeout: 5_000 }) } catch {}
 
-    // Resolve base branch: current branch → origin default → main → master
+    // Base: the remote default (fetched), else local refs
     const baseBranch = await resolveBaseBranch(repoDir)
 
     // Create worktree
     try {
-      await execAsync('git', ['-C', repoDir, 'worktree', 'add', '-b', branch, wtDir, baseBranch], { timeout: 15_000 })
+      await execAsync('git', ['-C', repoDir, 'worktree', 'add', '--no-track', '-b', branch, wtDir, baseBranch], { timeout: 15_000 })
       process.stderr.write(`daemon: worktree: created ${wtDir} (branch ${branch}) from ${baseBranch}\n`)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -323,34 +323,51 @@ export async function checkUnpushedCommits(repoDir: string, branch: string): Pro
 }
 
 /**
- * Resolve the base branch: current branch → origin default → main → master.
- * Falls back to 'main' if everything fails.
+ * The ref a new worktree branches from: what a worker can push and open a pull request against.
+ * The checkout's current branch as the remote has it, fetched, when that contains the checkout's tip (a
+ * feature branch the operator pushed keeps its context); otherwise the remote's default branch, fetched, so a worker never
+ * inherits commits that exist on no remote (a local-only branch the checkout runs). Only a repo with
+ * no usable remote falls back to local refs: current branch → main → master.
  */
 async function resolveBaseBranch(repoDir: string): Promise<string> {
-  // Try current branch first (preserves feature-branch context for forks)
+  const git = (...args: string[]) => execAsync('git', ['-C', repoDir, ...args], { timeout: 5_000 })
+
   try {
-    const { stdout } = await execAsync('git', ['-C', repoDir, 'branch', '--show-current'], { timeout: 5_000 })
-    const current = stdout.trim()
-    if (current) return current
+    const current = (await git('branch', '--show-current')).stdout.trim()
+    if (current) {
+      // A failed fetch (offline) leaves the last-known origin ref.
+      await execAsync('git', ['-C', repoDir, 'fetch', '--quiet', 'origin', current], { timeout: 30_000 }).catch(() => {})
+      await git('merge-base', '--is-ancestor', 'HEAD', `refs/remotes/origin/${current}`)
+      return `origin/${current}`
+    }
   } catch {}
 
-  // Try origin default
+  let remoteDefault = ''
   try {
-    const { stdout } = await execAsync('git', ['-C', repoDir, 'symbolic-ref', 'refs/remotes/origin/HEAD'], { timeout: 5_000 })
-    const ref = stdout.trim().replace('refs/remotes/origin/', '')
-    if (ref) return ref
+    const { stdout } = await git('symbolic-ref', 'refs/remotes/origin/HEAD')
+    remoteDefault = stdout.trim().replace('refs/remotes/origin/', '')
   } catch {}
+  for (const name of remoteDefault ? [remoteDefault] : ['main', 'master']) {
+    try {
+      // A failed fetch (offline) leaves the last-known origin ref, still better than the checkout's branch.
+      await execAsync('git', ['-C', repoDir, 'fetch', '--quiet', 'origin', name], { timeout: 30_000 }).catch(() => {})
+      await git('rev-parse', '--verify', '--quiet', `refs/remotes/origin/${name}`)
+      return `origin/${name}`
+    } catch {}
+  }
 
-  // Try main, fall back to master
   try {
-    await execAsync('git', ['-C', repoDir, 'rev-parse', '--verify', 'main'], { timeout: 5_000 })
+    const { stdout } = await git('branch', '--show-current')
+    if (stdout.trim()) return stdout.trim()
+  } catch {}
+  try {
+    await git('rev-parse', '--verify', 'main')
     return 'main'
   } catch {
     return 'master'
   }
 }
 
-// ---------------------------------------------------------------------------
 // Session scratchpad worktrees — `git worktree add`s a Claude session made on its
 // own under its scratchpad (<tmp>/claude-<uid>/<project>/<session id>/scratchpad).
 // Hydra never recorded them, so without this they outlive the session forever.

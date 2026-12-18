@@ -264,3 +264,64 @@ describe('killSession: forceWorktreeCleanup wiring', () => {
     }
   })
 })
+
+describe('createWorktree base', () => {
+  test('a checkout on a local-only branch still gives a worktree on origin\'s default tip, with no inherited commits', async () => {
+    const base = mkdtempSync(join(root, 'base-'))
+    const repo = repoWithOrigin(base, 'app')
+    const remoteMain = git(repo, 'rev-parse', 'main')
+    git(repo, 'checkout', '-q', '-b', 'local-experiment')
+    gitCommit(repo, 'local only', '--allow-empty')
+    const wt = await createWorktree({ repoName: 'app', spawnCwd: base, branchName: 'wt/fresh', dirSuffix: 'app-fresh' })
+    expect(wt.baseBranch).toBe('origin/main')
+    expect(git(wt.worktreePath, 'rev-parse', 'HEAD')).toBe(remoteMain)
+    // The worker made no commits: killing it keeps nothing.
+    expect(await destroyWorktree(repo, wt.worktreePath, 'wt/fresh')).toBeNull()
+  })
+
+  test('origin moved on: the worktree starts from the fetched tip, not the stale local main', async () => {
+    const base = mkdtempSync(join(root, 'base-'))
+    const repo = repoWithOrigin(base, 'app')
+    const other = join(base, 'other')
+    git(base, 'clone', '-q', '-b', 'main', join(base, 'app-remote.git'), other)
+    gitCommit(other, 'newer', '--allow-empty')
+    git(other, 'push', '-q', 'origin', 'main')
+    const tip = git(other, 'rev-parse', 'HEAD')
+    const wt = await createWorktree({ repoName: 'app', spawnCwd: base, branchName: 'wt/tip', dirSuffix: 'app-tip' })
+    expect(git(wt.worktreePath, 'rev-parse', 'HEAD')).toBe(tip)
+  })
+
+  test('a pushed feature branch keeps its context: the worktree starts from that branch on the remote', async () => {
+    const base = mkdtempSync(join(root, 'base-'))
+    const repo = repoWithOrigin(base, 'app')
+    git(repo, 'checkout', '-q', '-b', 'feature')
+    gitCommit(repo, 'feature work', '--allow-empty')
+    git(repo, 'push', '-q', '-u', 'origin', 'feature')
+    const tip = git(repo, 'rev-parse', 'HEAD')
+    const wt = await createWorktree({ repoName: 'app', spawnCwd: base, branchName: 'wt/feat', dirSuffix: 'app-feat' })
+    expect(wt.baseBranch).toBe('origin/feature')
+    expect(git(wt.worktreePath, 'rev-parse', 'HEAD')).toBe(tip)
+    expect(await destroyWorktree(repo, wt.worktreePath, 'wt/feat')).toBeNull()
+  })
+
+  test('a branch with a remote twin but local-only commits on top (the checkout runs ahead): the remote default, not the twin', async () => {
+    const base = mkdtempSync(join(root, 'base-'))
+    const repo = repoWithOrigin(base, 'app')
+    const remoteMain = git(repo, 'rev-parse', 'main')
+    git(repo, 'checkout', '-q', '-b', 'live')
+    git(repo, 'push', '-q', '-u', 'origin', 'live')
+    gitCommit(repo, 'local only', '--allow-empty')
+    const wt = await createWorktree({ repoName: 'app', spawnCwd: base, branchName: 'wt/ahead', dirSuffix: 'app-ahead' })
+    expect(wt.baseBranch).toBe('origin/main')
+    expect(git(wt.worktreePath, 'rev-parse', 'HEAD')).toBe(remoteMain)
+  })
+
+  test('no remote: falls back to the current branch', async () => {
+    const base = mkdtempSync(join(root, 'base-'))
+    const repo = join(base, 'solo')
+    gitInit(repo, '-b', 'main')
+    gitCommit(repo, 'init', '--allow-empty')
+    const wt = await createWorktree({ repoName: 'solo', spawnCwd: base, branchName: 'wt/solo', dirSuffix: 'solo-x' })
+    expect(wt.baseBranch).toBe('main')
+  })
+})
