@@ -1,11 +1,9 @@
 import { randomBytes } from 'crypto'
-import { readFileSync } from 'fs'
-import { join } from 'path'
-import { STATE_DIR, STATE_WRITABLE } from '../infra/config.js'
+import { STATE_WRITABLE } from '../infra/config.js'
 import { emit } from '../infra/event-bus.js'
 import { removeLaunchFiles } from '../infra/launch-files.js'
 import type { LaunchPolicy } from '../shared/launch-policy.js'
-import { atomicWriteFileSync, baseNameFromBranch } from '../infra/util.js'
+import { baseNameFromBranch } from '../infra/util.js'
 import { tmuxSessionState, tmuxSync } from '../infra/tmux.js'
 import { CAPABILITY_TOOLS, engineOfModel } from '../shared/constants.js'
 import { SESSION_CATALOG, SESSION_NAMES } from '../shared/session-catalog.js'
@@ -14,6 +12,7 @@ import { classifyPersisted } from '../engines/boot.js'
 import { keepGuest } from './run-store.js'
 import type { EngineAdapter, ProviderId, SignInVia } from '../engines/engine-adapter.js'
 import type { MessageTally } from './message-tally.js'
+import { recordStore, type RecordStore } from './record-store.js'
 import type { OverviewHolder, ProgressOverview } from '../shared/home-board.js'
 import type { ReplyMarks } from '../infra/home-status.js'
 
@@ -337,12 +336,8 @@ export class SessionRegistry {
   readonly threadToSession = new Map<string, string>()
   readonly reservedNames = new Set<string>() // in-flight session names pickSessionName must avoid (recovery kill→persist window); in-memory only
   private readonly threadMembers = new Map<string, ThreadMember[]>() // in-memory only — not persisted across daemon restarts
-  private readonly sessionsFile: string
 
-  constructor() {
-    this.sessionsFile = join(STATE_DIR, 'sessions.json')
-    this.loadPersisted()
-  }
+  constructor(private readonly store: RecordStore = recordStore) {}
 
   get size(): number { return this.sessions.size }
 
@@ -433,7 +428,7 @@ export class SessionRegistry {
   persist(): void {
     try {
       const data = [...this.sessions.values()].map(({ adapter, ...rest }) => rest)
-      atomicWriteFileSync(this.sessionsFile, JSON.stringify(data, null, 2) + '\n')
+      this.store.save('sessions', data)
     } catch (err) {
       process.stderr.write(`daemon: failed to persist sessions: ${err}\n`)
     }
@@ -519,10 +514,10 @@ export class SessionRegistry {
     return this.sessions.get(mappedSession) ?? null
   }
 
-  private loadPersisted(): void {
+  async load(): Promise<void> {
     try {
-      const raw = readFileSync(this.sessionsFile, 'utf8')
-      const data = JSON.parse(raw) as SessionInfo[]
+      const data = await this.store.load('sessions') as SessionInfo[] | undefined
+      if (!data) return
       let restored = 0
       let dead = 0
       let pruned = 0
@@ -607,9 +602,7 @@ export class SessionRegistry {
       }
       this.persist()
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-        process.stderr.write(`daemon: failed to load sessions: ${err}\n`)
-      }
+      process.stderr.write(`daemon: failed to load sessions: ${err}\n`)
     }
   }
 }
@@ -640,11 +633,8 @@ export function reattachAdapters(resolve: (provider: ProviderId) => EngineAdapte
 
 export class ThreadRegistry {
   readonly threads = new Map<string, ThreadMetadata>()
-  private readonly threadsFile: string
 
-  constructor() {
-    this.threadsFile = join(STATE_DIR, 'threads.json')
-  }
+  constructor(private readonly store: RecordStore = recordStore) {}
 
   get(threadId: string): ThreadMetadata | undefined {
     return this.threads.get(threadId)
@@ -794,16 +784,15 @@ export class ThreadRegistry {
   persist(): void {
     try {
       const data = [...this.threads.values()]
-      atomicWriteFileSync(this.threadsFile, JSON.stringify(data, null, 2) + '\n')
+      this.store.save('threads', data)
     } catch (err) {
       process.stderr.write(`daemon: failed to persist threads: ${err}\n`)
     }
   }
 
-  boot(sessionRegistry: SessionRegistry): void {
+  async boot(sessionRegistry: SessionRegistry): Promise<void> {
     try {
-      const raw = readFileSync(this.threadsFile, 'utf8')
-      const data = JSON.parse(raw) as ThreadMetadata[]
+      const data = (await this.store.load('threads') ?? []) as ThreadMetadata[]
       for (const info of data) {
         this.threads.set(info.threadId, info)
       }
@@ -811,9 +800,7 @@ export class ThreadRegistry {
         process.stderr.write(`daemon: restored ${data.length} thread(s)\n`)
       }
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-        process.stderr.write(`daemon: failed to load threads: ${err}\n`)
-      }
+      process.stderr.write(`daemon: failed to load threads: ${err}\n`)
     }
 
     // An entry from before the engine was recorded gets it once, here, and keeps it on disk. In order of evidence: its session's record if one

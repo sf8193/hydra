@@ -4,39 +4,34 @@ import { describe, expect, test } from 'bun:test'
 import { SessionRegistry, ThreadRegistry, markDead, markRevived, registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { reconnectCodexAfterDisconnect, reconnectCodexSessions } from '../../app/codex-runtime.js'
 import { reconnecting } from './reconnecting.js'
+import { nothingSaved } from './loaded-registry.js'
 
-const threadsIn = (): ThreadRegistry => {
-  const threads = new ThreadRegistry()
-  const t = threads as unknown as { persist: () => void; threadsFile: string }
-  t.persist = () => {}
-  t.threadsFile = '/nonexistent/threads.json'
-  return threads
-}
+const threadsIn = (): ThreadRegistry => new ThreadRegistry(nothingSaved)
 const recordOf = (sessionId: string, threadId: string, extra: Partial<SessionInfo> = {}): SessionInfo =>
   ({ sessionId, tmuxName: sessionId, topic: 't', threadId, createdAt: 1, lastActive: 1, sessionType: 'thread_owner', engine: 'claude', ...extra }) as SessionInfo
 
 describe('a session found alive at boot has an open history entry', () => {
-  test('an entry a death closed is reopened when its session is alive again', () => {
+  test('an entry a death closed is reopened when its session is alive again', async () => {
     const threads = threadsIn()
     threads.recordSpawn('th-1', { topic: 't', respawnCount: 0, sessionId: 's-1', tmuxName: 'one', originType: 'spawn', label: undefined, engine: 'claude' })
     threads.closeHistoryEntry('th-1', { sessionId: 's-1', messageCount: 4 } as SessionInfo)
     expect(threads.get('th-1')!.sessionHistory[0].endedAt).toBeNumber()
-    threads.boot({ values: () => [recordOf('s-1', 'th-1')][Symbol.iterator]() } as unknown as SessionRegistry)
+    await threads.boot({ values: () => [recordOf('s-1', 'th-1')][Symbol.iterator]() } as unknown as SessionRegistry)
     expect(threads.get('th-1')!.sessionHistory[0].endedAt).toBeUndefined()
   })
 
-  test('a session dead at boot keeps its entry closed, at the stamp', () => {
+  test('a session dead at boot keeps its entry closed, at the stamp', async () => {
     const threads = threadsIn()
     threads.recordSpawn('th-2', { topic: 't', respawnCount: 0, sessionId: 's-2', tmuxName: 'two', originType: 'spawn', label: undefined, engine: 'claude' })
-    threads.boot({ values: () => [recordOf('s-2', 'th-2', { deadAt: 7 })][Symbol.iterator]() } as unknown as SessionRegistry)
+    await threads.boot({ values: () => [recordOf('s-2', 'th-2', { deadAt: 7 })][Symbol.iterator]() } as unknown as SessionRegistry)
     expect(threads.get('th-2')!.sessionHistory[0].endedAt).toBe(7)
   })
 
   // Guards: Home's Recent blank for a session that died across a restart, where only the runtime close copied what it said it did.
-  test('a session dead at boot leaves what it said it did on its thread', () => {
+  test('a session dead at boot leaves what it said it did on its thread', async () => {
     const threads = threadsIn()
     threads.recordSpawn('th-3', { topic: 't', respawnCount: 0, sessionId: 's-3', tmuxName: 'three', originType: 'spawn', label: undefined, engine: 'claude' })
-    threads.boot({ values: () => [recordOf('s-3', 'th-3', { deadAt: 9, description: 'Fixed the retry loop' })][Symbol.iterator]() } as unknown as SessionRegistry)
+    await threads.boot({ values: () => [recordOf('s-3', 'th-3', { deadAt: 9, description: 'Fixed the retry loop' })][Symbol.iterator]() } as unknown as SessionRegistry)
     expect(threads.get('th-3')!.description).toBe('Fixed the retry loop')
   })
 })

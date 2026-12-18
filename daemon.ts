@@ -168,7 +168,8 @@ export async function boot(): Promise<void> {
     try { unlinkSync(marker) } catch {}
   }
 
-  threadRegistry.boot(registry)
+  await registry.load()
+  await threadRegistry.boot(registry)
   reattachAdapters(resolveEngine)
   for (const info of registry.values()) {
     if (!info.adapter) throw new Error(`boot: session ${info.sessionId} (${info.tmuxName}) has no adapter after reattach`)
