@@ -53,8 +53,8 @@ The MCP tools a session has: `reply` (`chat_id` + `text`; `reply_to`, `files` up
 | `spawn: <topic>` | New session with a thread |
 | `kill: <name>` / `kill +d` | Kill a session by name / kill this thread's session and delete the thread |
 | `/sessions` | List active sessions |
-| `listen` / `unlisten` | In a session thread: hear every message, or only ones that tag the bot. Not the same as `listen` in hydra.toml, which sets the default for new threads |
-| `pause` / `unpause` | Mark a session paused. Visual only: messages still arrive |
+| `listen` / `unlisten` | In a session thread. `listen`: your untagged messages reach the session. `unlisten`: only tags, replies to the bot, or messages that start with the session's name. Others still need a tag where `mention = true`. Not the same as `listen` in hydra.toml, which sets the default for new threads |
+| `pause` / `unpause` | Mark a session paused. Messages still arrive; only `keys:` (keystrokes sent to the session) is blocked |
 | Ask main to bind a session here | The session also hears this thread, from its own home thread ([ACCESS.md](../ACCESS.md#binding-a-session-to-a-thread)) |
 | `watch [pr-url]` | Watch a PR (polled every 3 minutes); review feedback and CI failures arrive in the thread, and `+green` also posts when CI passes. A comment or review the thread's own session posted (through `gh` or a GitHub MCP tool, seen by the hydra mod in Claude sessions) is not delivered back to it; one another session posts, or the operator writes by hand, is. A review that printed no link to itself (`gh pr review`, a GitHub MCP review tool) is judged by time instead: what the account wrote on that PR in the call's last minute is taken as the session's, so another post in that minute is not delivered, and the review itself is delivered back if a longer command ran on after it. While a posting call runs, the watch of each PR it names (each the session watches, if it names none) holds that PR's feedback to the next poll. `unwatch <pr-url>` stops, `watches` lists |
 | `help` | All commands |
@@ -84,7 +84,7 @@ Symptoms first. A first-machine checklist is in [ONBOARDING_TIPS.md](ONBOARDING_
 - **Byte dies at once, or spawns fail.** Check `SPAWN_CWD` is an existing directory; read `~/hydra-<platform>-byte.log` and `~/hydra-<platform>-daemon.log`.
 - **`usage` shows `?` or disagrees with your statusline.** The daemon reads context from the session's transcript, and falls back to the `hydra: ctx: N%` footer that hydra's mod prints. `?` means neither was available. A statusline that rescales reads higher.
 - **`hydra config check` says `unknown key` for a key the docs list** (such as `[gateways.slack]` or `[places."slack:…"]`). Your hydra is older than the docs or the file. Run `git pull`, `bun install` and `hydra migrate <platform>`, then check again.
-- **A specialist warns "nobody can reach it" after you remove a router.** The router was its only way in. Delete it, or give it a `[[rules]]` entry or a schedule.
+- **A specialist warns "nobody can reach it" after you remove a router.** The router was its only way in. Delete it, or name it in a `[[rules]]` entry, a schedule or another specialist's `sends_to`.
 - **Verify inbound end to end:** `grep -E "main bridge connected|running tmux new-session" ~/hydra-<platform>-daemon.log`
 
 Logs: `~/hydra-<platform>-daemon.log` and `~/hydra-<platform>-byte.log`. The code is laid out by tier in [concepts.md](concepts.md).

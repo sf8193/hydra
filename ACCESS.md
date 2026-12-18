@@ -45,9 +45,9 @@ Threads follow their parent channel: a thread inside an admitted channel uses it
 
 ## Letting one person into one thread
 
-When someone outside a channel's `allow` writes in a session's thread, hydra drops the message and asks once: "Stranger danger: … react 👍 to this message and I'll listen to them in this thread, or 👎 to ignore them." Only the operator's reaction counts.
+When anyone but the operator writes in a session's thread and the place drops the message (they are not in `allow`, or they did not tag the bot where `mention = true`), hydra asks once per person and thread (again after a daemon restart): "Stranger danger: … react 👍 to this message and I'll listen to them in this thread, or 👎 to ignore them." Only the operator's reaction counts.
 
-- 👍 lets that person speak in that one thread, and hydra delivers the message it dropped. It is kept with the thread (`threads.json`), not in `hydra.toml`, so other threads and channels stay closed to them.
+- 👍 lets that person speak in that one thread, and hydra replays the message it dropped. It reaches the session if the thread listens or the message tags the bot. The admission is kept with the thread (`threads.json`), not in `hydra.toml`, so other threads and channels stay closed to them.
 - 👎 leaves them ignored in that thread.
 - To let them in everywhere in a channel, add them to `[people]` and to that place's `allow`.
 
@@ -58,8 +58,8 @@ The prompt appears only in a thread a session lives in. Elsewhere, including a t
 Ask the main session to bind a session to the thread you are writing in ("bind otter to this thread"). A session can also bind itself. Its own thread stays its home; it now also hears the bound thread or channel, until you ask to unbind it.
 
 - With `mention = true` on the place (the default), only messages that tag the bot reach the session, and it answers there. With `mention = false`, untagged messages reach it too, and it stays quiet on those unless they are high-signal.
-- Binding does not change who is heard. The place's `allow` still applies: with `allow = ["operator"]`, teammates' replies in the bound thread are dropped before the session sees them. The session can still read them by fetching the thread's history.
-- A DM cannot be bound, nor a thread another live session lives in. A chat one session hears must be unbound before another can hear it.
+- Binding does not change who is heard. The place's `allow` still applies: with `allow = ["operator"]`, teammates' replies in the bound thread are dropped before the session sees them. An unrestricted session can still read them by fetching the thread's history.
+- A DM cannot be bound, nor a thread another live session lives in, nor (except by main) the channel main hears you in. A chat one session hears must be unbound before another can hear it.
 - To start a new session that follows a thread, spawn it, then bind it.
 
 This is the gateway's binding. Binding a Slack connector conversation (`hydra conversations bind`) is a separate feature: [slack-connector.md](docs/slack-connector.md).

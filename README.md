@@ -85,7 +85,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | Feature | Add it when | Until then |
 |---|---|---|
 | Gateway, operator and places (what `hydra init` writes) | always | — |
-| A teammate in a place's `allow` ([ACCESS.md](ACCESS.md)) | they should drive sessions in that channel | 👍 the bot's "Stranger danger" prompt: that one person, in that one thread |
+| A teammate in a place's `allow` ([ACCESS.md](ACCESS.md)) | they should drive sessions in that channel | 👍 the bot's "Stranger danger" prompt: that one person, in that one thread (they may still need to tag the bot) |
 | A session bound to a thread ([ACCESS.md](ACCESS.md#binding-a-session-to-a-thread)) | a session started elsewhere should follow a channel thread | — |
 | Specialists ([specialists.md](docs/specialists.md)) | a standing job with a fixed name (an on-call watcher, a digest), or a bot other people may use with limited powers | `spawn:` a session |
 | Schedules ([schedules.md](docs/schedules.md)) | something should run on a clock | — |
