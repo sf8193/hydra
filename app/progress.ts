@@ -103,9 +103,5 @@ export function recordProgress(info: SessionInfo, progress: ReplyProgress | null
   return { changed: r.kind === 'set', note: r.kind === 'invalid' ? `\nprogress ignored: ${r.why}` : r.kind === 'set' && r.note ? `\n${r.note}` : '' }
 }
 
-/** The progress fields in the order every surface shows them. */
-export const progressFields = (p: SessionProgress): { label: 'In flight' | 'Next' | 'Needs you'; text: string }[] =>
-  [{ label: 'In flight', text: p.inFlight }, { label: 'Next', text: p.next }, ...p.needsYou.map(text => ({ label: 'Needs you' as const, text }))]
-
 /** How long ago `at` was, to the minute: "just now", "5m ago", "2d 3h ago". */
 export const ago = (at: number, now: number): string => now - at < 60_000 ? 'just now' : `${formatDuration(now - at)} ago`

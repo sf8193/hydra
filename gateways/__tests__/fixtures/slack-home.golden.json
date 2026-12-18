@@ -523,7 +523,7 @@
    "elements": [
     {
      "type": "mrkdwn",
-     "text": "Now: fixing &lt;b&gt; now in <https://github.com/o/r/pull/12|#12> and <https://github.com/o/r/pull/13|o/r#13> yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\u2026 \u00b7 Next: merge <https://github.com/o/r/pull/14|r#14> after #99\nNeeds you: a name\nNeeds you: a &amp; b\n\u2717 <https://github.com/o/r/pull/12|#12> \u00b7 \u23f3 <https://github.com/o/r/pull/13|#13>"
+     "text": "\u2022 fixing &lt;b&gt; now in <https://github.com/o/r/pull/12|#12> and <https://github.com/o/r/pull/13|o/r#13> yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\u2026 \u00b7 next: merge <https://github.com/o/r/pull/14|r#14> after #99\n*\ud83e\udef5 On you*\n\u2022 a name\n\u2022 a &amp; b\n\u2717 <https://github.com/o/r/pull/12|#12> \u00b7 \u23f3 <https://github.com/o/r/pull/13|#13>"
     }
    ]
   },
@@ -552,7 +552,7 @@
    "elements": [
     {
      "type": "mrkdwn",
-     "text": "Now: only this"
+     "text": "\u2022 only this"
     }
    ]
   },
@@ -656,7 +656,7 @@
    "elements": [
     {
      "type": "mrkdwn",
-     "text": "Now: &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1>  \u00b7 Next: &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> "
+     "text": "\u2022 &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1> &amp;<https://github.com/o/r/pull/1|#1>\u2026\n*\ud83e\udef5 On you*\n\u2022 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 \n\u2022 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 \n\u2022 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 \n\u2022 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 \n\u2022 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 &amp;#1 \n\u2713 <https://github.com/o/r/pull/1|#1> \u00b7 \u2713 <https://github.com/o/r/pull/2|#2> \u00b7 \u2713 <https://github.com/o/r/pull/3|#3> \u00b7 \u2713 <https://github.com/o/r/pull/4|#4> \u00b7 \u2713 <https://github.com/o/r/pull/5|#5> \u00b7 \u2713 <https://github.com/o/r/pull/6|#6> \u00b7 \u2713 <https://github.com/o/r/pull/7|#7> \u00b7 \u2713 <https://github.com/o/r/pull/8|#8> \u00b7 \u2713 <https://github.com/o/r/pull/9|#9> \u00b7 \u2713 <https://github.com/o/r/pull/10|#10>"
     }
    ]
   },
@@ -774,7 +774,7 @@
    "elements": [
     {
      "type": "mrkdwn",
-     "text": "*3 on you*\n*\ud83e\udef5 On you*\n\u2022 <https://linear.app/x/issue/BANK-1|BANK-1> \u00b7 merge the fix \u00b7 <https://github.com/o/r/pull/12|PR #12> \u00b7 <https://acme.slack.com/archives/D1/p178650300000107?thread_ts=1786502966.648539&amp;cid=D1|thread>\n\u2022 <https://linear.app/x/issue/BANK-2|BANK-2> \u00b7 merge the other fix \u00b7 \u26a0 1d \u00b7 <https://github.com/o/r/pull/13|PR #13>\n\u2022 *BANK-3* \u00b7 cancel the wire \u00b7 \u26a0 3d"
+     "text": "*3 on you*\n*\ud83e\udef5 On you*\n\u2022 *BANK-3* \u00b7 cancel the wire \u00b7 \u26a0 3d\n\u2022 <https://linear.app/x/issue/BANK-2|BANK-2> \u00b7 merge the other fix \u00b7 \u26a0 1d \u00b7 <https://github.com/o/r/pull/13|PR #13>\n\u2022 <https://linear.app/x/issue/BANK-1|BANK-1> \u00b7 merge the fix \u00b7 <https://github.com/o/r/pull/12|PR #12> \u00b7 <https://acme.slack.com/archives/D1/p178650300000107?thread_ts=1786502966.648539&amp;cid=D1|thread>"
     }
    ]
   },
@@ -881,7 +881,7 @@
    "elements": [
     {
      "type": "mrkdwn",
-     "text": "*1 on you \u00b7 1 on me*\n*\ud83e\udef5 On you*\n_+1 listed above_\nNow: sweeping \u00b7 Next: n"
+     "text": "\u2022 sweeping \u00b7 next: n\n*1 on you \u00b7 1 on me*"
     }
    ]
   },
@@ -910,7 +910,7 @@
    "elements": [
     {
      "type": "mrkdwn",
-     "text": "Now: a \u00b7 Next: b"
+     "text": "\u2022 a \u00b7 next: b"
     }
    ]
   },

@@ -112,11 +112,62 @@ describe('the sessions under an overview-sending one are rolled into its items',
     expect(discord(without(without(pmRows(), 'frog'), 'squid'))).toContain('**7 on you · 2 on others**')
   })
 
-  test('on a board with no overview nothing is folded; neither does a root idle over a day take sessions in', () => {
+  test('a root that states no overview folds the sessions under it into its derived one; a root idle over a day takes none in', () => {
     const plain = pmRows().map(r => r.name === 'pm' ? { ...r, progress: { ...r.progress!, overview: undefined } } : r)
-    expect(board(plain).sessions.map(s => s.name).sort()).toEqual(['crab', 'frog', 'owl', 'pm', 'squid'])
+    expect(board(plain).sessions.map(s => s.name).sort()).toEqual(['pm'])
+    expect(discord(plain)).toContain('other builders:')   // no item names them, so the line of other builders does
     const old = edit(pmRows(), 'pm', { status: 'idle', lastActive: NOW - 2 * LONG_IDLE_MS })
     expect(board(old, false).sessions.map(s => s.name).sort()).toEqual(['crab', 'frog', 'owl', 'squid'])
+  })
+
+  // Guards: a session folded into one that is itself folded was drawn in no row (the middle's row is gone, the root never saw it).
+  describe('a chain of rows that state no overview: every session ends in the row that is drawn', () => {
+    const plainProgress = { inFlight: 'sorting', next: '', needsYou: [] as string[], at: NOW }
+    const chain = (grand: Partial<Row>) => [
+      row('pm', '🐙', { progress: plainProgress }),
+      row('mid', '🦊', { parentId: 'pm', progress: plainProgress }),
+      row('grand', '🐝', { parentId: 'mid', ...grand })]
+    test('a grandchild in trouble is on the root\'s row, and the middle has no row', () => {
+      const rows = chain({ status: 'login_required', progress: undefined })
+      expect(board(rows).sessions.map(s => s.name)).toEqual(['pm'])
+      expect(discord(rows)).toContain('🐝 [grand]')
+      expect(slack(rows)).toContain('grand')
+    })
+    test('a grandchild\'s ask three days old is drawn, not only counted', () => {
+      const rows = chain({ status: 'needs_you', lastActive: NOW - 3 * LONG_IDLE_MS, progress: { inFlight: '', next: '', needsYou: ['sign the release'], at: NOW - 3 * LONG_IDLE_MS } })
+      expect(discord(rows, false)).toContain('sign the release')
+      expect(slack(rows, false)).toContain('sign the release')
+    })
+    test('a middle session idle over a day that no item names is on the idle line, and its child is on the root\'s row', () => {
+      const rows = edit(chain({ status: 'login_required', progress: undefined }), 'mid', { status: 'idle', lastActive: NOW - 2 * LONG_IDLE_MS })
+      const b = board(rows)
+      expect(b.sessions.map(s => s.name)).toEqual(['pm'])
+      expect(b.longIdle.map(l => l.name)).toEqual(['mid'])
+      expect(discord(rows)).toContain('🐝 [grand]')
+    })
+  })
+
+  test('a parent cycle (each names the other as parent) does not stop the board', () => {
+    const rows = [row('a', '🐙', { parentId: 'b', progress: { inFlight: 'x', next: '', needsYou: [], at: NOW } }), row('b', '🦊', { parentId: 'a', progress: { inFlight: 'y', next: '', needsYou: [], at: NOW } })]
+    expect(() => board(rows, false)).not.toThrow()
+    expect(() => slack(rows, false)).not.toThrow()
+    expect(board(rows, false).sessions.length).toBeGreaterThan(0)
+  })
+
+  test('a row that draws its asks as plain items has its CI line unlabelled (Discord, all sessions)', () => {
+    const asks = Array.from({ length: 14 }, (_, i) => `ask ${i}`)
+    const busy = row('solo', '🐙', { status: 'needs_you', progress: { inFlight: 'sorting', next: '', needsYou: asks, at: NOW } as never, openLines: true, watches: [{ prUrl: pr(5), prNumber: 5, lastCheckStatus: 'success' }] as never })
+    const t = discord([busy], false)
+    expect(t).toContain('- ask 13')   // drawn in the row itself
+    expect(t).toContain(`✓ [#5](${pr(5)})`)
+    expect(t).not.toContain('Other PRs')
+  })
+
+  test('the CI line of a row whose items hold no PR is not labelled "Other PRs"; one beside an item that holds a PR is', () => {
+    const plain = row('solo', '🐙', { progress: { inFlight: 'sorting', next: '', needsYou: [], at: NOW } as never, watches: [{ prUrl: pr(5), prNumber: 5, lastCheckStatus: 'success' }] as never })
+    expect(discord([plain], false)).not.toContain('Other PRs')
+    expect(discord([plain], false)).toContain(`[#5](${pr(5)})`)
+    expect(discord(pmRows())).toContain('Other PRs')
   })
 
   test('a builder no live session answers to is its name as plain text; a name that matches none is not a chip', () => {
@@ -175,7 +226,7 @@ describe('the sessions under an overview-sending one are rolled into its items',
   })
 
   test('a link spelled differently from the item\'s own url is the same link, drawn once', () => {
-    const o = boardOverview({ at: 0, items: [{ key: 'K', url: 'https://x.test', move: 'm', holder: 'me', seen: 0, links: ['https://x.test/', 'https://y.test/p'] }] }, false, NOW)
+    const o = boardOverview({ items: [{ key: 'K', url: 'https://x.test', move: 'm', holder: 'me', seen: 0, links: ['https://x.test/', 'https://y.test/p'] }] }, true, false, NOW)
     expect(o.groups[1]!.items[0]!.links!.map(l => l.url)).toEqual(['https://y.test/p'])
   })
 
@@ -233,6 +284,25 @@ describe('the sessions under an overview-sending one are rolled into its items',
         for (const l of all.split('\n').filter(l => l.includes('↳') && l.includes('…'))) expect(l).toMatch(/\S…$|\s…$/)
       })
     }
+  })
+
+  // Guards (#1175): the last rung dropping the parent's own asks on its own board, which has no top On you to list them.
+  test('Slack: at the last rung the parent\'s own items held by you stay, with their words cut, beside the fold line', () => {
+    const names = Array.from({ length: 14 }, (_, i) => `builder${String.fromCharCode(97 + i)}`)
+    const need = (i: number, k: number) => `question ${i}-${k} ${'because of the long reason '.repeat(3)}`.trim()
+    const kids = names.map((n, i) => row(n, '🐾', { parentId: 'pm', status: 'needs_you', progress: { inFlight: '', next: '', needsYou: Array.from({ length: 5 }, (_, k) => need(i, k)), at: NOW } }))
+    const items = [
+      { key: 'OWN-1', move: `approve the refund ${'with a long explanation '.repeat(6)}`, holder: 'you' as const, since: NOW - 3 * 3_600_000, seen: NOW, links: [pr(1)] },
+      { key: 'OWN-2', move: 'pick a vendor', holder: 'you' as const, since: NOW - 2 * 3_600_000, seen: NOW },
+      ...names.map((n, i) => ({ key: `CASE-${100 + i}`, url: `https://linear.app/x/issue/CASE-${100 + i}`, name: 'Some work item', move: 'decide the next step', holder: 'me' as const, seen: NOW, builder: n, links: [pr(9000 + i), pr(9100 + i), pr(9200 + i)] })),
+    ]
+    const pm = row('pm', '🧭', { progress: { inFlight: '', next: '', needsYou: [], at: NOW, overview: { at: NOW, items } as never } })
+    const all = slackHomeBlocks(board([pm, ...kids], true, slackFits)).flatMap(b => b.type === 'context' ? b.elements.map(e => e.text) : []).join('\n')
+    expect(all.length).toBeLessThanOrEqual(3000)
+    expect(all).toContain('OWN-1')
+    expect(all).toContain('OWN-2')
+    expect(all).toContain('other builder')   // the fold line is there too
+    expect(all).not.toContain('CASE-100')   // the items held by me went
   })
 
   // Guards: the top On you count one short of the headline, the silent builder having no line there.

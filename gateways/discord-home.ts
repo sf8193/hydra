@@ -15,8 +15,9 @@ import {
   type MessageMentionOptions,
 } from 'discord.js'
 import type { HomeRequest } from './gateway.js'
-import { ciMark, fitOverview, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, fieldLines, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
+import { ciMark, fitOverview, holdsLinks, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
 import { homeStatusName } from '../infra/home-status.js'
+import { cutAtWord } from '../shared/text.js'
 
 export const HOME_COMMAND: ChatInputApplicationCommandData = {
   name: 'home',
@@ -56,7 +57,7 @@ const needLines = (c: BoardChip): string[] => (c.lines ?? []).map(t => `  ↳ ${
 /** An item on one line: "- [KEY](url) Name · the move · ⚠ 2d · PR #12 ✓ · 🐸 frog", then under it what its builder holds open. */
 function itemLine(i: BoardItem, kind: OverviewGroup['kind']): string {
   const key = i.url ? `[${esc(i.key)}](<${i.url}>)` : `**${esc(i.key)}**`
-  const parts = [i.name ? `${key} ${esc(i.name)}` : key, ...(kind === 'others' && typeof i.holder === 'object' ? [`**${esc(i.holder.external)}**`] : []), oneLine(i.move),
+  const parts = [...(i.derived ? [] : [i.name ? `${key} ${esc(i.name)}` : key]), ...(kind === 'others' && typeof i.holder === 'object' ? [`**${esc(i.holder.external)}**`] : []), oneLine(i.move),
     ...(i.wait ? [i.wait] : []), ...(i.chip ? [chipText(i.chip)] : []), ...(i.links ?? []).map(linkText)]
   return [`- ${parts.join(' · ')}`, ...(i.chip ? needLines(i.chip) : [])].join('\n')
 }
@@ -70,7 +71,7 @@ function groupLines(g: OverviewGroup): string[] {
 /** An overview as lines: the headline, the lead, then each group's title over its items, then what was cut. */
 function overviewLines(o: BoardOverview, hidden: number): string[] {
   return [
-    `**${esc(o.headline)}**`,
+    ...(o.headline ? [`**${esc(o.headline)}**`] : []),
     ...(o.lead ? [oneLine(o.lead)] : []),
     ...o.groups.flatMap(groupLines),
     ...(hidden ? [`_+${hidden} more_`] : []),
@@ -85,14 +86,17 @@ function rowText(s: BoardSession): string {
   const p = s.progress
   if (p) {
     const linked = (text: string) => prMentions(text, p.prs).map(r => r.url ? link(r.url, r.text) : esc(r.text)).join('')
-    const fields = fieldLines(p.fields, linked)
+    // What the session itself is on, one item line, with the PRs it names linked.
+    const selfLines = (limit: number) => p.self ? [`- ${linked(cutAtWord(p.self.move, limit))}`] : []
     // The watched PRs no drawn item holds, on one line (labelled when an overview is drawn above it); then the flag when the progress is stale, which stays last.
     const restOf = (o?: BoardOverview): string[] => {
       const ci = looseCi(p.ci, o?.groups ?? []).map(c => `${ciMark(c.check)} ${link(c.url, `#${c.number}`)}`.trim()).join(' · ')
-      return [...fields, ...(ci ? [`${o ? 'Other PRs: ' : ''}${ci}`] : []), ...(p.stale ? [`_⚠ progress last updated ${p.stale}_`] : [])]
+      return [...(ci ? [`${o && holdsLinks(o.groups) ? 'Other PRs: ' : ''}${ci}`] : []), ...(p.stale ? [`_⚠ progress last updated ${p.stale}_`] : [])]
     }
     // The overview comes first and takes what the rest of the row leaves: unpinned items cut from the end, then what a folded session said cut at a word (fitOverview).
-    const fitted = p.overview ? fitOverview(p.overview, (o, hidden) => [...lines, ...overviewLines(o, hidden), ...restOf(o)].join('\n').length <= ROW_MAX) : undefined
+    const fitted = p.overview ? fitOverview(p.overview, (o, hidden, sl) => [...lines, ...selfLines(sl), ...overviewLines(o, hidden), ...restOf(o)].join('\n').length <= ROW_MAX) : undefined
+    // What the session is on comes first: the counts and items under it are about the work it carries.
+    lines.push(...selfLines(fitted?.selfLimit ?? Infinity))
     if (fitted) lines.push(...overviewLines(fitted.overview, fitted.hidden))
     lines.push(...restOf(fitted?.overview))
   } else {

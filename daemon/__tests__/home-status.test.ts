@@ -242,9 +242,9 @@ describe('Home tab link consolidation', () => {
     })
     const context = slack([row]).find(b => b.type === 'context') as { elements: { text: string }[] }
     const lines = context.elements[0]!.text.split('\n')
-    expect(lines[0]).toStartWith(`Now: fixing &lt;b&gt; now in <${pr}|#12> yyy`)
-    expect(lines[0]).toEndWith('y… · Next: merge')
-    expect(lines[0]!.length).toBe('Now: '.length + 140 - 'fixing <b> *now* in #12 '.length + `fixing &lt;b&gt; now in <${pr}|#12> `.length + ' · Next: merge'.length)
+    expect(lines[0]).toStartWith(`• fixing &lt;b&gt; now in <${pr}|#12> yyy`)
+    expect(lines[0]).toEndWith('y… · next: merge')
+    expect(lines[0]!.length).toBe('• '.length + 140 - 'fixing <b> *now* in #12 '.length + `fixing &lt;b&gt; now in <${pr}|#12> `.length + ' · next: merge'.length)
     expect(lines.slice(1)).toEqual([`✗ <${pr}|#12>`])
   })
 
@@ -256,7 +256,7 @@ describe('Home tab link consolidation', () => {
     const context = slack([row]).find(b => b.type === 'context') as { elements: { text: string }[] }
     const text = context.elements[0]!.text
     expect(text.length).toBeLessThanOrEqual(3000)
-    expect(text).toStartWith('Now: &amp;<https://github.com/o/r/pull/1|#1>')
+    expect(text).toStartWith('• &amp;<https://github.com/o/r/pull/1|#1>')
     expect(text).toEndWith('\n_⚠ progress last updated 3h ago_')
   })
 

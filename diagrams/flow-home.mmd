@@ -30,6 +30,7 @@ sequenceDiagram
         end
         Note over dash: a status read for the first 40 rows (needs you first),<br/>the rest counted
         Note over dash: buildBoard: needs you and dialogs, then working, then idle,<br/>each by last activity, and idle over a day named on one line
+        Note over dash: every row is drawn from itemsOf(session): its stated items,<br/>or its needs_you lines and work written as items; children fold into it
         dash-->>cmd: HomeBoard (plain text)
         cmd->>home: answer
         Note over home: discordHomePages: the text escaped, embeds within<br/>Discord's limits, rows whole, what does not fit counted by group
