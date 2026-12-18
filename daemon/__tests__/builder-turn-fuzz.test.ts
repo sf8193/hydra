@@ -1,12 +1,17 @@
 // Overview items that name a builder, fuzzed, over generated trees (an owner whose overview names the sessions under it, some that are gone, with every
 // shape of progress and every status). Three properties:
-//  1. Where no item names a live builder, the board is main's: the same bytes, asserted against the hashes of boards a real checkout of main drew (fixtures/builder-turn-main-boards.json).
-//  2. Where every item sends its holder, builders named or not, the board is main's too, but for its headline (it counts items now, not builders' chips): every
-//     item that sends a holder renders as main draws it (asserted the same way, headline left out).
+//  1. Where no item names a live builder, the board is the one the committed pin holds: the same bytes, asserted against the sha1 of every generated board
+//     (fixtures/builder-turn-main-boards.json, written from the code before builders' turns existed).
+//  2. Where every item sends its holder, builders named or not, the board is that one too, but for its headline (it counts items now, not builders' chips): every
+//     item that sends a holder renders as it did (asserted the same way, headline left out).
 //  3. An item that sends none follows its builder's effective turn, read from the facts themselves; one with no turn to follow waits on the builder; the header
 //     counts the items held by you (and the owner's own status need), never a builder's chip.
 // The counts are printed.
-import { afterEach, expect, test } from 'bun:test'
+//
+// The boards are drawn at a fixed clock (NOW, handed to rowsOf and buildBoard), so a rendered age ("2h") never moves the hashes. A change that moves a board
+// on purpose regenerates the pin in one command, then the diff of the fixture is the review:
+//   REGEN_BUILDER_TURN_FIXTURE=1 sh scripts/test.sh daemon/__tests__/builder-turn-fuzz.test.ts
+import { afterAll, afterEach, expect, test } from 'bun:test'
 import { readFileSync, writeFileSync } from 'fs'
 import { createHash } from 'crypto'
 import { registry } from '../../sessions/registry.js'
@@ -26,7 +31,7 @@ const pick = <T>(r: () => number, xs: readonly T[]): T => xs[Math.floor(r() * xs
 
 type Gen = { sessions: SessionInfo[]; statuses: Map<string, HomeStatus>; owner: SessionInfo }
 
-/** `named`: whether the owner's items name builders. Without, the items name none and no session asks, so the generated board is main's to the byte. */
+/** `named`: whether the owner's items name builders. Without, the items name none and no session asks, so the generated board is the pinned one to the byte. */
 function generate(seed: number, named: boolean, follow = false): Gen {
   const r = rng(seed)
   const n = 2 + Math.floor(r() * 5)
@@ -35,7 +40,7 @@ function generate(seed: number, named: boolean, follow = false): Gen {
   const sessions: SessionInfo[] = []
   for (let i = 0; i < n; i++) {
     const id = `bt-${names[i]}`
-    // Without builders named, no session may ask on the board by a declared "you" either: a folded session that asks was counted in main's header, and no longer is (the next test).
+    // Without builders named, no session may ask on the board by a declared "you" either: a folded session that asks was counted in the header before builders' turns, and no longer is (the next test).
     const holder: OverviewHolder | undefined = pick(r, named ? [undefined, 'you', 'me', { external: 'legal' }] as const : [undefined, 'me', { external: 'legal' }] as const)
     let overview: SessionProgress['overview']
     if (i === 0) {
@@ -67,52 +72,54 @@ afterEach(() => { for (const s of [...registry.values()]) if (s.sessionId.starts
 const probe = (g: Gen) => async (s: SessionInfo) => ({ status: g.statuses.get(s.sessionId)!, actionable: false, oauthUrl: null })
 const board = (rows: any[], scope?: { own: string }) => dashboardTest!.buildBoard(rows, 0, [], { at: NOW, ...(scope ? { scope } : {}), fits: () => true })
 
-// Hashes of the boards a real checkout of main (#1205, 6271a2d) draws from the same generated trees: the list board and the owner's own board, sha1 of their JSON
-// (the headline and a status's `since` left out of `held`). To regenerate, run this file in a checkout of main with DUMP_NONE and DUMP_HELD set to a path each.
-const MAIN = JSON.parse(readFileSync(new URL('./fixtures/builder-turn-main-boards.json', import.meta.url), 'utf8')) as { none: Record<string, string>; held: Record<string, string> }
+// The pin: the sha1 of the boards drawn from each generated tree (the list board and the owner's own board, as JSON; the headline and a status's `since` left
+// out of `held`), by seed, for every seed the tests generate. REGEN_BUILDER_TURN_FIXTURE=1 writes it from this run instead of asserting against it.
+const FIXTURE = new URL('./fixtures/builder-turn-main-boards.json', import.meta.url)
+const REGEN = !!process.env.REGEN_BUILDER_TURN_FIXTURE
+type Pin = { none: Record<string, string>; held: Record<string, string> }
+const MAIN: Pin = REGEN ? { none: {}, held: {} } : JSON.parse(readFileSync(FIXTURE, 'utf8'))
+const fresh: Pin = { none: {}, held: {} }
+afterAll(() => { if (REGEN) writeFileSync(FIXTURE, '{\n"none": {\n' + Object.entries(fresh.none).map(([k, v]) => `"${k}": "${v}"`).join(',\n') + '\n},\n"held": {\n' + Object.entries(fresh.held).map(([k, v]) => `"${k}": "${v}"`).join(',\n') + '\n}\n}\n') })
 const hashOf = (v: string) => createHash('sha1').update(v).digest('hex')
 
-test('with no item naming a builder, the boards are main\'s, byte for byte', async () => {
-  const out: string[] = []
+test('with no item naming a builder, the boards are the pinned ones, byte for byte', async () => {
   for (let seed = 1; seed <= 1500; seed++) {
     const g = generate(seed, false)
-    const { rows } = await dashboardTest!.rowsOf(g.sessions, 99, probe(g))
+    const { rows } = await dashboardTest!.rowsOf(g.sessions, 99, probe(g), NOW)
     const h = hashOf(JSON.stringify([board(rows), board(rows, { own: g.owner.sessionId })]))
-    if (MAIN.none[seed]) expect(h, `seed ${seed}`).toBe(MAIN.none[seed]!)
-    out.push(`${seed} ${h}`)
+    fresh.none[seed] = h
+    if (!REGEN) expect(h, `seed ${seed}`).toBe(MAIN.none[seed]!)
     for (const s of g.sessions) registry.delete(s.sessionId)
   }
-  if (process.env.DUMP_NONE) writeFileSync(process.env.DUMP_NONE, out.join('\n'))
-  console.log(`builder-turn fuzz, no item naming a builder: ${Object.keys(MAIN.none).length} of ${out.length} boards equal main's hashes`)
+  if (!REGEN) expect(Object.keys(MAIN.none).length).toBe(1500)
+  console.log(`builder-turn fuzz, no item naming a builder: ${Object.keys(fresh.none).length} boards, each equal to its pinned hash`)
 })
 
 // A status's `since` is the clock of the run (hydra first read it just now), so it is left out with the headline.
 const withoutHeadline = (v: unknown) => JSON.stringify(v, (k, x) => k === 'headline' || k === 'since' ? undefined : x)
 
-test('with every item sending its holder, builders named, the board is main\'s but for its headline, and each item is as sent', async () => {
-  const out: string[] = []
+test('with every item sending its holder, builders named, the board is the pinned one but for its headline, and each item is as sent', async () => {
   for (let seed = 10_001; seed <= 11_500; seed++) {
     const g = generate(seed, true)
-    const { rows } = await dashboardTest!.rowsOf(g.sessions, 99, probe(g))
+    const { rows } = await dashboardTest!.rowsOf(g.sessions, 99, probe(g), NOW)
     const boards = [board(rows), board(rows, { own: g.owner.sessionId })]
     const ownerRow = (dashboardTest!.withBuilderTurns?.(rows) ?? rows).find(r => r.sessionId === g.owner.sessionId)!   // (main has no turns to read)
     const sent = g.owner.progress!.overview!.items
     expect(itemsOf(ownerRow as never).items.filter(i => !i.derived), `seed ${seed}`).toEqual(sent as never)
-    if (process.env.DUMP_ONE && seed === +process.env.DUMP_ONE) writeFileSync(process.env.DUMP_FILE!, JSON.stringify(JSON.parse(withoutHeadline(boards)), null, 1))
     const h = hashOf(withoutHeadline(boards))
-    if (MAIN.held[seed - 10_000]) expect(h, `seed ${seed}`).toBe(MAIN.held[seed - 10_000]!)
-    out.push(`${seed - 10_000} ${h}`)
+    fresh.held[seed - 10_000] = h
+    if (!REGEN) expect(h, `seed ${seed}`).toBe(MAIN.held[seed - 10_000]!)
     for (const s of g.sessions) registry.delete(s.sessionId)
   }
-  if (process.env.DUMP_HELD) writeFileSync(process.env.DUMP_HELD, out.join('\n'))
-  console.log(`builder-turn fuzz, every item sending its holder: ${out.length} boards, each item as sent${process.env.DUMP_HELD ? ' (hashes written for the comparison with main)' : ''}`)
+  if (!REGEN) expect(Object.keys(MAIN.held).length).toBe(1500)
+  console.log(`builder-turn fuzz, every item sending its holder: ${Object.keys(fresh.held).length} boards, each equal to its pinned hash, each item as sent`)
 })
 
 test('an item that sends no holder follows its builder\'s turn or waits on the builder; the header counts items', async () => {
   const c = { boards: 0, items: 0, followed: 0, waits: 0, sent: 0, chips: 0 }
   for (let seed = 20_001; seed <= 21_500; seed++) {
     const g = generate(seed, true, true)
-    const { rows } = await dashboardTest!.rowsOf(g.sessions, 99, probe(g))
+    const { rows } = await dashboardTest!.rowsOf(g.sessions, 99, probe(g), NOW)
     const b = board(rows, { own: g.owner.sessionId })
     const ownerRow = dashboardTest!.withBuilderTurns(rows).find(r => r.sessionId === g.owner.sessionId)!
     const items = itemsOf(ownerRow as never).items.filter(i => !i.derived)
