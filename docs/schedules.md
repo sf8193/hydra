@@ -2,6 +2,17 @@
 
 A schedule is a clock that sends a message to a specialist, to `main`, or to a fresh session each run. It is declared in `<state>/hydra.toml` under `[schedules.<id>]`: `cron` (5 fields, local time or the schedule's `timezone`), `target` (`specialist:<name>` or `main`) or `spawn = { idle, model }` (a fresh session each run), `message`, and an optional `check` script whose output is appended (empty output sends nothing). A schedule's message carries the operator's authority, and a failure alerts the operator. A run to a `sessions = "per-conversation"` specialist opens a fresh session in a new thread each time. Every key is in [`hydra.example.toml`](../hydra.example.toml).
 
+The smallest schedule sends main a message on a clock:
+
+```toml
+[schedules.morning]
+cron = "0 9 * * 1-5"      # 09:00 on weekdays, this Mac's time
+target = "main"
+message = "Morning brief: what needs me today?"
+```
+
+A fuller one, to a per-conversation specialist with a check script:
+
 ```toml
 [schedules.ledger-review]
 cron = "0 11 * * FRI"

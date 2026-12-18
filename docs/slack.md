@@ -116,7 +116,7 @@ What a restricted or write-confined specialist can and cannot do, and how to dec
 
 ## Troubleshooting
 
-*Slack gateway.*
+*Slack gateway.* Symptoms on both platforms are in [reference.md](reference.md#troubleshooting).
 
 | Symptom | Cause / fix |
 |---|---|
@@ -124,6 +124,7 @@ What a restricted or write-confined specialist can and cannot do, and how to dec
 | Bot replies as *your username* ("Sent using Runlayer…") | A native Slack connector is intercepting — disable it ([Run](#run)). |
 | Spawned session greets but ignores your thread replies | The daemon's `CLAUDE_CONFIG_DIR` lacks the bridge plugin, so the spawn never registered. Set `CLAUDE_CONFIG_DIR` in the `.env` to a dir that has it, then `hydra restart slack`. |
 | "socket not found" | Daemon isn't up — run `hydra up slack`. |
+| Bot stopped hearing anything after the Mac slept | Slack can switch the app's events off while the daemon is unreachable: api.slack.com/apps → the app → **Event Subscriptions** → turn **Enable Events** back on. |
 | Daemon exits immediately | `SPAWN_CWD` is required. |
 | An entry in `hydra.toml` loads clean but nothing happens | `hydra config check` proves only that the file loads. Check that the sender is declared in `[people]` and named in the place's `allow`, and that the bot is a member of the channel. An undeclared app that tags the bot is logged as "dropped a message that tags this bot". `hydra route` needs a connector app declared; on a gateway-only setup it says `no app "default"`. |
 

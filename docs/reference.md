@@ -77,11 +77,11 @@ Exit codes of `hydra` commands and the result words `hydra deliver` prints: [exi
 
 ## Troubleshooting
 
-Symptoms first. A first-machine checklist is in [ONBOARDING_TIPS.md](ONBOARDING_TIPS.md).
+Symptoms first, for both platforms; Slack-only symptoms are in [slack.md](slack.md#troubleshooting). A first-machine checklist is in [ONBOARDING_TIPS.md](ONBOARDING_TIPS.md).
 
 - **Bot is online but `spawn:` does nothing.** Commands fire only for the `operator` in `hydra.toml`. Run `hydra migrate <platform> --operator <your user id>`, or check `operator` and that person's `addresses`. The daemon logs `command-shaped message from non-allowlisted sender …`.
 - **A session hangs on a theme picker, login or "trust this folder" screen.** The byte uses `$CLAUDE_CONFIG_DIR/.claude.json` (not `~/.claude.json`), and a fresh config dir hits first-run gates. Complete them once with `tmux attach -t <platform>-byte`; `hydra preflight` flags it.
-- **Bot connects but never sees messages.** Enable **Message Content Intent** (Developer Portal → Bot → Privileged Gateway Intents).
+- **Bot connects but never sees messages (Discord).** Enable **Message Content Intent** (Developer Portal → Bot → Privileged Gateway Intents).
 - **A session's bridge never connects.** Claude Code keeps `mcp-needs-auth-cache.json` and skips a server it lists for about 15 minutes. The daemon clears the bridge's entry before each launch; for the byte, delete the key by hand and restart.
 - **Byte dies at once, or spawns fail.** Check `SPAWN_CWD` is an existing directory; read `~/hydra-<platform>-byte.log` and `~/hydra-<platform>-daemon.log`.
 - **`usage` shows `?` or disagrees with your statusline.** The daemon reads context from the session's transcript, and falls back to the `hydra: ctx: N%` footer that hydra's mod prints. `?` means neither was available. A statusline that rescales reads higher.
