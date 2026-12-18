@@ -61,7 +61,7 @@ export type OnYouFits = (needs: BoardNeed[], more: number, older: number) => boo
  */
 export const linesAreNeeds = (p: { at: number; overview?: ProgressOverview }): boolean => !p.overview || p.at > p.overview.at
 
-type OnYouRow = { sessionId: string; name: string; url: string; openLines: boolean; /** The sessions folded into this row's overview, which its items' `builder` names. */ kids?: readonly BoardKid[]; /** Set (ms: its last activity) for a folded session whose status is Needs you with no line to say it: the top On you gives it one, so it counts there as in the headline. */ silentSince?: number; progress?: { inFlight?: string; next?: string; needsYou: string[]; at: number; needsSeen?: Record<string, number>; holder?: OverviewHolder; nextUrl?: string; overview?: ProgressOverview } }
+type OnYouRow = { sessionId: string; name: string; url: string; openLines: boolean; /** The sessions folded into this row's overview, which its items' `builder` names. */ kids?: readonly BoardKid[]; /** Set (ms: its last activity) for a folded session whose status is Needs you with no line to say it: the top On you gives it one, so it counts there as in the headline. */ silentSince?: number; /** What its status holds it on the operator for (a dialog, a login, ...), when it does, and since when hydra first read it (ms): a need of its own, whatever its progress says or lacks. */ statusNeed?: { move: string; moveUrl?: string; since: number }; progress?: { inFlight?: string; next?: string; needsYou: string[]; at: number; needsSeen?: Record<string, number>; holder?: OverviewHolder; nextUrl?: string; /** Set when the turn is hydra's reading of a fact, not the session's word (effectiveTurn): the holder, next and nextUrl are then that fact's. */ by?: TurnFact; overview?: ProgressOverview } }
 
 /** The longest a session's own item says of its work, each of in flight and next, at a word. */
 const OWN_FIELD_MAX = 140
@@ -71,7 +71,7 @@ const OWN_FIELD_MAX = 140
  * session sent, when it did (it speaks for itself: its board has a headline). `items`: its items, then each `needs_you` line that counts
  * (linesAreNeeds, and open) as an item held by "you", marked `derived`. `self`: the session's own item, held by "me": what it is on
  * (in flight, then next), kept out of the groups and the counts; absent when the overview has an item keyed as the session. When the
- * session declared its turn (`holder`), `self` is that turn: held by the holder, its move the `next`, linked to `nextUrl` (a turn of "you"
+ * session declared its turn (`holder`), or a fact hydra holds decided it (`by`: effectiveTurn), `self` is that turn: held by the holder, its move the `next`, linked to `nextUrl` (a turn of "you"
  * with none links the session's thread, where the operator answers) and `declared`, so a row names the holder.
  */
 export function itemsOf(r: Pick<OnYouRow, 'name' | 'url' | 'openLines' | 'progress'>): { stated?: ProgressOverview; items: OverviewItem[]; self?: OwnItem } {
@@ -97,12 +97,13 @@ function ownItem(r: Pick<OnYouRow, 'name' | 'url'>, p: NonNullable<OnYouRow['pro
  * something (those lines are the needs) or an overview speaks for them (linesAreNeeds). Read from the standing progress: a turn the
  * operator has answered is no longer "you" there (standingProgress).
  */
-export const holderNeed = (p: { holder?: OverviewHolder; next?: string; needsYou: string[]; at: number; overview?: ProgressOverview } | undefined): string | undefined =>
-  p && p.holder === 'you' && p.next && !p.needsYou.length && linesAreNeeds(p) ? p.next : undefined
+export const holderNeed = (p: { holder?: OverviewHolder; next?: string; needsYou: string[]; at: number; by?: TurnFact; overview?: ProgressOverview } | undefined): string | undefined =>
+  p && p.holder === 'you' && p.next && !p.by && !p.needsYou.length && linesAreNeeds(p) ? p.next : undefined
 
 /** What one session puts on the operator: its items held by "you" (itemsOf), a derived one keyless (it is the session's line, not a keyed case). */
 export function needsOf(r: OnYouRow): Omit<BoardNeed, 'session'>[] {
-  if (!r.progress) return r.silentSince !== undefined ? [{ text: 'needs you', since: r.silentSince }] : []
+  const status: Omit<BoardNeed, 'session'>[] = r.statusNeed ? [{ text: r.statusNeed.move, moveUrl: r.statusNeed.moveUrl ?? r.url, since: r.statusNeed.since }] : []
+  if (!r.progress) return status.length ? status : r.silentSince !== undefined ? [{ text: 'needs you', since: r.silentSince }] : []
   const items = itemsOf(r).items.filter(i => i.holder === 'you').map(i => {
     if (i.derived) return { text: i.move, since: i.since ?? i.seen }
     const kid = i.builder ? r.kids?.find(k => k.name.toLowerCase() === i.builder!.toLowerCase()) : undefined
@@ -110,7 +111,7 @@ export function needsOf(r: OnYouRow): Omit<BoardNeed, 'session'>[] {
   })
   const turn = holderNeed(r.progress)
   const asked: Omit<BoardNeed, 'session'>[] = turn ? [{ text: turn, moveUrl: r.progress!.nextUrl ?? r.url, since: r.progress!.needsSeen?.[turn.toLowerCase()] ?? r.progress!.at }] : []
-  return [...items, ...asked, ...(r.silentSince !== undefined && !items.length && !asked.length ? [{ text: 'needs you', since: r.silentSince }] : [])]
+  return [...items, ...asked, ...status, ...(r.silentSince !== undefined && !items.length && !asked.length && !status.length ? [{ text: 'needs you', since: r.silentSince }] : [])]
 }
 
 /**
@@ -181,6 +182,10 @@ export const ITEM_NAME_MAX = 28
 
 /** Who an item waits on: the operator, the session itself, or someone else by name. */
 export type OverviewHolder = 'you' | 'me' | { external: string }
+/** The fact that overrides a session's declared turn (effectiveTurn): its status needs the operator, it owes the operator an answer, or it waits on a session it asked. */
+export type TurnFact = 'status' | 'reply' | 'ask'
+/** What a chip says of a folded session that owes its parent a report and holds no other turn. */
+export const OWES_REPORT = 'Owes a report'
 /** One thing the session is carrying: `key` names it (a case, a ticket), `url` is where it lives, `move` the next step in plain words, `since` (epoch ms) when it began waiting, `links` the threads and pages around it. */
 export type OverviewItem = { key: string; url?: string; /** Where the move is done: the board draws the move text as a link to it (the key keeps linking to `url`). */ moveUrl?: string; /** A short name for it (2–4 words, at most ITEM_NAME_MAX characters), drawn after the key. */ name?: string; /** The session working on it, by name: drawn as a chip linking to its thread. */ builder?: string; move: string; holder: OverviewHolder; since?: number; /** When hydra first saw this key with this holder, ms: an item with no `since` is as old as this, however often the session sends it again. */ seen: number; links?: string[]; /** Written by hydra from the session's own fields (itemsOf), not sent: its key names the session and is not drawn, since the row or run already does. */ derived?: true }
 /** The session's own item: `declared` when its holder is the session's own word (`progress.holder`), so a row says "On <holder> · " before its move. */
@@ -192,11 +197,11 @@ export type OwnItem = OverviewItem & { declared?: true }
 export type ProgressOverview = { lead?: string; items: OverviewItem[]; /** When the session last sent this overview, ms: kept by a reply that leaves it out. */ at: number }
 
 /** A session folded into an overview-sending session's row (rollUp): drawn as the chip of the item that names it, or in the line of the builders no item names. `lines`: the `needs_you` lines it holds open. */
-export type BoardKid = { sessionId: string; name: string; emoji: string; url: string; lines: string[]; /** Whose turn it says its own next step is, when that is not "me" (its chip names it). */ holder?: OverviewHolder; /** Its status is Needs you, whether or not it holds lines. */ asks: boolean; /** Its status when that is trouble (anything but Working, Idle or Needs you: a dialog, a login, gone), in the words of its row. */ trouble?: string }
+export type BoardKid = { sessionId: string; name: string; emoji: string; url: string; lines: string[]; /** Whose turn it says its own next step is, when that is not "me" (its chip names it). */ holder?: OverviewHolder; /** It owes its parent a report (the report guard): the parent's turn waits on it, which its chip says when it holds no other turn. */ owesReport?: true; /** Its status is Needs you, whether or not it holds lines. */ asks: boolean; /** Its status when that is trouble (anything but Working, Idle or Needs you: a dialog, a login, gone), in the words of its row. */ trouble?: string }
 /** A builder as an item draws it. `url` and `emoji` are absent for a name no live session answers to. `needs`: it holds a need open (the chip is marked); `lines`: the ones the top On you does not list, drawn under the chip. */
 export type BoardChip = { name: string; emoji?: string; url?: string; /** Its holder's words (holderWords), when it is not "me". */ holderWords?: string; needs?: true; trouble?: string; lines?: string[] }
 /** The chip of `name`, the kid it names when there is one. */
-export const chipOf = (name: string, kid?: BoardKid): BoardChip => kid ? { name: kid.name, emoji: kid.emoji, url: kid.url, ...(kid.holder ? { holderWords: holderWords(kid.holder) } : {}), ...(kid.lines.length || kid.asks ? { needs: true as const } : {}), ...(kid.trouble ? { trouble: kid.trouble } : {}) } : { name }
+export const chipOf = (name: string, kid?: BoardKid): BoardChip => kid ? { name: kid.name, emoji: kid.emoji, url: kid.url, ...(kid.holder ? { holderWords: holderWords(kid.holder) } : kid.owesReport ? { holderWords: OWES_REPORT } : {}), ...(kid.lines.length || kid.asks ? { needs: true as const } : {}), ...(kid.trouble ? { trouble: kid.trouble } : {}) } : { name }
 /** A link an item draws: `mark` is the CI state hydra knows of the PR it is (ciMark). */
 export type BoardItemLink = { url: string; label: string; mark?: string }
 /** An item as the board draws it: its `wait` is its waitMark, when long; its links carry their CI mark, with the builder's thread left to its chip. */
@@ -256,7 +261,7 @@ export function cutGroups<G extends { kind: OverviewGroup['kind']; items: unknow
 export type BoardOverview = { /** Absent unless the session stated its overview (`stated`): a derived one has nothing of its own to count. */ headline?: string; stated: boolean; lead?: string; groups: OverviewGroup[]; compact: boolean; others?: BoardChip[] }
 
 /** What a row's overview draws from the sessions folded into it: `kids` (rollUp), `shown` the `sessionId\nline` needs the top On you lists, `ci` the CI state of the PRs it knows by URL. */
-export type OverviewContext = { kids: readonly BoardKid[]; /** Other sessions on the board, which keep their own rows: a builder naming one is a chip to its thread too. */ known?: readonly BoardKid[]; shown: ReadonlySet<string>; ci: ReadonlyMap<string, string> }
+export type OverviewContext = { /** The row's own status holds it on the operator (OnYouRow.statusNeed): one more on you, which the row's headline counts. */ statusNeed?: true; kids: readonly BoardKid[]; /** Other sessions on the board, which keep their own rows: a builder naming one is a chip to its thread too. */ known?: readonly BoardKid[]; shown: ReadonlySet<string>; ci: ReadonlyMap<string, string> }
 const NO_CONTEXT: OverviewContext = { kids: [], shown: new Set(), ci: new Map() }
 
 /** A URL as one key, so the same page spelled two ways is one link. */
@@ -264,7 +269,7 @@ export const linkKey = (url: string): string => { try { return new URL(url).href
 
 /** The overview as a board row shows it, `now` being the board's time: in full on a session's own board, compact elsewhere. */
 export function boardOverview(o: { lead?: string; items: OverviewItem[] }, stated: boolean, compact: boolean, now: number, listed: (item: OverviewItem) => boolean = () => false, ctx: OverviewContext = NO_CONTEXT): BoardOverview {
-  const asking = ctx.kids.filter(k => k.lines.length || k.asks).length
+  const asking = ctx.kids.filter(k => k.lines.length || k.asks).length + (ctx.statusNeed ? 1 : 0)
   const { headline, groups: plain } = overviewGroups(o, asking)
   const kids = new Map(ctx.kids.map(k => [k.name.toLowerCase(), k]))
   const known = new Map((ctx.known ?? []).map(k => [k.name.toLowerCase(), k]))

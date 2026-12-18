@@ -116,6 +116,8 @@ type PendingReply = {
   ts: string // sender-side ISO timestamp — orders interleaved deliveries
   deliveredAt: number
   activitySeenAfterDelivery: boolean
+  operatorMessageId?: string // the operator's message still unanswered in this chat, which a later message from someone else leaves open
+  fromOperator: boolean // the operator wrote it (the router marks meta.operator): only then does the session owe the operator an answer (owesReply)
 }
 
 // Keyed per session+chat: one live expectation per conversation. A newer
@@ -146,7 +148,8 @@ export function notePendingReply(sessionId: string, meta: Record<string, string>
   const key = keyOf(sessionId, chatId)
   const existing = pending.get(key)
   if (existing && ts && existing.ts > ts) return
-  pending.set(key, { sessionId, chatId, messageId, user: meta.user ?? '', ts, deliveredAt: now, activitySeenAfterDelivery: false })
+  // One live expectation per chat: a later message from someone else does not take away that the operator's is still unanswered.
+  pending.set(key, { sessionId, chatId, messageId, user: meta.user ?? '', ts, deliveredAt: now, activitySeenAfterDelivery: false, fromOperator: meta.operator === 'true' || !!existing?.fromOperator, ...(meta.operator === 'true' ? { operatorMessageId: messageId } : existing?.operatorMessageId ? { operatorMessageId: existing.operatorMessageId } : {}) })
   // New message resets the grace window — this is a fresh expectation.
   silenceFirstSeenAt.delete(key)
 }
@@ -165,6 +168,10 @@ export function settlePendingOnReact(sessionId: string, chatId: string, messageI
   if (p && p.messageId === messageId) {
     pending.delete(key)
     silenceFirstSeenAt.delete(key)
+  } else if (p?.operatorMessageId === messageId) {
+    // The operator's message, with a later one from someone else after it: the reaction answers the operator, and the other message stays expected.
+    p.fromOperator = false
+    delete p.operatorMessageId
   }
 }
 
@@ -318,6 +325,13 @@ export function noteActivityForSession(tmuxName: string, now: number = Date.now(
 export function handleActivityEvent(tmuxName: string): void {
   noteActivityForSession(tmuxName)
 }
+
+/**
+ * Whether a message from the operator that expects the session's reply is still unanswered: armed by notePendingReply, ended by the reply tool, a reaction
+ * to the message, the escalation (which tells the operator instead) or the session's end. The turn a board reads (effectiveTurn).
+ * Held in memory like the guard itself: a daemon restart forgets what was pending until a queued message re-arms it.
+ */
+export const owesReply = (sessionId: string): boolean => [...pending.values()].some(p => p.sessionId === sessionId && p.fromOperator)
 
 /** Return tmux names of sessions with pending replies. */
 export function sessionsWithPendingReplies(): Set<string> {

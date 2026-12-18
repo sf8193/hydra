@@ -2,7 +2,6 @@ import { registry, type SessionInfo, type SessionProgress } from '../sessions/re
 import type { ReplyProgress } from '../shared/tool-args.js'
 import { ITEM_NAME_MAX, linkKey, type OverviewHolder, type OverviewItem, type ProgressOverview } from '../shared/home-board.js'
 import { formatDuration } from '../infra/util.js'
-import { standingProgress } from '../infra/home-status.js'
 import { firstChars } from '../shared/text.js'
 
 /** What a reply's `progress` does to the session's: replaces it (`note`: what of its overview was dropped or cut), keeps it (`null`), or is ignored and the session told why. */
@@ -127,12 +126,6 @@ export function applyProgress(info: SessionInfo, progress: ReplyProgress | null 
 export function recordProgress(info: SessionInfo, progress: ReplyProgress | null | undefined): { changed: boolean; note: string } {
   const r = applyProgress(info, progress)
   return { changed: r.kind === 'set', note: r.kind === 'invalid' ? `\nprogress ignored: ${r.why}; send null to keep what you last said` : r.kind === 'set' && r.note ? `\n${r.note}` : '' }
-}
-
-/** A session's own turn as a script reads it, as the board does (standingProgress): a "you" the operator has answered is no longer said: whose it is (absent: it has not said), the next step and where it is done. Absent entirely for a session with no progress. */
-export const turnOf = (info: SessionInfo): { holder?: OverviewHolder; next?: string; next_url?: string } => {
-  const p = standingProgress(info)
-  return p ? { ...(p.holder ? { holder: p.holder } : {}), next: p.next, ...(p.nextUrl ? { next_url: p.nextUrl } : {}) } : {}
 }
 
 /** How long ago `at` was, to the minute: "just now", "5m ago", "2d 3h ago". */

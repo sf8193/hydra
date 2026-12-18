@@ -66,6 +66,27 @@ The session's own row is already an item (`self`), so its turn is declared with 
 
 A row says it as `On you · <next>`, `On me · <next>` or `On <who> · <next>`, the next step linked. The row names the next step, so a declared row does not also draw `in_flight`. With no `holder`, or no `next`, the row draws as it did: in flight, then next. A declared `"you"` ends when the operator answers, as a `needs_you` line does: the row and the chip go back to saying nothing of the turn until the session says it again. The line is the session's own row, so it is not drawn on the session's own board once that board has an overview (the overview is the board), nor when an overview item is keyed as the session; a parent's chip still says it. A session launched before the field sends the old shape: the daemon accepts it, and absent means unknown, never an error. A `holder` that is none of the three is refused with the reason, and the last progress stays. `progress: null` keeps the holder with the rest. A folded child's chip on its parent's item adds `· On <who>` when the child's holder is not `"me"`. A parent's script reads each child's turn from `list_sessions` or `hydra list --json`: `holder`, `next`, `next_url`. A turn of `"you"` is one need of the operator: the `next` step, unless `needs_you` already lists something (those lines are the needs, as before). It makes the session's status Needs you, is listed in 🫵 On you and counted in the headline (linked to `next_url`, else the thread), marks a folded child with ❗, and keeps its age while the same `next` is sent again. The operator's answer ends it, as it ends a `needs_you` line; `list_sessions` and `hydra list --json` stop saying `"you"` then too.
 
+## The effective turn
+
+The turn a row, a chip, 🫵 On you, `list_sessions` and `hydra list --json` say is the session's declared turn (above) unless a fact hydra holds says otherwise. One function reads the facts (`effectiveTurn`, infra/home-status.ts); the first that applies wins:
+
+| # | Fact hydra holds | Holder | Next | Ends when |
+|---|---|---|---|---|
+| 1 | The session's status is a dialog, Login needed, Usage limit, Plan approval or Resume prompt | `you` | What the status's button does: `Send /login`, `Dismiss usage limit`, `Approve plan`, `Resume from summary`, and `Answer the dialog` for a dialog hydra does not know (its button only presses Esc; the operator may need to answer it); linked to the session's thread | The status clears (it is read again on each board and each list) |
+| 2 | The operator wrote a message that expects the session's reply and it is unanswered (the reply guard), unless the session declared a turn of `you` | `me` | `answer the operator` | The session replies, reacts to the message, or hydra escalates it to the operator; or the session ends |
+| 3 | The session asked another session (`send_to_thread`, type `question`) that has not answered, unless the session declared a turn of `you` or declared a turn after it asked | `{ external: <that session's name> }` (read: `On <name>`) | `answer to my question`, linked to that session's thread | That session sends it a result or a question; or that session or the asker ends. With several asks open, the oldest shows |
+| 4 | None | The declared turn | | |
+
+Only the operator's own message arms rule 2: a coworker's message in the thread never changes the turn, and does not take away a reply the operator is still owed. Only rule 1 overrides a declared `you`, which stays the operator's need under rules 2 and 3; a declaration the session made after it asked (its progress is newer than the ask) is its latest word and wins over rule 3.
+
+Rule 1 puts the turn on its own field of the row, as a need of its own: it counts in 🫵 On you beside the session's own `needs_you` lines and overview, with how long hydra has seen it wait (from the first read of that status; a restart starts the wait again), including for a session that never sent a progress. It leaves the session's progress as it sent it for everything that groups and folds: a session with no progress has none made for it, so a dialog adds a need and never moves a session in the board. A turn decided by 2 or 3 is not a need.
+
+A session that owes its parent a report (the report guard) is the parent's turn waiting on it: the child's chip in the parent's overview says `Owes a report` while the chip names no other holder (the child's own turn is `me` or unsaid), and stops when it sends its result or question.
+
+The asked session is drawn with `{ external }` and a link, not a new holder kind: to the turn, a session is one more place the move waits, as legal or a bank is, and a second kind would need its own schema, parser, group and wording for nothing the board does differently.
+
+Two limits, both deliberate. Rules 2 and 3 are held in memory (the reply guard's pending replies, the asks): a daemon restart forgets them until a queued message arms rule 2 again, and the session's declared turn stands meanwhile. A session that never sent a progress has a turn line only for rule 1: any other fact would change how it folds on every message.
+
 ## How a session states it
 
 On any reply, in `progress`:

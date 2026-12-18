@@ -33,8 +33,10 @@ import { bindConversation, unbindConversation, formatConversationsFor, replyInCo
 import { reactOrUnreact } from './react-message.js'
 import { parseArchiveUrl, conversationId, TOP_LEVEL } from '../shared/slack-conversation.js'
 import { emojiOf, emojiOfName, sessionUrl } from '../sessions/anchor-state.js'
-import { refreshDashboard } from './dashboard.js'
-import { recordProgress, turnOf } from './progress.js'
+import { listedStatus, refreshDashboard } from './dashboard.js'
+import { recordProgress } from './progress.js'
+import { turnOf } from './turn.js'
+import { noteSend } from '../sessions/asks.js'
 import { setDescription, setProgress } from './own-record.js'
 import { extractArtifactLinks, mergeArtifacts, sanitizeArtifacts, cachePrTitle } from '../infra/artifacts.js'
 import { SEND_TYPES, type SendType } from '../shared/tool-definitions.js'
@@ -581,7 +583,8 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
 
       case 'list_sessions': {
         const sorted = [...registry.values()].filter(s => occupied(occupancy(s))).sort((a, b) => b.lastActive - a.lastActive)
-        const list = sorted.map(s => {
+        const statuses = await Promise.all(sorted.map(listedStatus))
+        const list = sorted.map((s, i) => {
           const desc = s.description ?? fallbackDescription(s.topic)
           return {
             name: s.tmuxName,
@@ -592,10 +595,10 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
             context: formatContextPercent(s.adapter, s),
             messages: s.messageCount ?? 0, message_counts: countsOf(s),
             running_for: formatDuration(Date.now() - s.createdAt),
-            status: transport.has(s.sessionId) ? 'connected' : 'disconnected',
+            status: statuses[i],
             origin_type: s.originType ?? 'spawn',
             origin_from: s.originFrom ?? null,
-            ...turnOf(s),
+            ...turnOf(s, statuses[i]),
           }
         })
         // Ended sessions, read off the thread history (a restricted session never gets this far: list_sessions is not its tool).
@@ -809,7 +812,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
             meta: { chat_id: threadId, message_id: '', user: sender.tmuxName, user_id: 'session', ts: new Date().toISOString() },
           }), 'nothing',
             // Recorded as the child's result only once the parent's session took it: a refused or rejected one never reached the parent.
-            () => { noteHeard(targetSession.threadId); if (msgType === 'result') registerProtocolChildResult(callerSessionId!, targetSession.sessionId, privateText) }))
+            () => { noteHeard(targetSession.threadId); noteSend(sender.sessionId, targetSession.sessionId, msgType); if (msgType === 'result') registerProtocolChildResult(callerSessionId!, targetSession.sessionId, privateText) }))
           return { content: [{ type: 'text', text: `privately delivered to ${targetSession.tmuxName}${lateNote}` }] }
         }
         const redirectNote = resolved.replaced
@@ -883,7 +886,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           // A reviewer result counts as complete only once it was posted to the parent thread and the parent's session took it:
           // a failed, refused or late-rejected send must not unlock step_passed.
           // Only a message the session took moves its idle clock (app/recover-idle.ts).
-          () => { noteHeard(targetSession.threadId); oweReport(caller, targetSession, msgType); if (msgType === 'result' && callerSessionId) registerProtocolChildResult(callerSessionId, targetSession.sessionId, text) }))
+          () => { noteHeard(targetSession.threadId); oweReport(caller, targetSession, msgType); if (callerSessionId) noteSend(callerSessionId, targetSession.sessionId, msgType); if (msgType === 'result' && callerSessionId) registerProtocolChildResult(callerSessionId, targetSession.sessionId, text) }))
 
         if (quietOutcome) return { content: [{ type: 'text', text: `delivered to ${target}${linesNote(quietOutcome.lines)}${redirectNote}${lateNote}` }], sentIds }
         const result = sentIds.length === 1

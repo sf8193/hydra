@@ -1,6 +1,7 @@
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
 import {
   notePendingReply,
+  owesReply,
   clearPendingReply,
   settlePendingOnReact,
   notePendingFromQueue,
@@ -1337,5 +1338,58 @@ describe('decideReport', () => {
     expect(decideReport(r(), t({ over: true }), undefined, 0, false)).toEqual({ act: 'wait', start: 'parent gone' })
     expect(decideReport(r({ parentGoneSince: 0 }), t({ over: true }), undefined, _PARENT_GONE_HOLD_MS - 1, false)).toEqual({ act: 'wait' })
     expect(decideReport(r({ parentGoneSince: 0 }), t({ over: true }), undefined, _PARENT_GONE_HOLD_MS, false)).toEqual({ act: 'drop' })
+  })
+})
+
+describe('owesReply: what a session\'s turn reads (the operator is owed an answer)', () => {
+  const operator = (over: Record<string, string> = {}) => meta({ chat_id: 'thread-1', operator: 'true', ...over })
+
+  test('only the operator\'s message arms it; a coworker\'s does not, nor does it undo an operator message still open', () => {
+    liveSession('s1'); fakeBridge('s1')
+    notePendingReply('s1', meta({ chat_id: 'thread-1', message_id: 'c1' }), T0)
+    expect(owesReply('s1')).toBe(false)
+    notePendingReply('s1', operator({ message_id: 'o1' }), T0)
+    expect(owesReply('s1')).toBe(true)
+    notePendingReply('s1', meta({ chat_id: 'thread-1', message_id: 'c2' }), T0 + 1)
+    expect(owesReply('s1')).toBe(true)
+  })
+
+  test('it ends on a reply in that chat, and not on one in another chat', () => {
+    liveSession('s1'); fakeBridge('s1')
+    notePendingReply('s1', operator(), T0)
+    clearPendingReply('s1', 'other-chat')
+    expect(owesReply('s1')).toBe(true)
+    clearPendingReply('s1', 'thread-1')
+    expect(owesReply('s1')).toBe(false)
+  })
+
+  test('it ends on a reaction to that message, where the platform posts reactions', () => {
+    liveSession('s1'); fakeBridge('s1')
+    notePendingReply('s1', operator(), T0)
+    settlePendingOnReact('s1', 'thread-1', 'other-msg')
+    expect(owesReply('s1')).toBe(true)
+    settlePendingOnReact('s1', 'thread-1', 'msg-1')
+    expect(owesReply('s1')).toBe(false)
+  })
+
+  test('a reaction to the operator\'s message ends the owed reply even when someone else wrote after it in that chat, whose message stays expected', () => {
+    liveSession('s1'); fakeBridge('s1')
+    notePendingReply('s1', operator({ message_id: 'o1', ts: '2026-07-09T00:00:00.000Z' }), T0)
+    notePendingReply('s1', meta({ chat_id: 'thread-1', message_id: 'c1', ts: '2026-07-09T00:00:05.000Z' }), T0 + 1)
+    expect(owesReply('s1')).toBe(true)
+    settlePendingOnReact('s1', 'thread-1', 'o1')
+    expect(owesReply('s1')).toBe(false)
+    expect(_pendingForTesting().size).toBe(1)
+    settlePendingOnReact('s1', 'thread-1', 'c1')
+    expect(_pendingForTesting().size).toBe(0)
+  })
+
+  test('it ends when the guard escalates it: the operator has been told, so the session owes nothing the board must say too', () => {
+    liveSession('s1'); fakeBridge('s1')
+    notePendingReply('s1', operator(), T0)
+    noteActivityForSession('cedar', T0 + 1000)
+    expect(owesReply('s1')).toBe(true)
+    expect(armThenAdvance('cedar', T0 + 60_000)).toBe(1)
+    expect(owesReply('s1')).toBe(false)
   })
 })
