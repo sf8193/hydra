@@ -307,19 +307,19 @@ export const BASE_TOOLS: Readonly<Record<ToolBase, ReadonlySet<ToolName>>> = {
   ]),
   thread_owner: new Set([
     'reply', 'react', 'edit_message', 'delete_message', 'pin_message', 'unpin_message', 'fetch_messages',
-    'download_attachment', 'send_to_thread', 'set_description',
+    'download_attachment', 'send_to_thread', 'set_description', 'set_progress',
     'list_sessions', 'peek_session', 'spawn_session', 'kill_session', 'review_session', 'bind_session',
     'watch_pr', 'unwatch_pr', 'list_watches', 'adopt_worktree', 'report_github_post', 'handoff',
   ]),
   thread_guest: new Set([
     'reply', 'fetch_messages', 'react', 'edit_message', 'pin_message', 'unpin_message',
-    'download_attachment', 'set_description',
+    'download_attachment', 'set_description', 'set_progress',
     'advance', 'extend_phase',
   ]),
   // Each is checked against the session's own conversation where it is called (bridge-dispatch `restrictedRefusal`), not only here.
   restricted: new Set([
     'reply', 'react', 'edit_message', 'delete_message', 'pin_message', 'unpin_message', 'fetch_messages',
-    'download_attachment', 'set_description',
+    'download_attachment', 'set_description', 'set_progress',
     // Its one way to speak to another session: only the specialists in its sends_to, quoted, capped and labelled (app/sends-to.ts).
     'send_to_thread',
   ]),

@@ -37,7 +37,7 @@ test('an unusable progress: the reply posts, the progress stays, and the result 
   registry.get(SID)!.progress = KEPT
   for (const progress of [undefined, { in_flight: 1, next: 'n' }, { in_flight: '', next: '', needs_you: [] }]) {
     const res = await executeTool('reply', { chat_id: THREAD, text: 'still here', progress }, SID)
-    expect(res.content[0]!.text).toMatch(/^sent \(id: m\d\)\nprogress ignored: \S/)
+    expect(res.content[0]!.text).toMatch(/^sent \(id: m\d\)\nprogress ignored: \S.*; send null to keep what you last said$/)
   }
   expect(sent).toEqual(['still here', 'still here', 'still here'])
   expect(registry.get(SID)!.progress).toBe(KEPT)
@@ -74,4 +74,37 @@ test('prMentions links only PRs the session owns, in every way progress names th
 test('prMentions: a PR known twice (watched and a deliverable) still links', () => {
   const url = 'https://github.com/o/r/pull/12'
   expect(linkPrs('#12', [url, `${url}/files`])).toBe(`<${url}|#12>`)
+})
+
+// set_progress: the same progress as a reply's, for a quiet stretch, with nothing posted.
+
+// Guards: set_progress posting a message, or not reaching the record the Home board draws.
+test('set_progress stores the progress and posts nothing', async () => {
+  const res = await executeTool('set_progress', { progress: { in_flight: 'porting the parser', next: 'tests', needs_you: ['pick the split'] } }, SID)
+  expect(res.isError).toBeFalsy()
+  expect(res.content[0]!.text).toBe('progress set, nothing posted')
+  expect(sent).toEqual([])
+  expect(registry.get(SID)!.progress).toMatchObject({ inFlight: 'porting the parser', next: 'tests', needsYou: ['pick the split'] })
+  expect(registry.get(SID)!.lastReplyId).toBeUndefined()
+})
+
+// Guards: an overview cut or dropped on this path without the session hearing it (the result carries parseProgress's note).
+test('set_progress keeps an overview and says what of it was cut', async () => {
+  const items = Array.from({ length: 25 }, (_, i) => ({ key: `T-${i}`, move: 'm', holder: 'me' }))
+  const res = await executeTool('set_progress', { progress: { in_flight: 'i', next: 'n', needs_you: [], overview: { items } } }, SID)
+  expect(res.content[0]!.text).toBe('progress set, nothing posted\noverview cut: 25 items, kept 24')
+  expect(registry.get(SID)!.progress!.overview!.items).toHaveLength(24)
+})
+
+// Guards: a bad or null progress silently passing as an update, or wiping what the operator reads.
+test('set_progress refuses a missing, bad or null progress and keeps the last one', async () => {
+  registry.get(SID)!.progress = KEPT
+  for (const progress of [undefined, { in_flight: 1, next: 'n' }, null]) {
+    const res = await executeTool('set_progress', { progress }, SID)
+    expect(res.isError).toBe(true)
+    expect(res.content[0]!.text).toMatch(/progress not changed: \S/)
+    expect(res.content[0]!.text).not.toContain('send null')   // reply's hint; here null is refused
+  }
+  expect(sent).toEqual([])
+  expect(registry.get(SID)!.progress).toBe(KEPT)
 })

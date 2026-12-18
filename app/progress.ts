@@ -76,10 +76,10 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { ov
  */
 export function parseProgress(progress: ReplyProgress | null | undefined, at: number, prior?: SessionProgress): ProgressResult {
   if (progress === null) return { kind: 'keep' }
-  if (typeof progress !== 'object') return { kind: 'invalid', why: 'progress is required: { in_flight, next, needs_you }, or null to keep what you last said' }
+  if (typeof progress !== 'object') return { kind: 'invalid', why: 'progress is required: { in_flight, next, needs_you }' }
   const [inFlight, next] = [clean(progress.in_flight), clean(progress.next)]
   if (inFlight === undefined || next === undefined) return { kind: 'invalid', why: 'in_flight and next must be strings' }
-  if (!inFlight && !next) return { kind: 'invalid', why: 'in_flight and next are both empty; send null to keep what you last said' }
+  if (!inFlight && !next) return { kind: 'invalid', why: 'in_flight and next are both empty' }
   const needs: unknown = progress.needs_you
   const needsYou = (Array.isArray(needs) ? needs : [needs]).map(clean).filter((x): x is string => !!x).slice(0, MAX_NEEDS)
   let overview = prior?.overview, note = ''
@@ -96,11 +96,17 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
   return { kind: 'set', progress: { inFlight, next, needsYou, at, needsSeen, ...(overview ? { overview } : {}) }, ...(note ? { note } : {}) }
 }
 
-/** Apply a posted reply's progress to the session. `changed`: it was replaced (the caller refreshes what shows it). `note`: a line for the reply's result when it was ignored. */
-export function recordProgress(info: SessionInfo, progress: ReplyProgress | null | undefined): { changed: boolean; note: string } {
+/** Store a progress on the session when it replaces the last one, from a posted reply or from set_progress: the one place a session's progress is written. The caller refreshes what shows it. */
+export function applyProgress(info: SessionInfo, progress: ReplyProgress | null | undefined): ProgressResult {
   const r = parseProgress(progress, Date.now(), info.progress)
   if (r.kind === 'set') { info.progress = r.progress; registry.debouncedPersist() }
-  return { changed: r.kind === 'set', note: r.kind === 'invalid' ? `\nprogress ignored: ${r.why}` : r.kind === 'set' && r.note ? `\n${r.note}` : '' }
+  return r
+}
+
+/** Apply a posted reply's progress to the session. `changed`: it was replaced (the caller refreshes what shows it). `note`: a line for the reply's result when it was ignored. */
+export function recordProgress(info: SessionInfo, progress: ReplyProgress | null | undefined): { changed: boolean; note: string } {
+  const r = applyProgress(info, progress)
+  return { changed: r.kind === 'set', note: r.kind === 'invalid' ? `\nprogress ignored: ${r.why}; send null to keep what you last said` : r.kind === 'set' && r.note ? `\n${r.note}` : '' }
 }
 
 /** How long ago `at` was, to the minute: "just now", "5m ago", "2d 3h ago". */
