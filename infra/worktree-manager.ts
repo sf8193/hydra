@@ -9,6 +9,11 @@ import type { AdoptedWorktree, SessionWorktree } from '../sessions/registry.js'
 
 const execAsync = promisify(execFile)
 
+// A fetch while a worktree is made, under the repo lock: short and never prompts: the lock is released when it times out,
+// even if a stuck remote leaves a git helper running. A failure leaves the last-known remote ref.
+const fetchQuietly = (repoDir: string, ref: string): Promise<unknown> =>
+  execAsync('git', ['-C', repoDir, 'fetch', '--quiet', 'origin', ref], { timeout: 10_000, killSignal: 'SIGKILL', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }).catch(() => undefined)
+
 // ---------------------------------------------------------------------------
 // Per-repo serialization — `git worktree add`/`remove`/`prune` all take the repo's
 // worktree admin lock, so concurrent ops on the same repo (e.g. two same-repo sessions
@@ -142,7 +147,7 @@ export async function createWorktree(config: WorktreeConfig): Promise<WorktreeRe
     try { await execAsync('git', ['-C', repoDir, 'worktree', 'prune'], { timeout: 5_000 }) } catch {}
     try { await execAsync('git', ['-C', repoDir, 'branch', '-D', branch], { timeout: 5_000 }) } catch {}
 
-    // Base: the remote default (fetched), else local refs
+    // Base: the current branch as the remote has it, else the remote default (both fetched), else local refs
     const baseBranch = await resolveBaseBranch(repoDir)
 
     // Create worktree
@@ -336,7 +341,7 @@ async function resolveBaseBranch(repoDir: string): Promise<string> {
     const current = (await git('branch', '--show-current')).stdout.trim()
     if (current) {
       // A failed fetch (offline) leaves the last-known origin ref.
-      await execAsync('git', ['-C', repoDir, 'fetch', '--quiet', 'origin', current], { timeout: 30_000 }).catch(() => {})
+      await fetchQuietly(repoDir, current)
       await git('merge-base', '--is-ancestor', 'HEAD', `refs/remotes/origin/${current}`)
       return `origin/${current}`
     }
@@ -350,7 +355,7 @@ async function resolveBaseBranch(repoDir: string): Promise<string> {
   for (const name of remoteDefault ? [remoteDefault] : ['main', 'master']) {
     try {
       // A failed fetch (offline) leaves the last-known origin ref, still better than the checkout's branch.
-      await execAsync('git', ['-C', repoDir, 'fetch', '--quiet', 'origin', name], { timeout: 30_000 }).catch(() => {})
+      await fetchQuietly(repoDir, name)
       await git('rev-parse', '--verify', '--quiet', `refs/remotes/origin/${name}`)
       return `origin/${name}`
     } catch {}
@@ -368,6 +373,7 @@ async function resolveBaseBranch(repoDir: string): Promise<string> {
   }
 }
 
+// ---------------------------------------------------------------------------
 // Session scratchpad worktrees — `git worktree add`s a Claude session made on its
 // own under its scratchpad (<tmp>/claude-<uid>/<project>/<session id>/scratchpad).
 // Hydra never recorded them, so without this they outlive the session forever.
