@@ -160,6 +160,7 @@ graph TD
   app_protocol-runner --> app_protocol_tools
   app_protocol-runner --> app_protocol_notify
   app_protocol-runner --> app_protocol_transitions
+  app_protocol_state --> sessions_registry
   app_protocol_state --> app_session-lifecycle
   app_protocol_tools --> sessions_registry
   app_protocol_tools --> sessions_tool-surface
@@ -194,6 +195,7 @@ graph TD
   app_cli-handler --> sessions_anchor-state
   app_cli-handler --> sessions_access
   app_cli-handler --> connectors_clock_jobs-clock
+  app_cli-handler --> app_protocol_state
   app_session-lifecycle --> app_lifecycle_channel
   app_session-lifecycle --> app_lifecycle_hooks
   app_session-lifecycle --> app_lifecycle_kill

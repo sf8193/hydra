@@ -176,6 +176,7 @@ export function verdictRules(rounds: number): string {
 export default protocol('review', {
   emoji: '⚔️',
   display: 'Adversarial Review',
+  restart: 'say `review` in this thread',
   spawnedLabel: 'reviewer',
 
   owner: 'owner',

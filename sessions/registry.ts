@@ -11,6 +11,7 @@ import { CAPABILITY_TOOLS, engineOfModel } from '../shared/constants.js'
 import { SESSION_CATALOG, SESSION_NAMES } from '../shared/session-catalog.js'
 import type { SessionType, Capability, ToolName, SessionLabel } from '../shared/constants.js'
 import { classifyPersisted } from '../engines/boot.js'
+import { keepGuest } from './run-store.js'
 import type { EngineAdapter, ProviderId, SignInVia } from '../engines/engine-adapter.js'
 import type { MessageTally } from './message-tally.js'
 import type { OverviewHolder, ProgressOverview } from '../shared/home-board.js'
@@ -579,12 +580,9 @@ export class SessionRegistry {
         // Derive sessionType early — needed for the guest check below
         ensureSessionType(info)
 
-        // Orphaned guests can't be re-associated with their review state
-        // after restart — kill them and discard
+        // A guest stays only if a run file names it (or one is unreadable) and its tmux is up: the run's resume (app/protocol/resume.ts) decides the rest.
         if (info.sessionType === 'thread_guest') {
-          // Only the state's owner kills: a one-off script importing this module must not touch live sessions.
-          if (STATE_WRITABLE) try { tmuxSync(['kill-session', '-t', info.tmuxName]) } catch {}
-          pruned++
+          if (keepGuest(info, tmuxSessionState(info.tmuxName) === 'dead')) { this.sessions.set(info.sessionId, info); restored++ } else pruned++
           continue
         }
 

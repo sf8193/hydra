@@ -176,9 +176,11 @@ export async function handleKillIntercept(msg: InboundMessage, name: string): Pr
 export async function handleRestartIntercept(msg: InboundMessage): Promise<void> {
   // The background `hydra restart` below would refuse and say so only to /dev/null. Ask the build on disk first (a daemon that was
   // running before a pull has the old build's checks in memory), without blocking the gateway while `bun` starts.
+  // `restart +force` goes on past runs in progress, which `hydra restart` otherwise names and refuses (cli/lifecycle.ts).
   const hydraCli = join(import.meta.dir, '..', '..', 'cli', 'hydra.ts')
+  const force = /\+force\b/.test(msg.content)
   const dryRun = await new Promise<string | undefined>(resolve => {
-    execFile('bun', [hydraCli, 'restart', PLATFORM, '--dry-run'], {
+    execFile('bun', [hydraCli, 'restart', PLATFORM, '--dry-run', ...(force ? ['--force'] : [])], {
       timeout: 30_000,
       env: { ...process.env, PATH: `${homedir()}/.asdf/shims:${homedir()}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin` },
     }, (err, _out, stderr) => resolve(err ? (String(stderr).trim() || err.message).slice(0, 1500) : undefined))
@@ -189,20 +191,13 @@ export async function handleRestartIntercept(msg: InboundMessage): Promise<void>
   }
   void gateway.react(msg.channelId, msg.id, '🔄').catch(() => {})
 
-  // Active protocol runs live only in memory — a restart tears down the daemon
-  // and they do not survive it, so report how many are being interrupted.
-  // (These are NOT gracefully cancelled first: cancelRun() is async and the
-  // daemon exits before its cleanup — killing critics, striking messages —
-  // could finish. Wiring a clean pre-restart cancel is a separate, pre-existing
-  // gap, not something this migration introduced.)
-  const activeReviews = getActiveRuns()
-
-  const cancelled = activeReviews.length
-  const cancelNote = cancelled > 0 ? ` (${cancelled} active protocol run${cancelled > 1 ? 's' : ''} interrupted)` : ''
+  // A run in progress is taken up again by the next daemon (app/protocol/resume.ts); `restart +force` interrupts its turn holder for the boot.
+  const activeRuns = getActiveRuns().length
+  const cancelNote = activeRuns > 0 ? ` (${activeRuns} run${activeRuns > 1 ? 's' : ''} in progress, taken up again after the restart)` : ''
 
   const hydraTs = join(import.meta.dir, '..', '..', 'cli', 'hydra.ts')
   const fast = /\+fast\b/.test(msg.content)
-  const fastFlag = fast ? ' --fast' : ''
+  const fastFlag = `${fast ? ' --fast' : ''}${force ? ' --force' : ''}`
   const modeNote = fast ? '' : ' (validating)'
   await safeSend(msg.channelId, `🔄 Restarting daemon${cancelNote}${modeNote} — back in a moment...`, { replyTo: msg.id })
 

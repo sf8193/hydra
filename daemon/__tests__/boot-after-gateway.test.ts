@@ -10,6 +10,7 @@ function steps(over: Partial<AfterGatewayDeps> = {}) {
     startSlack: async () => { order.push('slack') },
     backfills: async () => { order.push('backfills') },
     recover: async () => { order.push('recover started'); await recovered; order.push('recover done') },
+    resumeRuns: async () => { order.push('runs') },
     drainRestored: () => { order.push('held') },
     log: line => { order.push(`log: ${line.trim()}`) },
     ...over,
@@ -23,10 +24,19 @@ test('the answers held at the last stop are read back before Slack connects, and
   const done = afterGatewayUp(deps)
   await new Promise(r => setTimeout(r, 5))
   // Recovery is still running, and Slack is already up.
-  expect(order).toEqual(['held', 'slack', 'backfills', 'recover started'])
+  expect(order).toEqual(['held', 'runs', 'slack', 'backfills', 'recover started'])
   finishRecovery()
   await done
-  expect(order).toEqual(['held', 'slack', 'backfills', 'recover started', 'recover done'])
+  expect(order).toEqual(['held', 'runs', 'slack', 'backfills', 'recover started', 'recover done'])
+})
+
+test('a run that cannot be taken up is logged and blocks nothing', async () => {
+  const { order, deps, finishRecovery } = steps({ resumeRuns: async () => { throw new Error('bad file') } })
+  finishRecovery()
+  await afterGatewayUp(deps)
+  await new Promise(r => setTimeout(r, 5))
+  expect(order).toContain('log: daemon: resuming runs failed: bad file')
+  expect(order).toContain('recover done')
 })
 
 test('a Slack connector that fails to start is logged and blocks nothing; a recovery that fails is logged', async () => {

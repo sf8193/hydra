@@ -1,0 +1,26 @@
+%%{init: {'theme':'default','themeVariables':{'background':'#ffffff'}}}%%
+stateDiagram-v2
+    direction TB
+    [*] --> Running: startProtocolRun
+    state "Running<br/>(file rewritten by persistRun)" as Running
+    Running --> Saved: daemon stops or crashes
+    state "Saved<br/>(runs/id.json, guest tmux still up)" as Saved
+    Saved --> Booting: daemon boots
+    state Booting {
+        direction TB
+        [*] --> GuestKept: loadPersisted keeps a guest its run file names
+        GuestKept --> Planned: resumeRuns, planResume
+        state Planned <<choice>>
+        Planned --> Attached: owner up, guest up
+        Planned --> Resuming: guest gone, session id in file
+        Planned --> Ended: no owner, unknown protocol or phase
+        Resuming --> Attached: resumeParticipant
+        Resuming --> Fallback: resume failed, enterFallbackPhase
+        Resuming --> Ended: resume failed, no fallback
+    }
+    Attached --> Running: setRunTools re-pushes the turn holder's advance, timers re-armed
+    Fallback --> Running: owner reviews alone, thread told
+    Ended --> [*]: guests ended with a record, thread told what was lost and how to restart, file removed
+    Running --> [*]: run completes or is cancelled, file removed
+    Running --> Lost: death or failure mid-run
+    Lost --> [*]: cancelRun posts what was lost and how to restart

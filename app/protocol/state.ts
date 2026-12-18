@@ -2,6 +2,8 @@ import { EventEmitter } from 'events'
 import type { StatusLineState } from '../../infra/util.js'
 import type { ProtocolChildSpawnMetadata } from '../../sessions/protocol-registry.js'
 import type { Protocol } from '../../protocols/dsl.js'
+import { registry } from '../../sessions/registry.js'
+import type { RunInProgress } from '../../shared/run-in-progress.js'
 import { verdicts, type CompletionEvent, type PhaseChangeEvent } from '../../shared/protocol-types.js'
 import { doSpawnSession as _doSpawnSession, killSession as _killSession, waitForBridge as _waitForBridge } from '../session-lifecycle.js'
 
@@ -257,6 +259,27 @@ export function getRunByThread(threadId: string): ProtocolRun | undefined {
 
 export function getActiveRuns(): ProtocolRun[] {
   return [...runs.values()].filter(r => !isTerminal(r))
+}
+
+/** `round 2 of 3`, or the prelude's `the check before round 1`. */
+export function whereRunStood(run: Pick<ProtocolRun, 'protocol' | 'phase' | 'currentRound' | 'rounds'>): string {
+  return run.protocol.isPrelude(run.phase) ? 'the check before round 1' : `round ${run.currentRound} of ${run.rounds}`
+}
+
+/** The runs still going, as `hydra health` lists them and `hydra restart` names them. */
+export function runsInProgress(now = Date.now()): RunInProgress[] {
+  return getActiveRuns().map(run => {
+    const phase = run.protocol.phases[run.phase]
+    const actor = phase?.awaitsOperator ? undefined : phase?.actor ? run.participants.get(phase.actor) : undefined
+    return {
+      what: run.protocol.display.toLowerCase(),
+      thread: run.threadId,
+      owner: registry.get(run.ownerSessionId)?.tmuxName ?? run.ownerSessionId,
+      where: whereRunStood(run),
+      turn: actor ? registry.get(actor)?.tmuxName ?? actor : 'the operator',
+      minutes: Math.round((now - run.startedAt) / 60_000),
+    }
+  })
 }
 
 // Protocol context for autopsy — joins session to protocol state

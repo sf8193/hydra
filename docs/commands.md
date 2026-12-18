@@ -61,6 +61,12 @@ Each runs in the session's thread; `kill build`, `kill review`, `kill spike` or 
 | Start fresh in the same thread, reading the thread first, once the session is dead or killed | `respawn` |
 | Revive the sessions a crash or restart left dead | `recover` (or `recover <name>`, `recover idle`) |
 
+## A restart while a review runs
+
+A review is saved to the state dir (`runs/`) as it takes each step. When the daemon boots it takes each one up: the reviewer's session, which keeps running through a restart, rejoins its run and still holds the turn, and the owner gets `advance` back after the verdict. If the reviewer's session is gone it is resumed from its Claude session id, or the owner reviews alone (the review's own fallback). A run that cannot go on is ended in its thread, with what was lost and how to run it again (`review`).
+
+`hydra restart <platform>` and `restart` in chat name any run in progress and stop; `--force` (`restart +force` in chat) restarts anyway. `hydra health` lists the runs in progress. A daemon older than this change does not report its runs and keeps no run file, so `hydra restart` there refuses while it holds any guest session (a reviewer is one), naming it: the restart onto this change would end it. A review that is in a file this hydra cannot read is ended in its thread the same way, never in silence.
+
 ## Look around
 
 | You want to | Type |
@@ -68,7 +74,7 @@ Each runs in the session's thread; `kill build`, `kill review`, `kill spike` or 
 | Running sessions | `list sessions` (or `/sessions`) |
 | Ended sessions | `history` |
 | Everything on one page | the Slack app's Home tab, or `/home` on Discord |
-| Daemon health | `health`; `reconnect` re-opens the chat connection; `restart` restarts the daemon, stopping any running build or review |
+| Daemon health | `health`; `reconnect` re-opens the chat connection; `restart` restarts the daemon, and refuses while a review or build is running; `restart +force` restarts anyway (the run is picked up again on boot) |
 | Renew the Claude login for every session, after hydra posts a login alert | `login` in main |
 
 ## Reactions

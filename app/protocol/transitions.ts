@@ -17,17 +17,18 @@ import {
   cancellingRuns, clearPhaseTimers, clearTimers, completedRoundsOf, completionVia,
   formatAdvanceUsagePattern, getProtocolContext, HEALTH_CHECK_INTERVAL_MS, IDLE_ESCALATE_MS,
   IDLE_NUDGE_MS, isTerminal, protocolEvents, runnerLifecycle, runs, sessionToRun,
-  TOTAL_PHASE_CAP_FACTOR, WARNING_BEFORE_TIMEOUT_MS, type ProtocolRun,
+  TOTAL_PHASE_CAP_FACTOR, WARNING_BEFORE_TIMEOUT_MS, whereRunStood, type ProtocolRun,
 } from './state.js'
 import { armDeferredFallback, canDeferFallback, canFallbackOnDeath } from './fallback-rules.js'
 import { spawnRole } from './spawn-role.js'
+import { persistRun } from './persist.js'
 import {
   advancePhase, cleanupRun, clearProtocolTools, registerParticipant,
   setRunTools,
 } from './tools.js'
 import {
   notifyActorOfTimeout, notifyDisconnect, notifyExit, notifyKickoff, notifyNextActor, notifyParticipant,
-  notifyPhaseChange, notifyStarter, postClosingTimeout, postConcluded, postStatusLine,
+  notifyPhaseChange, notifyStarter, postClosingTimeout, postConcluded, postStatusLine, lostRunText,
 } from './notify.js'
 
 export function onRunDisconnect(sessionId: string): void {
@@ -59,12 +60,13 @@ export function onRunDisconnect(sessionId: string): void {
       if (decision === 'reconnected') { run.disconnectTimers.delete(sessionId); return }
       if (decision === 'resume') {
         run._resumeAttempts = attempts + 1
+        persistRun(run)
         void resumeParticipant(run, role, sessionId, claudeSessionId!).catch(err => {
           process.stderr.write(`daemon: ${run.protocol.name} run: ${role} auto-resume failed: ${err}\n`)
           notifyDisconnect(run, role, 'auto-resume failed')
           if (canFallbackOnDeath(run, role)) void enterFallbackPhase(run, role)
           else if (canDeferFallback(run, role)) armDeferredFallback(run, role)
-          else void cancelRun(run, `${role} auto-resume failed`)
+          else void cancelRun(run, `${role} auto-resume failed`, { lost: true })
         })
       } else {
         notifyDisconnect(run, role, 'session disconnected')
@@ -82,7 +84,7 @@ export function startGraceTimer(run: ProtocolRun, role: string, sessionId: strin
   if (!graceMs) {
     if (canFallbackOnDeath(run, role)) void enterFallbackPhase(run, role)
     else if (canDeferFallback(run, role)) armDeferredFallback(run, role)
-    else void cancelRun(run, `${role} disconnected (no grace period)`)
+    else void cancelRun(run, `${role} disconnected (no grace period)`, { lost: true })
     return
   }
   if (run.timeout) { clearTimeout(run.timeout); run.timeout = undefined }
@@ -90,7 +92,7 @@ export function startGraceTimer(run: ProtocolRun, role: string, sessionId: strin
   run.disconnectTimers.set(sessionId, setTimeout(() => {
     if (canFallbackOnDeath(run, role)) void enterFallbackPhase(run, role)
     else if (canDeferFallback(run, role)) armDeferredFallback(run, role)
-    else void cancelRun(run, `${role} did not reconnect`)
+    else void cancelRun(run, `${role} did not reconnect`, { lost: true })
   }, graceMs))
 }
 
@@ -124,6 +126,7 @@ export async function enterFallbackPhase(run: ProtocolRun, deadRole: string, cau
   const result = run.protocol.machine.transition(from, 'fallback')
   if (!result.ok || !advancePhase(run, result.to, from)) return
   run._enteredFallback = true
+  persistRun(run)
 
   if (deadSessionId) {
     const info = registry.get(deadSessionId)
@@ -165,6 +168,7 @@ export async function enterDirectSubagentPhase(run: ProtocolRun): Promise<boolea
   const result = run.protocol.machine.transition(from, 'fallback')
   if (!result.ok || !advancePhase(run, result.to, from)) return false
   run._enteredFallback = true
+  persistRun(run)
 
   process.stderr.write(`daemon: ${run.protocol.name} run: entered ${run.phase} directly (+subagent) — no participants spawned\n`)
 
@@ -277,9 +281,14 @@ export async function resumeParticipant(run: ProtocolRun, role: string, deadSess
   process.stderr.write(`daemon: ${run.protocol.name} run: ${role} auto-resumed: ${deadSessionId} → ${result.sessionId}\n`)
 }
 
-export async function cancelRun(run: ProtocolRun, reason: string): Promise<void> {
+/**
+ * `lost`: the run ended by a death or a failure, not by anyone's word; its thread is then told what was lost and how to start it
+ * again (lostRunText), where a cancel someone asked for says only that it is cancelled.
+ */
+export async function cancelRun(run: ProtocolRun, reason: string, opts: { lost?: boolean } = {}): Promise<void> {
   if (cancellingRuns.has(run.id)) return
   cancellingRuns.add(run.id)
+  const stood = whereRunStood(run)   // before the transition below moves the run to its cancelled phase
 
   // A cancel while the owner closes the run comes after the run's work is done, so its
   // messages are saved and struck as on completion; the cancel line itself stays.
@@ -299,7 +308,8 @@ export async function cancelRun(run: ProtocolRun, reason: string): Promise<void>
   run._pendingFallback = undefined
 
   try {
-    notifyExit(run, 'cancelled', reason)
+    const lostText = opts.lost ? lostRunText(run.protocol, reason, stood) : undefined
+    notifyExit(run, 'cancelled', reason, lostText && `[system] ${lostText}`)
 
     for (const [role, sid] of run.participants) {
       if (sid === run.ownerSessionId) continue
@@ -309,7 +319,7 @@ export async function cancelRun(run: ProtocolRun, reason: string): Promise<void>
       }
     }
 
-    const cancelIds = await safeSend(run.threadId, `${run.protocol.display} cancelled: ${reason}`)
+    const cancelIds = await safeSend(run.threadId, lostText ?? `${run.protocol.display} cancelled: ${reason}`)
     if (!wasClosing) run.messageIds.push(...cancelIds)
   } finally {
     const completionEvent: CompletionEvent = {
@@ -540,6 +550,7 @@ export async function afterTransition(run: ProtocolRun, prevPhase: string, conte
     resetTimeout(run)
   }
 
+  persistRun(run)
   startHealthMonitor(run)
 }
 
@@ -627,6 +638,12 @@ export async function fireTransition(run: ProtocolRun, event: string, content: s
   } else {
     await afterTransition(run, prevPhase, content)
   }
+}
+
+/** What is left of the phase's hard cap, counted from the phase's first start (a run taken up after a restart has spent the time it was down). Undefined where no window caps the phase. */
+export function capLeftMs(run: ProtocolRun): number | undefined {
+  const ms = run.protocol.windowMs(run.phase)
+  return !ms || run.protocol.phases[run.phase]?.awaitsOperator ? undefined : run._phaseStartedAt + ms * TOTAL_PHASE_CAP_FACTOR - Date.now()
 }
 
 export function resetTimeout(run: ProtocolRun): void {
@@ -726,7 +743,7 @@ export function resetTimeout(run: ProtocolRun): void {
         return
       }
       await fireTransition(run, 'timeout', '', run.protocol.phases[run.phase]?.timeoutReason ?? 'total time exceeded')
-    }, totalMs)
+    }, Math.max(0, capLeftMs(run) ?? totalMs))
   }
 }
 

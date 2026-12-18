@@ -8,7 +8,7 @@ import { listFlagModifiers, type Modifier } from '../../protocols/modifiers.js'
 import type { Protocol } from '../../protocols/dsl.js'
 import { resolveSpawnTarget } from '../../shared/constants.js'
 import type { EngineName } from '../../shared/engines/index.js'
-import { formatAdvanceUsagePattern, getRunByThread, halfForPhase, isTerminal, shownRound, WARNING_BEFORE_TIMEOUT_MS, type ProtocolRun } from './state.js'
+import { formatAdvanceUsagePattern, getRunByThread, whereRunStood, halfForPhase, isTerminal, shownRound, WARNING_BEFORE_TIMEOUT_MS, type ProtocolRun } from './state.js'
 
 /** The run's position as a badge, `emoji` in front (the thread name) or not (the status line). One derivation for both. */
 export function roundBadge(run: ProtocolRun, emoji = ''): string {
@@ -267,12 +267,25 @@ export function notifyDisconnect(run: ProtocolRun, lostRole: string, reason: str
   notifyParticipant(run, run.ownerSessionId, content)
 }
 
-export function notifyExit(run: ProtocolRun, outcome: 'complete' | 'cancelled', reason?: string): void {
+/** `ownerNote`: what the owner hears instead of the protocol's own line (a lost run: what was lost and how to start it again). */
+export function notifyExit(run: ProtocolRun, outcome: 'complete' | 'cancelled', reason?: string, ownerNote?: string): void {
   const content = run.protocol.notifications.onExit?.(run, outcome, reason)
     ?? (outcome === 'complete'
       ? `[system] ${run.protocol.display} complete — ${run.currentRound} round${run.currentRound > 1 ? 's' : ''}.`
       : `[system] ${run.protocol.display} cancelled: ${reason}`)
   for (const [, sid] of run.participants) {
-    notifyParticipant(run, sid, content)
+    notifyParticipant(run, sid, ownerNote && sid === run.ownerSessionId ? ownerNote : content)
   }
+}
+
+/**
+ * What the thread is told when a run is lost (it ended by a death, not by anyone's word): one bold line saying what, then where
+ * it stood and what to do. `where` is a clause like `round 2 of 3`; the protocol's `restart` says how to start it again.
+ */
+export function lostRunText(proto: Protocol, why: string, where: string): string {
+  return [
+    `⚠️ **The ${proto.display.toLowerCase()} was lost:** ${why}.`,
+    `It had reached ${where}. Nothing it posted is lost; its remaining work is not done.`,
+    `To run it again, ${proto.restart ?? 'start it again the way you started it'}.`,
+  ].join('\n')
 }
