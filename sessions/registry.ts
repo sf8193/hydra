@@ -12,7 +12,7 @@ import { classifyPersisted } from '../engines/boot.js'
 import { keepGuest } from './run-store.js'
 import type { EngineAdapter, ProviderId, SignInVia } from '../engines/engine-adapter.js'
 import type { MessageTally } from './message-tally.js'
-import { recordStore, type RecordStore } from './record-store.js'
+import { recordStore, refuseSaveBeforeLoad, type RecordStore } from './record-store.js'
 import type { OverviewHolder, ProgressOverview } from '../shared/home-board.js'
 import type { ReplyMarks } from '../infra/home-status.js'
 
@@ -337,6 +337,8 @@ export class SessionRegistry {
   readonly reservedNames = new Set<string>() // in-flight session names pickSessionName must avoid (recovery kill→persist window); in-memory only
   private readonly threadMembers = new Map<string, ThreadMember[]>() // in-memory only — not persisted across daemon restarts
 
+  private loaded = false
+
   constructor(private readonly store: RecordStore = recordStore) {}
 
   get size(): number { return this.sessions.size }
@@ -426,6 +428,7 @@ export class SessionRegistry {
   }
 
   persist(): void {
+    if (!this.loaded) return refuseSaveBeforeLoad('sessions')
     try {
       const data = [...this.sessions.values()].map(({ adapter, ...rest }) => rest)
       this.store.save('sessions', data)
@@ -517,6 +520,7 @@ export class SessionRegistry {
   async load(): Promise<void> {
     try {
       const data = await this.store.load('sessions') as SessionInfo[] | undefined
+      this.loaded = true
       if (!data) return
       let restored = 0
       let dead = 0
@@ -602,6 +606,7 @@ export class SessionRegistry {
       }
       this.persist()
     } catch (err) {
+      this.loaded = true
       process.stderr.write(`daemon: failed to load sessions: ${err}\n`)
     }
   }
@@ -633,6 +638,7 @@ export function reattachAdapters(resolve: (provider: ProviderId) => EngineAdapte
 
 export class ThreadRegistry {
   readonly threads = new Map<string, ThreadMetadata>()
+  private loaded = false
 
   constructor(private readonly store: RecordStore = recordStore) {}
 
@@ -782,6 +788,7 @@ export class ThreadRegistry {
   }
 
   persist(): void {
+    if (!this.loaded) return refuseSaveBeforeLoad('threads')
     try {
       const data = [...this.threads.values()]
       this.store.save('threads', data)
@@ -793,6 +800,7 @@ export class ThreadRegistry {
   async boot(sessionRegistry: SessionRegistry): Promise<void> {
     try {
       const data = (await this.store.load('threads') ?? []) as ThreadMetadata[]
+      this.loaded = true
       for (const info of data) {
         this.threads.set(info.threadId, info)
       }
@@ -800,6 +808,7 @@ export class ThreadRegistry {
         process.stderr.write(`daemon: restored ${data.length} thread(s)\n`)
       }
     } catch (err) {
+      this.loaded = true
       process.stderr.write(`daemon: failed to load threads: ${err}\n`)
     }
 
