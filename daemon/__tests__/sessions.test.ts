@@ -230,7 +230,7 @@ describe('RecordStore', () => {
   function memoryStore(saved: Partial<Record<RecordKind, unknown[]>>) {
     const writes: Partial<Record<RecordKind, readonly object[]>> = {}
     const loads: RecordKind[] = []
-    const store: RecordStore = { load: async kind => { loads.push(kind); return saved[kind] }, save: (kind, records) => { writes[kind] = records }, flush: async () => {} }
+    const store: RecordStore = { load: async kind => { loads.push(kind); return saved[kind] }, save: (kind, records) => { writes[kind] = records }, flush: async () => {}, where: kind => `memory/${kind}` }
     return { store, writes, loads }
   }
 
@@ -328,14 +328,19 @@ describe('RecordStore', () => {
       const store = fileRecordStore(dir)
       const reg = new SessionRegistry(store)
       const threads = new ThreadRegistry(store)
-      const logged = await capturingStderr(async () => { await reg.load(); await threads.boot(reg) })
-      reg.set('rs-new', makeInfo({ sessionId: 'rs-new', tmuxName: 'rs-new', threadId: 'rs-th-new' }))
-      threads.recordSpawn('rs-th-new', { topic: 't', respawnCount: 0, sessionId: 'rs-new', tmuxName: 'rs-new', originType: 'spawn', label: undefined, engine: 'claude' })
-      reg.persist()
+      const logged = await capturingStderr(async () => {
+        await reg.load()
+        await threads.boot(reg)
+        reg.set('rs-new', makeInfo({ sessionId: 'rs-new', tmuxName: 'rs-new', threadId: 'rs-th-new' }))
+        threads.recordSpawn('rs-th-new', { topic: 't', respawnCount: 0, sessionId: 'rs-new', tmuxName: 'rs-new', originType: 'spawn', label: undefined, engine: 'claude' })
+        reg.persist()
+        reg.persist()
+      })
       expect(readFileSync(join(dir, 'sessions.json'), 'utf8')).toBe('{not json')
       expect(readFileSync(join(dir, 'threads.json'), 'utf8')).toBe('{not json')
-      expect(reg.saves.notice).toStartWith(`sessions are not being saved: ${join(dir, 'sessions.json')} couldn't be read: `)
-      expect(threads.saves.notice).toStartWith(`threads are not being saved: ${join(dir, 'threads.json')} couldn't be read: `)
+      expect(reg.saves.notice).toStartWith(`${join(dir, 'sessions.json')} couldn't be loaded (`)
+      expect(reg.saves.notice).toEndWith('so sessions are not being saved: changes from now on are lost at the next restart. Fix the file and restart the daemon; moving it aside instead restarts with no saved sessions.')
+      expect(threads.saves.notice).toStartWith(`${join(dir, 'threads.json')} couldn't be loaded (`)
       expect(logged).toEqual([`daemon: ${reg.saves.notice}\n`, `daemon: ${threads.saves.notice}\n`])
 
       const fresh = mkdtempSync(join(tmpdir(), 'record-store-'))
@@ -360,8 +365,8 @@ describe('RecordStore', () => {
       reg.persist()
       threads.persist()
       expect(writes).toEqual({})
-      expect(reg.saves.notice).toContain('sessions are not being saved')
-      expect(threads.saves.notice).toContain('threads are not being saved')
+      expect(reg.saves.notice).toStartWith('memory/sessions couldn\'t be loaded (')
+      expect(threads.saves.notice).toStartWith('memory/threads couldn\'t be loaded (')
     } finally { _setTmuxForTesting() }
   })
 

@@ -337,9 +337,9 @@ export class SessionRegistry {
   readonly reservedNames = new Set<string>() // in-flight session names pickSessionName must avoid (recovery kill→persist window); in-memory only
   private readonly threadMembers = new Map<string, ThreadMember[]>() // in-memory only — not persisted across daemon restarts
 
-  readonly saves = new SaveGate('sessions')
+  readonly saves: SaveGate
 
-  constructor(private readonly store: RecordStore = recordStore) {}
+  constructor(private readonly store: RecordStore = recordStore) { this.saves = new SaveGate('sessions', store.where('sessions')) }
 
   get size(): number { return this.sessions.size }
 
@@ -637,9 +637,9 @@ export function reattachAdapters(resolve: (provider: ProviderId) => EngineAdapte
 
 export class ThreadRegistry {
   readonly threads = new Map<string, ThreadMetadata>()
-  readonly saves = new SaveGate('threads')
+  readonly saves: SaveGate
 
-  constructor(private readonly store: RecordStore = recordStore) {}
+  constructor(private readonly store: RecordStore = recordStore) { this.saves = new SaveGate('threads', store.where('threads')) }
 
   get(threadId: string): ThreadMetadata | undefined {
     return this.threads.get(threadId)

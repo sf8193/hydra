@@ -9,6 +9,7 @@ export interface RecordStore {
   load(kind: RecordKind): Promise<unknown[] | undefined>
   save(kind: RecordKind, records: readonly object[]): void
   flush(): Promise<void>
+  where(kind: RecordKind): string
 }
 
 export function fileRecordStore(dir: string): RecordStore {
@@ -19,13 +20,14 @@ export function fileRecordStore(dir: string): RecordStore {
         return JSON.parse(readFileSync(file(kind), 'utf8'))
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined
-        throw new Error(`${file(kind)} couldn't be read: ${(err as Error).message}`)
+        throw err
       }
     },
     save(kind, records) {
       atomicWriteFileSync(file(kind), JSON.stringify(records, null, 2) + '\n')
     },
     async flush() {},
+    where: file,
   }
 }
 
@@ -34,7 +36,7 @@ export const recordStore = fileRecordStore(STATE_DIR)
 export class SaveGate {
   private state: 'before load' | 'loaded' | { unreadable: string } = 'before load'
 
-  constructor(private readonly kind: RecordKind) {}
+  constructor(private readonly kind: RecordKind, private readonly where: string) {}
 
   loaded(): void {
     this.state = 'loaded'
@@ -52,6 +54,6 @@ export class SaveGate {
 
   get notice(): string | undefined {
     if (typeof this.state !== 'object') return undefined
-    return `${this.kind} are not being saved: ${this.state.unreadable}. Fix the file or move it aside, then restart the daemon.`
+    return `${this.where} couldn't be loaded (${this.state.unreadable}), so ${this.kind} are not being saved: changes from now on are lost at the next restart. Fix the file and restart the daemon; moving it aside instead restarts with no saved ${this.kind}.`
   }
 }
