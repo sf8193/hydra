@@ -47,7 +47,7 @@ describe('peek', () => {
     test('attaches read-only to the sole session', async () => {
       mockSendRequest.mockResolvedValueOnce({
         ok: true as const,
-        data: [{ name: 'spark', status: 'connected', description: 'test' }],
+        data: [{ name: 'spark', status: 'idle', description: 'test' }],
       })
       await peek([], undefined)
       const attachCall = calls().find(
@@ -59,7 +59,7 @@ describe('peek', () => {
     test('validates session name exists', async () => {
       mockSendRequest.mockResolvedValueOnce({
         ok: true as const,
-        data: [{ name: 'spark', status: 'connected' }],
+        data: [{ name: 'spark', status: 'idle' }],
       })
       try { await peek(['drift'], undefined) } catch {}
       expect(mockExit).toHaveBeenCalledWith(1)
@@ -71,8 +71,8 @@ describe('peek', () => {
       mockSendRequest.mockResolvedValueOnce({
         ok: true as const,
         data: [
-          { name: 'spark', status: 'connected', description: 'alpha' },
-          { name: 'pixel', status: 'connected', description: 'beta' },
+          { name: 'spark', status: 'idle', description: 'alpha' },
+          { name: 'pixel', status: 'idle', description: 'beta' },
           { name: 'nova', status: 'disconnected' },
         ],
       })
@@ -102,8 +102,8 @@ describe('peek', () => {
       mockSendRequest.mockResolvedValueOnce({
         ok: true as const,
         data: [
-          { name: 'spark', status: 'connected' },
-          { name: 'pixel', status: 'connected' },
+          { name: 'spark', status: 'idle' },
+          { name: 'pixel', status: 'idle' },
         ],
       })
       await peek([], undefined)
@@ -120,8 +120,8 @@ describe('peek', () => {
       mockSendRequest.mockResolvedValueOnce({
         ok: true as const,
         data: [
-          { name: 'spark', status: 'connected' },
-          { name: 'pixel', status: 'connected' },
+          { name: 'spark', status: 'idle' },
+          { name: 'pixel', status: 'idle' },
         ],
       })
       await peek([], undefined)
@@ -139,8 +139,8 @@ describe('peek', () => {
       mockSendRequest.mockResolvedValueOnce({
         ok: true as const,
         data: [
-          { name: 'spark', status: 'connected' },
-          { name: 'pixel', status: 'dead' },
+          { name: 'spark', status: 'idle' },
+          { name: 'pixel', status: 'ended' },
         ],
       })
       await peek([], undefined)
@@ -160,8 +160,8 @@ describe('peek', () => {
       mockSendRequest.mockResolvedValueOnce({
         ok: true as const,
         data: [
-          { name: 'spark', status: 'connected' },
-          { name: 'pixel', status: 'connected' },
+          { name: 'spark', status: 'idle' },
+          { name: 'pixel', status: 'idle' },
         ],
       })
       await peek(['pixel'], undefined)

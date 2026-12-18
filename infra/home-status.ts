@@ -1,7 +1,7 @@
 import type { LiveState } from '../engines/engine-adapter.js'
 import type { BlockingKind, BlockingState } from '../engines/engine-adapter.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
-import { holderNeed, linesAreNeeds, youKeys, type HomeStatus, type OverviewHolder, type ProgressOverview } from '../shared/home-board.js'
+import { holderNeed, linesAreNeeds, youKeys, type HomeStatus, type OverviewHolder, type ProgressOverview, type TurnFact } from '../shared/home-board.js'
 
 export type HomeStatusInputs = {
   connected: boolean
@@ -89,6 +89,61 @@ export function standingProgress<P extends { at: number; holder?: OverviewHolder
   if (!p || p.holder !== 'you' || p.at > answeredAt(info)) return p
   const { holder: _answered, ...rest } = p
   return rest as unknown as P
+}
+
+/** The turn a session has: whose it is, the next step and where it is done. `fact`: set when hydra's reading of a fact decided it (effectiveTurn), absent when it is the session's own word (or nothing). `since`: for a status, when hydra first read it (ms). */
+export type EffectiveTurn = { holder?: OverviewHolder; next?: string; nextUrl?: string; fact?: TurnFact; since?: number }
+
+/** The statuses in which the session cannot go on until the operator does something: a dialog, a login, a usage limit, a plan to approve, a resume prompt. Each has a button that does it (ACTIONS). */
+const OPERATOR_STATUSES: readonly HomeStatus[] = ['login_required', 'usage_limit', 'plan_mode', 'resume_prompt', 'unknown_dialog']
+
+/** What the operator does at a status that holds the session on them, in the words of its button (ACTIONS' title, without its question mark); undefined for any other status. */
+/** The move a held status puts on the operator: the words of its button, except a dialog hydra does not know, which the operator may need to answer, not cancel (its button only presses Esc). */
+export const homeStatusMove = (status: HomeStatus): string | undefined => status === 'unknown_dialog' ? 'Answer the dialog' : OPERATOR_STATUSES.includes(status) ? ACTIONS[status]?.title.replace(/\?$/, '') : undefined
+
+/** What hydra holds that decides whose turn a session has. */
+export type TurnFacts = {
+  /** The session's own word, as the board reads it (standingProgress), and when it said it (ms). */
+  declared: { holder?: OverviewHolder; next?: string; nextUrl?: string; at?: number }
+  /** The session's thread: where the operator does a move at its status, since nothing else says where. */
+  threadUrl: string
+  /** Its status, when it has been read. `statusSince`: when hydra first read it. */
+  status?: HomeStatus
+  statusSince?: number
+  /** A message from the operator that expects the session's reply is unanswered (the reply guard). */
+  owesReply?: boolean
+  /** The sessions it asked (send_to_thread, type question) that have not answered and are still there, the oldest ask first; `since`: when it asked (ms). */
+  asked?: readonly { name: string; url: string; since: number }[]
+}
+
+/**
+ * Whose turn a session has: its own word, unless a fact hydra holds says otherwise. The first that applies wins:
+ *  1. its status holds it on the operator (a dialog, a login, a usage limit, a plan to approve, a resume prompt): "you", the move that status's button makes, done in its thread;
+ *  2. it owes the operator a reply: "me", answering them;
+ *  3. it asked a session that has not answered since it last said its turn: that session's turn, linked to its thread (the oldest such ask);
+ *  4. its own word.
+ * Only 1 replaces a declared "you": the operator's need stands under 2 and 3 until the operator answers it (standingProgress). Rule 3 yields to a declaration newer than the ask.
+ * It decides only: each fact ends on its own when it stops being true, because it is read again each time and nothing here is stored.
+ */
+export function effectiveTurn(f: TurnFacts): EffectiveTurn {
+  const move = f.status && homeStatusMove(f.status)
+  if (move) return { holder: 'you', next: move, nextUrl: f.threadUrl, fact: 'status', ...(f.statusSince !== undefined ? { since: f.statusSince } : {}) }
+  const mine = f.declared.holder === 'you'
+  if (f.owesReply && !mine) return { holder: 'me', next: 'answer the operator', fact: 'reply' }
+  const asked = mine ? undefined : f.asked?.find(a => !f.declared.holder || a.since >= (f.declared.at ?? 0))
+  if (asked) return { holder: { external: asked.name }, next: 'answer to my question', nextUrl: asked.url, fact: 'ask' }
+  return { ...(f.declared.holder ? { holder: f.declared.holder } : {}), ...(f.declared.next !== undefined ? { next: f.declared.next } : {}), ...(f.declared.nextUrl ? { nextUrl: f.declared.nextUrl } : {}) }
+}
+
+/**
+ * The progress a board row reads: `p` with the turn's holder, next and nextUrl when a fact decided it; `p` itself otherwise. Never
+ * made for a session with none: its progress is its own word and nothing else, so folding, which reads whether a row has one, does not
+ * move with a fact (a status that holds a session on the operator is the row's \`turn\`, a need of its own).
+ */
+export function withTurn<P extends { next: string; holder?: OverviewHolder; nextUrl?: string }>(p: P | undefined, t: EffectiveTurn): (P & { by?: TurnFact }) | undefined {
+  if (!t.fact || !p) return p
+  const { nextUrl: _own, ...rest } = p
+  return { ...rest, next: t.next!, holder: t.holder!, ...(t.nextUrl ? { nextUrl: t.nextUrl } : {}), by: t.fact } as unknown as P & { by: TurnFact }
 }
 
 /** A `needs_you` line the session named in its Progress that the operator has not answered since. */

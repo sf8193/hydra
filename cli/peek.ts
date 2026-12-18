@@ -36,7 +36,7 @@ async function getLiveSessions(socketPath: string): Promise<SessionEntry[]> {
   })
   if (!response.ok) return []
   const data = response.data as SessionEntry[]
-  return data.filter(s => s.status === 'connected' || s.status === 'disconnected')
+  return data.filter(s => s.status !== 'ended')
 }
 
 function attachSession(session: SessionEntry): void {

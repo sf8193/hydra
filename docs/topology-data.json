@@ -804,6 +804,10 @@
     ],
     [
       "app_cli-handler",
+      "app_dashboard"
+    ],
+    [
+      "app_cli-handler",
       "sessions_tool-surface"
     ],
     [

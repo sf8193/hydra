@@ -3,7 +3,7 @@
  */
 
 import { gateway, PLATFORM } from '../infra/config.js'
-import { boardOverview, itemsOf, LONG_IDLE_MS, needsOf, onYouOf, rollUp, waitMark, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type OnYouFits, type OverviewContext } from '../shared/home-board.js'
+import { boardOverview, itemsOf, LONG_IDLE_MS, needsOf, onYouOf, rollUp, waitMark, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type TurnFact, type OnYouFits, type OverviewContext } from '../shared/home-board.js'
 import { authorityId, registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
 import { transport } from '../sessions/bridge-transport.js'
@@ -12,7 +12,8 @@ import { operatorIds } from '../sessions/access.js'
 import { getWatchesBySession, type WatchEntry } from '../connectors/github/pr-watch.js'
 import { boardLinks } from '../infra/artifacts.js'
 import { sessionLiveAsync } from '../sessions/session-activity.js'
-import { homeRecoverable, homeStatus, homeStatusName, homeStatusRank, needsOperator, openLines, standingProgress } from '../infra/home-status.js'
+import { homeRecoverable, homeStatus, homeStatusName, homeStatusRank, needsOperator, openLines, standingProgress, withTurn } from '../infra/home-status.js'
+import { effectiveTurnOf } from './turn.js'
 import { confirmedStuckState, homeActionable } from './pane-probe.js'
 import type { BlockingState } from '../engines/engine-adapter.js'
 import { occupancy } from '../sessions/session-reachability.js'
@@ -49,7 +50,11 @@ type SessionRow = {
   /** Its parent's session id (authorityId): what a fold into the parent's overview follows. */
   parentId?: string
   oauthUrl: string | null
-  progress?: SessionProgress
+  progress?: SessionProgress & { by?: TurnFact }
+  /** What its status holds it on the operator for, and since when hydra first read it (OnYouRow.statusNeed). */
+  statusNeed?: { move: string; moveUrl?: string; since: number }
+  /** It owes its parent a report (the report guard's debt): a chip of it in the parent's overview says so. */
+  owesReport?: true
   /** Its Progress has `needs_you` lines the operator has not answered (openLines): only then are they shown. */
   openLines: boolean
   now: number
@@ -88,11 +93,15 @@ function liveSessions(include: (s: SessionInfo) => boolean = () => true, first?:
     .filter(s => occupied(occupancy(s)))
 }
 
+/** A session's Home status as list_sessions and `hydra list --json` say it: what the board's probe reads, except that a session with no bridge is Disconnected without a probe of its screen (the status says so first, whatever the screen shows). */
+export const listedStatus = async (s: SessionInfo): Promise<HomeStatus> => transport.has(s.sessionId) ? (await sessionStatus(s)).status : 'disconnected'
+
 /** Rows for the first `limit` of `live`, each with its status read by `probe`; the rest are counted, not read. */
 async function rowsOf(live: SessionInfo[], limit: number, probe: Probe = sessionStatus): Promise<{ rows: SessionRow[]; more: number }> {
   const now = Date.now()
   const shown = live.slice(0, limit)
   const statuses = await Promise.all(shown.map(probe))
+  const turns = shown.map((s, i) => effectiveTurnOf(s, statuses[i]!.status, now))
   const rows = shown.map((s, i): SessionRow => {
     const parentInfo = s.parentId ? registry.get(s.parentId) : undefined
     return {
@@ -107,7 +116,9 @@ async function rowsOf(live: SessionInfo[], limit: number, probe: Probe = session
       contextLinks: s.contextLinks ?? [],
       artifacts: s.artifacts ?? [],
       sessionType: s.sessionType,
-      progress: standingProgress(s),
+      progress: withTurn(standingProgress(s), turns[i]!),
+      ...(turns[i]!.fact === 'status' ? { statusNeed: { move: turns[i]!.next!, moveUrl: turns[i]!.nextUrl, since: turns[i]!.since! } } : {}),
+      ...(s.reportOwedSince !== undefined ? { owesReport: true as const } : {}),
       openLines: openLines(s),
       now,
       parent: parentInfo ? { name: parentInfo.tmuxName, url: sessionUrl(parentInfo) } : undefined,
@@ -162,6 +173,7 @@ const PROGRESS_STALE_MS = 30 * 60_000
 /** What a row's overview draws of the sessions folded into it, and the CI of the PRs it and they watch. */
 function overviewContext(r: SessionRow, kids: readonly SessionRow[], shown: ReadonlySet<string>, others: readonly SessionRow[]): OverviewContext {
   return {
+    ...(r.statusNeed ? { statusNeed: true as const } : {}),
     kids: kids.map(boardKid),
     known: others.map(boardKid),
     shown,
@@ -173,7 +185,7 @@ const boardKid = (k: SessionRow): BoardKid => {
   // Needs you with no line to say it (its progress holds no open need) is still said, on its chip.
   const trouble = !QUIET.includes(k.status) ? homeStatusName(k.status) : k.status === 'needs_you' && !lines.length ? homeStatusName(k.status) : undefined
   const holder = k.progress?.holder
-  return { sessionId: k.sessionId, name: k.name, emoji: k.emoji, url: k.url, lines, asks: k.status === 'needs_you', ...(holder && holder !== 'me' ? { holder } : {}), ...(trouble ? { trouble } : {}) }
+  return { sessionId: k.sessionId, name: k.name, emoji: k.emoji, url: k.url, lines, asks: k.status === 'needs_you', ...(holder && holder !== 'me' ? { holder } : {}), ...(k.owesReport ? { owesReport: true as const } : {}), ...(trouble ? { trouble } : {}) }
 }
 
 /** `own`: the board is of this session (its own thread's), so its overview is drawn in full; in a list of sessions it is compact. `kids`: the sessions folded into its overview (foldRows). */

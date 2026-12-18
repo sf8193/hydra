@@ -539,7 +539,7 @@ export function printResponse(response: CLIResponseView, json: boolean): void {
       if (items.length === 0) { console.log('(none)'); return }
       for (const item of items) {
         if (item.status === 'ended') { console.log(`✕ ${item.name}  ${item.description ?? ''}  (ended ${item.ended_ago} ago · thread ${item.thread_id})`); continue }
-        const status = item.status === 'connected' ? '●' : '○'
+        const status = item.status === 'disconnected' ? '○' : '●'
         const ctx = item.context ? ` [${item.context}]` : ''
         const cpu = item.cpu ? ` · ${item.cpu}` : ''
         console.log(`${status} ${item.name}  ${item.description ?? ''}  (${item.running_for}${ctx}${cpu})`)

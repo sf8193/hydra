@@ -1,5 +1,6 @@
 import { registry, threadRegistry } from '../sessions/registry.js'
-import { turnOf } from './progress.js'
+import { turnOf } from './turn.js'
+import { listedStatus } from './dashboard.js'
 import { isToolAllowed, pushChangedToolSurfaces, refusalText } from '../sessions/tool-surface.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { doSpawnSession, killSession, refusedLaunches } from './session-lifecycle.js'
@@ -161,14 +162,15 @@ function cpuField(sessionId: string): { cpu?: string } {
   return v && (v.claudePct !== undefined || v.bridgePct !== undefined) ? { cpu: formatCpuSummary(v) } : {}
 }
 
-function handleList(req: CLIRequestFor<'list'>): CLIResponse {
+async function handleList(req: CLIRequestFor<'list'>): Promise<CLIResponse> {
   const { ended: withEnded, withinDays } = req.params
   let ended: ReturnType<typeof endedSessions> = []
   if (withEnded === true) {
     try { ended = endedSessions(endedWithinDays(withinDays)) } catch (err) { return respond(req, false, err instanceof Error ? err.message : String(err)) }
   }
   const sorted = [...registry.values()].sort((a, b) => b.lastActive - a.lastActive)
-  const list = sorted.map(s => ({
+  const statuses = await Promise.all(sorted.map(listedStatus))
+  const list = sorted.map((s, i) => ({
     name: s.tmuxName,
     sessionId: s.sessionId,
     threadId: s.threadId,
@@ -176,10 +178,10 @@ function handleList(req: CLIRequestFor<'list'>): CLIResponse {
     url: sessionUrl(s),
     context: formatContextPercent(s.adapter, s),
     running_for: formatDuration(Date.now() - s.createdAt),
-    status: transport.has(s.sessionId) ? 'connected' : 'disconnected',
+    status: statuses[i],
     ...cpuField(s.sessionId),
     ...(s.initiator && { initiator: s.initiator }),
-    ...turnOf(s),
+    ...turnOf(s, statuses[i]),
   }))
   // A dead record still in the registry is already listed above.
   return respond(req, true, [...list, ...ended.filter(e => !list.some(l => l.threadId === e.thread_id))])
@@ -662,7 +664,7 @@ export async function handleCLIRequest(raw: unknown): Promise<CLIResponse> {
     let response: CLIResponse
     switch (req.command) {
       case 'spawn': response = await handleSpawn(req); break
-      case 'list': response = handleList(req); break
+      case 'list': response = await handleList(req); break
       case 'status': response = handleStatus(req); break
       case 'kill': response = await handleKill(req); break
       case 'health': response = handleHealth(req); break

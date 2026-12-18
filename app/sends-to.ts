@@ -12,6 +12,8 @@
 
 import { randomBytes } from 'crypto'
 import { registry } from '../sessions/registry.js'
+import { liveOccupant } from '../sessions/session-reachability.js'
+import { noteSend } from '../sessions/asks.js'
 import { emojiOf } from '../sessions/anchor-state.js'
 import { noteLine } from '../infra/quiet-send.js'
 import { RESTRICTED_SEND_TYPES, type SendType } from '../shared/tool-definitions.js'
@@ -152,6 +154,9 @@ export async function sendToThread(callerSessionId: string, args: Record<string,
     throw new Error(`send_to_thread failed: ${target} could not be reached. Tell the person you could not reach it; do not retry more than once.`)
   }
   log(`delivered for ${conversation}`)
+  // A restricted session's question or result is a send like any other: it answers an ask of the session it lands in, or makes one (sessions/asks.ts).
+  const receiver = liveOccupant(landedIn?.threadId)
+  if (receiver) noteSend(callerSessionId, receiver.sessionId, type)
   // The people watching the receiver's thread see that a hand-off arrived, as they do for any session-to-session send. Never stops the send.
   if (landedIn?.threadId) {
     const line = noteLine('from', { name: me, emoji: emojiOf({ tmuxName: me }, me) }, type as SendType, text, undefined, undefined, me)

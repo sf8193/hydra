@@ -8,6 +8,7 @@ import { join } from 'path'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { registry } from '../../sessions/registry.js'
 import { transport, setDeliveryGate } from '../../sessions/bridge-transport.js'
+import { asksOf } from '../../sessions/asks.js'
 import { executeTool, restrictedRefusal } from '../../app/bridge-dispatch.js'
 import { deliveryRefusal } from '../../app/restricted.js'
 import { renderSend, sendToThread, sendDeps, sendsToRefusal, _resetSends, SEND_MAX_PER_WINDOW, SEND_WINDOW_MS, SEND_NOTICE } from '../../app/sends-to.js'
@@ -269,6 +270,21 @@ describe('what the receiver reads', () => {
     await send('ops-s', ask({ channel: 'C0ELSEWHERE', home: 'C0ELSEWHERE', thread: '1.1', session_id: 'main' }))
     expect(landed).toHaveLength(1)
     expect(landed[0].target).toBe('deep')
+  })
+})
+
+describe('a restricted send makes and ends asks, as any send does (the turn a board says)', () => {
+  test('a question to a specialist is waited on until it sends a result back; a failed send waits on nothing', async () => {
+    const deep = session('deep-ask', 'deep-thread', { policy: { specialist: 'deep', restricted: true, id: 'x' } })
+    registry.setThread('deep-thread', deep.sessionId); registry.setThread('ops-thread', 'ops-s')
+    sendDeps.land = async (_f, target) => ({ threadId: target === 'deep' ? 'deep-thread' : 'ops-thread' })
+    await sendToThread('ops-s', ask())
+    expect(asksOf('ops-s').map(a => a.sessionId)).toEqual(['deep-ask'])
+    await sendToThread('deep-ask', { target: 'ops', type: 'result', text: 'a week', chat_id: 'deep-thread' })
+    expect(asksOf('ops-s')).toEqual([])
+    sendDeps.land = async () => { throw new Error('boom') }
+    await sendToThread('ops-s', ask()).catch(() => {})
+    expect(asksOf('ops-s')).toEqual([])
   })
 })
 
