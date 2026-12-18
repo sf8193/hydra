@@ -32,16 +32,16 @@ One thing a session carries. A line on the board.
 | `label` | Where it stands, in a few words, drawn as a tag after the name; the name says what it is, the label how it is going. | string | optional, 40 chars | `cause fixed · impact restoring` |
 | `move` | The next act, verb first, in plain words. | string | required, 200 chars | `Call the bank to release it` |
 | `move_url` | Where the move is done (an admin page, a form, a PR to merge). The board draws the `move` text as a link to it, so the act is one tap away; the text stays escaped, only the URL is wrapped. A `links` entry equal to it is not drawn again. Stored as `moveUrl`. | http(s) URL | optional, 500 chars | `https://admin.example.com/tasks/9` |
-| `holder` | Who the move waits on: `"you"` (the operator, never a session: a move waiting on the spawning session or another session is `{ external: "<session name>" }`), `"me"` (this session), or `{ external: "<who>" }`. | enum or object | required; `external` 40 chars | `{ external: "the bank" }` |
+| `holder` | Who the move waits on: `"you"` (the operator, never a session: a move waiting on the spawning session or another session is `{ external: "<session name>" }`), `"me"` (this session), or `{ external: "<who>" }`. | enum or object | required, except on an item that names a `builder`: left out, it follows that session's turn (see below); `external` 40 chars | `{ external: "the bank" }` |
 | `since` | When it began waiting. Drawn only past a day, as `⚠ 2d`. Absent: hydra uses when it first saw this key with this holder (`seen`). | ISO 8601 string | optional | `2026-12-15T09:00:00Z` |
 | `url` | Where the item lives. `key` links to it. | http(s) URL | optional, 500 chars | `https://linear.app/…/INC-2041` |
 | `links` | Threads and pages around it, drawn last on the line. A PR's link carries its CI mark (✓ ✗ ⏳) when the session watches that PR. | list of http(s) URLs | optional, 3 | `["https://github.com/o/r/pull/12"]` |
-| `builder` | The child session carrying it, drawn as its emoji and name. See roll-up. | session name | optional, 40 chars | `worker-a` |
+| `builder` | The child session carrying it, drawn as its emoji and name. See roll-up. An item that names one and sends no `holder` follows that session's effective turn (see below). | session name | optional, 40 chars | `worker-a` |
 
 A line reads: `- INC-2041 Stuck wire · Call the bank to release it · the bank · ⚠ 2d · 🛠 worker-a · PR #12 ✓`.
 The order is fixed: key, name and label (joined by spaces, the name plain text, the label a code tag), move (linked when `move_url` is given), who (the name, when others hold it), wait, builder, links.
 
-Text past its bound is cut, except `name` and `label`: a `name` over 28 characters or a `label` over 40 refuses the whole overview, like a missing key, and the reply is told why (`why`), so neither is cut mid-word. A bad link, `move_url` or time is dropped (the item stays, its move drawn plain) and the reply says so. An item without a key, a move or a holder refuses the whole overview (`parseOverview`, `app/progress.ts`). A refusal is never a note: the rest of the progress is stored and the last overview stays, and the caller is told first, as an error where it can be (`set_progress`, and `hydra progress`, which exits 1), as the reply result's first lines where the reply has posted (`overview refused, the last one stays: <why>`, then `stored anyway: in_flight, next, ...`). At most 24 items.
+Text past its bound is cut, except `name` and `label`: a `name` over 28 characters or a `label` over 40 refuses the whole overview, like a missing key, and the reply is told why (`why`), so neither is cut mid-word. A bad link, `move_url` or time is dropped (the item stays, its move drawn plain) and the reply says so. An item without a key, a move or a holder (an item that names no builder), or with a holder that is none of the three, refuses the whole overview (`parseOverview`, `app/progress.ts`). A refusal is never a note: the rest of the progress is stored and the last overview stays, and the caller is told first, as an error where it can be (`set_progress`, and `hydra progress`, which exits 1), as the reply result's first lines where the reply has posted (`overview refused, the last one stays: <why>`, then `stored anyway: in_flight, next, ...`). At most 24 items.
 
 ## The overview
 
@@ -51,7 +51,7 @@ What a session says about the work it carries, and how hydra draws it.
 |---|---|---|
 | `lead` | the session, optional | The one thing that matters most, one line, 200 chars. |
 | `items` | the session | The items above. Their order is hydra's (see Order). |
-| headline | hydra | Counts by holder: `1 on you · 1 on me · 2 on others`. A zero is left out except on you. |
+| headline | hydra | Counts the items by holder: `1 on you · 1 on me · 2 on others`. A zero is left out except on you. It counts items, never a builder's chip: a builder's need is the item's that names it. |
 | groups | hydra | `🫵 On you`, `🤖 On me`, `🤼 On others`, in that order. On you is always there and says `nothing on you` when empty; the others appear only with items. |
 
 The session sends `lead` and `items`. It never sends the headline, the groups, their order or their titles: they are derived, so the same words mean the same thing on every board.
@@ -87,6 +87,17 @@ A session that owes its parent a report (the report guard) is the parent's turn 
 The asked session is drawn with `{ external }` and a link, not a new holder kind: to the turn, a session is one more place the move waits, as legal or a bank is, and a second kind would need its own schema, parser, group and wording for nothing the board does differently.
 
 Two limits, both deliberate. Rules 2 and 3 are held in memory (the reply guard's pending replies, the asks): a daemon restart forgets them until a queued message arms rule 2 again, and the session's declared turn stands meanwhile. A session that never sent a progress has a turn line only for rule 1: any other fact would change how it folds on every message.
+
+### An item follows its builder's turn
+
+The owner chooses, and nothing is guessed. An overview item that sends a `holder` is **exactly as sent**, always, builder or not, at a login or not: it is the owner's word, as an owner's "approve the refund" is the operator's need whatever its builder is doing. An item that names a `builder` and sends **no holder** **follows** that session's effective turn (above: declared, or decided by 1–3) entirely: the holder, the next step as its move, and `next_url` as its move link. Such an item is true to the second, not as of the owner's last overview: before, the owner copied each builder's turn into its items on a timer, and an item lagged its builder by minutes. The rest of the item stays as written (key, name, link, links, builder).
+
+- **How long it has waited** is when hydra first saw that turn, never the builder's last progress: the first read of the status that holds it on the operator, the time of the question it asked, or the first send of its declared holder with that next step (sent again it keeps its age while the holder is the same and, unless the holder is someone else, the next step is the same, case apart; a record from before has no first send, so a turn of "me" or someone else counts from its last send once).
+- **With no turn to follow** (the builder ended, is not under the owner, was disowned, or has none) the item waits on the builder: `{ external: <builder> }`, with the builder's own last next step as its move, or "no turn yet". A session lends its turn only to the sessions above it by authority, so an item is the same on every board it is on; one past the board's row cap lends none. A disconnected builder still lends the turn it declared; its status says it is disconnected.
+- **One turn is followed once.** When two items follow one builder, the first (in the order sent) takes its turn and counts; the other reads "with <first key>", so the ask is one item's. A builder waiting on its owner (`{ external: <the owner's name> }`) is the owner's own move: "me".
+- **The builder's own needs are its own.** Its `needs_you` lines and its status are listed in 🫵 On you under the builder's name, as for any session; nothing an item does hides them. Where an item following the builder says the same need (its status move, or its declared turn of "you" with the same words as a `needs_you` line, case apart), that need is counted and listed once, under the item.
+- **The owner's row status** is what `needsOperator` says of its items as stored: an item that follows a builder is not read there, so an idle owner whose only need is a followed turn is Idle in the row and in `hydra list`, while its headline and the top 🫵 On you count that turn.
+- `hydra list --json` gives such an item the builder's effective turn in the listed overview, so the list agrees with the board.
 
 ## How a session states it
 
@@ -138,19 +149,19 @@ A knob is added when a real board needs it and not before. `group_by`, if it eve
 
 ## Roll-up
 
-Builders roll up onto the items they work. A builder is a child session; the board shows it on the item it works, not as a row of its own.
+Builders roll up onto the items they work. A builder is a session under the one that names it (a descendant, by authority); the board shows it on the item it works, not as a row of its own.
 
 - **Named builders.** A child named as some item's `builder` draws no row. It shows only as that item's chip: its emoji and name, a link to its thread. Its own item (the one the default writes from its `in_flight`) is the chip, not a second line.
 - **Unnamed children.** Live children that no item names fold into one line on their parent's row: `+2 other builders: 🦀 crab · 🐙 octo`, each name a link.
-- **A rolled-up child's trouble still counts.** What it holds for the operator goes to On you under its name and into the counts. Its status, when it is trouble (below), is drawn on its chip or on the fold line; a child that Needs you also counts as one item held by "you" in the headline. A parent with no headline (it stated no overview) draws the same chip and fold line, and the child's asks still reach On you.
+- **A rolled-up child's trouble still counts.** What it holds for the operator goes to On you under its name and into the counts. Its status, when it is trouble (below), is drawn on its chip or on the fold line; the item that follows it is held by "you" while the child's turn is (an item follows its builder's turn, below), and that is the one count; a child that no item names reaches On you and its chip, and is not counted in the headline. A parent with no headline (it stated no overview) draws the same chip and fold line, and the child's asks still reach On you.
 - **In a list of sessions** a row draws its headline, its On you items and its items that have a builder, so each builder is seen on the item it works.
 - A `builder` that names no live session is drawn as text. Nested builders roll up the same way: a session goes to the nearest ancestor that keeps a row, however deep.
 - **A child that sends an overview itself keeps its row**: its items are its own board, and its own children roll up into it. A child idle over a day that no item names stays in the idle line.
 - **A parent that states no overview folds its children too**: any session with progress has an overview (stated or derived), so the sessions under it fold into it; only one that states an overview itself keeps its row.
 - **Trouble is never cut.** An item whose chip carries a child's trouble or its lines is never cut by "+N more". When the row is still too long, the rungs run in this order, and the board is never left blank: (1) unpinned items go, their chips moving to the fold line; (2) the pinned items' words are cut at a word, to 120, 80, 50, 30, then 15 characters; (3) the pinned items' links go, and with them the link of their move (`move_url`); (4) only the fold line is drawn, with every child, its trouble and its ❗, each `↳` line cut at a word, and at the last the lines themselves go while the ❗ stays. Rung 4 draws the items no more: the row says "+N more" and the children are the fold line's. A need is still on the board's top On you wherever the board has one.
 - **A chip the cut took.** A chip cut with its item, or one naming a session that keeps its own row, goes to the fold line; this holds for a session that is not a descendant too.
-- **The fold line** lists children in trouble first, then the rest, most recently active first. A child that Needs you with no open line still counts as one item held by "you" in the headline and its chip reads `(Needs you) ❗`.
-- **The On you group** is left out of a stated overview that has no item held by you when a child is asking: the headline counts the child, and its chip says so where it sits.
+- **The fold line** lists children in trouble first, then the rest, most recently active first. A child that Needs you with no open line has its chip read `(Needs you) ❗`; it is in the headline only through the item that names it.
+- **The On you group** is left out of a stated overview that has no item held by you when a child is asking: the child's chip says so where it sits, and the headline reads `0 on you` until an item is held by you.
 - **Other PRs.** When items hold some of the session's watched PRs, the rest stay in one line labelled `Other PRs:`.
 
 ## What is never hidden
@@ -235,7 +246,7 @@ _+1 older_
 | A finished builder | A plain-text chip with no link, and not counted in `+N other builders`. |
 | A board of one session | The same roll-up applies. |
 | A compact row | Links and CI marks are drawn inline, as on full rows. |
-| Two items name the same builder | The chip is drawn on both. |
+| Two items name the same builder | The chip is drawn on both. If both follow it, the first takes its turn and the other waits on the builder. |
 | `items: []` | Still the session's statement: no own item is derived, and the headline reads `0 on you`, as today. |
 | Order among unnamed children in `+N other builders` | In trouble first, then most recently active first. |
 | A `name` over 28 characters | The overview is refused and the reply is told why; never cut. |

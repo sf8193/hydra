@@ -1,0 +1,183 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { registry } from '../../sessions/registry.js'
+import type { SessionInfo } from '../../sessions/registry.js'
+import { __test as dashboardTest } from '../../app/dashboard.js'
+import { _resetReplyGuardForTesting, notePendingReply } from '../../app/reply-guard.js'
+import { _clearAsks, noteSend } from '../../sessions/asks.js'
+import { lendersOf, overviewOf } from '../../app/turn.js'
+import { occupied } from '../../sessions/occupancy.js'
+import { occupancy } from '../../sessions/session-reachability.js'
+import type { HomeStatus } from '../../shared/home-board.js'
+
+process.stderr.write = (() => true) as any
+const now = Date.now()
+const mk = (id: string, name: string, over: Partial<SessionInfo> = {}): SessionInfo => {
+  const info = {
+    sessionId: id, tmuxName: name, topic: 't', threadId: `${id}-thread`, createdAt: now - 60_000, lastActive: now - 1000,
+    threadUrl: `https://chat.test/${id}`, listening: false, engine: 'claude', adapter: { stop: async () => {}, isAlive: (i: any) => !i.deadAt, isConnected: () => false, usage: () => null }, sessionType: 'thread_owner', ...over,
+  } as SessionInfo
+  registry.set(id, info)
+  return info
+}
+const progress = (over: Record<string, unknown> = {}) => ({ inFlight: 'building', next: 'open the PR', needsYou: [] as string[], at: now - 5000, ...over }) as NonNullable<SessionInfo['progress']>
+afterEach(() => { for (const s of [...registry.values()]) if (s.sessionId.startsWith('bt-')) registry.delete(s.sessionId); _resetReplyGuardForTesting(); _clearAsks() })
+
+const boardOf = async (ss: SessionInfo[], status: (s: SessionInfo) => HomeStatus) => {
+  const { rows } = await dashboardTest!.rowsOf(ss, 50, async s => ({ status: status(s), actionable: false, oauthUrl: null }))
+  return dashboardTest!.buildBoard(rows, 0, [], { at: now, fits: () => true })
+}
+const item = (key: string, builder: string | undefined, holder: any, move = 'm') => ({ key, move, ...(holder ? { holder } : {}), ...(builder ? { builder } : {}), seen: now - 1000 })
+const follow = (key: string, builder: string, move = 'm') => item(key, builder, undefined, move)
+
+const flat = (board: any) => (board.sessions[0].progress.overview.groups as any[]).flatMap(g => g.items.map((i: any) => ({ ...i, group: g.kind })))
+const ownerOf = (items: unknown[], over: Record<string, unknown> = {}) => mk('bt-o', 'owner', { progress: progress({ overview: { at: now, items } as never, ...over }) })
+const ownBoard = async (ss: SessionInfo[], status: (s: SessionInfo) => HomeStatus) => {
+  const { rows } = await dashboardTest!.rowsOf(ss, 50, async s => ({ status: status(s), actionable: false, oauthUrl: null }))
+  return dashboardTest!.buildBoard(rows, 0, [], { at: now, scope: { own: 'bt-o' }, fits: () => true })
+}
+const headline = (b: any, name = 'owner') => b.sessions.find((s: any) => s.name === name).progress.overview.headline as string
+
+describe('an item that sends a holder is exactly as sent', () => {
+  test('an owner\'s "you" is its need while its builder is on a turn of its own, or at a login: the header, the top On you and the item all say it', async () => {
+    const owner = ownerOf([{ ...item('INC-1', 'inv1', 'you', 'approve the refund'), name: 'INC-1' }])
+    const inv1 = mk('bt-inv1', 'inv1', { parentId: 'bt-o', progress: progress({ holder: 'me', next: 'write the RCA' }) })
+    for (const status of ['working', 'login_required'] as const) {
+      const st = (s: SessionInfo): HomeStatus => s === inv1 ? status : 'working'
+      const board = await boardOf([owner, inv1], st)
+      expect(flat(await ownBoard([owner, inv1], st))[0]).toMatchObject({ group: 'you', holder: 'you', move: 'approve the refund' })
+      expect(board.onYou!.needs.map(n => n.key ?? n.session?.name)).toEqual(status === 'working' ? ['INC-1'] : ['INC-1', 'inv1'])
+      expect(headline(board)).toMatch(/^1 on you/)
+    }
+  })
+
+  test('a builder\'s own needs are listed as the builder\'s, as they are on main: its status, and its needs_you lines beside an item that follows it', async () => {
+    const owner = ownerOf([follow('INC-6', 'inv6')])
+    const inv6 = mk('bt-inv6', 'inv6', { parentId: 'bt-o', progress: progress({ holder: 'you', next: 'choose A or B', needsYou: ['choose A or B for INC-6'] }) })
+    const board = await boardOf([owner, inv6], () => 'working')
+    expect(board.onYou!.needs.map(n => [n.key ?? null, n.session?.name ?? null, n.text])).toEqual([['INC-6', 'owner', 'choose A or B'], [null, 'inv6', 'choose A or B for INC-6']])
+    // On its own board too: the line is the builder's, drawn under its chip beside the item.
+    expect(flat(await ownBoard([owner, inv6], () => 'working'))[0]).toMatchObject({ move: 'choose A or B', chip: { lines: ['choose A or B for INC-6'] } })
+  })
+})
+
+describe('an item that sends no holder follows its builder\'s effective turn', () => {
+  test('its declared turn: holder, next as the move, and next_url, with the owner\'s own words on the item left as written', async () => {
+    const owner = ownerOf([{ ...follow('T-1', 'b1', 'wait for b1'), name: 'the thing', url: 'https://t.test/1', links: ['https://github.com/x/y/pull/9'], moveUrl: 'https://owner.test/own' }])
+    mk('bt-b1', 'b1', { parentId: 'bt-o', progress: progress({ holder: { external: 'legal' }, next: 'legal reviews', nextUrl: 'https://l.test/r' }) })
+    const [i] = flat(await ownBoard([owner, registry.get('bt-b1')!], () => 'working'))
+    expect(i).toMatchObject({ key: 'T-1', name: 'the thing', url: 'https://t.test/1', group: 'others', holder: { external: 'legal' }, move: 'legal reviews', moveUrl: 'https://l.test/r' })
+    expect(i.links).toEqual([expect.objectContaining({ url: 'https://github.com/x/y/pull/9' })])
+  })
+
+  test('its status: a turn of you is the item once: the header counts it, the top On you lists it once, and the builder\'s same need is not listed again', async () => {
+    const owner = ownerOf([follow('T-1', 'b1')])
+    const b1 = mk('bt-b1', 'b1', { parentId: 'bt-o', progress: progress({ holder: 'me' }) })
+    const st = (s: SessionInfo): HomeStatus => s === b1 ? 'plan_mode' : 'working'
+    const board = await boardOf([owner, b1], st)
+    expect(flat(await ownBoard([owner, b1], st))[0]).toMatchObject({ group: 'you', holder: 'you', move: 'Approve plan', moveUrl: 'https://chat.test/bt-b1' })
+    expect(headline(board)).toMatch(/^1 on you/)
+    expect(board.onYou!.needs.map(n => [n.key, n.text])).toEqual([['T-1', 'Approve plan']])
+  })
+
+  test('the reply and ask rules carry through: an operator reply owed is on the builder (me), an ask open is on the asked session (the owner itself: me)', async () => {
+    const owner = ownerOf([follow('T-1', 'b1'), follow('T-2', 'b2')])
+    const b1 = mk('bt-b1', 'b1', { parentId: 'bt-o', progress: progress({ holder: { external: 'legal' } }) })
+    const b2 = mk('bt-b2', 'b2', { parentId: 'bt-o', progress: progress({ holder: { external: 'legal' }, at: now - 9000 }) })
+    notePendingReply('bt-b1', { chat_id: 'bt-b1-thread', message_id: 'm', user: 'op', user_id: 'u', ts: '2026-01-01T00:00:00Z', operator: 'true' })
+    noteSend('bt-b2', 'bt-o', 'question', now)
+    const items = flat(await ownBoard([owner, b1, b2], () => 'working'))
+    expect(items.find(i => i.key === 'T-1')).toMatchObject({ group: 'me', holder: 'me', move: 'answer the operator' })
+    expect(items.find(i => i.key === 'T-2')).toMatchObject({ group: 'me', holder: 'me', move: 'answer to my question' })   // asked of the owner itself: its own move
+  })
+
+  test('with no turn to follow it waits on the builder, with the builder\'s last known next step or "no turn yet": it has none, ended, is not under the owner', async () => {
+    const owner = ownerOf([follow('T-1', 'b1'), follow('T-2', 'b2'), follow('T-3', 'ghost'), follow('T-4', 'stray')])
+    const b1 = mk('bt-b1', 'b1', { parentId: 'bt-o', progress: progress({ next: 'read the logs' }) })
+    const b2 = mk('bt-b2', 'b2', { parentId: 'bt-o', progress: progress({ holder: 'you', next: 'x' }), deadAt: now })
+    expect(occupied(occupancy(b2))).toBe(false)
+    const root = mk('bt-x', 'other-root', {})
+    const stray = mk('bt-stray', 'stray', { parentId: 'bt-x', progress: progress({ holder: 'you', next: 'elsewhere' }) })
+    const items = flat(await ownBoard([owner, b1, root, stray], () => 'working'))
+    expect(items.map(i => [i.key, i.holder, i.move])).toEqual([
+      ['T-1', { external: 'b1' }, 'read the logs'], ['T-2', { external: 'b2' }, 'no turn yet'], ['T-3', { external: 'ghost' }, 'no turn yet'], ['T-4', { external: 'stray' }, 'no turn yet'],
+    ].map(([k, h, m]) => [k, h, m]) as never)
+  })
+
+  test('a builder with a turn and an empty next step leaves the item\'s own move', async () => {
+    const owner = ownerOf([follow('T-1', 'b1', 'wait for b1')])
+    mk('bt-b1', 'b1', { parentId: 'bt-o', progress: progress({ holder: { external: 'legal' }, next: '', inFlight: 'reviewing' }) })
+    expect(flat(await ownBoard([owner, registry.get('bt-b1')!], () => 'working'))[0]).toMatchObject({ holder: { external: 'legal' }, move: 'wait for b1' })
+  })
+
+  test('its wait is that of the turn, from when hydra first saw it, never the builder\'s last progress: re-sending the same turn does not start it again', async () => {
+    const owner = ownerOf([{ ...follow('INC-2', 'inv2'), seen: now - 3 * 86_400_000 }])
+    // Sent a second ago, the same turn first seen a minute ago: listed, with the minute.
+    mk('bt-inv2', 'inv2', { parentId: 'bt-o', progress: progress({ holder: 'you', next: 'pick A or B', at: now - 1000, turnSeen: now - 60_000 } as never) })
+    const board = await boardOf([owner, registry.get('bt-inv2')!], () => 'working')
+    expect(board.onYou!.older).toBe(0)
+    expect(board.onYou!.needs.map(n => [n.key, n.text, n.since])).toEqual([['INC-2', 'pick A or B', now - 60_000]])
+    // The turn first seen three days ago is an old need, whenever it was sent.
+    registry.get('bt-inv2')!.progress!.turnSeen = now - 3 * 86_400_000
+    const old = await boardOf([owner, registry.get('bt-inv2')!], () => 'working')
+    expect(old.onYou!.older).toBe(1)
+  })
+
+  test('two items following one builder count its turn once: the first takes it, the other says it is with the first', async () => {
+    const owner = ownerOf([follow('T-1', 'b1', 'first'), follow('T-2', 'b1', 'second')])
+    const b1 = mk('bt-b1', 'b1', { parentId: 'bt-o', progress: progress({ holder: 'me', next: 'rebuild' }) })
+    const st = (s: SessionInfo): HomeStatus => s === b1 ? 'login_required' : 'working'
+    const board = await boardOf([owner, b1], st)
+    expect(headline(board)).toMatch(/^1 on you/)
+    expect(board.onYou!.needs.map(n => [n.key, n.text])).toEqual([['T-1', 'Send /login']])
+    expect(flat(await ownBoard([owner, b1], st)).find(i => i.key === 'T-2')).toMatchObject({ holder: { external: 'b1' }, move: 'with T-1' })
+  })
+
+  test('a builder with its own row (it states its own overview) is followed too: its status is listed once', async () => {
+    const owner = ownerOf([follow('T-1', 'b1')])
+    const b1 = mk('bt-b1', 'b1', { parentId: 'bt-o', progress: progress({ holder: 'me', overview: { at: now, items: [item('S-1', 'none', 'me', 'inner')] } as never }) })
+    const board = await boardOf([owner, b1], s => s === b1 ? 'login_required' : 'working')
+    expect(board.onYou!.needs.filter(n => n.text === 'Send /login')).toHaveLength(1)
+    expect(headline(board, 'b1')).toMatch(/^0 on you/)
+  })
+
+  test('what an item says of a builder\'s turn is not said again under its chip or in the line of the other builders', async () => {
+    const owner = ownerOf([follow('INC-1', 'crab'), follow('INC-3', 'owl')])
+    const crab = mk('bt-crab', 'crab', { parentId: 'bt-o', progress: progress({ holder: 'you', next: 'approve the ledger correction' }) })
+    const owl = mk('bt-owl', 'owl', { parentId: 'bt-o', progress: progress({ holder: 'me' }) })
+    const st = (s: SessionInfo): HomeStatus => s === owl ? 'login_required' : 'working'
+    expect(flat(await ownBoard([owner, crab, owl], st)).map(i => [i.key, i.chip?.lines ?? null])).toEqual([['INC-1', null], ['INC-3', null]])
+    expect((await boardOf([owner, crab, owl], st)).sessions[0]!.progress!.overview!.others).toBeUndefined()
+  })
+})
+
+describe('one ask is one entry, and the owner\'s own move is its own', () => {
+  test('a builder\'s next of "you" that is also its needs_you line, case apart, is the item\'s: counted once, listed once, and not again under the chip', async () => {
+    for (const line of ['approve the refund', 'Approve the refund']) {
+      const owner = ownerOf([follow('INC-21', 'inv21')])
+      const inv21 = mk('bt-inv21', 'inv21', { parentId: 'bt-o', progress: progress({ holder: 'you', next: 'approve the refund', needsYou: [line] }) })
+      const board = await boardOf([owner, inv21], () => 'working')
+      expect(board.onYou!.needs.map(n => [n.key ?? null, n.text])).toEqual([['INC-21', 'approve the refund']])
+      expect(headline(board)).toMatch(/^1 on you/)
+      expect(flat(await ownBoard([owner, inv21], () => 'working'))[0].chip.lines).toBeUndefined()
+    }
+  })
+
+  test('a builder waiting on its owner, by a declared holder or by an ask, is the owner\'s own move: me, not others', async () => {
+    const owner = ownerOf([follow('INC-50', 'inv50'), follow('INC-51', 'inv51')])
+    mk('bt-inv50', 'inv50', { parentId: 'bt-o', progress: progress({ holder: { external: 'owner' }, next: 'review my RCA draft' }) })
+    mk('bt-inv51', 'inv51', { parentId: 'bt-o', progress: progress({ holder: 'me' }) })
+    noteSend('bt-inv51', 'bt-o', 'question', now)
+    const b = await ownBoard([owner, registry.get('bt-inv50')!, registry.get('bt-inv51')!], () => 'working')
+    expect(flat(b).map(i => [i.key, i.group, i.holder, i.move])).toEqual([['INC-50', 'me', 'me', 'review my RCA draft'], ['INC-51', 'me', 'me', 'answer to my question']])
+    expect(headline(b)).toMatch(/^0 on you · 2 on me/)
+  })
+})
+
+describe('hydra list --json says what the board says', () => {
+  test('an item that follows its builder has the builder\'s effective turn in the listed overview', () => {
+    const owner = ownerOf([follow('T-1', 'b1', 'wait'), item('T-2', 'b1', 'me', 'mine')])
+    const b1 = mk('bt-b1', 'b1', { parentId: 'bt-o', progress: progress({ holder: { external: 'legal' }, next: 'legal reviews', nextUrl: 'https://l.test/r' }) })
+    const lenders = lendersOf([owner, b1], ['working', 'working'])
+    expect(overviewOf(owner, lenders).overview!.items.map(i => [i.key, i.holder, i.move, i.moveUrl])).toEqual([['T-1', { external: 'legal' }, 'legal reviews', 'https://l.test/r'], ['T-2', 'me', 'mine', undefined]])
+  })
+})

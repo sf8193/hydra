@@ -1,10 +1,10 @@
 // A session's turn as hydra sees it: its own word (progress.holder), unless a fact hydra holds says otherwise (effectiveTurn, infra/home-status.ts).
 // This gathers the facts that live in the app and the registry; the board, list_sessions and `hydra list --json` each read the answer from here.
 import { asksOf } from '../sessions/asks.js'
-import { registry, type SessionInfo } from '../sessions/registry.js'
+import { authorityId, registry, type SessionInfo } from '../sessions/registry.js'
 import { sessionUrl } from '../sessions/anchor-state.js'
-import { effectiveTurn, homeStatusMove, standingProgress, type EffectiveTurn } from '../infra/home-status.js'
-import type { HomeStatus, ProgressOverview } from '../shared/home-board.js'
+import { effectiveTurn, homeStatusMove, standingProgress, turnSeenOf, type EffectiveTurn } from '../infra/home-status.js'
+import { itemsFollowing, turnsUnder, type HomeStatus, type OverviewItem, type TurnLender } from '../shared/home-board.js'
 import { occupied } from '../sessions/occupancy.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { owesReply } from './reply-guard.js'
@@ -30,7 +30,7 @@ export function effectiveTurnOf(info: SessionInfo, status?: HomeStatus, now: num
   const p = standingProgress(info)
   const since = status ? statusSince(info.sessionId, status, now) : undefined
   return effectiveTurn({
-    declared: p ? { holder: p.holder, next: p.next, nextUrl: p.nextUrl, at: p.at } : {},
+    declared: p ? { holder: p.holder, next: p.next, nextUrl: p.nextUrl, at: p.at, since: turnSeenOf(p) } : {},
     threadUrl: sessionUrl(info),
     ...(status ? { status } : {}),
     ...(since !== undefined ? { statusSince: since } : {}),
@@ -39,10 +39,23 @@ export function effectiveTurnOf(info: SessionInfo, status?: HomeStatus, now: num
   })
 }
 
-/** What a session says it carries, as `hydra list --json` reads it: its last overview as stored (lead, items, and `at`, when it was sent). Absent for a session that has sent none. */
-export const overviewOf = (info: SessionInfo): { overview?: ProgressOverview } => {
+/** A session as a lender of its turn (turnsUnder): its effective turn `t`, when it has one, and its own last next step. The one place the turn becomes a lender, for the board's rows and the list's sessions. */
+export const lenderOf = (info: SessionInfo, t: EffectiveTurn): TurnLender => ({
+  sessionId: info.sessionId,
+  name: info.tmuxName,
+  ...(authorityId(info) ? { parentId: authorityId(info)! } : {}),
+  ...(t.holder ? { turn: { holder: t.holder, ...(t.next !== undefined ? { next: t.next } : {}), ...(t.nextUrl ? { nextUrl: t.nextUrl } : {}), ...(t.since !== undefined ? { since: t.since } : {}) } } : {}),
+  ...(standingProgress(info)?.next ? { lastNext: standingProgress(info)!.next } : {}),
+})
+
+/** The sessions as lenders of their turns, each read as a board reads it (its effective turn at its `status`). */
+export const lendersOf = (ss: readonly SessionInfo[], statuses: readonly (HomeStatus | undefined)[], now: number = Date.now()): TurnLender[] =>
+  ss.map((s, i) => lenderOf(s, effectiveTurnOf(s, statuses[i], now)))
+
+/** What a session says it carries, as `hydra list --json` reads it: its last overview, `at` when it was sent, with each item as the board draws it: one that follows its builder (it sent no holder) has that session's effective turn. Absent for a session that has sent none. */
+export const overviewOf = (info: SessionInfo, lenders: readonly TurnLender[]): { overview?: { lead?: string; items: OverviewItem[]; at: number } } => {
   const overview = info.progress?.overview
-  return overview ? { overview } : {}
+  return overview ? { overview: { ...overview, items: itemsFollowing(overview.items, { sessionId: info.sessionId, name: info.tmuxName, turns: turnsUnder(info.sessionId, lenders) }).map(f => f.item) } } : {}
 }
 
 /** A session's turn as a script reads it (list_sessions, `hydra list --json`): whose it is (absent: it has not said), the next step and where it is done. Absent entirely for a session with no progress and no fact. */
