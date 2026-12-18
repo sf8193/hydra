@@ -101,7 +101,7 @@ export type SlackAppLike = {
   start(): Promise<void>
   stop(): Promise<void>
   emitter(): SocketEmitter | null
-  authTest(): Promise<{ botId?: string; userId?: string; url?: string; scopes?: string[] }>
+  authTest(): Promise<{ botId?: string; userId?: string; handle?: string; url?: string; scopes?: string[] }>
   /** Every channel the bot can see, by id and name (conversations.list). Needs channels:read or groups:read. */
   channels(): Promise<{ id: string; name: string }[]>
   /** A channel was renamed (channel_rename, or group_rename for a private one). */
@@ -319,7 +319,7 @@ export class SlackListener {
   private lastLiveAt = 0
   /** Passes since the last live event that found messages the socket never delivered while it held: the evidence that Slack switched this app's events off. */
   private silentPasses = 0
-  private identity: { botUserId: string; botId?: string; workspaceUrl?: string } | null = null
+  private identity: { botUserId: string; botId?: string; botHandle?: string; workspaceUrl?: string } | null = null
   private readonly directory = new Directory()
   private directoryRead = false
   private namesWarned = false
@@ -608,9 +608,9 @@ export class SlackListener {
       if (was) { this.noteGap(); void this.runCatchUp(true, this.takeResumePass() ? 'resumed' : 'reconnected') }
     })
     // Who the bot is and what the channels are called, before the socket opens: routing needs both for the first event.
-    const auth = await app.authTest().catch(err => { this.d.log(`daemon: slack connector: auth.test failed: ${err}\n`); return {} as { botId?: string; userId?: string; url?: string; scopes?: string[] } })
+    const auth = await app.authTest().catch(err => { this.d.log(`daemon: slack connector: auth.test failed: ${err}\n`); return {} as { botId?: string; userId?: string; handle?: string; url?: string; scopes?: string[] } })
     await stale(app)
-    if (auth.userId) this.identity = { botUserId: auth.userId, ...(auth.botId && { botId: auth.botId }), ...(auth.url && { workspaceUrl: auth.url.replace(/\/+$/, '') }) }
+    if (auth.userId) this.identity = { botUserId: auth.userId, ...(auth.botId && { botId: auth.botId }), ...(auth.handle && { botHandle: auth.handle }), ...(auth.url && { workspaceUrl: auth.url.replace(/\/+$/, '') }) }
     // Without its own id, a tag can't be told from chatter: no connection is better than one that hears wrong.
     if (!this.identity) throw new Error('auth.test gave no bot user id, so tags cannot be recognized')
     if (auth.botId) this.w.setBotId(auth.botId)

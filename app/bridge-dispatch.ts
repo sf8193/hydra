@@ -242,10 +242,10 @@ export function ownPlaceRefusal(callerSessionId: string, name: string, args: Rec
   return why && `${refusal} (${why})`
 }
 
-/** `fetch_messages`' answer: one line per message, oldest first. */
+/** `fetch_messages`' answer: one line per message, oldest first; each line break one ⏎, so a blank line (a paragraph to keep) reads `⏎  ⏎`. */
 function fetchedText(msgs: { at: Date; who: string; text: string; id: string; files: number }[]): string {
   if (msgs.length === 0) return '(no messages)'
-  return msgs.map(m => `[${m.at.toISOString()}] ${m.who}: ${m.text.replace(/[\r\n]+/g, ' ⏎ ')}  (id: ${m.id}${m.files > 0 ? ` +${m.files}att` : ''})`).join('\n')
+  return msgs.map(m => `[${m.at.toISOString()}] ${m.who}: ${m.text.replace(/\r?\n|\r/g, ' ⏎ ')}  (id: ${m.id}${m.files > 0 ? ` +${m.files}att` : ''})`).join('\n')
 }
 
 export async function executeTool(name: string, args: Record<string, unknown>, callerSessionId?: string): Promise<ToolResult> {

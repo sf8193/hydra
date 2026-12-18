@@ -48,6 +48,9 @@ describe('parseAuth', () => {
   test('reads the bot, the user and the workspace url', () => {
     expect(parseAuth({ bot_id: 'B1', user_id: 'U1', url: 'https://t.slack.com/' })).toEqual({ botId: 'B1', userId: 'U1', url: 'https://t.slack.com/' })
   })
+  test('keeps the bot\'s handle (`user`), what `/invite @…` takes', () => {
+    expect(parseAuth({ user_id: 'U1', user: 'hydra_bot' })).toEqual({ userId: 'U1', handle: 'hydra_bot' })
+  })
   test('a field Slack left out is absent, not undefined', () => {
     expect(parseAuth({})).toEqual({})
     expect(Object.keys(parseAuth({ user_id: 'U1' }))).toEqual(['userId'])

@@ -66,6 +66,8 @@ export type ConversationConfig = {
   botUserId: string
   /** Its bot id (`B…`), for message events that carry no `user`. From auth.test. */
   botId?: string
+  /** Its bot's Slack handle, what `/invite @…` takes (a display name may have spaces). From auth.test. */
+  botHandle?: string
   /** `https://<workspace>.slack.com`, for permalinks in deliveries. From auth.test. */
   workspaceUrl?: string
   directory: SlackDirectory

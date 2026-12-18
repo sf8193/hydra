@@ -1,7 +1,7 @@
 // Where a Slack channel sits in hydra.toml: its places, whether a place is named or a DM is heard, who listens there, and which apps a text tags. Pure reads of the config and directory; nothing is stored.
-import { DEFAULT_SLACK_APP, isChannelName, optionsAt, optionsOf, placeCovers, placeKey, placeOf, type Address, type HydraConfig, type Place, type PlaceOptions, type SlackApp } from '../../config/types.js'
-import { appKey } from './app.js'
-import { appOfEntry } from '../../shared/slack-conversation.js'
+import { DEFAULT_SLACK_APP, coversAny, placesAnsweredBy, isChannelName, optionsAt, optionsOf, placeCovers, placeKey, placeOf, type Address, type HydraConfig, type Place, type PlaceOptions, type SlackApp } from '../../config/types.js'
+import { appKey, appName } from './app.js'
+import { appOfEntry, archiveUrl, conversationId } from '../../shared/slack-conversation.js'
 import { reachableBy, route } from '../../routing/route.js'
 import type { ConversationConfig, DmOtherParty } from './conversation-types.js'
 
@@ -94,18 +94,72 @@ export function placeOptions(cfg: Pick<ConversationConfig, 'hydra' | 'directory'
 export const NOT_A_MEMBER = /not_in_channel|channel_not_found/
 
 /**
- * Why a thread can't be heard, and what to do: one sentence, so the bind's refusal and the later alert say the same.
- * Only the operator can act on it; a session can only pass it on.
+ * A channel as the operator finds it in Slack: `#name` when the directory knows it, else its link, else its id. For a message that asks
+ * the operator to act there; `placeName` is how hydra.toml writes it.
  */
-export function cantRead(apps: Readonly<Record<string, SlackApp>>, appId: string, place: string, why: string, botUserId?: string, then: 'bind' | 'tag' = 'bind'): string {
-  const app = Object.hasOwn(apps, appId) ? apps[appId] : undefined
+export function channelInSlack(cfg: Pick<ConversationConfig, 'directory' | 'workspaceUrl'> | null | undefined, channel: string): string {
+  const name = cfg?.directory.nameOf(channel)
+  return name ? `#${name}` : cfg?.workspaceUrl ? archiveUrl(cfg.workspaceUrl, channel) : `slack:${channel}`
+}
+
+/**
+ * What to type to let an app's bot into a channel: Slack's `/invite` with the bot's handle (`handle`, from auth.test). Before it is known,
+ * the app's name, which is its bot's name in Slack; a name with a space is read only to the space when typed through, so it is picked from the list.
+ */
+export function inviteStep(apps: Readonly<Record<string, Pick<SlackApp, 'displayName'>>>, appId: string, handle: string | undefined, where = 'there'): string {
+  const name = appName(apps, appId)
+  if (handle || !/\s/.test(name)) return `type \`/invite @${handle ?? name}\` ${where}`
+  return `type \`/invite @${name}\` ${where}, picking ${name} from Slack's list as they type`
+}
+
+/** The apps that read as the operator (an `operator_token_env`), but `except`, in hydra.toml's order: where a thread one app's bot isn't in can still be read. */
+export const operatorReaders = (apps: Readonly<Record<string, Pick<SlackApp, 'operatorTokenEnv'>>>, except?: string): string[] =>
+  Object.entries(apps).filter(([id, a]) => id !== except && !!a.operatorTokenEnv).map(([id]) => id)
+
+/** How a read tells it tried the operator's token too, and that failed as well (catch-up's `readReplies`): Slack's answer to the bot, this, then to the operator. */
+export const AS_OPERATOR = '; as the operator: '
+
+/**
+ * Why a thread can't be heard, and what to do: one sentence, so the bind's refusal and the later alert say the same. The operator acts on it;
+ * a session only passes it on, so it names the app and the channel as the operator sees them (`channelInSlack`, as `where`) and one true step:
+ *  - for a specialist (`thread` absent, or `then` `tag`), the invite alone: it answers as its bot, and a tag where its bot isn't never reaches hydra;
+ *  - joining, when the operator's token was tried and can't read it either (`AS_OPERATOR` in `why`);
+ *  - binding through an app that reads as the operator (`readers`), when this one doesn't;
+ *  - else the invite, or an operator token.
+ */
+export function cantRead(apps: Readonly<Record<string, SlackApp>>, appId: string, where: string, why: string, o: { handle?: string; then?: 'bind' | 'tag'; thread?: { channel: string; threadTs: string }; readers?: readonly string[] } = {}): string {
   if (!NOT_A_MEMBER.test(why)) return `it can't be read (${why})`
-  const bot = botUserId ? `the bot (<@${botUserId}>)` : 'the bot'
+  const name = appName(apps, appId)
   // A session binds again; a specialist's conversation opens again on a tag.
-  const after = then === 'bind' ? 'then bind again' : 'then a tag in the thread opens it again'
-  return app?.operatorTokenEnv
-    ? `neither ${bot} nor the operator is in ${place} (${why}). Ask the operator to invite the bot or join ${place}, ${after}`
-    : `${bot} isn't in ${place} (${why}). Ask the operator to invite it, or to set the ${appKey(apps, appId, 'operator_token_env')}, ${after}`
+  const after = o.then === 'tag' ? 'then a tag in the thread opens it again' : 'then bind again'
+  const invite = `Ask the operator to ${inviteStep(apps, appId, o.handle)}`
+  if (!o.thread || o.then === 'tag') return `${name} isn't in ${where}. ${invite}; ${after}`
+  if (why.includes(AS_OPERATOR)) return `neither ${name} nor the operator is in ${where}. Ask the operator to join it (that alone lets hydra read it, as the operator); ${after}`
+  const reader = o.readers?.find(r => r !== appId)
+  if (reader) return `${name} isn't in ${where}, but ${appName(apps, reader)} reads as the operator: bind ${conversationId({ ...o.thread, app: reader })} instead`
+  // A token named but never tried (its variable is empty) is not one: the step is to fill it, not to set it.
+  const token = apps[appId]?.operatorTokenEnv ? `put the operator's token in the variable the ${appKey(apps, appId, 'operator_token_env')} names` : `set the ${appKey(apps, appId, 'operator_token_env')}`
+  return `${name} isn't in ${where}. ${invite}, or to ${token} so it is read as the operator; ${after}`
+}
+
+/**
+ * Why `fetch_messages` can't read a thread the app's bot isn't in and hydra doesn't hold, and what to do: the operator's token reads only a
+ * conversation hydra holds (catch-up's reach), so where an app reads as the operator, binding the thread through it comes first.
+ */
+export function cantFetch(apps: Readonly<Record<string, SlackApp>>, appId: string, where: string, thread: { channel: string; threadTs: string }, handle?: string): string {
+  const name = appName(apps, appId)
+  const reader = apps[appId]?.operatorTokenEnv ? appId : operatorReaders(apps, appId)[0]
+  if (!reader) return `${name} isn't in ${where}. Ask the operator to ${inviteStep(apps, appId, handle)}`
+  const id = conversationId({ ...thread, app: reader })
+  return `${name} isn't in ${where}, and the operator's token reads only a conversation hydra holds. Bind it first (bind_conversation(conversation="${id}"))${reader === appId ? '' : `, through ${appName(apps, reader)}, which reads as the operator`}, then read ${id}: its new messages are delivered to this session until it is idle a week`
+}
+
+/** Whether `to` answers every message in this channel (`placesAnsweredBy`): a rule there with a `person` doesn't count, it takes chosen people's messages, not the place. */
+export function answersIn(v: Pick<ConversationConfig, 'hydra' | 'directory'>, to: string, channel: string): boolean {
+  const s = v.hydra.specialists[to]
+  const name = v.directory.nameOf(channel)
+  const at = [placeOf('slack', 'channel', channel), ...(name ? [placeOf('slack', 'channel', `#${name}`)] : [])]
+  return !!s && placesAnsweredBy(v.hydra, to).some(p => coversAny(p, at))
 }
 
 /** How a refused operator token is said, so catch-up can tell it from a thread that is gone. */

@@ -238,11 +238,11 @@ describe("main's answer, and the bind's notice: in the thread where the bot is a
   test('where it is not, the answer goes to the operator\'s DM with the app, with a link to the thread, and the result says so; the bot never joins', async () => {
     slack(new Set())
     const out = await replyInConversation('main', CONV, 'on it')
-    expect(out).toContain(`not posted to ${CONV}: the bot isn't in that channel`)
+    expect(out).toContain(`not posted to ${CONV}: hydra isn't in that channel; to let it post there, type \`/invite @hydra\` in it`)
     expect(out).toContain("to the operator's DM with")
     expect(posts).toHaveLength(1)
     expect(posts[0]).toStartWith('UOP|-|From main, not posted in https://x.slack.com/archives/C0ELSE/p1000000001: ')
-    expect(posts[0]).toContain('invite it to the channel to post there')
+    expect(posts[0]).toContain("hydra isn't in that channel; to let it post there, type `/invite @hydra` in it")
     expect(posts[0]).toEndWith('on it')
   })
 
@@ -262,7 +262,7 @@ describe("main's answer, and the bind's notice: in the thread where the bot is a
     try {
       getConversationTable().bind('C0VAULT', '1000.000001', 'vault', 'cli')
       slack(new Set())
-      await expect(replyInConversation('sw-vault', 'slack:C0VAULT:1000.000001', 'secret')).rejects.toThrow("the bot isn't in that channel")
+      await expect(replyInConversation('sw-vault', 'slack:C0VAULT:1000.000001', 'secret')).rejects.toThrow("hydra isn't in that channel")
       expect(posts).toEqual([])
     } finally { registry.delete('sw-vault') }
     // A DM, or a group DM, between people is not a channel the bot can be invited to: Slack's refusal stands.
