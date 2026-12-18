@@ -1,5 +1,5 @@
 import { registry, threadRegistry } from '../sessions/registry.js'
-import { pushChangedToolSurfaces } from '../sessions/tool-surface.js'
+import { isToolAllowed, pushChangedToolSurfaces, refusalText } from '../sessions/tool-surface.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { doSpawnSession, killSession, refusedLaunches } from './session-lifecycle.js'
 import { macosGateHealth } from './restricted.js'
@@ -29,6 +29,7 @@ import { routeFor } from '../routing/route-request.js'
 import { deliverToTarget, deliverVia, sessionByName, toSession, toThread, type DeliverOutcome } from './targets.js'
 import { readTarget, spelled } from '../shared/target-kind.js'
 import { deliverWord, EX_TEMPFAIL } from '../shared/exit-codes.js'
+import type { ToolArgsMap } from '../shared/tool-args.js'
 import { parseCLIRequest, type CLIConversationPost, type CLIRequest, type CLIRequestFor, type CLIResponse } from '../shared/cli-protocol.js'
 import { sessionUrl } from '../sessions/anchor-state.js'
 import { operatorIds } from '../sessions/access.js'
@@ -39,6 +40,7 @@ import { jobsClock } from '../connectors/clock/jobs-clock.js'
 import { loopHealth } from '../shared/loop-watch.js'
 import { formatWorktrees, worktreeRows } from './session-worktrees.js'
 import { proposeConfigChange } from './config-proposals.js'
+import { setProgress } from './own-record.js'
 
 // ---------------------------------------------------------------------------
 // Idempotency completion on session death
@@ -307,6 +309,25 @@ async function handleConfigPropose(req: CLIRequestFor<'config-propose'>): Promis
   const session = caller.kind === 'session' ? registry.get(caller.sessionId)! : undefined
   const r = await proposeConfigChange({ by: session?.tmuxName ?? NO_TOKEN_PROPOSER, ...(session && { thread: session.threadId }), why: req.params.why ?? '', text: req.params.text ?? '' })
   return r.ok ? respond(req, true, { id: r.id }) : respond(req, false, r.error)
+}
+
+// `hydra progress`: the calling session's own progress, with nothing posted and no reply bookkeeping touched (setProgress, the one writer
+// set_progress uses). Who it writes for is the session the token proves, if its kind may call set_progress; the HYDRA_SESSION_ID the CLI also sends must be that session, so a
+// token cannot be used under another's id. A script writes and exits, so the record is kept at once (reply's debounce would lose it to a restart).
+function handleProgress(req: CLIRequestFor<'progress'>): CLIResponse {
+  const caller = cliCaller(req)
+  if (caller.kind === 'operator') return respond(req, false, 'progress not changed: this is not a session. `hydra progress` sets the progress of the session whose shell runs it (HYDRA_SESSION_ID and HYDRA_SESSION_TOKEN in its environment)')
+  if (caller.kind === 'unverified') return respond(req, false, `progress not changed: hydra can't tell which session is asking (${caller.why})`)
+  if (req.params.sessionId === undefined || req.params.sessionId !== caller.sessionId) return respond(req, false, 'progress not changed: the token is not that session\'s: `hydra progress` writes only for the session whose token it presents')
+  // The tool's own gate (main, and any kind of session not given set_progress, is refused here, as the bridge refuses the tool): a CLI is no way round it.
+  if (!isToolAllowed(caller.sessionId, 'set_progress')) return respond(req, false, `progress not changed: ${refusalText(caller.sessionId, 'set_progress')}`)
+  try {
+    const text = setProgress(caller.sessionId, { progress: req.params.progress as ToolArgsMap['set_progress']['progress'] })
+    registry.persist()
+    return respond(req, true, text)
+  } catch (err) {
+    return respond(req, false, err instanceof Error ? err.message : String(err))
+  }
 }
 
 // `hydra jobs run`: a manual dispatch through the clock. Answered after the spawn, with {id, pid, lstart}.
@@ -655,6 +676,7 @@ export async function handleCLIRequest(raw: unknown): Promise<CLIResponse> {
       case 'jobs-mark-done': response = handleJobsMarkDone(req); break
       case 'jobs-sync': response = await handleJobsSync(req); break
       case 'config-propose': response = await handleConfigPropose(req); break
+      case 'progress': response = handleProgress(req); break
     }
     if (!response.ok) {
       process.stderr.write(`daemon: cli ${req.command} failed: ${response.error}\n`)

@@ -6,7 +6,8 @@
 import type { Result } from './jobs.js'
 
 /**
- * deferred for the scripts an operator writes: a guard's verdict and a schedule `check`'s result. `jobs run` exits with it too, and `hydra deliver`
+ * deferred for the scripts an operator writes: a guard's verdict and a schedule `check`'s result. `jobs run` exits with it too, `hydra progress`
+ * when the daemon did not answer (the progress may or may not have been applied; it is last-write-wins, so the script's next write retries), and `hydra deliver`
  * to a Slack conversation (and `hydra post`, which wraps it) when its post is not confirmed (sent with no clear answer from Slack): a retry with the same key finds it or posts once.
  */
 export const EX_TEMPFAIL = 75
