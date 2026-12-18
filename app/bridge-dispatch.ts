@@ -34,7 +34,7 @@ import { reactOrUnreact } from './react-message.js'
 import { parseArchiveUrl, conversationId, TOP_LEVEL } from '../shared/slack-conversation.js'
 import { emojiOf, emojiOfName, sessionUrl } from '../sessions/anchor-state.js'
 import { refreshDashboard } from './dashboard.js'
-import { recordProgress } from './progress.js'
+import { recordProgress, turnOf } from './progress.js'
 import { setDescription, setProgress } from './own-record.js'
 import { extractArtifactLinks, mergeArtifacts, sanitizeArtifacts, cachePrTitle } from '../infra/artifacts.js'
 import { SEND_TYPES, type SendType } from '../shared/tool-definitions.js'
@@ -595,6 +595,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
             status: transport.has(s.sessionId) ? 'connected' : 'disconnected',
             origin_type: s.originType ?? 'spawn',
             origin_from: s.originFrom ?? null,
+            ...turnOf(s),
           }
         })
         // Ended sessions, read off the thread history (a restricted session never gets this far: list_sessions is not its tool).

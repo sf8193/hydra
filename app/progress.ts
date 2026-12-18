@@ -2,6 +2,7 @@ import { registry, type SessionInfo, type SessionProgress } from '../sessions/re
 import type { ReplyProgress } from '../shared/tool-args.js'
 import { ITEM_NAME_MAX, linkKey, type OverviewHolder, type OverviewItem, type ProgressOverview } from '../shared/home-board.js'
 import { formatDuration } from '../infra/util.js'
+import { standingProgress } from '../infra/home-status.js'
 import { firstChars } from '../shared/text.js'
 
 /** What a reply's `progress` does to the session's: replaces it (`note`: what of its overview was dropped or cut), keeps it (`null`), or is ignored and the session told why. */
@@ -30,6 +31,13 @@ function link(v: unknown, dropped: { n: number }): string | undefined {
   return undefined
 }
 
+/** A holder as the session wrote it ("you", "me" or { external: name }): the one reading for an item's and for the session's own. Undefined when it is none of those. */
+function holderOf(h: unknown): OverviewHolder | undefined {
+  if (h === 'you' || h === 'me') return h
+  const ext = clean(record(h)?.external)
+  return ext ? { external: firstChars(ext, MAX_KEY).trimEnd() } : undefined
+}
+
 const record = (v: unknown): Record<string, unknown> | undefined => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : undefined
 
 /** The overview a reply carries: cut to the bounds and its bad links and times dropped (both said in `note`), or refused whole (`why`). */
@@ -42,9 +50,7 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { ov
   for (const raw of o.items.slice(0, OVERVIEW_ITEMS)) {
     const it = record(raw)
     const [key, move] = [clean(it?.key), clean(it?.move)]
-    const h = it?.holder
-    const ext = clean(record(h)?.external)
-    const holder: OverviewHolder | undefined = h === 'you' || h === 'me' ? h : ext ? { external: firstChars(ext, MAX_KEY).trimEnd() } : undefined
+    const holder = holderOf(it?.holder)
     if (!it || !key || !move || !holder) return { why: 'each overview item needs a key, a move and a holder ("you", "me" or { external: name })' }
     const url = link(it.url, dropped)
     const asked = link(it.move_url, badMoveUrls)
@@ -82,24 +88,32 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { ov
  */
 export function parseProgress(progress: ReplyProgress | null | undefined, at: number, prior?: SessionProgress): ProgressResult {
   if (progress === null) return { kind: 'keep' }
-  if (typeof progress !== 'object') return { kind: 'invalid', why: 'progress is required: { in_flight, next, needs_you }' }
+  if (typeof progress !== 'object') return { kind: 'invalid', why: 'progress is required: { in_flight, next, needs_you, holder }' }
   const [inFlight, next] = [clean(progress.in_flight), clean(progress.next)]
   if (inFlight === undefined || next === undefined) return { kind: 'invalid', why: 'in_flight and next must be strings' }
   if (!inFlight && !next) return { kind: 'invalid', why: 'in_flight and next are both empty' }
   const needs: unknown = progress.needs_you
   const needsYou = (Array.isArray(needs) ? needs : [needs]).map(clean).filter((x): x is string => !!x).slice(0, MAX_NEEDS)
-  let overview = prior?.overview, note = ''
+  // The session's own turn. Absent is unknown, not an error: a session launched before the field sends the old shape. Present and unreadable is refused, with the reason.
+  const holder = holderOf(progress.holder)
+  if (progress.holder !== undefined && progress.holder !== null && !holder) return { kind: 'invalid', why: 'holder must be "you", "me" or { external: name }: whose turn your next step is' }
+  const nextDropped = { n: 0 }
+  const nextUrl = link(progress.next_url, nextDropped)
+  let overview = prior?.overview, note = nextDropped.n ? `next_url dropped: only ${URL_RULE} are kept` : ''
   if (progress.overview === null) overview = undefined
   else if (progress.overview !== undefined) {
     const r = parseOverview(progress.overview, at, prior?.overview)
-    if ('why' in r) note = `overview dropped: ${r.why}`
-    else ({ overview, note } = r)
+    if ('why' in r) note = [note, `overview dropped: ${r.why}`].filter(Boolean).join('; ')
+    else { overview = r.overview; note = [note, r.note].filter(Boolean).join('; ') }
   }
   // The overview speaks for the operator's needs in the reply that sends it (linesAreNeeds): a line beside it is not shown, and the session is told.
   if (needsYou.length && overview && overview.at >= at) note = [note, 'needs_you is not shown beside an overview sent in the same reply; put it in the overview as an item held by "you"'].filter(Boolean).join('; ')
   // A line sent again keeps the time it was first seen; one the session stopped sending is forgotten.
-  const needsSeen = Object.fromEntries(needsYou.map(t => [t.toLowerCase(), prior?.needsSeen?.[t.toLowerCase()] ?? (prior?.needsYou.some(p => p.toLowerCase() === t.toLowerCase()) ? prior.at : at)]))
-  return { kind: 'set', progress: { inFlight, next, needsYou, at, needsSeen, ...(overview ? { overview } : {}) }, ...(note ? { note } : {}) }
+  // The next step of a declared turn of "you" is such a line too (holderNeed): it keeps its age while the same next is sent again.
+  const asked = (x: { holder?: OverviewHolder; next: string; needsYou: string[] }) => x.holder === 'you' && !x.needsYou.length && x.next ? [x.next] : []
+  const [lines, priorLines] = [[...needsYou, ...asked({ holder, next, needsYou })], prior ? [...prior.needsYou, ...asked(prior)] : []]
+  const needsSeen = Object.fromEntries(lines.map(t => [t.toLowerCase(), prior?.needsSeen?.[t.toLowerCase()] ?? (priorLines.some(p => p.toLowerCase() === t.toLowerCase()) ? prior!.at : at)]))
+  return { kind: 'set', progress: { inFlight, next, needsYou, at, needsSeen, ...(holder ? { holder } : {}), ...(nextUrl ? { nextUrl } : {}), ...(overview ? { overview } : {}) }, ...(note ? { note } : {}) }
 }
 
 /** Store a progress on the session when it replaces the last one, from a posted reply or from set_progress: the one place a session's progress is written. The caller refreshes what shows it. */
@@ -113,6 +127,12 @@ export function applyProgress(info: SessionInfo, progress: ReplyProgress | null 
 export function recordProgress(info: SessionInfo, progress: ReplyProgress | null | undefined): { changed: boolean; note: string } {
   const r = applyProgress(info, progress)
   return { changed: r.kind === 'set', note: r.kind === 'invalid' ? `\nprogress ignored: ${r.why}; send null to keep what you last said` : r.kind === 'set' && r.note ? `\n${r.note}` : '' }
+}
+
+/** A session's own turn as a script reads it, as the board does (standingProgress): a "you" the operator has answered is no longer said: whose it is (absent: it has not said), the next step and where it is done. Absent entirely for a session with no progress. */
+export const turnOf = (info: SessionInfo): { holder?: OverviewHolder; next?: string; next_url?: string } => {
+  const p = standingProgress(info)
+  return p ? { ...(p.holder ? { holder: p.holder } : {}), next: p.next, ...(p.nextUrl ? { next_url: p.nextUrl } : {}) } : {}
 }
 
 /** How long ago `at` was, to the minute: "just now", "5m ago", "2d 3h ago". */

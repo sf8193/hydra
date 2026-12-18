@@ -55,16 +55,27 @@ What a session says about the work it carries, and how hydra draws it.
 
 The session sends `lead` and `items`. It never sends the headline, the groups, their order or their titles: they are derived, so the same words mean the same thing on every board.
 
+## The session's own turn
+
+The session's own row is already an item (`self`), so its turn is declared with the item's words. The top-level `progress` carries the pair an item has:
+
+| Field | Meaning | Type | Bound | Example |
+|---|---|---|---|---|
+| `holder` | Whose turn the session's own next step is: `"you"` (the operator), `"me"` (this session), or `{ external: "<who>" }`. The same type as an item's `holder`. Required by the schema, so every reply says it. | enum or object | `external` 40 chars | `{ external: "legal" }` |
+| `next_url` | Where `next` is done. Links `next`, as `move_url` links `move`. When `holder` is `"you"` and none is given, `next` links the session's thread, where the operator answers. | http(s) URL | 500 chars once encoded; a bad one is dropped and the reply says so | `https://github.com/o/r/pull/12` |
+
+A row says it as `On you · <next>`, `On me · <next>` or `On <who> · <next>`, the next step linked. The row names the next step, so a declared row does not also draw `in_flight`. With no `holder`, or no `next`, the row draws as it did: in flight, then next. A declared `"you"` ends when the operator answers, as a `needs_you` line does: the row and the chip go back to saying nothing of the turn until the session says it again. The line is the session's own row, so it is not drawn on the session's own board once that board has an overview (the overview is the board), nor when an overview item is keyed as the session; a parent's chip still says it. A session launched before the field sends the old shape: the daemon accepts it, and absent means unknown, never an error. A `holder` that is none of the three is refused with the reason, and the last progress stays. `progress: null` keeps the holder with the rest. A folded child's chip on its parent's item adds `· On <who>` when the child's holder is not `"me"`. A parent's script reads each child's turn from `list_sessions` or `hydra list --json`: `holder`, `next`, `next_url`. A turn of `"you"` is one need of the operator: the `next` step, unless `needs_you` already lists something (those lines are the needs, as before). It makes the session's status Needs you, is listed in 🫵 On you and counted in the headline (linked to `next_url`, else the thread), marks a folded child with ❗, and keeps its age while the same `next` is sent again. The operator's answer ends it, as it ends a `needs_you` line; `list_sessions` and `hydra list --json` stop saying `"you"` then too.
+
 ## How a session states it
 
 On any reply, in `progress`:
 
 ```json
-{ "in_flight": "…", "next": "…", "needs_you": [],
+{ "in_flight": "…", "next": "…", "needs_you": [], "holder": "you",
   "overview": { "lead": "…", "items": [ { "key": "…", "move": "…", "holder": "you" } ] } }
 ```
 
-`overview` omitted keeps the last one; `null` clears it. `in_flight`, `next` and `needs_you` stay the minimal form: a session with one thing to say never needs an overview. The `reply` tool's schema text says this shape, so every agent that calls it inherits it.
+`overview` omitted keeps the last one; `null` clears it. `in_flight`, `next`, `needs_you` and `holder` are the minimal form: a session with one thing to say never needs an overview. The `reply` tool's schema text says this shape, so every agent that calls it inherits it.
 
 In a quiet stretch, when its work moved but nothing is worth a message, a session sends the same `progress` with `set_progress`: the board updates and nothing is posted. It answers no one, so a message waiting for the session's reply still waits, and the reply guard escalates it as before. A later reply's progress replaces it; `progress: null` on that reply keeps it. A script the session runs can send the same object without the model: `hydra progress <platform>` reads it on stdin and sets it for the session whose environment the script inherits (details in [reference.md](reference.md#cli)). Main has neither: nothing stores main's progress.
 

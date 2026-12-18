@@ -3,8 +3,9 @@ import { expect, test } from 'bun:test'
 import { boardOverview, itemsOf, needsOf, type OverviewItem } from '../../shared/home-board.js'
 
 const NOW = 1_000_000
-const progress = (over: Record<string, unknown> = {}) => ({ inFlight: 'porting the parser', next: 'tests', needsYou: ['pick the split'], at: NOW, ...over })
-const of = (p: ReturnType<typeof progress> | undefined, openLines = true) => itemsOf({ name: 'worker-b', openLines, progress: p })
+const THREAD = 'https://discord.com/channels/1/2'
+const progress = (over: Record<string, unknown> = {}): any => ({ inFlight: 'porting the parser', next: 'tests', needsYou: ['pick the split'], at: NOW, ...over })
+const of = (p: ReturnType<typeof progress> | undefined, openLines = true) => itemsOf({ name: 'worker-b', url: THREAD, openLines, progress: p })
 
 test('a session with no overview: each open needs_you line is an item held by you, its work the session\'s own item held by me', () => {
   const r = of(progress({ needsSeen: { 'pick the split': NOW - 5000 } }))
@@ -55,4 +56,27 @@ test('a derived overview has no headline and no "nothing on you" group; a stated
   const stated = boardOverview({ items: [] }, true, false, NOW)
   expect(stated.headline).toBe('0 on you')
   expect(stated.groups[0]).toMatchObject({ kind: 'you', empty: 'nothing on you' })
+})
+
+// Guards: the session's own turn (progress.holder) not reaching its own item, or leaking into the operator's needs.
+test('a declared holder is the session\'s own item: held by it, its move the next step, declared; "you" links the thread unless next_url says', () => {
+  const base = progress({ needsYou: [], holder: 'you' })
+  expect(of(base).self).toEqual({ key: 'worker-b', move: 'tests', holder: 'you', moveUrl: THREAD, seen: NOW, derived: true, declared: true })
+  expect(of({ ...base, nextUrl: 'https://github.com/o/r/pull/3' }).self?.moveUrl).toBe('https://github.com/o/r/pull/3')
+  expect(of({ ...base, holder: 'me' }).self).toMatchObject({ holder: 'me', declared: true })
+  expect(of({ ...base, holder: 'me' }).self).not.toHaveProperty('moveUrl')
+  expect(of({ ...base, holder: { external: 'legal' } }).self).toMatchObject({ holder: { external: 'legal' }, declared: true })
+})
+
+test('holder "you" with an empty needs_you is one need, the next step, linked to the thread; an absent holder leaves the self item as it was', () => {
+  const p = progress({ needsYou: [], holder: 'you', needsSeen: { tests: NOW - 7 } })
+  expect(of(p).items).toEqual([])
+  expect(needsOf({ sessionId: 's', name: 'worker-b', url: THREAD, openLines: true, progress: p })).toEqual([{ text: 'tests', moveUrl: THREAD, since: NOW - 7 }])
+  expect(needsOf({ sessionId: 's', name: 'worker-b', url: THREAD, openLines: true, progress: { ...p, needsYou: ['pick'] } }).map(n => n.text)).toEqual(['pick'])
+  expect(of(progress({ needsYou: [] })).self).toEqual({ key: 'worker-b', move: 'porting the parser · next: tests', holder: 'me', seen: NOW, derived: true })
+})
+
+// Guards: in-flight work read as the operator's turn: a turn is of a next step, so with none the row says the work as before.
+test('a declared turn with no next draws the row as before, not the work in flight as the holder\'s turn', () => {
+  expect(of(progress({ needsYou: [], next: '', holder: 'you' })).self).toEqual({ key: 'worker-b', move: 'porting the parser', holder: 'me', seen: NOW, derived: true })
 })

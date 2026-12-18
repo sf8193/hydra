@@ -61,7 +61,7 @@ export type OnYouFits = (needs: BoardNeed[], more: number, older: number) => boo
  */
 export const linesAreNeeds = (p: { at: number; overview?: ProgressOverview }): boolean => !p.overview || p.at > p.overview.at
 
-type OnYouRow = { sessionId: string; name: string; url: string; openLines: boolean; /** The sessions folded into this row's overview, which its items' `builder` names. */ kids?: readonly BoardKid[]; /** Set (ms: its last activity) for a folded session whose status is Needs you with no line to say it: the top On you gives it one, so it counts there as in the headline. */ silentSince?: number; progress?: { inFlight?: string; next?: string; needsYou: string[]; at: number; needsSeen?: Record<string, number>; overview?: ProgressOverview } }
+type OnYouRow = { sessionId: string; name: string; url: string; openLines: boolean; /** The sessions folded into this row's overview, which its items' `builder` names. */ kids?: readonly BoardKid[]; /** Set (ms: its last activity) for a folded session whose status is Needs you with no line to say it: the top On you gives it one, so it counts there as in the headline. */ silentSince?: number; progress?: { inFlight?: string; next?: string; needsYou: string[]; at: number; needsSeen?: Record<string, number>; holder?: OverviewHolder; nextUrl?: string; overview?: ProgressOverview } }
 
 /** The longest a session's own item says of its work, each of in flight and next, at a word. */
 const OWN_FIELD_MAX = 140
@@ -70,16 +70,35 @@ const OWN_FIELD_MAX = 140
  * Every session's progress as items, the one adapter the default board and a session's own overview share. `stated`: the overview the
  * session sent, when it did (it speaks for itself: its board has a headline). `items`: its items, then each `needs_you` line that counts
  * (linesAreNeeds, and open) as an item held by "you", marked `derived`. `self`: the session's own item, held by "me": what it is on
- * (in flight, then next), kept out of the groups and the counts; absent when the overview has an item keyed as the session.
+ * (in flight, then next), kept out of the groups and the counts; absent when the overview has an item keyed as the session. When the
+ * session declared its turn (`holder`), `self` is that turn: held by the holder, its move the `next`, linked to `nextUrl` (a turn of "you"
+ * with none links the session's thread, where the operator answers) and `declared`, so a row names the holder.
  */
-export function itemsOf(r: Pick<OnYouRow, 'name' | 'openLines' | 'progress'>): { stated?: ProgressOverview; items: OverviewItem[]; self?: OverviewItem } {
+export function itemsOf(r: Pick<OnYouRow, 'name' | 'url' | 'openLines' | 'progress'>): { stated?: ProgressOverview; items: OverviewItem[]; self?: OwnItem } {
   const p = r.progress
   if (!p) return { items: [] }
   const needs = linesAreNeeds(p) && r.openLines ? p.needsYou.map((text): OverviewItem => { const since = p.needsSeen?.[text.toLowerCase()] ?? p.at; return { key: `${r.name}\n${text}`, move: text, holder: 'you', since, seen: since, derived: true } }) : []
   const work = [p.inFlight, p.next && `next: ${p.next}`].filter((x): x is string => !!x).map(t => cutAtWord(t, OWN_FIELD_MAX)).join(' · ')
   const named = p.overview?.items.some(i => i.key.toLowerCase() === r.name.toLowerCase())
-  return { ...(p.overview ? { stated: p.overview } : {}), items: [...(p.overview?.items ?? []), ...needs], ...(work && !named ? { self: { key: r.name, move: work, holder: 'me' as const, seen: p.at, derived: true as const } } : {}) }
+  return { ...(p.overview ? { stated: p.overview } : {}), items: [...(p.overview?.items ?? []), ...needs], ...(work && !named ? { self: ownItem(r, p, work) } : {}) }
 }
+
+/** The session's own item (itemsOf's `self`). */
+function ownItem(r: Pick<OnYouRow, 'name' | 'url'>, p: NonNullable<OnYouRow['progress']>, work: string): OwnItem {
+  const base = { key: r.name, seen: p.at, derived: true as const }
+  // A turn is of a next step: with none to name, the row says the work as it did, not that work as the holder's turn.
+  if (!p.holder || !p.next) return { ...base, move: work, holder: 'me' }
+  const moveUrl = p.nextUrl ?? (p.holder === 'you' ? r.url : undefined)
+  return { ...base, move: cutAtWord(p.next, OWN_FIELD_MAX), holder: p.holder, ...(moveUrl ? { moveUrl } : {}), declared: true }
+}
+
+/**
+ * The need a declared turn of "you" is: the `next` step, the session's one line to the operator, unless `needs_you` already lists
+ * something (those lines are the needs) or an overview speaks for them (linesAreNeeds). Read from the standing progress: a turn the
+ * operator has answered is no longer "you" there (standingProgress).
+ */
+export const holderNeed = (p: { holder?: OverviewHolder; next?: string; needsYou: string[]; at: number; overview?: ProgressOverview } | undefined): string | undefined =>
+  p && p.holder === 'you' && p.next && !p.needsYou.length && linesAreNeeds(p) ? p.next : undefined
 
 /** What one session puts on the operator: its items held by "you" (itemsOf), a derived one keyless (it is the session's line, not a keyed case). */
 export function needsOf(r: OnYouRow): Omit<BoardNeed, 'session'>[] {
@@ -89,7 +108,9 @@ export function needsOf(r: OnYouRow): Omit<BoardNeed, 'session'>[] {
     const kid = i.builder ? r.kids?.find(k => k.name.toLowerCase() === i.builder!.toLowerCase()) : undefined
     return { text: i.move, ...(i.moveUrl ? { moveUrl: i.moveUrl } : {}), key: i.key, ...(i.url ? { url: i.url } : {}), ...(i.name ? { name: i.name } : {}), ...(i.builder ? { chip: chipOf(i.builder, kid) } : {}), since: i.since ?? i.seen }
   })
-  return [...items, ...(r.silentSince !== undefined && !items.length ? [{ text: 'needs you', since: r.silentSince }] : [])]
+  const turn = holderNeed(r.progress)
+  const asked: Omit<BoardNeed, 'session'>[] = turn ? [{ text: turn, moveUrl: r.progress!.nextUrl ?? r.url, since: r.progress!.needsSeen?.[turn.toLowerCase()] ?? r.progress!.at }] : []
+  return [...items, ...asked, ...(r.silentSince !== undefined && !items.length && !asked.length ? [{ text: 'needs you', since: r.silentSince }] : [])]
 }
 
 /**
@@ -162,6 +183,8 @@ export const ITEM_NAME_MAX = 28
 export type OverviewHolder = 'you' | 'me' | { external: string }
 /** One thing the session is carrying: `key` names it (a case, a ticket), `url` is where it lives, `move` the next step in plain words, `since` (epoch ms) when it began waiting, `links` the threads and pages around it. */
 export type OverviewItem = { key: string; url?: string; /** Where the move is done: the board draws the move text as a link to it (the key keeps linking to `url`). */ moveUrl?: string; /** A short name for it (2–4 words, at most ITEM_NAME_MAX characters), drawn after the key. */ name?: string; /** The session working on it, by name: drawn as a chip linking to its thread. */ builder?: string; move: string; holder: OverviewHolder; since?: number; /** When hydra first saw this key with this holder, ms: an item with no `since` is as old as this, however often the session sends it again. */ seen: number; links?: string[]; /** Written by hydra from the session's own fields (itemsOf), not sent: its key names the session and is not drawn, since the row or run already does. */ derived?: true }
+/** The session's own item: `declared` when its holder is the session's own word (`progress.holder`), so a row says "On <holder> · " before its move. */
+export type OwnItem = OverviewItem & { declared?: true }
 /**
  * What a session says about the work it carries: an optional lead line and its items, nothing else. The groups, their order and the
  * counts are not the session's to say; hydra derives them (overviewGroups). Parsed by app/progress.ts, stored on the session's progress.
@@ -169,11 +192,11 @@ export type OverviewItem = { key: string; url?: string; /** Where the move is do
 export type ProgressOverview = { lead?: string; items: OverviewItem[]; /** When the session last sent this overview, ms: kept by a reply that leaves it out. */ at: number }
 
 /** A session folded into an overview-sending session's row (rollUp): drawn as the chip of the item that names it, or in the line of the builders no item names. `lines`: the `needs_you` lines it holds open. */
-export type BoardKid = { sessionId: string; name: string; emoji: string; url: string; lines: string[]; /** Its status is Needs you, whether or not it holds lines. */ asks: boolean; /** Its status when that is trouble (anything but Working, Idle or Needs you: a dialog, a login, gone), in the words of its row. */ trouble?: string }
+export type BoardKid = { sessionId: string; name: string; emoji: string; url: string; lines: string[]; /** Whose turn it says its own next step is, when that is not "me" (its chip names it). */ holder?: OverviewHolder; /** Its status is Needs you, whether or not it holds lines. */ asks: boolean; /** Its status when that is trouble (anything but Working, Idle or Needs you: a dialog, a login, gone), in the words of its row. */ trouble?: string }
 /** A builder as an item draws it. `url` and `emoji` are absent for a name no live session answers to. `needs`: it holds a need open (the chip is marked); `lines`: the ones the top On you does not list, drawn under the chip. */
-export type BoardChip = { name: string; emoji?: string; url?: string; needs?: true; trouble?: string; lines?: string[] }
+export type BoardChip = { name: string; emoji?: string; url?: string; /** Its holder's words (holderWords), when it is not "me". */ holderWords?: string; needs?: true; trouble?: string; lines?: string[] }
 /** The chip of `name`, the kid it names when there is one. */
-export const chipOf = (name: string, kid?: BoardKid): BoardChip => kid ? { name: kid.name, emoji: kid.emoji, url: kid.url, ...(kid.lines.length || kid.asks ? { needs: true as const } : {}), ...(kid.trouble ? { trouble: kid.trouble } : {}) } : { name }
+export const chipOf = (name: string, kid?: BoardKid): BoardChip => kid ? { name: kid.name, emoji: kid.emoji, url: kid.url, ...(kid.holder ? { holderWords: holderWords(kid.holder) } : {}), ...(kid.lines.length || kid.asks ? { needs: true as const } : {}), ...(kid.trouble ? { trouble: kid.trouble } : {}) } : { name }
 /** A link an item draws: `mark` is the CI state hydra knows of the PR it is (ciMark). */
 export type BoardItemLink = { url: string; label: string; mark?: string }
 /** An item as the board draws it: its `wait` is its waitMark, when long; its links carry their CI mark, with the builder's thread left to its chip. */
@@ -202,6 +225,9 @@ export function overviewGroups(o: { items: OverviewItem[] }, asking = 0): { head
   ]
   return { headline, groups }
 }
+
+/** Whose turn it is, as a row says it: "On you", "On me", "On <name>". */
+export const holderWords = (h: OverviewHolder): string => `On ${typeof h === 'string' ? h : h.external}`
 
 /** The items waiting on the operator, by key. */
 export const youKeys = (o: ProgressOverview | undefined): string[] => o?.items.filter(i => i.holder === 'you').map(i => i.key) ?? []
@@ -392,7 +418,7 @@ export function linkLabel(url: string): string {
 
 export type BoardProgress = {
   /** What the session itself is on (itemsOf's `self`): one line under its overview, with the PRs it names linked. */
-  self?: OverviewItem
+  self?: OwnItem
   /** The PRs the fields may name, the session's own (its watches and deliverables): what `prMentions` links. */
   prs: string[]
   /** Each watched PR's CI. */

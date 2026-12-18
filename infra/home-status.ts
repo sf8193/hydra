@@ -1,7 +1,7 @@
 import type { LiveState } from '../engines/engine-adapter.js'
 import type { BlockingKind, BlockingState } from '../engines/engine-adapter.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
-import { linesAreNeeds, youKeys, type HomeStatus, type ProgressOverview } from '../shared/home-board.js'
+import { holderNeed, linesAreNeeds, youKeys, type HomeStatus, type OverviewHolder, type ProgressOverview } from '../shared/home-board.js'
 
 export type HomeStatusInputs = {
   connected: boolean
@@ -71,7 +71,7 @@ export function markAttention(info: ReplyFields, chatId: string, now = Date.now(
   return true
 }
 
-type WaitFields = { progress?: { needsYou: string[]; at: number; overview?: ProgressOverview }; attentionAt?: number; lastOperatorMessageAt?: number; lastUserMessageAt?: number }
+type WaitFields = { progress?: { needsYou: string[]; at: number; next?: string; holder?: OverviewHolder; overview?: ProgressOverview }; attentionAt?: number; lastOperatorMessageAt?: number; lastUserMessageAt?: number }
 
 /**
  * When the operator last answered the session. Every record this build makes carries `lastOperatorMessageAt` (0 until they write), so
@@ -80,15 +80,27 @@ type WaitFields = { progress?: { needsYou: string[]; at: number; overview?: Prog
  */
 export const answeredAt = (info: WaitFields): number => info.lastOperatorMessageAt ?? info.lastUserMessageAt ?? 0
 
+/**
+ * The progress as the board reads it. A declared turn of "you" ends when the operator answers, as a `needs_you` line does (openLines):
+ * a row never says "On you" of a question already answered, so the holder is dropped (unknown again) until the session says it anew.
+ */
+export function standingProgress<P extends { at: number; holder?: OverviewHolder }>(info: WaitFields & { progress?: P }): P | undefined {
+  const p = info.progress
+  if (!p || p.holder !== 'you' || p.at > answeredAt(info)) return p
+  const { holder: _answered, ...rest } = p
+  return rest as unknown as P
+}
+
 /** A `needs_you` line the session named in its Progress that the operator has not answered since. */
 export const openLines = (info: WaitFields): boolean => !!info.progress?.needsYou.length && info.progress.at > answeredAt(info)
 
 /**
  * A need the session named in its Progress: an overview item held by "you", which stays open for as long as the session still sends it
- * (the operator writing to the session does not move the item), or an open `needs_you` line that counts (linesAreNeeds, openLines).
+ * (the operator writing to the session does not move the item), an open `needs_you` line that counts (linesAreNeeds, openLines), or a
+ * declared turn of "you" (holderNeed) that the operator has not answered.
  */
 export const openNeed = (info: WaitFields): boolean =>
-  youKeys(info.progress?.overview).length > 0 || (!!info.progress && linesAreNeeds(info.progress) && openLines(info))
+  youKeys(info.progress?.overview).length > 0 || (!!info.progress && linesAreNeeds(info.progress) && openLines(info)) || !!holderNeed(standingProgress(info))
 
 /**
  * Something waits on the operator: a need the session named (openNeed), or hydra's own call for their attention that neither the

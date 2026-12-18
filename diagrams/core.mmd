@@ -14,7 +14,7 @@ flowchart LR
   TG --> SP["<b>Specialist</b><br/>a named session,<br/>refilled when it ends"]
   SP -.-> RS["<b>Restricted specialist</b><br/>knows only what its<br/>audience can already see"]
   SP -.-> WC["<b>Write-confined specialist</b><br/>the operator's account,<br/>writes only in its workdir"]
-  SE["<b>Progress</b><br/>what a session says<br/>on each reply or with set_progress"] --> IT["<b>Item</b><br/>one thing it carries,<br/>held by you, me or others"]
+  SE["<b>Progress</b><br/>what a session says and whose<br/>turn it is, on each reply or with set_progress"] --> IT["<b>Item</b><br/>one thing it carries,<br/>held by you, me or others"]
   IT --> BD["<b>Home board</b><br/>every session's items,<br/>one renderer per platform"]
   GW -. "draws" .-> BD
   classDef core fill:#ecfdf5,stroke:#10b981,color:#1f2937
