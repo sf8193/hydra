@@ -87,7 +87,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | Gateway, operator and places (what `hydra init` writes) | always | — |
 | A teammate in a place's `allow` ([ACCESS.md](ACCESS.md)) | they should drive sessions in that channel | 👍 the bot's "Stranger danger" prompt: that one person, in that one thread (they may still need to tag the bot) |
 | A session bound to a thread ([ACCESS.md](ACCESS.md#binding-a-session-to-a-thread)) | a session started elsewhere should follow a channel thread | — |
-| Specialists ([specialists.md](docs/specialists.md)) | a standing job with a fixed name (an on-call watcher, a digest), or a bot other people may use with limited powers | `spawn:` a session |
+| Specialists ([specialists.md](docs/specialists.md)) | a standing job with a fixed name (an on-call watcher, a digest), or a bot other people may use with limited powers (they reach it through a connector app and a `[[rules]]` entry) | `spawn:` a session |
 | Schedules ([schedules.md](docs/schedules.md)) | something should run on a clock | — |
 | A connector app, router, `[[rules]]` and `[guard]` ([slack.md](docs/slack.md#which-setup-do-you-want)) | people other than you tag a bot and need a session picked for them | the gateway alone |
 
