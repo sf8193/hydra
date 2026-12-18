@@ -93,9 +93,25 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 
 ## Docs
 
-- [Concepts](docs/concepts.md): the words hydra uses and how the pieces connect.
+**Set up**
+- [Discord](docs/discord.md) or [Slack](docs/slack.md): create the bot, tokens, first operator. [First-machine tips](docs/ONBOARDING_TIPS.md).
+- [Access control](ACCESS.md): who the bot hears, in which channels and threads; binding a session to a thread.
+- [Claude login fallback](docs/claude-token.md): keep sessions working when the claude.ai login lapses.
+- [macOS permissions](docs/macos-permissions.md): recognise and fix a session that can't read your files.
+
+**Use**
 - [Chat commands by goal](docs/commands.md): what to type to start, steer, review, recover and end sessions.
-- [Reference](docs/reference.md): CLI, configuration, tools, sessions, troubleshooting.
-- [Access control](ACCESS.md): who the bot hears, and upgrading from `access.json`.
-- [Discord](docs/discord.md) and [Slack](docs/slack.md) setup; [Slack connector](docs/slack-connector.md), [specialists](docs/specialists.md) (and, optionally, [laying out a specialist's workdir](docs/specialist-workdir.md)), [schedules](docs/schedules.md), [handoff](docs/handoff.md).
-- Every `hydra.toml` key: [`hydra.example.toml`](hydra.example.toml). Every command: `hydra --help`.
+- [Handoff](docs/handoff.md): move a session to a fresh context in the same thread, keeping its work.
+- [Forking](docs/forking.md): start a session from a copy of another's conversation.
+- [Other engines](docs/agy.md): sessions on Google's Antigravity CLI; [Codex recovery notes](docs/CODEX_COMMAND_PARITY.md).
+- [Home board](docs/home-board-language.md): how sessions report progress on the Slack Home tab and `/home`.
+
+**Extend**
+- [Specialists](docs/specialists.md): standing named sessions, including ones others may talk to with limited powers; [laying out a specialist's workdir](docs/specialist-workdir.md).
+- [Schedules](docs/schedules.md): run something on a clock.
+- [Slack connector](docs/slack-connector.md): route what Slack apps hear to specialists by rules; [the router](docs/slack-router.md) and its [example kickoff](docs/router-kickoff.example.md).
+
+**Look up**
+- [Concepts](docs/concepts.md): the words hydra uses and how the pieces connect.
+- [Reference](docs/reference.md): CLI, configuration, tools, sessions, troubleshooting. [Exit codes and result words](docs/exit-codes.md).
+- Every `hydra.toml` key: [`hydra.example.toml`](hydra.example.toml). Every CLI command: `hydra --help`. Every chat command: `help`.
