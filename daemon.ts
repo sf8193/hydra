@@ -90,7 +90,7 @@ async function startGateway(startupGapMs: number | null, attempt = 0): Promise<v
     void announceRestartComplete()
     void deliverWatchdogAlert()
     void retryHydraConfigAlert()
-    for (const notice of unsavedRecordNotices()) void notifyOperator(`⚠️ ${notice}`)
+    for (const notice of unsavedRecordNotices()) void notifyOperator(`⚠️ ${notice}`).then(sent => { if (!sent) process.stderr.write('daemon: the operator was not told that records are not being saved; hydra health shows it\n') })
     // Send the standalone recovery report only if auto-recovery won't post: otherwise the gap is folded into its summary
     // (~30s later), and this report would mislead with "N disconnected" right before recovery fixes them. Recovery posts when
     // it has a candidate (bootRecoveryCandidate: the one test both read; a record already left dead as idle is none).
