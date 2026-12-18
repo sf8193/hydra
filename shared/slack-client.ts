@@ -65,7 +65,7 @@ export function explainSlackError(err: unknown): Error {
   return err instanceof Error ? err : new Error(String(err))
 }
 
-/** The bot's identity in an auth.test response; a field Slack left out is absent. */
-export function parseAuth(auth: { bot_id?: string; user_id?: string; url?: string }): { botId?: string; userId?: string; url?: string } {
-  return { ...(auth.bot_id !== undefined && { botId: auth.bot_id }), ...(auth.user_id !== undefined && { userId: auth.user_id }), ...(auth.url && { url: auth.url }) }
+/** The bot's identity in an auth.test response (`user` is its Slack handle, what `/invite @…` takes); a field Slack left out is absent. */
+export function parseAuth(auth: { bot_id?: string; user_id?: string; user?: string; url?: string }): { botId?: string; userId?: string; handle?: string; url?: string } {
+  return { ...(auth.bot_id !== undefined && { botId: auth.bot_id }), ...(auth.user_id !== undefined && { userId: auth.user_id }), ...(auth.user && { handle: auth.user }), ...(auth.url && { url: auth.url }) }
 }

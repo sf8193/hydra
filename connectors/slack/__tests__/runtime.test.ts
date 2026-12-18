@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach, jest } from 'bun:test'
+import { operatorReaders } from '../places.js'
 import { addThreadHolder, threadHeld } from '../../../sessions/thread-holders.js'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
@@ -1135,18 +1136,79 @@ describe('bind_conversation asks Slack who can read the thread before it says "l
 
   test('nobody can read it: refused, with what to do, and nothing is bound', async () => {
     slackRuntimeDeps.readThread = async () => { throw new Error('An API error occurred: not_in_channel') }
-    await expect(bindConversation({ threadId: MINE }, 'slack:C9:1.000001')).rejects.toThrow("not bound: slack:C9:1.000001: the bot (<@UBOT>) isn't in slack:C9 (An API error occurred: not_in_channel). Ask the operator to invite it")
+    // One line the operator can act on: the app and the channel as Slack shows them, and the command to type there.
+    await expect(bindConversation({ threadId: MINE }, 'slack:C9:1.000001')).rejects.toThrow("not bound: slack:C9:1.000001: hydra isn't in https://x.slack.com/archives/C9. Ask the operator to type `/invite @hydra` there, or to set the `operator_token_env` of hydra (`[slack.apps.default]`) so it is read as the operator; then bind again")
     withUser()
-    await expect(bindConversation({ threadId: MINE }, 'slack:C9:1.000001')).rejects.toThrow('nor the operator is in slack:C9')
+    // The operator's token named, but its variable empty: never tried, so the operator is not told to join.
+    await expect(bindConversation({ threadId: MINE }, 'slack:C9:1.000001')).rejects.toThrow("hydra isn't in https://x.slack.com/archives/C9. Ask the operator to type `/invite @hydra` there, or to put the operator's token in the variable the `operator_token_env` of hydra (`[slack.apps.default]`) names so it is read as the operator; then bind again")
+    // Tried, and it can't read it either: joining is the operator's step.
+    slackRuntimeDeps.readThread = async () => { throw new Error('An API error occurred: not_in_channel; as the operator: An API error occurred: not_in_channel') }
+    await expect(bindConversation({ threadId: MINE }, 'slack:C9:1.000001')).rejects.toThrow("neither hydra nor the operator is in https://x.slack.com/archives/C9. Ask the operator to join it (that alone lets hydra read it, as the operator); then bind again")
     slackRuntimeDeps.readThread = async () => { throw new Error('An API error occurred: thread_not_found') }
     await expect(bindConversation({ threadId: MINE }, 'slack:C9:1.000001')).rejects.toThrow("not bound: slack:C9:1.000001: it can't be read (An API error occurred: thread_not_found)")
     expect(getConversationTable().get('C9', '1.000001')).toBeUndefined()
   })
 
+  test("the bot isn't in a channel whose name hydra knows: the refusal names it as #name, never by id, and invites the bot by its Slack handle", async () => {
+    configure(TOML, { names: { C9: 'ops-room' }, botHandle: 'hydra_bot' })
+    slackRuntimeDeps.readThread = async () => { throw new Error('An API error occurred: not_in_channel') }
+    await expect(bindConversation({ threadId: MINE }, 'slack:C9:1.000001')).rejects.toThrow("hydra isn't in #ops-room. Ask the operator to type `/invite @hydra_bot` there")
+  })
+
+  describe("an id that names no app, in a channel the default app's bot isn't in, is tried through an app that reads as the operator", () => {
+    // `desk` reads as the operator; `default` has only its bot.
+    const DESK = TOML.replace('[people.olive]', '[slack.apps.desk]\nbot_token_env = "DESK_SLACK_BOT_TOKEN"\nsocket_token_env = "DESK_SLACK_APP_TOKEN"\noperator_token_env = "HYDRA_SLACK_USER_TOKEN"\n[people.olive]')
+    const reads: string[] = []
+    // `desk` tries the operator's token too (catch-up's readReplies says so); `default` has only its bot.
+    const readers = (ok: Record<string, 'bot' | 'user'>) => { slackRuntimeDeps.readThread = async (_c, _t, app = 'default') => { reads.push(app); if (ok[app]) return ok[app]; throw new Error(app === 'desk' ? 'An API error occurred: not_in_channel; as the operator: An API error occurred: not_in_channel' : 'An API error occurred: not_in_channel') } }
+    beforeEach(() => { reads.length = 0 })
+    afterEach(() => { for (const e of getConversationTable().list()) if (e.app === 'desk') getConversationTable().unwatch(e.channel, e.threadTs, e.app) })
+
+    test('one can read it: bound through it, and the result says so', async () => {
+      configure(DESK)
+      readers({ desk: 'user' })
+      const out = await bindConversation({ threadId: MINE }, 'slack:C9:1.000001')
+      expect(out).toStartWith("Bound through desk, read as the operator, since hydra isn't in https://x.slack.com/archives/C9. slack:desk:C9:1.000001 is bound to this session (live, read as the operator")
+      expect(reads).toEqual(['default', 'desk'])
+      expect(getConversationTable().get('C9', '1.000001', 'desk')!.via).toBe('user')
+      expect(getConversationTable().get('C9', '1.000001')).toBeUndefined()
+    })
+
+    test("none can: refused, and the operator is told they aren't in it either, never to /invite", async () => {
+      configure(DESK)
+      readers({})
+      const err = await bindConversation({ threadId: MINE }, 'slack:C9:1.000001').catch((e: Error) => e.message)
+      expect(err).toBe("not bound: slack:C9:1.000001: neither hydra nor the operator is in https://x.slack.com/archives/C9. Ask the operator to join it (that alone lets hydra read it, as the operator); then bind again")
+      expect(reads).toEqual(['default', 'desk'])
+    })
+
+    test('an id that names its app is read through that app alone', async () => {
+      configure(DESK)
+      readers({ desk: 'user' })
+      await expect(bindConversation({ threadId: MINE }, 'slack:C9:1.000001', undefined)).resolves.toContain('Bound through desk')
+      reads.length = 0
+      readers({})
+      await expect(bindConversation({ threadId: MINE }, 'slack:desk:C8:1.000001')).rejects.toThrow('neither desk nor the operator is in')
+      expect(reads).toEqual(['desk'])
+    })
+
+    test('a specialist is never bound through another app: it answers as the bot, so its bot must be invited', async () => {
+      configure(DESK)
+      readers({ desk: 'user' })
+      await expect(bindConversation(food, 'slack:C1:1.000001')).rejects.toThrow("hydra isn't in https://x.slack.com/archives/C1. Ask the operator to type `/invite @hydra` there")
+      expect(reads).toEqual(['default'])
+    })
+
+    test('with no app that reads as the operator, the refusal asks for the invite (the test above this block)', () => {
+      expect(operatorReaders(hydra(TOML).slackApps)).toEqual([])
+      expect(operatorReaders(hydra(DESK).slackApps)).toEqual(['desk'])
+    })
+  })
+
   test("a specialist never binds a thread only the operator can read: it could not answer there", async () => {
     withUser()
     slackRuntimeDeps.readThread = async () => 'user'
-    await expect(bindConversation(food, 'slack:C1:1.000001')).rejects.toThrow(`not bound: slack:C1:1.000001: the bot isn't in slack:C1, so ${FOOD} could not answer there`)
+    await expect(bindConversation(food, 'slack:C1:1.000001')).rejects.toThrow(`not bound: slack:C1:1.000001: hydra isn't in https://x.slack.com/archives/C1, so ${FOOD} could not answer there. Ask the operator to type \`/invite @hydra\` there, then bind again`)
     expect(getConversationTable().get('C1', '1.000001')).toBeUndefined()
   })
 

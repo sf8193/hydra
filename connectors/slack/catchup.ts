@@ -2,7 +2,7 @@ import { route } from '../../routing/route.js'
 import { DEFAULT_SLACK_APP, placeOf } from '../../config/types.js'
 import { cmpTs } from './entries.js'
 import { openedByBind, type CatchUpConversations } from './watch.js'
-import { routedChannels, hearsDms, addressOf, NOT_A_MEMBER, OPERATOR_TOKEN_REFUSED, tagRe } from './places.js'
+import { routedChannels, hearsDms, addressOf, AS_OPERATOR, NOT_A_MEMBER, OPERATOR_TOKEN_REFUSED, tagRe } from './places.js'
 import { TOP_LEVEL } from '../../shared/slack-conversation.js'
 import { platformTranscriptText } from '../../infra/transcription.js'
 import { type SlackFile, type SlackMessageEvent, type ConversationConfig } from './conversation-types.js'
@@ -352,7 +352,7 @@ export async function readReplies(read: (token: string) => Promise<Page>, tokens
       const why = e2 instanceof Error ? e2.message : String(e2)
       if (OPERATOR_TOKEN_BAD.test(why)) throw new Error(`${OPERATOR_TOKEN_REFUSED} (${why})`)
       if (!OPERATOR_CANT.test(why)) throw e2 instanceof Error ? e2 : new Error(why)
-      throw new Error(`${botErr.message}; as the operator: ${why}`)
+      throw new Error(`${botErr.message}${AS_OPERATOR}${why}`)
     }
   }
 }

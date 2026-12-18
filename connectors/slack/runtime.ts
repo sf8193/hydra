@@ -1,6 +1,6 @@
 import { cmpTs } from './entries.js'
 import { ConversationTable, slackWatchesPath, heldBySession } from './watch.js'
-import { namedChannels, cantRead, NOT_A_MEMBER, unresolvedPlaces, placeName, isDm, aliasesOf } from './places.js'
+import { namedChannels, AS_OPERATOR, answersIn, cantRead, cantFetch, channelInSlack, inviteStep, operatorReaders, NOT_A_MEMBER, unresolvedPlaces, placeName, isDm, aliasesOf } from './places.js'
 import { NO_DIRECTORY, SLACK_LIMITS, type BoundBy, type ConversationConfig, type ConversationEntry, type ConversationStats, type LateOwed, type RouteTarget } from './conversation-types.js'
 import { archiveUrl, parseConversation, THREAD_TS, conversationId, appOfEntry, TOP_LEVEL } from '../../shared/slack-conversation.js'
 import { ConnectedApps, type AppIdentity } from './apps.js'
@@ -390,14 +390,6 @@ export { parseConversation }
 /** Whether this session is one conversation's own session, rather than a specialist's shared one. */
 const isConversationSession = (caller: Partial<Pick<SessionInfo, 'tmuxName' | 'conversation'>> | undefined): boolean => !!conversationOf(caller)
 
-/** Whether `to` answers every message in this channel (`placesAnsweredBy`): a rule there with a `person` doesn't count, it takes chosen people's messages, not the place. */
-function answersIn(v: Pick<ConversationConfig, 'hydra' | 'directory'>, to: string, channel: string): boolean {
-  const s = v.hydra.specialists[to]
-  const name = v.directory.nameOf(channel)
-  const at = [placeOf('slack', 'channel', channel), ...(name ? [placeOf('slack', 'channel', `#${name}`)] : [])]
-  return !!s && placesAnsweredBy(v.hydra, to).some(p => coversAny(p, at))
-}
-
 /** Conversations one specialist may hold by its own hand at once: the tool must not be a way to fill the table. */
 export const TOOL_BIND_MAX = 10
 /** Conversations a router may hand on at once, per app: a stranger who can reach the router must not be able to fill the table through it. */
@@ -410,8 +402,8 @@ export const ROUTER_BIND_MAX = 10
  */
 export async function bindConversation(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'conversation' | 'sessionType'>> | undefined, conversation: unknown, to?: { target?: unknown; why?: unknown; callerSessionId?: string }): Promise<string> {
   if (to?.target !== undefined || to?.why !== undefined) return bindToSession(caller, conversation, to.target, to.why, to.callerSessionId === 'main')
-  const c = parseConversation(conversation)
-  const app = appOfEntry(c)
+  const named = parseConversation(conversation)
+  let c = named, app = appOfEntry(c)
   const v = offlineView(app)
   if (!slackConfigured(v.hydra)) throw new Error(`Slack is not connected: ${NO_SLACK_APP}`)
   declaredApp(v.hydra, app)
@@ -425,12 +417,18 @@ export async function bindConversation(caller: Partial<Pick<SessionInfo, 'thread
   if (apart) throw new Error(`not bound: ${conversationId(c)}: ${apart}`)
   if (!isSessionThread(me) && !answersIn(v, me, c.channel)) throw new Error(`${me} doesn't answer ${placeName(v, c.channel)}: it binds only threads in a place it answers (a \`[[rules]]\` entry with that place and no person)`)
   // Asked of Slack, not assumed: a bind nobody can read would say "listening" and deliver nothing.
-  const via = await slackRuntimeDeps.readThread(c.channel, c.threadTs, app).catch((err: unknown) => {
-    const why = err instanceof Error ? err.message : String(err)
-    throw new Error(`not bound: ${conversationId(c)}: ${cantRead(v.hydra.slackApps, app, placeName(v, c.channel), why, config(app)?.botUserId)}`)
+  const via = await slackRuntimeDeps.readThread(c.channel, c.threadTs, app).catch(async (err: unknown) => {
+    // An id naming no app is the default's; a thread its bot isn't in may be read through an app that reads as the operator (not by a specialist, which answers as the bot).
+    const why = errText(err), readers = !named.app && NOT_A_MEMBER.test(why) && isSessionThread(me) ? operatorReaders(v.hydra.slackApps, app) : []
+    let asOperator = why.includes(AS_OPERATOR) ? why : undefined
+    for (const r of readers) {
+      const got = await slackRuntimeDeps.readThread(c.channel, c.threadTs, r).catch((e: unknown) => { if (errText(e).includes(AS_OPERATOR)) asOperator ??= errText(e); return null })
+      if (got) { c = { ...c, app: r }; app = r; return got }
+    }
+    throw new Error(`not bound: ${conversationId(c)}: ${cantRead(v.hydra.slackApps, app, channelInSlack(config(app), c.channel), asOperator ?? why, { handle: config(app)?.botHandle, ...(isSessionThread(me) && { thread: c }), ...(!readers.length && { readers: operatorReaders(v.hydra.slackApps, app) }) })}`)
   })
   // A specialist answers in its threads: one only the operator can read is one it could never post in.
-  if (via === 'user' && !isSessionThread(me)) throw new Error(`not bound: ${conversationId(c)}: the bot isn't in ${placeName(v, c.channel)}, so ${me} could not answer there. Ask the operator to invite it, then bind again`)
+  if (via === 'user' && !isSessionThread(me)) throw new Error(`not bound: ${conversationId(c)}: ${appName(v.hydra.slackApps, app)} isn't in ${channelInSlack(config(app), c.channel)}, so ${me} could not answer there. Ask the operator to ${inviteStep(v.hydra.slackApps, app, config(app)?.botHandle)}, then bind again`)
   // From here to the bind nothing waits: the table checks and the bind can't interleave with another call.
   const w = getConversationTable()
   const bound = w.get(c.channel, c.threadTs, app)?.specialist
@@ -451,7 +449,7 @@ export async function bindConversation(caller: Partial<Pick<SessionInfo, 'thread
     : via === 'user' ? `live, read as the operator: the bot isn't in ${place}`
     : isSessionThread(me) ? "not checked: Slack isn't connected; if the thread can't be read, the next deep catch-up lets it go and says so here"
     : "not checked: Slack isn't connected"
-  if (isSessionThread(me)) return `${conversationId(c)} is bound to this session (${how}): each new message in it is delivered here until it has been idle a week, saying whether ${appName(v.hydra.slackApps, app)} was tagged and by whom. Answer in it with reply (chat_id ${conversationId(c)}) when the operator or an approved person (declared in [people]) tags ${appName(v.hydra.slackApps, app)} and asks you something; otherwise listen${via === 'user' ? `. While the bot isn't in ${place}, a reply goes to the operator's DM with a link to the thread` : ''}`
+  if (isSessionThread(me)) return `${c === named ? '' : `Bound through ${appName(v.hydra.slackApps, app)}${via === 'user' ? ', read as the operator' : ''}, since ${appName(v.hydra.slackApps, appOfEntry(named))} isn't in ${channelInSlack(config(appOfEntry(named)), c.channel)}. `}${conversationId(c)} is bound to this session (${how}): each new message in it is delivered here until it has been idle a week, saying whether ${appName(v.hydra.slackApps, app)} was tagged and by whom. Answer in it with reply (chat_id ${conversationId(c)}) when the operator or an approved person (declared in [people]) tags ${appName(v.hydra.slackApps, app)} and asks you something; otherwise listen${via === 'user' ? `. While the bot isn't in ${place}, a reply goes to the operator's DM with a link to the thread` : ''}`
   return `${conversationId(c)} is bound to ${me} (${how})`
 }
 
@@ -592,12 +590,7 @@ export async function fetchInConversation(conversation: unknown, limit: number):
   } catch (err) {
     const why = err instanceof Error ? err.message : String(err)
     if (threadTs && !bound && NOT_A_MEMBER.test(why)) {
-      const place = placeName(offlineView(app), c.channel)
-      // Binding helps only where the operator's token can read: it is what a bind is checked with too.
-      const how = h.slackApps[app]?.operatorTokenEnv
-        ? `Bind it first (bind_conversation(conversation="${id}")), then read it: a bound thread is read as the operator, and its new messages are delivered to this session until it is idle a week. Or ask the operator to invite the bot to ${place}`
-        : `Ask the operator to invite the bot to ${place}`
-      throw new Error(`fetch_messages: ${id} can't be read through ${appName(h.slackApps, app)}: its bot isn't in ${place} (${why}), and the operator's token reads only a conversation hydra holds. ${how}`)
+      throw new Error(`fetch_messages: ${id} can't be read: ${cantFetch(h.slackApps, app, channelInSlack(config(app), c.channel), { channel: c.channel, threadTs }, config(app)?.botHandle)}`)
     }
     throw new Error(`fetch_messages failed for ${id} through ${appName(h.slackApps, app)}: ${why}`)
   }
@@ -817,7 +810,7 @@ const errText = (err: unknown): string => err instanceof Error ? err.message : S
 async function postPart(app: string, channel: string, thread: string | undefined, part: string): Promise<string> {
   try { return await slackRuntimeDeps.post(channel, thread, part, app) } catch (err) {
     // A DM or a group DM between people never takes a bot's post: that refusal is not a channel the bot could be invited to.
-    if (NOT_A_MEMBER.test(errText(err)) && !isDm(channel) && !config(app)?.directory.isGroupDm?.(channel) && hydraConfig().slackApps[app]?.operatorTokenEnv) throw new NotInChannel(`the bot isn't in that channel (${errText(err)}); invite it to the channel to post there`)
+    if (NOT_A_MEMBER.test(errText(err)) && !isDm(channel) && !config(app)?.directory.isGroupDm?.(channel) && hydraConfig().slackApps[app]?.operatorTokenEnv) throw new NotInChannel(`${appName(hydraConfig().slackApps, app)} isn't in that channel; to let it post there, ${inviteStep(hydraConfig().slackApps, app, config(app)?.botHandle, 'in it')}`)
     throw err
   }
 }

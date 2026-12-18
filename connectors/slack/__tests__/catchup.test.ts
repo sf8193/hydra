@@ -867,7 +867,7 @@ describe("a thread read with the operator's user token (the bot isn't in its cha
     await catchUp(w, api, cfg, opts({ deep: true }))
     expect(w.get('C0ELSE', '1792999000.000001')).toBeUndefined()
     expect(w.stats().dropped).toEqual({ expired: 1 })   // counted under the real reason, not a second "unbound" alert
-    expect(alerts).toEqual([{ text: expect.stringContaining("Let go of slack:C0ELSE:1792999000.000001; 1 undelivered message is lost: the bot (<@UBOT>) isn't in slack:C0ELSE"), to: SESSION }])
+    expect(alerts).toEqual([{ text: expect.stringContaining("Let go of slack:C0ELSE:1792999000.000001; 1 undelivered message is lost: hydra isn't in https://x.slack.com/archives/C0ELSE. Ask the operator to type `/invite @hydra` there"), to: SESSION }])
     await catchUp(w, api, cfg, opts({ deep: true }))
     expect(alerts.length).toBe(1)
   })
@@ -886,7 +886,7 @@ test("a specialist's conversations in a channel no token can read are all let go
   await catchUp(w, api, cfg, opts({ deep: true }))
   expect(w.list()).toEqual([])
   expect(alerts).toEqual([{ text: expect.stringContaining('Let go of slack:C0LEFT:'), to: 'helper' }])
-  expect(alerts[0].text).toContain(`and any other conversations of yours in slack:C0LEFT: the bot (<@${BOT}>) isn't in slack:C0LEFT`)
+  expect(alerts[0].text).toContain(`and any other conversations of yours in that channel: hydra isn't in https://x.slack.com/archives/C0LEFT`)
   expect(alerts[0].text).toContain('then a tag in the thread opens it again')
   calls.length = 0
   await catchUp(w, api, cfg, opts({ deep: true }))

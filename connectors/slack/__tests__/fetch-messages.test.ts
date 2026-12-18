@@ -54,7 +54,7 @@ beforeEach(() => {
     reads.push({ channel, threadTs, limit, app, asOperator })
     return [
       { ts: '1795024671.118359', author: 'Bea', mine: false, text: 'what did step 2 do?', files: 0 },
-      { ts: '1795024700.000001', author: 'me', mine: true, text: 'it filed\nthe report', files: 1 },
+      { ts: '1795024700.000001', author: 'me', mine: true, text: 'it filed\nthe report\n\nthen closed it', files: 1 },
     ]
   }
   spy = spyOn(gateway, 'fetchMessages').mockImplementation((async (c: string) => { discord.push(c); return [] }) as any)
@@ -86,7 +86,7 @@ describe('fetch_messages on a Slack conversation reads it through the app that h
     expect(discord).toEqual([])
     expect(r.content[0].text).toBe([
       `[${new Date(1795024671118).toISOString()}] Bea: what did step 2 do?  (id: 1795024671.118359)`,
-      `[${new Date(1795024700000).toISOString()}] me: it filed ⏎ the report  (id: 1795024700.000001 +1att)`,
+      `[${new Date(1795024700000).toISOString()}] me: it filed ⏎ the report ⏎  ⏎ then closed it  (id: 1795024700.000001 +1att)`,
     ].join('\n'))
   })
 
@@ -223,13 +223,14 @@ describe('the operator’s token reads only a conversation hydra holds', () => {
     // With no operator token, binding can't help: the operator is asked to invite the bot.
     const r = await executeTool('fetch_messages', { chat_id: 'slack:sales:G9:3.000001' }, 'worker-session')
     expect(r.isError).toBe(true)
-    expect(r.content[0].text).toContain("its bot isn't in")
-    expect(r.content[0].text).toContain("the operator's token reads only a conversation hydra holds. Ask the operator to invite the bot to")
+    expect(r.content[0].text).toContain("sales isn't in")
+    expect(r.content[0].text).toContain("sales isn't in https://x.slack.com/archives/G9. Ask the operator to type `/invite @sales` there")
+    expect(r.content[0].text).not.toContain("the operator's token")
     expect(r.content[0].text).not.toContain('bind_conversation')
     // With one, the refusal says how to bind it, and what binding brings.
     _setHydraConfigForTesting(hydra(TOML.replace('socket_token_env = "SALES_SLACK_APP_TOKEN"', 'socket_token_env = "SALES_SLACK_APP_TOKEN"\noperator_token_env = "SALES_USER"')))
     const bindable = await executeTool('fetch_messages', { chat_id: 'slack:sales:G9:3.000001' }, 'worker-session')
-    expect(bindable.content[0].text).toContain('Bind it first (bind_conversation(conversation="slack:sales:G9:3.000001")), then read it: a bound thread is read as the operator, and its new messages are delivered to this session until it is idle a week')
+    expect(bindable.content[0].text).toContain('sales isn\'t in https://x.slack.com/archives/G9, and the operator\'s token reads only a conversation hydra holds. Bind it first (bind_conversation(conversation="slack:sales:G9:3.000001")), then read slack:sales:G9:3.000001: its new messages are delivered to this session until it is idle a week')
     expect(reads.map(r => r.asOperator)).toEqual([false, false])
   })
 })

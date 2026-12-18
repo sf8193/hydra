@@ -10,7 +10,7 @@ import { conversationId, appOfEntry, TOP_LEVEL } from '../../shared/slack-conver
 import { isLive, isSessionThread } from '../../routing/route.js'
 import { spelledBare } from '../../shared/target-kind.js'
 import { BOUND_BY, type BoundBy, type SlackActions, SLACK_LIMITS, type ConversationEntry, type ConversationDeps, type BindingEvent, type Removal, type SlackMessageEvent, type SlackReactionEvent, type HandleOutcome, type ReactionOutcome, type LateOwed, type ConversationStats } from './conversation-types.js'
-import { isDm, placeName, routedChannels, hearsDms, cantRead, listenerOf } from './places.js'
+import { isDm, placeName, routedChannels, hearsDms, cantRead, channelInSlack, listenerOf, operatorReaders } from './places.js'
 import { cmpTs, keyOf, markSeen, watchKey, oneOff } from './entries.js'
 import { Notices } from './notices.js'
 import { Delivery } from './delivery.js'
@@ -493,10 +493,10 @@ export class ConversationTable {
     const channelWide = CHANNEL_GONE.test(why)
     if (!session && !channelWide && !lost) return
     const cfg = this.deps.config(app)
-    const place = cfg ? placeName(cfg, channel) : channel
-    const others = !session && channelWide ? ` and any other conversations of yours in ${place}` : ''
+    const place = channelInSlack(cfg, channel)
+    const others = !session && channelWide ? ' and any other conversations of yours in that channel' : ''
     const lostText = lost ? `; ${lost} undelivered message${lost === 1 ? ' is' : 's are'} lost` : ''
-    const text = `⚠️ Let go of ${conversationId(e)}${others}${lostText}: ${cantRead(cfg?.hydra.slackApps ?? {}, appOfEntry({ app }), place, why, cfg?.botUserId, session ? 'bind' : 'tag')}.`
+    const text = `⚠️ Let go of ${conversationId(e)}${others}${lostText}: ${cantRead(cfg?.hydra.slackApps ?? {}, appOfEntry({ app }), place, why, { handle: cfg?.botHandle, then: session ? 'bind' : 'tag', thread: { channel, threadTs }, readers: operatorReaders(cfg?.hydra.slackApps ?? {}, appOfEntry({ app })) })}.`
     if (session) this.deps.alert?.(text, e.specialist, appOfEntry({ app }))
     else this.notices.alertOnce(`thread-gone:${e.specialist}:${channel}:${channelWide ? 'channel' : 'thread'}`, e.specialist, text, appOfEntry({ app }))
   }
