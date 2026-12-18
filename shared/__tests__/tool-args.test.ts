@@ -33,6 +33,7 @@ describe('parseToolCall', () => {
       list_watches: { all: true },
       advance: { content: 'done', verdict: 'approve' },
       bind_session: { chat_id: '123' },
+      disown_session: { name: 'cedar' },
       extend_phase: { reason: 'more time', minutes: 10 },
       report_usage: { rate_limits: [{ kind: 'five_hour', percent_used: 50 }] },
     }

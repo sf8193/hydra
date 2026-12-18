@@ -558,6 +558,11 @@ export function printResponse(response: CLIResponseView, json: boolean): void {
       console.log(`killed: ${data.killed}`)
       return
     }
+    case 'disown': {
+      const data = rawData as { disowned?: string; from?: string }
+      console.log(`disowned: ${data.disowned}${data.from ? ` (was ${data.from}'s)` : ''}; it answers to the operator alone now`)
+      return
+    }
     case 'health': {
       const data = rawData as {
         sessions: { total: number; connected: number; disconnected: number }

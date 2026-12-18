@@ -178,9 +178,7 @@ export function authorityId(info: SessionInfo): string | null {
 }
 
 export function ensureSessionType(info: SessionInfo): void {
-  if (!info.sessionType) {
-    info.sessionType = 'thread_owner'
-  }
+  info.sessionType ??= 'thread_owner'
 }
 
 export type ThreadMember = {
@@ -235,6 +233,8 @@ export type ThreadSessionEntry = {
   /** The thread of the session that spawned this one (not its session id: a handoff keeps the thread). Lets that thread's sessions destroy this
    *  one's thread after it ends (read by endedDestroyRefusal). Absent on a record from before it was kept, or a spawn nobody made: refused as before. */
   spawnerThreadId?: string
+  /** What `spawnerThreadId` was when its spawner disowned the session (app/disown.ts): history, read by nothing that grants authority. */
+  formerSpawnerThreadId?: string
   /** Hydra made the thread for this session, or for the session it continues: a resume, respawn, revive or handoff in the thread, or a
    *  spawn into it by the owner of its lineage. False for any other spawn into a thread that already existed (by main or the operator): the
    *  thread's lineage is not its. Who may destroy reads it (madeFor). Absent on an entry from before it was kept: the thread's own stands in. */

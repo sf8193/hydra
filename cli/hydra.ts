@@ -77,6 +77,7 @@ Session management:
                                        newest first, within 14 days or --within 1-90 days, at most 50: name, thread id, description, when)
   hydra status <name>                  Session details
   hydra kill <name|thread id> [--destroy]  Kill a session; --destroy (or +d) then deletes its Discord thread, permanently; with [threads] allow_destroy it also deletes the thread of a session that has ended
+  hydra disown <name>                  Disown a session: it then answers to the operator alone (no kill, peek or report for the old spawner), through handoffs and revives. Run from a session, only the spawner may
   hydra worktrees                      Each session's worktrees (its own, and ones it made with git worktree add) and whether a kill would remove it: safe, or why it is kept
   hydra peek [name]                    Read-only view of live sessions
   hydra attach <name>                  Attach to a running session's tmux surface
@@ -561,6 +562,19 @@ async function main(): Promise<void> {
       }
       const response = await sendRequest(socketPath(), {
         type: 'cli', command: 'kill', id: randomUUID(), params: { name, ...(destroy && { destroy }) },
+      })
+      printResponse(response, json)
+      break
+    }
+
+    case 'disown': {
+      const name = filtered[1]
+      if (!name) {
+        console.error('error: session name required')
+        process.exit(1)
+      }
+      const response = await sendRequest(socketPath(), {
+        type: 'cli', command: 'disown', id: randomUUID(), params: { name },
       })
       printResponse(response, json)
       break

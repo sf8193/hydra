@@ -18,7 +18,7 @@ Read these first: each word below is used in more than one sense across the docs
 
 ## Core abstractions
 
-Thirty names carry the design. Each answers one question.
+Thirty-one names carry the design. Each answers one question.
 
 | Name | Question | Sentence |
 |---|---|---|
@@ -51,6 +51,7 @@ Thirty names carry the design. Each answers one question.
 | Item | What is one thing a session carries? | A line of the Home board: `key` (what names it; links to `url`), `name` (2 to 4 words), `move` (the next act, verb first; drawn as a link when `move_url` names where it is done), `holder`, `since` (drawn only past a day, as `⚠ 2d`), `links` (a PR's link carries its CI mark), `builder` (a child session carrying it, drawn as its emoji and name). A session states items in `progress.overview`; for a session that states none, hydra writes its `needs_you` lines as items held by you and its work as its own item held by me. Fields, bounds and examples: `docs/home-board-language.md`. |
 | Holder | Who does the move wait on? | `you` (the operator), `me` (the session) or `{ external: "<who>" }`. The groups of the board come from it, always, in this order: 🫵 On you, 🤖 On me, 🤼 On others. A session cannot group or order otherwise. A session also declares its own: `progress.holder` is whose turn its next step is, with the same three values; a turn of `you` is one need of the operator (the `next` step) unless `needs_you` lists something, and ends when the operator answers. That is the turn declared: the one the board, `list_sessions` and `hydra list --json` read is the **effective turn**, the declared one unless hydra sees otherwise, in this order: the session's status needs the operator (a dialog, a login, a usage limit, a plan to approve, a resume prompt), it owes the operator a reply (the operator's own message, and not for a declared `you`), it asked a session that has not answered (not for a declared `you`, nor after it declared a newer turn). [home-board-language.md](home-board-language.md#the-effective-turn). |
 | Home board | What does the operator read? | Every session's items on one page, drawn by one renderer per platform: the Slack Home tab, and `/home` on Discord, for every session, or for one session's tree. A data shape sessions send, not a language to parse, and not in `hydra.toml`: it changes on every reply. |
+| Disown | Who answers for this session? | The act that ends a spawner's hold on a session it spawned: it answers to the operator alone from then on, as a specialist's session does. Its spawner can no longer kill or peek at it, gets no notice when it ends, is owed no report, and may not spawn into or destroy its thread once it ends (the thread's lineage is the operator's and main's). The spawner, main and the operator may disown it, never the session itself, nor a protocol participant. It holds through a handoff, revive and recovery. Nothing is killed and the session is not woken. `disown_session` (a session for its own children, only when the operator asks; main for any), `hydra disown <name>` (the operator's shell, which has no session identity; from a session's shell, only its spawner; main uses the tool); decided by `decideDisown`, done by `disownSession` (`app/disown.ts`). The record keeps `parentId: null`, and the thread's old spawner as history only, which nothing that grants authority reads. |
 | Guard | May this sender's message go through? | The operator's command (`[guard]`) that judges a non-operator's Slack message after routing: deliver, redirect, hold or drop. |
 
 A schedule is the one name for a clock that sends a message to a specialist; `job` is its old name. An audience is not a key: it is derived from who `reachable_by` lets reach a specialist, and the places its `[[rules]]` send to it.
@@ -74,6 +75,7 @@ flowchart LR
   TG --> SP["<b>Specialist</b><br/>a named session,<br/>refilled when it ends"]
   SP -.-> RS["<b>Restricted specialist</b><br/>knows only what its<br/>audience can already see"]
   SP -.-> WC["<b>Write-confined specialist</b><br/>the operator's account,<br/>writes only in its workdir"]
+  DO["<b>Disown</b><br/>a spawner lets go: the session<br/>answers to the operator alone"] -. "no owner, as a specialist's session has none" .-> SP
   SE["<b>Progress</b><br/>what a session says on each reply, and whose turn<br/>it is, unless hydra sees otherwise (effectiveTurn)"] --> IT["<b>Item</b><br/>one thing it carries,<br/>held by you, me or others"]
   IT --> BD["<b>Home board</b><br/>every session's items,<br/>one renderer per platform"]
   GW -. "draws" .-> BD

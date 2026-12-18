@@ -90,6 +90,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | A session bound to a thread ([ACCESS.md](ACCESS.md#binding-a-session-to-a-thread)) | a session started elsewhere should follow a channel thread | — |
 | Specialists ([specialists.md](docs/specialists.md)) | a standing job with a fixed name (an on-call watcher, a digest), or a bot other people may use with limited powers (they reach it through a connector app and a `[[rules]]` entry) | `spawn:` a session |
 | A session's script setting its own progress (`hydra progress`, [reference.md](docs/reference.md#cli)) | a script a session runs (a ledger, a merge helper) changes what the operator should see on /home, and waiting for the model to say so leaves the board stale | the session's `reply` or `set_progress` |
+| Disowning a session (`hydra disown <name>`, [commands.md](docs/commands.md#take-over-a-session-another-session-started)) | you drive a session another session spawned, and it should stop reporting to its spawner and leave that spawner's tree on /home | the spawner keeps its hold: every turn the session ends is relayed to it as an unreported report |
 | Schedules ([schedules.md](docs/schedules.md)) | something should run on a clock | — |
 | A connector app, router, `[[rules]]` and `[guard]` ([slack.md](docs/slack.md#which-setup-do-you-want)) | people other than you tag a bot and need a session picked for them | the gateway alone |
 
