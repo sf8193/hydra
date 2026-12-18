@@ -116,6 +116,7 @@ type PendingReply = {
   ts: string // sender-side ISO timestamp — orders interleaved deliveries
   deliveredAt: number
   activitySeenAfterDelivery: boolean
+  tagged: boolean // the message tagged the bot, so the sender needs to see an answer
 }
 
 // Keyed per session+chat: one live expectation per conversation. A newer
@@ -132,7 +133,7 @@ const ACTIVITY_BACKSTOP_MS = 5 * 60_000
 const ESCALATION_GRACE_MS = 2 * 60_000
 
 /** Arm the guard for a user-authored channel message delivered to a session. */
-export function notePendingReply(sessionId: string, meta: Record<string, string>, now: number = Date.now()): void {
+export function notePendingReply(sessionId: string, meta: Record<string, string>, now: number = Date.now(), tagged = true): void {
   const chatId = meta.chat_id
   const messageId = meta.message_id
   if (!chatId || !messageId) return
@@ -146,7 +147,7 @@ export function notePendingReply(sessionId: string, meta: Record<string, string>
   const key = keyOf(sessionId, chatId)
   const existing = pending.get(key)
   if (existing && ts && existing.ts > ts) return
-  pending.set(key, { sessionId, chatId, messageId, user: meta.user ?? '', ts, deliveredAt: now, activitySeenAfterDelivery: false })
+  pending.set(key, { sessionId, chatId, messageId, user: meta.user ?? '', ts, deliveredAt: now, activitySeenAfterDelivery: false, tagged })
   // New message resets the grace window — this is a fresh expectation.
   silenceFirstSeenAt.delete(key)
 }
@@ -158,11 +159,15 @@ export function clearPendingReply(sessionId: string, chatId: string): void {
   silenceFirstSeenAt.delete(key)
 }
 
-/** A reaction to the offending message is an acknowledgment — settle it. */
-export function settlePendingOnReact(sessionId: string, chatId: string, messageId: string): void {
+/**
+ * A reaction to the pending message settles it where the reaction shows in chat.
+ * Where it does not (Slack), it settles only a message that did not tag the bot:
+ * the session chose not to answer, and nobody asked it to.
+ */
+export function settlePendingOnReact(sessionId: string, chatId: string, messageId: string, reactionShows: boolean): void {
   const key = keyOf(sessionId, chatId)
   const p = pending.get(key)
-  if (p && p.messageId === messageId) {
+  if (p && p.messageId === messageId && (reactionShows || !p.tagged)) {
     pending.delete(key)
     silenceFirstSeenAt.delete(key)
   }

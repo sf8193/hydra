@@ -32,7 +32,7 @@ describe('buildSessionInstructions (#908)', () => {
         expect(tools.has(named as never), `${named} mentioned for ${_kind} on ${platform} but not in tool set`).toBe(true)
       }
       if (!gatewayProfile(platform).postsReactions) {
-        expect(mentionedTools(text)).not.toContain('react')
+        expect(text).not.toContain('react to add emoji reactions')
       }
     }
   })
@@ -97,7 +97,14 @@ describe('buildSessionInstructions (#908)', () => {
 
   test('react is mentioned on Discord (postsReactions=true) and omitted on Slack (postsReactions=false)', () => {
     expect(buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'discord' })).toContain('react to add emoji reactions')
-    expect(buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'slack' })).not.toContain('react')
+    expect(buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'slack' })).not.toContain('react to add emoji reactions')
+  })
+
+  // Regression: a Slack session told react shows a reaction would use it as a visible answer to a tagged question.
+  test('Slack names react only to stay silent on an untagged message, and says the reaction does not show', () => {
+    const text = buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'slack' })
+    expect(text).toContain('does not tag you, call react on it: the reaction does not show in chat')
+    expect(text).toContain('A message that tags you needs a reply.')
   })
 
   test('restricted sessions are not told reply accepts files; write-confined and normal sessions are', () => {

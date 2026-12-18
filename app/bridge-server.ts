@@ -381,11 +381,8 @@ function handleBridgeMessage(conn: BridgeConn, raw: string): void {
         })
 
         try {
-          // Reply guard: a reaction acknowledges the message — but only where one is
-          // actually posted. Slack `react` succeeds as a no-op, so settling on it
-          // would disarm the guard on an ack the sender never sees.
-          if (name === 'react' && gateway.postsReactions && !result.isError && conn.sessionId && args.chat_id && args.message_id) {
-            settlePendingOnReact(conn.sessionId, args.chat_id as string, args.message_id as string)
+          if (name === 'react' && !result.isError && conn.sessionId && args.chat_id && args.message_id) {
+            settlePendingOnReact(conn.sessionId, args.chat_id as string, args.message_id as string, gateway.postsReactions)
           }
 
           if (name === 'reply' && !result.isError && conn.sessionId) {

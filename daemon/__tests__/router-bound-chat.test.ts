@@ -76,3 +76,22 @@ test('a failed mention lookup still delivers the message, counted as tagged', as
   mentionLookupFails = false
   expect(delivered.map(d => [d.to, d.bot_tagged])).toEqual([['acorn-id', 'yes']])
 })
+
+// Regression: where a reaction does not show (Slack), the guard must remember whether each message in the session's own thread tagged the bot,
+// or a react would silence a tagged question (or never silence an untagged remark).
+test('where a reaction does not show, the reply guard records whether an own-thread message tagged the bot', async () => {
+  const shows = spyOn(gateway, 'postsReactions', 'get' as never).mockReturnValue(false as never)
+  const info = registry.get('acorn-id')!
+  info.listening = true // untagged messages reach it, as in a thread where people talk
+  const inThread = async (): Promise<void> => {
+    await onMessage({ id: `${Date.now()}`, channelId: CHAN, authorId: OP, authorUsername: 'u', content: 'hello', isBot: false, isDM: false, isThread: true, parentChannelId: CHAN, effectiveThreadId: HOME, hasExistingThread: true, existingThreadId: HOME, attachments: [], createdAt: new Date() })
+    for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r))
+  }
+  try {
+    for (const t of [false, true]) {
+      _resetReplyGuardForTesting()
+      tagged = t; await inThread()
+      expect([..._pendingForTesting().values()].map(p => p.tagged)).toEqual([t])
+    }
+  } finally { shows.mockRestore(); info.listening = false; tagged = false; _resetReplyGuardForTesting() }
+})

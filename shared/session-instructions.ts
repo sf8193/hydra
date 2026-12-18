@@ -43,8 +43,8 @@ function joinList(items: readonly string[]): string {
 
 /**
  * Build channel/tool instructions tailored to a session's actual tools and gateway capabilities (#908).
- * Invariant: no tool from TOOL_DEFINITIONS is named unless it is in `opts.tools` (and `react` is
- * omitted on platforms where `postsReactions` is false).
+ * Invariant: no tool from TOOL_DEFINITIONS is named unless it is in `opts.tools`. Where `postsReactions`
+ * is false, `react` is named only as a way to stay silent, never as a visible reaction.
  */
 export function buildSessionInstructions(opts: SessionInstructionsOptions): string {
   const { tools } = opts
@@ -55,9 +55,14 @@ export function buildSessionInstructions(opts: SessionInstructionsOptions): stri
   const paragraphs: string[] = []
 
   if (tools.has('reply')) {
-    paragraphs.push(
+    const silence = !tools.has('react') ? []
+      : postsReactions
+        ? ['To stay silent on a message that needs no answer from you, react to it: hydra then stops waiting for your reply. Never explain a silence in your transcript; nobody reads it.']
+        : ['To stay silent on a message that needs no answer from you and does not tag you, call react on it: the reaction does not show in chat, but hydra then stops waiting for your reply. A message that tags you needs a reply. Never explain a silence in your transcript; nobody reads it.']
+    paragraphs.push([
       'The sender reads chat, not this session. Anything you want them to see must go through the reply tool — your transcript output never reaches their chat.',
-    )
+      ...silence,
+    ].join(' '))
   }
 
   const envelopeParts = [
