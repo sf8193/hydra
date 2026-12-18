@@ -48,12 +48,13 @@ export class SaveGate {
   }
 
   allowsSave(): boolean {
-    if (this.state === 'before load') process.stderr.write(`hydra: not saving ${this.kind}: they are not loaded yet, so this save would overwrite them\n`)
+    if (this.state === 'before load') process.stderr.write(`daemon: not saving ${this.kind}: they are not loaded yet, so this save would overwrite them\n`)
     return this.state === 'loaded'
   }
 
   get notice(): string | undefined {
     if (typeof this.state !== 'object') return undefined
-    return `${this.where} couldn't be loaded (${this.state.unreadable}), so ${this.kind} are not being saved: changes from now on are lost at the next restart. Fix the file and restart the daemon; moving it aside instead restarts with no saved ${this.kind}.`
+    const Kind = this.kind[0].toUpperCase() + this.kind.slice(1)
+    return `${Kind} are not being saved. ${this.where} couldn't be loaded (${this.state.unreadable}), so hydra started without the ${this.kind} saved in it. Anything that changes from now on is lost at the next restart. Fix: repair the file and restart, or move it aside to restart with no saved ${this.kind}.`
   }
 }

@@ -18,8 +18,8 @@ test('unreadable sessions.json and threads.json are never saved over, and `hydra
   threadRegistry.persist()
   expect(readFileSync(join(STATE_DIR, 'sessions.json'), 'utf8')).toBe('{not json')
   expect(readFileSync(join(STATE_DIR, 'threads.json'), 'utf8')).toBe('{not json')
-  expect(registry.saves.notice).toStartWith(`${join(STATE_DIR, 'sessions.json')} couldn't be loaded (`)
-  expect(threadRegistry.saves.notice).toStartWith(`${join(STATE_DIR, 'threads.json')} couldn't be loaded (`)
+  expect(registry.saves.notice).toStartWith(`Sessions are not being saved. ${join(STATE_DIR, 'sessions.json')} couldn't be loaded (`)
+  expect(threadRegistry.saves.notice).toStartWith(`Threads are not being saved. ${join(STATE_DIR, 'threads.json')} couldn't be loaded (`)
   expect(unsavedRecordNotices()).toEqual([registry.saves.notice!, threadRegistry.saves.notice!])
   const served = (await handleCLIRequest({ type: 'cli', command: 'health', id: 'h', params: {} })).data as { unsavedRecords?: string[] }
   expect(served.unsavedRecords).toEqual(unsavedRecordNotices())
