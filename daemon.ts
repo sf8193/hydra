@@ -20,6 +20,7 @@ import { gateway, TOKEN, PLATFORM, STATE_DIR, SOCK_PATH, heartbeatPath, DEFAULT_
 import { syncMods } from './infra/mods.js'
 import { syncDaemonBridge } from './engines/bridge-sync.js'
 import { registry, threadRegistry, reattachAdapters, engineRecords } from './sessions/registry.js'
+import { recordStore } from './sessions/record-store.js'
 import { engines, resolveEngine } from './sessions/engine-instances.js'
 import { startCodexRuntime } from './app/codex-runtime.js'
 import { bindDaemon } from './app/bind.js'
@@ -128,7 +129,7 @@ function shutdown(): void {
 
   setTimeout(() => process.exit(0), 2000)
   // A save still waiting on the platform dies with this process: say so in its thread first.
-  void announceUnsavedTranscripts().finally(() => Promise.resolve(gateway.stop()).finally(() => process.exit(0)))
+  void announceUnsavedTranscripts().finally(() => Promise.allSettled([recordStore.flush(), Promise.resolve(gateway.stop())]).finally(() => process.exit(0)))
 }
 
 /** Explicit daemon boot sequence — runs every startup gate, bind, engine start, and timer in order. */
