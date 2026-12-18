@@ -8,6 +8,7 @@
 import { randomBytes } from 'crypto'
 import { readFileSync } from 'fs'
 import { cutMarks, withoutMarks } from '../shared/hydra-marks.js'
+import { threadLockHeld } from '../sessions/specialists.js'
 import { changeTold, noteChangeTold, rulesApproval, toldKey } from '../infra/rules-approval.js'
 import { basename } from 'path'
 import { STATE_DIR, gateway } from '../infra/config.js'
@@ -16,12 +17,14 @@ import { operatorIds } from '../sessions/access.js'
 import { registry, type SessionInfo } from '../sessions/registry.js'
 import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
 import { deliverAllHeld, notTold, tellThread } from './decision-notices.js'
+import { on } from '../infra/event-bus.js'
 import { KINDS, LETTERS, NONE, appendLog as append, closedLine, decisionOf, expiredBy, isAnswer, openDecisions, readLog, type Acted, type Answer, type Asked, type Closed, type Decision, type Entry, type Kind, type Letter, type Override } from '../infra/decision-log.js'
 import { OUTCOME_ROOM, parseDuration } from '../shared/constants.js'
 import { clean } from '../shared/untrusted-text.js'
 import type { ParsedToolCall, ToolArgsMap } from '../shared/tool-args.js'
 import { gatewayProfile, utcClock } from '../shared/gateways/index.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
+import { deliberateEnd } from './lifecycle/kill.js'
 
 /** A button on a card: an option's letter, or an act's Override. */
 const CLICK_RE = new RegExp(`^decision:([0-9a-f]{10}):([${LETTERS.join('')}]|override)$`)
@@ -120,6 +123,8 @@ async function tellRulesChanged(threadId: string, stateDir: string, { file, text
 /** The longest a decision may wait before it expires: a case that needs longer asks again. */
 export const MAX_DECISION_EXPIRY_MS = 7 * 86_400_000
 
+/** What a withdrawn act's card says: the act stands, and only its Override goes. */
+const ACT_WITHDRAWN = 'The session that did this was killed, so no one is left to reverse it: Override is off.'
 const optionOf = (a: Asked, choice: Letter) => a.options[LETTERS.indexOf(choice)]
 
 /** A closed card: the card without its expiry, which no longer applies, and how it ended. Drawn from the record, which a tap's card
@@ -155,6 +160,14 @@ function callerOf(callerSessionId: string | undefined, tool: string, use: string
 function assertFitsCard(tool: string, text: string, shorten: string): void {
   const room = gateway.maxMessageLength - OUTCOME_ROOM
   if (text.length > room) throw new Error(`${tool}: ${text.length} characters; one card holds ${room}. Shorten ${shorten}`)
+}
+
+/** A kill that ran while a card was being posted withdrew nothing (the card was not in the log yet) and left the thread with no session: the
+ *  line just recorded would stay open, buttons live, with nobody to act on the answer. Withdrawn now, as the kill would have. Not while
+ *  the thread's lock is held: a handoff, respawn or revive kills the old session before the new one registers, and its own end decides
+ *  (the successor keeps the card). */
+function withdrawIfOrphaned(threadId: string, stateDir: string, now: number): void {
+  if (registry.getByThread(threadId) === undefined && !threadLockHeld(threadId)) withdrawThread(threadId, stateDir, now)
 }
 
 /** Posts the decision in the caller's own thread, then records it. Returns the tool's answer text; throws what the session got wrong. */
@@ -206,6 +219,7 @@ export async function askDecision(callerSessionId: string | undefined, args: { k
     if (!sent) throw new Error('decision: the message could not be posted as one message (too long once formatted, or the post failed); nothing is open')
     // A crash between the post and this line leaves buttons that refuse ("no record"): accepted.
     append(stateDir, { event: 'asked', kind, id, session: caller.tmuxName, thread: caller.threadId, messageId: sent, ...fields, pick: pick as Letter, ...(rule && { rule }), ...(ruleLine && { ruleLine }), ...(ruleFile && { ruleFile }), ...(args.token?.trim() && { token: args.token.trim() }) })
+    withdrawIfOrphaned(caller.threadId, stateDir, now)
   } finally {
     if (key) posting.delete(key)
   }
@@ -227,6 +241,7 @@ export async function actAndReport(callerSessionId: string | undefined, args: { 
   const [sent] = await safeSend(caller.threadId, text, { buttons: [{ id: `decision:${id}:override`, label: 'Override', style: 'danger' }], oneMessage: true, card: true })
   if (!sent) throw new Error('act_and_report: the message could not be posted as one message (too long once formatted, or the post failed); nothing was recorded')
   append(stateDir, { event: 'acted', id, session: caller.tmuxName, thread: caller.threadId, messageId: sent, ...fields, at: new Date(now).toISOString() })
+  withdrawIfOrphaned(caller.threadId, stateDir, now)
   return `act ${id} reported${breach ? `, outside its rule: ${breach}. The operator sees that on the card and it counts as a miss; next time, ask first with decision` : ''}; if the operator overrides it, you are told as a message: then reverse what you did`
 }
 
@@ -339,13 +354,82 @@ type DecisionCall = Extract<ParsedToolCall, { name: DecisionToolName }>
 export const isDecisionTool = (call: ParsedToolCall): call is DecisionCall => call.name in DECISION_TOOLS
 export const runDecisionTool = <N extends DecisionToolName>(call: { name: N; args: ToolArgsMap[N] }, callerSessionId: string | undefined) => (DECISION_TOOLS[call.name] as DecisionTools[N])(callerSessionId, call.args)
 
-/** What a tap on a closed decision is told, by how it closed. */
+/** What a deliberate kill of a thread's session withdraws: its asks still waiting on the operator (not closed, not past their expiry,
+ *  which the sweep closes) and its acts still standing (their Override goes). The one list the kill's decision, the withdrawal and
+ *  its notice read. */
+export function withdrawableDecisions(log: Entry[], threadId: string, now: number): Decision[] {
+  return log.filter((d): d is Decision => (d.event === 'asked' || d.event === 'acted') && d.thread === threadId && !(d.event === 'asked' && expiredBy(d, now)) && !closedLine(log, d.id))
+}
+const named = (d: Decision) => d.event === 'acted' ? `act ${d.id} "${d.did}"` : `decision ${d.id} "${d.question}"`
+/** The line that names what a kill withdrew: posted in the thread, given back to whoever killed, and posted in the parent channel when
+ *  the thread is deleted (`lead` says so). */
+export const withdrawnText = (ds: Decision[], lead = 'Withdrawn with the kill'): string => `${lead}: ${ds.map(named).join('; ')}.`
+/** The thread's decisions whose counting close is a withdrawal at or after line `from` of the log: what kills withdrew, as the log
+ *  records it. A position, not a clock: the log is append-only, so a line past `from` was written after it was read. */
+export function withdrawnFrom(log: Entry[], threadId: string, from = 0): Decision[] {
+  return log.filter((d): d is Decision => (d.event === 'asked' || d.event === 'acted') && d.thread === threadId && ((c) => c?.how === 'withdrawn' && log.indexOf(c) >= from)(closedLine(log, d.id)))
+}
+
+/** What a kill of `info` does to its thread's decisions: why it waits, decided before it runs; or, read after it ran, the line naming
+ *  what it withdrew (`withdrew`, from the log, so an ask posted while the kill ran is named too). `held`: the killer is a session,
+ *  through `kill_session` (main's too: a kill is authority over the session, not over the
+ *  operator's questions), and did not pass drop_decisions; `hydra kill` from a session's shell, its token checked (main's shell is the operator's). Only a question holds a kill: nothing waits on an act. A kill that is not
+ *  deliberate (a guest's) withdraws nothing, so nothing holds it. The operator's own kill is never held. The killer is told what was
+ *  withdrawn as well as the thread: a destroy deletes the thread, and the notice with it. */
+export function killDecisions(info: SessionInfo, held: boolean, stateDir = STATE_DIR, now = Date.now()): { refusal: string } | { withdrew: () => string | undefined } {
+  const waiting = held && deliberateEnd(info) ? withdrawableDecisions(readLog(stateDir), info.threadId, now).filter(d => d.event === 'asked') : []
+  if (waiting.length) return { refusal: `cannot kill ${info.tmuxName} — its thread has ${waiting.length === 1 ? 'a decision' : `${waiting.length} decisions`} waiting on the operator: ${waiting.map(named).join('; ')}. Nothing was killed. Wait for the answer, or kill anyway with drop_decisions: true (hydra kill: --drop-decisions): each of its decisions and acts is withdrawn, its card says so, and you are told which, as is the thread (its parent channel, if you destroy it)` }
+  const from = readLog(stateDir).length
+  return { withdrew: () => { const ds = withdrawnFrom(readLog(stateDir), info.threadId, from); return ds.length ? withdrawnText(ds) : undefined } }
+}
+
+/** A kill under the decisions' hold, in its one order: the hold is decided (`killDecisions`), then `run` does the kill, then what it
+ *  withdrew is read. `bySession`: a session is the killer (the tool, or `hydra kill` with a session's token), so asks waiting hold it
+ *  unless `drop`; the operator's own kill never waits. `reply(text)`: the kill's reply with what it withdrew on the end, as every
+ *  caller says it, including where a destroy was declined after the kill. */
+export async function killWithDecisions<R>(info: SessionInfo, bySession: boolean, drop: boolean, run: () => Promise<R>, stateDir = STATE_DIR, now = Date.now()):
+  Promise<{ refusal: string } | { result: R; withdrew: string | undefined; reply: (text: string) => string }> {
+  const decisions = killDecisions(info, bySession && !drop, stateDir, now)
+  if ('refusal' in decisions) return decisions
+  const result = await run()
+  const withdrew = decisions.withdrew()
+  return { result, withdrew, reply: text => [text, withdrew].filter(Boolean).join('. ') }
+}
+
+/** A deliberate kill: closes the thread's waiting asks and standing acts as withdrawn (the open list reads the log alone, so this is
+ *  what ends them), takes the buttons off each card, and names them all in the thread, so a kill by hand or by a session drops nothing
+ *  unnamed. A handoff, fork, respawn or crash is no deliberate end: its decisions stay open, for the session that takes the thread. */
+export function withdrawThread(threadId: string, stateDir = STATE_DIR, now = Date.now()): Decision[] {
+  const at = new Date(now).toISOString()
+  const out = withdrawableDecisions(readLog(stateDir), threadId, now)
+  for (const a of out) {
+    append(stateDir, { event: 'closed', id: a.id, how: 'withdrawn', by: 'hydra', evidence: { text: 'the session in its thread was killed', at }, at })
+    // An act stands: only the Override goes, with no session left to reverse it.
+    closeCard(a, a.event === 'acted' ? ACT_WITHDRAWN : 'Withdrawn: the session in this thread was killed.')
+  }
+  if (out.length) void safeSend(threadId, withdrawnText(out)).catch(e => process.stderr.write(`daemon: decisions withdrawn in ${threadId}: notice not posted: ${(e as Error).message}\n`))
+  return out
+}
+
+export function bindDecisionWithdrawals(stateDir = STATE_DIR): () => void {
+  const offDeath = on('session:death', ({ threadId, deliberate }) => { if (deliberate) withdrawThread(threadId, stateDir) }, 'decisions: withdraw the open decisions of a thread whose session was killed on purpose')
+  // A deleted thread takes its withdrawal notice with it, so its parent channel is told what was withdrawn from it.
+  const offDestroyed = on('thread:destroyed', ({ threadId, parentChannelId }) => {
+    const ds = withdrawnFrom(readLog(stateDir), threadId)
+    if (ds.length && parentChannelId) void safeSend(parentChannelId, withdrawnText(ds, `Withdrawn from thread ${threadId}, now deleted`)).catch(e => process.stderr.write(`daemon: decisions withdrawn from ${threadId}: notice not posted: ${(e as Error).message}\n`))
+  }, 'decisions: name in the parent channel what was withdrawn from a deleted thread')
+  return () => { offDeath(); offDestroyed() }
+}
+
+/** What a tap on a closed decision is told, by how it closed. A withdrawn ask still takes a tap (an answer outranks a withdrawal); a
+ *  withdrawn act does not (no session is left that did it). */
 const CLOSED_REFUSAL: Record<Closed['how'], string> = {
   tap: 'This decision is already answered. To change it, say so in the thread.',
   typed: 'This decision is already answered. To change it, say so in the thread.',
   expired: 'This decision expired unanswered, and the session was told. Nothing was recorded.',
   voided: 'The session voided this decision: its case moved on. Nothing was recorded.',
   override: 'You already overrode this; the session was told to reverse it.',
+  withdrawn: `${ACT_WITHDRAWN} Nothing was recorded.`,
 }
 
 export type DecisionClick =
@@ -361,8 +445,10 @@ export function decideDecisionClick(customId: string, userId: string, operators:
   if (!operators.includes(userId)) return { kind: 'refuse', text: "Only hydra.toml's operator answers a decision." }
   const asked = decisionOf(log, m[1])
   if (!asked) return { kind: 'refuse', text: 'hydra has no record of this decision.' }
+  // An answer outranks a withdrawal, by tap as by typed reply: an ask's card whose withdrawal edit failed, in a thread with a session
+  // again, still takes a tap (one whose edit landed is refused below as edited). An act's does not: a later session did not do it.
   const closed = closedLine(log, m[1])
-  if (closed) return { kind: 'refuse', text: CLOSED_REFUSAL[closed.how] }
+  if (closed && (closed.how !== 'withdrawn' || asked.event === 'acted')) return { kind: 'refuse', text: CLOSED_REFUSAL[closed.how] }
   // Past its expiry, a decision is closed whether or not the sweep has written it yet: silence was its answer.
   if (asked.event === 'asked' && expiredBy(asked, now)) return { kind: 'refuse', text: CLOSED_REFUSAL.expired }
   if (edited !== false) return { kind: 'refuse', text: edited ? 'This card was edited after hydra posted it, so it may not show what you would be choosing. Nothing was recorded; ask the session to post it again.' : "hydra can't tell whether this card was edited after it was posted. Nothing was recorded; ask the session to post it again." }

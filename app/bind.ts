@@ -18,6 +18,7 @@ import { bindSpecialistThreadDrop } from './specialist-thread.js'
 import { bindTypedDeliveryFlush } from './typed-delivery.js'
 import { bindDeliveryExpectations } from './delivery-expectation.js'
 import { bindWelcome } from './welcome.js'
+import { bindDecisionWithdrawals } from './decisions.js'
 import { bindHomeCommand } from './home-command.js'
 import { bindDecisionNotices } from './decision-notices.js'
 
@@ -38,6 +39,7 @@ export function bindDaemon(): void {
   bindTypedDeliveryFlush()
   bindDeliveryExpectations()
   bindWelcome()
+  bindDecisionWithdrawals()
   bindHomeCommand()
   bindDecisionNotices()
 }
