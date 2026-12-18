@@ -12,7 +12,7 @@ import { operatorIds } from '../sessions/access.js'
 import { getWatchesBySession, type WatchEntry } from '../connectors/github/pr-watch.js'
 import { boardLinks } from '../infra/artifacts.js'
 import { sessionLiveAsync } from '../sessions/session-activity.js'
-import { homeRecoverable, homeStatus, homeStatusName, homeStatusRank, needsOperator, openLines } from '../infra/home-status.js'
+import { homeRecoverable, homeStatus, homeStatusName, homeStatusRank, needsOperator, openLines, standingProgress } from '../infra/home-status.js'
 import { confirmedStuckState, homeActionable } from './pane-probe.js'
 import type { BlockingState } from '../engines/engine-adapter.js'
 import { occupancy } from '../sessions/session-reachability.js'
@@ -107,7 +107,7 @@ async function rowsOf(live: SessionInfo[], limit: number, probe: Probe = session
       contextLinks: s.contextLinks ?? [],
       artifacts: s.artifacts ?? [],
       sessionType: s.sessionType,
-      progress: s.progress,
+      progress: standingProgress(s),
       openLines: openLines(s),
       now,
       parent: parentInfo ? { name: parentInfo.tmuxName, url: sessionUrl(parentInfo) } : undefined,
@@ -172,7 +172,8 @@ const boardKid = (k: SessionRow): BoardKid => {
   const lines = needsOf(k).map(n => n.text)
   // Needs you with no line to say it (its progress holds no open need) is still said, on its chip.
   const trouble = !QUIET.includes(k.status) ? homeStatusName(k.status) : k.status === 'needs_you' && !lines.length ? homeStatusName(k.status) : undefined
-  return { sessionId: k.sessionId, name: k.name, emoji: k.emoji, url: k.url, lines, asks: k.status === 'needs_you', ...(trouble ? { trouble } : {}) }
+  const holder = k.progress?.holder
+  return { sessionId: k.sessionId, name: k.name, emoji: k.emoji, url: k.url, lines, asks: k.status === 'needs_you', ...(holder && holder !== 'me' ? { holder } : {}), ...(trouble ? { trouble } : {}) }
 }
 
 /** `own`: the board is of this session (its own thread's), so its overview is drawn in full; in a list of sessions it is compact. `kids`: the sessions folded into its overview (foldRows). */

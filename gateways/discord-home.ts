@@ -15,7 +15,7 @@ import {
   type MessageMentionOptions,
 } from 'discord.js'
 import type { HomeRequest } from './gateway.js'
-import { ciMark, fitOverview, holdsLinks, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
+import { ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
 import { homeStatusName } from '../infra/home-status.js'
 import { cutAtWord } from '../shared/text.js'
 
@@ -50,7 +50,7 @@ const link = (url: string, text: string): string => url ? `[${esc(text)}](${url.
 const linkText = (l: BoardItemLink): string => `[${esc(l.label)}](<${l.url}>)${l.mark ? ` ${l.mark}` : ''}`
 
 /** A builder as a chip: its emoji and name linking to its thread, a ❗ after it when it holds a need open. A name no live session answers to is plain text. */
-const chipText = (c: BoardChip): string => `${c.emoji ? `${c.emoji} ` : ''}${c.url ? `[${esc(c.name)}](<${c.url}>)` : esc(c.name)}${c.trouble ? ` (${esc(c.trouble)})` : ''}${c.needs ? ' ❗' : ''}`
+const chipText = (c: BoardChip): string => `${c.emoji ? `${c.emoji} ` : ''}${c.url ? `[${esc(c.name)}](<${c.url}>)` : esc(c.name)}${c.holderWords ? ` · ${esc(c.holderWords)}` : ''}${c.trouble ? ` (${esc(c.trouble)})` : ''}${c.needs ? ' ❗' : ''}`
 /** What a builder holds open for the operator, one line each under the item (or the line of other builders) that draws it. */
 const needLines = (c: BoardChip): string[] => (c.lines ?? []).map(t => `  ↳ ${esc(c.name)}: ${oneLine(t)}`)
 
@@ -90,7 +90,12 @@ function rowText(s: BoardSession): string {
   if (p) {
     const linked = (text: string) => prMentions(text, p.prs).map(r => r.url ? link(r.url, r.text) : esc(r.text)).join('')
     // What the session itself is on, one item line, with the PRs it names linked.
-    const selfLines = (limit: number) => p.self ? [`- ${linked(cutAtWord(p.self.move, limit))}`] : []
+    const selfLines = (limit: number) => {
+      const s = p.self
+      if (!s) return []
+      const move = cutAtWord(s.move, limit)
+      return [`- ${s.declared ? `${esc(holderWords(s.holder))} · ` : ''}${s.moveUrl ? moveText(move, s.moveUrl) : linked(move)}`]
+    }
     // The watched PRs no drawn item holds, on one line (labelled when an overview is drawn above it); then the flag when the progress is stale, which stays last.
     const restOf = (o?: BoardOverview): string[] => {
       const ci = looseCi(p.ci, o?.groups ?? []).map(c => `${ciMark(c.check)} ${link(c.url, `#${c.number}`)}`.trim()).join(' · ')

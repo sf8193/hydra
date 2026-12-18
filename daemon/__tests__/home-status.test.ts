@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { homeStatus, homeStatusRank, needsOperator, parseHomeStatusClick, markAttention, markUserMessaged, markReplied, type HomeStatusInputs } from '../../infra/home-status.js'
+import { homeStatus, homeStatusRank, needsOperator, parseHomeStatusClick, markAttention, markUserMessaged, markReplied, standingProgress, type HomeStatusInputs } from '../../infra/home-status.js'
 import type { HomeStatus } from '../../shared/home-board.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { homeStatusAccessory, slackHomeBlocks } from '../../gateways/slack-home.js'
@@ -381,5 +381,31 @@ describe('dashboard buttonTarget', () => {
   test('a dialog whose Esc ends the session is not an action', () => {
     const dialog = { kind: 'unknown_dialog' as const, planPath: null, loginStage: null, oauthUrl: null, escEndsSession: true }
     expect(target('unknown_dialog', dialog, 'thread_owner', true).actionable).toBe(false)
+  })
+})
+
+// Guards: a row saying "On you" of a question the operator already answered.
+describe('standingProgress', () => {
+  const p = (holder?: unknown) => ({ inFlight: 'f', next: 'n', needsYou: [], at: 100, ...(holder ? { holder } : {}) }) as never
+  test('a declared "you" ends when the operator answers; the rest of the progress stays', () => {
+    expect(standingProgress({ progress: p('you'), lastOperatorMessageAt: 50 })).toMatchObject({ holder: 'you', next: 'n' })
+    const answered = standingProgress({ progress: p('you'), lastOperatorMessageAt: 100 })!
+    expect(answered).toMatchObject({ next: 'n', at: 100 })
+    expect(answered).not.toHaveProperty('holder')
+  })
+  test('"me", an outside holder and no holder are not the operator\'s to answer: kept as sent', () => {
+    for (const h of ['me', { external: 'legal' }, undefined]) { const prog = p(h); expect(standingProgress({ progress: prog, lastOperatorMessageAt: 500 })).toBe(prog) }
+    expect(standingProgress({})).toBeUndefined()
+  })
+})
+
+// Guards: a declared "you" with an empty needs_you leaving the session Idle, out of 🫵 On you and the headline, and unmarked on a folded child.
+describe('a declared turn of "you" is a need', () => {
+  const prog = (over: Record<string, unknown> = {}) => ({ inFlight: 'f', next: 'sign the form', needsYou: [], at: 100, holder: 'you', ...over }) as never
+  test('it waits on the operator until they answer, and not when another holds the turn or needs_you already speaks', () => {
+    expect(needsOperator({ progress: prog(), lastOperatorMessageAt: 50 })).toBe(true)
+    expect(needsOperator({ progress: prog(), lastOperatorMessageAt: 100 })).toBe(false)
+    for (const over of [{ holder: 'me' }, { holder: { external: 'legal' } }, { holder: undefined }, { next: '' }]) expect(needsOperator({ progress: prog(over), lastOperatorMessageAt: 0 })).toBe(false)
+    expect(needsOperator({ progress: prog({ needsYou: ['pick one'] }), lastOperatorMessageAt: 50 })).toBe(true)
   })
 })

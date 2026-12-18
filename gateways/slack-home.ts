@@ -2,7 +2,7 @@
  * The Home board (shared/home-board.ts) as Slack's App Home tab: Block Kit, the board's plain text escaped here and nowhere else.
  */
 
-import { ciMark, fitOverview, holdsLinks, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip } from '../shared/home-board.js'
+import { ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip } from '../shared/home-board.js'
 import { cutAtWord, firstChars } from '../shared/text.js'
 import { homeStatusAction, homeStatusLabel, homeStatusName, homeStatusTone } from '../infra/home-status.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
@@ -83,7 +83,7 @@ function rowText(s: BoardSession): string {
 const url = (u: string): string => u.replace(/&/g, '&amp;').replace(/\|/g, '%7C')
 
 /** A builder as a chip: its emoji and name linking to its thread, a ❗ after it when it holds a need open. A name no live session answers to is plain text. */
-const chipText = (c: BoardChip): string => `${c.emoji ? `${c.emoji} ` : ''}${c.url ? `<${url(c.url)}|${esc(c.name)}>` : esc(c.name)}${c.trouble ? ` (${esc(c.trouble)})` : ''}${c.needs ? ' ❗' : ''}`
+const chipText = (c: BoardChip): string => `${c.emoji ? `${c.emoji} ` : ''}${c.url ? `<${url(c.url)}|${esc(c.name)}>` : esc(c.name)}${c.holderWords ? ` · ${esc(c.holderWords)}` : ''}${c.trouble ? ` (${esc(c.trouble)})` : ''}${c.needs ? ' ❗' : ''}`
 /** What a builder holds open for the operator, one line each under the item (or the line of other builders) that draws it. */
 const needLines = (c: BoardChip): string[] => (c.lines ?? []).map(t => `   ↳ ${esc(c.name)}: ${esc(t)}`)
 
@@ -122,7 +122,12 @@ function overviewLines(o: BoardOverview, hidden: number): string[] {
 function progressLines(p: BoardProgress): string[] {
   const linked = (text: string) => prMentions(esc(text), p.prs).map(r => r.url ? `<${r.url}|${r.text}>` : r.text).join('')
   // What the session itself is on, one item line, with the PRs it names linked.
-  const selfLines = (limit: number) => p.self ? [`• ${linked(cutAtWord(p.self.move, limit))}`] : []
+  const selfLines = (limit: number) => {
+    const s = p.self
+    if (!s) return []
+    const move = cutAtWord(s.move, limit)
+    return [`• ${s.declared ? `${esc(holderWords(s.holder))} · ` : ''}${s.moveUrl ? moveText(move, s.moveUrl) : linked(move)}`]
+  }
   // The watched PRs no drawn item holds, on one line.
   const restOf = (o: BoardOverview | undefined, sl: number): string[] => {
     const ci = looseCi(p.ci, o?.groups ?? []).map(c => `${ciMark(c.check)} <${c.url}|#${c.number}>`.trim()).join(' · ')

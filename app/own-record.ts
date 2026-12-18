@@ -23,7 +23,7 @@ export function setProgress(callerSessionId: string | undefined, { progress }: T
   if (!info) throw new Error('set_progress: no session record to keep progress on')
   const r = applyProgress(info, progress)
   if (r.kind === 'invalid') throw new Error(`progress not changed: ${r.why}`)
-  if (r.kind === 'keep') throw new Error('progress not changed: null keeps what you last said; send { in_flight, next, needs_you } to change it')
+  if (r.kind === 'keep') throw new Error('progress not changed: null keeps what you last said; send { in_flight, next, needs_you, holder } to change it')
   refreshDashboard()
   return `progress set, nothing posted${r.note ? `\n${r.note}` : ''}`
 }

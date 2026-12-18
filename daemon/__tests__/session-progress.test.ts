@@ -1,10 +1,13 @@
 // A reply's `progress` (in flight, next, needs you) is kept on the session's record and never posted.
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { executeTool } from '../../app/bridge-dispatch.js'
+import { handleCLIRequest } from '../../app/cli-handler.js'
 import { prMentions } from '../../shared/home-board.js'
 import { gateway } from '../../infra/config.js'
 import { registry } from '../../sessions/registry.js'
+import { transport } from '../../sessions/bridge-transport.js'
 import { setHydra } from './test-hydra.js'
+import { fakeAdapter } from './test-harness.js'
 
 const SID = 'progress-1', THREAD = 'progress-thread'
 let sent: string[] = []
@@ -132,4 +135,77 @@ test('an item sent again without move_url has none', async () => {
   expect(registry.get(SID)!.progress!.overview!.items[0]!.moveUrl).toBe('https://admin.example.com/tasks/9')
   await send({})
   expect(registry.get(SID)!.progress!.overview!.items[0]!.moveUrl).toBeUndefined()
+})
+
+// Guards: whose turn it is being lost on the way to the record, or being refused for an old session that does not send it.
+test('holder and next_url are stored; a session that sends neither (old schema) is accepted, and its record carries no holder', async () => {
+  await executeTool('reply', { chat_id: THREAD, text: 'a', progress: { in_flight: 'f', next: 'n', needs_you: [], holder: { external: 'legal' }, next_url: 'https://github.com/o/r/pull/3' } }, SID)
+  expect(registry.get(SID)!.progress).toMatchObject({ holder: { external: 'legal' }, nextUrl: 'https://github.com/o/r/pull/3' })
+  const res = await executeTool('reply', { chat_id: THREAD, text: 'b', progress: { in_flight: 'f2', next: 'n2', needs_you: [] } }, SID)
+  expect(res.content[0]!.text).toBe('sent (id: m2)')
+  const p = registry.get(SID)!.progress!
+  expect(p.next).toBe('n2')
+  expect(p).not.toHaveProperty('holder')
+  expect(p).not.toHaveProperty('nextUrl')
+})
+
+// Guards: an unreadable holder passing as a turn, or a bad next_url refusing the progress; each must say why.
+test('an unreadable holder is refused with the reason and the last progress stays; a bad next_url is dropped and said', async () => {
+  registry.get(SID)!.progress = KEPT
+  for (const holder of ['legal', { external: '' }, 3, {}]) {
+    const res = await executeTool('reply', { chat_id: THREAD, text: 'x', progress: { in_flight: 'f', next: 'n', needs_you: [], holder } }, SID)
+    expect(res.content[0]!.text).toMatch(/progress ignored: holder must be "you", "me" or \{ external: name \}/)
+  }
+  expect(registry.get(SID)!.progress).toBe(KEPT)
+  const res = await executeTool('reply', { chat_id: THREAD, text: 'y', progress: { in_flight: 'f', next: 'n', needs_you: [], holder: 'you', next_url: 'javascript:alert(1)' } }, SID)
+  expect(res.content[0]!.text).toMatch(/\nnext_url dropped: only http\(s\) URLs of at most 500 characters once encoded are kept$/)
+  expect(registry.get(SID)!.progress).toMatchObject({ holder: 'you', next: 'n' })
+  expect(registry.get(SID)!.progress).not.toHaveProperty('nextUrl')
+})
+
+test('progress null keeps the holder with the rest', async () => {
+  registry.get(SID)!.progress = { ...KEPT, holder: 'you' }
+  await executeTool('reply', { chat_id: THREAD, text: 'z', progress: null }, SID)
+  expect(registry.get(SID)!.progress!.holder).toBe('you')
+})
+
+// Guards: a parent's script having to parse a child's text for whose turn it is: the tool row and `hydra list --json` carry it.
+test('list_sessions and the CLI list give each session\'s holder, next and next_url; one with no holder omits it', async () => {
+  registry.get(SID)!.adapter = fakeAdapter({ usage: () => undefined })
+  spies.push(spyOn(transport, 'bridgeState').mockReturnValue({ connected: true } as never))
+  registry.get(SID)!.progress = { ...KEPT, next: 'open the PR', holder: { external: 'legal' }, nextUrl: 'https://github.com/o/r/pull/3' }
+  const tool = JSON.parse((await executeTool('list_sessions', {}, 'main')).content[0]!.text).find((s: { name: string }) => s.name === 'proggy')
+  expect(tool).toMatchObject({ holder: { external: 'legal' }, next: 'open the PR', next_url: 'https://github.com/o/r/pull/3' })
+  const cli = await handleCLIRequest({ type: 'cli', command: 'list', id: 'l1', params: {} })
+  expect((cli.data as { name: string }[]).find(s => s.name === 'proggy')).toMatchObject({ holder: { external: 'legal' }, next: 'open the PR', next_url: 'https://github.com/o/r/pull/3' })
+
+  registry.get(SID)!.progress = KEPT
+  const old = JSON.parse((await executeTool('list_sessions', {}, 'main')).content[0]!.text).find((s: { name: string }) => s.name === 'proggy')
+  expect(old.next).toBe('n')
+  expect(old).not.toHaveProperty('holder')
+  expect(old).not.toHaveProperty('next_url')
+  registry.get(SID)!.progress = undefined
+  expect(JSON.parse((await executeTool('list_sessions', {}, 'main')).content[0]!.text).find((s: { name: string }) => s.name === 'proggy')).not.toHaveProperty('next')
+})
+
+// Guards: the age of a declared "you" restarting at every resend, and a script reading a turn the operator already answered.
+test('the next of a declared "you" keeps its age while it is sent again; a read of the turn ends with the operator\'s answer', async () => {
+  const send = (next: string) => executeTool('reply', { chat_id: THREAD, text: 't', progress: { in_flight: 'f', next, needs_you: [], holder: 'you' } }, SID)
+  await send('sign the form')
+  const first = registry.get(SID)!.progress!
+  await new Promise(r => setTimeout(r, 5))
+  await send('sign the form')
+  expect(registry.get(SID)!.progress!.at).toBeGreaterThan(first.at)
+  expect(registry.get(SID)!.progress!.needsSeen).toEqual({ 'sign the form': first.at })
+  await send('another form')
+  expect(registry.get(SID)!.progress!.needsSeen!['another form']).toBe(registry.get(SID)!.progress!.at)
+
+  registry.get(SID)!.adapter = fakeAdapter({ usage: () => undefined })
+  spies.push(spyOn(transport, 'bridgeState').mockReturnValue({ connected: true } as never))
+  const read = async () => JSON.parse((await executeTool('list_sessions', {}, 'main')).content[0]!.text).find((x: { name: string }) => x.name === 'proggy')
+  expect((await read()).holder).toBe('you')
+  registry.get(SID)!.lastOperatorMessageAt = Date.now() + 1000
+  const after = await read()
+  expect(after).not.toHaveProperty('holder')
+  expect(after.next).toBe('another form')
 })

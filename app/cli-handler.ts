@@ -1,4 +1,5 @@
 import { registry, threadRegistry } from '../sessions/registry.js'
+import { turnOf } from './progress.js'
 import { isToolAllowed, pushChangedToolSurfaces, refusalText } from '../sessions/tool-surface.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { doSpawnSession, killSession, refusedLaunches } from './session-lifecycle.js'
@@ -178,6 +179,7 @@ function handleList(req: CLIRequestFor<'list'>): CLIResponse {
     status: transport.has(s.sessionId) ? 'connected' : 'disconnected',
     ...cpuField(s.sessionId),
     ...(s.initiator && { initiator: s.initiator }),
+    ...turnOf(s),
   }))
   // A dead record still in the registry is already listed above.
   return respond(req, true, [...list, ...ended.filter(e => !list.some(l => l.threadId === e.thread_id))])
