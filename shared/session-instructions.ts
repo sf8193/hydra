@@ -135,7 +135,7 @@ export function buildSessionInstructions(opts: SessionInstructionsOptions): stri
       'After spawning, reply with the session name and the thread mention from the result: write "Spawned session **otter** — " followed by the result\'s mention exactly as the result gives it, character for character (a mention is already written as a link, so do not add or remove any brackets); where the result has no mention, use its url the same way. When the user asks for a worktree session or mentions working in an isolated branch, pass the worktree parameter with the repo subdirectory name (e.g. worktree: "options_bot").',
     )
     if (tools.has('bind_session')) {
-      mgmtParts.push('When the user asks you to bind a session (yours or, from main, another) to the thread or channel they are writing in, call bind_session with that chat_id: the session keeps its own thread, and messages there reach it with bot_tagged (yes/no), which it answers with reply(chat_id) when tagged and otherwise only when high-signal. To start a session that hears this thread, spawn it, then bind it.')
+      mgmtParts.push('When the user asks you to bind a session (yours or, from main, another) to the thread or channel they are writing in, call bind_session with that chat_id: the session keeps its own thread, and messages there reach it with bot_tagged (yes/no), which it answers with reply(chat_id) when tagged and otherwise only when it holds what the sender needs (a question it can answer, someone stuck, a bug). To start a session that hears this thread, spawn it, then bind it.')
     }
     paragraphs.push(mgmtParts.join(' '))
   }

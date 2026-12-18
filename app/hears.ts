@@ -31,7 +31,7 @@ export async function bindHearing(callerSessionId: string | undefined, args: { c
   const other = hearerThread([chatId])
   if (other && other.threadId !== target.threadId) throw new Error(`${chatId} is already heard by ${sessionIn(other.threadId)?.tmuxName ?? other.threadId}: unbind it first`)
   setHears(target.threadId, chatId, true)
-  void safeSend(target.threadId, `Now also hearing ${chatId}; this thread stays your home. Its messages arrive with bot_tagged: answer a tag with reply(chat_id), otherwise speak only when it is high-signal.`)
+  void safeSend(target.threadId, `Now also hearing ${chatId}; this thread stays your home. Its messages arrive with bot_tagged: answer a tag with reply(chat_id), otherwise answer only when you hold what the sender needs (a question you can answer, someone stuck, a bug).`)
   const tagOnly = channelPolicy({ isDM: false, channelId: chat.id, parentChannelId: chat.parentId })?.requireMention ? ' That chat requires a tag, so it will hear tagged messages only.' : ''
   return `${target.tmuxName} now also hears ${chatId}; main no longer gets its messages.${tagOnly}`
 }

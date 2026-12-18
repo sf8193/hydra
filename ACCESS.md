@@ -57,7 +57,7 @@ The prompt appears only in a thread a session lives in. Elsewhere, including a t
 
 Ask the main session to bind a session to the thread you are writing in ("bind otter to this thread"). A session can also bind itself. Its own thread stays its home; it now also hears the bound thread or channel, until you ask to unbind it.
 
-- With `mention = true` on the place (the default), only messages that tag the bot reach the session, and it answers there. With `mention = false`, untagged messages reach it too, and it stays quiet on those unless they are high-signal.
+- With `mention = true` on the place (the default), only messages that tag the bot reach the session, and it answers there. With `mention = false`, untagged messages reach it too, and it answers those only when it holds what the sender needs (a question it can answer, someone stuck, a bug).
 - Binding does not change who is heard. The place's `allow` still applies: with `allow = ["operator"]`, teammates' replies in the bound thread are dropped before the session sees them. An unrestricted session can still read them by fetching the thread's history.
 - A DM cannot be bound, nor a thread another live session lives in, nor (except by main) the channel main hears you in. A chat one session hears must be unbound before another can hear it.
 - To start a new session that follows a thread, spawn it, then bind it.

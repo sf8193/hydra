@@ -50,7 +50,7 @@ export const opensWithName = (info: SessionInfo, msg: InboundMessage): boolean =
  * Whether the bot was tagged (`BOT_TAGGED`); the reply guard expects no answer to an untagged message. Set for a message to a session:
  * - in a chat it is bound to (bind_session);
  * - in its own thread, from anyone but the operator, whose messages always need an answer. There a tag is an @-tag, a mention pattern,
- *   the session's name first, or a reply to one of the bot's messages (Discord: a Slack thread reply points only at the thread's root).
+ *   the session's name first, or a reply to one of the bot's messages (Discord only; a Slack thread reply points only at the thread's root).
  * Empty otherwise. A lookup that fails counts as a tag: a missed question costs more than a needless answer.
  */
 export async function heardMeta(msg: InboundMessage, chatId: string, targetSessionId: string | undefined): Promise<Record<string, string>> {
