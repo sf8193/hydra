@@ -95,11 +95,10 @@ describe('buildSessionInstructions (#908)', () => {
     }
   })
 
-  // Regression: a session that thinks every message in a shared thread needs an answer talks over people; one that doesn't know the
-  // operator's untagged messages count goes silent on them.
-  test('a session with reply is told a message with bot_tagged="no" may go unanswered', () => {
+  // Regression: a session that thinks every message in a shared thread needs an answer talks over people.
+  test('a session with reply is told a message with bot_tagged="no" needs an answer only when it holds what the sender needs', () => {
     const text = buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'slack' })
-    expect(text).toContain('Where other people talk too, a message with bot_tagged="no" needs no answer: answer it only when you are the right one to.')
+    expect(text).toContain('A message with bot_tagged="no" did not address you, and hydra will not chase a silence on it: answer it when you hold what the sender needs')
   })
 
   test('react is mentioned on Discord (postsReactions=true) and omitted on Slack (postsReactions=false)', () => {

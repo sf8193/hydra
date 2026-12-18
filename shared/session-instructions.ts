@@ -41,8 +41,8 @@ function joinList(items: readonly string[]): string {
   return `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`
 }
 
-/** Who needs an answer where other people talk too: hydra chases a silence only on the operator's messages and on tags (sessions/hears.ts heardMeta). */
-export const SHARED_THREAD = 'Where other people talk too, a message with bot_tagged="no" needs no answer: answer it only when you are the right one to. Never explain a silence in your transcript; nobody reads it.'
+/** A message that did not address the session: hydra chases no silence on it (sessions/hears.ts heardMeta). The bind_session text applies the same rule. */
+export const UNTAGGED_NEEDS_NO_ANSWER = 'A message with bot_tagged="no" did not address you, and hydra will not chase a silence on it: answer it when you hold what the sender needs (a question you can answer, someone stuck, a bug); otherwise stay silent. Your transcript reaches no one in the chat, so never explain a silence there.'
 
 /**
  * Build channel/tool instructions tailored to a session's actual tools and gateway capabilities (#908).
@@ -60,7 +60,7 @@ export function buildSessionInstructions(opts: SessionInstructionsOptions): stri
   if (tools.has('reply')) {
     paragraphs.push(
       'The sender reads chat, not this session. Anything you want them to see must go through the reply tool — your transcript output never reaches their chat.'
-      + ' ' + SHARED_THREAD,
+      + ' ' + UNTAGGED_NEEDS_NO_ANSWER,
     )
   }
 

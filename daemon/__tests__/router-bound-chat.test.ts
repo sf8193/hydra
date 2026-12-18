@@ -85,7 +85,8 @@ test("in its own thread, others' messages say whether the bot was tagged; the op
   const OTHER = '100000000000000002'
   const info = registry.get('acorn-id')!
   info.listening = true // untagged messages reach it, as in a thread where people talk
-  const anchor = spyOn(gateway, 'getThreadAnchor').mockImplementation((() => ({ channelId: CHAN, messageId: ROOT })) as any)
+  let rootId: string | null = ROOT // Slack: the thread's root is its anchor; Discord: no anchor
+  const anchor = spyOn(gateway, 'getThreadAnchor').mockImplementation((() => rootId && { channelId: CHAN, messageId: rootId }) as any)
   const inThread = async (authorId: string, content = 'hello', referenceMessageId = ROOT): Promise<void> => {
     await onMessage({ id: `${Date.now()}`, channelId: CHAN, authorId, authorUsername: 'u', content, isBot: false, isDM: false, isThread: true, parentChannelId: CHAN, effectiveThreadId: HOME, hasExistingThread: true, existingThreadId: HOME, referenceMessageId, attachments: [], createdAt: new Date() })
     for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r))
@@ -95,7 +96,8 @@ test("in its own thread, others' messages say whether the bot was tagged; the op
     tagged = false; await inThread(OTHER) // points only at the thread's first message
     tagged = true; await inThread(OTHER)
     tagged = false; await inThread(OTHER, 'Acorn, status?') // the session's name first addresses it as a tag does
-    tagged = false; await inThread(OTHER, 'that one?', OLD) // a reply to another bot message
+    rootId = null; tagged = false; await inThread(OTHER, 'that one?', OLD) // Discord: a reply to an older bot message
+    rootId = ROOT
     tagged = false; await inThread(OP)
     expect(delivered.map(d => [d.chat_id, d.bot_tagged])).toEqual([[HOME, 'no'], [HOME, 'yes'], [HOME, 'yes'], [HOME, 'yes'], [HOME, undefined]])
   } finally { anchor.mockRestore(); info.listening = false; tagged = false }
