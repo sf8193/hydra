@@ -39,7 +39,7 @@ One thing a session carries. A line on the board.
 A line reads: `- INC-2041 · Stuck wire · Call the bank to release it · the bank · ⚠ 2d · PR #12 ✓`.
 The order is fixed: key, name, move, who (the name, when others hold it), wait, builder, links.
 
-Text past its bound is cut, except `name`: a `name` over 28 characters refuses the overview, and the note through `parseProgress` says so, so a name is never cut mid-word. A bad link or time is dropped and the reply says so. An item without a key, a move or a holder refuses the whole overview (`parseOverview`, `app/progress.ts`). At most 24 items.
+Text past its bound is cut, except `name`: a `name` over 28 characters refuses the whole overview, like a missing key, and the reply is told why (`why`), so a name is never cut mid-word. A bad link or time is dropped and the reply says so. An item without a key, a move or a holder refuses the whole overview (`parseOverview`, `app/progress.ts`). At most 24 items.
 
 ## The overview
 
@@ -94,7 +94,7 @@ A knob is added when a real board needs it and not before. `group_by`, if it eve
 
 **Order.** Derived. The renderer sorts each holder group oldest first by `since ?? seen`; items with equal times keep the order the session sent them in. The same sort orders the all-sessions top block: each session's run lists its items oldest first, and the runs are ordered by their oldest item (`runsOf`, as #1172 does).
 
-**Between boards.** Rows go what wants the operator first, then working, then idle, each by last activity. The all-sessions board has a block on top, `🫵 On you`, with every item held by `"you"`, one entry per key across sessions, oldest first, under each session's name once. Older than a day: folded into `+N older` (each stays in its row). Past ten lines or the platform's room: counted in `+N more`.
+**Between boards.** Rows go what wants the operator first, then working, then idle, each by last activity. The all-sessions board has a block on top, `🫵 On you`, with every item held by `"you"`, every item once under its own session's name (the same key in two sessions is two entries), oldest first. Older than a day: folded into `+N older` (each stays in its row). Past ten lines or the platform's room: counted in `+N more`.
 
 ## Roll-up
 
@@ -189,9 +189,9 @@ _+1 older_
 | A board of one session | The same roll-up applies. |
 | A compact row | Links and CI marks are drawn inline, as on full rows. |
 | Two items name the same builder | The chip is drawn on both. |
-| `items: []` | Still the session's statement: no own item is derived, and the headline reads `nothing on you`. |
+| `items: []` | Still the session's statement: no own item is derived, and the headline reads `0 on you`, as today. |
 | Order among unnamed children in `+N other builders` | Most recently active first. |
-| A `name` over 28 characters | Refused with a note through `parseProgress`; never cut. |
+| A `name` over 28 characters | The overview is refused and the reply is told why; never cut. |
 
 ## What changes in today's renders
 
@@ -206,6 +206,8 @@ Everything not listed draws as today. The code PR pins each line below with a go
 | A PR link | the same link with its CI mark when the session watches it | The CI result rides on the link it is about. |
 | An item | gains `name` and `builder` | New fields. |
 | An item held by others | `… · move · the bank`, the holder after the move | One fixed order of parts; today the holder is drawn before the move. |
+| The same key in two sessions | two entries in the top block, each under its own session's run | Today the block merges them into one (the oldest kept). |
+| Links and CI marks on a compact row | drawn inline, as on a full row | Today a compact row drops them. |
 | Items in a group | sorted oldest first by `since ?? seen`, ties as sent | Order is derived; today it is the order sent. |
 | A child session's row | no row when an item names it (its chip); unnamed children fold into `+N other builders: …` | Everything rolls up; each builder is still seen on the item it works. |
 
