@@ -32,7 +32,7 @@ What it hears there depends on the channel's `[places."…".access]`: with `ment
 
 The PM spawns one implementer per ticket, each in its own git worktree, and sends it a brief:
 
-- `spawn_session` with `worktree` set to the repo directory: a new session (say `pixel`) in its own thread and worktree, so two implementers never edit the same checkout.
+- `spawn_session` with `worktree` set to the repo's folder name under the spawn directory (e.g. `worktree: "billing"`): a new session (say `pixel`) in its own thread and worktree, so two implementers never edit the same checkout.
 - `send_to_thread(target="pixel", …)` with the brief: the ticket, what done means, what not to touch.
 
 You see each implementer's thread appear. You can read any of them, or steer one directly: type in its thread, or start with `!` to interrupt what it is doing. But you don't have to: the PM is the one talking to them.
