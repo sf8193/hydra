@@ -15,8 +15,9 @@ import {
   type MessageMentionOptions,
 } from 'discord.js'
 import type { HomeRequest } from './gateway.js'
-import { ciMark, fitOverview, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
+import { ciMark, fitOverview, holdsLinks, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
 import { homeStatusName } from '../infra/home-status.js'
+import { cutAtWord } from '../shared/text.js'
 
 export const HOME_COMMAND: ChatInputApplicationCommandData = {
   name: 'home',
@@ -86,16 +87,16 @@ function rowText(s: BoardSession): string {
   if (p) {
     const linked = (text: string) => prMentions(text, p.prs).map(r => r.url ? link(r.url, r.text) : esc(r.text)).join('')
     // What the session itself is on, one item line, with the PRs it names linked.
-    const self = p.self ? [`- ${linked(p.self.move)}`] : []
+    const selfLines = (limit: number) => p.self ? [`- ${linked(cutAtWord(p.self.move, limit))}`] : []
     // The watched PRs no drawn item holds, on one line (labelled when an overview is drawn above it); then the flag when the progress is stale, which stays last.
     const restOf = (o?: BoardOverview): string[] => {
       const ci = looseCi(p.ci, o?.groups ?? []).map(c => `${ciMark(c.check)} ${link(c.url, `#${c.number}`)}`.trim()).join(' · ')
-      return [...(ci ? [`${o ? 'Other PRs: ' : ''}${ci}`] : []), ...(p.stale ? [`_⚠ progress last updated ${p.stale}_`] : [])]
+      return [...(ci ? [`${o && holdsLinks(o.groups) ? 'Other PRs: ' : ''}${ci}`] : []), ...(p.stale ? [`_⚠ progress last updated ${p.stale}_`] : [])]
     }
     // The overview comes first and takes what the rest of the row leaves: unpinned items cut from the end, then what a folded session said cut at a word (fitOverview).
-    const fitted = p.overview ? fitOverview(p.overview, (o, hidden) => [...lines, ...self, ...overviewLines(o, hidden), ...restOf(o)].join('\n').length <= ROW_MAX) : undefined
+    const fitted = p.overview ? fitOverview(p.overview, (o, hidden, sl) => [...lines, ...selfLines(sl), ...overviewLines(o, hidden), ...restOf(o)].join('\n').length <= ROW_MAX) : undefined
     // What the session is on comes first: the counts and items under it are about the work it carries.
-    lines.push(...self)
+    lines.push(...selfLines(fitted?.selfLimit ?? Infinity))
     if (fitted) lines.push(...overviewLines(fitted.overview, fitted.hidden))
     lines.push(...restOf(fitted?.overview))
   } else {

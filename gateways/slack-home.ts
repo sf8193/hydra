@@ -2,8 +2,8 @@
  * The Home board (shared/home-board.ts) as Slack's App Home tab: Block Kit, the board's plain text escaped here and nowhere else.
  */
 
-import { ciMark, fitOverview, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip } from '../shared/home-board.js'
-import { firstChars } from '../shared/text.js'
+import { ciMark, fitOverview, holdsLinks, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip } from '../shared/home-board.js'
+import { cutAtWord, firstChars } from '../shared/text.js'
 import { homeStatusAction, homeStatusLabel, homeStatusName, homeStatusTone } from '../infra/home-status.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
 
@@ -119,19 +119,20 @@ function overviewLines(o: BoardOverview, hidden: number): string[] {
 function progressLines(p: BoardProgress): string[] {
   const linked = (text: string) => prMentions(esc(text), p.prs).map(r => r.url ? `<${r.url}|${r.text}>` : r.text).join('')
   // What the session itself is on, one item line, with the PRs it names linked.
-  const self = p.self ? [`• ${linked(p.self.move)}`] : []
+  const selfLines = (limit: number) => p.self ? [`• ${linked(cutAtWord(p.self.move, limit))}`] : []
   // The watched PRs no drawn item holds, on one line.
-  const restOf = (o?: BoardOverview): string[] => {
+  const restOf = (o: BoardOverview | undefined, sl: number): string[] => {
     const ci = looseCi(p.ci, o?.groups ?? []).map(c => `${ciMark(c.check)} <${c.url}|#${c.number}>`.trim()).join(' · ')
-    const rest = [...(ci ? [`${o ? 'Other PRs: ' : ''}${ci}`] : [])]
-    while (rest.length && size([...self, ...rest]) > CONTEXT_TEXT_MAX) rest.pop()
+    const rest = [...(ci ? [`${o && holdsLinks(o.groups) ? 'Other PRs: ' : ''}${ci}`] : [])]
+    while (rest.length && size([...selfLines(sl), ...rest]) > CONTEXT_TEXT_MAX) rest.pop()
     return rest
   }
   const stale = p.stale ? [`_⚠ progress last updated ${p.stale}_`] : []
   const size = (lines: string[]) => [...lines, ...stale].join('\n').length
   // The overview takes what the fixed lines leave: unpinned items cut from the end, then what a folded session said cut at a word (fitOverview).
-  const fitted = p.overview ? fitOverview(p.overview, (o, hidden) => size([...self, ...overviewLines(o, hidden), ...restOf(o)]) <= CONTEXT_TEXT_MAX) : undefined
-  return [...self, ...(fitted ? overviewLines(fitted.overview, fitted.hidden) : []), ...restOf(fitted?.overview), ...stale]
+  const fitted = p.overview ? fitOverview(p.overview, (o, hidden, sl) => size([...selfLines(sl), ...overviewLines(o, hidden), ...restOf(o, sl)]) <= CONTEXT_TEXT_MAX) : undefined
+  const sl = fitted?.selfLimit ?? Infinity
+  return [...selfLines(sl), ...(fitted ? overviewLines(fitted.overview, fitted.hidden) : []), ...restOf(fitted?.overview, sl), ...stale]
 }
 
 /** One of a row's links as its context line. */

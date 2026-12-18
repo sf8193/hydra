@@ -120,6 +120,40 @@ describe('the sessions under an overview-sending one are rolled into its items',
     expect(board(old, false).sessions.map(s => s.name).sort()).toEqual(['crab', 'frog', 'owl', 'squid'])
   })
 
+  // Guards: a session folded into one that is itself folded was drawn in no row (the middle's row is gone, the root never saw it).
+  describe('a chain of rows that state no overview: every session ends in the row that is drawn', () => {
+    const plainProgress = { inFlight: 'sorting', next: '', needsYou: [] as string[], at: NOW }
+    const chain = (grand: Partial<Row>) => [
+      row('pm', '🐙', { progress: plainProgress }),
+      row('mid', '🦊', { parentId: 'pm', progress: plainProgress }),
+      row('grand', '🐝', { parentId: 'mid', ...grand })]
+    test('a grandchild in trouble is on the root\'s row, and the middle has no row', () => {
+      const rows = chain({ status: 'login_required', progress: undefined })
+      expect(board(rows).sessions.map(s => s.name)).toEqual(['pm'])
+      expect(discord(rows)).toContain('🐝 [grand]')
+      expect(slack(rows)).toContain('grand')
+    })
+    test('a grandchild\'s ask three days old is drawn, not only counted', () => {
+      const rows = chain({ status: 'needs_you', lastActive: NOW - 3 * LONG_IDLE_MS, progress: { inFlight: '', next: '', needsYou: ['sign the release'], at: NOW - 3 * LONG_IDLE_MS } })
+      expect(discord(rows, false)).toContain('sign the release')
+      expect(slack(rows, false)).toContain('sign the release')
+    })
+    test('a middle session idle over a day that no item names is on the idle line, and its child is on the root\'s row', () => {
+      const rows = edit(chain({ status: 'login_required', progress: undefined }), 'mid', { status: 'idle', lastActive: NOW - 2 * LONG_IDLE_MS })
+      const b = board(rows)
+      expect(b.sessions.map(s => s.name)).toEqual(['pm'])
+      expect(b.longIdle.map(l => l.name)).toEqual(['mid'])
+      expect(discord(rows)).toContain('🐝 [grand]')
+    })
+  })
+
+  test('the CI line of a row whose items hold no PR is not labelled "Other PRs"; one beside an item that holds a PR is', () => {
+    const plain = row('solo', '🐙', { progress: { inFlight: 'sorting', next: '', needsYou: [], at: NOW } as never, watches: [{ prUrl: pr(5), prNumber: 5, lastCheckStatus: 'success' }] as never })
+    expect(discord([plain], false)).not.toContain('Other PRs')
+    expect(discord([plain], false)).toContain(`[#5](${pr(5)})`)
+    expect(discord(pmRows())).toContain('Other PRs')
+  })
+
   test('a builder no live session answers to is its name as plain text; a name that matches none is not a chip', () => {
     const ghost = edit(pmRows(), 'pm', { progress: { ...pmRows()[0]!.progress!, overview: { at: NOW, items: [{ key: 'G-1', move: 'm', holder: 'me', seen: NOW, builder: 'gone' }] } as never } })
     const t = discord(ghost)

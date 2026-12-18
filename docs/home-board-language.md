@@ -213,6 +213,10 @@ Everything not listed draws as today. The code PR pins each line below with a go
 | A plain row's Needs-you lines under its overview | an item in the row's `🫵 On you` group | One drawing for every session. |
 | A parent that states no overview | folds the sessions under it into `+N other builders` | Everything rolls up, stated or not. |
 | A row that cannot fit all its needs | counts what it cut (`+N more`) | Today a default row dropped its last lines without saying so. |
+| A session folded into one that is itself folded | the row that is drawn: it follows its parent up to the nearest session that keeps a row | A chain of rows with no overview drew the grandchild nowhere. |
+| A row's own item on the board's own row, when it states an overview | not drawn | The overview is the board; its lead and items say what the session is on. |
+| A row's own line when the row is too long | cut at a word, down to 50 characters, before any item is cut | The asks under it are what the operator needs; the own line is the cheapest to shorten. |
+| A plain row's CI line | `Other PRs:` only when an item above it holds a PR link | With none above, nothing is "other". |
 | A PR link | the same link with its CI mark when the session watches it | The CI result rides on the link it is about. |
 | An item | gains `name` and `builder` | New fields. |
 | An item held by others | `… · move · the bank`, the holder after the move | One fixed order of parts; today the holder is drawn before the move. |

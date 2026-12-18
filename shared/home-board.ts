@@ -306,6 +306,8 @@ export function rollUp(rows: readonly RollRow[]): Map<string, string> {
 export const pinned = (i: BoardItem): boolean => !!(i.chip?.lines?.length || i.chip?.trouble)
 
 const LIMITS = [Infinity, 120, 80, 50, 30, 15] as const
+/** How far a session's own line is cut before an item is (the last is its floor, kept while items are cut). */
+const SELF_LIMITS = [Infinity, 120, 80, 50] as const
 
 /** `ov` with the pinned items' words and the other builders' lines cut at a word to `limit` characters, and, with `bare`, the pinned items' links dropped. */
 function shortened(ov: BoardOverview, limit: number, bare = false): BoardOverview {
@@ -333,7 +335,10 @@ const allChips = (ov: BoardOverview): BoardChip[] => troubleFirst([...new Map([.
  * drawn, with the session's own asks (its items held by you, words cut) and every session in it with its trouble and its ❗, its lines cut at a word, then without them. The last rung is returned even
  * over `fits`: it is never nothing.
  */
-export function fitOverview(ov: BoardOverview, fits: (o: BoardOverview, hidden: number) => boolean): { overview: BoardOverview; hidden: number } {
+export function fitOverview(ov: BoardOverview, fits: (o: BoardOverview, hidden: number, selfLimit: number) => boolean): { overview: BoardOverview; hidden: number; selfLimit: number } {
+  // The session's own line gives room first: its words are cut at a word, down to SELF_FLOOR, before any item is cut.
+  for (const selfLimit of SELF_LIMITS) if (fits(ov, 0, selfLimit)) return { overview: ov, hidden: 0, selfLimit }
+  const selfLimit = SELF_LIMITS[SELF_LIMITS.length - 1]!
   for (const bare of [false, true]) for (const limit of LIMITS) {
     const o = shortened(ov, limit, bare)
     const view = (groups: OverviewGroup[]): BoardOverview => {
@@ -344,8 +349,8 @@ export function fitOverview(ov: BoardOverview, fits: (o: BoardOverview, hidden: 
       const others = troubleFirst([...(o.others ?? []), ...[...new Map(cutChips.map(c => [c.name, c])).values()]])
       return { ...o, groups, ...(others.length ? { others } : {}) }
     }
-    const cut = cutGroups(o.groups, (groups, hidden) => fits(view(groups), hidden), pinned)
-    if (fits(view(cut.groups), cut.hidden)) return { overview: view(cut.groups), hidden: cut.hidden }
+    const cut = cutGroups(o.groups, (groups, hidden) => fits(view(groups), hidden, selfLimit), pinned)
+    if (fits(view(cut.groups), cut.hidden, selfLimit)) return { overview: view(cut.groups), hidden: cut.hidden, selfLimit }
   }
   const total = ov.groups.reduce((n, g) => n + g.items.length, 0)
   // The session's own asks stay (its items held by "you", their words cut at a word, no links or chip: the fold line has the chips): on its own board nothing else lists them.
@@ -356,10 +361,13 @@ export function fitOverview(ov: BoardOverview, fits: (o: BoardOverview, hidden: 
     const chips = allChips(ov).map(c => limit === 0 ? { ...c, lines: undefined } : c.lines ? { ...c, lines: c.lines.map(t => cutAtWord(t, limit)) } : c)
     const groups = asks.map(g => ({ ...g, items: g.items.map(({ links: _links, chip: _chip, ...i }) => ({ ...i, move: cutAtWord(i.move, Math.max(limit, LIMITS[LIMITS.length - 1])) })) }))
     last = { ...ov, groups, others: chips.map(c => c.lines ? c : (({ lines: _l, ...rest }) => rest)(c)) }
-    if (fits(last, total - kept)) break
+    if (fits(last, total - kept, selfLimit)) break
   }
-  return { overview: last, hidden: total - kept }
+  return { overview: last, hidden: total - kept, selfLimit }
 }
+
+/** Whether a drawn item holds a PR link: only then is the CI line of the row "Other PRs". */
+export const holdsLinks = (groups: readonly OverviewGroup[]): boolean => groups.some(g => g.items.some(i => i.links?.length))
 
 /** The watched PRs a row's CI line still lists once `groups` draw their items: one an item draws as a link is on that item, with its mark. */
 export const looseCi = (ci: BoardProgress['ci'], groups: readonly OverviewGroup[]): BoardProgress['ci'] => {

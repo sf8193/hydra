@@ -1,7 +1,7 @@
 // A reply's `progress.overview` (a lead and items, each held by you, me or someone else): parsed, bounded, kept, cleared, derived.
 import { expect, test } from 'bun:test'
 import { parseProgress, recordProgress } from '../../app/progress.js'
-import { boardOverview, cutGroups, linesAreNeeds, linkLabel, OLD_NEED_MS, onYouOf as onYouAt, overviewGroups, waitMark, type ProgressOverview } from '../../shared/home-board.js'
+import { boardOverview, cutGroups, fitOverview, linesAreNeeds, linkLabel, OLD_NEED_MS, onYouOf as onYouAt, overviewGroups, waitMark, type ProgressOverview } from '../../shared/home-board.js'
 import { homeStatus, needsOperator, openLines, openNeed } from '../../infra/home-status.js'
 import type { SessionInfo, SessionProgress } from '../../sessions/registry.js'
 
@@ -356,4 +356,20 @@ test('an item keeps its short name and its builder; a name past 28 characters re
   const long = set(parseProgress({ ...base, overview: { items: [item('C-1', 'you', { name: 'x'.repeat(29) })] } } as any, 5, prog(STORED)))
   expect(long.progress.overview).toEqual(STORED)   // refused: the last one is kept
   expect(long.note).toBe('overview dropped: item C-1 has a name of more than 28 characters: a name is 2 to 4 words')
+})
+
+test('fitOverview: the session\'s own line is cut before any item is; it keeps a floor while items are cut', () => {
+  const items = ['a', 'b', 'c', 'd'].map(k => ({ key: k, move: `move ${k}`, holder: 'me' as const, seen: 1 }))
+  const ov = { stated: true, headline: 'h', groups: [{ kind: 'me' as const, title: 'On me', items }], compact: false } as never
+  const room = (o: { groups: { items: unknown[] }[] }, selfLimit: number) => o.groups.reduce((n, g) => n + g.items.length * 10, 0) + Math.min(300, selfLimit)
+  // 4 items (40) + an own line of up to 300 is 340: over 200 until the own line is cut to 120 (160); no item is lost.
+  const a = fitOverview(ov, (o, _h, sl) => room(o, sl) <= 200)
+  expect(a.hidden).toBe(0)
+  expect(a.selfLimit).toBe(120)
+  // Even at the floor (50: 90) three items fit but four do not at 80: the items are cut only then.
+  const b = fitOverview(ov, (o, _h, sl) => room(o, sl) <= 80)
+  expect(b.selfLimit).toBe(50)
+  expect(b.hidden).toBeGreaterThan(0)
+  // Nothing to cut: no own line is cut.
+  expect(fitOverview(ov, () => true)).toMatchObject({ hidden: 0, selfLimit: Infinity })
 })

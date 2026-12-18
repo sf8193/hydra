@@ -226,10 +226,17 @@ function foldRows(rows: SessionRow[], own?: string): Map<string, SessionRow[]> {
   const into = rollUp(rows.map(r => ({ sessionId: r.sessionId, parentId: r.parentId, root: !!r.progress && (r.sessionId === own || !isLongIdle(r)), stays: sends(r) })))
   const byId = new Map(rows.map(r => [r.sessionId, r]))
   const folded = new Map<string, SessionRow[]>()
-  for (const [id, rootId] of into) {
-    const kid = byId.get(id)!, named = byId.get(rootId)!.progress!.overview?.items.some(i => i.builder?.toLowerCase() === kid.name.toLowerCase())
-    if (isLongIdle(kid) && !named) continue
-    folded.set(rootId, [...folded.get(rootId) ?? [], kid])
+  // The row a session is drawn in: the nearest ancestor that keeps a row. A session folded into one that is itself folded goes on to that one's row, so no session is left in a row that is not drawn.
+  const home = (id: string): string | undefined => {
+    const up = into.get(id)
+    if (!up) return undefined
+    const root = home(up) ?? up
+    const kid = byId.get(id)!, named = byId.get(root)!.progress!.overview?.items.some(i => i.builder?.toLowerCase() === kid.name.toLowerCase())
+    return isLongIdle(kid) && !named ? undefined : root
+  }
+  for (const id of into.keys()) {
+    const rootId = home(id)
+    if (rootId) folded.set(rootId, [...folded.get(rootId) ?? [], byId.get(id)!])
   }
   for (const kids of folded.values()) kids.sort((a, b) => b.lastActive - a.lastActive)
   return folded
