@@ -715,7 +715,7 @@
    "elements": [
     {
      "type": "mrkdwn",
-     "text": "*1 on you \u00b7 1 on me \u00b7 1 on others*\nBANK-1 first &lt;urgent&gt; &amp; now\n*\ud83e\udef5 On you*\n\u2022 <https://linear.app/x/issue/BANK-1?a=1&amp;b=2|BANK-1> \u00b7 approve the refund\n*\ud83e\udd16 On me*\n\u2022 <https://linear.app/x/issue/BANK-2|BANK-2> \u00b7 reconcile the ledger \u00b7 <https://acme.slack.com/archives/D1/p178650300000107?thread_ts=1786502966.648539&amp;cid=D1|thread> \u00b7 <https://github.com/o/r/pull/12|PR #12>\n*\ud83e\udd3c On others*\n\u2022 *BANK-3* \u00b7 *Acme &lt;bank&gt;* \u00b7 waiting for the bank | no link\n\u2713 <https://github.com/o/r/pull/12|#12>"
+     "text": "*1 on you \u00b7 1 on me \u00b7 1 on others*\nBANK-1 first &lt;urgent&gt; &amp; now\n*\ud83e\udef5 On you*\n\u2022 <https://linear.app/x/issue/BANK-1?a=1&amp;b=2|BANK-1> \u00b7 approve the refund\n*\ud83e\udd16 On me*\n\u2022 <https://linear.app/x/issue/BANK-2|BANK-2> \u00b7 reconcile the ledger \u00b7 <https://acme.slack.com/archives/D1/p178650300000107?thread_ts=1786502966.648539&amp;cid=D1|thread> \u00b7 <https://github.com/o/r/pull/12|PR #12> \u2713\n*\ud83e\udd3c On others*\n\u2022 *BANK-3* \u00b7 *Acme &lt;bank&gt;* \u00b7 waiting for the bank | no link"
     }
    ]
   },

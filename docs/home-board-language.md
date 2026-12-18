@@ -2,7 +2,7 @@
 
 **A session says what it carries as items; hydra groups them by who holds the next move; one renderer per platform draws them, on a session's own board and on the default `/home` alike.**
 
-Status: design. Today only the stated form exists (`progress.overview`, #1166). The `name` and `builder` fields, the default board's derived items, the CI mark on a PR link and the roll-up come in the PRs after this one. This page is the contract they meet.
+Status: partly built. The stated form (`progress.overview`, #1166), the `name` and `builder` fields, the CI mark on a PR link and the roll-up exist. The default board's derived items (`itemsOf`) and the other changes under "What changes in today's renders" come in the PRs after. This page is the contract they meet.
 
 The board is read on a phone. Every rule below is chosen for one glance: who it waits on, what the next move is, how long it has waited.
 
@@ -36,8 +36,8 @@ One thing a session carries. A line on the board.
 | `links` | Threads and pages around it, drawn last on the line. A PR's link carries its CI mark (✓ ✗ ⏳) when the session watches that PR. | list of http(s) URLs | optional, 3 | `["https://github.com/o/r/pull/12"]` |
 | `builder` | The child session carrying it, drawn as its emoji and name. See roll-up. | session name | optional, 40 chars | `worker-a` |
 
-A line reads: `- INC-2041 · Stuck wire · Call the bank to release it · the bank · ⚠ 2d · PR #12 ✓`.
-The order is fixed: key, name, move, who (the name, when others hold it), wait, builder, links.
+A line reads: `- INC-2041 Stuck wire · Call the bank to release it · the bank · ⚠ 2d · 🛠 worker-a · PR #12 ✓`.
+The order is fixed: key and name (joined by a space, the name plain text), move, who (the name, when others hold it), wait, builder, links.
 
 Text past its bound is cut, except `name`: a `name` over 28 characters refuses the whole overview, like a missing key, and the reply is told why (`why`), so a name is never cut mid-word. A bad link or time is dropped and the reply says so. An item without a key, a move or a holder refuses the whole overview (`parseOverview`, `app/progress.ts`). At most 24 items.
 
@@ -105,6 +105,13 @@ Builders roll up onto the items they work. A builder is a child session; the boa
 - **A rolled-up child's trouble still counts.** What it holds for the operator goes to On you under its name and into the counts. Its status, when it is trouble (below), is drawn on its chip or on the fold line; a child that Needs you also counts as one item held by "you" in the headline. A parent with no headline (it stated no overview) draws the same chip and fold line, and the child's asks still reach On you.
 - **In a list of sessions** a row draws its headline, its On you items and its items that have a builder, so each builder is seen on the item it works.
 - A `builder` that names no live session is drawn as text. Nested builders roll up the same way, one level at a time.
+- **A child that sends an overview itself keeps its row**: its items are its own board, and its own children roll up into it. A child idle over a day that no item names stays in the idle line.
+- **A parent that states no overview folds its children only after the derived items land** (the `itemsOf` PR); until then its children keep their rows.
+- **Trouble is never cut.** An item whose chip carries a child's trouble or its lines is never cut by "+N more". When the row is still too long, the rungs run in this order, and the board is never left blank: (1) unpinned items go, their chips moving to the fold line; (2) the pinned items' words are cut at a word, to 120, 80, 50, 30, then 15 characters; (3) the pinned items' links go; (4) only the fold line is drawn, with every child, its trouble and its ❗, each `↳` line cut at a word, and at the last the lines themselves go while the ❗ stays. Rung 4 draws the items no more: the row says "+N more" and the children are the fold line's. A need is still on the board's top On you wherever the board has one.
+- **A chip the cut took.** A chip cut with its item, or one naming a session that keeps its own row, goes to the fold line; this holds for a session that is not a descendant too.
+- **The fold line** lists children in trouble first, then the rest, most recently active first. A child that Needs you with no open line still counts as one item held by "you" in the headline and its chip reads `(Needs you) ❗`.
+- **The On you group** is left out of a stated overview that has no item held by you when a child is asking: the headline counts the child, and its chip says so where it sits.
+- **Other PRs.** When items hold some of the session's watched PRs, the rest stay in one line labelled `Other PRs:`.
 
 ## What is never hidden
 
@@ -136,12 +143,12 @@ Drawn on its own board (title `pm's board`, no header line):
 1 on you · 1 on me · 1 on others
 Two incidents open; one needs your call.
 🫵 On you
-- INC-2041 · Stuck wire · Choose: wait or reroute · ⚠ 2d
+- INC-2041 Stuck wire · Choose: wait or reroute · ⚠ 2d
 🤖 On me
-- INC-2043 · Late file · Verify the fix in staging · 🛠 worker-a · PR #12 ✓
+- INC-2043 Late file · Verify the fix in staging · 🛠 worker-a · PR #12 ✓
 +1 other builder: 🦀 worker-c
 🤼 On others
-- INC-2044 · Bank hold · Release the hold · the bank
+- INC-2044 Bank hold · Release the hold · the bank
 ```
 
 ### A plain worker
@@ -175,8 +182,8 @@ _+1 older_
 🧭 pm — oncall · 5m ago · Working
 **1 on you · 1 on me · 1 on others**
 🫵 On you
-- INC-2041 · Stuck wire · Choose: wait or reroute · ⚠ 2d
-- INC-2043 · Late file · Verify the fix in staging · 🛠 worker-a · PR #12 ✓
+- INC-2041 Stuck wire · Choose: wait or reroute · ⚠ 2d
+- INC-2043 Late file · Verify the fix in staging · 🛠 worker-a · PR #12 ✓
 ```
 
 ## Edge cases, decided
@@ -190,7 +197,7 @@ _+1 older_
 | A compact row | Links and CI marks are drawn inline, as on full rows. |
 | Two items name the same builder | The chip is drawn on both. |
 | `items: []` | Still the session's statement: no own item is derived, and the headline reads `0 on you`, as today. |
-| Order among unnamed children in `+N other builders` | Most recently active first. |
+| Order among unnamed children in `+N other builders` | In trouble first, then most recently active first. |
 | A `name` over 28 characters | The overview is refused and the reply is told why; never cut. |
 
 ## What changes in today's renders

@@ -3,8 +3,8 @@
  */
 
 import { gateway, PLATFORM } from '../infra/config.js'
-import { boardOverview, LONG_IDLE_MS, linesAreNeeds, onYouOf, waitMark, type BoardSession, type HomeBoard, type HomeStatus, type OnYouFits } from '../shared/home-board.js'
-import { registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
+import { boardOverview, LONG_IDLE_MS, linesAreNeeds, needsOf, onYouOf, rollUp, waitMark, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type OnYouFits, type OverviewContext } from '../shared/home-board.js'
+import { authorityId, registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { formatDuration } from '../infra/util.js'
@@ -12,7 +12,7 @@ import { operatorIds } from '../sessions/access.js'
 import { getWatchesBySession, type WatchEntry } from '../connectors/github/pr-watch.js'
 import { boardLinks } from '../infra/artifacts.js'
 import { sessionLiveAsync } from '../sessions/session-activity.js'
-import { homeRecoverable, homeStatus, homeStatusRank, needsOperator, openLines } from '../infra/home-status.js'
+import { homeRecoverable, homeStatus, homeStatusName, homeStatusRank, needsOperator, openLines } from '../infra/home-status.js'
 import { confirmedStuckState, homeActionable } from './pane-probe.js'
 import type { BlockingState } from '../engines/engine-adapter.js'
 import { occupancy } from '../sessions/session-reachability.js'
@@ -46,6 +46,8 @@ type SessionRow = {
   artifacts: string[]
   sessionType: string
   parent?: { name: string; url: string }
+  /** Its parent's session id (authorityId): what a fold into the parent's overview follows. */
+  parentId?: string
   oauthUrl: string | null
   progress?: SessionProgress
   /** Its Progress has `needs_you` lines the operator has not answered (openLines): only then are they shown. */
@@ -109,6 +111,7 @@ async function rowsOf(live: SessionInfo[], limit: number, probe: Probe = session
       openLines: openLines(s),
       now,
       parent: parentInfo ? { name: parentInfo.tmuxName, url: sessionUrl(parentInfo) } : undefined,
+      ...(authorityId(s) ? { parentId: authorityId(s)! } : {}),
     }
   })
   return { rows, more: live.length - shown.length }
@@ -156,8 +159,24 @@ const CI_WATCHES_MAX = 10
 /** A row flags its progress as stale when the session is working and has been active this long after it last said it (a resume or a message to a finished session moves `lastActive` without work, so only a working one is asked). */
 const PROGRESS_STALE_MS = 30 * 60_000
 
-/** `own`: the board is of this session (its own thread's), so its overview is drawn in full; in a list of sessions it is compact. */
-function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: ReadonlySet<string>, own = false): BoardSession {
+/** What a row's overview draws of the sessions folded into it, and the CI of the PRs it and they watch. */
+function overviewContext(r: SessionRow, kids: readonly SessionRow[], shown: ReadonlySet<string>, others: readonly SessionRow[]): OverviewContext {
+  return {
+    kids: kids.map(boardKid),
+    known: others.map(boardKid),
+    shown,
+    ci: new Map([r, ...kids].flatMap(k => k.watches.map(w => [w.prUrl, w.lastCheckStatus] as const))),
+  }
+}
+const boardKid = (k: SessionRow): BoardKid => {
+  const lines = needsOf(k).map(n => n.text)
+  // Needs you with no line to say it (its progress holds no open need) is still said, on its chip.
+  const trouble = !QUIET.includes(k.status) ? homeStatusName(k.status) : k.status === 'needs_you' && !lines.length ? homeStatusName(k.status) : undefined
+  return { sessionId: k.sessionId, name: k.name, emoji: k.emoji, url: k.url, lines, asks: k.status === 'needs_you', ...(trouble ? { trouble } : {}) }
+}
+
+/** `own`: the board is of this session (its own thread's), so its overview is drawn in full; in a list of sessions it is compact. `kids`: the sessions folded into its overview (foldRows). */
+function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: ReadonlySet<string>, own = false, kids: readonly SessionRow[] = [], others: readonly SessionRow[] = []): BoardSession {
   const p = r.progress
   return {
     sessionId: r.sessionId,
@@ -176,9 +195,10 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
         fields: progressFields(p).filter(f => !(own && p.overview && f.label !== 'Needs you')).filter(f => f.label !== 'Needs you' || (linesAreNeeds(p) && r.openLines && !shown.has(`${r.sessionId}\n${f.text}`)))
           .map(f => ({ label: f.label, text: cutAtWord(f.text, PROGRESS_LINE_MAX), ...(f.label === 'Needs you' ? waitOf(p.needsSeen?.[f.text.toLowerCase()] ?? p.at, r.now) : {}) })),
         prs: [...r.watches.map(w => w.prUrl), ...r.artifacts],
-        ci: r.watches.slice(0, CI_WATCHES_MAX).map(w => ({ url: w.prUrl, number: w.prNumber, check: w.lastCheckStatus })),
+        // The PRs a folded session watches are the row's too: no item holding one leaves it in this line, since that session has no row.
+        ci: [...new Map([...r.watches, ...kids.flatMap(k => k.watches)].map(w => [w.prUrl, w] as const)).values()].slice(0, CI_WATCHES_MAX).map(w => ({ url: w.prUrl, number: w.prNumber, check: w.lastCheckStatus })),
         ...(r.status === 'working' && r.lastActive - p.at > PROGRESS_STALE_MS ? { stale: ago(p.at, r.now) } : {}),
-        ...(p.overview ? { overview: boardOverview(p.overview, !own, r.now, i => listed.has(`${r.sessionId}\n${i.key}`)) } : {}),
+        ...(p.overview ? { overview: boardOverview(p.overview, !own, r.now, i => listed.has(`${r.sessionId}\n${i.key}`), overviewContext(r, kids, shown, others)) } : {}),
       },
     } : {}),
     links: boardLinks({ watches: r.watches, artifacts: r.artifacts, contextLinks: r.contextLinks }),
@@ -188,8 +208,30 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
 /** The room the active gateway has for the board-wide On you; a platform with no Home draws no board, and a missing measure lists nothing rather than everything. */
 const homeFits = (): OnYouFits => gateway.homeOnYouFits ?? (() => false)
 
-const byRankThenActivity = (a: SessionRow, b: SessionRow) => homeStatusRank(a.status) - homeStatusRank(b.status) || b.lastActive - a.lastActive
 const isLongIdle = (r: SessionRow) => r.status === 'idle' && r.now - r.lastActive > LONG_IDLE_MS
+/** The statuses that are not trouble to a folded session: its chip says nothing of them (a need is its lines, marked ❗). Any other (a dialog, a login, gone) the chip or the line of other builders says. */
+const QUIET: readonly HomeStatus[] = ['working', 'idle', 'needs_you']
+
+/**
+ * The sessions folded into an overview-sending row, by that row's id. A row that sends an overview says what it carries, so the
+ * sessions under it (at any depth, by authority) are not rows of their own: the items name the ones working on them (`builder`), the
+ * rest are counted in one line. A row keeps its own when it sends an overview itself, or has been idle over a day
+ * with no item naming it (the idle line takes it). The board's own session roots its tree even when it too is idle; any other
+ * root idle over a day has no row to fold into.
+ */
+function foldRows(rows: SessionRow[], own?: string): Map<string, SessionRow[]> {
+  const sends = (r: SessionRow) => !!r.progress?.overview
+  const into = rollUp(rows.map(r => ({ sessionId: r.sessionId, parentId: r.parentId, root: sends(r) && (r.sessionId === own || !isLongIdle(r)), stays: sends(r) })))
+  const byId = new Map(rows.map(r => [r.sessionId, r]))
+  const folded = new Map<string, SessionRow[]>()
+  for (const [id, rootId] of into) {
+    const kid = byId.get(id)!, named = byId.get(rootId)!.progress!.overview!.items.some(i => i.builder?.toLowerCase() === kid.name.toLowerCase())
+    if (isLongIdle(kid) && !named) continue
+    folded.set(rootId, [...folded.get(rootId) ?? [], kid])
+  }
+  for (const kids of folded.values()) kids.sort((a, b) => b.lastActive - a.lastActive)
+  return folded
+}
 
 /**
  * The board of `rows` (and `more` counted past them), the finished sessions in `recent`, as of `at`. Rows go what wants the operator
@@ -200,13 +242,20 @@ const isLongIdle = (r: SessionRow) => r.status === 'idle' && r.now - r.lastActiv
 function buildBoard(rows: SessionRow[], more: number, recent: RecentRow[], opts: { title?: string; at?: number; scope?: { own?: string }; fits: OnYouFits }): HomeBoard {
   const first = opts.scope?.own
   const at = opts.at ?? Date.now()
-  const own = rows.filter(r => r.sessionId === first)
-  const rest = rows.filter(r => r.sessionId !== first).sort(byRankThenActivity)
-  const { onYou, shown, listed } = onYouOf(rows, opts.fits, at, opts.scope)
+  const folded = foldRows(rows, first)
+  const foldedIds = new Set([...folded.values()].flat().map(k => k.sessionId))
+  const drawn = rows.filter(r => !foldedIds.has(r.sessionId))
+  // A session wants the operator as much as the most urgent one under it: the rank of a row is the lowest of its folded sessions' and its own.
+  const rank = (r: SessionRow) => Math.min(homeStatusRank(r.status), ...(folded.get(r.sessionId) ?? []).map(k => homeStatusRank(k.status)))
+  const own = drawn.filter(r => r.sessionId === first)
+  const rest = drawn.filter(r => r.sessionId !== first).sort((a, b) => rank(a) - rank(b) || b.lastActive - a.lastActive)
+  // Every row's needs reach the On you, those of a folded session included (the row it was in is gone).
+  const { onYou, shown, listed } = onYouOf(rows.map(r => ({ ...r, ...(folded.has(r.sessionId) ? { kids: folded.get(r.sessionId)!.map(boardKid) } : {}), ...(foldedIds.has(r.sessionId) && r.status === 'needs_you' && !needsOf(r).length ? { silentSince: r.lastActive } : {}) })), opts.fits, at, opts.scope)
+  const session = (r: SessionRow, isOwn = false) => boardSession(r, shown, listed, isOwn, folded.get(r.sessionId), rows.filter(o => o !== r && !foldedIds.has(o.sessionId)))
   return {
     title: opts.title ?? 'Active Sessions',
     scoped: !!opts.scope,
-    sessions: [...own.map(r => boardSession(r, shown, listed, true)), ...rest.filter(r => !isLongIdle(r)).map(r => boardSession(r, shown, listed))],
+    sessions: [...own.map(r => session(r, true)), ...rest.filter(r => !isLongIdle(r)).map(r => session(r))],
     more,
     longIdle: rest.filter(isLongIdle).map(r => ({ name: r.name, url: r.url })),
     onYou,

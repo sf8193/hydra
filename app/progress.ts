@@ -1,6 +1,6 @@
 import { registry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import type { ReplyProgress } from '../shared/tool-args.js'
-import type { OverviewHolder, OverviewItem, ProgressOverview } from '../shared/home-board.js'
+import { ITEM_NAME_MAX, type OverviewHolder, type OverviewItem, type ProgressOverview } from '../shared/home-board.js'
 import { formatDuration } from '../infra/util.js'
 import { firstChars } from '../shared/text.js'
 
@@ -33,7 +33,7 @@ const record = (v: unknown): Record<string, unknown> | undefined => v && typeof 
 /** The overview a reply carries: cut to the bounds and its bad links and times dropped (both said in `note`), or refused whole (`why`). */
 function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { overview: ProgressOverview; note: string } | { why: string } {
   const o = record(raw)
-  if (!o || !Array.isArray(o.items)) return { why: 'overview needs { lead?, items: [{ key, url?, move, holder, since?, links? }] }' }
+  if (!o || !Array.isArray(o.items)) return { why: 'overview needs { lead?, items: [{ key, name?, builder?, url?, move, holder, since?, links? }] }' }
   const dropped = { n: 0 }
   let badTimes = 0, cutLinks = 0, badLists = 0
   const items: OverviewItem[] = []
@@ -50,10 +50,14 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { ov
     const links = rawLinks.slice(0, OVERVIEW_LINKS).map(l => link(l, dropped)).filter((l): l is string => !!l)
     const since = it.since === undefined || it.since === null ? NaN : typeof it.since === 'string' ? Date.parse(it.since) : (badTimes++, NaN)
     if (it.since !== undefined && it.since !== null && Number.isNaN(since) && typeof it.since === 'string') badTimes++
-    const name = firstChars(key, MAX_KEY).trimEnd()
+    const itemKey = firstChars(key, MAX_KEY).trimEnd()
+    // A name past ITEM_NAME_MAX refuses the overview, like a missing key: a name is never cut mid-word, and the session is told why.
+    const short = clean(it.name)
+    if (short && [...short].length > ITEM_NAME_MAX) return { why: `item ${itemKey} has a name of more than ${ITEM_NAME_MAX} characters: a name is 2 to 4 words` }
+    const builder = clean(it.builder) ? firstChars(clean(it.builder)!, MAX_KEY).trimEnd() : undefined
     // The same key with the same holder, sent again, is the same item: it keeps the time hydra first saw it.
-    const before = prior?.items.find(p => p.key.toLowerCase() === name.toLowerCase() && JSON.stringify(p.holder) === JSON.stringify(holder))
-    items.push({ key: name, seen: before?.seen ?? at, ...(url ? { url } : {}), move, holder, ...(Number.isNaN(since) ? {} : { since }), ...(links.length ? { links } : {}) })
+    const before = prior?.items.find(p => p.key.toLowerCase() === itemKey.toLowerCase() && JSON.stringify(p.holder) === JSON.stringify(holder))
+    items.push({ key: itemKey, seen: before?.seen ?? at, ...(short ? { name: short } : {}), ...(builder ? { builder } : {}), ...(url ? { url } : {}), move, holder, ...(Number.isNaN(since) ? {} : { since }), ...(links.length ? { links } : {}) })
   }
   const lead = clean(o.lead)
   const notes = [
