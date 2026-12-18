@@ -567,6 +567,11 @@ export type HydraConfig = {
   mcpServers?: Record<string, McpServer>
   /** Folders (`~` expanded) no `restricted = true` specialist's workdir may be, hold or sit inside, beyond the built-in ones. Absent: none. */
   offLimits?: string[]
+  /** `[operator_rules] files`: the operator's own rules files (absolute), the only files besides hydra.toml a `hydra config propose --file` may change, on the operator's tap. Absent: none. */
+  operatorRules?: string[]
+  /** `[operator_rules] ask_only` and `confirm`: for a listed file, the highest kind of decision its rules may back. `ask`: only an ask
+   *  (hard lines); `confirm`: an ask or a confirm-first. A listed file not here may back any kind, act-and-report included. Absent: none. */
+  operatorRuleCeilings?: Record<string, 'ask' | 'confirm'>
   /** `[restricted] allow_unproven_macos = true`: restricted specialists that list servers may launch on a macOS version the sandbox is not proven on. Absent: they are refused there. */
   allowUnprovenMacos?: boolean
   /** `[threads] allow_destroy = true`: `hydra kill <name or thread id> --destroy` and main's `kill_session` may delete a thread whose session record is gone (a killed session, or none ever). Absent: they refuse and name the key. */

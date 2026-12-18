@@ -125,11 +125,13 @@ export type ToolArgsMap = {
     progress?: ReplyProgress | null
   }
   decision: {
+    kind?: string
     question: string
     options: string[]
     pick: string
     case?: string
     topic?: string
+    rule?: string
     context?: string
     token?: string
     expires_in?: string
@@ -142,6 +144,12 @@ export type ToolArgsMap = {
   void_decision: {
     id: string
     reason: string
+  }
+  act_and_report: {
+    did: string
+    rule?: string
+    context?: string
+    token?: string
   }
   handoff: {
     path?: string
@@ -336,11 +344,13 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
     progress: 'unknown|null',
   },
   decision: {
+    kind: 'string',
     question: { kind: 'string', required: true },
     options: { kind: 'string[]', required: true },
     pick: { kind: 'string', required: true },
     case: 'string',
     topic: 'string',
+    rule: 'string',
     context: 'string',
     token: 'string',
     expires_in: 'string',
@@ -353,6 +363,12 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
   void_decision: {
     id: { kind: 'string', required: true },
     reason: { kind: 'string', required: true },
+  },
+  act_and_report: {
+    did: { kind: 'string', required: true },
+    rule: 'string',
+    context: 'string',
+    token: 'string',
   },
   handoff: {
     path: 'string',

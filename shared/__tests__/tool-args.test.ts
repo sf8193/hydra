@@ -25,6 +25,7 @@ describe('parseToolCall', () => {
       decision: { question: 'q', options: ['x', 'y'], pick: 'a' },
       answer_decision: { id: 'x', choice: 'a', message_id: 'm' },
       void_decision: { id: 'x', reason: 'w' },
+      act_and_report: { did: 'd', rule: 'r' },
       handoff: { path: '/tmp/h.md' },
       ask_predecessor: { question: 'why?' },
       watch_pr: { pr_url: 'https://github.com/o/r/pull/1', chat_id: 'c1', notify_green: true },

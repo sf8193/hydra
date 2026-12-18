@@ -2,7 +2,7 @@
 // infra/load-env.ts systemEnv), so the same text and machine give the same answer.
 // Strict: an unknown key, a malformed address or place, or a reference to nothing is an error, and any error rejects the whole file.
 
-import { isAbsolute } from 'path'
+import { isAbsolute, resolve } from 'path'
 import { engineOfModel, modelRefusal } from '../shared/constants.js'
 import { ALLOW_UNPROVEN_MACOS, unquotablePath } from './server-sandbox.js'
 import { RESTRICTION_KEYS, readSpecialists } from './load-specialists.js'
@@ -23,7 +23,7 @@ export { RESTRICTION_KEYS, VITALS_DEFAULTS, normalizeAddress }
 
 export const EMPTY_CONFIG: HydraConfig = Object.freeze({ connectors: {}, gateways: {}, slackApps: {}, people: {}, specialists: {}, places: {}, schedules: {}, rules: [] }) as HydraConfig
 
-const TOP_KEYS = ['operator', 'main', 'gateways', 'connectors', 'slack', 'people', 'specialists', 'defaults', 'places', 'schedules', 'rules', 'guard', 'vitals', 'events', 'mcp_servers', 'restricted', 'threads', 'agy', 'home', 'decisions']
+const TOP_KEYS = ['operator', 'main', 'gateways', 'connectors', 'slack', 'people', 'specialists', 'defaults', 'places', 'schedules', 'rules', 'guard', 'vitals', 'events', 'mcp_servers', 'restricted', 'threads', 'agy', 'home', 'decisions', 'operator_rules']
 /** Keys a file may set without an operator: the operator itself, `[main]`, which says how main runs, `[threads]`, which says what the operator's CLI may do to a thread, not who reaches what, and `[agy]`, which says what an agy launch may write. */
 const OPERATOR_FREE_KEYS = ['operator', 'main', 'threads', 'agy', 'home', 'decisions']
 /** `[main]`: the operator's harness, as `[specialists.<id>]` is a specialist. */
@@ -101,6 +101,21 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
     else offLimits.push(root)
   }
 
+  const rulesTable = table(doc.operator_rules, 'operator_rules') ?? {}
+  unknownKeys(rulesTable, ['files', 'ask_only', 'confirm'], 'operator_rules')
+  const rulePath = (f: string) => { const x = expand(f); return isAbsolute(x) ? resolve(x) : x }
+  const operatorRules = (strList(rulesTable, 'files', 'operator_rules') ?? []).map(rulePath)
+  for (const [i, f] of operatorRules.entries()) if (!isAbsolute(f)) error(`operator_rules.files[${i}]`, `"${f}" must be an absolute path or start with ~`)
+  // The highest kind of decision a file's rules may back: ask_only files only an ask, confirm files an ask or a confirm-first.
+  const operatorRuleCeilings: Record<string, 'ask' | 'confirm'> = {}
+  for (const key of ['ask_only', 'confirm'] as const) {
+    for (const [i, f] of (strList(rulesTable, key, 'operator_rules') ?? []).map(rulePath).entries()) {
+      if (!operatorRules.includes(f)) error(`operator_rules.${key}[${i}]`, `"${f}" is not in operator_rules.files`)
+      else if (operatorRuleCeilings[f]) error(`operator_rules.${key}[${i}]`, operatorRuleCeilings[f] === (key === 'ask_only' ? 'ask' : 'confirm') ? `"${f}" is listed twice` : `"${f}" is in both ask_only and confirm`)
+      else operatorRuleCeilings[f] = key === 'ask_only' ? 'ask' : 'confirm'
+    }
+  }
+
   const specialists = readSpecialists(doc, r, env, v, mcpServers, slackApps, offLimits, allowUnprovenMacos)
   const targetOf = makeTargetOf(r, specialists)
   const { places, channels } = readPlaces(doc, r, v, people)
@@ -112,5 +127,5 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
   wholeFileChecks({ operator, people, specialists, slackApps, mcpServers, rules, schedules, places, connectors, gateways }, r, env)
 
   if (errors.length) return { ok: false, errors, warnings }
-  return { ok: true, config: { ...(operator && { operator }), ...(main && { main }), connectors, gateways, ...(Object.keys(gateSettings).length && { gateSettings }), ...(Object.keys(channels).length && { channels }), slackApps, ...(slackLineEmoji && { slackLineEmoji }), people, specialists, places, schedules, rules, ...(Object.keys(mcpServers).length && { mcpServers }), ...(offLimits.length && { offLimits }), ...(allowUnprovenMacos && { allowUnprovenMacos }), ...(Object.keys(home).length && { home }), ...(allowThreadDestroy && { allowThreadDestroy }), ...(decisionsOn && { decisions: { enabled: true } }), ...(agyLinkClaude && { agyLinkClaude }), ...(guard && { guard }), ...(vitals && { vitals }), ...(events && { events }) }, warnings }
+  return { ok: true, config: { ...(operator && { operator }), ...(main && { main }), connectors, gateways, ...(Object.keys(gateSettings).length && { gateSettings }), ...(Object.keys(channels).length && { channels }), slackApps, ...(slackLineEmoji && { slackLineEmoji }), people, specialists, places, schedules, rules, ...(Object.keys(mcpServers).length && { mcpServers }), ...(offLimits.length && { offLimits }), ...(operatorRules.length && { operatorRules }), ...(Object.keys(operatorRuleCeilings).length && { operatorRuleCeilings }), ...(allowUnprovenMacos && { allowUnprovenMacos }), ...(Object.keys(home).length && { home }), ...(allowThreadDestroy && { allowThreadDestroy }), ...(decisionsOn && { decisions: { enabled: true } }), ...(agyLinkClaude && { agyLinkClaude }), ...(guard && { guard }), ...(vitals && { vitals }), ...(events && { events }) }, warnings }
 }

@@ -97,6 +97,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | The bot in more than one Discord server ([discord.md](docs/discord.md#when-the-bot-is-in-more-than-one-server)) | a pin, reaction or thread fails in one server and works in another | `hydra health --daemon discord` names each server where the bot's role lacks a permission hydra uses; until you read it, you learn of a gap when the call fails |
 | Schedules ([schedules.md](docs/schedules.md)) | something should run on a clock | — |
 | Decision cards (`[decisions] enabled = true` in `hydra.toml`; the `decision` tool; `decisions` in chat, [decisions.md](docs/decisions.md)) | sessions should put a choice to you as buttons, and you want to see what waits on you | nothing: it is off unless you turn it on, and a session asks in prose and you reply in the thread |
+| Your rules files (`[operator_rules]` in hydra.toml, [decisions.md](docs/decisions.md#rules-files-and-kinds)) | you turned on decisions, and you want sessions to guess your pick from rules you wrote, to act on one and report it, and to propose edits to those files that only your Approve writes (`hydra init` starts one) | sessions ask with no rule behind their pick; you edit your rules yourself |
 | A connector app, router, `[[rules]]` and `[guard]` ([slack.md](docs/slack.md#which-setup-do-you-want)) | people other than you tag a bot and need a session picked for them | the gateway alone |
 
 ## Docs
