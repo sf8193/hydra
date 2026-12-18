@@ -13,6 +13,7 @@ import { confinementIdFor, OPERATOR_POLICY_ID, policyIdFor } from '../../app/res
 import { isToolAllowed, noteDeclaredRestrictions } from '../../sessions/tool-surface.js'
 import { registry } from '../../sessions/registry.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
+import { loadedRegistry } from './loaded-registry.js'
 
 process.stderr.write = (() => true) as any
 
@@ -42,14 +43,14 @@ describe('records on disk hold the boolean and nothing older', () => {
   const rec = (id: string, policy: object, extra: object = {}) => ({ sessionId: id, tmuxName: id, topic: 't', threadId: `th-${id}`, createdAt: Date.now(), lastActive: Date.now(), listening: false, engine: 'claude', sessionType: 'thread_owner', policy, ...extra }) as unknown as SessionInfo
   const shapes = { restricted: restrictedPolicy, operator: operatorPolicy, 'write-confined': writeConfinedPolicy } as const
 
-  test.each(Object.entries(shapes))('%s: sessions.json and threads.json carry the policy as it is, and it loads back unchanged', (name, policy) => {
-    const reg = new SessionRegistry()
+  test.each(Object.entries(shapes))('%s: sessions.json and threads.json carry the policy as it is, and it loads back unchanged', async (name, policy) => {
+    const reg = await loadedRegistry()
     reg.set(`rt-${name}`, rec(`rt-${name}`, policy(), { verified: true }))
     reg.persist()
     const stored = JSON.parse(readFileSync(sessionsFile, 'utf8')).find((r: any) => r.sessionId === `rt-${name}`)
     expect(stored.sessionType).toBe('thread_owner')            // a restricted session is stored as the owner it is
     expect(stored.policy).toEqual(policy())                    // no `access` added
-    expect(new SessionRegistry().get(`rt-${name}`)!.policy).toEqual(policy())
+    expect((await loadedRegistry()).get(`rt-${name}`)!.policy).toEqual(policy())
     expect(policyProblem(stored.policy)).toBeUndefined()
 
     const threads = new ThreadRegistry()
@@ -58,7 +59,7 @@ describe('records on disk hold the boolean and nothing older', () => {
     const onDisk = JSON.parse(readFileSync(threadsFile, 'utf8')).find((t: any) => t.threadId === 'th-rt').sessionHistory[0]
     expect(onDisk.policy).toEqual(policy())
     const booted = new ThreadRegistry()
-    booted.boot(new SessionRegistry())
+    await booted.boot(await loadedRegistry())
     expect(booted.get('th-rt')!.sessionHistory[0].policy).toEqual(policy())
   })
 
@@ -69,12 +70,12 @@ describe('records on disk hold the boolean and nothing older', () => {
   })
 
   // Delivery describes a stored policy without validating it: an old operator record has no `restricted`, so it is restricted with no folder, tools or servers.
-  test('an old operator record, verified: delivery refuses it with its description, never throws', () => {
+  test('an old operator record, verified: delivery refuses it with its description, never throws', async () => {
     writeFileSync(sessionsFile, JSON.stringify([rec('old-op', { specialist: 'ops', access: 'operator', id: OPERATOR_POLICY_ID }, { verified: true })]))
     _setHydraConfigForTesting({ connectors: {}, gateways: {}, slackApps: {}, people: {}, places: {}, schedules: {}, rules: [],
       specialists: { ops: { id: 'ops', workdir: '/work/ops', reachableBy: [], sessions: 'shared', maxSessions: 20, renamedFrom: [], restricted: true, tools: ['Read'], mcpServerNames: [] } } })
     try {
-      expect(deliveryRefusal(new SessionRegistry().get('old-op')!)).toContain('restricted = true (folder ?')
+      expect(deliveryRefusal((await loadedRegistry()).get('old-op')!)).toContain('restricted = true (folder ?')
     } finally { _setHydraConfigForTesting(undefined) }
   })
 })

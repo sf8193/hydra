@@ -17,6 +17,7 @@ import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
 import { reconnectCodexAfterDisconnect, reconnectCodexSessions, reconnectDeps, startCodexRuntime, bindCodexRuntime } from '../../app/codex-runtime.js'
 import { codexAdapter } from './codex-adapter.js'
 import { reconnecting } from './reconnecting.js'
+import { loadedRegistry } from './loaded-registry.js'
 bindCodexRuntime()
 
 // The boot sweep over every Codex record in the registry.
@@ -307,7 +308,7 @@ describe('T0.7 engine events', () => {
 describe('T0.7 persisted liveness at load', () => {
   // Codex never asks tmux (its anchor outlives the app-server): a record with a thread
   // id that wasn't dead is live until the runtime probes it; a dead one stays dead.
-  test('Codex with a thread id: live iff it was not dead (tmux ignored); everything else follows tmux', () => {
+  test('Codex with a thread id: live iff it was not dead (tmux ignored); everything else follows tmux', async () => {
     const file = join(STATE_DIR, 'sessions.json')
     const saved = existsSync(file) ? readFileSync(file, 'utf8') : null
     const rec = (sessionId: string, over: Record<string, unknown>) => ({
@@ -327,7 +328,7 @@ describe('T0.7 persisted liveness at load', () => {
     for (const r of ['k-codex-thread-tmux', 'k-codex-nothread-tmux', 'k-codex-live-nothread-tmux', 'k-claude-tmux']) fake.alive(r)
     try {
       writeFileSync(file, JSON.stringify(records))
-      const reg = new SessionRegistry()
+      const reg = await loadedRegistry()
       const deadAt = Object.fromEntries(records.map(r => [r.sessionId, reg.get(r.sessionId)?.deadAt ?? null]))
       expect(deadAt).toEqual({
         'k-codex-thread-tmux': 5,

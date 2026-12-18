@@ -1,0 +1,10 @@
+import { SessionRegistry } from '../../sessions/registry.js'
+import type { RecordStore } from '../../sessions/record-store.js'
+
+export const nothingSaved: RecordStore = { load: async () => undefined, save: () => {}, flush: async () => {} }
+
+export async function loadedRegistry(): Promise<SessionRegistry> {
+  const reg = new SessionRegistry()
+  await reg.load()
+  return reg
+}

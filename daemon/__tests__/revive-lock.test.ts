@@ -4,6 +4,7 @@ import { expect, test } from 'bun:test'
 import { handOff, handoffIO } from '../../app/session-lifecycle.js'
 import { registry, ThreadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { withThreadLock } from '../../sessions/specialists.js'
+import { nothingSaved } from './loaded-registry.js'
 
 process.stderr.write = (() => true) as any
 
@@ -30,13 +31,11 @@ test('handoff holds the thread lock from kill to spawn: a revive queued meanwhil
   }
 })
 
-test('boot: a session that died while the daemon was down gets its history entry closed at its deadAt', () => {
-  const threads = new ThreadRegistry()
-  ;(threads as any).persist = () => {}
-  ;(threads as any).threadsFile = '/nonexistent/threads.json'
+test('boot: a session that died while the daemon was down gets its history entry closed at its deadAt', async () => {
+  const threads = new ThreadRegistry(nothingSaved)
   const dead = { sessionId: 'rl-dead', tmuxName: 'rl-dead', topic: 't', threadId: 'rl-thread-2', createdAt: 1, lastActive: 1, deadAt: 42, sessionType: 'thread_owner' } as SessionInfo
   const live = { ...dead, sessionId: 'rl-live', threadId: 'rl-thread-3', deadAt: undefined } as SessionInfo
-  threads.boot({ values: () => [dead, live][Symbol.iterator]() } as any)
+  await threads.boot({ values: () => [dead, live][Symbol.iterator]() } as any)
   expect(threads.get('rl-thread-2')!.sessionHistory[0].endedAt).toBe(42)
   expect(threads.get('rl-thread-3')!.sessionHistory[0].endedAt).toBeUndefined()
 })

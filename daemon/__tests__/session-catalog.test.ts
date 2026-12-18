@@ -12,6 +12,7 @@ import { testLoadEnv } from '../../config/__tests__/load-env.js'
 import { hydraLoadEnv } from '../../infra/hydra-config.js'
 import { invalidSpecialistName } from '../../sessions/specialists.js'
 import { SessionRegistry } from '../../sessions/registry.js'
+import { loadedRegistry } from './loaded-registry.js'
 
 // The catalog's names are typed (`kill <name>`, `tmux attach -t <name>`) and its emoji lead every thread name.
 // A name must never read as a command or a model, and an emoji must never read as one of hydra's own marks.
@@ -134,14 +135,14 @@ describe('a specialist named after a catalog name', () => {
     expect(invalidSpecialistName('nova')).toBeDefined()
   })
 
-  test('pickSessionName never hands out a declared specialist id', () => {
-    const reg = new SessionRegistry()
+  test('pickSessionName never hands out a declared specialist id', async () => {
+    const reg = await loadedRegistry()
     expect(reg.pickSessionName(undefined, new Map())).toBe(SESSION_NAMES[0])
     expect(reg.pickSessionName(undefined, new Map(), [SESSION_NAMES[0], later])).toBe(SESSION_NAMES[1])
   })
 
-  test('a recovered session\'s old name is not given back once a specialist declares it', () => {
-    const reg = new SessionRegistry()
+  test('a recovered session\'s old name is not given back once a specialist declares it', async () => {
+    const reg = await loadedRegistry()
     reg.set('sid-dead', { sessionId: 'sid-dead', tmuxName: later, deadAt: 1 } as never)
     expect(reg.pickSessionName({ name: later, replacing: 'sid-dead' }, new Map())).toBe(later)
     expect(reg.pickSessionName({ name: later, replacing: 'sid-dead' }, new Map(), [later])).toBe(SESSION_NAMES[0])

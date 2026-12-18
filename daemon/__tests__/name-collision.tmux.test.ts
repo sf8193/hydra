@@ -17,6 +17,7 @@ import { killSession } from '../../app/session-lifecycle.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { gateway, STATE_DIR } from '../../infra/config.js'
 import { tmuxSessionState } from '../../infra/tmux.js'
+import { loadedRegistry } from './loaded-registry.js'
 
 const available = Bun.spawnSync(['tmux', '-V']).exitCode === 0
 const NAME = 'collide'
@@ -115,7 +116,7 @@ describe.skipIf(!available)('a name taken by a successor', () => {
     expect(reaped).toEqual([])
   })
 
-  test('a restart keeps the predecessor stamped: the name\'s execution is the later record\'s', () => {
+  test('a restart keeps the predecessor stamped: the name\'s execution is the later record\'s', async () => {
     const file = join(STATE_DIR, 'sessions.json')
     const saved = existsSync(file) ? readFileSync(file, 'utf8') : null
     const base = { topic: 't', lastActive: 1, tmuxName: NAME, listening: false, sessionType: 'thread_owner', engine: 'claude' }
@@ -124,7 +125,7 @@ describe.skipIf(!available)('a name taken by a successor', () => {
         { ...base, sessionId: 'old', threadId: 'thread-old', createdAt: 1, deadAt: 2 },
         { ...base, sessionId: 'new', threadId: 'thread-new', createdAt: 3 },
       ]))
-      const reg = new SessionRegistry()
+      const reg = await loadedRegistry()
       expect(reg.get('old')!.deadAt).toBe(2)
       expect(reg.get('new')!.deadAt).toBeUndefined()
       expect(occupancy(reg.get('old'), undefined, reg.values())).toBe('dead')

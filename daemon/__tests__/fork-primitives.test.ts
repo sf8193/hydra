@@ -22,6 +22,7 @@ import type { InboundMessage } from '../../gateways/gateway.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
 import { ENGINES, ENGINE_PROFILES } from '../../shared/engines/index.js'
 import { LOCAL_HOST } from '../../shared/host-protocol.js'
+import { loadedRegistry } from './loaded-registry.js'
 
 process.stderr.write = (() => true) as any
 
@@ -69,14 +70,14 @@ test('handOff: the successor gets the predecessor (engine, fork ids, cwd, model)
   }
 })
 
-test('predecessor survives persist and a reload', () => {
+test('predecessor survives persist and a reload', async () => {
   const file = join(STATE_DIR, 'sessions.json')
   const saved = existsSync(file) ? readFileSync(file, 'utf8') : null
   const predecessor = { engine: 'codex' as const, fork: { codexThreadId: 'th-1', codexHomeName: 'ember', parentName: 'ember' }, cwd: '/wt/ember', model: 'gpt-5.6-sol' }
   mk('fp-2', 'pulse', { predecessor })
   try {
     registry.persist()
-    expect(new SessionRegistry().get('fp-2')?.predecessor).toEqual(predecessor)
+    expect((await loadedRegistry()).get('fp-2')?.predecessor).toEqual(predecessor)
   } finally {
     registry.delete('fp-2')
     if (saved === null) rmSync(file, { force: true }); else writeFileSync(file, saved)
@@ -1082,14 +1083,14 @@ test('isParentOf: by session id when set; legacy records by name, guarded agains
   expect(isParentOf(p, { originType: 'resurrect', originFrom: 'pa', createdAt: t + 1 })).toBe(false)
 })
 
-test('parentId survives persist and a reload, null included', () => {
+test('parentId survives persist and a reload, null included', async () => {
   const file = join(STATE_DIR, 'sessions.json')
   const saved = existsSync(file) ? readFileSync(file, 'utf8') : null
   mk('fp-pid-1', 'pidone', { parentId: 'someone' })
   mk('fp-pid-2', 'pidtwo', { parentId: null })
   try {
     registry.persist()
-    const reloaded = new SessionRegistry()
+    const reloaded = await loadedRegistry()
     expect(reloaded.get('fp-pid-1')?.parentId).toBe('someone')
     expect(reloaded.get('fp-pid-2')?.parentId).toBeNull()
   } finally {
