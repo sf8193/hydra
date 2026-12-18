@@ -108,3 +108,28 @@ test('set_progress refuses a missing, bad or null progress and keeps the last on
   expect(sent).toEqual([])
   expect(registry.get(SID)!.progress).toBe(KEPT)
 })
+
+// Guards: move_url dropped silently, or kept when it is not a short http(s) URL; the item must survive either way, its move drawn plain.
+test('an item\'s move_url is kept as moveUrl; a bad or long one is dropped with the reason and the item stays', async () => {
+  const items = [
+    { key: 'A', move: 'm', holder: 'you', move_url: 'https://admin.example.com/tasks/9' },
+    { key: 'B', move: 'm', holder: 'you', move_url: 'javascript:alert(1)' },
+    { key: 'C', move: 'm', holder: 'you', move_url: `https://admin.example.com/${'x'.repeat(500)}` },
+    { key: 'D', move: 'm', holder: 'you', move_url: 42 },
+    { key: 'E', move: 'm', holder: 'you' },
+  ]
+  const res = await executeTool('set_progress', { progress: { in_flight: 'i', next: 'n', needs_you: [], overview: { items } } }, SID)
+  expect(res.content[0]!.text).toBe('progress set, nothing posted\noverview dropped 3 move_urls that are not http(s) URLs of at most 500 characters once encoded')
+  const stored = registry.get(SID)!.progress!.overview!.items
+  expect(stored.map(i => i.moveUrl)).toEqual(['https://admin.example.com/tasks/9', undefined, undefined, undefined, undefined])
+  expect(stored.map(i => i.key)).toEqual(['A', 'B', 'C', 'D', 'E'])
+})
+
+// Guards: a stale move_url surviving when the session sends the item again without one (the item is replaced, not merged).
+test('an item sent again without move_url has none', async () => {
+  const send = (extra: object) => executeTool('set_progress', { progress: { in_flight: 'i', next: 'n', needs_you: [], overview: { items: [{ key: 'A', move: 'm', holder: 'you', ...extra }] } } }, SID)
+  await send({ move_url: 'https://admin.example.com/tasks/9' })
+  expect(registry.get(SID)!.progress!.overview!.items[0]!.moveUrl).toBe('https://admin.example.com/tasks/9')
+  await send({})
+  expect(registry.get(SID)!.progress!.overview!.items[0]!.moveUrl).toBeUndefined()
+})

@@ -1,6 +1,6 @@
 import { registry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import type { ReplyProgress } from '../shared/tool-args.js'
-import { ITEM_NAME_MAX, type OverviewHolder, type OverviewItem, type ProgressOverview } from '../shared/home-board.js'
+import { ITEM_NAME_MAX, linkKey, type OverviewHolder, type OverviewItem, type ProgressOverview } from '../shared/home-board.js'
 import { formatDuration } from '../infra/util.js'
 import { firstChars } from '../shared/text.js'
 
@@ -13,6 +13,8 @@ const OVERVIEW_ITEMS = 24
 const OVERVIEW_LINKS = 3
 const MAX_KEY = 40
 const MAX_URL = 500
+/** What a refused link is told it was not: the one wording for url, links and move_url (the cap is on the URL as encoded). */
+const URL_RULE = `http(s) URLs of at most ${MAX_URL} characters once encoded`
 
 // One line each, so the session's words cannot fake hydra's own lines (State:, PR watches:) beneath them.
 const clean = (v: unknown): string | undefined => typeof v === 'string' ? firstChars(v.replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, ' ').trim(), MAX_FIELD).trimEnd() : undefined
@@ -33,8 +35,8 @@ const record = (v: unknown): Record<string, unknown> | undefined => v && typeof 
 /** The overview a reply carries: cut to the bounds and its bad links and times dropped (both said in `note`), or refused whole (`why`). */
 function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { overview: ProgressOverview; note: string } | { why: string } {
   const o = record(raw)
-  if (!o || !Array.isArray(o.items)) return { why: 'overview needs { lead?, items: [{ key, name?, builder?, url?, move, holder, since?, links? }] }' }
-  const dropped = { n: 0 }
+  if (!o || !Array.isArray(o.items)) return { why: 'overview needs { lead?, items: [{ key, name?, builder?, url?, move, move_url?, holder, since?, links? }] }' }
+  const dropped = { n: 0 }, badMoveUrls = { n: 0 }
   let badTimes = 0, cutLinks = 0, badLists = 0
   const items: OverviewItem[] = []
   for (const raw of o.items.slice(0, OVERVIEW_ITEMS)) {
@@ -45,6 +47,9 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { ov
     const holder: OverviewHolder | undefined = h === 'you' || h === 'me' ? h : ext ? { external: firstChars(ext, MAX_KEY).trimEnd() } : undefined
     if (!it || !key || !move || !holder) return { why: 'each overview item needs a key, a move and a holder ("you", "me" or { external: name })' }
     const url = link(it.url, dropped)
+    const asked = link(it.move_url, badMoveUrls)
+    // A move_url that is the item's own url would link the key and the move to one place: the key keeps it.
+    const moveUrl = asked && !(url && linkKey(asked) === linkKey(url)) ? asked : undefined
     const rawLinks = it.links === undefined || it.links === null ? [] : Array.isArray(it.links) ? it.links : (badLists++, [])
     if (rawLinks.length > OVERVIEW_LINKS) cutLinks++
     const links = rawLinks.slice(0, OVERVIEW_LINKS).map(l => link(l, dropped)).filter((l): l is string => !!l)
@@ -57,14 +62,15 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { ov
     const builder = clean(it.builder) ? firstChars(clean(it.builder)!, MAX_KEY).trimEnd() : undefined
     // The same key with the same holder, sent again, is the same item: it keeps the time hydra first saw it.
     const before = prior?.items.find(p => p.key.toLowerCase() === itemKey.toLowerCase() && JSON.stringify(p.holder) === JSON.stringify(holder))
-    items.push({ key: itemKey, seen: before?.seen ?? at, ...(short ? { name: short } : {}), ...(builder ? { builder } : {}), ...(url ? { url } : {}), move, holder, ...(Number.isNaN(since) ? {} : { since }), ...(links.length ? { links } : {}) })
+    items.push({ key: itemKey, seen: before?.seen ?? at, ...(short ? { name: short } : {}), ...(builder ? { builder } : {}), ...(url ? { url } : {}), move, ...(moveUrl ? { moveUrl } : {}), holder, ...(Number.isNaN(since) ? {} : { since }), ...(links.length ? { links } : {}) })
   }
   const lead = clean(o.lead)
   const notes = [
     ...(o.items.length > OVERVIEW_ITEMS ? [`overview cut: ${o.items.length} items, kept ${OVERVIEW_ITEMS}`] : []),
     ...(cutLinks ? [`overview cut: ${cutLinks} items had more than ${OVERVIEW_LINKS} links, kept ${OVERVIEW_LINKS}`] : []),
     ...(badLists ? [`overview dropped the links of ${badLists} items: links must be a list`] : []),
-    ...(dropped.n ? [`overview dropped ${dropped.n} links that are not http(s) URLs`] : []),
+    ...(dropped.n ? [`overview dropped ${dropped.n} links that are not ${URL_RULE}`] : []),
+    ...(badMoveUrls.n ? [`overview dropped ${badMoveUrls.n} move_urls that are not ${URL_RULE}`] : []),
     ...(badTimes ? [`overview dropped ${badTimes} times that are not ISO 8601`] : []),
   ]
   return { overview: { ...(lead ? { lead } : {}), items, at }, note: notes.join('; ') }

@@ -37,7 +37,7 @@ export type HomeBoard = {
 }
 
 /** One thing waiting on the operator: a `needs_you` line or an overview item held by "you", with the session it is in (absent on that session's own board, where every line is its). */
-export type BoardNeed = { session?: { name: string; url: string }; text: string; /** The item's key, when it is one. */ key?: string; url?: string; /** The item's short name and the builder working on it, when it has them. */ name?: string; chip?: BoardChip; /** When it began waiting, ms. */ since: number; /** How long it has waited, when that is long (waitMark). */ wait?: string }
+export type BoardNeed = { session?: { name: string; url: string }; text: string; /** Where the move is done, when the item has it: the text is drawn as a link. */ moveUrl?: string; /** The item's key, when it is one. */ key?: string; url?: string; /** The item's short name and the builder working on it, when it has them. */ name?: string; chip?: BoardChip; /** When it began waiting, ms. */ since: number; /** How long it has waited, when that is long (waitMark). */ wait?: string }
 export type BoardOnYou = { needs: BoardNeed[]; /** Past the lines kept: counted, not listed. */ more: number; /** Waiting longer than OLD_NEED_MS on an all-sessions board: counted, not listed; each is still in its session's row. */ older: number }
 /** How long a need waits before the all-sessions board folds it into "+N older". */
 export const OLD_NEED_MS = 24 * 60 * 60 * 1000
@@ -87,7 +87,7 @@ export function needsOf(r: OnYouRow): Omit<BoardNeed, 'session'>[] {
   const items = itemsOf(r).items.filter(i => i.holder === 'you').map(i => {
     if (i.derived) return { text: i.move, since: i.since ?? i.seen }
     const kid = i.builder ? r.kids?.find(k => k.name.toLowerCase() === i.builder!.toLowerCase()) : undefined
-    return { text: i.move, key: i.key, ...(i.url ? { url: i.url } : {}), ...(i.name ? { name: i.name } : {}), ...(i.builder ? { chip: chipOf(i.builder, kid) } : {}), since: i.since ?? i.seen }
+    return { text: i.move, ...(i.moveUrl ? { moveUrl: i.moveUrl } : {}), key: i.key, ...(i.url ? { url: i.url } : {}), ...(i.name ? { name: i.name } : {}), ...(i.builder ? { chip: chipOf(i.builder, kid) } : {}), since: i.since ?? i.seen }
   })
   return [...items, ...(r.silentSince !== undefined && !items.length ? [{ text: 'needs you', since: r.silentSince }] : [])]
 }
@@ -161,7 +161,7 @@ export const ITEM_NAME_MAX = 28
 /** Who an item waits on: the operator, the session itself, or someone else by name. */
 export type OverviewHolder = 'you' | 'me' | { external: string }
 /** One thing the session is carrying: `key` names it (a case, a ticket), `url` is where it lives, `move` the next step in plain words, `since` (epoch ms) when it began waiting, `links` the threads and pages around it. */
-export type OverviewItem = { key: string; url?: string; /** A short name for it (2–4 words, at most ITEM_NAME_MAX characters), drawn after the key. */ name?: string; /** The session working on it, by name: drawn as a chip linking to its thread. */ builder?: string; move: string; holder: OverviewHolder; since?: number; /** When hydra first saw this key with this holder, ms: an item with no `since` is as old as this, however often the session sends it again. */ seen: number; links?: string[]; /** Written by hydra from the session's own fields (itemsOf), not sent: its key names the session and is not drawn, since the row or run already does. */ derived?: true }
+export type OverviewItem = { key: string; url?: string; /** Where the move is done: the board draws the move text as a link to it (the key keeps linking to `url`). */ moveUrl?: string; /** A short name for it (2–4 words, at most ITEM_NAME_MAX characters), drawn after the key. */ name?: string; /** The session working on it, by name: drawn as a chip linking to its thread. */ builder?: string; move: string; holder: OverviewHolder; since?: number; /** When hydra first saw this key with this holder, ms: an item with no `since` is as old as this, however often the session sends it again. */ seen: number; links?: string[]; /** Written by hydra from the session's own fields (itemsOf), not sent: its key names the session and is not drawn, since the row or run already does. */ derived?: true }
 /**
  * What a session says about the work it carries: an optional lead line and its items, nothing else. The groups, their order and the
  * counts are not the session's to say; hydra derives them (overviewGroups). Parsed by app/progress.ts, stored on the session's progress.
@@ -177,7 +177,7 @@ export const chipOf = (name: string, kid?: BoardKid): BoardChip => kid ? { name:
 /** A link an item draws: `mark` is the CI state hydra knows of the PR it is (ciMark). */
 export type BoardItemLink = { url: string; label: string; mark?: string }
 /** An item as the board draws it: its `wait` is its waitMark, when long; its links carry their CI mark, with the builder's thread left to its chip. */
-export type BoardItem = Omit<OverviewItem, 'links' | 'builder'> & { wait?: string; links?: BoardItemLink[]; chip?: BoardChip }
+export type BoardItem = Omit<OverviewItem, 'links' | 'builder'> & { wait?: string; /** The CI mark of the PR `moveUrl` is, when the session watches it (a link equal to `moveUrl` is not drawn, so the mark moves here). */ moveMark?: string; links?: BoardItemLink[]; chip?: BoardChip }
 export type OverviewGroup = { kind: 'you' | 'me' | 'others'; title: string; items: BoardItem[]; /** Shown when there are no items. */ empty?: string; /** Items held back because the board's top On you already lists them: counted, not drawn again. */ above?: number }
 
 /** A group as the session sent it, before the board draws its items. */
@@ -257,8 +257,9 @@ export function boardOverview(o: { lead?: string; items: OverviewItem[] }, state
       if (lines.length) chip.lines = lines
     }
     const w = waitMark(i.since ?? i.seen, now)
-    const shownLinks = (links ?? []).filter(l => !(i.url && linkKey(l) === linkKey(i.url)) && !(live && linkKey(l) === linkKey(live.url))).map((url): BoardItemLink => ({ url, label: linkLabel(url), ...(ciMark(ci.get(linkKey(url)) ?? '') ? { mark: ciMark(ci.get(linkKey(url))!) } : {}) }))
-    return { ...rest, ...(w ? { wait: w } : {}), ...(shownLinks.length ? { links: shownLinks } : {}), ...(chip ? { chip } : {}) }
+    const shownLinks = (links ?? []).filter(l => !(i.url && linkKey(l) === linkKey(i.url)) && !(i.moveUrl && linkKey(l) === linkKey(i.moveUrl)) && !(live && linkKey(l) === linkKey(live.url))).map((url): BoardItemLink => ({ url, label: linkLabel(url), ...(ciMark(ci.get(linkKey(url)) ?? '') ? { mark: ciMark(ci.get(linkKey(url))!) } : {}) }))
+    const moveMark = i.moveUrl ? ciMark(ci.get(linkKey(i.moveUrl)) ?? '') : ''
+    return { ...rest, ...(moveMark ? { moveMark } : {}), ...(w ? { wait: w } : {}), ...(shownLinks.length ? { links: shownLinks } : {}), ...(chip ? { chip } : {}) }
   }
   // The top On you lists an item held by you: its row says how many, and keeps only the ones the top could not list.
   const [you, ...others] = plain
@@ -309,7 +310,7 @@ const LIMITS = [Infinity, 120, 80, 50, 30, 15] as const
 /** How far a session's own line is cut before an item is (the last is its floor, kept while items are cut). */
 const SELF_LIMITS = [Infinity, 120, 80, 50] as const
 
-/** `ov` with the pinned items' words and the other builders' lines cut at a word to `limit` characters, and, with `bare`, the pinned items' links dropped. */
+/** `ov` with the pinned items' words and the other builders' lines cut at a word to `limit` characters, and, with `bare`, the pinned items' links dropped (the move's own link with them). */
 function shortened(ov: BoardOverview, limit: number, bare = false): BoardOverview {
   if (limit === Infinity && !bare) return ov
   const cut = (c: BoardChip): BoardChip => c.lines ? { ...c, lines: c.lines.map(t => cutAtWord(t, limit)) } : c
@@ -317,7 +318,7 @@ function shortened(ov: BoardOverview, limit: number, bare = false): BoardOvervie
     ...ov,
     groups: ov.groups.map(g => ({ ...g, items: g.items.map(i => {
       if (!pinned(i)) return i
-      const { links: _links, ...rest } = i
+      const { links: _links, moveUrl: _moveUrl, moveMark: _moveMark, ...rest } = i
       return { ...(bare ? rest : i), move: cutAtWord(i.move, limit), ...(i.chip ? { chip: cut(i.chip) } : {}) }
     }) })),
     ...(ov.others ? { others: ov.others.map(cut) } : {}),
@@ -357,11 +358,12 @@ export function fitOverview(ov: BoardOverview, fits: (o: BoardOverview, hidden: 
   const asks = ov.groups.filter(g => g.kind === 'you' && g.items.length)
   const kept = asks.reduce((n, g) => n + g.items.length, 0)
   let last: BoardOverview = ov
-  for (const limit of [...LIMITS, 0]) {
+  // At each cut the asks' move links go before the lines are cut further: the words are what a folded session says, the link only where it is done.
+  search: for (const limit of [...LIMITS, 0]) for (const bare of [false, true]) {
     const chips = allChips(ov).map(c => limit === 0 ? { ...c, lines: undefined } : c.lines ? { ...c, lines: c.lines.map(t => cutAtWord(t, limit)) } : c)
-    const groups = asks.map(g => ({ ...g, items: g.items.map(({ links: _links, chip: _chip, ...i }) => ({ ...i, move: cutAtWord(i.move, Math.max(limit, LIMITS[LIMITS.length - 1])) })) }))
+    const groups = asks.map(g => ({ ...g, items: g.items.map(({ links: _links, chip: _chip, moveUrl, moveMark, ...i }) => ({ ...i, ...(bare ? {} : { ...(moveUrl ? { moveUrl } : {}), ...(moveMark ? { moveMark } : {}) }), move: cutAtWord(i.move, Math.max(limit, LIMITS[LIMITS.length - 1])) })) }))
     last = { ...ov, groups, others: chips.map(c => c.lines ? c : (({ lines: _l, ...rest }) => rest)(c)) }
-    if (fits(last, total - kept, selfLimit)) break
+    if (fits(last, total - kept, selfLimit)) break search
   }
   return { overview: last, hidden: total - kept, selfLimit }
 }
@@ -371,7 +373,7 @@ export const holdsLinks = (groups: readonly OverviewGroup[]): boolean => groups.
 
 /** The watched PRs a row's CI line still lists once `groups` draw their items: one an item draws as a link is on that item, with its mark. */
 export const looseCi = (ci: BoardProgress['ci'], groups: readonly OverviewGroup[]): BoardProgress['ci'] => {
-  const held = new Set(groups.flatMap(g => g.items.flatMap(i => (i.links ?? []).map(l => linkKey(l.url)))))
+  const held = new Set(groups.flatMap(g => g.items.flatMap(i => [...(i.links ?? []).map(l => l.url), ...(i.moveMark && i.moveUrl ? [i.moveUrl] : [])].map(linkKey))))
   return ci.filter(c => !held.has(linkKey(c.url)))
 }
 
