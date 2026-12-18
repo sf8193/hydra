@@ -39,6 +39,8 @@ Object.assign(gateway, {
  getThreadStarterInfo: async () => null, updateSessionVisual: async () => {}, renameThread: async () => {},
 })
 const { registry, threadRegistry } = await import(repo + '/sessions/registry.ts')
+await registry.load()
+await threadRegistry.boot(registry)
 const { doSpawnSession, killSession } = await import(repo + '/app/session-lifecycle.ts')
 const { bindCodexRuntime, reconnectCodexAfterDisconnect } = await import(repo + '/app/codex-runtime.ts')
 bindCodexRuntime()
