@@ -118,7 +118,7 @@ test('two clicks record one answer and refuse the second, after a cut-short line
   expect(JSON.parse(lines[0])).toMatchObject({ how: 'tap', choice: 'b', by: '100', evidence: { clickerId: '100', text: 'outcomes first' } })
   // A closed card shows its outcome, not its expiry, which no longer applies.
   // A miss keeps a why row on the card.
-  expect(seen).toEqual(['respond:🧭 **Start where?**\n✅ You picked outcomes first (my pick was decisions first)\nWhy, if it helps? [decision:0123456789:why:once decision:0123456789:why:never decision:0123456789:why:other]', 'respond:This decision is already answered. To change it, say so in the thread.'])
+  expect(seen).toEqual(['respond:🧭 **Start where?**\n✅ You picked outcomes first (my pick was decisions first)\nWhy, if it helps? [decision:0123456789:why:once decision:0123456789:why:other]', 'respond:This decision is already answered. To change it, say so in the thread.'])
 })
 
 // Regression: formatting grew a card into two messages, and the first, with no buttons, was recorded as the card.
@@ -675,36 +675,75 @@ test('a withdrawal returns what it withdrew and names it in the thread; with not
 })
 
 test('a missed tap keeps a why row; the operator says why once, the session is told the lesson, and a one-off leaves the misses a review reads', async () => {
+  // A confirm-first: a prepared act, so "Never this kind" (ask first) is a lesson it can take.
+  const confirm: Asked = { ...asked, kind: 'confirm' }
   const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
-  writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify(asked))
+  writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify(confirm))
   registry.setThread('t1', 's1')
   operatorConfig()
   const told: string[] = [], seen: string[] = []
   const spy = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => { told.push(text); return { ok: true } as any })
   const click = (customId: string, edited = true) => ({ userId: '100', customId, messageContent: 'card', edited: async () => edited,
-    respond: async (t: string, b?: unknown[]) => { seen.push(`respond:${t.split('\n').at(-1)}${b ? ` [${b.length}]` : ''}`) }, clearButtons: async (t: string) => { seen.push(`clear:${t.split('\n').slice(-2).join(' / ')}`) } }) as unknown as ButtonClick
+    respond: async (t: string, b?: { id: string }[]) => { seen.push(`respond:${t.split('\n').at(-1)}${b ? ` [${b.map(x => x.id.split(':').at(-1)).join(' ')}]` : ''}`) }, clearButtons: async (t: string) => { seen.push(`clear:${t.split('\n').slice(-2).join(' / ')}`) } }) as unknown as ButtonClick
   // A held guess has no why row, and no why to give.
-  expect(decideWhyClick('decision:0123456789:why:never', '100', ['100'], [asked, { ...closed, choice: 'a' }])).toMatchObject({ kind: 'refuse', text: expect.stringContaining('no longer has a miss') })
-  expect(decideWhyClick('decision:0123456789:why:never', '100', ['100'], [asked])).toMatchObject({ kind: 'refuse' })
-  expect(decideWhyClick('decision:0123456789:why:never', '200', ['100'], [asked, closed])).toMatchObject({ kind: 'refuse', text: expect.stringContaining('operator') })
-  expect(decideWhyClick('decision:9999999999:why:never', '100', ['100'], [asked, closed])).toMatchObject({ kind: 'refuse', text: expect.stringContaining('no record') })
-  expect(decideWhyClick('decision:0123456789:why:sometimes', '100', ['100'], [asked, closed])).toEqual({ kind: 'not-ours' })
-  expect(decideDecisionClick('decision:0123456789:why:never', '100', ['100'], [asked, closed], false, live, NOW)).toEqual({ kind: 'not-ours' })
+  expect(decideWhyClick('decision:0123456789:why:never', '100', ['100'], [confirm, { ...closed, choice: 'a' }])).toMatchObject({ kind: 'refuse', text: expect.stringContaining('no longer has a miss') })
+  expect(decideWhyClick('decision:0123456789:why:never', '100', ['100'], [confirm])).toMatchObject({ kind: 'refuse' })
+  expect(decideWhyClick('decision:0123456789:why:never', '200', ['100'], [confirm, closed])).toMatchObject({ kind: 'refuse', text: expect.stringContaining('operator') })
+  expect(decideWhyClick('decision:9999999999:why:never', '100', ['100'], [confirm, closed])).toMatchObject({ kind: 'refuse', text: expect.stringContaining('no record') })
+  expect(decideWhyClick('decision:0123456789:why:sometimes', '100', ['100'], [confirm, closed])).toEqual({ kind: 'not-ours' })
+  expect(decideDecisionClick('decision:0123456789:why:never', '100', ['100'], [confirm, closed], false, live, NOW)).toEqual({ kind: 'not-ours' })
+  // A typed answer that misses offers no row: its words are in the thread.
+  expect(decideWhyClick('decision:0123456789:why:other', '100', ['100'], [confirm, { ...closed, how: 'typed' }])).toMatchObject({ kind: 'refuse' })
   await decisionClick(click('decision:0123456789:b', false), dir, NOW)
   // The why row is on a card hydra redrew, so an edited card still takes it.
   await decisionClick(click('decision:0123456789:why:never'), dir, NOW)
   await decisionClick(click('decision:0123456789:why:once'), dir, NOW)
   spy.mockRestore()
-  expect(seen).toEqual(['respond:Why, if it helps? [3]', 'clear:✅ You picked outcomes first (my pick was decisions first) / Why: Never this kind', 'respond:You already said why on this one. Nothing was recorded.'])
-  expect(told.at(-1)).toBe('The operator said why your guess on decision 0123456789 missed: never this kind without asking: ask first on decisions like this one; a review of misses drafts the ask-only rule line')
+  expect(seen).toEqual(['respond:Why, if it helps? [once never other]', 'clear:✅ You picked outcomes first (my pick was decisions first) / Why: Never this kind', 'respond:You already said why on this one. Nothing was recorded.'])
+  expect(told.at(-1)).toBe('The operator said why your guess on decision 0123456789 missed: never do this kind without asking: next time ask first, with nothing done or prepared; a review of misses drafts the ask-only rule line')
   expect(logOf(dir).filter(e => e.event === 'why')).toEqual([{ event: 'why', id: '0123456789', why: 'never', by: '100', at: new Date(NOW).toISOString() }])
   expect(unreviewedMisses(dir).map(m => [m.decision.id, m.why])).toEqual([['0123456789', 'never']])
-  expect(decisionMeasures(readLog(dir), NOW).why).toEqual({ once: 0, never: 1, other: 0 })
-  // "Not this time": no lesson, so the miss leaves the list a review reads, and still counts as a miss.
+  expect(decisionMeasures(readLog(dir), NOW)).toMatchObject({ why: { once: 0, never: 1, other: 0 }, whyAsked: 1 })
+  // "Not this time": no lesson, so the miss leaves the list a review reads, still counts as a miss, and the session is not woken for it.
   const once = mkdtempSync(join(tmpdir(), 'decisions-'))
-  writeFileSync(join(once, DECISIONS_LOG), [asked, closed, { event: 'why', id: asked.id, why: 'once', by: '100', at: closed.at }].map(e => '\n' + JSON.stringify(e)).join(''))
+  writeFileSync(join(once, DECISIONS_LOG), [asked, closed].map(e => '\n' + JSON.stringify(e)).join(''))
+  const quiet: string[] = []
+  const spy2 = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => { quiet.push(text); return { ok: true } as any })
+  await decisionClick(click('decision:0123456789:why:once'), once, NOW)
+  spy2.mockRestore()
+  expect(quiet).toEqual([])
   expect(unreviewedMisses(once)).toEqual([])
-  expect(decisionMeasures(readLog(once), NOW)).toMatchObject({ why: { once: 1, never: 0, other: 0 }, held: { ask: { held: 0, of: 1 } } })
+  // A typed miss offers no row, so it is not in the count of cards that asked.
+  appendFileSync(join(once, DECISIONS_LOG), '\n' + JSON.stringify({ ...asked, id: 'bbbbbbbbbb' }) + '\n' + JSON.stringify({ ...closed, id: 'bbbbbbbbbb', how: 'typed', evidence: { operatorMessageId: 'm', text: 'b', at: closed.at } }))
+  expect(decisionMeasures(readLog(once), NOW)).toMatchObject({ why: { once: 1, never: 0, other: 0 }, whyAsked: 1, held: { ask: { held: 0, of: 2 } } })
   const { measuresFooter } = await import('../../app/commands/decisions.js')
-  expect(measuresFooter(readLog(once), NOW)).toContain('All time, you said why on 1 of 1 misses: Not this time 1.')
+  expect(measuresFooter(readLog(once), NOW)).toContain('All time, you said why on 1 of 1 missed card that asked: Not this time 1.')
+})
+
+test('an ask, which already asked, offers no "Never this kind"; a void or a later answer takes the row back, and a why said before a change no longer counts', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify(asked))
+  registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  registry.setThread('t1', 's1')
+  operatorConfig()
+  const seen: string[] = []
+  const click = (customId: string, edited = true) => ({ userId: '100', customId, messageContent: 'card', edited: async () => edited,
+    respond: async (t: string, b?: { id: string }[]) => { seen.push(`${t.split('\n').at(-1)}${b ? ` [${b.map(x => x.id.split(':').at(-1)).join(' ')}]` : ''}`) }, clearButtons: async (t: string) => { seen.push(t.split('\n').at(-1)!) } }) as unknown as ButtonClick
+  const spy = spyOn(targets, 'toThread').mockImplementation(async () => ({ ok: true }) as any)
+  await decisionClick(click('decision:0123456789:b', false), dir, NOW)
+  expect(seen.at(-1)).toBe('Why, if it helps? [once other]')
+  expect(decideWhyClick('decision:0123456789:why:never', '100', ['100'], readLog(dir))).toMatchObject({ kind: 'refuse' })
+  // Said why, then the operator typed another option that also misses: the why was of the old choice, so it no longer counts.
+  await decisionClick(click('decision:0123456789:why:other'), dir, NOW)
+  appendFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify({ event: 'closed', id: asked.id, how: 'typed', choice: 'none', by: '100', evidence: { operatorMessageId: 'm2', text: 'neither', at: new Date(NOW + 60_000).toISOString() }, at: new Date(NOW + 60_000).toISOString() }))
+  expect(unreviewedMisses(dir).map(m => m.why)).toEqual([undefined])
+  // The session voids it: a why tap on the old row, through the real route, is refused.
+  const voided = mkdtempSync(join(tmpdir(), 'decisions-'))
+  writeFileSync(join(voided, DECISIONS_LOG), '\n' + JSON.stringify(asked))
+  await decisionClick(click('decision:0123456789:b', false), voided, NOW)
+  voidDecision('s1', { id: asked.id, why: 'moved on' }, voided)
+  await decisionClick(click('decision:0123456789:why:other'), voided, NOW)
+  spy.mockRestore()
+  expect(seen.at(-1)).toBe('This decision no longer has a miss to explain. Nothing was recorded.')
+  expect(logOf(voided).filter(e => e.event === 'why')).toEqual([])
 })

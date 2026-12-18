@@ -42,7 +42,8 @@ export function measuresFooter(log: Entry[], now: number): string[] {
   // Most-cited first; a tie keeps the order the rules were first cited in.
   const rules = [...m.byRule].sort(([, a], [, b]) => b.of - a.of).map(([rule, n]) => `${quoteRule(rule)} ${n.held} of ${n.of}`)
   const more = rules.length - RULES_SHOWN
-  // Each why by the label of the button the operator tapped, of the misses there were to explain.
+  // Each why by the label of the button the operator tapped, of the misses whose card offered the row: a miss with no row is no
+  // why left unsaid.
   const whys = WHYS.filter(w => m.why[w]).map(w => `${WHY_LABELS[w]} ${m.why[w]}`)
   const said = WHYS.reduce((n, w) => n + m.why[w], 0)
   return [
@@ -52,7 +53,7 @@ export function measuresFooter(log: Entry[], now: number): string[] {
     ...(m.overridden.of ? [`All time, you overrode ${m.overridden.held} of ${count(m.overridden.of, 'acted')} (${pct(m.overridden)}).`] : []),
     ...(m.outside ? [`All time, ${m.outside} ${m.outside === 1 ? 'act was outside your rules, so it' : 'acts were outside your rules, so they'} should have been asked first.`] : []),
     ...(rules.length ? [`All time, guesses held by rule: ${rules.slice(0, RULES_SHOWN).join('; ')}${more > 0 ? `; and ${more} more ${more === 1 ? 'rule' : 'rules'}` : ''}.`] : []),
-    ...(whys.length ? [`All time, you said why on ${said} of ${all.of - all.held} misses: ${whys.join(', ')}.`] : []),
+    ...(whys.length ? [`All time, you said why on ${said} of ${m.whyAsked} missed ${m.whyAsked === 1 ? 'card' : 'cards'} that asked: ${whys.join(', ')}.`] : []),
     ...(m.expired || m.voided ? [`All time, expired unanswered: ${m.expired}; voided by their session: ${m.voided}.`] : []),
   ]
 }

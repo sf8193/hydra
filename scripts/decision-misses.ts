@@ -8,7 +8,7 @@ import { LETTERS, appendLog, unreviewedMisses, type Answer, type WhyKind } from 
 
 /** What the operator's why on a miss asks of the review ("Not this time" misses are not listed). */
 const WHY_ASKS: Record<Exclude<WhyKind, 'once'>, string> = {
-  never: 'the operator said never this kind without asking: draft the ask-only rule line',
+  never: 'the operator said never do this kind without asking: draft the ask-only rule line for the rule it cites',
   other: 'the operator gave another reason: read it in the thread before drafting anything',
 }
 
