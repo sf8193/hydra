@@ -15,6 +15,7 @@ const CHAN = '300000000000000002'
 const OP = '100000000000000001'
 const HOME = '300000000000000009'
 const ROOT = '1700000000.000100' // a thread root the bot posted: on Slack every reply in the thread points at it
+const OLD = '1700000000.000200' // another message the bot posted
 let onMessage: (msg: any) => Promise<void>
 const spies: Array<{ mockRestore(): void }> = []
 const delivered: Array<{ to: string; chat_id: string; bot_tagged?: string }> = []
@@ -24,7 +25,7 @@ let mentionLookupFails = false
 beforeAll(async () => {
   spies.push(spyOn(gateway, 'onMessage').mockImplementation(((cb: any) => { onMessage = cb }) as any))
   spies.push(spyOn(gateway, 'send').mockImplementation((async () => ({ id: 'x' })) as any))
-  spies.push(spyOn(gateway, 'isMentioned').mockImplementation((async (m: any) => { if (mentionLookupFails) throw new Error('429'); return tagged || m.referenceMessageId === ROOT }) as any))
+  spies.push(spyOn(gateway, 'isMentioned').mockImplementation((async (m: any) => { if (mentionLookupFails) throw new Error('429'); return tagged || [ROOT, OLD].includes(m.referenceMessageId) }) as any))
   spies.push(spyOn(gateway, 'typing').mockImplementation((async () => {}) as any))
   spies.push(spyOn(gateway, 'react').mockImplementation((async () => {}) as any))
   spies.push(spyOn(gateway, 'fetchChannel').mockImplementation((async (id: string) => ({ id, isThread: false, isDM: false, parentId: null })) as any))
@@ -84,16 +85,18 @@ test("in its own thread, others' messages say whether the bot was tagged; the op
   const OTHER = '100000000000000002'
   const info = registry.get('acorn-id')!
   info.listening = true // untagged messages reach it, as in a thread where people talk
-  const inThread = async (authorId: string, content = 'hello'): Promise<void> => {
-    await onMessage({ id: `${Date.now()}`, channelId: CHAN, authorId, authorUsername: 'u', content, isBot: false, isDM: false, isThread: true, parentChannelId: CHAN, effectiveThreadId: HOME, hasExistingThread: true, existingThreadId: HOME, referenceMessageId: ROOT, attachments: [], createdAt: new Date() })
+  const anchor = spyOn(gateway, 'getThreadAnchor').mockImplementation((() => ({ channelId: CHAN, messageId: ROOT })) as any)
+  const inThread = async (authorId: string, content = 'hello', referenceMessageId = ROOT): Promise<void> => {
+    await onMessage({ id: `${Date.now()}`, channelId: CHAN, authorId, authorUsername: 'u', content, isBot: false, isDM: false, isThread: true, parentChannelId: CHAN, effectiveThreadId: HOME, hasExistingThread: true, existingThreadId: HOME, referenceMessageId, attachments: [], createdAt: new Date() })
     for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r))
   }
   try {
     delivered.length = 0
-    tagged = false; await inThread(OTHER)
+    tagged = false; await inThread(OTHER) // points only at the thread's first message
     tagged = true; await inThread(OTHER)
-    tagged = false; await inThread(OTHER, 'acorn, status?') // the session's name first addresses it as a tag does
+    tagged = false; await inThread(OTHER, 'Acorn, status?') // the session's name first addresses it as a tag does
+    tagged = false; await inThread(OTHER, 'that one?', OLD) // a reply to another bot message
     tagged = false; await inThread(OP)
-    expect(delivered.map(d => [d.chat_id, d.bot_tagged])).toEqual([[HOME, 'no'], [HOME, 'yes'], [HOME, 'yes'], [HOME, undefined]])
-  } finally { info.listening = false; tagged = false }
+    expect(delivered.map(d => [d.chat_id, d.bot_tagged])).toEqual([[HOME, 'no'], [HOME, 'yes'], [HOME, 'yes'], [HOME, 'yes'], [HOME, undefined]])
+  } finally { anchor.mockRestore(); info.listening = false; tagged = false }
 })

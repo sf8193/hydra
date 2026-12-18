@@ -99,7 +99,7 @@ describe('buildSessionInstructions (#908)', () => {
   // operator's untagged messages count goes silent on them.
   test('a session with reply is told a message with bot_tagged="no" may go unanswered', () => {
     const text = buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'slack' })
-    expect(text).toContain('a message with bot_tagged="no" needs no answer')
+    expect(text).toContain('Where other people talk too, a message with bot_tagged="no" needs no answer: answer it only when you are the right one to.')
   })
 
   test('react is mentioned on Discord (postsReactions=true) and omitted on Slack (postsReactions=false)', () => {

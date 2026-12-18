@@ -50,7 +50,7 @@ export const opensWithName = (info: SessionInfo, msg: InboundMessage): boolean =
  * Whether the bot was tagged (`BOT_TAGGED`); the reply guard expects no answer to an untagged message. Set for a message to a session:
  * - in a chat it is bound to (bind_session);
  * - in its own thread, from anyone but the operator, whose messages always need an answer. There a tag is an @-tag, a mention pattern,
- *   the session's name first, or a reply to one of the bot's messages as the gateway reads it (`isReplyToUs`).
+ *   the session's name first, or a reply to one of the bot's messages.
  * Empty otherwise. A lookup that fails counts as a tag: a missed question costs more than a needless answer.
  */
 export async function heardMeta(msg: InboundMessage, chatId: string, targetSessionId: string | undefined): Promise<Record<string, string>> {
@@ -58,7 +58,8 @@ export async function heardMeta(msg: InboundMessage, chatId: string, targetSessi
   if (!info?.threadId) return {}
   const own = info.threadId === chatId
   if (own && fromOperator(msg)) return {}
-  const tagged = own && (opensWithName(info, msg) || gateway.isReplyToUs(msg)) ? Promise.resolve(true)
-    : mentionsUs(own ? { ...msg, referenceMessageId: null } : msg)
+  // A pointer at the thread's own first message is no reply to anyone: every Slack thread reply carries one, and the bot often posted it.
+  const pointsAtRoot = own && msg.referenceMessageId != null && msg.referenceMessageId === gateway.getThreadAnchor(info.threadId)?.messageId
+  const tagged = own && opensWithName(info, msg) ? Promise.resolve(true) : mentionsUs(pointsAtRoot ? { ...msg, referenceMessageId: null } : msg)
   return { [BOT_TAGGED.key]: await tagged.then(t => t ? BOT_TAGGED.yes : BOT_TAGGED.no, () => BOT_TAGGED.yes) }
 }
