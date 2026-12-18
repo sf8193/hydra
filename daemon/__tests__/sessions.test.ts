@@ -357,6 +357,17 @@ describe('RecordStore', () => {
     } finally { _setTmuxForTesting(); rmSync(dir, { recursive: true, force: true }) }
   })
 
+  test('a save the gate refuses still refreshes what reads the records', async () => {
+    const { store, writes } = memoryStore({})
+    store.load = async () => { throw new Error('sessions.json: EACCES') }
+    const reg = new SessionRegistry(store)
+    let refreshed = 0
+    reg.onPersist = () => { refreshed++ }
+    await capturingStderr(async () => { await reg.load(); reg.persist() })
+    expect(writes).toEqual({})
+    expect(refreshed).toBe(1)
+  })
+
   test('a load that throws partway through saves nothing, not the half it restored', async () => {
     unansweredTmux()
     try {
