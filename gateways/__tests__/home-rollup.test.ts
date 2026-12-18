@@ -147,6 +147,22 @@ describe('the sessions under an overview-sending one are rolled into its items',
     })
   })
 
+  test('a parent cycle (each names the other as parent) does not stop the board', () => {
+    const rows = [row('a', '🐙', { parentId: 'b', progress: { inFlight: 'x', next: '', needsYou: [], at: NOW } }), row('b', '🦊', { parentId: 'a', progress: { inFlight: 'y', next: '', needsYou: [], at: NOW } })]
+    expect(() => board(rows, false)).not.toThrow()
+    expect(() => slack(rows, false)).not.toThrow()
+    expect(board(rows, false).sessions.length).toBeGreaterThan(0)
+  })
+
+  test('a row that draws its asks as plain items has its CI line unlabelled (Discord, all sessions)', () => {
+    const asks = Array.from({ length: 14 }, (_, i) => `ask ${i}`)
+    const busy = row('solo', '🐙', { status: 'needs_you', progress: { inFlight: 'sorting', next: '', needsYou: asks, at: NOW } as never, openLines: true, watches: [{ prUrl: pr(5), prNumber: 5, lastCheckStatus: 'success' }] as never })
+    const t = discord([busy], false)
+    expect(t).toContain('- ask 13')   // drawn in the row itself
+    expect(t).toContain(`✓ [#5](${pr(5)})`)
+    expect(t).not.toContain('Other PRs')
+  })
+
   test('the CI line of a row whose items hold no PR is not labelled "Other PRs"; one beside an item that holds a PR is', () => {
     const plain = row('solo', '🐙', { progress: { inFlight: 'sorting', next: '', needsYou: [], at: NOW } as never, watches: [{ prUrl: pr(5), prNumber: 5, lastCheckStatus: 'success' }] as never })
     expect(discord([plain], false)).not.toContain('Other PRs')

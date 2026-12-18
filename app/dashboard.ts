@@ -227,6 +227,8 @@ function foldRows(rows: SessionRow[], own?: string): Map<string, SessionRow[]> {
   const byId = new Map(rows.map(r => [r.sessionId, r]))
   const folded = new Map<string, SessionRow[]>()
   // The row a session is drawn in: the nearest ancestor that keeps a row. A session folded into one that is itself folded goes on to that one's row, so no session is left in a row that is not drawn.
+  // Sessions that name each other as parent (a cycle) have no ancestor to fold into: the first of them in row order keeps its row.
+  for (const id of into.keys()) for (let p = into.get(id), n = 0; p && n <= rows.length; p = into.get(p), n++) if (p === id) { into.delete(id); break }
   const home = (id: string): string | undefined => {
     const up = into.get(id)
     if (!up) return undefined
