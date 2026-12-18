@@ -7,7 +7,7 @@ import { actAndReport, answerDecision, askDecision, bindDecisionWithdrawals, car
 import * as targets from '../../app/targets.js'
 import { emit } from '../../infra/event-bus.js'
 import { parseToolCall } from '../../shared/tool-args.js'
-import { DECISIONS_LOG, closedLine, decisionMeasures, guessHeld, openDecisions, readLog, unreviewedMisses, type Asked, type Closed } from '../../infra/decision-log.js'
+import { DECISIONS_LOG, closedLine, decisionMeasures, guessHeld, openDecisions, readLog, unreviewedMisses, whyRow, type Asked, type Closed, type Entry } from '../../infra/decision-log.js'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { safeSend } from '../../infra/util.js'
 import { utcClock } from '../../shared/gateways/index.js'
@@ -706,7 +706,7 @@ test('a missed tap keeps a why row; the operator says why once, the session is t
   expect(decisionMeasures(readLog(dir), NOW)).toMatchObject({ why: { once: 0, never: 1, other: 0 }, whyAsked: 1 })
   // "Not this time": no lesson, so the miss leaves the list a review reads, still counts as a miss, and the session is not woken for it.
   const once = mkdtempSync(join(tmpdir(), 'decisions-'))
-  writeFileSync(join(once, DECISIONS_LOG), [asked, closed].map(e => '\n' + JSON.stringify(e)).join(''))
+  writeFileSync(join(once, DECISIONS_LOG), [asked, { ...closed, offered: ['once', 'other'] }].map(e => '\n' + JSON.stringify(e)).join(''))
   const quiet: string[] = []
   const spy2 = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => { quiet.push(text); return { ok: true } as any })
   await decisionClick(click('decision:0123456789:why:once'), once, NOW)
@@ -718,6 +718,20 @@ test('a missed tap keeps a why row; the operator says why once, the session is t
   expect(decisionMeasures(readLog(once), NOW)).toMatchObject({ why: { once: 1, never: 0, other: 0 }, whyAsked: 1, held: { ask: { held: 0, of: 2 } } })
   const { measuresFooter } = await import('../../app/commands/decisions.js')
   expect(measuresFooter(readLog(once), NOW)).toContain('All time, you said why on 1 of 1 missed card that asked: Not this time 1.')
+})
+
+// Guards (review of #1206): a miss closed before the row existed counted as a card that asked, so the footer read "1 of 42"; and a why
+// value from a newer build gave NaN in the measures.
+test('only a close whose line records the row offered counts as asking why, and a why this build does not know counts nowhere', () => {
+  const old = { ...asked, id: 'cccccccccc' }
+  const log = [asked, { ...closed, offered: ['once', 'other'] }, old, { ...closed, id: old.id },
+    { event: 'why', id: asked.id, why: 'someday', by: '100', at: closed.at }] as unknown as Entry[]
+  expect(whyRow(closedLine(log, old.id))).toEqual([])
+  expect(whyRow({ ...closed, offered: ['once', 'someday'] } as unknown as Closed)).toEqual(['once'])
+  expect(decisionMeasures(log, NOW)).toMatchObject({ why: { once: 0, never: 0, other: 0 }, whyAsked: 1 })
+  expect(Object.values(decisionMeasures(log, NOW).why).every(Number.isFinite)).toBe(true)
+  expect(decideWhyClick(`decision:${old.id}:why:other`, '100', ['100'], log)).toMatchObject({ kind: 'refuse', text: expect.stringContaining('no longer has a miss') })
+  expect(decideWhyClick('decision:0123456789:why:someday', '100', ['100'], log)).toEqual({ kind: 'not-ours' })
 })
 
 test('an ask, which already asked, offers no "Never this kind"; a void or a later answer takes the row back, and a why said before a change no longer counts', async () => {

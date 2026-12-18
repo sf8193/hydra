@@ -15,7 +15,7 @@ import { registry, type SessionInfo } from '../sessions/registry.js'
 import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
 import { toThread } from './targets.js'
 import { on } from '../infra/event-bus.js'
-import { KINDS, LETTERS, NONE, appendLog as append, closedLine, decisionOf, expiredBy, isAnswer, openDecisions, readLog, whyOf, whyRow, type Acted, type Answer, type Asked, type Closed, type Decision, type Entry, type Kind, type Letter, type Override, type WhyKind } from '../infra/decision-log.js'
+import { KINDS, LETTERS, NONE, appendLog as append, closedLine, decisionOf, expiredBy, isAnswer, openDecisions, readLog, whyOf, whyOffer, whyRow, WHYS, type Acted, type Answer, type Asked, type Closed, type Decision, type Entry, type Kind, type Letter, type Override, type WhyKind } from '../infra/decision-log.js'
 import { parseDuration } from '../shared/constants.js'
 import { gatewayProfile, utcClock } from '../shared/gateways/index.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
@@ -23,8 +23,8 @@ import { deliberateEnd } from './lifecycle/kill.js'
 
 /** A button on a card: an option's letter, or an act's Override. */
 const CLICK_RE = /^decision:([0-9a-f]{10}):([a-d]|override)$/
-/** A button on a missed card's why row (whyRow). */
-const WHY_RE = /^decision:([0-9a-f]{10}):why:(once|never|other)$/
+/** A button on a missed card's why row (whyRow): one per WHYS. */
+const WHY_RE = new RegExp(`^decision:([0-9a-f]{10}):why:(${WHYS.join('|')})$`)
 
 /** How this gateway draws a card: a clock time in the reader's own timezone (else UTC), a live relative time if it draws one, and
  *  whether its buttons show their color, so the pick's green button names the pick. */
@@ -107,12 +107,12 @@ function outcomeOf(d: Decision, c: Answer | Override): string {
   return `✅ You picked ${optionOf(d, c.choice as Letter)}${c.choice === d.pick ? ' (my pick)' : ` (my pick was ${optionOf(d, d.pick)})`}`
 }
 
-/** The why row a card keeps after a close that offers one (whyRow): optional, one tap. */
+/** The why row a card keeps after a close that offers one (whyOffer): optional, one tap. */
 export const WHY_PROMPT = 'Why, if it helps?'
 export const WHY_LABELS: Record<WhyKind, string> = { once: 'Not this time', never: 'Never this kind', other: 'Other reason…' }
-/** The card's text and buttons once `c` closed it: with a why row when the close offers one (whyRow). */
+/** The card's text and buttons once `c` closed it: with the why row its line records (whyRow). */
 function closedWithRow(d: Decision, c: Answer | Override): { text: string; buttons?: ButtonDef[] } {
-  const row = whyRow(d, c), text = closedCard(d, outcomeOf(d, c))
+  const row = whyRow(c), text = closedCard(d, outcomeOf(d, c))
   return row.length ? { text: `${text}\n${WHY_PROMPT}`, buttons: row.map(w => ({ id: `decision:${d.id}:why:${w}`, label: WHY_LABELS[w], style: 'secondary' })) } : { text }
 }
 /** What the session is told of the operator's why, so it learns the right lesson. `once` tells it nothing: there is no lesson, and a
@@ -406,7 +406,7 @@ export function decideWhyClick(customId: string, userId: string, operators: stri
   if (!d) return { kind: 'refuse', text: 'hydra has no record of this decision.' }
   const closed = closedLine(log, d.id)
   // A typed answer may since have changed the tap's choice, or the session voided the decision: the close that counts offers no row.
-  if (!whyRow(d, closed).includes(m[2] as WhyKind)) return { kind: 'refuse', text: 'This decision no longer has a miss to explain. Nothing was recorded.' }
+  if (!whyRow(closed).includes(m[2] as WhyKind)) return { kind: 'refuse', text: 'This decision no longer has a miss to explain. Nothing was recorded.' }
   if (whyOf(log, d.id)) return { kind: 'refuse', text: 'You already said why on this one. Nothing was recorded.' }
   return { kind: 'why', decision: d, closed: closed as Answer | Override, why: m[2] as WhyKind }
 }
@@ -439,7 +439,9 @@ export async function decisionClick(click: ButtonClick, stateDir = STATE_DIR, no
     const at = new Date(now).toISOString()
     if (d.kind === 'override') {
       // Recorded before any await, so a second click reads it as overridden.
-      const line: Override = { event: 'closed', id: d.act.id, how: 'override', by: click.userId, evidence: { clickerId: click.userId, text: 'Override', at }, at }
+      const close: Override = { event: 'closed', id: d.act.id, how: 'override', by: click.userId, evidence: { clickerId: click.userId, text: 'Override', at }, at }
+      // The row offered is recorded with the close: what a why's count is of, read later, is what this card showed.
+      const line: Override = { ...close, offered: whyOffer(d.act, close) }
       append(stateDir, line)
       // An override is always a miss: the card keeps a why row.
       const card = closedWithRow(d.act, line)
@@ -451,7 +453,9 @@ export async function decisionClick(click: ButtonClick, stateDir = STATE_DIR, no
     }
     // Recorded before any await, so a second click reads it as answered.
     const option = optionOf(d.asked, d.choice)
-    const line: Answer = { event: 'closed', id: d.asked.id, how: 'tap', choice: d.choice, by: click.userId, evidence: { clickerId: click.userId, text: option, at }, at }
+    const close: Answer & { how: 'tap' } = { event: 'closed', id: d.asked.id, how: 'tap', choice: d.choice, by: click.userId, evidence: { clickerId: click.userId, text: option, at }, at }
+    const offered = whyOffer(d.asked, close)
+    const line: Answer = offered.length ? { ...close, offered } : close
     append(stateDir, line)
     // The card first: the platform gives a click's update a few seconds, and telling the session can take longer. A miss keeps a why row.
     const card = closedWithRow(d.asked, line)
