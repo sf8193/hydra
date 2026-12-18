@@ -351,6 +351,8 @@ describe('RecordStore', () => {
       expect(reg.saves.notice).toStartWith(`${join(dir, 'sessions.json')} couldn't be loaded (`)
       expect(reg.saves.notice).toEndWith('so sessions are not being saved: changes from now on are lost at the next restart. Fix the file and restart the daemon; moving it aside instead restarts with no saved sessions.')
       expect(threads.saves.notice).toStartWith(`${join(dir, 'threads.json')} couldn't be loaded (`)
+      expect(threads.saves.notice).toEndWith('so threads are not being saved: changes from now on are lost at the next restart. Fix the file and restart the daemon; moving it aside instead restarts with no saved threads.')
+      expect(reg.saves.notice!.split(join(dir, 'sessions.json')).length).toBe(2)
       expect(logged).toEqual([`daemon: ${reg.saves.notice}\n`, `daemon: ${threads.saves.notice}\n`])
 
       const fresh = mkdtempSync(join(tmpdir(), 'record-store-'))
