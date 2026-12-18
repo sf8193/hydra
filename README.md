@@ -8,6 +8,7 @@ Talk to many Claude Code/Codex/AGY sessions from Slack or Discord. Each session 
 
 - Commands: `spawn:`, `kill:`, `review <PR>` (a builder and an adversarial reviewer talk in a thread), `help` lists the rest. Session names are just unique IDs: a new session gets the catalog name used least recently (one never used first), and `session-<hex>` only when every name is held by a live session.
 - Setup: see [Quick Start](#quick-start), then [Discord](docs/discord.md) or [Slack](docs/slack.md).
+- How it fits together: [a walkthrough of one project](docs/walkthrough.md), with a PM session, implementers and the team's channel.
 
 ## Architecture
 
