@@ -203,3 +203,22 @@ test('an item\'s label is drawn as a tag after its name; none sent, the line is 
   expect(text({ key: 'K-1', name: 'Stuck wire' })).toContain('• *K-1* Stuck wire · m')
   expect(text({ key: 'K-1' })).not.toContain('`')
 })
+
+// Guards: a label's own `<`, `>` or `&` breaking a link or mentioning the channel (`<!here>`), and its backtick ending the code tag early: the label is escaped like the rest of the line, in the row's item line and in the top On you.
+test('an item\'s label is escaped in its tag: no entity, mention or closing backtick gets out, in the row and in the top On you', () => {
+  const [row] = CASES.find(c => c.name === 'one plain row')!.sessions
+  const hostile = 'p95 <2s & a>b <!here> `x` *y*'
+  const tag = '`p95 &lt;2s &amp; a&gt;b &lt;!here&gt; x y`'
+  const own = { ...row!, progress: { inFlight: 'a', next: 'b', needsYou: [], at: 0, overview: { at: 0, items: [{ key: 'K-1', name: 'Stuck wire', label: hostile, move: 'm', holder: 'you', since: NOW - 1000, seen: NOW - 1000 }] } } }
+  const textOf = (blocks: ReturnType<typeof slackHomeBlocks>, type: 'section' | 'context') => (blocks.find(b => b.type === type) as { text?: { text: string }; elements?: { text: string }[] })
+  const scoped = slackHomeBlocks(dashboardTest!.buildBoard([own] as never, 0, [], { at: NOW, scope: { own: row!.sessionId }, title: 'x board', fits: onYouFits }))
+  expect((textOf(scoped, 'context').elements![0]!.text)).toContain(`• *K-1* Stuck wire ${tag} · m`)
+  // The top block of the all-sessions board (no scope): the line is a need, not an item of a row.
+  const top = slackHomeBlocks(dashboardTest!.buildBoard([own] as never, 0, [], { at: NOW, fits: onYouFits }))
+  const first = (top[0] as { text: { text: string } }).text.text
+  expect(first).toContain(`• K-1 Stuck wire ${tag} · m`)
+  expect(first).not.toContain('<!here>')
+  // No label sent: the top line is as before.
+  const bare = { ...own, progress: { ...own.progress, overview: { at: 0, items: [{ key: 'K-1', name: 'Stuck wire', move: 'm', holder: 'you', since: NOW - 1000, seen: NOW - 1000 }] } } }
+  expect(((slackHomeBlocks(dashboardTest!.buildBoard([bare] as never, 0, [], { at: NOW, fits: onYouFits }))[0] as { text: { text: string } }).text.text)).toContain('• K-1 Stuck wire · m')
+})
