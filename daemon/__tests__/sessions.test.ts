@@ -289,6 +289,33 @@ describe('RecordStore', () => {
     expect(daemon.indexOf('const refused = bootRefusal(')).toBeGreaterThan(daemon.indexOf('export async function boot()'))
   })
 
+  test('a save before its records were loaded writes nothing and says why', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'record-store-'))
+    const logged: string[] = []
+    const write = process.stderr.write
+    process.stderr.write = ((line: string) => { logged.push(line); return true }) as typeof process.stderr.write
+    try {
+      const saved = JSON.stringify([makeInfo({ sessionId: 'rs-kept', tmuxName: 'rs-kept' })])
+      writeFileSync(join(dir, 'sessions.json'), saved)
+      const store = fileRecordStore(dir)
+      new SessionRegistry(store).persist()
+      new ThreadRegistry(store).persist()
+      expect(readFileSync(join(dir, 'sessions.json'), 'utf8')).toBe(saved)
+      expect(existsSync(join(dir, 'threads.json'))).toBe(false)
+      expect(logged).toEqual([
+        `hydra: not saving sessions to ${join(dir, 'sessions.json')}: they were never loaded, so this save would overwrite them\n`,
+        `hydra: not saving threads to ${join(dir, 'threads.json')}: they were never loaded, so this save would overwrite them\n`,
+      ])
+      await store.load('threads')
+      new ThreadRegistry(store).persist()
+      expect(readFileSync(join(dir, 'threads.json'), 'utf8')).toBe('[]\n')
+      expect(readFileSync(join(dir, 'sessions.json'), 'utf8')).toBe(saved)
+    } finally {
+      process.stderr.write = write
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test('the file store: nothing saved loads as undefined, a save loads back, and an unreadable file throws', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'record-store-'))
     try {

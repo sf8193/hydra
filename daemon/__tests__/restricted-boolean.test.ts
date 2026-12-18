@@ -13,7 +13,9 @@ import { confinementIdFor, OPERATOR_POLICY_ID, policyIdFor } from '../../app/res
 import { isToolAllowed, noteDeclaredRestrictions } from '../../sessions/tool-surface.js'
 import { registry } from '../../sessions/registry.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
-import { loadedRegistry } from './loaded-registry.js'
+import { bootSharedRegistries, loadedRegistry } from './loaded-registry.js'
+
+await bootSharedRegistries()
 
 process.stderr.write = (() => true) as any
 

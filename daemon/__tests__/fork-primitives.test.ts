@@ -22,7 +22,9 @@ import type { InboundMessage } from '../../gateways/gateway.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
 import { ENGINES, ENGINE_PROFILES } from '../../shared/engines/index.js'
 import { LOCAL_HOST } from '../../shared/host-protocol.js'
-import { loadedRegistry } from './loaded-registry.js'
+import { bootSharedRegistries, loadedRegistry } from './loaded-registry.js'
+
+await bootSharedRegistries()
 
 process.stderr.write = (() => true) as any
 

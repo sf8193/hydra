@@ -11,6 +11,9 @@ import { handoffSpawnOpts, killSession } from '../../app/session-lifecycle.js'
 import { adoptWorktree, formatWorktrees, worktreeRows } from '../../app/session-worktrees.js'
 import { registry, type AdoptedWorktree, type SessionInfo } from '../../sessions/registry.js'
 import { fixtureRoot, git, gitCommit, gitInit } from './git-fixture.js'
+import { bootSharedRegistries } from './loaded-registry.js'
+
+await bootSharedRegistries()
 
 const { path: root, cleanup } = fixtureRoot('adopted-wt')
 afterAll(cleanup)
