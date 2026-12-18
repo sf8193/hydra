@@ -417,6 +417,10 @@ describe('RecordStore', () => {
       expect(await store.load('threads')).toEqual([thread])
       writeFileSync(join(dir, 'sessions.json'), '{not json')
       await expect(store.load('sessions')).rejects.toThrow()
+      for (const notAList of ['null', '0', '""', 'false', '"abc"', '{"a":1}']) {
+        writeFileSync(join(dir, 'sessions.json'), notAList)
+        await expect(store.load('sessions')).rejects.toThrow(`it holds ${notAList}, not a list of sessions`)
+      }
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 })
