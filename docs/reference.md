@@ -48,6 +48,8 @@ The MCP tools a session has: `reply` (`chat_id` + `text`; `reply_to`, `files` up
 
 ## Sessions
 
+Every chat command, by goal: [commands.md](commands.md).
+
 | Command | Action |
 |---|---|
 | `spawn: <topic>` | New session with a thread |
