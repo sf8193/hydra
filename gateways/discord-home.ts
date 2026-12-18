@@ -54,10 +54,13 @@ const chipText = (c: BoardChip): string => `${c.emoji ? `${c.emoji} ` : ''}${c.u
 /** What a builder holds open for the operator, one line each under the item (or the line of other builders) that draws it. */
 const needLines = (c: BoardChip): string[] => (c.lines ?? []).map(t => `  ↳ ${esc(c.name)}: ${oneLine(t)}`)
 
+/** A move as the line shows it: escaped text on one line, masked under its `move_url` when the item has one. */
+const moveText = (move: string, moveUrl?: string, mark?: string): string => moveUrl ? `[${oneLine(move)}](<${moveUrl}>)${mark ? ` ${mark}` : ''}` : oneLine(move)
+
 /** An item on one line: "- [KEY](url) Name · the move · ⚠ 2d · PR #12 ✓ · 🐸 frog", then under it what its builder holds open. */
 function itemLine(i: BoardItem, kind: OverviewGroup['kind']): string {
   const key = i.url ? `[${esc(i.key)}](<${i.url}>)` : `**${esc(i.key)}**`
-  const parts = [...(i.derived ? [] : [i.name ? `${key} ${esc(i.name)}` : key]), ...(kind === 'others' && typeof i.holder === 'object' ? [`**${esc(i.holder.external)}**`] : []), oneLine(i.move),
+  const parts = [...(i.derived ? [] : [i.name ? `${key} ${esc(i.name)}` : key]), ...(kind === 'others' && typeof i.holder === 'object' ? [`**${esc(i.holder.external)}**`] : []), moveText(i.move, i.moveUrl, i.moveMark),
     ...(i.wait ? [i.wait] : []), ...(i.chip ? [chipText(i.chip)] : []), ...(i.links ?? []).map(linkText)]
   return [`- ${parts.join(' · ')}`, ...(i.chip ? needLines(i.chip) : [])].join('\n')
 }
@@ -129,7 +132,7 @@ function longIdleRow(sessions: HomeBoard['longIdle']): string {
   return names.join(' · ')
 }
 
-const onYouLine = (n: BoardNeed): string => `- ${n.key ? `${n.url ? `[${esc(n.key)}](<${n.url}>)` : esc(n.key)}${n.name ? ` ${esc(n.name)}` : ''} · ${oneLine(n.text)}` : oneLine(n.text)}${n.wait ? ` · ${n.wait}` : ''}${n.chip ? ` · ${chipText(n.chip)}` : ''}`
+const onYouLine = (n: BoardNeed): string => `- ${n.key ? `${n.url ? `[${esc(n.key)}](<${n.url}>)` : esc(n.key)}${n.name ? ` ${esc(n.name)}` : ''} · ${moveText(n.text, n.moveUrl)}` : moveText(n.text, n.moveUrl)}${n.wait ? ` · ${n.wait}` : ''}${n.chip ? ` · ${chipText(n.chip)}` : ''}`
 /** One line per need, a session's run under its name once. */
 const onYouText = (needs: BoardNeed[], more: number, older: number): string =>
   [...runsOf(needs).flatMap(r => [...(r.session ? [`**${link(r.session.url, r.session.name)}**`] : []), ...r.needs.map(onYouLine)]), ...(more ? [`_+${more} more_`] : []), ...(older ? [`_+${older} older_`] : [])].join('\n')

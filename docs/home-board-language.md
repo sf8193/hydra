@@ -30,6 +30,7 @@ One thing a session carries. A line on the board.
 | `key` | What names it: the case or ticket. Its identity: the same key with the same holder, sent again, is the same item. Drawn as a link when `url` is given. | string | required, 40 chars | `INC-2041` |
 | `name` | The words the operator reads beside the key: 2 to 4 words. | string | optional, 28 chars | `Stuck wire` |
 | `move` | The next act, verb first, in plain words. | string | required, 200 chars | `Call the bank to release it` |
+| `move_url` | Where the move is done (an admin page, a form, a PR to merge). The board draws the `move` text as a link to it, so the act is one tap away; the text stays escaped, only the URL is wrapped. A `links` entry equal to it is not drawn again. Stored as `moveUrl`. | http(s) URL | optional, 500 chars | `https://admin.example.com/tasks/9` |
 | `holder` | Who the move waits on: `"you"` (the operator), `"me"` (this session), or `{ external: "<who>" }`. | enum or object | required; `external` 40 chars | `{ external: "the bank" }` |
 | `since` | When it began waiting. Drawn only past a day, as `⚠ 2d`. Absent: hydra uses when it first saw this key with this holder (`seen`). | ISO 8601 string | optional | `2026-12-15T09:00:00Z` |
 | `url` | Where the item lives. `key` links to it. | http(s) URL | optional, 500 chars | `https://linear.app/…/INC-2041` |
@@ -37,9 +38,9 @@ One thing a session carries. A line on the board.
 | `builder` | The child session carrying it, drawn as its emoji and name. See roll-up. | session name | optional, 40 chars | `worker-a` |
 
 A line reads: `- INC-2041 Stuck wire · Call the bank to release it · the bank · ⚠ 2d · 🛠 worker-a · PR #12 ✓`.
-The order is fixed: key and name (joined by a space, the name plain text), move, who (the name, when others hold it), wait, builder, links.
+The order is fixed: key and name (joined by a space, the name plain text), move (linked when `move_url` is given), who (the name, when others hold it), wait, builder, links.
 
-Text past its bound is cut, except `name`: a `name` over 28 characters refuses the whole overview, like a missing key, and the reply is told why (`why`), so a name is never cut mid-word. A bad link or time is dropped and the reply says so. An item without a key, a move or a holder refuses the whole overview (`parseOverview`, `app/progress.ts`). At most 24 items.
+Text past its bound is cut, except `name`: a `name` over 28 characters refuses the whole overview, like a missing key, and the reply is told why (`why`), so a name is never cut mid-word. A bad link, `move_url` or time is dropped (the item stays, its move drawn plain) and the reply says so. An item without a key, a move or a holder refuses the whole overview (`parseOverview`, `app/progress.ts`). At most 24 items.
 
 ## The overview
 
@@ -100,7 +101,7 @@ A knob is added when a real board needs it and not before. `group_by`, if it eve
 
 **Order.** Derived. The renderer sorts each holder group oldest first by `since ?? seen`; items with equal times keep the order the session sent them in. The same sort orders the all-sessions top block: each session's run lists its items oldest first, and the runs are ordered by their oldest item (`runsOf`, as #1172 does).
 
-**Between boards.** Rows go what wants the operator first, then working, then idle, each by last activity. The all-sessions board has a block on top, `🫵 On you`, with every item held by `"you"`, every item once under its own session's name (the same key in two sessions is two entries), oldest first. Older than a day: folded into `+N older` (each stays in its row). Past ten lines or the platform's room: counted in `+N more`.
+**Between boards.** Rows go what wants the operator first, then working, then idle, each by last activity. The all-sessions board has a block on top, `🫵 On you`, with every item held by `"you"`, every item once under its own session's name (the same key in two sessions is two entries), oldest first, a move with a `move_url` linked there too. Older than a day: folded into `+N older` (each stays in its row). Past ten lines or the platform's room: counted in `+N more`.
 
 ## Roll-up
 
@@ -113,7 +114,7 @@ Builders roll up onto the items they work. A builder is a child session; the boa
 - A `builder` that names no live session is drawn as text. Nested builders roll up the same way: a session goes to the nearest ancestor that keeps a row, however deep.
 - **A child that sends an overview itself keeps its row**: its items are its own board, and its own children roll up into it. A child idle over a day that no item names stays in the idle line.
 - **A parent that states no overview folds its children too**: any session with progress has an overview (stated or derived), so the sessions under it fold into it; only one that states an overview itself keeps its row.
-- **Trouble is never cut.** An item whose chip carries a child's trouble or its lines is never cut by "+N more". When the row is still too long, the rungs run in this order, and the board is never left blank: (1) unpinned items go, their chips moving to the fold line; (2) the pinned items' words are cut at a word, to 120, 80, 50, 30, then 15 characters; (3) the pinned items' links go; (4) only the fold line is drawn, with every child, its trouble and its ❗, each `↳` line cut at a word, and at the last the lines themselves go while the ❗ stays. Rung 4 draws the items no more: the row says "+N more" and the children are the fold line's. A need is still on the board's top On you wherever the board has one.
+- **Trouble is never cut.** An item whose chip carries a child's trouble or its lines is never cut by "+N more". When the row is still too long, the rungs run in this order, and the board is never left blank: (1) unpinned items go, their chips moving to the fold line; (2) the pinned items' words are cut at a word, to 120, 80, 50, 30, then 15 characters; (3) the pinned items' links go, and with them the link of their move (`move_url`); (4) only the fold line is drawn, with every child, its trouble and its ❗, each `↳` line cut at a word, and at the last the lines themselves go while the ❗ stays. Rung 4 draws the items no more: the row says "+N more" and the children are the fold line's. A need is still on the board's top On you wherever the board has one.
 - **A chip the cut took.** A chip cut with its item, or one naming a session that keeps its own row, goes to the fold line; this holds for a session that is not a descendant too.
 - **The fold line** lists children in trouble first, then the rest, most recently active first. A child that Needs you with no open line still counts as one item held by "you" in the headline and its chip reads `(Needs you) ❗`.
 - **The On you group** is left out of a stated overview that has no item held by you when a child is asking: the headline counts the child, and its chip says so where it sits.

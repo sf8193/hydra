@@ -66,7 +66,7 @@ test('url and links must be http(s): others are dropped, the item stays; a time 
     item('a', 'me', { url: 'javascript:alert(1)', links: ['/t/1', 'ftp://a.b', 'http://a.b/x y'], since: 'yesterday' }),
   ] } } as any, 5))
   expect(r.progress.overview!.items).toEqual([{ key: 'a', move: 'do a', seen: 5, holder: 'me', links: ['http://a.b/x%20y'] }])
-  expect(r.note).toBe('overview dropped 3 links that are not http(s) URLs; overview dropped 1 times that are not ISO 8601')
+  expect(r.note).toBe('overview dropped 3 links that are not http(s) URLs of at most 500 characters once encoded; overview dropped 1 times that are not ISO 8601')
 })
 
 // Guards: a sender that writes `null` for "none" being told its links were dropped (null is absent, not invalid).
