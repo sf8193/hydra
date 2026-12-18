@@ -57,3 +57,28 @@ Only the thread's destroy ends its questions, since the thread is gone: by `dest
 - **A card posted as the thread is destroyed.** A card whose post was in flight when its thread was deleted lands in a thread that is gone. A destroyed thread is noted (in memory, for a day): a card whose post lands in it after the delete is withdrawn the moment it is recorded, with nothing edited or posted in the gone thread. A destroy the gateway declines still killed the session but withdrew nothing: the thread is still there, and its cards stay open.
 - **A session's plain kill.** A kill without `destroy` (the tool, or `hydra kill` from a session's shell) is never held and withdraws nothing. `drop_decisions` and `--drop-decisions` matter only with a destroy.
 - **The operator.** The operator's own kill is never held.
+
+## Measures and the why row
+
+**Measures.** `decisions` ends with the measures to read together, since success is fewer asks while overrides stay low; the held rate alone misleads. A guess *held* when the operator chose its pick, or let its act stand. The first line counts the last two weeks; every other line is all time and says so:
+
+- decisions posted per kind in the last 7 days and the 7 before, however they closed;
+- guesses held per kind, by how answered (a tap, or a typed reply as the session read it) and per rule (by the line of the rules file it was found on: the 5 most cited, the rest counted);
+- the override rate, over acts whose Override a kill did not take off; acts outside their rule;
+- expired and voided counts;
+- the median time to answer, from the question to the tap or typed reply;
+- how often the operator said why, of the missed cards that offered a why row.
+
+A decision of a kind this build does not know is in no measure.
+
+**The why row.** A tap that misses the session's pick, or an Override, keeps one optional row on the card, *Why, if it helps?*:
+
+| Button | Means | The session |
+|---|---|---|
+| `Not this time` | no lesson | is not told; the miss leaves the list a review reads, unless it is an act outside its rule: that speaks of the operator's preference, not of the rule, so it stays, marked as a one-off |
+| `Never this kind` | never do this kind without asking (offered on a confirm-first or an act only: an ask already asked) | is told to ask first; a review drafts the ask-only rule line (for the rule the act cited, or a new line for its kind when it cited none) |
+| `Other reason…` | said in the thread | is told to take the lesson from the operator's words |
+
+One tap per close; a why said before a later answer changed the choice no longer counts. A held guess is never asked why, and a typed answer gets no row: its words are in the thread. The row offered is recorded on the close line (`offered`), so a miss from before the row counts for nothing.
+
+![A closed card that missed its pick, with the why row: Not this time, Never this kind, Other reason…](images/decision-why-row.png)

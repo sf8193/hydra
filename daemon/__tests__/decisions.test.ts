@@ -74,8 +74,9 @@ test('a tap\'s notice is held on disk before its card is edited', async () => {
   ;(gateway as any).isThreadId = () => true
   ;(gateway as any).send = async (c: string) => ({ id: 'x', channelId: c })
   let heldDuringEdit = ''
-  const click = { userId: '100', customId: 'decision:0123456789:b', messageContent: 'card', edited: async () => false, respond: async () => {},
-    clearButtons: async () => { heldDuringEdit = readFileSync(join(dir, 'decision-notices.json'), 'utf8') } } as unknown as ButtonClick
+  const read = async () => { heldDuringEdit = readFileSync(join(dir, 'decision-notices.json'), 'utf8') }
+  // Either card update: a miss keeps a row of whys (a respond), a hit takes the buttons off.
+  const click = { userId: '100', customId: 'decision:0123456789:b', messageContent: 'card', edited: async () => false, respond: read, clearButtons: read } as unknown as ButtonClick
   await decisionClick(click, dir)
   expect(heldDuringEdit).toContain('The operator chose (b)')
 })
@@ -89,7 +90,9 @@ test('two clicks record one answer and refuse the second, after a cut-short line
   ;(gateway as any).send = async (c: string) => ({ id: 'x', channelId: c })
   const seen: string[] = []
   const click = { userId: '100', customId: 'decision:0123456789:b', messageContent: 'card', edited: async () => false,
-    respond: async (t: string) => { seen.push(`respond:${t}`) }, clearButtons: async (t: string) => { await new Promise(r => setTimeout(r, 0)); seen.push(`clear:${t}`) } } as ButtonClick
+    // A card update (a refusal carries no buttons): a miss keeps a row of whys, so its update is a respond with buttons.
+    respond: async (t: string, buttons?: unknown) => { if (buttons) await new Promise(r => setTimeout(r, 0)); seen.push(`${buttons ? 'clear' : 'respond'}:${t}`) },
+    clearButtons: async (t: string) => { await new Promise(r => setTimeout(r, 0)); seen.push(`clear:${t}`) } } as ButtonClick
   // Both clicks arrive before either one's card update lands: the answer is recorded before that first await, so the second reads it.
   await Promise.all([decisionClick(click, dir), decisionClick(click, dir)])
   const lines = readFileSync(join(dir, DECISIONS_LOG), 'utf8').split('\n').filter(l => l.includes('"closed"'))
