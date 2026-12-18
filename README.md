@@ -8,6 +8,7 @@ Talk to many Claude Code/Codex/AGY sessions from Slack or Discord. Each session 
 
 - Commands: `spawn:`, `kill:`, `review <PR>` (a builder and an adversarial reviewer talk in a thread), `help` lists the rest. Session names are just unique IDs: a new session gets the catalog name used least recently (one never used first), and `session-<hex>` only when every name is held by a live session.
 - Setup: see [Quick Start](#quick-start), then [Discord](docs/discord.md) or [Slack](docs/slack.md).
+- How it fits together: [a walkthrough of one project](docs/walkthrough.md), with a PM session, implementers and the team's channel.
 
 ## Architecture
 
@@ -100,6 +101,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 - [macOS permissions](docs/macos-permissions.md): recognise and fix a session that can't read your files.
 
 **Use**
+- [Walkthrough](docs/walkthrough.md): one project run by a PM session, its implementers and the team's channel.
 - [Chat commands by goal](docs/commands.md): what to type to start, steer, review, recover and end sessions.
 - [Handoff](docs/handoff.md): move a session to a fresh context in the same thread, keeping its work.
 - [Forking](docs/forking.md): start a session from a copy of another's conversation.
