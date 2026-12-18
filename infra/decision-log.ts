@@ -26,7 +26,7 @@ type Posted = { id: string; session: string; thread: string; messageId: string; 
  *  to (an incident, a ticket), across threads and sessions; `topic`: what about the case it asks. Both opaque to hydra, which only
  *  compares them: one case holds one open question per topic. (An act has neither: nothing waits on it, and a line written
  *  before that carries them, unread.) `expiresAt`: when hydra closes it unanswered (`expired`); absent, it waits until answered,
- *  or voided. */
+ *  voided or withdrawn. */
 export type Asked = Posted & { event: 'asked'; kind?: 'ask' | 'confirm'; case?: string; topic?: string; question: string; options: string[]; pick: Letter; rule?: string; ruleLine?: string; ruleFile?: string; expiresAt?: string }
 /** An act the session already did on a rule, reported with an Override button. Its own event, not an `asked` line: nothing waits on the
  *  operator, so no reader of what is asked (the open list, expiry, a case's open decision, answer_decision) meets it, and a build from
@@ -42,6 +42,10 @@ export type Choice = Letter | typeof NONE
  *  answer: the operator's message, its text as the platform holds it, and when it was sent. */
 export type Evidence = { clickerId: string; text: string; at: string } | { operatorMessageId: string; text: string; at: string }
 export type Answer = { event: 'closed'; id: string; how: 'tap' | 'typed'; choice: Choice; by: string; evidence: Evidence; at: string }
+/** Written when the session in the decision's thread is killed on purpose: the card's cleanup and the audit record. The open list reads
+ *  the log alone, so this close is what takes the decision off it, for a successor in the thread too.
+ *  It is not the operator's: any answer the operator gave, typed or tapped, before or after the kill, outranks it. */
+export type Withdrawal = { event: 'closed'; id: string; how: 'withdrawn'; by: 'hydra'; evidence: { text: string; at: string }; at: string }
 /** Written when a decision reaches its `expiresAt` unanswered: silence, never the operator's answer. An answer the operator gave
  *  before that time still outranks it. */
 export type Expiry = { event: 'closed'; id: string; how: 'expired'; by: 'hydra'; evidence: { text: string; at: string }; at: string }
@@ -50,7 +54,7 @@ export type Expiry = { event: 'closed'; id: string; how: 'expired'; by: 'hydra';
 export type Voiding = { event: 'closed'; id: string; how: 'voided'; by: string; evidence: { text: string; at: string }; at: string }
 /** The operator's Override on an act: a miss, and the session is told to reverse what it did. */
 export type Override = { event: 'closed'; id: string; how: 'override'; by: string; evidence: { clickerId: string; text: string; at: string }; at: string }
-export type Closed = Answer | Expiry | Voiding | Override
+export type Closed = Answer | Withdrawal | Expiry | Voiding | Override
 /** Misses a review has seen: cited by a proposed rule edit, or marked by hand. A miss is a decision whose guess did not hold (guessHeld). */
 export type Reviewed = { event: 'reviewed'; ids: string[]; by: string; at: string }
 export type Entry = Asked | Acted | Closed | Reviewed
@@ -60,8 +64,8 @@ export const decisionOf = (log: Entry[], id: string): Decision | undefined => lo
 
 /** Which close counts when a decision has several: the highest rank, and between two of one rank the newest evidence. So an operator's
  *  answer replaces another only if the operator gave it later, whatever order the lines were written in; an answer outranks hydra's
- *  closes (an expiry); and a void outranks everything. */
-const RANK: Record<Closed['how'], number> = { expired: 0, tap: 1, typed: 1, override: 1, voided: 2 }
+ *  closes (a withdrawal, an expiry); and a void outranks everything. */
+const RANK: Record<Closed['how'], number> = { withdrawn: 0, expired: 0, tap: 1, typed: 1, override: 1, voided: 2 }
 /** The one definition of closed: the close that counts, by RANK. */
 export function closedLine(log: Entry[], id: string): Closed | undefined {
   const rank = (c: Closed) => RANK[c.how]
@@ -109,7 +113,8 @@ export function answerOf(log: Entry[], id: string): Answer | undefined {
 
 /** Whether the session's guess held, the one rule every rate reads: on an ask or a confirm, whether the operator chose its pick, even
  *  if the session voided it after; on an act, whether the operator let it stand. Undefined when there is nothing to count: an ask the
- *  operator never answered (open, expired or voided unanswered). An act outside its rule is a miss regardless. */
+ *  operator never answered (open, expired or voided unanswered), or an act withdrawn (its session killed, so no Override was left to
+ *  tap). An act outside its rule is a miss regardless. */
 export function guessHeld(log: Entry[], d: Decision): boolean | undefined {
   if (d.event === 'acted') { const c = closedLine(log, d.id); return d.breach ? false : !c ? true : c.how === 'override' ? false : undefined }
   const a = answerOf(log, d.id)

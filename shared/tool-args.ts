@@ -112,6 +112,7 @@ export type ToolArgsMap = {
     session_id?: string
     thread_id?: string
     destroy?: boolean
+    drop_decisions?: boolean
   }
   disown_session: {
     name?: string
@@ -332,6 +333,7 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
     session_id: 'string',
     thread_id: 'string',
     destroy: 'boolean',
+    drop_decisions: 'boolean',
   },
   disown_session: {
     name: 'string',

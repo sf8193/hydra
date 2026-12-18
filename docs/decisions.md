@@ -45,3 +45,13 @@ A rules file's ceiling caps the kind its rules may back: `ask_only` files back a
 **Reviewing misses.** `scripts/decision-misses.ts <state dir>` prints the misses no review has seen, for a schedule's check (the commented `[schedules.rules-review]` in `hydra.example.toml`); `--reviewed <id>…` marks some seen without an edit.
 
 **A first rules file.** `hydra init` writes none: write the file, list it under `[operator_rules] files`, and approve it with a config proposal naming it (`hydra config propose --file <path>`): it is shown whole, and its rules back confirm-first and act only once you approve it. With decisions off, `--file` is refused.
+
+## Kills
+
+A deliberate kill (not a handoff, respawn or revive, and not a guest's) ends its thread's questions. A thread that loses its session any other way keeps them open, as under Open.
+
+- **Withdrawn.** The kill closes the thread's waiting asks and standing acts as `withdrawn`, takes their buttons off, names them in the thread and in the kill's reply, and when the thread is deleted names them in its parent channel (the thread's notice goes with it). An answer the operator gave, before or after the kill, outranks the withdrawal. A withdrawn act keeps its card and loses its Override: no session is left that did it.
+- **A session's destroy waits.** A session's `kill_session` (main's too: a kill is authority over the session, not over the operator's questions) is refused while the thread has asks waiting on the operator, and the refusal lists them, unless it passes `drop_decisions: true`. The same for `hydra kill --destroy` from a session's shell (its token checked), unless `--drop-decisions`. Acts do not hold a kill.
+- **A card posted as the kill runs.** A card whose post was in flight when the kill landed was not in the log yet, so the kill withdrew nothing; hydra checks again after recording it, and where no session holds the thread any more, withdraws it then (not while a handoff, respawn or revive holds the thread, which kills the old session before the new one registers: its own end decides, and the successor keeps the card). A destroy the gateway declines still killed the session and withdrew its decisions, and the reply says so.
+- **A session's other kills.** `hydra kill` without `--destroy` from a session's shell is read as the operator's own shell: it is not held, and not checked against what the session spawned. Closing that is a separate change, which this one does not depend on.
+- **The operator.** The operator's own kill is never held.
