@@ -19,7 +19,7 @@ export function fileRecordStore(dir: string): RecordStore {
         return JSON.parse(readFileSync(file(kind), 'utf8'))
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined
-        throw err
+        throw new Error(`${file(kind)} couldn't be read: ${(err as Error).message}`)
       }
     },
     save(kind, records) {
@@ -31,6 +31,27 @@ export function fileRecordStore(dir: string): RecordStore {
 
 export const recordStore = fileRecordStore(STATE_DIR)
 
-export function refuseSaveBeforeLoad(kind: RecordKind): void {
-  process.stderr.write(`hydra: not saving ${kind}: they are not loaded yet, so this save would overwrite them\n`)
+export class SaveGate {
+  private state: 'before load' | 'loaded' | { unreadable: string } = 'before load'
+
+  constructor(private readonly kind: RecordKind) {}
+
+  loaded(): void {
+    this.state = 'loaded'
+  }
+
+  unreadable(err: unknown): void {
+    this.state = { unreadable: err instanceof Error ? err.message : String(err) }
+    process.stderr.write(`daemon: ${this.notice}\n`)
+  }
+
+  allowsSave(): boolean {
+    if (this.state === 'before load') process.stderr.write(`hydra: not saving ${this.kind}: they are not loaded yet, so this save would overwrite them\n`)
+    return this.state === 'loaded'
+  }
+
+  get notice(): string | undefined {
+    if (typeof this.state !== 'object') return undefined
+    return `${this.kind} are not being saved: ${this.state.unreadable}. Fix the file or move it aside, then restart the daemon.`
+  }
 }

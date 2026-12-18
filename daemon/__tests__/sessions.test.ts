@@ -219,11 +219,11 @@ describe('SessionRegistry', () => {
 describe('RecordStore', () => {
   const unansweredTmux = () => _setTmuxForTesting({ exec: (() => { throw Object.assign(new Error('tmux ETIMEDOUT'), { code: 'ETIMEDOUT' }) }) as any })
 
-  function capturingStderr(run: () => void): string[] {
+  async function capturingStderr(run: () => Promise<void>): Promise<string[]> {
     const logged: string[] = []
     const write = process.stderr.write
     process.stderr.write = ((line: string) => { logged.push(line); return true }) as typeof process.stderr.write
-    try { run() } finally { process.stderr.write = write }
+    try { await run() } finally { process.stderr.write = write }
     return logged
   }
 
@@ -250,13 +250,10 @@ describe('RecordStore', () => {
 
   test('nothing saved: loading writes nothing back and reports no failure', async () => {
     const { store, writes } = memoryStore({})
-    const logged: string[] = []
-    const write = process.stderr.write
-    process.stderr.write = ((line: string) => { logged.push(line); return true }) as typeof process.stderr.write
-    try {
+    const logged = await capturingStderr(async () => {
       await new SessionRegistry(store).load()
       await new ThreadRegistry(store).boot(new SessionRegistry(store))
-    } finally { process.stderr.write = write }
+    })
     expect(writes).toEqual({})
     expect(logged).toEqual([])
   })
@@ -287,9 +284,9 @@ describe('RecordStore', () => {
     expect(daemon.indexOf('const refused = bootRefusal(')).toBeGreaterThan(daemon.indexOf('export async function boot()'))
   })
 
-  test('a registry saves nothing until its records are loaded, and says why', () => {
+  test('a registry saves nothing until its records are loaded, and says why', async () => {
     const { store, writes } = memoryStore({ sessions: [makeInfo()], threads: [makeThread()] })
-    const logged = capturingStderr(() => {
+    const logged = await capturingStderr(async () => {
       new SessionRegistry(store).persist()
       new ThreadRegistry(store).persist()
     })
@@ -311,7 +308,7 @@ describe('RecordStore', () => {
       const reg = new SessionRegistry(store)
       const threads = new ThreadRegistry(store)
       const loading = Promise.all([reg.load(), threads.boot(reg)])
-      capturingStderr(() => { reg.persist(); threads.persist() })
+      await capturingStderr(async () => { reg.persist(); threads.persist() })
       expect(writes).toEqual({})
       release()
       await loading
@@ -322,16 +319,65 @@ describe('RecordStore', () => {
     } finally { _setTmuxForTesting() }
   })
 
-  test('a load that fails still lets later saves write, as before', async () => {
-    const { store, writes } = memoryStore({})
-    store.load = async () => { throw new Error('unreadable') }
-    const reg = new SessionRegistry(store)
-    const threads = new ThreadRegistry(store)
-    await reg.load()
-    await threads.boot(reg)
-    reg.persist()
-    threads.persist()
-    expect(writes).toEqual({ sessions: [], threads: [] })
+  test('an unreadable file is never written over, and its notice names the file; a missing one is a fresh start', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'record-store-'))
+    unansweredTmux()
+    try {
+      writeFileSync(join(dir, 'sessions.json'), '{not json')
+      writeFileSync(join(dir, 'threads.json'), '{not json')
+      const store = fileRecordStore(dir)
+      const reg = new SessionRegistry(store)
+      const threads = new ThreadRegistry(store)
+      const logged = await capturingStderr(async () => { await reg.load(); await threads.boot(reg) })
+      reg.set('rs-new', makeInfo({ sessionId: 'rs-new', tmuxName: 'rs-new', threadId: 'rs-th-new' }))
+      threads.recordSpawn('rs-th-new', { topic: 't', respawnCount: 0, sessionId: 'rs-new', tmuxName: 'rs-new', originType: 'spawn', label: undefined, engine: 'claude' })
+      reg.persist()
+      expect(readFileSync(join(dir, 'sessions.json'), 'utf8')).toBe('{not json')
+      expect(readFileSync(join(dir, 'threads.json'), 'utf8')).toBe('{not json')
+      expect(reg.saves.notice).toStartWith(`sessions are not being saved: ${join(dir, 'sessions.json')} couldn't be read: `)
+      expect(threads.saves.notice).toStartWith(`threads are not being saved: ${join(dir, 'threads.json')} couldn't be read: `)
+      expect(logged).toEqual([`daemon: ${reg.saves.notice}\n`, `daemon: ${threads.saves.notice}\n`])
+
+      const fresh = mkdtempSync(join(tmpdir(), 'record-store-'))
+      try {
+        const freshReg = new SessionRegistry(fileRecordStore(fresh))
+        await freshReg.load()
+        freshReg.set('rs-new', makeInfo({ sessionId: 'rs-new', tmuxName: 'rs-new' }))
+        freshReg.persist()
+        expect(freshReg.saves.notice).toBeUndefined()
+        expect(JSON.parse(readFileSync(join(fresh, 'sessions.json'), 'utf8')).map((r: SessionInfo) => r.sessionId)).toEqual(['rs-new'])
+      } finally { rmSync(fresh, { recursive: true, force: true }) }
+    } finally { _setTmuxForTesting(); rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  test('a load that throws partway through saves nothing, not the half it restored', async () => {
+    unansweredTmux()
+    try {
+      const { store, writes } = memoryStore({ sessions: [makeInfo({ sessionId: 'rs-half', tmuxName: 'rs-half' }), null], threads: [makeThread({ threadId: 'rs-th-half' }), null] })
+      const reg = new SessionRegistry(store)
+      const threads = new ThreadRegistry(store)
+      await capturingStderr(async () => { await reg.load(); await threads.boot(reg) })
+      reg.persist()
+      threads.persist()
+      expect(writes).toEqual({})
+      expect(reg.saves.notice).toContain('sessions are not being saved')
+      expect(threads.saves.notice).toContain('threads are not being saved')
+    } finally { _setTmuxForTesting() }
+  })
+
+  test('an unreadable threads file keeps its history: the rebuild from sessions is not saved over it', async () => {
+    unansweredTmux()
+    try {
+      const { store, writes } = memoryStore({ sessions: [makeInfo({ sessionId: 'rs-kept', tmuxName: 'rs-kept', threadId: 'rs-th-kept' })] })
+      const load = store.load
+      store.load = async kind => { if (kind === 'threads') throw new Error('threads.json: EACCES'); return load(kind) }
+      const reg = new SessionRegistry(store)
+      const threads = new ThreadRegistry(store)
+      await capturingStderr(async () => { await reg.load(); await threads.boot(reg) })
+      expect(threads.get('rs-th-kept')).toBeDefined()
+      expect(writes.threads).toBeUndefined()
+      expect(writes.sessions).toBeDefined()
+    } finally { _setTmuxForTesting() }
   })
 
   test('the file store: nothing saved loads as undefined, a save loads back, and an unreadable file throws', async () => {

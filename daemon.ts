@@ -19,7 +19,7 @@ import { bootRefusal, BOOT_REFUSED_FILE } from './infra/migrate.js'
 import { gateway, TOKEN, PLATFORM, STATE_DIR, SOCK_PATH, heartbeatPath, DEFAULT_SESSION_CHANNEL, resolveDefaultChannel } from './infra/config.js'
 import { syncMods } from './infra/mods.js'
 import { syncDaemonBridge } from './engines/bridge-sync.js'
-import { registry, threadRegistry, reattachAdapters, engineRecords } from './sessions/registry.js'
+import { registry, threadRegistry, reattachAdapters, engineRecords, unsavedRecordNotices } from './sessions/registry.js'
 import { recordStore } from './sessions/record-store.js'
 import { engines, resolveEngine } from './sessions/engine-instances.js'
 import { startCodexRuntime } from './app/codex-runtime.js'
@@ -87,6 +87,7 @@ async function startGateway(startupGapMs: number | null, attempt = 0): Promise<v
     void announceRestartComplete()
     void deliverWatchdogAlert()
     void retryHydraConfigAlert()
+    for (const notice of unsavedRecordNotices()) void notifyOperator(`⚠️ ${notice}`)
     // Send the standalone recovery report only if auto-recovery won't post: otherwise the gap is folded into its summary
     // (~30s later), and this report would mislead with "N disconnected" right before recovery fixes them. Recovery posts when
     // it has a candidate (bootRecoveryCandidate: the one test both read; a record already left dead as idle is none).
