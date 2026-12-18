@@ -10,6 +10,8 @@ const row = (name: string, status: HomeStatus, idleFor: number): Row => ({
   name, sessionId: name, emoji: '🦬', desc: name, lastActive: NOW - idleFor, status, actionable: false, url: `https://x.test/${name}`,
   oauthUrl: null, watches: [], contextLinks: [], artifacts: [], sessionType: 'thread_owner', openLines: false, now: NOW,
 })
+/** The needs a row draws as items of its own (the top On you did not list them): derived items. */
+const drawnNeeds = (s: { progress?: { overview?: { groups: { items: { derived?: true; move: string }[] }[] } } }): string[] => s.progress?.overview?.groups.flatMap(g => g.items.filter(i => i.derived).map(i => i.move)) ?? []
 const build = (rows: Row[], first?: string) => dashboardTest!.buildBoard(rows, 0, [], { at: NOW, scope: first ? { own: first } : undefined, fits: () => true })
 
 describe('the board fold', () => {
@@ -73,11 +75,14 @@ describe('the board order', () => {
   // Guards: a row that contradicts itself, an Idle chip beside a "Needs you" line the operator already answered; and a need listed twice, in the On you at the top and in its row.
   test('a need the operator answered is nowhere; an open one is in the board-wide On you and not repeated in its row', () => {
     const progress = { inFlight: 'build', next: 'ship', needsYou: ['pick a name'], at: NOW - 60_000 }
+    const selfOf = (b: ReturnType<typeof build>) => b.sessions[0].progress!.self?.move
     const boardOf = (openNeed: boolean) => build([{ ...row('s', openNeed ? 'needs_you' : 'idle', 0), progress, openLines: openNeed }])
     expect(boardOf(true).onYou!.needs.map(n => [n.session?.name, n.text, n.since])).toEqual([['s', 'pick a name', NOW - 60_000]])
-    expect(boardOf(true).sessions[0].progress!.fields.map(f => f.label)).toEqual(['In flight', 'Next'])
+    expect(selfOf(boardOf(true))).toBe('build · next: ship')
+    expect(drawnNeeds(boardOf(true).sessions[0])).toEqual([])
     expect(boardOf(false).onYou).toEqual({ needs: [], more: 0, older: 0 })
-    expect(boardOf(false).sessions[0].progress!.fields.map(f => f.label)).toEqual(['In flight', 'Next'])
+    expect(selfOf(boardOf(false))).toBe('build · next: ship')
+    expect(drawnNeeds(boardOf(false).sessions[0])).toEqual([])
   })
 
   // Guards: a need dropped from both places when the block at the top is full.
@@ -87,9 +92,9 @@ describe('the board order', () => {
     expect(board.onYou!.needs).toHaveLength(10)
     expect(board.onYou!.more).toBe(2)
     expect(board.onYou!.needs[0]!.text).toBe('need 0')
-    const labels = (name: string) => board.sessions.find(s => s.name === name)!.progress!.fields.map(f => f.label)
-    expect(labels('s0')).not.toContain('Needs you')
-    expect(labels('s11')).toContain('Needs you')
+    const drawn = (name: string) => drawnNeeds(board.sessions.find(s => s.name === name)!)
+    expect(drawn('s0')).toEqual([])
+    expect(drawn('s11')).toEqual(['need 11'])
   })
 
   // Guards: the same key in two sessions counting twice.
@@ -115,10 +120,10 @@ describe('the board order', () => {
     ]
     const board = build(rows)
     expect(board.onYou!.needs.map(n => [n.session?.name, n.key ?? n.text])).toEqual([['lead', 'CASE-90'], ['plain', 'sign it']])
-    const labels = (name: string) => board.sessions.find(s => s.name === name)!.progress!.fields.map(f => f.label)
-    expect(labels('lead')).not.toContain('Needs you')
+    const drawn = (name: string) => drawnNeeds(board.sessions.find(s => s.name === name)!)
+    expect(drawn('lead')).toEqual([])
     // The plain session's line is listed at the top, so its row does not repeat it.
-    expect(labels('plain')).not.toContain('Needs you')
+    expect(drawn('plain')).toEqual([])
   })
 
   // Guards: a board of one session's tree repeating, above its own row, the items that row draws in full; and naming the session on each line of its own block.
@@ -143,9 +148,9 @@ describe('the board order', () => {
     const board = build(rows)
     expect(board.onYou).toMatchObject({ more: 0, older: 1 })
     expect(board.onYou!.needs.map(n => n.session?.name)).toEqual(['fresh'])
-    const labels = (name: string) => board.sessions.find(s => s.name === name)!.progress!.fields.map(f => f.label)
-    expect(labels('stale')).toContain('Needs you')
-    expect(labels('fresh')).not.toContain('Needs you')
+    const drawn = (name: string) => drawnNeeds(board.sessions.find(s => s.name === name)!)
+    expect(drawn('stale')).toEqual(['sign it'])
+    expect(drawn('fresh')).toEqual([])
     // The same needs on a scoped board are all listed.
     expect(build(rows, 'fresh').onYou).toMatchObject({ older: 0 })
   })
@@ -156,6 +161,6 @@ describe('the board order', () => {
     const board = build([{ ...row('a', 'needs_you', 0), openLines: false, progress }])
     expect(board.onYou!.needs.map(n => n.key)).toEqual(['K-1'])
     expect(board.onYou!.more).toBe(0)
-    expect(board.sessions[0].progress!.fields.map(f => f.label)).not.toContain('Needs you')
+    expect(drawnNeeds(board.sessions[0])).toEqual([])
   })
 })

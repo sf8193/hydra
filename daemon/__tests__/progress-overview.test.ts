@@ -116,13 +116,13 @@ test('derive: zero terms are left out except on you; empty me and others groups 
 // Guards: the compact row (a list of sessions) carrying more than the headline and On you.
 test('compact: the headline, the On you items and the items that have a builder, links inline, no lead; none when nothing else is drawn', () => {
   const full = { ...O, lead: 'L', items: [...O.items.map(i => ({ ...i, links: ['https://a.b/c'] })), { key: 'b1', move: 'x', seen: 5, holder: 'me' as const, builder: 'frog' }] }
-  const c = boardOverview(full, true, 0)
+  const c = boardOverview(full, true, true, 0)
   expect(c).toMatchObject({ headline: '2 on you · 2 on me · 2 on others', compact: true })
   expect(c.lead).toBeUndefined()
   expect(c.groups.map(g => g.kind)).toEqual(['you', 'me'])
   expect(c.groups[0]!.items.map(i => [i.key, i.links])).toEqual([['y1', [{ url: 'https://a.b/c', label: 'a.b' }]], ['y2', [{ url: 'https://a.b/c', label: 'a.b' }]]])
   expect(c.groups[1]!.items.map(i => i.key)).toEqual(['b1'])
-  expect(boardOverview(ovOf([{ key: 'm', move: 'x', seen: 5, holder: 'me' }]), true, 0).groups).toEqual([])
+  expect(boardOverview(ovOf([{ key: 'm', move: 'x', seen: 5, holder: 'me' }]), true, true, 0).groups).toEqual([])
 })
 
 // Guards: the red marker missing for an item held by you, or a need counted twice.
@@ -334,15 +334,16 @@ test('an item held by you: the status and the On you block agree after the opera
 })
 
 // Guards: a row drawing the items the top block lists, or hiding the ones it could not list.
-test('a row says how many of its On you items are listed above, and keeps the ones the top could not list', () => {
+test('a row leaves out the On you items the top lists (the headline counts them), and keeps the ones the top could not list', () => {
   const o = ovOf(Array.from({ length: 3 }, (_, i) => ({ key: `K-${i}`, move: 'x', seen: 5, holder: 'you' as const })))
-  const all = boardOverview(o, false, 0, () => true).groups[0]!
-  expect(all).toMatchObject({ items: [], above: 3 })
-  const some = boardOverview(o, false, 0, i => i.key !== 'K-2').groups[0]!
+  const all = boardOverview(o, true, false, 0, () => true)
+  expect(all.groups).toEqual([])
+  expect(all.headline).toBe('3 on you')
+  const some = boardOverview(o, true, false, 0, i => i.key !== 'K-2').groups[0]!
   expect(some.items.map(i => i.key)).toEqual(['K-2'])
   expect(some.above).toBe(2)
-  expect(boardOverview(o, true, 0, () => true).groups[0]).toMatchObject({ items: [], above: 3 })
-  expect(boardOverview(ovOf([]), false, 0, () => true).groups[0]).toMatchObject({ empty: 'nothing on you' })
+  expect(boardOverview(o, true, true, 0, () => true).groups).toEqual([])
+  expect(boardOverview(ovOf([]), true, false, 0, () => true).groups[0]).toMatchObject({ empty: 'nothing on you' })
 })
 
 // Guards: a short name or a builder not reaching the stored item, a long name cut to half a name, or refused without the session being told.

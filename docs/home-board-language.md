@@ -2,7 +2,7 @@
 
 **A session says what it carries as items; hydra groups them by who holds the next move; one renderer per platform draws them, on a session's own board and on the default `/home` alike.**
 
-Status: partly built. The stated form (`progress.overview`, #1166), the `name` and `builder` fields, the CI mark on a PR link and the roll-up exist. The default board's derived items (`itemsOf`) and the other changes under "What changes in today's renders" come in the PRs after. This page is the contract they meet.
+Status: built. The stated form (`progress.overview`, #1166), `name`, `builder`, the CI mark on a PR link and the roll-up (#1174), and the default board's derived items (`itemsOf` in `shared/home-board.ts`, the one adapter every row is drawn from) exist. This page is the contract they meet.
 
 The board is read on a phone. Every rule below is chosen for one glance: who it waits on, what the next move is, how long it has waited.
 
@@ -73,8 +73,8 @@ A session with no overview is read through the same language. `itemsOf(session)`
 
 | It said | It becomes | Notes |
 |---|---|---|
-| `needs_you` line | an item held by `"you"`: `key` is the session's name plus the line (so two needs of one session are two items, each with its own age), `move` the line, `since` when hydra first saw the line, `url` the session's thread | Only a line the operator has not answered counts (`openLines`), and only one sent after the overview, if any (`linesAreNeeds`). Drawn without its key: the session's name is already on the row or the run. |
-| `in_flight`, `next` | the session's own item held by `"me"`: `key` the session's name, `move` is `in_flight`, then `next: …` when set | At most one. An item keyed with the session's own name draws without the key; the row's header already says it. |
+| `needs_you` line | an item held by `"you"`: `key` is the session's name plus the line (so two needs of one session are two items, each with its own age), `move` the line, `since` when hydra first saw the line | Only a line the operator has not answered counts (`openLines`), and only one sent after the overview, if any (`linesAreNeeds`). Drawn without its key: the session's name is already on the row or the run. |
+| `in_flight`, `next` | the session's own item held by `"me"`: `key` the session's name, `move` is `in_flight`, then `next: …` when set | At most one, drawn on its own line under the row's header: not in a group and not counted. An item keyed with the session's own name draws without the key; the header already says it. |
 | an `overview` | its items, as stated | The session's own item is added only when the overview has no item keyed as the session. |
 
 One rule fixes the counts: **the headline is drawn only for an overview the session stated.** A plain worker's derived items are what its row already says (its status, its own line); counting them again would put "1 on you" on a row marked Needs you.
@@ -106,7 +106,7 @@ Builders roll up onto the items they work. A builder is a child session; the boa
 - **In a list of sessions** a row draws its headline, its On you items and its items that have a builder, so each builder is seen on the item it works.
 - A `builder` that names no live session is drawn as text. Nested builders roll up the same way, one level at a time.
 - **A child that sends an overview itself keeps its row**: its items are its own board, and its own children roll up into it. A child idle over a day that no item names stays in the idle line.
-- **A parent that states no overview folds its children only after the derived items land** (the `itemsOf` PR); until then its children keep their rows.
+- **A parent that states no overview folds its children too**: any session with progress has an overview (stated or derived), so the sessions under it fold into it; only one that states an overview itself keeps its row.
 - **Trouble is never cut.** An item whose chip carries a child's trouble or its lines is never cut by "+N more". When the row is still too long, the rungs run in this order, and the board is never left blank: (1) unpinned items go, their chips moving to the fold line; (2) the pinned items' words are cut at a word, to 120, 80, 50, 30, then 15 characters; (3) the pinned items' links go; (4) only the fold line is drawn, with every child, its trouble and its ❗, each `↳` line cut at a word, and at the last the lines themselves go while the ❗ stays. Rung 4 draws the items no more: the row says "+N more" and the children are the fold line's. A need is still on the board's top On you wherever the board has one.
 - **A chip the cut took.** A chip cut with its item, or one naming a session that keeps its own row, goes to the fold line; this holds for a session that is not a descendant too.
 - **The fold line** lists children in trouble first, then the rest, most recently active first. A child that Needs you with no open line still counts as one item held by "you" in the headline and its chip reads `(Needs you) ❗`.
@@ -209,7 +209,10 @@ Everything not listed draws as today. The code PR pins each line below with a go
 | A default row's `Now: X · Next: Y` | `- X · next: Y` | One item line, nothing to decode. |
 | A default row's `Needs you: text` line | no line on the row while the top block lists it; on the row when the block folded it (`+N older`) or cut it (`+N more`) | Same rule as a stated item: drawn once, and never nowhere. |
 | A stated row's `🫵 On you` title and `+N listed above` when the block lists every item | headline only | The headline counts them; the title and the aside say it twice. |
-| A stated row's Now and Next lines | the session's own item, `- X · next: Y` | Same shape as the default. |
+| A stated row's Now and Next lines | the session's own item, `- X · next: Y`, first under the header | Same shape as the default; today the lines follow the overview. |
+| A plain row's Needs-you lines under its overview | an item in the row's `🫵 On you` group | One drawing for every session. |
+| A parent that states no overview | folds the sessions under it into `+N other builders` | Everything rolls up, stated or not. |
+| A row that cannot fit all its needs | counts what it cut (`+N more`) | Today a default row dropped its last lines without saying so. |
 | A PR link | the same link with its CI mark when the session watches it | The CI result rides on the link it is about. |
 | An item | gains `name` and `builder` | New fields. |
 | An item held by others | `… · move · the bank`, the holder after the move | One fixed order of parts; today the holder is drawn before the move. |

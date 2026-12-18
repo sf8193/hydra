@@ -32,10 +32,10 @@ test('an overview item is one line with its links last, a wait is marked only pa
   expect(sections.filter(t => t.includes('*<'))).toHaveLength(1)   // only the child's row opens with a header
   const items = (blocks.find(b => b.type === 'context') as { elements: { text: string }[] }).elements[0]!.text.split('\n').filter(l => l.startsWith('•'))
   expect(items.map(l => l.replace(/<[^|>]+\|([^>]+)>/g, '[$1]'))).toEqual([
-    '• [BANK-1] · merge the fix · [PR #12] · [thread]',
-    '• [BANK-2] · merge the other fix · ⚠ 1d · [PR #13]',
     '• *BANK-3* · cancel the wire · ⚠ 3d',
-  ])
+    '• [BANK-2] · merge the other fix · ⚠ 1d · [PR #13]',
+    '• [BANK-1] · merge the fix · [PR #12] · [thread]',
+  ])   // oldest first: the order is the board's (since ?? seen), not the order sent
 })
 
 // Guards: the top On you (scoped boards list past a day) and a row's Needs you drawing a long wait another way, or a short one at all.
@@ -128,8 +128,8 @@ describe('the limits Slack puts on the tab\'s own text', () => {
     expect(blocks).toHaveLength(91)
   })
 
-  // Guards: a row saying "listed above" of an On you line the section had no room to draw (the top block cut by the gateway's own measure, the rows told by the board).
-  test('On you at the field limits: fewer than ten lines fit, and the rows say "listed above" of those alone', () => {
+  // Guards: a row leaving out an On you line the section had no room to draw (the top block cut by the gateway's own measure, the rows told by the board): a row draws its item only when the top block does not.
+  test('On you at the field limits: fewer than ten lines fit, and a row draws the items the top could not list', () => {
     const rows = Array.from({ length: 10 }, (_, i) => ({ ...row!, name: `session-${i}-${'n'.repeat(80)}`, sessionId: `s${i}`, now: NOW,
       progress: { inFlight: 'a', next: 'b', needsYou: [], at: NOW, overview: { at: NOW - i, items: [{ key: `CASE-${i}`, url: `https://linear.app/x/issue/CASE-${i}`, move: 'm'.repeat(i % 2 ? 60 : 200), holder: 'you' as const, seen: NOW - i * 1000, links: ['https://a.b/1', 'https://a.b/2'] }] } } }))
     const board = dashboardTest!.buildBoard(rows as never, 0, [], { at: NOW, fits: onYouFits })
@@ -141,8 +141,8 @@ describe('the limits Slack puts on the tab\'s own text', () => {
     expect(top!.length).toBeLessThanOrEqual(3000)
     expect(top!.split('\n')[0]).toBe('*🫵 10 on you*')
     expect(top!.split('\n').at(-1)).toBe(`_+${10 - drawn} more_`)
-    const above = board.sessions.reduce((n, s) => n + (s.progress?.overview?.groups[0]?.above ?? 0), 0)
-    expect(above).toBe(drawn)
+    // The rows of the listed items draw no group (the headline counts them); the others draw their item.
+    expect(board.sessions.filter(s => !s.progress?.overview?.groups.length).length).toBe(drawn)
     expect(board.sessions.filter(s => s.progress?.overview?.groups[0]?.items.length).length).toBe(10 - drawn)
   })
 

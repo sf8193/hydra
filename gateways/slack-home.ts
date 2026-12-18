@@ -2,7 +2,7 @@
  * The Home board (shared/home-board.ts) as Slack's App Home tab: Block Kit, the board's plain text escaped here and nowhere else.
  */
 
-import { ciMark, fitOverview, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, fieldLines, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip } from '../shared/home-board.js'
+import { ciMark, fitOverview, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip } from '../shared/home-board.js'
 import { firstChars } from '../shared/text.js'
 import { homeStatusAction, homeStatusLabel, homeStatusName, homeStatusTone } from '../infra/home-status.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
@@ -90,7 +90,7 @@ const needLines = (c: BoardChip): string[] => (c.lines ?? []).map(t => `   ↳ $
 /** An item on one line: "• KEY Name · the move · ⚠ 2d · PR #12 ✓ · 🐸 frog", then under it what its builder holds open. */
 function itemLine(i: BoardItem, kind: OverviewGroup['kind']): string {
   const key = i.url ? `<${url(i.url)}|${esc(i.key)}>` : `*${esc(i.key)}*`
-  const parts = [i.name ? `${key} ${esc(i.name)}` : key, ...(kind === 'others' && typeof i.holder === 'object' ? [`*${esc(i.holder.external)}*`] : []), esc(i.move),
+  const parts = [...(i.derived ? [] : [i.name ? `${key} ${esc(i.name)}` : key]), ...(kind === 'others' && typeof i.holder === 'object' ? [`*${esc(i.holder.external)}*`] : []), esc(i.move),
     ...(i.wait ? [i.wait] : []), ...(i.chip ? [chipText(i.chip)] : []), ...(i.links ?? []).map(l => `<${url(l.url)}|${esc(l.label)}>${l.mark ? ` ${l.mark}` : ''}`)]
   return [`• ${parts.join(' · ')}`, ...(i.chip ? needLines(i.chip) : [])].join('\n')
 }
@@ -104,7 +104,7 @@ function groupLines(g: OverviewGroup): string[] {
 /** An overview as lines: the headline, the lead, then each group's title over its items, then what was cut. */
 function overviewLines(o: BoardOverview, hidden: number): string[] {
   return [
-    `*${esc(o.headline)}*`,
+    ...(o.headline ? [`*${esc(o.headline)}*`] : []),
     ...(o.lead ? [esc(o.lead)] : []),
     ...o.groups.flatMap(groupLines),
     ...(hidden ? [`_+${hidden} more_`] : []),
@@ -113,24 +113,25 @@ function overviewLines(o: BoardOverview, hidden: number): string[] {
 }
 
 /**
- * A row's progress: its overview, then what it is on now and next (escaped, then the PRs it names linked), a line for each need, one line of CI marks, then the
+ * A row's progress: what it is on (escaped, then the PRs it names linked), then its overview, one line of CI marks, then the
  * flag when its progress is stale, which stays last. Lines are dropped to fit one context element, the fixed lines first kept: the overview takes what they leave, its items cut from the end.
  */
 function progressLines(p: BoardProgress): string[] {
   const linked = (text: string) => prMentions(esc(text), p.prs).map(r => r.url ? `<${r.url}|${r.text}>` : r.text).join('')
-  const fields = fieldLines(p.fields, linked)
+  // What the session itself is on, one item line, with the PRs it names linked.
+  const self = p.self ? [`• ${linked(p.self.move)}`] : []
   // The watched PRs no drawn item holds, on one line.
   const restOf = (o?: BoardOverview): string[] => {
     const ci = looseCi(p.ci, o?.groups ?? []).map(c => `${ciMark(c.check)} <${c.url}|#${c.number}>`.trim()).join(' · ')
-    const rest = [...fields, ...(ci ? [`${o ? 'Other PRs: ' : ''}${ci}`] : [])]
-    while (rest.length && size(rest) > CONTEXT_TEXT_MAX) rest.pop()
+    const rest = [...(ci ? [`${o ? 'Other PRs: ' : ''}${ci}`] : [])]
+    while (rest.length && size([...self, ...rest]) > CONTEXT_TEXT_MAX) rest.pop()
     return rest
   }
   const stale = p.stale ? [`_⚠ progress last updated ${p.stale}_`] : []
   const size = (lines: string[]) => [...lines, ...stale].join('\n').length
   // The overview takes what the fixed lines leave: unpinned items cut from the end, then what a folded session said cut at a word (fitOverview).
-  const fitted = p.overview ? fitOverview(p.overview, (o, hidden) => size([...overviewLines(o, hidden), ...restOf(o)]) <= CONTEXT_TEXT_MAX) : undefined
-  return [...(fitted ? overviewLines(fitted.overview, fitted.hidden) : []), ...restOf(fitted?.overview), ...stale]
+  const fitted = p.overview ? fitOverview(p.overview, (o, hidden) => size([...self, ...overviewLines(o, hidden), ...restOf(o)]) <= CONTEXT_TEXT_MAX) : undefined
+  return [...self, ...(fitted ? overviewLines(fitted.overview, fitted.hidden) : []), ...restOf(fitted?.overview), ...stale]
 }
 
 /** One of a row's links as its context line. */

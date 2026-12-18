@@ -78,7 +78,7 @@ describe('the board as Discord markdown', () => {
 
   test('progress: PRs the session owns are linked, its CI marks on one line, its age last', () => {
     const text = textOf(discordHomePages(boardOf([row(0)])))
-    expect(text).toContain('\nNow: Writing the renderer tests for [#1150](https://github.com/o/hydra/pull/1150); the page packer')
+    expect(text).toContain('\n- Writing the renderer tests for [#1150](https://github.com/o/hydra/pull/1150); the page packer')
     expect(text).toContain('\n⏳ [#1150](https://github.com/o/hydra/pull/1150)')
   })
 })
@@ -95,7 +95,7 @@ describe('discordHomePages: the board inside Discord\'s message limits', () => {
     expect(order).toHaveLength(30)
     expect(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1]!))).toBe(true)
     expect(text).toContain(' · Needs you\n')
-    expect(text).toContain('\nNow: Writing the renderer tests for [#1150](https://github.com/o/hydra/pull/1150)')
+    expect(text).toContain('\n- Writing the renderer tests for [#1150](https://github.com/o/hydra/pull/1150)')
     expect(sessionsEmbed(pages).title).toBe('Active Sessions (30)')
     expect(pages.flat().map(e => e.title).filter(Boolean)).toEqual(['🫵 8 on you', 'Active Sessions (30)', 'Recent (5)'])
   })
@@ -244,16 +244,17 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
       '**🤖 On me**',
       '- [BANK-2](<https://linear.app/x/issue/BANK-2>) · reconcile the ledger · [thread](<' + thread(7) + '>) · [PR #10216](<https://github.com/o/hydra/pull/10216>)',   // links last, on the item's own line, a thread as a plain link
       '**🤼 On others**',
+      '- [BANK-4](<https://linear.app/x/issue/BANK-4>) · **legal** · sign off',   // oldest first by since ?? seen: with no `since`, BANK-4 is as old as when it was first seen (1), before BANK-3 (360000)
       '- **BANK-3** · **Acme \\*Bank\\*** · wait for the bank \\[x\\](https://evil.test)',
-      '- [BANK-4](<https://linear.app/x/issue/BANK-4>) · **legal** · sign off',
     ].join('\n'))
   })
 
   // Guards: the all-sessions list carrying a session's whole overview.
-  test('in a list of sessions the row has the headline and its On you count, its items being listed at the top', () => {
+  test('in a list of sessions the row has the headline and what it is on, its On you items being listed at the top and so not drawn again', () => {
     const rows = [own(overview), { ...own(undefined), sessionId: 's9', name: 'other' }]
     const text = sessionsEmbed(discordHomePages(dashboardTest!.buildBoard(rows, 0, [], { at: 600_000, fits: onYouFits }))).description!.split('\n\n')[0]!
-    expect(text).toContain('**1 on you · 1 on me · 2 on others**\n**🫵 On you**\n_+1 listed above_\nNow:')
+    expect(text).toMatch(/\n- Writing the renderer tests[^\n]*\n\*\*1 on you · 1 on me · 2 on others\*\*$/)   // what it is on, then the headline, which counts the item the top lists; no On you title or "listed above" aside says it again
+    expect(text).not.toContain('On you')
     for (const absent of ['BANK-1', 'BANK-2', 'BANK-3', 'On me', 'On others', 'as of', 'urgent']) expect(text).not.toContain(absent)
   })
 
@@ -265,8 +266,8 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     expect(text).not.toContain('On others')
   })
 
-  // Guards: a row saying "listed above" of an On you line the embed had no room to draw (the top block cut by the gateway's own measure, the rows told by the board).
-  test('On you at the field limits: fewer than ten lines fit one row, and the rows say "listed above" of those alone', () => {
+  // Guards: a row leaving out an On you line the embed had no room to draw (the top block cut by the gateway's own measure, the rows told by the board): a row draws its item only when the top does not.
+  test('On you at the field limits: fewer than ten lines fit one row, and a row draws the items the top could not list', () => {
     const rows = Array.from({ length: 10 }, (_, i) => own({ at: SENT, items: [{ key: `CASE-${i}-${'k'.repeat(30)}`, url: `https://linear.app/x/issue/CASE-${i}`, move: 'm'.repeat(i % 3 ? 200 : 60), holder: 'you', since: 1000 * (i + 1), links: ['https://a.b/1', 'https://a.b/2'] }] },
       { name: `session-${i}-${'n'.repeat(90)}`, sessionId: `s${i}` }))
     const board = dashboardTest!.buildBoard(rows, 0, [], { at: 600_000, fits: onYouFits })
@@ -279,7 +280,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     expect(top.title).toBe('🫵 10 on you')
     expect(top.description!.split('\n').filter(l => l.startsWith('- '))).toHaveLength(drawn)
     expect(top.description!.split('\n').at(-1)).toBe(`_+${10 - drawn} more_`)
-    expect((textOf(pages).match(/_\+1 listed above_/g) ?? []).length).toBe(drawn)
+    expect(textOf(pages)).not.toContain('listed above')
     expect((textOf(pages).match(/\n- \[CASE-/g) ?? []).length).toBe(10 - drawn)
   })
 
@@ -316,8 +317,8 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     expect(pages[0]![0]!.title).toBe('🫵 3 on you')
     expect(pages[0]![0]!.description!.split('\n')).toEqual([`**[now1](${url(1)})**`, '- fresh', '_+2 older_'])
     // Each older need is still in its own row.
-    expect(textOf(pages)).toContain('Needs you: stale one · ⚠ 4d')
-    expect(textOf(pages)).toContain('Needs you: stale two · ⚠ 4d')
+    expect(textOf(pages)).toContain('**🫵 On you**\n- stale one · ⚠ 4d')
+    expect(textOf(pages)).toContain('**🫵 On you**\n- stale two · ⚠ 4d')
   })
 
   // Guards: a row's need with no age (a two-day-old ask reading like a new one), and a scoped board of a session with an overview and children repeating their asks above their rows.
@@ -328,8 +329,8 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     const pages = discordHomePages(dashboardTest!.buildBoard([pm, ...kids], 0, [], { at: 600_000, scope: { own: 'pm' }, title: "pm's board", fits: onYouFits }))
     expect(pages.flat().some(e => e.title?.startsWith('🫵'))).toBe(false)
     const text = textOf(pages)
-    for (const l of ['Needs you: Say whether to drop it · ⚠ 2d', 'Needs you: Pick a name · ⚠ 2d']) expect(text).toContain(l)
-    expect(text).toMatch(/^Needs you: Approve the schema$/m)   // a two-hour wait draws no age
+    for (const l of ['- Say whether to drop it · ⚠ 2d', '- Pick a name · ⚠ 2d']) expect(text).toContain(l)
+    expect(text).toMatch(/^- Approve the schema$/m)   // a two-hour wait draws no age
   })
 
   // Guards: the operator's 12-17 verdict ("way too much noise, not legible") on the PM's board: an item's links on a line of their own under a list
@@ -370,8 +371,8 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
         `- [BANK-3350](<https://linear.app/x/issue/BANK-3350>) · merge the Plaid fix (see the duplicate card); needs a reviewer · [PR #10232](<${pr(10232)}>) · [thread](<${thread(1)}>)`,
         `- [BANK-3351](<https://linear.app/x/issue/BANK-3351>) · decide the 3 retry choices in the PR, then merge; it needs a reviewer · [PR #10231](<${pr(10231)}>) · [thread](<${thread(2)}>)`,
         '**🤼 On others**',
+        '- [NOCF-78](<https://linear.app/x/issue/NOCF-78>) · **Legal** · legal signs the vendor terms · ⚠ 2d',   // the longest wait first
         '- [NOCF-77](<https://linear.app/x/issue/NOCF-77>) · **Infra** · infra buys the 4 certificates',
-        '- [NOCF-78](<https://linear.app/x/issue/NOCF-78>) · **Legal** · legal signs the vendor terms · ⚠ 2d',
         '- [NOCF-79](<https://linear.app/x/issue/NOCF-79>) · **Bank** · bank confirms the cutoff',
         '- [NOCF-80](<https://linear.app/x/issue/NOCF-80>) · **Security** · security reviews the scope',
       ])

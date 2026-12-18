@@ -3,7 +3,7 @@
  */
 
 import { gateway, PLATFORM } from '../infra/config.js'
-import { boardOverview, LONG_IDLE_MS, linesAreNeeds, needsOf, onYouOf, rollUp, waitMark, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type OnYouFits, type OverviewContext } from '../shared/home-board.js'
+import { boardOverview, itemsOf, LONG_IDLE_MS, needsOf, onYouOf, rollUp, waitMark, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type OnYouFits, type OverviewContext } from '../shared/home-board.js'
 import { authorityId, registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
 import { transport } from '../sessions/bridge-transport.js'
@@ -18,7 +18,7 @@ import type { BlockingState } from '../engines/engine-adapter.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { daemonPastOrphanGrace, occupied } from '../sessions/occupancy.js'
 import { timed } from '../shared/loop-watch.js'
-import { ago, progressFields } from './progress.js'
+import { ago } from './progress.js'
 import { cutAtWord } from '../shared/text.js'
 import { homeScope } from './home-scope.js'
 const DEBOUNCE_MS = 2000
@@ -178,6 +178,11 @@ const boardKid = (k: SessionRow): BoardKid => {
 /** `own`: the board is of this session (its own thread's), so its overview is drawn in full; in a list of sessions it is compact. `kids`: the sessions folded into its overview (foldRows). */
 function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: ReadonlySet<string>, own = false, kids: readonly SessionRow[] = [], others: readonly SessionRow[] = []): BoardSession {
   const p = r.progress
+  // Everything the row says of its session's work is its items (itemsOf), stated or not: one overview, one drawing. An answered need is not an item (openLines). The board's own overview says what it is on, so its own line would say it twice.
+  const it = itemsOf(r)
+  const stated = !!it.stated
+  const overview = p ? boardOverview({ ...(it.stated?.lead ? { lead: it.stated.lead } : {}), items: it.items }, stated, !own, r.now, i => (i.derived ? shown : listed).has(`${r.sessionId}\n${i.derived ? i.move : i.key}`), overviewContext(r, kids, shown, others)) : undefined
+  const board = { ...(overview && (overview.stated || overview.groups.length || overview.others) ? { overview } : {}), ...(it.self && (!own || !stated) ? { self: it.self } : {}) }
   return {
     sessionId: r.sessionId,
     ...(own ? { own: true as const } : {}),
@@ -190,15 +195,11 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
     status: { state: r.status, actionable: r.actionable, url: r.oauthUrl ?? r.url },
     ...(p ? {
       progress: {
-        // An answered need is not shown: the row would say Needs you beside a status that says nothing does. A line older than the session's overview is not a need (linesAreNeeds). Each line says how long it has waited, when that is long.
-        // The board's own overview says what it is on: its Now and Next lines would say it twice.
-        fields: progressFields(p).filter(f => !(own && p.overview && f.label !== 'Needs you')).filter(f => f.label !== 'Needs you' || (linesAreNeeds(p) && r.openLines && !shown.has(`${r.sessionId}\n${f.text}`)))
-          .map(f => ({ label: f.label, text: cutAtWord(f.text, PROGRESS_LINE_MAX), ...(f.label === 'Needs you' ? waitOf(p.needsSeen?.[f.text.toLowerCase()] ?? p.at, r.now) : {}) })),
         prs: [...r.watches.map(w => w.prUrl), ...r.artifacts],
         // The PRs a folded session watches are the row's too: no item holding one leaves it in this line, since that session has no row.
         ci: [...new Map([...r.watches, ...kids.flatMap(k => k.watches)].map(w => [w.prUrl, w] as const)).values()].slice(0, CI_WATCHES_MAX).map(w => ({ url: w.prUrl, number: w.prNumber, check: w.lastCheckStatus })),
         ...(r.status === 'working' && r.lastActive - p.at > PROGRESS_STALE_MS ? { stale: ago(p.at, r.now) } : {}),
-        ...(p.overview ? { overview: boardOverview(p.overview, !own, r.now, i => listed.has(`${r.sessionId}\n${i.key}`), overviewContext(r, kids, shown, others)) } : {}),
+        ...board,
       },
     } : {}),
     links: boardLinks({ watches: r.watches, artifacts: r.artifacts, contextLinks: r.contextLinks }),
@@ -221,11 +222,12 @@ const QUIET: readonly HomeStatus[] = ['working', 'idle', 'needs_you']
  */
 function foldRows(rows: SessionRow[], own?: string): Map<string, SessionRow[]> {
   const sends = (r: SessionRow) => !!r.progress?.overview
-  const into = rollUp(rows.map(r => ({ sessionId: r.sessionId, parentId: r.parentId, root: sends(r) && (r.sessionId === own || !isLongIdle(r)), stays: sends(r) })))
+  // A row with any progress says what it carries (its overview, stated or derived: itemsOf), so the sessions under it fold into it; one that states an overview itself keeps its row.
+  const into = rollUp(rows.map(r => ({ sessionId: r.sessionId, parentId: r.parentId, root: !!r.progress && (r.sessionId === own || !isLongIdle(r)), stays: sends(r) })))
   const byId = new Map(rows.map(r => [r.sessionId, r]))
   const folded = new Map<string, SessionRow[]>()
   for (const [id, rootId] of into) {
-    const kid = byId.get(id)!, named = byId.get(rootId)!.progress!.overview!.items.some(i => i.builder?.toLowerCase() === kid.name.toLowerCase())
+    const kid = byId.get(id)!, named = byId.get(rootId)!.progress!.overview?.items.some(i => i.builder?.toLowerCase() === kid.name.toLowerCase())
     if (isLongIdle(kid) && !named) continue
     folded.set(rootId, [...folded.get(rootId) ?? [], kid])
   }
