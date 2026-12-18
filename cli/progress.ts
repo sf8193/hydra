@@ -1,7 +1,8 @@
 // `hydra progress <platform>`: the calling session sets its own /home progress from a script, with no model step. It reads one progress
 // object on stdin (what set_progress takes) and sends it with the session's own identity (HYDRA_SESSION_ID and HYDRA_SESSION_TOKEN, which the
 // session's shell and any script it runs inherit); the daemon applies it through the one writer set_progress uses (app/own-record.ts).
-// Exit codes (docs/exit-codes.md): 0 set; 1 refused or unusable (including no daemon running for the platform) (the reason on stderr; the old progress is kept); 75 the daemon did not
+// Exit codes (docs/exit-codes.md): 0 set (an overview cut or with links dropped is stored, and the note is on stdout); 1 refused or unusable (including no daemon running for the platform) (the reason on stderr; the old progress is kept), or
+// an overview refused whole while the rest was stored (stderr says which: `overview refused, ...` then `stored anyway: ...`; the board keeps its last overview); 75 the daemon did not
 // answer (restarting or timed out: it may or may not have been applied, and progress is last-write-wins, so the script's next write is the retry).
 
 import { randomUUID } from 'crypto'

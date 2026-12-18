@@ -41,7 +41,7 @@ One thing a session carries. A line on the board.
 A line reads: `- INC-2041 Stuck wire · Call the bank to release it · the bank · ⚠ 2d · 🛠 worker-a · PR #12 ✓`.
 The order is fixed: key, name and label (joined by spaces, the name plain text, the label a code tag), move (linked when `move_url` is given), who (the name, when others hold it), wait, builder, links.
 
-Text past its bound is cut, except `name` and `label`: a `name` over 28 characters or a `label` over 40 refuses the whole overview, like a missing key, and the reply is told why (`why`), so neither is cut mid-word. A bad link, `move_url` or time is dropped (the item stays, its move drawn plain) and the reply says so. An item without a key, a move or a holder refuses the whole overview (`parseOverview`, `app/progress.ts`). At most 24 items.
+Text past its bound is cut, except `name` and `label`: a `name` over 28 characters or a `label` over 40 refuses the whole overview, like a missing key, and the reply is told why (`why`), so neither is cut mid-word. A bad link, `move_url` or time is dropped (the item stays, its move drawn plain) and the reply says so. An item without a key, a move or a holder refuses the whole overview (`parseOverview`, `app/progress.ts`). A refusal is never a note: the rest of the progress is stored and the last overview stays, and the caller is told first, as an error where it can be (`set_progress`, and `hydra progress`, which exits 1), as the reply result's first lines where the reply has posted (`overview refused, the last one stays: <why>`, then `stored anyway: in_flight, next, ...`). At most 24 items.
 
 ## The overview
 

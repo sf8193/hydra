@@ -4,8 +4,11 @@ import { ITEM_LABEL_MAX, ITEM_NAME_MAX, linkKey, type OverviewHolder, type Overv
 import { formatDuration } from '../infra/util.js'
 import { firstChars } from '../shared/text.js'
 
-/** What a reply's `progress` does to the session's: replaces it (`note`: what of its overview was dropped or cut), keeps it (`null`), or is ignored and the session told why. */
-export type ProgressResult = { kind: 'set'; progress: SessionProgress; note?: string } | { kind: 'keep' } | { kind: 'invalid'; why: string }
+/**
+ * What a reply's `progress` does to the session's: replaces it (`note`: what of its overview was dropped or cut, which the overview survives; `refused`: the
+ * overview was not stored at all, so the rest was set and the last overview stays), keeps it (`null`), or is ignored and the session told why.
+ */
+export type ProgressResult = { kind: 'set'; progress: SessionProgress; note?: string; refused?: string } | { kind: 'keep' } | { kind: 'invalid'; why: string }
 
 const MAX_FIELD = 200
 const MAX_NEEDS = 5
@@ -100,11 +103,11 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
   if (progress.holder !== undefined && progress.holder !== null && !holder) return { kind: 'invalid', why: 'holder must be "you", "me" or { external: name }: whose turn your next step is' }
   const nextDropped = { n: 0 }
   const nextUrl = link(progress.next_url, nextDropped)
-  let overview = prior?.overview, note = nextDropped.n ? `next_url dropped: only ${URL_RULE} are kept` : ''
+  let overview = prior?.overview, note = nextDropped.n ? `next_url dropped: only ${URL_RULE} are kept` : '', refused: string | undefined
   if (progress.overview === null) overview = undefined
   else if (progress.overview !== undefined) {
     const r = parseOverview(progress.overview, at, prior?.overview)
-    if ('why' in r) note = [note, `overview dropped: ${r.why}`].filter(Boolean).join('; ')
+    if ('why' in r) refused = `overview refused, ${prior?.overview ? 'the last one stays' : 'none is set'}: ${r.why}`
     else { overview = r.overview; note = [note, r.note].filter(Boolean).join('; ') }
   }
   // The overview speaks for the operator's needs in the reply that sends it (linesAreNeeds): a line beside it is not shown, and the session is told.
@@ -114,8 +117,14 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
   const asked = (x: { holder?: OverviewHolder; next: string; needsYou: string[] }) => x.holder === 'you' && !x.needsYou.length && x.next ? [x.next] : []
   const [lines, priorLines] = [[...needsYou, ...asked({ holder, next, needsYou })], prior ? [...prior.needsYou, ...asked(prior)] : []]
   const needsSeen = Object.fromEntries(lines.map(t => [t.toLowerCase(), prior?.needsSeen?.[t.toLowerCase()] ?? (priorLines.some(p => p.toLowerCase() === t.toLowerCase()) ? prior!.at : at)]))
-  return { kind: 'set', progress: { inFlight, next, needsYou, at, needsSeen, ...(holder ? { holder } : {}), ...(nextUrl ? { nextUrl } : {}), ...(overview ? { overview } : {}) }, ...(note ? { note } : {}) }
+  return { kind: 'set', progress: { inFlight, next, needsYou, at, needsSeen, ...(holder ? { holder } : {}), ...(nextUrl ? { nextUrl } : {}), ...(overview ? { overview } : {}) }, ...(note ? { note } : {}), ...(refused ? { refused } : {}) }
 }
+
+/** What of a progress was stored, by the names the session sent it under (a refused overview is not among them): the second half of a refusal's answer. */
+export const storedParts = (p: SessionProgress): string => ['in_flight', 'next', 'needs_you', ...(p.holder ? ['holder'] : []), ...(p.nextUrl ? ['next_url'] : [])].join(', ')
+
+/** The refusal, leading, then what was stored anyway: one wording for a script's stderr, set_progress's error and a reply's first line. */
+export const refusalLead = (r: Extract<ProgressResult, { kind: 'set' }>): string => `${r.refused}\nstored anyway: ${storedParts(r.progress)}`
 
 /** Store a progress on the session when it replaces the last one, from a posted reply or from set_progress: the one place a session's progress is written. The caller refreshes what shows it. */
 export function applyProgress(info: SessionInfo, progress: ReplyProgress | null | undefined): ProgressResult {
@@ -124,10 +133,17 @@ export function applyProgress(info: SessionInfo, progress: ReplyProgress | null 
   return r
 }
 
-/** Apply a posted reply's progress to the session. `changed`: it was replaced (the caller refreshes what shows it). `note`: a line for the reply's result when it was ignored. */
-export function recordProgress(info: SessionInfo, progress: ReplyProgress | null | undefined): { changed: boolean; note: string } {
+/**
+ * Apply a posted reply's progress to the session. `changed`: it was replaced (the caller refreshes what shows it). `note`: a line for the reply's result
+ * when it was ignored or cut. `lead`: a refused overview, which the result puts first, before the post's own line, so it is read.
+ */
+export function recordProgress(info: SessionInfo, progress: ReplyProgress | null | undefined): { changed: boolean; note: string; lead: string } {
   const r = applyProgress(info, progress)
-  return { changed: r.kind === 'set', note: r.kind === 'invalid' ? `\nprogress ignored: ${r.why}; send null to keep what you last said` : r.kind === 'set' && r.note ? `\n${r.note}` : '' }
+  return {
+    changed: r.kind === 'set',
+    lead: r.kind === 'set' && r.refused ? `${refusalLead(r)}\n` : '',
+    note: r.kind === 'invalid' ? `\nprogress ignored: ${r.why}; send null to keep what you last said` : r.kind === 'set' && r.note ? `\n${r.note}` : '',
+  }
 }
 
 /** How long ago `at` was, to the minute: "just now", "5m ago", "2d 3h ago". */

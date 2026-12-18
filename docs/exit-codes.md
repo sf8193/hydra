@@ -44,8 +44,8 @@ With `--json`, a refusal's `data` carries its flags: `permanent` (it can never b
 | | 1 | `failed`; also superseded, no daemon, or no answer in time. |
 | | 75 | `deferred`, printed as `<name>: deferred: <reason>`. |
 | | 130 | SIGINT (Ctrl-C), or a cancelled run that ended deferred. |
-| `hydra progress <platform>` | 0 | The session's progress is set: nothing posted, kept in `sessions.json`. |
-| | 1 | `error: ...`: not a session's shell, a token that is not the session's, `main`, a bad or `null` progress (the old one stays), a session kind that may not call `set_progress`, no daemon running for the platform, stdin over 256 KB, or a restricted or write-confined session (it cannot reach the socket; it has `set_progress`). |
+| `hydra progress <platform>` | 0 | The session's progress is set: nothing posted, kept in `sessions.json`. An overview cut to its bounds, or with a bad link or time dropped, is stored: stdout says what was cut. |
+| | 1 | `error: ...`: not a session's shell, a token that is not the session's, `main`, a bad or `null` progress (the old one stays), an overview that is refused whole (`error: overview refused, the last one stays: <why>`, then `stored anyway: in_flight, next, ...`: the rest of the progress is stored and the board keeps its last overview; send the overview again corrected), a session kind that may not call `set_progress`, no daemon running for the platform, stdin over 256 KB, or a restricted or write-confined session (it cannot reach the socket; it has `set_progress`). |
 | | 75 | `deferred`: the daemon did not answer (restarting, timed out). Not confirmed: it may or may not have been applied. Progress is last-write-wins, so the script's next write is the retry. |
 | `hydra post` (deprecated: `hydra deliver --to slack:…`) | 0 | The message is in the thread: posted now, or found by its key (`reused`). With `--json`, `{"ts","permalink","reused"}`. |
 | | 1 | `error: nothing was posted: ...`. With `--json`, no JSON. |

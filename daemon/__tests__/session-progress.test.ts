@@ -209,3 +209,20 @@ test('the next of a declared "you" keeps its age while it is sent again; a read 
   expect(after).not.toHaveProperty('holder')
   expect(after.next).toBe('another form')
 })
+
+// Guards: a refused overview reading as a success (the call "set" and the model moves on, the board keeps the old overview).
+test('set_progress with an overview it refuses is an error that leads with the refusal, and the rest is stored', async () => {
+  registry.get(SID)!.progress = undefined
+  const res = await executeTool('set_progress', { progress: { in_flight: 'i', next: 'n', needs_you: [], overview: { items: [{ key: 'T-1', move: 'm' }] } } }, SID)
+  expect(res.isError).toBe(true)
+  expect(res.content[0]!.text).toMatch(/^.*overview refused, none is set: each overview item needs .*\nstored anyway: in_flight, next, needs_you$/s)
+  expect(registry.get(SID)!.progress).toMatchObject({ inFlight: 'i', next: 'n' })
+})
+
+// Guards: the reply's refused overview trailing the "sent" line, where a model skims past it.
+test('a reply whose overview is refused posts, and its result leads with the refusal', async () => {
+  const res = await executeTool('reply', { chat_id: THREAD, text: 'pushed', progress: { in_flight: 'i', next: 'n', needs_you: [], overview: 'x' } }, SID)
+  expect(sent).toEqual(['pushed'])
+  expect(res.isError).toBeFalsy()   // the reply did post
+  expect(res.content[0]!.text).toMatch(/^overview refused, none is set: .*\nstored anyway: in_flight, next, needs_you\nsent \(id: m1\)$/s)
+})
