@@ -173,6 +173,13 @@ describe('the sessions under an overview-sending one are rolled into its items',
     expect(t).toContain('pick one')
   })
 
+  test('a parent cycle with no sender: a member with no progress is not a row to fold into, so the one that has progress keeps it', () => {
+    const rows = [row('a', '🐙', { parentId: 'b', status: 'needs_you', progress: undefined }),
+      row('b', '🦊', { parentId: 'a', progress: { inFlight: 'y', next: '', needsYou: [], at: NOW } })]
+    expect(board(rows, false).sessions.map(s => s.name)).toEqual(['b'])
+    expect(discord(rows, false)).toContain('🐙 [a]')
+  })
+
   test('a row that draws its asks as plain items has its CI line unlabelled (Discord, all sessions)', () => {
     const asks = Array.from({ length: 14 }, (_, i) => `ask ${i}`)
     const busy = row('solo', '🐙', { status: 'needs_you', progress: { inFlight: 'sorting', next: '', needsYou: asks, at: NOW } as never, openLines: true, watches: [{ prUrl: pr(5), prNumber: 5, lastCheckStatus: 'success' }] as never })
