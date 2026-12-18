@@ -27,7 +27,7 @@ Start with the gateway alone. Add a connector app only when you need what it doe
 
 **Router, in short.** Pros: people other than the operator can tag the app and get a session (limited by `reachable_by`); with your user token it hears threads the bot never joined; it reuses or revives the session that already fits instead of making a new one; every decision is auditable (`hydra events`). Cons: a second Slack app and tokens; a router session that runs on the operator's account, unconfined; tiers you tune by hand; and a single operator gets nothing from it. **Gateway only:** one app and nothing to debug, but only the operator and a place's `allow` list can reach it, and a thread the bot is not in is invisible.
 
-**Moving from connector back to gateway only:** delete every `[slack.apps.*]` block, the router specialist and the `[[rules]]` that name it, keep `[gateways.slack] listen = true` and the `[places]` blocks, then run `hydra config check slack` and restart. No `.env` change is needed.
+**Moving from connector back to gateway only:** delete every `[slack.apps.*]` block, the router specialist, the `[[rules]]` that name it and any specialist only the router reached, keep `[gateways.slack] listen = true` and the `[places]` blocks, then run `hydra config check slack` and restart. No `.env` change is needed.
 
 The sections below set up the gateway. [Apps in hydra.toml](slack-connector.md#apps-in-hydratoml) onward is the connector.
 
