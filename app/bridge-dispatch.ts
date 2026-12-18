@@ -313,10 +313,10 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
     switch (call.name) {
       case 'reply': {
         const { chat_id, text = '', reply_to, files = [], idempotency_key, broadcast, progress } = call.args
-        const said = { note: '' }   // why a posted reply's progress was ignored, for its result
+        const said = { note: '', lead: '' }   // what of a posted reply's progress was ignored, cut or refused, for its result (a refusal leads it)
         // A conversation id from a Slack delivery: the answer goes back into that conversation, and only there. `reply_to` is handed on as given: the conversation says what it can mean.
         if (chat_id.startsWith('slack:')) {
-          return { content: [{ type: 'text', text: await replyInConversation(callerSessionId, chat_id, text, files, reply_to, idempotency_key, broadcast === true, () => { const info = registry.get(callerSessionId ?? ''); if (!info) return; const r = recordProgress(info, progress); said.note = r.note; if (r.changed) refreshDashboard() }).then(posted => { noteReply(registry.get(callerSessionId ?? ''), chat_id); return posted + said.note }) }] }
+          return { content: [{ type: 'text', text: await replyInConversation(callerSessionId, chat_id, text, files, reply_to, idempotency_key, broadcast === true, () => { const info = registry.get(callerSessionId ?? ''); if (!info) return; const r = recordProgress(info, progress); said.note = r.note; said.lead = r.lead; if (r.changed) refreshDashboard() }).then(posted => { noteReply(registry.get(callerSessionId ?? ''), chat_id); return said.lead + posted + said.note }) }] }
         }
         if (idempotency_key !== undefined) throw new Error('idempotency_key is for Slack conversations only: nothing was posted')
         if (broadcast) throw new Error('broadcast is for Slack threads only: nothing was posted')
@@ -355,7 +355,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           const info = registry.get(callerSessionId)
           if (info) {
             noteReply(info, chat_id)
-            said.note = recordProgress(info, progress).note   // the refresh below shows new progress
+            { const r = recordProgress(info, progress); said.note = r.note; said.lead = r.lead }   // the refresh below shows new progress
             info.lastReplyId = sentIds[sentIds.length - 1]
             if (markReplied(info, chat_id)) registry.debouncedPersist()
             // lastReplyId drives the session's dashboard/list link — refresh (debounced) so it tracks the latest reply.
@@ -396,7 +396,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           sentIds.length === 1
             ? `sent (id: ${sentIds[0]})`
             : `sent ${sentIds.length} parts (ids: ${sentIds.join(', ')})`
-        return { content: [{ type: 'text', text: result + said.note }], sentIds }
+        return { content: [{ type: 'text', text: said.lead + result + said.note }], sentIds }
       }
 
       case 'fetch_messages': {

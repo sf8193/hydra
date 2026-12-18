@@ -40,10 +40,11 @@ test.each([
   ['an item without a holder', { items: [{ key: 'k', move: 'm' }] }],
   ['a holder that is no one', { items: [item('k', 'them')] }],
   ['an external holder without a name', { items: [item('k', { external: ' ' })] }],
-])('%s: the progress is set, the last overview kept, the note says why', (_n, overview) => {
+])('%s: the progress is set, the last overview kept, and the overview is refused with why', (_n, overview) => {
   const r = set(parseProgress({ ...base, overview } as any, 5, prog(STORED)))
   expect(r.progress).toMatchObject({ inFlight: 'a', next: 'b', overview: STORED })
-  expect(r.note).toMatch(/^overview dropped: \S/)
+  expect(r.refused).toMatch(/^overview refused, the last one stays: \S/)
+  expect(r.note).toBeUndefined()   // a refusal is not a note: it leads the result, a note trails it
 })
 
 // Guards: an over-long overview being refused whole, or passing the Home board's size plan.
@@ -87,7 +88,9 @@ test('recordProgress: keeps the overview across replies, clears on null, reports
   const info = { progress: { inFlight: 'x', next: 'y', needsYou: [], at: 1, overview: STORED } } as unknown as SessionInfo
   expect(recordProgress(info, base).changed).toBe(true)
   expect(info.progress!.overview).toEqual(STORED)
-  expect(recordProgress(info, { ...base, overview: 'x' } as any).note).toMatch(/^\noverview dropped: /)
+  const refusedNow = recordProgress(info, { ...base, overview: 'x' } as any)
+  expect(refusedNow.lead).toMatch(/^overview refused, the last one stays: \S.*\nstored anyway: in_flight, next, needs_you\n$/)
+  expect(refusedNow.note).toBe('')
   expect(info.progress!.overview).toEqual(STORED)
   recordProgress(info, { ...base, overview: null })
   expect(info.progress!.overview).toBeUndefined()
@@ -355,7 +358,7 @@ test('an item keeps its short name and its builder; a name past 28 characters re
   expect(set(parseProgress({ ...base, overview: { items: [item('C-1', 'you', { name: exact })] } } as any, 5)).progress.overview!.items[0]!.name).toBe(exact)
   const long = set(parseProgress({ ...base, overview: { items: [item('C-1', 'you', { name: 'x'.repeat(29) })] } } as any, 5, prog(STORED)))
   expect(long.progress.overview).toEqual(STORED)   // refused: the last one is kept
-  expect(long.note).toBe('overview dropped: item C-1 has a name of more than 28 characters: a name is 2 to 4 words')
+  expect(long.refused).toBe('overview refused, the last one stays: item C-1 has a name of more than 28 characters: a name is 2 to 4 words')
 })
 
 test('fitOverview: the session\'s own line is cut before any item is; it keeps a floor while items are cut', () => {
@@ -384,7 +387,7 @@ test('label: kept as sent, a label of more than 40 characters refuses the overvi
   expect(set(sent({ label: 'x'.repeat(40) })).progress.overview!.items[0]!.label).toHaveLength(40)
   const r = set(sent({ label: 'x'.repeat(41) }))
   expect(r.progress.overview).toEqual(STORED)
-  expect(r.note).toMatch(/^overview dropped: item INC-1 has a label of more than 40 characters/)
+  expect(r.refused).toMatch(/^overview refused, the last one stays: item INC-1 has a label of more than 40 characters/)
 })
 
 // Guards: a label reaching the board model (the item, and the On you need it is) and drawn after the name; no label, the same line as before.

@@ -1,8 +1,9 @@
 // `hydra progress`: a session's script sets its own /home progress over the CLI socket, through the one writer set_progress uses.
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { handleCLIRequest } from '../../app/cli-handler.js'
+import { progressCommand } from '../../cli/progress.js'
 import { registry, SessionRegistry } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { issueSessionToken } from '../../sessions/cli-caller.js'
@@ -107,4 +108,32 @@ test('a kind of session that may not call set_progress is refused, though its to
   expect(s.info.progress).toBeUndefined()
   s.info.sessionType = 'thread_owner'
   expect(await progress({ token: s.token }, { sessionId: s.sessionId, progress: GOOD })).toMatchObject({ ok: true })
+})
+
+// Guards: a script pushing a board and getting exit 0 while the overview it sent was refused (seen live: the board kept an overview two minutes old).
+// The real route: `hydra progress`'s own command, its request answered by the daemon's own handler.
+test('an overview that is refused exits 1 with the why and what was stored on stderr, and stores the rest', async () => {
+  const s = seed()
+  const old = { lead: 'old', items: [{ key: 'PR-1', move: 'merge', holder: 'you' }] }
+  const run = async (overview: unknown) => {
+    const err: string[] = [], out: string[] = []
+    const e = spyOn(console, 'error').mockImplementation((...a) => { err.push(a.join(' ')) })
+    const o = spyOn(console, 'log').mockImplementation((...a) => { out.push(a.join(' ')) })
+    const send = async (_sock: string, req: any) => ({ ...await handleCLIRequest({ ...req, caller: { token: s.token } }), type: 'cli-response' }) as any
+    const code = await progressCommand(['discord'], () => '/x.sock', { env: { HYDRA_SESSION_ID: s.sessionId, HYDRA_SESSION_TOKEN: s.token }, readStdin: () => JSON.stringify({ ...GOOD, holder: 'me', overview }), send })
+    e.mockRestore(); o.mockRestore()
+    return { code, err: err.join('\n'), out: out.join('\n') }
+  }
+  expect((await run(old)).code).toBe(0)
+  const bad = await run({ items: [{ key: 'PR-2', move: 'merge' }] })   // no holder
+  expect(bad.code).toBe(1)
+  expect(bad.out).toBe('')
+  expect(bad.err).toMatch(/^error: overview refused, the last one stays: each overview item needs a key, a move and a holder .*\nstored anyway: in_flight, next, needs_you, holder$/)
+  expect(s.info.progress).toMatchObject({ inFlight: 'merging', holder: 'me' })
+  expect(s.info.progress!.overview!.lead).toBe('old')
+  // Cut or dropped parts are partial and the overview is stored: still exit 0, the note on stdout.
+  const cut = await run({ items: [{ key: 'PR-3', move: 'merge', holder: 'you', url: 'not a url' }] })
+  expect(cut.code).toBe(0)
+  expect(cut.out).toMatch(/^progress set, nothing posted\noverview dropped 1 links/)
+  expect(s.info.progress!.overview!.items[0]!.key).toBe('PR-3')
 })

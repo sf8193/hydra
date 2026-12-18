@@ -150,7 +150,7 @@ Config:
   hydra progress <platform>            A session sets its own /home progress from a script: one progress object as JSON on stdin
                                        ({"in_flight","next","needs_you","holder"[,"next_url","overview"]}, as the set_progress tool takes it), applied for the session
                                        whose HYDRA_SESSION_ID and HYDRA_SESSION_TOKEN the shell holds (a script it runs inherits them). Posts
-                                       nothing and answers no one. Exit 0 set · 1 refused (reason on stderr, old progress kept; a restricted or
+                                       nothing and answers no one. Exit 0 set · 1 refused (reason on stderr, old progress kept; also an overview refused whole: the rest stored, the last overview kept; a restricted or
                                        write-confined session cannot reach the daemon) · 75 the daemon did not answer: not confirmed, send it again on the next write
   hydra config check [<platform>]      load hydra.toml as the daemon would; print errors and warnings
   hydra config propose --why "<reason>" <file | ->
