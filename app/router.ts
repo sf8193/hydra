@@ -15,7 +15,7 @@ import { transcribeDownloads, mergeTranscripts } from '../infra/transcription.js
 import { handleSpawnIntercept, handleTemplateSpawn, handleKillIntercept, handleRestartIntercept, handleReconnectIntercept, handleCommandsIntercept } from './commands/global.js'
 import { handleRecoverIntercept } from './recovery.js'
 import { resolveModelAlias, resolveEngineAlias, resolveAnyEngineAlias, isDeleteReaction, thumbOf, unknownModelMessage, DEFAULT_REVIEW_ROUNDS } from '../shared/constants.js'
-import { hearerOf, heardMeta, isForMain, noteMainChannel } from '../sessions/main.js'
+import { hearerOf, heardMeta, isForMain, noteMainChannel, opensWithName } from '../sessions/main.js'
 import { handleMainHandoffIntercept } from './main-handoff.js'
 import { handleThreadKillIntercept, handleHandoffIntercept, handleDestroyIntercept, handleForkIntercept, handleForksIntercept, handleResumeIntercept, handleRespawnIntercept, handlePeekIntercept } from './commands/thread.js'
 import { handleReviewIntercept, handleCancelReviewIntercept } from './commands/review.js'
@@ -150,7 +150,7 @@ export async function buildNotificationPayload(
  */
 function heardWithoutAsking(info: SessionInfo, msg: InboundMessage): boolean {
   return (gateway.dmThreadsAreExclusive && msg.isDM) || info.listening
-    || msg.content.toLowerCase().startsWith(info.tmuxName) || gateway.isReplyToUs(msg)
+    || opensWithName(info, msg) || gateway.isReplyToUs(msg)
 }
 
 async function deliverToSession(msg: InboundMessage, targetSessionId: string, before?: Promise<unknown>): Promise<void> {

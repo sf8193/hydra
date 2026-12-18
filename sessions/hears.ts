@@ -43,18 +43,21 @@ export function hearerOf(msg: Pick<InboundMessage, 'channelId' | 'effectiveThrea
   return session && occupied(occupancy(session)) ? session : undefined
 }
 
+/** Whether a message opens with the session's name, which addresses it as a tag does. */
+export const opensWithName = (info: SessionInfo, msg: InboundMessage): boolean => msg.content.toLowerCase().startsWith(info.tmuxName)
+
 /**
  * Whether the bot was tagged (`BOT_TAGGED`), for a message to a session:
  * - in a chat it is bound to (bind_session): the reply guard expects no answer to an untagged one;
  * - in its own thread, only where a reaction does not show (Slack): there a react settles the guard for an untagged one alone.
- *   Only an @-tag or a mention pattern counts: every Slack thread reply points at the thread's root, which the bot often posted.
+ *   An @-tag, a mention pattern or the session's name first counts; a reply does not: every Slack thread reply points at the thread's root, which the bot often posted.
  * Empty otherwise. A lookup that fails counts as a tag: a missed question costs more than a needless answer.
  */
 export async function heardMeta(msg: InboundMessage, chatId: string, targetSessionId: string | undefined): Promise<Record<string, string>> {
-  const home = registry.get(targetSessionId ?? '')?.threadId
-  if (!home) return {}
-  const own = home === chatId
+  const info = registry.get(targetSessionId ?? '')
+  if (!info?.threadId) return {}
+  const own = info.threadId === chatId
   if (own && gateway.postsReactions) return {}
-  const tagged = mentionsUs(own ? { ...msg, referenceMessageId: null } : msg)
+  const tagged = own && opensWithName(info, msg) ? Promise.resolve(true) : mentionsUs(own ? { ...msg, referenceMessageId: null } : msg)
   return { [BOT_TAGGED.key]: await tagged.then(t => t ? BOT_TAGGED.yes : BOT_TAGGED.no, () => BOT_TAGGED.yes) }
 }

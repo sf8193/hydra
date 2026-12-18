@@ -102,7 +102,10 @@ describe('buildSessionInstructions (#908)', () => {
 
   // Regression: a Slack session told react shows a reaction would use it as a visible answer to a tagged question.
   test('each platform tells a session how to stay silent; Slack in its own words', () => {
-    expect(buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'slack' })).toContain(SLACK_SILENCE)
+    const slack = buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'slack' })
+    expect(slack).toContain('message with bot_tagged="no"')
+    expect(slack).toContain('the reaction does not show in chat')
+    expect(slack).toContain('A message that tags you needs a reply.')
     expect(buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'discord' })).toContain('To stay silent on a message that needs no answer from you, react to it')
   })
 

@@ -85,8 +85,8 @@ test('in its own thread, a session is told whether the bot was tagged only where
   const shows = g.postsReactions
   const info = registry.get('acorn-id')!
   info.listening = true // untagged messages reach it, as in a thread where people talk
-  const inThread = async (): Promise<void> => {
-    await onMessage({ id: `${Date.now()}`, channelId: CHAN, authorId: OP, authorUsername: 'u', content: 'hello', isBot: false, isDM: false, isThread: true, parentChannelId: CHAN, effectiveThreadId: HOME, hasExistingThread: true, existingThreadId: HOME, referenceMessageId: ROOT, attachments: [], createdAt: new Date() })
+  const inThread = async (content = 'hello'): Promise<void> => {
+    await onMessage({ id: `${Date.now()}`, channelId: CHAN, authorId: OP, authorUsername: 'u', content, isBot: false, isDM: false, isThread: true, parentChannelId: CHAN, effectiveThreadId: HOME, hasExistingThread: true, existingThreadId: HOME, referenceMessageId: ROOT, attachments: [], createdAt: new Date() })
     for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r))
   }
   try {
@@ -94,9 +94,10 @@ test('in its own thread, a session is told whether the bot was tagged only where
     Object.defineProperty(gateway, 'postsReactions', { value: false, configurable: true, writable: true })
     tagged = false; await inThread()
     tagged = true; await inThread()
+    tagged = false; await inThread('acorn, status?') // the session's name first addresses it as a tag does
     Object.defineProperty(gateway, 'postsReactions', { value: true, configurable: true, writable: true })
     tagged = false; await inThread()
-    expect(delivered.map(d => [d.chat_id, d.bot_tagged])).toEqual([[HOME, 'no'], [HOME, 'yes'], [HOME, undefined]])
+    expect(delivered.map(d => [d.chat_id, d.bot_tagged])).toEqual([[HOME, 'no'], [HOME, 'yes'], [HOME, 'yes'], [HOME, undefined]])
   } finally {
     Object.defineProperty(gateway, 'postsReactions', { value: shows, configurable: true, writable: true })
     info.listening = false; tagged = false
