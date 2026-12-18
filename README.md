@@ -95,7 +95,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 
 **Set up**
 - [Discord](docs/discord.md) or [Slack](docs/slack.md): create the bot, tokens, first operator. [First-machine tips](docs/ONBOARDING_TIPS.md).
-- [Access control](ACCESS.md): who the bot hears, in which channels and threads; binding a session to a thread.
+- [Access control](ACCESS.md): who the bot hears, in which channels and threads; upgrading from `access.json`.
 - [Claude login fallback](docs/claude-token.md): keep sessions working when the claude.ai login lapses.
 - [macOS permissions](docs/macos-permissions.md): recognise and fix a session that can't read your files.
 
