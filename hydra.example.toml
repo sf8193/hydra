@@ -41,7 +41,7 @@ bot_token_env = "DISCORD_BOT_TOKEN"   # required: the .env variable holding the 
 
 # Gate settings for a whole platform: `[gateways.discord]` (beside bot_token_env) or `[gateways.slack]` (which takes only these).
 [gateways.slack]
-ack_reaction = "👀"                   # Discord only (Slack posts no reactions): added to every message a session picks up (unicode or a Discord custom emoji); not the connector's per-place `ack`
+# ack_reaction = "👀"                 # Discord only (ignored on Slack, which posts no reactions): added to every message a session picks up (unicode or a Discord custom emoji); not the connector's per-place `ack`
 listen = true                         # default: a session thread listens without a tag; a channel's access.listen overrides it (default false)
 off = false                           # true: drop every message, channels too
 mention_patterns = []                 # extra text that counts as tagging the bot
