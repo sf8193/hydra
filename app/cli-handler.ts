@@ -28,6 +28,7 @@ import { actsFor, boundAs, declaredInToml, getSpecialist, listSpecialists, speci
 import { getConversationTable, slackConversationHealth, formatConversations, conversationRows, operatorBind, operatorUnbind, placeAliases, ownConversationRefusal } from '../connectors/slack/runtime.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { routeFor } from '../routing/route-request.js'
+import { disown, type Disowner } from './disown.js'
 import { deliverToTarget, deliverVia, sessionByName, toSession, toThread, type DeliverOutcome } from './targets.js'
 import { readTarget, spelled } from '../shared/target-kind.js'
 import { deliverWord, EX_TEMPFAIL } from '../shared/exit-codes.js'
@@ -261,6 +262,18 @@ async function handleKill(req: CLIRequestFor<'kill'>): Promise<CLIResponse> {
 
   if (res && !res.out.ok) return respond(req, false, destroyDeclinedText(info.tmuxName, res))
   return respond(req, true, { killed: info.tmuxName, ...(res && { destroyed: info.threadId }) })
+}
+
+/** `hydra disown <name>`: the operator's shell may disown any session; from a session, only the one that spawned it (decideDisown). */
+async function handleDisown(req: CLIRequestFor<'disown'>): Promise<CLIResponse> {
+  const { name } = req.params
+  if (!name) return respond(req, false, 'name is required')
+  const caller = cliCaller(req)
+  if (caller.kind === 'unverified') return respond(req, false, `cannot disown ${name} — ${caller.why}. Nothing was changed. Run it from the operator's shell, or ask the session that spawned it.`)
+  const asker: Disowner = caller.kind === 'operator' ? 'operator' : (registry.get(caller.sessionId) ?? null)
+  const r = await disown(asker, name, asker === 'operator' ? 'the operator' : (asker?.tmuxName ?? 'a session'))
+  if (!r.ok) return respond(req, false, r.text)
+  return respond(req, true, { disowned: r.session.tmuxName, ...(r.from && { from: r.from.tmuxName }) })
 }
 
 function handleHealth(req: CLIRequestFor<'health'>): CLIResponse {
@@ -667,6 +680,7 @@ export async function handleCLIRequest(raw: unknown): Promise<CLIResponse> {
       case 'list': response = await handleList(req); break
       case 'status': response = handleStatus(req); break
       case 'kill': response = await handleKill(req); break
+      case 'disown': response = await handleDisown(req); break
       case 'health': response = handleHealth(req); break
       case 'clear-key': response = handleClearKey(req); break
       case 'check-key': response = handleCheckKey(req); break

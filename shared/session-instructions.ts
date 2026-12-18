@@ -133,6 +133,9 @@ export function buildSessionInstructions(opts: SessionInstructionsOptions): stri
     if (tools.has('bind_session')) {
       mgmtParts.push('When the user asks you to bind a session (yours or, from main, another) to the thread or channel they are writing in, call bind_session with that chat_id: the session keeps its own thread, and messages there reach it with bot_tagged (yes/no), which it answers with reply(chat_id) when tagged and otherwise only when high-signal. To start a session that hears this thread, spawn it, then bind it.')
     }
+    if (tools.has('disown_session')) {
+      mgmtParts.push('Call disown_session with a session you spawned only when the operator asks you to let it go. It cannot be undone: the session then answers to the operator alone, owes you no report and is no longer yours to kill or peek at.')
+    }
     paragraphs.push(mgmtParts.join(' '))
   }
 

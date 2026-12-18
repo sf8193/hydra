@@ -30,6 +30,16 @@ What you type in chat, grouped by what you want done. Only the operator's comman
 | Give it a fresh context that keeps its work | `handoff` or `handoff <model>: <note>` ([handoff.md](handoff.md)) |
 | Get PR review comments and CI failures in its thread | `watch` (finds the PR) or `watch <pr-url>`; `+green` also says when CI passes; `unwatch <pr-url>`, `watches` |
 
+## Take over a session another session started
+
+A session that spawns another owns it: it can kill it and peek at it, it is owed a report after every turn the child ends, it hears when the child ends, and the child hangs under it on /home. When you drive that child yourself, the report and the tree are noise. **Disown** it:
+
+| You want to | Type |
+|---|---|
+| Make a session answer to you alone | `hydra disown <name>` in a terminal (from main, ask it: it calls `disown_session`, which it may for any session; a spawner calls it for its own child only when you ask) |
+
+Its spawner then loses all of that at once, and its thread says so. It lasts through a handoff, a revive and a recovery. Nothing is killed and the session is not woken: its next send to its parent says it has none. After it ends, its spawner can no longer spawn into or destroy its thread; you and main still can. Only its spawner, main or you may disown it, never the session itself.
+
 ## Two agents on one task
 
 Each runs in the session's thread; `kill build`, `kill review`, `kill spike` or `kill delegate` stops it.

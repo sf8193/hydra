@@ -1,0 +1,15 @@
+sequenceDiagram
+  participant T as bridge-dispatch.ts / cli-handler.ts
+  participant D as disown.ts
+  participant R as registry.ts
+  participant G as reply-guard.ts
+  participant B as dashboard.ts
+  Note over T: tool disown_session (a session, or main) or hydra disown (the operator's shell)
+  T->>D: decideDisown(asker, session)
+  D-->>T: a refusal (protocol participant, no spawner, itself, not its spawner), or none
+  T->>D: disownSession(session, by)
+  D->>R: parentId = null (isParentOf, parentSessionOf and authorityId now find no owner)
+  D->>G: clearReportOwed(session)
+  D->>R: the thread's spawner thread moves to formerSpawnerThreadId (nothing that grants authority reads it)
+  D->>B: refreshDashboardNow (Home drops it from its old spawner's tree)
+  Note over R: a handoff, revive or recovery carries parentId null on (authorityId)

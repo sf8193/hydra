@@ -4,6 +4,7 @@ import { gateway, STATE_DIR } from '../infra/config.js'
 import { isParentOf, parentSessionOf, registry, threadRegistry, type Predecessor, type SessionInfo, type ThreadSessionEntry } from '../sessions/registry.js'
 import { oweReport, reportSent } from './reply-guard.js'
 import { transport } from '../sessions/bridge-transport.js'
+import { disownByTool } from './disown.js'
 import { callerRefusal, endedDestroyRefusal, destroyDeclinedText, destroyThreadById, killThenDestroy, staleIdRefusal } from './destroy.js'
 import { maxChunkLimit } from '../sessions/access.js'
 import { linesNote, quietSend, shouldQuiet, threadHolds } from '../infra/quiet-send.js'
@@ -710,7 +711,6 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           const refusal = callerRefusal(caller, info, destroy ? 'destroy' : 'kill')
           if (refusal) throw new Error(refusal)
         }
-
         if (!destroy) {
           await killSession(info, reason, { ended: 'killed' })
           return { content: [{ type: 'text', text: killedText }] }
@@ -719,7 +719,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         if (!res.out.ok) return { content: [{ type: 'text', text: destroyDeclinedText(info.tmuxName, res) }], ...(res.killed ? {} : { isError: true }) }
         return { content: [{ type: 'text', text: `killed session ${targetId} and deleted its thread ${info.threadId}` }] }
       }
-
+      case 'disown_session': return { content: [{ type: 'text', text: await disownByTool(callerSessionId, call.args.name) }] }
       case 'watch_pr': {
         const sessionId = callerSessionId ?? 'main'
         const info = registry.get(sessionId)

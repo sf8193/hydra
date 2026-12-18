@@ -499,7 +499,7 @@ export async function reportSent<T>(caller: SessionInfo | undefined, target: Ses
   const owed = caller && isReport(msgType) && isParentOf(target, caller) ? caller.reportOwedSince : undefined
   if (caller && owed !== undefined) clearReportOwed(caller)
   try { return await send() } catch (err) {
-    if (caller && owed !== undefined && caller.reportOwedSince === undefined) noteReportOwed(caller, owed, 'carried')
+    if (caller && owed !== undefined && caller.reportOwedSince === undefined && isParentOf(target, caller)) noteReportOwed(caller, owed, 'carried')
     throw err
   }
 }
