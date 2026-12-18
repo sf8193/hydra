@@ -285,7 +285,7 @@ export type { ToolName }
  */
 export type SessionType = 'master_orchestrator' | 'thread_owner' | 'thread_guest'
 
-/** Message meta a session gets for a chat it is bound to (bind_session): whether the bot was tagged. The reply guard expects no answer to an untagged one. */
+/** Message meta: whether the bot was tagged. Set in a chat a session is bound to (bind_session), and in its own thread where a reaction does not show (sessions/hears.ts heardMeta). */
 export const BOT_TAGGED = { key: 'bot_tagged', yes: 'yes', no: 'no' } as const
 
 /**

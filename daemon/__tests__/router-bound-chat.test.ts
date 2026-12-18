@@ -14,6 +14,7 @@ process.stderr.write = (() => true) as any
 const CHAN = '300000000000000002'
 const OP = '100000000000000001'
 const HOME = '300000000000000009'
+const ROOT = '1700000000.000100' // a thread root the bot posted: on Slack every reply in the thread points at it
 let onMessage: (msg: any) => Promise<void>
 const spies: Array<{ mockRestore(): void }> = []
 const delivered: Array<{ to: string; chat_id: string; bot_tagged?: string }> = []
@@ -23,7 +24,7 @@ let mentionLookupFails = false
 beforeAll(async () => {
   spies.push(spyOn(gateway, 'onMessage').mockImplementation(((cb: any) => { onMessage = cb }) as any))
   spies.push(spyOn(gateway, 'send').mockImplementation((async () => ({ id: 'x' })) as any))
-  spies.push(spyOn(gateway, 'isMentioned').mockImplementation((async () => { if (mentionLookupFails) throw new Error('429'); return tagged }) as any))
+  spies.push(spyOn(gateway, 'isMentioned').mockImplementation((async (m: any) => { if (mentionLookupFails) throw new Error('429'); return tagged || m.referenceMessageId === ROOT }) as any))
   spies.push(spyOn(gateway, 'typing').mockImplementation((async () => {}) as any))
   spies.push(spyOn(gateway, 'react').mockImplementation((async () => {}) as any))
   spies.push(spyOn(gateway, 'fetchChannel').mockImplementation((async (id: string) => ({ id, isThread: false, isDM: false, parentId: null })) as any))
@@ -77,21 +78,27 @@ test('a failed mention lookup still delivers the message, counted as tagged', as
   expect(delivered.map(d => [d.to, d.bot_tagged])).toEqual([['acorn-id', 'yes']])
 })
 
-// Regression: where a reaction does not show (Slack), the guard must remember whether each message in the session's own thread tagged the bot,
-// or a react would silence a tagged question (or never silence an untagged remark).
-test('where a reaction does not show, the reply guard records whether an own-thread message tagged the bot', async () => {
-  const shows = spyOn(gateway, 'postsReactions', 'get' as never).mockReturnValue(false as never)
+// Regression: on Slack a react settles the reply guard only for an untagged message, so the session's own thread must say which messages tagged
+// the bot, and a reply pointing at the thread's root must not count as a tag (every Slack thread reply does).
+test('in its own thread, a session is told whether the bot was tagged only where a reaction does not show', async () => {
+  const g = gateway as unknown as { postsReactions: boolean }
+  const shows = g.postsReactions
   const info = registry.get('acorn-id')!
   info.listening = true // untagged messages reach it, as in a thread where people talk
   const inThread = async (): Promise<void> => {
-    await onMessage({ id: `${Date.now()}`, channelId: CHAN, authorId: OP, authorUsername: 'u', content: 'hello', isBot: false, isDM: false, isThread: true, parentChannelId: CHAN, effectiveThreadId: HOME, hasExistingThread: true, existingThreadId: HOME, attachments: [], createdAt: new Date() })
+    await onMessage({ id: `${Date.now()}`, channelId: CHAN, authorId: OP, authorUsername: 'u', content: 'hello', isBot: false, isDM: false, isThread: true, parentChannelId: CHAN, effectiveThreadId: HOME, hasExistingThread: true, existingThreadId: HOME, referenceMessageId: ROOT, attachments: [], createdAt: new Date() })
     for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r))
   }
   try {
-    for (const t of [false, true]) {
-      _resetReplyGuardForTesting()
-      tagged = t; await inThread()
-      expect([..._pendingForTesting().values()].map(p => p.tagged)).toEqual([t])
-    }
-  } finally { shows.mockRestore(); info.listening = false; tagged = false; _resetReplyGuardForTesting() }
+    delivered.length = 0
+    Object.defineProperty(gateway, 'postsReactions', { value: false, configurable: true, writable: true })
+    tagged = false; await inThread()
+    tagged = true; await inThread()
+    Object.defineProperty(gateway, 'postsReactions', { value: true, configurable: true, writable: true })
+    tagged = false; await inThread()
+    expect(delivered.map(d => [d.chat_id, d.bot_tagged])).toEqual([[HOME, 'no'], [HOME, 'yes'], [HOME, undefined]])
+  } finally {
+    Object.defineProperty(gateway, 'postsReactions', { value: shows, configurable: true, writable: true })
+    info.listening = false; tagged = false
+  }
 })

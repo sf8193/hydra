@@ -7,7 +7,7 @@ import { BASE_TOOLS, CONFINED_TOOLS } from '../constants.js'
 import { GATEWAY_PLATFORMS, gatewayProfile } from '../gateways/index.js'
 import { ENGINES, engineProfile, type EngineName } from '../engines/index.js'
 import { UNIVERSAL_TOOLS } from '../tool-definitions.js'
-import { buildSessionInstructions, initialToolsForBridgeEnv, parseChatPlatform } from '../session-instructions.js'
+import { buildSessionInstructions, initialToolsForBridgeEnv, parseChatPlatform, SLACK_SILENCE } from '../session-instructions.js'
 
 const ALL_TOOL_NAMES = UNIVERSAL_TOOLS.map(t => t.name)
 
@@ -32,7 +32,7 @@ describe('buildSessionInstructions (#908)', () => {
         expect(tools.has(named as never), `${named} mentioned for ${_kind} on ${platform} but not in tool set`).toBe(true)
       }
       if (!gatewayProfile(platform).postsReactions) {
-        expect(text).not.toContain('react to add emoji reactions')
+        expect(mentionedTools(text.replace(SLACK_SILENCE, ''))).not.toContain('react')
       }
     }
   })
@@ -101,10 +101,9 @@ describe('buildSessionInstructions (#908)', () => {
   })
 
   // Regression: a Slack session told react shows a reaction would use it as a visible answer to a tagged question.
-  test('Slack names react only to stay silent on an untagged message, and says the reaction does not show', () => {
-    const text = buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'slack' })
-    expect(text).toContain('does not tag you, call react on it: the reaction does not show in chat')
-    expect(text).toContain('A message that tags you needs a reply.')
+  test('each platform tells a session how to stay silent; Slack in its own words', () => {
+    expect(buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'slack' })).toContain(SLACK_SILENCE)
+    expect(buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'discord' })).toContain('To stay silent on a message that needs no answer from you, react to it')
   })
 
   test('restricted sessions are not told reply accepts files; write-confined and normal sessions are', () => {

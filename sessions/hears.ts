@@ -7,6 +7,7 @@ import { occupancy } from './session-reachability.js'
 import { occupied } from './occupancy.js'
 import { mentionsUs } from './access.js'
 import { BOT_TAGGED } from '../shared/constants.js'
+import { gateway } from '../infra/config.js'
 
 type Hearing = ThreadMetadata & { hears?: string[] }
 
@@ -43,12 +44,17 @@ export function hearerOf(msg: Pick<InboundMessage, 'channelId' | 'effectiveThrea
 }
 
 /**
- * Meta for a message that reaches the target outside its own thread, because it is bound to the chat (bind_session): whether the bot was tagged.
- * Empty for a message in the target's own thread. The reply guard expects no answer to an untagged one (`BOT_TAGGED.no`).
- * A lookup that fails counts as a tag: a missed question costs more than a needless answer.
+ * Whether the bot was tagged (`BOT_TAGGED`), for a message to a session:
+ * - in a chat it is bound to (bind_session): the reply guard expects no answer to an untagged one;
+ * - in its own thread, only where a reaction does not show (Slack): there a react settles the guard for an untagged one alone.
+ *   Only an @-tag or a mention pattern counts: every Slack thread reply points at the thread's root, which the bot often posted.
+ * Empty otherwise. A lookup that fails counts as a tag: a missed question costs more than a needless answer.
  */
 export async function heardMeta(msg: InboundMessage, chatId: string, targetSessionId: string | undefined): Promise<Record<string, string>> {
   const home = registry.get(targetSessionId ?? '')?.threadId
-  if (!home || home === chatId) return {}
-  return { [BOT_TAGGED.key]: await mentionsUs(msg).then(tagged => tagged ? BOT_TAGGED.yes : BOT_TAGGED.no, () => BOT_TAGGED.yes) }
+  if (!home) return {}
+  const own = home === chatId
+  if (own && gateway.postsReactions) return {}
+  const tagged = mentionsUs(own ? { ...msg, referenceMessageId: null } : msg)
+  return { [BOT_TAGGED.key]: await tagged.then(t => t ? BOT_TAGGED.yes : BOT_TAGGED.no, () => BOT_TAGGED.yes) }
 }

@@ -65,6 +65,7 @@ const testSessions = new Map<string, SessionInfo>()
 const connectedBridges = new Map<string, string[]>()
 const escalations: Array<{ channelId: string; text: string }> = []
 let persists = 0
+let reactionsShow = true
 
 function fakeBridge(sessionId: string): string[] {
   const sent: string[] = []
@@ -120,8 +121,10 @@ beforeEach(() => {
   connectedBridges.clear()
   escalations.length = 0
   persists = 0
+  reactionsShow = true
   _setDeps({
     persist: () => { persists++ },
+    reactionsShow: () => reactionsShow,
     registryGet: (id) => testSessions.get(id),
     registryValues: () => testSessions.values(),
     transportHas: (id) => connectedBridges.has(id),
@@ -185,7 +188,7 @@ describe('notePendingReply', () => {
     notePendingReply('main', meta({ message_id: 'msg-2', ts: '2026-07-09T00:01:00.000Z' }), T0)
     notePendingReply('main', meta({ message_id: 'msg-1', ts: '2026-07-09T00:00:00.000Z' }), T0 + 500)
     expect([..._pendingForTesting().values()][0].messageId).toBe('msg-2')
-    settlePendingOnReact('main', 'chat-1', 'msg-2', true)
+    settlePendingOnReact('main', 'chat-1', 'msg-2')
     expect(_pendingForTesting().size).toBe(0)
     expect(armThenAdvance('main', T0 + 60_000)).toBe(0)
   })
@@ -223,7 +226,7 @@ describe('settlePendingOnReact', () => {
     fakeBridge('main')
     notePendingReply('main', meta(), T0)
     noteActivityForSession('main', T0 + 1000)
-    settlePendingOnReact('main', 'chat-1', 'msg-1', true)
+    settlePendingOnReact('main', 'chat-1', 'msg-1')
     expect(_pendingForTesting().size).toBe(0)
     expect(armThenAdvance('main', T0 + 60_000)).toBe(0)
   })
@@ -232,7 +235,7 @@ describe('settlePendingOnReact', () => {
     fakeBridge('main')
     notePendingReply('main', meta(), T0)
     noteActivityForSession('main', T0 + 1000)
-    settlePendingOnReact('main', 'chat-1', 'msg-other', true)
+    settlePendingOnReact('main', 'chat-1', 'msg-other')
     expect(armThenAdvance('main', T0 + 60_000)).toBe(1)
   })
 
@@ -240,18 +243,30 @@ describe('settlePendingOnReact', () => {
     fakeBridge('main')
     notePendingReply('main', meta(), T0)
     noteActivityForSession('main', T0 + 1000)
-    settlePendingOnReact('main', 'chat-2', 'msg-1', true)
+    settlePendingOnReact('main', 'chat-2', 'msg-1')
     expect(armThenAdvance('main', T0 + 60_000)).toBe(1)
   })
 
   // Regression: on Slack a reaction never shows, so a tagged question answered only by react would leave its sender waiting.
-  test('where the reaction does not show, it settles an untagged message and leaves a tagged one pending', () => {
-    fakeBridge('main')
-    notePendingReply('main', meta(), T0, false)
-    settlePendingOnReact('main', 'chat-1', 'msg-1', false)
+  test('where a reaction does not show, it settles an untagged message in the own thread and never a tagged one', () => {
+    reactionsShow = false
+    liveSession('s1', { threadId: 'chat-1' })
+    notePendingReply('s1', meta({ bot_tagged: 'no' }), T0)
+    expect(_pendingForTesting().size).toBe(1)
+    settlePendingOnReact('s1', 'chat-1', 'msg-1')
     expect(_pendingForTesting().size).toBe(0)
-    notePendingReply('main', meta(), T0, true)
-    settlePendingOnReact('main', 'chat-1', 'msg-1', false)
+    notePendingReply('s1', meta({ bot_tagged: 'yes' }), T0)
+    settlePendingOnReact('s1', 'chat-1', 'msg-1')
+    expect(_pendingForTesting().size).toBe(1)
+  })
+
+  // Regression: a remark after an unanswered question replaces the pending message; reacting to the remark must not drop the question.
+  test('a later untagged message keeps a pending tagged one owed', () => {
+    reactionsShow = false
+    liveSession('s1', { threadId: 'chat-1' })
+    notePendingReply('s1', meta({ bot_tagged: 'yes' }), T0)
+    notePendingReply('s1', meta({ bot_tagged: 'no', message_id: 'msg-2', ts: '2026-07-09T00:01:00.000Z' }), T0 + 1000)
+    settlePendingOnReact('s1', 'chat-1', 'msg-2')
     expect(_pendingForTesting().size).toBe(1)
   })
 })
@@ -1033,7 +1048,7 @@ describe('report owed to the parent', () => {
     owe()
     notePendingReply('w', meta({ chat_id: 'w-thread' }), T0)
     clearPendingReply('w', 'w-thread')
-    settlePendingOnReact('w', 'w-thread', '', true)
+    settlePendingOnReact('w', 'w-thread', '')
     expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(1)
     expect(relayed.map(r => r.to)).toEqual(['pm'])
   })

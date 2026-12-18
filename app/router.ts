@@ -189,16 +189,13 @@ function enqueueUserMessage(msg: InboundMessage, targetSessionId: string, chatId
   noteHeard(registry.get(targetSessionId)?.threadId)   // in use: boot recovery measures idle from this
   return reserveUserIngress(targetSessionId, async () => {
     const { content, meta } = await buildNotificationPayload(msg, chatId, targetSessionId)
-    // Only needed where a reaction is not shown (Slack): there a react settles the guard for an untagged message alone.
-    // A lookup that fails counts as a tag: a missed question costs more than a needless answer.
-    const tagged = gateway.postsReactions || await mentionsUs(msg).catch(() => true)
     // Trusted senders may be pasted or held (typed-delivery.ts) to avoid the harness's mid-turn "not from your user" warning.
     // A pasted or held message does not reach the bridge now, so the reply guard is armed here for every outcome.
     await deliverUserMessage(targetSessionId, content, meta, () => transport.sendOrQueue(targetSessionId, {
       type: 'notification', content, allowPiggyback: true,
       deferUntilTurnComplete: true, meta,
     }))
-    notePendingReply(targetSessionId, meta, Date.now(), tagged)
+    notePendingReply(targetSessionId, meta)
   }, { before })
 }
 

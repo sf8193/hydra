@@ -382,7 +382,7 @@ function handleBridgeMessage(conn: BridgeConn, raw: string): void {
 
         try {
           if (name === 'react' && !result.isError && conn.sessionId && args.chat_id && args.message_id) {
-            settlePendingOnReact(conn.sessionId, args.chat_id as string, args.message_id as string, gateway.postsReactions)
+            settlePendingOnReact(conn.sessionId, args.chat_id as string, args.message_id as string)
           }
 
           if (name === 'reply' && !result.isError && conn.sessionId) {
