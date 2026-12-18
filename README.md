@@ -2,7 +2,7 @@
 
 Talk to many Claude Code/Codex/AGY sessions from Slack or Discord. Each session gets its own thread and its own tmux window, so you can read it in chat or attach to the terminal.
 
-**Example.** In your main thread: `spawn: fix the 5 easiest tech-debt tickets`. Hydra opens five threads (otter, pixel, maple...), each with its own worktree. Each reports back to the main thread when done. To see what one is really doing: `tmux attach -t <name>`.
+**Example.** In your main thread: `spawn: fix the 5 easiest tech-debt tickets`. Hydra opens a session in its own thread (otter, pixel, maple...). It can spawn more sessions for the tickets, each in its own thread, and they report back when done. `spawn-wt:` gives a session its own git worktree. To see what one is really doing: `tmux attach -t <name>`.
 
 **Why not sub-agents?** A sub-agent hides inside one session. Here every session has a thread you can read, interrupt and steer, and sessions message each other.
 

@@ -68,7 +68,7 @@ This is the gateway's binding. Binding a Slack connector conversation (`hydra co
 
 ```toml
 [gateways.discord]      # or [gateways.slack]
-ack_reaction = "👀"     # emoji added to every message a session picks up
+ack_reaction = "👀"     # Discord only: emoji added to every message a session picks up
 listen = true           # default for session threads; a channel's listen overrides it
 off = true              # drop every message that would reach a session, channels too (the old dmPolicy "disabled"); the operator's commands still run
 mention_patterns = ["^hey claude\\b"]   # extra text that counts as a tag

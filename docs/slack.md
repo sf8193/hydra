@@ -63,7 +63,7 @@ Without a configuration token, init prints a pre-filled manifest link and the ma
 
 Both files live in the daemon's **state dir**, default `~/.claude/channels/slack/` (override with `HYDRA_STATE_DIR`). `.env` holds `CHAT_PLATFORM=slack`, `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN` and `SPAWN_CWD` (an existing directory); see [`.env.example`](../.env.example). `hydra.toml` holds `operator = "operator"` and `[people.operator]` with `addresses = ["slack:U…"]`: who may DM the bot. `hydra migrate slack --operator U…` writes the same file if you skip init.
 
-To admit a channel, tag the bot there as the operator: hydra adds `[places."slack:<channel id>".access]` to `hydra.toml`. The bot never joins a channel itself: invite it too. Gate settings for the workspace go under `[gateways.slack]` (`ack_reaction`, `listen`, `off`, `mention_patterns`).
+To admit a channel, tag the bot there as the operator: hydra adds `[places."slack:<channel id>".access]` to `hydra.toml`. The bot never joins a channel itself: invite it too. Gate settings for the workspace go under `[gateways.slack]` (`listen`, `off`, `mention_patterns`; `ack_reaction` loads but does nothing on Slack).
 
 A tag in a channel the bot is in arrives as two events, `message` (with the message's files) and `app_mention`. The gateway delivers one: the `message` copy; an `app_mention` waits one second for it and is delivered alone only when none comes (a channel the bot is not in). **Another app's posts.** The gateway hears another app (a bot) like a person, but only one that `hydra.toml` declares: a `[people]` entry whose address is the app's Slack user id (`slack:U…`). An undeclared app is dropped (`droppedApp`, `sessions/access.ts`), and the daemon logs it on stderr when it tags this bot. A declared app is then judged by the place's `allow` like any person. One exception: a post Slack labels `subtype: bot_message` (an incoming webhook, or a legacy app) is dropped at the gateway before `[people]` is read, declared or not (`gateways/slack.ts`). The connector lets that subtype through, and then hears the post only when it carries a user id that `[people]` declares.
 
@@ -77,7 +77,7 @@ socket_token_env = "CONNECTOR_SLACK_APP_TOKEN"
 
 hydra.toml never holds a token, only the names of the variables that do. Keep one connection per token pair: do not point two apps, the gateway and an app, or a second daemon at the same one.
 
-`ackReaction` (optional) makes the bot react to every message it receives, so you know it's processing.
+`ack_reaction` has no effect on Slack: the Slack gateway posts no reactions, because a bot's reaction sends a push notification (`gateways/slack.ts`).
 
 ## Run
 
