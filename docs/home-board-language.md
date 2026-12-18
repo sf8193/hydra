@@ -37,9 +37,9 @@ One thing a session carries. A line on the board.
 | `builder` | The child session carrying it, drawn as its emoji and name. See roll-up. | session name | optional, 40 chars | `worker-a` |
 
 A line reads: `- INC-2041 · Stuck wire · Call the bank to release it · the bank · ⚠ 2d · PR #12 ✓`.
-The order is fixed: key, name, move, who (for an external holder), wait, builder, links.
+The order is fixed: key, name, move, who (the name, when others hold it), wait, builder, links.
 
-Text past its bound is cut. A bad link or time is dropped and the reply says so. An item without a key, a move or a holder refuses the whole overview (`parseOverview`, `app/progress.ts`). At most 24 items.
+Text past its bound is cut, except `name`: a `name` over 28 characters refuses the overview, and the note through `parseProgress` says so, so a name is never cut mid-word. A bad link or time is dropped and the reply says so. An item without a key, a move or a holder refuses the whole overview (`parseOverview`, `app/progress.ts`). At most 24 items.
 
 ## The overview
 
@@ -48,7 +48,7 @@ What a session says about the work it carries, and how hydra draws it.
 | Part | Who writes it | What it is |
 |---|---|---|
 | `lead` | the session, optional | The one thing that matters most, one line, 200 chars. |
-| `items` | the session | The items above, the oldest first (see Order). |
+| `items` | the session | The items above. Their order is hydra's (see Order). |
 | headline | hydra | Counts by holder: `1 on you · 1 on me · 2 on others`. A zero is left out except on you. |
 | groups | hydra | `🫵 On you`, `🤖 On me`, `🤼 On others`, in that order. On you is always there and says `nothing on you` when empty; the others appear only with items. |
 
@@ -73,7 +73,7 @@ A session with no overview is read through the same language. `itemsOf(session)`
 
 | It said | It becomes | Notes |
 |---|---|---|
-| `needs_you` line | an item held by `"you"`: `key` is the session's name, `move` the line, `since` when hydra first saw the line, `url` the session's thread | Only a line the operator has not answered counts (`openLines`), and only one sent after the overview, if any (`linesAreNeeds`). |
+| `needs_you` line | an item held by `"you"`: `key` is the session's name plus the line (so two needs of one session are two items, each with its own age), `move` the line, `since` when hydra first saw the line, `url` the session's thread | Only a line the operator has not answered counts (`openLines`), and only one sent after the overview, if any (`linesAreNeeds`). Drawn without its key: the session's name is already on the row or the run. |
 | `in_flight`, `next` | the session's own item held by `"me"`: `key` the session's name, `move` is `in_flight`, then `next: …` when set | At most one. An item keyed with the session's own name draws without the key; the row's header already says it. |
 | an `overview` | its items, as stated | The session's own item is added only when the overview has no item keyed as the session. |
 
@@ -86,13 +86,13 @@ By holder, always. A session may not declare `group_by` or `order`.
 | Knob considered | Decision | Why |
 |---|---|---|
 | `group_by` | no | The operator reads the board for one question, "what is on me". A second axis is a second language to learn on every board. |
-| `order` | no | The order sent is the order, and the renderer does not re-sort it (see Order). |
+| `order` | no | Order is derived (see Order). |
 | per-item `priority`, `status`, `due` | no | `holder` and `since` already say who and how long. |
 | `then` (the step after `move`) | no | The default's own item joins `in_flight` and `next` in one `move`. Add the field when a stated item needs it. |
 
 A knob is added when a real board needs it and not before. `group_by`, if it ever arrives, is a closed list that defaults to `holder`, so no session already sending items changes.
 
-**Order.** Within a holder group, items keep the order the session sent them in; the renderer does not re-sort them. A session sends the oldest first, and the `reply` tool's schema text says so (it says "most urgent first" today; the code PR changes it). In the all-sessions top block each session's run lists its items oldest first, and the runs are ordered by their oldest item (`runsOf`, as #1172 does).
+**Order.** Derived. The renderer sorts each holder group oldest first by `since ?? seen`; items with equal times keep the order the session sent them in. The same sort orders the all-sessions top block: each session's run lists its items oldest first, and the runs are ordered by their oldest item (`runsOf`, as #1172 does).
 
 **Between boards.** Rows go what wants the operator first, then working, then idle, each by last activity. The all-sessions board has a block on top, `🫵 On you`, with every item held by `"you"`, one entry per key across sessions, oldest first, under each session's name once. Older than a day: folded into `+N older` (each stays in its row). Past ten lines or the platform's room: counted in `+N more`.
 
@@ -102,14 +102,14 @@ Builders roll up onto the items they work. A builder is a child session; the boa
 
 - **Named builders.** A child named as some item's `builder` draws no row. It shows only as that item's chip: its emoji and name, a link to its thread. Its own item (the one the default writes from its `in_flight`) is the chip, not a second line.
 - **Unnamed children.** Live children that no item names fold into one line on their parent's row: `+2 other builders: 🦀 crab · 🐙 octo`, each name a link.
-- **A rolled-up child's trouble still counts.** What it holds for the operator goes to On you under its name and into the counts. Its status, when that is Needs you, Blocked or Login needed, is drawn on its chip or on the fold line, and counts as an item held by "you" in the headline.
+- **A rolled-up child's trouble still counts.** What it holds for the operator goes to On you under its name and into the counts. Its status, when it is trouble (below), is drawn on its chip or on the fold line; a child that Needs you also counts as one item held by "you" in the headline. A parent with no headline (it stated no overview) draws the same chip and fold line, and the child's asks still reach On you.
 - **In a list of sessions** a row draws its headline, its On you items and its items that have a builder, so each builder is seen on the item it works.
 - A `builder` that names no live session is drawn as text. Nested builders roll up the same way, one level at a time.
 
 ## What is never hidden
 
 1. **An ask of the operator reaches On you.** Every item held by `"you"` is drawn at least once: in the top block or in its session's row. Cut last, and a cut is always counted (`+N more`).
-2. **A session's trouble.** A status other than Working or Idle (blocked, a dialog, disconnected, Needs you) is always drawn: on its row, or, for a rolled-up child, on its chip or the fold line.
+2. **A session's trouble.** Trouble is any status but Working or Idle: Needs you, Blocked, Login needed, a usage limit, plan mode, a resume prompt, another dialog, Disconnected. It is always drawn: on the session's row, or, for a rolled-up child, on its chip or the fold line. The board's own header-less row drops only the quiet three (Working, Idle, Needs you: `OWN_QUIET`), because its On you group carries a need; the rest it draws in the header's place.
 3. **A stale progress** flag stays last on the row.
 4. **A wait past a day** carries its mark, in the block, in the items and in rows alike.
 5. **What was cut.** Any item left off for room is counted in a line saying how many.
@@ -139,7 +139,7 @@ Two incidents open; one needs your call.
 - INC-2041 · Stuck wire · Choose: wait or reroute · ⚠ 2d
 🤖 On me
 - INC-2043 · Late file · Verify the fix in staging · 🛠 worker-a · PR #12 ✓
-+1 other builders: 🦀 worker-c
++1 other builder: 🦀 worker-c
 🤼 On others
 - INC-2044 · Bank hold · Release the hold · the bank
 ```
@@ -153,7 +153,7 @@ Two incidents open; one needs your call.
 | `worker-b` | `pick the split` | `you` |
 | `worker-b` | `porting the parser · next: tests` | `me` |
 
-Drawn as a row of the all-sessions board (the need is in the top block, so the row does not repeat it):
+Drawn as a row of the all-sessions board (the need is listed in the top block, so the row does not repeat it):
 
 ```
 🔧 worker-b — parser port · 3m ago · Needs you
@@ -165,31 +165,48 @@ Drawn as a row of the all-sessions board (the need is in the top block, so the r
 ```
 Active Sessions
 🫵 2 on you
-**pm**
-- INC-2041 · Stuck wire · Choose: wait or reroute · ⚠ 2d
 **worker-b**
 - pick the split
+_+1 older_
 
 🔧 worker-b — parser port · 3m ago · Needs you
 - porting the parser · next: tests
 
 🧭 pm — oncall · 5m ago · Working
 **1 on you · 1 on me · 1 on others**
+🫵 On you
+- INC-2041 · Stuck wire · Choose: wait or reroute · ⚠ 2d
 - INC-2043 · Late file · Verify the fix in staging · 🛠 worker-a · PR #12 ✓
 ```
 
+## Edge cases, decided
+
+| Case | Decision |
+|---|---|
+| The same key in two sessions | Both are drawn. The top block puts each under its own session's run; neither is hidden. |
+| `builder` names a live session that is not a descendant | The chip is drawn; that session's row is not rolled up. Roll-up applies only to descendants. |
+| A finished builder | A plain-text chip with no link, and not counted in `+N other builders`. |
+| A board of one session | The same roll-up applies. |
+| A compact row | Links and CI marks are drawn inline, as on full rows. |
+| Two items name the same builder | The chip is drawn on both. |
+| `items: []` | Still the session's statement: no own item is derived, and the headline reads `nothing on you`. |
+| Order among unnamed children in `+N other builders` | Most recently active first. |
+| A `name` over 28 characters | Refused with a note through `parseProgress`; never cut. |
+
 ## What changes in today's renders
 
-Everything not listed is byte-for-byte today's. The code PR pins each line below with a golden diff.
+Everything not listed draws as today. The code PR pins each line below with a golden diff.
 
 | Today | After | Why |
 |---|---|---|
 | A default row's `Now: X · Next: Y` | `- X · next: Y` | One item line, nothing to decode. |
-| A default row's `Needs you: text` line | no line on the row; the need is in the top block | Same rule as a stated item: drawn once. The status already says Needs you. |
+| A default row's `Needs you: text` line | no line on the row while the top block lists it; on the row when the block folded it (`+N older`) or cut it (`+N more`) | Same rule as a stated item: drawn once, and never nowhere. |
 | A stated row's `🫵 On you` title and `+N listed above` when the block lists every item | headline only | The headline counts them; the title and the aside say it twice. |
 | A stated row's Now and Next lines | the session's own item, `- X · next: Y` | Same shape as the default. |
 | A PR link | the same link with its CI mark when the session watches it | The CI result rides on the link it is about. |
 | An item | gains `name` and `builder` | New fields. |
+| An item held by others | `… · move · the bank`, the holder after the move | One fixed order of parts; today the holder is drawn before the move. |
+| Items in a group | sorted oldest first by `since ?? seen`, ties as sent | Order is derived; today it is the order sent. |
 | A child session's row | no row when an item names it (its chip); unnamed children fold into `+N other builders: …` | Everything rolls up; each builder is still seen on the item it works. |
 
 ## Words
@@ -198,11 +215,11 @@ Each new word is checked against the question it answers, the words already earn
 
 | Word | Question | Held | Notes |
 |---|---|---|---|
-| Item | What is one thing the session carries? | kept | Was `OverviewItem` in code; the glossary says **Item**. |
-| Holder | Who does the move wait on? | kept | Earned in #1166. `you`, `me`, `external`: the operator's three. |
+| Item | What is one thing the session carries? | kept | Is `OverviewItem` in code today; the glossary says **Item**. |
+| Holder | Who does the move wait on? | kept | Earned in #1166. `you`, `me` and others (the field `external`): the operator's three. |
 | `name` | What words does the operator read for it? | new | `key` identifies, `name` reads: `INC-2041` and `Stuck wire`. Not the session's name, which is `builder`'s value. |
 | `builder` | Which child session carries it? | new | A child may also test or review; the item only says who carries it, and `builder` is the operator's word. |
-| Board | What does the operator read? | kept | One session, one tree, or every session. |
+| Home board | What does the operator read? | kept | `HomeBoard`: one session, one tree, or every session. |
 | Overview | What does one session say it carries? | kept | `lead` plus `items`; the headline and groups are hydra's. |
 
 Grep before naming: `holder`, `overview` and `lead` exist in `shared/home-board.ts`; `item` is `OverviewItem`; `builder` and `name` are not item fields in the code today, and the session registry uses `name` for the session, so an item's `name` is always read as the item's own.
