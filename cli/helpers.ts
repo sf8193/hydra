@@ -591,7 +591,7 @@ export function printResponse(response: CLIResponseView, json: boolean): void {
       if (data.slack) for (const line of slackHealthLines(data.slack)) console.log(line)
       for (const gap of data.permissionGaps ?? []) console.log(permissionGapLine(gap))
       for (const r of data.runs ?? []) console.log(`run in progress: ${describeRunInProgress(r)}`)
-      for (const notice of data.unsavedRecords ?? []) console.log(`REFUSED: ${notice}`)
+      for (const notice of data.unsavedRecords ?? []) console.log(`NOT SAVING: ${notice}`)
       return
     }
     case 'status': {
