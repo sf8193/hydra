@@ -96,18 +96,18 @@ A knob is added when a real board needs it and not before. `group_by`, if it eve
 
 ## Roll-up
 
-`builder: "worker-a"` says a child session carries this item. The board then draws it as one item with its builder, not as a parent item plus a separate child line:
+Builders roll up onto the items they work. A builder is a child session; the board shows it on the item it works, not as a row of its own.
 
-- the item shows the builder's emoji and name after the move, as a link to its thread;
-- the builder's own item (the one the default writes from its `in_flight`) is not drawn again; it is the builder on this item;
-- anything the builder holds for the operator goes to On you under the builder's name, as for any session; its status (blocked, disconnected, at a login) shows on the item.
-
-A `builder` that names no live session is drawn as text. The child's own row on the all-sessions board stays: roll-up folds lines, never a session's status. Nested builders roll up the same way, one level at a time.
+- **Named builders.** A child named as some item's `builder` draws no row. It shows only as that item's chip: its emoji and name, a link to its thread. Its own item (the one the default writes from its `in_flight`) is the chip, not a second line.
+- **Unnamed children.** Live children that no item names fold into one line on their parent's row: `+2 other builders: 🦀 crab · 🐙 octo`, each name a link.
+- **A rolled-up child's trouble still counts.** What it holds for the operator goes to On you under its name and into the counts. Its status, when that is Needs you, Blocked or Login needed, is drawn on its chip or on the fold line, and counts as an item held by "you" in the headline.
+- **In a list of sessions** a row draws its headline, its On you items and its items that have a builder, so each builder is seen on the item it works.
+- A `builder` that names no live session is drawn as text. Nested builders roll up the same way, one level at a time.
 
 ## What is never hidden
 
 1. **An ask of the operator reaches On you.** Every item held by `"you"` is drawn at least once: in the top block or in its session's row. Cut last, and a cut is always counted (`+N more`).
-2. **A session's trouble.** A status other than Working or Idle (blocked, a dialog, disconnected, Needs you) is always drawn, on the row or in place of its header.
+2. **A session's trouble.** A status other than Working or Idle (blocked, a dialog, disconnected, Needs you) is always drawn: on its row, or, for a rolled-up child, on its chip or the fold line.
 3. **A stale progress** flag stays last on the row.
 4. **A wait past a day** carries its mark, in the block, in the items and in rows alike.
 5. **What was cut.** Any item left off for room is counted in a line saying how many.
@@ -137,6 +137,7 @@ Two incidents open; one needs your call.
 - INC-2041 · Stuck wire · Choose: wait or reroute · ⚠ 2d
 🤖 On me
 - INC-2043 · Late file · Verify the fix in staging · 🛠 worker-a · PR #12 ✓
++1 other builders: 🦀 worker-c
 🤼 On others
 - INC-2044 · Bank hold · Release the hold · the bank
 ```
@@ -167,14 +168,12 @@ Active Sessions
 **worker-b**
 - pick the split
 
-🛠 worker-a — staging check · 1m ago · Working
-- verifying the fix in staging
-
 🔧 worker-b — parser port · 3m ago · Needs you
 - porting the parser · next: tests
 
 🧭 pm — oncall · 5m ago · Working
 **1 on you · 1 on me · 1 on others**
+- INC-2043 · Late file · Verify the fix in staging · 🛠 worker-a · PR #12 ✓
 ```
 
 ## What changes in today's renders
@@ -189,6 +188,7 @@ Everything not listed is byte-for-byte today's. The code PR pins each line below
 | A stated row's Now and Next lines | the session's own item, `- X · next: Y` | Same shape as the default. |
 | A PR link | the same link with its CI mark when the session watches it | The CI result rides on the link it is about. |
 | An item | gains `name` and `builder` | New fields. |
+| A child session's row | no row when an item names it (its chip); unnamed children fold into `+N other builders: …` | Everything rolls up; each builder is still seen on the item it works. |
 
 ## Words
 
