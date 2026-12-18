@@ -423,12 +423,13 @@ export class SessionRegistry {
   }
 
   persist(): void {
-    if (!this.saves.allowsSave()) return
-    try {
-      const data = [...this.sessions.values()].map(({ adapter, ...rest }) => rest)
-      this.store.save('sessions', data)
-    } catch (err) {
-      process.stderr.write(`daemon: failed to persist sessions: ${err}\n`)
+    if (this.saves.allowsSave()) {
+      try {
+        const data = [...this.sessions.values()].map(({ adapter, ...rest }) => rest)
+        this.store.save('sessions', data)
+      } catch (err) {
+        process.stderr.write(`daemon: failed to persist sessions: ${err}\n`)
+      }
     }
     this.onPersist?.()
   }
