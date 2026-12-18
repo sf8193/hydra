@@ -292,8 +292,8 @@ describe('RecordStore', () => {
     })
     expect(writes).toEqual({})
     expect(logged).toEqual([
-      'hydra: not saving sessions: they are not loaded yet, so this save would overwrite them\n',
-      'hydra: not saving threads: they are not loaded yet, so this save would overwrite them\n',
+      'daemon: not saving sessions: they are not loaded yet, so this save would overwrite them\n',
+      'daemon: not saving threads: they are not loaded yet, so this save would overwrite them\n',
     ])
   })
 
@@ -338,10 +338,10 @@ describe('RecordStore', () => {
       })
       expect(readFileSync(join(dir, 'sessions.json'), 'utf8')).toBe('{not json')
       expect(readFileSync(join(dir, 'threads.json'), 'utf8')).toBe('{not json')
-      expect(reg.saves.notice).toStartWith(`${join(dir, 'sessions.json')} couldn't be loaded (`)
-      expect(reg.saves.notice).toEndWith('so sessions are not being saved: changes from now on are lost at the next restart. Fix the file and restart the daemon; moving it aside instead restarts with no saved sessions.')
-      expect(threads.saves.notice).toStartWith(`${join(dir, 'threads.json')} couldn't be loaded (`)
-      expect(threads.saves.notice).toEndWith('so threads are not being saved: changes from now on are lost at the next restart. Fix the file and restart the daemon; moving it aside instead restarts with no saved threads.')
+      expect(reg.saves.notice).toStartWith(`Sessions are not being saved. ${join(dir, 'sessions.json')} couldn't be loaded (`)
+      expect(reg.saves.notice).toEndWith('), so hydra started without the sessions saved in it. Anything that changes from now on is lost at the next restart. Fix: repair the file and restart, or move it aside to restart with no saved sessions.')
+      expect(threads.saves.notice).toStartWith(`Threads are not being saved. ${join(dir, 'threads.json')} couldn't be loaded (`)
+      expect(threads.saves.notice).toEndWith('), so hydra started without the threads saved in it. Anything that changes from now on is lost at the next restart. Fix: repair the file and restart, or move it aside to restart with no saved threads.')
       expect(reg.saves.notice!.split(join(dir, 'sessions.json')).length).toBe(2)
       expect(logged).toEqual([`daemon: ${reg.saves.notice}\n`, `daemon: ${threads.saves.notice}\n`])
 
@@ -367,8 +367,8 @@ describe('RecordStore', () => {
       reg.persist()
       threads.persist()
       expect(writes).toEqual({})
-      expect(reg.saves.notice).toStartWith('memory/sessions couldn\'t be loaded (')
-      expect(threads.saves.notice).toStartWith('memory/threads couldn\'t be loaded (')
+      expect(reg.saves.notice).toStartWith('Sessions are not being saved. memory/sessions couldn\'t be loaded (')
+      expect(threads.saves.notice).toStartWith('Threads are not being saved. memory/threads couldn\'t be loaded (')
     } finally { _setTmuxForTesting() }
   })
 
