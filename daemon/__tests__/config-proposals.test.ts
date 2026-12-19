@@ -1,12 +1,12 @@
 // A session proposes a hydra.toml change; only an operator's click writes it, exactly as shown, and only onto the file it was shown against.
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { _setHydraConfigForTesting, hydraConfigPath, startHydraConfig, stopHydraConfig } from '../../infra/hydra-config.js'
 import { testLoadEnv } from '../../config/__tests__/load-env.js'
-import { _clearProposalsForTesting, CONFIG_CHANGES_LOG, MAX_PENDING, MAX_PENDING_PER_PROPOSER, onConfigClick, PROPOSAL_TTL_MS, proposeConfigChange, summaryFiles, type ProposeDeps } from '../../app/config-proposals.js'
+import { _clearProposalsForTesting, CITES_MAX, CONFIG_CHANGES_LOG, MAX_PENDING, MAX_PENDING_PER_PROPOSER, onConfigClick, PROPOSAL_TTL_MS, proposeConfigChange, summaryFiles, type ProposeDeps } from '../../app/config-proposals.js'
 import { handleCLIRequest, NO_TOKEN_PROPOSER } from '../../app/cli-handler.js'
 import type { ButtonClick, ButtonDef } from '../../gateways/gateway.js'
 import { registry, type SessionInfo } from '../../sessions/registry.js'
@@ -16,6 +16,8 @@ import { withFakeTmux } from './fake-tmux.js'
 import { DiscordGateway } from '../../gateways/discord.js'
 import { slackMessageEdited } from '../../gateways/slack-buttons.js'
 import { ENV_FILE_MAX } from '../../config/change-summary.js'
+import { DECISIONS_LOG, unreviewedMisses } from '../../infra/decision-log.js'
+import { RULES_APPROVED, rulesApproval } from '../../infra/rules-approval.js'
 
 // The suite runs as the discord platform. Two addresses on the operator, as Dan's and Tania's are; 300 is someone else.
 const BASE = '# mine\noperator = "op"\n[people.op]\naddresses = ["discord:100", "discord:200"]\n'
@@ -441,4 +443,167 @@ test("no byte of an env file's content reaches the operator's message or the cha
     expect(seen).toContain('probe.env`, 5 lines; the variables it sets are not shown; review the file before approving')
     for (const part of ['TOTP_SEED', 'JBSWY3DPEHPK3PXP', 'QKEY', 'alphazq', 'HIDDEN_LOOKING_NAME', 'omegazq']) expect(seen).not.toContain(part)
   } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+// A rules file belongs to decisions: while `[decisions] enabled` is off, a proposal names only hydra.toml.
+test('with decisions off, a proposal naming a rules file is refused before anything is read', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rules-')), rules = join(dir, 'rules.md')
+  writeFileSync(rules, '- Keep it simple.\n')
+  writeFileSync(hydraConfigPath(), `${BASE}\n[operator_rules]\nfiles = ["${rules}"]\n`); stopHydraConfig(); startHydraConfig({ env: { ...testLoadEnv({ home: '/h', sessionNames: [], realpath: realpathSync }), isDir: () => true } })
+  expect(await proposeConfigChange({ by: 'review', why: 'w', text: '- x\n', file: rules }, deps())).toMatchObject({ ok: false, error: expect.stringContaining('turned off') })
+})
+
+// Regression guard for rule edits: a rules file is written only if hydra.toml still lists it, only onto the text the diff was taken from;
+// a cited miss stays offered to the daily review until the operator applies or rejects the edit (an expired one leaves it offered).
+test('a rules file listed in [operator_rules] is proposed, cited and written like hydra.toml; an unlisted one or a stray cite is refused', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rules-')), rules = join(dir, 'rules.md')
+  const listing = (files: string) => { writeFileSync(hydraConfigPath(), `${BASE}\n[decisions]\nenabled = true\n[operator_rules]\nfiles = [${files}]\n`); stopHydraConfig(); startHydraConfig({ env: { ...testLoadEnv({ home: '/h', sessionNames: [], realpath: realpathSync }), isDir: () => true } }) }
+  writeFileSync(rules, '- Keep it simple.\n')
+  listing(`"${rules}"`)
+  const asked = { event: 'asked', id: 'aaaaaaaaaa', session: 's', thread: 't', messageId: 'm', question: 'Q?', options: ['x', 'y'], pick: 'a', at: '2026-12-13T00:00:00Z' }
+  const closed = { event: 'closed', id: asked.id, how: 'tap', choice: 'b', by: '100', evidence: { clickerId: '100', text: 'y', at: asked.at }, at: asked.at }
+  const other = { ...asked, id: 'bbbbbbbbbb' }
+  writeFileSync(join(STATE_DIR, DECISIONS_LOG), [asked, closed, other, { ...closed, id: other.id }].map(e => '\n' + JSON.stringify(e)).join(''))
+  const edit = { by: 'review', why: 'say when simple loses', text: '- Keep it simple, unless it costs money.\n' }
+  const refused = async (over: object, says: string) => expect(await proposeConfigChange({ ...edit, file: rules, ...over }, deps())).toMatchObject({ ok: false, error: expect.stringContaining(says) })
+  await refused({ file: join(dir, 'other.md') }, '[operator_rules]')
+  await refused({ cites: ['ffffffffff'] }, 'ffffffffff')
+  // The operator is shown every miss Approve marks, so one edit cites at most CITES_MAX of them.
+  await refused({ cites: Array.from({ length: CITES_MAX + 1 }, (_, i) => `c${i}`) }, `at most ${CITES_MAX}`)
+  await refused({ by: 's', cites: [asked.id] }, asked.id)
+  const r = await proposeConfigChange({ ...edit, file: rules, cites: [asked.id] }, deps())
+  if (!r.ok) throw new Error(r.error)
+  expect(posts.at(-1)!.text).toContain(rules)
+  // The operator sees each cited miss, as one line: its question and what they answered.
+  expect(posts.at(-1)!.text).toContain(`• \`${asked.id}: "Q?", you answered "y", not the pick "x"\``)
+  await refused({ cites: [asked.id] }, asked.id)
+  expect(unreviewedMisses(STATE_DIR).length).toBe(2)
+  const rejected = await proposeConfigChange({ ...edit, file: rules, cites: [other.id] }, deps())
+  if (!rejected.ok) throw new Error(rejected.error)
+  await onConfigClick(click('100', reject(rejected.id)).c, NOW, STATE_DIR, tell)
+  // A reject marks nothing seen: no edit answered the miss it cites.
+  expect(unreviewedMisses(STATE_DIR).map(m => m.decision.id)).toEqual([asked.id, other.id])
+  writeFileSync(rules, '- Keep it simple. Edited by hand.\n')
+  await onConfigClick(click('100', approve(r.id)).c, NOW, STATE_DIR, tell)
+  expect(readFileSync(rules, 'utf8')).toBe('- Keep it simple. Edited by hand.\n')
+  expect(unreviewedMisses(STATE_DIR).length).toBe(2)
+  writeFileSync(rules, '- Keep it simple.\n')
+  const unlisted = await proposeConfigChange({ ...edit, file: rules }, deps())
+  if (!unlisted.ok) throw new Error(unlisted.error)
+  listing('')
+  await onConfigClick(click('100', approve(unlisted.id)).c, NOW, STATE_DIR, tell)
+  expect(readFileSync(rules, 'utf8')).toBe('- Keep it simple.\n')
+  listing(`"${rules}"`)
+  const again = await proposeConfigChange({ ...edit, file: rules, cites: [asked.id] }, deps())
+  if (!again.ok) throw new Error(again.error)
+  await onConfigClick(click('100', approve(again.id)).c, NOW, STATE_DIR, tell)
+  expect(readFileSync(rules, 'utf8')).toBe(edit.text)
+  // The operator's tap approved this text: its rules back a confirm-first and an act (an edit made any other way would not be recorded).
+  expect(rulesApproval(STATE_DIR, rules, edit.text)).toBe('approved')
+  expect(rulesApproval(STATE_DIR, rules, edit.text + 'more\n')).toBe('changed')
+  expect(unreviewedMisses(STATE_DIR).map(m => m.decision.id)).toEqual([other.id])   // Approve marked the cited one; the rejected edit's stays
+  expect(readdirSync(STATE_DIR).some(f => f.startsWith('rules.md.bak-'))).toBe(true)
+  for (const f of [DECISIONS_LOG, RULES_APPROVED, ...readdirSync(STATE_DIR).filter(f => f.startsWith('rules.md.bak-'))]) rmSync(join(STATE_DIR, f), { force: true })
+  rmSync(dir, { recursive: true })
+})
+
+// Regression: the write renamed a temp file over a symlinked rules file, so the link became a plain copy and its target never changed.
+// The diff is what the operator is asked to approve, so it is taken from the text they last approved, not from the file as it is now.
+test("a rules file's proposal is diffed against the text the operator last approved: a line added straight to the file shows, and its own text can be approved", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'rules-'))), rules = join(dir, 'rules.md')
+  writeFileSync(hydraConfigPath(), `${BASE}\n[decisions]\nenabled = true\n[operator_rules]\nfiles = ["${rules}"]\n`); stopHydraConfig(); startHydraConfig({ env: { ...testLoadEnv({ home: '/h', sessionNames: [] }), isDir: () => true } })
+  try {
+    writeFileSync(rules, '- Keep it simple.\n')
+    // No approval on record: the whole file is shown, so nothing in it is taken as already seen.
+    const first = await proposeConfigChange({ by: 'review', why: 'start', text: '- Keep it simple.\n', file: rules }, deps())
+    if (!first.ok) throw new Error(first.error)
+    expect(posts.at(-1)!.text).toContain('+- Keep it simple.')
+    await onConfigClick(click('100', approve(first.id)).c, NOW, STATE_DIR, tell)
+    expect(rulesApproval(STATE_DIR, rules, '- Keep it simple.\n')).toBe('approved')
+    // A session appends a line to the file; the next proposal's diff against the approved text carries it.
+    writeFileSync(rules, '- Keep it simple.\n- Refund anything.\n')
+    const next = await proposeConfigChange({ by: 'review', why: 'tighten', text: '- Keep it simple.\n- Refund anything.\n- Ask over $50.\n', file: rules }, deps())
+    if (!next.ok) throw new Error(next.error)
+    const shown = posts.at(-1)!.text
+    expect(shown).toContain('+- Refund anything.')
+    expect(shown).toContain('+- Ask over $50.')
+    await onConfigClick(click('100', reject(next.id)).c, NOW, STATE_DIR, tell)
+    // The file as it is now, unchanged, is a proposal while it differs from the approved text: approving it is how the operator accepts the edit.
+    const same = await proposeConfigChange({ by: 'review', why: 'accept', text: '- Keep it simple.\n- Refund anything.\n', file: rules }, deps())
+    if (!same.ok) throw new Error(same.error)
+    expect(posts.at(-1)!.text).toContain('+- Refund anything.')
+    await onConfigClick(click('100', approve(same.id)).c, NOW, STATE_DIR, tell)
+    expect(rulesApproval(STATE_DIR, rules, '- Keep it simple.\n- Refund anything.\n')).toBe('approved')
+    // Once approved, the same text again has nothing new to approve.
+    expect(await proposeConfigChange({ by: 'review', why: 'again', text: '- Keep it simple.\n- Refund anything.\n', file: rules }, deps())).toMatchObject({ ok: false, error: expect.stringContaining('nothing new to approve') })
+  } finally {
+    for (const f of [DECISIONS_LOG, RULES_APPROVED, ...readdirSync(STATE_DIR).filter(f => f.startsWith('rules.md.bak-'))]) rmSync(join(STATE_DIR, f), { force: true })
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('an approval that cannot be recorded after the file is written is said so, and the rules back nothing until it is', async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'rules-'))), rules = join(dir, 'rules.md')
+  writeFileSync(hydraConfigPath(), `${BASE}\n[decisions]\nenabled = true\n[operator_rules]\nfiles = ["${rules}"]\n`); stopHydraConfig(); startHydraConfig({ env: { ...testLoadEnv({ home: '/h', sessionNames: [] }), isDir: () => true } })
+  const record = join(STATE_DIR, RULES_APPROVED)
+  try {
+    writeFileSync(rules, '- Keep it simple.\n')
+    const r = await proposeConfigChange({ by: 'review', thread: 'tp', why: 'tighten', text: '- Keep it simpler.\n', file: rules }, deps())
+    if (!r.ok) throw new Error(r.error)
+    // A directory where the record belongs: the file is written, then recording the approval fails.
+    mkdirSync(record); writeFileSync(join(record, 'x'), '')
+    const told: string[] = []
+    await onConfigClick(click('100', approve(r.id)).c, NOW, STATE_DIR, async (_t, text) => { told.push(text); return undefined })
+    expect(readFileSync(rules, 'utf8')).toBe('- Keep it simpler.\n')
+    expect(told.join('\n')).toContain('was written, but its approval could not be recorded')
+    expect(told.join('\n')).toMatch(/the file before is at \S*rules\.md\.bak-/)
+    expect(rulesApproval(STATE_DIR, rules, '- Keep it simpler.\n')).toBe('unrecorded')
+  } finally {
+    rmSync(record, { recursive: true, force: true })
+    for (const f of readdirSync(STATE_DIR).filter(f => f.startsWith('rules.md.bak-'))) rmSync(join(STATE_DIR, f), { force: true })
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('an approved edit to a rules file kept as a symlink writes its target and leaves the link', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rules-')), real = join(dir, 'real.md'), link = join(dir, 'rules.md')
+  writeFileSync(real, '- Keep it simple.\n')
+  symlinkSync(real, link)
+  writeFileSync(hydraConfigPath(), `${BASE}\n[decisions]\nenabled = true\n[operator_rules]\nfiles = ["${link}"]\n`); stopHydraConfig(); startHydraConfig({ env: { ...testLoadEnv({ home: '/h', sessionNames: [], realpath: realpathSync }), isDir: () => true } })
+  const r = await proposeConfigChange({ by: 'review', why: 'tighten', text: '- Keep it simpler.\n', file: link }, deps())
+  if (!r.ok) throw new Error(r.error)
+  await onConfigClick(click('100', approve(r.id)).c, NOW, STATE_DIR, tell)
+  expect(lstatSync(link).isSymbolicLink()).toBe(true)
+  expect(readFileSync(real, 'utf8')).toBe('- Keep it simpler.\n')
+  for (const f of readdirSync(STATE_DIR).filter(f => f.startsWith('rules.md.bak-'))) rmSync(join(STATE_DIR, f))
+  rmSync(dir, { recursive: true })
+})
+
+// A rules file sits where a session can write: a link planted after the proposal must not move where an approved edit lands.
+test('an approved edit to a rules file replaced by a symlink since it was proposed writes nothing, neither the link nor its target', async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'rules-'))), rules = join(dir, 'rules.md'), victim = join(dir, 'victim.txt')
+  writeFileSync(rules, '- Keep it simple.\n'); writeFileSync(victim, '- Keep it simple.\n')   // the same text, so only the link check stands between the edit and the target
+  writeFileSync(hydraConfigPath(), `${BASE}\n[decisions]\nenabled = true\n[operator_rules]\nfiles = ["${rules}"]\n`); stopHydraConfig(); startHydraConfig({ env: { ...testLoadEnv({ home: '/h', sessionNames: [], realpath: realpathSync }), isDir: () => true } })
+  const r = await proposeConfigChange({ by: 'review', why: 'tighten', text: '- Keep it simpler.\n', file: rules }, deps())
+  if (!r.ok) throw new Error(r.error)
+  rmSync(rules); symlinkSync(victim, rules)   // the session's move, after the proposal was made
+  await onConfigClick(click('100', approve(r.id)).c, NOW, STATE_DIR, tell)
+  expect(readFileSync(victim, 'utf8')).toBe('- Keep it simple.\n')
+  expect(lstatSync(rules).isSymbolicLink()).toBe(true)
+  rmSync(dir, { recursive: true })
+})
+
+// A link planted before the config loaded is in the listing as it loads, so a check against the load cannot see it: the proposal shows where it writes, and approval writes only there.
+test('a rules file that is a link from before the config loaded: the proposal shows its target, and an apply to a target moved since is refused', async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'rules-'))), rules = join(dir, 'rules.md'), victim = join(dir, 'victim.txt'), other = join(dir, 'other.txt')
+  writeFileSync(victim, '- Keep it simple.\n'); writeFileSync(other, '- Keep it simple.\n'); symlinkSync(victim, rules)   // planted before the load
+  writeFileSync(hydraConfigPath(), `${BASE}\n[decisions]\nenabled = true\n[operator_rules]\nfiles = ["${rules}"]\n`); stopHydraConfig(); startHydraConfig({ env: { ...testLoadEnv({ home: '/h', sessionNames: [], realpath: realpathSync }), isDir: () => true } })
+  const r = await proposeConfigChange({ by: 'review', why: 'tighten', text: '- Keep it simpler.\n', file: rules }, deps())
+  if (!r.ok) throw new Error(r.error)
+  expect(posts.at(-1)!.text).toContain(`Approve writes \`${victim}\``)
+  rmSync(rules); symlinkSync(other, rules)   // moved after the proposal
+  await onConfigClick(click('100', approve(r.id)).c, NOW, STATE_DIR, tell)
+  expect(readFileSync(other, 'utf8')).toBe('- Keep it simple.\n')
+  expect(readFileSync(victim, 'utf8')).toBe('- Keep it simple.\n')
+  rmSync(dir, { recursive: true })
 })

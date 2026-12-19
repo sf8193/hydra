@@ -54,3 +54,25 @@ test('a message that is not a card shows its text exactly: no bold rewrite, no l
   expect(plain('Permission: Bash\ninput_preview:\nls **/a **/b')).toBe('Permission: Bash\ninput_preview:\nls **/a **/b')
   expect(plain('echo <!date^1765584000^{time}|x> <@U0ABC>')).toBe('echo &lt;!date^1765584000^{time}|x&gt; <@U0ABC>')
 })
+
+// Guards: a piece of a card left with only hydra's marks after the cut was posted as a section with no text, which Slack refuses.
+test('a card whose last piece is only a custom :name: after a closing fence posts no empty section', () => {
+  const blocks = slackButtonBlocks('```\nls\n``` :myemoji:', undefined, true) as any[]
+  expect(blocks.some(b => b.type === 'section' && b.text.text === '')).toBe(false)
+  expect(blocks.map(b => b.type)).toEqual(['rich_text'])
+})
+
+// Guards: a code piece that begins mid-line is cut as a section's is, and came out as a preformatted block with no text.
+test('a card whose code piece is only a custom :name: posts no empty preformatted block', () => {
+  const blocks = slackButtonBlocks('q\n```:myemoji:```', undefined, true) as any[]
+  const texts = blocks.flatMap(b => b.type === 'rich_text' ? b.elements.flatMap((e: any) => e.elements.map((x: any) => x.text)) : [])
+  expect(texts.includes('')).toBe(false)
+})
+
+// Hydra's mark rules are for its decision cards: any other button message (a permission's details) is shown whole, so the operator approves what they see.
+test('a button message that is not a decision card keeps a leading :name: across a hard split, and a card loses it', () => {
+  const text = 'a'.repeat(SLACK_SECTION_MAX) + ':8080: open'
+  const shown = (card: boolean) => slackButtonBlocks(text, undefined, card).map((b: any) => b.text?.text ?? '').join('|')
+  expect(shown(false)).toContain(`|:8080: open`)
+  expect(shown(true)).not.toContain(':8080:')
+})
