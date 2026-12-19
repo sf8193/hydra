@@ -65,7 +65,7 @@ test('a board asked for in a thread lists the needs of that thread\'s tree only;
 test('the board a command asks for is the gateway\'s drawing: 14 sessions waiting on the operator are 14 needs in On you, none only counted', async () => {
   const mk = (i: number) => { const id = `uncut-${i}`; registry.setThread(`${id}-thread`, id); registry.set(id, {
     sessionId: id, tmuxName: id, threadId: `${id}-thread`, topic: 't', createdAt: Date.now(), lastActive: Date.now() - i, listening: false, engine: 'claude', sessionType: 'thread_owner',
-    progress: { inFlight: 'x', next: 'y', needsYou: [`ask ${i}`], at: Date.now() }, adapter: fakeAdapter({ isAlive: () => true, usage: () => null }),
+    progress: { inFlight: 'x', next: 'y', needsYou: [`ask ${i}`], at: Date.now() }, adapter: fakeAdapter({ liveness: () => 'alive', usage: () => null }),
   } as never) }
   const names = Array.from({ length: 14 }, (_, i) => `uncut-${i}`)
   names.forEach((_, i) => mk(i))

@@ -27,7 +27,7 @@ const config = (home?: Record<string, unknown>) => _setHydraConfigForTesting({
 } as any)
 registry.set('hts-1', {
   sessionId: 'hts-1', tmuxName: 'prism', threadId: 'hts-1-thread', topic: 'x', description: 'x', createdAt: Date.now(), lastActive: Date.now(),
-  listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => true, usage: () => null }),
+  listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ liveness: () => 'alive', usage: () => null }),
 } as any)
 const slackDrawing = (gateway as any).homeDrawing
 const tab = () => dashboardTest!.tabBoard().then(t => t.board as unknown as Record<string, unknown>)
@@ -101,7 +101,7 @@ describe('the agent a board names is the gateway\'s bot name', () => {
 describe('rowsOf reads what the board nests and orders by: a guest\'s host, and its specialist\'s home_layout', () => {
   const probe = async () => ({ status: 'working' as const, actionable: false, oauthUrl: null })
   const live = (id: string, over: Record<string, unknown> = {}) => {
-    const info = { sessionId: id, tmuxName: id, threadId: `${id}-thread`, topic: 'x', description: 'x', createdAt: Date.now(), lastActive: Date.now(), listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => true, usage: () => null }), ...over }
+    const info = { sessionId: id, tmuxName: id, threadId: `${id}-thread`, topic: 'x', description: 'x', createdAt: Date.now(), lastActive: Date.now(), listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ liveness: () => 'alive', usage: () => null }), ...over }
     registry.set(id, info as any)
     return info as any
   }
