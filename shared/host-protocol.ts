@@ -109,5 +109,5 @@ export type PutAnswer = {
  */
 export type PullRequest = { kind: 'confined'; policy: NonNullable<LaunchPolicy['canOnlyWriteTo']>; files: readonly unknown[]; maxFiles: number }
 
-/** `confined`: each file's bytes and the name to send it as, or the refusal's text. */
+/** `confined`: each file's bytes and the name to send it as, or the refusal's text. Names are unique within one answer: the host owns that (locally, the snapshot's `${i}-` prefix). */
 export type PullAnswer = { confined: { ok: true; files: { name: string; data: Uint8Array }[] } | Refused }

@@ -3,9 +3,10 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { basename, join } from 'path'
 import { INBOX_LIMITS } from '../../config/write-confinement.js'
 import { STATE_DIR } from '../../infra/config.js'
+import { stagePulled } from '../../app/pulled-files.js'
 import { LocalHost } from '../../infra/host/local-host.js'
 import { SPILL_THRESHOLD } from '../../infra/quiet-send.js'
 
@@ -48,5 +49,15 @@ describe('pull confined', () => {
     const workdir = join(root, 'pullwork'); mkdirSync(workdir)
     const files = [join(workdir, 'a'), join(workdir, 'b')]
     expect(await host.pull({ kind: 'confined', policy: { workdir, denyCommands: [], cannotRead: [], servers: [] }, files, maxFiles: 1 })).toEqual({ ok: false, reason: 'at most 1 file can be attached to one message' })
+  })
+
+  // Regression: the snapshot already prefixes `${i}-`, so staging must not add a second one (`0-0-foo.png`).
+  test('a confined pull of foo.png is staged as exactly 0-foo.png', async () => {
+    const workdir = join(root, 'stagework'); mkdirSync(workdir)
+    writeFileSync(join(workdir, 'foo.png'), 'x')
+    const pulled = await host.pull({ kind: 'confined', policy: { workdir, denyCommands: [], cannotRead: [], servers: [] }, files: [join(workdir, 'foo.png')], maxFiles: 1 })
+    if (!pulled.ok) throw new Error(pulled.reason)
+    const staged = stagePulled(pulled.files)
+    try { expect(staged.files.map(f => basename(f))).toEqual(['0-foo.png']) } finally { staged.cleanup() }
   })
 })
