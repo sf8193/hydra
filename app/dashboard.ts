@@ -3,7 +3,7 @@
  */
 
 import { gateway, PLATFORM } from '../infra/config.js'
-import { boardOverview, type BuilderTurn, carriedText, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, needsOf, onYouOf, rollUp, waitMark, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type TurnFact, type OnYouFits, type OverviewContext } from '../shared/home-board.js'
+import { boardOverview, type BuilderTurn, carriedText, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, onYouOf, rollUp, waitMark, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type TurnFact, type OnYouFits, type OverviewContext } from '../shared/home-board.js'
 import { authorityId, registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
 import { transport } from '../sessions/bridge-transport.js'
@@ -199,7 +199,7 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
   const it = itemsOf(r)
   const stated = !!it.stated
   const overview = p ? boardOverview({ ...(it.stated?.lead ? { lead: it.stated.lead } : {}), items: it.items }, stated, !own, r.now, i => (i.derived ? shown : listed).has(`${r.sessionId}\n${i.derived ? i.move : i.key}`), overviewContext(r, kids, shown, others)) : undefined
-  const board = { ...(overview && (overview.stated || overview.groups.length || overview.others) ? { overview } : {}), ...(it.self && (!own || !stated) ? { self: it.self } : {}) }
+  const board = { ...(overview && (overview.stated || overview.groups.length || overview.others) ? { overview } : {}), ...(it.self && (!own || !stated) && !listed.has(selfListedKey(r.sessionId)) ? { self: it.self } : {}) }
   return {
     sessionId: r.sessionId,
     ...(own ? { own: true as const } : {}),
@@ -292,7 +292,11 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   const own = drawn.filter(r => r.sessionId === first)
   const rest = drawn.filter(r => r.sessionId !== first).sort((a, b) => rank(a) - rank(b) || b.lastActive - a.lastActive)
   // Every row's needs reach the On you, those of a folded session included (the row it was in is gone).
-  const { onYou, shown, listed } = onYouOf(rows.map(r => ({ ...r, ...(folded.has(r.sessionId) ? { kids: folded.get(r.sessionId)!.map(boardKid) } : {}), ...(foldedIds.has(r.sessionId) && r.status === 'needs_you' && !needsOf(r).length ? { silentSince: r.lastActive } : {}) })), opts.fits, at, opts.scope)
+  const gather = rows.map(r => ({ ...r, ...(folded.has(r.sessionId) ? { kids: folded.get(r.sessionId)!.map(boardKid) } : {}), ...(foldedIds.has(r.sessionId) && r.status === 'needs_you' && !needsOf(r).length ? { silentSince: r.lastActive } : {}) }))
+  const { onYou, shown, listed: youListed } = onYouOf(gather, opts.fits, at, opts.scope)
+  const me = heldOf(gather, 'me', opts.fits, at, opts.scope)
+  const others = heldOf(gather, 'others', opts.fits, at, opts.scope)
+  const listed = new Set([...youListed, ...me.listed, ...others.listed])
   const session = (r: SessionRow, isOwn = false) => boardSession(r, shown, listed, isOwn, folded.get(r.sessionId), rows.filter(o => o !== r && !foldedIds.has(o.sessionId)))
   return {
     title: opts.title ?? 'Active Sessions',
@@ -301,6 +305,8 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
     more,
     longIdle: rest.filter(isLongIdle).map(r => ({ name: r.name, url: r.url })),
     onYou,
+    onMe: me.held,
+    onOthers: others.held,
     recent: recent.map(r => ({ name: r.name, description: cutAtWord(r.desc, RECENT_DESCRIPTION_MAX), ...(r.duration ? { duration: r.duration } : {}), url: r.url })),
     at,
   }

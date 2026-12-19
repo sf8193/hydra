@@ -144,7 +144,11 @@ A knob is added when a real board needs it and not before. `group_by`, if it eve
 
 **Order.** Derived. The renderer sorts each holder group oldest first by `since ?? seen`; items with equal times keep the order the session sent them in. The same sort orders the all-sessions top block: each session's run lists its items oldest first, and the runs are ordered by their oldest item (`runsOf`, as #1172 does).
 
-**Between boards.** Rows go what wants the operator first, then working, then idle, each by last activity. The all-sessions board has a block on top, `🫵 On you`, with every item held by `"you"`, every item once under its own session's name (the same key in two sessions is two entries), oldest first, a move with a `move_url` linked there too. Older than a day: folded into `+N older` (each stays in its row). Past ten lines or the platform's room: counted in `+N more`.
+**Between boards.** Rows go what wants the operator first, then working, then idle, each by last activity. The all-sessions board has three blocks on top, one per holder, each gathered across every session: `🫵 On you` with every item held by `"you"` (and every `needs_you` line), `🤖 On me` with every item held by `"me"`, `🤼 On others` with every item held by someone else (and every session's own declared turn held by someone else), the holder's name in bold on each line. Each is listed once under its own session's name, oldest first, a move with a `move_url` linked there too. The titles count every item (`🤖 3 on me`). On you folds an item older than a day into `+N older` (each stays in its row) and lists ten lines; On me and On others list five each, so the rows keep their room, and count the rest in `+N more`; they mark a wait past a day (`⚠ 1d`). On me and On others have no block when nothing is held.
+
+Identity: On you merges a key held in two sessions (the oldest kept). On me and On others take each session's item as its own: two sessions holding the same key are two items. They are one only when a parent's item follows a builder (`builder`) and that builder carries the same key held the same way; the parent's is kept. A session's own declared turn of "me" is not gathered, or every working session would be in On me.
+
+A row keeps its headline count and says `in the blocks above` when some of what it counts is listed there; an item a block lists is not drawn again in the row, and one the block could not list stays in the row when the row draws it.
 
 ## Roll-up
 
@@ -165,7 +169,7 @@ Builders roll up onto the items they work. A builder is a session under the one 
 
 ## What is never hidden
 
-1. **An ask of the operator reaches On you.** Every item held by `"you"` is drawn at least once: in the top block or in its session's row. Cut last, and a cut is always counted (`+N more`).
+1. **An ask of the operator reaches On you.** Every item held by `"you"` is drawn at least once: in the top block or in its session's row. Cut last, and a cut is always counted (`+N more`). The same holds for On me and On others: each item is listed or counted.
 2. **A session's trouble.** Trouble is any status but Working or Idle: Needs you, Blocked, Login needed, a usage limit, plan mode, a resume prompt, another dialog, Disconnected. It is always drawn: on the session's row, or, for a rolled-up child, on its chip or the fold line. The board's own header-less row drops only the quiet three (Working, Idle, Needs you: `OWN_QUIET`), because its On you group carries a need; the rest it draws in the header's place.
 3. **A stale progress** flag stays last on the row.
 4. **A wait past a day** carries its mark, in the block, in the items and in rows alike.
@@ -240,7 +244,7 @@ _+1 older_
 
 | Case | Decision |
 |---|---|
-| The same key in two sessions | Both are drawn. The top block puts each under its own session's run; neither is hidden. |
+| The same key in two sessions | The top On you lists it once, the oldest kept, under that session's run. On me and On others list it once per holder, the oldest kept; a session's row draws the item itself only when the block did not list it. |
 | `builder` names a live session that is not a descendant | The chip is drawn; that session's row is not rolled up. Roll-up applies only to descendants. |
 | A finished builder | A plain-text chip with no link, and not counted in `+N other builders`. |
 | A board of one session | The same roll-up applies. |

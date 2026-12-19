@@ -15,7 +15,7 @@ import {
   type MessageMentionOptions,
 } from 'discord.js'
 import type { HomeRequest } from './gateway.js'
-import { ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
+import { ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
 import { homeStatusName } from '../infra/home-status.js'
 import { cutAtWord } from '../shared/text.js'
 
@@ -77,7 +77,7 @@ function groupLines(g: OverviewGroup): string[] {
 /** An overview as lines: the headline, the lead, then each group's title over its items, then what was cut. */
 function overviewLines(o: BoardOverview, hidden: number): string[] {
   return [
-    ...(o.headline ? [`**${esc(o.headline)}**`] : []),
+    ...(o.headline ? [`**${esc(o.headline)}**${o.listedAbove ? ' _· in the blocks above_' : ''}`] : []),
     ...(o.lead ? [oneLine(o.lead)] : []),
     ...o.groups.flatMap(groupLines),
     ...(hidden ? [`_+${hidden} more_`] : []),
@@ -124,7 +124,7 @@ function rowText(s: BoardSession): string {
 }
 
 /** `each`: how many sessions one of its rows stands for, when not one (the idle line names them all), so what does not fit is counted in sessions. */
-type Group = { title: string; rows: string[]; each?: number }
+type Group = { title: string; rows: string[]; each?: number; /** The board's sessions: the group whose heading counts its rows, and the sessions the board counted without a row are counted in. */ sessions?: true }
 
 /** The sessions idle over a day as one row, each name its link; the names past what one row holds are counted. */
 function longIdleRow(sessions: HomeBoard['longIdle']): string {
@@ -140,7 +140,7 @@ function longIdleRow(sessions: HomeBoard['longIdle']): string {
   return names.join(' · ')
 }
 
-const onYouLine = (n: BoardNeed): string => `- ${n.key ? `${n.url ? `[${esc(n.key)}](<${n.url}>)` : esc(n.key)}${n.name ? ` ${esc(n.name)}` : ''}${n.label ? ` \`${n.label.replaceAll('`', "'")}\`` : ''} · ${moveText(n.text, n.moveUrl)}` : moveText(n.text, n.moveUrl)}${n.wait ? ` · ${n.wait}` : ''}${n.chip ? ` · ${chipText(n.chip)}` : ''}`
+const onYouLine = (n: BoardNeed): string => `- ${n.key ? `${n.url ? `[${esc(n.key)}](<${n.url}>)` : esc(n.key)}${n.name ? ` ${esc(n.name)}` : ''}${n.label ? ` \`${n.label.replaceAll('`', "'")}\`` : ''}${n.holder ? ` · **${esc(n.holder)}**` : ''} · ${moveText(n.text, n.moveUrl)}` : `${n.holder ? `**${esc(n.holder)}** · ` : ''}${moveText(n.text, n.moveUrl)}`}${n.wait ? ` · ${n.wait}` : ''}${n.chip ? ` · ${chipText(n.chip)}` : ''}`
 /** One line per need, a session's run under its name once. */
 const onYouText = (needs: BoardNeed[], more: number, older: number): string =>
   [...runsOf(needs).flatMap(r => [...(r.session ? [`**${link(r.session.url, r.session.name)}**`] : []), ...r.needs.map(onYouLine)]), ...(more ? [`_+${more} more_`] : []), ...(older ? [`_+${older} older_`] : [])].join('\n')
@@ -155,12 +155,18 @@ function onYouGroup(o: BoardOnYou | null): Group {
   return { title: `🫵 ${total ? `${total} on you` : 'nothing on you'}`, rows: total ? [onYouText(o.needs, o.more, o.older)] : [] }
 }
 
+/** On me or On others as one group (none when nothing is held, or the board's own row draws it): its title says how many, and under it one line per item, oldest first, then the count of the rest. */
+function heldGroup(emoji: string, what: string, h: BoardHeld | null): Group {
+  if (!h || !(h.items.length + h.more)) return { title: '', rows: [] }
+  return { title: `${emoji} ${h.items.length + h.more} ${what}`, rows: [onYouText(h.items, h.more, 0)] }
+}
+
 /** The board as titled groups of rows (its sessions, those idle over a day, then the finished ones), and the line that closes it. */
 function groupsOf(board: HomeBoard): { groups: Group[]; footer: string } {
   const count = board.sessions.length + board.more + board.longIdle.length
   // The heading is left out when there is nothing under it; once drawn, discordHomePages counts the rows that fit under it.
   const heading = board.sessions.length || board.more ? board.title.slice(0, EMBED_LIMITS.title) : ''
-  const groups: Group[] = [onYouGroup(board.onYou), { title: heading, rows: count ? board.sessions.map(rowText) : ['_No sessions running._'] }]
+  const groups: Group[] = [onYouGroup(board.onYou), heldGroup('🤖', 'on me', board.onMe), heldGroup('🤼', 'on others', board.onOthers), { title: heading, rows: count ? board.sessions.map(rowText) : ['_No sessions running._'], sessions: true }]
   if (board.longIdle.length) groups.push({ title: `${LONG_IDLE_TITLE} (${board.longIdle.length})`, rows: [longIdleRow(board.longIdle)], each: board.longIdle.length })
   if (board.recent.length) {
     groups.push({
@@ -204,7 +210,8 @@ function notShown(groups: Group[], hidden: number[]): string | undefined {
 export function discordHomePages(board: HomeBoard, maxPages = MAX_PAGES): APIEmbed[][] {
   const { groups, footer } = groupsOf(board)
   const pages: Embed[][] = [[]]
-  const hidden = groups.map((_, i) => i === 1 ? board.more : 0)  // the sessions group, after On you
+  const sessionsAt = groups.findIndex(g => g.sessions)
+  const hidden = groups.map((_, i) => i === sessionsAt ? board.more : 0)
   const page = () => pages.at(-1)!
   const pageSize = (p: Embed[]) => p.reduce((n, e) => n + sizeOf(e), 0)
   const fits = (e: Embed, p: Embed[], add: string) =>
@@ -245,10 +252,10 @@ export function discordHomePages(board: HomeBoard, maxPages = MAX_PAGES): APIEmb
   }
   const lastEmbed = page().at(-1)!
   // The sessions heading counts the rows drawn under it: those left off the pages are in the line that counts what did not fit.
-  const drawn = pages.flat().filter(e => e.group === 1).reduce((n, e) => n + e.rows.length, 0)
+  const drawn = pages.flat().filter(e => e.group === sessionsAt).reduce((n, e) => n + e.rows.length, 0)
   return pages.map(p => p.map(e => {
     const description = descOf(e, e === lastEmbed ? extras() : [])
-    const title = e.group === 1 && e.title ? `${e.title}${drawn && !board.scoped ? ` (${drawn})` : ''}` : e.title
+    const title = e.group === sessionsAt && e.title ? `${e.title}${drawn && !board.scoped ? ` (${drawn})` : ''}` : e.title
     return { color: COLOR, ...(title ? { title } : {}), ...(description ? { description } : {}) }
   }))
 }

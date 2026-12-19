@@ -27,9 +27,10 @@ const row = (i: number): Row => ({
 const recent = Array.from({ length: 5 }, (_, i) => ({ name: `old${i}`, desc: 'a finished review', duration: '41m', url: url(100 + i) }))
 const board = (n: number, more = 0) => boardOf(Array.from({ length: n }, (_, i) => row(i)), recent, more)
 /** The first embed that is not the board-wide On you. */
-const sessionsEmbed = (pages: APIEmbed[][]) => pages.flat().find(e => !e.title?.startsWith('🫵'))!
-/** The board's text without its On you embed (whose lines name sessions too). */
-const textOf = (pages: APIEmbed[][]) => pages.flat().filter(e => !e.title?.startsWith('🫵')).map(e => e.description ?? '').join('\n\n')
+const HOLDER_TITLE = /^(🫵|🤖|🤼)/
+const sessionsEmbed = (pages: APIEmbed[][]) => pages.flat().find(e => !HOLDER_TITLE.test(e.title ?? ''))!
+/** The board's text without its On you, On me and On others embeds (whose lines name sessions too). */
+const textOf = (pages: APIEmbed[][]) => pages.flat().filter(e => !HOLDER_TITLE.test(e.title ?? '')).map(e => e.description ?? '').join('\n\n')
 const size = (e: APIEmbed) => (e.title?.length ?? 0) + (e.description?.length ?? 0)
 
 function expectWithinLimits(pages: APIEmbed[][]): void {
@@ -293,7 +294,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
   test('in a list of sessions the row has the headline and what it is on, its On you items being listed at the top and so not drawn again', () => {
     const rows = [own(overview), { ...own(undefined), sessionId: 's9', name: 'other' }]
     const text = sessionsEmbed(discordHomePages(dashboardTest!.buildBoard(rows, 0, [], { at: 600_000, fits: onYouFits }))).description!.split('\n\n')[0]!
-    expect(text).toMatch(/\n- Writing the renderer tests[^\n]*\n\*\*1 on you · 1 on me · 2 on others\*\*$/)   // what it is on, then the headline, which counts the item the top lists; no On you title or "listed above" aside says it again
+    expect(text).toMatch(/\n- Writing the renderer tests[^\n]*\n\*\*1 on you · 1 on me · 2 on others\*\* _· in the blocks above_$/)   // what it is on, then the headline, which counts the item the top lists; no On you title or "listed above" aside says it again
     expect(text).not.toContain('On you')
     for (const absent of ['BANK-1', 'BANK-2', 'BANK-3', 'On me', 'On others', 'as of', 'urgent']) expect(text).not.toContain(absent)
   })
@@ -320,7 +321,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     expect(top.title).toBe('🫵 10 on you')
     expect(top.description!.split('\n').filter(l => l.startsWith('- '))).toHaveLength(drawn)
     expect(top.description!.split('\n').at(-1)).toBe(`_+${10 - drawn} more_`)
-    expect(textOf(pages)).not.toContain('listed above')
+    expect(textOf(pages)).not.toMatch(/\+\d+ listed above/)
     expect((textOf(pages).match(/\n- \[CASE-/g) ?? []).length).toBe(10 - drawn)
   })
 

@@ -27,7 +27,7 @@ describe('the session row names whose turn it is', () => {
   test('"me" says On me and links nothing unless next_url is given; an outside holder is named', () => {
     expect(discord(withProgress({ holder: 'me' }))).toContain('- On me · open the PR')
     expect(discord(withProgress({ holder: 'me' }))).not.toContain('[open the PR]')
-    expect(discord(withProgress({ holder: { external: 'legal' } }))).toContain('- On legal · open the PR')
+    expect(discord(withProgress({ holder: { external: 'legal' } }))).toContain('- **legal** · open the PR')   // listed in On others, under the session's name
   })
 
   // Guards: an old-schema session (no holder) changing how it draws.
@@ -36,7 +36,7 @@ describe('the session row names whose turn it is', () => {
   })
 
   test('the holder\'s name is escaped, and the line is cut to fit like any self line', () => {
-    expect(discord(withProgress({ holder: { external: '*legal*' } }))).toContain('- On \\*legal\\* · open the PR')
+    expect(discord(withProgress({ holder: { external: '*legal*' } }))).toContain('- **\\*legal\\*** · open the PR')
     const long = discordHomePages(board(withProgress({ holder: 'you', next: 'word '.repeat(400) }))).flat()
     for (const e of long) expect((e.description ?? '').length).toBeLessThanOrEqual(4096)
   })
