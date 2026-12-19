@@ -204,12 +204,24 @@ export function staleIdRefusal(sessionId: string, resolved: ResolvedSessionId, c
   return `session ${sessionId} ended; its thread now runs ${occupant.tmuxName} (id ${occupant.sessionId})`
 }
 
-/** A thread was deleted in the chat app. A session in it is killed with it; with none (it ended first), what hangs on the thread
- *  is let go as a `destroy` does, so its open decisions are withdrawn and its held notices dropped. */
+/** A thread was deleted in the chat app. A session still running in it is killed with it. With none, or one already dead (it crashed
+ *  or went idle: its record is still mapped to the thread), what hangs on the thread is let go as a `destroy` does, and first: its
+ *  open decisions are withdrawn, with no edit or post to the deleted thread, and its held notices dropped. A dead record is then
+ *  forgotten as `destroy` forgets it, saying nothing in the thread. */
 export function onThreadDeleted(threadId: string): void {
   const sessionId = registry.getByThread(threadId)
   const info = sessionId ? registry.get(sessionId) : undefined
-  if (!info) { emit('thread:destroyed', { threadId }); return }
-  process.stderr.write(`daemon: thread ${threadId} deleted, killing session ${info.tmuxName}\n`)
-  void killSession(info, 'thread deleted', { ended: 'killed & destroyed' })
+  if (info && occupancy(info) !== 'dead') {
+    process.stderr.write(`daemon: thread ${threadId} deleted, killing session ${info.tmuxName}\n`)
+    void killSession(info, 'thread deleted', { ended: 'killed & destroyed' })
+    return
+  }
+  emit('thread:destroyed', { threadId })
+  if (!info) return
+  process.stderr.write(`daemon: thread ${threadId} deleted, forgetting the dead session ${info.tmuxName}\n`)
+  registry.delete(info.sessionId)
+  registry.deleteThread(threadId)
+  registry.persist()
+  removeLaunchFiles(info)
+  emitSessionDeath(info, true)
 }
