@@ -24,3 +24,14 @@ test('a file not in files, in both lists or twice in one, is an error that names
     expect(r.ok ? [] : r.errors.map(e => `${e.path}: ${e.message}`)).toEqual([expect.stringMatching(new RegExp(`^${path.replace(/[.[\]]/g, '\\$&')}: .*${says}`))])
   }
 })
+
+// Guards: `~/R.md` and `/Users/x/R.md` are one file; listed twice, every quoted rule in it would be found twice and all refused.
+test('operator_rules.files lists a path once, after ~ and the absolute form', () => {
+  const env = testLoadEnv({ home: '/Users/x', sessionNames: [] })
+  const doc = (files: string) => `operator = "op"\n[people.op]\naddresses = ["discord:100000000000000001"]\n[operator_rules]\nfiles = [${files}]\n`
+  for (const files of ['"~/R.md", "/Users/x/R.md"', '"/r/R.md", "/r/R.md"', '"/r/a/../R.md", "/r/R.md"']) {
+    const r = loadHydraConfig(doc(files), env)
+    expect(r.ok ? [] : r.errors.map(e => `${e.path}: ${e.message}`)).toEqual([expect.stringMatching(/^operator_rules\.files\[1\]: .*listed twice/)])
+  }
+  expect(loadHydraConfig(doc('"~/R.md", "/Users/x/S.md"'), env).ok).toBe(true)
+})

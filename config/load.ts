@@ -105,7 +105,11 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
   unknownKeys(rulesTable, ['files', 'ask_only', 'confirm'], 'operator_rules')
   const rulePath = (f: string) => { const x = expand(f); return isAbsolute(x) ? resolve(x) : x }
   const operatorRules = (strList(rulesTable, 'files', 'operator_rules') ?? []).map(rulePath)
-  for (const [i, f] of operatorRules.entries()) if (!isAbsolute(f)) error(`operator_rules.files[${i}]`, `"${f}" must be an absolute path or start with ~`)
+  // One path once, after `~` and the absolute form: a file listed twice would hold every quoted rule twice, and refuse them all.
+  for (const [i, f] of operatorRules.entries()) {
+    if (!isAbsolute(f)) error(`operator_rules.files[${i}]`, `"${f}" must be an absolute path or start with ~`)
+    else if (operatorRules.indexOf(f) !== i) error(`operator_rules.files[${i}]`, `"${f}" is listed twice`)
+  }
   // The highest kind of decision a file's rules may back: ask_only files only an ask, confirm files an ask or a confirm-first.
   const operatorRuleCeilings: Record<string, 'ask' | 'confirm'> = {}
   for (const key of ['ask_only', 'confirm'] as const) {

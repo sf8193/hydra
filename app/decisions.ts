@@ -32,6 +32,12 @@ export function cardDrawing(): CardDrawing {
   return { clock: profile.clockTime ?? utcClock, ...(gateway.relativeTime && { relative: (at: Date) => gateway.relativeTime!(at) }) }
 }
 
+/** The marks hydra's own lines of a card start with (the head 🧭 ☑️ ⚡, the rule 📜, a notice ⚠️ ⏳ ✅ 🚫), and the invisible characters that would hide one. */
+const HYDRA_MARKED_LINE = /^[\s\u200B-\u200D\u2060\uFEFF]*(?:[-*•]\s+)?(?:[🧭☑⚡📜⚠⏳✅🚫\uFE0F\s\u200B-\u200D\u2060\uFEFF])+/u
+/** Text a session wrote, as the card may show it: no line starts as one of hydra's own does, so a session cannot put a rule line, a warning
+ *  or a second head on a card. The marks are cut from the front of a line; the words stay. */
+export const sessionText = (text: string): string => text.split('\n').map(l => l.replace(HYDRA_MARKED_LINE, '')).join('\n').trim()
+
 /** `context` as the card shows it: each line a bullet (a bullet the session wrote is not doubled); a single line stays a line. */
 function contextLines(context: string | undefined): string[] {
   const lines = (context ?? '').split('\n').map(l => l.trim().replace(/^[-*•]\s+/, '')).filter(Boolean)
@@ -81,12 +87,12 @@ function ruleStanding(kind: Kind, rule: string | undefined, stateDir: string): {
   if (!rule) return kind === 'ask' ? {} : { refusal: kind === 'confirm' ? 'a confirm-first cites the operator\'s rule it rests on (rule)' : 'it cites none of the operator\'s rules' }
   const home = ruleHome(rule)
   if (typeof home === 'string') return { refusal: home }
-  // Beyond an ask, a rule backs the act: only as the operator approved its file (infra/rules-approval.ts), since a session can write it.
-  if (kind !== 'ask') {
-    const approval = rulesApproval(stateDir, home.file, readFileSync(home.file, 'utf8'))
-    if (approval === 'unrecorded') return { refusal: `the rules file ${home.file} has no approval on record, so its rules back no confirm-first or act; the operator approves it by hydra init, or by approving an edit of it (hydra config propose --file)` }
-    if (approval === 'changed') return { changedFile: home.file, refusal: `the rules file ${home.file} changed since the operator approved it, outside a config proposal, so its rules back no confirm-first or act; edit it only with hydra config propose --file` }
-  }
+  // A rule is cited only as the operator approved its file (infra/rules-approval.ts), since a session can write it: an ask's card shows the rule
+  // line as hydra's own, so the words on it must be words the operator approved.
+  const backs = kind === 'ask' ? 'a decision cannot cite its rules' : 'its rules back no confirm-first or act'
+  const approval = rulesApproval(stateDir, home.file, readFileSync(home.file, 'utf8'))
+  if (approval === 'unrecorded') return { refusal: `the rules file ${home.file} has no approval on record, so ${backs}; the operator approves it by hydra init, or by approving an edit of it (hydra config propose --file)` }
+  if (approval === 'changed') return { changedFile: home.file, refusal: `the rules file ${home.file} changed since the operator approved it, outside a config proposal, so ${backs}; edit it only with hydra config propose --file` }
   if (KINDS.indexOf(kind) > KINDS.indexOf(home.ceiling)) return { ruleLine: home.line, ruleFile: home.file, refusal: `the rule is in ${home.file}, which hydra.toml marks ${home.ceiling === 'ask' ? 'ask_only: its rules back only an ask' : 'confirm: its rules back an ask or a confirm-first, not an act-and-report'}` }
   return { ruleLine: home.line, ruleFile: home.file }
 }
@@ -144,7 +150,8 @@ function assertFitsCard(tool: string, text: string, shorten: string): void {
 /** Posts the decision in the caller's own thread, then records it. Returns the tool's answer text; throws what the session got wrong. */
 export async function askDecision(callerSessionId: string | undefined, args: { kind?: string; question: string; options: string[]; pick: string; case?: string; topic?: string; rule?: string; context?: string; token?: string; expires_in?: string }, stateDir = STATE_DIR, now = Date.now()): Promise<string> {
   const caller = callerOf(callerSessionId, 'decision', 'ask one')
-  if (!args.question.trim()) throw new Error('decision: say the question; it is the first line of the card')
+  const question = sessionText(args.question), context = sessionText(args.context ?? '')
+  if (!question) throw new Error('decision: say the question; it is the first line of the card')
   const kind = (args.kind?.trim().toLowerCase() || 'ask') as NonNullable<Asked['kind']>
   if (kind !== 'ask' && kind !== 'confirm') throw new Error('decision: kind is ask or confirm (an act the session already did is act_and_report)')
   const options = args.options.map(o => o.trim())
@@ -170,7 +177,7 @@ export async function askDecision(callerSessionId: string | undefined, args: { k
   if (expiresIn === null) throw new Error(`decision: expires_in is a duration like 90m, 12h or 2d, at most ${formatDuration(MAX_DECISION_EXPIRY_MS)}; got "${args.expires_in}"`)
   const at = new Date(now).toISOString()
   const id = randomBytes(5).toString('hex')
-  const fields = { ...(kase && { case: kase }), ...(topic && { topic }), question: args.question.trim(), ...(args.context?.trim() && { context: args.context.trim() }), options,
+  const fields = { ...(kase && { case: kase }), ...(topic && { topic }), question, ...(context && { context }), options,
     ...(expiresIn && { expiresAt: new Date(now + expiresIn).toISOString() }), at }
   const text = decisionMessage({ ...fields, kind, ...(rule && { rule, ruleFile }) }, cardDrawing())
   const buttons: ButtonDef[] = options.map((o, i) => ({ id: `decision:${id}:${LETTERS[i]}`, label: o, style: LETTERS[i] === pick ? 'success' : 'secondary' }))
@@ -199,11 +206,11 @@ export async function askDecision(callerSessionId: string | undefined, args: { k
  *  is still posted and recorded, with why (`breach`), and is a miss. An Override tells the session to reverse what it did, and is a miss. */
 export async function actAndReport(callerSessionId: string | undefined, args: { did: string; rule?: string; context?: string; token?: string }, stateDir = STATE_DIR, now = Date.now()): Promise<string> {
   const caller = callerOf(callerSessionId, 'act_and_report', 'report one')
-  const did = args.did.trim(), rule = args.rule?.trim() || undefined
+  const did = sessionText(args.did), context = sessionText(args.context ?? ''), rule = args.rule?.trim() || undefined
   if (!did) throw new Error('act_and_report: say what you did (did)')
   const { refusal: breach, ruleLine, ruleFile } = ruleStanding('act', rule, stateDir)
   const id = randomBytes(5).toString('hex')
-  const fields = { did, ...(args.context?.trim() && { context: args.context.trim() }), ...(rule && { rule }), ...(ruleLine && { ruleLine }), ...(ruleFile && { ruleFile }), ...(breach && { breach }), ...(args.token?.trim() && { token: args.token.trim() }) }
+  const fields = { did, ...(context && { context }), ...(rule && { rule }), ...(ruleLine && { ruleLine }), ...(ruleFile && { ruleFile }), ...(breach && { breach }), ...(args.token?.trim() && { token: args.token.trim() }) }
   const text = decisionMessage(fields, cardDrawing())
   assertFitsCard('act_and_report', text, 'what you did or the context')
   const [sent] = await safeSend(caller.threadId, text, { buttons: [{ id: `decision:${id}:override`, label: 'Override', style: 'danger' }], oneMessage: true, card: true })
