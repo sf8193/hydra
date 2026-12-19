@@ -406,8 +406,8 @@ export function overviewGroups(o: { items: OverviewItem[] }, own = 0, agent?: st
   return { headline, groups }
 }
 
-/** Whose turn it is, as a row says it: "On you", "On me", "On <name>". */
-export const holderWords = (h: OverviewHolder): string => `On ${typeof h === 'string' ? h : h.external}`
+/** Whose turn it is, as a row says it: "On you", "On <name>". On a session's row "me" is that session, not the bot: `session` names it ("On <session>"); a surface that has no such row passes none and keeps "On me". */
+export const holderWords = (h: OverviewHolder, session?: string): string => `On ${typeof h === 'string' ? (h === 'me' && session ? session : h) : h.external}`
 
 /** The items waiting on the operator, by key. */
 export const youKeys = (o: ProgressOverview | undefined): string[] => o?.items.filter(i => i.holder === 'you').map(i => i.key) ?? []

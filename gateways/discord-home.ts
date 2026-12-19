@@ -85,10 +85,12 @@ function itemLine(i: BoardItem, kind: OverviewGroup['kind']): string {
   return [`- ${parts.join(' · ')}`, ...(i.chip ? needLines(i.chip) : [])].join('\n')
 }
 
-/** A group's title over its items, then how many are listed in the top On you. */
+/** A group's title and its count, in the form every group has (`🫵 On you · 7`, `· nothing` when empty), over its items, then how many are listed in the top On you. */
 function groupLines(g: OverviewGroup): string[] {
   const items = g.items.map(i => itemLine(i, g.kind))
-  return [`**${g.title}**`, ...(items.length ? items : g.empty ? [`_${g.empty}_`] : []), ...(g.above ? [`_+${g.above} listed above_`] : [])]
+  const count = g.items.length + (g.above ?? 0)
+  // An empty group says so in its title (`· nothing`), once: no second line.
+  return [`**${g.title} · ${count || 'nothing'}**`, ...items, ...(g.above ? [`_+${g.above} listed above_`] : [])]
 }
 
 /** An overview as lines: the lead, then each group's title over its items, then what was cut. Its counts are the groups' own (and `+N listed above` where the top block holds some), so no line repeats them. */
@@ -110,10 +112,10 @@ function rowText(s: BoardSession): string {
     const linked = (text: string) => prMentions(text, p.prs).map(r => r.url ? link(r.url, r.text) : esc(r.text)).join('')
     // What the session itself is on, one item line, with the PRs it names linked.
     const selfLines = (limit: number) => {
-      const s = p.self
-      if (!s) return []
-      const move = cutAtWord(s.move, limit)
-      return [`- ${s.declared ? `${esc(holderWords(s.holder))} · ` : ''}${s.moveUrl ? moveText(move, s.moveUrl) : linked(move)}`]
+      const own = p.self
+      if (!own) return []
+      const move = cutAtWord(own.move, limit)
+      return [`- ${own.declared ? `${esc(holderWords(own.holder, s.name))} · ` : ''}${own.moveUrl ? moveText(move, own.moveUrl) : linked(move)}`]
     }
     // The watched PRs no drawn item holds, on one line (labelled when an overview is drawn above it); then the flag when the progress is stale, which stays last.
     const restOf = (o?: BoardOverview): string[] => {
@@ -244,6 +246,7 @@ const legendOf = (kept: readonly string[]): string | undefined => {
  * by module on the last embed, then the legend of the CI marks and the footer: rows come off the end until all fit.
  */
 export function discordHomePages(board: HomeBoard, maxPages = MAX_PAGES): APIEmbed[][] {
+  marksOf.clear()   // the marks of this render only: the map never outlives the board it was built for
   const { groups, footer } = groupsOf(board)
   const pages: Embed[][] = [[[]]]
   const sessionsAt = groups.findIndex(g => g.sessions)

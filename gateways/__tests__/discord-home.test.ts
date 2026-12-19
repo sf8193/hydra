@@ -298,8 +298,9 @@ describe('one card: a module is never split when it fits, and a split one says s
   const finished = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `done${i}`, desc: 'a finished review of a long-running piece of work', duration: '41m', url: url(200 + i) })) as never
   const SESSIONS = [0, 1, 3, 5, 12, 30, 40]
   const RECENT = [0, 1, 5, 20, 32, 40]
-  test('over 1-40 sessions and 0-40 finished ones: every embed opens on a heading, a short module is whole, nothing but the footer goes beyond a page, the footer never has a message of its own', () => {
+  test('over 1-40 sessions and 0-40 finished ones: every message holds a module, every embed opens on a heading or on the legend/footer, a module that fits one embed is not split, and a cut board still ends on its footer', () => {
     let boards = 0
+    let cuts = 0
     for (const n of SESSIONS) for (const m of RECENT) {
       const pages = discordHomePages(boardOf(Array.from({ length: n }, (_, i) => row(i)), finished(m)))
       boards++
@@ -312,6 +313,10 @@ describe('one card: a module is never split when it fits, and a split one says s
       // A module is split only when it is longer than one embed: the base and its continuations together are.
       const mods = modulesOf(pages)
       const cut = pages.flat().some(e => (e.description ?? '').includes('_Not shown'))   // past the last message, rows are counted and a module ends where the room does
+      if (cut) {
+        cuts++
+        expect(pages.at(-1)!.at(-1)!.description, `${n} sessions, ${m} recent: a cut board's last embed`).toMatch(/Updated <t:\d+:t>$/)   // the footer path: the count of what was left off, then the footer, on the last embed
+      }
       for (const mod of mods) if (!cut && mod.title?.endsWith(' (cont.)')) {
         const base = mod.title.replace(/ \(cont\.\)$/, '')
         const whole = mods.filter(x => x.title?.startsWith(base)).map(x => x.description).join('').length
@@ -322,6 +327,7 @@ describe('one card: a module is never split when it fits, and a split one says s
       expect(new Set(titles).size).toBe(titles.length)
     }
     expect(boards).toBe(SESSIONS.length * RECENT.length)
+    expect(cuts, 'the sweep reaches boards that are cut').toBeGreaterThan(0)
   })
 
   test('Recent (32) is a module of its own: it opens on its heading, and where it runs on each embed says so', () => {
@@ -337,7 +343,18 @@ describe('On me names the agent in a session\'s own board too, so one word holds
   test('the group inside a row says "(hydra)" as the top group does', () => {
     const own = { ...row(1), watches: [], progress: { ...row(1).progress!, needsYou: [], overview: { at: 0, items: [{ key: 'B-1', move: 'reconcile the ledger', holder: 'me' as const, since: 1, seen: 1 }] } as never } }
     const b = dashboardTest!.buildBoard([own], 0, [], { scope: { own: own.sessionId }, title: "x's board", fits: onYouFits, agent: 'hydra' })
-    expect(discordHomePages(b).flat().map(e => e.description).join('\n')).toContain('**🤖 On me (hydra)**')
+    expect(discordHomePages(b).flat().map(e => e.description).join('\n')).toContain('**🤖 On me (hydra) · 1**')
+  })
+})
+
+describe('"me" on a session\'s row is that session', () => {
+  // Guards: a row's own turn drawing "On me" beside the bot's "On me (hydra)" group, two "me" with different owners on one card.
+  test('a row whose own turn is its own says "On <session>"; "On me" stays the bot\'s group, with its name', () => {
+    const r = { ...row(1), progress: { ...row(1).progress!, holder: 'me' as const, next: 'reconcile the ledger' } }
+    const b = dashboardTest!.buildBoard([r], 0, [], { fits: onYouFits, agent: 'hydra', layout: { modules: ['on_you', 'on_me', 'on_others', 'tree'] } })
+    const text = discordHomePages(b).flat().map(e => e.description).join('\n')
+    expect(text).toContain(`On ${r.name} · reconcile the ledger`)
+    expect(text).not.toMatch(/On me(?! \()/)
   })
 })
 
@@ -419,11 +436,11 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     expect(titlesOf(pages).some(t => t.startsWith('🫵'))).toBe(false)   // its own row draws every item: no block that repeats them
     expect(sessionsEmbed(pages).description!.split('\n\n')[0]).toBe([
       'BANK-1 first \\<urgent\\> \\*now\\*',
-      '**🫵 On you**',
+      '**🫵 On you · 1**',
       '- [BANK-1](<https://linear.app/x/issue/BANK-1>) · approve the refund · ⚠ 2d',   // a wait under a day draws no age
-      '**🤖 On me**',
+      '**🤖 On me · 1**',
       '- [BANK-2](<https://linear.app/x/issue/BANK-2>) · reconcile the ledger · [thread](<' + thread(7) + '>) · [PR #10216](<https://github.com/o/hydra/pull/10216>)',   // links last, on the item's own line, a thread as a plain link
-      '**🤼 On others**',
+      '**🤼 On others · 2**',
       '- [BANK-4](<https://linear.app/x/issue/BANK-4>) · **legal** · sign off',   // oldest first by since ?? seen: with no `since`, BANK-4 is as old as when it was first seen (1), before BANK-3 (360000)
       '- **BANK-3** · **Acme \\*Bank\\*** · wait for the bank \\[x\\](https://evil.test)',
     ].join('\n'))
@@ -443,7 +460,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
   test('nothing on you says so; empty me and others groups are not drawn', () => {
     const pages = discordHomePages(scoped([own({ at: SENT, items: [{ key: 'K', move: 'm', holder: 'me' }] })]))
     const text = sessionsEmbed(pages).description!
-    expect(text).toContain('**🫵 On you**\n_nothing on you_\n**🤖 On me**\n- **K** · m')
+    expect(text).toContain('**🫵 On you · nothing**\n**🤖 On me · 1**\n- **K** · m')
     expect(text).not.toContain('On others')
   })
 
@@ -556,7 +573,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
       const text = sessionsEmbed(render()).description!
       expect(text.split('\n\n')[0]!.split('\n').slice(0, 15)).toEqual([
         '7 fixes are ready to merge; one choice is open on the two Plaid PRs',
-        '**🫵 On you**',
+        '**🫵 On you · 7**',
         '- [NOCF-86](<https://linear.app/x/issue/NOCF-86>) · merge the fix, then ops cancel and retry the stuck wire · [PR #10229](<https://github.com/o/hydra/pull/10229>)',
         '- [NOCF-87](<https://linear.app/x/issue/NOCF-87>) · review the state-code cleanup task, then run it: dry run first · [PR #1949](<https://github.com/o/hydra/pull/1949>)',
         '- [NOCF-88](<https://linear.app/x/issue/NOCF-88>) · merge the fix (one review thread still open) · [PR #10144](<https://github.com/o/hydra/pull/10144>)',
@@ -564,7 +581,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
         '- [NOCF-91](<https://linear.app/x/issue/NOCF-91>) · merge the fix; ops add postal codes to 2 wire accounts to free held payments · [PR #10228](<https://github.com/o/hydra/pull/10228>)',
         `- [BANK-3350](<https://linear.app/x/issue/BANK-3350>) · merge the Plaid fix (see the duplicate card); needs a reviewer · [PR #10232](<${pr(10232)}>) · [thread](<${thread(1)}>)`,
         `- [BANK-3351](<https://linear.app/x/issue/BANK-3351>) · decide the 3 retry choices in the PR, then merge; it needs a reviewer · [PR #10231](<${pr(10231)}>) · [thread](<${thread(2)}>)`,
-        '**🤼 On others**',
+        '**🤼 On others · 4**',
         '- [NOCF-78](<https://linear.app/x/issue/NOCF-78>) · **Legal** · legal signs the vendor terms · ⚠ 2d',   // the longest wait first
         '- [NOCF-77](<https://linear.app/x/issue/NOCF-77>) · **Infra** · infra buys the 4 certificates',
         '- [NOCF-79](<https://linear.app/x/issue/NOCF-79>) · **Bank** · bank confirms the cutoff',
@@ -649,7 +666,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     const hidden = Number(/_\+(\d+) more_/.exec(text)![1])
     expect(hidden).toBeGreaterThan(0)
     expect((text.match(/\n- \[C-/g) ?? []).length + hidden).toBe(24)   // its own row draws every item, so every one is there or counted
-    expect(text).toContain('**🫵 On you**\n- [C-0]')
+    expect(text).toMatch(/\*\*🫵 On you · \d+\*\*\n- \[C-0\]/)
     expect(text).not.toMatch(/-# as of /)
     expect(text).not.toContain('\nNow: ')   // the overview is what the row says
     expect(text.split('\n').filter(l => l.startsWith('- [C-')).every(l => /\[thread\]\(<[^>]+>\)$/.test(l))).toBe(true)
