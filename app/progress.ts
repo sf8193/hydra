@@ -1,6 +1,7 @@
 import { registry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import type { ReplyProgress } from '../shared/tool-args.js'
 import { ITEM_LABEL_MAX, ITEM_NAME_MAX, linkKey, type OverviewHolder, type ProgressOverview, type SentItem } from '../shared/home-board.js'
+import { readNotes } from '../shared/overview-reads.js'
 import { turnSeenOf } from '../infra/home-status.js'
 import { formatDuration } from '../infra/util.js'
 import { firstChars } from '../shared/text.js'
@@ -85,6 +86,7 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { ov
     ...(dropped.n ? [`overview dropped ${dropped.n} links that are not ${URL_RULE}`] : []),
     ...(badMoveUrls.n ? [`overview dropped ${badMoveUrls.n} move_urls that are not ${URL_RULE}`] : []),
     ...(badTimes ? [`overview dropped ${badTimes} times that are not ISO 8601`] : []),
+    ...readNotes(items),
   ]
   return { overview: { ...(lead ? { lead } : {}), items, at }, note: notes.join('; ') }
 }

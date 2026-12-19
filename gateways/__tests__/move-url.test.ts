@@ -19,24 +19,32 @@ describe('the move is the link', () => {
   // Guards: the act one tap away: the move text, not a chip labelled by its host, links to it; the key keeps linking to `url`, and a `links` entry equal to it (spelled another way) is not drawn too.
   const rows = pm([item('K-1', { moveUrl: TASK, links: ['HTTPS://ADMIN.EXAMPLE.COM/tasks/9', pr(5)] })])
   test('Discord: the move text links to move_url, and a link equal to it is dropped', () => {
-    expect(line(discordText(rows, true), '- [K-1]')).toBe(`- [K-1](<https://linear.app/x/issue/K-1>) · [approve the refund](<${TASK}>) · [PR #5](<${pr(5)}>)`)
+    expect(line(discordText(rows, true), '- **K-1**')).toBe(`- **K-1** · [approve the refund](<${TASK}>) · [PR #5](<${pr(5)}>)`)
   })
   // Guards: the move's markup becoming the session's: only the URL is wrapped, the text stays escaped.
   test('the move text is still escaped inside the link', () => {
     const evil = pm([item('K-1', { moveUrl: TASK, move: 'approve *now* [x](https://evil.test) <b>' })])
-    expect(line(discordText(evil, true), '- [K-1]')).toBe(`- [K-1](<https://linear.app/x/issue/K-1>) · [approve \\*now\\* \\[x\\](https://evil.test) \\<b\\>](<${TASK}>)`)
+    expect(line(discordText(evil, true), '- **K-1**')).toBe(`- **K-1** · [approve \\*now\\* \\[x\\](https://evil.test) \\<b\\>](<${TASK}>)`)
   })
 
-  test('an item without move_url draws its move as plain text, as before', () => {
+  test('an unnamed item without move_url links its move to the item\'s url: the key stands in the name\'s place, so the act is the one tap', () => {
     const plain = pm([item('K-1')])
-    expect(line(discordText(plain, true), '- [K-1]')).toBe('- [K-1](<https://linear.app/x/issue/K-1>) · approve the refund')
+    expect(line(discordText(plain, true), '- **K-1**')).toBe('- **K-1** · [approve the refund](<https://linear.app/x/issue/K-1>)')
+  })
+  test('a named item without move_url draws its move as plain text and its key as the link', () => {
+    const named = pm([item('K-1', { name: 'Refund' })])
+    expect(line(discordText(named, true), '- **Refund**')).toBe('- **Refund** · approve the refund · [K-1](<https://linear.app/x/issue/K-1>)')
+  })
+  test('an unnamed item with no move_url and no url draws its move as plain text', () => {
+    const bare = pm([item('K-1', { url: undefined })])
+    expect(line(discordText(bare, true), '- **K-1**')).toBe('- **K-1** · approve the refund')
   })
 
   // Guards: an item held by "you" listed at the top of the all-sessions board drawing its move bare there.
   test('the top On you links the move too', () => {
     const [pmRow, other] = [pm([item('K-1', { moveUrl: TASK })])[0]!, row('other', '🐾')]
     const d = discordText([pmRow, other], false)
-    expect(line(d, '- [K-1]')).toBe(`- [K-1](<https://linear.app/x/issue/K-1>) · [approve the refund](<${TASK}>)`)
+    expect(line(d, '- **K-1**')).toBe(`- **K-1** · [approve the refund](<${TASK}>)`)
   })
 
   // Guards: the link markup not counting toward a row's length: the same items, with a long move_url each, must lose more of them to "+N more".
@@ -52,14 +60,14 @@ describe('the move is the link', () => {
   // Guards: a URL's own `|`, `&` or `)` ending the link early or becoming markup of the line.
   test('a URL with | & ) in it stays one link', () => {
     const odd = pm([item('K-1', { moveUrl: 'https://admin.example.com/t?a=1&b=(2)|3' })])
-    expect(line(discordText(odd, true), '- [K-1]')).toBe('- [K-1](<https://linear.app/x/issue/K-1>) · [approve the refund](<https://admin.example.com/t?a=1&b=(2)|3>)')
+    expect(line(discordText(odd, true), '- **K-1**')).toBe('- **K-1** · [approve the refund](<https://admin.example.com/t?a=1&b=(2)|3>)')
   })
 
   // Guards: the CI mark of a watched PR that is the move's URL vanishing with the link it rode on (the PR drawn nowhere, or twice).
   test('a watched PR as move_url: its CI mark follows the move, and the loose CI line does not repeat it', () => {
     const rows = [row('pm', '🧭', { watches: [watch(5, 'failure')], progress: { inFlight: '', next: '', needsYou: [], at: NOW, overview: { at: NOW, items: [item('K-1', { move: 'merge it', moveUrl: pr(5), links: [pr(5)] })] } as never } })]
     const d = discordText(rows, true)
-    expect(line(d, '- [K-1]')).toBe(`- [K-1](<https://linear.app/x/issue/K-1>) · [merge it](<${pr(5)}>) ✗`)
+    expect(line(d, '- **K-1**')).toBe(`- **K-1** · [merge it](<${pr(5)}>) ✗`)
     expect(d).not.toContain('Other PRs')
     expect(d.match(/pull\/5/g)).toHaveLength(1)
   })

@@ -14,13 +14,15 @@ const ovOf = (items: ProgressOverview['items']): ProgressOverview => ({ items, a
 const prog = (overview: ProgressOverview): SessionProgress => ({ inFlight: '', next: '', needsYou: [], at: 0, overview })
 // The On you as of a time before anything is older than a day, its block never null (the tests of null and of age call onYouAt).
 const onYouOf = (rows: Parameters<typeof onYouAt>[0], fits: Parameters<typeof onYouAt>[1], scope?: Parameters<typeof onYouAt>[3]) => { const r = onYouAt(rows, fits, 1000, scope); return { ...r, onYou: r.onYou! } }
+/** The note without the warnings on how items read (their own spec: overview-reads.test.ts): what these specs are about is parsing. */
+const parsed = (note?: string) => note?.split('; ').filter(n => !n.includes(' reads badly: ')).join('; ') || undefined
 const set = (r: ReturnType<typeof parseProgress>) => { if (r.kind !== 'set') throw new Error(`not set: ${JSON.stringify(r)}`); return r }
 
 // Guards: the overview not reaching the stored progress, or a time left as text.
 test('a valid overview is stored on the progress, its time as epoch ms', () => {
   const r = set(parseProgress({ ...base, overview: OK } as any, 5))
   expect(r.progress.overview).toEqual(STORED)
-  expect(r.note).toBeUndefined()
+  expect(parsed(r.note)).toBeUndefined()
 })
 
 // Guards: an absent overview wiping the last one (null is how a session says "keep"; only an explicit null clears).
@@ -44,7 +46,7 @@ test.each([
   const r = set(parseProgress({ ...base, overview } as any, 5, prog(STORED)))
   expect(r.progress).toMatchObject({ inFlight: 'a', next: 'b', overview: STORED })
   expect(r.refused).toMatch(/^overview refused, the last one stays: \S/)
-  expect(r.note).toBeUndefined()   // a refusal is not a note: it leads the result, a note trails it
+  expect(parsed(r.note)).toBeUndefined()   // a refusal is not a note: it leads the result, a note trails it
 })
 
 // Guards: an over-long overview being refused whole, or passing the Home board's size plan.
@@ -74,7 +76,7 @@ test('url and links must be http(s): others are dropped, the item stays; a time 
 test('null url, links and since are absent: kept without a note', () => {
   const r = set(parseProgress({ ...base, overview: { lead: null, items: [item('a', 'you', { url: null, links: null, since: null })] } } as any, 5))
   expect(r.progress.overview).toEqual({ at: 5, items: [{ key: 'a', move: 'do a', seen: 5, holder: 'you' }] })
-  expect(r.note).toBeUndefined()
+  expect(parsed(r.note)).toBeUndefined()
 })
 
 // Guards: the session's words faking hydra's own lines in the overview, as in the other fields.
@@ -199,11 +201,11 @@ test('with an overview, a needs_you line counts only when sent after it', () => 
 // Guards: a needs_you sent in the same reply as an overview vanishing without a word (the overview speaks for the operator's needs, so the line is not shown).
 test('a needs_you beside an overview sent in the same reply is noted; one in a later reply, or an overview-less reply, is not', () => {
   const same = set(parseProgress({ ...base, needs_you: ['pick one'], overview: OK } as any, 5))
-  expect(same.note).toBe('needs_you is not shown beside an overview sent in the same reply; put it in the overview as an item held by "you"')
+  expect(parsed(same.note)).toBe('needs_you is not shown beside an overview sent in the same reply; put it in the overview as an item held by "you"')
   const later = set(parseProgress({ ...base, needs_you: ['pick one'] } as any, 9, same.progress))
   expect(later.note).toBeUndefined()
   expect(set(parseProgress({ ...base, needs_you: ['pick one'] } as any, 9)).note).toBeUndefined()
-  expect(set(parseProgress({ ...base, overview: OK } as any, 9)).note).toBeUndefined()
+  expect(parsed(set(parseProgress({ ...base, overview: OK } as any, 9)).note)).toBeUndefined()
 })
 
 // Guards: a reply that leaves the overview out making its items newer (an item with no `since` was dated by the reply's time).
@@ -358,7 +360,7 @@ test('a row leaves out the On you items the top lists (the headline counts them)
 test('an item keeps its short name and its builder; a name past 28 characters refuses the overview, and the reply says why', () => {
   const ok = set(parseProgress({ ...base, overview: { items: [item('C-1', 'you', { name: 'Refund approval', builder: ' frog ' })] } } as any, 5))
   expect(ok.progress.overview!.items[0]).toMatchObject({ key: 'C-1', name: 'Refund approval', builder: 'frog' })
-  expect(ok.note).toBeUndefined()
+  expect(parsed(ok.note)).toBeUndefined()
   const exact = 'x'.repeat(28)
   expect(set(parseProgress({ ...base, overview: { items: [item('C-1', 'you', { name: exact })] } } as any, 5)).progress.overview!.items[0]!.name).toBe(exact)
   const long = set(parseProgress({ ...base, overview: { items: [item('C-1', 'you', { name: 'x'.repeat(29) })] } } as any, 5, prog(STORED)))

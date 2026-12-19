@@ -16,7 +16,7 @@ flowchart LR
   SP -.-> WC["<b>Write-confined specialist</b><br/>the operator's account,<br/>writes only in its workdir"]
   DO["<b>Disown</b><br/>a spawner lets go: the session<br/>answers to the operator alone"] -. "no owner, as a specialist's session has none" .-> SP
   SE["<b>Progress</b><br/>what a session says on each reply"] --> TN["<b>Turn</b><br/>whose move it is, unless hydra sees otherwise (effectiveTurn)"]
-  SL["<b>Session-state language</b><br/>24 patterns: how a session reports,<br/>hydra decides, a surface shows"] -.-> SE
+  SL["<b>Session-state language</b><br/>25 patterns: how a session reports,<br/>hydra decides, a surface shows"] -.-> SE
   ST["<b>Status</b><br/>what hydra sees the session doing,<br/>a closed list"] -.-> TN
   TN --> ND["<b>Need</b><br/>one ask of the operator,<br/>open until answered"]
   TN --> IT["<b>Item</b><br/>one thing it carries (a name, a label of where it stands),<br/>held by you (the operator), me or others"]
