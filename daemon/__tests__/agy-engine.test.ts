@@ -11,6 +11,7 @@ import { buildSessionInstructions, initialToolsForBridgeEnv } from '../../shared
 import { _setTmuxForTesting } from '../../infra/tmux.js'
 import * as hydraConfig from '../../infra/hydra-config.js'
 import { _setHydraConfigForTesting, currentHydraConfig } from '../../infra/hydra-config.js'
+import { operatorConfig } from './decision-fixtures.js'
 import { agyStateDir, agyStateFile } from '../../engines/agy-session.js'
 import { STATE_DIR } from '../../infra/config.js'
 import { sessionTokenDir, spawnPromptDir } from '../../infra/launch-files.js'
@@ -51,6 +52,14 @@ test('launch runs agy on the model, trusting only its folder, approving tools, w
   expect(cmd).not.toContain('say hi')
   expect(cmd).not.toContain('GEMINI_API_KEY')
   expect(JSON.parse(readFileSync(mcpConfig, 'utf8')).mcpServers.hydra.args[0]).toEndWith('/engines/codex-mcp-server.ts')
+})
+
+test('a launch tells its bridge decisions are on (HYDRA_DECISIONS), so its instructions follow the switch; off, it says nothing', async () => {
+  try {
+    expect(await launchCommand('hi')).not.toContain('HYDRA_DECISIONS')
+    operatorConfig()
+    expect(await launchCommand('hi')).toContain('export HYDRA_DECISIONS=1')
+  } finally { _setHydraConfigForTesting(undefined) }
 })
 
 const plantClaude = () => {

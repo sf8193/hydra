@@ -4,6 +4,8 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { OmpEngine } from '../../engines/omp-engine.js'
 import { ompSessionDir } from '../../engines/omp-session.js'
+import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
+import { operatorConfig } from './decision-fixtures.js'
 
 // The omp launch command, with tmux faked (the real-omp proof needs HYDRA_OMP_E2E=1 and a model; this runs in CI).
 async function launchCommand(prompt: string, extra: object = {}): Promise<string> {
@@ -33,6 +35,14 @@ test('launch names the model without [1m], loads only hydra\'s extension config,
   expect(cmd).toContain(`--session-dir '${ompSessionDir('s1')}'`)
   expect(cmd).not.toContain('--no-session')
   expect(cmd).toContain('unset HYDRA_ROLE CLAUDE_CONFIG_DIR')
+})
+
+test('a launch tells its bridge decisions are on (HYDRA_DECISIONS), so its instructions follow the switch; off, it says nothing', async () => {
+  try {
+    expect(await launchCommand('hi')).not.toContain('HYDRA_DECISIONS')
+    operatorConfig()
+    expect(await launchCommand('hi')).toContain('export HYDRA_DECISIONS=1')
+  } finally { _setHydraConfigForTesting(undefined) }
 })
 
 test('the spawn prompt goes in the environment, read from its file, and only when there is one', async () => {
