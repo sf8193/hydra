@@ -49,15 +49,17 @@ Talk to many Claude Code/Codex/AGY sessions from Slack or Discord. Each session 
 
 ## Prerequisites
 
-- [Bun](https://bun.sh), the version `.tool-versions` pins — `asdf install`, or any install of that version. The daemon runs it whatever bun starts the CLI, and falls back to the bun on PATH, with a warning, when it is missing.
+- `make` and either [asdf](https://asdf-vm.com/) or the [Bun](https://bun.sh) version pinned in [`.tool-versions`](.tool-versions). The daemon prefers that version even if another Bun starts the CLI. If it's missing, the daemon warns and falls back to Bun on `PATH`.
 - [tmux](https://github.com/tmux/tmux) — `brew install tmux`
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code) — `npm install -g @anthropic-ai/claude-code`
 
 ## Quick Start
 
+Run `make init` from the repo root after cloning or when `.tool-versions` or `bun.lock` changes. If `bun --version` doesn't match the pin or Bun is missing, `make init` installs the pinned version through asdf, adding the Bun plugin if needed.
+
 ```bash
-# 1. Install dependencies
-bun install
+# 1. Set up Bun and install dependencies without changing bun.lock
+make init
 
 # 2. Run the guided setup (Slack: creates the app from a configuration token and installs it; or prints the manifest link.
 #    Discord: prints the invite link.
@@ -86,6 +88,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | Feature | Add it when | Until then |
 |---|---|---|
 | Gateway, operator and places (what `hydra init` writes) | always | — |
+| [`make init`](#quick-start) | you want one command to set up Bun and install dependencies | install the pinned Bun yourself and run `bun install --frozen-lockfile` |
 | A teammate in a place's `allow` ([ACCESS.md](ACCESS.md)) | they should drive sessions in that channel | 👍 the bot's "Stranger danger" prompt: that one person, in that one thread (they may still need to tag the bot) |
 | A session bound to a thread ([ACCESS.md](ACCESS.md#binding-a-session-to-a-thread)) | a session started elsewhere should follow a channel thread | — |
 | Specialists ([specialists.md](docs/specialists.md)) | a standing job with a fixed name (an on-call watcher, a digest), or a bot other people may use with limited powers (they reach it through a connector app and a `[[rules]]` entry) | `spawn:` a session |
