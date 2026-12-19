@@ -97,21 +97,21 @@ export function killPrivateTmux(stateDir: string, uid = process.getuid?.() ?? 0)
   try { execFileSync('tmux', ['-S', socket, 'kill-server'], { stdio: 'ignore', timeout: 3000 }) } catch {}
 }
 
-/** TMUX and TMUX_TMPDIR as a child process sees them, which is not what process.env says. */
-export function childTmuxEnv(): { TMUX: string; TMUX_TMPDIR: string } {
-  const out = execFileSync('sh', ['-c', 'printf "%s\\n%s" "$TMUX" "$TMUX_TMPDIR"']).toString()
-  const [TMUX = '', TMUX_TMPDIR = ''] = out.split('\n')
-  return { TMUX, TMUX_TMPDIR }
+/** The socket selection a child process sees, which is not what process.env says. */
+export function childTmuxEnv() {
+  const out = execFileSync('sh', ['-c', 'printf "%s\\n%s\\n%s" "$TMUX" "$TMUX_TMPDIR" "$TMUX_SOCKET"']).toString()
+  const [TMUX = '', TMUX_TMPDIR = '', TMUX_SOCKET = ''] = out.split('\n')
+  return { TMUX, TMUX_TMPDIR, TMUX_SOCKET }
 }
 
-export function tmuxIsolationRefusal(seen: { TMUX: string; TMUX_TMPDIR: string }, tmp = tmpdir()): string | undefined {
+export function tmuxIsolationRefusal(seen: { TMUX: string; TMUX_TMPDIR: string; TMUX_SOCKET?: string }, tmp = tmpdir()): string | undefined {
   let real = tmp
   try { real = realpathSync(tmp) } catch {}
-  const isolated = !seen.TMUX && !!seen.TMUX_TMPDIR &&
+  const isolated = !seen.TMUX && !seen.TMUX_SOCKET && !!seen.TMUX_TMPDIR &&
     (isUnder(seen.TMUX_TMPDIR, tmp) || isUnder(seen.TMUX_TMPDIR, real))
   if (isolated) return undefined
   return `tests would reach the live tmux server (TMUX=${seen.TMUX || '<unset>'}, ` +
-    `TMUX_TMPDIR=${seen.TMUX_TMPDIR || '<unset>'}) and could kill live sessions. ` +
+    `TMUX_SOCKET=${seen.TMUX_SOCKET || '<unset>'}, TMUX_TMPDIR=${seen.TMUX_TMPDIR || '<unset>'}) and could kill live sessions. ` +
     `Run them with \`bun run test\` (scripts/test.sh), which starts bun on a private tmux server.`
 }
 
