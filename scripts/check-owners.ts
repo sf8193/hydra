@@ -70,6 +70,18 @@ export const RULES: Rule[] = [
     why: 'read the machine through hosts.local.snapshot() (or the session\'s host): the reading belongs to the host; it is not yet on a shared host interface',
   },
   {
+    name: 'raw capture-pane outside the host',
+    pattern: /\bcapture-pane\b/g,
+    // A pane's text is read with hosts.of(...).screen(), so a host other than this one answers the same question.
+    // Two engine reads stay raw, pinned by count so no new one enters: the pane footer behind `usage` (claude-engine, codex), and
+    // codex's display-message + capture-pane cursor read. `usage` is sync because formatContextPercent is, and that is read by many sync paths.
+    // cli/ is its own process, not the daemon.
+    allowed: ['infra/host/local-host.ts', 'cli/lifecycle.ts'],
+    max: { 'engines/claude-engine.ts': 1, 'engines/codex-engine-adapter.ts': 2 },
+    tests: false, ts: true,
+    why: "read a pane through hosts.of(...).screen(), not another capture-pane exec site",
+  },
+  {
     name: 'tmux has-session outside infra/tmux.ts',
     pattern: /\bhas-session\b/g,
     // The daemon asks whether a session exists only through infra/tmux.ts (tmuxSessionState and its readers),

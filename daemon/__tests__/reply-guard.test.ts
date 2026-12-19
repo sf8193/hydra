@@ -82,6 +82,9 @@ function meta(over: Record<string, string> = {}): Record<string, string> {
 // clear the activity gate; the second call happens ESCALATION_GRACE_MS
 // later and is the one that actually escalates (or doesn't, if some other
 // gate still blocks it). Returns the SECOND call's result.
+// Escalation reads the pane through the host, so its send lands a tick after the silence event.
+const settle = () => new Promise<void>(r => setTimeout(r, 0))
+
 function armThenAdvance(tmuxName: string, armAt: number): number {
   handleSilenceEvent(tmuxName, armAt)
   return handleSilenceEvent(tmuxName, armAt + _ESCALATION_GRACE_MS)
@@ -133,8 +136,8 @@ beforeEach(() => {
     },
     gatewaySend: async (channelId, text) => { escalations.push({ channelId, text }); return { id: 'msg-1' } },
     safeSend: async (channelId, text) => { escalations.push({ channelId, text }); return ['msg-1'] },
-    capturePaneScreenshot: () => null,
-    capturePaneText: () => 'fake pane content',
+    capturePaneScreenshot: async () => null,
+    capturePaneText: async () => 'fake pane content',
     turnOutcome: turnOutcomeOver({
       transcriptPathFor: () => undefined,
       readConversationForensics: () => null,
@@ -265,7 +268,7 @@ describe('notePendingFromQueue', () => {
     expect(_pendingForTesting().size).toBe(0)
   })
 
-  test('the newest queued message per chat wins', () => {
+  test('the newest queued message per chat wins', async () => {
     fakeBridge('main')
     notePendingFromQueue('main', [
       { type: 'notification', meta: meta({ message_id: 'msg-1' }) },
@@ -276,6 +279,7 @@ describe('notePendingFromQueue', () => {
     expect(entry.messageId).toBe('msg-2')
     noteActivityForSession('main', T0 + 1000)
     expect(armThenAdvance('main', T0 + 60_000)).toBe(1)
+    await settle()
     expect(escalations.length).toBe(1)
   })
 })
@@ -303,29 +307,32 @@ describe('handleSilenceEvent — no nudge message, but a real grace window befor
     expect(persists).toBe(0)
   })
 
-  test('the FIRST silence event only arms the grace window — no escalation yet', () => {
+  test('the FIRST silence event only arms the grace window — no escalation yet', async () => {
     fakeBridge('main')
     notePendingReply('main', meta(), T0)
     noteActivityForSession('main', T0 + 1000)
     expect(handleSilenceEvent('main', T0 + 60_000)).toBe(0)
+    await settle()
     expect(escalations.length).toBe(0)
     expect(_pendingForTesting().size).toBe(1) // still pending — armed, not settled
   })
 
-  test('does not escalate before the grace window elapses', () => {
+  test('does not escalate before the grace window elapses', async () => {
     fakeBridge('main')
     notePendingReply('main', meta(), T0)
     noteActivityForSession('main', T0 + 1000)
     handleSilenceEvent('main', T0 + 60_000) // arms at T0+60s
     expect(handleSilenceEvent('main', T0 + 60_000 + _ESCALATION_GRACE_MS - 1)).toBe(0)
+    await settle()
     expect(escalations.length).toBe(0)
   })
 
-  test('escalates once the grace window has elapsed since the first silence event', () => {
+  test('escalates once the grace window has elapsed since the first silence event', async () => {
     fakeBridge('main')
     notePendingReply('main', meta(), T0)
     noteActivityForSession('main', T0 + 1000)
     expect(armThenAdvance('main', T0 + 60_000)).toBe(1)
+    await settle()
     expect(escalations.length).toBe(1)
     expect(escalations[0].channelId).toBe('chat-1')
     expect(escalations[0].text).toContain('kevin')
@@ -346,21 +353,23 @@ describe('handleSilenceEvent — no nudge message, but a real grace window befor
     expect(handleSilenceEvent('nonexistent-session', T0 + 60_000)).toBe(0)
   })
 
-  test('escalates a live non-main Claude session by tmuxName', () => {
+  test('escalates a live non-main Claude session by tmuxName', async () => {
     liveSession('sess-1', { tmuxName: 'cedar' })
     fakeBridge('sess-1')
     notePendingReply('sess-1', meta(), T0)
     noteActivityForSession('cedar', T0 + 1000)
     expect(armThenAdvance('cedar', T0 + 60_000)).toBe(1)
+    await settle()
     expect(escalations.length).toBe(1)
   })
 
-  test('escalates a Codex session identically — no engine-specific branch left', () => {
+  test('escalates a Codex session identically — no engine-specific branch left', async () => {
     codexSession('sess-1', 'cedar')
     fakeBridge('sess-1')
     notePendingReply('sess-1', meta(), T0)
     noteActivityForSession('cedar', T0 + 1000)
     expect(armThenAdvance('cedar', T0 + 60_000)).toBe(1)
+    await settle()
     expect(escalations.length).toBe(1)
     expect(escalations[0].channelId).toBe('chat-1')
     expect(escalations[0].text).toContain('kevin')
@@ -386,17 +395,18 @@ describe('handleSilenceEvent — no nudge message, but a real grace window befor
     expect(armThenAdvance('cedar', T0 + 60_000)).toBe(1)
   })
 
-  test('tracks chats independently per session', () => {
+  test('tracks chats independently per session', async () => {
     fakeBridge('main')
     notePendingReply('main', meta({ chat_id: 'chat-1' }), T0)
     notePendingReply('main', meta({ chat_id: 'chat-2', message_id: 'msg-2' }), T0)
     noteActivityForSession('main', T0 + 1000)
     clearPendingReply('main', 'chat-1')
     expect(armThenAdvance('main', T0 + 60_000)).toBe(1)
+    await settle()
     expect(escalations.length).toBe(1)
   })
 
-  test('a second pending message after the first settles gets its own grace window and escalation', () => {
+  test('a second pending message after the first settles gets its own grace window and escalation', async () => {
     fakeBridge('main')
     notePendingReply('main', meta(), T0)
     noteActivityForSession('main', T0 + 1000)
@@ -404,6 +414,7 @@ describe('handleSilenceEvent — no nudge message, but a real grace window befor
     notePendingReply('main', meta({ message_id: 'msg-2', ts: '2026-07-09T00:05:00.000Z' }), T0 + 300_000)
     noteActivityForSession('main', T0 + 301_000)
     expect(armThenAdvance('main', T0 + 360_000)).toBe(1)
+    await settle()
     expect(escalations.length).toBe(2)
   })
 
@@ -414,7 +425,7 @@ describe('handleSilenceEvent — no nudge message, but a real grace window befor
   // there's no remaining ambiguity, so it must escalate on the FIRST call,
   // not get armed into a pointless 2-minute wait like the poller's coarse
   // ticks do.
-  test('a call with isCodexTurnComplete already true escalates on the FIRST call, no grace wait', () => {
+  test('a call with isCodexTurnComplete already true escalates on the FIRST call, no grace wait', async () => {
     codexSession('sess-1', 'cedar')
     fakeBridge('sess-1')
     _setDeps({
@@ -425,8 +436,8 @@ describe('handleSilenceEvent — no nudge message, but a real grace window befor
       transportSendOrQueue: (id, msg) => connectedBridges.get(id)?.push(JSON.stringify(msg)),
       gatewaySend: async (channelId, text) => { escalations.push({ channelId, text }); return { id: 'msg-1' } },
       safeSend: async (channelId, text) => { escalations.push({ channelId, text }); return ['msg-1'] },
-      capturePaneScreenshot: () => null,
-      capturePaneText: () => 'fake pane content',
+      capturePaneScreenshot: async () => null,
+      capturePaneText: async () => 'fake pane content',
       turnOutcome: turnOutcomeOver({
         transcriptPathFor: () => undefined,
         readConversationForensics: () => null,
@@ -437,62 +448,69 @@ describe('handleSilenceEvent — no nudge message, but a real grace window befor
     notePendingReply('sess-1', meta(), T0)
     noteActivityForSession('cedar', T0 + 1000)
     expect(handleSilenceEvent('cedar', T0 + 60_000)).toBe(1) // single call — no arming, no wait
+    await settle()
     expect(escalations.length).toBe(1)
   })
 })
 
 describe('activity gate', () => {
-  test('silence without prior activity does not act', () => {
+  test('silence without prior activity does not act', async () => {
     fakeBridge('main')
     notePendingReply('main', meta(), T0)
     expect(armThenAdvance('main', T0 + 60_000)).toBe(0)
+    await settle()
     expect(escalations.length).toBe(0)
     expect(_pendingForTesting().size).toBe(1)
   })
 
-  test('silence AFTER activity does act', () => {
+  test('silence AFTER activity does act', async () => {
     fakeBridge('main')
     notePendingReply('main', meta(), T0)
     noteActivityForSession('main', T0 + 5_000)
     expect(armThenAdvance('main', T0 + 60_000)).toBe(1)
+    await settle()
     expect(escalations.length).toBe(1)
   })
 
-  test('5-minute backstop: silence after 5min without activity still acts', () => {
+  test('5-minute backstop: silence after 5min without activity still acts', async () => {
     fakeBridge('main')
     notePendingReply('main', meta(), T0)
     expect(armThenAdvance('main', T0 + _ACTIVITY_BACKSTOP_MS + 1)).toBe(1)
+    await settle()
     expect(escalations.length).toBe(1)
   })
 
-  test('backstop does not fire before 5 minutes', () => {
+  test('backstop does not fire before 5 minutes', async () => {
     fakeBridge('main')
     notePendingReply('main', meta(), T0)
     // Second call lands 1ms short of the backstop.
     expect(armThenAdvance('main', T0 + _ACTIVITY_BACKSTOP_MS - 1 - _ESCALATION_GRACE_MS)).toBe(0)
+    await settle()
     expect(escalations.length).toBe(0)
   })
 
-  test('activity before deliveredAt does not open gate', () => {
+  test('activity before deliveredAt does not open gate', async () => {
     fakeBridge('main')
     noteActivityForSession('main', T0 - 1000)
     notePendingReply('main', meta(), T0)
     expect(armThenAdvance('main', T0 + 60_000)).toBe(0)
+    await settle()
     expect(escalations.length).toBe(0)
   })
 })
 
 describe('escalateWithCapture', () => {
-  test('falls back to text when no screenshot tool is available', () => {
+  test('falls back to text when no screenshot tool is available', async () => {
     codexSession('sess-1', 'cedar')
     fakeBridge('sess-1')
     notePendingReply('sess-1', meta(), T0)
     noteActivityForSession('cedar', T0 + 1000)
     armThenAdvance('cedar', T0 + 60_000)
+    await settle()
     expect(escalations[0].text).toContain('fake pane content')
   })
 
-  test('header quotes what Claude says it is waiting on, when it says', () => {
+  test('header quotes what Claude says it is waiting on, when it says', async () => {
     codexSession('sess-1', 'cedar')
     fakeBridge('sess-1')
     const base = {
@@ -503,8 +521,8 @@ describe('escalateWithCapture', () => {
       transportSendOrQueue: (id: string, msg: unknown) => connectedBridges.get(id)?.push(JSON.stringify(msg)),
       gatewaySend: async (channelId: string, text: string) => { escalations.push({ channelId, text }); return { id: 'msg-1' } },
       safeSend: async (channelId: string, text: string) => { escalations.push({ channelId, text }); return ['msg-1'] },
-      capturePaneScreenshot: () => null,
-      capturePaneText: () => 'fake pane content',
+      capturePaneScreenshot: async () => null,
+      capturePaneText: async () => 'fake pane content',
       turnOutcome: turnOutcomeOver({
         transcriptPathFor: () => undefined, readConversationForensics: () => null,
         getLastCodexMessage: () => null, isCodexTurnComplete: () => false,
@@ -514,6 +532,7 @@ describe('escalateWithCapture', () => {
     notePendingReply('sess-1', meta(), T0)
     noteActivityForSession('cedar', T0 + 1000)
     armThenAdvance('cedar', T0 + 60_000)
+    await settle()
     expect(escalations[0].text).toContain('Claude says it is waiting on: `permission prompt`')
 
     escalations.length = 0
@@ -522,6 +541,7 @@ describe('escalateWithCapture', () => {
     notePendingReply('sess-1', meta(), T0)
     noteActivityForSession('cedar', T0 + 1000)
     armThenAdvance('cedar', T0 + 60_000)
+    await settle()
     expect(escalations[0].text).not.toContain('Claude says')
     expect(escalations[0].text).toContain('It may have answered in-transcript only')
   })
@@ -537,8 +557,8 @@ describe('escalateWithCapture', () => {
       transportSendOrQueue: () => {},
       gatewaySend: async (channelId: string, text: string) => { escalations.push({ channelId, text }); return { id: 'msg-1' } },
       safeSend: async (channelId: string, text: string) => { escalations.push({ channelId, text }); return ['msg-1'] },
-      capturePaneScreenshot: () => null,
-      capturePaneText: () => 'fake pane content',
+      capturePaneScreenshot: async () => null,
+      capturePaneText: async () => 'fake pane content',
       turnOutcome: turnOutcomeOver({
         transcriptPathFor: () => undefined, readConversationForensics: () => null,
         getLastCodexMessage: () => null, isCodexTurnComplete: () => false,
@@ -550,7 +570,7 @@ describe('escalateWithCapture', () => {
     expect(handleSilenceEvent('cedar', T0 + 60_000)).toBe(1)
   })
 
-  test('prefers the transcript\'s real last-assistant text over a pane capture', () => {
+  test('prefers the transcript\'s real last-assistant text over a pane capture', async () => {
     codexSession('sess-1', 'cedar', 'claude-abc')
     fakeBridge('sess-1')
     _setDeps({
@@ -561,8 +581,8 @@ describe('escalateWithCapture', () => {
       transportSendOrQueue: (id, msg) => connectedBridges.get(id)?.push(JSON.stringify(msg)),
       gatewaySend: async (channelId, text) => { escalations.push({ channelId, text }); return { id: 'msg-1' } },
       safeSend: async (channelId, text) => { escalations.push({ channelId, text }); return ['msg-1'] },
-      capturePaneScreenshot: () => null,
-      capturePaneText: () => 'fake pane content',
+      capturePaneScreenshot: async () => null,
+      capturePaneText: async () => 'fake pane content',
       turnOutcome: turnOutcomeOver({
         transcriptPathFor: (claudeSessionId) => claudeSessionId === 'claude-abc' ? '/fake/path.jsonl' : undefined,
         // Answered well AFTER the message arrived (T0), turn genuinely complete.
@@ -576,11 +596,12 @@ describe('escalateWithCapture', () => {
     notePendingReply('sess-1', meta(), T0)
     noteActivityForSession('cedar', T0 + 1000)
     armThenAdvance('cedar', T0 + 60_000)
+    await settle()
     expect(escalations[0].text).toContain('the real answer the model gave')
     expect(escalations[0].text).not.toContain('fake pane content')
   })
 
-  test('does NOT relay transcript text that predates the pending message (stale answer)', () => {
+  test('does NOT relay transcript text that predates the pending message (stale answer)', async () => {
     codexSession('sess-1', 'cedar', 'claude-abc')
     fakeBridge('sess-1')
     _setDeps({
@@ -591,8 +612,8 @@ describe('escalateWithCapture', () => {
       transportSendOrQueue: (id, msg) => connectedBridges.get(id)?.push(JSON.stringify(msg)),
       gatewaySend: async (channelId, text) => { escalations.push({ channelId, text }); return { id: 'msg-1' } },
       safeSend: async (channelId, text) => { escalations.push({ channelId, text }); return ['msg-1'] },
-      capturePaneScreenshot: () => null,
-      capturePaneText: () => 'fake pane content',
+      capturePaneScreenshot: async () => null,
+      capturePaneText: async () => 'fake pane content',
       turnOutcome: turnOutcomeOver({
         transcriptPathFor: () => '/fake/path.jsonl',
         // This text is from BEFORE the pending message (T0) arrived — answers
@@ -608,11 +629,12 @@ describe('escalateWithCapture', () => {
     notePendingReply('sess-1', meta(), T0)
     noteActivityForSession('cedar', T0 + 1000)
     armThenAdvance('cedar', T0 + 60_000)
+    await settle()
     expect(escalations[0].text).not.toContain('answer to an OLDER message')
     expect(escalations[0].text).toContain('fake pane content')
   })
 
-  test('does NOT relay text from a turn that is still mid-tool-call (incomplete answer)', () => {
+  test('does NOT relay text from a turn that is still mid-tool-call (incomplete answer)', async () => {
     codexSession('sess-1', 'cedar', 'claude-abc')
     fakeBridge('sess-1')
     _setDeps({
@@ -623,8 +645,8 @@ describe('escalateWithCapture', () => {
       transportSendOrQueue: (id, msg) => connectedBridges.get(id)?.push(JSON.stringify(msg)),
       gatewaySend: async (channelId, text) => { escalations.push({ channelId, text }); return { id: 'msg-1' } },
       safeSend: async (channelId, text) => { escalations.push({ channelId, text }); return ['msg-1'] },
-      capturePaneScreenshot: () => null,
-      capturePaneText: () => 'fake pane content',
+      capturePaneScreenshot: async () => null,
+      capturePaneText: async () => 'fake pane content',
       turnOutcome: turnOutcomeOver({
         transcriptPathFor: () => '/fake/path.jsonl',
         // Fresh timestamp, but the turn isn't done — "let me check..." before a
@@ -642,11 +664,12 @@ describe('escalateWithCapture', () => {
     notePendingReply('sess-1', meta(), T0)
     noteActivityForSession('cedar', T0 + 1000)
     armThenAdvance('cedar', T0 + 60_000)
+    await settle()
     expect(escalations[0].text).not.toContain('Let me check that')
     expect(escalations[0].text).toContain('fake pane content')
   })
 
-  test('uses the last codex message event when there is no claude transcript', () => {
+  test('uses the last codex message event when there is no claude transcript', async () => {
     codexSession('sess-1', 'cedar') // no claudeSessionId — this is the codex path
     fakeBridge('sess-1')
     _setDeps({
@@ -657,8 +680,8 @@ describe('escalateWithCapture', () => {
       transportSendOrQueue: (id, msg) => connectedBridges.get(id)?.push(JSON.stringify(msg)),
       gatewaySend: async (channelId, text) => { escalations.push({ channelId, text }); return { id: 'msg-1' } },
       safeSend: async (channelId, text) => { escalations.push({ channelId, text }); return ['msg-1'] },
-      capturePaneScreenshot: () => null,
-      capturePaneText: () => 'fake pane content',
+      capturePaneScreenshot: async () => null,
+      capturePaneText: async () => 'fake pane content',
       turnOutcome: turnOutcomeOver({
         transcriptPathFor: () => undefined,
         readConversationForensics: () => null,
@@ -669,11 +692,12 @@ describe('escalateWithCapture', () => {
     notePendingReply('sess-1', meta(), T0)
     noteActivityForSession('cedar', T0 + 1000)
     armThenAdvance('cedar', T0 + 60_000)
+    await settle()
     expect(escalations[0].text).toContain("the codex agent's last message")
     expect(escalations[0].text).not.toContain('fake pane content')
   })
 
-  test('does NOT use a codex message that predates the pending message', () => {
+  test('does NOT use a codex message that predates the pending message', async () => {
     codexSession('sess-1', 'cedar')
     fakeBridge('sess-1')
     _setDeps({
@@ -684,8 +708,8 @@ describe('escalateWithCapture', () => {
       transportSendOrQueue: (id, msg) => connectedBridges.get(id)?.push(JSON.stringify(msg)),
       gatewaySend: async (channelId, text) => { escalations.push({ channelId, text }); return { id: 'msg-1' } },
       safeSend: async (channelId, text) => { escalations.push({ channelId, text }); return ['msg-1'] },
-      capturePaneScreenshot: () => null,
-      capturePaneText: () => 'fake pane content',
+      capturePaneScreenshot: async () => null,
+      capturePaneText: async () => 'fake pane content',
       turnOutcome: turnOutcomeOver({
         transcriptPathFor: () => undefined,
         readConversationForensics: () => null,
@@ -697,11 +721,12 @@ describe('escalateWithCapture', () => {
     notePendingReply('sess-1', meta(), T0)
     noteActivityForSession('cedar', T0 + 1000)
     armThenAdvance('cedar', T0 + 60_000)
+    await settle()
     expect(escalations[0].text).not.toContain('stale codex message')
     expect(escalations[0].text).toContain('fake pane content')
   })
 
-  test('falls back to pane capture when the transcript has no text', () => {
+  test('falls back to pane capture when the transcript has no text', async () => {
     codexSession('sess-1', 'cedar', 'claude-abc')
     fakeBridge('sess-1')
     _setDeps({
@@ -712,8 +737,8 @@ describe('escalateWithCapture', () => {
       transportSendOrQueue: (id, msg) => connectedBridges.get(id)?.push(JSON.stringify(msg)),
       gatewaySend: async (channelId, text) => { escalations.push({ channelId, text }); return { id: 'msg-1' } },
       safeSend: async (channelId, text) => { escalations.push({ channelId, text }); return ['msg-1'] },
-      capturePaneScreenshot: () => null,
-      capturePaneText: () => 'fake pane content',
+      capturePaneScreenshot: async () => null,
+      capturePaneText: async () => 'fake pane content',
       turnOutcome: turnOutcomeOver({
         transcriptPathFor: () => '/fake/path.jsonl',
         readConversationForensics: () => fakeForensics(), // transcript exists but has no assistant text yet
@@ -724,6 +749,7 @@ describe('escalateWithCapture', () => {
     notePendingReply('sess-1', meta(), T0)
     noteActivityForSession('cedar', T0 + 1000)
     armThenAdvance('cedar', T0 + 60_000)
+    await settle()
     expect(escalations[0].text).toContain('fake pane content')
   })
 
@@ -735,7 +761,7 @@ describe('escalateWithCapture', () => {
   // could get the poller's coarse "idle" stomped onto it, wrongly clearing
   // the mid-turn-fragment gate. isCodexTurnComplete() is engine-owned
   // precisely to not depend on turnState at all — this proves it.
-  test('does NOT relay a codex message when isCodexTurnComplete is false, even if a fresh message is stashed', () => {
+  test('does NOT relay a codex message when isCodexTurnComplete is false, even if a fresh message is stashed', async () => {
     codexSession('sess-1', 'cedar') // no claudeSessionId — codex path
     fakeBridge('sess-1')
     _setDeps({
@@ -746,8 +772,8 @@ describe('escalateWithCapture', () => {
       transportSendOrQueue: (id, msg) => connectedBridges.get(id)?.push(JSON.stringify(msg)),
       gatewaySend: async (channelId, text) => { escalations.push({ channelId, text }); return { id: 'msg-1' } },
       safeSend: async (channelId, text) => { escalations.push({ channelId, text }); return ['msg-1'] },
-      capturePaneScreenshot: () => null,
-      capturePaneText: () => 'fake pane content',
+      capturePaneScreenshot: async () => null,
+      capturePaneText: async () => 'fake pane content',
       turnOutcome: turnOutcomeOver({
         transcriptPathFor: () => undefined,
         readConversationForensics: () => null,
@@ -762,6 +788,7 @@ describe('escalateWithCapture', () => {
     notePendingReply('sess-1', meta(), T0)
     noteActivityForSession('cedar', T0 + 1000)
     armThenAdvance('cedar', T0 + 60_000)
+    await settle()
     expect(escalations[0].text).not.toContain('mid-turn fragment')
     expect(escalations[0].text).toContain('fake pane content')
   })
@@ -826,8 +853,8 @@ describe('pollActivityOnce', () => {
         transportSendOrQueue: () => {},
         gatewaySend: async (channelId, text) => { escalations.push({ channelId, text }); return { id: 'msg-1' } },
         safeSend: async (channelId, text) => { escalations.push({ channelId, text }); return ['msg-1'] },
-        capturePaneScreenshot: () => null,
-        capturePaneText: () => 'fake pane content',
+        capturePaneScreenshot: async () => null,
+        capturePaneText: async () => 'fake pane content',
         turnOutcome: (info, since) => info.adapter.turn(info, since),
       })
     })
@@ -987,8 +1014,8 @@ describe('report owed to the parent', () => {
       transportSendOrQueue: (id, msg) => { relayed.push({ to: id, content: msg.content as string, meta: msg.meta as Record<string, string> }) },
       gatewaySend: async (channelId, text) => { escalations.push({ channelId, text }); return { id: 'm' } },
       safeSend: async (channelId, text) => { escalations.push({ channelId, text }); return ['m'] },
-      capturePaneScreenshot: () => null,
-      capturePaneText: () => 'fake pane content',
+      capturePaneScreenshot: async () => null,
+      capturePaneText: async () => 'fake pane content',
       turnOutcome: () => ({ confirmedComplete: turn.complete, live: turn.idle ? 'idle' : turn.working ? 'working' : null, activityAt: turn.activityAt ?? null, backgroundWork: !!turn.background, answer: () => turn.text }),
       isWorking: () => !!turn.working,
       blockedReason: () => blocked,
@@ -999,12 +1026,13 @@ describe('report owed to the parent', () => {
   })
   const owe = (at = T0) => { noteReportOwed(worker, at); noteActivityForSession('worker', at + 1000) }
 
-  test('a turn that ends without a report relays its last message to the parent, once, with one line in the worker\'s thread', () => {
+  test('a turn that ends without a report relays its last message to the parent, once, with one line in the worker\'s thread', async () => {
     owe()
     expect(worker.reportOwedSince).toBe(T0)
     expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(1)
     expect(relayed).toEqual([{ to: 'pm', content: expect.stringContaining('[last message from worker, relayed by hydra: it ended its turn without send_to_thread to you, so it may not be finished] findings: all three pass'), meta: expect.objectContaining({ chat_id: 'pm-thread', user: 'worker', user_id: 'session' }) }])
     expect(relayed[0].content).toContain('send_to_thread(target="worker")')
+    await settle()
     expect(escalations).toEqual([{ channelId: 'w-thread', text: '↪ worker ended its turn without reporting to its spawner pmname; hydra relayed its last message there.' }])
     expect(worker.reportOwedSince).toBeUndefined()
     expect(handleSilenceEvent('worker', T0 + 600_000)).toBe(0)
@@ -1078,12 +1106,13 @@ describe('report owed to the parent', () => {
   })
 
   // #1067: a spawned worker is held by this guard alone, so a hang mid-turn must reach someone, once.
-  test('a worker gone still mid-turn (no message, no dialog, no turn end) tells the parent once; the relay at turn end still follows', () => {
+  test('a worker gone still mid-turn (no message, no dialog, no turn end) tells the parent once; the relay at turn end still follows', async () => {
     turn = { complete: false, text: null, activityAt: (T0 + 1000) / 1000 }
     owe()
     expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(0)
     expect(handleSilenceEvent('worker', T0 + 60_000 + _ESCALATION_GRACE_MS)).toBe(1)
     expect(relayed.map(r => r.content)).toEqual(['[hydra] worker has not reported to you, and its screen has not changed for ~3m mid-turn: no finished message and no dialog. It may be hung. peek_session(name="worker") shows it. Its last message at turn end will still reach you if it does not report.'])
+    await settle()
     expect(escalations).toEqual([{ channelId: 'w-thread', text: '↪ worker has gone still mid-turn without reporting to its spawner pmname; hydra told pmname.' }])
     expect(worker.reportOwedSince).toBe(T0)
     expect(handleSilenceEvent('worker', T0 + 900_000)).toBe(0)
@@ -1092,13 +1121,14 @@ describe('report owed to the parent', () => {
     expect(relayed.map(r => r.content.includes('unstuck: done'))).toEqual([false, true])
   })
 
-  test('a worker gone still with no live parent: one line in its own thread, nothing relayed', () => {
+  test('a worker gone still with no live parent: one line in its own thread, nothing relayed', async () => {
     turn = { complete: false, text: null }   // the screen's last change unknown: no minutes are claimed
     parentOf = () => undefined
     owe()
     expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(0)
     expect(handleSilenceEvent('worker', T0 + 60_000 + _ESCALATION_GRACE_MS)).toBe(1)
     expect(relayed).toEqual([])
+    await settle()
     expect(escalations).toEqual([{ channelId: 'w-thread', text: '↪ worker has gone still mid-turn (no message, no dialog) without reporting, and its spawner has no live session to tell.' }])
     expect(handleSilenceEvent('worker', T0 + 900_000)).toBe(0)
   })
@@ -1127,16 +1157,17 @@ describe('report owed to the parent', () => {
   })
 
   // A worker waiting on its own background work (CI, a reviewer) is neither hung nor done.
-  test('a worker with background work running is never told it may be hung', () => {
+  test('a worker with background work running is never told it may be hung', async () => {
     turn = { complete: false, text: null, background: true }
     owe()
     for (const at of [T0 + 60_000, T0 + 300_000, T0 + 900_000]) expect(handleSilenceEvent('worker', at)).toBe(0)
     expect(relayed).toEqual([])
+    await settle()
     expect(escalations).toEqual([])
   })
 
   // Work that never ends (a hung watch, a stuck subagent) must not leave the parent hearing nothing.
-  test('a hold past BACKGROUND_HOLD_MS tells the parent once, with its last message; the report stays owed and the relay follows the work', () => {
+  test('a hold past BACKGROUND_HOLD_MS tells the parent once, with its last message; the report stays owed and the relay follows the work', async () => {
     turn = { complete: true, text: 'waiting on CI', background: true }
     owe()
     expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(0) // the hold starts
@@ -1145,6 +1176,7 @@ describe('report owed to the parent', () => {
     expect(relayed.map(r => r.content)).toEqual([
       '[last message from worker, relayed by hydra: it ended its turn ~20 min ago without send_to_thread to you and is still waiting on its own background work, so it may not be finished] waiting on CI\n\nTo answer it: send_to_thread(target="worker").',
     ])
+    await settle()
     expect(escalations).toEqual([{ channelId: 'w-thread', text: '↪ worker ended its turn ~20m ago without reporting to its spawner pmname and is still waiting on its own background work; hydra told pmname.' }])
     expect(worker.reportOwedSince).toBe(T0)
     for (const at of [T0 + 3_000_000, T0 + 6_000_000]) expect(handleSilenceEvent('worker', at)).toBe(0)
@@ -1197,12 +1229,13 @@ describe('report owed to the parent', () => {
     expect(relayed.map(r => r.to)).toEqual(['pm2'])
   })
 
-  test('a parent that stays gone: after the hold, one line in the worker\'s thread and nothing relayed', () => {
+  test('a parent that stays gone: after the hold, one line in the worker\'s thread and nothing relayed', async () => {
     occupancies.set('pm', 'dead')
     owe()
     expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(0)
     expect(handleSilenceEvent('worker', T0 + 60_000 + _PARENT_GONE_HOLD_MS)).toBe(1)
     expect(relayed).toEqual([])
+    await settle()
     expect(escalations).toEqual([{ channelId: 'w-thread', text: '↪ worker ended its turn without reporting to its spawner, which has no live session; nothing was relayed.' }])
   })
 
@@ -1266,7 +1299,7 @@ describe('report owed to the parent', () => {
 
   // A spawn arms before the bridge connects, and a bridge may declare itself restricted or confined only then.
   for (const kind of ['restricted', 'writeConfined'] as const) {
-    test(`a session armed before its bridge declared itself ${kind} is dropped at turn end, with nothing relayed`, () => {
+    test(`a session armed before its bridge declared itself ${kind} is dropped at turn end, with nothing relayed`, async () => {
       const id = `decl-${kind}`
       const held = liveSession(id, { tmuxName: `held-${kind}`, threadId: `${id}-thread`, parentId: 'pm' })
       fakeBridge(id)
@@ -1276,6 +1309,7 @@ describe('report owed to the parent', () => {
       noteActivityForSession(held.tmuxName, T0 + 1000)
       expect(handleSilenceEvent(held.tmuxName, T0 + 60_000)).toBe(0)
       expect(relayed).toEqual([])
+      await settle()
       expect(escalations).toEqual([])
       expect(_reportsForTesting().has(id)).toBe(false)
       expect(held.reportOwedSince).toBeUndefined()
