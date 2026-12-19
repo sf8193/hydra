@@ -363,7 +363,7 @@ export function startDecisionExpiry(stateDir = STATE_DIR): () => void {
 const VOID_REASON_MAX = OUTCOME_ROOM - 150
 
 /** `void_decision`: the session in a decision's thread says the decision, or the operator's answer to it, no longer stands (its case
- *  moved on). Final: nothing after a void counts, and the decision is left out of every rate. */
+ *  moved on). Final: nothing after a void counts; an answer the operator gave before it still counts, with its why. */
 export function voidDecision(callerSessionId: string | undefined, args: { id: string; reason: string }, stateDir = STATE_DIR, now = Date.now()): string {
   const caller = callerOf(callerSessionId, 'void_decision', 'use it')
   const reason = oneCleanLine(args.reason)   // shown on the card: one clean line
@@ -380,7 +380,12 @@ export function voidDecision(callerSessionId: string | undefined, args: { id: st
   const at = new Date(now).toISOString()
   append(stateDir, { event: 'closed', id: asked.id, how: 'voided', by: caller.tmuxName, evidence: { text: reason, at }, at })
   const had = current ? ` (the operator had chosen ${current.choice === NONE ? 'none of these' : optionOf(asked, current.choice)})` : ''
-  closeCard(asked, `🚫 Voided by ${caller.tmuxName}${had}: ${reason}`)
+  const voided = `🚫 Voided by ${caller.tmuxName}${had}: ${reason}`
+  // The answer still counts, and so does a why it was offered: a miss whose why is still owed keeps its row on the voided card, the one place the operator can give it.
+  if (current && whyRow(current).length && whyOf(log, asked.id) === undefined) {
+    gateway.edit(asked.thread, asked.messageId, `${closedCard(asked, voided)}\n${WHY_PROMPT}`, { card: true })
+      .catch(e => process.stderr.write(`daemon: decision ${asked.id}: card not updated: ${(e as Error).message}\n`))
+  } else closeCard(asked, voided)
   return `decision ${asked.id} voided${current ? '; the operator\'s answer still counts in the measures' : ''}`
 }
 
