@@ -74,14 +74,15 @@ function parts(text: string): Array<Piece & { code: boolean }> {
 }
 
 /** The blocks of `text`. A block that begins inside a line of it (after a fence on that line, a fence body opened on its line, a hard split)
- *  has its first line cut of hydra's marks, so no block the operator sees begins with one unless hydra's text did. */
+ *  has its first line cut of hydra's marks, so no block the operator sees begins with one unless hydra's text did. Only a decision `card` is cut:
+ *  any other text, such as a permission's details, is shown as it is, so the operator approves what they see. */
 export function slackButtonBlocks(text: string, buttons?: ButtonDef[], card = false): Array<Record<string, unknown>> {
   const blocks: Array<Record<string, unknown>> = []
   for (const part of parts(text)) {
     if (part.code) {
-      for (const piece of cut(part.text, SLACK_SECTION_MAX, part.lineStart)) blocks.push({ type: 'rich_text', elements: [{ type: 'rich_text_preformatted', elements: [{ type: 'text', text: piece.lineStart ? piece.text : cutFirstLine(piece.text) }] }] })
+      for (const piece of cut(part.text, SLACK_SECTION_MAX, part.lineStart)) blocks.push({ type: 'rich_text', elements: [{ type: 'rich_text_preformatted', elements: [{ type: 'text', text: piece.lineStart || !card ? piece.text : cutFirstLine(piece.text) }] }] })
     } else if (part.text.trim()) {
-      for (const piece of cut(mrkdwnSafe(part.text.replace(/^\n+|\n+$/g, ''), card), SLACK_SECTION_MAX, part.lineStart)) blocks.push({ type: 'section', text: { type: 'mrkdwn', text: piece.lineStart ? piece.text : cutFirstLine(piece.text) } })
+      for (const piece of cut(mrkdwnSafe(part.text.replace(/^\n+|\n+$/g, ''), card), SLACK_SECTION_MAX, part.lineStart)) blocks.push({ type: 'section', text: { type: 'mrkdwn', text: piece.lineStart || !card ? piece.text : cutFirstLine(piece.text) } })
     }
   }
   if (buttons?.length) blocks.push({

@@ -54,3 +54,11 @@ test('a message that is not a card shows its text exactly: no bold rewrite, no l
   expect(plain('Permission: Bash\ninput_preview:\nls **/a **/b')).toBe('Permission: Bash\ninput_preview:\nls **/a **/b')
   expect(plain('echo <!date^1765584000^{time}|x> <@U0ABC>')).toBe('echo &lt;!date^1765584000^{time}|x&gt; <@U0ABC>')
 })
+
+// Hydra's mark rules are for its decision cards: any other button message (a permission's details) is shown whole, so the operator approves what they see.
+test('a button message that is not a decision card keeps a leading :name: across a hard split, and a card loses it', () => {
+  const text = 'a'.repeat(SLACK_SECTION_MAX) + ':8080: open'
+  const shown = (card: boolean) => slackButtonBlocks(text, undefined, card).map((b: any) => b.text?.text ?? '').join('|')
+  expect(shown(false)).toContain(`|:8080: open`)
+  expect(shown(true)).not.toContain(':8080:')
+})
