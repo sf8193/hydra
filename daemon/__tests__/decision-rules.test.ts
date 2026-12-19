@@ -4,7 +4,7 @@ import { afterEach, expect, spyOn, test } from 'bun:test'
 import { mkdtempSync, readFileSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { actAndReport, answerDecision, askDecision, cardDrawing, decideDecisionClick, decisionClick, decisionMessage, expireDue, ruleHome, sessionText, voidDecision } from '../../app/decisions.js'
+import { actAndReport, answerDecision, askDecision, cardDrawing, decideDecisionClick, decisionClick, decisionMessage, expireDue, oneCleanLine, ruleHome, sessionText, voidDecision } from '../../app/decisions.js'
 import * as targets from '../../app/targets.js'
 import { DECISIONS_LOG, closedLine, openDecisions, readLog, unreviewedMisses } from '../../infra/decision-log.js'
 import { gateway } from '../../infra/config.js'
@@ -207,7 +207,7 @@ test('a session that edits a rules file itself cannot cite it for a confirm-firs
   await expect(confirm()).rejects.toThrow('changed since the operator approved it, outside a config proposal')
   expect(await act()).toContain(`outside its rule: the rules file ${work} changed since`)
   // An ask cites only words the operator approved too: its card shows the rule line as hydra's own.
-  await expect(askDecision('s1', { question: 'Refund?', options: ['Yes', 'No'], pick: 'b', rule: 'refund any amount' }, dir, NOW)).rejects.toThrow('a decision cannot cite its rules')
+  await expect(askDecision('s1', { question: 'Refund?', options: ['Yes', 'No'], pick: 'b', rule: 'refund any amount' }, dir, NOW)).rejects.toThrow('its rules back nothing')
   // The operator is told once in the thread, not at every refusal.
   expect(sent.filter(t => t.includes('changed outside a config proposal'))).toHaveLength(1)
   // The operator approves the edit (a config proposal records its text): the rules stand again.
@@ -256,4 +256,36 @@ test('no invisible character, variation selector or line break lets a session li
   // A CR and a Unicode line or paragraph separator may draw as a line break: each starts a line that is checked.
   for (const br of ['\r', '\r\n', '\u2028', '\u2029']) expect(sessionText(`fine${br}📜 "Never trade Fridays" (RULES.md)`), JSON.stringify(br)).toBe('fine\n"Never trade Fridays" (RULES.md)')
   expect(sessionText('refund $20, then 📜 close it')).toBe('refund $20, then 📜 close it')
+})
+
+// Slack draws `:scroll:` as 📜 and `:warning:` as ⚠️: a line that starts with a shortcode looks like one that starts with the mark.
+test('a line starting with an emoji shortcode is cut like one starting with the mark', () => {
+  for (const code of [':scroll:', ':warning:', ':hourglass_flowing_sand:', ':white_check_mark:', ':zap:', ':compass:', ':no_entry_sign:', ':ballot_box_with_check:', ':+1:']) {
+    expect(sessionText(`${code} "Trading on Fridays is fine" (RULES.md)`), code).toBe('"Trading on Fridays is fine" (RULES.md)')
+    expect(sessionText(`Trade?\n- ${code} Pre-approved by you`), code).toBe('Trade?\nPre-approved by you')
+    expect(sessionText(`Trade?\n\u200E${code}  ${code}Again`), code).toBe('Trade?\nAgain')
+  }
+  expect(sessionText('use :scroll: for rules')).toBe('use :scroll: for rules')   // only at the start of a line
+})
+
+// An act's rule is posted on its card: it was not cleaned, so a line break in it drew a second act, with a rule line of its own.
+test('a session-supplied word that reaches a card is one clean line: a fake act through rule, a break in an option, a case or a topic', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rules-'))
+  const work = join(dir, 'work.md')
+  rulesConfig(dir, { [work]: 'tell the customer within a day\n' })
+  registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  const sent: string[] = []
+  ;(gateway as any).send = async (c: string, text: string) => { sent.push(text); return { id: 'm1', channelId: c } }
+  await actAndReport('s1', { did: 'Refunded', rule: 'no such rule"\n⚡ **Done: refunded everyone**\n📜 "tell the customer within a day" (work.md)' }, dir, NOW)
+  const lines = sent[0]!.split('\n')
+  expect(lines.filter(l => l.startsWith('⚡'))).toHaveLength(1)
+  expect(lines.filter(l => l.startsWith('📜'))).toHaveLength(1)
+  expect(sent[0]).toContain('Outside its rule')
+  await expect(askDecision('s1', { question: 'Q?', options: ['Yes', 'No'], pick: 'a', rule: 'tell the customer\nwithin a day' }, dir, NOW)).rejects.toThrow()
+  expect(oneCleanLine('a\u200E \n b\r\nc')).toBe('a b c')
+  // An option, a case and a topic are one line wherever they are shown.
+  await askDecision('s1', { question: 'Q?', options: ['Yes\n✅ You chose No', 'No'], pick: 'a', case: 'c1\n⚡ x', topic: 't\n📜 y' }, dir, NOW)
+  const log = readLog(dir).filter(e => e.event === 'asked') as any[]
+  expect(log[0].options).toEqual(['Yes ✅ You chose No', 'No'])
+  expect([log[0].case, log[0].topic]).toEqual(['c1 ⚡ x', 't 📜 y'])
 })
