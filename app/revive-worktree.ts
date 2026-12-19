@@ -1,4 +1,3 @@
-import { existsSync } from 'fs'
 import type { SessionInfo, SessionWorktree } from '../sessions/registry.js'
 import { hosts } from '../infra/host/pool.js'
 
@@ -22,9 +21,9 @@ export type RevivePlace =
  */
 export async function resolveWorktree(dead: SessionInfo | undefined, name: string, freshIn?: string): Promise<RevivePlace> {
   const wt = dead?.worktree
-  if (!dead || !wt || existsSync(wt.path)) return { kind: 'ready', worktree: wt }
+  if (!dead || !wt) return { kind: 'ready', worktree: wt }
   const st = await hosts.of(dead).worktree({ kind: 'reattach', repo: wt.repo, path: wt.path, branch: wt.branch })
-  if (st === 'attached') return { kind: 'ready', worktree: wt }
+  if (st === 'present' || st === 'attached') return { kind: 'ready', worktree: wt }
   if (st === 'failed') {
     process.stderr.write(`daemon: revive ${name}: worktree ${wt.path} is missing and could not be put back on ${wt.branch} just now — not revived\n`)
     return { kind: 'refused', refusal: 'unavailable', reason: `the session's worktree ${wt.path} is missing and could not be put back just now (branch ${wt.branch} is still there), so it was not revived. It is never started in the main checkout instead: try again shortly` }

@@ -66,8 +66,8 @@ export type WorktreeOp =
 
 /**
  * `reattach`: 'failed' is also the answer when the repo cannot be read (a volume not mounted, git timing out), so a caller
- * refuses the revive as unavailable, never 'branch-gone'. There is no 'present': the caller sees the folder first, and a host
- * call that could not answer in time is one more 'failed', not a separate state. `unpushed`: -1 is "could not tell" (a git error with the branch
+ * refuses the revive as unavailable, never 'branch-gone'. 'present': the folder is already there, so the host owns the question
+ * and a caller never reads the folder from its own disk. A host call that could not answer in time is one more 'failed'. `unpushed`: -1 is "could not tell" (a git error with the branch
  * present), never a count. `audit`: one entry per item, in order.
  */
 export type WorktreeAnswer = {

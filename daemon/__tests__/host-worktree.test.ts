@@ -31,6 +31,7 @@ describe('worktree', () => {
     expect(await host.worktree({ kind: 'adopt', path: repo })).toMatchObject({ ok: false })
     expect(await host.worktree({ kind: 'adopt', path })).toMatchObject({ ok: true, worktree: { branch } })
 
+    expect(await host.worktree({ kind: 'reattach', repo, path, branch })).toBe('present')
     git(repo, 'worktree', 'remove', '--force', path)
     expect(await host.worktree({ kind: 'reattach', repo, path, branch })).toBe('attached')
     expect(existsSync(path)).toBe(true)
