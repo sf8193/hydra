@@ -111,6 +111,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 - [Handoff](docs/handoff.md): move a session to a fresh context in the same thread, keeping its work.
 - [Forking](docs/forking.md): start a session from a copy of another's conversation.
 - [Other engines](docs/agy.md): sessions on Google's Antigravity CLI; [Codex recovery notes](docs/CODEX_COMMAND_PARITY.md).
+- [The session-state language](docs/session-state-language.md): the 24 patterns for how a session reports its state, how hydra decides what is true now, and how any surface shows it. Home is one configuration of it.
 - [Home board](docs/home-board-language.md): how sessions report progress on Discord's `/action_items`, and the layouts a surface may draw it in. Slack's Home tab is the older classic board unless `[home.slack]` opts in (see the page's last section).
 
 **Extend**

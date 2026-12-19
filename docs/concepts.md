@@ -18,7 +18,7 @@ Read these first: each word below is used in more than one sense across the docs
 
 ## Core abstractions
 
-Thirty-one names carry the design. Each answers one question.
+Thirty-five names carry the design. Each answers one question.
 
 | Name | Question | Sentence |
 |---|---|---|
@@ -50,6 +50,10 @@ Thirty-one names carry the design. Each answers one question.
 | Progress | Where is a session at? | What a session says on each reply (`progress`: in flight, next, needs you, `holder` (whose turn the next step is) with an optional `next_url`, and optionally an overview), or with `set_progress` when it has nothing to post, never posted: kept on its record (`SessionProgress`, app/progress.ts) and drawn on the Home board (Discord) and on Slack's Home tab. `progress: null` keeps all of it; a resume keeps it; a handoff or fork starts blank. `needs_you` lines, the **Needs you** status, the 🫵 On you block, grouping and ageing: [home-board-language.md](home-board-language.md). |
 | Item | What is one thing a session carries? | A line of the Home board: `key` (what names it; links to `url`), `name` (2 to 4 words, what it is), `label` (up to 40 characters, where it stands, drawn as a tag after the name), `move` (the next act, verb first; drawn as a link when `move_url` names where it is done), `holder`, `since` (drawn only past a day, as `⚠ 2d`), `links` (a PR's link carries its CI mark), `builder` (a child session carrying it, drawn as its emoji and name). A session states items in `progress.overview`; for a session that states none, hydra writes its `needs_you` lines as items held by you and its work as its own item held by me. Fields, bounds and examples: `docs/home-board-language.md`. |
 | Holder | Who does the move wait on? | `you` (the operator, the person hydra serves: never the session that spawned you), `me` (the session) or `{ external: "<who>" }` (a step waiting on the spawning session or another session is `{ external: "<session name>" }`). The groups of the board come from it, only: 🫵 On you, 🤖 On me, 🤼 On others, by default in this order. A session cannot group by anything else; a specialist may pick which groups its overview draws and in what order (`home_layout`), never without On you. A session also declares its own: `progress.holder` is whose turn its next step is, with the same three values; a turn of `you` is one need of the operator (the `next` step) unless `needs_you` lists something, and ends when the operator answers. That is the turn declared: the one the board, `list_sessions` and `hydra list --json` read is the **effective turn**, the declared one unless hydra sees otherwise, in this order: the session's status needs the operator (a dialog, a login, a usage limit, a plan to approve, a resume prompt), it owes the operator a reply (the operator's own message, and not for a declared `you`), it asked a session that has not answered (not for a declared `you`, nor after it declared a newer turn). [home-board-language.md](home-board-language.md#the-effective-turn). |
+| Turn | Whose move is it now? | The holder of a session's next step: `you`, `me` or someone named. A session declares it; hydra reads the **effective turn** (`effectiveTurn`, `infra/home-status.ts`), the declared one unless a fact it holds says otherwise. Waiting on the operator is a turn, never a status. |
+| Need | What does a session ask of the operator? | One ask, a `needs_you` line or an item whose holder is `you`; it is open until the operator answers it (`openNeed`, `infra/home-status.ts`). It leads the board. |
+| Status | What does hydra see the session doing? | One of a closed list (`HOME_STATUSES`, `shared/home-board.ts`): what hydra observes about the process, never whose move it is. Drawn only when the session is in trouble (`inTrouble`). |
+| Session-state language | One word for each idea, on every surface? | How a session reports, how hydra decides and how any surface shows, as 24 named patterns: [session-state-language.md](session-state-language.md). Home, the Slack tab, thread titles and the session lists are each a configuration of it. |
 | Layout | What does a surface draw, in what order? | An ordered list of modules from a closed list (the three holder groups, the tree, idle, recent): the surface's whole choice, and no more. Data makes modules, modules make layouts, each surface picks one. A gateway has a default (`HomeLayout`, `HOME_DRAWING`); `[home.<surface>]` in `hydra.toml` may order the modules, drop `tree`, `idle` and `recent` (each counted in one line), and root the tree at one session. It may never draw text, group by anything but holder, drop On you, On me or On others, or hide a need, a session in trouble, a wait past a day or the count of what was cut: each is a load error. [home-board-language.md](home-board-language.md#layouts). |
 | Home board | What does the operator read? | Every session's items on one page, drawn in its layout: on Discord by `/action_items` (what is on me now), for every session or for one session's tree; on Slack's Home tab only when `[home.slack]` is set (otherwise the older classic tab, which does not use the language). A data shape sessions send, not a language to parse; only its layout is in `hydra.toml`. |
 | Disown | Who answers for this session? | The act that ends a spawner's hold on a session it spawned: it answers to the operator alone from then on, as a specialist's session does. Its spawner can no longer kill or peek at it, gets no notice when it ends, is owed no report, and may not spawn into or destroy its thread once it ends (the thread's lineage is the operator's and main's). The spawner, main and the operator may disown it, never the session itself, nor a protocol participant. It holds through a handoff, revive and recovery. Nothing is killed and the session is not woken. `disown_session` (a session for its own children, only when the operator asks; main for any), `hydra disown <name>` (the operator's shell, which has no session identity; from a session's shell, only its spawner; main uses the tool); decided by `decideDisown`, done by `disownSession` (`app/disown.ts`). The record keeps `parentId: null`, and the thread's old spawner as history only, which nothing that grants authority reads. |
@@ -77,7 +81,9 @@ flowchart LR
   SP -.-> RS["<b>Restricted specialist</b><br/>knows only what its<br/>audience can already see"]
   SP -.-> WC["<b>Write-confined specialist</b><br/>the operator's account,<br/>writes only in its workdir"]
   DO["<b>Disown</b><br/>a spawner lets go: the session<br/>answers to the operator alone"] -. "no owner, as a specialist's session has none" .-> SP
-  SE["<b>Progress</b><br/>what a session says on each reply, and whose turn<br/>it is, unless hydra sees otherwise (effectiveTurn)"] --> IT["<b>Item</b><br/>one thing it carries (a name, a label of where it stands),<br/>held by you (the operator), me or others"]
+  SE["<b>Progress</b><br/>what a session says on each reply"] --> TN["<b>Turn</b><br/>whose move it is, unless hydra sees otherwise (effectiveTurn)"]
+  TN --> ND["<b>Need</b><br/>one ask of the operator,<br/>open until answered"]
+  TN --> IT["<b>Item</b><br/>one thing it carries (a name, a label of where it stands),<br/>held by you (the operator), me or others"]
   IT --> LA["<b>Layout</b><br/>the modules a surface draws,<br/>in order, from a closed list"]
   LA --> BD["<b>Home board</b><br/>every session's items,<br/>one renderer per platform"]
   GW -. "draws" .-> BD
@@ -87,7 +93,7 @@ flowchart LR
   classDef board fill:#fdf2f8,stroke:#ec4899,color:#1f2937
   class TG,SP,RS,WC,MN core
   class GW,AP,CN,IN,PE,PL,TR,CV,EV step
-  class SE,IT,LA,BD board
+  class SE,TN,ND,IT,LA,BD board
   class RU gate
 ```
 
