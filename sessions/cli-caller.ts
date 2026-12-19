@@ -4,6 +4,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'crypto'
 import { registry } from './registry.js'
 import { occupancy } from './session-reachability.js'
+import type { HostName } from '../shared/host-protocol.js'
 
 export function issueSessionToken(): { token: string; hash: string } {
   const token = randomBytes(32).toString('hex')
@@ -95,4 +96,32 @@ export function cliCaller(req: { caller?: unknown; params: Record<string, unknow
   // An older CLI named its session itself, unchecked: not to be believed, nor read as the operator.
   if (req.params.callerSessionId !== undefined) return { kind: 'unverified', why: 'it named its session (callerSessionId) instead of presenting a session token; update the hydra CLI it runs' }
   return { kind: 'operator' }
+}
+
+export type RemoteGate = { ok: true } | { ok: false; reason: string }
+
+/**
+ * A `register` that came in on a host's own listener (not the local socket): that host's bridge for one of its own sessions, and nothing else.
+ * It needs the session's token (checked against the record, not leniently as `verifyBridgeRegistration` does for older local bridges), a record that names
+ * this host, and not `main`. No record (a stray bridge, or a session not yet recorded) refuses: it can retry, and no host may claim an id the daemon has not given it.
+ */
+export function remoteRegisterGate(msg: { sessionId: string; sessionToken?: string }, sourceHost: HostName, record: { host?: HostName; sessionTokenHash?: string } | undefined): RemoteGate {
+  if (msg.sessionId === 'main') return { ok: false, reason: `a remote host (${sourceHost}) cannot register as main` }
+  if (!record) return { ok: false, reason: `no session ${msg.sessionId} on record for host ${sourceHost}` }
+  if ((record.host ?? 'local') !== sourceHost) return { ok: false, reason: `session ${msg.sessionId} runs on ${record.host ?? 'local'}, not ${sourceHost}` }
+  if (!record.sessionTokenHash || !verifySessionToken(msg.sessionToken, record.sessionTokenHash)) return { ok: false, reason: 'missing or wrong session token' }
+  return { ok: true }
+}
+
+/**
+ * A `cli` request that came in on a host's own listener: never the operator. It must present the token of a live session that runs on this host
+ * and then has that session's own authority (the same `cliCaller` answer a local session gets). Only the token is read: no `inSession` claim or
+ * `callerSessionId` can stand in for it.
+ */
+export function remoteCliGate(req: { caller?: unknown }, sourceHost: HostName): RemoteGate {
+  const caller = cliCaller({ caller: req.caller, params: {} })
+  if (caller.kind !== 'session') return { ok: false, reason: caller.kind === 'unverified' ? caller.why : 'a remote host must present a session token' }
+  const host = registry.get(caller.sessionId)?.host ?? 'local'
+  if (host !== sourceHost) return { ok: false, reason: `session ${caller.sessionId} runs on ${host}, not ${sourceHost}` }
+  return { ok: true }
 }

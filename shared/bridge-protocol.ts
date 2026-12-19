@@ -62,8 +62,15 @@ export type BridgeCliWireMessage = {
   type: 'cli'
 } & Record<string, unknown>
 
+/** The bridge's answer to a daemon `ping`, echoing its `seq`. */
+export type BridgePongMessage = {
+  type: 'pong'
+  seq: number
+}
+
 export type BridgeToDaemonMessage =
   | BridgeRegisterMessage
+  | BridgePongMessage
   | BridgeToolCallMessage
   | BridgeToolsRequestMessage
   | BridgeRequestToolsMessage
@@ -117,7 +124,14 @@ export type DaemonPermissionResponseMessage = {
   behavior: 'allow' | 'deny'
 }
 
+/** Link heartbeat: sent to every registered bridge each BRIDGE_PING_INTERVAL_MS. A bridge that knows it answers `pong`. */
+export type DaemonPingMessage = {
+  type: 'ping'
+  seq: number
+}
+
 export type DaemonToBridgeMessage =
+  | DaemonPingMessage
   | DaemonRegisteredMessage
   | DaemonToolResultMessage
   | DaemonToolsResultMessage
@@ -125,6 +139,26 @@ export type DaemonToBridgeMessage =
   | DaemonNotificationMessage
   | DaemonPermissionRequestMessage
   | DaemonPermissionResponseMessage
+
+/**
+ * The bridge link's heartbeat, read by both ends. The daemon pings each registered bridge every interval and drops one that
+ * has left MAX_MISSED_PONGS pings unanswered; a bridge that has been pinged and hears nothing for the silence limit drops its
+ * own socket and reconnects. Neither end acts before the peer has shown it knows the heartbeat (the daemon: once the bridge
+ * has answered a ping; the bridge: once a ping has reached it), so a peer from before the heartbeat is never dropped for it.
+ */
+export const BRIDGE_PING_INTERVAL_MS = 15_000
+export const BRIDGE_MAX_MISSED_PONGS = 3
+export const BRIDGE_SILENCE_LIMIT_MS = BRIDGE_PING_INTERVAL_MS * BRIDGE_MAX_MISSED_PONGS
+
+/** Whether a bridge should drop its socket: the daemon has pinged it before, and nothing has arrived from the daemon for the silence limit. */
+export function daemonSilent(o: { pinged: boolean; lastFrameAt: number; now: number }): boolean {
+  return o.pinged && o.now - o.lastFrameAt >= BRIDGE_SILENCE_LIMIT_MS
+}
+
+/** What the daemon does at a heartbeat tick for one bridge: drop it (it has answered before and now has MAX_MISSED_PONGS pings unanswered) or ping it. */
+export function heartbeatAction(h: { answeredOnce: boolean; unanswered: number }): 'ping' | 'drop' {
+  return h.answeredOnce && h.unanswered >= BRIDGE_MAX_MISSED_PONGS ? 'drop' : 'ping'
+}
 
 export type ParseResult<T> =
   | { ok: true; msg: T }
@@ -188,6 +222,10 @@ export function parseBridgeToDaemonMessage(raw: unknown): ParseResult<BridgeToDa
     }
     case 'request_tools':
       return { ok: true, msg: { type: 'request_tools' } }
+    case 'pong': {
+      if (typeof raw.seq !== 'number') return { ok: false, error: 'pong: seq must be a number' }
+      return { ok: true, msg: { type: 'pong', seq: raw.seq } }
+    }
     case 'permission_request': {
       if (typeof raw.request_id !== 'string' || typeof raw.tool_name !== 'string') {
         return { ok: false, error: 'permission_request: request_id and tool_name must be strings' }
@@ -225,6 +263,10 @@ export function parseDaemonToBridgeMessage(raw: unknown): ParseResult<DaemonToBr
     return { ok: false, error: 'message must be an object with a string type' }
   }
   switch (raw.type) {
+    case 'ping': {
+      if (typeof raw.seq !== 'number') return { ok: false, error: 'ping: seq must be a number' }
+      return { ok: true, msg: { type: 'ping', seq: raw.seq } }
+    }
     case 'registered': {
       if (raw.sessionId !== undefined && typeof raw.sessionId !== 'string') {
         return { ok: false, error: 'registered: sessionId must be a string' }
