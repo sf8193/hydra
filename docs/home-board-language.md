@@ -179,7 +179,8 @@ The two modules that are lists of sessions: `tree` is every live session, each d
 
 | Surface | Reads as | Default layout |
 |---|---|---|
-| Discord `/action_items` | what is on me now | all six, in the order above, rows with builders rolled in |
+| Discord `/action_items` | what waits on you, on me and on others | the three holder groups; `[home.discord]` may add modules |
+| Discord `/sessions` | where every session is at | `tree`, `idle`, `recent`, rows with builders rolled in; a fixed layout, not configurable |
 | Slack Home tab | the classic board, exactly as before | not a layout: `[home.slack]` opts in to the same six, children nested |
 
 ```toml
@@ -201,6 +202,8 @@ What a layout may **not** do is a load error with the reason (`config/load-home.
 **Slack's block cap.** A Home tab holds 100 blocks. When the tree does not fit, the deepest Working or Idle rows are folded into a count (`+N working or idle sessions folded to fit Slack's block limit`), deepest first and, among those, idle first. A row in trouble, waiting on the operator, or holding an item for the operator is never folded. The page is bounded at every level: if only those remain, the dividers go, then Recent (counted: `+N recent not shown to fit Slack's block limit`), then the sessions under the widest row are named on one line (links only, those in trouble first; the rest counted), then the last roots are named the same way.
 
 ## What is never hidden
+
+One command answers one question, so the session tree is `/sessions`, not part of `/action_items`. Moving it hides no need: a layout without `tree` draws every session in trouble as a row under "⚠ In trouble", and a layout without `on_you` still lists what the operator holds, so a session in trouble or whose effective turn is the operator's is an item in `/action_items` and a row in `/sessions`. `gateways/__tests__/home-commands.test.ts` pins it.
 
 1. **An ask of the operator reaches On you.** Every item held by `"you"` is drawn at least once: in the top block or in its session's row. Cut last, and a cut is always counted (`+N more`). The same holds for On me and On others: each item is listed or counted.
 2. **A session's trouble.** Trouble is any status but Working or Idle: Needs you, Blocked, Login needed, a usage limit, plan mode, a resume prompt, another dialog, Disconnected. It is always drawn: on the session's row, or, for a rolled-up child, on its chip or the fold line. The board's own header-less row drops only the quiet three (Working, Idle, Needs you: `OWN_QUIET`), because its On you group carries a need; the rest it draws in the header's place.
