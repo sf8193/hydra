@@ -199,7 +199,8 @@ test.skipIf(!tmuxUp)('a message with quotes, backticks, $vars, a blank line, an 
   const trimmed = (t: string) => t.split('\n').map(l => l.trimEnd()).join('\n')   // the pane drops trailing spaces
   expect(trimmed(pane)).toContain(`<channel source="hydra" chat_id="1" message_id="9">\n${trimmed(content)}\n</channel>`)
   // nothing is left behind: no tmux paste buffer
-  expect(Bun.spawnSync(['tmux', 'list-buffers', '-F', '#{buffer_name}']).stdout.toString()).not.toContain('hydra-deliver-1')
+  const buffers = Bun.spawnSync(['tmux', 'list-buffers', '-F', '#{buffer_name}']).stdout.toString().split('\n')
+  expect(buffers.filter(b => b.startsWith('hydra-'))).toEqual([])
 })
 
 test.skipIf(!tmuxUp)('a message to a session still starting waits for agy\'s first event before it is pasted', async () => {

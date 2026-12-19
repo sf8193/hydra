@@ -70,7 +70,7 @@ async function perform(pane: string, action: Exclude<InteractAction, { kind: 'in
     case 'keys':
       await run(['send-keys', '-t', pane, ...action.keys])
       return
-    case 'paste':
+    case 'paste': {
       // tmux refuses a command line past about 16 KB, so the text reaches the buffer by file (private to this call).
       const buffer = `hydra-${randomUUID()}`   // unique per call: a shared name lets concurrent pastes land in each other's pane
       const dir = await mkdtemp(join(tmpdir(), 'hydra-paste-'))
@@ -85,6 +85,7 @@ async function perform(pane: string, action: Exclude<InteractAction, { kind: 'in
         throw err
       }
       return
+    }
     case 'literal': {
       const trailingKey = action.trailingKey ?? 'Enter'
       if (!action.pinned) {
