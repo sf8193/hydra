@@ -8,16 +8,14 @@ import { removeLaunchFiles } from '../infra/launch-files.js'
 import type { LaunchPolicy } from '../shared/launch-policy.js'
 import { atomicWriteFileSync, baseNameFromBranch } from '../infra/util.js'
 import { tmuxSessionState, tmuxSync } from '../infra/tmux.js'
-import { CAPABILITY_TOOLS, engineOfModel } from '../shared/constants.js'
+import { CAPABILITY_TOOLS, engineOfModel, type SessionType, type Capability, type ToolName, type SessionLabel } from '../shared/constants.js'
 import { SESSION_CATALOG, SESSION_NAMES } from '../shared/session-catalog.js'
-import type { SessionType, Capability, ToolName, SessionLabel } from '../shared/constants.js'
 import { classifyPersisted } from '../engines/boot.js'
 import { keepGuest } from './run-store.js'
 import type { EngineAdapter, ProviderId, SignInVia } from '../engines/engine-adapter.js'
 import type { MessageTally } from './message-tally.js'
 import type { OverviewHolder, ProgressOverview } from '../shared/home-board.js'
 import type { ReplyMarks } from '../infra/home-status.js'
-import type { HostName } from '../shared/host-protocol.js'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -43,7 +41,7 @@ export type SessionInfo = ReplyMarks & {
   createdAt: number
   lastActive: number
   tmuxName: string
-  host?: HostName  // the machine it runs on: the spawn writes it; absent on a record from before it, which hosts.of reads as local
+  host?: import('../shared/host-protocol.js').HostName  // the machine it runs on: the spawn writes it; absent on a record from before it, which hosts.of reads as local
   listening: boolean
   paused?: boolean
   description?: string
