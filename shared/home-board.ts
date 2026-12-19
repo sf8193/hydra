@@ -301,10 +301,10 @@ export function heldOf(rows: OnYouRow[], kind: 'me' | 'others', fits: OnYouFits,
 
 /** The board's own session with an overview: the title names it, so its row opens with the overview and has no header line. */
 export const ownOverview = (s: BoardSession): boolean => !!s.own && !!s.progress?.overview?.stated
-/** The statuses that header-less own row needs no line for: its overview and fields already say them. */
-const OWN_QUIET: readonly HomeStatus[] = ['working', 'idle', 'needs_you']
+/** The statuses a row or chip says nothing of: working and idle are not trouble, and a need is its lines (marked ❗). Any other (a dialog, a login, gone) is said: by a folded session's chip, by the header-less own row's status line. */
+export const QUIET_STATUSES: readonly HomeStatus[] = ['working', 'idle', 'needs_you']
 /** Whether a header-less own row says its status (it is blocked, disconnected, at a login, ...): the one thing the dropped header carried that nothing else shows. */
-export const ownStatusShown = (s: BoardSession): boolean => ownOverview(s) && !OWN_QUIET.includes(s.status.state)
+export const ownStatusShown = (s: BoardSession): boolean => ownOverview(s) && !QUIET_STATUSES.includes(s.status.state)
 
 /** The needs as one run per session, drawn under the session's name once: the board's own lines first (no name, `session` absent, so no named run seems to hold them), then the sessions' runs, the run with the oldest need first, each run's needs oldest first. */
 export function runsOf(needs: BoardNeed[]): { session?: { name: string; url: string }; needs: BoardNeed[] }[] {
