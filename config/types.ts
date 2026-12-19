@@ -5,6 +5,7 @@
 // reach is not: `restricted` says whether it runs in its folder alone, `tools` and `mcp_servers` (with `[mcp_servers.*]`) list what a restricted
 // specialist may use, and `sends_to` names the specialists it may send to.
 import type { EngineName } from '../shared/engines/index.js'
+import type { HolderGroup, HomeLayout } from '../shared/home-layout.js'
 
 /** A platform hydra can connect to. A person's address and most places start with one. */
 export const PLATFORMS = ['discord', 'slack', 'github'] as const
@@ -242,6 +243,8 @@ type SpecialistBase = {
   model?: string
   /** Shown in its sessions' thread names in place of the default session emoji: one emoji character. Absent: the default. */
   emoji?: string
+  /** `home_layout`: the holder groups its sessions' overviews draw on Home, in order, never without `on_you`. Absent: all three. */
+  homeLayout?: HolderGroup[]
   engine?: EngineName
   /** `~` expanded; a relative path is under `workdir`. */
   envFile?: string
@@ -568,6 +571,8 @@ export type HydraConfig = {
   allowUnprovenMacos?: boolean
   /** `[threads] allow_destroy = true`: `hydra kill <name or thread id> --destroy` and main's `kill_session` may delete a thread whose session record is gone (a killed session, or none ever). Absent: they refuse and name the key. */
   allowThreadDestroy?: boolean
+  /** `[home.<surface>]`: the layout a surface draws Home in, by surface (`discord`, `slack`). Absent: each surface draws its default (shared/home-layout.ts). */
+  home?: Record<string, HomeLayout>
   /** `[agy] link_claude = true`: each agy launch links the operator's Claude skills and CLAUDE.md where agy reads them, in `~/.gemini`, and copies their Claude MCP servers into agy's `mcp_config.json`. Absent: it links and copies nothing. */
   agyLinkClaude?: boolean
   guard?: Guard

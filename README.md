@@ -90,6 +90,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | A session bound to a thread ([ACCESS.md](ACCESS.md#binding-a-session-to-a-thread)) | a session started elsewhere should follow a channel thread | — |
 | Specialists ([specialists.md](docs/specialists.md)) | a standing job with a fixed name (an on-call watcher, a digest), or a bot other people may use with limited powers (they reach it through a connector app and a `[[rules]]` entry) | `spawn:` a session |
 | A session's script setting its own progress (`hydra progress`, [reference.md](docs/reference.md#cli)) | a script a session runs (a ledger, a merge helper) changes what the operator should see on /action_items, and waiting for the model to say so leaves the board stale | the session's `reply` or `set_progress` |
+| A Home layout (`[home.discord]`, `[home.slack]` in `hydra.toml`, [home-board-language.md](docs/home-board-language.md#layouts)); a specialist's `home_layout` ([specialists.md](docs/specialists.md)) | you want a different set or order of blocks on `/action_items`, or the Slack Home tab as a tree of every session with children nested (the tab is the classic board until `[home.slack]` is set), or a specialist's overview with fewer holder groups | `/action_items` draws On you, On me, On others, the sessions, idle and recent; the Slack tab is the classic board |
 | Disowning a session (`hydra disown <name>`, [commands.md](docs/commands.md#take-over-a-session-another-session-started)) | you drive a session another session spawned, and it should stop reporting to its spawner and leave that spawner's tree on /action_items | the spawner keeps its hold: every turn the session ends is relayed to it as an unreported report |
 | Restarting the daemon while a review is running ([commands.md](docs/commands.md#a-restart-while-a-review-runs)) | you restart often (`hydra restart`, `restart` in chat) while sessions review each other | `hydra restart` names the runs in progress and stops; add `--force` (`restart +force` in chat) to go on. The run is saved to disk and picked up on boot: its reviewer rejoins, or the thread is told what was lost and how to run it again |
 | Schedules ([schedules.md](docs/schedules.md)) | something should run on a clock | — |
@@ -109,7 +110,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 - [Handoff](docs/handoff.md): move a session to a fresh context in the same thread, keeping its work.
 - [Forking](docs/forking.md): start a session from a copy of another's conversation.
 - [Other engines](docs/agy.md): sessions on Google's Antigravity CLI; [Codex recovery notes](docs/CODEX_COMMAND_PARITY.md).
-- [Home board](docs/home-board-language.md): how sessions report progress on Discord's `/action_items`. Slack's Home tab is a separate, older board (see the page's last section).
+- [Home board](docs/home-board-language.md): how sessions report progress on Discord's `/action_items`, and the layouts a surface may draw it in. Slack's Home tab is the older classic board unless `[home.slack]` opts in (see the page's last section).
 
 **Extend**
 - [Specialists](docs/specialists.md): standing named sessions, including ones others may talk to with limited powers; [laying out a specialist's workdir](docs/specialist-workdir.md).

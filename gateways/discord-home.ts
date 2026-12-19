@@ -14,7 +14,8 @@ import {
   type Guild,
   type MessageMentionOptions,
 } from 'discord.js'
-import type { HomeRequest } from './gateway.js'
+import type { HomeDrawing, HomeRequest } from './gateway.js'
+import { COMMAND_LAYOUT } from '../shared/home-layout.js'
 import { ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
 import { homeStatusName } from '../infra/home-status.js'
 import { cutAtWord } from '../shared/text.js'
@@ -148,6 +149,9 @@ const onYouText = (needs: BoardNeed[], more: number, older: number): string =>
 /** Whether one row has room for the On you with these `needs` listed, `more` counted past them and `older` folded. */
 export const onYouFits: OnYouFits = (needs, more, older) => onYouText(needs, more, older).length <= ROW_MAX
 
+/** How Discord draws the board: rows with their builders rolled into them (no nesting), the default layout of `/action_items`. */
+export const HOME_DRAWING: HomeDrawing = { fits: onYouFits, surface: 'discord', layout: COMMAND_LAYOUT, nests: false }
+
 /** The On you as one group (none when the board's own row draws it): its title says how many, and under it one line per thing waiting, oldest first, then the counts of the rest. */
 function onYouGroup(o: BoardOnYou | null): Group {
   if (!o) return { title: '', rows: [] }
@@ -164,17 +168,23 @@ function heldGroup(emoji: string, what: string, h: BoardHeld | null): Group {
 /** The board as titled groups of rows (its sessions, those idle over a day, then the finished ones), and the line that closes it. */
 function groupsOf(board: HomeBoard): { groups: Group[]; footer: string } {
   const count = board.sessions.length + board.more + board.longIdle.length
-  // The heading is left out when there is nothing under it; once drawn, discordHomePages counts the rows that fit under it.
-  const heading = board.sessions.length || board.more ? board.title.slice(0, EMBED_LIMITS.title) : ''
-  const groups: Group[] = [onYouGroup(board.onYou), heldGroup('🤖', 'on me', board.onMe), heldGroup('🤼', 'on others', board.onOthers), { title: heading, rows: count ? board.sessions.map(rowText) : ['_No sessions running._'], sessions: true }]
-  if (board.longIdle.length) groups.push({ title: `${LONG_IDLE_TITLE} (${board.longIdle.length})`, rows: [longIdleRow(board.longIdle)], each: board.longIdle.length })
-  if (board.recent.length) {
-    groups.push({
-      title: `Recent (${board.recent.length})`,
-      rows: board.recent.map(r => `${link(r.url, r.name)} — ${oneLine(r.description)}${r.duration ? ` · _${r.duration}_` : ''}`),
-    })
+  // The heading is left out when there is nothing under it; once drawn, discordHomePages counts the rows that fit under it. Where the layout has no tree, the sessions are only those in trouble.
+  const heading = board.sessions.length || board.more ? (board.troubleOnly ? '⚠ In trouble' : board.title).slice(0, EMBED_LIMITS.title) : ''
+  const outside = board.outside ? [`_+${board.outside.count} more outside ${esc(board.outside.root)}_`] : []
+  const sessions: Group = { title: heading, rows: board.troubleOnly ? board.sessions.map(rowText) : count ? [...board.sessions.map(rowText), ...outside] : ['_No sessions running._'], sessions: true }
+  const of: Record<string, () => Group[]> = {
+    on_you: () => [onYouGroup(board.onYou)],
+    on_me: () => [heldGroup('🤖', 'on me', board.onMe)],
+    on_others: () => [heldGroup('🤼', 'on others', board.onOthers)],
+    tree: () => [sessions],
+    idle: () => board.longIdle.length ? [{ title: `${LONG_IDLE_TITLE} (${board.longIdle.length})`, rows: [longIdleRow(board.longIdle)], each: board.longIdle.length }] : [],
+    recent: () => board.recent.length ? [{ title: `Recent (${board.recent.length})`, rows: board.recent.map(r => `${link(r.url, r.name)} — ${oneLine(r.description)}${r.duration ? ` · _${r.duration}_` : ''}`) }] : [],
   }
-  return { groups, footer: `Updated <t:${Math.floor(board.at / 1000)}:t>` }
+  // A layout with no tree still draws the sessions in trouble, after the blocks it lists first: nothing a layout says hides one.
+  const modules = board.troubleOnly ? [...board.layout, 'tree'] : board.layout
+  const holders = modules.filter(m => m === 'on_you' || m === 'on_me' || m === 'on_others')
+  const order = board.troubleOnly ? [...holders, 'tree', ...modules.filter(m => m === 'idle' || m === 'recent')] : modules
+  return { groups: order.flatMap(m => of[m]!()), footer: `Updated <t:${Math.floor(board.at / 1000)}:t>` }
 }
 
 const ROW_GAP = '\n\n'

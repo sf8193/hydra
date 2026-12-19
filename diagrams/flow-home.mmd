@@ -1,7 +1,7 @@
 %% The Home board on demand: the operator types /action_items and sees the board, alone. The gateway offers the command and
 %% shows the answer; app/home-command.ts decides who gets it; app/dashboard.ts builds the board (shared/home-board.ts) and the
-%% gateway draws it. Only gateways/discord.ts implements onHomeRequest; Slack keeps its own Home tab live instead (publishHomeTab,
-%% built by app/home-classic.ts and drawn by gateways/slack-home-classic.ts).
+%% gateway draws it. Only gateways/discord.ts implements onHomeRequest; Slack keeps its own Home tab live instead (publishHomeTab):
+%% the classic board (app/home-classic.ts, gateways/slack-home-classic.ts), or, when hydra.toml sets [home.slack], this board in that layout.
 
 sequenceDiagram
     participant op as the operator
@@ -29,10 +29,11 @@ sequenceDiagram
             Note over dash: every session
         end
         Note over dash: a status read for the first 40 rows (needs you first),<br/>the rest counted
+        Note over dash: the layout: [home.discord] in hydra.toml, else the gateway's default (homeDrawing),<br/>names which modules are drawn and in what order
         Note over dash: buildBoard: needs you and dialogs, then working, then idle,<br/>each by last activity, and idle over a day named on one line
         Note over dash: every row is drawn from itemsOf(session): its stated items,<br/>or its needs_you lines and work written as items, children fold into it
         dash-->>cmd: HomeBoard (plain text)
         cmd->>home: answer
-        Note over home: discordHomePages: the text escaped, embeds within<br/>Discord's limits, rows whole, what does not fit counted by group
+        Note over home: discordHomePages: the modules in the layout's order, the text escaped, embeds within<br/>Discord's limits, rows whole, what does not fit counted by group
         home->>op: editReply + follow-ups, ephemeral, no mentions
     end

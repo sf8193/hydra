@@ -42,6 +42,8 @@ import type {
 } from './gateway.js'
 import type { ClassicBoard } from '../shared/home-board-classic.js'
 import { slackClassicHomeBlocks } from './slack-home-classic.js'
+import { slackHomeBlocks, SLACK_HOME_DRAWING } from './slack-home.js'
+import type { HomeBoard } from '../shared/home-board.js'
 
 const RECENT_SENT_CAP = 200
 
@@ -864,13 +866,16 @@ export class SlackGateway implements ChatGateway {
     } catch {}
   }
 
-  async publishHomeTab(userId: string, board: ClassicBoard): Promise<void> {
+  /** Drawn only when `[home.slack]` sets a layout: without it the tab is the classic board. */
+  homeDrawing = SLACK_HOME_DRAWING
+
+  async publishHomeTab(userId: string, board: ClassicBoard | HomeBoard): Promise<void> {
     if (!this.visualApi) throw new Error('not connected')
     await this.visualApi.views.publish({
       user_id: userId,
       view: {
         type: 'home',
-        blocks: slackClassicHomeBlocks(board),
+        blocks: 'layout' in board ? slackHomeBlocks(board) : slackClassicHomeBlocks(board),
       },
     })
   }

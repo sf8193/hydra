@@ -80,13 +80,16 @@ type Pin = { none: Record<string, string>; held: Record<string, string> }
 const MAIN: Pin = REGEN ? { none: {}, held: {} } : JSON.parse(readFileSync(FIXTURE, 'utf8'))
 const fresh: Pin = { none: {}, held: {} }
 afterAll(() => { if (REGEN) writeFileSync(FIXTURE, '{\n"none": {\n' + Object.entries(fresh.none).map(([k, v]) => `"${k}": "${v}"`).join(',\n') + '\n},\n"held": {\n' + Object.entries(fresh.held).map(([k, v]) => `"${k}": "${v}"`).join(',\n') + '\n}\n}\n') })
+/** The fields a board has gained since the boards were pinned (the layout, what a layout with no tree draws, a row's last activity): the pin is of what the board says, not of how it is laid out. */
+const LAYOUT_KEYS = new Set(['layout', 'troubleOnly', 'activeAt'])
+const pinned = (v: unknown) => JSON.stringify(v, (k, x) => LAYOUT_KEYS.has(k) ? undefined : x)
 const hashOf = (v: string) => createHash('sha1').update(v).digest('hex')
 
 test('with no item naming a builder, the boards are the pinned ones, byte for byte', async () => {
   for (let seed = 1; seed <= 1500; seed++) {
     const g = generate(seed, false)
     const { rows } = await dashboardTest!.rowsOf(g.sessions, 99, probe(g), NOW)
-    const h = hashOf(JSON.stringify([board(rows), board(rows, { own: g.owner.sessionId })]))
+    const h = hashOf(pinned([board(rows), board(rows, { own: g.owner.sessionId })]))
     fresh.none[seed] = h
     if (!REGEN) expect(h, `seed ${seed}`).toBe(MAIN.none[seed]!)
     for (const s of g.sessions) registry.delete(s.sessionId)
@@ -96,7 +99,7 @@ test('with no item naming a builder, the boards are the pinned ones, byte for by
 })
 
 // A status's `since` is the clock of the run (hydra first read it just now), so it is left out with the headline.
-const withoutHeadline = (v: unknown) => JSON.stringify(v, (k, x) => k === 'headline' || k === 'since' ? undefined : x)
+const withoutHeadline = (v: unknown) => JSON.stringify(v, (k, x) => k === 'headline' || k === 'since' || LAYOUT_KEYS.has(k) ? undefined : x)
 
 test('with every item sending its holder, builders named, the board is the pinned one but for its headline, and each item is as sent', async () => {
   for (let seed = 10_001; seed <= 11_500; seed++) {

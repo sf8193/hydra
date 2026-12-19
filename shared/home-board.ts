@@ -4,6 +4,7 @@
  */
 
 import { cutAtWord } from './text.js'
+import type { HolderGroup, HomeModule } from './home-layout.js'
 
 /**
  * What a session's status button says: connected or not, working, stuck on a dialog (one per blocking kind), waiting on the operator
@@ -32,6 +33,12 @@ export type HomeBoard = {
   recent: BoardRecent[]
   /** Everything on the board waiting on the operator, oldest first; null when the board's own row draws it all (onYouOf). */
   onYou: BoardOnYou | null
+  /** The modules the board draws, in order (the surface's layout, shared/home-layout.ts): a gateway draws these and no others. */
+  layout: readonly HomeModule[]
+  /** `sessions` are only the sessions in trouble, because the layout has no tree: titled so, never counted as the whole list. */
+  troubleOnly: boolean
+  /** The tree is rooted at one session (`tree_root`): how many live sessions are outside it and not drawn (those in trouble or holding a need are drawn anyway). */
+  outside?: { root: string; count: number }
   /** Everything on the board held by me, and by others: gathered like On you; null when the board's own row draws it all. */
   onMe: BoardHeld | null
   onOthers: BoardHeld | null
@@ -186,11 +193,11 @@ const ownStates = (rows: OnYouRow[], scope?: { own?: string }): boolean => !!sco
  * The On you at the top of the board: what `rows` put on the operator (needsOf), one entry per item key (the oldest kept, from any
  * session) or per `needs_you` line (its session and text; equal lines from two sessions are two entries), oldest first. `scope` is set on
  * a board of one session's tree, `own` being that session: its lines do not name it, and when it sends an overview its own row draws
- * every item, so there is no block (null). Elsewhere a need older than OLD_NEED_MS is counted in `older`, not listed. The first
+ * every item, so there is no block (null). Elsewhere a need older than OLD_NEED_MS is counted in `older`, not listed, when `foldOld`: each stays in its row. With no rows (a layout without a tree) there is no row to stay in, so `foldOld` is false and it is listed. The first
  * ON_YOU_LINES that `fits` the gateway's room are listed, the rest counted in `more`; `shown` and `listed` tell a row which of its
  * own lines and items are there, so it does not repeat them. The gateway draws exactly the lines returned, and cuts none.
  */
-export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: { own?: string }): { onYou: BoardOnYou | null; shown: Set<string>; listed: Set<string> } {
+export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: { own?: string }, foldOld = true): { onYou: BoardOnYou | null; shown: Set<string>; listed: Set<string> } {
   if (ownStates(rows, scope) && !needsOf(rows.find(r => r.sessionId === scope!.own)!).some(n => !n.key)) return { onYou: null, shown: new Set(), listed: new Set() }
   const all = new Map<string, BoardNeed>()
   const wait = (since: number) => { const w = waitMark(since, now); return w ? { wait: w } : {} }
@@ -208,7 +215,7 @@ export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: 
     else add(keyOf(r, n), entry(r, n))
   }
   const sorted = [...all.values()].sort((a, b) => a.since - b.since)
-  const older = scope ? [] : sorted.filter(n => isLongWait(n.since, now))
+  const older = scope || !foldOld ? [] : sorted.filter(n => isLongWait(n.since, now))
   const fresh = sorted.filter(n => !older.includes(n))
   const drawn = fresh.slice(0, ON_YOU_LINES)
   while (drawn.length && !fits(drawn, fresh.length - drawn.length, older.length)) drawn.pop()
@@ -300,6 +307,10 @@ export type BoardSession = {
   progress?: BoardProgress
   /** Shown when there is no progress. */
   links: BoardLink[]
+  /** Its last activity, epoch ms: what orders the rows a gateway folds into a count. */
+  activeAt: number
+  /** The sessions it spawned that are live, nested under it and each drawn once, when the board nests (a layout with a tree, on a gateway that nests). */
+  children?: BoardSession[]
 }
 
 /** The longest short name an item may carry. */
@@ -400,7 +411,7 @@ const NO_CONTEXT: OverviewContext = { kids: [], shown: new Set(), ci: new Map() 
 export const linkKey = (url: string): string => { try { return new URL(url).href } catch { return url } }
 
 /** The overview as a board row shows it, `now` being the board's time: in full on a session's own board, compact elsewhere. */
-export function boardOverview(o: { lead?: string; items: OverviewItem[] }, stated: boolean, compact: boolean, now: number, listed: (item: OverviewItem) => boolean = () => false, ctx: OverviewContext = NO_CONTEXT): BoardOverview {
+export function boardOverview(o: { lead?: string; items: OverviewItem[] }, stated: boolean, compact: boolean, now: number, listed: (item: OverviewItem) => boolean = () => false, ctx: OverviewContext = NO_CONTEXT, order?: readonly HolderGroup[]): BoardOverview {
   const asking = ctx.kids.filter(k => k.lines.length || k.asks).length + (ctx.statusNeed ? 1 : 0)
   // The headline counts items, and the row's own status need: never a builder's chip (an item that names it already carries its turn).
   const { headline, groups: plain } = overviewGroups(o, ctx.statusNeed ? 1 : 0)
@@ -436,7 +447,10 @@ export function boardOverview(o: { lead?: string; items: OverviewItem[] }, state
   // A you group whose items the top block lists all is left out of a row: the headline counts them, and the group would say them twice. A derived overview has no group saying "nothing on you".
   const youGroup = own.items.length || (!compact && !you!.items.length && !asking && stated) ? [own] : []
   const visible = compact ? [...youGroup, ...others.map(g => ({ ...g, items: g.items.filter(i => i.builder) })).filter(g => g.items.length)] : [...youGroup, ...others]
-  const groups = visible.map(g => ({ ...g, items: g.items.map(drawn) }))
+  // A specialist's `home_layout` picks the holder groups its overview draws, and their order (the loader keeps On you in it).
+  const kindOf: Record<HolderGroup, OverviewGroup['kind']> = { on_you: 'you', on_me: 'me', on_others: 'others' }
+  const ordered = order ? order.flatMap(h => visible.filter(g => g.kind === kindOf[h])) : visible
+  const groups = ordered.map(g => ({ ...g, items: g.items.map(drawn) }))
   // A folded session no drawn item names is in the line of the other builders: one that no item names at all, or a named one whose need is drawn nowhere else.
   const named = new Set(o.items.flatMap(i => i.builder ? [i.builder.toLowerCase()] : []))
   // A builder whose turn an item took, and the top On you lists that item, is said there, with its status: its chip is not repeated in the line of the others.
