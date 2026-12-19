@@ -82,6 +82,15 @@ export const RULES: Rule[] = [
     why: "read a pane through hosts.of(...).screen(), not another capture-pane exec site",
   },
   {
+    name: 'raw pane write outside the host',
+    pattern: /\b(?:send-keys|load-buffer|paste-buffer|set-buffer)\b/g,
+    // Keys and pasted text reach a pane with hosts.of(...).interact(), so a host other than this one does the same write.
+    // infra/tmux.ts only names send-keys as a call that still acts during the hold.
+    allowed: ['infra/host/local-host.ts', 'infra/tmux.ts'],
+    tests: false, ts: true,
+    why: 'write to a pane through hosts.of(...).interact(), not another tmux exec site',
+  },
+  {
     name: 'tmux has-session outside infra/tmux.ts',
     pattern: /\bhas-session\b/g,
     // The daemon asks whether a session exists only through infra/tmux.ts (tmuxSessionState and its readers),

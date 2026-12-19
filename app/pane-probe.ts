@@ -73,8 +73,7 @@ export type PaneProbeIO = {
   // Text of the latest assistant turn in a Claude session's transcript; null until there is one.
   lastAssistantText: (info: SessionInfo) => string | null
   // Paste text into the pane's input box and submit it.
-  // opts.buffer names the tmux paste buffer (default 'hydra-resend'); concurrent callers use distinct names.
-  pastePrompt: (tmuxName: string, text: string, opts?: { buffer?: string }) => Promise<boolean>
+  pastePrompt: (tmuxName: string, text: string) => Promise<boolean>
   now: () => number
   safeSend: (channelId: string, text: string) => Promise<string[]>
   react: (channelId: string, messageId: string, emoji: string) => Promise<void>
@@ -115,7 +114,7 @@ const defaultIO: PaneProbeIO = {
 
   async sendKeys(tmuxName, ...keys) {
     try {
-      await execFileAsync('tmux', ['send-keys', '-t', tmuxName, ...keys], { timeout: 3000 })
+      await hosts.of({ tmuxName }).interact({ tmuxName }, { kind: 'keys', keys })
       return true
     } catch { return false }
   },
@@ -136,12 +135,11 @@ const defaultIO: PaneProbeIO = {
     return typeof textBlock?.text === 'string' ? textBlock.text : ''
   },
 
-  async pastePrompt(tmuxName, text, opts) {
-    const buffer = opts?.buffer ?? 'hydra-resend'
+  async pastePrompt(tmuxName, text) {
     try {
-      await execFileAsync('tmux', ['set-buffer', '-b', buffer, text], { timeout: 3000 })
-      await execFileAsync('tmux', ['paste-buffer', '-p', '-d', '-b', buffer, '-t', tmuxName], { timeout: 3000 })
-      await execFileAsync('tmux', ['send-keys', '-t', tmuxName, 'Enter'], { timeout: 3000 })
+      const host = hosts.of({ tmuxName })
+      await host.interact({ tmuxName }, { kind: 'paste', text })
+      await host.interact({ tmuxName }, { kind: 'keys', keys: ['Enter'] })
       return true
     } catch { return false }
   },
@@ -195,7 +193,7 @@ export async function pasteTypedInput(info: SessionInfo, text: string): Promise<
   const tail = await io.capturePaneTail(info.tmuxName, PANE_TAIL_LINES)
   if (tail === null) return false
   if (info.adapter.detectBlockingState(info, tail) || OPEN_DIALOG_RE.test(tail)) return false
-  return io.pastePrompt(info.tmuxName, text, { buffer: 'hydra-typed' })
+  return io.pastePrompt(info.tmuxName, text)
 }
 
 // ---------------------------------------------------------------------------
