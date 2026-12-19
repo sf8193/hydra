@@ -23,6 +23,9 @@ const TMUX_ACTS = new Set(['kill-session', 'pipe-pane', 'send-keys', 'new-window
 // The hold: the server timed out, so one hung server costs one timeout, not one per session per tick.
 // `heldUntil` stays set past its end until tmux next answers, so that answer can be logged.
 let heldUntil = 0
+// The hang: when tmux began not answering (until it answers), and when it last answered after one, which a session with no bridge
+// is not blamed for the time before.
+const hang: { since: number | undefined; answeredAt: number } = { since: undefined, answeredAt: 0 }
 
 // The test seam: what runs tmux, the clock the hold reads, and the default read timeout. With no argument, the real ones again.
 let tmuxExec: typeof execFileSync = execFileSync
@@ -33,8 +36,21 @@ export function _setTmuxForTesting(seam: { exec?: typeof execFileSync; now?: () 
   tmuxNow = seam.now ?? Date.now
   tmuxTimeoutMs = seam.timeoutMs ?? TMUX_TIMEOUT_MS
   heldUntil = 0
+  hang.since = undefined
+  hang.answeredAt = 0
   freezeFound = undefined
 }
+
+/**
+ * When tmux began not answering, or undefined while it answers. Only an answer ends it, so  once the hold is over and nothing has
+ * asked since, ask here (one call per hold at most): an answer ends the hang, a timeout renews it. A hang is claimed only for a tmux seen not answering.
+ */
+export function tmuxHungSince(): number | undefined {
+  if (hang.since !== undefined) tmuxServerState()   // the hold refuses the ask until it ends
+  return hang.since
+}
+/** When tmux last answered after a hang, or 0 if it never hung in this run. */
+export const tmuxAnsweredAfterHangAt = (): number => hang.answeredAt
 
 /**
  * The daemon's one way to run tmux synchronously: killed with SIGKILL at `timeout` (TMUX_TIMEOUT_MS unless
@@ -56,6 +72,7 @@ export function tmuxSync(args: string[], opts: { timeout?: number; ignoreHold?: 
     if (exitedWithStatus(err)) answered()   // an exit status is still an answer: the server is there
     if (!tmuxTimedOut(err) || timeout > tmuxTimeoutMs) throw err
     if (tmuxNow() >= heldUntil) process.stderr.write(`daemon: tmux ${args[0]} timed out at ${timeout}ms; tmux reads not asked for ${TMUX_HOLD_MS / 1000}s (a session with no bridge reads as unreachable)\n`)
+    hang.since ??= tmuxNow()
     heldUntil = tmuxNow() + TMUX_HOLD_MS
     throw err
   }
@@ -64,6 +81,8 @@ export function tmuxSync(args: string[], opts: { timeout?: number; ignoreHold?: 
 function answered(): void {
   if (!heldUntil) return
   heldUntil = 0
+  hang.since = undefined
+  hang.answeredAt = tmuxNow()
   process.stderr.write('daemon: tmux is answering again\n')
 }
 
