@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import type { HostView, InteractAction, PaneTarget, ScreenOpts, SessionLiveness, StartSpec, StopOutcome } from '../../shared/host-protocol.js'
-import { tmuxAsync, tmuxCreateSession, tmuxLiveness, tmuxTimedOut } from '../tmux.js'
+import { exactSession, tmuxAsync, tmuxCreateSession, tmuxLiveness, tmuxTimedOut } from '../tmux.js'
 import { vitalsSnapshot, type VitalsSnapshot } from '../vitals-snapshot.js'
 
 /** A pane's text may be large (a long `-J` tail on a loaded machine): it keeps the 5 s the pane probe always gave it. */
@@ -42,8 +42,7 @@ export class LocalHost {
    * The create itself is tmuxCreateSession's own bounded sync call (its created-since check needs that order), as at every launch before it.
    */
   async start(spec: StartSpec): Promise<SessionLiveness> {
-    const state = tmuxCreateSession(spec.tmuxName, [spec.command])
-    return state === 'not responding' ? 'unreachable' : state
+    return tmuxCreateSession(spec.tmuxName, [spec.command])
   }
 
   /**
@@ -52,7 +51,7 @@ export class LocalHost {
    */
   async stop(tmuxName: string): Promise<StopOutcome> {
     try {
-      await tmuxAsync(['kill-session', '-t', `=${tmuxName}`], KILL_TIMEOUT_MS)
+      await tmuxAsync(['kill-session', '-t', exactSession(tmuxName)], KILL_TIMEOUT_MS)
       return 'stopped'
     } catch (err) {
       if (stalled(err)) return 'unreachable'

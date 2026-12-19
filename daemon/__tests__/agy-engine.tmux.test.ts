@@ -43,7 +43,7 @@ test.skipIf(!run)('agy session: first turn with the reply rules, a pasted messag
   copyFileSync(key!, AGY_API_KEY_FILE)
   pane = () => engine.peek(info, 60)
   try {
-    await engine.launch({ sessionId: info.sessionId, tmuxName: info.tmuxName, cwd, originalCwd: cwd, model: 'gemini-4-neon-low', prompt: 'Call the reply tool with chat_id "1" and text "boot", then stop.' })
+    await engine.launch({ host: 'local', sessionId: info.sessionId, tmuxName: info.tmuxName, cwd, originalCwd: cwd, model: 'gemini-4-neon-low', prompt: 'Call the reply tool with chat_id "1" and text "boot", then stop.' })
     await must(() => replies().includes('boot'), 120_000)
     expect(registers.map(r => [r.sessionId, r.connectionRole])).toEqual([[info.sessionId, 'control']])
     expect(engine.isConnected(info)).toBe(true)
@@ -104,12 +104,12 @@ test.skipIf(!run)('a resumed agy session continues the dead session\'s conversat
   const base = { cwd, originalCwd: cwd, model: 'gemini-4-neon-low' }
   pane = async () => `${await engine.peek(first, 40)}\n=====\n${await engine.peek(second, 40)}`
   try {
-    await engine.launch({ ...base, sessionId: first.sessionId, tmuxName: first.tmuxName, prompt: 'The secret word is MANGO. Call the reply tool with chat_id "1" and text "noted", then stop.' })
+    await engine.launch({ host: 'local', ...base, sessionId: first.sessionId, tmuxName: first.tmuxName, prompt: 'The secret word is MANGO. Call the reply tool with chat_id "1" and text "noted", then stop.' })
     await must(() => replies().includes('noted'), 120_000)
     await must(() => engine.turn(first, 0).live === 'idle', 60_000)
     await engine.stop(first)
 
-    await engine.launch({ ...base, sessionId: second.sessionId, tmuxName: second.tmuxName, continuation: { kind: 'resume-session', fromSessionId: first.sessionId },
+    await engine.launch({ host: 'local', ...base, sessionId: second.sessionId, tmuxName: second.tmuxName, continuation: { kind: 'resume-session', fromSessionId: first.sessionId },
       prompt: 'What was the secret word? Call the reply tool with chat_id "1" and just that word as the text.' })
     await must(() => replies().some(t => t.toUpperCase().includes('MANGO')), 120_000)
   } finally {

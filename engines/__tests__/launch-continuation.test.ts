@@ -32,7 +32,7 @@ describe('launchContinuationFrom', () => {
 })
 
 describe('engine adapters fail closed on foreign LaunchContinuation kinds', () => {
-  const base: LaunchInput = {
+  const base: LaunchInput = { host: 'local',
     sessionId: 'lc-s', tmuxName: 'lc-t', cwd: '/tmp', originalCwd: '/tmp', model: 'claude-opus-4-1', prompt: 'hi',
   }
 

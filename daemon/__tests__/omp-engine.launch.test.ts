@@ -16,7 +16,7 @@ async function launchCommand(prompt: string, extra: object = {}): Promise<string
   process.env.PATH = `${dir}:${saved.PATH}`
   delete process.env.TMUX
   try {
-    await new OmpEngine({} as any).launch({ sessionId: 's1', tmuxName: 'omp-t', cwd: '/tmp', originalCwd: '/tmp', model: 'claude-sonnet-5-5[1m]', prompt, ...extra })
+    await new OmpEngine({} as any).launch({ host: 'local', sessionId: 's1', tmuxName: 'omp-t', cwd: '/tmp', originalCwd: '/tmp', model: 'claude-sonnet-5-5[1m]', prompt, ...extra })
     return existsSync(join(dir, 'args')) ? readFileSync(join(dir, 'args'), 'utf8') : ''
   } finally {
     process.env.PATH = saved.PATH

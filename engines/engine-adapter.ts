@@ -205,8 +205,8 @@ export function launchContinuationFrom(
 export type LaunchInput = {
   readonly sessionId: string
   readonly tmuxName: string
-  /** The machine it starts on, the same value the session's record carries. Absent: local. */
-  readonly host?: HostName
+  /** The machine it starts on: the value the session's record carries. */
+  readonly host: HostName
   readonly cwd: string
   readonly originalCwd: string
   /** Absent: the engine picks its own default (Codex asks its app-server). Claude and omp are always given one. */
