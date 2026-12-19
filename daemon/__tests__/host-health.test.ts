@@ -36,6 +36,92 @@ const calm = { pressure: pressure({ load15: 40, idlePct: 44 }) }
 // The alert's delivery settles on later turns of the event loop.
 const settle = () => new Promise(r => setTimeout(r, 0))
 
+describe('tmux hang', () => {
+  test('no alert at 119 s, one at 121 s, none repeated, one recovery line when it answers', async () => {
+    const alerts: string[] = []
+    let since: number | undefined = 0
+    const host = createHostHealth({ alert: async t => { alerts.push(t); return true }, log: () => {}, resumedWithin: () => false, tmuxProbeHang: () => since, awakeMs: (s0, n) => n - s0 })
+    const idle = { pressure: pressure({ load15: 1, idlePct: 90 }) }
+    host.tick(idle, 119_000)
+    await settle()
+    expect(alerts).toEqual([])
+    host.tick(idle, 121_000); host.tick(idle, 10 * MIN)
+    await settle()
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0]).toContain('tmux is not answering')
+    since = undefined
+    host.tick(idle, 11 * MIN); host.tick(idle, 12 * MIN)
+    await settle()
+    expect(alerts).toHaveLength(2)
+    expect(alerts[1]).toContain('answering again')
+  })
+
+  test('a new hang that replaces the told one before the next tick is not a recovery', async () => {
+    const alerts: string[] = []
+    let since: number | undefined = 0
+    const host = createHostHealth({ alert: async t => { alerts.push(t); return true }, log: () => {}, resumedWithin: () => false, tmuxProbeHang: () => since, awakeMs: (s0, n) => n - s0 })
+    const idle = { pressure: pressure({ load15: 1, idlePct: 90 }) }
+    host.tick(idle, 121_000)
+    since = 10 * MIN   // answered and hung again between two ticks
+    host.tick(idle, 10 * MIN + 1_000)
+    await settle()
+    expect(alerts).toHaveLength(1)
+  })
+
+  test('a hang alert that was not delivered is sent again while the hang holds', async () => {
+    const alerts: string[] = []
+    const host = createHostHealth({ alert: async t => { alerts.push(t); return alerts.length > 1 }, log: () => {}, resumedWithin: () => false, tmuxProbeHang: () => 0, awakeMs: (s0, n) => n - s0 })
+    const idle = { pressure: pressure({ load15: 1, idlePct: 90 }) }
+    host.tick(idle, 121_000)
+    await settle()
+    host.tick(idle, 60 * MIN)
+    await settle()
+    expect(alerts.filter(t => t.includes('tmux is not answering'))).toHaveLength(2)
+  })
+
+  test('right after a wake the hang read is stale and says nothing', async () => {
+    const alerts: string[] = []
+    let settling = true
+    const host = createHostHealth({ alert: async t => { alerts.push(t); return true }, log: () => {}, resumedWithin: () => settling, tmuxProbeHang: () => 0 })
+    const idle = { pressure: pressure({ load15: 1, idlePct: 90 }) }
+    host.tick(idle, 60 * MIN)
+    await settle()
+    expect(alerts).toEqual([])
+    settling = false
+    host.tick(idle, 61 * MIN)
+    await settle()
+    expect(alerts).toHaveLength(1)
+  })
+
+  test('a hang across a sleep counts only the time the machine was awake', async () => {
+    const alerts: string[] = []
+    const host = createHostHealth({ alert: async t => { alerts.push(t); return true }, log: () => {}, resumedWithin: () => false, tmuxProbeHang: () => 0, awakeMs: () => 100_000 })
+    host.tick({ pressure: pressure({ load15: 1, idlePct: 90 }) }, 60 * MIN)
+    await settle()
+    expect(alerts).toEqual([])
+  })
+
+  test('a late failure to send the first hang\'s alert does not take away the recovery line of the next hang', async () => {
+    const alerts: string[] = []
+    let failFirst: (ok: boolean) => void = () => {}
+    const first = new Promise<boolean>(r => { failFirst = r })
+    let since: number | undefined = 0
+    const host = createHostHealth({ alert: t => { alerts.push(t); return alerts.length === 1 ? first : Promise.resolve(true) }, log: () => {}, resumedWithin: () => false, tmuxProbeHang: () => since, awakeMs: (s0, n) => n - s0 })
+    const idle = { pressure: pressure({ load15: 1, idlePct: 90 }) }
+    host.tick(idle, 121_000)               // hang 1 is told; its send is still pending
+    since = undefined
+    host.tick(idle, 10 * MIN)              // it ends
+    since = 20 * MIN
+    host.tick(idle, 23 * MIN)              // hang 2 is told
+    failFirst(false)                       // hang 1's send fails after all
+    await settle()
+    since = undefined
+    host.tick(idle, 30 * MIN)
+    await settle()
+    expect(alerts.at(-1)).toContain('answering again')
+  })
+})
+
 describe('overload', () => {
   test('high load with high idle does not alert: macOS load counts waiting threads', () => {
     const h = harness()
