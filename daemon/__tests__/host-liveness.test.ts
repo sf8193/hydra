@@ -69,3 +69,25 @@ test('the artifact backfill: a session whose tmux does not answer is still scann
   } finally { (gateway as any).fetchMessages = orig; registry.delete(info.sessionId) }
   expect(fetched).toContain(info.threadId)
 })
+
+// kill-session fails with an exit status (not a timeout) while has-session hangs: the session may still run.
+function killFailsHasSessionHangs() {
+  _setTmuxForTesting({ exec: ((_f: string, args: string[]) => {
+    if (args[0] === 'kill-session') throw Object.assign(new Error('kill failed'), { status: 1 })
+    throw Object.assign(new Error('spawnSync tmux ETIMEDOUT'), { code: 'ETIMEDOUT' })
+  }) as any })
+  process.stderr.write = (() => true) as any
+}
+
+test('the claude stop path: a kill that failed on a tmux that does not answer is uncertain, not stopped', async () => {
+  killFailsHasSessionHangs()
+  const info = { sessionId: 'sess-hl-2', topic: 't', threadId: 'thread-hl-2', createdAt: Date.now(), lastActive: Date.now(), tmuxName: 'hydra-hl-2', listening: false, engine: 'claude', adapter: engines.claude } as SessionInfo
+  expect(await engines.claude.stop(info)).toMatchObject({ status: 'uncertain' })
+})
+
+test('the codex reconnect gate: a dead socket on a tmux that does not answer is still reachable', async () => {
+  killFailsHasSessionHangs()
+  const info = { sessionId: 'sess-hl-3', topic: 't', threadId: 'thread-hl-3', createdAt: Date.now(), lastActive: Date.now(), tmuxName: 'hydra-hl-3', listening: false, engine: 'codex', adapter: engines.codex } as SessionInfo
+  registry.set(info.sessionId, info)
+  try { expect(await (engines.codex as any).reachable(info)).toBe(true) } finally { registry.delete(info.sessionId) }
+})
