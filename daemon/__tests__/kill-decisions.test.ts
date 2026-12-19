@@ -16,7 +16,8 @@ import { registry, threadRegistry, type SessionInfo } from '../../sessions/regis
 import { sessionTokenHash } from '../../sessions/cli-caller.js'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { DECISIONS_LOG, closedLine, openDecisions, readLog } from '../../infra/decision-log.js'
-import { emit } from '../../infra/event-bus.js'
+import { onThreadDeleted } from '../../app/destroy.js'
+import { emit, on } from '../../infra/event-bus.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
 
 const NOW = Date.parse('2026-12-13T00:30:00Z')
@@ -298,3 +299,23 @@ test('a thread destroyed by id after its session ended with no kill has its open
   expect(posts.filter(p => p.startsWith('th-kid:'))).toEqual([])
 })
 
+
+// A thread deleted in the chat app after its session ended is destroyed as `destroy` does it: the router lets go of what hangs on it.
+test('a thread deleted in the chat app with no session left in it has its open ask withdrawn; one with a live session is killed, not double-handled', async () => {
+  const kid = seed('kid', 'th-kid', { parentId: undefined })
+  writeLog([ask('a000000001', 'th-kid'), ask('a000000002', 'th-other')])
+  registry.delete(kid.sessionId); registry.deleteThread('th-kid')
+  onThreadDeleted('th-kid')
+  await flush()
+  expect(closedLine(readLog(STATE_DIR), 'a000000001')).toMatchObject({ how: 'withdrawn', by: 'hydra', evidence: { text: 'its thread was destroyed' } })
+  expect(closedLine(readLog(STATE_DIR), 'a000000002')).toBeUndefined()
+  expect(posts.filter(p => p.startsWith('th-kid:'))).toEqual([])
+  const events: string[] = []
+  const off = on('thread:destroyed', ({ threadId }) => { events.push(threadId) }, 'test')
+  const live = seed('live', 'th-live', { parentId: undefined })
+  onThreadDeleted('th-live')
+  await flush()
+  off()
+  expect(events).toEqual([])   // the kill path ends it; no destroyed event is raised for a thread that had a session
+  expect(registry.get(live.sessionId)).toBeUndefined()
+})
