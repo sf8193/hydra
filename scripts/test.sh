@@ -27,9 +27,16 @@ export DISCORD_BOT_TOKEN=test-token DEFAULT_SESSION_CHANNEL=000000000000000000
 # whole, and a fallback token set would have each Claude launch read the real login's status.
 unset CLAUDE_CODE_OAUTH_TOKEN HYDRA_FALLBACK_OAUTH_TOKEN
 
-# A private tmux server, so no test can reach a live session.
+# A private socket alone isn't enough: a personal tmux.conf can load plugins
+# and use an inherited TMUX_SOCKET to change the user's running server.
 dir=$(mktemp -d "${TMPDIR:-/tmp}/hydra-tmux-XXXXXX") || exit 1
-unset TMUX
+unset TMUX TMUX_PANE TMUX_SOCKET TMUX_PROGRAM TMUX_CONF TMUX_CONF_LOCAL TMUX_PLUGIN_MANAGER_PATH
+if tmux_bin=$(command -v tmux); then
+  ln -s "$tmux_bin" "$dir/tmux.real" || exit 1
+  printf '%s\n' '#!/bin/sh' 'exec "$0.real" -f /dev/null "$@"' > "$dir/tmux" || exit 1
+  chmod +x "$dir/tmux" || exit 1
+  export PATH="$dir:$PATH"
+fi
 # HYDRA_NO_LAUNCHD: no test, nor any CLI a test spawns, may register with the real launchd (cli/jobs.ts launchdIO).
 # --parallel: run test files across worker processes (implies --isolate: each file in a fresh global scope, so no
 # file's mocks or module state leak into the next). Cap default workers at 6 to avoid macOS exec-scan contention on

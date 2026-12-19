@@ -167,7 +167,10 @@ describe('killPrivateTmux', () => {
     process.env.TMUX_TMPDIR = join(dir, 'tmux')
     delete process.env.TMUX
     try {
-      expect(run('tmux', '-S', socket, 'new-session', '-d', '-s', 'kpt').exitCode).toBe(0)
+      expect(run('tmux', '-S', socket, 'new-session', '-d', '-s', 'kpt', 'sleep 60').exitCode).toBe(0)
+      const files = run('tmux', '-S', socket, 'display-message', '-p', '#{config_files}')
+      expect(files.exitCode).toBe(0)
+      expect(files.stdout.toString().trim()).toMatch(/^(\/dev\/null)?$/)
       killPrivateTmux(dir)
       expect(run('tmux', '-S', socket, 'has-session', '-t', 'kpt').exitCode).not.toBe(0)
     } finally {
@@ -184,6 +187,7 @@ describe('tmux isolation', () => {
     // The live-session killer: bun children ignore process.env edits, so check what a child sees.
     const seen = childTmuxEnv()
     expect(seen.TMUX).toBe('')
+    expect(seen.TMUX_SOCKET).toBe('')
     expect(tmuxIsolationRefusal(seen)).toBeUndefined()
   })
 
@@ -193,6 +197,11 @@ describe('tmux isolation', () => {
 
   test('running inside a live tmux session is refused', () => {
     expect(tmuxIsolationRefusal({ TMUX: '/private/tmp/tmux-501/default,1,1', TMUX_TMPDIR: join(tmp, 'x') }, tmp))
+      .toContain('live tmux server')
+  })
+
+  test('a private server with a plugin pointing at the live socket is refused', () => {
+    expect(tmuxIsolationRefusal({ TMUX: '', TMUX_TMPDIR: join(tmp, 'x'), TMUX_SOCKET: '/tmp/tmux-501/default' }, tmp))
       .toContain('live tmux server')
   })
 
