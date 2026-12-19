@@ -500,4 +500,4 @@ export function startDashboardTimers(): void {
   setInterval(() => timed('dashboard-status', () => void doUpdate(true)), STATUS_CHECK_MS)
 }
 
-export const __test = process.env.NODE_ENV === 'test' ? { publish, coalesced, buttonTarget, buildBoard, rowsOf, liveSessions, homeBoards, withBuilderTurns } : undefined
+export const __test = process.env.NODE_ENV === 'test' ? { publish, tabBoard, coalesced, buttonTarget, buildBoard, rowsOf, liveSessions, homeBoards, withBuilderTurns } : undefined
