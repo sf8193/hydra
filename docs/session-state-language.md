@@ -149,17 +149,17 @@ flowchart TD
 
 ### 7. A claim expires
 
-**Problem.** What a session stated stays on the board until it states something else. A session that finished, crashed or was forgotten leaves its last words standing as if they were today's.
+**Problem.** What a session stated stays on the board until it states something else. A session that finished, crashed or was forgotten leaves its last words standing as if they were today's. And a session cannot tell what a report replaces: does a report that leaves something out clear it, or keep it?
 
-**Forces.** A session may be quiet for good reason (a long build). Expiring too fast erases a true claim; never expiring shows a false one. Only the session knows how long its claim should last.
+**Forces.** A session may be quiet for good reason (a long build). Expiring too fast erases a true claim; never expiring shows a false one. A turn is one fact that is true or not; items are many, and a report usually touches some. The tool's text is what an agent reads, so the rule has to be where the agent is taught, not only in this doc.
 
-**Therefore.** Everything a session states lives until its next report, or until a fact hydra holds says it cannot still be true: the session ended, it went idle past a quiet time, or the holder the claim names has answered. The session may set a shorter quiet time. Reading "until the next report only" is refused, because a silent session's claim would then last forever. When a claim lapses, the board drops it from the live parts and keeps the session's row with the age of its last word. *(Pending the operator's word.)*
+**Therefore.** Two verbs, one rule each. **The turn is PUT**: each report replaces `holder`, `next` and `needs_you` whole. **The items are PATCH**: an item a report leaves out keeps its last statement; an item is changed by sending it and removed by saying so. Then hydra's facts expire both: a claim lapses when the session ended, when it went idle past a quiet time (a session may set a shorter one), or when the holder the claim names has answered. "Until the next report only" is refused, because a silent session's claim would then last forever. A lapsed claim leaves the live parts of the board and the session's row keeps the age of its last word. The reply tool's schema text says the two verbs in its own words, so a correct report is the easy one.
 
-**Links.** ↓ 2. ↑ 13.
+**Links.** ↓ 2. ↑ 13, 22.
 
-**Shows as.** *Schema:* an optional quiet time on a report (shorter than hydra's default); absent, hydra's default applies. *Code:* one reader that treats a lapsed claim as absent. *Drawn:* the age of the last word. *Toml:* none. *Glossary:* Progress.
+**Shows as.** *Schema:* `holder`, `next`, `needs_you` replace; `overview.items` merge by `key`, with a way to remove one; an optional quiet time, shorter than hydra's default. *Code:* `parseProgress` (`app/progress.ts:96`) decides each, and one reader treats a lapsed claim as absent. *Drawn:* the age of the last word. *Toml:* none. *Glossary:* Progress, Item.
 
-**Built.** To build. Today `progress: null` keeps the claim and its time (`app/progress.ts:97`) and nothing draws that time (`overview.at` is not drawn), so a claim never lapses. The expiry rule above is pending the operator's word.
+**Built.** To build, as build (d). Today `progress: null` keeps everything and its time (`app/progress.ts:97`); an `overview` object replaces all the items, so an item left out is dropped (the PATCH half is not built); and nothing draws a claim's time (`overview.at` is not drawn), so a claim never lapses. The operator approved the rule above ("as long as the system is crystal clear and ergonomic and inclines correct usage"): the schema text is part of build (d), not an afterthought.
 
 ### 8. Children report by turn
 
