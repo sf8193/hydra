@@ -9,7 +9,7 @@ import { expireDue } from '../../app/decisions.js'
 import * as targets from '../../app/targets.js'
 import { DECISIONS_LOG } from '../../infra/decision-log.js'
 import { STATE_DIR, gateway } from '../../infra/config.js'
-import { threadRegistry } from '../../sessions/registry.js'
+import { registry, threadRegistry } from '../../sessions/registry.js'
 import { emit } from '../../infra/event-bus.js'
 import { NOW, asked } from './decision-fixtures.js'
 
@@ -115,4 +115,15 @@ test('a destroyed thread drops its held notices', async () => {
     emit('thread:destroyed', { threadId: 't-gone' })
     expect(JSON.parse(readFileSync(join(STATE_DIR, DECISION_NOTICES), 'utf8'))).toEqual({ 't-kept': ['still waiting'] })
   } finally { off(); rmSync(join(STATE_DIR, DECISION_NOTICES), { force: true }) }
+})
+
+test('a thread still mapped to a dead session record refuses before anything is queued, and the notice is held', async () => {
+  const dir = tmp()
+  registry.set('s-dead', { sessionId: 's-dead', tmuxName: 'gone', topic: 't', threadId: 't-mapped', createdAt: 1, lastActive: 1, listening: false, engine: 'claude', sessionType: 'thread_owner', deadAt: 2, adapter: { isAlive: () => false, isConnected: () => false } } as any)
+  registry.setThread('t-mapped', 's-dead')
+  try {
+    const r = await tellThread('t-mapped', 'for the next one', dir)
+    expect(r).toMatchObject({ ok: false, exit: 3, reason: expect.stringContaining('gone is gone') })
+    expect(JSON.parse(readFileSync(join(dir, DECISION_NOTICES), 'utf8'))).toEqual({ 't-mapped': ['for the next one'] })
+  } finally { registry.delete('s-dead'); registry.deleteThread('t-mapped') }
 })
