@@ -22,6 +22,7 @@ close $l;
 # a tmux with buffers: load-buffer fills a named buffer, paste-buffer appends it to the pane's log. Slow, so concurrent pastes overlap.
 if ($ARGV[0] eq 'load-buffer') { select(undef, undef, undef, 0.15); system('cp', $ARGV[3], '${dir}/buf-' . $ARGV[2]); }
 if ($ARGV[0] eq 'paste-buffer') { select(undef, undef, undef, 0.15); system("cat '${dir}/buf-$ARGV[4]' >> '${dir}/pane-$ARGV[6]'"); }
+select(undef, undef, undef, 0.3) if grep { $_ eq 'SLOW' } @ARGV;
 print "%1 100 0\\n" if $ARGV[0] eq 'display-message';
 exec 'sleep', '5' if grep { $_ eq 'hang' } @ARGV;
 `)
@@ -68,6 +69,14 @@ test('two typed messages to one pane never interleave, and an interrupt does not
   await Promise.all([first, second])
   // The pinned text and its Enter go to the pane id the pin found, never the window name; unpinned sends go to the name.
   expect(calls().filter(c => c[0] === 'send-keys').map(c => c.slice(2))).toEqual([['p', 'Escape'], ['%1', '-l', 'A'], ['%1', 'Enter'], ['p', '-l', 'B'], ['p', 'Tab']])
+})
+
+test('an interrupt does not land between a typed message and its Enter', async () => {
+  const sending = host.interact({ tmuxName: 'p' }, { kind: 'literal', text: 'SLOW' })
+  await Bun.sleep(100)
+  await host.interact({ tmuxName: 'p' }, { kind: 'interrupt' })
+  await sending
+  expect(calls().filter(c => c[0] === 'send-keys').map(c => c.slice(2))).toEqual([['p', '-l', 'SLOW'], ['p', 'Enter'], ['p', 'Escape']])
 })
 
 test('a tmux that does not answer is a failed send in 3 s, not a hang', async () => {

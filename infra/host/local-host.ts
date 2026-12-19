@@ -20,6 +20,8 @@ const run = (args: string[]): Promise<string> => tmuxAsync(args, INTERACT_TIMEOU
 export class LocalHost {
   /** Per pane, the tail of its queued actions: one action's keys never land between another's. */
   private readonly queues = new Map<string, Promise<void>>()
+  /** Per pane, an unpinned typed message in the middle of its text-then-key pair: an `interrupt` waits for it, so Escape never lands between the two. */
+  private readonly pairs = new Map<string, Promise<void>>()
 
   view(): HostView {
     return { liveness: tmuxName => tmuxLiveness(tmuxName) }
@@ -45,9 +47,17 @@ export class LocalHost {
    */
   interact(target: PaneTarget, action: InteractAction): Promise<void> {
     const pane = paneName(target)
-    if (action.kind === 'interrupt') return run(['send-keys', '-t', pane, 'Escape']).then(() => {})
+    if (action.kind === 'interrupt') return (this.pairs.get(pane) ?? Promise.resolve()).then(() => run(['send-keys', '-t', pane, 'Escape'])).then(() => {})
     const previous = this.queues.get(pane) ?? Promise.resolve()
-    const done = previous.then(() => perform(pane, action))
+    const done = previous.then(() => {
+      const performed = perform(pane, action)
+      if (action.kind === 'literal' && !action.pinned) {
+        const settled = performed.then(() => {}, () => {})
+        this.pairs.set(pane, settled)
+        void settled.then(() => { if (this.pairs.get(pane) === settled) this.pairs.delete(pane) })
+      }
+      return performed
+    })
     const tail = done.catch(() => {})
     this.queues.set(pane, tail)
     void tail.then(() => { if (this.queues.get(pane) === tail) this.queues.delete(pane) })
