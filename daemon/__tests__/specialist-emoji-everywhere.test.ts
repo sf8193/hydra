@@ -136,6 +136,7 @@ describe('emojiOfName', () => {
 
 describe('status.ts', () => {
   test('the session row in `list`', async () => {
+    ;(gateway as any).postHome = undefined   // the text list; a gateway that posts the Home board answers `sessions` with it
     await eachKind(async (s, k) => {
       await handleListIntercept({ id: 'm1', channelId: 'chan' } as any)
       // not connected, so the row carries the ⚠️ badge

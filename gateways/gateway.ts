@@ -12,7 +12,7 @@ import type { PermissionGap } from '../shared/permission-gaps.js'
 import type { ClassicBoard } from '../shared/home-board-classic.js'
 
 /** How a platform draws the Home board (ChatGateway.homeDrawing). */
-export type HomeDrawing = { fits: OnYouFits; surface: string; /** The layout it draws when `[home.<surface>]` sets none; absent when the surface draws a board only when one is set (the Slack gateway's Home tab). */ layout?: HomeLayout; nests: boolean }
+export type HomeDrawing = { fits: OnYouFits; surface: string; /** The layout it draws when `[home.<surface>]` sets none; absent when the surface draws a board only when one is set (the Slack gateway's Home tab). */ layout?: HomeLayout; nests: boolean; /** The platform draws every item a group holds, however many (as many messages as it takes), not the first few and a count. */ uncut?: true }
 
 export type AttachmentInfo = {
   id: string
@@ -167,6 +167,8 @@ export type HomeRequest = {
   all: boolean
   /** The most sessions the answer can show: past them, sessions are counted and their status is not read. */
   rows: number
+  /** The fixed layout of the command typed (`/sessions`); absent, the gateway's default layout, which hydra.toml may set. */
+  layout?: HomeLayout
   /** Shows them the board, as much of it as the platform's message limits hold. */
   answer(board: HomeBoard): Promise<void>
   refuse(text: string): Promise<void>
@@ -329,6 +331,8 @@ export interface ChatGateway {
    * where `operators()` can reach it and hands every use of it to `handler`, whoever typed it; the handler decides.
    */
   onHomeRequest?(operators: () => string[], handler: (req: HomeRequest) => Promise<void>): void
+  /** Optional: post a Home board into a conversation as messages (replying to `replyTo`), for the typed `sessions` command: the same board the slash command shows, left in the channel. */
+  postHome?(channelId: string, board: HomeBoard, replyTo?: string): Promise<void>
   openDMChannel?(userId: string): Promise<string | null>
 
   // Thread structure

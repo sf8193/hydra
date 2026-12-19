@@ -423,7 +423,7 @@ flowchart TD
 | The session's own turn | 4, 5, 7 |
 | The effective turn (and An item follows its builder's turn) | 9, 8 |
 | How a session states it | 22, 4, 6 |
-| How the default `/action_items` writes every session | 9, 14, 6 |
+| How the default board writes every session | 9, 14, 6 |
 | Grouping and order | 4, 14 |
 | Roll-up | 8, 18, 16 |
 | Layouts | 20, 21 |

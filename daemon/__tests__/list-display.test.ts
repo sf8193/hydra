@@ -25,7 +25,10 @@ let editImpl: (channelId: string, messageId: string, text: string) => Promise<st
 
 const trackedSessions = new Set<string>()
 
+let origPostHome: unknown
 beforeEach(() => {
+  origPostHome = (gateway as any).postHome
+  ;(gateway as any).postHome = undefined   // these specs are of the text list, which a gateway with no Home board keeps
   origStderrWrite = process.stderr.write
   process.stderr.write = (() => true) as any
   origRegistryPersist = registry.persist
@@ -65,6 +68,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  ;(gateway as any).postHome = origPostHome
   status.setTrackedListMsgs([])
   status.resetPersist()
   for (const sid of trackedSessions) registry.delete(sid)
@@ -252,5 +256,21 @@ describe('/list grouping', () => {
     const cycle = names([session('haze', 'reef'), session('reef', 'haze')])
     for (const n of ['foo', 'haze', 'reef']) expect(chain).toContain(`\`${n}\``)
     for (const n of ['haze', 'reef']) expect(cycle).toContain(`\`${n}\``)
+  })
+})
+
+describe('the typed `sessions` command and the /sessions slash command are one answer', () => {
+  // Guards: two lists of the running sessions on one platform, drawn in two places.
+  test('where the gateway posts the Home board, `sessions` posts the board in the sessions layout (the tree, no holder groups), replying to the message, and tracks no text list', async () => {
+    const posted: { channelId: string; board: any; replyTo?: string }[] = []
+    ;(gateway as any).react = async () => {}
+    ;(gateway as any).postHome = async (channelId: string, board: any, replyTo?: string) => { posted.push({ channelId, board, replyTo }) }
+    try {
+      await handleListIntercept({ channelId: 'c9', id: 'in9' } as any)
+    } finally { (gateway as any).postHome = undefined }
+    expect(posted).toHaveLength(1)
+    expect(posted[0]).toMatchObject({ channelId: 'c9', replyTo: 'in9' })
+    expect(posted[0]!.board.layout).toEqual(['tree', 'idle', 'recent'])
+    expect(status.trackedListMsgs().some((m: any) => m.channelId === 'c9')).toBe(false)
   })
 })

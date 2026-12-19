@@ -58,7 +58,7 @@ By default only you may speak there: a teammate's tag is dropped without any pro
 - **Decide:** answer the PM's numbered questions in its thread.
 - **Merge:** hydra doesn't stop a session from merging. If only you should merge, say so in the PM's brief and have the PM put it in each implementer's brief.
 - **Configure:** hydra.toml (who may speak where, schedules) is yours to edit ([ACCESS.md](../ACCESS.md)).
-- **Look in:** `list sessions`, the Slack Home tab (`/action_items` on Discord), or `peek <name>` when you want to see a session's screen ([commands.md](commands.md)).
+- **Look in:** `list sessions` (`/sessions` on Discord), the Slack Home tab (`/action_items` on Discord), or `peek <name>` when you want to see a session's screen ([commands.md](commands.md)).
 
 You never relay messages between sessions, start implementers by hand, or poll PRs.
 

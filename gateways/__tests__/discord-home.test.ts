@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { APIEmbed } from 'discord.js'
-import { discordHomePages, EMBED_LIMITS, HOME_COMMAND, MAX_PAGES, onYouFits, registerHomeCommand } from '../discord-home.js'
+import { discordHomePages, EMBED_LIMITS, HOME_COMMAND, SESSIONS_COMMAND, MAX_PAGES, onYouFits, registerHomeCommand } from '../discord-home.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { DiscordGateway } from '../discord.js'
 import { UNIVERSAL_TOOLS } from '../../shared/tool-definitions.js'
@@ -368,6 +368,9 @@ describe('registerHomeCommand: /action_items in the guilds an operator is in, cr
     integrationTypes: [0], contexts: [0, 1, 2],
     edit: async () => { calls.push('edit') }, delete: async () => { calls.push(`delete ${over.name ?? 'action_items'}`) }, ...over,
   })
+  // `/sessions` as Discord holds it, beside `/action_items`.
+  const sessions = (): Cmd => ours({ name: 'sessions', description: SESSIONS_COMMAND.description })
+  const both = (): Cmd[] => [ours(), sessions()]
   const guild = (name: string, opts: { member?: boolean; commands?: Cmd[]; fails?: boolean; createFails?: boolean }) => ({
     id: name, name,
     members: { fetch: async (id: string) => { if (opts.member === false || id !== 'op') throw new Error('Unknown Member'); return { id } } },
@@ -380,18 +383,18 @@ describe('registerHomeCommand: /action_items in the guilds an operator is in, cr
 
   test('missing: created; the same as ours (whatever Discord adds): left alone; changed: edited', async () => {
     calls.length = 0
-    expect(await registerHomeCommand(client(guild('a', {}), guild('b', { commands: [ours()] }), guild('c', { commands: [ours({ description: 'old' })] })), ['op'])).toEqual(['a', 'b', 'c'])
-    expect(calls).toEqual(['create a', 'edit'])
+    expect(await registerHomeCommand(client(guild('a', {}), guild('b', { commands: both() }), guild('c', { commands: [ours({ description: 'old' }), sessions()] })), ['op'])).toEqual(['a', 'b', 'c'])
+    expect(calls).toEqual(['create a', 'create a', 'edit'])   // both commands: /action_items and /sessions
   })
 
   // Guards: the command's old name, /home, staying registered beside /action_items after the rename.
   test('the retired /home is removed where it is registered, and not touched where it is not', async () => {
     calls.length = 0
-    await registerHomeCommand(client(guild('a', { commands: [ours({ name: 'home' }), ours()] }), guild('b', { commands: [ours()] })), ['op'])
+    await registerHomeCommand(client(guild('a', { commands: [ours({ name: 'home' }), ...both()] }), guild('b', { commands: both() })), ['op'])
     expect(calls).toEqual(['delete home'])
     calls.length = 0
     await registerHomeCommand(client(guild('c', { commands: [ours({ name: 'home' })] })), ['op'])
-    expect(calls).toEqual(['create c', 'delete home'])
+    expect(calls).toEqual(['create c', 'create c', 'delete home'])
   })
 
   // Guards: the retired command removed when it must stay: another command of ours, a failed create or edit (the operator keeps /home), a guild we do not offer the new one in.
@@ -400,7 +403,7 @@ describe('registerHomeCommand: /action_items in the guilds an operator is in, cr
     const home = () => ours({ name: 'home' })
     calls.length = 0
     await registerHomeCommand(client(
-      guild('a', { commands: [ours(), ours({ name: 'other' })] }),
+      guild('a', { commands: [...both(), ours({ name: 'other' })] }),
       guild('b', { commands: [home()], createFails: true }),
       guild('c', { commands: [ours({ description: 'old', edit: failEdit }), home()] }),
       guild('d', { commands: [home()], member: false }),
@@ -411,7 +414,7 @@ describe('registerHomeCommand: /action_items in the guilds an operator is in, cr
   test("a guild Discord refuses is logged and the next still registers; a guild without an operator is skipped; no operator, no guild", async () => {
     calls.length = 0
     expect(await registerHomeCommand(client(guild('a', { fails: true }), guild('b', { member: false }), guild('c', {})), ['op'])).toEqual(['c'])
-    expect(calls).toEqual(['create c'])
+    expect(calls).toEqual(['create c', 'create c'])
     expect(await registerHomeCommand(client(guild('d', {})), [])).toEqual([])
   })
 })

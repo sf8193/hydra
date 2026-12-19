@@ -87,12 +87,6 @@
       "desc": "Inbound routing, command interception, COMMAND_PREFIXES"
     },
     {
-      "id": "app_dashboard",
-      "label": "app/dashboard.ts",
-      "tier": 4,
-      "desc": "Slack Home tab dashboard"
-    },
-    {
       "id": "app_advance-nudge",
       "label": "app/advance-nudge.ts",
       "tier": 4,
@@ -151,6 +145,12 @@
       "label": "app/commands/status.ts",
       "tier": 4,
       "desc": "sessions list, status display"
+    },
+    {
+      "id": "app_dashboard",
+      "label": "app/dashboard.ts",
+      "tier": 4,
+      "desc": "Slack Home tab dashboard"
     },
     {
       "id": "app_commands_review",
@@ -1509,6 +1509,10 @@
     [
       "app_commands_status",
       "app_protocol-runner"
+    ],
+    [
+      "app_commands_status",
+      "app_dashboard"
     ],
     [
       "app_commands_thread",

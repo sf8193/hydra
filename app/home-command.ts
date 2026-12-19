@@ -12,7 +12,7 @@ export const HOME_REFUSAL = "Not authorized: only hydra.toml's operator can open
 
 export async function answerHomeRequest(req: HomeRequest): Promise<void> {
   if (!operatorIds().includes(req.userId)) return req.refuse(HOME_REFUSAL)
-  await req.answer(await homeBoardFor(req.channelId, req.all, req.rows))
+  await req.answer(await homeBoardFor(req.channelId, req.all, req.rows, req.layout))
 }
 
 export function bindHomeCommand(): void {
