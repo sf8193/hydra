@@ -14,7 +14,8 @@ import { checkBind } from '../connectors/slack/bind-check.js'
 import { NotConfirmed } from '../connectors/slack/post-once.js'
 import { UNVERIFIED_SESSION } from '../sessions/lineage.js'
 import { fallbackDescription, formatDuration, safeSend } from '../infra/util.js'
-import { tmuxServerState, tmuxSessionState } from '../infra/tmux.js'
+import { tmuxServerState } from '../infra/tmux.js'
+import { hosts } from '../infra/host/pool.js'
 import { parseIdempotencyTtl, parseIdleTtl, modelRefusal } from '../shared/constants.js'
 import { renderedNameProblem } from '../shared/session-name.js'
 import { occupancy } from '../sessions/session-reachability.js'
@@ -209,7 +210,7 @@ function handleStatus(req: CLIRequestFor<'status'>): CLIResponse {
     context: formatContextPercent(info.adapter, info),
     running_for: formatDuration(Date.now() - info.createdAt),
     bridge: transport.has(info.sessionId) ? 'connected' : 'disconnected',
-    tmux: tmuxSessionState(info.tmuxName),
+    tmux: hosts.of(info).view().liveness(info.tmuxName),
     ...cpuField(info.sessionId),
     origin: info.originType,
     // Only `hydra attach` asks: surface() may recreate tmux and relaunch the Codex TUI.

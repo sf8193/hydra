@@ -49,20 +49,15 @@ export const RULES: Rule[] = [
     why: 'deleting work goes through workAtRisk in worktree-manager',
   },
   {
-    name: 'raw tmux liveness (tmuxHasSession, tmuxSessionState, tmuxLiveness)',
-    pattern: /\btmux(?:HasSession|SessionState|Liveness)\b/g,
-    skipLine: l => /^import\b/.test(l) || /\bfunction tmux(?:HasSession|SessionState|Liveness)\b/.test(l),
-    // Existing owners. New code asks occupancy() (session-reachability.ts, rules in occupancy.ts): for Codex, tmux is only an anchor.
-    // bridge-server, cli-handler and sessions ask tmux itself: a death check, `hydra status`'s tmux line, and
-    // restoring records at load, before occupancy can be asked.
-    allowed: [
-      'daemon.ts', 'infra/tmux.ts', 'app/bridge-dispatch.ts', 'app/commands/thread.ts',
-      'engines/claude-engine.ts', 'engines/codex-engine-adapter.ts', 'app/recovery.ts',
-      'app/lifecycle/kill.ts', 'app/lifecycle/revive.ts', 'sessions/occupancy.ts', 'app/bridge-server.ts', 'app/cli-handler.ts',
-      'sessions/registry.ts',
-    ],
+    name: 'raw tmux liveness (tmuxSessionState, tmuxLiveness)',
+    pattern: /\btmux(?:SessionState|Liveness)\b/g,
+    skipLine: l => /^import\b/.test(l) || /\bfunction tmux(?:SessionState|Liveness)\b/.test(l),
+    // New code asks occupancy() (session-reachability.ts, rules in occupancy.ts), or hosts.of(info).view().liveness(): the host
+    // call is the sanctioned reader, so the pattern does not match it.
+    // sessions/registry.ts restores records at load, before a host can be asked.
+    allowed: ['infra/tmux.ts', 'infra/host/local-host.ts', 'sessions/registry.ts'],
     tests: false, ts: true,
-    why: 'liveness is occupancy() (sessions/occupancy.ts; the adapter decides)',
+    why: 'liveness is occupancy() (sessions/occupancy.ts; the adapter decides) or hosts.of(info).view().liveness()',
   },
   {
     name: 'tmux has-session outside infra/tmux.ts',
@@ -71,7 +66,7 @@ export const RULES: Rule[] = [
     // so a slow tmux reads the same everywhere. The CLI files and the recovery script are their own processes.
     allowed: ['infra/tmux.ts', 'cli/helpers.ts', 'scripts/check-codex-recovery.ts'],
     tests: false, ts: true,
-    why: 'ask tmuxSessionState / tmuxHasSession (infra/tmux.ts) or occupancy, not has-session',
+    why: 'ask hosts.of(info).view().liveness() or occupancy(), not has-session',
   },
   {
     name: 'raw tmux kill-session|window|pane exec',

@@ -11,7 +11,8 @@ import { join } from 'path'
 import { codexSpawnEnv } from '../shared/spawn-env.js'
 import type { SessionInfo, SessionRegistry } from '../sessions/registry.js'
 import type { BlockingState } from './engine-adapter.js'
-import type { SessionLiveness } from '../shared/host-protocol.js'
+import { notKnownDead, type SessionLiveness } from '../shared/host-protocol.js'
+import { hosts } from '../infra/host/pool.js'
 import type {
   EngineAdapter, LaunchInput, LaunchResult,
   DeliveryMode, DeliveryResult, Notification,
@@ -22,7 +23,7 @@ import { codexSocketPath, type CodexEngine } from './codex-engine.js'
 import { codexHomeDir as codexHomeDirFn, startCodexAppServer, stopCodexAppServer } from './codex-process.js'
 import { codexRoot } from '../shared/constants.js'
 import { parseContextPercent, safeSend } from '../infra/util.js'
-import { tmuxCreateSession, tmuxHasSession, tmuxSync, tmuxTimedOut, tmuxWindowActivity } from '../infra/tmux.js'
+import { tmuxCreateSession, tmuxSync, tmuxTimedOut, tmuxWindowActivity } from '../infra/tmux.js'
 import { sendTmuxKeys, type TmuxKeyAction } from './codex-key-queue.js'
 import { SOCK_PATH, SPAWN_LOGS_DIR } from '../infra/config.js'
 import { codexTurnOutcome, defaultTurnSources, isCodexWorking } from './codex-observation.js'
@@ -309,7 +310,7 @@ export class CodexEngineAdapter implements EngineAdapter {
       // A remote Codex TUI can take its tmux session down when the attached turn
       // finishes even though the daemon-owned app-server and socket remain live.
       // Recreate a durable container around that live engine.
-      if (!tmuxHasSession(info.tmuxName)) {
+      if (!notKnownDead(hosts.of(info).view().liveness(info.tmuxName))) {
         if (!this.engine.isConnected(info.sessionId)) return null
         tmuxCreateSession(info.tmuxName, ['-n', 'hydra-anchor', 'while :; do sleep 3600; done'], { encoding: 'utf8', timeout: 2000 })
         process.stderr.write(`daemon: codex adapter recreated tmux container for ${info.tmuxName}\n`)
@@ -393,7 +394,7 @@ export class CodexEngineAdapter implements EngineAdapter {
     let socketLive = false
     try { socketLive = await this.engine.isSocketLive(sockPath) } catch {}
     if (this.abandoned(info)) return false
-    return socketLive || tmuxHasSession(info.tmuxName)
+    return socketLive || notKnownDead(hosts.of(info).view().liveness(info.tmuxName))
   }
 
   /** One attempt to resume the record's own thread. 'connected': done. 'failed': the resume threw (the connection is dropped; try a new thread). 'lost': replaced meanwhile, or dropped right after connecting: stop. */

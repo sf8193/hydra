@@ -72,11 +72,11 @@ describe('check-owners: deleting work only in worktree-manager', () => {
 describe('check-owners: raw tmux liveness and exec only in owners', () => {
   test('a new raw tmux liveness gate is caught (with or without a space); owners, imports and the definition pass', () => {
     expect(hits('connectors/github/pr-watch.ts', "if (tmuxSessionState(n) === 'dead') continue")).toHaveLength(1)
-    expect(hits('connectors/github/pr-watch.ts', 'if (owner && tmuxHasSession(owner.tmuxName)) continue')).toHaveLength(1)
-    expect(hits('connectors/github/pr-watch.ts', 'if (tmuxHasSession (n)) continue')).toHaveLength(1)
-    expect(hits('connectors/github/pr-watch.ts', "import { tmuxHasSession as t } from './tmux.js'")).toEqual([])
-    expect(hits('infra/tmux.ts', 'return tmuxHasSession(info.tmuxName)')).toEqual([])
-    expect(hits('daemon/x.ts', 'export function tmuxHasSession(name: string): boolean {')).toEqual([])
+    expect(hits('connectors/github/pr-watch.ts', 'if (owner && tmuxLiveness(owner.tmuxName)) continue')).toHaveLength(1)
+    expect(hits('connectors/github/pr-watch.ts', 'if (tmuxLiveness (n)) continue')).toHaveLength(1)
+    expect(hits('connectors/github/pr-watch.ts', "import { tmuxLiveness as t } from './tmux.js'")).toEqual([])
+    expect(hits('infra/tmux.ts', 'return tmuxLiveness(info.tmuxName)')).toEqual([])
+    expect(hits('daemon/x.ts', 'export function tmuxLiveness(name: string): string {')).toEqual([])
   })
 
   test('has-session is asked only in infra/tmux.ts: any form, anywhere else, is caught', () => {
@@ -109,8 +109,8 @@ describe('check-owners: raw tmux liveness and exec only in owners', () => {
 
   test('tests are exempt from the liveness/exec rules (both test-file shapes)', () => {
     expect(hits('daemon/__tests__/a.test.ts', "execFileSync('tmux', ['has-session', '-t', n])")).toEqual([])
-    expect(hits('daemon/__tests__/fake-tmux.ts', 'tmuxHasSession(n)')).toEqual([])
-    expect(hits('cli/x.test.ts', 'tmuxHasSession(n)')).toEqual([])
+    expect(hits('daemon/__tests__/fake-tmux.ts', 'tmuxLiveness(n)')).toEqual([])
+    expect(hits('cli/x.test.ts', 'tmuxLiveness(n)')).toEqual([])
   })
 })
 

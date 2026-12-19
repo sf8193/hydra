@@ -17,7 +17,7 @@ import { envelopeFor, sendToThread, sendsToRefusal } from './sends-to.js'
 import { countsOf, noteReply, noteSent } from '../sessions/message-tally.js'
 import { READ_ONLY_DISALLOWED_TOOLS, claudeLaunchCwd, doSpawnSession, handOff, handoffNoteFate, reportHandoffFailure, killSession, predecessorOf, runPreHandoffHook, sessionDir, type PreHandoffVerdict } from './session-lifecycle.js'
 import { fallbackDescription, formatDuration, chunk, checkSendable, parseDuration, safeSend, withOutbound } from '../infra/util.js'
-import { tmuxHasSession } from '../infra/tmux.js'
+import { hosts } from '../infra/host/pool.js'
 import { occupancy, resolveSendTarget, resolveSessionId } from '../sessions/session-reachability.js'
 import { occupied, senderRefusal } from '../sessions/occupancy.js'
 import { endedSessions, endedWithinDays } from '../sessions/ended-sessions.js'
@@ -907,7 +907,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
 
         assertMayPeek(callerSessionId, found)
 
-        if (!tmuxHasSession(name)) throw new Error(`session "${name}" tmux not running`)
+        if (hosts.of(found).view().liveness(name) === 'dead') throw new Error(`session "${name}" tmux not running`)
 
         const adapter = found.adapter
         const output = adapter.peek(found, lines)

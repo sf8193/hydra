@@ -9,7 +9,8 @@ import { join } from 'path'
 import type { SessionInfo, SessionMetadata } from '../sessions/registry.js'
 import { CLAUDE_LOGIN, detectBlockingState as detectBlockingStateFn } from './claude-blocking.js'
 import type { BlockingState, LoginFallback } from './engine-adapter.js'
-import type { SessionLiveness } from '../shared/host-protocol.js'
+import { notKnownDead, type SessionLiveness } from '../shared/host-protocol.js'
+import { hosts } from '../infra/host/pool.js'
 import type {
   EngineAdapter, ForkPlan, LaunchInput, LaunchResult,
   DeliveryResult, Notification,
@@ -19,7 +20,7 @@ import type {
 import { withoutIntents } from './engine-adapter.js'
 import type { BridgeTransport } from '../sessions/bridge-transport.js'
 import { parseContextFooter, safeSend, type ContextFooter } from '../infra/util.js'
-import { tmuxCreateSession, tmuxHasSession, tmuxLiveness, tmuxSessionState, tmuxSync, tmuxTimedOut, tmuxWindowActivity } from '../infra/tmux.js'
+import { tmuxCreateSession, tmuxSync, tmuxTimedOut, tmuxWindowActivity } from '../infra/tmux.js'
 import { claudeConfigDir, contextWindowOf, isKnownModel } from '../shared/constants.js'
 import { claudeSignIn, describeSignIn, fallbackToken, noteLoginLapsed, signInEnv, signInSteps as signInStepsFor } from '../infra/claude-signin.js'
 import { projectDirName, projectsRoot, readTail, transcriptContext, transcriptPathFor, transcriptsModifiedSince } from '../infra/usage.js'
@@ -600,13 +601,13 @@ export class ClaudeEngine implements EngineAdapter {
       return { status: 'stopped' }
     } catch (err) {
       if (tmuxTimedOut(err)) return { status: 'uncertain', reason: 'tmux not responding' }
-      if (!tmuxHasSession(info.tmuxName)) return { status: 'stopped' }
+      if (!notKnownDead(this.liveness(info))) return { status: 'stopped' }
       return { status: 'uncertain', reason: `tmux session ${info.tmuxName} is still running` }
     }
   }
 
   liveness(info: ClaudeSubject): SessionLiveness {
-    return tmuxLiveness(info.tmuxName)
+    return hosts.of(info).view().liveness(info.tmuxName)
   }
 
   peek(info: ClaudeSubject, lines: number = 50): string {
@@ -651,7 +652,7 @@ export class ClaudeEngine implements EngineAdapter {
     } catch { return null }
   }
 
-  surface(info: ClaudeSubject): string | null { return tmuxHasSession(info.tmuxName) ? info.tmuxName : null }
+  surface(info: ClaudeSubject): string | null { return notKnownDead(this.liveness(info)) ? info.tmuxName : null }
 
   async sendKeys(info: ClaudeSubject, keys: string, opts?: { raw?: boolean; trailingKey?: string }): Promise<{ queued: boolean }> {
     // Its own 3 s, as before: typing a long message into a busy pane can outlast a read.
