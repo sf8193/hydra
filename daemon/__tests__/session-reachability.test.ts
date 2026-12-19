@@ -246,23 +246,19 @@ describe('bridgeWaitMs', () => {
 })
 
 describe('an unreachable session', () => {
-  it('is refused a message with the wait named, exit 5 (deferred), never "gone" or "kill it"', () => {
-    const can = deliverable('unreachable')
-    expect(can.ok).toBe(false)
-    if (!can.ok) expect(can.reason).toContain('host cannot be reached')
+  it('tells a sender to wait, exit 5 (deferred), never "gone" or "kill it"', () => {
     const refusal = senderRefusal({ tmuxName: 'mini-a' }, 'unreachable')
     expect(refusal?.exit).toBe(5)
-    expect(refusal?.reason).toContain('waiting for it')
+    expect(refusal?.reason).toContain('host cannot be reached')
     expect(refusal?.reason).not.toContain('gone')
   })
 
-  it('a delivery to it is refused as retryable, not as a standing refusal, and nothing is handed to the engine', async () => {
+  it('a message to it is handed to the engine to queue, as for a booting session (an operator message during a tmux hold must not be dropped)', async () => {
     setDeliveryGate(() => undefined)
     let delivered = false
     const info = { sessionId: 'u-1', tmuxName: 'u-1', createdAt: 0, adapter: { liveness: () => 'unreachable', deliver: async () => { delivered = true; return { status: 'accepted' } } } } as any
     const result = await deliverToAdapter(info, { type: 'notification', content: 'x' } as any, { connected: false })
-    expect(result).toMatchObject({ status: 'rejected', retryable: true })
-    expect(result).not.toHaveProperty('standing')
-    expect(delivered).toBe(false)
+    expect(result).toMatchObject({ status: 'accepted' })
+    expect(delivered).toBe(true)
   })
 })

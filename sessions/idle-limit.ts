@@ -26,6 +26,7 @@ import { listSpecialists } from './specialists.js'
 import { isProtocolParticipant } from './protocol-registry.js'
 import { sessionLiveAsync } from './session-activity.js'
 import { DEFAULT_IDLE_TTL_MS } from '../shared/constants.js'
+import { TMUX_HOLD_MS } from '../infra/tmux.js'
 
 export const IDLE_GRACE_MS = 5 * 60 * 1000
 // setTimeout fires at once past ~24.8 days; a longer wait is taken in steps.
@@ -101,7 +102,7 @@ function hasLiveChild(info: SessionInfo): boolean {
  */
 async function stillInUse(info: SessionInfo, now: number, sinceNudge = false): Promise<number | undefined> {
   // A host that cannot answer says nothing about the session: it is not reaped for what cannot be seen.
-  if (occupancy(info) === 'unreachable') return now + idleTtlMs(info)
+  if (occupancy(info) === 'unreachable') return now + TMUX_HOLD_MS
   if (kindOf(info) !== 'idle-reap') return undefined
   const ttl = idleTtlMs(info)
   if (awaitingReply(info) || hasLiveChild(info) || await isBusy(info).catch(() => false)) return now + ttl

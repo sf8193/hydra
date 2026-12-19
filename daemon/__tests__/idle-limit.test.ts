@@ -250,7 +250,8 @@ describe('idle reap (HYDRA_IDLE_REAP_DAYS)', () => {
     jest.advanceTimersByTime(1)
     await settle()
     expect(sent).toEqual([])
-    expect(a.idleDeadline!).toBeGreaterThan(Date.now() + DAY)
+    expect(a.idleDeadline!).toBeGreaterThan(Date.now())
+    expect(a.idleDeadline!).toBeLessThanOrEqual(Date.now() + 30_000)
 
     a.idleDeadline = Date.now() - 1
     liveness = 'alive'

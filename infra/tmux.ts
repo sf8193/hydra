@@ -55,7 +55,7 @@ export function tmuxSync(args: string[], opts: { timeout?: number; ignoreHold?: 
   } catch (err) {
     if (exitedWithStatus(err)) answered()   // an exit status is still an answer: the server is there
     if (!tmuxTimedOut(err) || timeout > tmuxTimeoutMs) throw err
-    if (tmuxNow() >= heldUntil) process.stderr.write(`daemon: tmux ${args[0]} timed out at ${timeout}ms; tmux reads not asked for ${TMUX_HOLD_MS / 1000}s (sessions read as alive)\n`)
+    if (tmuxNow() >= heldUntil) process.stderr.write(`daemon: tmux ${args[0]} timed out at ${timeout}ms; tmux reads not asked for ${TMUX_HOLD_MS / 1000}s (a session with no bridge reads as unreachable)\n`)
     heldUntil = tmuxNow() + TMUX_HOLD_MS
     throw err
   }

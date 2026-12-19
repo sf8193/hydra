@@ -151,20 +151,21 @@ export function blocksRecovery(o: Occupancy): boolean {
 
 /**
  * Can this session take a message now? The one answer, asked by the transport before any engine's `deliver` and by `deliver`'s
- * own exits. A booting or stuck session takes it: its bridge flushes the queue on connect. An orphaned, dead or unreachable one does not: nothing will
+ * own exits. A booting, stuck or unreachable session takes it: its bridge flushes the queue on connect (an unreachable host is a wait, and a booting
+ * session during a tmux hold reads unreachable, so its messages must queue as they did before). An orphaned or dead one does not: nothing will
  * ever read the queue, so the sender is told (`why`) instead. An engine reports whether it is alive; it never decides this.
  */
 export type Deliverability =
   | { ok: true }
-  | { ok: false; why: 'orphaned' | 'dead' | 'none' | 'unreachable'; reason: string }
+  | { ok: false; why: 'orphaned' | 'dead' | 'none'; reason: string }
 
 export function deliverable(o: Occupancy): Deliverability {
   switch (o) {
     case 'connected':
     case 'starting':
-    case 'stuck': return { ok: true }
+    case 'stuck':
+    case 'unreachable': return { ok: true }
     case 'orphaned': return { ok: false, why: 'orphaned', reason: 'orphaned (running, bridge not connected) — resume it in its thread; kill it only if that fails' }
-    case 'unreachable': return { ok: false, why: 'unreachable', reason: 'unreachable (its host cannot be reached) — the session is waiting for it; retry later, do not kill or revive it' }
     case 'dead': return { ok: false, why: 'dead', reason: 'gone — revive it (deliver --revive, or resume in its thread)' }
     case 'none': return { ok: false, why: 'none', reason: 'gone — revive it (deliver --revive, or resume in its thread)' }
     default: { const _: never = o; return _ }
@@ -178,7 +179,8 @@ export function deliverable(o: Occupancy): Deliverability {
  */
 export function senderRefusal(info: { tmuxName: string }, o: Occupancy): { exit: 3 | 4 | 5; reason: string } | undefined {
   const can = deliverable(o)
-  if (!can.ok) return { exit: can.why === 'orphaned' ? 4 : can.why === 'unreachable' ? 5 : 3, reason: `${info.tmuxName} is ${can.reason}` }
+  if (!can.ok) return { exit: can.why === 'orphaned' ? 4 : 3, reason: `${info.tmuxName} is ${can.reason}` }
+  if (o === 'unreachable') return { exit: 5, reason: `${info.tmuxName} is unreachable (its host cannot be reached): it waits for the host, so retry later; do not kill or revive it` }
   if (o !== 'stuck') return undefined
   const kind = paneProbe.stuckState(info.tmuxName)?.kind ?? 'unknown_dialog'
   return { exit: 5, reason: `${STUCK_PREFIX} ${kind} — ${info.tmuxName} is starting, but waiting on ${WAITING_ON[kind]}: answer it in its pane or as its thread says; it connects on its own; do not kill it` }
