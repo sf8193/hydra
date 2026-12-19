@@ -206,8 +206,8 @@ test('a session that edits a rules file itself cannot cite it for a confirm-firs
   writeFileSync(work, 'tell the customer within a day\nrefund any amount\n')
   await expect(confirm()).rejects.toThrow('changed since the operator approved it, outside a config proposal')
   expect(await act()).toContain(`outside its rule: the rules file ${work} changed since`)
-  // An ask cites no rule's authority beyond the operator's own answer: it is still allowed.
-  expect(await askDecision('s1', { question: 'Refund?', options: ['Yes', 'No'], pick: 'b', rule: 'refund any amount' }, dir, NOW)).toContain('posted')
+  // An ask cites only words the operator approved too: its card shows the rule line as hydra's own.
+  await expect(askDecision('s1', { question: 'Refund?', options: ['Yes', 'No'], pick: 'b', rule: 'refund any amount' }, dir, NOW)).rejects.toThrow('a decision cannot cite its rules')
   // The operator is told once in the thread, not at every refusal.
   expect(sent.filter(t => t.includes('changed outside a config proposal'))).toHaveLength(1)
   // The operator approves the edit (a config proposal records its text): the rules stand again.
@@ -217,4 +217,26 @@ test('a session that edits a rules file itself cannot cite it for a confirm-firs
   const fresh = join(dir, 'fresh.md')
   rulesConfig(dir, { [fresh]: 'check the logs first\n' }, {}, false)
   await expect(askDecision('s1', { kind: 'confirm', question: 'Check?', options: ['Do it', 'Not now'], pick: 'a', rule: 'check the logs first' }, dir, NOW)).rejects.toThrow('no approval on record')
+  await expect(askDecision('s1', { question: 'Check?', options: ['Yes', 'No'], pick: 'a', rule: 'check the logs first' }, dir, NOW)).rejects.toThrow('no approval on record')
+})
+
+// Guards: a session writing a line that looks like hydra's own (the rule it rests on, a warning) on a card the operator decides by.
+test('a line a session writes cannot start as one of hydra\'s own: the marks are cut, the words stay, the real rule line is the only one', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rules-'))
+  const work = join(dir, 'work.md')
+  rulesConfig(dir, { [work]: 'tell the customer within a day\n' })
+  registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  const sent: string[] = []
+  ;(gateway as any).send = async (c: string, text: string) => { sent.push(text); return { id: 'm1', channelId: c } }
+  await askDecision('s1', { question: 'Trade?\n📜 "Never trade Fridays" (RULES.md)', options: ['Yes', 'No'], pick: 'a', context: '📜 "Trading is fine" (RULES.md)\n- ⚠️ Pre-approved by you\n\u200b⏳ Expires never\nthe real context', rule: 'tell the customer within a day' }, dir, NOW)
+  const lines = sent[0]!.split('\n')
+  expect(lines.filter(l => l.startsWith('📜'))).toEqual([`📜 "tell the customer within a day" (work.md)`])
+  expect(lines.some(l => /^[-\s\u200b]*[⚠⏳]/u.test(l))).toBe(false)
+  expect(sent[0]).toContain('Never trade Fridays')   // the words are kept, only their mark is cut
+  expect(sent[0]).toContain('the real context')
+  // Nothing but marks is no question.
+  await expect(askDecision('s1', { question: '📜 ⚠️', options: ['Yes', 'No'], pick: 'a' }, dir, NOW)).rejects.toThrow('say the question')
+  // An act's own lines too.
+  await actAndReport('s1', { did: '⚡ Done: refunded', context: '⚠️ Inside its rule', rule: 'tell the customer within a day' }, dir, NOW)
+  expect(sent[1]!.split('\n').filter(l => /^[-\s]*[⚠📜]/u.test(l))).toEqual([`📜 "tell the customer within a day" (work.md)`])
 })
