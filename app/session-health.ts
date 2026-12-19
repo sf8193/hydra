@@ -63,7 +63,7 @@ export function pollSessionsOnce(now: number): void {
         process.stderr.write(`daemon: orphan detected: ${info.tmuxName} (tmux alive, no bridge for ${Math.round(bridgeWaitMs(info.createdAt, now) / 1000)}s awake)${channelNoteSentence(info)}\n`)
         newOrphans.push(info)
       }
-    } else if (occ !== 'unreachable') {
+    } else if (occ !== 'unreachable' && occ !== 'starting') {   // a grace restarted after a hang is the same episode
       orphanAlerted.delete(info.sessionId)
     }
 
