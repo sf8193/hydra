@@ -12,7 +12,8 @@ import { afterAll } from 'bun:test'
 import { gateway } from '../../infra/config.js'
 import { killSession } from '../../app/lifecycle/kill.js'
 import type { SessionEnd } from '../../app/parent-notice.js'
-import { DiscordGateway, formatThreadName } from '../../gateways/discord.js'
+import { DiscordGateway } from '../../gateways/discord.js'
+import { formatThreadName } from '../../gateways/discord-thread-name.js'
 import { slackSessionStatus, slackSessionTitles } from '../../gateways/slack.js'
 
 process.stderr.write = (() => true) as any

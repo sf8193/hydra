@@ -12,6 +12,8 @@ import {
   initPlatform, ensureChannelsEnabled, ensureClaudeSignedIn, InputClosedError,
   type InitIO,
 } from '../init.js'
+import { PermissionFlagsBits, PermissionsBitField } from 'discord.js'
+import { DISCORD_USED_PERMISSIONS, permissionBit } from '../../shared/discord-permissions.js'
 import { discordInviteUrl, pairDiscordOperator, verifyDiscordToken, type PairingSocket } from '../init-discord.js'
 import type { FetchLike } from '../init-http.js'
 import { ensureBridgePlugin, installBridgePlugin, seedByteConfig } from '../init-claude.js'
@@ -82,12 +84,21 @@ describe('hydra init pure generators', () => {
     expect(load(hydraToml('discord', 'not-a-snowflake'), 'discord').ok).toBe(false)
   })
 
-  test('discordInviteUrl encodes the application ID and the six docs/discord.md permissions', () => {
+  test('discordInviteUrl encodes the application ID and every permission hydra uses', () => {
     const url = new URL(discordInviteUrl('9988776655'))
     expect(url.searchParams.get('client_id')).toBe('9988776655')
     expect(url.searchParams.get('scope')).toBe('bot')
     const p = BigInt(url.searchParams.get('permissions')!)
-    expect(p).toBe([10, 11, 38, 16, 15, 6].map(b => 1n << BigInt(b)).reduce((a, b) => a | b))
+    expect(p).toBe(DISCORD_USED_PERMISSIONS.map(permissionBit).reduce((a, b) => a | b))
+  })
+
+  test('the invite link asks for exactly the permissions the health check looks for', () => {
+    const asked = BigInt(new URL(discordInviteUrl('1')).searchParams.get('permissions')!)
+    const listed = DISCORD_USED_PERMISSIONS.map(permissionBit)
+    for (const bit of listed) expect(asked & bit).toBe(bit)
+    expect(asked).toBe(listed.reduce((a, b) => a | b))
+    // The same integer discord.js builds from its own flag names: the list's bit positions are Discord's.
+    expect(asked).toBe(new PermissionsBitField(DISCORD_USED_PERMISSIONS.map(p => (PermissionFlagsBits as Record<string, bigint>)[p.flag]!)).bitfield)
   })
 
   test('slackGatewayManifest parses as YAML, and encodes into a 1-click Slack URL', () => {

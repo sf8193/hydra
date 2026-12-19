@@ -33,7 +33,7 @@ On the **Bot** page, scroll to **Token** → **Reset Token**. Copy it — shown 
 
 Discord requires a shared server for DMs. Navigate to **OAuth2** → **URL Generator**:
 - Scope: `bot`
-- Bot Permissions: View Channels, Send Messages, Send Messages in Threads, Read Message History, Attach Files, Add Reactions
+- Bot Permissions: View Channels, Send Messages, Send Messages in Threads, Read Message History, Create Public Threads, Attach Files, Add Reactions, Pin Messages, Manage Threads
 - Integration type: **Guild Install**
 
 Copy the generated URL, open it, add the bot to your server.
@@ -84,6 +84,16 @@ To let the bot into a channel, tag it there as the operator: it adds the channel
 - **Typing indicator:** Automatic while Claude is processing.
 - **Gateway singleton:** Discord enforces one WebSocket per bot token. The daemon architecture prevents race conditions from multiple sessions.
 - **DM spawning:** Discord DMs don't support threads, so `spawn:` from a DM creates the session thread in `DEFAULT_SESSION_CHANNEL` instead.
+
+## When the bot is in more than one server
+
+Each server grants the bot its own permissions through the bot's role. `hydra health --daemon discord` prints one line for every server where the role lacks something hydra uses, and nothing for a server with no gap:
+
+```
+Old server: missing Add Reactions, Pin Messages (the bot's role; a channel may grant it)
+```
+
+The daemon logs the same lines once at boot. Hydra uses View Channels, Read Message History, Send Messages, Send Messages in Threads, Create Public Threads, Add Reactions, Attach Files, Pin Messages and Manage Threads. The invite link `hydra init` prints asks for all nine; a server invited another way, or one whose role was trimmed, names what it lacks, and you add it to the bot's role in that server's settings. Health reads the bot's role, not each channel's own settings, so a line is a gap in the role: a channel may still grant it, and a channel that denies one more is not seen. A role with only Manage Messages counts as holding Pin Messages, as Discord accepts it. When `pin_message` is refused, the error names the permission, the channel and the server (`the bot lacks Pin Messages in #<channel> on <server> (role or channel setting)`).
 
 ## User IDs
 

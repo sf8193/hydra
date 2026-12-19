@@ -5,7 +5,7 @@ import { gateway } from '../../infra/config.js'
 import { registry, sessionEmoji } from '../../sessions/registry.js'
 import { refreshSessionVisual, emojiOf } from '../../sessions/anchor-state.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
-import { formatThreadName } from '../../gateways/discord.js'
+import { formatThreadName } from '../../gateways/discord-thread-name.js'
 import { slackSessionTitles } from '../../gateways/slack.js'
 import type { SessionVisualOpts } from '../../gateways/gateway.js'
 

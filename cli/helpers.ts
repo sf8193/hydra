@@ -15,6 +15,7 @@ import { sourceEnvFiles, sourceFallbackToken } from '../infra/env-files.js'
 import { formatIssues, loadHydraConfig } from '../config/load.js'
 import { systemEnv } from '../infra/load-env.js'
 import { RESERVED_SESSION_NAMES } from '../shared/session-catalog.js'
+import { permissionGapLine, type PermissionGap } from '../shared/permission-gaps.js'
 import { macosGateIssue } from '../config/server-sandbox.js'
 
 // ---------------------------------------------------------------------------
@@ -574,6 +575,7 @@ export function printResponse(response: CLIResponseView, json: boolean): void {
         refusedLaunches?: Array<{ specialist: string; ageMin: number; why: string }>
         macosGate?: { allowed: boolean; specialists: string[]; version: string }
         slack?: SlackHealthView
+        permissionGaps?: PermissionGap[]
         runs?: RunInProgress[]
       }
       console.log(`sessions: ${data.sessions.total} (${data.sessions.connected} connected, ${data.sessions.disconnected} disconnected)`)
@@ -586,6 +588,7 @@ export function printResponse(response: CLIResponseView, json: boolean): void {
       for (const r of data.refusedLaunches ?? []) console.log(`restricted specialist ${r.specialist}: launch REFUSED ${r.ageMin} min ago (${r.why}) · fix: send it another message to start a fresh session; if it repeats, the cause is in the engine's launch record (Claude Code: its debug file), not hydra.toml`)
       if (data.macosGate) console.log(`${data.macosGate.allowed ? 'WARNING' : 'REFUSED'}: restricted specialist${data.macosGate.specialists.length > 1 ? 's' : ''} ${data.macosGate.specialists.join(', ')}: ${macosGateIssue(data.macosGate.version, data.macosGate.allowed)}`)
       if (data.slack) for (const line of slackHealthLines(data.slack)) console.log(line)
+      for (const gap of data.permissionGaps ?? []) console.log(permissionGapLine(gap))
       for (const r of data.runs ?? []) console.log(`run in progress: ${describeRunInProgress(r)}`)
       return
     }

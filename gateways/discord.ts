@@ -19,7 +19,7 @@ import {
   type MessageMentionOptions,
 } from 'discord.js'
 import { statSync } from 'fs'
-import { COUNT_EMOJI, SUPERSCRIPT } from './gateway.js'
+import { COUNT_EMOJI } from './gateway.js'
 import { discardInboxFiles, writeInboxFile } from '../infra/confined-inbox.js'
 import type { InboxLimits } from '../config/write-confinement.js'
 import { GatewayHealth } from '../infra/gateway-health.js'
@@ -53,60 +53,12 @@ import { answerHomeCommand, HOME_COMMAND, HOME_DRAWING, registerHomeCommand, reg
 import { readDiscordLink } from './discord-link.js'
 import { readDiscordMessage, readDiscordPage, readDiscordRecent } from './discord-history.js'
 import { ThrottledQueue } from '../throttled-queue.js'
+import type { PermissionGap } from '../shared/permission-gaps.js'
+import { discordPermissionGaps, logPermissionGaps, pinRefusal } from './discord-permissions.js'
+import { formatThreadName, deadMark } from './discord-thread-name.js'
 
 const RECENT_SENT_CAP = 200
 const HEARTBEAT_TICK_MS = 30_000
-
-// ---------------------------------------------------------------------------
-// Visual grammar — the thread name IS the spec.
-//
-// Position 1 (leftmost):  presence indicator — identity, protocol, or state override
-// Position 2 (middle):    focus — what the session is working on
-// Position 3 (after · ):  identity tag — tmux name (used in commands)
-// Position 4 (suffix):    lineage — respawn count as superscript
-//
-// Precedence for position 1 (highest wins):
-//   1. Dead:         › ✅ ended on purpose, thread archived / › ☠️ ended, thread goes on / › 💥 crashed (may need the operator)
-//   2. Paused:       › ⏸                  (alive but not listening)
-//   3. Protocol:     {emoji}{badge}        (identity + protocol as compound: 🔣⚔²⁄³)
-//   4. Identity:     session emoji         (default — alive and idle)
-// Turn archetypes: ✦ = self/owner/builder, ⚔ = critic/outsider/challenger
-// ---------------------------------------------------------------------------
-
-/** The mark a dead session wears on its thread name and anchor reaction. */
-function deadMark(state: SessionVisualOpts['state']): string {
-  return state === 'done' ? '✅' : state === 'killed' ? '☠️' : '💥'
-}
-
-export function formatThreadName(opts: SessionVisualOpts): { name: string; priority: 'high' | 'normal' } {
-  const dead = opts.state === 'done' || opts.state === 'killed' || opts.state === 'crashed'
-  const paused = !!opts.paused && !dead
-  const isStateOverride = dead || paused
-
-  // Position 1 — presence indicator (precedence: dead > paused > identity • protocol > identity)
-  let position1: string
-  if (dead) {
-    position1 = `› ${deadMark(opts.state)}`
-  } else if (paused) {
-    position1 = '› ⏸'
-  } else if (opts.badge) {
-    position1 = `${opts.emoji} ${opts.badge}`
-  } else {
-    position1 = opts.emoji
-  }
-
-  // Position 2 — focus (description > topic > session name)
-  const title = (opts.description || opts.topic || opts.sessionName)
-    .replace(/\*\*/g, '').replace(/\*/g, '').replace(/[\[\]<>]/g, '').replace(/\s+/g, ' ').trim()
-
-  // Position 4 — lineage suffix
-  const countSuffix = opts.respawnCount && opts.respawnCount >= 2
-    ? (opts.respawnCount <= 9 ? SUPERSCRIPT[opts.respawnCount] : '⁹⁺')
-    : ''
-
-  const name = `${position1} ${title} · ${opts.sessionName}${countSuffix}`.slice(0, 100)
-  return { name, priority: isStateOverride ? 'high' : 'normal' }
-}
 
 /**
  * Every message the bot sends may ping users and the author it replies to, never @everyone,
@@ -281,7 +233,12 @@ export class DiscordGateway implements ChatGateway {
 
     this.health.markAlive()
     this.startHeartbeatTicker()
+    void logPermissionGaps(this.client.guilds.cache.values(), line => process.stderr.write(`discord gateway: ${line}\n`))
     if (this.home) void registerHomeCommand(this.client, this.home.operators()).then(g => process.stderr.write(`discord gateway: /action_items offered in ${g.join(', ') || 'no guild'}\n`))
+  }
+
+  permissionGaps(): PermissionGap[] {
+    return discordPermissionGaps(this.client.guilds.cache.values())
   }
 
   homeDrawing = HOME_DRAWING
@@ -409,12 +366,12 @@ export class DiscordGateway implements ChatGateway {
 
   async pin(channelId: string, messageId: string): Promise<void> {
     const msg = await this.fetchMessage(channelId, messageId)
-    await msg.pin()
+    await msg.pin().catch(err => { throw pinRefusal(err, msg) })
   }
 
   async unpin(channelId: string, messageId: string): Promise<void> {
     const msg = await this.fetchMessage(channelId, messageId)
-    await msg.unpin()
+    await msg.unpin().catch(err => { throw pinRefusal(err, msg) })
   }
 
   async messageAuthorId(channelId: string, messageId: string): Promise<string> {

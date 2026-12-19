@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test'
-import { formatThreadName } from '../../gateways/discord.js'
+import { formatThreadName } from '../../gateways/discord-thread-name.js'
 
 const base = {
   state: 'live' as const,
