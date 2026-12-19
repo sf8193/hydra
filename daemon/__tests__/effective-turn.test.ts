@@ -346,7 +346,8 @@ describe('a child that owes its parent a report (the report guard)', () => {
     const chip = async () => {
       const { rows } = await dashboardTest!.rowsOf([parent, kid], 5, async () => ({ status: 'working', actionable: false, oauthUrl: null }))
       const b = dashboardTest!.buildBoard(rows, 0, [], { at: NOW, fits: () => true })
-      return JSON.stringify(b.sessions[0]!.progress!.overview)
+      // The item is held by me, so the board's On me lists it (the row says how many listed above) and its chip is drawn there.
+      return JSON.stringify([b.onMe, b.onOthers, b.sessions[0]!.progress!.overview])
     }
     expect(await chip()).toContain(OWES_REPORT)
     kid.progress = progress({ holder: { external: 'legal' } })

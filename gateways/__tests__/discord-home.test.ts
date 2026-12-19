@@ -27,9 +27,10 @@ const row = (i: number): Row => ({
 const recent = Array.from({ length: 5 }, (_, i) => ({ name: `old${i}`, desc: 'a finished review', duration: '41m', url: url(100 + i) }))
 const board = (n: number, more = 0) => boardOf(Array.from({ length: n }, (_, i) => row(i)), recent, more)
 /** The first embed that is not the board-wide On you. */
-const sessionsEmbed = (pages: APIEmbed[][]) => pages.flat().find(e => !e.title?.startsWith('🫵'))!
-/** The board's text without its On you embed (whose lines name sessions too). */
-const textOf = (pages: APIEmbed[][]) => pages.flat().filter(e => !e.title?.startsWith('🫵')).map(e => e.description ?? '').join('\n\n')
+const HOLDER_TITLE = /^(🫵|🤖|🤼)/
+const sessionsEmbed = (pages: APIEmbed[][]) => pages.flat().find(e => !HOLDER_TITLE.test(e.title ?? ''))!
+/** The board's text without its On you, On me and On others embeds (whose lines name sessions too). */
+const textOf = (pages: APIEmbed[][]) => pages.flat().filter(e => !HOLDER_TITLE.test(e.title ?? '')).map(e => e.description ?? '').join('\n\n')
 const size = (e: APIEmbed) => (e.title?.length ?? 0) + (e.description?.length ?? 0)
 
 function expectWithinLimits(pages: APIEmbed[][]): void {

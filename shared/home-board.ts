@@ -32,13 +32,18 @@ export type HomeBoard = {
   recent: BoardRecent[]
   /** Everything on the board waiting on the operator, oldest first; null when the board's own row draws it all (onYouOf). */
   onYou: BoardOnYou | null
+  /** Everything on the board held by me, and by others: gathered like On you; null when the board's own row draws it all. */
+  onMe: BoardHeld | null
+  onOthers: BoardHeld | null
   /** When it was built, ms. */
   at: number
 }
 
 /** One thing waiting on the operator: a `needs_you` line or an overview item held by "you", with the session it is in (absent on that session's own board, where every line is its). */
-export type BoardNeed = { session?: { name: string; url: string }; text: string; /** Where the move is done, when the item has it: the text is drawn as a link. */ moveUrl?: string; /** The item's key, when it is one. */ key?: string; url?: string; /** The item's short name, its label and the builder working on it, when it has them. */ name?: string; label?: string; chip?: BoardChip; /** When it began waiting, ms. */ since: number; /** How long it has waited, when that is long (waitMark). */ wait?: string }
+export type BoardNeed = { session?: { name: string; url: string }; /** Who holds it, when it is someone else's (On others). */ holder?: string; text: string; /** Where the move is done, when the item has it: the text is drawn as a link. */ moveUrl?: string; /** The item's key, when it is one. */ key?: string; url?: string; /** The item's short name, its label and the builder working on it, when it has them. */ name?: string; label?: string; chip?: BoardChip; /** When it began waiting, ms. */ since: number; /** How long it has waited, when that is long (waitMark). */ wait?: string }
 export type BoardOnYou = { needs: BoardNeed[]; /** Past the lines kept: counted, not listed. */ more: number; /** Waiting longer than OLD_NEED_MS on an all-sessions board: counted, not listed; each is still in its session's row. */ older: number }
+/** The board-wide On me or On others: the items held by me or by someone else, oldest first, as many as the gateway has room for; the rest counted in `more`. Each item names its holder (`holder`) when it is someone else. */
+export type BoardHeld = { items: BoardNeed[]; /** Past the lines kept: counted, not listed. */ more: number }
 /** How long a need waits before the all-sessions board folds it into "+N older". */
 export const OLD_NEED_MS = 24 * 60 * 60 * 1000
 /** Whether a need or item has waited a day or more: the one test of the mark (waitMark) and of the all-sessions board's fold into "+N older". A missing time is not long. */
@@ -142,14 +147,19 @@ function ownItem(r: Pick<OnYouRow, 'name' | 'url'>, p: NonNullable<OnYouRow['pro
 export const holderNeed = (p: { holder?: OverviewHolder; next?: string; needsYou: string[]; at: number; by?: TurnFact; overview?: ProgressOverview } | undefined): string | undefined =>
   p && p.holder === 'you' && p.next && !p.by && !p.needsYou.length && linesAreNeeds(p) ? p.next : undefined
 
+/** An overview item as a line of a group: the one reading of it, whoever holds it (needsOf for On you, heldOf for On me and On others). */
+function keyedNeed(r: Pick<OnYouRow, 'kids'>, i: OverviewItem): Omit<BoardNeed, 'session'> {
+  const kid = i.builder ? r.kids?.find(k => k.name.toLowerCase() === i.builder!.toLowerCase()) : undefined
+  return { text: i.move, ...(i.moveUrl ? { moveUrl: i.moveUrl } : {}), key: i.key, ...(i.url ? { url: i.url } : {}), ...(i.name ? { name: i.name } : {}), ...(i.label ? { label: i.label } : {}), ...(i.builder ? { chip: chipOf(i.builder, kid) } : {}), since: i.since ?? i.seen }
+}
+
 /** What one session puts on the operator: its items held by "you" (itemsOf), a derived one keyless (it is the session's line, not a keyed case). */
 export function needsOf(r: OnYouRow): Omit<BoardNeed, 'session'>[] {
   const status: Omit<BoardNeed, 'session'>[] = r.statusNeed ? [{ text: r.statusNeed.move, moveUrl: r.statusNeed.moveUrl ?? r.url, since: r.statusNeed.since }] : []
   if (!r.progress) return status.length ? status : r.silentSince !== undefined ? [{ text: 'needs you', since: r.silentSince }] : []
   const items = itemsOf(r).items.filter(i => i.holder === 'you').map(i => {
     if (i.derived) return { text: i.move, since: i.since ?? i.seen }
-    const kid = i.builder ? r.kids?.find(k => k.name.toLowerCase() === i.builder!.toLowerCase()) : undefined
-    return { text: i.move, ...(i.moveUrl ? { moveUrl: i.moveUrl } : {}), key: i.key, ...(i.url ? { url: i.url } : {}), ...(i.name ? { name: i.name } : {}), ...(i.label ? { label: i.label } : {}), ...(i.builder ? { chip: chipOf(i.builder, kid) } : {}), since: i.since ?? i.seen }
+    return keyedNeed(r, i)
   })
   const turn = holderNeed(r.progress)
   const asked: Omit<BoardNeed, 'session'>[] = turn ? [{ text: turn, moveUrl: r.progress!.nextUrl ?? r.url, since: r.progress!.needsSeen?.[turn.toLowerCase()] ?? r.progress!.at }] : []
@@ -169,6 +179,9 @@ export const carriedText = (r: Pick<OnYouRow, 'turnCarried' | 'statusNeed' | 'pr
   return p && p.holder === 'you' && !p.by && p.next && p.next.toLowerCase() === n.text.toLowerCase() ? p.next : undefined
 }
 
+/** Whether the board is of one session (`scope.own`) and that session states an overview: its row draws every item of it, in full. */
+const ownStates = (rows: OnYouRow[], scope?: { own?: string }): boolean => !!scope?.own && rows.some(r => r.sessionId === scope.own && itemsOf(r).stated)
+
 /**
  * The On you at the top of the board: what `rows` put on the operator (needsOf), one entry per item key (the oldest kept, from any
  * session) or per `needs_you` line (its session and text; equal lines from two sessions are two entries), oldest first. `scope` is set on
@@ -178,7 +191,7 @@ export const carriedText = (r: Pick<OnYouRow, 'turnCarried' | 'statusNeed' | 'pr
  * own lines and items are there, so it does not repeat them. The gateway draws exactly the lines returned, and cuts none.
  */
 export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: { own?: string }): { onYou: BoardOnYou | null; shown: Set<string>; listed: Set<string> } {
-  if (scope?.own && rows.some(r => r.sessionId === scope.own && itemsOf(r).stated && !needsOf(r).some(n => !n.key))) return { onYou: null, shown: new Set(), listed: new Set() }
+  if (ownStates(rows, scope) && !needsOf(rows.find(r => r.sessionId === scope!.own)!).some(n => !n.key)) return { onYou: null, shown: new Set(), listed: new Set() }
   const all = new Map<string, BoardNeed>()
   const wait = (since: number) => { const w = waitMark(since, now); return w ? { wait: w } : {} }
   const add = (k: string, n: BoardNeed) => { const old = all.get(k); if (!old || n.since < old.since) all.set(k, n) }
@@ -204,6 +217,34 @@ export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: 
   const listed = new Set<string>()
   for (const r of rows) for (const n of needsOf(r)) if (kept.has(standsFor.get(`${r.sessionId}\n${n.text}`) ?? all.get(keyOf(r, n))!)) (n.key ? listed : shown).add(`${r.sessionId}\n${n.key ?? n.text}`)
   return { onYou: { needs: drawn, more: fresh.length - drawn.length, older: older.length }, shown, listed }
+}
+
+/**
+ * The On me or On others at the board's top: the overview items of every row held by me (`kind` "me") or by someone else ("others"), gathered
+ * across sessions as onYouOf gathers On you: one entry per item key (the oldest kept), oldest first, the first ON_YOU_LINES that `fits` listed,
+ * the rest counted in `more`. `listed` tells a row which of its items are there (`sessionId\nkey`), so it does not draw them again. Null on the
+ * board the board's own overview draws in full (as onYouOf). A session's own declared turn is not an item and is not gathered.
+ */
+export function heldOf(rows: OnYouRow[], kind: 'me' | 'others', fits: OnYouFits, now: number, scope?: { own?: string }): { held: BoardHeld | null; listed: Set<string> } {
+  if (ownStates(rows, scope)) return { held: null, listed: new Set() }
+  const all = new Map<string, BoardNeed>()
+  // An item's identity is its key and who holds it: the same key held by two others is two items.
+  const keyOf = (i: OverviewItem) => `${i.key.toLowerCase()}\n${typeof i.holder === 'object' ? i.holder.external.toLowerCase() : i.holder}`
+  const heldBy = (i: OverviewItem) => !i.derived && (kind === 'me' ? i.holder === 'me' : typeof i.holder === 'object')
+  for (const r of rows) for (const i of itemsOf(r).items.filter(heldBy)) {
+    const n = keyedNeed(r, i)
+    const w = waitMark(n.since, now)
+    const entry: BoardNeed = { ...n, ...(typeof i.holder === 'object' ? { holder: i.holder.external } : {}), ...(w ? { wait: w } : {}), ...(r.sessionId === scope?.own ? {} : { session: { name: r.name, url: r.url } }) }
+    const old = all.get(keyOf(i))
+    if (!old || entry.since < old.since) all.set(keyOf(i), entry)
+  }
+  const sorted = [...all.values()].sort((a, b) => a.since - b.since)
+  const drawn = sorted.slice(0, ON_YOU_LINES)
+  while (drawn.length && !fits(drawn, sorted.length - drawn.length, 0)) drawn.pop()
+  const kept = new Set(drawn)
+  const listed = new Set<string>()
+  for (const r of rows) for (const i of itemsOf(r).items.filter(heldBy)) if (kept.has(all.get(keyOf(i))!)) listed.add(`${r.sessionId}\n${i.key}`)
+  return { held: { items: drawn, more: sorted.length - drawn.length }, listed }
 }
 
 /** The board's own session with an overview: the title names it, so its row opens with the overview and has no header line. */
@@ -366,9 +407,11 @@ export function boardOverview(o: { lead?: string; items: OverviewItem[] }, state
     return { ...rest, ...(moveMark ? { moveMark } : {}), ...(w ? { wait: w } : {}), ...(shownLinks.length ? { links: shownLinks } : {}), ...(chip ? { chip } : {}) }
   }
   // The top On you lists an item held by you: its row says how many, and keeps only the ones the top could not list.
-  const [you, ...others] = plain
+  const [you, ...held] = plain
   const above = you!.items.filter(listed).length
   const own = { ...you!, items: you!.items.filter(i => !listed(i)), ...(above ? { above, empty: undefined } : {}) }
+  // The top On me and On others list theirs the same way: a row says how many, and keeps only the ones the top could not list.
+  const others = held.map(g => ({ ...g, items: g.items.filter(i => !listed(i)), ...(g.items.some(listed) ? { above: g.items.filter(listed).length } : {}) }))
   // A compact row (in a list of sessions) draws the On you items and the items that have a builder, so each builder is seen on the item it works.
   // A you group with nothing in it is left out when a builder is asking: the headline counts it, and the builder's chip says so where it sits.
   // A you group whose items the top block lists all is left out of a row: the headline counts them, and the group would say them twice. A derived overview has no group saying "nothing on you".
