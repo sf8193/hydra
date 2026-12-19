@@ -97,9 +97,9 @@ describe('deliver --thread <id> --revive', () => {
     expect(spawns).toHaveLength(0)
   })
 
-  test('a session whose host does not answer waits (exit 5): not reported as an orphan (4), not revived over', async () => {
+  test('a session whose host does not answer takes the message and is not revived over (not reported as an orphan, 4)', async () => {
     const { threadId } = seedThread({ hung: true })
-    expect(await deliver(threadId)).toMatchObject({ ok: false, exitCode: 5, error: expect.stringContaining('host cannot be reached') })
+    expect(await deliver(threadId)).toMatchObject({ ok: true, data: { status: 'delivered', revived: false } })
     expect(spawns).toHaveLength(0)
   })
 
