@@ -27,7 +27,6 @@ export const ALLOWED: Readonly<Record<string, number>> = {
   'sessions/registry.ts': 917,
   'connectors/clock/jobs-clock.ts': 923,
   'gateways/discord.ts': 863,
-  'cli/lifecycle.ts': 820,
 }
 
 const skip = (p: string) =>

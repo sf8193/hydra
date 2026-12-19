@@ -18,14 +18,15 @@ import { codexRoot } from '../shared/constants.js'
 import { codexSpawnEnv } from '../shared/spawn-env.js'
 import { SESSION_NAMES } from '../shared/session-catalog.js'
 import { WELCOME_PENDING_FILE } from '../shared/welcome.js'
-import { resolveConfig, tmuxExists } from './helpers.js'
+import { tmuxExists } from './helpers.js'
+import { launchConfig } from './launch-tools.js'
 import { seedByteConfig } from './init-claude.js'
 import { ensureEnginesSignedIn, type EngineState } from './init-engines.js'
 import { pairDiscordOperator, verifyDiscordToken, discordInviteUrl, type SocketFactory, type PairingSocket } from './init-discord.js'
 import type { FetchLike } from './init-http.js'
 import { INSTALL_WAIT_MS, configTokenOwner, createSlackGatewayApp, exchangeSlackCode, slackAppUrl, slackGatewayManifest, slackManifestUrl, startOAuthListener, verifySlackTokens, type OAuthListener } from './init-slack.js'
 import { MANAGED_SETTINGS_PATH, channelsEnabled } from './managed-settings.js'
-import { lifecycleInstall, plistPath, type InstallOpts } from './lifecycle.js'
+import { lifecycleInstall, watchdogPaths, type InstallOpts } from './lifecycle.js'
 
 export type InitPlatform = 'discord' | 'slack'
 
@@ -139,7 +140,7 @@ export type InitIO = {
   stateDir: string
   configDir: string
   home: string
-  plistPath: string
+  watchdogPaths: string[]
   daemonRunning: () => boolean
   /** Claude's managed-settings file, where `channelsEnabled` lives (macOS only; absent elsewhere). */
   managedSettingsPath?: string
@@ -160,7 +161,7 @@ export type InitIO = {
 const codexHome = (): NodeJS.ProcessEnv => process.env.HYDRA_CODEX_ROOT ? { CODEX_HOME: codexRoot() } : {}
 
 function defaultIO(platform: InitPlatform): InitIO {
-  const cfg = resolveConfig(platform)
+  const cfg = launchConfig(platform)
   const isTTY = Boolean(process.stdin.isTTY)
   let muted = false
   const out = new Writable({
@@ -258,7 +259,7 @@ function defaultIO(platform: InitPlatform): InitIO {
     stateDir: cfg.stateDir,
     configDir: cfg.configDir,
     home: homedir(),
-    plistPath: plistPath(platform),
+    watchdogPaths: watchdogPaths(platform),
     daemonRunning: () => tmuxExists(cfg.daemonTmux),
     ...(process.platform === 'darwin' ? { managedSettingsPath: MANAGED_SETTINGS_PATH } : {}),
     sudoWrite: (path, content) => onTerminal(() => {
@@ -295,7 +296,7 @@ export async function initPlatform(
   const configDir = opts.configDir ? expandHome(opts.configDir, io.home) : io.configDir
   let createdApp: { appId: string; appUrl: string } | undefined
   const appNote = () => {
-    if (createdApp) io.error(`The Slack app ${createdApp.appId} was created and is still in your workspace (${createdApp.appUrl}): delete it there, or a re-run will make a second one.`)
+    if (createdApp) io.error(`Your Slack app ${createdApp.appId} is at ${createdApp.appUrl}. To reuse it, run init again, leave the app configuration token blank, skip the creation link and enter the app's xapp- and xoxb- tokens.`)
   }
   const fail = (msg: string): number => {
     io.close()
@@ -310,18 +311,12 @@ export async function initPlatform(
 
   for (const file of ['.env', 'hydra.toml']) {
     const p = join(stateDir, file)
-    let present = false
-    try { lstatSync(p); present = true } catch {}
-    if (present) {
-      return fail(`${p} already exists — edit it or move it aside to start over`)
+    if (lstatSync(p, { throwIfNoEntry: false })) {
+      return fail(`${p} already exists — if both .env and hydra.toml are ready, run \`bun cli/hydra.ts install ${platform}\` to finish setup with your existing settings`)
     }
   }
-  {
-    let plistPresent = false
-    try { lstatSync(io.plistPath); plistPresent = true } catch {}
-    if (plistPresent) {
-      return fail(`${io.plistPath} already exists — run \`hydra uninstall ${platform}\` first to start over`)
-    }
+  for (const file of io.watchdogPaths) {
+    if (lstatSync(file, { throwIfNoEntry: false })) return fail(`${file} already exists — run \`hydra uninstall ${platform}\` first to start over`)
   }
   if (io.daemonRunning()) {
     return fail(`${platform}-daemon is already running — stop it with \`hydra down ${platform}\` first`)
@@ -476,14 +471,14 @@ export async function initPlatform(
   try { await ensureChannelsEnabled(asked); await ensureClaudeSignedIn(asked, configDir); await ensureEnginesSignedIn(asked) } catch (err) {
     if (!(err instanceof InputClosedError)) throw err
     io.close()
-    io.error(`stopped at a setup question; ${envPath} and ${tomlPath} are written. Run \`hydra install ${platform}\` to finish (it installs the bridge plugin).`)
+    io.error(`stopped at a setup question; ${envPath} and ${tomlPath} are written. Run \`bun cli/hydra.ts install ${platform}\` to finish (it installs the bridge plugin).`)
     return 1
   }
   io.close()
 
   // Print before installWatchdog, because lifecyclePreflight exits non-zero on a fresh machine (e.g. Claude login/onboarding not done yet).
   io.log(`\nRunning install + preflight next. A failed preflight is normal on a fresh machine (e.g. Claude login/onboarding).`)
-  io.log(`The watchdog starts hydra on its own within a couple of minutes: then DM ${botLabel}. If preflight shows ✗, fix those and run \`hydra up ${platform}\`.\n`)
+  io.log(`Once hydra starts, DM ${botLabel}. If preflight shows ✗, fix those and run \`bun cli/hydra.ts install ${platform}\` to retry with your saved settings.\n`)
   await io.installWatchdog(platform, { cwd, ...(opts.configDir ? { configDir } : {}) })
   return 0
 }

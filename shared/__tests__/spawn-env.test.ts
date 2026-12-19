@@ -106,7 +106,8 @@ test('tmuxNewSession sweeps every var in one call, before it creates the session
     ';', 'set-environment', '-gr', 'SLACK_APP_TOKEN',
     ';', 'set-environment', '-gr', 'HYDRA_FALLBACK_OAUTH_TOKEN',
   ])
-  expect(calls[1].argv).toEqual(['new-session', '-d', '-s', 'probe'])
+  const path = process.platform === 'linux' ? ['-e', `PATH=${process.env.PATH}`] : []
+  expect(calls[1].argv).toEqual(['new-session', ...path, '-d', '-s', 'probe'])
 })
 
 test('the sweep is bounded well under the spawn budget it shares', () => {

@@ -1,4 +1,4 @@
-import { existsSync, statSync, lstatSync, unlinkSync, readFileSync, writeFileSync, readdirSync, mkdirSync, rmSync, readlinkSync, realpathSync } from 'fs'
+import { existsSync, statSync, lstatSync, unlinkSync, readFileSync, writeFileSync, mkdirSync, rmSync, readlinkSync, realpathSync } from 'fs'
 import { join, dirname, resolve } from 'path'
 import { homedir, tmpdir } from 'os'
 import { execSync, execFileSync } from 'child_process'
@@ -9,6 +9,7 @@ import {
   compileCheck, killOrphanBytes, hasOrphanBytes, appendLog, shq,
   waitForSocket, buildDaemonEnvs, pinnedBun, pinnedBunVersion, requireSpawnCwd, probeDaemonHealth, byteModel,
 } from './helpers.js'
+import { CHANNELS_MIN_VERSION, installCLILink, launchConfig, tooOldForChannels } from './launch-tools.js'
 import { restartRefusedBy } from './restart-guard.js'
 import { CLAUDE_OAUTH_TOKEN_VAR, isKnownModel } from '../shared/constants.js'
 import { claudeSignInSync, describeSignIn } from '../infra/claude-signin.js'
@@ -17,6 +18,7 @@ import { ensureBridgePlugin } from './init-claude.js'
 import { FALLBACK_TOKEN_VAR } from '../shared/claude-signin.js'
 import { modsExport, syncMods } from '../infra/mods.js'
 import { checkDaemonCpu } from './watchdog-cpu.js'
+import { controlTimer, installTimer, timerActive, unitPaths, userUnits, WATCHDOG_INTERVAL_S } from './systemd-watchdog.js'
 import { noteRestart } from './watchdog-restarts.js'
 import { bootRefusal } from '../infra/migrate.js'
 import { noteBootRefusal } from './boot-refusal.js'
@@ -127,7 +129,7 @@ export function byteLaunch(cfg: HydraConfig, prompt: string, authExport: string)
     `export HYDRA_ROLE=main`,
     modsExport(cfg.stateDir),
     authExport || null,
-    `caffeinate -i claude --model ${shq(model.model)} --channels plugin:discord@claude-plugins-official --dangerously-skip-permissions ${shq(prompt)}`,
+    `${process.platform === 'darwin' ? 'caffeinate -i ' : ''}claude --model ${shq(model.model)} --channels plugin:discord@claude-plugins-official --dangerously-skip-permissions ${shq(prompt)}`,
   ].filter(Boolean).join(' && ')
   return { model, command }
 }
@@ -157,7 +159,7 @@ function startTranscribeAuto(cfg: HydraConfig): string | null {
 // ---------------------------------------------------------------------------
 
 export async function lifecycleUp(platform: string): Promise<void> {
-  const cfg = resolveConfig(platform)
+  const cfg = launchConfig(platform)
 
   requireSpawnCwd(cfg)
   refuseIfBootWouldBeRefused(cfg, false)
@@ -202,12 +204,7 @@ export async function lifecycleUp(platform: string): Promise<void> {
   console.log(`starting ${platform} byte...`)
   await startByte(cfg)
 
-  // Reload watchdog so it monitors the new daemon
-  const plist = plistPath(platform)
-  if (existsSync(plist)) {
-    try { execSync(`launchctl load ${shq(plist)} 2>/dev/null`, { stdio: 'pipe' }) } catch {}
-    console.log(`loaded watchdog`)
-  }
+  setWatchdog(platform, 'start')
 
   console.log(`${platform} is up`)
 }
@@ -221,12 +218,7 @@ export async function lifecycleDown(platform: string): Promise<void> {
 
   console.log(`stopping ${platform}...`)
 
-  // Unload watchdog first so it doesn't revive the daemon
-  const plist = plistPath(platform)
-  if (existsSync(plist)) {
-    try { execSync(`launchctl unload ${shq(plist)} 2>/dev/null`, { stdio: 'pipe' }) } catch {}
-    console.log(`unloaded watchdog`)
-  }
+  setWatchdog(platform, 'stop')
 
   tmuxKill(cfg.byteTmux)
   killOrphanBytes(cfg.sockPath, cfg.byteLog)
@@ -261,7 +253,7 @@ export async function lifecycleDown(platform: string): Promise<void> {
 // ---------------------------------------------------------------------------
 
 export async function lifecycleRestart(platform: string, opts?: { validate?: boolean; dryRun?: boolean; force?: boolean }): Promise<void> {
-  const cfg = resolveConfig(platform)
+  const cfg = launchConfig(platform)
   const validate = opts?.validate ?? false
 
   requireSpawnCwd(cfg)
@@ -373,7 +365,7 @@ async function validateModuleGraph(cfg: HydraConfig): Promise<{ ok: boolean; err
 // ---------------------------------------------------------------------------
 
 export async function lifecycleWatchdog(platform: string): Promise<void> {
-  const cfg = resolveConfig(platform)
+  const cfg = launchConfig(platform)
   const staleSeconds = 300
   const now = Math.floor(Date.now() / 1000)
 
@@ -443,7 +435,7 @@ async function restartDaemonForWatchdog(cfg: HydraConfig, why: { reason: Restart
   if (alert) appendLog(cfg.watchdogLog, `Crash loop: ${alert.split('\n')[0]} — alert left for the daemon to post`)
 
   if (cfg.spawnCwdBlank) {
-    appendLog(cfg.watchdogLog, `SPAWN_CWD is set but empty — restarting daemon with it unset so auto-recovery bails and alerts instead of resolving worktrees against ${homedir()}; check ${join(cfg.stateDir, '.env')} and the launchd plist`)
+    appendLog(cfg.watchdogLog, `SPAWN_CWD is set but empty — restarting daemon with it unset so auto-recovery bails and alerts instead of resolving worktrees against ${homedir()}; check ${join(cfg.stateDir, '.env')} and the watchdog configuration`)
   }
 
   tmuxKill(cfg.daemonTmux)
@@ -482,7 +474,11 @@ export function bridgeLinkVerdict(version: string, serverTs: string, bridgeSrc: 
 }
 
 export async function lifecyclePreflight(platform: string, stateDirOpt?: string): Promise<void> {
-  const cfg = resolveConfig(platform, stateDirOpt)
+  await preflight(launchConfig(platform, stateDirOpt), stateDirOpt)
+}
+
+async function preflight(cfg: HydraConfig, stateDirOpt?: string): Promise<void> {
+  const { platform } = cfg
   let fail = false
   let warn = false
 
@@ -498,8 +494,10 @@ export async function lifecyclePreflight(platform: string, stateDirOpt?: string)
   const toolChecks: [string, string[]][] = [['bun', ['--version']], ['tmux', ['-V']], ['claude', ['--version']]]
   for (const [cmd, args] of toolChecks) {
     try {
-      execFileSync(cmd, args, { stdio: 'pipe', env: process.env as Record<string, string> })
-      ok(`${cmd} on PATH`)
+      const version = execFileSync(cmd, args, { encoding: 'utf8', stdio: 'pipe', env: process.env as Record<string, string> })
+      if (cmd === 'claude' && tooOldForChannels(version)) bad(`Claude Code ${version.trim()} predates --channels. Update Claude Code (requires ${CHANNELS_MIN_VERSION} or newer).`)
+      else if (cmd === 'claude') ok(`${cmd} on PATH: ${Bun.which(cmd, { PATH: process.env.PATH })} — ${version.trim()}`)
+      else ok(`${cmd} on PATH`)
     } catch {
       bad(`${cmd} not found on PATH`)
     }
@@ -512,7 +510,7 @@ export async function lifecyclePreflight(platform: string, stateDirOpt?: string)
     execFileSync('freeze', ['--version'], { stdio: 'pipe', env: process.env as Record<string, string> })
     ok('freeze on PATH (pane screenshots)')
   } catch {
-    wrn('freeze not installed — reply guard escalation will fall back to text. Install: brew install charmbracelet/tap/freeze')
+    wrn('freeze not installed — reply guard escalation will fall back to text.' + (process.platform === 'darwin' ? ' Install: brew install charmbracelet/tap/freeze' : ''))
   }
 
   const check = await compileCheck(cfg.hydraDir)
@@ -559,7 +557,7 @@ export async function lifecyclePreflight(platform: string, stateDirOpt?: string)
     if (channelsEnabled(parsed)) {
       ok('channelsEnabled=true (managed settings)')
     } else {
-      wrn(`channelsEnabled missing, unreadable or not true in managed settings — on Team/Enterprise plans inbound is SILENTLY dropped. Fix: sudo write {"channelsEnabled": true} to ${MANAGED_SETTINGS_PATH}`)
+      wrn(`On Team/Enterprise plans Claude needs channelsEnabled=true in managed settings. Ask your administrator to check ${MANAGED_SETTINGS_PATH}.`)
     }
   }
 
@@ -600,12 +598,30 @@ export async function lifecyclePreflight(platform: string, stateDirOpt?: string)
 }
 
 // ---------------------------------------------------------------------------
-// install (generates + loads launchd plist)
+// Per-platform watchdog
 // ---------------------------------------------------------------------------
 
-/** The platform's watchdog is loaded in launchd, so it may start the daemon at its next tick. */
+export function watchdogPaths(platform: string, os = process.platform): string[] {
+  if (os === 'linux') return unitPaths(userUnits(platform))
+  return os === 'darwin' ? [plistPath(platform)] : []
+}
+
+/** A loaded watchdog can start the daemon during a migration. */
 export function watchdogLoaded(platform: string): boolean {
+  if (process.platform === 'linux') return timerActive(userUnits(platform))
+  if (process.platform !== 'darwin') return false
   try { execFileSync('launchctl', ['list', plistLabel(platform)], { stdio: 'pipe' }); return true } catch { return false }
+}
+
+function setWatchdog(platform: string, action: 'start' | 'stop'): void {
+  if (process.platform === 'linux') return controlTimer(userUnits(platform), action)
+  if (process.platform !== 'darwin') return
+  const plist = plistPath(platform)
+  if (existsSync(plist)) {
+    const cmd = action === 'start' ? 'load' : 'unload'
+    try { execFileSync('launchctl', [cmd, plist], { stdio: 'pipe' }) } catch {}
+    console.log(`${cmd}ed watchdog`)
+  }
 }
 
 function plistLabel(platform: string): string {
@@ -658,7 +674,7 @@ function buildPlist(platform: string, opts: { stateDir: string; spawnCwd: string
         <string>1</string>
     </dict>
     <key>StartInterval</key>
-    <integer>120</integer>
+    <integer>${WATCHDOG_INTERVAL_S}</integer>
     <key>RunAtLoad</key>
     <true/>
     <key>StandardOutPath</key>
@@ -670,75 +686,46 @@ function buildPlist(platform: string, opts: { stateDir: string; spawnCwd: string
 `
 }
 
-function installCLILink(hydraDir: string): void {
-  const binDir = join(homedir(), '.local', 'bin')
-  const linkPath = join(binDir, 'hydra')
-  const cliEntry = join(hydraDir, 'cli', 'hydra.ts')
-
-  const wrapper = `#!/bin/sh\nexec bun ${shq(cliEntry)} "$@"\n`
-
-  try {
-    if (!existsSync(binDir)) mkdirSync(binDir, { recursive: true })
-
-    // Earlier installs made linkPath a symlink to cli/hydra.ts. readFileSync and
-    // writeFileSync both follow symlinks, so upgrading to the wrapper without
-    // unlinking first overwrites the CLI source with a script that execs itself.
-    // lstat, not stat: stat resolves the link and reports the target's type.
-    if (existsSync(linkPath) && lstatSync(linkPath).isSymbolicLink()) {
-      unlinkSync(linkPath)
-      console.log(`removed legacy hydra symlink at ${linkPath}`)
-    }
-
-    const existing = existsSync(linkPath) ? readFileSync(linkPath, 'utf-8') : ''
-    if (existing !== wrapper) {
-      writeFileSync(linkPath, wrapper, { mode: 0o755 })
-      console.log(`installed hydra CLI → ${linkPath}`)
-    } else {
-      console.log(`hydra CLI already at ${linkPath}`)
-    }
-  } catch (err) {
-    console.log(`⚠ failed to install hydra CLI: ${err instanceof Error ? err.message : String(err)}`)
-    return
-  }
-
-  // Auto-add ~/.local/bin to PATH via shell profile if needed
-  const path = process.env.PATH ?? ''
-  if (!path.includes(binDir)) {
-    const rcFile = join(homedir(), '.zshrc')
-    const exportLine = `export PATH="$HOME/.local/bin:$PATH"`
-    try {
-      const rc = existsSync(rcFile) ? readFileSync(rcFile, 'utf-8') : ''
-      if (!rc.includes('.local/bin')) {
-        writeFileSync(rcFile, rc + `\n# Added by hydra install\n${exportLine}\n`)
-        console.log(`added ${binDir} to PATH in ~/.zshrc`)
-        console.log(`  run: source ~/.zshrc  (or open a new terminal)`)
-      }
-    } catch {}
-  }
-}
-
 export type InstallOpts = { cwd?: string; configDir?: string }
 
 export async function lifecycleInstall(platform: string, opts?: InstallOpts): Promise<void> {
   if (opts?.cwd) process.env.SPAWN_CWD = opts.cwd
   if (opts?.configDir) process.env.CLAUDE_CONFIG_DIR = opts.configDir
-  const cfg = resolveConfig(platform)
+  const cfg = launchConfig(platform)
 
   requireSpawnCwd(cfg)
+  if (!existsSync(cfg.stateDir)) mkdirSync(cfg.stateDir, { recursive: true })
+  ensureBridgePlugin(cfg.configDir, line => console.log(line))
+  installCLILink(cfg.hydraDir)
 
+  if (bridgePluginVersions(cfg.configDir).length) {
+    // Preflight checks the link before the first watchdog tick can create it.
+    const bridge = syncHydraBridge({ claudeConfig: cfg.configDir, hydraDir: cfg.hydraDir, platform, sockPath: cfg.sockPath, log: console.log })
+    await bridge.ready
+    if (bridge.failed.length) throw new Error('Could not prepare the bridge plugin. Fix the errors above and retry installation.')
+  }
+
+  console.log()
+  await preflight(cfg)
+  console.log()
+
+  if (process.platform === 'darwin') installLaunchAgent(cfg)
+  else if (process.platform !== 'linux' || !Bun.which('systemd-run') || !installTimer(cfg, pinnedBun(cfg.hydraDir).path)) {
+    console.log(`User systemd is unavailable. Automatic restarts are off. Start manually: hydra up ${platform}`)
+    return
+  }
+  console.log(`${platform} watchdog installed. It starts Hydra automatically and checks it every ${WATCHDOG_INTERVAL_S}s.`)
+  console.log(`Check the daemon after it starts: hydra --daemon ${platform} health`)
+}
+
+function installLaunchAgent(cfg: HydraConfig): void {
+  const { platform } = cfg
   const dest = plistPath(platform)
   const label = plistLabel(platform)
 
   // Ensure LaunchAgents dir exists
   const laDir = dirname(dest)
   if (!existsSync(laDir)) mkdirSync(laDir, { recursive: true })
-
-  // Ensure state dir exists
-  if (!existsSync(cfg.stateDir)) mkdirSync(cfg.stateDir, { recursive: true })
-
-  // Before the old job unloads, so a hung or interrupted plugin install leaves the running watchdog in place,
-  // and before the new one loads, so its first tick never finds the plugin missing.
-  ensureBridgePlugin(cfg.configDir, line => console.log(line))
 
   // Unload existing if present
   if (existsSync(dest)) {
@@ -763,19 +750,6 @@ export async function lifecycleInstall(platform: string, opts?: InstallOpts): Pr
     }
   }
 
-  // Check for .env
-  const envFile = join(cfg.stateDir, '.env')
-  if (!existsSync(envFile)) {
-    console.log()
-    console.log(`  ⚠ No .env found at ${envFile}`)
-    if (platform === 'slack') {
-      console.log(`  Create it with SLACK_BOT_TOKEN and SLACK_APP_TOKEN`)
-    } else {
-      console.log(`  Create it with DISCORD_BOT_TOKEN`)
-    }
-    console.log()
-  }
-
   // Generate and write plist
   const content = buildPlist(platform, {
     stateDir: cfg.stateDir,
@@ -788,20 +762,15 @@ export async function lifecycleInstall(platform: string, opts?: InstallOpts): Pr
   // Load
   execSync(`launchctl load ${shq(dest)}`, { stdio: 'inherit' })
   console.log(`loaded ${label}`)
-
-  // Install `hydra` CLI to PATH
-  installCLILink(cfg.hydraDir)
-
-  // Run preflight
-  console.log()
-  await lifecyclePreflight(platform)
-
-  console.log()
-  console.log(`${platform} watchdog installed. It will run every 120s.`)
-  console.log(`Start hydra with: hydra up ${platform}`)
 }
 
 export function lifecycleUninstall(platform: string): void {
+  if (process.platform === 'linux') {
+    controlTimer(userUnits(platform), 'uninstall')
+    console.log(`${platform} watchdog uninstalled`)
+    return
+  }
+  if (process.platform !== 'darwin') return
   const dest = plistPath(platform)
   const label = plistLabel(platform)
 

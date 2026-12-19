@@ -5,11 +5,11 @@
 > Read before `hydra install`. Each step names the gotcha that cost real debugging time.
 
 ## Prereqs
-`bun`, `tmux`, `claude` on PATH → `brew install bun tmux`.
+Put [the pinned Bun, tmux and Claude Code](../README.md#prerequisites) on PATH.
 
 ## Ordered bring-up
 
-For an interactive human setup on a fresh machine, run `bun install && bun cli/hydra.ts init <discord|slack>` (guided setup: writes `.env` and `hydra.toml`, installs the bridge plugin and watchdog, and runs preflight), then `hydra up <platform>`. For a scripted/agent bring-up, follow this exact order:
+For guided setup on a fresh machine, run `bun install` then `bun cli/hydra.ts init <discord|slack>`. After preflight, the watchdog starts Hydra automatically on macOS and [Linux with user systemd](../README.md#linux-startup). For a scripted bring-up:
 
 1. **Deps + bridge plugin** — `bun install`; `claude plugin marketplace add anthropics/claude-plugins-official`; `claude plugin install discord@claude-plugins-official` (a fresh config knows only the built-in plugin directory).
    - *Gotcha:* if `$CLAUDE_CONFIG_DIR/settings.json` is a **dangling symlink**, the install fails with an ENOENT on a `.tmp` file. Resolve the symlink target first.
@@ -21,7 +21,7 @@ For an interactive human setup on a fresh machine, run `bun install && bun cli/h
 
 4. **Auth** — set `CLAUDE_CODE_OAUTH_TOKEN` or log in once via `tmux attach`. With the login, a fallback token keeps sessions running when it lapses ([claude-token.md](claude-token.md)). For detached environments that can't read the keychain, set `HYDRA_AUTH=keychain`.
 
-5. **Install, operator, preflight, up** — in this exact order: `hydra install <platform> --cwd <existing-dir>`; `hydra migrate <platform> --operator <your user id>` (required for commands, not just replies: an install with no operator drops every DM); `hydra preflight <platform>`; `hydra up <platform>`.
+5. **Operator and install** — `bun cli/hydra.ts migrate <platform> --operator <your-user-id>` first (an install with no operator drops every DM), then `bun cli/hydra.ts install <platform> --cwd <existing-dir>`. Fix any preflight errors and rerun `install`. If it reports manual startup, run `hydra up <platform>`.
 
 6. **Verify inbound end-to-end** — do not trust "connected":
    - `grep -E "main bridge connected|running tmux new-session" ~/hydra-<platform>-daemon.log`

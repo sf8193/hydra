@@ -43,5 +43,7 @@ export function tmuxNewSession(
       )
     }
   }
-  exec('tmux', ['new-session', ...args], run)
+  // A running server's PATH may predate setup, or resolve bun through a directory-specific shim.
+  const path = process.platform === 'linux' && run.env.PATH ? ['-e', `PATH=${run.env.PATH}`] : []
+  exec('tmux', ['new-session', ...path, ...args], run)
 }

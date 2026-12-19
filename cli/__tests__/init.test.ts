@@ -236,7 +236,7 @@ describe('initPlatform end-to-end flow', () => {
       stateDir: join(home, '.claude', 'channels', platform),
       configDir: join(home, '.claude'),
       home,
-      plistPath: join(home, 'Library', 'LaunchAgents', `com.hydra.watchdog.${platform}.plist`),
+      watchdogPaths: [join(home, 'Library', 'LaunchAgents', `com.hydra.watchdog.${platform}.plist`)],
       daemonRunning: () => false,
       sudoWrite: () => { throw new Error('unexpected sudo') },
       claudeSignedIn: () => true,
@@ -262,6 +262,7 @@ describe('initPlatform end-to-end flow', () => {
         expect(await initPlatform('discord', {}, io)).toBe(1)
         expect(asked).toBe(false)
         expect(errors.join('\n')).toContain(`${file} already exists`)
+        expect(errors.join('\n')).toContain('bun cli/hydra.ts install discord')
         expect(readFileSync(join(dir, file), 'utf8')).toBe('keep-me\n')
       })
     }
@@ -283,6 +284,14 @@ describe('initPlatform end-to-end flow', () => {
       expect(asked).toBe(false)
       expect(errors.join('\n')).toContain('already exists')
       expect(errors.join('\n')).toContain('hydra uninstall slack')
+    })
+    await withTempHome(async home => {
+      const watchdogPaths = ['timer', 'service'].map(ext => join(home, `hydra-watchdog-slack.${ext}`))
+      writeFileSync(watchdogPaths[1]!, '[Service]')
+      const { io, errors, askCalls } = makeIO(home, 'slack', [], { watchdogPaths })
+      expect(await initPlatform('slack', {}, io)).toBe(1)
+      expect(askCalls).toHaveLength(0)
+      expect(errors.join('\n')).toContain('hydra-watchdog-slack.service already exists')
     })
     await withTempHome(async home => {
       let asked = false
@@ -423,7 +432,8 @@ describe('initPlatform end-to-end flow', () => {
       expect(existsSync(join(home, '.claude', 'channels', 'slack', 'welcome-pending'))).toBe(true)
       const all = [...logs, ...errors].join('\n')
       for (const secret of ['xoxe.xoxp-cfg', 'xoxb-1', 'xapp-1', CREATED.credentials.client_secret]) expect(all).not.toContain(secret)
-      expect(logsAtInstall.join('\n')).toContain('watchdog starts hydra on its own')
+      expect(logsAtInstall.join('\n')).toContain('Once hydra starts, DM @mybot')
+      expect(logsAtInstall.join('\n')).not.toContain('watchdog starts hydra on its own')
     })
   })
 
@@ -549,6 +559,7 @@ describe('initPlatform end-to-end flow', () => {
       })
       expect(await initPlatform('slack', {}, io)).toBe(1)
       expect(errors.join('\n')).toContain('A0TEST')
+      expect(errors.join('\n')).toContain('leave the app configuration token blank')
       expect(existsSync(join(home, '.claude', 'channels', 'slack', '.env'))).toBe(false)
     })
   })
