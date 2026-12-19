@@ -4,6 +4,7 @@ import { ClaudeEngine } from '../claude-engine.js'
 import { CodexEngineAdapter } from '../codex-engine-adapter.js'
 import { OmpEngine } from '../omp-engine.js'
 import { AgyEngine } from '../agy-engine.js'
+import { LOCAL_HOST } from '../../shared/host-protocol.js'
 
 describe('launchContinuationFrom', () => {
   test('returns undefined when no continuation option is set', () => {
@@ -32,7 +33,7 @@ describe('launchContinuationFrom', () => {
 })
 
 describe('engine adapters fail closed on foreign LaunchContinuation kinds', () => {
-  const base: LaunchInput = { host: 'local',
+  const base: LaunchInput = { host: LOCAL_HOST,
     sessionId: 'lc-s', tmuxName: 'lc-t', cwd: '/tmp', originalCwd: '/tmp', model: 'claude-opus-4-1', prompt: 'hi',
   }
 

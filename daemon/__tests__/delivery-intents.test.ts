@@ -15,6 +15,7 @@ import { fakeCodexAdapter } from './test-harness.js'
 import { deliverToSession } from '../../app/targets.js'
 import { __test } from '../../app/protocol-runner.js'
 import './arm-gate.js'
+import { LOCAL_HOST } from '../../shared/host-protocol.js'
 
 const { notifyNextActor, notifyActorOfTimeout, notifyParticipant } = __test!
 const NOW = new Date('2026-09-27T12:00:00.000Z')
@@ -44,7 +45,7 @@ const codex = (id: string, calls: string[], extra: Record<string, unknown> = {})
 })
 const bridge = (id: string) => {
   const written: string[] = []
-  transport.set(id, { sourceHost: 'local', sessionId: id, buf: '', socket: { write: (d: string) => { written.push(d); return true }, end() {}, destroyed: false } as any })
+  transport.set(id, { sourceHost: LOCAL_HOST, sessionId: id, buf: '', socket: { write: (d: string) => { written.push(d); return true }, end() {}, destroyed: false } as any })
   return written
 }
 const persisted = (id: string) => JSON.stringify(JSON.parse(readFileSync(join(STATE_DIR, 'message-queue.json'), 'utf8'))[id])

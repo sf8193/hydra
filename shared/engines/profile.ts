@@ -33,6 +33,8 @@ export type EngineProfile = {
   waitsOutLongTools: boolean
   /** The engine frames a channel message that lands mid-turn as "not from your user": a trusted sender's message is typed into the pane instead. */
   distrustsMidTurnChannel: boolean
+  /** A session can run on another machine (`[hosts.*]`): its launch and panes cross the host wire. Absent from none: false pins the engine to `local`. */
+  runsOnOtherHost: boolean
   /** Present when no specialist can run on this engine: why, as the end of the sentence "<label> ..." (the config loader refuses a specialist that names it). */
   specialistRefusal?: string
   /** The program a session of this engine runs, which the daemon needs on its PATH before it starts one. Absent: the daemon's own runtime (Claude). `envVar` names the variable that points at a copy elsewhere; `install` is how to get it, as the end of "Install it (...)". `runsIn` is where it is launched: the daemon's own process (so its PATH decides) or a tmux pane (so the tmux server's PATH does). */

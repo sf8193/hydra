@@ -18,6 +18,7 @@ import { CodexEngineAdapter } from '../../engines/codex-engine-adapter.js'
 import { _setWatchForTesting, type WatchEntry } from '../../connectors/github/pr-watch.js'
 import type { CodexPiggyback } from '../../sessions/codex-piggyback.js'
 import { codexAdapter } from './codex-adapter.js'
+import { LOCAL_HOST } from '../../shared/host-protocol.js'
 
 if (!__test) throw new Error('TestHarness requires NODE_ENV=test')
 const { runs, threadToRun, sessionToRun, resetTimeout: armTimeout, WARNING_BEFORE_TIMEOUT_MS, TOTAL_PHASE_CAP_FACTOR: _CAP, setLifecycle, resetLifecycle } = __test
@@ -295,7 +296,7 @@ export class TestHarness {
   private bridgeUp(sid: string): void {
     const written: Array<Record<string, unknown>> = this.wire.get(sid) ?? []
     this.wire.set(sid, written)
-    transport.set(sid, { sourceHost: 'local', sessionId: sid, buf: '', socket: { write: (d: string) => { written.push(JSON.parse(d)); return true }, end() {}, destroyed: false } as any })
+    transport.set(sid, { sourceHost: LOCAL_HOST, sessionId: sid, buf: '', socket: { write: (d: string) => { written.push(JSON.parse(d)); return true }, end() {}, destroyed: false } as any })
   }
 
   disconnect(role: string): void {

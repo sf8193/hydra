@@ -132,6 +132,18 @@ export function parseMemoryPressure(out: string): MemoryPressure | undefined {
   return level === undefined ? undefined : PRESSURE_LEVELS[level]
 }
 
+/**
+ * `sysctl kern.memorystatus_level hw.memsize` (macOS): the kernel's own free percentage of RAM and the RAM in bytes. Undefined when either is absent or not a
+ * number (a blank value is not 0 MB free). Pages counted free and inactive read about half of the kernel's figure, so they are not used.
+ */
+export function parseRam(out: string): { freeRamMB: number; totalRamMB: number } | undefined {
+  const pct = out.match(/kern\.memorystatus_level:\s*(\d+)/)?.[1]
+  const bytes = out.match(/hw\.memsize:\s*(\d+)/)?.[1]
+  if (pct === undefined || bytes === undefined || Number(pct) > 100) return undefined
+  const totalRamMB = Math.round(Number(bytes) / 1048576)
+  return { freeRamMB: Math.round(totalRamMB * Number(pct) / 100), totalRamMB }
+}
+
 export type SwapUsage = { usedMB: number; totalMB: number }
 
 const toMB = (n: string, unit: string) => Math.round(Number(n) * (unit === 'G' ? 1024 : unit === 'K' ? 1 / 1024 : 1))

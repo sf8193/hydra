@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { parsePs, type ProcStat } from '../../infra/cpu-spin.js'
+import { parsePs, parseRam, type ProcStat } from '../../infra/cpu-spin.js'
 import { childrenIndex, paneVitals, parsePaneRoots, snapshotFrom } from '../../infra/vitals-snapshot.js'
 
 describe('pane vitals from one process snapshot', () => {
@@ -92,4 +92,13 @@ test('no sync spawn in the vitals modules', () => {
   const cw = src('sessions/cpu-watch.ts')
   expect(cw).not.toMatch(SYNC_SPAWN)
   expect([...new Set(cw.match(/\b\w+Sync\b/g))].sort()).toEqual(['readFileSync', 'readdirSync'])
+})
+
+describe('free RAM, which placement ranks hosts by', () => {
+  test('the kernel\'s free percentage of the RAM the machine has; a reading that is absent, blank or past 100% is unknown, never 0', () => {
+    expect(parseRam('kern.memorystatus_level: 62\nhw.memsize: 17179869184\n')).toEqual({ freeRamMB: 10158, totalRamMB: 16384 })
+    expect(parseRam('kern.memorystatus_level: \nhw.memsize: 17179869184\n')).toBeUndefined()
+    expect(parseRam('hw.memsize: 17179869184\n')).toBeUndefined()
+    expect(parseRam('kern.memorystatus_level: 250\nhw.memsize: 17179869184\n')).toBeUndefined()
+  })
 })

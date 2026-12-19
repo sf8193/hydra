@@ -21,6 +21,7 @@ import { hydraPrompt } from '../../shared/prompts/request.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
 import { ENGINES, ENGINE_PROFILES } from '../../shared/engines/index.js'
+import { LOCAL_HOST } from '../../shared/host-protocol.js'
 
 process.stderr.write = (() => true) as any
 
@@ -1014,7 +1015,7 @@ describe('Claude fork argv', () => {
 
   const launchFork = async (disallowedTools?: string[]) => {
     const name = `fpargv${Math.random().toString(36).slice(2, 8)}`
-    await new ClaudeEngine(transport).launch({ host: 'local',
+    await new ClaudeEngine(transport).launch({ host: LOCAL_HOST,
       sessionId: `sid-${name}`, tmuxName: name, cwd: '/src/dir', originalCwd: '/spawn', model: 'm', prompt: 'P',
       continuation: { kind: 'fork-claude', claudeSessionId: 'cl-argv' }, ...(disallowedTools ? { disallowedTools } : {}),
     })
@@ -1023,7 +1024,7 @@ describe('Claude fork argv', () => {
 
   test('a resumed read_only fork keeps --disallowedTools and starts in its launch dir', async () => {
     const name = `fpresume${Math.random().toString(36).slice(2, 8)}`
-    await new ClaudeEngine(transport).launch({ host: 'local',
+    await new ClaudeEngine(transport).launch({ host: LOCAL_HOST,
       sessionId: `sid-${name}`, tmuxName: name, cwd: '/src/dir', originalCwd: '/spawn', model: 'm', prompt: 'P',
       continuation: { kind: 'resume-claude', claudeSessionId: 'cl-forked' }, disallowedTools: ['Edit', 'Write', 'NotebookEdit'],
     })
@@ -1045,7 +1046,7 @@ describe('Claude fork argv', () => {
     expect(await launchFork()).toContain("export HYDRA_FORKED_FROM_CLAUDE_SESSION_ID='cl-argv'")
     for (const extra of [{}, { continuation: { kind: 'resume-claude' as const, claudeSessionId: 'cl-forked' } }]) {
       const name = `fplineage${Math.random().toString(36).slice(2, 8)}`
-      await new ClaudeEngine(transport).launch({ host: 'local', sessionId: `sid-${name}`, tmuxName: name, cwd: '/src/dir', originalCwd: '/spawn', model: 'm', prompt: 'P', ...extra })
+      await new ClaudeEngine(transport).launch({ host: LOCAL_HOST, sessionId: `sid-${name}`, tmuxName: name, cwd: '/src/dir', originalCwd: '/spawn', model: 'm', prompt: 'P', ...extra })
       const line = fake.calls().find(c => c.startsWith('new-session') && c.includes(name)) ?? ''
       expect(line).toContain(`export HYDRA_SESSION_ID='sid-${name}'`)
       expect(line).not.toContain('HYDRA_FORKED_FROM_CLAUDE_SESSION_ID')
@@ -1055,7 +1056,7 @@ describe('Claude fork argv', () => {
   test('the spawn env names the session\'s thread and type; empty when unknown', async () => {
     const launchLine = async (extra: Partial<LaunchInput>) => {
       const name = `fpthread${Math.random().toString(36).slice(2, 8)}`
-      await new ClaudeEngine(transport).launch({ host: 'local', sessionId: `sid-${name}`, tmuxName: name, cwd: '/src/dir', originalCwd: '/spawn', model: 'm', prompt: 'P', ...extra })
+      await new ClaudeEngine(transport).launch({ host: LOCAL_HOST, sessionId: `sid-${name}`, tmuxName: name, cwd: '/src/dir', originalCwd: '/spawn', model: 'm', prompt: 'P', ...extra })
       return fake.calls().find(c => c.startsWith('new-session') && c.includes(name)) ?? ''
     }
     const line = await launchLine({ threadId: 'th-own', sessionType: 'thread_guest' })

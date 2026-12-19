@@ -80,8 +80,16 @@ export type InteractAction =
  */
 export type LocalInteractAction = Exclude<InteractAction, { kind: 'literal' }> | { kind: 'literal'; text: string; trailingKey?: string; pinned?: { ready: (paneId: string) => Promise<void> } }
 
-/** The hosts there are. One value until a second machine exists: a name no host answers to cannot be written. */
-export type HostName = 'local'
+declare const hostNameBrand: unique symbol
+/**
+ * The name of a machine that runs sessions: `local`, or a `[hosts.<name>]` of hydra.toml. Branded: the only makers are `LOCAL_HOST` and the config
+ * parser (config/load-hosts.ts), so no other code can write a name the config does not declare. A record read from disk is cast to it, which is why
+ * `hosts.of` answers for a name the config no longer has.
+ */
+export type HostName = string & { readonly [hostNameBrand]: true }
+export const LOCAL_HOST = 'local' as HostName
+/** What a `[hosts.<name>]` name may be: lowercase letters, digits and "-", at most 24 characters. It is part of a socket path, so no more. */
+export const HOST_NAME_RE = /^[a-z0-9][a-z0-9-]{0,23}$/
 
 /** A session to create: its tmux name and the shell command its first process runs. */
 export type StartSpec = { tmuxName: string; command: string }
@@ -185,6 +193,8 @@ export type HostTaskAnswer = {
  * whichever host gave it, and a host that cannot answer says so in the kind's own terms ('unreachable') or rejects (`HostUnreachableError`), never as 'dead' or empty.
  */
 export interface Host {
+  /** Where a session on this host reaches the daemon (its `DAEMON_SOCK`): a path on that host's own disk. */
+  readonly bridgeEndpoint: string
   view(): HostView
   snapshot(): Promise<VitalsSnapshot>
   start(spec: StartSpec): Promise<SessionLiveness>

@@ -98,6 +98,8 @@ export const TOP: Record<keyof HydraConfig, Class> = {
   main: 'plain', slackLineEmoji: 'plain', vitals: 'plain', events: 'plain', home: 'plain',
   // Whether sessions may put choices to the operator, and what hydra writes and draws for them.
   decisions: 'loud',
+  // Which machines run sessions, and how many each takes.
+  hosts: 'loud',
 }
 export const SPECIALIST: Record<KeysOf<Specialist>, Class> = {
   restricted: 'own', canOnlyWriteTo: 'own', cannotRead: 'own', denyCommands: 'own', browserProfile: 'own', tools: 'own', mcpServerNames: 'own', sendsTo: 'own',

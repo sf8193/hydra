@@ -11,6 +11,7 @@ import { BRIDGE_CHANNEL_FLAG, BRIDGE_MCP_SERVER_KEY, MCP_CONFIG, PLUGIN_MANIFEST
 import { ClaudeEngine } from '../../engines/claude-engine.js'
 import { claudeConfigDir } from '../../shared/constants.js'
 import { withFakeTmux } from './fake-tmux.js'
+import { LOCAL_HOST } from '../../shared/host-protocol.js'
 
 const KEY = 'plugin:discord:discord'
 const OTHERS = {
@@ -112,7 +113,7 @@ describe('bridge key derivation', () => {
 })
 
 describe('ClaudeEngine.launch', () => {
-  const input = { sessionId: 'na-s', tmuxName: 'na-t', host: 'local' as const, cwd: '/tmp', originalCwd: '/tmp', model: 'claude-opus-4-1', prompt: 'hi' }
+  const input = { sessionId: 'na-s', tmuxName: 'na-t', host: LOCAL_HOST, cwd: '/tmp', originalCwd: '/tmp', model: 'claude-opus-4-1', prompt: 'hi' }
 
   async function launchWith(cache: object | null): Promise<{ result: Awaited<ReturnType<ClaudeEngine['launch']>>; log: string; after: unknown }> {
     const fake = withFakeTmux() // also points CLAUDE_CONFIG_DIR at its own temp dir: never the real ~/.claude

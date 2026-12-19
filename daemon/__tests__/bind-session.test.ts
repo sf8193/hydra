@@ -10,6 +10,7 @@ import { bindHearing } from '../../app/hears.js'
 import { hearerOf, hearerThread } from '../../sessions/hears.js'
 import { noteMainChannel } from '../../sessions/main.js'
 import './arm-gate.js'
+import { LOCAL_HOST } from '../../shared/host-protocol.js'
 
 const realStderr = process.stderr.write
 const realSend = gateway.send
@@ -27,7 +28,7 @@ const make = (id: string): SessionInfo => {
   registry.set(id, info)
   registry.setThread(info.threadId, id)
   threadRegistry.set(info.threadId, { threadId: info.threadId, sessionHistory: [], totalMessages: 0, lastHeard: 1 } as any)
-  transport.set(id, { sourceHost: 'local', sessionId: id, buf: '', socket: { write: () => true, end() {}, destroyed: false } as any })
+  transport.set(id, { sourceHost: LOCAL_HOST, sessionId: id, buf: '', socket: { write: () => true, end() {}, destroyed: false } as any })
   return info
 }
 const inChat = (channelId: string, parentChannelId: string | null = null) => ({ channelId, effectiveThreadId: parentChannelId ? channelId : null, parentChannelId })

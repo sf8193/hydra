@@ -21,7 +21,7 @@ flowchart TD
     HELD -- no --> TL["withThreadLock(targetKeyForThread)"]
     TL --> CO{"occupancy"}
     CO -- "connected / starting" --> REF["refuse: running / still starting"]
-    CO -- unreachable --> REFU["refuse: its host cannot be reached, it waits"]
+    CO -- unreachable --> REFU["refuse: its host (named) cannot be reached, it waits; a revive stays on that host"]
     CO -- orphaned --> RTO["reviveThread(orphan)"]
     CO -- "dead / none" --> MD["resume: markDead"]
     RTO --> RT

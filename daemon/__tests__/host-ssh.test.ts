@@ -12,6 +12,7 @@ import { TMUX_TIMEOUT_MS } from '../../infra/tmux.js'
 import { WATCH_ERRORS } from '../../infra/detect-pr.js'
 import { WIRE_SENTINEL, encodeResponse, type WireOp, type WireValue } from '../../shared/host-wire.js'
 import { localRemote } from './host-remote.js'
+import { type HostName } from '../../shared/host-protocol.js'
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'host-ssh-')))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -23,7 +24,7 @@ describe('every op end to end through the far side', () => {
   const state = join(root, 'far-state'), work = join(root, 'work')
   const calls: string[][] = []
   let host: SshHost
-  beforeAll(() => { mkdirSync(state); mkdirSync(work); host = new SshHost({ name: 'mini', target: 'unused', run: localRemote(state, calls) }) })
+  beforeAll(() => { mkdirSync(state); mkdirSync(work); host = new SshHost({ name: 'mini' as HostName, target: 'unused', run: localRemote(state, calls) }) })
 
   test('start, liveness, interact, screen, snapshot, stop', async () => {
     expect(await host.start({ tmuxName: 'sshspec', command: 'cat # SECRET-TOKEN-123' })).toBe('alive')
@@ -74,7 +75,7 @@ describe('every op end to end through the far side', () => {
 })
 
 describe('what the far side does not say', () => {
-  const never = (run: SshRun) => new SshHost({ name: 'mini', target: 'unused', run, now: () => 0 })
+  const never = (run: SshRun) => new SshHost({ name: 'mini' as HostName, target: 'unused', run, now: () => 0 })
   const exits = (code: number | null, stdout = '') => () => Promise.resolve({ code, signal: code === null ? 'SIGKILL' : null, stdout })
 
   // Regression: an unreachable host must read as unreachable, never as a dead session or an empty pane, and a malformed answer must not read as either.
@@ -107,7 +108,7 @@ describe('view reads the last good snapshot and never says dead without one', ()
   const clock = { t: 1_000 }
   const withSnapshot = (names: string[] | undefined) => {
     let next: ReturnType<SshRun> = Promise.resolve(answer('snapshot', snapshotOf(names)))
-    const host = new SshHost({ name: 'mini', target: 'unused', run: () => next, now: () => clock.t })
+    const host = new SshHost({ name: 'mini' as HostName, target: 'unused', run: () => next, now: () => clock.t })
     return { host, then: (r: Awaited<ReturnType<SshRun>>) => { next = Promise.resolve(r) } }
   }
 
@@ -147,7 +148,7 @@ describe('view reads the last good snapshot and never says dead without one', ()
       if (argv[2] === 'stop') { clock.t += 1_000; return Promise.resolve(answer('stop', 'stopped')) }
       return new Promise(resolve => waiting.push(resolve))
     }
-    const host = new SshHost({ name: 'mini', target: 'unused', run, now: () => clock.t })
+    const host = new SshHost({ name: 'mini' as HostName, target: 'unused', run, now: () => clock.t })
     await host.snapshot()
     expect(host.view().liveness('a')).toBe('alive')
     const late = host.snapshot()
@@ -184,7 +185,7 @@ describe('the hold, the channels and the pane order', () => {
   // Regression: a down link costs one timeout; every call after it, within the hold, fails at once without a new ssh.
   test('after an unreachable answer calls fail without running ssh until the hold ends', async () => {
     let ran = 0, t = 0
-    const host = new SshHost({ name: 'mini', target: 'unused', now: () => t, run: () => { ran++; return Promise.resolve({ code: 255, signal: null, stdout: '' }) } })
+    const host = new SshHost({ name: 'mini' as HostName, target: 'unused', now: () => t, run: () => { ran++; return Promise.resolve({ code: 255, signal: null, stdout: '' }) } })
     await expect(host.screen({ tmuxName: 's' })).rejects.toBeInstanceOf(HostUnreachableError)
     await expect(host.screen({ tmuxName: 's' })).rejects.toBeInstanceOf(HostUnreachableError)
     expect(await host.stop('s')).toBe('unreachable')
@@ -202,7 +203,7 @@ describe('the hold, the channels and the pane order', () => {
       if (argv[2] === 'stop') return Promise.resolve({ code: 255, signal: null, stdout: '' })
       return new Promise(resolve => gates.push(() => resolve(answer('screen', 'x'))))
     }
-    const host = new SshHost({ name: 'mini', target: 'unused', now: () => t, run })
+    const host = new SshHost({ name: 'mini' as HostName, target: 'unused', now: () => t, run })
     const busy = Array.from({ length: SSH_CHANNELS - SSH_RESERVED }, () => host.screen({ tmuxName: 's' }))
     await host.stop('s')
     const snapshots = Array.from({ length: SSH_RESERVED }, () => host.snapshot().catch(e => e))
@@ -220,7 +221,7 @@ describe('the hold, the channels and the pane order', () => {
       started.push(op)
       gates.push(() => resolve(op === 'snapshot' ? answer('snapshot', snapshotOf([])) : op === 'stop' ? answer('stop', 'stopped') : answer('screen', 'x')))
     })
-    const host = new SshHost({ name: 'mini', target: 'unused', run })
+    const host = new SshHost({ name: 'mini' as HostName, target: 'unused', run })
     const screens = Array.from({ length: SSH_CHANNELS + 2 }, () => host.screen({ tmuxName: 's' }))
     await Bun.sleep(20)
     expect(started).toHaveLength(SSH_CHANNELS - SSH_RESERVED)
@@ -242,7 +243,7 @@ describe('the hold, the channels and the pane order', () => {
       started.push(id)
       gates.set(id, () => resolve({ code: 0, signal: null, stdout: `${encodeResponse('interact', null)}\n` }))
     })
-    const host = new SshHost({ name: 'mini', target: 'unused', run })
+    const host = new SshHost({ name: 'mini' as HostName, target: 'unused', run })
     const a = host.interact({ tmuxName: 'p' }, { kind: 'literal', text: 'A' })
     const b = host.interact({ tmuxName: 'p' }, { kind: 'literal', text: 'B' })
     await Bun.sleep(10)
@@ -267,7 +268,7 @@ describe('timeouts and stderr', () => {
       const op = argv[2] as WireOp
       return Promise.resolve(op === 'task' ? { code: 0, signal: null, stdout: `${encodeResponse('task', { ok: true, text: 'x' })}\n` } : answer('interact' as WireOp, null as never))
     }
-    const host = new SshHost({ name: 'mini', target: 'unused', run })
+    const host = new SshHost({ name: 'mini' as HostName, target: 'unused', run })
     await host.runTask({ kind: 'ask_fork', claudeSessionId: 'c', cwd: '/', question: 'q', timeoutMs: 7_000 })
     await host.interact({ tmuxName: 'a' }, { kind: 'paste', text: 'p' })
     await host.interact({ tmuxName: 'a' }, { kind: 'literal', text: 'l' })
@@ -284,7 +285,7 @@ describe('timeouts and stderr', () => {
   // Regression: "exit 1" alone leaves nobody knowing why; the far side's last words go into the reason, behind the host's name.
   test('the far side stderr tail is in the protocol error and the unreachable reason', async () => {
     const long = `${'x'.repeat(2_000)}Permission denied (publickey)`
-    const exit = (code: number) => new SshHost({ name: 'mini', target: 'unused', run: () => Promise.resolve({ code, signal: null, stdout: '', stderr: long }) })
+    const exit = (code: number) => new SshHost({ name: 'mini' as HostName, target: 'unused', run: () => Promise.resolve({ code, signal: null, stdout: '', stderr: long }) })
     const proto = await exit(1).screen({ tmuxName: 's' }).catch(e => e)
     expect(proto).toBeInstanceOf(HostProtocolError)
     expect(proto.message.startsWith('host mini: screen: exit 1: ')).toBe(true)
@@ -292,7 +293,7 @@ describe('timeouts and stderr', () => {
     expect(proto.message.length).toBeLessThan(600)
     const down = await exit(255).screen({ tmuxName: 's' }).catch(e => e)
     expect(down.message).toBe(`host mini is not answering: ${long.slice(-500)}`)
-    expect((await new SshHost({ name: 'mini', target: 'unused', run: () => Promise.resolve({ code: 255, signal: null, stdout: '' }) }).screen({ tmuxName: 's' }).catch(e => e)).message).toBe('host mini is not answering')
+    expect((await new SshHost({ name: 'mini' as HostName, target: 'unused', run: () => Promise.resolve({ code: 255, signal: null, stdout: '' }) }).screen({ tmuxName: 's' }).catch(e => e)).message).toBe('host mini is not answering')
   })
 })
 

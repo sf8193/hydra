@@ -80,6 +80,15 @@ router = "main"                       # optional: where a tag of this app goes i
 bot_token_env = "SALES_SLACK_BOT_TOKEN"
 socket_token_env = "SALES_SLACK_APP_TOKEN"
 
+# --- hosts: other machines that run sessions, [hosts.<name>]. `local`, the machine the daemon runs on, is always there and is not declared. Read at boot: an edit takes a restart. ---
+# A new Claude session starts on the machine with the most free memory that answers and has room; Codex, agy and omp stay on `local`. A session stays on its machine when it is revived or handed off.
+# The daemon drives each host over SSH (key login, no password): `hydra` must run there. Remote launch is not end to end yet (docs/concepts.md, Host).
+
+[hosts.mini2]
+ssh = "mini2.local"                   # required: what ssh connects to, a host or user@host (no spaces, no leading "-")
+command = "/usr/local/bin/hydra"      # optional: the far side's hydra (default "hydra"). A non-interactive ssh has no /opt/homebrew/bin or /usr/local/bin on its PATH, which hydra puts first; give a path when hydra lives elsewhere
+max_sessions = 12                     # optional: placement puts at most this many sessions on it (default: no cap)
+
 # --- people: whom hydra recognizes. Anyone not here is a stranger. ---
 
 [people.op]

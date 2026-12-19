@@ -19,7 +19,7 @@ import { resolveEngine } from '../../sessions/engine-instances.js'
 import { engineProgramRefusal } from '../../engines/engine-program.js'
 import { engineProfile } from '../../shared/engines/index.js'
 import { isResumeContinuation, launchContinuationFrom, type EngineAdapter } from '../../engines/engine-adapter.js'
-import type { HostName } from '../../shared/host-protocol.js'
+import { hostForSpawn } from '../placement.js'
 import { emojiOf } from '../../sessions/anchor-state.js'
 import { resolveListenState, spawnToolNames } from './channel.js'
 import {
@@ -100,7 +100,10 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
   if (!opts?.name && opts?.reuseName && isSpecialistName(opts.reuseName)) {
     throw new Error(`session name "${opts.reuseName}" is specialist ${opts.reuseName}'s: only its own session claims it, and this start did not`)
   }
-  const host: HostName = 'local'   // the one machine until placement exists: the launch and the record carry this one value
+  // The one machine this session runs on: its launch and its record carry this one value. A refusal ends the spawn before a thread or a name is used.
+  const where = hostForSpawn(opts, engine)
+  if ('refused' in where) throw new PolicyRefusal(where.refused)
+  const { host } = where
   const tmuxName = opts?.handedOffFrom ?? (opts?.name
     ? registry.claimSessionName(opts.name, replacing, s => occupancy(s) === 'dead')
     : registry.pickSessionName(opts?.reuseName ? { name: opts.reuseName, replacing } : undefined, threadRegistry.lastUsedByName(), listSpecialists().map(([id]) => id)))
@@ -238,6 +241,7 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
     })
   } finally {
     clearPendingSessionToken(sessionId)
+    where.started()
   }
   // A claimed name took over from dead records of that name in other threads (a specialist that moved): retire them,
   // so a lookup by name finds this session, and boot recovery does not revive them into threads left behind.

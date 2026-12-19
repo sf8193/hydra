@@ -10,7 +10,7 @@ import { readFile } from 'fs/promises'
 import { cpus, loadavg } from 'os'
 import { promisify } from 'util'
 import {
-  createHostIdleMeter, parseMeminfoSwap, parseMemoryPressure, parsePs, parseSwapUsage,
+  createHostIdleMeter, parseMeminfoSwap, parseMemoryPressure, parsePs, parseRam, parseSwapUsage,
   type SwapUsage,
 } from './cpu-spin.js'
 import type { MemoryPressure, PaneVitals, ProcStat, SystemPressure, VitalsSnapshot } from '../shared/vitals-types.js'
@@ -95,18 +95,18 @@ export function paneVitals(procs: Map<number, ProcStat>, kids: Map<number, numbe
   return { pid: subtree[0] ?? root, rssMB: Math.round(rssKb / 1024), panePid: root }
 }
 
-/** Swap, and on macOS the OS's memory pressure level, from one read. */
-async function memory(): Promise<{ swap?: SwapUsage; level?: MemoryPressure }> {
+/** Swap, and on macOS the OS's memory pressure level and free RAM, from one read. */
+async function memory(): Promise<{ swap?: SwapUsage; level?: MemoryPressure; ram?: ReturnType<typeof parseRam> }> {
   if (process.platform === 'darwin') {
     let out: string
     // By path: sysctl lives in /usr/sbin, which a launchd-started daemon's PATH leaves out. An OID this macOS lacks
     // fails the call but leaves the others on stdout, so a missing level does not cost the swap reading.
-    try { out = await vitalsExec('/usr/sbin/sysctl', ['kern.memorystatus_vm_pressure_level', 'vm.swapusage']) } catch (err) {
+    try { out = await vitalsExec('/usr/sbin/sysctl', ['kern.memorystatus_vm_pressure_level', 'vm.swapusage', 'kern.memorystatus_level', 'hw.memsize']) } catch (err) {
       const stdout = (err as { stdout?: unknown }).stdout
       if (typeof stdout !== 'string') return {}
       out = stdout
     }
-    return { swap: parseSwapUsage(out), level: parseMemoryPressure(out) }
+    return { swap: parseSwapUsage(out), level: parseMemoryPressure(out), ram: parseRam(out) }
   }
   try { return { swap: parseMeminfoSwap(await readFile('/proc/meminfo', 'utf8')) } } catch { return {} }
 }
@@ -117,10 +117,10 @@ const hostIdle = createHostIdleMeter()
 export async function systemPressure(): Promise<SystemPressure> {
   const [load1, , load15] = loadavg()
   const cores = cpus()
-  const { swap, level } = await memory()
+  const { swap, level, ram } = await memory()
   return {
     load1, load15, cores: cores.length, idlePct: hostIdle(cores.map(c => c.times)),
-    memoryPressure: level, swapUsedMB: swap?.usedMB, swapTotalMB: swap?.totalMB, platform: process.platform,
+    memoryPressure: level, swapUsedMB: swap?.usedMB, swapTotalMB: swap?.totalMB, ...ram, platform: process.platform,
   }
 }
 

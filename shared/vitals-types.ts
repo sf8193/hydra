@@ -14,6 +14,8 @@ export type MemoryPressure = 'normal' | 'warn' | 'critical'
 export type SystemPressure = {
   load1: number; load15?: number; cores: number; idlePct?: number
   memoryPressure?: MemoryPressure; swapUsedMB?: number; swapTotalMB?: number
+  /** macOS only: the RAM the kernel counts free (`kern.memorystatus_level`% of `hw.memsize`), what placement ranks hosts by. Undefined, never 0, when it could not be read. */
+  freeRamMB?: number; totalRamMB?: number
   /** Where it was read: on darwin memory is judged by `memoryPressure` alone. Absent is not darwin. */
   platform?: NodeJS.Platform
 }

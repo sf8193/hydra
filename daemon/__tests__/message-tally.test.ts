@@ -17,6 +17,7 @@ import * as slackRuntime from '../../connectors/slack/runtime.js'
 import { notifyParentOfEnd } from '../../app/parent-notice.js'
 import { __test } from '../../app/protocol-runner.js'
 import './arm-gate.js'
+import { LOCAL_HOST } from '../../shared/host-protocol.js'
 
 const realStderr = process.stderr.write
 const realSend = gateway.send
@@ -34,7 +35,7 @@ const make = (id: string, over: Record<string, unknown> = {}): SessionInfo => {
   registry.set(id, info)
   registry.setThread(info.threadId, id)
   threadRegistry.set(info.threadId, { threadId: info.threadId, sessionHistory: [], totalMessages: 0, lastHeard: 1 } as any)
-  transport.set(id, { sourceHost: 'local', sessionId: id, buf: '', socket: { write: () => true, end() {}, destroyed: false } as any })
+  transport.set(id, { sourceHost: LOCAL_HOST, sessionId: id, buf: '', socket: { write: () => true, end() {}, destroyed: false } as any })
   return info
 }
 const child = (id: string, parent: SessionInfo, over: Record<string, unknown> = {}) => make(id, { parentId: parent.sessionId, ...launchCounts(parent.sessionId, 'handoff', false), ...over })

@@ -16,7 +16,8 @@ import type { EngineAdapter, ProviderId, SignInVia } from '../engines/engine-ada
 import type { MessageTally } from './message-tally.js'
 import type { OverviewHolder, ProgressOverview } from '../shared/home-board.js'
 import type { ReplyMarks } from '../infra/home-status.js'
-import type { AdoptedWorktree, SessionWorktree } from '../shared/host-protocol.js'
+import type { AdoptedWorktree, HostName, SessionWorktree } from '../shared/host-protocol.js'
+import { hosts } from '../infra/host/pool.js'
 export type { AdoptedWorktree, SessionWorktree }
 
 // ---------------------------------------------------------------------------
@@ -43,7 +44,7 @@ export type SessionInfo = ReplyMarks & {
   createdAt: number
   lastActive: number
   tmuxName: string
-  host?: import('../shared/host-protocol.js').HostName  // the machine it runs on: the spawn writes it; absent on a record from before it, which hosts.of reads as local
+  host?: HostName  // the machine it runs on: the spawn writes it; absent on a record from before it, which hosts.of reads as local
   listening: boolean
   paused?: boolean
   description?: string
@@ -308,7 +309,7 @@ export type SpawnOpts = {
   worktreeBranchSuffix?: string // appended to `wt/<name>` to avoid branch collisions between same-named builders
   preserveWorktree?: boolean  // recovery: reuse the dead session's on-disk worktree instead of destroying+recreating it (keeps unpushed work + lets --resume find the transcript)
   reuseWorktree?: SessionWorktree  // recovery: explicit worktree to adopt in place — survives even after the dead record it came from is deleted (resume-fail fallback tiers)
-  carryOver?: { artifacts?: string[]; contextLinks?: string[]; description?: string; predecessor?: Predecessor; launchCwd?: string; disallowedTools?: string[]; parentId?: string | null; reportOwedSince?: number; initiator?: string; policy?: LaunchPolicy; kickoffHash?: string; conversation?: SessionConversation; sessionName?: string; adoptedWorktrees?: AdoptedWorktree[]; progress?: SessionProgress; lastOperatorMessageAt?: number; attentionAt?: number }  // recovery: deliverables/description (and a handoff successor's predecessor, a fork's launch dir and blocked tools) to re-apply — carried explicitly so fallback tiers keep them after the dead record is gone
+  carryOver?: { artifacts?: string[]; contextLinks?: string[]; description?: string; predecessor?: Predecessor; launchCwd?: string; disallowedTools?: string[]; parentId?: string | null; reportOwedSince?: number; initiator?: string; policy?: LaunchPolicy; kickoffHash?: string; conversation?: SessionConversation; sessionName?: string; adoptedWorktrees?: AdoptedWorktree[]; progress?: SessionProgress; lastOperatorMessageAt?: number; attentionAt?: number; host?: HostName }  // recovery: deliverables/description (and a handoff successor's predecessor, a fork's launch dir and blocked tools) to re-apply — carried explicitly so fallback tiers keep them after the dead record is gone
 }
 
 // ---------------------------------------------------------------------------
@@ -574,16 +575,18 @@ export class SessionRegistry {
         // Derive sessionType early — needed for the guest check below
         ensureSessionType(info)
 
+        // A record on another machine keeps the state it was saved with: that host is asked once it answers, never this machine's tmux.
+        const onThisMachine = hosts.nameOf(info) === hosts.localName
         // A guest stays only if a run file names it (or one is unreadable) and its tmux is up: the run's resume (app/protocol/resume.ts) decides the rest.
         if (info.sessionType === 'thread_guest') {
-          if (keepGuest(info, tmuxSessionState(info.tmuxName) === 'dead')) { this.sessions.set(info.sessionId, info); restored++ } else pruned++
+          if (keepGuest(info, onThisMachine && tmuxSessionState(info.tmuxName) === 'dead')) { this.sessions.set(info.sessionId, info); restored++ } else pruned++
           continue
         }
 
         // One name runs one session: a record a later one took the name from is not what runs under it.
         const succeeded = data.some(o => o !== info && o.tmuxName === info.tmuxName && o.createdAt > info.createdAt)
         // A tmux that doesn't answer says nothing about the record: it keeps the state it was saved with.
-        const state = succeeded ? 'dead' : tmuxSessionState(info.tmuxName)
+        const state = succeeded ? 'dead' : onThisMachine ? tmuxSessionState(info.tmuxName) : 'not responding'
         const tmuxAlive = state === 'alive' || (state === 'not responding' && !info.deadAt)
 
         if (classifyPersisted(info, tmuxAlive) === 'live') {
