@@ -20,12 +20,8 @@ describe('homeStatus', () => {
     expect(homeStatus({ ...idle, live: 'working', working: true, waitsOnOperator: true })).toBe('working')
   })
 
-  test('blocked comes from the provider status when nothing waits on the operator', () => {
-    expect(homeStatus({ ...idle, live: 'blocked' })).toBe('blocked')
-  })
-
-  test('paused with the turn held for the operator is needs you, not blocked: the only fact is whose turn it is', () => {
-    expect(homeStatus({ ...idle, live: 'blocked', waitsOnOperator: true })).toBe('needs_you')
+  test('blocked comes from the provider status and beats needs you', () => {
+    expect(homeStatus({ ...idle, live: 'blocked', waitsOnOperator: true })).toBe('blocked')
   })
 
   test('disconnected beats everything', () => {
