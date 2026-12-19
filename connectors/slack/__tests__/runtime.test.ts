@@ -1356,18 +1356,18 @@ describe('reply_to answers in the thread of one message', () => {
 })
 
 describe('placeFileFor (a download for a specialist that reads only its own folder)', () => {
-  test('a write-confined specialist gets a copy in <workdir>/.inbox; any other recipient gets nothing, so the download stands', () => {
+  test('a write-confined specialist gets a copy in <workdir>/.inbox; any other recipient gets nothing, so the download stands', async () => {
     const { mkdtempSync, writeFileSync, readFileSync, realpathSync } = require('fs') as typeof import('fs')
     const { tmpdir } = require('os') as typeof import('os')
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'place-file-')))
     try {
       const src = join(root, 'F1-a.pdf'); writeFileSync(src, 'bytes')
       const work = join(root, 'work'); require('fs').mkdirSync(work)
-      const p = placeFileFor({ canOnlyWriteTo: 'workdir', workdir: work }, src, 'a.pdf')!
+      const p = (await placeFileFor({ canOnlyWriteTo: 'workdir', workdir: work }, src, 'a.pdf'))!
       expect(p.startsWith(join(work, '.inbox') + '/')).toBe(true)
       expect(readFileSync(p, 'utf8')).toBe('bytes')
-      expect(placeFileFor({ workdir: work }, src, 'a.pdf')).toBeUndefined()
-      expect(placeFileFor(undefined, src, 'a.pdf')).toBeUndefined()
+      expect(await placeFileFor({ workdir: work }, src, 'a.pdf')).toBeUndefined()
+      expect(await placeFileFor(undefined, src, 'a.pdf')).toBeUndefined()
     } finally { rmSync(root, { recursive: true, force: true }) }
   })
 })

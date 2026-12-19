@@ -7,10 +7,8 @@
 
 import { App, webApi, type types } from '@slack/bolt'
 import { readFileSync, writeFileSync } from 'fs'
-import { discardInboxFiles, writeInboxFile } from '../infra/confined-inbox.js'
 import { platformTranscriptText } from '../infra/transcription.js'
 import { customEmojiId } from '../shared/slack-lines.js'
-import type { InboxLimits } from '../config/write-confinement.js'
 import { SocketSupervisor, type SocketEmitter } from '../infra/socket-supervisor.js'
 import { ThrottledQueue } from '../throttled-queue.js'
 import { APP_BUTTON_ACTION, HOME_STATUS_ACTION_PREFIX, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
@@ -33,6 +31,7 @@ import type {
   MessagePage,
   ThreadInfo,
   DownloadedFile,
+  InboxStore,
   ButtonDef,
   ButtonClick,
   AttachmentInfo,
@@ -638,7 +637,7 @@ export class SlackGateway implements ChatGateway {
     return { id: `${channel}:${threadTs}`, url }
   }
 
-  async downloadAttachments(channelId: string, messageId: string, inboxDir: string, limits?: InboxLimits): Promise<DownloadedFile[]> {
+  async downloadAttachments(channelId: string, messageId: string, store: InboxStore): Promise<DownloadedFile[]> {
     if (!this.app) throw new Error('not connected')
     const { channel, threadTs } = this.parseChannelId(channelId)
 
@@ -650,38 +649,32 @@ export class SlackGateway implements ChatGateway {
     if (!msg) throw new Error(`message ${messageId} not found in ${channelId}`)
     if (!msg.files?.length) return []
 
-    const results: DownloadedFile[] = []
-    try {
-      for (const file of msg.files) {
-        if (!file.url_private_download && !file.url_private) continue
-        const url = file.url_private_download ?? file.url_private!
-        const size = file.size ?? 0
-        if (size > MAX_ATTACHMENT_BYTES) {
-          throw new Error(`attachment too large: ${(size / 1024 / 1024).toFixed(1)}MB, max 25MB`)
-        }
-
-        const res = await fetch(url, {
-          headers: { Authorization: `Bearer ${this.app.client.token}` },
-        })
-        const buf = Buffer.from(await res.arrayBuffer())
-
-        const path = writeInboxFile(inboxDir, file.name || `${file.id}`, buf, limits)
-
-        const platformTranscript = platformTranscriptText(file.transcription)
-        results.push({
-          path,
-          name: (file.name ?? file.id ?? 'unknown').replace(/[\[\]\r\n;]/g, '_'),
-          contentType: file.mimetype ?? 'unknown',
-          sizeKB: (size / 1024).toFixed(0),
-          ...(platformTranscript && { platformTranscript }),
-        })
+    const sent = msg.files.filter(f => f.url_private_download || f.url_private)
+    const downloaded: { name: string; data: Buffer }[] = []
+    for (const file of sent) {
+      const url = file.url_private_download ?? file.url_private!
+      const size = file.size ?? 0
+      if (size > MAX_ATTACHMENT_BYTES) {
+        throw new Error(`attachment too large: ${(size / 1024 / 1024).toFixed(1)}MB, max 25MB`)
       }
-    } catch (err) {
-      // A confined session's inbox is its own folder: files this call already saved are not left behind for a message that says none were.
-      if (limits) discardInboxFiles(results.map(r => r.path))
-      throw err
+
+      const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${this.app.client.token}` },
+      })
+      downloaded.push({ name: file.name || `${file.id}`, data: Buffer.from(await res.arrayBuffer()) })
     }
-    return results
+
+    const paths = await store(downloaded)
+    return sent.map((file, i) => {
+      const platformTranscript = platformTranscriptText(file.transcription)
+      return {
+        path: paths[i]!,
+        name: (file.name ?? file.id ?? 'unknown').replace(/[\[\]\r\n;]/g, '_'),
+        contentType: file.mimetype ?? 'unknown',
+        sizeKB: ((file.size ?? 0) / 1024).toFixed(0),
+        ...(platformTranscript && { platformTranscript }),
+      }
+    })
   }
 
   async sendDM(userId: string, text: string, buttons?: ButtonDef[]): Promise<void> {

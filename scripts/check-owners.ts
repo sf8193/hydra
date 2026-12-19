@@ -114,6 +114,15 @@ export const RULES: Rule[] = [
     why: 'ask a worktree question through hosts.of(...).worktree(), not the manager function',
   },
   {
+    name: 'inbox/spill/confinement file helpers outside the host',
+    pattern: /\b(?:writeInboxFile|discardInboxFiles|placeInInbox|prepareConfinedInbox|spillIfLong|snapshotConfinedFiles)\b/g,
+    // Files are saved and read with hosts.of(...).put()/pull(), so a session's files are checked and kept on its own host, with the same refusals as here.
+    // Each helper stays in its own file (infra/confined-inbox.ts, infra/quiet-send.ts, engines/write-confinement.ts) and the host calls it; tests may use them directly.
+    allowed: ['infra/confined-inbox.ts', 'infra/quiet-send.ts', 'engines/write-confinement.ts', 'infra/host/local-host.ts'],
+    tests: false, ts: true,
+    why: 'save or read a session\'s files through hosts.of(...).put()/pull(), not the helper',
+  },
+  {
     name: 'tmux has-session outside infra/tmux.ts',
     pattern: /\bhas-session\b/g,
     // The daemon asks whether a session exists only through infra/tmux.ts (tmuxSessionState and its readers),

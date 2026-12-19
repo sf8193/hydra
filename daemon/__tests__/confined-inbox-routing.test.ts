@@ -4,9 +4,8 @@
 import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
-import type { InboundMessage } from '../../gateways/gateway.js'
-import { writeInboxFile } from '../../infra/confined-inbox.js'
+import { dirname, join } from 'path'
+import type { InboundMessage, InboxStore } from '../../gateways/gateway.js'
 import { INBOX_DIR_NAME, INBOX_LIMITS, fileRefusal } from '../../config/write-confinement.js'
 import * as access from '../../sessions/access.js'
 import { MAX_ATTACHMENT_BYTES } from '../../shared/constants.js'
@@ -38,7 +37,7 @@ const inbound = (): InboundMessage => ({
 const inboxOf = () => join(WORK, INBOX_DIR_NAME)
 const sharedFiles = () => (existsSync(INBOX_DIR) ? readdirSync(INBOX_DIR).filter(f => f.endsWith('-report.pdf')) : [])
 
-let calls: { dir: string; limits: unknown }[]
+let calls: { dir: string }[]
 let spies: { mockRestore(): void }[] = []
 const stderr = process.stderr.write
 beforeEach(() => {
@@ -47,10 +46,11 @@ beforeEach(() => {
   ;(transport as any).sendOrQueue = () => {}
   rmSync(inboxOf(), { recursive: true, force: true }); rmSync(INBOX_DIR, { recursive: true, force: true })
   spies = [
-    // What a real gateway does with the folder it is given: it saves each file there with the daemon's one writer.
-    spyOn(gateway, 'downloadAttachments').mockImplementation((async (_c: string, _m: string, dir: string, limits?: any) => {
-      calls.push({ dir, limits })
-      return [{ path: writeInboxFile(dir, 'report.pdf', Buffer.from('data'), limits), name: 'report.pdf', contentType: 'application/pdf', sizeKB: '0' }]
+    // What a real gateway does with the store it is given: it hands over the message's files, and the session's host saves them.
+    spyOn(gateway, 'downloadAttachments').mockImplementation((async (_c: string, _m: string, store: InboxStore) => {
+      const [path] = await store([{ name: 'report.pdf', data: Buffer.from('data') }])
+      calls.push({ dir: dirname(path!) })
+      return [{ path: path!, name: 'report.pdf', contentType: 'application/pdf', sizeKB: '0' }]
     }) as any),
     spyOn(gateway, 'getThreadStarterInfo').mockImplementation((async () => null) as any),
     spyOn(gateway, 'fetchChannel').mockImplementation((async (id: string) => ({ id, isThread: true, parentId: 'ib-parent' })) as any),
@@ -66,9 +66,9 @@ afterEach(() => {
 })
 
 describe('a message with an attachment arrives for a write-confined session', () => {
-  test('it is saved in <workdir>/.inbox with the inbox limits, and the message carries that path', async () => {
+  test('it is saved in <workdir>/.inbox, and the message carries that path', async () => {
     const { meta } = await buildNotificationPayload(inbound(), 'ib-confined-thread', 'ib-confined')
-    expect(calls).toEqual([{ dir: inboxOf(), limits: INBOX_LIMITS }])
+    expect(calls).toEqual([{ dir: inboxOf() }])
     expect(meta.downloaded_files!.startsWith(inboxOf() + '/')).toBe(true)
     expect(meta.attachments).toContain(`-> ${meta.downloaded_files}`)
     expect(readFileSync(meta.downloaded_files!, 'utf8')).toBe('data')
@@ -82,7 +82,7 @@ describe('a message with an attachment arrives for a write-confined session', ()
   })
   test('another session gets the shared inbox, as before (no limits, no folder in any workdir)', async () => {
     const { meta } = await buildNotificationPayload(inbound(), 'ib-plain-thread', 'ib-plain')
-    expect(calls).toEqual([{ dir: INBOX_DIR, limits: undefined }])
+    expect(calls).toEqual([{ dir: INBOX_DIR }])
     expect(meta.downloaded_files!.startsWith(INBOX_DIR + '/')).toBe(true)
     expect(existsSync(inboxOf())).toBe(false)
   })
@@ -137,13 +137,13 @@ describe('download_attachment', () => {
   test('a write-confined session\'s files land in its own inbox', async () => {
     const r = await dl('ib-confined')
     expect(r.isError).toBeFalsy()
-    expect(calls).toEqual([{ dir: inboxOf(), limits: INBOX_LIMITS }])
+    expect(calls).toEqual([{ dir: inboxOf() }])
     expect(r.content[0].text).toContain(inboxOf() + '/')
   })
   test('another session\'s still land in the shared inbox', async () => {
     const r = await dl('ib-plain')
     expect(r.isError).toBeFalsy()
-    expect(calls).toEqual([{ dir: INBOX_DIR, limits: undefined }])
+    expect(calls).toEqual([{ dir: INBOX_DIR }])
   })
   test('with a link as .inbox the tool fails with the cause and nothing is written outside', async () => {
     symlinkSync(OUT, inboxOf())
