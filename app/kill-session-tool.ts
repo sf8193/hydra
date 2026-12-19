@@ -40,7 +40,7 @@ export async function killSessionTool(callerSessionId: string | undefined, args:
     const refusal = callerRefusal(caller, info, destroy ? 'destroy' : 'kill')
     if (refusal) throw new Error(refusal)
   }
-  const kill = await killWithDecisions(info, true, args.drop_decisions === true, () => destroy ? killThenDestroy(info, reason, callerSessionId && callerSessionId !== 'main' ? (registry.get(callerSessionId)?.tmuxName ?? 'agent') : 'main') : killSession(info, reason, { ended: 'killed' }).then(() => undefined))
+  const kill = await killWithDecisions(info, destroy, args.drop_decisions === true, () => destroy ? killThenDestroy(info, reason, callerSessionId && callerSessionId !== 'main' ? (registry.get(callerSessionId)?.tmuxName ?? 'agent') : 'main') : killSession(info, reason, { ended: 'killed' }).then(() => undefined))
   if ('refusal' in kill) throw new Error(kill.refusal)
   const res = kill.result
   if (!res) return { content: [{ type: 'text', text: kill.reply(killedText) }] }

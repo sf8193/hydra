@@ -399,9 +399,10 @@ export function withdrawnFrom(log: Entry[], threadId: string, from = 0): Decisio
 }
 
 /** What a kill of `info` does to its thread's decisions: why it waits, decided before it runs; or, read after it ran, the line naming
- *  what it withdrew (`withdrew`, from the log, so an ask posted while the kill ran is named too). `held`: the killer is a session,
- *  through `kill_session` (main's too: a kill is authority over the session, not over the
- *  operator's questions), and did not pass drop_decisions; `hydra kill` from a session's shell, its token checked (main's shell is the operator's). Only a question holds a kill: nothing waits on an act. A kill that is not
+ *  what it withdrew (`withdrew`, from the log, so an ask posted while the kill ran is named too). `held`: the killer is a session
+ *  that destroys the thread (`kill_session` with destroy, main's too: a kill is authority over the session, not over the
+ *  operator's questions; or `hydra kill --destroy` from a session's shell, its token checked: main's shell is the operator's) and did not
+ *  pass drop_decisions; a plain kill withdraws and is never held. Only a question holds a kill: nothing waits on an act. A kill that is not
  *  deliberate (a guest's) withdraws nothing, so nothing holds it. The operator's own kill is never held. The killer is told what was
  *  withdrawn as well as the thread: a destroy deletes the thread, and the notice with it. */
 export function killDecisions(info: SessionInfo, held: boolean, stateDir = STATE_DIR, now = Date.now()): { refusal: string } | { withdrew: () => string | undefined } {
@@ -412,7 +413,7 @@ export function killDecisions(info: SessionInfo, held: boolean, stateDir = STATE
 }
 
 /** A kill under the decisions' hold, in its one order: the hold is decided (`killDecisions`), then `run` does the kill, then what it
- *  withdrew is read. `bySession`: a session is the killer (the tool, or `hydra kill` with a session's token), so asks waiting hold it
+ *  withdrew is read. `bySession`: a session is destroying (the tool with destroy, or `hydra kill --destroy` with a session's token), so asks waiting hold it
  *  unless `drop`; the operator's own kill never waits. `reply(text)`: the kill's reply with what it withdrew on the end, as every
  *  caller says it, including where a destroy was declined after the kill. */
 export async function killWithDecisions<R>(info: SessionInfo, bySession: boolean, drop: boolean, run: () => Promise<R>, stateDir = STATE_DIR, now = Date.now()):
@@ -445,6 +446,7 @@ export function bindDecisionWithdrawals(stateDir = STATE_DIR): () => void {
   // Destroying a thread is deliberate whether or not a session ended it first: its cards are gone with it, so what is still open in it is withdrawn here too.
   const offDestroyed = on('thread:destroyed', ({ threadId, parentChannelId }) => {
     withdrawThread(threadId, stateDir, Date.now(), 'destroyed')
+    endedAt.delete(threadId) // the thread is gone: nothing more is posted in it
     const ds = withdrawnFrom(readLog(stateDir), threadId)
     if (ds.length && parentChannelId) void safeSend(parentChannelId, withdrawnText(ds, `Withdrawn from thread ${threadId}, now deleted`)).catch(e => process.stderr.write(`daemon: decisions withdrawn from ${threadId}: notice not posted: ${(e as Error).message}\n`))
   }, 'decisions: withdraw what is still open in a destroyed thread, and name in the parent channel what was withdrawn from it')

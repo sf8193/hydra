@@ -16,8 +16,10 @@ import { registry, threadRegistry, type SessionInfo } from '../../sessions/regis
 import { sessionTokenHash } from '../../sessions/cli-caller.js'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { DECISIONS_LOG, closedLine, openDecisions, readLog } from '../../infra/decision-log.js'
-import { onThreadDeleted } from '../../app/destroy.js'
+import { _clearDestroyEchoesForTesting, destroyThread, onThreadDeleted } from '../../app/destroy.js'
 import { emit, on } from '../../infra/event-bus.js'
+import * as worktrees from '../../infra/worktree-manager.js'
+import { _setWatchForTesting, listWatches } from '../../connectors/github/pr-watch.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
 
 const NOW = Date.parse('2026-12-13T00:30:00Z')
@@ -51,6 +53,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   offWithdrawals()
+  _clearDestroyEchoesForTesting()
   tmux.restore()
   for (const s of seeded.splice(0)) { registry.delete(s.sessionId); registry.deleteThread(s.threadId); threadRegistry.threads.delete(s.threadId) }
   rmSync(join(STATE_DIR, DECISIONS_LOG), { force: true })
@@ -97,18 +100,21 @@ test('the killer is told what the kill withdrew, as the log records it: an ask p
   expect(later.withdrew()).toBeUndefined()
 })
 
-test('a session\'s kill, and main\'s, is refused before anything is killed while the thread has a decision waiting', async () => {
+test('a session\'s destroy, and main\'s, is refused before anything is killed while the thread has a decision waiting; its plain kill is not held, and withdraws', async () => {
   const pm = seed('pm', 'th-pm')
   const kid = seed('kid', 'th-kid', { parentId: pm.sessionId })
   writeLog([ask('a000000001', 'th-kid'), ask('a000000002', 'th-kid')])
   for (const caller of [pm.sessionId, 'main']) {
-    for (const destroy of [false, true]) {
-      const r = await executeTool('kill_session', { session_id: kid.sessionId, destroy }, caller)
-      expect(r.isError).toBe(true)
-      expect(text(r)).toContain('its thread has 2 decisions waiting on the operator: decision a000000001 "Q a000000001?"; decision a000000002 "Q a000000002?". Nothing was killed')
-      expect(registry.get(kid.sessionId)).toBeDefined()
-    }
+    const r = await executeTool('kill_session', { session_id: kid.sessionId, destroy: true }, caller)
+    expect(r.isError).toBe(true)
+    expect(text(r)).toContain('its thread has 2 decisions waiting on the operator: decision a000000001 "Q a000000001?"; decision a000000002 "Q a000000002?". Nothing was killed')
+    expect(registry.get(kid.sessionId)).toBeDefined()
   }
+  const plain = await executeTool('kill_session', { session_id: kid.sessionId }, pm.sessionId)
+  expect(plain.isError).toBeFalsy()
+  expect(text(plain)).toContain('Withdrawn with the kill: decision a000000001 "Q a000000001?"; decision a000000002 "Q a000000002?"')
+  expect(registry.get(kid.sessionId)).toBeUndefined()
+  expect(['a000000001', 'a000000002'].map(id => closedLine(readLog(STATE_DIR), id)?.how)).toEqual(['withdrawn', 'withdrawn'])
 })
 
 test('a session with no authority over the target hears that, not the target\'s decisions', async () => {
@@ -171,7 +177,7 @@ test('hydra kill --destroy from a session waits on the decisions unless --drop-d
   writeLog([ask('a000000002', 'th-kid')])
   expect(await handleCLIRequest(req({ name: 'kid', destroy: true }))).toMatchObject({ ok: true, data: { destroyed: 'th-kid', withdrew: 'Withdrawn with the kill: decision a000000002 "Q a000000002?".' } })
   expect(registry.get(kid2.sessionId)).toBeUndefined()
-  // Without --destroy a session's shell is read as the operator's own (see the PR): not held either.
+  // Without --destroy a session's kill is never held: it withdraws.
   const kid3 = seed('kid', 'th-kid', { parentId: pm.sessionId })
   writeLog([ask('a000000003', 'th-kid')])
   expect(await handleCLIRequest(req({ name: 'kid' }))).toMatchObject({ ok: true, data: { withdrew: 'Withdrawn with the kill: decision a000000003 "Q a000000003?".' } })
@@ -320,21 +326,67 @@ test('a thread deleted in the chat app with no session left in it has its open a
   expect(registry.get(live.sessionId)).toBeUndefined()
 })
 
-// A session that crashed or went idle keeps its record mapped to the thread: it is dead, so a deleted thread is destroyed, not killed over.
-test('a thread deleted in the chat app after its session crashed withdraws its asks with no edit or post to the thread, and cleans the dead record', async () => {
-  const kid = seed('kid', 'th-kid', { parentId: undefined, deadAt: Date.now() })
+// A session that crashed or went idle keeps its record mapped to the thread: it is dead, so a deleted thread is destroyed, not killed over,
+// and what the kill would have cleaned is cleaned, with nothing said in the deleted thread.
+test('a thread deleted in the chat app after its session crashed: asks withdrawn, PR watch and worktree and registries cleaned, nothing edited or posted to the thread', async () => {
+  const kid = seed('kid', 'th-kid', { parentId: undefined, deadAt: Date.now(), worktree: { repo: '/r/repo', path: '/r/repo-kid', branch: 'sf/kid' } as any })
   tmux.dead('kid')   // the crash: the record stays mapped to the thread
   writeLog([ask('a000000001', 'th-kid')])
+  _setWatchForTesting({ prUrl: 'https://github.com/o/r/pull/7', owner: 'o', repo: 'r', prNumber: 7, to: 'th-kid', revive: true, threadId: 'th-kid', lastCheckedAt: '2026-11-08T00:00:00Z',
+    lastReviewCommentId: 0, lastIssueCommentId: 0, lastReviewId: 0, lastHeadSha: 'h1', lastCheckStatus: 'success', createdAt: 1 })
   const edits: string[] = []
   ;(gateway as any).edit = async (_c: string, id: string) => { edits.push(id); return id }
+  const removed: string[][] = []
+  const wt = spyOn(worktrees, 'destroyWorktree').mockImplementation(async (...a: any[]) => { removed.push(a.slice(0, 3)); return null })
   const events: string[] = []
   const off = on('thread:destroyed', ({ threadId }) => { events.push(threadId) }, 'test')
   onThreadDeleted('th-kid')
-  await flush()
-  off()
+  await new Promise(r => setTimeout(r, 30))
+  off(); wt.mockRestore()
   expect(events).toEqual(['th-kid'])
   expect(closedLine(readLog(STATE_DIR), 'a000000001')).toMatchObject({ how: 'withdrawn', by: 'hydra', evidence: { text: 'its thread was destroyed' } })
   expect(edits).toEqual([])
   expect(posts.filter(p => p.startsWith('th-kid:'))).toEqual([])
+  expect(listWatches().filter(w => w.threadId === 'th-kid')).toEqual([])
+  expect(removed).toEqual([['/r/repo', '/r/repo-kid', 'sf/kid']])
   expect(registry.get(kid.sessionId)).toBeUndefined()
+  expect(registry.getByThread('th-kid')).toBeUndefined()
+  expect(threadRegistry.get('th-kid')).toBeUndefined()
 })
+
+test('a dead session\'s worktree that holds work at risk is kept, for a reason the log states, and still nothing is posted to the deleted thread', async () => {
+  seed('kid', 'th-kid', { parentId: undefined, deadAt: Date.now(), worktree: { repo: '/r/repo', path: '/r/repo-kid', branch: 'sf/kid' } as any })
+  tmux.dead('kid')
+  const wt = spyOn(worktrees, 'destroyWorktree').mockImplementation(async () => 'it has uncommitted changes')
+  const err: string[] = []
+  const w = process.stderr.write
+  process.stderr.write = ((t: string) => { err.push(String(t)); return true }) as typeof process.stderr.write
+  onThreadDeleted('th-kid')
+  await new Promise(r => setTimeout(r, 30))
+  process.stderr.write = w; wt.mockRestore()
+  expect(err.join('')).toContain('kept: it has uncommitted changes')
+  expect(posts.filter(p => p.startsWith('th-kid:'))).toEqual([])
+})
+
+// The chat app echoes a thread delete back. `destroyThread` owns a thread it deletes: the echo must not clean up a second time, whether it
+// arrives before the destroy has dropped its registry entries (the dead record is still mapped) or after.
+for (const when of ['before the destroy cleans up', 'after the destroy is done'] as const) {
+  test(`the echo of a destroy's own thread delete, ${when}, is ignored: the thread is destroyed once and the dead record is not killed again`, async () => {
+    seed('kid', 'th-kid', { parentId: undefined, deadAt: Date.now(), worktree: { repo: '/r/repo', path: '/r/repo-kid', branch: 'sf/kid' } as any })
+    tmux.dead('kid')
+    writeLog([ask('a000000001', 'th-kid')])
+    const removed: string[][] = []
+    const wt = spyOn(worktrees, 'destroyWorktree').mockImplementation(async (...a: any[]) => { removed.push(a.slice(0, 3)); return null })
+    const events: Array<string | undefined> = []
+    const off = on('thread:destroyed', ({ parentChannelId }) => { events.push(parentChannelId) }, 'test')
+    try {
+      ;(gateway as any).deleteThread = async (id: string) => { deleted.push(id); if (when === 'before the destroy cleans up') onThreadDeleted(id) }
+      expect((await destroyThread('th-kid', 'test')).ok).toBe(true)
+      if (when === 'after the destroy is done') onThreadDeleted('th-kid')
+      await new Promise(r => setTimeout(r, 30))
+    } finally { off(); wt.mockRestore() }
+    expect(events).toHaveLength(1)
+    expect(events[0]).toBe('ch-parent')
+    expect(removed).toEqual([])
+  })
+}
