@@ -200,6 +200,23 @@ describe('the layout picks the modules; some guarantees are not the layout\'s to
     for (const b of [command(idleRoot, layout), tab(idleRoot, layout)]) expect(rowsOf(b.sessions).map(x => x.name)).toContain('sub')
   })
 
+  test('the tree_root keeps its own row on Slack when its parent is outside the tree, idle over a day and holding a need, and the root\'s whole tree is idle over a day too', () => {
+    const old = { status: 'idle' as const, lastActive: NOW - 3 * LONG_IDLE_MS }
+    const rows = [row('outer', '🧭', { ...old, progress: { inFlight: '', next: '', needsYou: ['sign it'], at: NOW - 3 * LONG_IDLE_MS } }), kid('sub', 'outer', old), kid('sub-kid', 'sub', old)]
+    const b = tab(rows, { modules: ['on_you', 'tree', 'idle'], treeRoot: 'sub' })
+    expect(rowsOf(b.sessions).map(x => x.name)).toContain('sub')
+    expect(b.longIdle.map(x => x.name)).not.toContain('sub')
+  })
+
+  test('on Discord no session inside the tree_root is folded into a row outside it, when the root has no progress or is idle over a day', () => {
+    for (const rootOver of [{ progress: undefined as never }, { status: 'idle' as const, lastActive: NOW - 3 * LONG_IDLE_MS }]) {
+      const rows = [sends('outer', { status: 'login_required' }), kid('sub', 'outer', rootOver), kid('inner', 'sub')]   // `outer` is in trouble, so it stays on the board
+      const b = command(rows, { modules: ['on_you', 'tree'], treeRoot: 'sub' })
+      expect(rowsOf(b.sessions).map(x => x.name)).toEqual(expect.arrayContaining(['sub', 'inner']))
+      expect(rowsOf(b.sessions).map(x => x.name)).toContain('outer')
+    }
+  })
+
   test('when nothing in the tree is drawn the board says that, and the outside count with it', () => {
     const b = { ...tab([kid('mine', 'nobody'), kid('other', 'nobody2')], { modules: ['on_you', 'tree'], treeRoot: 'mine' }), sessions: [] as never[], longIdle: [] }
     for (const text of [slackText(b), discordText(b)]) { expect(text).toContain('Nothing in this tree is running'); expect(text).toContain('more outside mine') }
@@ -507,7 +524,7 @@ describe('fuzz: every layout the loader accepts loses no session, no held item a
 describe('fuzz: tree_root at every depth, with and without overviews, trouble outside the root', () => {
   const seeded = (seed: number) => () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296
   test('Slack and Discord: the root has its own row, every session in trouble is drawn, and the sessions are drawn or counted exactly', () => {
-    const t = { boards: 0, sessions: 0, trouble: 0, folded: 0 }
+    const t = { boards: 0, sessions: 0, trouble: 0, folded: 0, cut: 0 }
     for (const modules of [['on_you', 'tree'], ['on_you', 'tree', 'idle'], ['on_you', 'tree', 'idle', 'recent']] as const) {
       for (let seed = 1; seed <= 150; seed++) {
         const rnd = seeded(seed * 17 + modules.length)
@@ -521,6 +538,13 @@ describe('fuzz: tree_root at every depth, with and without overviews, trouble ou
           rows.push(row(name, '🐾', { ...(parent ? { parentId: parent } : {}), status, lastActive: NOW - Math.floor(rnd() * 3 * LONG_IDLE_MS), progress: { inFlight: 'building', next: 'testing', needsYou: [], at: NOW - 3_600_000, ...overview } as never }))
         }
         const rootAt = Math.floor(rnd() * n)
+        // Often: the root and its parent idle over a day, the parent holding a need (the root then has its tree's only rows idle too).
+        if (rnd() < 0.4) {
+          const old = { status: 'idle' as const, lastActive: NOW - 3 * LONG_IDLE_MS }
+          rows[rootAt] = { ...rows[rootAt]!, ...old }
+          const up = rows.find(r => r.sessionId === rows[rootAt]!.parentId)
+          if (up) rows[rows.indexOf(up)] = { ...up, ...old, progress: { inFlight: '', next: '', needsYou: ['sign it'], at: NOW - 3 * LONG_IDLE_MS } as never }
+        }
         const layout: HomeLayout = { modules: [...modules], treeRoot: nameAt('s', rootAt) }
         const where = `${modules.join()} seed ${seed} root ${rootAt}`
         for (const surface of ['slack', 'discord'] as const) {
@@ -533,12 +557,20 @@ describe('fuzz: tree_root at every depth, with and without overviews, trouble ou
           const rolled = n - rowCount(b.sessions) - b.longIdle.length - (b.outside?.count ?? 0) - (b.notListed?.sessions ?? 0)
           // Slack nests every session: none is rolled into a row. Discord rolls the sessions under a row that sends an overview into it, and only those.
           if (surface === 'slack') expect(rolled, `${where} slack drawn + counted = total`).toBe(0)
-          else expect(rolled, `${where} discord rolled-in`).toBeGreaterThanOrEqual(0)
+          else {
+            // Independently of the fold: every session is outside the root (counted), or a row, on the idle line or a chip in a drawn row (its name is on the page), or not listed (counted): the sum is the total.
+            // (The page without the holder groups, which name sessions that are not drawn.)
+            const body = discordText({ ...b, onYou: null, onMe: null, onOthers: null })
+            const onPage = rows.filter(r => body.includes(`[${r.name}](`)).length
+            // (A page that cuts rows says so, "Not shown: N more in ...", counting rows and not the sessions rolled into them: only the pages that cut nothing are held to the sum.)
+            if (!/Not shown:/.test(text)) expect(onPage + (b.outside?.count ?? 0) + (b.notListed?.sessions ?? 0), `${where} discord on the page + counted = total`).toBe(n)
+            else t.cut++
+          }
           t.folded += rolled; t.boards++; t.sessions += n
         }
       }
     }
-    console.log(`tree_root fuzz: ${t.boards} boards, ${t.sessions} sessions, ${t.trouble} in trouble all drawn, ${t.folded} rolled into a row`)
+    console.log(`tree_root fuzz: ${t.boards} boards, ${t.sessions} sessions, ${t.trouble} in trouble all drawn, ${t.folded} rolled into a row, ${t.cut} Discord boards cut by the page (counted by the page itself)`)
   }, 60_000)
 })
 

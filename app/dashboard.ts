@@ -269,11 +269,11 @@ function withBuilderTurns(rows: SessionRow[]): SessionRow[] {
   return withTurns.map(r => took.has(r.sessionId) ? { ...r, turnCarried: true as const } : r)
 }
 
-/** `keeps`: a session that keeps its own row whatever it sends (the tree_root). */
-function foldRows(rows: SessionRow[], own?: string, keeps?: string): Map<string, SessionRow[]> {
+/** `tree`: the tree_root keeps its own row whatever it sends, and no session inside the tree is folded into a row outside it. */
+function foldRows(rows: SessionRow[], own?: string, tree?: { root: string; inside: ReadonlySet<string> }): Map<string, SessionRow[]> {
   const sends = (r: SessionRow) => !!r.progress?.overview
   // A row with any progress says what it carries (its overview, stated or derived: itemsOf), so the sessions under it fold into it; one that states an overview itself keeps its row.
-  const into = rollUp(rows.map(r => ({ sessionId: r.sessionId, parentId: r.parentId, root: !!r.progress && (r.sessionId === own || !isLongIdle(r)), stays: sends(r) || r.sessionId === keeps })))
+  const into = rollUp(rows.map(r => ({ sessionId: r.sessionId, parentId: r.parentId, root: !!r.progress && (r.sessionId === own || !isLongIdle(r)), stays: sends(r) || r.sessionId === tree?.root })))
   const byId = new Map(rows.map(r => [r.sessionId, r]))
   const folded = new Map<string, SessionRow[]>()
   // The row a session is drawn in: the nearest ancestor that keeps a row. A session folded into one that is itself folded goes on to that one's row, so no session is left in a row that is not drawn.
@@ -288,7 +288,7 @@ function foldRows(rows: SessionRow[], own?: string, keeps?: string): Map<string,
   }
   for (const id of into.keys()) {
     const rootId = home(id)
-    if (rootId) folded.set(rootId, [...folded.get(rootId) ?? [], byId.get(id)!])
+    if (rootId && !(tree?.inside.has(id) && !tree.inside.has(rootId))) folded.set(rootId, [...folded.get(rootId) ?? [], byId.get(id)!])
   }
   for (const kids of folded.values()) kids.sort((a, b) => b.lastActive - a.lastActive)
   return folded
@@ -328,7 +328,7 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   const outsideRows = inside ? rows.filter(r => !inside.has(r.sessionId) && !inTrouble(r) && !holds(r)) : []
   const gone = new Set(outsideRows.map(r => r.sessionId))
   // Where a layout draws no tree, the board has no row to hold what a session says: only a session in trouble is drawn, and nothing is rolled up.
-  const folded = tree && !nested ? foldRows(rows.filter(r => !gone.has(r.sessionId)), first, root?.sessionId) : new Map<string, SessionRow[]>()
+  const folded = tree && !nested ? foldRows(rows.filter(r => !gone.has(r.sessionId)), first, root && inside ? { root: root.sessionId, inside } : undefined) : new Map<string, SessionRow[]>()
   const foldedIds = new Set([...folded.values()].flat().map(k => k.sessionId))
   const drawn = rows.filter(r => !foldedIds.has(r.sessionId) && !gone.has(r.sessionId) && (tree || inTrouble(r)))
   // A session wants the operator as much as the most urgent one under it: the rank of a row is the lowest of its folded sessions' and its own (nested: of its subtree).
@@ -344,7 +344,7 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   const listed = new Set([...youListed, ...me.listed, ...others.listed])
   const session = (r: SessionRow, isOwn = false) => boardSession(r, shown, listed, isOwn, folded.get(r.sessionId), rows.filter(o => o !== r && !foldedIds.has(o.sessionId)), nested ? { plain: true as const } : {})
   // A subtree is on the idle line only when every session in it, at any depth, is idle over a day: one that is not (working, or in trouble) keeps its row.
-  const activeBelow = (r: SessionRow): boolean => (under?.get(r.sessionId) ?? []).some(c => !isLongIdle(c) || activeBelow(c))
+  const activeBelow = (r: SessionRow): boolean => (under?.get(r.sessionId) ?? []).some(c => !idleRow(c) || activeBelow(c))
   // The tree_root is never on the idle line: it is the board's own row.
   const idleRow = (r: SessionRow) => isLongIdle(r) && r.sessionId !== root?.sessionId
   const idle = (r: SessionRow) => idleRow(r) && !(nested && activeBelow(r))
