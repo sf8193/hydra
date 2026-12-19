@@ -336,3 +336,8 @@ test('recoveryPlan resumes the dead session by id, is generic (boot recovery and
   expect(e.recoveryPlan({ tmuxName: 't', sessionId: 'dead-1' })).toEqual({ generic: true, resume: { kind: 'at-launch', resumeSession: { fromSessionId: 'dead-1' } }, fork: null })
   expect(e.recoveryPlan({ tmuxName: 't' })).toEqual({ generic: true, resume: null, fork: null })
 })
+
+test('agy reads connected only while its host answers alive: a hung tmux is unreachable, not connected', () => {
+  const engine = new AgyEngine({ liveness: () => 'unreachable' } as unknown as ClaudeEngine)
+  expect(engine.isConnected({} as never)).toBe(false)
+})

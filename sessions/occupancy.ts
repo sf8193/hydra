@@ -174,7 +174,7 @@ export function deliverable(o: Occupancy): Deliverability {
 
 /**
  * What a sender (`hydra deliver`, `send_to_thread`) is told before anything is sent, or undefined when it may send: a
- * session that cannot take a message (`deliverable`) is exit 3 (gone), 4 (orphaned). A stuck one could (the queue holds
+ * session that cannot take a message (`deliverable`) is exit 3 (gone) or 4 (orphaned). A stuck one could (the queue holds
  * it), but the sender is told it waits on a person, not a timer: exit 5, `stuck:`, and never "kill it".
  */
 export function senderRefusal(info: { tmuxName: string }, o: Occupancy): { exit: 3 | 4 | 5; reason: string } | undefined {

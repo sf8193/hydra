@@ -264,6 +264,12 @@ describe('idle reap (HYDRA_IDLE_REAP_DAYS)', () => {
     jest.advanceTimersByTime(IDLE_GRACE_MS)
     await settle()
     expect(reapCalls).toEqual([])
+    // The host answers again: the reap is retried and the session is not nudged a second time.
+    liveness = 'alive'
+    jest.advanceTimersByTime(30_000)
+    await settle()
+    expect(sent.length).toBe(1)
+    expect(reapCalls.length).toBe(1)
   })
 
   test('an ephemeral reap is unchanged by the knob, working or not', async () => {

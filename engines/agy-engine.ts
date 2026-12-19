@@ -157,7 +157,7 @@ export class AgyEngine implements EngineAdapter {
     process.stderr.write(`daemon: agy ${info.tmuxName} paste not seen: agy=${this.turn(info, 0).live ?? 'no-event'} head=${hits(head, last)} tail=${hits(tail, last)} before=${before} chars=${text.length}\n`)
     return { status: 'rejected', retryable: false, reason: `the message was pasted into ${info.tmuxName} but the pane never showed it, so it may or may not have been sent` }
   }
-  isConnected(info: SessionInfo): boolean { return this.claude.liveness(info) !== 'dead' }
+  isConnected(info: SessionInfo): boolean { return this.claude.liveness(info) === 'alive' }
   stop(info: SessionInfo): Promise<StopResult> { return this.claude.stop(info) }
   liveness(info: SessionInfo): SessionLiveness { return this.claude.liveness(info) }
   peek(info: SessionInfo, lines?: number): string { return this.claude.peek(info, lines) }
