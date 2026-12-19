@@ -29,6 +29,16 @@ import { lifecycleInstall, plistPath, type InstallOpts } from './lifecycle.js'
 
 export type InitPlatform = 'discord' | 'slack'
 
+/** Ask which chat platform to set up. Returns the raw answer; the caller validates it. */
+export async function promptPlatform(): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout })
+  try {
+    return await new Promise<string>(res => rl.question('Chat platform (discord/slack): ', a => res(a.trim().toLowerCase())))
+  } finally {
+    rl.close()
+  }
+}
+
 /**
  * Claude's channels feature is blocked on Team/Enterprise plans unless managed settings opt in, and blocked inbound is dropped without
  * an error, so the bot looks dead. Set it for the user, after asking, keeping whatever else the file holds.
