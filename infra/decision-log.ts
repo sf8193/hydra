@@ -1,6 +1,6 @@
 // decisions.jsonl: every decision a session asked the operator and how it closed, read whole on each use. app/decisions.ts writes
 // decisions; app/config-proposals.ts and scripts/decision-misses.ts write `reviewed` lines. Kept apart from app/ so a schedule's check script can read it without a gateway.
-import { appendFileSync, readFileSync } from 'fs'
+import { appendFileSync, readFileSync, statSync } from 'fs'
 import { join } from 'path'
 
 export const DECISIONS_LOG = 'decisions.jsonl'
@@ -134,7 +134,37 @@ export function readLog(stateDir: string): Entry[] {
   return text.split('\n').flatMap(l => { try { return l ? [JSON.parse(l) as Entry] : [] } catch { return [] } })
 }
 
-export const appendLog = (stateDir: string, e: Entry) => appendFileSync(join(stateDir, DECISIONS_LOG), '\n' + JSON.stringify(e), { mode: 0o600 })
+/** The decisions asked and the ids closed, kept in memory per state folder so a board build reads no file: built from the log once, kept up to
+ *  date by `appendLog`, and rebuilt only when the file changed underneath (another process wrote it, or it was replaced), which its
+ *  size, modification time and inode show. The log is never trimmed, so reading it whole on every build would grow with every decision ever asked. */
+type Index = { sig: string; asked: Asked[]; closed: Set<string> }
+const indexes = new Map<string, Index>()
+let indexBuilds = 0
+const sigOf = (stateDir: string): string => {
+  try { const st = statSync(join(stateDir, DECISIONS_LOG)); return `${st.ino}:${st.size}:${st.mtimeMs}` } catch { return 'none' }
+}
+const indexIn = (ix: Index, e: Entry): void => { if (e.event === 'asked') ix.asked.push(e); else if (e.event === 'closed') ix.closed.add(e.id) }
+function indexOf(stateDir: string): Index {
+  const sig = sigOf(stateDir), have = indexes.get(stateDir)
+  if (have && have.sig === sig) return have
+  const ix: Index = { sig, asked: [], closed: new Set() }
+  for (const e of readLog(stateDir)) indexIn(ix, e)
+  indexBuilds++
+  indexes.set(stateDir, ix)
+  return ix
+}
+/** The decisions waiting on the operator now, oldest first: the same set `openDecisions` finds in the whole log, from the index. The cards are the
+ *  index's own objects, not copies: a reader does not change one. */
+export const openCards = (stateDir: string, now = Date.now()): Asked[] => { const ix = indexOf(stateDir); return ix.asked.filter(a => !ix.closed.has(a.id) && !expiredBy(a, now)) }
+/** How many times the log was read to build an index: a test reads it to see that a build with nothing changed reads nothing. */
+export const _indexBuildsForTesting = (): number => indexBuilds
+export const _forgetIndexesForTesting = (): void => { indexes.clear() }
+
+export function appendLog(stateDir: string, e: Entry): void {
+  const have = indexes.get(stateDir), fresh = have !== undefined && have.sig === sigOf(stateDir)
+  appendFileSync(join(stateDir, DECISIONS_LOG), '\n' + JSON.stringify(e), { mode: 0o600 })
+  if (have && fresh) { indexIn(have, e); have.sig = sigOf(stateDir) } else indexes.delete(stateDir)
+}
 
 /** Whether silence has answered a decision by `at`: from its `expiresAt` on it is closed, whether or not the sweep has written the
  *  expiry yet. The one test of expiry, for a tap, a typed answer's message time, the sweep and the open list. */

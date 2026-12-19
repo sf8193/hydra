@@ -112,7 +112,7 @@ describe('rowsOf reads what the board nests and orders by: a guest\'s host, and 
     const guest = live('hts-guest', { sessionType: 'thread_guest', threadId: host.threadId })
     registry.setThread(host.threadId, 'hts-host')
     try {
-      const { rows } = await dashboardTest!.rowsOf([host, guest], 10, probe)
+      const { rows } = await dashboardTest!.rowsOf([host, guest], 10, new Map(), probe)
       expect(rows.find(r => r.name === 'hts-guest')!.hostId).toBe('hts-host')
       expect(rows.find(r => r.name === 'hts-host')!.hostId).toBeUndefined()
     } finally { done('hts-host', 'hts-guest'); registry.deleteThread('hts-host-thread') }
@@ -127,7 +127,7 @@ describe('rowsOf reads what the board nests and orders by: a guest\'s host, and 
     const bornFor = live('hts-ops', { policy: { specialist: 'ops', restricted: false } })
     const plain = live('ops')   // named as the specialist: a lookup by the session's name would hand it the layout
     try {
-      const { rows } = await dashboardTest!.rowsOf([bornFor, plain], 10, probe)
+      const { rows } = await dashboardTest!.rowsOf([bornFor, plain], 10, new Map(), probe)
       expect(rows.find(r => r.name === 'hts-ops')!.holders).toEqual(['on_others', 'on_you', 'on_me'])
       expect(rows.find(r => r.name === 'ops')!.holders).toBeUndefined()
     } finally { done('hts-ops', 'ops') }
