@@ -85,56 +85,98 @@ const valueFromJson: { [K in WireOp]: (j: unknown) => WireValue[K] } = {
   },
 }
 
-type Field = 'string' | 'number' | 'boolean' | 'array' | 'object'
+type Field = 'string' | 'number' | 'boolean' | 'array' | 'object' | 'strings' | 'files'
+/** A field's name and type; a name ending in `?` is optional (absent is fine, a wrong type is not). */
 type Shape = Record<string, Field>
-type Check = (v: unknown) => string | undefined
+type Check = (v: unknown, kind?: string) => string | undefined
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
-const IS: Record<Field, (v: unknown) => boolean> = { string: v => typeof v === 'string', number: v => typeof v === 'number', boolean: v => typeof v === 'boolean', array: Array.isArray, object: isObject }
-/** The body is an object whose named fields have those types. */
-const fields = (shape: Shape): Check => v => {
-  if (!isObject(v)) return 'is not an object'
-  const bad = Object.keys(shape).find(k => !IS[shape[k]!](v[k]))
-  return bad && `${bad} is missing or not a ${shape[bad]}`
+const IS: Record<Field, (v: unknown) => boolean> = {
+  string: v => typeof v === 'string', number: v => typeof v === 'number', boolean: v => typeof v === 'boolean', array: Array.isArray, object: isObject,
+  strings: v => Array.isArray(v) && v.every(x => typeof x === 'string'),
+  files: v => Array.isArray(v) && v.every(f => isObject(f) && typeof f.name === 'string' && typeof f.data === 'string'),
 }
-/** The body's `kind` is one of the closed set, and the fields that kind needs are there. */
+/**
+ * The body is an object whose named fields have those types. A request is closed: a key the shape does not name (nor `extra`) is refused, so nothing the type
+ * cannot carry (`pinned`) crosses. An answer is `open`: a newer far side may add keys.
+ */
+const fields = (shape: Shape, mode: readonly string[] | 'open' = []): Check => v => {
+  if (!isObject(v)) return 'is not an object'
+  const named = new Set(Object.keys(shape).map(k => k.replace(/\?$/, '')))
+  for (const k of Object.keys(shape)) {
+    const name = k.replace(/\?$/, '')
+    if (v[name] === undefined && k.endsWith('?')) continue
+    if (!IS[shape[k]!](v[name])) return `${name} is ${k.endsWith('?') ? 'not' : 'missing or not'} a ${shape[k]}`
+  }
+  if (mode === 'open') return undefined
+  const unknown = Object.keys(v).find(k => !named.has(k) && !mode.includes(k))
+  return unknown && `${unknown} is not a field here`
+}
+/** The body's `kind` is one of the closed set, and its fields are those that kind names. */
 const kinded = (shapes: Record<string, Shape>): Check => v => {
   if (!isObject(v)) return 'is not an object'
   const kind = v.kind
   if (typeof kind !== 'string' || !Object.hasOwn(shapes, kind)) return `kind ${String(kind)} is not one of ${Object.keys(shapes).join(', ')}`
-  return fields(shapes[kind]!)(v)
+  return fields(shapes[kind]!, ['kind'])(v)
 }
+/** The check of an answer whose shape depends on the request's kind, which the answer does not carry. */
+const byKind = (checks: Record<string, Check>): Check => (v, kind) =>
+  kind !== undefined && Object.hasOwn(checks, kind) ? checks[kind]!(v) : `has no check for kind ${String(kind)}`
 const oneOf = (...allowed: string[]): Check => v => (typeof v === 'string' && allowed.includes(v) ? undefined : `${JSON.stringify(v)} is not one of ${allowed.join(', ')}`)
 const field = (v: unknown, k: string): unknown => (isObject(v) ? v[k] : undefined)
+/** `{ ok: true, ...shape }` or the refusal `{ ok: false, reason }`. */
+const okOrRefused = (shape: Shape): Check => v =>
+  field(v, 'ok') === true ? fields({ ok: 'boolean', ...shape }, 'open')(v) : field(v, 'ok') === false ? fields({ ok: 'boolean', reason: 'string' }, 'open')(v) : 'ok is not a boolean'
 
-const ACTION = kinded({ keys: { keys: 'array' }, literal: { text: 'string' }, paste: { text: 'string' }, interrupt: {} })
-const TASK = kinded({ ask_fork: { claudeSessionId: 'string', cwd: 'string', question: 'string', timeoutMs: 'number' }, detect_pr: { cwd: 'string' }, pre_handoff: { subject: 'object' } })
-const TARGET = fields({ tmuxName: 'string' })
-const OK = fields({ ok: 'boolean' })
+const TARGET = fields({ tmuxName: 'string', 'window?': 'string' })
+const ACTION = kinded({ keys: { keys: 'strings' }, literal: { text: 'string', 'trailingKey?': 'string' }, paste: { text: 'string' }, interrupt: {} })
+const SUBJECT = fields({
+  tmuxName: 'string', sessionId: 'string', 'threadId?': 'string', 'engine?': 'string', 'claudeSessionId?': 'string', 'codexHomeName?': 'string',
+  'sessionType?': 'string', 'policy?': 'object', 'worktree?': 'object', 'sessionMetadata?': 'object',
+})
+const SCREEN_OPTS = fields({ 'lines?': 'number', 'ansi?': 'boolean', 'joinWrapped?': 'boolean' })
+/** Each field of a body checked by its own check, after the body's own shape. */
+const nested = (shape: Shape, checks: Record<string, Check>): Check => v => fields(shape)(v) ?? Object.keys(checks).map(k => checks[k]!(field(v, k))).find(r => r !== undefined)
+const TASK = kinded({
+  ask_fork: { claudeSessionId: 'string', cwd: 'string', question: 'string', 'model?': 'string', timeoutMs: 'number' },
+  detect_pr: { cwd: 'string' },
+  pre_handoff: { subject: 'object', 'letter?': 'string' },
+})
 
 /** Per op, why a request's args are refused, or undefined. Outside input crosses here: a body a handler would throw on is refused before anything runs. */
 const ARG_CHECKS: { [K in WireOp]: Check } = {
   snapshot: () => undefined,
   start: fields({ tmuxName: 'string', command: 'string' }),
-  stop: TARGET,
-  screen: a => fields({ target: 'object', opts: 'object' })(a) ?? TARGET(field(a, 'target')),
-  interact: a => fields({ target: 'object', action: 'object' })(a) ?? TARGET(field(a, 'target')) ?? ACTION(field(a, 'action')),
+  stop: fields({ tmuxName: 'string' }),
+  screen: nested({ target: 'object', opts: 'object' }, { target: TARGET, opts: SCREEN_OPTS }),
+  interact: nested({ target: 'object', action: 'object' }, { target: TARGET, action: ACTION }),
   worktree: kinded({ reattach: { repo: 'string', path: 'string', branch: 'string' }, adopt: { path: 'string' }, unpushed: { repo: 'string', branch: 'string' }, audit: { items: 'array' } }),
-  put: kinded({ inbox_batch: { target: 'object', files: 'array' }, text_file: { text: 'string', from: 'string', to: 'string' } }),
+  put: kinded({ inbox_batch: { target: 'object', files: 'files' }, text_file: { text: 'string', from: 'string', to: 'string' } }),
   pull: kinded({ confined: { policy: 'object', files: 'array', maxFiles: 'number' } }),
-  task: a => TASK(a) ?? (field(a, 'kind') === 'pre_handoff' ? fields({ tmuxName: 'string', sessionId: 'string' })(field(a, 'subject')) : undefined),
+  task: v => TASK(v) ?? (field(v, 'kind') === 'pre_handoff' ? SUBJECT(field(v, 'subject')) : undefined),
 }
 
-/** The same for an answer. A worktree answer's shape depends on the request's kind, which the answer does not carry: it is any value but null. */
+/** The same for an answer: what a caller reads is there, whatever the far side says. */
 const VALUE_CHECKS: { [K in WireOp]: Check } = {
-  snapshot: v => fields({ pressure: 'object' })(v) ?? (['procs', 'roots'].find(k => field(v, k) !== undefined && !Array.isArray(field(v, k))) ?? undefined),
+  snapshot: v => fields({ pressure: 'object', 'procs?': 'array', 'roots?': 'array' }, 'open')(v),
   start: oneOf('alive', 'dead', 'unreachable'),
   stop: oneOf('stopped', 'unreachable', 'still running'),
   screen: v => (typeof v === 'string' ? undefined : 'is not text'),
   interact: v => (v === null ? undefined : 'is not null'),
-  worktree: v => (v === null || v === undefined || typeof v === 'boolean' ? 'is not a worktree answer' : undefined),
-  put: OK,
-  pull: OK,
-  task: OK,
+  worktree: byKind({
+    reattach: oneOf('present', 'attached', 'branch-gone', 'failed'),
+    adopt: okOrRefused({ worktree: 'object' }),
+    unpushed: v => (typeof v === 'number' ? undefined : 'is not a number'),
+    audit: v => (Array.isArray(v) && v.every(x => x === null || typeof x === 'string') ? undefined : 'is not a list of text or null'),
+  }),
+  put: byKind({ inbox_batch: okOrRefused({ paths: 'strings' }), text_file: okOrRefused({ text: 'string', 'path?': 'string' }) }),
+  pull: byKind({ confined: okOrRefused({ files: 'files' }) }),
+  task: byKind({
+    ask_fork: okOrRefused({ text: 'string' }),
+    detect_pr: okOrRefused({ url: 'string' }),
+    pre_handoff: v => field(v, 'ok') === true ? fields({ path: 'string' }, 'open')(v)
+      : field(v, 'kind') === 'letter' ? fields({ 'path?': 'string' }, 'open')(v)
+        : field(v, 'kind') === 'hook' ? fields({ output: 'string' }, 'open')(v) : 'is not a pre-handoff answer',
+  }),
 }
 
 export type WireRequest = { [K in WireOp]: { op: K; args: WireArgs[K] } }[WireOp]
@@ -161,8 +203,8 @@ export function decodeRequest(text: string): { ok: true; request: WireRequest } 
 export const encodeResponse = <K extends WireOp>(op: K, value: WireValue[K]): string =>
   `${WIRE_SENTINEL}${JSON.stringify({ v: WIRE_VERSION, ok: true, value: (valueToJson[op] as (v: WireValue[K]) => unknown)(value) })}`
 
-/** The answer in the far side's stdout (its last sentinel line), or why there is none. */
-export function decodeResponse<K extends WireOp>(op: K, stdout: string): { ok: true; value: WireValue[K] } | Refused {
+/** The answer in the far side's stdout (its last sentinel line), or why there is none. `kind`: the request's, for the ops whose answer depends on it. */
+export function decodeResponse<K extends WireOp>(op: K, stdout: string, kind?: string): { ok: true; value: WireValue[K] } | Refused {
   const line = stdout.split('\n').findLast(l => l.startsWith(WIRE_SENTINEL))
   if (line === undefined) return { ok: false, reason: 'no answer line' }
   let body: { v?: unknown; ok?: unknown; value?: unknown }
@@ -170,7 +212,7 @@ export function decodeResponse<K extends WireOp>(op: K, stdout: string): { ok: t
   if (typeof body !== 'object' || body === null) return { ok: false, reason: 'answer is not an object' }
   if (body.v !== WIRE_VERSION) return { ok: false, reason: `answer version ${String(body.v)} is not ${WIRE_VERSION}` }
   if (body.ok !== true) return { ok: false, reason: 'answer is not ok' }
-  const bad = VALUE_CHECKS[op](body.value)
+  const bad = VALUE_CHECKS[op](body.value, kind)
   if (bad) return { ok: false, reason: `answer of ${op}: ${bad}` }
   try { return { ok: true, value: valueFromJson[op](body.value) } } catch (err) {
     return { ok: false, reason: `answer of ${op} is malformed: ${err instanceof Error ? err.message : String(err)}` }

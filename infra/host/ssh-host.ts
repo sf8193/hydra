@@ -6,7 +6,9 @@ import { decodeResponse, encodeRequest, type WireArgs, type WireOp, type WireVal
 import type { VitalsSnapshot } from '../../shared/vitals-types.js'
 import { STATE_DIR } from '../config.js'
 import { snapshotFrom } from '../vitals-snapshot.js'
-import { SCREEN_TIMEOUT_MS } from './local-host.js'
+import { NEW_SESSION_TIMEOUT_MS } from '../tmux-session.js'
+import { TMUX_TIMEOUT_MS } from '../tmux.js'
+import { INTERACT_TIMEOUT_MS, KILL_TIMEOUT_MS, SCREEN_TIMEOUT_MS } from './local-host.js'
 import { PaneQueue, paneName } from './pane-queue.js'
 
 /** The far side did not answer: the link is down, `hydra` is not there, or the call outlived its time. A caller's own failure path runs; nothing is queued. */
@@ -32,19 +34,22 @@ export const SSH_CHANNELS = 6
 export const SSH_RESERVED = 2
 /** Tasks that name no time of their own (a PR lookup; the pre-handoff hook has 15 s of its own). */
 const TASK_DEFAULT_MS = 30_000
-/** What a call may take beyond the far side's own limit: the ssh round trip and the far `hydra` starting up. The call's timeout is always the far bound plus this, so the far side times out first and says so. */
+/** What a call may take beyond the far side's own bound where it has one (ssh's round trip and the far `hydra` starting up), so the far side times out first and says so. */
 export const TRANSPORT_MARGIN_MS = 3_000
-/** The far side bounds a typed message or a paste at this (several tmux calls and the settling pause). */
-const INTERACT_TEXT_MS = 10_000
+
 /** Bytes of the far side's stderr kept in an error's reason. */
 const STDERR_KEPT = 500
 
+/** The longest the far side can spend on an interact: one tmux call per step (keys and interrupt 1, an unpinned literal 2, a paste 3). */
+const interactFarMs = (kind: InteractAction['kind']): number => INTERACT_TIMEOUT_MS * (kind === 'paste' ? 3 : kind === 'literal' ? 2 : 1)
+
+/** Per op, how long a call may run before it counts as unreachable. Where the far side has a bound of its own (tmux calls, a fork's timeout) this is that bound plus the margin; snapshot, worktree, put and pull have none exported (git and disk), so these are the call's own limits. */
 const TIMEOUT_MS: { [K in WireOp]: (args: WireArgs[K]) => number } = {
   snapshot: () => 5_000,
   screen: () => SCREEN_TIMEOUT_MS + TRANSPORT_MARGIN_MS,
-  interact: args => (args.action.kind === 'paste' || args.action.kind === 'literal' ? INTERACT_TEXT_MS : 5_000),
-  start: () => 30_000,
-  stop: () => 10_000,
+  interact: args => interactFarMs(args.action.kind) + TRANSPORT_MARGIN_MS,
+  start: () => NEW_SESSION_TIMEOUT_MS + 3 * TMUX_TIMEOUT_MS + TRANSPORT_MARGIN_MS,
+  stop: () => KILL_TIMEOUT_MS + TMUX_TIMEOUT_MS + TRANSPORT_MARGIN_MS,
   worktree: args => (args.kind === 'audit' ? 30_000 : 20_000),
   put: () => 30_000,
   pull: () => 30_000,
@@ -225,7 +230,7 @@ export class SshHost implements Host {
       throw new HostUnreachableError(this.name, stderrTail)
     }
     if (result.code !== 0) throw new HostProtocolError(this.name, op, `exit ${result.code}${stderrTail && `: ${stderrTail}`}`)
-    const answer = decodeResponse(op, result.stdout)
+    const answer = decodeResponse(op, result.stdout, (args as { kind?: string }).kind)
     if (!answer.ok) throw new HostProtocolError(this.name, op, `${answer.reason}${stderrTail && `: ${stderrTail}`}`)
     return answer.value
   }

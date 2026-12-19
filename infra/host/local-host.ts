@@ -21,13 +21,13 @@ import { PaneQueue, paneName } from './pane-queue.js'
 /** A pane's text may be large (a long `-J` tail on a loaded machine): it keeps the 5 s the pane probe always gave it. */
 export const SCREEN_TIMEOUT_MS = 5_000
 /** Every write into a pane. Longer than a read's TMUX_TIMEOUT_MS: typing a long message into a busy pane can outlast a read. */
-const INTERACT_TIMEOUT_MS = 3_000
+export const INTERACT_TIMEOUT_MS = 3_000
 /** Tests shorten this. In the installed Codex TUI an immediate Enter can leave text in the composer; a settling interval submitted reliably. */
 export const keyTiming = { settleMs: 250 }
 
 const run = (args: string[]): Promise<string> => tmuxAsync(args, INTERACT_TIMEOUT_MS)
 /** The kill gets a read's patience: tmux answers a kill at once unless the server is hung. */
-const KILL_TIMEOUT_MS = 3_000
+export const KILL_TIMEOUT_MS = 3_000
 
 /** This machine. Asks tmux directly on every call: local liveness must never be a cached answer. */
 export class LocalHost implements Host {
@@ -104,7 +104,7 @@ export class LocalHost implements Host {
   interact(target: PaneTarget, action: LocalInteractAction): Promise<void> {
     const pane = paneName(target)
     if (action.kind === 'interrupt') return this.panes.submit(pane, 'interrupt', () => run(['send-keys', '-t', pane, 'Escape']).then(() => {}))
-    return this.panes.submit(pane, action.kind === 'literal' && !('pinned' in action) ? 'pair' : 'queued', () => perform(pane, action))
+    return this.panes.submit(pane, action.kind === 'literal' && !action.pinned ? 'pair' : 'queued', () => perform(pane, action))
   }
 }
 
@@ -188,7 +188,7 @@ async function perform(pane: string, action: Exclude<LocalInteractAction, { kind
     }
     case 'literal': {
       const trailingKey = action.trailingKey ?? 'Enter'
-      if (!('pinned' in action)) {
+      if (!action.pinned) {
         await run(['send-keys', '-t', pane, '-l', action.text])
         await run(['send-keys', '-t', pane, trailingKey])
         return

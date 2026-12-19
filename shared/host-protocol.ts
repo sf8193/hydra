@@ -78,7 +78,7 @@ export type InteractAction =
  * with the pane's id and may wait on the pane (a throw sends nothing), and no key goes to a pane that was replaced or respawned in between.
  * `ready` is a function, so this action cannot cross a host boundary: it is Codex's, and Codex is pinned to the local host.
  */
-export type LocalInteractAction = InteractAction | { kind: 'literal'; text: string; trailingKey?: string; pinned: { ready: (paneId: string) => Promise<void> } }
+export type LocalInteractAction = Exclude<InteractAction, { kind: 'literal' }> | { kind: 'literal'; text: string; trailingKey?: string; pinned?: { ready: (paneId: string) => Promise<void> } }
 
 /** The hosts there are. One value until a second machine exists: a name no host answers to cannot be written. */
 export type HostName = 'local'

@@ -6,7 +6,9 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { INBOX_LIMITS } from '../../config/write-confinement.js'
 import { HostProtocolError, HostUnreachableError, SNAPSHOT_FRESH_MS, SSH_CHANNELS, SSH_RESERVED, SshHost, TRANSPORT_MARGIN_MS, UNREACHABLE_HOLD_MS, type SshRun } from '../../infra/host/ssh-host.js'
-import { SCREEN_TIMEOUT_MS } from '../../infra/host/local-host.js'
+import { INTERACT_TIMEOUT_MS, KILL_TIMEOUT_MS, SCREEN_TIMEOUT_MS } from '../../infra/host/local-host.js'
+import { NEW_SESSION_TIMEOUT_MS } from '../../infra/tmux-session.js'
+import { TMUX_TIMEOUT_MS } from '../../infra/tmux.js'
 import { WATCH_ERRORS } from '../../infra/detect-pr.js'
 import { WIRE_SENTINEL, encodeResponse, type WireOp, type WireValue } from '../../shared/host-wire.js'
 import { localRemote } from './host-remote.js'
@@ -48,6 +50,16 @@ describe('every op end to end through the far side', () => {
     if (!pulled.ok) throw new Error(pulled.reason)
     expect(pulled.files[0]!.data).toEqual(bytes)
     expect(await host.runTask({ kind: 'detect_pr', cwd: work })).toEqual({ ok: false, reason: WATCH_ERRORS.NO_PR })
+  }, 60_000)
+
+  // Regression: the far `hydra` exited before its stdout pipe drained, so an answer past the pipe's buffer (131072 bytes) arrived cut and read as a protocol error.
+  test('an answer over 1 MB arrives intact', async () => {
+    const big = new Uint8Array(2_000_000).map((_, i) => i % 251)
+    const path = join(work, 'big.bin')
+    writeFileSync(path, big)
+    const pulled = await host.pull({ kind: 'confined', policy: { workdir: work, denyCommands: [], cannotRead: [], servers: [] }, files: [path], maxFiles: 1 })
+    if (!pulled.ok) throw new Error(pulled.reason)
+    expect(pulled.files[0]!.data).toEqual(big)
   }, 60_000)
 
   // Regression: a launch command carries tokens, so it travels on stdin; argv is what `ps` shows on both machines.
@@ -247,8 +259,8 @@ describe('the hold, the channels and the pane order', () => {
 })
 
 describe('timeouts and stderr', () => {
-  // Regression: the ssh call must outlive the far side's own limit, so the far side times out first and says so; a literal is typed as slowly as a paste.
-  test('each timeout is the far side bound plus the transport margin, or its own named value', async () => {
+  // Regression: the ssh call must outlive the far side's own limit, so the far side times out first and says so; a paste is three tmux calls, a literal two, keys one.
+  test('each timeout is the far side bound plus the transport margin where the far side has one', async () => {
     const seen: [string, number][] = []
     const run: SshRun = (argv, _stdin, timeoutMs) => {
       seen.push([argv[2]!, timeoutMs])
@@ -261,7 +273,12 @@ describe('timeouts and stderr', () => {
     await host.interact({ tmuxName: 'a' }, { kind: 'literal', text: 'l' })
     await host.interact({ tmuxName: 'a' }, { kind: 'keys', keys: ['C-l'] })
     await host.screen({ tmuxName: 'a' }).catch(() => {})
-    expect(seen).toEqual([['task', 7_000 + TRANSPORT_MARGIN_MS], ['interact', 10_000], ['interact', 10_000], ['interact', 5_000], ['screen', SCREEN_TIMEOUT_MS + TRANSPORT_MARGIN_MS]])
+    const tmux = INTERACT_TIMEOUT_MS
+    expect(seen).toEqual([['task', 7_000 + TRANSPORT_MARGIN_MS], ['interact', 3 * tmux + TRANSPORT_MARGIN_MS], ['interact', 2 * tmux + TRANSPORT_MARGIN_MS], ['interact', tmux + TRANSPORT_MARGIN_MS], ['screen', SCREEN_TIMEOUT_MS + TRANSPORT_MARGIN_MS]])
+    seen.length = 0
+    await host.start({ tmuxName: 's', command: 'x' }).catch(() => {})
+    await host.stop('s').catch(() => {})
+    expect(seen.map(([op, ms]) => [op, ms])).toEqual([['start', NEW_SESSION_TIMEOUT_MS + 3 * TMUX_TIMEOUT_MS + TRANSPORT_MARGIN_MS], ['stop', KILL_TIMEOUT_MS + TMUX_TIMEOUT_MS + TRANSPORT_MARGIN_MS]])
   })
 
   // Regression: "exit 1" alone leaves nobody knowing why; the far side's last words go into the reason, behind the host's name.

@@ -39,7 +39,8 @@ export async function hostCommand(argv: string[], readStdin: () => Promise<strin
   try {
     // The one cast: `request.op === op`, so `request.args` is the argument `handlers[op]` takes.
     const value = await (handlers[op] as (args: typeof request.args) => Promise<WireValue[WireOp]>)(request.args)
-    process.stdout.write(`${encodeResponse(op, value)}\n`)
+    // The caller exits right after this returns: an exit before a pipe drains cuts a large answer at the pipe's buffer.
+    await new Promise<void>(done => process.stdout.write(`${encodeResponse(op, value)}\n`, () => done()))
     return 0
   } catch (err) {
     process.stderr.write(`hydra host ${op}: ${err instanceof Error ? err.message : String(err)}\n`)
