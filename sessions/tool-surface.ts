@@ -3,6 +3,7 @@ import { transport } from './bridge-transport.js'
 import { computeToolsForSession, type SessionTool } from '../engines/bridge-tools.js'
 import { CONFINED_TOOLS as TYPED_CONFINED_TOOLS, BASE_TOOLS as TYPED_BASE_TOOLS, ALL_CAPABILITY_TOOLS as TYPED_ALL_CAPABILITY_TOOLS } from '../shared/constants.js'
 import { DECISION_TOOL_NAMES } from '../shared/constants.js'
+import { KILL_DECISIONS_NOTE, KILL_DROP_DECISIONS } from '../shared/tool-definitions.js'
 import type { ToolBase, ToolName, Capability, DerivedCapability } from '../shared/constants.js'
 import { isRestricted } from '../shared/policy-record.js'
 import type { SessionInfo } from './registry.js'
@@ -78,7 +79,15 @@ export const isWriteConfinedSession = (sessionId: string): boolean => sessionId 
 /** The tool list a session is offered: what its kind and capabilities give, less the decision tools while `[decisions] enabled` is off. */
 export function getToolsForSession(sessionId: string): SessionTool[] {
   const tools = toolsOf(sessionId)
-  return decisionsEnabled() ? tools : tools.filter(t => !DECISION_TOOL_NAMES.has(t.name))
+  return decisionsEnabled() ? tools : tools.filter(t => !DECISION_TOOL_NAMES.has(t.name)).map(withoutDecisions)
+}
+
+/** A tool as it was before decisions, for the one that says something of them: `kill_session`, less its note and its `drop_decisions`. */
+function withoutDecisions(t: SessionTool): SessionTool {
+  if (t.name !== 'kill_session') return t
+  const props = (t.inputSchema as { properties?: Record<string, unknown> }).properties ?? {}
+  const kept = Object.fromEntries(Object.entries(props).filter(([k]) => !(k in KILL_DROP_DECISIONS)))
+  return { ...t, description: t.description.replace(KILL_DECISIONS_NOTE, ''), inputSchema: { ...t.inputSchema, properties: kept } }
 }
 
 function toolsOf(sessionId: string): SessionTool[] {

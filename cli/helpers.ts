@@ -556,8 +556,9 @@ export function printResponse(response: CLIResponseView, json: boolean): void {
       return
     }
     case 'kill': {
-      const data = rawData as { killed?: string }
-      console.log(`killed: ${data.killed}`)
+      const data = rawData as { killed?: string; destroyed?: string; withdrew?: string }
+      console.log(data.destroyed ? `destroyed: ${data.destroyed}` : `killed: ${data.killed}`)
+      if (data.withdrew) console.log(data.withdrew)
       return
     }
     case 'disown': {

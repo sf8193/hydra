@@ -37,6 +37,8 @@ export type CLIStatusParams = {
 export type CLIKillParams = {
   name?: string
   destroy?: boolean
+  /** Destroy even while the thread has decisions waiting on the operator: each is withdrawn and named. */
+  dropDecisions?: boolean
   /** Legacy self-reported caller id from older CLIs; preserved so cliCaller fails closed as unverified. */
   callerSessionId?: unknown
 }
@@ -297,6 +299,7 @@ const COMMAND_SPECS: CommandSpecs = {
   kill: {
     name: 'string',
     destroy: 'boolean',
+    dropDecisions: 'boolean',
     callerSessionId: 'unknown',
   },
   disown: {

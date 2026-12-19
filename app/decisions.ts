@@ -11,18 +11,21 @@ import { cutMarks, withoutMarks } from '../shared/hydra-marks.js'
 import { changeTold, noteChangeTold, rulesApproval, toldKey } from '../infra/rules-approval.js'
 import { basename } from 'path'
 import { STATE_DIR, gateway } from '../infra/config.js'
-import { decisionsEnabled, onHydraConfigLoad } from '../infra/hydra-config.js'
+import { decisionsEnabled, hydraConfigLoadedOk, onHydraConfigLoad } from '../infra/hydra-config.js'
 import { formatDuration, safeSend } from '../infra/util.js'
 import { operatorIds } from '../sessions/access.js'
 import { registry, type SessionInfo } from '../sessions/registry.js'
 import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
 import { deliverAllHeld, notTold, tellThread } from './decision-notices.js'
+import { toThread } from './targets.js'
+import { on } from '../infra/event-bus.js'
 import { KINDS, LETTERS, NONE, appendLog as append, closedLine, decisionOf, expiredBy, isAnswer, openDecisions, readLog, type Acted, type Answer, type Asked, type Closed, type Decision, type Entry, type Kind, type Letter, type Override } from '../infra/decision-log.js'
 import { OUTCOME_ROOM, parseDuration } from '../shared/constants.js'
 import { clean } from '../shared/untrusted-text.js'
 import type { ParsedToolCall, ToolArgsMap } from '../shared/tool-args.js'
 import { gatewayProfile, utcClock } from '../shared/gateways/index.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
+import { deliberateEnd } from './lifecycle/kill.js'
 
 /** A button on a card: an option's letter, or an act's Override. */
 const CLICK_RE = new RegExp(`^decision:([0-9a-f]{10}):([${LETTERS.join('')}]|override)$`)
@@ -159,6 +162,23 @@ function assertFitsCard(tool: string, text: string, shorten: string): void {
   if (text.length > room) throw new Error(`${tool}: ${text.length} characters; one card holds ${room}. Shorten ${shorten}`)
 }
 
+/** Threads destroyed, with when: a card whose post was still in flight when its thread was deleted lands in a thread that is gone, so it is
+ *  withdrawn the moment it is recorded, with nothing edited or posted there. A thread id is never reused, so the marker is kept for as
+ *  long as a post can be in flight (a day, dropped on the sweep) and no longer. */
+const destroyedAt = new Map<string, { at: number; parentChannelId?: string }>()
+const DESTROYED_KEPT_MS = 86_400_000
+const forgetOldDestroyed = (now: number): void => { for (const [id, d] of destroyedAt) if (now - d.at > DESTROYED_KEPT_MS) destroyedAt.delete(id) }
+export const _clearDestroyedForTesting = (): void => { destroyedAt.clear() }
+/** A deleted thread takes its withdrawal notice with it, so the parent channel, where it is known, is told what was withdrawn from it. */
+function nameToParent(parentChannelId: string | undefined, threadId: string, ds: Decision[]): void {
+  if (!ds.length || !parentChannelId) return
+  void safeSend(parentChannelId, withdrawnText(ds, `Withdrawn from thread ${threadId}, now deleted`)).catch(e => process.stderr.write(`daemon: decisions withdrawn from ${threadId}: notice not posted: ${(e as Error).message}\n`))
+}
+function withdrawIfDestroyed(threadId: string, stateDir: string, now: number): void {
+  const destroyed = destroyedAt.get(threadId)
+  if (destroyed) nameToParent(destroyed.parentChannelId, threadId, withdrawThread(threadId, stateDir, now, 'destroyed'))
+}
+
 /** Posts the decision in the caller's own thread, then records it. Returns the tool's answer text; throws what the session got wrong. */
 export async function askDecision(callerSessionId: string | undefined, args: { kind?: string; question: string; options: string[]; pick: string; case?: string; topic?: string; rule?: string; context?: string; token?: string; expires_in?: string }, stateDir = STATE_DIR, now = Date.now()): Promise<string> {
   const caller = callerOf(callerSessionId, 'decision', 'ask one')
@@ -199,7 +219,7 @@ export async function askDecision(callerSessionId: string | undefined, args: { k
   const key = kase ? caseKey(kase, topic) : undefined
   if (key) {
     const same = openDecisions(readLog(stateDir), now).find(a => a.case !== undefined && caseKey(a.case, a.topic) === key)
-    if (same) throw new Error(`decision: case ${kase} already has an open decision${topic ? ` on topic ${topic}` : ' with no topic'}: ${same.id} "${same.question}", asked by ${same.session}. Wait for its answer${topic ? ', or ask about another topic' : ''}`)
+    if (same) throw new Error(`decision: case ${kase} already has an open decision${topic ? ` on topic ${topic}` : ' with no topic'}: ${same.id} "${same.question}", asked by ${same.session}${registry.getByThread(same.thread) ? '' : ' (its thread has no session now: only the operator\'s answer, its expiry or a destroy of that thread frees it)'}. Wait for its answer${topic ? ', or ask about another topic' : ''}`)
     if (posting.has(key)) throw new Error(`decision: a decision on case ${kase}${topic ? `, topic ${topic},` : ''} is being posted now, and one case holds one open decision per topic. Wait for that decision's answer, or ask about another topic`)
     posting.add(key)
   }
@@ -208,6 +228,7 @@ export async function askDecision(callerSessionId: string | undefined, args: { k
     if (!sent) throw new Error('decision: the message could not be posted as one message (too long once formatted, or the post failed); nothing is open')
     // A crash between the post and this line leaves buttons that refuse ("no record"): accepted.
     append(stateDir, { event: 'asked', kind, id, session: caller.tmuxName, thread: caller.threadId, messageId: sent, ...fields, pick: pick as Letter, ...(rule && { rule }), ...(ruleLine && { ruleLine }), ...(ruleFile && { ruleFile }), ...(args.token?.trim() && { token: args.token.trim() }) })
+    withdrawIfDestroyed(caller.threadId, stateDir, now)
   } finally {
     if (key) posting.delete(key)
   }
@@ -229,6 +250,7 @@ export async function actAndReport(callerSessionId: string | undefined, args: { 
   const [sent] = await safeSend(caller.threadId, text, { buttons: [{ id: `decision:${id}:override`, label: 'Override', style: 'danger' }], oneMessage: true, card: true })
   if (!sent) throw new Error('act_and_report: the message could not be posted as one message (too long once formatted, or the post failed); nothing was recorded')
   append(stateDir, { event: 'acted', id, session: caller.tmuxName, thread: caller.threadId, messageId: sent, ...fields, at: new Date(now).toISOString() })
+  withdrawIfDestroyed(caller.threadId, stateDir, now)
   return `act ${id} reported${breach ? `, outside its rule: ${breach}. The operator sees that on the card and it counts as a miss; next time, ask first with decision` : ''}; if the operator overrides it, you are told as a message: then reverse what you did`
 }
 
@@ -299,6 +321,7 @@ export function startDecisionExpiry(stateDir = STATE_DIR): () => void {
   const sweep = () => {
     if (!gateway.isConnected()) return
     try { expireDue(stateDir) } catch (e) { process.stderr.write(`daemon: decision expiry: ${(e as Error).message}\n`) }
+    forgetOldDestroyed(Date.now())
     // What a registration could not deliver (a session already registered, stuck on a dialog) is tried again each sweep.
     void deliverAllHeld(stateDir).catch(e => process.stderr.write(`daemon: decision notices: ${(e as Error).message}\n`))
   }
@@ -312,18 +335,41 @@ export function startDecisionExpiry(stateDir = STATE_DIR): () => void {
 let stopSweep: (() => void) | undefined
 let gatewayUp = false
 
-/** Brings the sweep to what `[decisions] enabled` says: started once the gateway is up and decisions are on, stopped when they go off. */
-function syncSweep(): void {
-  if (decisionsEnabled() && gatewayUp && !stopSweep) stopSweep = startDecisionExpiry()
-  else if (!decisionsEnabled() && stopSweep) { stopSweep(); stopSweep = undefined }
+/** Whether decisions were on at the last look: turning them off, from on, withdraws what is open. */
+let wasOn = false
+
+/** Brings the sweep to what `[decisions] enabled` says: started once the gateway is up and decisions are on, stopped when they go off,
+ *  and what is open when they go off is withdrawn: its cards lose their buttons and say why, and each thread, and its session, is told. */
+function syncDecisions(stateDir = STATE_DIR): void {
+  const on = decisionsEnabled()
+  if (on && gatewayUp && !stopSweep) stopSweep = startDecisionExpiry(stateDir)
+  if (!on && stopSweep) { stopSweep(); stopSweep = undefined }
+  if (wasOn && !on) withdrawAll(stateDir)
+  wasOn = on
 }
 
-/** The boot's call once the gateway is up (app/boot-after-gateway.ts). */
-export function bootDecisions(): void { gatewayUp = true; syncSweep() }
+/** Every open ask and standing act, withdrawn because decisions were turned off. A session in the thread is told, so it asks in prose
+ *  now; one that cannot be told hears nothing (the thread says it). */
+function withdrawAll(stateDir: string, now = Date.now()): void {
+  const log = readLog(stateDir)
+  for (const thread of new Set(log.flatMap(e => e.event === 'asked' || e.event === 'acted' ? [e.thread] : []))) {
+    const out = withdrawThread(thread, stateDir, now, 'off')
+    if (out.length) void toThread(thread, `${withdrawnText(out, WITHDRAWN.off.lead)} Ask the operator in prose.`, { initiator: 'decision', source: 'decision', queue: true }, false)
+      .catch(e => process.stderr.write(`daemon: decisions turned off: ${thread}'s session was not told: ${(e as Error).message}\n`))
+  }
+}
+
+/** The boot's call once the gateway is up (app/boot-after-gateway.ts). Decisions that were open when the daemon last ran, and are off now
+ *  (hydra.toml loaded and says so), are withdrawn: their cards must not keep buttons that do nothing. */
+export function bootDecisions(): void {
+  gatewayUp = true
+  if (!decisionsEnabled() && hydraConfigLoadedOk()) wasOn = true
+  syncDecisions()
+}
 
 /** Follows `[decisions] enabled` as hydra.toml reloads, so the sweep starts and stops without a restart. */
 export function bindDecisions(): () => void {
-  return onHydraConfigLoad(syncSweep)
+  return onHydraConfigLoad(() => syncDecisions())
 }
 
 /** The room the card's outcome line leaves for a void's reason, after "🚫 Voided by <name> (the operator had chosen <a button label>): ". */
@@ -362,13 +408,113 @@ export const runDecisionTool = <N extends DecisionToolName>(call: { name: N; arg
 /** What a tap on a decision card is told while `[decisions] enabled` is off. */
 const TURNED_OFF = 'Decisions are turned off in hydra.toml ([decisions] enabled). Nothing was recorded.'
 
-/** What a tap on a closed decision is told, by how it closed. */
+/** What a destroy of a thread withdraws: its asks still waiting on the operator (not closed, not past their expiry,
+ *  which the sweep closes) and its acts still standing (their Override goes). The one list the destroy's hold, the withdrawal and
+ *  its notice read. */
+export function withdrawableDecisions(log: Entry[], threadId: string, now: number): Decision[] {
+  return log.filter((d): d is Decision => (d.event === 'asked' || d.event === 'acted') && d.thread === threadId && !(d.event === 'asked' && expiredBy(d, now)) && !closedLine(log, d.id))
+}
+const named = (d: Decision) => d.event === 'acted' ? `act ${d.id} "${d.did}"` : `decision ${d.id} "${d.question}"`
+/** The line that names what a destroy withdrew: posted in the thread, given back to whoever killed, and posted in the parent channel when
+ *  the thread is deleted (`lead` says so). */
+export const withdrawnText = (ds: Decision[], lead = 'Withdrawn with the destroy'): string => `${lead}: ${ds.map(named).join('; ')}.`
+/** The thread's decisions whose counting close is a withdrawal at or after line `from` of the log: what kills withdrew, as the log
+ *  records it. A position, not a clock: the log is append-only, so a line past `from` was written after it was read. */
+export function withdrawnFrom(log: Entry[], threadId: string, from = 0): Decision[] {
+  return log.filter((d): d is Decision => (d.event === 'asked' || d.event === 'acted') && d.thread === threadId && ((c) => c?.how === 'withdrawn' && log.indexOf(c) >= from)(closedLine(log, d.id)))
+}
+
+/** What a kill of `info` does to its thread's decisions: why it waits, decided before it runs; or, read after it ran, the line naming
+ *  what it withdrew (`withdrew`, from the log: only a destroy withdraws, and an ask posted while it ran is named too). `held`: the killer is a session
+ *  that destroys the thread (`kill_session` with destroy, main's too: a kill is authority over the session, not over the
+ *  operator's questions; or `hydra kill --destroy` from a session's shell, its token checked: main's shell is the operator's) and did not
+ *  pass drop_decisions; a plain kill withdraws nothing (the cards stay open for the session that next takes the thread) and is never held. Only a
+ *  question holds a destroy: nothing waits on an act. A kill that is not deliberate (a guest's) ends nothing, so nothing holds it. The operator's own kill is never held. The killer is told what was
+ *  withdrawn as well as the thread: a destroy deletes the thread, and the notice with it. */
+export function killDecisions(info: SessionInfo, held: boolean, stateDir = STATE_DIR, now = Date.now()): { refusal: string } | { withdrew: () => string | undefined } {
+  return destroyDecisions(info, held && deliberateEnd(info), stateDir, now)
+}
+
+/** The hold on a destroy, for a thread whose session is live (`killDecisions`) or ended (`destroyEndedWithDecisions`): the one place that says whether a
+ *  destroy waits on the thread's open asks, and reads afterwards what it withdrew. `subject`: the thread and the name the refusal uses. */
+function destroyDecisions(subject: { threadId: string; tmuxName: string }, held: boolean, stateDir: string, now: number): { refusal: string } | { withdrew: () => string | undefined } {
+  const waiting = held ? withdrawableDecisions(readLog(stateDir), subject.threadId, now).filter(d => d.event === 'asked') : []
+  if (waiting.length) return { refusal: `cannot destroy ${subject.tmuxName} — its thread has ${waiting.length === 1 ? 'a decision' : `${waiting.length} decisions`} waiting on the operator: ${waiting.map(named).join('; ')}. Nothing was killed or deleted. Wait for the answer, or destroy anyway with drop_decisions: true (hydra kill --destroy --drop-decisions): each of its decisions and acts is withdrawn, and you are told which, as is the thread's parent channel. A kill without destroy is not held, and a destroy of the ended thread after it waits the same way` }
+  const from = readLog(stateDir).length
+  return { withdrew: () => { const ds = withdrawnFrom(readLog(stateDir), subject.threadId, from); return ds.length ? withdrawnText(ds) : undefined } }
+}
+
+/** A kill under the decisions' hold, in its one order: the hold is decided (`killDecisions`), then `run` does the kill, then what it
+ *  withdrew is read. `bySession`: a session is destroying (the tool with destroy, or `hydra kill --destroy` with a session's token, or from main's shell), so asks waiting hold it
+ *  unless `drop`; a kill from a shell with no session identity never waits. `reply(text)`: the kill's reply with what it withdrew on the end, as every
+ *  caller says it, including where a destroy was declined after the kill. */
+export async function killWithDecisions<R>(info: SessionInfo, bySession: boolean, drop: boolean, run: () => Promise<R>, stateDir = STATE_DIR, now = Date.now()):
+  Promise<{ refusal: string } | { result: R; withdrew: string | undefined; reply: (text: string) => string }> {
+  // Off: the kill is as it always was; no log is read, nothing is withdrawn, the reply is the kill's own.
+  if (!decisionsEnabled()) return { result: await run(), withdrew: undefined, reply: text => text }
+  const decisions = killDecisions(info, bySession && !drop, stateDir, now)
+  if ('refusal' in decisions) return decisions
+  const result = await run()
+  const withdrew = decisions.withdrew()
+  return { result, withdrew, reply: text => withdrew ? `${text.replace(/\.$/, '')}. ${withdrew}` : text }
+}
+
+/** A destroy of a thread whose session has ended (by thread id), under the same hold as a live session's: a session's destroy waits on the thread's open asks
+ *  unless it drops them, whether or not it killed the session first (a plain kill is never held, so this is the destroy that would otherwise get past the wait).
+ *  A destroy from a shell with no session identity never waits. `name`: what the refusal calls the thread's last session. */
+export async function destroyEndedWithDecisions<R>(threadId: string, name: string, bySession: boolean, drop: boolean, run: () => Promise<R>, stateDir = STATE_DIR, now = Date.now()):
+  Promise<{ refusal: string } | { result: R; withdrew: string | undefined; reply: (text: string) => string }> {
+  if (!decisionsEnabled()) return { result: await run(), withdrew: undefined, reply: text => text }
+  const decisions = destroyDecisions({ threadId, tmuxName: name }, bySession && !drop, stateDir, now)
+  if ('refusal' in decisions) return decisions
+  const result = await run()
+  const withdrew = decisions.withdrew()
+  return { result, withdrew, reply: text => withdrew ? `${text.replace(/\.$/, '')}. ${withdrew}` : text }
+}
+
+/** Closes the thread's waiting asks and standing acts as withdrawn (the open list reads the log alone, so this is what ends them),
+ *  takes the buttons off each card, and names them all in the thread. Only two things end a thread's decisions: its destroy (the
+ *  thread is gone) and the switch turned off. A kill, a handoff, a respawn or a crash leaves them open for the session that takes the
+ *  thread: an answer is held (decision-notices.ts) until one does, and the 24 h expiry and its notice end what nobody answers. */
+type End = 'destroyed' | 'off'
+/** What a withdrawal says, by what ended the decisions: in the log, on an ask's card, on an act's card (only its Override goes), and as the notice's lead. */
+const WITHDRAWN: Record<End, { evidence: string; ask: string; act: string; lead: string }> = {
+  destroyed: { evidence: 'its thread was destroyed', ask: '', act: '', lead: 'Withdrawn from a destroyed thread' },
+  off: { evidence: 'decisions were turned off', ask: 'Withdrawn: decisions were turned off in hydra.toml.', act: 'Decisions were turned off in hydra.toml: Override is off.', lead: 'Withdrawn, decisions are turned off' },
+}
+export function withdrawThread(threadId: string, stateDir = STATE_DIR, now = Date.now(), end: End): Decision[] {
+  const at = new Date(now).toISOString()
+  const out = withdrawableDecisions(readLog(stateDir), threadId, now)
+  for (const a of out) {
+    append(stateDir, { event: 'closed', id: a.id, how: 'withdrawn', by: 'hydra', evidence: { text: WITHDRAWN[end].evidence, at }, at })
+    // An act stands: only the Override goes, with no session left to reverse it. A destroyed thread has no card left to edit or thread to post in.
+    if (end !== 'destroyed') closeCard(a, a.event === 'acted' ? WITHDRAWN[end].act : WITHDRAWN[end].ask)
+  }
+  if (out.length && end !== 'destroyed') void safeSend(threadId, withdrawnText(out, WITHDRAWN[end].lead)).catch(e => process.stderr.write(`daemon: decisions withdrawn in ${threadId}: notice not posted: ${(e as Error).message}\n`))
+  return out
+}
+
+export function bindDecisionWithdrawals(stateDir = STATE_DIR): () => void {
+  // A deleted thread takes its withdrawal notice with it, so its parent channel is told what was withdrawn from it.
+  // Destroying a thread is deliberate whether or not a session ended it first: its cards are gone with it, so what is still open in it is withdrawn here too.
+  const offDestroyed = on('thread:destroyed', ({ threadId, parentChannelId }) => {
+    if (!decisionsEnabled()) return
+    withdrawThread(threadId, stateDir, Date.now(), 'destroyed')
+    destroyedAt.set(threadId, { at: Date.now(), ...(parentChannelId && { parentChannelId }) })   // a card still being posted into it is withdrawn when it lands (withdrawIfDestroyed), and named to the same parent
+    nameToParent(parentChannelId, threadId, withdrawnFrom(readLog(stateDir), threadId))
+  }, 'decisions: withdraw what is still open in a destroyed thread, and name in the parent channel what was withdrawn from it')
+  return () => offDestroyed()
+}
+
+/** What a tap on a closed decision is told, by how it closed. A withdrawn ask still takes a tap (an answer outranks a withdrawal); a
+ *  withdrawn act does not (no session is left that did it). */
 const CLOSED_REFUSAL: Record<Closed['how'], string> = {
   tap: 'This decision is already answered. To change it, say so in the thread.',
   typed: 'This decision is already answered. To change it, say so in the thread.',
   expired: 'This decision expired unanswered, and the session was told. Nothing was recorded.',
   voided: 'The session voided this decision: its case moved on. Nothing was recorded.',
   override: 'You already overrode this; the session was told to reverse it.',
+  withdrawn: 'This act was withdrawn: no session is left to reverse it, so Override is off. Nothing was recorded.',
 }
 
 export type DecisionClick =
@@ -384,8 +530,10 @@ export function decideDecisionClick(customId: string, userId: string, operators:
   if (!operators.includes(userId)) return { kind: 'refuse', text: "Only hydra.toml's operator answers a decision." }
   const asked = decisionOf(log, m[1])
   if (!asked) return { kind: 'refuse', text: 'hydra has no record of this decision.' }
+  // An answer outranks a withdrawal, by tap as by typed reply: an ask's card whose withdrawal edit failed, in a thread with a session
+  // again, still takes a tap (one whose edit landed is refused below as edited). An act's does not: a later session did not do it.
   const closed = closedLine(log, m[1])
-  if (closed) return { kind: 'refuse', text: CLOSED_REFUSAL[closed.how] }
+  if (closed && (closed.how !== 'withdrawn' || asked.event === 'acted')) return { kind: 'refuse', text: CLOSED_REFUSAL[closed.how] }
   // Past its expiry, a decision is closed whether or not the sweep has written it yet: silence was its answer.
   if (asked.event === 'asked' && expiredBy(asked, now)) return { kind: 'refuse', text: CLOSED_REFUSAL.expired }
   if (edited !== false) return { kind: 'refuse', text: edited ? 'This card was edited after hydra posted it, so it may not show what you would be choosing. Nothing was recorded; ask the session to post it again.' : "hydra can't tell whether this card was edited after it was posted. Nothing was recorded; ask the session to post it again." }

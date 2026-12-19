@@ -15,11 +15,14 @@ import { SESSION_IDENTITY_VARS } from './spawn-env.js'
 export const SESSION_TOKEN_VAR = 'HYDRA_SESSION_TOKEN'
 
 /** What the CLI says of its caller. Absent: the operator's shell. */
-export type CallerClaim = { token: string } | { inSession: true }
+export type CallerClaim = { token: string } | { inSession: true } | { main: true }
 
 export function callerClaim(env: NodeJS.ProcessEnv): CallerClaim | undefined {
   const token = env[SESSION_TOKEN_VAR]
   if (token) return { token }
   if (SESSION_IDENTITY_VARS.some(v => env[v])) return { inSession: true }
+  // Main's shell (HYDRA_ROLE=main, which main is launched with). Main is a session: it is still the operator's shell for every command, but a destroy from it
+  // waits on open decisions as main's kill_session does. Claiming it can only add that wait, never lift one.
+  if (env.HYDRA_ROLE === 'main') return { main: true }
   return undefined
 }

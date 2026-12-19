@@ -75,10 +75,11 @@ export function verifyBridgeRegistration(opts: {
  * may hold into a conversation it answers; `--held` and `--cancel` show and cancel the caller's own. No other command reads the caller. It is a cooperative gate (shared/caller.ts says why): it keeps a session
  * to its own tools, not a process that sets out to look like the operator.
  */
-export type CLICaller = { kind: 'operator' } | { kind: 'session'; sessionId: string } | { kind: 'unverified'; why: string }
+/** `main`: the shell main runs in, the operator's for every command, except that main is a session whose destroy waits on open decisions. */
+export type CLICaller = { kind: 'operator'; main?: true } | { kind: 'session'; sessionId: string } | { kind: 'unverified'; why: string }
 
 export function cliCaller(req: { caller?: unknown; params: Record<string, unknown> }): CLICaller {
-  const claim = req.caller as { token?: unknown; inSession?: unknown } | undefined
+  const claim = req.caller as { token?: unknown; inSession?: unknown; main?: unknown } | undefined
   if (claim && typeof claim === 'object') {
     if (typeof claim.token === 'string' && claim.token) {
       const hash = sessionTokenHash(claim.token)
@@ -90,6 +91,7 @@ export function cliCaller(req: { caller?: unknown; params: Record<string, unknow
     }
     if (claim.inSession) return { kind: 'unverified', why: 'it runs in a hydra session\'s environment but presented no session token (a session launched before tokens, or one that dropped HYDRA_SESSION_TOKEN)' }
   }
+  if (claim && typeof claim === 'object' && claim.main === true) return { kind: 'operator', main: true }
   // An older CLI named its session itself, unchecked: not to be believed, nor read as the operator.
   if (req.params.callerSessionId !== undefined) return { kind: 'unverified', why: 'it named its session (callerSessionId) instead of presenting a session token; update the hydra CLI it runs' }
   return { kind: 'operator' }

@@ -206,8 +206,13 @@ describe('what the CLI says of its caller', () => {
   for (const v of ['HYDRA_SESSION_ID', 'HYDRA_SESSION_NAME', 'HYDRA_THREAD_ID', 'HYDRA_SESSION_TYPE', 'HYDRA_RESTRICTED', 'HYDRA_WRITE_CONFINED']) {
     test(`${v} alone: a session's environment without a token, never the operator`, () => expect(callerClaim({ [v]: '1' })).toEqual({ inSession: true }))
   }
-  test('no hydra session variable (main\'s HYDRA_ROLE is not one): the operator\'s shell', () => {
-    expect(callerClaim({ PATH: '/bin', HYDRA_ROLE: 'main', DAEMON_SOCK: '/s' })).toBeUndefined()
+  test('no hydra variable at all: the operator\'s shell', () => {
+    expect(callerClaim({ PATH: '/bin', DAEMON_SOCK: '/s' })).toBeUndefined()
+  })
+  test('main\'s HYDRA_ROLE is not a session variable, but it says main: the operator\'s shell that waits like a session on a destroy; a token or session variable outranks it', () => {
+    expect(callerClaim({ PATH: '/bin', HYDRA_ROLE: 'main', DAEMON_SOCK: '/s' })).toEqual({ main: true })
+    expect(callerClaim({ HYDRA_ROLE: 'main', HYDRA_SESSION_ID: 'x' })).toEqual({ inSession: true })
+    expect(callerClaim({ HYDRA_ROLE: 'main', [SESSION_TOKEN_VAR]: TOKEN })).toEqual({ token: TOKEN })
   })
 })
 

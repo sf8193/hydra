@@ -18,6 +18,7 @@ import { resolveModelAlias, resolveEngineAlias, resolveAnyEngineAlias, isDeleteR
 import { hearerOf, heardMeta, isForMain, noteMainChannel } from '../sessions/main.js'
 import { handleMainHandoffIntercept } from './main-handoff.js'
 import { handleThreadKillIntercept, handleHandoffIntercept, handleDestroyIntercept, handleForkIntercept, handleForksIntercept, handleResumeIntercept, handleRespawnIntercept, handlePeekIntercept } from './commands/thread.js'
+import { onThreadDeleted } from './destroy.js'
 import { handleReviewIntercept, handleCancelReviewIntercept } from './commands/review.js'
 import { handleBuildIntercept, handleCancelBuildIntercept } from './commands/build.js'
 import { handleDelegatedBuildIntercept } from './commands/delegated-build.js'
@@ -212,14 +213,7 @@ export function bindRouter(): void {
     await enqueueUserMessage(msg, info.sessionId, info.threadId)
   })
 
-  gateway.onThreadDelete(threadId => {
-    const sessionId = registry.getByThread(threadId)
-    if (!sessionId) return
-    const info = registry.get(sessionId)
-    if (!info) return
-    process.stderr.write(`daemon: thread ${threadId} deleted, killing session ${info.tmuxName}\n`)
-    void killSession(info, 'thread deleted', { ended: 'killed & destroyed' })
-  })
+  gateway.onThreadDelete(onThreadDeleted)
 
   gateway.onMessageDelete((messageId, threadId) => {
     if (!threadId) return

@@ -6,7 +6,8 @@ import { transport } from '../sessions/bridge-transport.js'
 import { doSpawnSession, killSession, refusedLaunches } from './session-lifecycle.js'
 import { macosGateHealth } from './restricted.js'
 import { callerRefusal, endedDestroyRefusal, destroyDeclinedText, destroyThreadById, killThenDestroy } from './destroy.js'
-import { cliCaller } from '../sessions/cli-caller.js'
+import { cliCaller, type CLICaller } from '../sessions/cli-caller.js'
+import { destroyEndedWithDecisions, killWithDecisions } from './decisions.js'
 import { cancelHeldPost, heldPosts, holdInConversation, namesConversation, operatorPost } from '../connectors/slack/operator-post.js'
 import { heldTerms, heldView, mayManage, type Holder } from './held-terms.js'
 import { KEEP_SETTLED_MS, type HeldPost } from '../connectors/slack/held.js'
@@ -223,8 +224,11 @@ function endedThreadsOf(name: string): string[] {
   return [...threadRegistry.threads.values()].filter(t => t.sessionHistory.at(-1)?.tmuxName === name && !registry.getByThread(t.threadId)).map(t => t.threadId)
 }
 
+/** Whether a CLI destroy waits on the thread's open decisions: every session's does, main's too (its shell is the operator's for every other command); only a shell with no session identity, the operator at a terminal, never waits. */
+const waitsOnDecisions = (caller: CLICaller): boolean => caller.kind !== 'operator' || caller.main === true
+
 async function handleKill(req: CLIRequestFor<'kill'>): Promise<CLIResponse> {
-  const { name, destroy } = req.params
+  const { name, destroy, dropDecisions } = req.params
   if (!name) return respond(req, false, 'name is required')
   // A destroy acts on the caller's authority: the operator's shell may destroy any, a session as the kill_session tool allows, and a
   // caller that cannot show which session it is, none.
@@ -241,8 +245,10 @@ async function handleKill(req: CLIRequestFor<'kill'>): Promise<CLIResponse> {
     const [thread] = threads
     const refusal = endedDestroyRefusal(callerSessionId, thread, name)
     if (refusal) return respond(req, false, refusal)
-    const out = await destroyThreadById(thread, 'CLI')
-    return out.ok ? respond(req, true, { destroyed: thread }) : respond(req, false, out.text)
+    // A session's destroy waits on the thread's open asks here too, so a plain kill then this destroy is no way round the wait.
+    const ended = await destroyEndedWithDecisions(thread, name, waitsOnDecisions(caller), dropDecisions === true, () => destroyThreadById(thread, 'CLI'))
+    if ('refusal' in ended) return respond(req, false, ended.refusal)
+    return ended.result.ok ? respond(req, true, { destroyed: thread, ...(ended.withdrew && { withdrew: ended.withdrew }) }) : respond(req, false, ended.result.text)
   }
 
   // Capture key before kill — getBySessionId only finds spawned/pending,
@@ -255,17 +261,19 @@ async function handleKill(req: CLIRequestFor<'kill'>): Promise<CLIResponse> {
     const refusal = callerRefusal(registry.get(callerSessionId), info, 'destroy')
     if (refusal) return respond(req, false, refusal)
   }
-  let res: Awaited<ReturnType<typeof killThenDestroy>> | undefined
-  if (destroy === true) res = await killThenDestroy(info, 'killed via CLI', 'CLI')
-  else await killSession(info, 'killed via CLI', { ended: 'killed' })
+  // A session's destroy then waits on the thread's open decisions, unless it drops them; its plain kill leaves them open, and the operator's shell never waits.
+  const kill = await killWithDecisions(info, destroy === true && waitsOnDecisions(caller), dropDecisions === true, () => destroy === true ? killThenDestroy(info, 'killed via CLI', 'CLI') : killSession(info, 'killed via CLI', { ended: 'killed' }).then(() => undefined))
+  if ('refusal' in kill) return respond(req, false, kill.refusal)
+  const res = kill.result
 
   // Overwrite to failed AFTER death handler set completed — unblocks retry
   if (idemKey) {
     updateIdempotency(idemKey, { status: 'failed' })
   }
 
-  if (res && !res.out.ok) return respond(req, false, destroyDeclinedText(info.tmuxName, res))
-  return respond(req, true, { killed: info.tmuxName, ...(res && { destroyed: info.threadId }) })
+  // The kill happened and withdrew the thread's decisions even where the destroy was declined: the reply says so.
+  if (res && !res.out.ok) return respond(req, false, kill.reply(destroyDeclinedText(info.tmuxName, res)))
+  return respond(req, true, { killed: info.tmuxName, ...(res && { destroyed: info.threadId }), ...(kill.withdrew && { withdrew: kill.withdrew }) })
 }
 
 /** `hydra disown <name>`: the operator's shell may disown any session; from a session, only the one that spawned it (decideDisown). */

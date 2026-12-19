@@ -14,7 +14,7 @@ import { debouncedRefreshListDisplay } from './commands/status.js'
 import { isThreadOccupied } from '../sessions/protocol-registry.js'
 import { unwatchThread } from '../connectors/github/pr-watch.js'
 import { emit } from '../infra/event-bus.js'
-import { currentHydraConfig } from '../infra/hydra-config.js'
+import { currentHydraConfig, decisionsEnabled } from '../infra/hydra-config.js'
 import { listSpecialists } from '../sessions/specialists.js'
 import { ownsLineage } from '../sessions/lineage.js'
 import { occupancy, type ResolvedSessionId } from '../sessions/session-reachability.js'
@@ -22,7 +22,7 @@ import { removeLaunchFiles } from '../infra/launch-files.js'
 
 export type DestroyOutcome =
   | { ok: true }
-  | { ok: false; kind: 'unsupported' | 'protocol-running' | 'alive' | 'delete-failed' | 'disabled' | 'not-a-thread' | 'specialist-thread'; text: string; parentChannelId?: string }
+  | { ok: false; kind: 'unsupported' | 'protocol-running' | 'alive' | 'in-progress' | 'delete-failed' | 'disabled' | 'not-a-thread' | 'specialist-thread'; text: string; parentChannelId?: string }
 
 /**
  * Delete `threadId` and its anchor, then forget its session record.
@@ -36,6 +36,16 @@ export function destroyRefusal(threadId: string): Extract<DestroyOutcome, { ok: 
   return undefined
 }
 
+/** Threads `destroyThread` is deleting or has deleted, with when, until the chat app's echo of the delete is read (`onThreadDeleted`): the
+ *  destroy owns that thread's cleanup, whichever of the two ends first. An echo that never comes (the gateway was reconnecting, the thread
+ *  was not cached) is forgotten after ECHO_MAX_AGE_MS; a thread id is never reused, so a kept one would only cost a string. */
+const destroyEchoes = new Map<string, number>()
+const ECHO_MAX_AGE_MS = 3_600_000
+const forgetOldEchoes = (now: number): void => { for (const [id, at] of destroyEchoes) if (now - at > ECHO_MAX_AGE_MS) destroyEchoes.delete(id) }
+/** Threads being destroyed now: a second destroy of one waits for nothing and does nothing, so one thread's cleanup runs once. */
+const destroying = new Set<string>()
+export const _clearDestroyEchoesForTesting = (): void => { destroyEchoes.clear(); destroying.clear() }
+
 export async function destroyThread(threadId: string, by: string, onProceed?: () => void, opts?: { keepAnchor?: boolean }): Promise<DestroyOutcome> {
   const refused = destroyRefusal(threadId)
   if (refused) return refused
@@ -47,6 +57,13 @@ export async function destroyThread(threadId: string, by: string, onProceed?: ()
     return { ok: false, kind: 'alive', text: `Session **${info.tmuxName}** is still alive. Kill it first with \`kill\`, or use \`kill +d\`.` }
   }
 
+  if (decisionsEnabled() && destroying.has(threadId)) return { ok: false, kind: 'in-progress', text: 'This thread is already being destroyed.' }
+  destroying.add(threadId)
+  try { return await destroyIn(threadId, by, info, onProceed, opts) } finally { destroying.delete(threadId) }
+}
+
+async function destroyIn(threadId: string, by: string, info: SessionInfo | undefined, onProceed: (() => void) | undefined, opts: { keepAnchor?: boolean } | undefined): Promise<DestroyOutcome> {
+  const sessionId = info?.sessionId
   onProceed?.()
 
   const thread = threadRegistry.get(threadId)
@@ -70,6 +87,8 @@ export async function destroyThread(threadId: string, by: string, onProceed?: ()
 
   // Delete thread BEFORE registry cleanup — if the API call fails, the registry
   // stays intact so the thread isn't orphaned from hydra's perspective.
+  forgetOldEchoes(Date.now())
+  destroyEchoes.set(threadId, Date.now())
   try {
     await gateway.deleteThread!(threadId) // destroyRefusal checked it
     // No creator check any more, so the log is the record of who did it.
@@ -77,7 +96,10 @@ export async function destroyThread(threadId: string, by: string, onProceed?: ()
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err)
     process.stderr.write(`daemon: destroy: thread deletion failed: ${errMsg}\n`)
-    return { ok: false, kind: 'delete-failed', text: `Thread deletion failed: ${errMsg}`, parentChannelId }
+    // The delete may have reached the chat app and failed only here: its echo then came already (and was left to this destroy), so the thread is
+    // gone and the destroy goes on as one that succeeded, anchor and all: a caller told it failed would try again on a thread that is not there.
+    // With no echo yet, the thread is still there.
+    if (destroyEchoes.delete(threadId)) return { ok: false, kind: 'delete-failed', text: `Thread deletion failed: ${errMsg}`, parentChannelId }
   }
 
   // Clean up registry only after successful thread deletion
@@ -91,7 +113,7 @@ export async function destroyThread(threadId: string, by: string, onProceed?: ()
   threadRegistry.delete(threadId)
   // What hangs on the thread goes with it, whether or not a session was in it: its PR watches and its bound conversations.
   unwatchThread(threadId)
-  emit('thread:destroyed', { threadId })
+  emit('thread:destroyed', { threadId, ...(parentChannelId && { parentChannelId }) })
 
   if (opts?.keepAnchor) {
     process.stderr.write(`daemon: destroy: kept the anchor message (hydra did not make this thread)\n`)
@@ -163,6 +185,8 @@ export async function killThenDestroy(info: SessionInfo, killReason: string, by:
 /** What a caller reads when it asked to destroy and the thread stayed. */
 export function destroyDeclinedText(name: string, r: { killed: boolean; out: DestroyOutcome }): string {
   if (r.out.ok) return ''
+  // Another destroy of this thread is running and will delete it: this one has nothing to add, so it does not say the thread stays.
+  if (r.out.kind === 'in-progress') return r.killed ? `killed ${name}; its thread is already being destroyed by another request.` : `${name} was NOT killed: its thread is already being destroyed by another request.`
   return r.killed
     ? `killed ${name}, but its thread was NOT deleted: ${r.out.text} The session is dead and no longer listed; the thread is still there, and the operator can delete it with \`destroy\` in that thread.`
     : `${name} was NOT killed and its thread was NOT deleted: ${r.out.text}`
@@ -202,4 +226,33 @@ export function staleIdRefusal(sessionId: string, resolved: ResolvedSessionId, c
   if (!occupant) return `session ${sessionId} has ended and no session is running in its thread ${endedThread}`
   if (verb === 'kill' && caller && endedParentId === caller.sessionId && isParentOf(caller, occupant)) return undefined
   return `session ${sessionId} ended; its thread now runs ${occupant.tmuxName} (id ${occupant.sessionId})`
+}
+
+/** A thread deleted in the chat app, with decisions off: its session, if it has one, is killed and its record goes with it. Nothing else hangs on the thread's deletion. */
+function endSessionOfDeletedThread(threadId: string): void {
+  const sessionId = registry.getByThread(threadId)
+  if (!sessionId) return
+  const info = registry.get(sessionId)
+  if (!info) return
+  process.stderr.write(`daemon: thread ${threadId} deleted, killing session ${info.tmuxName}\n`)
+  void killSession(info, 'thread deleted', { ended: 'killed & destroyed' })
+}
+
+/** A thread was deleted in the chat app. What hangs on it is let go as a `destroy` does, and first: its open decisions are withdrawn, with no
+ *  edit or post to the deleted thread, and its held notices dropped. A session in it, live or dead (a crashed or idle one keeps its record
+ *  mapped to the thread), is then ended by the one kill (its PR watches, worktrees, registry entries and launch files), told the thread is
+ *  gone so it posts nothing there; and the thread's own watches and entry go as `destroy` clears them. */
+export function onThreadDeleted(threadId: string): void {
+  if (!decisionsEnabled()) return endSessionOfDeletedThread(threadId)
+  if (destroyEchoes.delete(threadId)) return // the echo of a delete `destroyThread` made: it cleans up (once) as it goes
+  const sessionId = registry.getByThread(threadId)
+  const info = sessionId ? registry.get(sessionId) : undefined
+  // The parent channel is told what was withdrawn: the thread's own record of it, else its session's anchor channel.
+  const parentChannelId = threadRegistry.get(threadId)?.parentChannelId ?? info?.anchorChannelId
+  emit('thread:destroyed', { threadId, ...(parentChannelId && { parentChannelId }) })
+  const forgetThread = () => { threadRegistry.delete(threadId); unwatchThread(threadId) }
+  if (!info) return forgetThread()
+  process.stderr.write(`daemon: thread ${threadId} deleted, ${occupancy(info) === 'dead' ? 'ending the dead session' : 'killing session'} ${info.tmuxName}\n`)
+  void killSession(info, 'thread deleted', { ended: 'killed & destroyed', threadGone: true })
+    .catch(err => process.stderr.write(`daemon: ending ${info.tmuxName} for its deleted thread ${threadId} failed: ${err}\n`)).finally(forgetThread)
 }
