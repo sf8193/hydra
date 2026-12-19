@@ -122,6 +122,27 @@ test('an act outside its rule says so on its card', async () => {
   expect(card).toContain('not an act-and-report')
 })
 // Act-and-report: the act is reported with one Override; it is not waiting on the operator, it counts as held until overridden.
+// Guards: once the override's close line is written nothing re-finds the act, so a restart during the card edit lost the notice when it was only started after the edit.
+test('an override starts its notice before it edits the card, as a tap does', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rules-'))
+  const grant = join(dir, 'grant.md')
+  rulesConfig(dir, { [grant]: 'refund under $50\n' })
+  registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  registry.setThread('t1', 's1')
+  ;(gateway as any).isThreadId = () => true
+  let card = ''
+  ;(gateway as any).send = async (c: string, t: string) => { card = t; return { id: 'card-1', channelId: c } }
+  await actAndReport('s1', { did: 'Refunded $20 to the customer', rule: 'refund under $50' }, dir)
+  const act = logOf(dir)[0]
+  const order: string[] = []
+  const spy = spyOn(targets, 'toThread').mockImplementation(async () => { order.push('told'); return { ok: true } as any })
+  const click = { userId: '100', customId: `decision:${act.id}:override`, messageContent: card, edited: async () => false,
+    respond: async () => {}, clearButtons: async () => { order.push('card edited') } } as unknown as ButtonClick
+  await decisionClick(click, dir, NOW)
+  spy.mockRestore()
+  expect(order).toEqual(['told', 'card edited'])
+})
+
 test('an act is posted with one Override button, is not open, counts as held; an override is a miss, once, and tells the session', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rules-'))
   const grant = join(dir, 'grant.md')

@@ -408,9 +408,11 @@ export async function decisionClick(click: ButtonClick, stateDir = STATE_DIR, no
       // Recorded before any await, so a second click reads it as overridden.
       const close: Override = { event: 'closed', id: d.act.id, how: 'override', by: click.userId, evidence: { clickerId: click.userId, text: 'Override', at }, at }
       append(stateDir, close)
+      // Held before the card edit, as a tap's is: once the close line is written nothing re-finds the act, so a restart during the edit must not lose the notice.
+      const told = tellThread(d.act.thread, `The operator overrode act ${d.act.id} ("${d.act.did}") at ${at}: reverse what you did${tokenNote(d.act)}`, stateDir)
       await click.clearButtons(closedCard(d.act, outcomeOf(d.act, close)), { card: true })
         .catch(e => process.stderr.write(`daemon: decision ${d.act.id}: card not updated: ${(e as Error).message}\n`))
-      const r = await tellThread(d.act.thread, `The operator overrode act ${d.act.id} ("${d.act.did}") at ${at}: reverse what you did${tokenNote(d.act)}`, stateDir)
+      const r = await told
       if (!r.ok) await safeSend(d.act.thread, `⚠️ ${d.act.session} could not be told of the override of act ${d.act.id}: ${notTold(r)}`)
       return
     }

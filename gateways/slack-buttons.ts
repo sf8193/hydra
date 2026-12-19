@@ -82,7 +82,10 @@ export function slackButtonBlocks(text: string, buttons?: ButtonDef[], card = fa
     if (part.code) {
       for (const piece of cut(part.text, SLACK_SECTION_MAX, part.lineStart)) blocks.push({ type: 'rich_text', elements: [{ type: 'rich_text_preformatted', elements: [{ type: 'text', text: piece.lineStart || !card ? piece.text : cutFirstLine(piece.text) }] }] })
     } else if (part.text.trim()) {
-      for (const piece of cut(mrkdwnSafe(part.text.replace(/^\n+|\n+$/g, ''), card), SLACK_SECTION_MAX, part.lineStart)) blocks.push({ type: 'section', text: { type: 'mrkdwn', text: piece.lineStart || !card ? piece.text : cutFirstLine(piece.text) } })
+      for (const piece of cut(mrkdwnSafe(part.text.replace(/^\n+|\n+$/g, ''), card), SLACK_SECTION_MAX, part.lineStart)) {
+        const text = piece.lineStart || !card ? piece.text : cutFirstLine(piece.text)
+        if (text) blocks.push({ type: 'section', text: { type: 'mrkdwn', text } })   // a piece of only hydra's marks is nothing: Slack refuses an empty section
+      }
     }
   }
   if (buttons?.length) blocks.push({
