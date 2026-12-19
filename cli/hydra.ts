@@ -14,7 +14,7 @@ import {
 import { peek } from './peek.js'
 import { ROUTE_USAGE, routeFlags } from '../routing/route-request.js'
 import { migrateCommand } from './migrate.js'
-import { initPlatform, type InitOptions } from './init.js'
+import { initPlatform, promptPlatform, type InitOptions } from './init.js'
 import { browserMain } from './browser.js'
 import { peopleCommand } from './people.js'
 import { configAddCommand } from './config-add.js'
@@ -41,7 +41,7 @@ const BIND_REQUEST_TIMEOUT_MS = 120_000
 const USAGE = `hydra — manage hydra daemons and sessions
 
 Setup:
-  hydra init <discord|slack>           Guided first-time setup (tokens, operator pairing, .env, hydra.toml, install)
+  hydra init [discord|slack]           Guided first-time setup (tokens, operator pairing, .env, hydra.toml, install); asks for the platform on a terminal when omitted
     --name <bot>                       Bot name for the Slack manifest
     --cwd <path>                       Working directory for spawned sessions
     --config-dir <path>                Claude config dir (default: ~/.claude)
@@ -339,7 +339,8 @@ async function main(): Promise<void> {
   }
 
   if (command === 'init') {
-    const platform = filtered[1]
+    const named = filtered[1] && !filtered[1].startsWith('-') ? filtered[1] : undefined
+    const platform = named ?? (process.stdin.isTTY ? await promptPlatform() : undefined)
     if (platform !== 'discord' && platform !== 'slack') {
       console.error('error: platform must be discord or slack (e.g. hydra init discord)')
       process.exit(1)
@@ -357,7 +358,7 @@ async function main(): Promise<void> {
     const flags = new Map<string, keyof InitOptions>([
       ['--name', 'name'], ['--cwd', 'cwd'], ['--config-dir', 'configDir'], ['--operator', 'operator'],
     ])
-    for (let i = 2; i < filtered.length; i++) {
+    for (let i = named ? 2 : 1; i < filtered.length; i++) {
       const flag = filtered[i]
       const key = flags.get(flag)
       if (!key) { console.error(`error: unknown option "${flag}"`); process.exit(1) }
