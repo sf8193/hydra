@@ -6,6 +6,7 @@ import { engines } from '../../sessions/engine-instances.js'
 import { markDead, registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { deliverToAdapter, setDeliveryGate, transport } from '../../sessions/bridge-transport.js'
 import { withFakeTmux } from './fake-tmux.js'
+import { deliverToSession } from '../../app/targets.js'
 
 const old = ORPHAN_GRACE_MS + 1
 const fresh = ORPHAN_GRACE_MS - 1
@@ -251,6 +252,13 @@ describe('an unreachable session', () => {
     expect(refusal?.exit).toBe(5)
     expect(refusal?.reason).toContain('host cannot be reached')
     expect(refusal?.reason).not.toContain('gone')
+  })
+
+  it('`deliver --queue` lands on it, and a send without `queue` is told to wait (exit 5)', async () => {
+    setDeliveryGate(() => undefined)
+    const info = { sessionId: 'u-2', tmuxName: 'u-2', createdAt: 0, adapter: { liveness: () => 'unreachable', deliver: async () => ({ status: 'accepted' }) } } as any
+    expect(await deliverToSession(info, 'x', { queue: true })).toMatchObject({ ok: true })
+    expect(await deliverToSession(info, 'x', {})).toMatchObject({ ok: false, exit: 5 })
   })
 
   it('a message to it is handed to the engine to queue, as for a booting session (an operator message during a tmux hold must not be dropped)', async () => {

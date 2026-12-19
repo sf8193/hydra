@@ -96,7 +96,7 @@ function hasLiveChild(info: SessionInfo): boolean {
 }
 
 /**
- * An idle-reap session still in use when its deadline (or, with `sinceNudge`, its reap) comes: the
+ * A session still in use when its deadline (or, with `sinceNudge`, its reap) comes: the
  * deadline it should have now, or undefined to go ahead. At the reap only an unanswered message, a
  * live child or being busy counts: the session's own answer to the nudge is a tool call, and must not save it.
  */

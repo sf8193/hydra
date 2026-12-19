@@ -72,7 +72,7 @@ export type Occupancy =
   | 'dead'
   /**
    * Not connected, and the host cannot say whether it runs (a tmux that does not answer): nothing is concluded about the
-   * session. Not orphaned and not dead: nothing is torn down, revived over or alerted, and its name and worktree stay held.
+   * session. Not orphaned and not dead: the idle reaper, recovery and the orphan alert leave it alone, and its name and worktree stay held. A phase-budget or done-ephemeral kill still runs.
    */
   | 'unreachable'
 
