@@ -86,6 +86,7 @@ describe('check-owners: raw tmux liveness and exec only in owners', () => {
     expect(made('app/zz.ts', "tmuxSync(['new-session', '-d', '-s', n, cmd])")).toHaveLength(1)
     expect(made('infra/tmux-session.ts', "tmuxNewSession(['-d'])")).toEqual([])
     expect(made('infra/host/local-host.ts', 'tmuxCreateSession(name, [cmd])')).toEqual([])
+    expect(made('app/zz.ts', "import { killSessionTool } from './kill-session-tool.js'")).toEqual([])
   })
 
   test('has-session is asked only in infra/tmux.ts: any form, anywhere else, is caught', () => {
