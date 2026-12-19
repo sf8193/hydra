@@ -35,3 +35,12 @@ test('operator_rules.files lists a path once, after ~ and the absolute form', ()
   }
   expect(loadHydraConfig(doc('"~/R.md", "/Users/x/S.md"'), env).ok).toBe(true)
 })
+
+// Guards: two spellings of one file on disk (a symlink, the disk's case) are one file, as `~` and the absolute form are.
+test('operator_rules.files lists a file once, after symlinks are resolved', () => {
+  const env = testLoadEnv({ home: '/Users/x', sessionNames: [], realpath: p => (p === '/r/link.md' ? '/r/R.md' : p) })
+  const doc = (files: string) => `operator = "op"\n[people.op]\naddresses = ["discord:100000000000000001"]\n[operator_rules]\nfiles = [${files}]\n`
+  const r = loadHydraConfig(doc('"/r/R.md", "/r/link.md"'), env)
+  expect(r.ok ? [] : r.errors.map(e => `${e.path}: ${e.message}`)).toEqual([expect.stringMatching(/^operator_rules\.files\[1\]: .*listed twice/)])
+  expect(loadHydraConfig(doc('"/r/R.md", "/r/other.md"'), env).ok).toBe(true)
+})
