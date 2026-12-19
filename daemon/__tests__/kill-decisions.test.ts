@@ -128,6 +128,28 @@ test('a session\'s destroy, and main\'s, is refused before anything is killed wh
   expect(openDecisions(readLog(STATE_DIR), NOW).map(d => d.id)).toEqual(['a000000001', 'a000000002'])
 })
 
+// Guards: main is a session, so its destroy of a live session waits on the thread's asks, by the tool and by its shell, and goes through with drop_decisions.
+test("main's destroy of a live session waits on the thread's open asks, by the tool and by the CLI; with drop_decisions it destroys", async () => {
+  _setHydraConfigForTesting({ ...currentHydraConfig(), allowThreadDestroy: true } as never)
+  const req = (params: Record<string, unknown>, caller?: unknown) => ({ type: 'cli' as const, command: 'kill', id: `km-${++seq}`, params, ...(caller !== undefined && { caller }) })
+  const open = () => openDecisions(readLog(STATE_DIR), NOW).map(d => d.id)
+  try {
+    const kid = seed('kid', 'th-kid')
+    writeLog([ask('a000000001', 'th-kid')])
+    const viaTool = await executeTool('kill_session', { thread_id: 'th-kid', destroy: true }, 'main')
+    expect(viaTool.isError).toBe(true)
+    expect(text(viaTool)).toContain('its thread has a decision waiting on the operator')
+    const viaCli = await handleCLIRequest(req({ name: 'kid', destroy: true }, { main: true }))
+    expect(viaCli.ok).toBe(false)
+    expect(String((viaCli as { error: unknown }).error)).toContain('its thread has a decision waiting on the operator')
+    expect(open()).toEqual(['a000000001'])
+    expect(registry.has(kid.sessionId)).toBe(true)   // refused before the kill
+    const dropped = await handleCLIRequest(req({ name: 'kid', destroy: true, dropDecisions: true }, { main: true }))
+    expect(dropped.ok).toBe(true)
+    expect(open()).toEqual([])
+  } finally { operatorConfig() }
+})
+
 // Guards: a plain kill (never held) then a destroy of the ended thread by id skipped the wait, and withdrew the operator's asks naming nothing.
 test('a plain kill then a destroy of the ended thread by id waits the same way, by the tool and by the CLI; with drop_decisions it destroys and names what it withdrew; the operator\'s destroy never waits', async () => {
   _setHydraConfigForTesting({ ...currentHydraConfig(), allowThreadDestroy: true } as never)
