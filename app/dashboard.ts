@@ -242,7 +242,7 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
 /** How the active gateway draws Home, and the layout it draws: `[home.<surface>]` when set, else the gateway's default. A platform with no Home draws no board, and a missing measure lists nothing rather than everything. */
 const homeDrawn = (): DrawOpts => {
   const d = gateway.homeDrawing
-  return d ? { fits: d.fits, nests: d.nests, layout: currentHydraConfig().home?.[d.surface] ?? d.layout } : { fits: () => false }
+  return d ? { fits: d.fits, nests: d.nests, layout: currentHydraConfig().home?.[d.surface] ?? d.layout, ...(gateway.botName ? { agent: gateway.botName } : {}) } : { fits: () => false }
 }
 
 /** Whether the session holds a need on the operator: the one reading, carried on the BoardSession as `holds`. */
@@ -300,7 +300,7 @@ function foldRows(rows: SessionRow[], own?: string, tree?: { root: string; insid
  * that tree's): `own`, that session while it is live, stays ahead of the rest and keeps its row. A row idle past LONG_IDLE_MS is named
  * in `longIdle` instead.
  */
-type DrawOpts = { fits: OnYouFits; layout?: HomeLayout; /** The gateway nests a session's children under it (a tree module) instead of rolling them into its row. */ nests?: boolean }
+type DrawOpts = { fits: OnYouFits; layout?: HomeLayout; /** The gateway nests a session's children under it (a tree module) instead of rolling them into its row. */ nests?: boolean; /** The agent the board belongs to, named in its On me group. */ agent?: string }
 type BoardOpts = DrawOpts & { title?: string; at?: number; scope?: { own?: string } }
 
 /** The session a row hangs under: the one that spawned it, else the host whose thread it is a guest in. */
@@ -338,7 +338,7 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   const me = has('on_me') ? heldOf(gather, 'me', opts.fits, at, opts.scope) : { held: null, listed: new Set<string>() }
   const others = has('on_others') ? heldOf(gather, 'others', opts.fits, at, opts.scope) : { held: null, listed: new Set<string>() }
   const listed = new Set([...youListed, ...me.listed, ...others.listed])
-  const session = (r: SessionRow, isOwn = false) => boardSession(r, shown, listed, isOwn, folded.get(r.sessionId), rows.filter(o => o !== r && !foldedIds.has(o.sessionId)), nested ? { plain: true as const } : {})
+  const session = (r: SessionRow, isOwn = false) => boardSession(r, shown, listed, isOwn, folded.get(r.sessionId), rows.filter(o => o !== r && !foldedIds.has(o.sessionId)), { ...(nested ? { plain: true as const } : {}), ...(opts.agent ? { agent: opts.agent } : {}) })
   // A subtree is on the idle line only when every session in it, at any depth, is idle over a day: one that is not (working, or in trouble) keeps its row.
   const activeBelow = (r: SessionRow): boolean => (under?.get(r.sessionId) ?? []).some(c => !idleRow(c) || activeBelow(c))
   // The tree_root is never on the idle line: it is the board's own row.
@@ -369,6 +369,7 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   return {
     title: opts.title ?? 'Active Sessions',
     scoped: !!opts.scope,
+    ...(opts.agent ? { agent: opts.agent } : {}),
     sessions,
     more,
     longIdle,
