@@ -190,12 +190,12 @@ function windowActivitySync(name: string): number | null {
 /**
  * An async tmux read, outside the hold: the hold protects the loop from sync reads, and this never blocks it. A read refused
  * by the hold would also make a session look gone when tmux answers again. SIGKILLed at `timeoutMs`, so a child that ignores
- * SIGTERM cannot leave it pending. Rejects as execFile does.
+ * SIGTERM cannot leave it pending. Rejects as execFile does, a timeout as `code: 'ETIMEDOUT'` (see tmuxTimedOut).
  */
 export async function tmuxAsync(args: string[], timeoutMs: number): Promise<string> {
   if (tmuxExec !== execFileSync) return String(tmuxExec('tmux', args, { encoding: 'utf8', stdio: 'pipe', timeout: timeoutMs, killSignal: 'SIGKILL' }))
   return (await new Promise<{ stdout: string }>((resolve, reject) => {
-    execFile('tmux', args, { encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL' }, (err, stdout) => err ? reject(err) : resolve({ stdout }))
+    execFile('tmux', args, { encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL' }, (err, stdout) => err ? reject(err.killed ? Object.assign(err, { code: 'ETIMEDOUT' }) : err) : resolve({ stdout }))
   })).stdout
 }
 

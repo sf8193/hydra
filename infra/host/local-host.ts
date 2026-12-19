@@ -17,8 +17,6 @@ const paneName = (t: PaneTarget): string => (t.window ? `${t.tmuxName}:${t.windo
 const run = (args: string[]): Promise<string> => tmuxAsync(args, INTERACT_TIMEOUT_MS)
 /** The kill gets a read's patience: tmux answers a kill at once unless the server is hung. */
 const KILL_TIMEOUT_MS = 3_000
-// tmuxAsync kills a child at its timeout (`killed`); the test seam's sync exec reports the same stall as ETIMEDOUT.
-const stalled = (err: unknown): boolean => tmuxTimedOut(err) || (err as { killed?: boolean }).killed === true
 
 /** This machine. Asks tmux directly on every call: local liveness must never be a cached answer. */
 export class LocalHost {
@@ -54,7 +52,7 @@ export class LocalHost {
       await tmuxAsync(['kill-session', '-t', exactSession(tmuxName)], KILL_TIMEOUT_MS)
       return 'stopped'
     } catch (err) {
-      if (stalled(err)) return 'unreachable'
+      if (tmuxTimedOut(err)) return 'unreachable'
       return tmuxLiveness(tmuxName) === 'dead' ? 'stopped' : 'still running'
     }
   }

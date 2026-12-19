@@ -289,15 +289,16 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
 
     setTimeout(async () => {
       // Only kill if the tmux session isn't owned by a new session (name recycling)
-      const currentOwner = [...registry.values()].find(s => s !== info && s.tmuxName === tmuxName)
-      const host = hosts.of(info)
-      if (!currentOwner && hasSession(info)) {
-        const outcome = await host.stop(tmuxName)
-        process.stderr.write(outcome === 'stopped'
-          ? `daemon: deferred kill caught lingering tmux session "${tmuxName}"\n`
-          : `daemon: deferred kill of "${tmuxName}" ${outcome === 'unreachable' ? 'timed out: tmux not responding' : 'failed: tmux session is still running'}; the session may linger\n`)
-      }
-      killsInProgress.delete(info.sessionId)
+      try {
+        const currentOwner = [...registry.values()].find(s => s !== info && s.tmuxName === tmuxName)
+        const host = hosts.of(info)
+        if (!currentOwner && hasSession(info)) {
+          const outcome = await host.stop(tmuxName)
+          process.stderr.write(outcome === 'stopped'
+            ? `daemon: deferred kill: lingering tmux session "${tmuxName}" is gone\n`
+            : `daemon: deferred kill of "${tmuxName}" ${outcome === 'unreachable' ? 'timed out: tmux not responding' : 'failed: tmux session is still running'}; the session may linger\n`)
+        }
+      } finally { killsInProgress.delete(info.sessionId) }
     }, killTiming.deferredKillMs)
   } catch (err) {
     killsInProgress.delete(info.sessionId)
