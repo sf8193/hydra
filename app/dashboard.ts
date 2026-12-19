@@ -302,10 +302,10 @@ function foldRows(rows: SessionRow[], own?: string): Map<string, SessionRow[]> {
 type DrawOpts = { fits: OnYouFits; layout?: HomeLayout; /** The gateway nests a session's children under it (a tree module) instead of rolling them into its row. */ nests?: boolean }
 type BoardOpts = DrawOpts & { title?: string; at?: number; scope?: { own?: string } }
 
-/** A session that is not Working or Idle: Needs you, Blocked, a login, a usage limit, a dialog, gone. A layout can never hide it. */
 /** The session a row hangs under: the one that spawned it, else the host whose thread it is a guest in. */
 const upOf = (r: SessionRow): string | undefined => r.parentId ?? r.hostId
 
+/** A session that is not Working or Idle: Needs you, Blocked, a login, a usage limit, a dialog, gone. A layout can never hide it. */
 const inTrouble = (r: SessionRow): boolean => r.status !== 'working' && r.status !== 'idle'
 
 /** The names of `rows` and the sessions under them, as the one line of sessions idle over a day. */
@@ -360,12 +360,14 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
     if (has('idle')) longIdle = namesOf(ordered.filter(r => !live.includes(r)).map(r => build(r)))
   } else {
     const own = drawn.filter(r => r.sessionId === first)
-    const rest = drawn.filter(r => r.sessionId !== first).sort((a, b) => rankOf(a) - rankOf(b) || b.lastActive - a.lastActive)
+    const rest = drawn.filter(r => r.sessionId !== first).sort(byWant)
     sessions = [...own.map(r => session(r, true)), ...rest.filter(r => !isLongIdle(r)).map(r => session(r))]
     if (has('idle')) longIdle = rest.filter(isLongIdle).map(r => ({ name: r.name, url: r.url }))
   }
   // Every session is a row, rolled into one, on the idle line, outside the tree_root (counted), or counted here.
-  const undrawn = rows.length - gone.size - foldedIds.size - rowCount(sessions) - longIdle.length
+  // A session can be in both sets (outside the tree_root, and folded into its parent that is outside it too): it is away once.
+  const away = new Set([...gone, ...foldedIds])
+  const undrawn = rows.length - away.size - rowCount(sessions) - longIdle.length
   return {
     title: opts.title ?? 'Active Sessions',
     scoped: !!opts.scope,
