@@ -61,7 +61,7 @@ describe('specialists', () => {
   function occupy(thread: string, over: Record<string, unknown> = {}) {
     const sessionId = `specialist-sess-${++n}`
     sessions.push(sessionId)
-    registry.set(sessionId, { sessionId, tmuxName: `${sessionId}-tmux`, threadId: thread, engine: 'claude', createdAt: Date.now(), adapter: fakeAdapter({ isAlive: () => true }), ...over } as any)
+    registry.set(sessionId, { sessionId, tmuxName: `${sessionId}-tmux`, threadId: thread, engine: 'claude', createdAt: Date.now(), adapter: fakeAdapter({ liveness: () => 'alive' }), ...over } as any)
     registry.threadToSession.set(thread, sessionId)
     threads.push(thread)
     return sessionId
@@ -108,7 +108,7 @@ describe('specialists', () => {
     })
     afterEach(() => _setHydraConfigForTesting(undefined))
     /** The real Claude adapter (deliveries to it are gated by `deliverToAdapter`, not by the engine), reported alive: the session is running, with no bridge. */
-    const gated = () => Object.assign(Object.create(engines.claude), { isAlive: () => true })
+    const gated = () => Object.assign(Object.create(engines.claude), { liveness: () => 'alive' })
     const queued = (sid: string) => (transport.messageQueues.get(sid) ?? []).length
     const quiet = async <T>(fn: () => Promise<T>): Promise<{ out: T; log: string; posted: string[] }> => {
       const lines: string[] = []; const posted: string[] = []
@@ -789,7 +789,7 @@ describe('specialists', () => {
 
   test('queued behind an occupant that died during delivery is a failure', async () => {
     let alive = true
-    occupy('thread-dies', { adapter: fakeAdapter({ isAlive: () => alive, deliver: async () => { alive = false; return { status: 'accepted', via: 'queued' } } }) })
+    occupy('thread-dies', { adapter: fakeAdapter({ liveness: () => alive ? 'alive' : 'dead', deliver: async () => { alive = false; return { status: 'accepted', via: 'queued' } } }) })
     transport.set(sessions[sessions.length - 1], { sessionId: sessions[sessions.length - 1], socket: { destroyed: false, write: () => true } } as any)
     // bridge present => not "queued" by the outcome mapping; use a booting session instead
     transport.bridges.delete(sessions[sessions.length - 1])
@@ -799,7 +799,7 @@ describe('specialists', () => {
 
   test('the delivery carries the caller\'s source label; an oversized message is refused permanently', async () => {
     const seen: any[] = []
-    occupy('thread-src', { adapter: fakeAdapter({ isAlive: () => true, deliver: async (_i: unknown, m: unknown) => { seen.push(m); return { status: 'accepted' } } }) })
+    occupy('thread-src', { adapter: fakeAdapter({ liveness: () => 'alive', deliver: async (_i: unknown, m: unknown) => { seen.push(m); return { status: 'accepted' } } }) })
     const name = specialist('thread-src')
     const { deliverToTarget } = await import('../../app/targets.js')
     expect((await deliverToTarget({ to: name }, 'hi', { source: 'slack-watch', initiator: 'slack-watch' })).ok).toBe(true)
@@ -840,7 +840,7 @@ describe('specialists', () => {
         return spawn('resume', undefined, undefined, { existingThreadId: dead.threadId, name: dead.name })
       }) as any,
     })
-    occupy('thread-resume', { claudeSessionId: 'C-1', adapter: fakeAdapter({ isAlive: () => false }), tmuxName: 'old-tmux' })
+    occupy('thread-resume', { claudeSessionId: 'C-1', adapter: fakeAdapter({ liveness: () => 'dead' }), tmuxName: 'old-tmux' })
     const name = specialist('thread-resume', { kickoff: undefined, kickoffFile: '/nonexistent/kickoff.md' })
     const res = await deliver(name)
     expect(res).toMatchObject({ ok: true, data: { spawned: true, threadId: 'thread-resume' } })
@@ -853,7 +853,7 @@ describe('specialists', () => {
     const calls = fakeSpawn()
     const wt = mkdtempSync(join(tmpdir(), 'specialist-wt-'))
     try {
-      occupy('thread-wt', { adapter: fakeAdapter({ isAlive: () => false }), worktree: { repo: '/repo', path: wt, branch: 'wt/ops-old' } })
+      occupy('thread-wt', { adapter: fakeAdapter({ liveness: () => 'dead' }), worktree: { repo: '/repo', path: wt, branch: 'wt/ops-old' } })
       const res = await deliver(specialist('thread-wt'))
       expect(res.ok).toBe(true)
       expect(calls[0][3]).toMatchObject({ preserveWorktree: true, reuseWorktree: { repo: '/repo', path: wt, branch: 'wt/ops-old' } })
@@ -900,7 +900,7 @@ describe('specialists', () => {
     const { spawn } = calls
     // The claim doSpawnSession makes: the record it replaces, and dead same-named records, do not count.
     setSpawn(async (...args: any[]) => {
-      registry.claimSessionName(args[3].name, registry.getByThread(args[3].existingThreadId), s => !s.adapter.isAlive(s))
+      registry.claimSessionName(args[3].name, registry.getByThread(args[3].existingThreadId), s => s.adapter.liveness(s) === 'dead')
       return spawn(...args)
     })
     const wt = mkdtempSync(join(tmpdir(), 'specialist-wt-'))
@@ -908,7 +908,7 @@ describe('specialists', () => {
       const name = 'opswtown' // no dash: a branch's base name is the text before its first one
       names.push(name)
       setSpecialist(name, { threadId: 'thread-wt-own', kickoff: 'be the helper' })
-      occupy('thread-wt-own', { tmuxName: `${name}-old`, adapter: fakeAdapter({ isAlive: () => false }), worktree: { repo: '/repo', path: wt, branch: `wt/${name}` } })
+      occupy('thread-wt-own', { tmuxName: `${name}-old`, adapter: fakeAdapter({ liveness: () => 'dead' }), worktree: { repo: '/repo', path: wt, branch: `wt/${name}` } })
       expect(await deliver(name)).toMatchObject({ ok: true, data: { spawned: true } })
       expect(registry.reservedNames.has(name)).toBe(false)
     } finally { rmSync(wt, { recursive: true, force: true }) }
@@ -920,7 +920,7 @@ describe('specialists', () => {
     const wt = mkdtempSync(join(tmpdir(), 'specialist-wt-'))
     try {
       const name = specialist('thread-m2', { channel: 'c' })
-      occupy('thread-m2', { tmuxName: name, adapter: fakeAdapter({ isAlive: () => false }), worktree: { repo: '/repo', path: wt, branch: `wt/${name}` } })
+      occupy('thread-m2', { tmuxName: name, adapter: fakeAdapter({ liveness: () => 'dead' }), worktree: { repo: '/repo', path: wt, branch: `wt/${name}` } })
       expect((await deliver(name)).ok).toBe(true)
       expect(calls[0][1]).toBe('c') // a new thread, in the specialist's channel
       expect(calls[0][3]).toMatchObject({ preserveWorktree: true, reuseWorktree: { path: wt } })
@@ -952,11 +952,11 @@ describe('specialists', () => {
 
   test('a crashed occupant holding the name in a gone thread does not block its own refill', async () => {
     const name = specialist('thread-crashed', { channel: 'c' })
-    occupy('thread-crashed', { tmuxName: name, adapter: fakeAdapter({ isAlive: () => false }) })
-    expect(registry.claimSessionName(name, undefined, s => !s.adapter.isAlive(s))).toBe(name)
+    occupy('thread-crashed', { tmuxName: name, adapter: fakeAdapter({ liveness: () => 'dead' }) })
+    expect(registry.claimSessionName(name, undefined, s => s.adapter.liveness(s) === 'dead')).toBe(name)
     const live = specialist('thread-live-holder')
     occupy('thread-live-holder', { tmuxName: live })
-    expect(() => registry.claimSessionName(live, undefined, s => !s.adapter.isAlive(s))).toThrow(/already in use/)
+    expect(() => registry.claimSessionName(live, undefined, s => s.adapter.liveness(s) === 'dead')).toThrow(/already in use/)
   })
 })
 

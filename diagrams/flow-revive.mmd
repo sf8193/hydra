@@ -5,11 +5,12 @@
 flowchart TD
   subgraph A["(a) occupancy(info): session-reachability.ts, rules in occupancy.ts"]
     A0{"record?"} -- no --> AN[none]
-    A0 -- yes --> A1{"transport.has?<br/>(Codex: = isAlive)"}
+    A0 -- yes --> A1{"transport.has?<br/>(Codex: = liveness is alive)"}
     A1 -- yes --> AR[connected]
-    A1 -- no --> A2{"adapter.isAlive?<br/>Claude/omp: tmux · Codex: socket or reconnecting"}
-    A2 -- no --> AD[dead]
-    A2 -- yes --> A3{"deadAt set, or waitMs > 90s<br/>waitMs = now − max(createdAt, daemonStartedAt)"}
+    A1 -- no --> A2{"adapter.liveness?<br/>Claude/omp: tmux · Codex: socket or reconnecting"}
+    A2 -- dead --> AD[dead]
+    A2 -- "unreachable: the host cannot answer" --> AU[unreachable]
+    A2 -- alive --> A3{"deadAt set, or waitMs > 90s<br/>waitMs = now − max(createdAt, daemonStartedAt)"}
     A3 -- yes --> AO[orphaned]
     A3 -- no --> AS[starting]
   end
@@ -20,6 +21,7 @@ flowchart TD
     HELD -- no --> TL["withThreadLock(targetKeyForThread)"]
     TL --> CO{"occupancy"}
     CO -- "connected / starting" --> REF["refuse: running / still starting"]
+    CO -- unreachable --> REFU["refuse: its host cannot be reached, it waits"]
     CO -- orphaned --> RTO["reviveThread(orphan)"]
     CO -- "dead / none" --> MD["resume: markDead"]
     RTO --> RT
@@ -85,7 +87,7 @@ flowchart TD
     DS -- yes --> SPD["deliver to the specialist (b): its name, kickoff, back-off"]
     DS -- no --> DL["withThreadLock(T)"] --> DO{"occupancy of T's record"}
     DO -- orphaned --> D4[exit 4]
-    DO -- "starting / connected" --> DQ["revived: false"]
+    DO -- "starting / connected / unreachable" --> DQ["revived: false"]
     DO -- "dead / none" --> DB{"back-off on T?"}
     DB -- yes --> D6b["exit 6: not retrying until …<br/>(the platform is not asked)"]
     DB -- no --> DE{"threadExists"}
@@ -106,7 +108,7 @@ flowchart TD
     TR -- "a thread id" --> TT["toThread (c)"]
     TR -- "anything else" --> T8["exit 8: no such specialist"]
     TK -- "spawn" --> TF["a fresh session from the recipe (idle → reaped when quiet)"]
-    TS & TT & TF --> LS["deliverToSession: deliverable? dead 3 · orphaned 4 · booting 5 (unless queued)<br/>connected but stuck on a dialog → 5 'stuck: kind'<br/>→ adapter.deliver"]
+    TS & TT & TF --> LS["deliverToSession: deliverable? dead 3 · orphaned 4 · unreachable 5 · booting 5 (unless queued)<br/>connected but stuck on a dialog → 5 'stuck: kind'<br/>→ adapter.deliver"]
     LS --> TO["landed: key kept · else key released"]
     ST["send_to_thread(target = a specialist)"] --> TS
     SET["specialist set / rm"] --> SL["withTargetLock(name)"] --> SG{"set --thread elsewhere while the old thread is occupied?"}

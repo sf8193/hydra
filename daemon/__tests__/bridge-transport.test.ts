@@ -260,7 +260,7 @@ describe('delivery outcomes', () => {
   let unsubscribe: () => void
   const settle = async () => { await Promise.resolve(); await Promise.resolve() }
   function adapter(deliver: (...args: any[]) => any) {
-    registry.set(sid, { sessionId: sid, threadId: 'chat', adapter: { deliver, isConnected: () => true, isAlive: () => true } } as any)
+    registry.set(sid, { sessionId: sid, threadId: 'chat', adapter: { deliver, isConnected: () => true, liveness: () => 'alive' } } as any)
   }
   beforeEach(() => {
     registry.delete(sid)
@@ -405,7 +405,7 @@ describe('delivery paths (adapter-policy T7)', () => {
   const put = (sessionId: string, extra: Record<string, unknown>) =>
     registry.set(sessionId, { sessionId, threadId: 'chat1', tmuxName: sessionId, ...extra } as any)
   // A booting session: running, its bridge not yet up, inside the grace window.
-  const claude = (sessionId: string, owner = t) => put(sessionId, { engine: 'claude', createdAt: Date.now(), adapter: Object.assign(new ClaudeEngine(owner), { isAlive: () => true }) })
+  const claude = (sessionId: string, owner = t) => put(sessionId, { engine: 'claude', createdAt: Date.now(), adapter: Object.assign(new ClaudeEngine(owner), { liveness: () => 'alive' }) })
   const codex = (sessionId: string, calls: string[]) =>
     put(sessionId, { engine: 'codex', adapter: fakeCodexAdapter({ calls }) })
   const socketOn = (owner: BridgeTransport, sessionId: string, write: (d: string) => boolean = () => true) => {

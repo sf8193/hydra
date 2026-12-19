@@ -27,7 +27,7 @@ process.stderr.write = (() => true) as any
 const mk = (id: string, name: string, over: Partial<SessionInfo> = {}): SessionInfo => {
   const info = {
     sessionId: id, tmuxName: name, topic: 't', threadId: `${id}-thread`, createdAt: Date.now(), lastActive: Date.now(),
-    listening: false, engine: 'claude', adapter: { stop: async () => {}, isAlive: (i: any) => !i.deadAt, isConnected: () => false, usage: () => null }, sessionType: 'thread_owner', ...over,
+    listening: false, engine: 'claude', adapter: { stop: async () => {}, liveness: (i: any) => i.deadAt ? 'dead' : 'alive', isConnected: () => false, usage: () => null }, sessionType: 'thread_owner', ...over,
   } as any as SessionInfo
   registry.set(id, info)
   return info
@@ -139,7 +139,7 @@ describe('predecessor through doSpawnSession and the recovery cascades', () => {
       return { provider: 'claude', model: 'claude-x', identity: { claudeSessionId: cont?.kind === 'resume-claude' ? cont.claudeSessionId : `new-${launches.length}` } }
     },
     stop: async () => ({ status: 'stopped' }),
-    isAlive: () => false,
+    liveness: () => 'dead',
     surface: () => null,
     recoveryPlan: (s: any, o: any) => orig.claude.recoveryPlan(s, o),
     askFork: async () => 'answer',
@@ -556,7 +556,7 @@ describe('predecessor through doSpawnSession and the recovery cascades', () => {
     const orphan = {
       sessionId: `fp-orphan-${++seq}`, topic: 'topic', threadId: THREAD, createdAt: Date.now() - 1e6, lastActive: Date.now(),
       tmuxName: `fporphan${seq}`, listening: false, engine: 'claude', sessionType: 'thread_owner', anchorChannelId: PARENT,
-      adapter: { ...fakeClaude, isAlive: () => true }, claudeSessionId: `C-orph-${seq}`,
+      adapter: { ...fakeClaude, liveness: () => 'alive' }, claudeSessionId: `C-orph-${seq}`,
       disallowedTools: kept.disallowedTools, launchCwd: kept.launchCwd, parentId: 'fp-orphan-parent', deadAt: Date.now(),  // stamped while running: an orphan
     } as any as SessionInfo
     registry.set(orphan.sessionId, orphan)
@@ -589,7 +589,7 @@ describe('predecessor through doSpawnSession and the recovery cascades', () => {
   test('L2: a claimed name stamps an unstamped dead record of that name before it runs again, so it is retired too', async () => {
     seedDead()
     // Liveness by name, as tmux answers it: the name runs once the new session launches under it.
-    const byName = { ...fakeClaude, isAlive: () => launches.some(l => l.tmuxName === 'opsl3') }
+    const byName = { ...fakeClaude, liveness: () => launches.some(l => l.tmuxName === 'opsl3') ? 'alive' : 'dead' }
     registry.set('fp-l3-old', { sessionId: 'fp-l3-old', topic: 't', threadId: 'fp-l3-thread', createdAt: 1, lastActive: 1, tmuxName: 'opsl3',
       listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: byName } as any)
     registry.setThread('fp-l3-thread', 'fp-l3-old')
@@ -604,7 +604,7 @@ describe('predecessor through doSpawnSession and the recovery cascades', () => {
     const { resumeIdleLimit, _idleTimersForTesting } = await import('../../sessions/idle-limit.js')
     seedDead()
     let alive = true
-    const byName = { ...fakeClaude, isAlive: () => alive || launches.some(l => l.tmuxName === 'opsl4') }
+    const byName = { ...fakeClaude, liveness: () => alive || launches.some(l => l.tmuxName === 'opsl4') ? 'alive' : 'dead' }
     registry.set('fp-l4-old', { sessionId: 'fp-l4-old', topic: 't', threadId: 'fp-l4-thread', createdAt: 1, lastActive: 1, tmuxName: 'opsl4',
       listening: false, engine: 'claude', sessionType: 'thread_owner', ephemeral: true, idleDeadline: Date.now() + 3_600_000, adapter: byName } as any)
     registry.setThread('fp-l4-thread', 'fp-l4-old')
@@ -706,7 +706,7 @@ describe('spawn_session fork_from and read_only', () => {
     provider: 'claude', channel: 'bridge', usage: () => null,
     launch: async (input: LaunchInput) => { launches.push(input); return { provider: 'claude', model: input.model, identity: { claudeSessionId: `new-${launches.length}` } } },
     stop: async () => ({ status: 'stopped' }),
-    isAlive: () => false,
+    liveness: () => 'dead',
     surface: () => null,
     recoveryPlan: (s: any, o: any) => orig.claude.recoveryPlan(s, o),
   }
@@ -716,7 +716,7 @@ describe('spawn_session fork_from and read_only', () => {
     provider: 'omp', channel: 'bridge',
     launch: async (input: LaunchInput) => { ompLaunches.push(input); return { provider: 'omp', model: input.model, identity: {} } },
     stop: async () => ({ status: 'stopped' }),
-    isAlive: () => false,
+    liveness: () => 'dead',
     surface: () => null,
     recoveryPlan: () => ({ generic: false, resume: null, fork: null }),
   }

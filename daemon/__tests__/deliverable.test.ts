@@ -22,7 +22,7 @@ function session(id: string, over: { alive: boolean; ageMs: number; deadAt?: num
   registry.set(id, {
     sessionId: id, tmuxName: `${id}-tmux`, topic: 't', threadId: `th-${id}`, createdAt: Date.now() - over.ageMs, lastActive: Date.now(), listening: false,
     engine: 'claude', sessionType: 'thread_owner', ...(over.deadAt && { deadAt: over.deadAt }),
-    adapter: Object.assign(Object.create(engines.claude), { isAlive: () => over.alive }),
+    adapter: Object.assign(Object.create(engines.claude), { liveness: () => over.alive ? 'alive' : 'dead' }),
   } as any)
   return registry.get(id)!
 }

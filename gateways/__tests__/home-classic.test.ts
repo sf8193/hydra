@@ -23,7 +23,7 @@ test('rows: long descriptions are cut at 77 and "...", a parent is named, rows p
 // Guards: which sessions the tab lists and in what order: newest first, at most 25 rows with the rest counted, and the key a publish
 // compares to skip an unchanged tab (a status, whether pressing acts, the sign-in url).
 test('classicTab: newest first, capped at 25, key names each status', async () => {
-  const mk = (i: number) => ({ sessionId: `k${i}`, topic: `t${i}`, threadId: `kth${i}`, createdAt: Date.now(), lastActive: i, tmuxName: `kn${i}`, listening: true, sessionType: 'thread_owner', adapter: { isAlive: () => true, isConnected: () => i !== 25 } })
+  const mk = (i: number) => ({ sessionId: `k${i}`, topic: `t${i}`, threadId: `kth${i}`, createdAt: Date.now(), lastActive: i, tmuxName: `kn${i}`, listening: true, sessionType: 'thread_owner', adapter: { liveness: () => 'alive', isConnected: () => i !== 25 } })
   const live = [...Array.from({ length: 27 }, (_, i) => mk(i)),
     { ...mk(90), lastActive: 90, lastReplyAt: 5, lastUserMessageAt: 9 }, { ...mk(91), lastActive: 91, lastReplyAt: 9, lastUserMessageAt: 5 }]
   for (const s of live) registry.set(s.sessionId, s as never)

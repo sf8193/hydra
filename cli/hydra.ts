@@ -140,7 +140,7 @@ Deliver (whisper channel — message to session context, not thread; or, to a Sl
     --revive                           With --to thread:<id> or --thread: a dead session is revived in its thread first
                                        (resume, else fork, else a fresh one that reads the thread); the message queues for it.
   Exit codes: 2 already delivered with this key · 3 gone or refused · 4 running but unreachable · 5 deferred (booting,
-  busy, or a retryable engine rejection; stuck on a dialog is a failure) · 6 starting failed or backing off, died during delivery, or outcome unknown · 7 a delivery with this key is in flight (deferred) · 8 no such specialist
+  host unreachable, busy, or a retryable engine rejection; stuck on a dialog is a failure) · 6 starting failed or backing off, died during delivery, or outcome unknown · 7 a delivery with this key is in flight (deferred) · 8 no such specialist
   --json adds "result" (done, deferred or failed) and exits 0 whenever the daemon answers (no answer: exit 1, no JSON). Every code and word: docs/reference.md, "Exit codes and result words"
 
 Config:

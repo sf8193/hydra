@@ -62,7 +62,7 @@ export function pollSessionsOnce(now: number): void {
         process.stderr.write(`daemon: orphan detected: ${info.tmuxName} (tmux alive, no bridge for ${Math.round(bridgeWaitMs(info.createdAt, now) / 1000)}s awake)${channelNoteSentence(info)}\n`)
         newOrphans.push(info)
       }
-    } else {
+    } else if (occ !== 'unreachable') {
       orphanAlerted.delete(info.sessionId)
     }
 

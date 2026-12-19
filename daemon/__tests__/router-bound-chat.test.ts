@@ -31,7 +31,7 @@ beforeAll(async () => {
   spies.push(spyOn(transport, 'sendOrQueue').mockImplementation(((to: string, m: any) => { if (m.type === 'notification') delivered.push({ to, chat_id: m.meta.chat_id, bot_tagged: m.meta.bot_tagged }) }) as any))
   ;(await import('../../app/router.js')).bindRouter()
   const info = { sessionId: 'acorn-id', tmuxName: 'acorn', topic: 't', threadId: HOME, createdAt: Date.now(), lastActive: Date.now(), listening: false, engine: 'claude', sessionType: 'thread_owner', parentId: null,
-    adapter: Object.assign(new ClaudeEngine(transport), { isAlive: () => true }) } as unknown as SessionInfo
+    adapter: Object.assign(new ClaudeEngine(transport), { liveness: () => 'alive' }) } as unknown as SessionInfo
   registry.set(info.sessionId, info)
   registry.setThread(HOME, info.sessionId)
   threadRegistry.set(HOME, { threadId: HOME, sessionHistory: [], totalMessages: 0, lastHeard: 1 } as any)

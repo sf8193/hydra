@@ -28,7 +28,7 @@ let h: TestHarness
 // tmux has. Without this, the 30s health monitor probes `tmux has-session`,
 // finds nothing, and cancels the run.
 let aliveSpy: ReturnType<typeof spyOn>
-beforeEach(() => { aliveSpy = spyOn(engines.claude, 'isAlive').mockReturnValue(true) })
+beforeEach(() => { aliveSpy = spyOn(engines.claude, 'liveness').mockReturnValue('alive') })
 
 afterEach(() => {
   aliveSpy.mockRestore()

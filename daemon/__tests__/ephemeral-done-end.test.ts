@@ -45,7 +45,7 @@ function occupy(threadId: string, o: { ephemeral?: boolean; turn?: Live; connect
     sessionId, tmuxName: o.tmuxName ?? `ed-${n}`, topic: 't', threadId, createdAt: o.createdAt ?? Date.now() - 600_000, lastActive: 1, listening: false,
     engine: 'claude', sessionType: 'thread_owner', ...(o.ephemeral && { ephemeral: true }),
     adapter: fakeAdapter({
-      isAlive: () => true, usage: () => null,
+      liveness: () => 'alive', usage: () => null,
       stop: async (i: SessionInfo) => { stopped.push(i.sessionId); return { status: 'stopped' } },
       turn: () => ({ activityAt: null, confirmedComplete: false, answer: () => null, live: turn.live, backgroundWork: false, liveSince: turn.liveSince }),
     }),

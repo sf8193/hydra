@@ -20,7 +20,7 @@ process.stderr.write = (() => true) as any
 
 const mk = (id: string, extra = {}): SessionInfo => ({
   sessionId: id, tmuxName: id, topic: 't', threadId: `t-${id}`, createdAt: Date.now(), lastActive: Date.now(),
-  listening: false, engine: 'claude', adapter: { stop: async () => {}, isAlive: (i: any) => !i.deadAt, isConnected: () => false, usage: () => null }, sessionType: 'thread_owner', ...extra,
+  listening: false, engine: 'claude', adapter: { stop: async () => {}, liveness: (i: any) => i.deadAt ? 'dead' : 'alive', isConnected: () => false, usage: () => null }, sessionType: 'thread_owner', ...extra,
 } as any)
 
 // Every way a session ends, with the options its caller passes (the call sites are listed in the PR).
@@ -293,7 +293,7 @@ describe('the archive waits for cleanup and never hides a warning', () => {
   test('a session that now lives in the thread (a replacement began there) keeps it unarchived', async () => {
     await quietly(async seen => {
       const s = mk('wa-old'); registry.set(s.sessionId, s); registry.setThread(s.threadId, s.sessionId)
-      const next = mk('wa-new', { threadId: s.threadId, adapter: { stop: async () => {}, isAlive: () => true, isConnected: () => true, usage: () => null } })
+      const next = mk('wa-new', { threadId: s.threadId, adapter: { stop: async () => {}, liveness: () => 'alive', isConnected: () => true, usage: () => null } })
       registry.set(next.sessionId, next)
       ;(registry as any).getByThread = ((orig) => (t: string) => t === s.threadId ? next.sessionId : orig.call(registry, t))(registry.getByThread)
       try { await killed(s, 'x', { ended: 'killed' }) } finally { delete (registry as any).getByThread; registry.delete(next.sessionId) }

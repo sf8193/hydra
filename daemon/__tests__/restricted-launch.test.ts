@@ -68,7 +68,7 @@ const fakeClaude = {
     return { provider: 'claude', model: 'claude-x', identity: { claudeSessionId: cont?.kind === 'resume-claude' ? cont.claudeSessionId : `new-${launches.length}` }, debugLogPath: `/spawn-logs/debug-${input.tmuxName}-${input.sessionId}.log` }
   },
   verifyLaunch: (policy: any, launched: any) => verifyLoaded(policy, launched.debugLogPath),   // the real check, on the fake engine's launch
-  stop: async (info: SessionInfo) => { stops.push(info.sessionId); return { status: 'stopped' } }, isAlive: () => false, surface: () => null,
+  stop: async (info: SessionInfo) => { stops.push(info.sessionId); return { status: 'stopped' } }, liveness: () => 'dead', surface: () => null,
   recoveryPlan: (s: any, o: any) => orig.claude.recoveryPlan(s, o),
 }
 

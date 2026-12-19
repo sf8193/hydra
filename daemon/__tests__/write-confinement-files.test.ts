@@ -34,7 +34,7 @@ let spies: { mockRestore(): void }[] = []
 const policy = () => { const w = { workdir: WORK, denyCommands: [], cannotRead: [STATE], servers: [] }; return { specialist: 'ops', restricted: false, canOnlyWriteTo: w, id: confinementIdFor(w) } }
 const mk = (id: string, extra: Record<string, unknown> = {}) => registry.set(id, {
   sessionId: id, tmuxName: id, topic: '', threadId: `${id}-thread`, createdAt: Date.now(), lastActive: Date.now(), listening: false, engine: 'claude',
-  adapter: { stop: async () => {}, isAlive: () => true, isConnected: () => false }, sessionType: 'thread_owner', specialist: 'ops', ...extra,
+  adapter: { stop: async () => {}, liveness: () => 'alive', isConnected: () => false }, sessionType: 'thread_owner', specialist: 'ops', ...extra,
 } as any)
 const inboxCopies = () => { const d = join(STATE_DIR, 'inbox'); return existsSync(d) ? readdirSync(d).filter(f => f.startsWith('confined-send-')) : [] }
 

@@ -61,7 +61,7 @@ function mk(name: string, over: Record<string, unknown> = {}): SessionInfo {
   const info = {
     sessionId: `eve-s${k}`, tmuxName: name, topic: 'fixing auth middleware', description: 'fixing auth middleware', threadId: `eve-t${k}`, createdAt: Date.now() - 60_000, lastActive: Date.now(),
     listening: false, engine: 'claude', sessionType: 'thread_owner', messageCount: 4,
-    adapter: fakeAdapter({ isAlive: () => true, usage: () => null, stop: async () => ({ status: 'stopped' }) }), ...over,
+    adapter: fakeAdapter({ liveness: () => 'alive', usage: () => null, stop: async () => ({ status: 'stopped' }) }), ...over,
   } as unknown as SessionInfo
   registry.set(info.sessionId, info)
   registry.setThread(info.threadId, info.sessionId)

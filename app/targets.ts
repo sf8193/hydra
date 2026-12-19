@@ -123,7 +123,7 @@ export function outcomeOf(result: DeliveryResult, queued: boolean):
 
 /**
  * Land one message on a session. A session that cannot take it (`deliverable`) is refused, with exit 3 (gone) or 4 (orphaned);
- * a booting one is refused (5) unless `queue` (its bridge flushes the queue when it connects); a session stuck on a dialog or prompt,
+ * a booting or unreachable one is refused (5) unless `queue` (its bridge flushes the queue when it connects); a session stuck on a dialog or prompt,
  * connected or still starting, is never a landing (5, `stuck:`).
  */
 export async function deliverToSession(info: SessionInfo, text: string, opts: { initiator?: string; sender?: string; queue?: boolean; source?: string; meta?: Record<string, string>; lowPriority?: boolean }): Promise<
@@ -133,6 +133,8 @@ export async function deliverToSession(info: SessionInfo, text: string, opts: { 
   const occ = occupancy(info)
   const refused = senderRefusal(info, occ)
   if (refused) return { ok: false, ...refused }
+  // Like a booting one, an unreachable session (its host cannot answer) takes a `queue` send: its bridge flushes the queue on connect.
+  if (occ === 'unreachable' && !opts.queue) return { ok: false, exit: 5, reason: `${info.tmuxName} is unreachable (its host cannot be reached): retry later; do not kill or revive it` }
   if (occ === 'starting' && !opts.queue) return { ok: false, exit: 5, reason: `${info.tmuxName} is still booting — retry in ~${Math.max(1, Math.ceil((ORPHAN_GRACE_MS - bridgeWaitMs(info.createdAt)) / 1000))}s` }
   if (occ === 'connected') {
     const stuck = paneProbe.stuckState(info.tmuxName)

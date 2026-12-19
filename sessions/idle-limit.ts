@@ -26,6 +26,7 @@ import { listSpecialists } from './specialists.js'
 import { isProtocolParticipant } from './protocol-registry.js'
 import { sessionLiveAsync } from './session-activity.js'
 import { DEFAULT_IDLE_TTL_MS } from '../shared/constants.js'
+import { TMUX_HOLD_MS } from '../infra/tmux.js'
 
 export const IDLE_GRACE_MS = 5 * 60 * 1000
 // setTimeout fires at once past ~24.8 days; a longer wait is taken in steps.
@@ -95,11 +96,13 @@ function hasLiveChild(info: SessionInfo): boolean {
 }
 
 /**
- * An idle-reap session still in use when its deadline (or, with `sinceNudge`, its reap) comes: the
+ * A session still in use when its deadline (or, with `sinceNudge`, its reap) comes: the
  * deadline it should have now, or undefined to go ahead. At the reap only an unanswered message, a
  * live child or being busy counts: the session's own answer to the nudge is a tool call, and must not save it.
  */
 async function stillInUse(info: SessionInfo, now: number, sinceNudge = false): Promise<number | undefined> {
+  // A host that cannot answer says nothing about the session: it is not reaped for what cannot be seen.
+  if (occupancy(info) === 'unreachable') return now + TMUX_HOLD_MS
   if (kindOf(info) !== 'idle-reap') return undefined
   const ttl = idleTtlMs(info)
   if (awaitingReply(info) || hasLiveChild(info) || await isBusy(info).catch(() => false)) return now + ttl
@@ -151,13 +154,15 @@ function schedule(sessionId: string): void {
     const back = kind === 'idle-reap' ? ' `resume` here brings it back.' : ''
     void safeSend(live.threadId, `_⏳ ${live.tmuxName}: no message here for ${idle} — ending in ${grace}m unless someone replies._${back}`)
 
-    entry.reap = setTimeout(async () => {
+    const reapNow = async (): Promise<void> => {
       const target = registry.get(sessionId)
       // A session that died meanwhile is already ended; reaping it would run killSession
       // without skipWorktreeDestroy and delete a branch recovery is preserving.
       if (!applies(target)) { timers.delete(sessionId); return }
       const later = await stillInUse(target, Date.now(), true)
       if (timers.get(sessionId) !== entry) return
+      // The nudge was sent: an unreachable host waits out its hold and the reap is tried again, not the whole cycle.
+      if (later !== undefined && occupancy(target) === 'unreachable') { entry.reap = setTimeout(reapNow, later - Date.now()); return }
       if (later !== undefined) return rearm(sessionId, later)
       timers.delete(sessionId)
       if (!reaper) {
@@ -170,7 +175,8 @@ function schedule(sessionId: string): void {
       void reap.catch(err => {
         process.stderr.write(`daemon: idle-limit: reap failed for ${target.tmuxName}: ${err}\n`)
       })
-    }, IDLE_GRACE_MS)
+    }
+    entry.reap = setTimeout(reapNow, IDLE_GRACE_MS)
   }, wait)
 
   timers.set(sessionId, entry)

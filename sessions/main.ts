@@ -18,7 +18,7 @@ export const mainSubject = () => {
   const model = mainLaunchModel()
   return { tmuxName: mainTmux(), ...(model ? { sessionMetadata: { model } } : {}) }
 }
-export const mainAlive = (): boolean => claudeEngine.isAlive(mainSubject())
+export const mainAlive = (): boolean => claudeEngine.liveness(mainSubject()) !== 'dead'
 
 /** Context used, as "N%", or null when neither the transcript nor the pane says. */
 export function mainContext(): string | null {

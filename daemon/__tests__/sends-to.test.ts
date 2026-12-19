@@ -67,7 +67,7 @@ target = "specialist:full"
 const ids: string[] = []
 const session = (id: string, threadId: string, extra: Record<string, unknown> = {}): SessionInfo => {
   ids.push(id)
-  const info = { sessionId: id, tmuxName: id, threadId, sessionType: 'thread_owner', policy: { specialist: 'ops', restricted: true, id: 'x' }, engine: 'claude', createdAt: Date.now() - 600_000, lastActive: Date.now(), adapter: fakeAdapter({ isAlive: () => true }), ...extra } as unknown as SessionInfo
+  const info = { sessionId: id, tmuxName: id, threadId, sessionType: 'thread_owner', policy: { specialist: 'ops', restricted: true, id: 'x' }, engine: 'claude', createdAt: Date.now() - 600_000, lastActive: Date.now(), adapter: fakeAdapter({ liveness: () => 'alive' }), ...extra } as unknown as SessionInfo
   registry.set(id, info)
   return info
 }
@@ -97,7 +97,7 @@ const ask = (over: Record<string, unknown> = {}) => ({ target: 'deep', type: 'qu
 
 describe('a restricted send is counted', () => {
   test('landed for real, it is one message received by the specialist and one sent by the sender', async () => {
-    const deep = session('deep-s', 'deep-thread', { engine: 'claude', adapter: fakeAdapter({ isAlive: () => true, deliver: async () => ({ status: 'accepted', via: 'steer' }) }), messageTally: { owned: false, fromOwner: 0, sent: 0, toOwner: 0, toPeople: 0 } })
+    const deep = session('deep-s', 'deep-thread', { engine: 'claude', adapter: fakeAdapter({ liveness: () => 'alive', deliver: async () => ({ status: 'accepted', via: 'steer' }) }), messageTally: { owned: false, fromOwner: 0, sent: 0, toOwner: 0, toPeople: 0 } })
     transport.bridges.set('deep-s', { sessionId: 'deep-s', socket: { destroyed: false, write: () => true } } as any)
     const ops = registry.get('ops-s')!
     ops.messageTally = { owned: false, fromOwner: 0, sent: 0, toOwner: 0, toPeople: 0 }
@@ -398,7 +398,7 @@ describe('a landing on the real session', () => {
     setDeliveryGate(() => undefined)   // the session's policy here is a stand-in: this test is about the landing, not the drift gate
     sendDeps.linkOf = async () => undefined
     const got: Record<string, unknown>[] = []
-    const deep = session('deep-live', 'deep-thread', { policy: { specialist: 'deep', restricted: true, id: 'x' }, adapter: fakeAdapter({ isAlive: () => true, deliver: async (_i: unknown, m: Record<string, unknown>) => { got.push(m); return { status: 'accepted' } } }) })
+    const deep = session('deep-live', 'deep-thread', { policy: { specialist: 'deep', restricted: true, id: 'x' }, adapter: fakeAdapter({ liveness: () => 'alive', deliver: async (_i: unknown, m: Record<string, unknown>) => { got.push(m); return { status: 'accepted' } } }) })
     transport.bridges.set(deep.sessionId, { sessionId: deep.sessionId, socket: { destroyed: false, write: () => true } } as any)
     registry.setThread('deep-thread', deep.sessionId)
     const r = await send('ops-s', ask())
@@ -416,7 +416,7 @@ describe('the one delivery gate holds for a sends_to like any other delivery', (
     sendDeps.linkOf = async () => undefined
     const written: unknown[] = []
     const policy = { specialist: 'deep', restricted: true, workdir: '/home/op/agents/deep', tools: ['Read', 'Grep', 'Glob'], servers: [], id: 'x' }
-    const deep = session('deep-unverified', 'deep-thread', { policy, adapter: Object.assign(Object.create(engines.claude), { isAlive: () => true }) })
+    const deep = session('deep-unverified', 'deep-thread', { policy, adapter: Object.assign(Object.create(engines.claude), { liveness: () => 'alive' }) })
     transport.bridges.set(deep.sessionId, { sessionId: deep.sessionId, socket: { destroyed: false, write: (s: string) => { written.push(JSON.parse(s)); return true } } } as any)
     registry.setThread('deep-thread', deep.sessionId)
     const r = await send('ops-s', ask())
@@ -444,7 +444,7 @@ describe('the older route (an ordinary session sending into a restricted one) me
     try {
       const written: any[] = []
       const policy = { specialist: 'deep', restricted: true, workdir: '/home/op/agents/deep', tools: ['Read', 'Grep', 'Glob'], servers: [], id: 'x' }
-      const t = session('deep-unv2', 'deep-thread-2', { policy, adapter: Object.assign(Object.create(engines.claude), { isAlive: () => true }) })
+      const t = session('deep-unv2', 'deep-thread-2', { policy, adapter: Object.assign(Object.create(engines.claude), { liveness: () => 'alive' }) })
       transport.bridges.set(t.sessionId, { sessionId: t.sessionId, socket: { destroyed: false, write: (s: string) => { written.push(JSON.parse(s)); return true } } } as any)
       registry.setThread('deep-thread-2', t.sessionId)
       const r = await send('full-s', { target: t.tmuxName, type: 'result', text: 'hello' })
@@ -512,7 +512,7 @@ describe('the receiver\'s thread shows a one-line note that a hand-off arrived',
     const realSend = gateway.send
     ;(gateway as any).send = async (id: string, _t: string, opts: unknown) => { sentTo.push({ id, opts }); return { id: 'm' } }
     try {
-      const deep = session('deep-live2', 'deep-thread', { policy: { specialist: 'deep', restricted: true, id: 'x' }, adapter: fakeAdapter({ isAlive: () => true, deliver: async () => ({ status: 'accepted' }) }) })
+      const deep = session('deep-live2', 'deep-thread', { policy: { specialist: 'deep', restricted: true, id: 'x' }, adapter: fakeAdapter({ liveness: () => 'alive', deliver: async () => ({ status: 'accepted' }) }) })
       transport.bridges.set(deep.sessionId, { sessionId: deep.sessionId, socket: { destroyed: false, write: () => true } } as any)
       registry.setThread('deep-thread', deep.sessionId)
       await send('ops-s', ask())

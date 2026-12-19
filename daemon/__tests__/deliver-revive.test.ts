@@ -24,14 +24,14 @@ const deliver = (thread: string, extra: Record<string, unknown> = {}) =>
   handleCLIRequest({ type: 'cli', command: 'deliver', id: `dr-${++n}`, params: { thread, message: 'nightly: 3 failures', initiator: 'jobs', revive: true, ...extra } } as CLIRequest)
 
 /** A thread hydra knows, whose last session is `alive` (or not), `connected` (or not), `ageMs` old. */
-function seedThread(o: { alive?: boolean; connected?: boolean; ageMs?: number; stampedDead?: boolean } = {}): { threadId: string; sessionId: string } {
+function seedThread(o: { alive?: boolean; hung?: boolean; connected?: boolean; ageMs?: number; stampedDead?: boolean } = {}): { threadId: string; sessionId: string } {
   const threadId = `dr-thread-${++n}`, sessionId = `dr-sess-${n}`
   threadRegistry.threads.set(threadId, { threadId, topic: 'nightly', respawnCount: 0, createdAt: 1, lastActive: 1, totalMessages: 0,
     sessionHistory: [{ sessionId, tmuxName: `dr-old-${n}`, originType: 'spawn', startedAt: 1, endedAt: o.alive ? undefined : 2, messageCount: 0 }] } as any)
   registry.set(sessionId, {
     sessionId, tmuxName: `dr-old-${n}`, topic: 'nightly', threadId, createdAt: Date.now() - (o.ageMs ?? 10 * 60_000), lastActive: 1,
     listening: false, engine: 'claude', sessionType: 'thread_owner', ...(o.stampedDead && { deadAt: 1 }),
-    adapter: fakeAdapter({ isAlive: () => !!o.alive }),
+    adapter: fakeAdapter({ liveness: () => o.hung ? 'unreachable' : o.alive ? 'alive' : 'dead' }),
   } as unknown as SessionInfo)
   registry.setThread(threadId, sessionId)
   if (o.connected) transport.bridges.set(sessionId, { sessionId, socket: { destroyed: false, write: () => true } } as any)
@@ -47,7 +47,7 @@ function spawnOk() {
     const threadId = args[3].existingThreadId
     const sessionId = `dr-new-${++n}`
     registry.set(sessionId, { sessionId, tmuxName: `dr-new-${n}`, topic: 't', threadId, createdAt: Date.now(), lastActive: 1, listening: false,
-      engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => true }) } as unknown as SessionInfo)
+      engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ liveness: () => 'alive' }) } as unknown as SessionInfo)
     registry.setThread(threadId, sessionId)
     sessions.push(sessionId)
     return { name: `dr-new-${n}`, sessionId, threadId, url: '' }
@@ -94,6 +94,12 @@ describe('deliver --thread <id> --revive', () => {
       const { threadId } = seedThread(o)
       expect(await deliver(threadId)).toMatchObject({ ok: false, exitCode: 4 })
     }
+    expect(spawns).toHaveLength(0)
+  })
+
+  test('a session whose host does not answer takes the message and is not revived over (not reported as an orphan, 4)', async () => {
+    const { threadId } = seedThread({ hung: true })
+    expect(await deliver(threadId)).toMatchObject({ ok: true, data: { status: 'delivered', revived: false } })
     expect(spawns).toHaveLength(0)
   })
 
@@ -168,7 +174,7 @@ describe('deliver --thread <id> --revive: an id the platform cannot address', ()
     threadRegistry.threads.set(SID, { threadId: SID, topic: 'nightly', respawnCount: 0, createdAt: 1, lastActive: 1, totalMessages: 0,
       sessionHistory: [{ sessionId, tmuxName: `dr-old-${n}`, originType: 'spawn', startedAt: 1, endedAt: 2, messageCount: 0 }] } as any)
     registry.set(sessionId, { sessionId, tmuxName: `dr-old-${n}`, topic: 'nightly', threadId: SID, createdAt: Date.now() - 600_000, lastActive: 1,
-      listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => false }) } as unknown as SessionInfo)
+      listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ liveness: () => 'dead' }) } as unknown as SessionInfo)
     registry.setThread(SID, sessionId)
     sessions.push(sessionId); threads.push(SID)
   }

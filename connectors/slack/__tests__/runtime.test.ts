@@ -837,7 +837,7 @@ describe('sessions = "per-conversation"', () => {
     const id = `pc-${name}`
     sessionIds.push(id)
     registry.set(id, { sessionId: id, tmuxName: name, threadId: `t-${name}`, sessionType: 'thread_owner', engine: 'claude', createdAt: Date.now() - 600_000,
-      adapter: fakeAdapter({ isAlive: () => true, usage: () => null }) } as any)
+      adapter: fakeAdapter({ liveness: () => 'alive', usage: () => null }) } as any)
   }
 
   test('a shared specialist is one target; a per-conversation one names the conversation (targets.ts counts max)', () => {
@@ -967,7 +967,7 @@ describe('a live session is told, as input, what the connector says about its ow
   const listening = (id: string, threadId: string, alive = true) => {
     sessionIds.push(id)
     registry.set(id, { sessionId: id, tmuxName: id, threadId, sessionType: 'thread_owner', engine: 'claude', createdAt: Date.now() - 600_000, ...(alive ? {} : { deadAt: 1 }),
-      adapter: fakeAdapter({ isAlive: () => alive, usage: () => null, deliver: async (_i: unknown, msg: { content?: string }) => { heard.push(String(msg.content)); return { status: 'accepted' } } }) } as any)
+      adapter: fakeAdapter({ liveness: () => alive ? 'alive' : 'dead', usage: () => null, deliver: async (_i: unknown, msg: { content?: string }) => { heard.push(String(msg.content)); return { status: 'accepted' } } }) } as any)
     registry.setThread(threadId, id)
   }
   const settle = () => new Promise(r => setTimeout(r, 20))

@@ -44,7 +44,7 @@ afterEach(() => {
 let n = 0
 function session(over: Record<string, unknown>) {
   const id = `tr-${++n}`
-  const rec = { sessionId: id, tmuxName: `s${n}`, threadId: SNOWFLAKE, createdAt: Date.now(), lastActive: Date.now(), listening: true, sessionType: 'thread_owner', adapter: { isAlive: () => true, isConnected: () => true }, ...over } as any
+  const rec = { sessionId: id, tmuxName: `s${n}`, threadId: SNOWFLAKE, createdAt: Date.now(), lastActive: Date.now(), listening: true, sessionType: 'thread_owner', adapter: { liveness: () => 'alive', isConnected: () => true }, ...over } as any
   registry.set(id, rec)
   if (rec.threadId) registry.setThread(rec.threadId, id)
   return rec
