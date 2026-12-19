@@ -6,7 +6,7 @@ import { engines } from '../../sessions/engine-instances.js'
 import { markDead, registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { deliverToAdapter, setDeliveryGate, transport } from '../../sessions/bridge-transport.js'
 import { withFakeTmux } from './fake-tmux.js'
-import { _setTmuxForTesting } from '../../infra/tmux.js'
+import { _setTmuxForTesting, tmuxSync } from '../../infra/tmux.js'
 import { deliverToSession } from '../../app/targets.js'
 
 const old = ORPHAN_GRACE_MS + 1
@@ -280,6 +280,20 @@ describe('bridgeWaitMs across a tmux hang', () => {
     expect(occupancyOf(rec, { connected: false }, now, [rec])).toBe('orphaned')
     answering = false
     occupancyOf(rec, { connected: false }, now, [rec])   // one timeout starts a hold
+    now += 30_000; answering = true
+    expect(occupancyOf(rec, { connected: false }, now, [rec])).toBe('orphaned')
+  })
+
+  it('a kill that times out inside the hold is the same stall, not a second timeout: the grace is not restarted', () => {
+    _setDaemonStartedAtForTesting(0)
+    let now = 1_000_000
+    let answering = true
+    _setTmuxForTesting({ now: () => now, exec: (() => { if (!answering) throw Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }); return '' }) as any })
+    const rec = { sessionId: 'h-3', tmuxName: 'h-3', createdAt: now - 10 * 60_000, adapter: engines.claude } as any
+    answering = false
+    occupancyOf(rec, { connected: false }, now, [rec])   // read timeout starts the hold
+    now += 2_000
+    expect(() => tmuxSync(['kill-session', '-t', 'h-3'])).toThrow()   // an act still runs in the hold, and times out
     now += 30_000; answering = true
     expect(occupancyOf(rec, { connected: false }, now, [rec])).toBe('orphaned')
   })

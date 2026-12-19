@@ -44,8 +44,8 @@ export function _setTmuxForTesting(seam: { exec?: typeof execFileSync; now?: () 
 }
 
 /**
- * When tmux began not answering, or undefined while it answers (only an answer ends it), after one ask of tmux, once the hold is over and nothing has asked since (one call per hold at most): an answer ends the
- * hang, a timeout renews it. Blocks for up to the read timeout. A hang is claimed only for a tmux seen not answering.
+ * When tmux began not answering, or undefined while it answers, after one ask of tmux once the hold is over and nothing has asked
+ * since (one call per hold at most): an answer ends the hang, a timeout renews it. Blocks for up to the read timeout. A hang is claimed only for a tmux seen not answering.
  */
 export function tmuxProbeHang(): number | undefined {
   if (hang.since !== undefined) tmuxServerState()   // the hold refuses the ask until it ends
@@ -73,9 +73,12 @@ export function tmuxSync(args: string[], opts: { timeout?: number; ignoreHold?: 
   } catch (err) {
     if (exitedWithStatus(err)) answered()   // an exit status is still an answer: the server is there
     if (!tmuxTimedOut(err) || timeout > tmuxTimeoutMs) throw err
-    if (tmuxNow() >= heldUntil) process.stderr.write(`daemon: tmux ${args[0]} timed out at ${timeout}ms; tmux reads not asked for ${TMUX_HOLD_MS / 1000}s (a session with no bridge reads as unreachable)\n`)
+    // A timeout inside the hold (a kill, a spawn's read) is the same stall, not another look at it.
+    if (tmuxNow() >= heldUntil) {
+      process.stderr.write(`daemon: tmux ${args[0]} timed out at ${timeout}ms; tmux reads not asked for ${TMUX_HOLD_MS / 1000}s (a session with no bridge reads as unreachable)\n`)
+      hang.timeouts++
+    }
     hang.since ??= tmuxNow()
-    hang.timeouts++
     heldUntil = tmuxNow() + TMUX_HOLD_MS
     throw err
   }

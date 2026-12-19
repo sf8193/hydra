@@ -7,6 +7,7 @@ import { refreshSessionVisual } from '../sessions/anchor-state.js'
 import { notifyParentOfEnd } from './parent-notice.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { bridgeWaitMs } from '../sessions/occupancy.js'
+import { transport } from '../sessions/bridge-transport.js'
 import { notifyOperator } from '../sessions/access.js'
 import type { SessionInfo } from '../sessions/registry.js'
 import { automaticHandoffSentence, autoHandoff } from './auto-handoff.js'
@@ -23,6 +24,10 @@ const orphanAlerted = new Map<string, number>()
 export function startSessionHealthPoll(): void {
   setInterval(() => timed('session-health', () => pollSessionsOnce(Date.now())), SESSION_CHECK_INTERVAL_MS)
 }
+
+// A session read as `starting` after an alert is the same episode when a tmux hang restarted its grace, and a new one when its
+// bridge connected and dropped again since the alert.
+const bridgeDroppedSince = (sessionId: string, at: number | undefined): boolean => (transport.bridgeState(sessionId).droppedAt ?? 0) > (at ?? 0)
 
 /** One session-health pass: crash detection, orphan detection (+ id discovery), context alert. */
 export function pollSessionsOnce(now: number): void {
@@ -63,7 +68,7 @@ export function pollSessionsOnce(now: number): void {
         process.stderr.write(`daemon: orphan detected: ${info.tmuxName} (tmux alive, no bridge for ${Math.round(bridgeWaitMs(info.createdAt, now) / 1000)}s awake)${channelNoteSentence(info)}\n`)
         newOrphans.push(info)
       }
-    } else if (occ !== 'unreachable' && occ !== 'starting') {   // a grace restarted after a hang is the same episode
+    } else if (occ !== 'unreachable' && !(occ === 'starting' && !bridgeDroppedSince(info.sessionId, orphanAlerted.get(info.sessionId)))) {
       orphanAlerted.delete(info.sessionId)
     }
 
