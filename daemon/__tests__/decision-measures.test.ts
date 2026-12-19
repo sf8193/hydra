@@ -191,13 +191,13 @@ test('a missed tap keeps a why row; the operator says why once, the session is t
     respond: async (t: string, b?: { id: string }[]) => { seen.push(`respond:${t.split('\n').at(-1)}${b ? ` [${b.map(x => x.id.split(':').at(-1)).join(' ')}]` : ''}`) }, clearButtons: async (t: string) => { seen.push(`clear:${t.split('\n').slice(-2).join(' / ')}`) } }) as unknown as ButtonClick
   // A held guess has no why row (whyOffer, as its close is written), and no why to give.
   expect(whyOffer(confirm, { ...closed, choice: 'a' } as TapAnswer)).toEqual([])
-  expect(decideWhyClick('decision:0123456789:why:never', '100', ['100'], [confirm])).toMatchObject({ kind: 'refuse' })
-  expect(decideWhyClick('decision:0123456789:why:never', '200', ['100'], [confirm, closed])).toMatchObject({ kind: 'refuse', text: expect.stringContaining('operator') })
-  expect(decideWhyClick('decision:9999999999:why:never', '100', ['100'], [confirm, closed])).toMatchObject({ kind: 'refuse', text: expect.stringContaining('no record') })
-  expect(decideWhyClick('decision:0123456789:why:sometimes', '100', ['100'], [confirm, closed])).toEqual({ kind: 'not-ours' })
+  expect(decideWhyClick('decision:0123456789:why:never', '100', ['100'], () => [confirm])).toMatchObject({ kind: 'refuse' })
+  expect(decideWhyClick('decision:0123456789:why:never', '200', ['100'], () => [confirm, closed])).toMatchObject({ kind: 'refuse', text: expect.stringContaining('operator') })
+  expect(decideWhyClick('decision:9999999999:why:never', '100', ['100'], () => [confirm, closed])).toMatchObject({ kind: 'refuse', text: expect.stringContaining('no record') })
+  expect(decideWhyClick('decision:0123456789:why:sometimes', '100', ['100'], () => [confirm, closed])).toEqual({ kind: 'not-ours' })
   expect(decideDecisionClick('decision:0123456789:why:never', '100', ['100'], [confirm, closed], false, NOW)).toEqual({ kind: 'not-ours' })
   // A typed answer that misses offers no row: its words are in the thread.
-  expect(decideWhyClick('decision:0123456789:why:other', '100', ['100'], [confirm, { ...closed, how: 'typed' } as Closed])).toMatchObject({ kind: 'refuse' })
+  expect(decideWhyClick('decision:0123456789:why:other', '100', ['100'], () => [confirm, { ...closed, how: 'typed' } as Closed])).toMatchObject({ kind: 'refuse' })
   await decisionClick(click('decision:0123456789:b', false), dir, NOW)
   // The why row is on a card hydra redrew, so an edited card still takes it.
   await decisionClick(click('decision:0123456789:why:never'), dir, NOW)
@@ -280,8 +280,8 @@ test('only a close whose line records the row offered counts as asking why, and 
   expect(whyRow({ ...closed, offered: ['once', 'someday'] } as unknown as Closed)).toEqual(['once'])
   expect(decisionMeasures(log, NOW)).toMatchObject({ why: { once: 0, never: 0, other: 0 }, whyAsked: 1 })
   expect(Object.values(decisionMeasures(log, NOW).why).every(Number.isFinite)).toBe(true)
-  expect(decideWhyClick(`decision:${old.id}:why:other`, '100', ['100'], log)).toMatchObject({ kind: 'refuse', text: expect.stringContaining('no longer has a miss') })
-  expect(decideWhyClick('decision:0123456789:why:someday', '100', ['100'], log)).toEqual({ kind: 'not-ours' })
+  expect(decideWhyClick(`decision:${old.id}:why:other`, '100', ['100'], () => log)).toMatchObject({ kind: 'refuse', text: expect.stringContaining('no longer has a miss') })
+  expect(decideWhyClick('decision:0123456789:why:someday', '100', ['100'], () => log)).toEqual({ kind: 'not-ours' })
 })
 
 // Guards: the footer counted a missed card as one that asked why, while the click refused it ("no longer has a miss") once the session voided
@@ -293,11 +293,11 @@ test('an answered ask that is then voided stays a miss: it still takes a why, an
   expect(closedLine(log, asked.id)?.how).toBe('voided')
   expect(guessHeld(log, asked)).toBe(false)
   expect(decisionMeasures(log, NOW)).toMatchObject({ whyAsked: 1, why: { once: 0, never: 0, other: 0 } })
-  const w = decideWhyClick(`decision:${asked.id}:why:once`, '100', ['100'], log)
+  const w = decideWhyClick(`decision:${asked.id}:why:once`, '100', ['100'], () => log)
   expect(w).toMatchObject({ kind: 'why', why: 'once' })
   const said = [...log, { event: 'why', id: asked.id, why: 'once', by: '100', at: '2026-12-13T00:06:00Z' }] as Entry[]
   expect(decisionMeasures(said, NOW)).toMatchObject({ whyAsked: 1, why: { once: 1, never: 0, other: 0 } })
-  expect(decideWhyClick(`decision:${asked.id}:why:once`, '100', ['100'], said)).toMatchObject({ kind: 'refuse', text: expect.stringContaining('already said why') })
+  expect(decideWhyClick(`decision:${asked.id}:why:once`, '100', ['100'], () => said)).toMatchObject({ kind: 'refuse', text: expect.stringContaining('already said why') })
 })
 
 test('an ask, which already asked, offers no "Never this kind"; a later answer takes the row back, a void does not, and a why said before a change no longer counts', async () => {
@@ -312,7 +312,7 @@ test('an ask, which already asked, offers no "Never this kind"; a later answer t
   const spy = spyOn(targets, 'toThread').mockImplementation(async () => ({ ok: true }) as any)
   await decisionClick(click('decision:0123456789:b', false), dir, NOW)
   expect(seen.at(-1)).toBe('Why, if it helps? [once other]')
-  expect(decideWhyClick('decision:0123456789:why:never', '100', ['100'], readLog(dir))).toMatchObject({ kind: 'refuse' })
+  expect(decideWhyClick('decision:0123456789:why:never', '100', ['100'], () => readLog(dir))).toMatchObject({ kind: 'refuse' })
   // Said why, then the operator typed another option that also misses: the why was of the old choice, so it no longer counts.
   await decisionClick(click('decision:0123456789:why:other'), dir, NOW)
   appendFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify({ event: 'closed', id: asked.id, how: 'typed', choice: 'none', by: '100', evidence: { operatorMessageId: 'm2', text: 'neither', at: new Date(NOW + 60_000).toISOString() }, at: new Date(NOW + 60_000).toISOString() }))
@@ -436,7 +436,7 @@ test('the footer counts a card as asking why exactly when a why tap on it is tak
   for (const d of [ask1, conf, act1]) for (const i of reach(d)) for (const j of reach(d)) for (const said of [false, true]) {
     const log = [d, closes(1)[i]!, closes(2)[j]!, ...(said ? [{ event: 'why', id: asked.id, why: 'once', by: '100', at: at(3) } as Entry] : [])] as Entry[]
     const m = decisionMeasures(log, NOW)
-    const takes = (['once', 'never', 'other'] as const).some(w => decideWhyClick(`decision:${asked.id}:why:${w}`, '100', ['100'], log).kind === 'why')
+    const takes = (['once', 'never', 'other'] as const).some(w => decideWhyClick(`decision:${asked.id}:why:${w}`, '100', ['100'], () => log).kind === 'why')
     // A tap is taken exactly when the card asked and no why is said yet; the footer's asked counts the card either way, its said only a why that counts.
     expect(takes).toBe(m.whyAsked === 1 && whyOf(log, asked.id) === undefined)
     expect(m.why.once).toBe(whyOf(log, asked.id) === 'once' && m.whyAsked === 1 ? 1 : 0)
