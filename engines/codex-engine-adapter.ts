@@ -24,7 +24,6 @@ import { codexHomeDir as codexHomeDirFn, startCodexAppServer, stopCodexAppServer
 import { codexRoot } from '../shared/constants.js'
 import { parseContextPercent, safeSend } from '../infra/util.js'
 import { tmuxCreateSession, tmuxSync, tmuxTimedOut, tmuxWindowActivity } from '../infra/tmux.js'
-import { sendTmuxKeys, type TmuxKeyAction } from './codex-key-queue.js'
 import { SOCK_PATH, SPAWN_LOGS_DIR } from '../infra/config.js'
 import { codexTurnOutcome, defaultTurnSources, isCodexWorking } from './codex-observation.js'
 import type { CodexPiggyback } from '../sessions/codex-piggyback.js'
@@ -334,11 +333,10 @@ export class CodexEngineAdapter implements EngineAdapter {
   }
 
   async sendKeys(info: SessionInfo, keys: string, opts?: { raw?: boolean; trailingKey?: string }): Promise<{ queued: boolean }> {
-    const target = `${info.tmuxName}:hydra-chat`
-    const action: TmuxKeyAction = opts?.raw
-      ? { target, mode: 'raw', keys: keys.split(/\s+/) }
-      : { target, mode: 'literal', text: keys, trailingKey: opts?.trailingKey }
-    await sendTmuxKeys(action, action.mode === 'literal' ? pane => this.waitForComposer(pane) : undefined)
+    const pane = { tmuxName: info.tmuxName, window: 'hydra-chat' }
+    await hosts.of(info).interact(pane, opts?.raw
+      ? { kind: 'keys', keys: keys.split(/\s+/) }
+      : { kind: 'literal', text: keys, trailingKey: opts?.trailingKey, pinned: { ready: paneId => this.waitForComposer(paneId) } })
     return { queued: false }
   }
 
@@ -371,8 +369,7 @@ export class CodexEngineAdapter implements EngineAdapter {
       await this.engine.interruptActiveTurn(info.sessionId)
       return
     }
-    const target = `${info.tmuxName}:hydra-chat`
-    Bun.spawn(['tmux', 'send-keys', '-t', target, 'Escape'], { stdio: ['pipe', 'pipe', 'pipe'] })
+    await hosts.of(info).interact({ tmuxName: info.tmuxName, window: 'hydra-chat' }, { kind: 'interrupt' })
   }
 
   detectBlockingState(_info: SessionInfo, _tailText: string): BlockingState | null {

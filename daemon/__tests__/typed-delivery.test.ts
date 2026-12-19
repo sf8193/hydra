@@ -25,7 +25,7 @@ let pasteOk = true
 const io = {
   capturePaneTail: async () => tail,
   pastePrompt: async (tmuxName: string, text: string, opts?: { buffer?: string }) => {
-    pasted.push({ tmuxName, text, buffer: opts?.buffer }); return pasteOk
+    pasted.push({ tmuxName, text }); return pasteOk
   },
 } as unknown as PaneProbeIO
 
@@ -86,7 +86,7 @@ describe('deliveryDecision', () => {
 describe('mode paste', () => {
   test('trusted + working pastes the tagged line, no channel', async () => {
     expect(await send('m1')).toEqual({ by: 'paste' })
-    expect(pasted).toEqual([{ tmuxName: 'ipseity', text: '[Discord · dan · msg m1 · thread thread-9] body m1', buffer: 'hydra-typed' }])
+    expect(pasted).toEqual([{ tmuxName: 'ipseity', text: '[Discord · dan · msg m1 · thread thread-9] body m1' }])
     expect(sent).toEqual([])
   })
   test('trusted + idle takes the channel', async () => {

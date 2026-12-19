@@ -17,3 +17,15 @@ export type PaneTarget = { tmuxName: string; window?: string }
 
 /** `lines`: that many lines of scrollback above the visible screen. `ansi`: keep colors. `joinWrapped`: rejoin wrapped lines. */
 export type ScreenOpts = { lines?: number; ansi?: boolean; joinWrapped?: boolean }
+
+/**
+ * A write into a pane. `keys`: tmux key names, as named. `literal`: typed text, then `trailingKey` (default Enter) in the same
+ * serialized action. `pinned`: the pane is pinned (id and process) before the text, `ready` runs once pinned with the pane's id and may wait on the pane (a throw
+ * sends nothing), and no key goes to a pane that was replaced or respawned in between. `paste`: bracketed paste of `text` (any length) through a
+ * tmux buffer the host names uniquely per call; the caller sends its own Enter. `interrupt`: Escape, not queued behind other actions on the pane, but it waits for an unpinned `literal` already typing so it never lands between the text and its key.
+ */
+export type InteractAction =
+  | { kind: 'keys'; keys: string[] }
+  | { kind: 'literal'; text: string; trailingKey?: string; pinned?: { ready: (paneId: string) => Promise<void> } }
+  | { kind: 'paste'; text: string }
+  | { kind: 'interrupt' }
