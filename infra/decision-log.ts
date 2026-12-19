@@ -41,8 +41,7 @@ export const decisionOf = (log: Entry[], id: string): Asked | undefined => log.f
 const RANK: Record<Closed['how'], number> = { expired: 0, tap: 1, typed: 1, voided: 2 }
 /** The one definition of closed: the close that counts, by RANK. */
 export function closedLine(log: Entry[], id: string): Closed | undefined {
-  // A close of a kind this build does not know (a newer build wrote it) ranks with hydra's own closes: an answer still outranks it.
-  const rank = (c: Closed) => RANK[c.how] ?? 0
+  const rank = (c: Closed) => RANK[c.how]
   let counting: Closed | undefined
   for (const e of log) {
     if (e.event !== 'closed' || e.id !== id) continue

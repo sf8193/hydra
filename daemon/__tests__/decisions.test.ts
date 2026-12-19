@@ -45,6 +45,8 @@ test('the asked line is written only after the card posts, and carries the card\
   ;(gateway as any).isThreadId = () => true
   ;(gateway as any).send = async () => { throw new Error('down') }
   await expect(askDecision('s1', { question: 'Q?', options: ['x', 'y'], pick: 'a' }, dir)).rejects.toThrow('nothing is open')
+  // An empty option is refused, not dropped: the letters, and the pick, follow the order the session gave.
+  for (const options of [['', 'x', 'y'], ['x', ' ']]) await expect(askDecision('s1', { question: 'Q?', options, pick: 'a' }, dir)).rejects.toThrow('is empty')
   // Regression: an option longer than a button's label was cut on its button, so the operator tapped text they could not read whole.
   await expect(askDecision('s1', { question: 'Q?', options: ['x', 'y'.repeat(gatewayProfile(gateway.platform).maxButtonLabel + 1)], pick: 'a' }, dir)).rejects.toThrow('(b) is')
   // A card must keep room for its outcome line: one that would leave none is refused before it is posted.
@@ -62,6 +64,20 @@ test('the asked line is written only after the card posts, and carries the card\
   expect(card).not.toContain('my pick')
   const line = JSON.parse(readFileSync(join(dir, DECISIONS_LOG), 'utf8'))
   expect(line).toMatchObject({ event: 'asked', messageId: 'card-1', thread: 't1', pick: 'b', options: ['x', full] })
+})
+// A restart while the card is being edited must not lose the answer: its notice is on disk before the card edit starts.
+test('a tap\'s notice is held on disk before its card is edited', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify({ ...asked, expiresAt: '2099-01-01T00:00:00Z' }))
+  _setHydraConfigForTesting({ operator: 'op', connectors: {}, gateways: {}, slackApps: {}, specialists: {}, places: {}, schedules: {}, rules: [],
+    people: { op: { id: 'op', addresses: ['discord:100'], roles: [], name: 'op' } } } as HydraConfig)
+  ;(gateway as any).isThreadId = () => true
+  ;(gateway as any).send = async (c: string) => ({ id: 'x', channelId: c })
+  let heldDuringEdit = ''
+  const click = { userId: '100', customId: 'decision:0123456789:b', messageContent: 'card', edited: async () => false, respond: async () => {},
+    clearButtons: async () => { heldDuringEdit = readFileSync(join(dir, 'decision-notices.json'), 'utf8') } } as unknown as ButtonClick
+  await decisionClick(click, dir)
+  expect(heldDuringEdit).toContain('The operator chose (b)')
 })
 // Regression: a click that wrote no closed line answered twice; an answer appended after a line a crash cut short was lost with it.
 test('two clicks record one answer and refuse the second, after a cut-short line', async () => {
@@ -358,15 +374,19 @@ test('a void\'s reason is shown on the card, so one too long for the card\'s out
   expect(voidDecision('s1', { id: asked.id, reason: 'x'.repeat(150) }, dir)).toContain('voided')
 })
 // Regression: a build reading a log a later build wrote (after a revert) counted an unknown close as an answered miss.
-test('a close of a kind this build does not know closes the decision but is never an answer', () => {
+test('a tap on a closed decision is told by how it closed', () => {
   const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
-  const later = { event: 'closed', id: asked.id, how: 'reopened', by: 'hydra', evidence: { text: 'reopened', at: asked.at }, at: asked.at }
-  writeFileSync(join(dir, DECISIONS_LOG), [asked, later].map(e => '\n' + JSON.stringify(e)).join(''))
-  expect(openDecisions(readLog(dir))).toEqual([])
-  expect(decideDecisionClick(`decision:${asked.id}:a`, '100', ['100'], logOf(dir), false, NOW)).toEqual({ kind: 'refuse', text: 'This decision is closed. Nothing was recorded.' })
-  // Written first, it still yields to a later answer: which close counts does not depend on line order.
-  const tap = { ...closed, id: asked.id }
-  writeFileSync(join(dir, DECISIONS_LOG), [asked, later, tap].map(e => '\n' + JSON.stringify(e)).join(''))
+  const refused = (close: object) => {
+    writeFileSync(join(dir, DECISIONS_LOG), [asked, { ...closed, id: asked.id, ...close }].map(e => '\n' + JSON.stringify(e)).join(''))
+    return decideDecisionClick(`decision:${asked.id}:a`, '100', ['100'], logOf(dir), false, NOW)
+  }
+  expect(refused({})).toEqual({ kind: 'refuse', text: 'This decision is already answered. To change it, say so in the thread.' })
+  expect(refused({ how: 'typed' })).toMatchObject({ kind: 'refuse', text: expect.stringContaining('already answered') })
+  expect(refused({ how: 'expired', by: 'hydra' })).toMatchObject({ kind: 'refuse', text: expect.stringContaining('expired unanswered') })
+  expect(refused({ how: 'voided', by: 'sloth' })).toMatchObject({ kind: 'refuse', text: expect.stringContaining('voided') })
+  // Which close counts does not depend on line order: an answer written after an expiry still wins.
+  const expired = { event: 'closed', id: asked.id, how: 'expired', by: 'hydra', evidence: { text: 'no answer', at: asked.at }, at: asked.at }
+  writeFileSync(join(dir, DECISIONS_LOG), [asked, expired, { ...closed, id: asked.id }].map(e => '\n' + JSON.stringify(e)).join(''))
   expect(closedLine(logOf(dir), asked.id)?.how).toBe('tap')
 })
 // A countdown written once would freeze while the card stays open for hours: only a gateway that draws it live shows one.
