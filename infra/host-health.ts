@@ -168,7 +168,7 @@ export type HostHealthDeps = {
   /** Whether the machine woke from sleep in the `ms` before `now` (shared/resume.ts). */
   resumedWithin?: (ms: number, now: number) => boolean
   /** When tmux began not answering, while it still does not: asks tmux once, see tmuxProbeHang (infra/tmux.ts). */
-  tmuxHungSince?: () => number | undefined
+  tmuxProbeHang?: () => number | undefined
   /** How long the machine was awake between two times (shared/resume.ts): a hang across a sleep is not as long as the clock says. */
   awakeMs?: (since: number, now: number) => number
 }
@@ -180,7 +180,7 @@ export function createHostHealth({
   // A held loop is a suspension too, but not a wake: a stalling, saturated host must still be judged. A gap not yet
   // named ('asleep or stalled') counts as a wake until the OS says otherwise.
   resumedWithin = (ms, now) => { const s = suspendedSince(now - ms, now); return s !== null && s.cause !== 'stalled' },
-  tmuxHungSince: hungSince = tmuxProbeHang,
+  tmuxProbeHang: hungSince = tmuxProbeHang,
   awakeMs = (since, now) => awakeSince(since, now),
 }: HostHealthDeps) {
   const overload = createEpisode()

@@ -40,7 +40,7 @@ describe('tmux hang', () => {
   test('no alert at 119 s, one at 121 s, none repeated, one recovery line when it answers', async () => {
     const alerts: string[] = []
     let since: number | undefined = 0
-    const host = createHostHealth({ alert: async t => { alerts.push(t); return true }, log: () => {}, resumedWithin: () => false, tmuxHungSince: () => since, awakeMs: (s0, n) => n - s0 })
+    const host = createHostHealth({ alert: async t => { alerts.push(t); return true }, log: () => {}, resumedWithin: () => false, tmuxProbeHang: () => since, awakeMs: (s0, n) => n - s0 })
     const idle = { pressure: pressure({ load15: 1, idlePct: 90 }) }
     host.tick(idle, 119_000)
     await settle()
@@ -59,7 +59,7 @@ describe('tmux hang', () => {
   test('a new hang that replaces the told one before the next tick is not a recovery', async () => {
     const alerts: string[] = []
     let since: number | undefined = 0
-    const host = createHostHealth({ alert: async t => { alerts.push(t); return true }, log: () => {}, resumedWithin: () => false, tmuxHungSince: () => since, awakeMs: (s0, n) => n - s0 })
+    const host = createHostHealth({ alert: async t => { alerts.push(t); return true }, log: () => {}, resumedWithin: () => false, tmuxProbeHang: () => since, awakeMs: (s0, n) => n - s0 })
     const idle = { pressure: pressure({ load15: 1, idlePct: 90 }) }
     host.tick(idle, 121_000)
     since = 10 * MIN   // answered and hung again between two ticks
@@ -70,7 +70,7 @@ describe('tmux hang', () => {
 
   test('a hang alert that was not delivered is sent again while the hang holds', async () => {
     const alerts: string[] = []
-    const host = createHostHealth({ alert: async t => { alerts.push(t); return alerts.length > 1 }, log: () => {}, resumedWithin: () => false, tmuxHungSince: () => 0, awakeMs: (s0, n) => n - s0 })
+    const host = createHostHealth({ alert: async t => { alerts.push(t); return alerts.length > 1 }, log: () => {}, resumedWithin: () => false, tmuxProbeHang: () => 0, awakeMs: (s0, n) => n - s0 })
     const idle = { pressure: pressure({ load15: 1, idlePct: 90 }) }
     host.tick(idle, 121_000)
     await settle()
@@ -82,7 +82,7 @@ describe('tmux hang', () => {
   test('right after a wake the hang read is stale and says nothing', async () => {
     const alerts: string[] = []
     let settling = true
-    const host = createHostHealth({ alert: async t => { alerts.push(t); return true }, log: () => {}, resumedWithin: () => settling, tmuxHungSince: () => 0 })
+    const host = createHostHealth({ alert: async t => { alerts.push(t); return true }, log: () => {}, resumedWithin: () => settling, tmuxProbeHang: () => 0 })
     const idle = { pressure: pressure({ load15: 1, idlePct: 90 }) }
     host.tick(idle, 60 * MIN)
     await settle()
@@ -95,7 +95,7 @@ describe('tmux hang', () => {
 
   test('a hang across a sleep counts only the time the machine was awake', async () => {
     const alerts: string[] = []
-    const host = createHostHealth({ alert: async t => { alerts.push(t); return true }, log: () => {}, resumedWithin: () => false, tmuxHungSince: () => 0, awakeMs: () => 100_000 })
+    const host = createHostHealth({ alert: async t => { alerts.push(t); return true }, log: () => {}, resumedWithin: () => false, tmuxProbeHang: () => 0, awakeMs: () => 100_000 })
     host.tick({ pressure: pressure({ load15: 1, idlePct: 90 }) }, 60 * MIN)
     await settle()
     expect(alerts).toEqual([])
@@ -106,7 +106,7 @@ describe('tmux hang', () => {
     let failFirst: (ok: boolean) => void = () => {}
     const first = new Promise<boolean>(r => { failFirst = r })
     let since: number | undefined = 0
-    const host = createHostHealth({ alert: t => { alerts.push(t); return alerts.length === 1 ? first : Promise.resolve(true) }, log: () => {}, resumedWithin: () => false, tmuxHungSince: () => since, awakeMs: (s0, n) => n - s0 })
+    const host = createHostHealth({ alert: t => { alerts.push(t); return alerts.length === 1 ? first : Promise.resolve(true) }, log: () => {}, resumedWithin: () => false, tmuxProbeHang: () => since, awakeMs: (s0, n) => n - s0 })
     const idle = { pressure: pressure({ load15: 1, idlePct: 90 }) }
     host.tick(idle, 121_000)               // hang 1 is told; its send is still pending
     since = undefined

@@ -21,7 +21,7 @@
  * (`deliverable`). `occupancy` (session-reachability.ts) is the same question asked of the live registry and transport.
  */
 import { registry } from './registry.js'
-import { tmuxLiveness, tmuxLastHang } from '../infra/tmux.js'
+import { tmuxLiveness, tmuxGraceFrom } from '../infra/tmux.js'
 import type { SessionLiveness } from '../shared/host-protocol.js'
 import { awakeSince } from '../shared/resume.js'
 import { STUCK_PREFIX } from '../shared/exit-codes.js'
@@ -47,14 +47,12 @@ function daemonStartedAt(): number {
 
 /**
  * A daemon restart restarts the clock: an older session's bridge gets the full window to reconnect. Only awake time
- * counts: a session spawned just before the machine slept gets its whole window after it wakes. A tmux hang as long as the window
- * restarts it: a session with no bridge gets its window from the first answer after that hang. A shorter hang does not, or one blip
+ * counts: a session spawned just before the machine slept gets its whole window after it wakes. A tmux that timed out twice in a row
+ * restarts it: a session with no bridge gets its window from the first answer after that hang. One timeout does not, or a blip
  * would hide a real orphan.
  */
 export function bridgeWaitMs(createdAt: number, now = Date.now()): number {
-  const hang = tmuxLastHang()
-  const answered = hang.lengthMs >= ORPHAN_GRACE_MS ? hang.answeredAt : 0
-  return awakeSince(Math.max(createdAt, daemonStartedAt(), answered), now)
+  return awakeSince(Math.max(createdAt, daemonStartedAt(), tmuxGraceFrom()), now)
 }
 
 export type Occupancy =
