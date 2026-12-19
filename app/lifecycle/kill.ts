@@ -143,7 +143,8 @@ export function deliberateEnd(info: SessionInfo, opts?: { keepRecord?: boolean; 
   return !opts?.keepRecord && !opts?.keepWatches && !nameHeldByAnother(info) && info.sessionType !== 'thread_guest'
 }
 
-export async function killSession(info: SessionInfo, reason: string, opts?: { skipWorktreeDestroy?: boolean; keepMade?: boolean; keepScratch?: boolean; keepRecord?: boolean; keepWatches?: boolean; ended?: SessionEnd }): Promise<void> {
+// `threadGone`: the thread was deleted, so the end says and marks nothing in it (no reason line, visual, archive or announce edit), and a kept-worktree warning goes to the log, not the thread; every other step runs.
+export async function killSession(info: SessionInfo, reason: string, opts?: { skipWorktreeDestroy?: boolean; keepMade?: boolean; keepScratch?: boolean; keepRecord?: boolean; keepWatches?: boolean; ended?: SessionEnd; threadGone?: boolean }): Promise<void> {
   if (killsInProgress.has(info.sessionId)) return
   killsInProgress.add(info.sessionId)
 
@@ -161,10 +162,11 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
   // A thread with a warning in it is not archived, and the archive waits for every cleanup, so the warning is never hidden.
   const cleanups: Promise<boolean>[] = []
   let archive = false
+  const warn = (text: string): void => { if (opts?.threadGone) process.stderr.write(`daemon: ${info.tmuxName}: ${text.replace(/\n/g, ' ')} (its thread is gone: not posted)\n`); else void safeSend(info.threadId, text) }
 
   try {
     // Join members and ephemeral sessions don't own a real thread
-    if (info.sessionType !== 'thread_guest' && !info.ephemeral) {
+    if (info.sessionType !== 'thread_guest' && !info.ephemeral && !opts?.threadGone) {
       await safeSend(info.threadId, `_${reason}_`)
 
       const mark = endMark(deliberate, opts?.ended)
@@ -177,7 +179,7 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
     if (!info.deadAt) notifyParentOfEnd(info, opts?.ended, reason)
 
     // Edit spawn announce to show completion
-    if (info.spawnAnnounceId && info.sessionType === 'thread_guest') {
+    if (info.spawnAnnounceId && info.sessionType === 'thread_guest' && !opts?.threadGone) {
       const elapsed = Math.round((Date.now() - info.createdAt) / 60_000)
       const spawnLine = formatSpawnLine({
         roleLabel: undefined,
@@ -213,7 +215,7 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
         if (succession?.heir && !succession.heir.worktree) { succession.heir.worktree = wt; registry.persist() }
         const kept = succession?.kept ?? await destroyWorktree(wt.repo, wt.path, wt.branch, info.forceWorktreeCleanup)
         const then = !succession ? 'Remove it once the work is safe.' : succession.heir ? `${succession.heir.tmuxName} holds it now, and removes it when it ends if no work there is at risk.` : 'It stays while they use it.'
-        if (kept) void safeSend(info.threadId, `⚠️ Worktree \`${wt.path}\` (branch \`${wt.branch}\`) kept: ${kept}. ${then}`)
+        if (kept) warn(`⚠️ Worktree \`${wt.path}\` (branch \`${wt.branch}\`) kept: ${kept}. ${then}`)
         return !!kept
       })().catch(err => {
         process.stderr.write(`daemon: worktree cleanup failed for ${info.tmuxName}: ${err}\n`)
@@ -232,7 +234,7 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
           const reason = await removeAdoptedWorktree(w, await sessionsNaming(w.path, info, { liveOnly: true }), undefined, info.forceWorktreeCleanup)
           if (reason) kept.push({ path: w.path, branch: w.branch, reason })
         }
-        if (kept.length) void safeSend(info.threadId, `⚠️ Kept ${kept.length} worktree(s) the session made:\n${kept.map(k => `- \`${k.path}\` (branch \`${k.branch}\`) — ${k.reason}`).join('\n')}\nRemove them once the work is safe.`)
+        if (kept.length) warn(`⚠️ Kept ${kept.length} worktree(s) the session made:\n${kept.map(k => `- \`${k.path}\` (branch \`${k.branch}\`) — ${k.reason}`).join('\n')}\nRemove them once the work is safe.`)
         return kept.length > 0
       })().catch(err => { process.stderr.write(`daemon: made-worktree cleanup failed for ${info.tmuxName}: ${err}\n`); return true }))
     }
@@ -255,7 +257,7 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
         if (removed.length) process.stderr.write(`daemon: ${info.tmuxName}: removed ${removed.length} scratchpad worktree(s)\n`)
         if (kept.length) {
           process.stderr.write(`daemon: ${info.tmuxName}: kept scratchpad worktree(s): ${kept.map(k => `${k.path} (${k.reason})`).join(', ')}\n`)
-          void safeSend(info.threadId, `⚠️ Kept ${kept.length} worktree(s) with work not on a remote:\n${kept.map(k => `- \`${k.path}\` — ${k.reason}`).join('\n')}`)
+          warn(`⚠️ Kept ${kept.length} worktree(s) with work not on a remote:\n${kept.map(k => `- \`${k.path}\` — ${k.reason}`).join('\n')}`)
         }
         return kept.length > 0
       }).catch(err => { process.stderr.write(`daemon: scratchpad worktree cleanup failed for ${info.tmuxName}: ${err}\n`); return true }))
