@@ -47,6 +47,6 @@ describe('pull confined', () => {
   test('more files than maxFiles is refused before any file is read', async () => {
     const workdir = join(root, 'pullwork'); mkdirSync(workdir)
     const files = [join(workdir, 'a'), join(workdir, 'b')]
-    expect(await host.pull({ kind: 'confined', policy: { workdir, denyCommands: [], cannotRead: [], servers: [] }, files, maxFiles: 1 })).toEqual({ ok: false, reason: 'at most 1 files can be attached to one message' })
+    expect(await host.pull({ kind: 'confined', policy: { workdir, denyCommands: [], cannotRead: [], servers: [] }, files, maxFiles: 1 })).toEqual({ ok: false, reason: 'at most 1 file can be attached to one message' })
   })
 })
