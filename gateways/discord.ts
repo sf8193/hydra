@@ -138,6 +138,10 @@ export class DiscordGateway implements ChatGateway {
     })
   }
 
+  get botName(): string | null {
+    return this.client.user?.displayName ?? this.client.user?.username ?? null
+  }
+
   get botId(): string | null {
     return this.client.user?.id ?? null
   }

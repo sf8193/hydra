@@ -30,6 +30,8 @@ export type HomeBoard = {
   title: string
   /** A board of one session's tree, not of every session: its title carries no count. */
   scoped: boolean
+  /** The agent the board belongs to (the bot's name on the platform), named in On me so that "me" is never read as the operator. */
+  agent?: string
   sessions: BoardSession[]
   /** Live sessions past the rows read: counted, not read. */
   more: number

@@ -83,6 +83,12 @@ describe('the board-wide On you, On me and On others on /action_items', () => {
     expect(rowsText(b2)).not.toContain('wait for the vendor')   // its row does not say it again
   })
 
+  test('On me names the agent the board belongs to, so "me" is never read as the operator; On you and On others do not', () => {
+    const withAgent = dashboardTest!.buildBoard([a, b], 0, [], { at: NOW, fits: onYouFits, agent: 'hydra' })
+    expect(groups(withAgent).map(e => e.title)).toEqual(['🫵 1 on you', '🤖 2 on me (hydra)', '🤼 2 on others'])
+    expect(groups(board([a, b])).map(e => e.title)).toEqual(['🫵 1 on you', '🤖 2 on me', '🤼 2 on others'])   // a gateway that names no bot draws as before
+  })
+
   test('a group with nothing in it is not drawn; On you always is', () => {
     const g = groups(board([session('solo', [{ key: 'K-9', move: 'x', holder: 'me', since: 1 }])]))
     expect(g.map(e => e.title)).toEqual(['🫵 nothing on you', '🤖 1 on me'])

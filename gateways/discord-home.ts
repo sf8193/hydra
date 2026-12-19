@@ -159,9 +159,9 @@ function onYouGroup(o: BoardOnYou | null): Group {
 }
 
 /** On me or On others as one group (none when nothing is held, or the board's own row draws it): its title says how many, and under it one line per item, oldest first, then the count of the rest. */
-function heldGroup(emoji: string, what: string, h: BoardHeld | null): Group {
+function heldGroup(emoji: string, what: string, h: BoardHeld | null, agent?: string): Group {
   if (!h || !(h.items.length + h.more)) return { title: '', rows: [] }
-  return { title: `${emoji} ${h.items.length + h.more} ${what}`, rows: [onYouText(h.items, h.more, h.pastDay)] }
+  return { title: `${emoji} ${h.items.length + h.more} ${what}${agent ? ` (${agent})` : ''}`, rows: [onYouText(h.items, h.more, h.pastDay)] }
 }
 
 /** The board as titled groups of rows (its sessions, those idle over a day, then the finished ones), and the line that closes it. */
@@ -173,7 +173,7 @@ function groupsOf(board: HomeBoard): { groups: Group[]; footer: string } {
   const sessions: Group = { title: heading, rows: board.troubleOnly ? board.sessions.map(rowText) : count ? [...board.sessions.map(rowText), ...outside] : [board.outside ? '_Nothing in this tree is running._' : '_No sessions running._', ...outside], sessions: true }
   const of: Record<string, () => Group[]> = {
     on_you: () => [onYouGroup(board.onYou)],
-    on_me: () => [heldGroup('🤖', 'on me', board.onMe)],
+    on_me: () => [heldGroup('🤖', 'on me', board.onMe, board.agent)],
     on_others: () => [heldGroup('🤼', 'on others', board.onOthers)],
     tree: () => [sessions],
     idle: () => board.longIdle.length ? [{ title: `${LONG_IDLE_TITLE} (${board.longIdle.length})`, rows: [longIdleRow(board.longIdle)], each: board.longIdle.length }] : [],
