@@ -12,6 +12,7 @@ import { codexSpawnEnv } from '../shared/spawn-env.js'
 import type { SessionInfo, SessionRegistry } from '../sessions/registry.js'
 import type { BlockingState } from './engine-adapter.js'
 import { type SessionLiveness } from '../shared/host-protocol.js'
+import { hosts } from '../infra/host/pool.js'
 import { hasSession } from '../infra/host/session-presence.js'
 import type {
   EngineAdapter, LaunchInput, LaunchResult,

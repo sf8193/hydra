@@ -13,6 +13,7 @@ import { debouncedRefreshListDisplay } from './status.js'
 import { fallbackDescription, formatDuration, reportError, safeSend } from '../../infra/util.js'
 import { hasFreeze, renderPaneScreenshot } from '../../infra/tmux.js'
 import { hosts } from '../../infra/host/pool.js'
+import { hasSession } from '../../infra/host/session-presence.js'
 import { notKnownDead } from '../../shared/host-protocol.js'
 import { destroyThread } from '../destroy.js'
 import { emit } from "../../infra/event-bus.js"
