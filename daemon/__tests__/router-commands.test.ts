@@ -1,7 +1,7 @@
 import { describe, test, expect, spyOn } from 'bun:test'
 import { PERMISSION_REPLY_RE, gateway } from '../../infra/config.js'
 import { contextLink } from '../../infra/artifacts.js'
-import { slackLinkLine } from '../../gateways/slack-home.js'
+import { classicLinkLine as slackLinkLine } from '../../gateways/slack-home-classic.js'
 const slackContextLine = (url: string) => slackLinkLine(contextLink(url))
 import { extractModifiers, modifiersLast } from '../../protocols/modifiers.js'
 import {

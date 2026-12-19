@@ -7,6 +7,7 @@
  */
 import type { InboxLimits } from '../config/write-confinement.js'
 import type { HomeBoard, OnYouFits } from '../shared/home-board.js'
+import type { ClassicBoard } from '../shared/home-board-classic.js'
 
 export type AttachmentInfo = {
   id: string
@@ -303,8 +304,8 @@ export interface ChatGateway {
   homeTabHandler?: ((userId: string) => Promise<void>) | null
   homeSpawnHandler?: ((topic: string, userId: string) => Promise<void>) | null
   homeStatusHandler?: ((sessionId: string, shown: string) => Promise<void>) | null
-  publishHomeTab?(userId: string, board: HomeBoard): Promise<void>
-  /** Optional: whether this platform's Home has room for the board-wide On you with some lines listed and the rest counted. The board is built with it, so a row never says "listed above" of a line the platform did not draw. */
+  publishHomeTab?(userId: string, board: ClassicBoard): Promise<void>
+  /** Optional, Discord only (Slack's Home tab does not use the board): whether this platform's Home has room for the board-wide On you with some lines listed and the rest counted. The board is built with it, so a row never says "listed above" of a line the platform did not draw. */
   homeOnYouFits?: OnYouFits
   /**
    * Optional: the Home board on demand, where the platform has a command for it (Discord's `/home`). The gateway offers the command

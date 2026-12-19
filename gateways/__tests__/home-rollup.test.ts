@@ -3,7 +3,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { APIEmbed } from 'discord.js'
 import { discordHomePages, onYouFits as discordFits } from '../discord-home.js'
-import { slackHomeBlocks, onYouFits as slackFits } from '../slack-home.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { boardOverview, LONG_IDLE_MS } from '../../shared/home-board.js'
 import { NOW, pmRows, pr, row, thread } from './fixtures/rollup-board.js'
@@ -12,7 +11,6 @@ type Row = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[0][number
 const board = (rows: Row[], scoped = true, fits = discordFits) => dashboardTest!.buildBoard(rows, 0, [], { at: NOW, scope: scoped ? { own: 'pm' } : undefined, title: "pm's board", fits })
 const text = (pages: APIEmbed[][]) => pages.flat().map(e => `${e.title ?? ''}\n${e.description ?? ''}`).join('\n\n')
 const discord = (rows: Row[], scoped = true) => text(discordHomePages(board(rows, scoped)))
-const slack = (rows: Row[], scoped = true) => JSON.stringify(slackHomeBlocks(board(rows, scoped, slackFits)))
 const lines = (t: string) => t.split('\n')
 const without = (rows: Row[], name: string) => rows.filter(r => r.name !== name)
 const edit = (rows: Row[], name: string, over: Partial<Row>) => rows.map(r => r.name === name ? { ...r, ...over } : r)
@@ -42,7 +40,6 @@ describe('the sessions under an overview-sending one are rolled into its items',
     expect(lines(t).filter(l => l.startsWith('Other PRs: '))).toEqual([`Other PRs: ⏳ [#77](https://github.com/o/r/pull/77)`])
     const held = edit(pmRows(), 'pm', { watches: pmRows()[0]!.watches.filter(w => w.prNumber !== 77) })
     expect(lines(discord(held)).some(l => l.startsWith('Other PRs'))).toBe(false)
-    expect(slack(held)).not.toContain('|#1949>')
   })
 
   // Guards: a session's need vanishing with its row.
@@ -51,8 +48,6 @@ describe('the sessions under an overview-sending one are rolled into its items',
     expect(t.match(/↳ frog: pick the vendor tier/g)).toHaveLength(1)   // two items name frog: the line is under the first
     expect(lines(t).filter(l => l.includes('frog](') && l.includes('❗'))).toHaveLength(2)   // both its chips are marked
     expect(t).toContain('↳ squid: approve the schema change')
-    expect(slack(pmRows())).toContain('↳ squid: approve the schema change')
-    expect(slack(pmRows())).toContain('↳ frog: pick the vendor tier')
   })
 
   test('on the all-sessions board the need reaches the top On you under the session\'s name and is not drawn again in the root\'s section', () => {
@@ -131,12 +126,10 @@ describe('the sessions under an overview-sending one are rolled into its items',
       const rows = chain({ status: 'login_required', progress: undefined })
       expect(board(rows).sessions.map(s => s.name)).toEqual(['pm'])
       expect(discord(rows)).toContain('🐝 [grand]')
-      expect(slack(rows)).toContain('grand')
     })
     test('a grandchild\'s ask three days old is drawn, not only counted', () => {
       const rows = chain({ status: 'needs_you', lastActive: NOW - 3 * LONG_IDLE_MS, progress: { inFlight: '', next: '', needsYou: ['sign the release'], at: NOW - 3 * LONG_IDLE_MS } })
       expect(discord(rows, false)).toContain('sign the release')
-      expect(slack(rows, false)).toContain('sign the release')
     })
     test('a middle session idle over a day that no item names is on the idle line, and its child is on the root\'s row', () => {
       const rows = edit(chain({ status: 'login_required', progress: undefined }), 'mid', { status: 'idle', lastActive: NOW - 2 * LONG_IDLE_MS })
@@ -150,7 +143,6 @@ describe('the sessions under an overview-sending one are rolled into its items',
   test('a parent cycle (each names the other as parent) does not stop the board', () => {
     const rows = [row('a', '🐙', { parentId: 'b', progress: { inFlight: 'x', next: '', needsYou: [], at: NOW } }), row('b', '🦊', { parentId: 'a', progress: { inFlight: 'y', next: '', needsYou: [], at: NOW } })]
     expect(() => board(rows, false)).not.toThrow()
-    expect(() => slack(rows, false)).not.toThrow()
   })
 
   test('a parent cycle is one row: the first member keeps it, the other is a chip on it and its ask is on On you', () => {
@@ -212,7 +204,6 @@ describe('the sessions under an overview-sending one are rolled into its items',
     const t = discord(edit(rows, 'pm', { progress: { ...pm.progress!, overview: { ...pm.progress!.overview!, items: items as never } } }))
     expect(t).toContain('more_')   // something was cut
     expect(t).toContain('↳ squid: approve the schema change')
-    expect(slack(edit(rows, 'pm', { progress: { ...pm.progress!, overview: { ...pm.progress!.overview!, items: items as never } } }))).toContain('↳ squid: approve the schema change')
   })
 
   // Guards: a builder's failing PR, with no row now and no item holding it, shown nowhere.
@@ -273,62 +264,6 @@ describe('the sessions under an overview-sending one are rolled into its items',
       for (const n of ['ant', 'bee', 'cat', 'dog']) for (const k of [1, 5]) expect(t).toContain(`↳ ${n}: question ${['ant', 'bee', 'cat', 'dog'].indexOf(n)}-${k}`)
       expect(t).toMatch(/↳ ant: question 0-1 .*…/)
     })
-    test('Slack: the same, inside one context element', () => {
-      const blocks = slackHomeBlocks(board(crowded(), true, slackFits))
-      const ctx = blocks.flatMap(b => b.type === 'context' ? b.elements.map(e => e.text) : [])
-      for (const t of ctx) expect(t.length).toBeLessThanOrEqual(3000)
-      const all = ctx.join('\n')
-      expect(all).toContain('(Login needed)')
-      for (const n of ['ant', 'bee', 'cat', 'dog']) expect(all).toContain(`↳ ${n}: question`)
-    })
-  })
-
-  // Guards (never blank): the cut ladder giving up when links, which it never cut, were what filled the context element.
-  describe('Slack: the ladder always draws something, down to the fold line alone', () => {
-    const crowdedSlack = (builders: number, needsEach: number) => {
-      const names = Array.from({ length: builders }, (_, i) => `builder${String.fromCharCode(97 + i)}`)
-      const need = (i: number, k: number) => `question ${i}-${k} ${'because of the long reason '.repeat(3)}`.trim()
-      const kids = names.map((n, i) => row(n, '🐾', { parentId: 'pm', status: 'needs_you', progress: { inFlight: '', next: '', needsYou: Array.from({ length: needsEach }, (_, k) => need(i, k)), at: NOW } }))
-      const items = names.map((n, i) => ({ key: `CASE-${100 + i}`, url: `https://linear.app/x/issue/CASE-${100 + i}`, name: 'Some work item', move: 'decide the next step', holder: 'me' as const, seen: NOW, builder: n, links: [pr(9000 + i), pr(9100 + i), pr(9200 + i)] }))
-      const pm = row('pm', '🧭', { progress: { inFlight: '', next: '', needsYou: [], at: NOW, overview: { at: NOW, items } as never } })
-      return { rows: [pm, ...kids], names }
-    }
-    const ctxOf = (rows: Row[]) => slackHomeBlocks(board(rows, true, slackFits)).flatMap(b => b.type === 'context' ? b.elements.map(e => e.text) : [])
-    for (const [builders, needsEach] of [[10, 1], [8, 5], [11, 5], [14, 5]] as const) {
-      test(`${builders} builders with ${needsEach} need${needsEach > 1 ? 's' : ''} each: within 3000, every builder and its ❗ there, each need cut at a word`, () => {
-        const { rows, names } = crowdedSlack(builders, needsEach)
-        const ctx = ctxOf(rows)
-        for (const t of ctx) expect(t.length).toBeLessThanOrEqual(3000)
-        const all = ctx.join('\n')
-        for (const n of names) {
-          expect(all).toContain(n)
-          if (builders < 14) expect(all).toContain(`↳ ${n}: question`)   // at 14 even a few words each cannot fit: the ❗ stays, the words go
-        }
-        if (builders <= 8) expect(all).toContain('CASE-100')   // links went first: the items stay
-        expect(all.match(/❗/g)!.length).toBeGreaterThanOrEqual(builders)
-        if (builders >= 14) expect(all).toContain('other builder')   // the last rung: only the fold line
-        for (const l of all.split('\n').filter(l => l.includes('↳') && l.includes('…'))) expect(l).toMatch(/\S…$|\s…$/)
-      })
-    }
-  })
-
-  // Guards (#1175): the last rung dropping the parent's own asks on its own board, which has no top On you to list them.
-  test('Slack: at the last rung the parent\'s own items held by you stay, with their words cut, beside the fold line', () => {
-    const names = Array.from({ length: 14 }, (_, i) => `builder${String.fromCharCode(97 + i)}`)
-    const need = (i: number, k: number) => `question ${i}-${k} ${'because of the long reason '.repeat(3)}`.trim()
-    const kids = names.map((n, i) => row(n, '🐾', { parentId: 'pm', status: 'needs_you', progress: { inFlight: '', next: '', needsYou: Array.from({ length: 5 }, (_, k) => need(i, k)), at: NOW } }))
-    const items = [
-      { key: 'OWN-1', move: `approve the refund ${'with a long explanation '.repeat(6)}`, holder: 'you' as const, since: NOW - 3 * 3_600_000, seen: NOW, links: [pr(1)] },
-      { key: 'OWN-2', move: 'pick a vendor', holder: 'you' as const, since: NOW - 2 * 3_600_000, seen: NOW },
-      ...names.map((n, i) => ({ key: `CASE-${100 + i}`, url: `https://linear.app/x/issue/CASE-${100 + i}`, name: 'Some work item', move: 'decide the next step', holder: 'me' as const, seen: NOW, builder: n, links: [pr(9000 + i), pr(9100 + i), pr(9200 + i)] })),
-    ]
-    const pm = row('pm', '🧭', { progress: { inFlight: '', next: '', needsYou: [], at: NOW, overview: { at: NOW, items } as never } })
-    const all = slackHomeBlocks(board([pm, ...kids], true, slackFits)).flatMap(b => b.type === 'context' ? b.elements.map(e => e.text) : []).join('\n')
-    expect(all.length).toBeLessThanOrEqual(3000)
-    expect(all).toContain('OWN-1')
-    expect(all).toContain('OWN-2')
-    expect(all).toContain('other builder')   // the fold line is there too
-    expect(all).not.toContain('CASE-100')   // the items held by me went
   })
 
   // Guards: the silent builder is a line in the top On you, though the headline counts items only.
@@ -351,7 +286,6 @@ describe('the sessions under an overview-sending one are rolled into its items',
     expect(t).toContain('more_')   // the filler was cut
     expect(t).toContain('LAST')   // its item is not cut: the chip stays on the item it works
     expect(t).toContain('🦉 [owl](<' + thread('owl-thread') + '>) (Login needed)')
-    expect(slack(rows)).toContain('(Login needed)')
   })
 
   // A chip cut with its item is in the line of the other builders, not only in "+N more".
@@ -377,14 +311,5 @@ describe('the sessions under an overview-sending one are rolled into its items',
     const pages = discordHomePages(board(pmRows(), false))
     for (const page of pages) for (const e of page) expect((e.description ?? '').length).toBeLessThanOrEqual(4096)
     expect(text(pages)).toContain("pm's board (1)")
-  })
-})
-
-describe('the same board in Slack', () => {
-  test('items carry the name, the PR with its CI mark and the chip, the need under its item, and the kids have no rows', () => {
-    const s = slack(pmRows())
-    expect(s).toContain('Refund approval · approve the refund · 🐸 <https://discord.com/channels/1350000000000000000/1582166272206970952/frog-thread|frog> ❗ · <https://github.com/o/r/pull/1949|PR #1949> ✓')
-    expect(s).toContain('+2 other builders: 🦑')
-    expect(s).not.toContain('*<https://discord.com/channels/1350000000000000000/1582166272206970952/crab-thread|crab>*')
   })
 })

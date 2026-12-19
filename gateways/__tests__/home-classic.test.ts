@@ -105,3 +105,23 @@ test('status priority', () => {
   expect(s({ live: 'blocked', lastReplyAt: 5, lastUserMessageAt: 3 })).toBe('blocked')
   expect(s({ lastReplyAt: 5, lastUserMessageAt: 5 })).toBe('idle')
 })
+
+// Guards: a login row linking its status button to the session's thread instead of the sign-in page.
+test('a login row: the status button goes to the sign-in url, the session link to its thread', () => {
+  const row = { name: 'n', sessionId: 's', emoji: '🦬', desc: 'd', age: '1m', status: 'login_required', actionable: false, url: 'https://thread', oauthUrl: 'https://claude.com/oauth', watches: [], contextLinks: [], artifacts: [], now: 0 }
+  const [s] = classic!.buildBoard([row] as never, 0, [], 0).sessions
+  expect([s!.url, s!.status.url]).toEqual(['https://thread', 'https://claude.com/oauth'])
+})
+
+// Guards: the publish-skip key missing a change the tab shows (a status, whether pressing acts, the sign-in link), or changing when nothing
+// shown did (the order of rows, a new reply moving a row's url).
+test('statusKey: changes with status, actionable and sign-in url; not with row order or url', () => {
+  const row = (sessionId: string, status: string, actionable = false, oauthUrl: string | null = null, url = 'u1') => ({ sessionId, status, actionable, oauthUrl, url })
+  const key = (...rows: ReturnType<typeof row>[]) => classic!.statusKey(rows as never)
+  const base = key(row('a', 'idle'), row('b', 'working'))
+  expect(key(row('b', 'working'), row('a', 'idle'))).toBe(base)
+  expect(key(row('a', 'idle', false, null, 'u2'), row('b', 'working'))).toBe(base)
+  expect(key(row('a', 'your_turn'), row('b', 'working'))).not.toBe(base)
+  expect(key(row('a', 'idle', true), row('b', 'working'))).not.toBe(base)
+  expect(key(row('a', 'idle', false, 'https://claude.com/oauth'), row('b', 'working'))).not.toBe(base)
+})

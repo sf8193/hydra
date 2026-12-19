@@ -1,6 +1,6 @@
 /**
- * The Home board as data: what app/dashboard.ts knows about each session, in plain text, for a gateway to draw. Slack draws it as
- * Block Kit (gateways/slack-home.ts), Discord as embeds (gateways/discord-home.ts); each escapes the text for its own markup.
+ * The Home board as data: what app/dashboard.ts knows about each session, in plain text, for a gateway to draw. Discord draws it as
+ * embeds (gateways/discord-home.ts), escaping the text for its markup. Slack's Home tab does not use it (shared/home-board-classic.ts).
  */
 
 import { cutAtWord } from './text.js'

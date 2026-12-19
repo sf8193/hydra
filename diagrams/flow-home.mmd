@@ -1,7 +1,7 @@
 %% The Home board on demand: the operator types /home and sees the board, alone. The gateway offers the command and
-%% shows the answer; app/home-command.ts decides who gets it; app/dashboard.ts builds the same board (shared/home-board.ts) as the
-%% Slack Home tab, and each gateway draws it. Only gateways/discord.ts implements onHomeRequest; Slack keeps its Home tab live instead
-%% (publishHomeTab, drawn by gateways/slack-home.ts).
+%% shows the answer; app/home-command.ts decides who gets it; app/dashboard.ts builds the board (shared/home-board.ts) and the
+%% gateway draws it. Only gateways/discord.ts implements onHomeRequest; Slack keeps its own Home tab live instead (publishHomeTab,
+%% built by app/home-classic.ts and drawn by gateways/slack-home-classic.ts).
 
 sequenceDiagram
     participant op as the operator

@@ -147,11 +147,12 @@ function buildBoard(rows: Row[], more: number, recent: ClassicBoard['recent'], a
   return { title: 'Active Sessions', sessions: rows.map(classicSession), more, recent, at }
 }
 
+const statusKey = (rows: Row[]) => rows.map(r => `${r.sessionId}=${r.status}:${r.actionable}:${r.oauthUrl ?? ''}`).sort().join('|')
+
 /** The tab's board now, and `key`: its sessions' statuses, which a caller compares to skip a publish when none changed. */
 export async function classicTab(): Promise<{ board: ClassicBoard; key: string }> {
   const { rows, more } = await rowsOf(liveSessions(), CLASSIC_MAX_SESSIONS, sessionStatus)
-  const key = rows.map(r => `${r.sessionId}=${r.status}:${r.actionable}:${r.oauthUrl ?? ''}`).sort().join('|')
-  return { board: buildBoard(rows, more, recentCompleted()), key }
+  return { board: buildBoard(rows, more, recentCompleted()), key: statusKey(rows) }
 }
 
-export const __test = process.env.NODE_ENV === 'test' ? { buildBoard, buttonTarget, rowsOf, recentCompleted } : undefined
+export const __test = process.env.NODE_ENV === 'test' ? { buildBoard, buttonTarget, rowsOf, recentCompleted, statusKey } : undefined
