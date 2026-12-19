@@ -62,7 +62,18 @@ jobs:
       - name: Install tmux
         run: sudo apt-get install -y tmux
 
+      # The NATS rig tests (infra/__tests__/nats-rig.test.ts) run two real servers; HYDRA_NATS_REQUIRED below makes a missing one fail, not skip.
+      - name: Install nats-server
+        run: |
+          v=2.15.3
+          curl -fsSL -o /tmp/nats.tgz "https://github.com/nats-io/nats-server/releases/download/v$v/nats-server-v$v-linux-amd64.tar.gz"
+          echo "32e18c1e78d7ef4f86e483070eef3abb2647c3d4d67e29668077c7ad81da0797  /tmp/nats.tgz" | sha256sum -c -
+          tar -xzf /tmp/nats.tgz -C /tmp
+          sudo install /tmp/nats-server-v$v-linux-amd64/nats-server /usr/local/bin/nats-server
+
       - name: Run tests
+        env:
+          HYDRA_NATS_REQUIRED: '1'
         run: |
           mkdir -p ~/.claude/channels/discord
           bun run test
