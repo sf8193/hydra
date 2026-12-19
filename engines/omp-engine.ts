@@ -13,6 +13,7 @@ import type {
   ContextUsage, RecoveryPlan, RecoverySource, Turn,
 } from './engine-adapter.js'
 import type { BlockingState } from './engine-adapter.js'
+import type { SessionLiveness } from '../shared/host-protocol.js'
 import type { ClaudeEngine } from './claude-engine.js'
 import { SOCK_PATH, PLATFORM, SPAWN_LOGS_DIR } from '../infra/config.js'
 import { removeTokenFiles, removeSpawnPrompt, shq, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
@@ -76,7 +77,7 @@ export class OmpEngine implements EngineAdapter {
 
   stop(info: SessionInfo): Promise<StopResult> { return this.claude.stop(info) }
 
-  isAlive(info: SessionInfo): boolean { return this.claude.isAlive(info) }
+  liveness(info: SessionInfo): SessionLiveness { return this.claude.liveness(info) }
   peek(info: SessionInfo, lines?: number): string { return this.claude.peek(info, lines) }
   surface(info: SessionInfo): string | null { return this.claude.surface(info) }
   sendKeys(info: SessionInfo, keys: string, opts?: { raw?: boolean; trailingKey?: string }) { return this.claude.sendKeys(info, keys, opts) }

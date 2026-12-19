@@ -19,7 +19,7 @@ const NEW_THREAD = '1573000000000000009'
 const fakeClaude = {
   provider: 'claude', channel: 'bridge',
   launch: async () => ({ provider: 'claude', model: 'claude-x', identity: { claudeSessionId: 'c1' } }),
-  stop: async () => ({ status: 'stopped' }), isAlive: () => false, surface: () => null,
+  stop: async () => ({ status: 'stopped' }), liveness: () => 'dead', surface: () => null,
 }
 const orig: Record<string, any> = {}
 let fake: FakeTmux
@@ -59,11 +59,11 @@ afterEach(() => {
 
 function seed(id: string, over: Record<string, unknown>) {
   registry.set(id, { sessionId: id, tmuxName: id, topic: 't', createdAt: Date.now() - 60_000, lastActive: 1, listening: false, engine: 'claude', sessionType: 'thread_owner',
-    adapter: fakeAdapter({ isAlive: () => false, stop: async () => undefined }), ...over } as any)
+    adapter: fakeAdapter({ liveness: () => 'dead', stop: async () => undefined }), ...over } as any)
 }
 
 test('a respawn or revive of a record that stored a session id gets a fresh thread under its parent\'s channel, not a refusal', async () => {
-  seed('trs-parent', { threadId: '1567260167517503609', anchorChannelId: PARENT_CHANNEL, adapter: fakeAdapter({ isAlive: () => true, stop: async () => undefined }) })
+  seed('trs-parent', { threadId: '1567260167517503609', anchorChannelId: PARENT_CHANNEL, adapter: fakeAdapter({ liveness: () => 'alive', stop: async () => undefined }) })
   seed('trs-bad', { threadId: SID, parentId: 'trs-parent', deadAt: 1 })
   registry.setThread(SID, 'trs-bad')
   const r = await doSpawnSession('t', undefined, undefined, { existingThreadId: SID, resurrectFrom: 'trs-bad', carryOver: { parentId: 'trs-parent' } as any })

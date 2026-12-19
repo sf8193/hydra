@@ -21,7 +21,7 @@ function add(id: string, over: Partial<SessionInfo> = {}): SessionInfo {
   const info = {
     sessionId: id, topic: 't', threadId: `thread-${id}`, createdAt: Date.now(), lastActive: Date.now(),
     tmuxName: id, listening: false, sessionType: 'thread_owner', ephemeral: true,
-    adapter: { isAlive: (i: any) => !i.deadAt, isConnected: () => false } as any, ...over,  // running unless stamped dead
+    adapter: { liveness: (i: any) => i.deadAt ? 'dead' : 'alive', isConnected: () => false } as any, ...over,  // running unless stamped dead
   } as SessionInfo
   registry.set(id, info)
   return info

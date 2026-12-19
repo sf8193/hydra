@@ -37,7 +37,7 @@ function occupy(threadId: string, o: { alive?: boolean; connected?: boolean; tmu
   const sessionId = `tg-sess-${++n}`
   const info = {
     sessionId, tmuxName: o.tmuxName ?? `tg-${n}`, topic: 't', threadId, createdAt: o.createdAt ?? Date.now() - 600_000, lastActive: 1, listening: false,
-    engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => o.alive ?? true, usage: () => null }),
+    engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ liveness: () => (o.alive ?? true) ? 'alive' : 'dead', usage: () => null }),
     ...(o.conversation && { conversation: o.conversation }),
   } as unknown as SessionInfo
   registry.set(sessionId, info)

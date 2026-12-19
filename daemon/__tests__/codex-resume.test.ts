@@ -141,7 +141,7 @@ function fakeAdapter(provider: 'claude' | 'codex' | 'omp') {
       stops.push({ tmuxName: info.tmuxName, home: info.codexHomeName })
       return provider === 'codex' ? realStopAdapter.stop(info) : { status: 'stopped' }
     },
-    isAlive: () => false,
+    liveness: () => 'dead',
     surface: () => null,
     recoveryPlan: (s: any, o: any) => orig[provider].recoveryPlan(s, o),
   }

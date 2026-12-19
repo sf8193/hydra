@@ -6,6 +6,7 @@
 // Pass `{ subprocess: true }` when a test spawns a child process that invokes `tmux` on PATH
 // (e.g. `cli-attach.test.ts` spawning `cli/hydra.ts`); that mode writes the PATH shim too.
 
+import type { execFileSync } from 'child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -34,6 +35,10 @@ export type FakeTmux = {
   pane(name: string, text: string): void
   activity(name: string, epochSec: number): void
   fail(subcommand: string, stderr?: string): void
+  /** tmux does not answer at all (a timeout, no exit status): a session's state is unknown, not gone. */
+  hang(): void
+  /** tmux answers again after `hang()`. */
+  unhang(): void
   calls(): string[]
   /** Claude's sessions/<pid>.json plus the project .jsonl that discovery requires. */
   seedClaudeSession(pid: string, sessionId: string, cwd?: string): void
@@ -64,8 +69,7 @@ export function withFakeTmux(opts?: { subprocess?: boolean }): FakeTmux {
     throw Object.assign(new Error(msg), { status: 1, stderr })
   }
 
-  _setTmuxForTesting({
-    exec: ((_cmd: string, args: string[]) => {
+  const fakeExec = ((_cmd: string, args: string[]) => {
       recorded.push(args.join(' '))
       const sub = args[0] ?? ''
       const target = args[2] ?? ''
@@ -98,8 +102,8 @@ export function withFakeTmux(opts?: { subprocess?: boolean }): FakeTmux {
         default:
           return ''
       }
-    }) as any,
-  })
+    }) as any
+  _setTmuxForTesting({ exec: fakeExec })
 
   return {
     dir,
@@ -141,6 +145,8 @@ export function withFakeTmux(opts?: { subprocess?: boolean }): FakeTmux {
       mkdirSync(projectDir, { recursive: true })
       writeFileSync(join(projectDir, `${sessionId}.jsonl`), '')
     },
+    hang() { _setTmuxForTesting({ exec: (() => { throw new Error('tmux timed out') }) as typeof execFileSync }) },
+    unhang() { _setTmuxForTesting({ exec: fakeExec }) },
     restore() {
       _setTmuxForTesting()
       for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }

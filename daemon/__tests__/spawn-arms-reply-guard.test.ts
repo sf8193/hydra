@@ -15,7 +15,7 @@ process.stderr.write = (() => true) as any
 const fakeClaude = {
   provider: 'claude', channel: 'bridge',
   launch: async () => ({ provider: 'claude', model: 'claude-x', identity: { claudeSessionId: 'c1' } }),
-  stop: async () => ({ status: 'stopped' }), isAlive: () => false, surface: () => null,
+  stop: async () => ({ status: 'stopped' }), liveness: () => 'dead', surface: () => null,
 }
 const orig: Record<string, any> = {}
 let fake: FakeTmux

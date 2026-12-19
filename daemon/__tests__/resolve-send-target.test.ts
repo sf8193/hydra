@@ -17,7 +17,7 @@ type FakeSession = { sessionId: string; tmuxName: string; threadId: string; dead
 
 function fakeRegistry(sessions: FakeSession[]) {
   // A stand-in is running unless it is stamped dead: liveness is occupancy()'s question, answered by the adapter.
-  const byId = new Map(sessions.map(s => [s.sessionId, { ...s, adapter: { isAlive: () => s.running ?? !s.deadAt, isConnected: () => false } } as unknown as SessionInfo]))
+  const byId = new Map(sessions.map(s => [s.sessionId, { ...s, adapter: { liveness: () => (s.running ?? !s.deadAt) ? 'alive' : 'dead', isConnected: () => false } } as unknown as SessionInfo]))
   // Mirrors the real registry: every entry claims its thread as it loads or
   // spawns, so later entries overwrite earlier ones. A restart leaves a dead
   // session still holding the mapping until a successor takes the thread.

@@ -371,7 +371,7 @@ export type ThreadReviveResult =
 
 /**
  * `deliver --thread <id> --revive` for a thread no specialist owns: an unnamed thread heals only when asked. Under
- * the thread's lock: an orphan is reported (exit 4), never revived over; someone home is left alone; a thread backing
+ * the thread's lock: an orphan is reported (exit 4), never revived over; someone home, or a session whose host cannot answer, is left alone; a thread backing
  * off is refused before the platform is asked; otherwise, while the platform still has the thread, a session is
  * revived there with the plain resume prompt, even when hydra has no record of the thread. A deleted thread is exit 3.
  */

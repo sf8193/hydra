@@ -29,13 +29,13 @@ function rec(adapter: any, extra: Record<string, unknown> = {}): any {
 describe('Codex adapter liveness', () => {
   test('engine disconnected and not reconnecting → not alive, not connected (a boolean, not a Promise)', () => {
     const a = codex(false), info = rec(a)
-    expect(a.isAlive(info)).toBe(false)
+    expect(a.liveness(info)).toBe('dead')
     expect(a.isConnected(info)).toBe(false)
   })
 
   test('engine connected → alive and connected', () => {
     const a = codex(true), info = rec(a)
-    expect(a.isAlive(info)).toBe(true)
+    expect(a.liveness(info)).toBe('alive')
     expect(a.isConnected(info)).toBe(true)
   })
 })
@@ -47,7 +47,7 @@ describe('the anchor never counts', () => {
       const a = codex(false), info = rec(a)
       ids.push(info.sessionId); registry.set(info.sessionId, info)
       fake.alive(info.tmuxName)
-      expect(a.isAlive(info)).toBe(false)
+      expect(a.liveness(info)).toBe('dead')
       expect(isAlive(info)).toBe(false)
       expect(transport.has(info.sessionId)).toBe(false)
     } finally { fake.restore() }

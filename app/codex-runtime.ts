@@ -114,7 +114,7 @@ function logContextUsageSample(sessionId: string, tmuxName: string, usage: { use
 }
 
 // The one place a Codex record dies (reconnect exhaustion, or a failed boot probe).
-// After it, isAlive is false and deadAt records the verdict. Queued input is dropped
+// After it, liveness is 'dead' and deadAt records the verdict. Queued input is dropped
 // with a notice (Sam, 2026-09-28); piggyback items may be lost.
 export function finaliseCodexDeath(info: SessionInfo): void {
   reconnecting.delete(info.sessionId)

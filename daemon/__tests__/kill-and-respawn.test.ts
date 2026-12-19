@@ -45,7 +45,7 @@ function configure(name: string, over: Partial<Specialist> = {}) {
 function live(thread: string, tmuxName: string, over: Partial<SessionInfo> = {}): SessionInfo {
   const sessionId = `kar-sess-${++n}`
   sessions.push(sessionId); threads.push(thread)
-  const info = { sessionId, tmuxName, threadId: thread, topic: 'be the helper', engine: 'claude', createdAt: Date.now(), lastActive: Date.now(), sessionType: 'thread_owner', claudeSessionId: `claude-${n}`, adapter: fakeAdapter({ isAlive: () => true }), ...over } as SessionInfo
+  const info = { sessionId, tmuxName, threadId: thread, topic: 'be the helper', engine: 'claude', createdAt: Date.now(), lastActive: Date.now(), sessionType: 'thread_owner', claudeSessionId: `claude-${n}`, adapter: fakeAdapter({ liveness: () => 'alive' }), ...over } as SessionInfo
   registry.set(sessionId, info)
   registry.threadToSession.set(thread, sessionId)
   if (!threadRegistry.get(thread)) threadRegistry.set(thread, { threadId: thread, topic: 'be the helper', respawnCount: 0, createdAt: Date.now(), lastActive: Date.now(), totalMessages: 0, sessionHistory: [] } as ThreadMetadata)

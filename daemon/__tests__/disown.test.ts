@@ -40,7 +40,7 @@ const KID_T = '1573000000000000299'
 // The real claude adapter for what recovery plans from (recoveryPlan), with nothing launched.
 const fakeClaude = () => Object.assign(Object.create(engines.claude), {
   launch: async () => ({ provider: 'claude', model: 'claude-x', identity: { claudeSessionId: 'c1' } }),
-  stop: async () => ({ status: 'stopped' }), isAlive: () => false, surface: () => null,
+  stop: async () => ({ status: 'stopped' }), liveness: () => 'dead', surface: () => null,
 })
 const orig: Record<string, any> = {}
 let fake: FakeTmux
@@ -90,7 +90,7 @@ let seq = 0
 function live(name: string, threadId: string, over: Partial<SessionInfo> = {}): SessionInfo {
   const info = {
     sessionId: `sid-${name}-${++seq}`, tmuxName: name, topic: 't', threadId, createdAt: Date.now(), lastActive: Date.now(), listening: false,
-    engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => true }), ...over,
+    engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ liveness: () => 'alive' }), ...over,
   } as SessionInfo
   info.sessionTokenHash = sessionTokenHash(`tok-${info.sessionId}`)
   registry.set(info.sessionId, info)
@@ -105,7 +105,7 @@ async function spawnedBy(pm: SessionInfo): Promise<SessionInfo> {
   fake.alive(r.name)
   const kid = registry.get(r.sessionId)!
   kid.sessionTokenHash = sessionTokenHash(`tok-${kid.sessionId}`)   // the token its CLI presents
-  ;(kid as any).adapter = fakeAdapter({ isAlive: () => true, stop: async () => undefined, usage: () => undefined } as any)      // running, as a token's session must be
+  ;(kid as any).adapter = fakeAdapter({ liveness: () => 'alive', stop: async () => undefined, usage: () => undefined } as any)      // running, as a token's session must be
   return kid
 }
 const lastEntry = (t: string) => threadRegistry.get(t)!.sessionHistory.at(-1)!
@@ -326,7 +326,7 @@ describe('it lasts', () => {
     const t = kid.threadId
     await executeTool('disown_session', { name: 'kid' }, pm.sessionId)
     kid.deadAt = Date.now()
-    ;(kid as any).adapter = fakeAdapter({ isAlive: () => false, stop: async () => undefined })
+    ;(kid as any).adapter = fakeAdapter({ liveness: () => 'dead', stop: async () => undefined })
     lastEntry(t).endedAt = Date.now()
     const revived = await reviveAs(t)
     expect(revived.parentId).toBeNull()

@@ -65,7 +65,7 @@ function deadIn(threadId: string, tmuxName: string, specialist: string, engine: 
     createdAt: 1, lastActive: 1, totalMessages: 0, sessionHistory: [entry] } as any)
   threads.add(threadId)
   registry.set(sessionId, { sessionId, tmuxName, threadId, topic: 'the topic', engine, createdAt: 1, lastActive: 1, deadAt: 2,
-    claudeSessionId: entry.claudeSessionId, sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => false }), ...(policy && { policy }), ...(conversation && { conversation }) } as unknown as SessionInfo)
+    claudeSessionId: entry.claudeSessionId, sessionType: 'thread_owner', adapter: fakeAdapter({ liveness: () => 'dead' }), ...(policy && { policy }), ...(conversation && { conversation }) } as unknown as SessionInfo)
   seeded.push(sessionId)
 }
 
@@ -74,7 +74,7 @@ function started(tier: Tier, opts: any) {
   asked.push({ tier, opts })
   const sessionId = `new-${tier}-${asked.length}`
   registry.set(sessionId, { sessionId, tmuxName: opts.name ?? 'catalog', threadId: opts.existingThreadId ?? opts.threadId, engine: 'claude', createdAt: 3, lastActive: 3,
-    adapter: fakeAdapter({ isAlive: () => true }) } as unknown as SessionInfo)
+    adapter: fakeAdapter({ liveness: () => 'alive' }) } as unknown as SessionInfo)
   seeded.push(sessionId)
   return { name: opts.name ?? 'catalog', sessionId, threadId: opts.existingThreadId ?? opts.threadId, url: '' } as any
 }
@@ -304,7 +304,7 @@ describe('a revived specialist keeps its name (#1052)', () => {
   test('a running session holding the name in another thread refuses the revive once, with the fix, and starts nothing', async () => {
     deadIn(T, SHARED, SHARED)
     registry.set('holder', { sessionId: 'holder', tmuxName: SHARED, threadId: OLD, engine: 'claude', createdAt: 3, lastActive: 3,
-      adapter: fakeAdapter({ isAlive: () => true }) } as unknown as SessionInfo)
+      adapter: fakeAdapter({ liveness: () => 'alive' }) } as unknown as SessionInfo)
     seeded.push('holder')
     const out = await reviveThread({ thread: threadRegistry.get(T)!, backoffKey: SHARED })
     expect(out).toMatchObject({ ok: false, heldIn: OLD })
@@ -332,7 +332,7 @@ describe("one specialist's session never answers in another specialist's thread"
   const live = (sessionId: string, tmuxName: string, threadId: string, specialist?: string) => {
     const policy = specialist && bornPolicy(specialist)
     registry.set(sessionId, { sessionId, tmuxName, threadId, engine: 'claude', createdAt: 3, lastActive: 3, sessionType: 'thread_owner',
-      adapter: fakeAdapter({ isAlive: () => true }), ...(policy && { policy }) } as unknown as SessionInfo)
+      adapter: fakeAdapter({ liveness: () => 'alive' }), ...(policy && { policy }) } as unknown as SessionInfo)
     registry.threadToSession.set(threadId, sessionId)
     threads.add(threadId)
     seeded.push(sessionId)

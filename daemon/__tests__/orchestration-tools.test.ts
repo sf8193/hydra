@@ -112,7 +112,7 @@ describe('send_to_thread', () => {
       lastActive: Date.now(),
       tmuxName: 'file-test-session',
       listening: false,
-      engine: 'claude', adapter: fakeAdapter({ isAlive: () => true }) as any, sessionType: 'thread_owner' as const,
+      engine: 'claude', adapter: fakeAdapter({ liveness: () => 'alive' }) as any, sessionType: 'thread_owner' as const,
     })
     const { gateway } = await import('../../infra/config.js')
     const real = gateway.send
@@ -139,7 +139,7 @@ describe('send_to_thread', () => {
       lastActive: Date.now(),
       tmuxName: 'orch-test-session',
       listening: false,
-      engine: 'claude', adapter: fakeAdapter({ isAlive: () => true }) as any, sessionType: 'thread_owner' as const,
+      engine: 'claude', adapter: fakeAdapter({ liveness: () => 'alive' }) as any, sessionType: 'thread_owner' as const,
     })
     const { gateway } = await import('../../infra/config.js')
     const real = gateway.send
@@ -266,7 +266,7 @@ describe('list_sessions', () => {
       sessionId: testId, topic: 'test', threadId: 'thread-list',
       createdAt: Date.now(), lastActive: Date.now(),
       tmuxName: 'list-lineage', listening: false,
-      engine: 'claude', adapter: fakeAdapter({ usage: () => undefined, isAlive: () => true }) as any, sessionType: 'thread_owner' as const,
+      engine: 'claude', adapter: fakeAdapter({ usage: () => undefined, liveness: () => 'alive' }) as any, sessionType: 'thread_owner' as const,
       originFrom: 'list-parent', originType: 'spawn',
     })
     try {

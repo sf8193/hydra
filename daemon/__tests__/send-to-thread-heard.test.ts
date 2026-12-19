@@ -29,7 +29,7 @@ afterEach(() => {
 function target(): void {
   registry.set('h1', {
     sessionId: 'h1', tmuxName: 'h1-tmux', topic: 't', threadId: 'th-h1', createdAt: Date.now(), lastActive: Date.now(), listening: false, engine: 'claude',
-    policy: { specialist: 'ops', restricted: false, id: 'operator' }, sessionType: 'thread_owner', adapter: Object.assign(Object.create(engines.claude), { isAlive: () => true }),
+    policy: { specialist: 'ops', restricted: false, id: 'operator' }, sessionType: 'thread_owner', adapter: Object.assign(Object.create(engines.claude), { liveness: () => 'alive' }),
   } as any)
   threadRegistry.set('th-h1', { threadId: 'th-h1', sessionHistory: [], lastHeard: 1 } as any)
   transport.bridges.set('h1', { sessionId: 'h1', socket: { destroyed: false, write: () => true } } as any)

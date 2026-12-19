@@ -23,7 +23,7 @@ function mk(name: string, over: Record<string, unknown> = {}): SessionInfo {
   const info = {
     sessionId: `kv-${name}`, tmuxName: name, topic: 't', description: 't', threadId: `kv-thread-${name}`, createdAt: Date.now() - 60_000, lastActive: Date.now(),
     listening: false, engine: 'claude', sessionType: 'thread_owner', messageCount: 4,
-    adapter: fakeAdapter({ isAlive: () => true, usage: () => null, stop: async () => ({ status: 'stopped' }) }), ...over,
+    adapter: fakeAdapter({ liveness: () => 'alive', usage: () => null, stop: async () => ({ status: 'stopped' }) }), ...over,
   } as unknown as SessionInfo
   registry.set(info.sessionId, info); registry.setThread(info.threadId, info.sessionId); made.push(info)
   return info
@@ -114,7 +114,7 @@ describe('the kill notice to the parent', () => {
 
     sent.length = 0
     const { child: pollDead } = family('kv-crash-poll', {
-      adapter: fakeAdapter({ isAlive: () => false, usage: () => null }),
+      adapter: fakeAdapter({ liveness: () => 'dead', usage: () => null }),
     })
     pollSessionsOnce(Date.now())
     expect(toParent()).toContainEqual(expect.stringContaining('`kv-crash-poll` died from crash — _session died_ (📨 4 · 📤 unknown · ctx ?)'))

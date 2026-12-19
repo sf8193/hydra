@@ -12,7 +12,7 @@ import { getProtocolContext } from '../../app/protocol/state.js'
 
 let h: TestHarness
 let aliveSpy: ReturnType<typeof spyOn>
-beforeEach(() => { aliveSpy = spyOn(engines.claude, 'isAlive').mockReturnValue(true) })
+beforeEach(() => { aliveSpy = spyOn(engines.claude, 'liveness').mockReturnValue('alive') })
 afterEach(() => { aliveSpy.mockRestore(); h?.dispose(); h = undefined as any })
 
 const counts = (s: number, b: number) => `\nStructural: ${s} · Bounded: ${b}`

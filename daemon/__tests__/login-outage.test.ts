@@ -811,11 +811,11 @@ it('the relaunch refuses a session no longer in its thread (ended or moved while
 it('the sessions on the fallback are read from the registry: live records whose launch took it and that have a fallback now', async () => {
   const { registry } = await import('../../sessions/registry.js')
   const fb: LoginFallback = { loginLapsed: async () => {}, loginBack: async () => true, goesWithout: 'claude.ai connectors and Remote Control' }
-  const adapter = (fallback: LoginFallback | null) => ({ login: CLAUDE_LOGIN, loginFallback: () => fallback, isAlive: () => true, isConnected: () => true }) as any
+  const adapter = (fallback: LoginFallback | null) => ({ login: CLAUDE_LOGIN, loginFallback: () => fallback, liveness: () => 'alive', isConnected: () => true }) as any
   const rec = (id: string, extra: object) => registry.set(id, { sessionId: id, tmuxName: `fb-${id}`, threadId: `fb-t-${id}`, createdAt: Date.now(), lastActive: Date.now(), listening: true, adapter: adapter(fb), ...extra } as any)
   rec('fb1', { signInVia: 'fallback' })
   rec('fb2', { signInVia: 'login' })
-  rec('fb3', { signInVia: 'fallback', deadAt: 1, adapter: { ...adapter(fb), isAlive: () => false, isConnected: () => false } })   // ended
+  rec('fb3', { signInVia: 'fallback', deadAt: 1, adapter: { ...adapter(fb), liveness: () => 'dead', isConnected: () => false } })   // ended
   rec('fb4', { signInVia: 'fallback', adapter: adapter(null) })   // its token since removed, or confined
   rec('fb5', {})                                                  // launched with no fallback set
   const ontos: string[] = []

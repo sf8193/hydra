@@ -41,7 +41,7 @@ function session(over: Partial<SessionInfo> & { cwd?: string } = {}): SessionInf
   const info = {
     sessionId: id, tmuxName: id, threadId: `${id}-thread`, createdAt: 1, lastActive: Date.now(), listening: false,
     engine: 'claude', sessionType: 'thread_owner', ephemeral: true,
-    adapter: { stop: async () => {}, isAlive: (i: any) => !i.deadAt, isConnected: (i: any) => !i.deadAt },
+    adapter: { stop: async () => {}, liveness: (i: any) => i.deadAt ? 'dead' : 'alive', isConnected: (i: any) => !i.deadAt },
     ...(cwd ? { sessionMetadata: { role: 'worker', tools: [], model: 'm', cwd, platform: 'discord' } } : {}),
     ...rest,
   } as unknown as SessionInfo

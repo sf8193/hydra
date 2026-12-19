@@ -131,6 +131,15 @@ describe('crash detection', () => {
     expect(to(info, '💀')).toHaveLength(1)
   })
 
+  test('a session whose tmux does not answer is neither a crash nor an orphan: no 💀, no stamp, no orphan alert, even past the grace window', () => {
+    const info = seed({ ageMs: OLD })
+    tmux.hang()
+    pollSessionsOnce(NOW)
+    expect(info.deadAt).toBeUndefined()
+    expect(to(info, '💀')).toHaveLength(0)
+    expect(to(info, '⚠️')).toHaveLength(0)
+  })
+
   test('a fresh session whose tmux is alive is starting, not a crash and not an orphan', () => {
     const info = seed({ ageMs: 1000 })
     tmux.alive(info.tmuxName)
@@ -209,6 +218,17 @@ describe('orphan detection', () => {
     pollSessionsOnce(NOW + 3000)
     expect(to(info, '⚠️')).toHaveLength(2)
     expect(info.deadAt).toBeUndefined()
+  })
+
+  test('an orphan episode keeps its one alert across a tmux that stops answering: no second alert when it answers again', () => {
+    const info = seed({ ageMs: OLD, claudeSessionId: 'known' })
+    tmux.alive(info.tmuxName)
+    pollSessionsOnce(NOW)
+    tmux.hang()
+    pollSessionsOnce(NOW + 1000)
+    tmux.unhang()
+    pollSessionsOnce(NOW + 2000)
+    expect(to(info, '⚠️')).toHaveLength(1)
   })
 
   test("the alert names a launch-time cause when the launch recorded one, and only then", () => {

@@ -49,7 +49,7 @@ async function traceOf(starter?: string) {
 }
 
 test('the operator\'s prelude path is what it was before a starter existed; a recorded starter changes only what names it', async () => {
-  const aliveSpy = spyOn(engines.claude, 'isAlive').mockReturnValue(true)
+  const aliveSpy = spyOn(engines.claude, 'liveness').mockReturnValue('alive')
   try {
     const plain = await traceOf()
     if (process.env.FUZZ_PRINT) process.stdout.write(`FUZZ_DIGEST ${plain.full}\n`)

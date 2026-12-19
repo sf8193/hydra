@@ -22,7 +22,7 @@ const make = (id: string): SessionInfo => {
   const info = {
     sessionId: id, tmuxName: id, topic: 't', threadId: String(++threadSeq), createdAt: Date.now(), lastActive: Date.now(), listening: false,
     engine: 'claude', sessionType: 'thread_owner', parentId: null,
-    adapter: Object.assign(new ClaudeEngine(transport), { isAlive: () => true }),
+    adapter: Object.assign(new ClaudeEngine(transport), { liveness: () => 'alive' }),
   } as unknown as SessionInfo
   registry.set(id, info)
   registry.setThread(info.threadId, id)
@@ -71,7 +71,7 @@ describe('bind_session', () => {
     const acorn = make('acorn'); const moss = make('moss')
     await bindHearing('main', { chat_id: 'CH', session: 'acorn' })
     expect(hearerOf(inChat(moss.threadId, 'CH'))).toBeUndefined()
-    ;(moss.adapter as any).isAlive = () => false
+    ;(moss.adapter as any).liveness = () => 'dead'
     registry.get('moss')!.deadAt = Date.now()
     expect(hearerOf(inChat(moss.threadId, 'CH'))).toBeUndefined()
     expect(hearerOf(inChat('NEW', 'CH'))?.tmuxName).toBe(acorn.tmuxName)
@@ -82,7 +82,7 @@ describe('bind_session', () => {
     await bindHearing(acorn.sessionId, { chat_id: 'CH' })
     await expect(bindHearing(moss.sessionId, { chat_id: 'CH', unbind: true })).rejects.toThrow('only main unbinds another session')
     registry.get('acorn')!.deadAt = Date.now()
-    ;(acorn.adapter as any).isAlive = () => false
+    ;(acorn.adapter as any).liveness = () => 'dead'
     await bindHearing('main', { chat_id: 'CH', unbind: true })
     expect(hearerThread(['CH'])).toBeUndefined()
     await expect(bindHearing('main', { chat_id: 'CH', unbind: true })).rejects.toThrow('not bound to any session')

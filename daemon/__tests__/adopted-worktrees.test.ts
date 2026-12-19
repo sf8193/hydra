@@ -41,7 +41,7 @@ function session(over: Partial<SessionInfo> = {}): SessionInfo {
   const info = {
     sessionId: id, tmuxName: id, threadId: `${id}-thread`, createdAt: 1, lastActive: Date.now(), listening: false,
     engine: 'claude', sessionType: 'thread_owner', ephemeral: true,
-    adapter: { stop: async () => {}, isAlive: (i: any) => !i.deadAt, isConnected: () => true },
+    adapter: { stop: async () => {}, liveness: (i: any) => i.deadAt ? 'dead' : 'alive', isConnected: () => true },
     ...over,
   } as unknown as SessionInfo
   registry.set(id, info)
@@ -152,7 +152,7 @@ describe('adopt_worktree: git says what the folder is', () => {
   test('is refused when an ended record names the folder, or the folder is older than the session', async () => {
     const repo = repoWithOrigin()
     const kept = sessionWorktree(repo, 'ended'), old = sessionWorktree(repo, 'old')
-    const ended = session({ adoptedWorktrees: [kept], deadAt: Date.now(), adapter: { stop: async () => {}, isAlive: () => false, isConnected: () => false } as any })
+    const ended = session({ adoptedWorktrees: [kept], deadAt: Date.now(), adapter: { stop: async () => {}, liveness: () => 'dead', isConnected: () => false } as any })
     const caller = session()
     await expect(adoptWorktree(caller.sessionId, kept.path)).rejects.toThrow(`already named by session ${ended.tmuxName}`)
 
@@ -198,7 +198,7 @@ describe('kill removes the worktrees a session made', () => {
     const repo = repoWithOrigin()
     const shared = sessionWorktree(repo, 'shared'), orphaned = sessionWorktree(repo, 'orphaned')
     const live = session({ adoptedWorktrees: [shared] })
-    const ended = session({ adoptedWorktrees: [orphaned], deadAt: Date.now(), adapter: { stop: async () => {}, isAlive: () => false, isConnected: () => false } as any })
+    const ended = session({ adoptedWorktrees: [orphaned], deadAt: Date.now(), adapter: { stop: async () => {}, liveness: () => 'dead', isConnected: () => false } as any })
     const a = session({ adoptedWorktrees: [shared] }), b = session({ adoptedWorktrees: [orphaned] })
     const r = removals()
     try {

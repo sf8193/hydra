@@ -59,7 +59,7 @@ describe('runHeader names who runs the spawned session', () => {
 describe('the posted header', () => {
   let h: TestHarness
   let aliveSpy: ReturnType<typeof spyOn>
-  beforeEach(() => { aliveSpy = spyOn(engines.claude, 'isAlive').mockReturnValue(true) })
+  beforeEach(() => { aliveSpy = spyOn(engines.claude, 'liveness').mockReturnValue('alive') })
   afterEach(() => { aliveSpy.mockRestore(); h?.dispose() })
 
   test('a started review posts it, with the model the run was given', async () => {

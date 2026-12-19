@@ -29,7 +29,7 @@ const old = Date.now() - 60_000
 const mk = (id: string, name: string, over: Partial<SessionInfo> = {}): SessionInfo => {
   const info = {
     sessionId: id, tmuxName: name, topic: 't', threadId: `${id}-thread`, createdAt: old, lastActive: NOW - 1000,
-    threadUrl: `https://chat.test/${id}`, listening: false, engine: 'claude', adapter: { stop: async () => {}, isAlive: (i: any) => !i.deadAt, isConnected: () => false, usage: () => null }, sessionType: 'thread_owner', ...over,
+    threadUrl: `https://chat.test/${id}`, listening: false, engine: 'claude', adapter: { stop: async () => {}, liveness: (i: any) => i.deadAt ? 'dead' : 'alive', isConnected: () => false, usage: () => null }, sessionType: 'thread_owner', ...over,
   } as SessionInfo
   registry.set(id, info)
   return info
@@ -181,7 +181,7 @@ describe('rule 1 through the real screen probe, not a stubbed status', () => {
   afterEach(() => { _resetIO(); _resetForTesting() })
 
   test('a screen held on a dialog turns the session to the operator once the probe confirms it, and the turn goes back to its own word when the screen clears', async () => {
-    const adapter = { stop: async () => {}, isAlive: () => true, isConnected: () => true, usage: () => null, channel: 'bridge', login: CLAUDE_LOGIN, detectBlockingState: (_i: unknown, t: string) => detectBlockingState(t) } as any
+    const adapter = { stop: async () => {}, liveness: () => 'alive', isConnected: () => true, usage: () => null, channel: 'bridge', login: CLAUDE_LOGIN, detectBlockingState: (_i: unknown, t: string) => detectBlockingState(t) } as any
     const s = mk('et-pr', 'etpr', { adapter, lastActive: T0 - 60_000, progress: progress({ holder: { external: 'legal' } }) })
     const has = spyOn(transport, 'has').mockReturnValue(true)
     try {
