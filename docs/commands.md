@@ -32,7 +32,7 @@ What you type in chat, grouped by what you want done. Only the operator's comman
 
 ## Take over a session another session started
 
-A session that spawns another owns it: it can kill it and peek at it, it is owed a report after every turn the child ends, it hears when the child ends, and the child hangs under it on /action_items. When you drive that child yourself, the report and the tree are noise. **Disown** it:
+A session that spawns another owns it: it can kill it and peek at it, it hears when the child ends, and (when it started it with `spawn_session`, not `hydra spawn`, which owes no report) it is owed a report after every turn the child ends, and the child hangs under it on /action_items. When you drive that child yourself, the report and the tree are noise. **Disown** it:
 
 | You want to | Type |
 |---|---|

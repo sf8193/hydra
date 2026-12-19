@@ -1,17 +1,23 @@
 // `kill_session`: a session ends another by id or by thread (main: any; a session: what it spawned), and may delete its thread too.
 // Split out of bridge-dispatch.ts, which is at its size cap (#893): the tool's whole policy is here, the dispatch only calls it.
-import { callerRefusal, endedDestroyRefusal, destroyDeclinedText, destroyThreadById, killThenDestroy, staleIdRefusal } from './destroy.js'
+import { callerRefusal, endedDestroyRefusal, destroyDeclinedText, destroyThreadById, killedBy, killThenDestroy, staleIdRefusal } from './destroy.js'
 import { killSession } from './session-lifecycle.js'
 import { registry, threadRegistry } from '../sessions/registry.js'
 import { resolveSessionId } from '../sessions/session-reachability.js'
 import { killWithDecisions } from './decisions.js'
 import type { ToolArgsMap } from '../shared/tool-args.js'
 
+/** Main's kill: not a session's, so it has no session's name. */
+const MAIN_KILL = { reason: 'session ended', by: 'main' }
+
 export async function killSessionTool(callerSessionId: string | undefined, args: ToolArgsMap['kill_session']): Promise<{ content: Array<{ type: 'text'; text: string }>; isError?: boolean }> {
   const { session_id: sessionId, thread_id: threadId } = args
   const byId = sessionId ? resolveSessionId(sessionId) : undefined
   const caller = callerSessionId ? registry.get(callerSessionId) : undefined
   const destroy = args.destroy === true
+  // Who an ended thread's destroy is logged by. A caller that is a session but no longer in the registry is still a session's, never main's.
+  // (Every other path refuses such a caller before it kills: callerRefusal.)
+  const destroyedBy = caller ? killedBy(caller, MAIN_KILL).by : callerSessionId && callerSessionId !== 'main' ? 'agent' : MAIN_KILL.by
   const staleRefusal = sessionId && byId ? staleIdRefusal(sessionId, byId, caller, destroy ? 'destroy' : 'kill') : undefined
   if (staleRefusal) throw new Error(staleRefusal)
   const targetId = byId ? byId.occupant?.sessionId : threadId ? registry.getByThread(threadId) : undefined
@@ -22,7 +28,7 @@ export async function killSessionTool(callerSessionId: string | undefined, args:
     if (!sessionId && threadId && destroy) {
       const refusal = endedDestroyRefusal(callerSessionId, threadId, threadRegistry.get(threadId)?.sessionHistory.at(-1)?.tmuxName ?? threadId)
       if (refusal) throw new Error(refusal)
-      const out = await destroyThreadById(threadId, callerSessionId && callerSessionId !== 'main' ? (registry.get(callerSessionId)?.tmuxName ?? 'agent') : 'main')
+      const out = await destroyThreadById(threadId, destroyedBy)
       if (!out.ok) return { content: [{ type: 'text', text: out.text }], isError: true }
       return { content: [{ type: 'text', text: `deleted thread ${threadId}` }] }
     }
@@ -33,14 +39,13 @@ export async function killSessionTool(callerSessionId: string | undefined, args:
   const killedText = `killed session ${targetId}${byId?.endedThread ? `, which had replaced ended session ${sessionId} in its thread` : ''}`
 
   // Non-main sessions can only kill (and destroy) sessions they spawned
-  let reason = 'session ended'
   if (callerSessionId && callerSessionId !== 'main') {
-    // Distinct from a human's 'session ended' so the on-kill hook can tell them apart
-    reason = `session ended by ${caller?.tmuxName ?? 'agent'}`
     const refusal = callerRefusal(caller, info, destroy ? 'destroy' : 'kill')
     if (refusal) throw new Error(refusal)
   }
-  const kill = await killWithDecisions(info, destroy, args.drop_decisions === true, () => destroy ? killThenDestroy(info, reason, callerSessionId && callerSessionId !== 'main' ? (registry.get(callerSessionId)?.tmuxName ?? 'agent') : 'main') : killSession(info, reason, { ended: 'killed' }).then(() => undefined))
+  // Distinct from a human's 'session ended' so the on-kill hook can tell them apart
+  const { reason, by } = killedBy(caller, MAIN_KILL)
+  const kill = await killWithDecisions(info, destroy, args.drop_decisions === true, () => destroy ? killThenDestroy(info, reason, by) : killSession(info, reason, { ended: 'killed' }).then(() => undefined))
   if ('refusal' in kill) throw new Error(kill.refusal)
   const res = kill.result
   if (!res) return { content: [{ type: 'text', text: kill.reply(killedText) }] }

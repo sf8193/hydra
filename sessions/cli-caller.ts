@@ -70,7 +70,9 @@ export function verifyBridgeRegistration(opts: {
  * Who sent a CLI request: the operator's shell (no claim), the session whose token it presented, or a session that could not show which
  * (`unverified`: a session's environment without a token, a token no session holds or one whose session has ended, or an older CLI's
  * self-reported `callerSessionId`).
- * `hydra kill --destroy` refuses `unverified`, and `hydra spawn` treats it as a session that spawned nothing; it is never the operator.
+ * `hydra kill` refuses `unverified`, with or without `--destroy`; from a session it answers to the kill_session tool's authority
+ * (callerRefusal), and a `--destroy` then waits on the thread's open decisions (killDecisions); a plain kill withdraws them and is not held. `hydra spawn` makes a session's spawn its child, as
+ * spawn_session does, and treats `unverified` as a session that spawned nothing. `unverified` is never the operator.
  * `hydra deliver` to a Slack conversation (and `hydra post`, which wraps it) takes only the operator, except a held post (`--at`), which a session
  * may hold into a conversation it answers; `--held` and `--cancel` show and cancel the caller's own. No other command reads the caller. It is a cooperative gate (shared/caller.ts says why): it keeps a session
  * to its own tools, not a process that sets out to look like the operator.
