@@ -25,7 +25,7 @@ import { formatIssues, loadHydraConfig } from '../config/load.js'
 import { currentHydraConfig, hydraLoadEnv, reloadHydraConfig } from '../infra/hydra-config.js'
 import { atomicWriteFileSync } from '../infra/atomic-write.js'
 import { approveRules, approvedRules } from '../infra/rules-approval.js'
-import { appendLog, unreviewedMisses } from '../infra/decision-log.js'
+import { appendLog, missLine, unreviewedMisses } from '../infra/decision-log.js'
 import { notifyOperator, operatorIds } from '../sessions/access.js'
 import { OUTCOME_ROOM } from '../shared/constants.js'
 import { lineDiff } from '../shared/line-diff.js'
@@ -45,9 +45,9 @@ export const CONFIG_CHANGES_LOG = 'config-changes.jsonl'
 const CLICK_RE = /^cfgprop:(approve|reject):([0-9a-f]{10})$/
 
 /** `thread`: the proposing session's thread, told the outcome; absent for a caller with no session token. `file`: a rules file the
- *  text replaces, with `cites`, the decision misses it answers; absent: hydra.toml, with `summary`, what the change means. */
+ *  text replaces, with `cites`, the decision misses it answers (`missLines`: each in one line, for the operator, who sees what Approve marks as seen); absent: hydra.toml, with `summary`, what the change means. */
 export type Proposal = { id: string; by: string; thread?: string; why: string; base: string; text: string; at: number; diff: string[] } &
-  ({ file?: undefined; summary: ChangeSummary } | { file: string; cites: string[] })
+  ({ file?: undefined; summary: ChangeSummary } | { file: string; cites: string[]; missLines: string[] })
 /** The file a proposal changes, as messages name it. */
 const target = (p: { file?: string }) => p.file ?? 'hydra.toml'
 const pending = new Map<string, Proposal>()
@@ -73,13 +73,20 @@ export function proposalMessage(p: Proposal): string {
     `📝 **${p.file === undefined ? 'hydra.toml' : `\`${p.file}\``} change proposed** by \`${p.by}\` (\`${p.id}\`)`,
     // The proposer's own words, shown as words: one line in a code span, which no markdown, fence or mention inside can leave.
     `Why, in the proposer's words: \`${showHidden(p.why.replace(/[`\r\n]+/g, ' '))}\``,
-    ...(p.file === undefined ? meaning(p.summary) : [...(p.cites.length ? [`For the decisions where your choice differed from the session's pick: ${p.cites.join(', ')}`] : []), 'The text change:']),
+    ...(p.file === undefined ? meaning(p.summary) : [...citedMisses(p.missLines), 'The text change:']),
     '```diff',
     ...p.diff.map(l => fenceSafe(showHidden(l))),
     '```',
     ...(fromProposer.some(l => new RegExp(HIDDEN.source, 'u').test(l)) ? ['⚠️ The lines above hold characters that do not show; each is written as `\\u{…}`, and Approve writes the characters themselves.'] : []),
     `Approve writes exactly this change (a backup of the file is kept first). It expires in ${PROPOSAL_TTL_MS / 3_600_000} h.`,
   ].join('\n')
+}
+
+/** The misses a rules edit cites, one line each, as words the proposer cannot turn into markup: Approve marks them seen. */
+function citedMisses(lines: string[]): string[] {
+  if (!lines.length) return []
+  const room = 8
+  return ['Approve marks these decisions, where your choice differed from the session\'s pick, as reviewed:', ...lines.slice(0, room).map(l => `• \`${showHidden(l.replace(/[`\r\n]+/g, ' ').slice(0, 200))}\``), ...(lines.length > room ? [`• and ${lines.length - room} more`] : [])]
 }
 
 /** What the change means, above its text: the loud part first, so a change to access or confinement can't pass as context lines. */
@@ -174,10 +181,11 @@ function tomlProposal(input: { by: string; thread?: string; why: string; text: s
 function rulesProposal(input: { by: string; thread?: string; why: string; text: string; file: string; cites: string[] }, d: ProposeDeps): Made {
   const files = currentHydraConfig().operatorRules ?? []
   if (!files.includes(input.file)) return { ok: false, error: `--file is one of hydra.toml's [operator_rules] files: ${files.join(', ') || 'none is listed'}` }
-  // A miss stays unreviewed until the operator applies or rejects an edit citing it; one waiting edit cites it at a time. The session
+  // A miss stays unreviewed until the operator applies an edit citing it (a rejected edit marks nothing); one waiting edit cites it at a time. The session
   // that asked a decision may not cite it: it would be explaining its own guess.
   const waiting = new Set([...pending.values()].flatMap(p => p.file === undefined ? [] : p.cites))
-  const misses = new Map(unreviewedMisses(d.stateDir).map(m => [m.decision.id, m.decision.session]))
+  const open = unreviewedMisses(d.stateDir)
+  const misses = new Map(open.map(m => [m.decision.id, m.decision.session]))
   const stray = input.cites.filter(id => !misses.has(id) || waiting.has(id) || misses.get(id) === input.by)
   if (stray.length) return { ok: false, error: `--cites names misses (an ask answered against its pick, an act overridden or outside its rule) that no review has seen, no waiting edit cites, and you did not ask; not one: ${stray.join(', ')}` }
   let base: string
@@ -187,7 +195,7 @@ function rulesProposal(input: { by: string; thread?: string; why: string; text: 
   const diff = lineDiff(approvedRules(d.stateDir, input.file) ?? '', input.text)
   if (!diff) return { ok: false, error: 'the change is too large to show as a diff; propose it in smaller steps' }
   if (!diff.length) return { ok: false, error: `the proposed file is what the operator last approved for ${input.file}; nothing new to approve` }
-  return { ok: true, p: { ...head(input, d), base, diff, file: input.file, cites: input.cites } }
+  return { ok: true, p: { ...head(input, d), base, diff, file: input.file, cites: input.cites, missLines: input.cites.map(id => missLine(open.find(m => m.decision.id === id)!)) } }
 }
 
 export type ClickDecision =
@@ -289,8 +297,7 @@ export async function onConfigClick(click: ButtonClick, now: number, stateDir: s
   const base = { id: d.p.id, by: d.p.by, file: target(d.p), why: d.p.why, decidedBy: click.userId, at: new Date(now).toISOString(), diff: d.p.diff }
   if (d.kind === 'reject') {
     pending.delete(d.p.id)
-    record(stateDir, { event: 'rejected', ...base })
-    markReviewed(d.p, stateDir, now)
+    record(stateDir, { event: 'rejected', ...base })   // the cited misses stay unreviewed: no edit answered them
     process.stderr.write(`daemon: config proposal ${d.p.id} from ${d.p.by} rejected by ${click.userId}\n`)
     // The message first: the platform gives a click's update a few seconds, and telling the proposer can take longer.
     await onMessage(d.p.id, () => click.clearButtons(`${click.messageContent}\n❌ Rejected by ${who}. Nothing was written.`))

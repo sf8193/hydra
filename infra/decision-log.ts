@@ -118,6 +118,14 @@ export function guessHeld(log: Entry[], d: Decision): boolean | undefined {
 
 /** Decisions whose guess did not hold (an answer other than the pick, an overridden act) that no `reviewed` line names yet. */
 export type Miss = { decision: Asked; closed: Answer } | { decision: Acted; closed: Closed | undefined }
+/** A miss in one line, as the operator reads it when a rules edit cites it: the question and what they answered, or the act and what happened to it. */
+export function missLine(m: Miss): string {
+  const one = (t: string) => t.replace(/\s+/g, ' ').trim()
+  if (m.decision.event === 'acted') return `${m.decision.id}: "${one(m.decision.did)}", ${m.closed?.how === 'override' ? 'which you overrode' : 'done outside its rule'}`
+  const { decision: d, closed } = m as { decision: Asked; closed: Answer }
+  const option = (c: Choice) => c === NONE ? 'none of the options' : `"${one(d.options[LETTERS.indexOf(c)] ?? c)}"`
+  return `${d.id}: "${one(d.question)}", you answered ${option(closed.choice)}, not the pick ${option(d.pick)}`
+}
 export function unreviewedMisses(stateDir: string): Miss[] {
   const log = readLog(stateDir)
   const reviewed = new Set(log.flatMap(e => e.event === 'reviewed' ? e.ids : []))

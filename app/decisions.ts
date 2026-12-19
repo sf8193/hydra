@@ -7,7 +7,8 @@
 // outside its rule as such (the act is done; hiding it would only take away the operator's Override). Hydra never acts.
 import { randomBytes } from 'crypto'
 import { readFileSync } from 'fs'
-import { rulesApproval } from '../infra/rules-approval.js'
+import { cutMarks } from '../shared/hydra-marks.js'
+import { changeTold, noteChangeTold, rulesApproval } from '../infra/rules-approval.js'
 import { basename } from 'path'
 import { STATE_DIR, gateway } from '../infra/config.js'
 import { formatDuration, safeSend } from '../infra/util.js'
@@ -32,21 +33,25 @@ export function cardDrawing(): CardDrawing {
   return { clock: profile.clockTime ?? utcClock, ...(gateway.relativeTime && { relative: (at: Date) => gateway.relativeTime!(at) }) }
 }
 
-/** The marks hydra's own lines of a card start with (the head 🧭 ☑️ ⚡, the rule 📜, a notice ⚠️ ⏳ ✅ 🚫), and a `:name:` shortcode, which Slack draws as the emoji it names (`:scroll:` is 📜). */
-const HYDRA_MARKED_LINE = /^\s*(?:[-*•]\s+)?(?:[🧭☑⚡📜⚠⏳✅🚫\uFE0E\uFE0F\s]|:[\w+-]+:)+/u
 /** Text a session wrote, as the card may show it: cleaned of every invisible and direction-changing character (`clean`, which would otherwise
  *  hide a mark from the check below), a CR or a Unicode line or paragraph separator read as the line break it may draw as, and no line
- *  starting as one of hydra's own does, so a session cannot put a rule line, a warning or a second head on a card. The marks are cut
+ *  starting as one of hydra's own does (however wrapped or opened in markdown: the whole opening, marks and wrap, is cut), so a session cannot put a rule line, a warning or a second head on a card. The marks are cut
  *  from the front of a line; the words stay. */
 export const sessionText = (text: string): string =>
-  clean(text.replace(/\r\n?|[\u2028\u2029\u0085\u000B\u000C]/g, '\n')).split('\n').map(l => l.replace(HYDRA_MARKED_LINE, '')).join('\n').trim()
+  clean(text.replace(/\r\n?|[\u2028\u2029\u0085\u000B\u000C]/g, '\n')).split('\n').map(cutMarks).join('\n').trim()
 
 /** A session's word that is one line on the card, a rule's quote or a button's label: cleaned, and its whitespace (a line break included) one space. */
 export const oneCleanLine = (text: string): string => clean(text).replace(/\s+/g, ' ').trim()
 
+/** A decision card is hydra's: a session may not rewrite or delete it with `edit_message` or `delete_message` (an edit would put words of its
+ *  own on a card the operator reads as hydra's, with the buttons still live). It voids the decision instead. Throws for a message id the log holds as a card. */
+export function decisionCardRefusal(messageId: string, stateDir = STATE_DIR): void {
+  if (readLog(stateDir).some(e => (e.event === 'asked' || e.event === 'acted') && e.messageId === messageId)) throw new Error('a decision card is hydra\'s: it cannot be edited or deleted by a session; void it with void_decision')
+}
+
 /** `context` as the card shows it: each line a bullet (a bullet the session wrote is not doubled); a single line stays a line. */
 function contextLines(context: string | undefined): string[] {
-  const lines = (context ?? '').split('\n').map(l => l.trim().replace(/^[-*•]\s+/, '')).filter(Boolean)
+  const lines = (context ?? '').split('\n').map(l => cutMarks(l.trim().replace(/^[-*•]\s+/, '')).trim()).filter(Boolean)
   return lines.length > 1 ? lines.map(l => `- ${l}`) : lines
 }
 /** The rule a card rests on: its words, quoted, and the file it was found in, when it was. */
@@ -69,8 +74,8 @@ export const MIN_RULE_WORDS = 3
 /** Which listed rules file holds the rule a session cites, by its exact words, and the highest kind that file's rules may back; or why
  *  none does. The words must be on one line, at least MIN_RULE_WORDS of them, and occur exactly once across the listed files, so they name one rule. A file
  *  hydra cannot read refuses: it may hold the words. No refusal repeats the quote: the caller has it, and an act's card shows it.
- *  `line`: the whole line the words are on, trimmed, so two quotes of one rule count as one rule. */
-export function ruleHome(rule: string): { file: string; ceiling: Kind; line: string } | string {
+ *  `line`: the whole line the words are on, trimmed, so two quotes of one rule count as one rule. `text`: the file as read, for the approval check. */
+export function ruleHome(rule: string): { file: string; ceiling: Kind; line: string; text: string } | string {
   if (/[\r\n]/.test(rule)) return 'a rule is quoted from one line of its file: a quote across lines may join a heading to a rule'
   if ((rule.match(/[\p{L}\p{N}]+/gu) ?? []).length < MIN_RULE_WORDS) return `a rule is quoted by at least ${MIN_RULE_WORDS} of its words, so the quote names a rule, not a heading or a fragment`
   const cfg = currentHydraConfig()
@@ -84,7 +89,7 @@ export function ruleHome(rule: string): { file: string; ceiling: Kind; line: str
   if (found.length > 1) return `these words occur ${found.length} times in the listed rules files, so they do not name one rule (quote more of it)`
   const { file, text } = found[0]
   // The words are on one line and occur once in this file, so exactly one line holds them.
-  return { file, ceiling: cfg.operatorRuleCeilings?.[file] ?? 'act', line: text.split(/\r?\n/).find(l => l.includes(rule))!.trim() }
+  return { file, ceiling: cfg.operatorRuleCeilings?.[file] ?? 'act', line: text.split(/\r?\n/).find(l => l.includes(rule))!.trim(), text }
 }
 
 /** What the rule a kind cites comes to: `refusal`, if the rule does not allow the kind (a rule is required beyond an ask, and its
@@ -96,21 +101,19 @@ function ruleStanding(kind: Kind, rule: string | undefined, stateDir: string): {
   // A rule is cited only as the operator approved its file (infra/rules-approval.ts), since a session can write it: an ask's card shows the rule
   // line as hydra's own, so the words on it must be words the operator approved.
   const backs = 'its rules back nothing'
-  const approval = rulesApproval(stateDir, home.file, readFileSync(home.file, 'utf8'))
+  const approval = rulesApproval(stateDir, home.file, home.text)   // the text ruleHome read: one read, so a file that vanished is ruleHome's refusal
   if (approval === 'unrecorded') return { refusal: `the rules file ${home.file} has no approval on record, so ${backs}; the operator approves it by hydra init, or by approving an edit of it (hydra config propose --file)` }
   if (approval === 'changed') return { changedFile: home.file, refusal: `the rules file ${home.file} changed since the operator approved it, outside a config proposal, so ${backs}; edit it only with hydra config propose --file` }
   if (KINDS.indexOf(kind) > KINDS.indexOf(home.ceiling)) return { ruleLine: home.line, ruleFile: home.file, refusal: `the rule is in ${home.file}, which hydra.toml marks ${home.ceiling === 'ask' ? 'ask_only: its rules back only an ask' : 'confirm: its rules back an ask or a confirm-first, not an act-and-report'}` }
   return { ruleLine: home.line, ruleFile: home.file }
 }
 
-const toldChanged = new Set<string>()
-
-/** Tells the operator, once per file while the daemon runs, in the thread of the session that cited it, that a rules file changed
+/** Tells the operator, once per file until they approve it again, in the thread of the session that cited it, that a rules file changed
  *  outside a config proposal: the refusal reaches only the session, which may be the one that edited it. */
 async function tellRulesChanged(threadId: string, file: string): Promise<void> {
-  if (toldChanged.has(file)) return
-  toldChanged.add(file)
-  await safeSend(threadId, `⚠️ The rules file ${file} changed outside a config proposal, so its rules back nothing until you approve it again. Edit it with \`hydra config propose --file\`.`)
+  if (changeTold(file)) return
+  const sent = await safeSend(threadId, `⚠️ The rules file ${file} changed outside a config proposal, so its rules back nothing until you approve it again. Edit it with \`hydra config propose --file\`.`)
+  if (sent.length) noteChangeTold(file)   // only once the thread has it: safeSend swallows a failed send, and the next citation tries again
 }
 
 /** The longest a decision may wait before it expires: a case that needs longer asks again. */
@@ -309,7 +312,7 @@ const VOID_REASON_MAX = OUTCOME_ROOM - 150
  *  moved on). Final: nothing after a void counts, and the decision is left out of every rate. */
 export function voidDecision(callerSessionId: string | undefined, args: { id: string; reason: string }, stateDir = STATE_DIR, now = Date.now()): string {
   const caller = callerOf(callerSessionId, 'void_decision', 'use it')
-  const reason = args.reason.trim()
+  const reason = oneCleanLine(args.reason)   // shown on the card: one clean line
   if (!reason) throw new Error('void_decision: say why it no longer stands (reason)')
   if ([...reason].length > VOID_REASON_MAX) throw new Error(`void_decision: the reason is shown on the card, so keep it to ${VOID_REASON_MAX} characters; got ${[...reason].length}`)
   const log = readLog(stateDir)

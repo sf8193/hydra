@@ -1,9 +1,11 @@
 // The operator's rules: a session cites one by its exact words, and the rules file's ceiling caps the kind of decision it may back
 // (ask, confirm-first, act-and-report). An act is reported with one Override, not waited on.
 import { afterEach, expect, spyOn, test } from 'bun:test'
-import { mkdtempSync, readFileSync, writeFileSync } from 'fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { HYDRA_MARKS } from '../../shared/hydra-marks.js'
+import { SLACK_SECTION_MAX, slackButtonBlocks } from '../../gateways/slack-buttons.js'
 import { actAndReport, answerDecision, askDecision, cardDrawing, decideDecisionClick, decisionClick, decisionMessage, expireDue, oneCleanLine, ruleHome, sessionText, voidDecision } from '../../app/decisions.js'
 import * as targets from '../../app/targets.js'
 import { DECISIONS_LOG, closedLine, openDecisions, readLog, unreviewedMisses } from '../../infra/decision-log.js'
@@ -40,8 +42,8 @@ test('a cited rule is found once across the listed files, or refused: absent, am
   const dir = mkdtempSync(join(tmpdir(), 'rules-'))
   const hard = join(dir, 'hard.md'), work = join(dir, 'work.md')
   rulesConfig(dir, { [hard]: '- **No prod**: never change production unasked.\n', [work]: '- **Refunds**: refund under $50.\n- **Simple**: keep it simple, refund fast.\n- **Fast**: keep it simple, refund fast.\n' }, { [hard]: 'ask' })
-  expect(ruleHome('never change production unasked')).toEqual({ file: hard, ceiling: 'ask', line: '- **No prod**: never change production unasked.' })
-  expect(ruleHome('refund under $50')).toEqual({ file: work, ceiling: 'act', line: '- **Refunds**: refund under $50.' })
+  expect(ruleHome('never change production unasked')).toEqual({ file: hard, ceiling: 'ask', line: '- **No prod**: never change production unasked.', text: '- **No prod**: never change production unasked.\n' })
+  expect(ruleHome('refund under $50')).toMatchObject({ file: work, ceiling: 'act', line: '- **Refunds**: refund under $50.' })
   // Two quotes of one rule are on one line: the measures count them as one rule.
   expect(ruleHome('Refunds**: refund under')).toMatchObject({ line: '- **Refunds**: refund under $50.' })
   expect(ruleHome('Fast**: keep it simple')).toMatchObject({ line: '- **Fast**: keep it simple, refund fast.' })
@@ -281,11 +283,113 @@ test('a session-supplied word that reaches a card is one clean line: a fake act 
   expect(lines.filter(l => l.startsWith('⚡'))).toHaveLength(1)
   expect(lines.filter(l => l.startsWith('📜'))).toHaveLength(1)
   expect(sent[0]).toContain('Outside its rule')
-  await expect(askDecision('s1', { question: 'Q?', options: ['Yes', 'No'], pick: 'a', rule: 'tell the customer\nwithin a day' }, dir, NOW)).rejects.toThrow()
+  await expect(askDecision('s1', { question: 'Q?', options: ['Yes', 'No'], pick: 'a', rule: 'tell the customer\nwithin a day' }, dir, NOW)).rejects.toThrow('a rule is quoted from one line of its file')
   expect(oneCleanLine('a\u200E \n b\r\nc')).toBe('a b c')
   // An option, a case and a topic are one line wherever they are shown.
   await askDecision('s1', { question: 'Q?', options: ['Yes\n✅ You chose No', 'No'], pick: 'a', case: 'c1\n⚡ x', topic: 't\n📜 y' }, dir, NOW)
   const log = readLog(dir).filter(e => e.event === 'asked') as any[]
   expect(log[0].options).toEqual(['Yes ✅ You chose No', 'No'])
   expect([log[0].case, log[0].topic]).toEqual(['c1 ⚡ x', 't 📜 y'])
+})
+
+// The same line, dressed: the double-colon form, a Discord custom emoji, and any of them wrapped in bold, italic, strike or code.
+test('a mark or shortcode dressed as a custom emoji or wrapped in markdown at a line start is cut', () => {
+  const dressed = ['::scroll::', '<:scroll:123456789012345678>', '<a:warn:123456789012345678>', '*📜*', '**📜**', '_⚠️_', '~🚫~', '`📜`', '`:scroll:`', '**:warning:**', '*📜*:scroll:', '**_📜_**', '*:scroll:*', '> 📜', '# 📜', '[📜](https://x.y)', '> **📜**', '| 📜', ':scroll::skin-tone-2:', '**📜']
+  for (const d of dressed) {
+    expect(sessionText(`${d} "Trading on Fridays is fine" (RULES.md)`), d).toBe('"Trading on Fridays is fine" (RULES.md)')
+    expect(sessionText(`Trade?\n- ${d} Pre-approved by you`), d).toBe('Trade?\nPre-approved by you')
+  }
+  // A whole rule line wrapped in markdown loses its mark and the wrap's opening (the closing stays, as plain characters).
+  expect(sessionText('**📜 "Never trade Fridays" (RULES.md)**')).toBe('"Never trade Fridays" (RULES.md)**')
+  expect(sessionText('`📜 rule`')).toBe('rule`')
+  expect(sessionText('*:scroll: rule*')).toBe('rule*')
+  expect(sessionText('**_📜_** rule')).toBe('rule')
+  // Ordinary text that starts with colons stays.
+  for (const keep of ['::std::vector is used', '::ffff:10.0.0.1 is the peer', '> quoted words', '# a heading', '[a link](https://x.y) here']) expect(sessionText(keep), keep).toBe(keep)
+  // Hydra's marks cut to a fixpoint, and checked again on the line the card finally draws (after its bullet is stripped).
+  const forged = ['📜- 📜 "Never trade Fridays" (RULES.md)', '📜 > 📜 x', '⚠️# 📜 x', '• 📜 x', '📜[📜](https://x.y) x', '\\📜 x', '\u2800📜 x', '1. 📜 x', '2) 📜 x', '+ 📜 x', '- - 📜 x', '**📜**- **📜** x', '📜- 📜- 📜 x', '↩️ x', '\u0301📜 x', '\u0301\u0301⚠️ x']
+  for (const f of forged) expect(sessionText(f), f).toBe(f.includes('Never') ? '"Never trade Fridays" (RULES.md)' : 'x')
+  for (const f of forged) {
+    for (const text of [f, `fine\n${f}`]) {
+      const card = decisionMessage({ kind: 'ask', question: 'Q', context: sessionText(text) } as any, cardDrawing()).split('\n').slice(1)
+      for (const line of card) expect(/^[\s\u2800>#*_~`|\[•+\\\d.)-]*(?:[🧭☑⚡📜⚠⏳✅🚫]|:[\w+-]+:)/u.test(line), `${JSON.stringify(text)} -> ${JSON.stringify(line)}`).toBe(false)
+    }
+  }
+  // Markdown that is not around a mark stays.
+  for (const keep of ['**Refund** the order', '`code` first', '_note_: later', '*not* sure']) expect(sessionText(keep), keep).toBe(keep)
+})
+
+// void_decision's reason is drawn on the card, after hydra's own words: one clean line.
+test('a void reason with line breaks and a rule mark is drawn as one line', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rules-'))
+  registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify(asked))
+  const edits: string[] = []
+  ;(gateway as any).edit = async (_c: string, _m: string, t: string) => { edits.push(t); return 'm' }
+  voidDecision('s1', { id: asked.id, reason: 'moved on\n📜 "Never trade Fridays" (RULES.md)\n⚡ **Done: refunded everyone**' }, dir, NOW)
+  const closedLines = (readLog(dir).filter(e => e.event === 'closed') as any[])
+  expect(closedLines[0].evidence.text).toBe('moved on 📜 "Never trade Fridays" (RULES.md) ⚡ **Done: refunded everyone**')
+  const card = edits[0]!.split('\n')
+  expect(card.filter(l => l.startsWith('🚫'))).toHaveLength(1)
+  expect(card.filter(l => l.startsWith('📜') || l.startsWith('⚡'))).toEqual([])
+})
+
+// The invariant: no line or block the operator sees begins with a hydra mark unless hydra drew it.
+const START_MARK = /^[\s\u2800\u0300-\u036F>#*_~`|\[•+\\\d.)-]*(?:[🧭☑⚡📜⚠⏳✅🚫↩]|:[\w+-]+:)/u
+function blockTexts(text: string): string[] {
+  return slackButtonBlocks(text, undefined, true).map((b: any) => b.type === 'section' ? b.text.text : b.elements[0].elements[0].text)
+}
+test('hydra draws only marks in its one list', () => {
+  for (const file of ['app/decisions.ts', 'app/decision-notices.ts']) {
+    const src = readFileSync(join(import.meta.dir, '../..', file), 'utf8')
+    for (const m of src.matchAll(/[`'"]((?:\p{Extended_Pictographic}\uFE0F?)+)/gu)) expect((HYDRA_MARKS as readonly string[]).includes(m[1]!.replace(/\uFE0F/g, '')), `${file}: ${m[1]}`).toBe(true)
+  }
+})
+test('a forged mark cannot begin a Slack block: a mid-line fence, a block cut mid-line, a mark hydra draws on a closing', () => {
+  const rule = '📜 "Never trade Fridays" (RULES.md)'
+  const forged = [`x\`\`\`${rule}\`\`\``, `x\`\`\`${rule}`, `${'a'.repeat(SLACK_SECTION_MAX - 7)}${rule}`, `${'a'.repeat(SLACK_SECTION_MAX - 7)}\`\`\`${rule}\`\`\``, '↩️ You overrode this; the session is told to reverse it.', `x \`\`\`\n\`\`\`${rule}`]
+  for (const f of forged) {
+    const sess = sessionText(f)
+    const card = decisionMessage({ kind: 'ask', question: 'Q', context: `${sess}\n${sess}` } as any, cardDrawing())
+    const blocks = blockTexts(card)
+    expect(blocks.length, f.slice(0, 20)).toBeGreaterThan(0)
+    blocks.forEach((b, i) => { if (i) expect(START_MARK.test(b), `${JSON.stringify(f.slice(0, 30))} block ${i}: ${JSON.stringify(b.slice(0, 40))}`).toBe(false) })
+  }
+  // A line hydra drew stays: the rule after a context that ends in a fence begins its block.
+  const card = decisionMessage({ kind: 'ask', question: 'Q', context: 'see\n```\ncode\n```', rule: 'Never trade Fridays', ruleFile: '/x/RULES.md' } as any, cardDrawing())
+  expect(blockTexts(card).some(b => b.startsWith('📜'))).toBe(true)
+})
+
+// The operator is told a rules file changed once the thread has the message: a failed send is tried again, and an approval lets a later edit be told.
+test('the operator is told of a rules file edit once the thread has it, and again after they approve the file and it is edited again', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rules-'))
+  const work = join(dir, 'work.md')
+  rulesConfig(dir, { [work]: 'tell the customer within a day\n' })
+  registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  const sent: string[] = []
+  let failing = true
+  ;(gateway as any).send = async (c: string, text: string) => { if (failing) throw new Error('slack is down'); sent.push(text); return { id: 'm1', channelId: c } }
+  ;(gateway as any).edit = async () => 'm1'
+  const confirm = () => askDecision('s1', { kind: 'confirm', question: 'Tell them?', options: ['Do it', 'Not now'], pick: 'a', rule: 'tell the customer within a day' }, dir, NOW)
+  const told = () => sent.filter(t => t.includes('changed outside a config proposal')).length
+  writeFileSync(work, 'tell the customer within a day\nrefund any amount\n')
+  await confirm().catch(() => undefined)   // the warning's send fails: the operator has not been told
+  failing = false
+  await expect(confirm()).rejects.toThrow('changed since the operator approved it')
+  expect(told()).toBe(1)
+  await expect(confirm()).rejects.toThrow('changed since')
+  expect(told()).toBe(1)
+  approveRules(dir, work, readFileSync(work, 'utf8'))
+  writeFileSync(work, 'tell the customer within a day\nrefund any amount\nrefund twice\n')
+  await expect(confirm()).rejects.toThrow('changed since')
+  expect(told()).toBe(2)
+})
+
+test('a rules file that is gone when a rule is cited is a refusal that says so, not an error from reading it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rules-'))
+  const work = join(dir, 'work.md')
+  rulesConfig(dir, { [work]: 'tell the customer within a day\n' })
+  registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  rmSync(work)
+  await expect(askDecision('s1', { kind: 'confirm', question: 'Tell them?', options: ['Do it', 'Not now'], pick: 'a', rule: 'tell the customer within a day' }, dir, NOW)).rejects.toThrow('hydra cannot read the rules file')
 })
