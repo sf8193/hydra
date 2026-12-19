@@ -179,7 +179,7 @@ function handleBridgeMessage(conn: BridgeConn, raw: string): void {
           if (info) {
             process.stderr.write(`daemon: circuit breaker: ${info.tmuxName} flapping (${FLAP_THRESHOLD}+ registrations in ${FLAP_WINDOW_MS / 1000}s) — killing session\n`)
             try { tmuxSync(['kill-session', '-t', info.tmuxName]) } catch {}
-            const freshDeath = markDead(info)
+            const freshDeath = markDead(info, 'killed by hydra')
             void safeSend(info.threadId, `⚠️ **${info.tmuxName}** killed by circuit breaker — bridge was flapping (${FLAP_THRESHOLD}+ reconnects in ${FLAP_WINDOW_MS / 1000}s). Use \`respawn\` to start fresh.`)
             if (freshDeath) notifyParentOfEnd(info, 'killed by hydra', 'bridge flapping (circuit breaker)')
           } else {
@@ -543,7 +543,7 @@ export async function checkSessionDeath(sessionId: string): Promise<void> {
     }
     process.stderr.write(buildAutopsy(info, 'crashed (tmux dead, bridge disconnected)', tail, Date.now(), getVitalsSample(info.sessionId), { exitFileLines, stderrTail, debugTail, protocolContext: getProtocolContext(info.sessionId), resumeCount: info.resumeCount }) + '\n')
 
-    markDead(info)
+    markDead(info, 'died from crash')
     clearInterceptsForSession(info.tmuxName)
     notifyParentOfEnd(info, 'died from crash', 'tmux dead, bridge disconnected')
 

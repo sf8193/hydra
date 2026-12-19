@@ -46,7 +46,7 @@ describe('markRevived', () => {
     threadRegistry.recordSpawn('th-r', { topic: 't', respawnCount: 0, sessionId: 's-r', tmuxName: 'revive-r', originType: 'spawn', label: undefined, engine: 'codex' })
     const info = recordOf('s-r', 'th-r', { engine: 'codex' })
     registry.set(info.sessionId, info)
-    markDead(info)
+    markDead(info, 'died from crash')
     const entry = () => threadRegistry.get('th-r')!.sessionHistory[0]
     expect(info.deadAt).toBeNumber()
     expect(entry().endedAt).toBeNumber()
@@ -64,7 +64,7 @@ describe('markRevived', () => {
     threadRegistry.recordSpawn('th-c', { topic: 't', respawnCount: 0, sessionId: 's-c', tmuxName: 'revive-c', originType: 'spawn', label: undefined, engine: 'codex' })
     const info = recordOf('s-c', 'th-c', { engine: 'codex', codexThreadId: 'cx', codexHomeName: 'revive-c', adapter: { ...reconnecting(async () => true), surface: () => 'x' } as any })
     registry.set(info.sessionId, info)
-    markDead(info)
+    markDead(info, 'died from crash')
     const ok = await reconnectCodexAfterDisconnect('s-c', { get: () => info, wait: async () => {}, persist: () => {}, failed: () => {} })
     expect(ok).toBe(true)
     expect(info.deadAt).toBeUndefined()
@@ -75,7 +75,7 @@ describe('markRevived', () => {
     threadRegistry.recordSpawn('th-w', { topic: 't', respawnCount: 0, sessionId: 's-w', tmuxName: 'sweep-w', originType: 'spawn', label: undefined, engine: 'codex' })
     let surfaced = 0
     const waiting = recordOf('s-w', 'th-w', { engine: 'codex', codexThreadId: 'cx-w', codexHomeName: 'sweep-w', adapter: { ...reconnecting(async () => true), surface: () => { surfaced++; return 'x' } } as any })
-    const first = recordOf('s-f', 'th-f', { engine: 'codex', codexThreadId: 'cx-f', codexHomeName: 'sweep-f', adapter: { ...reconnecting(async () => { waiting.suppressAutoRecover = true; markDead(waiting); return true }), surface: () => 'x' } as any })
+    const first = recordOf('s-f', 'th-f', { engine: 'codex', codexThreadId: 'cx-f', codexHomeName: 'sweep-f', adapter: { ...reconnecting(async () => { waiting.suppressAutoRecover = true; markDead(waiting, 'died from crash'); return true }), surface: () => 'x' } as any })
     registry.set(first.sessionId, first)
     registry.set(waiting.sessionId, waiting)
     await reconnectCodexSessions([first, waiting])

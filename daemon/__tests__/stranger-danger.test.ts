@@ -25,7 +25,7 @@ beforeAll(async () => {
 afterAll(() => { for (const s of spies) s.mockRestore() })
 beforeEach(() => {
   sent.length = 0
-  for (const id of ['ch:T1', 'ch:T2']) threadRegistry.threads.set(id, { threadId: id } as any)
+  for (const id of ['ch:T1', 'ch:T2']) threadRegistry.threads.set(id, { threadId: id, sessionHistory: [] } as any)
 })
 
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)) } // the prompt's id is noted once its send resolves

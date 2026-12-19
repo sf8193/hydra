@@ -1,3 +1,4 @@
+import { endIsTrouble, seeEnd, type SessionEnd, type SessionEndRecord } from './session-end.js'
 import { randomBytes } from 'crypto'
 import { readFileSync } from 'fs'
 import { join } from 'path'
@@ -204,13 +205,12 @@ export type SessionConversation = { specialist: string; id: string }
 // Thread metadata — observational, not load-bearing for message routing
 // ---------------------------------------------------------------------------
 
-export type ThreadSessionEntry = {
+export type ThreadSessionEntry = SessionEndRecord & {
   sessionId: string
   tmuxName: string
   originType: 'spawn' | 'fork' | 'handoff' | 'resurrect'
   originFrom?: string
   startedAt: number
-  endedAt?: number
   messageCount: number
   messageTally?: MessageTally
   claudeSessionId?: string
@@ -764,15 +764,15 @@ export class ThreadRegistry {
   }
 
   // The durable record a later resume reads; killSession drops the registry entry.
-  closeHistoryEntry(threadId: string, info: SessionInfo): void {
+  closeHistoryEntry(threadId: string, info: SessionInfo, ended?: SessionEnd): void {
     const thread = this.threads.get(threadId); if (!thread) return
     const entry = thread.sessionHistory.find(h => h.sessionId === info.sessionId && !h.endedAt)
-    if (entry) this.closeEntry(entry, info, Date.now())
+    if (entry) this.closeEntry(entry, info, Date.now(), ended); else if (ended !== 'died from crash') seeEnd(thread.sessionHistory.findLast(h => h.sessionId === info.sessionId))   // any close that is not a crash of a record whose crash is already on the board: the operator has dealt with it
     this.persist()
   }
 
-  private closeEntry(entry: ThreadSessionEntry, info: SessionInfo, at: number): void {
-    entry.endedAt = at
+  private closeEntry(entry: ThreadSessionEntry, info: SessionInfo, at: number, ended?: SessionEnd): void {
+    entry.endedAt = at; if (ended) entry.endedAs = ended; else delete entry.endedAs; delete entry.endSeen; delete entry.hostDown
     const thread = this.threads.get(info.threadId); if (thread && info.description) thread.description = info.description   // what it said it did outlives it: Recent and the ended-session list read it
     entry.messageCount = info.messageCount ?? 0
     if (info.messageTally) entry.messageTally = { ...info.messageTally }   // a copy: a revive reopens the record, which goes on counting
@@ -787,9 +787,11 @@ export class ThreadRegistry {
   reopenHistoryEntry(threadId: string, sessionId: string): boolean {
     const entry = this.threads.get(threadId)?.sessionHistory.findLast(h => h.sessionId === sessionId)
     if (!entry || entry.endedAt === undefined) return false
-    delete entry.endedAt
-    return true
+    delete entry.endedAt; delete entry.endedAs; delete entry.endSeen; delete entry.hostDown; return true
   }
+
+  markEndSeen(threadId: string): boolean { const seen = seeEnd(this.unseenCrashes().find(c => c.thread.threadId === threadId)?.last); if (seen) this.persist(); return seen }   // The operator wrote in this thread: its last session's end, if trouble, is seen (true when that changed the entry).
+  unseenCrashes(): Array<{ thread: ThreadMetadata; last: ThreadSessionEntry }> { return [...this.threads.values()].flatMap(thread => { const last = thread.sessionHistory.at(-1); return last && endIsTrouble(last) ? [{ thread, last }] : [] }) }   // the threads whose last session ended in a crash nobody has seen: the one place that reads it off the registry (the board, the gone-thread sweep and markEndSeen ask it)
 
   persist(): void {
     try {
@@ -879,7 +881,7 @@ export class ThreadRegistry {
       if (!session.deadAt) { if (this.reopenHistoryEntry(session.threadId, session.sessionId)) reopened++; continue }
       const entry = this.threads.get(session.threadId)?.sessionHistory.find(h => h.sessionId === session.sessionId && !h.endedAt)
       // closeEntry as a runtime close does it, plus the engine, which a runtime close leaves alone. A kill after this boot finds no open entry, so it leaves the entry whole.
-      if (entry) { this.closeEntry(entry, session, session.deadAt); entry.engine = session.engine; closed++ }
+      if (entry) { this.closeEntry(entry, session, session.deadAt, 'died from crash'); entry.hostDown = true; entry.engine = session.engine; closed++ }
     }
 
     if (created > 0 || backfilled > 0 || closed > 0 || reopened > 0 || engined > 0) {
@@ -895,15 +897,15 @@ export class ThreadRegistry {
 
 export const threadRegistry = new ThreadRegistry()
 
-/** The one writer of a death (markRevived is its undoing): `deadAt` on the record and `endedAt` on its history entry, together. Keeps the first stamp. Returns true on the alive -> dead transition. */
-export function markDead(info: SessionInfo, at = Date.now()): boolean {
+/** The one writer of a death (markRevived is its undoing): `deadAt` on the record and `endedAt` on its history entry, together, with how it ended (`ended`, said at every call; null for a kept-record end nobody classified, which records none). Keeps the first stamp. Returns true on the alive -> dead transition. */
+export function markDead(info: SessionInfo, ended: SessionEnd | null, at = Date.now()): boolean {
   const fresh = info.deadAt === undefined
   info.deadAt ??= at
   // What a launch wrote for the session goes with it: a restricted session's generated config (it holds token values) and the
   // prompt file (it holds the operator's text). A resume writes its own config; a Claude resume takes no prompt.
   removeLaunchFiles(info)
   registry.persist()
-  threadRegistry.closeHistoryEntry(info.threadId, info)
+  threadRegistry.closeHistoryEntry(info.threadId, info, ended ?? undefined)
   if (fresh) emit('session:marked-dead', { sessionId: info.sessionId, tmuxName: info.tmuxName, ...(info.conversation && { conversation: info.conversation }) })
   return fresh
 }

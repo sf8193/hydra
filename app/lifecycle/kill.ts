@@ -257,10 +257,10 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
     // Update thread metadata before deleting session
     if (opts?.keepRecord) {
       info.suppressAutoRecover = true
-      markDead(info)
+      markDead(info, opts.ended ?? null)
     } else {
       if (info.sessionType !== 'thread_guest') {
-        threadRegistry.closeHistoryEntry(info.threadId, info)
+        threadRegistry.closeHistoryEntry(info.threadId, info, opts?.ended)
         // A thread another live session is bound to stays bound to it (a refused start must not unbind its predecessor's successor).
         if (registry.getByThread(info.threadId) === info.sessionId) registry.deleteThread(info.threadId)
       }
@@ -296,3 +296,6 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
   }
 }
 
+
+/** An end hydra itself brings (a phase budget, an idle limit): the kill the daemon's reapers pass, so each records `killed by hydra`. */
+export const killedByHydra = (info: SessionInfo, reason: string, opts?: Parameters<typeof killSession>[2]): Promise<void> => killSession(info, reason, { ...opts, ended: 'killed by hydra' })

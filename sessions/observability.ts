@@ -299,7 +299,7 @@ export function recordSessionDeath(info: SessionInfo, reason: string, protocolCo
     try { const d = tailSpawnLog(info.debugLogPath, 10); if (d.length > 0) debugTail = d } catch {}
   }
   process.stderr.write(buildAutopsy(info, reason, tail, Date.now(), getVitalsSample(info.sessionId), { exitFileLines, stderrTail, debugTail, protocolContext, resumeCount: info.resumeCount }) + '\n')
-  markDead(info)
+  markDead(info, 'died from crash')
 }
 
 // The channel crash notice: LINK, not CONVEY. It names the on-disk black box

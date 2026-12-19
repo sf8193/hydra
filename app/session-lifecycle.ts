@@ -30,6 +30,7 @@ export {
 export {
   emitSessionDeath,
   killSession,
+  killedByHydra,
   killsInProgress,
   killTiming,
   untilKilled,

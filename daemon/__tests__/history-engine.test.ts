@@ -51,7 +51,7 @@ describe('the engine a history entry carries', () => {
     const threads = threadsIn()
     threads.recordSpawn('th-dead', { topic: 't', respawnCount: 0, sessionId: 's-dead', tmuxName: 'dead', originType: 'spawn', label: undefined, engine: 'codex' })
     threads.boot({ values: () => [sessionOf('s-dead', 'th-dead', { engine: 'codex', deadAt: 9, codexThreadId: 'cx-9', codexHomeName: 'home-9', parentId: 's-pm', claudeSessionId: 'cl-9', label: 'build' })][Symbol.iterator]() } as unknown as SessionRegistry)
-    expect(threads.get('th-dead')!.sessionHistory[0]).toMatchObject({ endedAt: 9, engine: 'codex', codexThreadId: 'cx-9', codexHomeName: 'home-9', parentId: 's-pm', claudeSessionId: 'cl-9', label: 'build' })
+    expect(threads.get('th-dead')!.sessionHistory[0]).toMatchObject({ endedAt: 9, endedAs: 'died from crash', hostDown: true, engine: 'codex', codexThreadId: 'cx-9', codexHomeName: 'home-9', parentId: 's-pm', claudeSessionId: 'cl-9', label: 'build' })
   })
 
   test('a legacy session found dead at boot, its parent gone, keeps the parent its entry already holds', () => {

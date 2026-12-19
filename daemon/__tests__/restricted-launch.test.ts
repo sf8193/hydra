@@ -583,7 +583,7 @@ describe("a restricted session's generated files go when it ends", () => {
   }
   test('on death (markDead)', () => {
     const info = withFiles()
-    markDead(info)
+    markDead(info, 'died from crash')
     expect(present(info)).toBe(false)
   })
   test('on kill', async () => {
@@ -594,7 +594,7 @@ describe("a restricted session's generated files go when it ends", () => {
   test("and only its own: another session's files stay", () => {
     const info = withFiles()
     writeRestrictedFiles('ops-eu', '66666666-6666-4666-8666-666666666666', { settings: {}, mcp: {} })
-    markDead(info)
+    markDead(info, 'died from crash')
     expect(existsSync(join(restrictedDir(), 'ops-eu-66666666-6666-4666-8666-666666666666.mcp.json'))).toBe(true)
   })
 })

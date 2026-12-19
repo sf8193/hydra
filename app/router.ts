@@ -49,7 +49,6 @@ import { holdForSpecialist, holdingFor, setHeldDelivery } from './specialist-thr
 
 type ProtocolModelSelection = { model: string; engine: ProviderId }
 
-
 /** Whether a word (lowercase) is a session's name: a topic that opens with one is about that session, never a mistyped model. */
 const isSessionName = (word: string): boolean => [...registry.values()].some(i => i.tmuxName.toLowerCase() === word)
 
@@ -279,6 +278,7 @@ export function bindRouter(): void {
     }
 
     if (isAllowed) {
+      if (msg.isThread) threadRegistry.markEndSeen(registry.resolveThreadId(msg))   // the operator wrote here: a crash that ended the thread's last session is seen, no longer trouble (endIsTrouble)
       // A run in its prelude (`review +owner-prompted`) takes the operator's prose; every command still goes to its handler.
       const takenByRun = async () => !!(await takeOperatorAnswer(registry.resolveThreadId(msg), bare, emoji => { void gateway.react(msg.channelId, msg.id, emoji).catch(() => {}) }))
       // Pane-probe intercept for non-thread messages (byte plan-mode posts to root channel)

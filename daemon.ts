@@ -41,7 +41,7 @@ import { logSubscriptions, emit } from './infra/event-bus.js'
 import { initPhaseBudgets } from './sessions/phase-budget.js'
 import { initIdleLimits } from './sessions/idle-limit.js'
 import { paneProbe } from './sessions/occupancy.js'
-import { killSession, backfillAnchorChannelIds } from './app/session-lifecycle.js'
+import { killedByHydra, backfillAnchorChannelIds } from './app/session-lifecycle.js'
 import { runHomeStatusAction, runHomeSpawnAction } from './app/home-actions.js'
 import { startLoopWatch, timed, pendingGap, heldNotAsleep } from './shared/loop-watch.js'
 import { createResumeDetector, installResumeDetector } from './shared/resume.js'
@@ -68,6 +68,7 @@ import { safeSend } from './infra/util.js'
 import { startSessionHealthPoll } from './app/session-health.js'
 import { markBootStep } from './infra/boot-step.js'
 import { afterGatewayUp } from './app/boot-after-gateway.js'
+import { startGoneCrashSweep, intervalClock } from './app/gone-crashes.js'
 import { resumeRuns } from './app/protocol/resume.js'
 
 const OUTAGE_THRESHOLD_MS = 10 * 60_000
@@ -219,8 +220,8 @@ export async function boot(): Promise<void> {
 
   queueMicrotask(logSubscriptions)
 
-  initPhaseBudgets((info, reason) => killSession(info, reason, { ended: 'killed by hydra' }))
-  initIdleLimits((info, reason, opts) => killSession(info, reason, { ...opts, ended: 'killed by hydra' }))
+  initPhaseBudgets(killedByHydra)
+  initIdleLimits(killedByHydra)
 
   backfillAnchorChannelIds().catch(err => {
     process.stderr.write(`daemon: anchorChannelId backfill failed: ${err}\n`)
@@ -317,7 +318,7 @@ export async function boot(): Promise<void> {
     resumeRuns,
     drainRestored,
     log: line => process.stderr.write(line),
-  })).then(() => step('running'))
+  })).then(() => { startGoneCrashSweep({ exists: id => gateway.threadExists(id), isThreadId: id => gateway.isThreadId(id), log: line => process.stderr.write(line), every: intervalClock }); step('running') })
 
   // ---------------------------------------------------------------------------
   // Background watchers, timers, and schedules

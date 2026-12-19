@@ -38,7 +38,7 @@ const say = (isThread: boolean) => onMessage({
 }).catch(() => {})
 
 test('a delivered message gets the ack reaction from hydra.toml', async () => {
-  threadRegistry.threads.set('T1', { threadId: 'T1' } as any)
+  threadRegistry.threads.set('T1', { threadId: 'T1', sessionHistory: [] } as any)
   await say(true)
   expect(reacted.map(r => r[2])).toContain('🔔')
 })

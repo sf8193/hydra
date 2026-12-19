@@ -1388,6 +1388,10 @@
     ],
     [
       "app_session-health",
+      "app_session-lifecycle"
+    ],
+    [
+      "app_session-health",
       "infra_util"
     ],
     [

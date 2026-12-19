@@ -157,7 +157,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   if (req.orphan) {
     process.stderr.write(`daemon: revive: tearing down orphaned ${req.orphan.info.tmuxName} first\n`)
     await killSession(req.orphan.info, req.orphan.reason, { ended: req.orphan.ended ?? 'died from crash', skipWorktreeDestroy: true, keepWatches: true })
-    markDead(req.orphan.info)
+    markDead(req.orphan.info, req.orphan.ended ?? 'died from crash')
   }
 
   const engine = req.engine ?? recoveryEngine(entry, dead, req.declaredEngine)
