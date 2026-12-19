@@ -359,7 +359,7 @@ export function sessionsWithPendingReplies(): Set<string> {
 
 async function capturePaneText(tmuxName: string, lines = 80): Promise<string | null> {
   try {
-    return (await hosts.of({ tmuxName }).screen({ tmuxName }, { lines })).trimEnd()
+    return (await hosts.local.screen({ tmuxName }, { lines })).trimEnd()
   } catch { return null }
 }
 
@@ -367,7 +367,7 @@ async function capturePaneScreenshot(tmuxName: string): Promise<string | null> {
   if (!hasFreeze()) return null
   const outPath = join(tmpdir(), `hydra-pane-${tmuxName}-${Date.now()}.png`)
   try {
-    renderPaneScreenshot(await hosts.of({ tmuxName }).screen({ tmuxName }, { ansi: true }), outPath)
+    renderPaneScreenshot(await hosts.local.screen({ tmuxName }, { ansi: true }), outPath)
     return outPath
   } catch {
     return null

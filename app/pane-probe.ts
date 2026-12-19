@@ -98,7 +98,7 @@ export type PaneProbeIO = {
 const defaultIO: PaneProbeIO = {
   async capturePaneTail(tmuxName, lines) {
     try {
-      return (await hosts.of({ tmuxName }).screen({ tmuxName }, { lines, joinWrapped: true })).trimEnd()
+      return (await hosts.local.screen({ tmuxName }, { lines, joinWrapped: true })).trimEnd()
     } catch { return null }
   },
 
@@ -114,7 +114,7 @@ const defaultIO: PaneProbeIO = {
 
   async sendKeys(tmuxName, ...keys) {
     try {
-      await hosts.of({ tmuxName }).interact({ tmuxName }, { kind: 'keys', keys })
+      await hosts.local.interact({ tmuxName }, { kind: 'keys', keys })
       return true
     } catch { return false }
   },
@@ -137,7 +137,7 @@ const defaultIO: PaneProbeIO = {
 
   async pastePrompt(tmuxName, text) {
     try {
-      const host = hosts.of({ tmuxName })
+      const host = hosts.local
       await host.interact({ tmuxName }, { kind: 'paste', text })
       await host.interact({ tmuxName }, { kind: 'keys', keys: ['Enter'] })
       return true

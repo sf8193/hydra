@@ -980,10 +980,6 @@
     ],
     [
       "app_lifecycle_kill",
-      "infra_tmux"
-    ],
-    [
-      "app_lifecycle_kill",
       "sessions_registry"
     ],
     [

@@ -91,6 +91,20 @@ export const RULES: Rule[] = [
     why: 'write to a pane through hosts.of(...).interact(), not another tmux exec site',
   },
   {
+    name: 'raw tmux session create or kill outside the host',
+    pattern: /\b(?:tmuxCreateSession|kill-session)\b/g,
+    // A session is created with hosts.of(...).start() and ended with .stop(), so a host other than this one does the same.
+    // The two sites left are synchronous callers that cannot await a host (a count includes the import line):
+    // - engines/codex-engine-adapter.ts (2): surface() recreates the anchor container; the engine interface answers it synchronously
+    // - app/bridge-server.ts (1): the flap circuit breaker in the synchronous registration handler
+    // - sessions/run-store.ts (1): keepGuest inside the registry's synchronous boot load (#1189 rewrites it)
+    // The CLI helper and the recovery script are their own processes.
+    allowed: ['infra/tmux.ts', 'infra/host/local-host.ts', 'cli/helpers.ts', 'scripts/check-codex-recovery.ts'],
+    max: { 'engines/codex-engine-adapter.ts': 2, 'app/bridge-server.ts': 1, 'sessions/run-store.ts': 1 },
+    tests: false, ts: true,
+    why: 'create and end a session with hosts.of(...).start()/stop(), not another tmux exec site',
+  },
+  {
     name: 'tmux has-session outside infra/tmux.ts',
     pattern: /\bhas-session\b/g,
     // The daemon asks whether a session exists only through infra/tmux.ts (tmuxSessionState and its readers),

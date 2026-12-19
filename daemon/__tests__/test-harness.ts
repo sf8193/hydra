@@ -69,6 +69,7 @@ export class TestHarness {
   readonly attachedFiles: Array<{ name: string; content: string }> = []
   readonly completionEvents: CompletionEvent[] = []
   readonly killedSessions: string[] = []
+  private stopSpy?: { mockRestore(): void }
   private lifecycleOverridden = false
 
   /**
@@ -120,6 +121,8 @@ export class TestHarness {
     }
 
     jest.useFakeTimers()
+    // flush() settles microtasks only, and a real stop is a tmux child that outlasts it: no session exists here, so tmux would only say stopped.
+    this.stopSpy = jest.spyOn(engines.claude, 'stop').mockResolvedValue({ status: 'stopped' })
 
     this.sessionIds = new Map()
     this.completionListener = (e) => this.completionEvents.push(e)
@@ -469,6 +472,7 @@ export class TestHarness {
 
     jest.clearAllTimers()
     jest.useRealTimers()
+    this.stopSpy?.mockRestore()
 
     protocolEvents.offComplete(this.completionListener)
 

@@ -17,6 +17,7 @@ import type { EngineAdapter, ProviderId, SignInVia } from '../engines/engine-ada
 import type { MessageTally } from './message-tally.js'
 import type { OverviewHolder, ProgressOverview } from '../shared/home-board.js'
 import type { ReplyMarks } from '../infra/home-status.js'
+import type { HostName } from '../shared/host-protocol.js'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -42,6 +43,7 @@ export type SessionInfo = ReplyMarks & {
   createdAt: number
   lastActive: number
   tmuxName: string
+  host?: HostName  // the machine it runs on: the spawn writes it; absent on a record from before it, which hosts.of reads as local
   listening: boolean
   paused?: boolean
   description?: string

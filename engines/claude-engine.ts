@@ -20,7 +20,7 @@ import type {
 import { withoutIntents } from './engine-adapter.js'
 import type { BridgeTransport } from '../sessions/bridge-transport.js'
 import { parseContextFooter, safeSend, type ContextFooter } from '../infra/util.js'
-import { tmuxCreateSession, tmuxSync, tmuxTimedOut, tmuxWindowActivity } from '../infra/tmux.js'
+import { tmuxSync, tmuxWindowActivity } from '../infra/tmux.js'
 import { claudeConfigDir, contextWindowOf, isKnownModel } from '../shared/constants.js'
 import { claudeSignIn, describeSignIn, fallbackToken, noteLoginLapsed, signInEnv, signInSteps as signInStepsFor } from '../infra/claude-signin.js'
 import { projectDirName, projectsRoot, readTail, transcriptContext, transcriptPathFor, transcriptsModifiedSince } from '../infra/usage.js'
@@ -51,7 +51,7 @@ type SandboxInputs = { env: LoadEnv; roots: PrivateRoot[] }
 export const sandboxInputs = (h: HydraConfig = currentHydraConfig()): SandboxInputs => { const env = hydraLoadEnv(); return { env, roots: offLimitRoots(env, h.offLimits ?? []) } }
 
 // What the pane-and-transcript methods read. The byte (main) has no SessionInfo, so these take only this.
-export type ClaudeSubject = Pick<SessionInfo, 'tmuxName'> & Partial<Pick<SessionInfo, 'claudeSessionId'>>
+export type ClaudeSubject = Pick<SessionInfo, 'tmuxName' | 'host'> & Partial<Pick<SessionInfo, 'claudeSessionId'>>
   & { sessionMetadata?: Pick<SessionMetadata, 'model'> }
 
 
@@ -543,9 +543,9 @@ export class ClaudeEngine implements EngineAdapter {
     process.stderr.write(`daemon: spawn ${tmuxName}: inner cmd = ${inner.slice(0, 300)}...\n`)
 
     mkdirSync(SPAWN_LOGS_DIR, { recursive: true, mode: 0o700 })
-    let created: ReturnType<typeof tmuxCreateSession>
+    let created: SessionLiveness
     try {
-      created = tmuxCreateSession(tmuxName, [withRaisedFdLimit(inner)])
+      created = await hosts.local.start({ tmuxName, command: withRaisedFdLimit(inner) })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       process.stderr.write(`daemon: spawn ${tmuxName}: tmuxNewSession FAILED: ${msg}\n`)
@@ -598,14 +598,10 @@ export class ClaudeEngine implements EngineAdapter {
     // pane PID is still available. Without this, resume falls to tier 3 (respawn).
     const discovered = this.discover(info)
     if (discovered) process.stderr.write(`daemon: kill ${info.tmuxName}: late-discovered claudeSessionId=${discovered}\n`)
-    try {
-      tmuxSync(['kill-session', '-t', info.tmuxName])
-      return { status: 'stopped' }
-    } catch (err) {
-      if (tmuxTimedOut(err)) return { status: 'uncertain', reason: 'tmux not responding' }
-      if (!notKnownDead(this.liveness(info))) return { status: 'stopped' }
-      return { status: 'uncertain', reason: `tmux session ${info.tmuxName} is still running` }
-    }
+    const outcome = await hosts.of(info).stop(info.tmuxName)
+    return outcome === 'stopped' ? { status: 'stopped' }
+      : outcome === 'unreachable' ? { status: 'uncertain', reason: 'tmux not responding' }
+      : { status: 'uncertain', reason: `tmux session ${info.tmuxName} is still running` }
   }
 
   liveness(info: ClaudeSubject): SessionLiveness {

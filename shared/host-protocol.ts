@@ -29,3 +29,12 @@ export type InteractAction =
   | { kind: 'literal'; text: string; trailingKey?: string; pinned?: { ready: (paneId: string) => Promise<void> } }
   | { kind: 'paste'; text: string }
   | { kind: 'interrupt' }
+
+/** The hosts there are. One value until a second machine exists: a name no host answers to cannot be written. */
+export type HostName = 'local'
+
+/** A session to create: its tmux name, the shell command its first process runs, and the name of that first window when it has one (`-n`). */
+export type StartSpec = { tmuxName: string; command: string; firstWindow?: string }
+
+/** `stop`'s answer: gone, or why the host cannot say it is: tmux did not answer in time, or the session is still there after the kill failed. */
+export type StopOutcome = 'stopped' | 'unreachable' | 'still running'

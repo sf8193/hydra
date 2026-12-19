@@ -487,7 +487,7 @@ async function sendPeek(msg: InboundMessage, name: string, target: string | null
   const head = header()
   const [tmuxName, window] = target.split(':')   // a tmux session name holds no ':'
   const pane = { tmuxName: tmuxName!, window }
-  const host = hosts.of(pane)
+  const host = hosts.local
 
   if (hasFreeze()) {
     const outPath = join(tmpdir(), `hydra-peek-${name}-${Date.now()}.png`)

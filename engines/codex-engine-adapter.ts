@@ -24,7 +24,7 @@ import { codexSocketPath, type CodexEngine } from './codex-engine.js'
 import { codexHomeDir as codexHomeDirFn, startCodexAppServer, stopCodexAppServer } from './codex-process.js'
 import { codexRoot } from '../shared/constants.js'
 import { parseContextPercent, safeSend } from '../infra/util.js'
-import { tmuxCreateSession, tmuxSync, tmuxTimedOut, tmuxWindowActivity } from '../infra/tmux.js'
+import { tmuxCreateSession, tmuxSync, tmuxWindowActivity } from '../infra/tmux.js'
 import { SOCK_PATH, SPAWN_LOGS_DIR } from '../infra/config.js'
 import { decisionsEnabled } from '../infra/hydra-config.js'
 import { codexTurnOutcome, defaultTurnSources, isCodexWorking } from './codex-observation.js'
@@ -266,11 +266,8 @@ export class CodexEngineAdapter implements EngineAdapter {
     const home = info.codexHomeName ?? info.tmuxName
     const claimed = [...this.registry.values()].some(s => s !== info && !s.deadAt && s.engine === 'codex' && (s.codexHomeName ?? s.tmuxName) === home)
     if (!claimed) this.proc.stop(home)
-    try { tmuxSync(['kill-session', '-t', info.tmuxName]) } catch (err) {
-      // Any other failure is a session already gone; a timeout says nothing.
-      if (tmuxTimedOut(err)) return { status: 'uncertain', reason: 'tmux not responding' }
-    }
-    return { status: 'stopped' }
+    // A kill that failed and left the session listed is not reported: only a timeout says nothing.
+    return await hosts.of(info).stop(info.tmuxName) === 'unreachable' ? { status: 'uncertain', reason: 'tmux not responding' } : { status: 'stopped' }
   }
 
   // Not tmux: the hydra-anchor window outlives a dead app-server. Not deadAt: the
@@ -314,6 +311,7 @@ export class CodexEngineAdapter implements EngineAdapter {
       // Recreate a durable container around that live engine.
       if (!hasSession(info)) {
         if (!this.engine.isConnected(info.sessionId)) return null
+        // Raw on purpose: surface() is the engine interface's synchronous answer (callers test its string at once), so it cannot await host.start.
         tmuxCreateSession(info.tmuxName, ['-n', 'hydra-anchor', 'while :; do sleep 3600; done'], { encoding: 'utf8', timeout: 2000 })
         process.stderr.write(`daemon: codex adapter recreated tmux container for ${info.tmuxName}\n`)
       }

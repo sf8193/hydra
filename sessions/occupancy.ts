@@ -23,7 +23,7 @@
 import { registry } from './registry.js'
 import { tmuxGraceFrom } from '../infra/tmux.js'
 import { hosts } from '../infra/host/pool.js'
-import type { SessionLiveness } from '../shared/host-protocol.js'
+import type { HostName, SessionLiveness } from '../shared/host-protocol.js'
 import { awakeSince } from '../shared/resume.js'
 import { STUCK_PREFIX } from '../shared/exit-codes.js'
 import type { BlockingKind, BlockingState } from '../engines/engine-adapter.js'
@@ -85,6 +85,7 @@ export type BridgeState = { connected: boolean; droppedAt?: number }
 export type OccupancySubject = {
   sessionId: string
   tmuxName: string
+  host?: HostName
   createdAt: number
   deadAt?: number
   adapter?: { liveness(info: never): SessionLiveness }
