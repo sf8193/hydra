@@ -910,7 +910,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         if (hosts.of(found).view().liveness(name) === 'dead') throw new Error(`session "${name}" tmux not running`)
 
         const adapter = found.adapter
-        const output = adapter.peek(found, lines)
+        const output = await adapter.peek(found, lines)
 
         const ctx = formatContextPercent(adapter, found)
         const header = `Session: ${name} | ${ctx} | ${countsOf(found)} | ${formatDuration(Date.now() - found.createdAt)}`

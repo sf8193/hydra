@@ -610,9 +610,9 @@ export class ClaudeEngine implements EngineAdapter {
     return hosts.of(info).view().liveness(info.tmuxName)
   }
 
-  peek(info: ClaudeSubject, lines: number = 50): string {
+  async peek(info: ClaudeSubject, lines: number = 50): Promise<string> {
     try {
-      return tmuxSync(['capture-pane', '-t', info.tmuxName, '-p', '-S', `-${lines}`]).trimEnd()
+      return (await hosts.of(info).screen({ tmuxName: info.tmuxName }, { lines })).trimEnd()
     } catch { return '' }
   }
 

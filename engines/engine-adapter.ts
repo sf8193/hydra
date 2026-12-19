@@ -297,7 +297,7 @@ export interface EngineAdapter {
   // Is the execution alive? Claude: its tmux session ('unreachable' when tmux does not answer). Codex: its app-server socket is
   // connected or its runtime is reconnecting it (tmux is only a replaceable anchor).
   liveness(info: SessionInfo): SessionLiveness
-  peek(info: SessionInfo, lines?: number): string
+  peek(info: SessionInfo, lines?: number): Promise<string>
   usage(info: SessionInfo): ContextUsage | null
 
   // Surface

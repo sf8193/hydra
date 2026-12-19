@@ -15,6 +15,7 @@ import { promisify } from 'util'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { registry } from '../sessions/registry.js'
+import { hosts } from '../infra/host/pool.js'
 import type { SessionInfo } from '../sessions/registry.js'
 import { gateway, PLATFORM, DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { operatorIds } from '../sessions/access.js'
@@ -98,11 +99,7 @@ export type PaneProbeIO = {
 const defaultIO: PaneProbeIO = {
   async capturePaneTail(tmuxName, lines) {
     try {
-      const { stdout } = await execFileAsync(
-        'tmux', ['capture-pane', '-t', tmuxName, '-p', '-J', '-S', `-${lines}`],
-        { timeout: 5000 },
-      )
-      return stdout.trimEnd()
+      return (await hosts.of({ tmuxName }).screen({ tmuxName }, { lines, joinWrapped: true })).trimEnd()
     } catch { return null }
   },
 

@@ -16,8 +16,8 @@ import { SOCK_PATH } from '../../infra/config.js'
 const key = process.env.HYDRA_AGY_E2E === '1' ? process.env.HYDRA_AGY_E2E_KEY : undefined
 const run = !!key && Bun.spawnSync(['tmux', '-V']).exitCode === 0 && existsSync(process.env.HYDRA_AGY_BIN ?? `${process.env.HOME}/.local/bin/agy`)
 const until = async (cond: () => boolean, ms: number) => { const end = Date.now() + ms; while (!cond() && Date.now() < end) await Bun.sleep(100); return cond() }
-let pane: () => string = () => ''
-const must = async (cond: () => boolean, ms: number) => { if (!(await until(cond, ms))) throw new Error(`timed out waiting for: ${cond}\n--- agy pane ---\n${pane()}`) }
+let pane: () => Promise<string> = async () => ''
+const must = async (cond: () => boolean, ms: number) => { if (!(await until(cond, ms))) throw new Error(`timed out waiting for: ${cond}\n--- agy pane ---\n${await pane()}`) }
 
 test.skipIf(!run)('agy session: first turn with the reply rules, a pasted message answered through the reply tool, a plain-text answer read from the transcript', async () => {
   const engine = new AgyEngine(new ClaudeEngine(new BridgeTransport()))
@@ -102,7 +102,7 @@ test.skipIf(!run)('a resumed agy session continues the dead session\'s conversat
   const saved = [AGY_MCP_CONFIG, AGY_HOOKS_CONFIG].map(file => [file, existsSync(file) ? readFileSync(file, 'utf8') : null] as const)
   copyFileSync(key!, AGY_API_KEY_FILE)
   const base = { cwd, originalCwd: cwd, model: 'gemini-4-neon-low' }
-  pane = () => `${engine.peek(first, 40)}\n=====\n${engine.peek(second, 40)}`
+  pane = async () => `${await engine.peek(first, 40)}\n=====\n${await engine.peek(second, 40)}`
   try {
     await engine.launch({ ...base, sessionId: first.sessionId, tmuxName: first.tmuxName, prompt: 'The secret word is MANGO. Call the reply tool with chat_id "1" and text "noted", then stop.' })
     await must(() => replies().includes('noted'), 120_000)
