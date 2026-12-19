@@ -319,7 +319,7 @@ export function startConversationTable(): void {
   // What waits for main (a message that came while its bridge was down, at boot) is delivered when it connects, not at the next deep pass.
   const offMain = on('main:bridge-registered', () => deliverOwedIn(MAIN), 'slack connector: main is connected: deliver what it is owed')
   const offDeleted = on('session:death', ({ threadId, deliberate, sessionId }) => { if (deliberate) unbindOnKill(threadId); else { void unbindIfThreadDeleted(threadId); reconcileVacancy(threadId, sessionId) } }, 'slack connector: unbind a killed session thread\'s conversations, or those of a deleted one')
-  const offDestroyed = on('thread:destroyed', ({ threadId }) => { void unbindIfThreadDeleted(threadId) }, 'slack connector: unbind the conversations of a thread destroyed with no session in it')
+  const offDestroyed = on('thread:destroyed', ({ threadId }) => { void unbindIfThreadDeleted(threadId) }, 'slack connector: unbind the conversations of a destroyed thread')
   const offDeath = on('session:death', freed, 'slack connector: wake conversations waiting at max')
   const offDead = on('session:marked-dead', freed, 'slack connector: wake conversations waiting at max (found dead)')
   // After a sleep the socket is likely dead and Slack replays nothing: replace it and catch up now, not when a timer notices.

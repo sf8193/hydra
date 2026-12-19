@@ -5,8 +5,8 @@ const DROP = '--drop-decisions'
 
 export type KillArgs = { name: string; destroy: boolean; dropDecisions: boolean } | { error: string }
 
-/** The session to kill and what to do with its thread. `--drop-decisions` waits on the operator's questions only for a destroy (a plain
- *  `hydra kill` is never held), so without `--destroy` it would do nothing: refused, not accepted silently. */
+/** The session to kill and what to do with its thread. `--drop-decisions` skips the wait on the operator's questions that only a destroy has (a
+ *  plain `hydra kill` is never held), so without `--destroy` it would do nothing: refused, not accepted silently. */
 export function parseKillArgs(rest: string[]): KillArgs {
   const destroy = rest.some(a => DESTROY.includes(a))
   const dropDecisions = rest.includes(DROP)
