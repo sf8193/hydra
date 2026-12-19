@@ -46,10 +46,10 @@ Setup:
     --cwd <path>                       Working directory for spawned sessions
     --config-dir <path>                Claude config dir (default: ~/.claude)
     --operator <user id>               Skip DM pairing and set your user ID directly
-  hydra install <platform>             Generate launchd watchdog + run preflight
+  hydra install <platform>             Install bridge, CLI and watchdog (launchd or systemd), run preflight
     --cwd <path>                       Working directory for spawned sessions
     --config-dir <path>                Claude config dir (default: ~/.claude)
-  hydra uninstall <platform>           Remove launchd watchdog
+  hydra uninstall <platform>           Remove the watchdog
 
 Schedules (hydra.toml's [schedules]; <state dir>/jobs.toml until \`hydra migrate\` moves it there):
   hydra schedules list <platform>      Each schedule's runner, next run and last result
@@ -66,7 +66,7 @@ Lifecycle:
   hydra restart <platform> --fast      Skip module validation (compile check only)
   hydra restart <platform> --dry-run   Say whether the daemon would start (or why not); stops nothing
   hydra restart <platform> --force     Restart even while a run (a review, a build) is in progress; without it, restart names the runs and stops
-  hydra watchdog <platform>            Single watchdog tick (for launchd)
+  hydra watchdog <platform>            Single watchdog tick
   hydra preflight <platform>           Verify deployment is ready
 
 Session management:
@@ -345,11 +345,11 @@ async function main(): Promise<void> {
       process.exit(1)
     }
     if (stateDirOpt) {
-      console.error(`error: init acts on the ${platform} daemon's default state dir and launchd job, so --state-dir cannot apply to it`)
+      console.error(`error: init acts on the ${platform} daemon's default state dir and watchdog, so --state-dir cannot apply to it`)
       process.exit(1)
     }
     if (daemonName) {
-      console.error(`error: init acts on the ${platform} daemon's default state dir and launchd job, so --daemon cannot apply to it`)
+      console.error(`error: init acts on the ${platform} daemon's default state dir and watchdog, so --daemon cannot apply to it`)
       process.exit(1)
     }
     const initOpts: InitOptions = {}
@@ -387,9 +387,13 @@ async function main(): Promise<void> {
       console.error('error: platform is required (e.g. discord, slack)')
       process.exit(1)
     }
-    // These name a platform's tmux sessions and launchd job, not a state dir: with --state-dir they would act on the live daemon.
+    // With --state-dir these would still act on the live daemon.
     if (stateDirOpt && command !== 'preflight') {
-      console.error(`error: ${command} acts on the ${platform} daemon's tmux sessions and launchd job, which are named by platform and not by state dir, so --state-dir cannot apply to it (only preflight takes it here)`)
+      console.error(`error: ${command} acts on the ${platform} daemon's tmux sessions and watchdog, which are named by platform and not by state dir, so --state-dir cannot apply to it (only preflight takes it here)`)
+      process.exit(1)
+    }
+    if (!isPlatform(platform)) {
+      console.error(`error: invalid platform: ${platform}`)
       process.exit(1)
     }
     switch (command) {

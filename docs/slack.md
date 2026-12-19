@@ -47,13 +47,17 @@ bun install
 bun cli/hydra.ts init slack
 ```
 
-`hydra init slack` asks for a bot name (it suggests one), then either creates the Slack app for you from an app configuration token (api.slack.com/apps → "Your App Configuration Tokens"; you click Allow in the browser and init catches the bot token itself, or asks you to paste the `xoxb-` token if that doesn't come back) or prints a pre-filled 1-click manifest link for you to follow by hand. It verifies both tokens live, finds you as operator (from the configuration token, else you paste your member ID: click your name in Slack → ⋯ → Copy member ID), writes `.env` and `hydra.toml`, offers to set `channelsEnabled` in the managed settings (needs sudo; Team/Enterprise plans ignore the bot without it), installs the bridge plugin and launchd watchdog, and runs `hydra preflight slack`. If your workspace needs an admin to approve new apps, the `xoxb-` token appears only after they do. Then start:
+`hydra init slack` suggests a bot name. Enter an app configuration token from **Your App Configuration Tokens** at [Your Apps](https://api.slack.com/apps) to let Hydra create the app and open Slack's approval page. Click **Allow**. If your workspace requires admin approval, wait for approval before copying the bot token. If the browser doesn't open, follow the URL printed in the terminal.
+
+Init verifies both tokens and finds you as operator from the configuration token, or asks for your member ID (your name in Slack → ⋯ → Copy member ID). It writes `.env` and `hydra.toml`, installs the bridge plugin and runs preflight. The watchdog starts Hydra automatically where available. If setup reports manual startup, run:
 
 ```bash
 hydra up slack
 ```
 
 Without a configuration token, init prints a pre-filled manifest link and the manifest itself: follow its steps by hand (create the app from the manifest, generate an app-level token with `connections:write`, install, copy the `xapp-` and `xoxb-` tokens). Slack apps are named uniquely per workspace.
+
+**Interrupted setup:** If you've already saved `.env` and `hydra.toml`, run `bun cli/hydra.ts install slack` to retry installation. If you exited while waiting for admin approval, open the existing app at [Your Apps](https://api.slack.com/apps), finish **Install to Workspace** if needed, and run `init slack` again. Leave the configuration token blank, skip the creation link and supply the existing app's `xapp-` and `xoxb-` tokens. You can generate a new `connections:write` token under **Basic Information → App-Level Tokens**.
 
 > **Use your own app: don't share one.** A Slack app is a single event stream: pointing a second daemon at the same app token splits messages unpredictably across both. One daemon per app token.
 
@@ -81,13 +85,13 @@ hydra.toml never holds a token, only the names of the variables that do. Keep on
 
 ## Run
 
-Init installs the bridge plugin (`discord@claude-plugins-official`; the name is historical, it is platform-agnostic) and the launchd watchdog, and runs `hydra preflight slack`. Init signs Claude in for hydra's config dir (if you skipped that, run the command it printed). If Codex, agy or `gh` is installed, init reuses its existing login and only prompts when it has none (`gh` needs one for hydra to watch pull requests). Init also marks Claude's first-run screens done, so a detached bot does not hang on them. Fix every ✗ preflight reports, then:
+The bridge plugin is `discord@claude-plugins-official` on both platforms. The watchdog uses launchd on macOS or a [systemd user timer on Linux](../README.md#linux-startup). Init signs Claude in for Hydra's config dir (if you skipped that, run the command it printed). If Codex, agy or `gh` is installed, init reuses its existing login and only prompts when it has none (`gh` needs one for Hydra to watch pull requests). Init also marks Claude's first-run screens done, so a detached bot does not hang on them. After startup, check the daemon:
 
 ```bash
-hydra up slack
+hydra --daemon slack health
 ```
 
-> ⚠️ **The `channelsEnabled` gate.** On claude.ai Team/Enterprise plans `--channels` is blocked unless **managed settings** opt in, and inbound messages are silently dropped: the bot looks dead with no error. Init offers to set it (macOS, `sudo`). By hand: `echo '{"channelsEnabled": true}' | sudo tee "/Library/Application Support/ClaudeCode/managed-settings.json"` (a user-level `settings.json` does not work).
+> ⚠️ **The `channelsEnabled` gate.** On claude.ai Team/Enterprise plans the organization must enable channels in **managed settings**. Init offers to set it on macOS (`sudo`). On Linux, ask your administrator to check [channel policy](https://code.claude.com/docs/en/channels#enterprise-controls) and `/etc/claude-code/managed-settings.json`.
 
 > ⚠️ **Disable any native Slack connector** (claude.ai → Connectors). If Claude has a built-in Slack/Runlayer connector, it may post through that, under *your* username, instead of the bridge.
 

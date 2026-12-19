@@ -235,7 +235,7 @@ export interface BridgeSyncResult {
   dirs: string[]
   /** Dirs whose server.ts was not a link to the bridge and now is. */
   relinked: string[]
-  /** Dirs the sync could not finish, with why (the others are still synced). */
+  /** Dirs the sync could not finish, including dependency failures once ready settles. */
   failed: { dir: string; error: string }[]
   /** Settles when every dir's ensureBridgeReady has; never rejects (failures are logged). */
   ready: Promise<void>
@@ -284,13 +284,18 @@ export function syncBridgePlugin(o: {
     }
     let ready = readyInFlight.get(targetDir)
     if (!ready) {
-      ready = bridgeReadiness.run(targetDir).then(
-        installed => { if (installed) log(`installed bridge deps + lifted start script in ${targetDir}`) },
-        err => log(`bridge deps install failed in ${targetDir} (its start script keeps installing): ${err instanceof Error ? err.message : String(err)}`),
-      ).finally(() => readyInFlight.delete(targetDir))
+      ready = bridgeReadiness.run(targetDir).then(installed => {
+        if (installed) log(`installed bridge deps + lifted start script in ${targetDir}`)
+      }).finally(() => readyInFlight.delete(targetDir))
       readyInFlight.set(targetDir, ready)
     }
-    readies.push(ready)
+    // The daemon can retry at the next spawn. The installer must also know
+    // about this failure before it enables automatic starts.
+    readies.push(ready.catch(err => {
+      const error = err instanceof Error ? err.message : String(err)
+      result.failed.push({ dir: targetDir, error })
+      log(`bridge deps install failed in ${targetDir} (its start script keeps installing): ${error}`)
+    }))
   }
   result.ready = Promise.all(readies).then(() => {})
   return result

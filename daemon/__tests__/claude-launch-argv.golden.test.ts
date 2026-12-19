@@ -6,7 +6,7 @@ import { ClaudeEngine } from '../../engines/claude-engine.js'
 import { STATE_DIR, CLAUDE_CONFIG, SOCK_PATH } from '../../infra/config.js'
 import { mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { withFakeTmux } from './fake-tmux.js'
+import { maskTmuxPath, withFakeTmux } from './fake-tmux.js'
 
 const base = { sessionId: 'g-s', tmuxName: 'g-t', cwd: '/work', originalCwd: '/work', model: 'claude-opus-4-1', prompt: "it's a prompt" }
 
@@ -14,7 +14,7 @@ const base = { sessionId: 'g-s', tmuxName: 'g-t', cwd: '/work', originalCwd: '/w
 function launchCommand(fake: ReturnType<typeof withFakeTmux>): string {
   const call = fake.calls().find(c => c.startsWith('new-session'))
   if (!call) throw new Error('no new-session call: ' + fake.calls().join('\n'))
-  return call
+  return maskTmuxPath(call)
     .replaceAll(STATE_DIR, '<state>').replaceAll(CLAUDE_CONFIG, '<claude-config>').replaceAll(SOCK_PATH, '<sock>')
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, '<uuid>')
 }

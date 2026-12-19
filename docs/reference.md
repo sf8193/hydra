@@ -7,7 +7,7 @@ The commands are in `hydra --help` and every `hydra.toml` key is commented in [`
 All operations go through the `hydra` CLI (`bun cli/hydra.ts`, or an alias to `hydra`).
 
 ```bash
-hydra install|uninstall|preflight <platform>   # launchd watchdog; preflight verifies the deployment
+hydra install|uninstall|preflight <platform>   # launchd or systemd user watchdog; preflight verifies the deployment
 hydra up|down|restart <platform>               # daemon + byte; restart restarts the daemon only
 hydra spawn|list|status|kill|peek|health ...  # sessions and diagnostics; `kill --destroy` also deletes its thread
 hydra progress <platform>                      # a session's script sets that session's own /home progress (JSON on stdin); see below

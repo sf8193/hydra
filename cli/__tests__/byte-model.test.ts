@@ -65,6 +65,7 @@ test('startByte\'s launch command carries that model', () => {
   const { model, command } = byteLaunch(cfg, 'hello', '')
   expect(model.model).toBe('claude-opus-5-5[1m]')
   expect(command).toContain("claude --model 'claude-opus-5-5[1m]' --channels")
+  expect(command.includes('caffeinate -i ')).toBe(process.platform === 'darwin')
 })
 
 test('start-byte.sh holds no model of its own: it starts main through the CLI\'s startByte', () => {

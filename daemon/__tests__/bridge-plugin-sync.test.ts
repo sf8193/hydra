@@ -80,6 +80,18 @@ describe('syncBridgePlugin', () => {
     expect(lstatSync(join(v, '.mcp.json')).mtimeMs).toBe(before)
   })
 
+  test('a failed dependency install reaches every caller waiting for readiness', async () => {
+    const { cacheDir, sync } = setup()
+    const dir = join(cacheDir, '0.0.6')
+    mkdirSync(dir)
+    bridgeReadiness.run = async () => { throw new Error('install failed') }
+    const results = [sync(), sync()]
+    for (const result of results) {
+      await result.ready
+      expect(result.failed).toEqual([{ dir, error: 'install failed' }])
+    }
+  })
+
   test('readiness runs once per dir at a time: a second sync while it runs shares it, and ready waits for it', async () => {
     const { cacheDir, sync } = setup()
     mkdirSync(join(cacheDir, '0.0.5'))
