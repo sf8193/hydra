@@ -12,7 +12,8 @@ import { PLATFORM } from '../infra/config.js'
 import { transcriptPathFor } from '../infra/usage.js'
 import { sampleCpu, type CpuSample, type CpuVitals } from './cpu-watch.js'
 import { formatPct, formatPressure, type SystemPressure } from '../infra/cpu-spin.js'
-import { vitalsSnapshot, vitalsPruners, type PaneVitals } from '../infra/vitals-snapshot.js'
+import { vitalsPruners, type PaneVitals } from '../infra/vitals-snapshot.js'
+import { hosts } from '../infra/host/pool.js'
 import { readConversationForensics } from '../engines/conversation-forensics.js'
 import type { ConversationForensics } from '../engines/conversation-forensics.js'
 import { createHostHealth, type HostHealth } from '../infra/host-health.js'
@@ -158,7 +159,7 @@ async function vitalsTick(isConnected: (id: string) => boolean, host: HostHealth
   for (const s of live) if (s.debugLogPath) trimSpawnLog(s.debugLogPath)
   // Ahead of the empty-fleet return: a runaway can outlive every session.
   trimDaemonLog()
-  const snap = await vitalsSnapshot()
+  const snap = await hosts.of({ tmuxName: byteTmuxName(PLATFORM) }).snapshot()
   const { pressure } = snap
   // Ahead of the empty-fleet return: the host can be in trouble with no session running.
   // Like CPU sampling: a failure here must not cost the RSS line.
