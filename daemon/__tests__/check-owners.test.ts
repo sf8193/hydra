@@ -83,6 +83,7 @@ describe('check-owners: raw tmux liveness and exec only in owners', () => {
     const made = (path: string, line: string) => hits(path, line).filter(v => v.includes('raw tmux session create or kill'))
     expect(made('app/zz.ts', "tmuxNewSession(['-d', '-s', name, cmd])")).toHaveLength(1)
     expect(made('app/zz.ts', 'await tmuxCreateSession(name, [cmd])')).toHaveLength(1)
+    expect(made('app/zz.ts', "tmuxSync(['new-session', '-d', '-s', n, cmd])")).toHaveLength(1)
     expect(made('infra/tmux-session.ts', "tmuxNewSession(['-d'])")).toEqual([])
     expect(made('infra/host/local-host.ts', 'tmuxCreateSession(name, [cmd])')).toEqual([])
   })

@@ -92,9 +92,9 @@ export const RULES: Rule[] = [
   },
   {
     name: 'raw tmux session create or kill outside the host',
-    pattern: /\b(?:tmuxCreateSession|tmuxNewSession|kill-session)\b/g,
+    pattern: /\b(?:tmuxCreateSession|tmuxNewSession|kill-session|new-session)\b/g,
     // A session is created with hosts.of(...).start() and ended with .stop(), so a host other than this one does the same.
-    // The two sites left are synchronous callers that cannot await a host (a count includes the import line):
+    // The sites left are synchronous callers that cannot await a host (a count includes the import line):
     // - engines/codex-engine-adapter.ts (2): surface() creates the anchor container (launch reaches it through surface()); the engine interface answers synchronously, so a Codex session is not yet created through the host
     // - app/bridge-server.ts (1): the flap circuit breaker in the synchronous registration handler
     // - sessions/run-store.ts (1): keepGuest inside the registry's synchronous boot load (#1189 rewrites it)
