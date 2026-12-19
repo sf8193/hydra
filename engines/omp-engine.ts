@@ -78,7 +78,7 @@ export class OmpEngine implements EngineAdapter {
   stop(info: SessionInfo): Promise<StopResult> { return this.claude.stop(info) }
 
   liveness(info: SessionInfo): SessionLiveness { return this.claude.liveness(info) }
-  peek(info: SessionInfo, lines?: number): string { return this.claude.peek(info, lines) }
+  peek(info: SessionInfo, lines?: number): Promise<string> { return this.claude.peek(info, lines) }
   surface(info: SessionInfo): string | null { return this.claude.surface(info) }
   sendKeys(info: SessionInfo, keys: string, opts?: { raw?: boolean; trailingKey?: string }) { return this.claude.sendKeys(info, keys, opts) }
   interrupt(info: SessionInfo): Promise<void> { return this.claude.interrupt(info) }

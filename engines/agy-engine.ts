@@ -130,9 +130,9 @@ export class AgyEngine implements EngineAdapter {
     }
     // A busy agy queues the message and draws only its first line, so the head counts as landed too.
     const flat = collapse(text), tail = flat.slice(-40), head = flat.slice(0, 40)
-    const pane = () => collapse(this.peek(info, 200)), hits = (needle: string, p: string) => p.split(needle).length - 1
-    const seen = () => { const p = pane(); return hits(tail, p) + hits(head, p) }
-    const before = seen()
+    const pane = async () => collapse(await this.peek(info, 200)), hits = (needle: string, p: string) => p.split(needle).length - 1
+    const seen = async () => { const p = await pane(); return hits(tail, p) + hits(head, p) }
+    const before = await seen()
     mkdirSync(PASTE_DIR, { recursive: true, mode: 0o700 })
     const file = join(PASTE_DIR, `${info.sessionId}.txt`)
     try {
@@ -150,9 +150,9 @@ export class AgyEngine implements EngineAdapter {
       return { status: 'rejected', retryable: false, reason: `the message was pasted into ${info.tmuxName} but Enter failed: ${err instanceof Error ? err.message : err}` }
     }
     for (const start = Date.now(); Date.now() - start < landedWaitMs; await Bun.sleep(pollMs)) {
-      if (seen() > before) return { status: 'accepted', via: 'tmux-paste' }
+      if (await seen() > before) return { status: 'accepted', via: 'tmux-paste' }
     }
-    const last = pane()
+    const last = await pane()
     // Counts and agy's state only, never pane text (it holds users' messages): enough to tell queued, lost and drawn-differently apart.
     process.stderr.write(`daemon: agy ${info.tmuxName} paste not seen: agy=${this.turn(info, 0).live ?? 'no-event'} head=${hits(head, last)} tail=${hits(tail, last)} before=${before} chars=${text.length}\n`)
     return { status: 'rejected', retryable: false, reason: `the message was pasted into ${info.tmuxName} but the pane never showed it, so it may or may not have been sent` }
@@ -160,7 +160,7 @@ export class AgyEngine implements EngineAdapter {
   isConnected(info: SessionInfo): boolean { return this.claude.liveness(info) === 'alive' }
   stop(info: SessionInfo): Promise<StopResult> { return this.claude.stop(info) }
   liveness(info: SessionInfo): SessionLiveness { return this.claude.liveness(info) }
-  peek(info: SessionInfo, lines?: number): string { return this.claude.peek(info, lines) }
+  peek(info: SessionInfo, lines?: number): Promise<string> { return this.claude.peek(info, lines) }
   surface(info: SessionInfo): string | null { return this.claude.surface(info) }
   sendKeys(info: SessionInfo, keys: string, opts?: { raw?: boolean; trailingKey?: string }) { return this.claude.sendKeys(info, keys, opts) }
   interrupt(info: SessionInfo): Promise<void> { return this.claude.interrupt(info) }

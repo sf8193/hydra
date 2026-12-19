@@ -11,7 +11,7 @@ import type { SessionInfo } from '../../sessions/registry.js'
 import { COUNT_EMOJI, emojiOf, emojiOfName } from '../../sessions/anchor-state.js'
 import { debouncedRefreshListDisplay } from './status.js'
 import { fallbackDescription, formatDuration, reportError, safeSend } from '../../infra/util.js'
-import { hasFreeze, paneScreenshot, tmuxSync } from '../../infra/tmux.js'
+import { hasFreeze, renderPaneScreenshot } from '../../infra/tmux.js'
 import { hosts } from '../../infra/host/pool.js'
 import { notKnownDead } from '../../shared/host-protocol.js'
 import { destroyThread } from '../destroy.js'
@@ -484,11 +484,14 @@ async function sendPeek(msg: InboundMessage, name: string, target: string | null
 
   void gateway.react(msg.channelId, msg.id, '📸').catch(() => {})
   const head = header()
+  const [tmuxName, window] = target.split(':')   // a tmux session name holds no ':'
+  const pane = { tmuxName: tmuxName!, window }
+  const host = hosts.of(pane)
 
   if (hasFreeze()) {
     const outPath = join(tmpdir(), `hydra-peek-${name}-${Date.now()}.png`)
     try {
-      paneScreenshot(target, outPath)
+      renderPaneScreenshot(await host.screen(pane, { ansi: true }), outPath)
       const ids = await safeSend(msg.channelId, head, { files: [outPath], replyTo: msg.id })
       if (ids.length > 0) return
     } catch (err) {
@@ -500,7 +503,7 @@ async function sendPeek(msg: InboundMessage, name: string, target: string | null
 
   // Fallback: text capture
   try {
-    const text = tmuxSync(['capture-pane', '-t', target, '-p', '-S', '-60']).trimEnd()
+    const text = (await host.screen(pane, { lines: 60 })).trimEnd()
     await safeSend(msg.channelId, `${head}\n\`\`\`\n${(text || '(empty)').slice(-1800)}\n\`\`\``, { replyTo: msg.id })
   } catch (err) {
     await reportError(msg.channelId, msg.id, 'peek', `capture failed: ${err}`)

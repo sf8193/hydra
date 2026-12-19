@@ -14,8 +14,8 @@ import { SOCK_PATH } from '../../infra/config.js'
 const run = process.env.HYDRA_OMP_E2E === '1' && Bun.spawnSync(['tmux', '-V']).exitCode === 0
 const until = async (cond: () => boolean, ms: number) => { const end = Date.now() + ms; while (!cond() && Date.now() < end) await Bun.sleep(100); return cond() }
 // A wait that fails says what the omp pane showed: the real model, and the real API, are the flaky part.
-let pane: () => string = () => ''
-const must = async (cond: () => boolean, ms: number) => { if (!(await until(cond, ms))) throw new Error(`timed out waiting for: ${cond}\n--- omp pane ---\n${pane()}`) }
+let pane: () => Promise<string> = async () => ''
+const must = async (cond: () => boolean, ms: number) => { if (!(await until(cond, ms))) throw new Error(`timed out waiting for: ${cond}\n--- omp pane ---\n${await pane()}`) }
 
 // A stub of the daemon's bridge socket: registers every omp session with the real thread tool surface, records its tool calls.
 function stubDaemon(transport: BridgeTransport) {
@@ -103,7 +103,7 @@ test.skipIf(!run)('a resumed omp session continues the dead session\'s conversat
   const first = { sessionId: 'omp-res-1', tmuxName: 'omp-res-1' } as any
   const second = { sessionId: 'omp-res-2', tmuxName: 'omp-res-2' } as any
   const base = { cwd, originalCwd: cwd, model: 'claude-sonnet-5-5[1m]' }
-  pane = () => `${engine.peek(first, 40)}\n=====\n${engine.peek(second, 40)}`
+  pane = async () => `${await engine.peek(first, 40)}\n=====\n${await engine.peek(second, 40)}`
   try {
     await engine.launch({ ...base, sessionId: first.sessionId, tmuxName: first.tmuxName, prompt: 'The secret word is MANGO. Call the reply tool with chat_id "1" and text "noted", then stop.' })
     await must(() => daemon.replies().includes('noted'), 90_000)
