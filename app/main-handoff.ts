@@ -64,7 +64,7 @@ export async function beginMainHandoff(path: string): Promise<void> {
   if (running) throw new Error('main is already handing off')
   running = true
   try {
-    // Main has no session record: its letter and hook run on this machine; step 8 needs the record.
+    // Main has no session record: its letter and hook run on this machine; the SSH-host slice needs the record.
     const check = await hosts.local.runTask({ kind: 'pre_handoff', subject: hookSubject(), letter: path })
     if (!check.ok) throw new Error(preHandoffRefusal(check))
   } catch (err) { running = false; throw err }

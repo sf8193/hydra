@@ -61,7 +61,7 @@ test('ask_fork past its timeout signals the whole process group and answers that
 })
 
 // Regression: PR detection must ask the session's host (its folder is on that machine), and must not ask any host without a folder.
-test('resolvePrUrl asks the session\'s host for its working folder, and none when it has no folder', async () => {
+test('resolvePrUrl asks a host for the session\'s working folder, and none when it has no folder', async () => {
   const ask = spyOn(hosts.local, 'runTask').mockResolvedValue({ ok: true, url: 'https://github.com/o/r/pull/1' } as any)
   try {
     await resolvePrUrl(undefined, { sessionMetadata: { cwd: root } } as any)
