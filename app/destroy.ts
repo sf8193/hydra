@@ -14,7 +14,7 @@ import { debouncedRefreshListDisplay } from './commands/status.js'
 import { isThreadOccupied } from '../sessions/protocol-registry.js'
 import { unwatchThread } from '../connectors/github/pr-watch.js'
 import { emit } from '../infra/event-bus.js'
-import { currentHydraConfig } from '../infra/hydra-config.js'
+import { currentHydraConfig, decisionsEnabled } from '../infra/hydra-config.js'
 import { listSpecialists } from '../sessions/specialists.js'
 import { ownsLineage } from '../sessions/lineage.js'
 import { occupancy, type ResolvedSessionId } from '../sessions/session-reachability.js'
@@ -57,7 +57,7 @@ export async function destroyThread(threadId: string, by: string, onProceed?: ()
     return { ok: false, kind: 'alive', text: `Session **${info.tmuxName}** is still alive. Kill it first with \`kill\`, or use \`kill +d\`.` }
   }
 
-  if (destroying.has(threadId)) return { ok: false, kind: 'in-progress', text: 'This thread is already being destroyed.' }
+  if (decisionsEnabled() && destroying.has(threadId)) return { ok: false, kind: 'in-progress', text: 'This thread is already being destroyed.' }
   destroying.add(threadId)
   try { return await destroyIn(threadId, by, info, onProceed, opts) } finally { destroying.delete(threadId) }
 }
@@ -228,11 +228,22 @@ export function staleIdRefusal(sessionId: string, resolved: ResolvedSessionId, c
   return `session ${sessionId} ended; its thread now runs ${occupant.tmuxName} (id ${occupant.sessionId})`
 }
 
+/** A thread deleted in the chat app, with decisions off: its session, if it has one, is killed and its record goes with it. Nothing else hangs on the thread's deletion. */
+function endSessionOfDeletedThread(threadId: string): void {
+  const sessionId = registry.getByThread(threadId)
+  if (!sessionId) return
+  const info = registry.get(sessionId)
+  if (!info) return
+  process.stderr.write(`daemon: thread ${threadId} deleted, killing session ${info.tmuxName}\n`)
+  void killSession(info, 'thread deleted', { ended: 'killed & destroyed' })
+}
+
 /** A thread was deleted in the chat app. What hangs on it is let go as a `destroy` does, and first: its open decisions are withdrawn, with no
  *  edit or post to the deleted thread, and its held notices dropped. A session in it, live or dead (a crashed or idle one keeps its record
  *  mapped to the thread), is then ended by the one kill (its PR watches, worktrees, registry entries and launch files), told the thread is
  *  gone so it posts nothing there; and the thread's own watches and entry go as `destroy` clears them. */
 export function onThreadDeleted(threadId: string): void {
+  if (!decisionsEnabled()) return endSessionOfDeletedThread(threadId)
   if (destroyEchoes.delete(threadId)) return // the echo of a delete `destroyThread` made: it cleans up (once) as it goes
   const sessionId = registry.getByThread(threadId)
   const info = sessionId ? registry.get(sessionId) : undefined

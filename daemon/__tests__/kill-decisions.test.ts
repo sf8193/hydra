@@ -23,6 +23,8 @@ import { emit, on } from '../../infra/event-bus.js'
 import * as worktrees from '../../infra/worktree-manager.js'
 import { _setWatchForTesting, listWatches } from '../../connectors/github/pr-watch.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
+import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
+import { operatorConfig } from './decision-fixtures.js'
 
 const NOW = Date.parse('2026-12-13T00:30:00Z')
 const at = '2026-12-13T00:00:00Z'
@@ -44,6 +46,7 @@ afterAll(() => {
   ;(threadRegistry as any).persist = tp
 })
 beforeEach(() => {
+  operatorConfig()   // decisions are on: [decisions] enabled
   tmux = withFakeTmux()
   posts = []
   deleted = []
@@ -54,6 +57,7 @@ beforeEach(() => {
   })
 })
 afterEach(() => {
+  _setHydraConfigForTesting(undefined)
   offWithdrawals()
   _clearDestroyEchoesForTesting()
   _clearEndedForTesting()

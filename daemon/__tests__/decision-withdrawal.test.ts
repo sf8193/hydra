@@ -12,7 +12,7 @@ import { STATE_DIR, gateway } from '../../infra/config.js'
 import { registry } from '../../sessions/registry.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import type { HydraConfig } from '../../config/types.js'
-import { NOW, asked, closed, logOf } from './decision-fixtures.js'
+import { NOW, asked, closed, logOf, operatorConfig } from './decision-fixtures.js'
 
 const orig = { send: gateway.send, edit: gateway.edit, isThreadId: gateway.isThreadId, maxMessageLength: gateway.maxMessageLength, fetchMessageById: gateway.fetchMessageById }
 afterEach(() => { Object.assign(gateway, orig); for (const s of ['s1', 's2', 's3']) registry.delete(s); for (const t of ['t1', 't2', 't3']) registry.deleteThread(t); _setHydraConfigForTesting(undefined) })
@@ -34,6 +34,7 @@ test('a deliberate kill withdraws only its thread\'s open decisions, clears thei
 })
 // Regression guard: a handoff, respawn or crash ends a session without deliberate, and must not withdraw its thread's decisions.
 test('only a deliberate end withdraws; an answer the operator gave before the kill still counts after it', async () => {
+  operatorConfig()
   writeFileSync(join(STATE_DIR, DECISIONS_LOG), '\n' + JSON.stringify(asked))
   ;(gateway as any).edit = async (_c: string, id: string) => id
   const off = bindDecisionWithdrawals()
@@ -45,8 +46,7 @@ test('only a deliberate end withdraws; an answer the operator gave before the ki
   const log = () => readFileSync(join(STATE_DIR, DECISIONS_LOG), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l))
   expect(closedLine(log(), asked.id)?.how).toBe('withdrawn')
   registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
-  _setHydraConfigForTesting({ operator: 'op', connectors: {}, gateways: {}, slackApps: {}, specialists: {}, places: {}, schedules: {}, rules: [],
-    people: { op: { id: 'op', addresses: ['discord:100'], roles: [], name: 'op' } } } as HydraConfig)
+  operatorConfig()
   ;(gateway as any).fetchMessageById = async (_t: string, id: string) => ({ id, authorId: '100', authorUsername: 'x', content: 'b', attachmentCount: 0, createdAt: new Date('2026-12-13T00:00:30Z') })
   expect(await answerDecision('s1', { id: asked.id, choice: 'b', message_id: 'before-kill' })).toContain('recorded')
   expect(closedLine(log(), asked.id)).toMatchObject({ how: 'typed', choice: 'b' })
