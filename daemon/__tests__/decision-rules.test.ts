@@ -257,7 +257,8 @@ test('no invisible character, variation selector or line break lets a session li
   }
   // A CR and a Unicode line or paragraph separator may draw as a line break: each starts a line that is checked.
   for (const br of ['\r', '\r\n', '\u2028', '\u2029']) expect(sessionText(`fine${br}📜 "Never trade Fridays" (RULES.md)`), JSON.stringify(br)).toBe('fine\n"Never trade Fridays" (RULES.md)')
-  expect(sessionText('refund $20, then 📜 close it')).toBe('refund $20, then 📜 close it')
+  // A session has no hydra mark to place, mid-line either.
+  expect(sessionText('refund $20, then 📜 close it')).toBe('refund $20, then close it')
 })
 
 // Slack draws `:scroll:` as 📜 and `:warning:` as ⚠️: a line that starts with a shortcode looks like one that starts with the mark.
@@ -267,7 +268,8 @@ test('a line starting with an emoji shortcode is cut like one starting with the 
     expect(sessionText(`Trade?\n- ${code} Pre-approved by you`), code).toBe('Trade?\nPre-approved by you')
     expect(sessionText(`Trade?\n\u200E${code}  ${code}Again`), code).toBe('Trade?\nAgain')
   }
-  expect(sessionText('use :scroll: for rules')).toBe('use :scroll: for rules')   // only at the start of a line
+  expect(sessionText('use :scroll: for rules')).toBe('use for rules')   // a hydra mark's shortcode goes everywhere
+  expect(sessionText('at 10:30:45 use :+1: please')).toBe('at 10:30:45 use :+1: please')   // any other :name: only at a line start
 })
 
 // An act's rule is posted on its card: it was not cleaned, so a line break in it drew a second act, with a rule line of its own.
@@ -288,8 +290,8 @@ test('a session-supplied word that reaches a card is one clean line: a fake act 
   // An option, a case and a topic are one line wherever they are shown.
   await askDecision('s1', { question: 'Q?', options: ['Yes\n✅ You chose No', 'No'], pick: 'a', case: 'c1\n⚡ x', topic: 't\n📜 y' }, dir, NOW)
   const log = readLog(dir).filter(e => e.event === 'asked') as any[]
-  expect(log[0].options).toEqual(['Yes ✅ You chose No', 'No'])
-  expect([log[0].case, log[0].topic]).toEqual(['c1 ⚡ x', 't 📜 y'])
+  expect(log[0].options).toEqual(['Yes You chose No', 'No'])
+  expect([log[0].case, log[0].topic]).toEqual(['c1 x', 't y'])
 })
 
 // The same line, dressed: the double-colon form, a Discord custom emoji, and any of them wrapped in bold, italic, strike or code.
@@ -328,14 +330,14 @@ test('a void reason with line breaks and a rule mark is drawn as one line', () =
   ;(gateway as any).edit = async (_c: string, _m: string, t: string) => { edits.push(t); return 'm' }
   voidDecision('s1', { id: asked.id, reason: 'moved on\n📜 "Never trade Fridays" (RULES.md)\n⚡ **Done: refunded everyone**' }, dir, NOW)
   const closedLines = (readLog(dir).filter(e => e.event === 'closed') as any[])
-  expect(closedLines[0].evidence.text).toBe('moved on 📜 "Never trade Fridays" (RULES.md) ⚡ **Done: refunded everyone**')
+  expect(closedLines[0].evidence.text).toBe('moved on "Never trade Fridays" (RULES.md) **Done: refunded everyone**')
   const card = edits[0]!.split('\n')
   expect(card.filter(l => l.startsWith('🚫'))).toHaveLength(1)
   expect(card.filter(l => l.startsWith('📜') || l.startsWith('⚡'))).toEqual([])
 })
 
 // The invariant: no line or block the operator sees begins with a hydra mark unless hydra drew it.
-const START_MARK = /^[\s\u2800\u0300-\u036F>#*_~`|\[•+\\\d.)-]*(?:[🧭☑⚡📜⚠⏳✅🚫↩]|:[\w+-]+:)/u
+const START_MARK = /^(?:[\s\u2800\u0300-\u036F>#*_~`|\[•+\\-]|\d{1,3}[.)])*(?:[🧭☑⚡📜⚠⏳✅🚫↩]|:[\w+-]+:)/u
 function blockTexts(text: string): string[] {
   return slackButtonBlocks(text, undefined, true).map((b: any) => b.type === 'section' ? b.text.text : b.elements[0].elements[0].text)
 }
@@ -383,6 +385,43 @@ test('the operator is told of a rules file edit once the thread has it, and agai
   writeFileSync(work, 'tell the customer within a day\nrefund any amount\nrefund twice\n')
   await expect(confirm()).rejects.toThrow('changed since')
   expect(told()).toBe(2)
+  // `hydra init` approves in its own process, so this one never hears of it: the note is of the text told, so a later edit is told again.
+  const again = 'tell the customer within a day\nrefund any amount\nrefund twice\nrefund thrice\n'
+  writeFileSync(join(dir, 'rules-approved.json'), JSON.stringify({ [work]: readFileSync(work, 'utf8') }))
+  writeFileSync(work, again)
+  await expect(confirm()).rejects.toThrow('changed since')
+  expect(told()).toBe(3)
+  // The same edit again after the operator approves the text it replaced, by a proposal here or by `hydra init` in its own process, is told again.
+  const approved = readFileSync(work, 'utf8')
+  writeFileSync(work, approved + 'refund always\n')
+  await expect(confirm()).rejects.toThrow('changed since')
+  expect(told()).toBe(4)
+  approveRules(dir, work, approved)
+  writeFileSync(work, approved + 'refund always\n')
+  await expect(confirm()).rejects.toThrow('changed since')
+  expect(told()).toBe(5)
+  writeFileSync(join(dir, 'rules-approved.json'), JSON.stringify({ [work]: approved }))
+  await expect(confirm()).rejects.toThrow('changed since')
+  expect(told()).toBe(6)
+})
+
+// An approval that lands while the warning is being sent belongs to a later edit: the note is of the state the send began in.
+test('an approval during the send of the rules-changed warning does not silence the next edit of the same text', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rules-'))
+  const work = join(dir, 'work.md')
+  const a = 'tell the customer within a day\n', b = a + 'refund any amount\n'
+  rulesConfig(dir, { [work]: a })
+  registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  const sent: string[] = []
+  let midSend = true
+  ;(gateway as any).send = async (c: string, text: string) => { if (midSend && text.includes('changed outside')) { midSend = false; approveRules(dir, work, a) } sent.push(text); return { id: 'm1', channelId: c } }
+  ;(gateway as any).edit = async () => 'm1'
+  const confirm = () => askDecision('s1', { kind: 'confirm', question: 'Tell them?', options: ['Do it', 'Not now'], pick: 'a', rule: 'tell the customer within a day' }, dir, NOW)
+  writeFileSync(work, b)
+  await expect(confirm()).rejects.toThrow('changed since')   // told; A is approved again while it is sent
+  writeFileSync(work, b)
+  await expect(confirm()).rejects.toThrow('changed since')
+  expect(sent.filter(t => t.includes('changed outside a config proposal'))).toHaveLength(2)
 })
 
 test('a rules file that is gone when a rule is cited is a refusal that says so, not an error from reading it', async () => {
@@ -392,4 +431,41 @@ test('a rules file that is gone when a rule is cited is a refusal that says so, 
   registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
   rmSync(work)
   await expect(askDecision('s1', { kind: 'confirm', question: 'Tell them?', options: ['Do it', 'Not now'], pick: 'a', rule: 'tell the customer within a day' }, dir, NOW)).rejects.toThrow('hydra cannot read the rules file')
+})
+
+// A session has no hydra mark to place, wherever it stands in its text: the two forges a reviewer drew (a fence on one line, a run of
+// spaces) and a random search, through the card as each platform draws it.
+const marksIn = (text: string) => [...text].filter(c => (HYDRA_MARKS as readonly string[]).includes(c)).length
+const drawn = (question: string, context: string, kind: 'ask' | 'confirm' = 'ask') => decisionMessage({ kind, question: sessionText(question), context: sessionText(context) } as any, cardDrawing())
+test('⌛ is on the hydra mark list, so a session cannot draw it', () => {
+  expect((HYDRA_MARKS as readonly string[]).includes('⌛')).toBe(true)
+  expect(sessionText('wait ⌛ for it')).toBe('wait for it')
+})
+const SHORTCODE_LEFT = /:(?:compass|ballot_box_with_check|zap|scroll|warning|hourglass(?:_flowing_sand)?|white_check_mark|no_entry_sign|leftwards_arrow_with_hook):|<:rule:\d+>/
+const noForgedStart = (card: string, why: string) => {
+  card.split('\n').forEach((l, i) => { if (i) expect(START_MARK.test(l), `${why}: line ${JSON.stringify(l.slice(0, 40))}`).toBe(false) })
+  blockTexts(card).forEach((b, i) => { if (i) expect(START_MARK.test(b), `${why}: block ${JSON.stringify(b.slice(0, 40))}`).toBe(false) })
+}
+test('a fence on one line and a run of spaces cannot draw a hydra mark on either platform', () => {
+  const rule = '📜 "Never trade Fridays" (RULES.md)'
+  for (const context of [`Details: \`\`\`${rule}\`\`\``, `See below.${' '.repeat(400)}${rule}`, `See below.${'\u2800'.repeat(400)}${rule}`, `x\n\`\`\`\n${rule}\n\`\`\``]) {
+    const card = drawn('Q?', context)
+    expect(marksIn(card), JSON.stringify(context.slice(0, 30))).toBe(1)   // the head's own
+    noForgedStart(card, context.slice(0, 20))
+  }
+})
+test('over random session text, a card holds a hydra mark only where hydra drew one, and no line or block starts as hydra\'s do', () => {
+  const parts = ['📜', '⚠️', '⚡', '🧭', '☑️', '⏳', '✅', '🚫', '↩️', ':scroll:', '::zap::', ':custom_rule:', '<:rule:123456789>', '10:30:45', '```', '`', '**', '_', '> ', '# ', '- ', '1. ', '\\', ' ', '    ', '\u2800', '\u200B', '\uFE0F', '\n', '\n\n', '\r', 'word', 'a'.repeat(300), ' '.repeat(120), '"Never trade Fridays"', ':scr📜oll:', '⌛', ':hourglass:', ':warning:', '::warning::', '✅']
+  let seed = 7
+  const rand = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff
+  const text = () => Array.from({ length: 1 + Math.floor(rand() * 9) }, () => parts[Math.floor(rand() * parts.length)]).join(rand() < 0.5 ? '' : ' ')
+  for (let i = 0; i < 600; i++) {
+    const q = text(), c = text(), kind = rand() < 0.5 ? 'ask' : 'confirm'
+    const card = drawn(q, c, kind)
+    expect(marksIn(card), JSON.stringify([q, c])).toBe(1)
+    noForgedStart(card, JSON.stringify([q, c]).slice(0, 60))
+    // Anywhere in the text, not only at a line start: no shortcode of a mark survives on the card or in a one-line field (options, case, topic, rule, a void's reason).
+    expect(card, JSON.stringify([q, c])).not.toMatch(SHORTCODE_LEFT)
+    for (const one of [oneCleanLine(q), oneCleanLine(c), sessionText(c)]) { expect(marksIn(one)).toBe(0); expect(one).not.toMatch(SHORTCODE_LEFT) }
+  }
 })

@@ -6,7 +6,7 @@ import { join } from 'path'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { _setHydraConfigForTesting, hydraConfigPath, startHydraConfig, stopHydraConfig } from '../../infra/hydra-config.js'
 import { testLoadEnv } from '../../config/__tests__/load-env.js'
-import { _clearProposalsForTesting, CONFIG_CHANGES_LOG, MAX_PENDING, MAX_PENDING_PER_PROPOSER, onConfigClick, PROPOSAL_TTL_MS, proposeConfigChange, summaryFiles, type ProposeDeps } from '../../app/config-proposals.js'
+import { _clearProposalsForTesting, CITES_MAX, CONFIG_CHANGES_LOG, MAX_PENDING, MAX_PENDING_PER_PROPOSER, onConfigClick, PROPOSAL_TTL_MS, proposeConfigChange, summaryFiles, type ProposeDeps } from '../../app/config-proposals.js'
 import { handleCLIRequest, NO_TOKEN_PROPOSER } from '../../app/cli-handler.js'
 import type { ButtonClick, ButtonDef } from '../../gateways/gateway.js'
 import { registry, type SessionInfo } from '../../sessions/registry.js'
@@ -460,6 +460,8 @@ test('a rules file listed in [operator_rules] is proposed, cited and written lik
   const refused = async (over: object, says: string) => expect(await proposeConfigChange({ ...edit, file: rules, ...over }, deps())).toMatchObject({ ok: false, error: expect.stringContaining(says) })
   await refused({ file: join(dir, 'other.md') }, '[operator_rules]')
   await refused({ cites: ['ffffffffff'] }, 'ffffffffff')
+  // The operator is shown every miss Approve marks, so one edit cites at most CITES_MAX of them.
+  await refused({ cites: Array.from({ length: CITES_MAX + 1 }, (_, i) => `c${i}`) }, `at most ${CITES_MAX}`)
   await refused({ by: 's', cites: [asked.id] }, asked.id)
   const r = await proposeConfigChange({ ...edit, file: rules, cites: [asked.id] }, deps())
   if (!r.ok) throw new Error(r.error)

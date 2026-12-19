@@ -82,11 +82,13 @@ export function proposalMessage(p: Proposal): string {
   ].join('\n')
 }
 
+/** The most misses one rules edit may cite: the operator is shown every one Approve marks, so they must fit the message. */
+export const CITES_MAX = 8
+
 /** The misses a rules edit cites, one line each, as words the proposer cannot turn into markup: Approve marks them seen. */
 function citedMisses(lines: string[]): string[] {
   if (!lines.length) return []
-  const room = 8
-  return ['Approve marks these decisions, where your choice differed from the session\'s pick, as reviewed:', ...lines.slice(0, room).map(l => `• \`${showHidden(l.replace(/[`\r\n]+/g, ' ').slice(0, 200))}\``), ...(lines.length > room ? [`• and ${lines.length - room} more`] : [])]
+  return ['Approve marks these decisions, where your choice differed from the session\'s pick, as reviewed:', ...lines.map(l => `• \`${showHidden(l.replace(/[`\r\n]+/g, ' ').slice(0, 200))}\``)]
 }
 
 /** What the change means, above its text: the loud part first, so a change to access or confinement can't pass as context lines. */
@@ -186,6 +188,7 @@ function rulesProposal(input: { by: string; thread?: string; why: string; text: 
   const waiting = new Set([...pending.values()].flatMap(p => p.file === undefined ? [] : p.cites))
   const open = unreviewedMisses(d.stateDir)
   const misses = new Map(open.map(m => [m.decision.id, m.decision.session]))
+  if (input.cites.length > CITES_MAX) return { ok: false, error: `--cites names ${input.cites.length} misses; one edit may cite at most ${CITES_MAX}, because Approve marks each one the operator is shown. Propose the rest in another edit` }
   const stray = input.cites.filter(id => !misses.has(id) || waiting.has(id) || misses.get(id) === input.by)
   if (stray.length) return { ok: false, error: `--cites names misses (an ask answered against its pick, an act overridden or outside its rule) that no review has seen, no waiting edit cites, and you did not ask; not one: ${stray.join(', ')}` }
   let base: string

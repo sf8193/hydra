@@ -7,8 +7,8 @@
 // outside its rule as such (the act is done; hiding it would only take away the operator's Override). Hydra never acts.
 import { randomBytes } from 'crypto'
 import { readFileSync } from 'fs'
-import { cutMarks } from '../shared/hydra-marks.js'
-import { changeTold, noteChangeTold, rulesApproval } from '../infra/rules-approval.js'
+import { cutMarks, withoutMarks } from '../shared/hydra-marks.js'
+import { changeTold, noteChangeTold, rulesApproval, toldKey } from '../infra/rules-approval.js'
 import { basename } from 'path'
 import { STATE_DIR, gateway } from '../infra/config.js'
 import { formatDuration, safeSend } from '../infra/util.js'
@@ -33,15 +33,15 @@ export function cardDrawing(): CardDrawing {
   return { clock: profile.clockTime ?? utcClock, ...(gateway.relativeTime && { relative: (at: Date) => gateway.relativeTime!(at) }) }
 }
 
-/** Text a session wrote, as the card may show it: cleaned of every invisible and direction-changing character (`clean`, which would otherwise
- *  hide a mark from the check below), a CR or a Unicode line or paragraph separator read as the line break it may draw as, and no line
- *  starting as one of hydra's own does (however wrapped or opened in markdown: the whole opening, marks and wrap, is cut), so a session cannot put a rule line, a warning or a second head on a card. The marks are cut
- *  from the front of a line; the words stay. */
+/** Text a session wrote, as the card may show it: cleaned of every invisible and direction-changing character (`clean`), a CR or a Unicode
+ *  line or paragraph separator read as the line break it may draw as, no hydra mark anywhere in it (withoutMarks: a session has none to
+ *  place), a run of spaces within a line one space (the gap a removed mark leaves; no check depends on it, as removing a mark already leaves nothing to draw), and no line starting
+ *  as hydra's do, with a custom emoji's `:name:` or however markdown wraps it (cutMarks). The words stay. */
 export const sessionText = (text: string): string =>
-  clean(text.replace(/\r\n?|[\u2028\u2029\u0085\u000B\u000C]/g, '\n')).split('\n').map(cutMarks).join('\n').trim()
+  clean(text.replace(/\r\n?|[\u2028\u2029\u0085\u000B\u000C]/g, '\n')).split('\n').map(l => cutMarks(withoutMarks(cutMarks(l)).replace(/(\S)[ \t\u00A0\u2800]{2,}/g, '$1 '))).join('\n').trim()
 
 /** A session's word that is one line on the card, a rule's quote or a button's label: cleaned, and its whitespace (a line break included) one space. */
-export const oneCleanLine = (text: string): string => clean(text).replace(/\s+/g, ' ').trim()
+export const oneCleanLine = (text: string): string => withoutMarks(clean(text)).replace(/\s+/g, ' ').trim()
 
 /** A decision card is hydra's: a session may not rewrite or delete it with `edit_message` or `delete_message` (an edit would put words of its
  *  own on a card the operator reads as hydra's, with the buttons still live). It voids the decision instead. Throws for a message id the log holds as a card. */
@@ -94,7 +94,7 @@ export function ruleHome(rule: string): { file: string; ceiling: Kind; line: str
 
 /** What the rule a kind cites comes to: `refusal`, if the rule does not allow the kind (a rule is required beyond an ask, and its
  *  file's ceiling caps the kind); `ruleLine` and `ruleFile`, the line and the rules file the rule is on, when it was found (ruleHome). */
-function ruleStanding(kind: Kind, rule: string | undefined, stateDir: string): { refusal?: string; ruleLine?: string; ruleFile?: string; changedFile?: string } {
+function ruleStanding(kind: Kind, rule: string | undefined, stateDir: string): { refusal?: string; ruleLine?: string; ruleFile?: string; changedFile?: { file: string; text: string } } {
   if (!rule) return kind === 'ask' ? {} : { refusal: kind === 'confirm' ? 'a confirm-first cites the operator\'s rule it rests on (rule)' : 'it cites none of the operator\'s rules' }
   const home = ruleHome(rule)
   if (typeof home === 'string') return { refusal: home }
@@ -103,17 +103,18 @@ function ruleStanding(kind: Kind, rule: string | undefined, stateDir: string): {
   const backs = 'its rules back nothing'
   const approval = rulesApproval(stateDir, home.file, home.text)   // the text ruleHome read: one read, so a file that vanished is ruleHome's refusal
   if (approval === 'unrecorded') return { refusal: `the rules file ${home.file} has no approval on record, so ${backs}; the operator approves it by hydra init, or by approving an edit of it (hydra config propose --file)` }
-  if (approval === 'changed') return { changedFile: home.file, refusal: `the rules file ${home.file} changed since the operator approved it, outside a config proposal, so ${backs}; edit it only with hydra config propose --file` }
+  if (approval === 'changed') return { changedFile: { file: home.file, text: home.text }, refusal: `the rules file ${home.file} changed since the operator approved it, outside a config proposal, so ${backs}; edit it only with hydra config propose --file` }
   if (KINDS.indexOf(kind) > KINDS.indexOf(home.ceiling)) return { ruleLine: home.line, ruleFile: home.file, refusal: `the rule is in ${home.file}, which hydra.toml marks ${home.ceiling === 'ask' ? 'ask_only: its rules back only an ask' : 'confirm: its rules back an ask or a confirm-first, not an act-and-report'}` }
   return { ruleLine: home.line, ruleFile: home.file }
 }
 
-/** Tells the operator, once per file until they approve it again, in the thread of the session that cited it, that a rules file changed
+/** Tells the operator, once for each text the file takes on between approvals, in the thread of the session that cited it, that a rules file changed
  *  outside a config proposal: the refusal reaches only the session, which may be the one that edited it. */
-async function tellRulesChanged(threadId: string, file: string): Promise<void> {
-  if (changeTold(file)) return
+async function tellRulesChanged(threadId: string, stateDir: string, { file, text }: { file: string; text: string }): Promise<void> {
+  const key = toldKey(stateDir, text)   // before the send, and the one stored: an approval landing during it is not part of what was told
+  if (changeTold(file, key)) return
   const sent = await safeSend(threadId, `⚠️ The rules file ${file} changed outside a config proposal, so its rules back nothing until you approve it again. Edit it with \`hydra config propose --file\`.`)
-  if (sent.length) noteChangeTold(file)   // only once the thread has it: safeSend swallows a failed send, and the next citation tries again
+  if (sent.length) noteChangeTold(file, key)   // only once the thread has it: safeSend swallows a failed send, and the next citation tries again
 }
 
 /** The longest a decision may wait before it expires: a case that needs longer asks again. */
@@ -172,7 +173,7 @@ export async function askDecision(callerSessionId: string | undefined, args: { k
   const cited = clean(args.rule ?? '').trim() || undefined   // a quote across lines is refused (ruleHome); the card shows one line
   const rule = cited && oneCleanLine(cited)
   const { refusal, ruleLine, ruleFile, changedFile } = ruleStanding(kind, cited, stateDir)
-  if (changedFile) await tellRulesChanged(caller.threadId, changedFile)
+  if (changedFile) await tellRulesChanged(caller.threadId, stateDir, changedFile)
   if (refusal) throw new Error(`decision: ${refusal}`)
   const valid: readonly string[] = LETTERS.slice(0, options.length)
   const pick = args.pick.trim().toLowerCase()
@@ -385,7 +386,7 @@ export async function decisionClick(click: ButtonClick, stateDir = STATE_DIR, no
       await click.clearButtons(closedCard(d.act, outcomeOf(d.act, close)), { card: true })
         .catch(e => process.stderr.write(`daemon: decision ${d.act.id}: card not updated: ${(e as Error).message}\n`))
       const r = await tellThread(d.act.thread, `The operator overrode act ${d.act.id} ("${d.act.did}") at ${at}: reverse what you did${tokenNote(d.act)}`, stateDir)
-      if (!r.ok) await safeSend(d.act.thread, `⚠️ ${d.act.session} could not be told of the override of act ${d.act.id}: ${r.reason}. It is held for the next session in this thread.`)
+      if (!r.ok) await safeSend(d.act.thread, `⚠️ ${d.act.session} could not be told of the override of act ${d.act.id}: ${notTold(r)}`)
       return
     }
     // Recorded before any await, so a second click reads it as answered.
