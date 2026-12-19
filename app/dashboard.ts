@@ -3,7 +3,7 @@
  */
 
 import { gateway, PLATFORM } from '../infra/config.js'
-import { boardOverview, type BuilderTurn, carriedText, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, needsOf, onYouOf, rollUp, waitMark, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type TurnFact, type OnYouFits, type OverviewContext } from '../shared/home-board.js'
+import { boardOverview, type BuilderTurn, carriedText, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, onYouOf, rollUp, waitMark, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type TurnFact, type OnYouFits, type OverviewContext } from '../shared/home-board.js'
 import { authorityId, registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
 import { transport } from '../sessions/bridge-transport.js'
@@ -199,7 +199,7 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
   const it = itemsOf(r)
   const stated = !!it.stated
   const overview = p ? boardOverview({ ...(it.stated?.lead ? { lead: it.stated.lead } : {}), items: it.items }, stated, !own, r.now, i => (i.derived ? shown : listed).has(`${r.sessionId}\n${i.derived ? i.move : i.key}`), overviewContext(r, kids, shown, others)) : undefined
-  const board = { ...(overview && (overview.stated || overview.groups.length || overview.others) ? { overview } : {}), ...(it.self && (!own || !stated) ? { self: it.self } : {}) }
+  const board = { ...(overview && (overview.stated || overview.groups.length || overview.others) ? { overview } : {}), ...(it.self && (!own || !stated) && !listed.has(selfListedKey(r.sessionId)) ? { self: it.self } : {}) }
   return {
     sessionId: r.sessionId,
     ...(own ? { own: true as const } : {}),

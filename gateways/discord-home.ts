@@ -77,7 +77,7 @@ function groupLines(g: OverviewGroup): string[] {
 /** An overview as lines: the headline, the lead, then each group's title over its items, then what was cut. */
 function overviewLines(o: BoardOverview, hidden: number): string[] {
   return [
-    ...(o.headline ? [`**${esc(o.headline)}**`] : []),
+    ...(o.headline ? [`**${esc(o.headline)}**${o.listedAbove ? ' _· in the blocks above_' : ''}`] : []),
     ...(o.lead ? [oneLine(o.lead)] : []),
     ...o.groups.flatMap(groupLines),
     ...(hidden ? [`_+${hidden} more_`] : []),
@@ -140,7 +140,7 @@ function longIdleRow(sessions: HomeBoard['longIdle']): string {
   return names.join(' · ')
 }
 
-const onYouLine = (n: BoardNeed): string => `- ${n.key ? `${n.url ? `[${esc(n.key)}](<${n.url}>)` : esc(n.key)}${n.name ? ` ${esc(n.name)}` : ''}${n.label ? ` \`${n.label.replaceAll('`', "'")}\`` : ''}${n.holder ? ` · **${esc(n.holder)}**` : ''} · ${moveText(n.text, n.moveUrl)}` : moveText(n.text, n.moveUrl)}${n.wait ? ` · ${n.wait}` : ''}${n.chip ? ` · ${chipText(n.chip)}` : ''}`
+const onYouLine = (n: BoardNeed): string => `- ${n.key ? `${n.url ? `[${esc(n.key)}](<${n.url}>)` : esc(n.key)}${n.name ? ` ${esc(n.name)}` : ''}${n.label ? ` \`${n.label.replaceAll('`', "'")}\`` : ''}${n.holder ? ` · **${esc(n.holder)}**` : ''} · ${moveText(n.text, n.moveUrl)}` : `${n.holder ? `**${esc(n.holder)}** · ` : ''}${moveText(n.text, n.moveUrl)}`}${n.wait ? ` · ${n.wait}` : ''}${n.chip ? ` · ${chipText(n.chip)}` : ''}`
 /** One line per need, a session's run under its name once. */
 const onYouText = (needs: BoardNeed[], more: number, older: number): string =>
   [...runsOf(needs).flatMap(r => [...(r.session ? [`**${link(r.session.url, r.session.name)}**`] : []), ...r.needs.map(onYouLine)]), ...(more ? [`_+${more} more_`] : []), ...(older ? [`_+${older} older_`] : [])].join('\n')
