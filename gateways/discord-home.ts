@@ -264,6 +264,8 @@ export function discordHomePages(board: HomeBoard, maxPages = MAX_PAGES): APIEmb
   for (;;) {
     const last = here()
     if (descOf(last, extras()).length <= EMBED_LIMITS.description && pageSize(page()) - descOf(last).length + descOf(last, extras()).length <= EMBED_LIMITS.total) break
+    // The count, the legend and the footer take an embed of their own when there is one to give, before a row is given up for them.
+    if (last.length && next({ group: -1, text: '' })) continue
     const from = [...page()].reverse().find(e => e.some(p => p.text))
     if (!from) break
     const at = from.findLastIndex(p => p.text)

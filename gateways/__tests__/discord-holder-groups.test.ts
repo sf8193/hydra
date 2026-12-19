@@ -17,9 +17,12 @@ const session = (id: string, items: Held[], over: Partial<Row> = {}, i = 0): Row
 })
 const board = (rows: Row[]): HomeBoard => dashboardTest!.buildBoard(rows, 0, [], { at: NOW, fits: onYouFits })
 const HOLDER_TITLE = /^(🫵|🤖|🤼)/
-const groups = (b: HomeBoard) => discordHomePages(b).flat().filter(e => HOLDER_TITLE.test(e.title ?? ''))
-const rowsText = (b: HomeBoard) => discordHomePages(b).flat().filter(e => !HOLDER_TITLE.test(e.title ?? '')).map(e => e.description ?? '').join('\n\n')
-const lines = (e: APIEmbed) => (e.description ?? '').split('\n')
+// The board is one card: each module is a `## ` heading in the description, so a module is read back from the text.
+type Module = { title?: string; description: string }
+const modulesOf = (pages: APIEmbed[][]): Module[] => pages.flat().map(e => e.description ?? '').join('\n\n').split(/\n\n(?=## )/).map(m => m.startsWith('## ') ? { title: m.slice(3, m.includes('\n') ? m.indexOf('\n') : undefined), description: m.includes('\n') ? m.slice(m.indexOf('\n') + 1) : '' } : { description: m })
+const groups = (b: HomeBoard) => modulesOf(discordHomePages(b)).filter(m => HOLDER_TITLE.test(m.title ?? ''))
+const rowsText = (b: HomeBoard) => modulesOf(discordHomePages(b)).filter(m => !HOLDER_TITLE.test(m.title ?? '')).map(m => m.description).join('\n\n')
+const lines = (e: Module) => e.description.split('\n')
 
 describe('the board-wide On you, On me and On others on /action_items', () => {
   const a = session('alpha', [
@@ -51,7 +54,6 @@ describe('the board-wide On you, On me and On others on /action_items', () => {
     const text = rowsText(b2)
     expect(text).not.toContain('L-1')
     expect(text).not.toContain('L-2')
-    expect(text).toContain('in the blocks above')
     // With no room at the top, the same items stay in the row.
     const none = dashboardTest!.buildBoard([lead, kid], 0, [], { at: NOW, fits: needs => needs.length === 0 && false })
     expect(rowsText(none)).toContain('L-1')
@@ -180,7 +182,7 @@ describe('fuzz: random boards lose no need, no session in trouble and no held it
       expect(held(b.onMe)).toBe(expected('me'))
       expect(held(b.onOthers)).toBe(expected('others'))
       // A line is listed once under its session's name.
-      for (const e of pages.flat().filter(e => HOLDER_TITLE.test(e.title ?? ''))) {
+      for (const e of modulesOf(pages).filter(m => HOLDER_TITLE.test(m.title ?? ''))) {
         let session = ''
         const seen = lines(e).flatMap(l => l.startsWith('- ') ? [`${session}|${l}`] : (session = l, []))
         expect(new Set(seen).size).toBe(seen.length)

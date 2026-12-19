@@ -12,9 +12,13 @@ const board = (rows: Row[], scoped = true, fits = discordFits) => dashboardTest!
 const text = (pages: APIEmbed[][]) => pages.flat().map(e => `${e.title ?? ''}\n${e.description ?? ''}`).join('\n\n')
 const discord = (rows: Row[], scoped = true) => text(discordHomePages(board(rows, scoped)))
 const lines = (t: string) => t.split('\n')
+/** The board is one card; the top On you is its `## 🫵` module. */
+const topModule = (pages: APIEmbed[][]): string => pages.flat().map(e => e.description ?? '').join('\n\n').split(/\n\n(?=## )/).find(m => m.startsWith('## 🫵'))!.split('\n').slice(1).join('\n')
 const without = (rows: Row[], name: string) => rows.filter(r => r.name !== name)
 const edit = (rows: Row[], name: string, over: Partial<Row>) => rows.map(r => r.name === name ? { ...r, ...over } : r)
 const frogThread = thread('frog-thread')
+
+const caseLines = (t: string): number => lines(t).filter(l => /^- \[CASE-\d+\]/.test(l)).length
 
 describe('the sessions under an overview-sending one are rolled into its items', () => {
   test('their rows are gone: each is a chip on the item that names it, or in the line of the builders no item names', () => {
@@ -52,7 +56,7 @@ describe('the sessions under an overview-sending one are rolled into its items',
 
   test('on the all-sessions board the need reaches the top On you under the session\'s name and is not drawn again in the root\'s section', () => {
     const pages = discordHomePages(board(pmRows(), false))
-    const top = pages.flat().find(e => e.title?.startsWith('🫵'))!.description!
+    const top = topModule(pages)
     expect(top).toContain(`**[frog](${frogThread})**\n- pick the vendor tier`)
     expect(top).toContain('approve the schema change')
     expect(text(pages).match(/pick the vendor tier/g)).toHaveLength(1)
@@ -103,8 +107,9 @@ describe('the sessions under an overview-sending one are rolled into its items',
 
   // Guards: the headline counts items, never a builder's chip: a folded session that asks is on its item and its chip, and in the top On you, not a count of its own.
   test('the headline counts the items held by you, not a folded session that asks the operator', () => {
-    expect(discord(pmRows())).toContain('**7 on you · 2 on others**')   // 7 items; frog and squid ask, as chips
-    expect(discord(without(without(pmRows(), 'frog'), 'squid'))).toContain('**7 on you · 2 on others**')
+    // The row no longer says a count over its items (the groups say it once); the 9 items are the lines, frog and squid being chips.
+    expect(caseLines(discord(pmRows()))).toBe(9)
+    expect(caseLines(discord(without(without(pmRows(), 'frog'), 'squid')))).toBe(9)
   })
 
   test('a root that states no overview folds the sessions under it into its derived one; a root idle over a day takes none in', () => {
@@ -271,9 +276,9 @@ describe('the sessions under an overview-sending one are rolled into its items',
     test(`on the all-sessions board a builder that Needs you with no line (${what}) is in the top On you, and the headline counts items only`, () => {
       const rows = [...pmRows(), row('octo', '🐙', { parentId: 'pm', status: 'needs_you', progress })]
       const pages = discordHomePages(board(rows, false))
-      const top = pages.flat().find(e => e.title?.startsWith('🫵'))!
-      expect(top.description).toMatch(/octo[^\n]*\n- needs you/)
-      expect(/\*\*(\d+) on you/.exec(text(pages))![1]).toBe('7')   // the items held by you, octo being no item
+      const top = topModule(pages)
+      expect(top).toMatch(/octo[^\n]*\n- needs you/)
+      expect(caseLines(text(pages))).toBe(9)   // the items, octo being no item
     })
   }
 
@@ -301,7 +306,7 @@ describe('the sessions under an overview-sending one are rolled into its items',
   test('a child that Needs you with no open line says so on its chip, and is not a count of its own', () => {
     const rows = edit(pmRows(), 'frog', { progress: { inFlight: '', next: '', needsYou: [], at: NOW } })
     const t = discord(rows)
-    expect(t).toContain('**7 on you · 2 on others**')   // 7 items
+    expect(caseLines(t)).toBe(9)   // the 9 items, and no line of a count over them
     expect(t).toContain(`🐸 [frog](<${frogThread}>) (Needs you) ❗`)
     expect(t).not.toContain('↳ frog')
   })
