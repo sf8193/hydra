@@ -1,6 +1,6 @@
 // A decision is answered once, only by the operator's click or typed reply, and the log alone says whether it is closed (it survives a restart).
 import { afterEach, expect, mock, spyOn, test } from 'bun:test'
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { answerDecision, askDecision, decideDecisionClick, decisionClick, decisionMessage, expireDue, startDecisionExpiry, voidDecision } from '../../app/decisions.js'
@@ -423,4 +423,17 @@ test('an ask card: the question in bold, its context as bullets (a single line s
     .toBe('🧭 **Start where?**\n- Alert cleared 05:40Z\n- Errors at baseline for 10 min\n- No customer impact')
   expect(decisionMessage({ ...asked, context: 'Errors at baseline' }, PLAIN)).toBe('🧭 **Start where?**\nErrors at baseline')
   expect(decisionMessage(asked, PLAIN)).toBe('🧭 **Start where?**')
+})
+
+// The why row's id is matched once, in decideWhyClick, and before the log is read: every other feature's tap passes through it, and none of
+// them may pay for, or fail on, a parse of the whole decision log.
+test('a tap on another feature\'s button is not answered, refused or recorded by the decision click path, and does not read the log', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  mkdirSync(join(dir, DECISIONS_LOG))   // a log that cannot be read: a read of it is an error on stderr
+  const said: string[] = [], err: string[] = []
+  const write = spyOn(process.stderr, 'write').mockImplementation(((t: string) => { err.push(String(t)); return true }) as any)
+  const click = { userId: '100', customId: 'cfgprop:approve:0123456789', messageContent: 'card', edited: async () => false, respond: async (t: string) => { said.push(t) }, clearButtons: async () => { said.push('cleared') } } as unknown as ButtonClick
+  try { await decisionClick(click, dir, NOW) } finally { write.mockRestore() }
+  expect(said).toEqual([])
+  expect(err).toEqual([])
 })

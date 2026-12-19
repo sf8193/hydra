@@ -19,7 +19,7 @@ import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
 import { deliverAllHeld, notTold, tellThread } from './decision-notices.js'
 import { toThread } from './targets.js'
 import { on } from '../infra/event-bus.js'
-import { KINDS, LETTERS, NONE, appendLog as append, answerOf, closedLine, decisionOf, expiredBy, isAnswer, openDecisions, readLog, offersWhy, whyOf, whyCloseOf, whyOffer, whyRow, WHYS, WHY_LABELS, type Acted, type Answer, type Asked, type Closed, type Decision, type Entry, type Kind, type Letter, type Override, type TapAnswer, type WhyKind } from '../infra/decision-log.js'
+import { KINDS, LETTERS, NONE, appendLog as append, answerOf, closedLine, decisionOf, expiredBy, isAnswer, openDecisions, readLog, isLesson, offersWhy, whyOf, whyCloseOf, whyOffer, whyRow, WHYS, WHY_LABELS, type Acted, type Answer, type Asked, type Closed, type Decision, type Entry, type Kind, type Letter, type Lesson, type Override, type TapAnswer, type WhyKind } from '../infra/decision-log.js'
 import { OUTCOME_ROOM, parseDuration } from '../shared/constants.js'
 import { clean } from '../shared/untrusted-text.js'
 import type { ParsedToolCall, ToolArgsMap } from '../shared/tool-args.js'
@@ -150,9 +150,9 @@ function closedWithRow(d: Decision, c: Answer | Override): { text: string; butto
 }
 /** The buttons of a why row: one per why it offers. */
 const whyButtons = (id: string, row: readonly WhyKind[]): ButtonDef[] => row.map(w => ({ id: `decision:${id}:why:${w}`, label: WHY_LABELS[w], style: 'secondary' }))
-/** What the session is told of the operator's why, so it learns the right lesson. `once` tells it nothing: there is no lesson, and a
- *  notice would wake it for none. */
-const WHY_TOLD: Record<Exclude<WhyKind, 'once'>, string> = {
+/** What the session is told of the operator's why, so it learns the right lesson: one line per Lesson. A why with no lesson tells it
+ *  nothing, since a notice would wake it for none. */
+const WHY_TOLD: Record<Lesson, string> = {
   never: 'never do this kind without asking: next time ask first, with nothing done or prepared; a review of misses drafts the ask-only rule line',
   other: 'another reason: if the operator says it in the thread, take the lesson from their words, not your guess',
 }
@@ -583,9 +583,10 @@ export type WhyClick = { kind: 'not-ours' } | { kind: 'refuse'; text: string } |
 
 /** What a tap on a why row means, from the log alone: only the operator says why, once, and only of a guess that missed. No edit check:
  *  the row is on a card hydra itself redrew. */
-export function decideWhyClick(customId: string, userId: string, operators: string[], log: Entry[]): WhyClick {
+export function decideWhyClick(customId: string, userId: string, operators: string[], readEntries: () => Entry[]): WhyClick {
   const m = WHY_RE.exec(customId)
-  if (!m) return { kind: 'not-ours' }
+  if (!m) return { kind: 'not-ours' }   // before the log is read: every other feature's tap comes through here
+  const log = readEntries()
   if (!operators.includes(userId)) return { kind: 'refuse', text: "Only hydra.toml's operator says why." }
   const d = decisionOf(log, m[1])
   if (!d) return { kind: 'refuse', text: 'hydra has no record of this decision.' }
@@ -596,25 +597,26 @@ export function decideWhyClick(customId: string, userId: string, operators: stri
   return { kind: 'why', decision: d, closed, why: m[2] as WhyKind }
 }
 
-/** Records the operator's why, closes the row with their answer on it, and tells the session what lesson, if any, to take. */
-async function whyClick(click: ButtonClick, stateDir: string, now: number): Promise<void> {
-  const log = readLog(stateDir)
-  const w = decideWhyClick(click.customId, click.userId, operatorIds(), log)
-  if (w.kind === 'not-ours') return
-  if (w.kind === 'refuse') return await click.respond(w.text)
+/** Records the operator's why, closes the row with their answer on it, and tells the session what lesson, if any, to take. False when the
+ *  tap is not a why's (decideWhyClick owns that test), so the click goes on to the decision's own buttons. */
+async function whyClick(click: ButtonClick, stateDir: string, now: number): Promise<boolean> {
+  const w = decideWhyClick(click.customId, click.userId, operatorIds(), () => readLog(stateDir))
+  if (w.kind === 'not-ours') return false
+  if (w.kind === 'refuse') { await click.respond(w.text); return true }
   const at = new Date(now).toISOString()
   // Recorded before any await, so a second tap reads it as said.
   append(stateDir, { event: 'why', id: w.decision.id, why: w.why, by: click.userId, at })
   await click.clearButtons(closedCard(w.decision, cardOutcome(w.decision, readLog(stateDir)).outcome), { card: true })
     .catch(e => process.stderr.write(`daemon: decision ${w.decision.id}: card not updated: ${(e as Error).message}\n`))
-  if (w.why === 'once') return
+  if (!isLesson(w.why)) return true
   const r = await tellThread(w.decision.thread, `The operator said why your guess on decision ${w.decision.id} missed: ${WHY_TOLD[w.why]}`, stateDir)
-  if (!r.ok) await safeSend(w.decision.thread, `⚠️ ${w.decision.session} could not be told why decision ${w.decision.id} missed: ${r.reason}. It is held and delivered when a session in this thread can take it.`)
+  if (!r.ok) await safeSend(w.decision.thread, `⚠️ ${w.decision.session} could not be told why decision ${w.decision.id} missed: ${notTold(r)}`)
+  return true
 }
 
 export async function decisionClick(click: ButtonClick, stateDir = STATE_DIR, now = Date.now()): Promise<void> {
   try {
-    if (WHY_RE.test(click.customId)) return await whyClick(click, stateDir, now)
+    if (await whyClick(click, stateDir, now)) return
     if (!CLICK_RE.test(click.customId)) return
     // A card left from when decisions were on: its tap records nothing, and is told so.
     if (!decisionsEnabled()) return await click.respond(TURNED_OFF)
