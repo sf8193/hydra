@@ -400,12 +400,12 @@ describe('hydra --state-dir with a platform, as the CLI runs it', () => {
     return { code: p.exitCode, out: p.stdout.toString() + p.stderr.toString() }
   }
 
-  test('up, down, restart, watchdog, install and uninstall refuse: they act on the platform\'s tmux sessions and launchd job, not the dir', () => {
-    // A platform name no live tmux session or launchd job carries, so were the guard ever lost these would find nothing real to act on.
+  test('up, down, restart, watchdog, install and uninstall refuse: they act on the platform\'s tmux sessions and watchdog, not the dir', () => {
+    // Use a platform name no live tmux session or watchdog carries.
     for (const command of ['up', 'down', 'restart', 'watchdog', 'install', 'uninstall']) {
       const r = run(command, TEST_PLATFORM)
       expect(r.code).toBe(1)
-      expect(r.out).toContain(`error: ${command} acts on the ${TEST_PLATFORM} daemon's tmux sessions and launchd job`)
+      expect(r.out).toContain(`error: ${command} acts on the ${TEST_PLATFORM} daemon's tmux sessions and watchdog`)
       expect(r.out).toContain('--state-dir cannot apply')
     }
   })

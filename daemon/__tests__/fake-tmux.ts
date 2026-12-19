@@ -13,6 +13,11 @@ import { join } from 'path'
 import { projectDirName } from '../../infra/usage.js'
 import { _setTmuxForTesting } from '../../infra/tmux.js'
 
+// The shell command snapshots are shared across hosts. The PATH passed to
+// new-session on Linux is checked separately in shared/__tests__/spawn-env.
+export const maskTmuxPath = (call: string) =>
+  call.replace(` -e PATH=${process.env.PATH} -d `, ' -d ')
+
 const TMUX = `#!/bin/sh
 D=$(dirname "$0")
 echo "$*" >> "$D/calls"

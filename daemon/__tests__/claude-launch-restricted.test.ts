@@ -17,7 +17,7 @@ import { sandboxInputs } from '../../engines/claude-engine.js'
 import { configInput, macLike, rootsOf, withoutSandbox } from './sandbox-host.js'
 import { _resetSourcedEnvNamesForTesting } from '../../shared/env-parse.js'
 import { sourceEnvFiles } from '../../infra/env-files.js'
-import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
+import { maskTmuxPath, withFakeTmux, type FakeTmux } from './fake-tmux.js'
 import { claudeBuiltins } from '../../engines/write-confinement.js'
 import { CLAUDE_OWN_SERVERS_OFF } from '../../infra/plugin-manifest.js'
 
@@ -59,7 +59,7 @@ async function launch(extra: Record<string, unknown> = {}): Promise<string> {
   await new ClaudeEngine({} as any).launch({ ...base, ...extra } as any)
   const call = fake.calls().findLast(c => c.startsWith('new-session'))
   if (!call) throw new Error('no new-session call')
-  return mask(call)
+  return mask(maskTmuxPath(call))
 }
 
 describe('argv', () => {

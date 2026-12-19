@@ -113,13 +113,14 @@ export function resolveConfig(platform?: string, stateDirOpt?: string): HydraCon
     join(homedir(), '.asdf', 'shims'),
     join(homedir(), '.local', 'bin'),
     join(homedir(), '.bun', 'bin'),
-    '/opt/homebrew/bin',
+    ...(process.platform === 'linux' ? [] : ['/opt/homebrew/bin']),
     '/usr/local/bin',
   ]
   const currentPath = process.env.PATH ?? ''
-  const missing = extraPaths.filter(p => !currentPath.includes(p))
+  const entries = process.platform === 'linux' ? currentPath.split(':') : currentPath
+  const missing = extraPaths.filter(p => !entries.includes(p))
   if (missing.length > 0) {
-    process.env.PATH = [...missing, currentPath].join(':')
+    process.env.PATH = (process.platform === 'linux' ? [currentPath, ...missing] : [...missing, currentPath]).join(':')
   }
 
   const hydraDir = join(import.meta.dir, '..')
@@ -669,9 +670,8 @@ export function buildDaemonEnvs(cfg: HydraConfig, bun: { path: string; fallback?
     appendLog(cfg.daemonLog, bun.fallback)
     console.error(`warning: ${bun.fallback}`)
   }
-  const path = bun.path.includes('/') ? `${dirname(bun.path)}:${process.env.PATH}` : process.env.PATH
   const envs = [
-    `PATH=${shq(path ?? '')}`,
+    `PATH=${shq(pathWithBun(bun.path))}`,
     `HYDRA_STATE_DIR=${shq(cfg.stateDir)}`,
     `SPAWN_CWD=${shq(cfg.spawnCwdBlank ? '' : cfg.spawnCwd)}`,
     `CHAT_PLATFORM=${shq(cfg.platform)}`,
@@ -691,6 +691,14 @@ export function buildDaemonEnvs(cfg: HydraConfig, bun: { path: string; fallback?
 // ---------------------------------------------------------------------------
 // The pinned bun
 // ---------------------------------------------------------------------------
+
+export function pathWithBun(bun: string): string {
+  const path = process.env.PATH ?? ''
+  if (!bun.includes('/')) return path
+  const dir = dirname(bun)
+  if (process.platform !== 'linux') return `${dir}:${path}`
+  return [dir, ...path.split(':').filter(d => d !== dir)].join(':')
+}
 
 /** The bun version .tool-versions pins: the one file asdf, CI (setup-bun) and scripts/test.sh all read. */
 export function pinnedBunVersion(hydraDir: string): string | null {

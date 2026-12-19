@@ -93,7 +93,7 @@ function capture() {
 
 test('tmuxNewSession sweeps every var in one call, before it creates the session', () => {
   const { calls, exec } = capture()
-  tmuxNewSession(['-d', '-s', 'probe'], {}, exec)
+  tmuxNewSession(['-d', '-s', 'probe'], {}, exec, 'darwin')
   expect(calls).toHaveLength(2)
   expect(calls[0].argv).toEqual([
     'set-environment', '-gr', 'SLOPBOT_SLACK_APP_TOKEN',
@@ -107,6 +107,14 @@ test('tmuxNewSession sweeps every var in one call, before it creates the session
     ';', 'set-environment', '-gr', 'HYDRA_FALLBACK_OAUTH_TOKEN',
   ])
   expect(calls[1].argv).toEqual(['new-session', '-d', '-s', 'probe'])
+})
+
+test('Linux passes the caller’s PATH to just the new session, leaving the server PATH alone', () => {
+  const { calls, exec } = capture()
+  tmuxNewSession(['-d', '-s', 'probe'], { env: { PATH: '/my tools:/bin' } }, exec, 'linux')
+  expect(calls).toHaveLength(2)
+  expect(calls[0].argv).not.toContain('PATH')
+  expect(calls[1].argv).toEqual(['new-session', '-e', 'PATH=/my tools:/bin', '-d', '-s', 'probe'])
 })
 
 test('the sweep is bounded well under the spawn budget it shares', () => {

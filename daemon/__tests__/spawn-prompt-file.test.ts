@@ -51,6 +51,7 @@ case "$1" in
   new-session)
     if [ -n "$SPF_TMUX_FAIL" ]; then echo "$SPF_TMUX_FAIL" >&2; exit 1; fi
     if [ -n "$SPF_TMUX_RM" ]; then rm -f "$SPF_TMUX_RM"; fi
+    if [ "$2" = -e ]; then shift 2; fi
     sh -c "$5"
     ;;
   has-session) exit 0 ;;
