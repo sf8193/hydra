@@ -107,7 +107,7 @@ export type PutAnswer = {
  * A read of files on the host's disk. `confined`: the `files` a write-confined session named to attach, checked as `snapshotConfinedFiles` checks them (the decision on the path, the
  * open without following a link, one name only, the size limit) on the host; the answer is the bytes of each, in order. One refusal refuses all.
  */
-export type PullRequest = { kind: 'confined'; policy: NonNullable<LaunchPolicy['canOnlyWriteTo']>; files: readonly unknown[] }
+export type PullRequest = { kind: 'confined'; policy: NonNullable<LaunchPolicy['canOnlyWriteTo']>; files: readonly unknown[]; maxFiles: number }
 
 /** `confined`: each file's bytes and the name to send it as, or the refusal's text. */
 export type PullAnswer = { confined: { ok: true; files: { name: string; data: Uint8Array }[] } | Refused }

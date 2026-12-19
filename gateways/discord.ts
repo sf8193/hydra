@@ -487,6 +487,7 @@ export class DiscordGateway implements ChatGateway {
     if (msg.attachments.size === 0) return []
 
     const atts = [...msg.attachments.values()]
+    // All of a message's files are held in memory together (at most maxAttachments x the size limit) because the batch is saved all-or-none.
     const downloaded: { name: string; data: Buffer }[] = []
     for (const att of atts) {
       if (att.size > MAX_ATTACHMENT_BYTES) {

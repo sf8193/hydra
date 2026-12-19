@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { basename, join } from 'path'
 import { INBOX_DIR } from '../infra/config.js'
 
 /**
@@ -11,6 +11,6 @@ export function stagePulled(files: readonly { name: string; data: Uint8Array }[]
   const dir = mkdtempSync(join(INBOX_DIR, 'confined-send-'))
   const cleanup = () => rmSync(dir, { recursive: true, force: true })
   try {
-    return { files: files.map(f => { const path = join(dir, f.name); writeFileSync(path, f.data, { mode: 0o600, flag: 'wx' }); return path }), cleanup }
+    return { files: files.map((f, i) => { const path = join(dir, `${i}-${basename(f.name)}`); writeFileSync(path, f.data, { mode: 0o600, flag: 'wx' }); return path }), cleanup }
   } catch (err) { cleanup(); throw err }
 }

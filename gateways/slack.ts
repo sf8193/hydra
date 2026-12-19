@@ -650,6 +650,7 @@ export class SlackGateway implements ChatGateway {
     if (!msg.files?.length) return []
 
     const sent = msg.files.filter(f => f.url_private_download || f.url_private)
+    // All of a message's files are held in memory together (at most maxAttachments x the size limit) because the batch is saved all-or-none.
     const downloaded: { name: string; data: Buffer }[] = []
     for (const file of sent) {
       const url = file.url_private_download ?? file.url_private!

@@ -41,3 +41,12 @@ describe('put text_file', () => {
     try { expect(await host.put({ kind: 'text_file', text: long, from: 'cedar', to: 'atlas' })).toMatchObject({ ok: false }) } finally { rmSync(messages) }
   })
 })
+
+describe('pull confined', () => {
+  // Regression: the host reads every named file into memory at once, so a count past the gateway's cap is refused before anything is read.
+  test('more files than maxFiles is refused before any file is read', async () => {
+    const workdir = join(root, 'pullwork'); mkdirSync(workdir)
+    const files = [join(workdir, 'a'), join(workdir, 'b')]
+    expect(await host.pull({ kind: 'confined', policy: { workdir, denyCommands: [], cannotRead: [], servers: [] }, files, maxFiles: 1 })).toEqual({ ok: false, reason: 'at most 1 files can be attached to one message' })
+  })
+})

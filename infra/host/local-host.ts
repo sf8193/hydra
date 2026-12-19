@@ -158,6 +158,7 @@ const putAnswers: { [K in PutRequest['kind']]: (req: Extract<PutRequest, { kind:
 
 const pullAnswers: { [K in PullRequest['kind']]: (req: Extract<PullRequest, { kind: K }>) => Promise<PullAnswer[K]> } = {
   confined: async req => {
+    if (req.files.length > req.maxFiles) return { ok: false, reason: `at most ${req.maxFiles} files can be attached to one message` }
     const snap = snapshotConfinedFiles(req.policy, req.files)
     if ('refusal' in snap) return { ok: false, reason: snap.refusal }
     try { return { ok: true, files: snap.files.map(path => ({ name: basename(path), data: readFileSync(path) })) } } finally { snap.cleanup() }

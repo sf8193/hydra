@@ -132,7 +132,7 @@ export async function quietSend(
 ): Promise<{ delivered: string; lines?: Lines }> {
   let delivered = o.text
   let path: string | undefined
-  const spilled = await io.spill(o.text, o.from.name, o.to.name)
+  const spilled = await io.spill(o.text, o.from.name, o.to.name).catch(err => ({ ok: false as const, reason: err instanceof Error ? err.message : String(err) }))
   if (spilled.ok) {
     delivered = spilled.text
     path = spilled.path

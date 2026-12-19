@@ -296,7 +296,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
       const w = record?.policy?.canOnlyWriteTo
       if (!record || !w) throw new Error(`${name}: this session is write-confined but has no record to say which files it may read, so nothing is attached`)
       if (!Array.isArray(args.files)) throw new Error(`${name}: ${fileRefusal(String(args.files))}`)
-      const pulled = await hosts.of(record).pull({ kind: 'confined', policy: w, files: args.files })
+      const pulled = await hosts.of(record).pull({ kind: 'confined', policy: w, files: args.files, maxFiles: gateway.maxAttachments })
       if (!pulled.ok) throw new Error(`${name}: ${pulled.reason}`)
       const checked = stagePulled(pulled.files)
       cleanups.push(checked.cleanup)
