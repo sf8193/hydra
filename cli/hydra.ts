@@ -148,7 +148,7 @@ Config:
                                        keeping each file it changes or retires as *.migrated; --dry-run prints it and writes
                                        nothing. Stop the daemon first; an interrupted run is finished by running it again
 
-  hydra progress <platform>            A session sets its own /home progress from a script: one progress object as JSON on stdin
+  hydra progress <platform>            A session sets its own progress on the Home board from a script: one progress object as JSON on stdin
                                        ({"in_flight","next","needs_you","holder"[,"next_url","overview"]}, as the set_progress tool takes it), applied for the session
                                        whose HYDRA_SESSION_ID and HYDRA_SESSION_TOKEN the shell holds (a script it runs inherits them). Posts
                                        nothing and answers no one. Exit 0 set · 1 refused (reason on stderr, old progress kept; also an overview refused whole: the rest stored, the last overview kept; a restricted or

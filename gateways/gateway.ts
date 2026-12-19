@@ -308,7 +308,7 @@ export interface ChatGateway {
   /** Optional, Discord only (Slack's Home tab does not use the board): whether this platform's Home has room for the board-wide On you with some lines listed and the rest counted. The board is built with it, so a row never says "listed above" of a line the platform did not draw. */
   homeOnYouFits?: OnYouFits
   /**
-   * Optional: the Home board on demand, where the platform has a command for it (Discord's `/home`). The gateway offers the command
+   * Optional: the Home board on demand, where the platform has a command for it (Discord's `/action_items`). The gateway offers the command
    * where `operators()` can reach it and hands every use of it to `handler`, whoever typed it; the handler decides.
    */
   onHomeRequest?(operators: () => string[], handler: (req: HomeRequest) => Promise<void>): void

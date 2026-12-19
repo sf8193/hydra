@@ -1,5 +1,5 @@
 /**
- * Dashboard — the Home board: auto-updating in Slack's App Home tab, and on demand where a gateway offers it (Discord's `/home`).
+ * Dashboard — the Home board: auto-updating in Slack's App Home tab, and on demand where a gateway offers it (Discord's `/action_items`).
  */
 
 import { gateway, PLATFORM } from '../infra/config.js'

@@ -1,4 +1,4 @@
-%% The Home board on demand: the operator types /home and sees the board, alone. The gateway offers the command and
+%% The Home board on demand: the operator types /action_items and sees the board, alone. The gateway offers the command and
 %% shows the answer; app/home-command.ts decides who gets it; app/dashboard.ts builds the board (shared/home-board.ts) and the
 %% gateway draws it. Only gateways/discord.ts implements onHomeRequest; Slack keeps its own Home tab live instead (publishHomeTab,
 %% built by app/home-classic.ts and drawn by gateways/slack-home-classic.ts).
@@ -12,7 +12,7 @@ sequenceDiagram
     participant scope as app/home-scope.ts
 
     Note over gw,home: at boot, and when the bot joins a guild: registerHomeIn<br/>where an operator is (created only when missing or changed)
-    op->>gw: /home [scope: all]
+    op->>gw: /action_items [scope: all]
     gw->>home: answerHomeCommand
     home->>op: deferReply, ephemeral (inside Discord's 3 s)
     home->>cmd: answerHomeRequest {userId, channelId, all, rows: 40}

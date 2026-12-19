@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import type { APIEmbed } from 'discord.js'
 import { discordHomePages, EMBED_LIMITS, HOME_COMMAND, MAX_PAGES, onYouFits, registerHomeCommand } from '../discord-home.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
+import { DiscordGateway } from '../discord.js'
+import { UNIVERSAL_TOOLS } from '../../shared/tool-definitions.js'
 import type { HomeBoard } from '../../shared/home-board.js'
 
 type Row = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[0][number]
@@ -180,26 +182,40 @@ describe('discordHomePages: the board inside Discord\'s message limits', () => {
 })
 
 test('the command offers scope: all', () => {
-  expect(HOME_COMMAND.name).toBe('home')
+  expect(HOME_COMMAND.name).toBe('action_items')
   expect(JSON.stringify(HOME_COMMAND.options)).toContain('"value":"all"')
 })
 
-describe('registerHomeCommand: /home in the guilds an operator is in, created only when missing or changed', () => {
-  type Cmd = { name: string; description: string; options: unknown[]; edit: (d: unknown) => Promise<void>; integrationTypes?: number[]; contexts?: number[] }
+// Guards: the gateway answering the old /home, or not the new one; and sessions being told the old command (the set_progress text they read).
+test('the gateway answers /action_items and not /home; the tools tell sessions /action_items', () => {
+  const gw = new DiscordGateway({ heartbeatPath: null })
+  // Test hook: `home` is private, set when the gateway offers the command.
+  ;(gw as any).home = { handler: async () => {}, operators: () => [] }
+  const answered: string[] = []
+  const interaction = (commandName: string) => ({ isButton: () => false, isChatInputCommand: () => true, commandName, deferReply: async () => { answered.push(commandName); throw new Error('stop') } })
+  for (const name of ['home', 'action_items']) (gw as any).handleInteraction(interaction(name))
+  expect(answered).toEqual(['action_items'])
+  const text = JSON.stringify(UNIVERSAL_TOOLS)
+  expect(text).toContain('/action_items')
+  expect(text).not.toMatch(/(?<![\w/])\/home\b(?!\/)/)
+})
+
+describe('registerHomeCommand: /action_items in the guilds an operator is in, created only when missing or changed', () => {
+  type Cmd = { name: string; description: string; options: unknown[]; edit: (d: unknown) => Promise<void>; delete: () => Promise<void>; integrationTypes?: number[]; contexts?: number[] }
   const calls: string[] = []
   // What Discord returns: options in discord.js's own shape, and the fields Discord fills in itself.
   const ours = (over: Partial<Cmd> = {}): Cmd => ({
-    name: 'home', description: HOME_COMMAND.description,
+    name: 'action_items', description: HOME_COMMAND.description,
     options: [{ type: 3, name: 'scope', description: (HOME_COMMAND.options![0] as { description: string }).description, required: false, choices: [{ name: 'all', value: 'all' }] }],
     integrationTypes: [0], contexts: [0, 1, 2],
-    edit: async () => { calls.push('edit') }, ...over,
+    edit: async () => { calls.push('edit') }, delete: async () => { calls.push(`delete ${over.name ?? 'action_items'}`) }, ...over,
   })
-  const guild = (name: string, opts: { member?: boolean; commands?: Cmd[]; fails?: boolean }) => ({
+  const guild = (name: string, opts: { member?: boolean; commands?: Cmd[]; fails?: boolean; createFails?: boolean }) => ({
     id: name, name,
     members: { fetch: async (id: string) => { if (opts.member === false || id !== 'op') throw new Error('Unknown Member'); return { id } } },
     commands: {
       fetch: async () => { if (opts.fails) throw new Error('Missing Access'); return opts.commands ?? [] },
-      create: async () => { calls.push(`create ${name}`) },
+      create: async () => { if (opts.createFails) throw new Error('Daily limit'); calls.push(`create ${name}`) },
     },
   })
   const client = (...guilds: ReturnType<typeof guild>[]) => ({ guilds: { cache: new Map(guilds.map(g => [g.id, g])) } }) as never
@@ -208,6 +224,30 @@ describe('registerHomeCommand: /home in the guilds an operator is in, created on
     calls.length = 0
     expect(await registerHomeCommand(client(guild('a', {}), guild('b', { commands: [ours()] }), guild('c', { commands: [ours({ description: 'old' })] })), ['op'])).toEqual(['a', 'b', 'c'])
     expect(calls).toEqual(['create a', 'edit'])
+  })
+
+  // Guards: the command's old name, /home, staying registered beside /action_items after the rename.
+  test('the retired /home is removed where it is registered, and not touched where it is not', async () => {
+    calls.length = 0
+    await registerHomeCommand(client(guild('a', { commands: [ours({ name: 'home' }), ours()] }), guild('b', { commands: [ours()] })), ['op'])
+    expect(calls).toEqual(['delete home'])
+    calls.length = 0
+    await registerHomeCommand(client(guild('c', { commands: [ours({ name: 'home' })] })), ['op'])
+    expect(calls).toEqual(['create c', 'delete home'])
+  })
+
+  // Guards: the retired command removed when it must stay: another command of ours, a failed create or edit (the operator keeps /home), a guild we do not offer the new one in.
+  test('the retired /home is kept unless the new command is there, and only /home is removed', async () => {
+    const failEdit = async () => { throw new Error('Missing Access') }
+    const home = () => ours({ name: 'home' })
+    calls.length = 0
+    await registerHomeCommand(client(
+      guild('a', { commands: [ours(), ours({ name: 'other' })] }),
+      guild('b', { commands: [home()], createFails: true }),
+      guild('c', { commands: [ours({ description: 'old', edit: failEdit }), home()] }),
+      guild('d', { commands: [home()], member: false }),
+    ), ['op'])
+    expect(calls).toEqual([])
   })
 
   test("a guild Discord refuses is logged and the next still registers; a guild without an operator is skipped; no operator, no guild", async () => {

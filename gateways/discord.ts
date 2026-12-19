@@ -212,9 +212,9 @@ export class DiscordGateway implements ChatGateway {
     })
 
     this.client.on('interactionCreate', interaction => this.handleInteraction(interaction))
-    // A guild the bot joins after boot gets /home then. (An operator joining later is not heard: that event needs the privileged members intent.)
+    // A guild the bot joins after boot gets /action_items then. (An operator joining later is not heard: that event needs the privileged members intent.)
     this.client.on(Events.GuildCreate, guild => {
-      if (this.home) registerHomeIn(guild, this.home.operators()).catch(e => process.stderr.write(`discord gateway: /home registration failed in guild ${guild.id}: ${e}\n`))
+      if (this.home) registerHomeIn(guild, this.home.operators()).catch(e => process.stderr.write(`discord gateway: /action_items registration failed in guild ${guild.id}: ${e}\n`))
     })
 
     this.client.on('messageReactionAdd', async (reaction, user) => {
@@ -281,7 +281,7 @@ export class DiscordGateway implements ChatGateway {
 
     this.health.markAlive()
     this.startHeartbeatTicker()
-    if (this.home) void registerHomeCommand(this.client, this.home.operators()).then(g => process.stderr.write(`discord gateway: /home offered in ${g.join(', ') || 'no guild'}\n`))
+    if (this.home) void registerHomeCommand(this.client, this.home.operators()).then(g => process.stderr.write(`discord gateway: /action_items offered in ${g.join(', ') || 'no guild'}\n`))
   }
 
   homeOnYouFits = onYouFits
@@ -777,11 +777,11 @@ export class DiscordGateway implements ChatGateway {
     }
   }
 
-  /** A button click: hands it to the registered handler, whose respond and clearButtons edit or answer the message it was on. `/home` goes to discord-home.ts. */
+  /** A button click: hands it to the registered handler, whose respond and clearButtons edit or answer the message it was on. `/action_items` goes to discord-home.ts. */
   private handleInteraction(interaction: import('discord.js').Interaction): void {
     if (!interaction.isButton()) {
       if (interaction.isChatInputCommand() && interaction.commandName === HOME_COMMAND.name && this.home) {
-        answerHomeCommand(interaction, this.home.handler).catch(e => process.stderr.write(`discord gateway: /home failed: ${e}\n`))
+        answerHomeCommand(interaction, this.home.handler).catch(e => process.stderr.write(`discord gateway: /action_items failed: ${e}\n`))
       }
       return
     }
