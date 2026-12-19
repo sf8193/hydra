@@ -20,7 +20,7 @@ export function attachmentStore(sessionId: string | undefined): InboxStore {
     if (!w) throw new Error('this session is write-confined but has no record to say where its files go, so nothing is saved')
     target = { mode: 'confined', workdir: w.workdir, limits: INBOX_LIMITS }
   }
-  // A message with no session has only the daemon's machine until step 8.
+  // A message with no session has only the daemon's machine until the SSH-host slice.
   const host = record ? hosts.of(record) : hosts.local
   return async files => {
     const saved = await host.put({ kind: 'inbox_batch', target, files })

@@ -177,7 +177,7 @@ function alertChannel(to: string): string | undefined {
 let watcher: ConversationTable | undefined
 let sweepTimer: ReturnType<typeof setInterval> | undefined
 
-/** A downloaded file's path for a recipient: a copy in its own inbox when it is write-confined (it cannot read the state folder the download is in), else undefined (the download's path stands). Rejects with the host's reason when the inbox refuses it. A specialist has no record to name a host and its workdir is on the daemon's machine: `hosts.local` until step 8 gives it a record. */
+/** A downloaded file's path for a recipient: a copy in its own inbox when it is write-confined (it cannot read the state folder the download is in), else undefined (the download's path stands). Rejects with the host's reason when the inbox refuses it. A specialist has no record to name a host and its workdir is on the daemon's machine: `hosts.local` until the SSH-host slice gives it a record. */
 export async function placeFileFor(specialist: { canOnlyWriteTo?: unknown; workdir: string } | undefined, src: string, name: string): Promise<string | undefined> {
   if (!specialist?.canOnlyWriteTo) return undefined
   const saved = await hosts.local.put({ kind: 'inbox_batch', target: { mode: 'confined', workdir: specialist.workdir, limits: INBOX_LIMITS }, files: [{ name, data: readPlainFile(src, INBOX_LIMITS.maxFileBytes) }] })

@@ -87,7 +87,7 @@ export type Refused = { ok: false; reason: string }
 export type InboxTarget = { mode: 'shared' } | { mode: 'confined'; workdir: string; limits: InboxLimits }
 
 /**
- * A write on the host's disk. One kind per thing written; `PutAnswer` types each answer. Bytes are `Uint8Array` here: how they cross a wire is the transport's concern (step 8).
+ * A write on the host's disk. One kind per thing written; `PutAnswer` types each answer. Bytes are `Uint8Array` here: how they cross a wire is the transport's concern (the SSH-host slice).
  * `inbox_batch`: a message's files, saved all or none (a refused file leaves no file of the batch behind). `text_file`: a long message saved for the recipient to read; the host owns where.
  */
 export type PutRequest =
