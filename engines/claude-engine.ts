@@ -658,7 +658,6 @@ export class ClaudeEngine implements EngineAdapter {
 
   async sendKeys(info: ClaudeSubject, keys: string, opts?: { raw?: boolean; trailingKey?: string }): Promise<{ queued: boolean }> {
     const host = hosts.of(info), pane = { tmuxName: info.tmuxName }
-    // Two awaits: a `!` interrupt is not queued and can land between the text and its Enter (as Codex's could).
     if (opts?.raw) await host.interact(pane, { kind: 'keys', keys: keys.split(/\s+/) })
     else await host.interact(pane, { kind: 'literal', text: keys, trailingKey: opts?.trailingKey })
     return { queued: false }
