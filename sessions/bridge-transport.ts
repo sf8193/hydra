@@ -50,10 +50,7 @@ export function deliverToAdapter(info: SessionInfo, msg: Notification, bridge: B
   const refused = gateReason(info)
   if (refused) return Promise.resolve({ status: 'rejected', retryable: false, reason: refused })
   const can = deliverable(occupancyOf(info, bridge))
-  if (!can.ok) {
-    const reason = `${info.tmuxName} is ${can.reason}`
-    return Promise.resolve({ status: 'rejected', retryable: false, reason, standing: true })
-  }
+  if (!can.ok) return Promise.resolve({ status: 'rejected', retryable: false, reason: `${info.tmuxName} is ${can.reason}`, standing: true })
   const delivery = info.adapter.deliver(info, msg)
   // Counted beside the caller's promise, not through it: the caller's own timing and its failures are as the adapter gave them.
   void delivery.then(result => { if (result.status === 'accepted') countDelivery(msg, info) }, () => {})
