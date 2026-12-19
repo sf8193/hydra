@@ -362,7 +362,7 @@ test('an expiry is queued for the thread whether or not a session is there now; 
   for (let i = 0; i < 200 && posted.length < 1; i++) await new Promise(r => setTimeout(r, 5))   // until the notice's chain has posted, not a fixed wait
   spy.mockRestore()
   expect(told.length).toBe(1)
-  expect(posted).toEqual([`⚠️ sloth could not be told that decision ${due.id} expired: gone. It is held for the next session in this thread.`])
+  expect(posted).toEqual([`⚠️ sloth could not be told that decision ${due.id} expired: gone. It is held and delivered when a session in this thread can take it.`])
 })
 
 test('a void\'s reason is shown on the card, so one too long for the card\'s outcome line is refused', () => {

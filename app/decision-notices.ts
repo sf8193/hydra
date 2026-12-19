@@ -43,7 +43,11 @@ function release(stateDir: string, thread: string, ids: string[]): void {
 }
 
 /** What a notice's send came to: a session took it, or why none did. */
-export type Told = { ok: true } | { ok: false; reason: string }
+export type Told = { ok: true } | { ok: false; held: boolean; reason: string }
+
+/** What the operator reads after a notice was not taken: the reason, and what is true of the notice. Held, it is delivered when a session in the thread can take it; not held, nothing will tell the session, so the operator must. */
+export const notTold = (r: Extract<Told, { ok: false }>): string =>
+  `${r.reason}. ${r.held ? 'It is held and delivered when a session in this thread can take it.' : 'It was not kept: tell the session again.'}`
 
 /** Notices being sent now, so a registration or a sweep does not send one a second time while its first send is in flight. */
 const sending = new Set<string>()
@@ -52,18 +56,28 @@ const send = (thread: string, text: string) => toThread(thread, text, { initiato
 
 /** One attempt: the notice is released only when a session took it. It is delivered at least once; its id and token make a repeat safe for the session. */
 async function attempt(stateDir: string, thread: string, n: Notice): Promise<Told> {
+  // A delivery that began before this one may have sent it already, or be sending it: telling the session twice is safe, but needless.
+  if (sending.has(n.id)) return { ok: false, held: true, reason: 'its send is in flight' }
+  if (!(read(stateDir)[thread] ?? []).some(h => h.id === n.id)) return { ok: true }
   sending.add(n.id)
   try {
     const r = await send(thread, n.text).catch((e): DeliverOutcome => ({ ok: false, exit: 5, reason: (e as Error).message }))
     if (r.ok) release(stateDir, thread, [n.id])
-    return r.ok ? { ok: true } : { ok: false, reason: r.reason }
+    return r.ok ? { ok: true } : { ok: false, held: true, reason: r.reason }
   } finally { sending.delete(n.id) }
 }
 
 /** Tells the session in `thread`. The notice is held first, before the send, and stays held until a session took it: the next registration
- *  in the thread, or the sweep, delivers it. The outcome is returned, so the caller says it was not delivered. */
-export function tellThread(thread: string, text: string, stateDir = STATE_DIR, now = Date.now()): Promise<Told> {
-  return attempt(stateDir, thread, hold(stateDir, thread, text, now))
+ *  in the thread, or the sweep, delivers it. The outcome is returned, so the caller says it was not delivered, and whether it is held. A failure
+ *  to hold is returned, never thrown: a notice that could not be written down is a notice not told and not kept (logged), and the caller goes on
+ *  with its own step, a card's buttons or the next expiry. */
+export async function tellThread(thread: string, text: string, stateDir = STATE_DIR, now = Date.now()): Promise<Told> {
+  let notice: Notice
+  try { notice = hold(stateDir, thread, text, now) } catch (e) {
+    process.stderr.write(`daemon: decision notice for ${thread} could not be held: ${(e as Error).message}\n`)
+    return { ok: false, held: false, reason: 'it could not be written down to hold' }
+  }
+  return attempt(stateDir, thread, notice)
 }
 
 /** Delivers what is held for `thread`: each is released when a session takes it, and stays held when none can. One older than a day is dropped, and the log says so. */

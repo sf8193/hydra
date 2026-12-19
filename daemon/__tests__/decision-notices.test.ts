@@ -1,13 +1,13 @@
 // A notice for a thread with no session is held, and told once to the next session that registers there. The first leg runs the real
 // `toThread`, which refuses a thread it has no record of before anything is queued.
 import { afterEach, expect, spyOn, test } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { DECISION_NOTICES, NOTICE_MAX_AGE_MS, bindDecisionNotices, deliverAllHeld, deliverHeld, tellThread } from '../../app/decision-notices.js'
+import { DECISION_NOTICES, NOTICE_MAX_AGE_MS, bindDecisionNotices, deliverAllHeld, deliverHeld, notTold, tellThread } from '../../app/decision-notices.js'
 import { expireDue, startDecisionExpiry } from '../../app/decisions.js'
 import * as targets from '../../app/targets.js'
-import { DECISIONS_LOG } from '../../infra/decision-log.js'
+import { DECISIONS_LOG, closedLine, readLog } from '../../infra/decision-log.js'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
 import { emit } from '../../infra/event-bus.js'
@@ -137,7 +137,7 @@ test('a send that is stuck holds the notice, and a later sweep delivers it, once
   const spy = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => stuck ? ({ ok: false, exit: 5, reason: 'stuck: permission dialog' }) as any : (told.push(text), { ok: true } as any))
   try {
     const first = await tellThread('t-live', 'chose (b)', dir)
-    expect(first).toEqual({ ok: false, reason: 'stuck: permission dialog' })
+    expect(first).toEqual({ ok: false, held: true, reason: 'stuck: permission dialog' })
     expect(heldTexts(dir)).toEqual({ 't-live': ['chose (b)'] })
     await deliverAllHeld(dir)   // still stuck: still held
     expect(heldTexts(dir)).toEqual({ 't-live': ['chose (b)'] })
@@ -193,4 +193,53 @@ test('a notice held for more than a day is dropped with a log line, and never re
   expect(told).toEqual(['old news'])
   expect(err.join('')).toContain('dropped 1 held for more than 24 h')
   expect(heldTexts(dir)).toEqual({})
+})
+
+// A spawn emits its registration and its claim together, and the sweep can overlap either: two deliveries over the same held notices.
+test('two deliveries at once send each held notice once', async () => {
+  const dir = tmp()
+  const told: string[] = []
+  let stuck = true
+  const spy = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => stuck ? ({ ok: false, exit: 5, reason: 'stuck' }) as any : (await new Promise(r => setTimeout(r, 5)), told.push(text), { ok: true } as any))
+  try {
+    await tellThread('t-live', 'n1', dir)
+    await tellThread('t-live', 'n2', dir)
+    stuck = false
+    await Promise.all([deliverHeld('t-live', dir), deliverHeld('t-live', dir)])
+  } finally { spy.mockRestore() }
+  expect(told.sort()).toEqual(['n1', 'n2'])
+  expect(existsSync(join(dir, DECISION_NOTICES)) ? heldTexts(dir) : {}).toEqual({})
+})
+
+// The notice file cannot be written (here its path is a folder): telling is a notice not told, never a throw that skips the caller's own step.
+test('a notice that cannot be written down is reported, not thrown, and an expiry sweep still closes every due decision', async () => {
+  const dir = tmp()
+  mkdirSync(join(dir, DECISION_NOTICES))
+  const err = spyOn(process.stderr, 'write').mockImplementation((() => true) as any)
+  try {
+    expect(await tellThread('t1', 'x', dir)).toMatchObject({ ok: false, reason: expect.stringContaining('could not be written down') })
+    const due = (id: string) => ({ ...asked, id, thread: 't1', expiresAt: '2026-12-13T00:10:00Z' })
+    writeFileSync(join(dir, DECISIONS_LOG), [due('a000000001'), due('a000000002')].map(e => '\n' + JSON.stringify(e)).join(''))
+    ;(gateway as any).edit = async (_c: string, id: string) => id
+    const posted: string[] = []
+    ;(gateway as any).isThreadId = () => true
+    ;(gateway as any).send = async (c: string, t: string) => { posted.push(t); return { id: 'w', channelId: c } }
+    expireDue(dir, NOW)
+    for (let i = 0; i < 200 && posted.length < 2; i++) await new Promise(r => setTimeout(r, 5))
+    expect(['a000000001', 'a000000002'].map(id => closedLine(readLog(dir), id)?.how)).toEqual(['expired', 'expired'])
+    // Nothing is held, so the warning does not say it is: it says it was not kept, in a phrase with no error text and no path.
+    expect(posted).toHaveLength(2)
+    for (const t of posted) {
+      expect(t).toContain('It was not kept: tell the session again.')
+      expect(t).not.toContain('held and delivered')
+      expect(t).not.toContain(dir)
+      expect(t).not.toContain('EISDIR')
+    }
+  } finally { err.mockRestore() }
+})
+
+// A notice that is held but could not be taken is the other wording: it will be delivered.
+test('a notice held but not taken is warned as held and delivered later', () => {
+  expect(notTold({ ok: false, held: true, reason: 'gone' })).toBe('gone. It is held and delivered when a session in this thread can take it.')
+  expect(notTold({ ok: false, held: false, reason: 'it could not be written down to hold' })).toBe('it could not be written down to hold. It was not kept: tell the session again.')
 })
