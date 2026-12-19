@@ -372,7 +372,7 @@ setInterval(() => {
     process.stderr.write('bridge: nothing from the daemon for the silence limit — dropping the socket to reconnect\n')
     sock.destroy()
   }
-}, BRIDGE_PING_INTERVAL_MS).unref()
+}, BRIDGE_PING_INTERVAL_MS / 3).unref()
 
 function scheduleReconnect(): void {
   if (reconnectTimer) return

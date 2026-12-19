@@ -651,8 +651,8 @@ export const socketServer = makeBridgeServer(hosts.localName)
 
 /**
  * The socket one host's bridges reach the daemon through (forwarded over that host's SSH link): `sockPath`, in a 0700 directory made here.
- * Connections on it are tagged with `host` and held to the remote gates (sessions/cli-caller.ts). Not started by the daemon yet: it has no
- * caller until a second host exists and its start-up (step 8) calls this once per host.
+ * Connections on it are tagged with `host` and held to the remote gates (sessions/cli-caller.ts). A host's start-up (the SSH-host slice) is to call it once per host; nothing does yet, since
+ * no second host exists.
  */
 export function startHostBridgeListener(host: HostName, sockPath: string): Server {
   const dir = dirname(sockPath)

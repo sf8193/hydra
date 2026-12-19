@@ -142,8 +142,9 @@ export type DaemonToBridgeMessage =
 
 /**
  * The bridge link's heartbeat, read by both ends. The daemon pings each registered bridge every interval and drops one that
- * has left MAX_MISSED_PONGS pings unanswered; a bridge that has been pinged and hears nothing for the silence limit drops its
- * own socket and reconnects. Neither end acts before the peer has shown it knows the heartbeat (the daemon: once the bridge
+ * has left MAX_MISSED_PONGS pings unanswered (each had a full interval to be answered, so a link that dies is dropped within
+ * MAX_MISSED_PONGS + 1 intervals); a bridge that has been pinged and hears nothing for the silence limit drops its
+ * own socket and reconnects (checked three times an interval, so within the limit plus a third of an interval). Neither end acts before the peer has shown it knows the heartbeat (the daemon: once the bridge
  * has answered a ping; the bridge: once a ping has reached it), so a peer from before the heartbeat is never dropped for it.
  */
 export const BRIDGE_PING_INTERVAL_MS = 15_000
