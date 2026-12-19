@@ -192,13 +192,18 @@ export function destroyDeclinedText(name: string, r: { killed: boolean; out: Des
     : `${name} was NOT killed and its thread was NOT deleted: ${r.out.text}`
 }
 
+/** Who a kill is by, for its reason (the on-kill hook tells a session's kill from the operator's by it) and for the destroy's log: the
+ *  session that did it, named; or `operator`'s, when no session did (main, or the operator's shell). */
+export const killedBy = (caller: SessionInfo | undefined, operator: { reason: string; by: string }): { reason: string; by: string } =>
+  caller ? { reason: `session ended by ${caller.tmuxName}`, by: caller.tmuxName } : operator
+
 /** Whether `callerId` is the session `info` itself: the one case where a review needs no spawner. */
 export const isSelf = (callerId: string | undefined, info: SessionInfo): boolean => callerId === info.sessionId
 
 /**
  * Why a session may not kill (or destroy) `info`, or undefined if it may. Applies to a
  * session acting on its own behalf: the `kill_session` and `review_session` tools, and
- * `hydra kill --destroy` run from inside a session. Main and the operator's shell never come through here.
+ * `hydra kill` run from inside a session. A session may not kill itself. Main and the operator's shell never come through here.
  *
  * Authority is the spawner's (isParentOf); a review may also be of oneself. A destroy also deletes a thread and its anchor
  * message, so it needs a thread hydra made for the spawn (not one spawned into, nor one
