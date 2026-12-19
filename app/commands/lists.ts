@@ -11,9 +11,11 @@ export function listAsked(content: string): ListAsked | undefined {
   return content.match(/^\/?(watches|decisions)\s*$/i)?.[1].toLowerCase() as ListAsked | undefined
 }
 
-/** Answers a message that asks for a list; false when it asks for none, so the router goes on. */
+/** Answers a message that asks for a list; false when it asks for none, so the router goes on. `decisions` is global, so it is answered wherever
+ *  it is asked (a thread, the main channel, a DM); `watches` is a thread's (a watch belongs to a session's thread), and elsewhere goes on as it did. */
 export function handleWatchesOrDecisionsIntercept(msg: InboundMessage): boolean {
   const list = listAsked(msg.content)
-  if (list) void LISTS[list](msg)
-  return list !== undefined
+  if (!list || (list === 'watches' && !msg.isThread)) return false
+  void LISTS[list](msg)
+  return true
 }
