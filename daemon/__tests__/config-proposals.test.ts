@@ -154,7 +154,7 @@ describe('the click', () => {
     const id = await propose()
     const { c, out } = click('300', approve(id))
     await onConfigClick(c, NOW, STATE_DIR, tell)
-    expect(out.responded).toEqual(["Not authorized: only hydra.toml's operator can approve or reject a proposed change."])
+    expect(out.responded).toEqual(["Not authorized: only hydra.toml's operator can approve or reject a change to it."])
     expect(told).toEqual([])
     expect(out.cleared).toEqual([])
     expect(toml()).toBe(BASE)
@@ -445,11 +445,19 @@ test("no byte of an env file's content reaches the operator's message or the cha
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
+// A rules file belongs to decisions: while `[decisions] enabled` is off, a proposal names only hydra.toml.
+test('with decisions off, a proposal naming a rules file is refused before anything is read', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rules-')), rules = join(dir, 'rules.md')
+  writeFileSync(rules, '- Keep it simple.\n')
+  writeFileSync(hydraConfigPath(), `${BASE}\n[operator_rules]\nfiles = ["${rules}"]\n`); stopHydraConfig(); startHydraConfig({ env: { ...testLoadEnv({ home: '/h', sessionNames: [] }), isDir: () => true } })
+  expect(await proposeConfigChange({ by: 'review', why: 'w', text: '- x\n', file: rules }, deps())).toMatchObject({ ok: false, error: expect.stringContaining('turned off') })
+})
+
 // Regression guard for rule edits: a rules file is written only if hydra.toml still lists it, only onto the text the diff was taken from;
 // a cited miss stays offered to the daily review until the operator applies or rejects the edit (an expired one leaves it offered).
 test('a rules file listed in [operator_rules] is proposed, cited and written like hydra.toml; an unlisted one or a stray cite is refused', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rules-')), rules = join(dir, 'rules.md')
-  const listing = (files: string) => { writeFileSync(hydraConfigPath(), `${BASE}\n[operator_rules]\nfiles = [${files}]\n`); stopHydraConfig(); startHydraConfig({ env: { ...testLoadEnv({ home: '/h', sessionNames: [] }), isDir: () => true } }) }
+  const listing = (files: string) => { writeFileSync(hydraConfigPath(), `${BASE}\n[decisions]\nenabled = true\n[operator_rules]\nfiles = [${files}]\n`); stopHydraConfig(); startHydraConfig({ env: { ...testLoadEnv({ home: '/h', sessionNames: [] }), isDir: () => true } }) }
   writeFileSync(rules, '- Keep it simple.\n')
   listing(`"${rules}"`)
   const asked = { event: 'asked', id: 'aaaaaaaaaa', session: 's', thread: 't', messageId: 'm', question: 'Q?', options: ['x', 'y'], pick: 'a', at: '2026-12-13T00:00:00Z' }
@@ -503,7 +511,7 @@ test('a rules file listed in [operator_rules] is proposed, cited and written lik
 // The diff is what the operator is asked to approve, so it is taken from the text they last approved, not from the file as it is now.
 test("a rules file's proposal is diffed against the text the operator last approved: a line added straight to the file shows, and its own text can be approved", async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rules-')), rules = join(dir, 'rules.md')
-  writeFileSync(hydraConfigPath(), `${BASE}\n[operator_rules]\nfiles = ["${rules}"]\n`); stopHydraConfig(); startHydraConfig({ env: { ...testLoadEnv({ home: '/h', sessionNames: [] }), isDir: () => true } })
+  writeFileSync(hydraConfigPath(), `${BASE}\n[decisions]\nenabled = true\n[operator_rules]\nfiles = ["${rules}"]\n`); stopHydraConfig(); startHydraConfig({ env: { ...testLoadEnv({ home: '/h', sessionNames: [] }), isDir: () => true } })
   try {
     writeFileSync(rules, '- Keep it simple.\n')
     // No approval on record: the whole file is shown, so nothing in it is taken as already seen.
@@ -536,7 +544,7 @@ test("a rules file's proposal is diffed against the text the operator last appro
 
 test('an approval that cannot be recorded after the file is written is said so, and the rules back nothing until it is', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rules-')), rules = join(dir, 'rules.md')
-  writeFileSync(hydraConfigPath(), `${BASE}\n[operator_rules]\nfiles = ["${rules}"]\n`); stopHydraConfig(); startHydraConfig({ env: { ...testLoadEnv({ home: '/h', sessionNames: [] }), isDir: () => true } })
+  writeFileSync(hydraConfigPath(), `${BASE}\n[decisions]\nenabled = true\n[operator_rules]\nfiles = ["${rules}"]\n`); stopHydraConfig(); startHydraConfig({ env: { ...testLoadEnv({ home: '/h', sessionNames: [] }), isDir: () => true } })
   const record = join(STATE_DIR, RULES_APPROVED)
   try {
     writeFileSync(rules, '- Keep it simple.\n')
@@ -561,7 +569,7 @@ test('an approved edit to a rules file kept as a symlink writes its target and l
   const dir = mkdtempSync(join(tmpdir(), 'rules-')), real = join(dir, 'real.md'), link = join(dir, 'rules.md')
   writeFileSync(real, '- Keep it simple.\n')
   symlinkSync(real, link)
-  writeFileSync(hydraConfigPath(), `${BASE}\n[operator_rules]\nfiles = ["${link}"]\n`); stopHydraConfig(); startHydraConfig({ env: { ...testLoadEnv({ home: '/h', sessionNames: [] }), isDir: () => true } })
+  writeFileSync(hydraConfigPath(), `${BASE}\n[decisions]\nenabled = true\n[operator_rules]\nfiles = ["${link}"]\n`); stopHydraConfig(); startHydraConfig({ env: { ...testLoadEnv({ home: '/h', sessionNames: [] }), isDir: () => true } })
   const r = await proposeConfigChange({ by: 'review', why: 'tighten', text: '- Keep it simpler.\n', file: link }, deps())
   if (!r.ok) throw new Error(r.error)
   await onConfigClick(click('100', approve(r.id)).c, NOW, STATE_DIR, tell)

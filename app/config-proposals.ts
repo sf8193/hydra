@@ -22,7 +22,7 @@ import { BUSY, withHydraTomlLock, writeKeepingMode } from '../infra/append.js'
 import { HYDRA_TOML } from '../config/toml-doc.js'
 import { hydraTomlInUse } from '../infra/migrate.js'
 import { formatIssues, loadHydraConfig } from '../config/load.js'
-import { currentHydraConfig, hydraLoadEnv, reloadHydraConfig } from '../infra/hydra-config.js'
+import { currentHydraConfig, decisionsEnabled, hydraLoadEnv, reloadHydraConfig } from '../infra/hydra-config.js'
 import { atomicWriteFileSync } from '../infra/atomic-write.js'
 import { approveRules, approvedRules } from '../infra/rules-approval.js'
 import { appendLog, missLine, unreviewedMisses } from '../infra/decision-log.js'
@@ -137,6 +137,8 @@ export async function proposeConfigChange(input: { by: string; thread?: string; 
   if (why.length > MAX_WHY_CHARS) return { ok: false, error: `--why is ${why.length} characters; at most ${MAX_WHY_CHARS}` }
   if (Buffer.byteLength(input.text) > MAX_TOML_BYTES) return { ok: false, error: `the proposed file is over ${MAX_TOML_BYTES / 1024} KB` }
   if (!operatorIds().length) return { ok: false, error: `hydra.toml names no operator address on ${PLATFORM}, so nobody could approve it` }
+  // A rules file is a decisions feature: off, a proposal names only hydra.toml.
+  if (input.file !== undefined && !decisionsEnabled()) return { ok: false, error: '--file names a rules file, which belongs to decisions; they are turned off ([decisions] enabled in hydra.toml)' }
   const cites = input.cites ?? []
   if (cites.length && input.file === undefined) return { ok: false, error: '--cites goes with --file: it names the decision misses a rules edit answers' }
   for (const [id, p] of pending) if (d.now - p.at > PROPOSAL_TTL_MS) pending.delete(id)
@@ -156,7 +158,7 @@ export async function proposeConfigChange(input: { by: string; thread?: string; 
     pending.delete(p.id)
     return { ok: false, error: 'the proposal could not be sent to the operator; nothing is waiting' }
   }
-  record(d.stateDir, { event: 'proposed', id: p.id, by: p.by, why, at: new Date(d.now).toISOString(), file: target(p), ...(p.file === undefined ? { summary: p.summary } : { cites: p.cites }), diff: p.diff })
+  record(d.stateDir, { event: 'proposed', id: p.id, by: p.by, why, at: new Date(d.now).toISOString(), ...(p.file === undefined ? { summary: p.summary } : { file: p.file, cites: p.cites }), diff: p.diff })
   return { ok: true, id: p.id }
 }
 
@@ -210,7 +212,7 @@ export type ClickDecision =
 export function decideConfigClick(customId: string, userId: string, now: number): ClickDecision {
   const m = CLICK_RE.exec(customId)
   if (!m) return { kind: 'not-ours' }
-  if (!operatorIds().includes(userId)) return { kind: 'refuse', text: "Not authorized: only hydra.toml's operator can approve or reject a proposed change." }
+  if (!operatorIds().includes(userId)) return { kind: 'refuse', text: "Not authorized: only hydra.toml's operator can approve or reject a change to it." }
   const p = pending.get(m[2])
   if (!p) return { kind: 'refuse', text: 'This proposal is no longer waiting: it was decided, it expired, or hydra restarted since. Ask for a fresh one.' }
   if (now - p.at > PROPOSAL_TTL_MS) return { kind: 'refuse', text: 'This proposal expired. Ask for a fresh one.' }
@@ -297,7 +299,7 @@ export async function onConfigClick(click: ButtonClick, now: number, stateDir: s
     ? 'This message was edited after hydra posted it, so it may not show the change Approve would write. Nothing was written; reject it, or ask for a fresh proposal.'
     : "hydra can't tell whether this message was edited after it was posted, so it can't be sure it shows the change Approve would write. Nothing was written; reject it, or ask for a fresh proposal."))
   const who = `<@${click.userId}>`
-  const base = { id: d.p.id, by: d.p.by, file: target(d.p), why: d.p.why, decidedBy: click.userId, at: new Date(now).toISOString(), diff: d.p.diff }
+  const base = { id: d.p.id, by: d.p.by, ...(d.p.file !== undefined && { file: d.p.file }), why: d.p.why, decidedBy: click.userId, at: new Date(now).toISOString(), diff: d.p.diff }
   if (d.kind === 'reject') {
     pending.delete(d.p.id)
     record(stateDir, { event: 'rejected', ...base })   // the cited misses stay unreviewed: no edit answered them

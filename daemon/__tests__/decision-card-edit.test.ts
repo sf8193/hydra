@@ -8,19 +8,21 @@ import { decisionCardRefusal } from '../../app/decisions.js'
 import { DECISIONS_LOG } from '../../infra/decision-log.js'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { registry } from '../../sessions/registry.js'
-import { asked } from './decision-fixtures.js'
+import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
+import { asked, operatorConfig } from './decision-fixtures.js'
 
 const saved = { edit: gateway.edit, delete: gateway.delete }
 const calls: string[] = []
 beforeEach(() => {
   calls.length = 0
+  operatorConfig()
   registry.set('dce', { sessionId: 'dce', tmuxName: 'dce', topic: '', threadId: 'dce-thread', createdAt: Date.now(), lastActive: Date.now(), listening: false, engine: 'claude',
     adapter: { stop: async () => {}, isAlive: () => true, isConnected: () => false }, sessionType: 'thread_owner' } as any)
   ;(gateway as any).edit = async (_c: string, m: string) => { calls.push(`edit ${m}`); return m }
   ;(gateway as any).delete = async (_c: string, m: string) => { calls.push(`delete ${m}`) }
   writeFileSync(join(STATE_DIR, DECISIONS_LOG), '\n' + JSON.stringify({ ...asked, thread: 'dce-thread', messageId: 'card-1' }))
 })
-afterEach(() => { Object.assign(gateway as any, saved); registry.delete('dce'); rmSync(join(STATE_DIR, DECISIONS_LOG), { force: true }) })
+afterEach(() => { _setHydraConfigForTesting(undefined); Object.assign(gateway as any, saved); registry.delete('dce'); rmSync(join(STATE_DIR, DECISIONS_LOG), { force: true }) })
 
 test('edit_message and delete_message on a decision card are refused, naming void_decision; no gateway call is made', async () => {
   for (const [tool, args] of [['edit_message', { chat_id: 'dce-thread', message_id: 'card-1', text: '📜 "Trading is fine" (RULES.md)' }], ['delete_message', { chat_id: 'dce-thread', message_id: 'card-1' }]] as const) {

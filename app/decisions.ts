@@ -47,6 +47,7 @@ export const oneCleanLine = (text: string): string => withoutMarks(clean(text)).
 /** A decision card is hydra's: a session may not rewrite or delete it with `edit_message` or `delete_message` (an edit would put words of its
  *  own on a card the operator reads as hydra's, with the buttons still live). It voids the decision instead. Throws for a message id the log holds as a card. */
 export function decisionCardRefusal(messageId: string, stateDir = STATE_DIR): void {
+  if (!decisionsEnabled()) return   // no card exists to protect: none was drawn
   if (readLog(stateDir).some(e => (e.event === 'asked' || e.event === 'acted') && e.messageId === messageId)) throw new Error('a decision card is hydra\'s: it cannot be edited or deleted by a session; void it with void_decision')
 }
 

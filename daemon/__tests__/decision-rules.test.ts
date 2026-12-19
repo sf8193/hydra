@@ -22,7 +22,7 @@ import { NOW, asked, closed, logOf } from './decision-fixtures.js'
 /** Lists rules files (path → text) in the config, each with its ceiling, if any, and records them as approved in `stateDir` unless `approve` is false. */
 const rulesConfig = (stateDir: string, files: Record<string, string>, ceilings: Record<string, 'ask' | 'confirm'> = {}, approve = true) => {
   for (const [f, t] of Object.entries(files)) { writeFileSync(f, t); if (approve) approveRules(stateDir, f, t) }
-  _setHydraConfigForTesting({ operator: 'op', connectors: {}, gateways: {}, slackApps: {}, specialists: {}, places: {}, schedules: {}, rules: [],
+  _setHydraConfigForTesting({ decisions: { enabled: true }, operator: 'op', connectors: {}, gateways: {}, slackApps: {}, specialists: {}, places: {}, schedules: {}, rules: [],
     people: { op: { id: 'op', addresses: ['discord:100'], roles: [], name: 'op' } }, operatorRules: Object.keys(files), operatorRuleCeilings: ceilings } as HydraConfig)
 }
 
@@ -58,7 +58,7 @@ test('a cited rule is found once across the listed files, or refused: absent, am
   // A quote across lines can join a heading or the end of one rule to the start of another.
   expect(ruleHome('refund fast.\n- **Fast**: keep it simple')).toBe('a rule is quoted from one line of its file: a quote across lines may join a heading to a rule')
   // A listed file hydra cannot read may hold the words, so the check refuses.
-  _setHydraConfigForTesting({ operator: 'op', connectors: {}, gateways: {}, slackApps: {}, specialists: {}, places: {}, schedules: {}, rules: [], people: {}, operatorRules: [hard, join(dir, 'missing.md')] } as unknown as HydraConfig)
+  _setHydraConfigForTesting({ decisions: { enabled: true }, operator: 'op', connectors: {}, gateways: {}, slackApps: {}, specialists: {}, places: {}, schedules: {}, rules: [], people: {}, operatorRules: [hard, join(dir, 'missing.md')] } as unknown as HydraConfig)
   expect(ruleHome('never change production unasked')).toContain('cannot read the rules file')
 })
 // A file's list fixes the highest kind its rules may back: ask_only, an ask; confirm, an ask or a confirm-first; otherwise any.

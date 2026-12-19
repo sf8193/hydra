@@ -44,4 +44,4 @@ A rules file's ceiling caps the kind its rules may back: `ask_only` files back a
 
 **Reviewing misses.** `scripts/decision-misses.ts <state dir>` prints the misses no review has seen, for a schedule's check (the commented `[schedules.rules-review]` in `hydra.example.toml`); `--reviewed <id>…` marks some seen without an edit.
 
-**`hydra init`** asks for the operator's rules file, or starts `RULES.md` from a template in the work folder, and writes `[operator_rules]`, recording that file as approved.
+**A first rules file.** `hydra init` writes none: write the file, list it under `[operator_rules] files`, and approve it with a config proposal naming it (`hydra config propose --file <path>`): it is shown whole, and its rules back confirm-first and act only once you approve it. With decisions off, `--file` is refused.
