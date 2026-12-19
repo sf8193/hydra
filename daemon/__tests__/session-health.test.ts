@@ -246,6 +246,18 @@ describe('orphan detection', () => {
     expect(to(info, '⚠️')).toHaveLength(1)
   })
 
+  test('an orphan whose bridge connected and dropped again between two checks is alerted again', () => {
+    const info = seed({ ageMs: OLD, claudeSessionId: 'known' })
+    tmux.alive(info.tmuxName)
+    pollSessionsOnce(NOW - 10_000)
+    expect(to(info, '⚠️')).toHaveLength(1)
+    transport.set(info.sessionId, {} as any)
+    transport.delete(info.sessionId)
+    pollSessionsOnce(Date.now() + 1000)   // the drop is new: starting
+    pollSessionsOnce(Date.now() + 1000 + ORPHAN_GRACE_MS + 1)
+    expect(to(info, '⚠️')).toHaveLength(2)
+  })
+
   test("the alert names a launch-time cause when the launch recorded one, and only then", () => {
     const noted = seed({ ageMs: OLD, claudeSessionId: 'known', channelNote: 'Claude Code had the bridge marked needs-auth (cleared at launch)' })
     tmux.alive(noted.tmuxName)
