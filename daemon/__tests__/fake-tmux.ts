@@ -1,5 +1,5 @@
 // In-memory fake tmux (via infra/tmux.ts _setTmuxForTesting) + temp CLAUDE_CONFIG_DIR,
-// so tests drive the REAL discoverClaudeSessionId / tmuxHasSession / killSession without
+// so tests drive the REAL discoverClaudeSessionId / tmuxSessionState / killSession without
 // mock.module, without touching the developer's tmux server or ~/.claude, and without
 // forking a `/bin/sh` shim on every tmux call.
 //
