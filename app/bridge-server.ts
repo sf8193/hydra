@@ -23,7 +23,8 @@ import { sessionFlapAction, shouldHoldIncumbentMain } from './main-guard.js'
 import { buildAutopsy, logCorrelation, tailSpawnLog, buildCrashNotice, getVitalsSample } from '../sessions/observability.js'
 import { clearInterceptsForSession } from './pane-probe.js'
 import { safeSend } from '../infra/util.js'
-import { tmuxSessionState, tmuxSync, TMUX_HOLD_MS } from '../infra/tmux.js'
+import { tmuxSync, TMUX_HOLD_MS } from '../infra/tmux.js'
+import { hosts } from '../infra/host/pool.js'
 import { mainLaunchModel } from '../sessions/main.js'
 import { resumeIdleLimit } from '../sessions/idle-limit.js'
 import { createMainBridgeCycle, formatReconnectLine, mainCloseRecordsReason } from './main-bridge-cycle.js'
@@ -503,9 +504,9 @@ export async function checkSessionDeath(sessionId: string): Promise<void> {
   const info = transport.has(sessionId) ? undefined : registry.get(sessionId)
   // Reconnected, gone, or already dead (a retry outlived another verdict): nothing left to decide.
   if (!info || info.deadAt) { deathCheckLogged.delete(sessionId); return }
-  const tmux = tmuxSessionState(info.tmuxName)
+  const tmux = hosts.of(info).view().liveness(info.tmuxName)
   // A tmux that doesn't answer says nothing about the session.
-  if (tmux === 'not responding') return deferDeathCheck(sessionId, info.tmuxName)
+  if (tmux === 'unreachable') return deferDeathCheck(sessionId, info.tmuxName)
   deathCheckLogged.delete(sessionId)
   if (tmux === 'dead') {
     // Read the pane tail once, for the autopsy — which goes to the daemon log

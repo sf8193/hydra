@@ -59,7 +59,7 @@ test('daemon.ts starts the decisions\' expiry sweep only once the gateway is up,
 })
 
 test('daemon.ts runs the startup backfills in order: reply ids, then artifacts, then the background ones', () => {
-  expect(daemon).toMatch(/^ +await backfillLastReplyIds\(\)\n +await backfillArtifacts\(tmuxHasSession\)$/m)
+  expect(daemon).toMatch(/^ +await backfillLastReplyIds\(\)\n +await backfillArtifacts\(\)$/m)
   expect(daemon).toMatch(/^  startBackgroundBackfills\(\)$/m)
 })
 
