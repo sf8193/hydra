@@ -99,7 +99,7 @@ describe('one card: the whole board is one embed, split only where Discord force
     for (const n of [1, 2, 3]) {
       const pages = discordHomePages(board(n))
       expect(pages.flat()).toHaveLength(1)
-      expect(titlesOf(pages)).toEqual(['🫵 1 on you', `Active Sessions (${n})`, 'Recent (5)'])
+      expect(titlesOf(pages)).toEqual(['🫵 On you · 1', `Active Sessions (${n})`, 'Recent (5)'])
       expect(pages[0]![0]!.title).toBeUndefined()   // no embed title: the modules are headings in the description
     }
   })
@@ -120,11 +120,13 @@ describe('one card: the whole board is one embed, split only where Discord force
   })
 
   // Guards: a module longer than an embed having nowhere to go.
-  test('a module longer than a whole embed goes on into the next, under its heading once', () => {
+  test('a module longer than a whole embed goes on into the next, its heading there saying so', () => {
     const pages = discordHomePages(board(12))
     expect(pages.flat().length).toBeGreaterThan(1)
-    expect(titlesOf(pages).filter(t => t.startsWith('Active Sessions'))).toEqual(['Active Sessions (12)'])
-    expect(pages.flat()[1]!.description).not.toStartWith('## ')
+    const titles = titlesOf(pages).filter(t => t.startsWith('Active Sessions'))
+    expect(titles[0]).toBe('Active Sessions (12)')
+    expect(titles.slice(1).every(t => t === 'Active Sessions (cont.)')).toBe(true)
+    expect(titles.length).toBeGreaterThan(1)
   })
 })
 
@@ -190,7 +192,7 @@ describe('discordHomePages: the board inside Discord\'s message limits', () => {
     expect(text).toContain(' · Needs you\n')
     expect(text).toContain('\n- Writing the renderer tests for [#1150](https://github.com/o/hydra/pull/1150)')
     expect(sessionsEmbed(pages).title).toBe('Active Sessions (30)')
-    expect(titlesOf(pages)).toEqual(['🫵 8 on you', 'Active Sessions (30)', 'Recent (5)'])
+    expect(titlesOf(pages).filter(t => !t.endsWith('(cont.)'))).toEqual(['🫵 On you · 8', 'Active Sessions (30)', 'Recent (5)'])
   })
 
   // Guards: one total that counted Recent rows and the footer as sessions, the board's update time lost on a full page, and the
@@ -235,7 +237,7 @@ describe('discordHomePages: the board inside Discord\'s message limits', () => {
     const quiet = Array.from({ length: 12 }, (_, i) => ({ ...row(10 + i), progress: undefined, watches: [], status: 'idle' as const, lastActive: 600_000 - (2 + i) * 86_400_000 }))
     const pages = discordHomePages(boardOf([row(0), ...quiet]))
     const mods = modulesOf(pages)
-    expect(titlesOf(pages)).toEqual(['🫵 1 on you', 'Active Sessions (1)', 'Idle over a day (12)'])
+    expect(titlesOf(pages)).toEqual(['🫵 On you · 1', 'Active Sessions (1)', 'Idle over a day (12)'])
     expect(mods[2]!.description).toStartWith(`[${quiet[0]!.name}](${url(10)}) · [${quiet[1]!.name}](${url(11)})`)
     expect(mods[1]!.description).not.toContain(quiet[0]!.name)
   })
@@ -257,7 +259,7 @@ describe('discordHomePages: the board inside Discord\'s message limits', () => {
 
   test('an empty board says so', () => {
     const pages = discordHomePages(boardOf([]))
-    expect(modulesOf(pages)[0]!.title).toBe('🫵 nothing on you')
+    expect(modulesOf(pages)[0]!.title).toBe('🫵 On you · nothing')
     const embed = sessionsEmbed(pages)
     expect(embed.title).toBe('Active Sessions')   // the heading is there, with no count: there is nothing to count
     expect(embed.description).toStartWith('_No sessions running._')
@@ -268,7 +270,7 @@ describe('discordHomePages: the board inside Discord\'s message limits', () => {
     const idle = { ...row(1), status: 'idle' as const, lastActive: 0, now: 3 * 86_400_000, progress: undefined, openLines: false }
     const pages = discordHomePages(dashboardTest!.buildBoard([idle], 0, [], { at: 3 * 86_400_000, fits: onYouFits }))
     const titles = titlesOf(pages)
-    expect(titles).toEqual(['🫵 nothing on you', 'Idle over a day (1)'])
+    expect(titles).toEqual(['🫵 On you · nothing', 'Idle over a day (1)'])
   })
 })
 
@@ -289,6 +291,54 @@ test('the gateway answers /action_items and not /home; the tools tell sessions /
   const text = JSON.stringify(UNIVERSAL_TOOLS)
   expect(text).toContain('/action_items')
   expect(text).not.toMatch(/(?<![\w/])\/home\b(?!\/)/)
+})
+
+describe('one card: a module is never split when it fits, and a split one says so', () => {
+  // Guards: `## Recent (32)` going to the second message with no heading, from a module that fits a message whole.
+  const finished = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `done${i}`, desc: 'a finished review of a long-running piece of work', duration: '41m', url: url(200 + i) })) as never
+  const SESSIONS = [0, 1, 3, 5, 12, 30, 40]
+  const RECENT = [0, 1, 5, 20, 32, 40]
+  test('over 1-40 sessions and 0-40 finished ones: every embed opens on a heading, a short module is whole, nothing but the footer goes beyond a page, the footer never has a message of its own', () => {
+    let boards = 0
+    for (const n of SESSIONS) for (const m of RECENT) {
+      const pages = discordHomePages(boardOf(Array.from({ length: n }, (_, i) => row(i)), finished(m)))
+      boards++
+      for (const page of pages) {
+        const embeds = page.map(e => e.description ?? '')
+        expect(embeds.some(d => d.startsWith('## ')), `${n} sessions, ${m} recent: a message with no module in it`).toBe(true)
+        for (const d of embeds) if (d && !d.startsWith('## ')) expect(d, `${n} sessions, ${m} recent: an embed that opens on rows`).toMatch(/^(_|Updated)/)
+        expect(page.reduce((t, e) => t + (e.description ?? '').length, 0)).toBeLessThanOrEqual(EMBED_LIMITS.total)
+      }
+      // A module is split only when it is longer than one embed: the base and its continuations together are.
+      const mods = modulesOf(pages)
+      const cut = pages.flat().some(e => (e.description ?? '').includes('_Not shown'))   // past the last message, rows are counted and a module ends where the room does
+      for (const mod of mods) if (!cut && mod.title?.endsWith(' (cont.)')) {
+        const base = mod.title.replace(/ \(cont\.\)$/, '')
+        const whole = mods.filter(x => x.title?.startsWith(base)).map(x => x.description).join('').length
+        expect(whole, `${n} sessions, ${m} recent: "${base}" split though it fits one embed`).toBeGreaterThan(EMBED_LIMITS.description - 700)
+      }
+      // A module that is short enough to sit in one embed is one piece: its title is drawn once.
+      const titles = titlesOf(pages).filter(t => !t.endsWith('(cont.)'))
+      expect(new Set(titles).size).toBe(titles.length)
+    }
+    expect(boards).toBe(SESSIONS.length * RECENT.length)
+  })
+
+  test('Recent (32) is a module of its own: it opens on its heading, and where it runs on each embed says so', () => {
+    const pages = discordHomePages(boardOf(Array.from({ length: 5 }, (_, i) => row(i)), finished(32)))
+    const titles = titlesOf(pages).filter(t => t.startsWith('Recent'))
+    expect(titles[0]).toBe('Recent (32)')
+    expect(titles.slice(1).every(t => t === 'Recent (cont.)')).toBe(true)
+    for (const e of pages.flat()) expect(e.description ?? '').toMatch(/^(## |_|Updated)/)
+  })
+})
+
+describe('On me names the agent in a session\'s own board too, so one word holds on every view', () => {
+  test('the group inside a row says "(hydra)" as the top group does', () => {
+    const own = { ...row(1), watches: [], progress: { ...row(1).progress!, needsYou: [], overview: { at: 0, items: [{ key: 'B-1', move: 'reconcile the ledger', holder: 'me' as const, since: 1, seen: 1 }] } as never } }
+    const b = dashboardTest!.buildBoard([own], 0, [], { scope: { own: own.sessionId }, title: "x's board", fits: onYouFits, agent: 'hydra' })
+    expect(discordHomePages(b).flat().map(e => e.description).join('\n')).toContain('**🤖 On me (hydra)**')
+  })
 })
 
 describe('registerHomeCommand: /action_items in the guilds an operator is in, created only when missing or changed', () => {
@@ -408,7 +458,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     const pages = discordHomePages(board)
     expectWithinLimits(pages)
     const top = modulesOf(pages)[0]!
-    expect(top.title).toBe('🫵 10 on you')
+    expect(top.title).toBe('🫵 On you · 10')
     expect(top.description!.split('\n').filter(l => l.startsWith('- '))).toHaveLength(drawn)
     expect(top.description!.split('\n').at(-1)).toBe(`_+${10 - drawn} more_`)
     expect(textOf(pages)).not.toMatch(/\+\d+ listed above/)
@@ -435,7 +485,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     const a = own({ at: SENT, items: [{ key: 'K-1', move: 'approve', holder: 'you', since: 300_000 }] }, { name: 'alpha', sessionId: 'a' })
     const b = { ...own(undefined, { name: 'beta', sessionId: 'b' }), progress: { inFlight: 'x', next: 'y', needsYou: ['pick one'], at: 200_000 } }
     const pages = discordHomePages(dashboardTest!.buildBoard([a, b], 0, [], { at: 600_000, fits: onYouFits }))
-    expect(modulesOf(pages)[0]!.title).toBe('🫵 2 on you')
+    expect(modulesOf(pages)[0]!.title).toBe('🫵 On you · 2')
     expect(modulesOf(pages)[0]!.description.split('\n')).toEqual([
       `**[beta](${url(1)})**`,   // a session's name once over its run, no name on each line
       '- pick one',   // a wait under a day draws no age
@@ -451,7 +501,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
   test('a session\'s own board: its lines do not name it, a child\'s does, and the heading counts what is drawn', () => {
     const rows = [asking('builder', 's1', 200_000), asking('helper', 's2', 300_000, 'sign it')]
     const pages = discordHomePages(dashboardTest!.buildBoard(rows, 0, [], { at: 600_000, scope: { own: 's1' }, title: "builder's board", fits: onYouFits }))
-    expect(modulesOf(pages)[0]!.title).toBe('🫵 2 on you')
+    expect(modulesOf(pages)[0]!.title).toBe('🫵 On you · 2')
     expect(modulesOf(pages)[0]!.description.split('\n')).toEqual(['- pick one', `**[helper](${url(1)})**`, '- sign it'])
   })
 
@@ -460,7 +510,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     const day = 24 * 3_600_000
     const rows = [asking('old1', 's1', 1000, 'stale one'), asking('old2', 's2', 2000, 'stale two'), asking('now1', 's3', 5 * day - 60_000, 'fresh')].map(r => ({ ...r, now: 5 * day }))
     const pages = discordHomePages(dashboardTest!.buildBoard(rows, 0, [], { at: 5 * day, fits: onYouFits }))
-    expect(modulesOf(pages)[0]!.title).toBe('🫵 3 on you')
+    expect(modulesOf(pages)[0]!.title).toBe('🫵 On you · 3')
     expect(topOf(pages)).toContain('- stale one · ⚠ 4d')
     expect(topOf(pages)).toContain('- stale two · ⚠ 4d')
     expect(modulesOf(pages)[0]!.description.indexOf('stale one')).toBeLessThan(modulesOf(pages)[0]!.description.indexOf('- fresh'))

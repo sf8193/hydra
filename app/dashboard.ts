@@ -338,7 +338,7 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   const me = has('on_me') ? heldOf(gather, 'me', opts.fits, at, opts.scope) : { held: null, listed: new Set<string>() }
   const others = has('on_others') ? heldOf(gather, 'others', opts.fits, at, opts.scope) : { held: null, listed: new Set<string>() }
   const listed = new Set([...youListed, ...me.listed, ...others.listed])
-  const session = (r: SessionRow, isOwn = false) => boardSession(r, shown, listed, isOwn, folded.get(r.sessionId), rows.filter(o => o !== r && !foldedIds.has(o.sessionId)), nested ? { plain: true as const } : {})
+  const session = (r: SessionRow, isOwn = false) => boardSession(r, shown, listed, isOwn, folded.get(r.sessionId), rows.filter(o => o !== r && !foldedIds.has(o.sessionId)), { ...(nested ? { plain: true as const } : {}), ...(opts.agent ? { agent: opts.agent } : {}) })
   // A subtree is on the idle line only when every session in it, at any depth, is idle over a day: one that is not (working, or in trouble) keeps its row.
   const activeBelow = (r: SessionRow): boolean => (under?.get(r.sessionId) ?? []).some(c => !idleRow(c) || activeBelow(c))
   // The tree_root is never on the idle line: it is the board's own row.

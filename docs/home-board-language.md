@@ -312,11 +312,11 @@ Everything not listed draws as today. The code PR pins each line below with a go
 | The same key in two sessions | two entries in the top block, each under its own session's run | Today the block merges them into one (the oldest kept). |
 | Links and CI marks on a compact row | drawn inline, as on a full row | Today a compact row drops them. |
 | Items in a group | sorted oldest first by `since ?? seen`, ties as sent | Order is derived; today it is the order sent. |
-| The board as several embeds, each titled | one card: each module a `## ` heading in one description, split only where Discord's limits force it and then at a module boundary | Patterns 15 of the [session-state language](session-state-language.md). |
+| The board as several embeds, each titled | one card: each module a `## ` heading in one description, split only where Discord's limits force it and then at a module boundary | Pattern 15 of the [session-state language](session-state-language.md): a module is not split when it fits, and one that runs on says `(cont.)`. |
 | A status word on every row (`Working`, `Idle`, `Needs you`, ...) | the word only when the session is in trouble (`inTrouble`: today every status but Working and Idle) | Pattern 11: a quiet status says nothing the row does not. Narrowing trouble to what hydra holds is build (b). |
 | The `N on you · N on me` headline over a stated row | not drawn | Pattern 16: the groups count it once. |
 | `Other PRs` with no label, and bare ✓ ✗ ⏳ | `PRs:` / `Other PRs:`, and a legend line of the marks drawn | Pattern 17. |
-| The 🤖 group titled `On me` | `On me (<agent name>)`, the bot's name on the platform | Pattern 4, the operator's word. |
+| The 🤖 group titled `On me`, and the groups' counts as `N on you` | every group `🫵 On you · N`; on Discord `🤖 On me (<agent name>) · N` (the bot's name on the platform), in a session's own board too | Pattern 4, the operator's word: one word on every view. |
 | A child session's row | no row when an item names it (its chip); unnamed children fold into `+N other builders: …` | Everything rolls up; each builder is still seen on the item it works. |
 
 ## Words

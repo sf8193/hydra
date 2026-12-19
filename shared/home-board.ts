@@ -304,7 +304,7 @@ export function heldOf(rows: OnYouRow[], kind: 'me' | 'others', fits: OnYouFits,
 /** The board's own session with an overview: the title names it, so its row opens with the overview and has no header line. */
 export const ownOverview = (s: BoardSession): boolean => !!s.own && !!s.progress?.overview?.stated
 /** The statuses a row or chip says nothing of: working and idle are not trouble, and a need is its lines (marked ❗). Any other (a dialog, a login, gone) is said: by a folded session's chip, by the header-less own row's status line. */
-export const QUIET_STATUSES: readonly HomeStatus[] = ['working', 'idle', 'needs_you']
+export const QUIET_STATUSES: readonly HomeStatus[] = HOME_STATUSES.filter(s => !inTrouble(s) || s === 'needs_you')
 /** Whether a header-less own row says its status (it is blocked, disconnected, at a login, ...): the one thing the dropped header carried that nothing else shows. */
 export const ownStatusShown = (s: BoardSession): boolean => ownOverview(s) && !QUIET_STATUSES.includes(s.status.state)
 
@@ -385,12 +385,14 @@ export type OverviewGroup = { kind: 'you' | 'me' | 'others'; title: string; item
 type PlainGroup = Omit<OverviewGroup, 'items'> & { items: OverviewItem[] }
 
 const GROUP_TITLES = { you: '🫵 On you', me: '🤖 On me', others: '🤼 On others' } as const
+/** A holder group's title, the one word on every surface; On me names the agent the board belongs to, so "me" is never read as the operator. */
+export const holderTitle = (kind: keyof typeof GROUP_TITLES, agent?: string): string => kind === 'me' && agent ? `${GROUP_TITLES.me} (${agent})` : GROUP_TITLES[kind]
 
 /**
  * The overview's groups, fixed and in this order: On you (always there, saying so when empty), On me, On others (each only when it has
  * items). Items are oldest first (`since ?? seen`), equal times as sent. The headline counts them, and only them: "1 on you · 1 on me · 2 on others", a zero left out except on you; a builder's need is its item's, never a count of its own.
  */
-export function overviewGroups(o: { items: OverviewItem[] }, own = 0): { headline: string; groups: PlainGroup[] } {
+export function overviewGroups(o: { items: OverviewItem[] }, own = 0, agent?: string): { headline: string; groups: PlainGroup[] } {
   const kindOf = (i: OverviewItem): OverviewGroup['kind'] => i.holder === 'you' ? 'you' : i.holder === 'me' ? 'me' : 'others'
   // Oldest first by when it began waiting; equal times keep the order sent (the sort is stable).
   const of = (kind: OverviewGroup['kind']) => o.items.filter(i => kindOf(i) === kind).sort((a, b) => (a.since ?? a.seen) - (b.since ?? b.seen))
@@ -398,7 +400,7 @@ export function overviewGroups(o: { items: OverviewItem[] }, own = 0): { headlin
   const headline = [`${you.length + own} on you`, ...(me.length ? [`${me.length} on me`] : []), ...(others.length ? [`${others.length} on others`] : [])].join(' · ')
   const groups: PlainGroup[] = [
     { kind: 'you', title: GROUP_TITLES.you, items: you, empty: 'nothing on you' },
-    ...(me.length ? [{ kind: 'me' as const, title: GROUP_TITLES.me, items: me }] : []),
+    ...(me.length ? [{ kind: 'me' as const, title: holderTitle('me', agent), items: me }] : []),
     ...(others.length ? [{ kind: 'others' as const, title: GROUP_TITLES.others, items: others }] : []),
   ]
   return { headline, groups }
@@ -446,11 +448,11 @@ export const linkKey = (url: string): string => { try { return new URL(url).href
  * `plain`: the board nests its sessions, so a builder an item names is a link
  * to its thread, in a row as in On you, and never a chip.
  */
-export type OverviewDraw = { order?: readonly HolderGroup[]; plain?: true }
+export type OverviewDraw = { order?: readonly HolderGroup[]; plain?: true; /** The agent the board belongs to: named in On me. */ agent?: string }
 export function boardOverview(o: { lead?: string; items: OverviewItem[] }, stated: boolean, compact: boolean, now: number, listed: (item: OverviewItem) => boolean = () => false, ctx: OverviewContext = NO_CONTEXT, draw: OverviewDraw = {}): BoardOverview {
   const asking = ctx.kids.filter(k => k.lines.length || k.asks).length + (ctx.statusNeed ? 1 : 0)
   // The headline counts items, and the row's own status need: never a builder's chip (an item that names it already carries its turn).
-  const { headline, groups: plain } = overviewGroups(o, ctx.statusNeed ? 1 : 0)
+  const { headline, groups: plain } = overviewGroups(o, ctx.statusNeed ? 1 : 0, draw.agent)
   const kids = new Map(ctx.kids.map(k => [k.name.toLowerCase(), k]))
   const known = new Map((ctx.known ?? []).map(k => [k.name.toLowerCase(), k]))
   const ci = new Map([...ctx.ci].map(([u, c]) => [linkKey(u), c]))
