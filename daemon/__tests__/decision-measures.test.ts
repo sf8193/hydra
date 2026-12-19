@@ -310,6 +310,43 @@ test('an ask, which already asked, offers no "Never this kind"; a later answer t
   expect(seen.at(-1)).toContain('Why: ')
   expect(logOf(voided).filter(e => e.event === 'why')).toMatchObject([{ id: asked.id, why: 'other' }])
 })
+// The void edits the card the operator is looking at: the why row it still owes stays on that card, so the why is givable by a tap on the buttons it shows.
+test('a void after a missed tap keeps the card\'s why buttons and shows the void; once a why is said, a void takes the buttons off', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify(asked))
+  registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  registry.setThread('t1', 's1')
+  operatorConfig()
+  const edits: { text: string; clear?: boolean }[] = []
+  gateway.edit = (async (_c: string, _m: string, text: string, o?: { clearButtons?: boolean }) => { edits.push({ text, clear: o?.clearButtons }); return 'm' }) as typeof gateway.edit
+  let row: string[] = []
+  const click = (customId: string) => ({ userId: '100', customId, messageContent: 'card', edited: async () => false,
+    respond: async (_t: string, b?: { id: string }[]) => { if (b) row = b.map(x => x.id) }, clearButtons: async () => { row = [] } }) as unknown as ButtonClick
+  const spy = spyOn(targets, 'toThread').mockImplementation(async () => ({ ok: true }) as any)
+  await decisionClick(click('decision:0123456789:b'), dir, NOW)
+  expect(row).toEqual(['decision:0123456789:why:once', 'decision:0123456789:why:other'])
+  voidDecision('s1', { id: asked.id, reason: 'moved on' }, dir)
+  await new Promise(r => setTimeout(r, 0))
+  // The edit shows the void and keeps the row: no buttons are cleared, so those on the card are the ones the tap put there.
+  expect(edits).toHaveLength(1)
+  expect(edits[0]!.text).toContain('🚫 Voided by sloth')
+  expect(edits[0]!.text).toContain('Why, if it helps?')
+  expect(edits[0]!.clear).toBeUndefined()
+  // A tap on a button the card still shows records the why, and the footer counts it as asked and said.
+  await decisionClick(click(row[1]!), dir, NOW)
+  expect(logOf(dir).filter(e => e.event === 'why')).toMatchObject([{ id: asked.id, why: 'other' }])
+  const m = decisionMeasures(readLog(dir), NOW)
+  expect([m.whyAsked, m.why.other]).toEqual([1, 1])
+  // Another decision whose why was said before the void: the void takes the buttons off.
+  const said = { ...asked, id: '1111111111', messageId: 'm2' }
+  appendFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify(said))
+  await decisionClick(click('decision:1111111111:b'), dir, NOW)
+  await decisionClick(click('decision:1111111111:why:once'), dir, NOW)
+  voidDecision('s1', { id: said.id, reason: 'moved on' }, dir)
+  await new Promise(r => setTimeout(r, 0))
+  expect(edits.at(-1)!.clear).toBe(true)
+  spy.mockRestore()
+})
 test('a tap on the session\'s pick keeps no why row and records none; an Override records the row it offered', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
   const act = { event: 'acted', id: 'aaaaaaaaaa', session: 'sloth', thread: 't1', messageId: 'm9', did: 'refunded', at: '2026-12-13T00:00:00Z' }
