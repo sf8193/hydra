@@ -16,6 +16,8 @@ flowchart LR
   SP -.-> WC["<b>Write-confined specialist</b><br/>the operator's account,<br/>writes only in its workdir"]
   DO["<b>Disown</b><br/>a spawner lets go: the session<br/>answers to the operator alone"] -. "no owner, as a specialist's session has none" .-> SP
   SE["<b>Progress</b><br/>what a session says on each reply"] --> TN["<b>Turn</b><br/>whose move it is, unless hydra sees otherwise (effectiveTurn)"]
+  SL["<b>Session-state language</b><br/>24 patterns: how a session reports,<br/>hydra decides, a surface shows"] -.-> SE
+  ST["<b>Status</b><br/>what hydra sees the session doing,<br/>a closed list"] -.-> TN
   TN --> ND["<b>Need</b><br/>one ask of the operator,<br/>open until answered"]
   TN --> IT["<b>Item</b><br/>one thing it carries (a name, a label of where it stands),<br/>held by you (the operator), me or others"]
   IT --> LA["<b>Layout</b><br/>the modules a surface draws,<br/>in order, from a closed list"]
@@ -27,5 +29,5 @@ flowchart LR
   classDef board fill:#fdf2f8,stroke:#ec4899,color:#1f2937
   class TG,SP,RS,WC,MN core
   class GW,AP,CN,IN,PE,PL,TR,CV,EV step
-  class SE,TN,ND,IT,LA,BD board
+  class SL,SE,ST,TN,ND,IT,LA,BD board
   class RU gate

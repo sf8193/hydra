@@ -71,7 +71,7 @@ flowchart TD
 
 **Shows as.** *Schema:* `holder`, `next`, `needs_you`, `overview.items`. *Code:* one definition per word, imported. *Drawn:* 🫵 On you · 🤖 On me · 🤼 On others (the operator's own words; they do not change). *Toml:* `[home.<surface>]`, `home_layout`. *Glossary:* Progress, Item, Holder, Turn, Need, Layout, Home board.
 
-**Built.** Partly built. The item, holder, layout and board words are one word in every register (`shared/home-board.ts:70`, `shared/home-layout.ts:14`, the glossary rows). The status words are not: `HOME_STATUSES` (`shared/home-board.ts:13`), the live state in `engines/claude-status.ts:17`, the button table `BUTTONS` (`infra/home-status.ts`), the list serializers (`app/bridge-dispatch.ts:584`, `app/cli-handler.ts:166`) and the classic Slack tab each spell them their own way. See 10.
+**Built.** Partly built. The item, holder, layout and board words are one word in every register (`shared/home-board.ts:356`, `shared/home-layout.ts:14`, the glossary rows). The status words are not: `HOME_STATUSES` (`shared/home-board.ts:13`), the live state in `engines/claude-status.ts:17`, the button table `BUTTONS` (`infra/home-status.ts`), the list serializers (`app/bridge-dispatch.ts:584`, `app/cli-handler.ts:166`) and the classic Slack tab (the older Home tab, drawn until `[home.slack]` is set, which does not use the language) each spell them their own way. See 10.
 
 ### 2. Facts over claims
 
@@ -83,7 +83,7 @@ flowchart TD
 
 **Links.** ↓ 7, 9, 12, 13, 19. ↑ 14.
 
-**Shows as.** *Schema:* a claim carries the time hydra received it (`SessionProgress.at`, `app/progress.ts`). *Code:* the effective turn (9), the status probe (10), freshness (13). *Drawn:* a stale claim is dimmed and aged, never shown as live. *Toml:* none; no setting makes a stale claim current. *Glossary:* Turn.
+**Shows as.** *Schema:* a claim carries the time hydra received it (`SessionProgress.at`, `sessions/registry.ts:33`). *Code:* the effective turn (9), the status probe (10), freshness (13). *Drawn:* a stale claim is dimmed and aged, never shown as live. *Toml:* none; no setting makes a stale claim current. *Glossary:* Turn.
 
 **Built.** Partly built. The turn already lets facts beat the claim (`effectiveTurn`, `infra/home-status.ts:128`). A claim's age is drawn only for a working session (`app/dashboard.ts:187-188,234`); an idle session's claim is shown as current for as long as it stays idle.
 
@@ -115,7 +115,7 @@ flowchart TD
 
 **Links.** ↓ 6. ↑ 9, 14.
 
-**Shows as.** *Schema:* `progress.holder`, `progress.next`, `progress.next_url`. *Code:* `OverviewHolder` and `parseProgress` (`app/progress.ts:96`). *Drawn:* 🫵 / 🤖 / 🤼 and the move after the name. *Toml:* none; a session cannot group by anything else. *Glossary:* Holder, Turn.
+**Shows as.** *Schema:* `progress.holder`, `progress.next`, `progress.next_url`. *Code:* `OverviewHolder` (`shared/home-board.ts:350`) and `parseProgress` (`app/progress.ts:96`). *Drawn:* 🫵 / 🤖 / 🤼 and the move after the name. *Toml:* none; a session cannot group by anything else. *Glossary:* Holder, Turn.
 
 **Built.** Built today (`app/progress.ts:96-110`, `shared/home-board.ts:385`). On a board of every session, 🤖 is each session's own move, which the operator reads as "on hydra". The group keeps the operator's word, **On me** (pending the operator's word).
 
@@ -145,7 +145,7 @@ flowchart TD
 
 **Shows as.** *Schema:* `progress.overview.items[]`. *Code:* `OverviewItem`, `itemsOf` (`shared/home-board.ts`). *Drawn:* `name · label · move` with the holder's emoji. *Toml:* none. *Glossary:* Item.
 
-**Built.** Built today for the Home board (`shared/home-board.ts:70`; the contract in [home-board-language.md](home-board-language.md#the-item)). The Slack classic tab does not use items (`app/home-classic.ts:135`).
+**Built.** Built today for the Home board (`shared/home-board.ts:356`; the contract in [home-board-language.md](home-board-language.md#the-item)). The Slack classic tab does not use items (`app/home-classic.ts:135`).
 
 ### 7. A claim expires
 
@@ -171,9 +171,9 @@ flowchart TD
 
 **Links.** ↓ 9. ↑ 18.
 
-**Shows as.** *Schema:* `item.builder`. *Code:* `itemsOf` takes the builder's `BuilderTurn` (`shared/home-board.ts:107`). *Drawn:* the builder's emoji and name on its item; `+2 other builders` for the rest. *Toml:* none. *Glossary:* Item.
+**Shows as.** *Schema:* `item.builder`. *Code:* `itemsOf` takes the builder's `BuilderTurn` (`shared/home-board.ts:110`). *Drawn:* the builder's emoji and name on its item; `+2 other builders` for the rest. *Toml:* none. *Glossary:* Item.
 
-**Built.** Built today (`shared/home-board.ts:107-120`; [roll-up](home-board-language.md#roll-up)).
+**Built.** Built today (`shared/home-board.ts:110,133`; [roll-up](home-board-language.md#roll-up)).
 
 ---
 
@@ -205,7 +205,7 @@ flowchart TD
 
 **Shows as.** *Schema:* `HOME_STATUSES` (`shared/home-board.ts:13`). *Code:* `homeStatus` (`infra/home-status.ts:171`). *Drawn:* a word beside the name only for trouble. *Toml:* none. *Glossary:* Status.
 
-**Built.** Partly built. One list exists (`shared/home-board.ts:13-18`) and `homeStatus` decides from it; a prompt that waits on the operator now yields *Needs you* before *Blocked* (`infra/home-status.ts:175-176`). The other nine places that spell statuses still carry their own forms (the inventory's table of vocabularies), and thread titles never carry a status.
+**Built.** To build, as build (b). One list exists (`shared/home-board.ts:13-18`) and `homeStatus` decides from it, but the list still holds `needs_you` and `blocked`, and `homeStatus` returns *Blocked* before *Needs you* (`infra/home-status.ts:175-176`). A session paused on a permission or waiting prompt is therefore drawn *Blocked*, with its turn the session's. Beside it, the live state (`engines/claude-status.ts:17`), the button table (`infra/home-status.ts:18`), the two list serializers (`app/bridge-dispatch.ts:584`, `app/cli-handler.ts:166`) and the classic Slack tab each carry their own spelling, and a thread's title never carries a status.
 
 ### 11. Trouble is a fact
 
@@ -219,7 +219,7 @@ flowchart TD
 
 **Shows as.** *Schema:* none; derived. *Code:* `inTrouble` (`shared/home-board.ts:21`). *Drawn:* the status word beside the name, only here. *Toml:* a layout that would hide it is refused (20). *Glossary:* Status.
 
-**Built.** Built today (`shared/home-board.ts:21`, `:305`; the load error in `shared/home-layout.ts:47`). The classic Slack tab draws every status unfiltered (`app/home-classic.ts:135`).
+**Built.** Partly built. Trouble is always shown and a layout that would hide it is refused (`shared/home-board.ts:21,305`; `shared/home-layout.ts:47`). What is left: `inTrouble` is every status but Working and Idle, so it counts *Needs you* and *Blocked*, which under 10 are turns and not trouble. It narrows to what hydra holds (gone, stuck, a login, a limit, a plan, a dialog) when build (b) lands. The classic Slack tab draws every status unfiltered (`app/home-classic.ts:135`).
 
 ### 12. Durable facts
 
@@ -247,7 +247,7 @@ flowchart TD
 
 **Shows as.** *Schema:* `lastActive` on the session record. *Code:* one writer per kind of act. *Drawn:* the age on the row. *Toml:* none. *Glossary:* none.
 
-**Built.** Partly built. Last active is the chat message routed in, a call to hydra's tools, or a Codex stream; a delivery by `hydra deliver`, the Slack connector or a PR watch does not count, nor shell or file work (`shared/home-board.ts:329`).
+**Built.** Partly built. Last active is the chat message routed in, a call to hydra's tools, or a Codex stream; a delivery by `hydra deliver`, the Slack connector or a PR watch does not count, nor shell or file work (`shared/home-board.ts:330`).
 
 ---
 
@@ -307,7 +307,7 @@ flowchart TD
 
 **Shows as.** *Schema:* `url`, `move_url`, `next_url`. *Code:* `ciMark`, `waitMark` (`shared/home-board.ts:83`). *Drawn:* `✓ checks passed · ✗ checks failed · ⏳ checks running`. *Toml:* none. *Glossary:* Item.
 
-**Built.** Partly built. Names and moves link (`shared/home-board.ts:70`); the check marks and the PR strip carry no label.
+**Built.** Partly built. Names and moves link (`shared/home-board.ts:356`); the check marks and the PR strip carry no label.
 
 ### 18. The tree is authority
 
@@ -367,7 +367,7 @@ flowchart TD
 
 **Shows as.** *Schema:* snake_case keys. *Code:* camelCase of the same. *Drawn:* the same word. *Toml:* `layout`, `tree_root`, `home_layout`. *Glossary:* one row.
 
-**Built.** Partly built. `layout` and `home_layout` agree; `tree_root` names a session, while the glossary word for a session in the tree is its name.
+**Built.** Partly built. `layout` and `home_layout` agree; `tree_root` is the one key whose value is a session's name.
 
 ### 22. The schema teaches
 
@@ -403,7 +403,7 @@ flowchart TD
 
 **Forces.** Expressive inside is useful. Fixed at the edges is what makes the board trustworthy.
 
-**Therefore.** Whatever a template says, these stay as the language says: the turn words, needs first, trouble shown, the age of an old wait, and the count of what was cut. A template that says otherwise does not load.
+**Therefore.** Whatever a template says, these stay as the language says: the turn words, needs first, trouble shown, the age of an old wait, and the count of what was cut. A template also never renames a word of the language, never shows an expired claim (7) as live, and never sets a status hydra did not decide (10). A template that says otherwise does not load.
 
 **Links.** ↓ 11, 14, 20. ↑ none.
 
