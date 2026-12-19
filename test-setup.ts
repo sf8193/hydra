@@ -171,7 +171,7 @@ process.env.HYDRA_CODEX_ROOT = join(dir, 'codex')
 // (engines/engine-program.ts looks for it before anything is made). Only this process's PATH: a real tmux pane or child keeps its own.
 const stubBin = join(dir, 'bin')
 mkdirSync(stubBin, { recursive: true })
-for (const name of ['agy', 'omp', 'codex']) writeFileSync(join(stubBin, name), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+for (const name of ['agy', 'omp', 'opencode', 'codex']) writeFileSync(join(stubBin, name), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
 process.env.PATH = `${stubBin}:${process.env.PATH ?? ''}`
 
 applyHermeticGit(process.env)

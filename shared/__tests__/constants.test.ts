@@ -1,5 +1,6 @@
 import { describe, test, expect, afterEach } from 'bun:test'
 import type { EngineName } from '../engines/index.js'
+import { ENGINE_PROFILES } from '../engines/index.js'
 import { UNIVERSAL_TOOLS } from '../tool-definitions.js'
 import { AGY_MODEL_ALIASES, ALL_ENGINE_ALIAS_PATTERN, ENGINE_ALIAS_ENTRIES, ENGINE_ALIAS_KEYS, engineAliasPattern, resolveAgyModelAlias, resolveAnyEngineAlias, engineOfModel, resolveLaunchSelection, ompProvider, OMP_MODEL_ALIASES, resolveOmpModelAlias, SESSION_LABELS, isSessionLabel, parseSessionLabel, resolveModelAlias, resolveCodexModelAlias, isKnownModel, contextWindowOf, withContextSuffix, canonicalModel, byteTmuxName, MODEL_ALIASES, MODEL_ALIAS_PATTERN, CODEX_MODEL_ALIASES, CODEX_MODEL_ALIAS_PATTERN, KNOWN_MODELS, normalizeReviewRounds, parseIdleTtl, MAX_IDLE_TTL_MS } from '../constants.js'
 
@@ -395,7 +396,7 @@ describe('agy model aliases', () => {
 })
 
 describe('the engine alias tables', () => {
-  const tables = { claude: MODEL_ALIASES, codex: CODEX_MODEL_ALIASES, omp: OMP_MODEL_ALIASES, agy: AGY_MODEL_ALIASES } as const
+  const tables = { claude: MODEL_ALIASES, codex: CODEX_MODEL_ALIASES, omp: OMP_MODEL_ALIASES, agy: AGY_MODEL_ALIASES, opencode: ENGINE_PROFILES.opencode.aliases } as const
   test('every alias belongs to the one engine whose table holds it, and resolves to that table\'s id', () => {
     for (const [engine, table] of Object.entries(tables) as Array<[EngineName, Record<string, string>]>) {
       for (const [alias, id] of Object.entries(table)) {

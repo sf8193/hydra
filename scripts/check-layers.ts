@@ -23,7 +23,7 @@ export function tierOf(path: string): number | undefined {
   const top = path.split('/')[0]
   if (['shared', 'config', 'routing'].includes(top) || path === 'throttled-queue.ts') return 0
   if (top === 'sessions') return 2
-  if (top === 'infra' || top === 'gateways' || top === 'omp' || top === 'engines') return 1
+  if (top === 'infra' || top === 'gateways' || top === 'omp' || top === 'opencode' || top === 'engines') return 1
   if (['connectors', 'protocols'].includes(top)) return 3
   if (top === 'cli' || path === 'daemon.ts' || path === 'bridge.ts' || path === 'boot-probe.ts') return 5
   if (top === 'app') return 4

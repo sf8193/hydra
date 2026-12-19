@@ -62,7 +62,7 @@ export const RULES: readonly Rule[] = [
   {
     id: 'engine-name-branch',
     principle: CAPABILITIES_NOT_NAMES,
-    pattern: nameBranch('engine', ['claude', 'codex', 'agy', 'omp']),
+    pattern: nameBranch('engine', ['claude', 'codex', 'agy', 'omp', 'opencode']),
     // engines/ is where an engine's behaviour lives; config/ and cli/ as for platform-name-branch.
     owners: ['engines/', 'config/', 'cli/'],
     allowed: [],
