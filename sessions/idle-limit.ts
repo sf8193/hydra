@@ -100,13 +100,13 @@ function hasLiveChild(info: SessionInfo): boolean {
  * deadline it should have now, or undefined to go ahead. At the reap only an unanswered message, a
  * live child or being busy counts: the session's own answer to the nudge is a tool call, and must not save it.
  */
-async function stillInUse(info: SessionInfo, now: number, sinceNudge = false): Promise<number | undefined> {
+async function stillInUse(info: SessionInfo, now: number, sinceNudge = false): Promise<{ until: number; why: 'unreachable' | 'in-use' } | undefined> {
   // A host that cannot answer says nothing about the session: it is not reaped for what cannot be seen.
-  if (occupancy(info) === 'unreachable') return now + TMUX_HOLD_MS
+  if (occupancy(info) === 'unreachable') return { until: now + TMUX_HOLD_MS, why: 'unreachable' }
   if (kindOf(info) !== 'idle-reap') return undefined
   const ttl = idleTtlMs(info)
-  if (awaitingReply(info) || hasLiveChild(info) || await isBusy(info).catch(() => false)) return now + ttl
-  return !sinceNudge && info.lastActive + ttl > now ? info.lastActive + ttl : undefined
+  if (awaitingReply(info) || hasLiveChild(info) || await isBusy(info).catch(() => false)) return { until: now + ttl, why: 'in-use' }
+  return !sinceNudge && info.lastActive + ttl > now ? { until: info.lastActive + ttl, why: 'in-use' } : undefined
 }
 
 /** Re-arm `sessionId` at `deadline`, if the session still has an idle limit. */
@@ -137,7 +137,7 @@ function schedule(sessionId: string): void {
     const later = await stillInUse(live, Date.now())
     // A person's message while the check ran has already re-armed the clock.
     if (timers.get(sessionId) !== entry) return
-    if (later !== undefined) return rearm(sessionId, later)
+    if (later) return rearm(sessionId, later.until)
     const kind = kindOf(live)
     const idle = formatDuration(idleTtlMs(live))
     const grace = IDLE_GRACE_MS / 60000
@@ -162,8 +162,8 @@ function schedule(sessionId: string): void {
       const later = await stillInUse(target, Date.now(), true)
       if (timers.get(sessionId) !== entry) return
       // The nudge was sent: an unreachable host waits out its hold and the reap is tried again, not the whole cycle.
-      if (later !== undefined && occupancy(target) === 'unreachable') { entry.reap = setTimeout(reapNow, later - Date.now()); return }
-      if (later !== undefined) return rearm(sessionId, later)
+      if (later?.why === 'unreachable') { entry.reap = setTimeout(reapNow, later.until - Date.now()); return }
+      if (later) return rearm(sessionId, later.until)
       timers.delete(sessionId)
       if (!reaper) {
         process.stderr.write(`daemon: idle-limit: no reaper installed, cannot reap ${target.tmuxName}\n`)

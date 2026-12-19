@@ -14,8 +14,7 @@ export const EXPECT_WINDOW_MS = 60_000
 export type ExpectationChoice = 'wait' | 'clear' | 'redeliver' | 'tell'
 
 export function decideExpectation(o: { turnStarted: boolean | undefined; idle: boolean; ageMs: number; attempts: number; occupancy: Occupancy }): ExpectationChoice {
-  if (o.turnStarted !== false) return 'clear'
-  if (!deliverable(o.occupancy).ok) return 'clear'
+  if (o.turnStarted !== false || !deliverable(o.occupancy).ok) return 'clear'
   if (o.occupancy !== 'connected' || !o.idle || o.ageMs < EXPECT_WINDOW_MS) return 'wait'
   return o.attempts === 0 ? 'redeliver' : 'tell'
 }

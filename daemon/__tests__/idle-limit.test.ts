@@ -272,6 +272,29 @@ describe('idle reap (HYDRA_IDLE_REAP_DAYS)', () => {
     expect(reapCalls.length).toBe(1)
   })
 
+  test('a host that goes unreachable while the reap\'s busy check runs: the session was busy, so the nudge cycle restarts', async () => {
+    process.env.HYDRA_IDLE_REAP_DAYS = '2'
+    jest.useFakeTimers()
+    let liveness: 'alive' | 'unreachable' = 'alive'
+    const adapter = { liveness: () => liveness, isConnected: () => false } as any
+    const releases: Array<(busy: boolean) => void> = []
+    _resetIdleLimitsForTesting(async (info, reason, opts) => { reapCalls.push({ id: info.sessionId, reason, opts }) }, () => new Promise(r => { releases.push(r) }))
+    const a = owner('a', { idleDeadline: Date.now() - 1, lastActive: Date.now() - 3 * DAY, adapter })
+    resumeIdleLimit('a')
+    jest.advanceTimersByTime(1)
+    await settle()
+    releases.shift()!(false)
+    await settle()
+    expect(sent.length).toBe(1)
+    jest.advanceTimersByTime(IDLE_GRACE_MS)
+    await settle()
+    liveness = 'unreachable'
+    releases.shift()!(true)  // busy answers after the host stopped answering
+    await settle()
+    expect(reapCalls).toEqual([])
+    expect(a.idleDeadline!).toBeGreaterThan(Date.now() + DAY)
+  })
+
   test('an ephemeral reap is unchanged by the knob, working or not', async () => {
     process.env.HYDRA_IDLE_REAP_DAYS = '2'
     jest.useFakeTimers()
