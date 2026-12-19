@@ -96,7 +96,7 @@ test('a handoff to a model whose program is missing ends nothing', async () => {
   expect(killed).toBe(false)
 })
 
-for (const [engine, model] of [['agy', 'carbon'], ['codex', 'sol'], ['omp', 'omp-sonnet']] as const) {
+for (const [engine, model] of [['agy', 'carbon'], ['codex', 'sol'], ['omp', 'omp-sonnet'], ['opencode', 'oc-sonnet']] as const) {
   test(`doSpawnSession refuses ${model} (${engine}) before a thread, a session or a worktree exists`, async () => {
     const before = [...registry.values()].length
     await expect(doSpawnSession('review this', 'c1', undefined, { model })).rejects.toThrow(`needs \`${engine}\``)

@@ -1,6 +1,6 @@
 # Hydra
 
-Talk to many Claude Code/Codex/AGY sessions from Slack or Discord. Each session gets its own thread and its own tmux window, so you can read it in chat or attach to the terminal.
+Talk to many Claude Code/Codex/AGY/OpenCode sessions from Slack or Discord. Each session gets its own thread and its own tmux window, so you can read it in chat or attach to the terminal.
 
 **Example.** In your main thread: `spawn: fix the 5 easiest tech-debt tickets`. Hydra opens a session in its own thread (otter, pixel, maple...). It can spawn more sessions for the tickets, each in its own thread, and they report back when done. `spawn-wt:` gives a session its own git worktree. To see what one is really doing: `tmux attach -t <name>`.
 
@@ -93,6 +93,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | Disowning a session (`hydra disown <name>`, [commands.md](docs/commands.md#take-over-a-session-another-session-started)) | you drive a session another session spawned, and it should stop reporting to its spawner and leave that spawner's tree on /home | the spawner keeps its hold: every turn the session ends is relayed to it as an unreported report |
 | Restarting the daemon while a review is running ([commands.md](docs/commands.md#a-restart-while-a-review-runs)) | you restart often (`hydra restart`, `restart` in chat) while sessions review each other | `hydra restart` names the runs in progress and stops; add `--force` (`restart +force` in chat) to go on. The run is saved to disk and picked up on boot: its reviewer rejoins, or the thread is told what was lost and how to run it again |
 | Schedules ([schedules.md](docs/schedules.md)) | something should run on a clock | — |
+| OpenCode sessions ([opencode.md](docs/opencode.md)) | you want a session to run in OpenCode instead of Claude Code (`spawn oc-sonnet: topic`) | `spawn: topic` runs it on Claude Code |
 | A connector app, router, `[[rules]]` and `[guard]` ([slack.md](docs/slack.md#which-setup-do-you-want)) | people other than you tag a bot and need a session picked for them | the gateway alone |
 
 ## Docs
@@ -108,7 +109,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 - [Chat commands by goal](docs/commands.md): what to type to start, steer, review, recover and end sessions.
 - [Handoff](docs/handoff.md): move a session to a fresh context in the same thread, keeping its work.
 - [Forking](docs/forking.md): start a session from a copy of another's conversation.
-- [Other engines](docs/agy.md): sessions on Google's Antigravity CLI; [Codex recovery notes](docs/CODEX_COMMAND_PARITY.md).
+- [Other engines](docs/agy.md): sessions on Google's Antigravity CLI; [OpenCode](docs/opencode.md); [Codex recovery notes](docs/CODEX_COMMAND_PARITY.md).
 - [Home board](docs/home-board-language.md): how sessions report progress on the Slack Home tab and `/home`.
 
 **Extend**

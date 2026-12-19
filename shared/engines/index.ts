@@ -7,11 +7,12 @@ import { agy } from './agy.js'
 import { claude } from './claude.js'
 import { codex } from './codex.js'
 import { omp } from './omp.js'
+import { opencode } from './opencode.js'
 import type { EngineProfile } from './profile.js'
 
 export type { EngineProfile, DefaultModel } from './profile.js'
 
-export const ENGINE_PROFILES = { claude, codex, omp, agy } as const satisfies Record<string, EngineProfile>
+export const ENGINE_PROFILES = { claude, codex, omp, agy, opencode } as const satisfies Record<string, EngineProfile>
 
 export type EngineName = keyof typeof ENGINE_PROFILES
 export const ENGINES = Object.keys(ENGINE_PROFILES) as readonly EngineName[]

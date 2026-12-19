@@ -6,6 +6,7 @@ import { registry } from './registry.js'
 import { codexPiggyback } from './codex-piggyback.js'
 import { OmpEngine } from '../engines/omp-engine.js'
 import { AgyEngine } from '../engines/agy-engine.js'
+import { OpencodeEngine } from '../engines/opencode-engine.js'
 import type { EngineAdapter, ProviderId } from '../engines/engine-adapter.js'
 
 export const codexEngine = new CodexEngine()
@@ -18,6 +19,7 @@ export const engines: Record<ProviderId, EngineAdapter> = {
   codex: new CodexEngineAdapter(codexEngine, codexLaunchProcess, codexPiggyback, registry),
   omp: new OmpEngine(claudeEngine),
   agy: new AgyEngine(claudeEngine),
+  opencode: new OpencodeEngine(claudeEngine),
 }
 
 export function resolveEngine(provider: ProviderId | undefined): EngineAdapter {

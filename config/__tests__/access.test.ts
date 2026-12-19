@@ -299,13 +299,19 @@ describe('engine', () => {
   })
   test('omp is refused for a specialist, restricted or not, with its own one message', () => {
     for (const body of ['restricted = true\nengine = "omp"', 'engine = "omp"']) {
-      expect(errorsOf(spec(body))).toEqual([`specialists.ops.engine: omp cannot restrict a session's tools, so a specialist cannot use it; use claude, codex, or agy`])
+      expect(errorsOf(spec(body))).toEqual([`specialists.ops.engine: omp cannot restrict a session's tools, so a specialist cannot use it; use claude, codex, agy, or opencode`])
     }
   })
   test('agy runs an unrestricted specialist, named by engine or by model alias; restricted = true is refused as for codex', () => {
     expect(ok(spec('engine = "agy"')).config.specialists.ops.engine).toBe('agy')
     expect(ok(spec('model = "neon"')).config.specialists.ops.model).toBe('neon')
     expect(errorsOf(spec('restricted = true\nengine = "agy"'))).toEqual([`specialists.ops.engine: agy can't run a restricted specialist: that engine cannot restrict its tools; use claude (engine = "claude", or a Claude model), or set restricted = false`])
+  })
+  test('opencode runs an unrestricted specialist, named by engine or by an oc- alias; restricted and write-confined are refused', () => {
+    expect(ok(spec('engine = "opencode"')).config.specialists.ops.engine).toBe('opencode')
+    expect(ok(spec('model = "oc-sonnet"')).config.specialists.ops.model).toBe('oc-sonnet')
+    expect(errorsOf(spec('restricted = true\nengine = "opencode"'))).toEqual([`specialists.ops.engine: opencode can't run a restricted specialist: that engine cannot restrict its tools; use claude (engine = "claude", or a Claude model), or set restricted = false`])
+    expect(errorsOf(spec('can_only_write_to = "workdir"\nengine = "opencode"'))).toEqual([`specialists.ops.engine: opencode can't run a write-confined specialist: only Claude Code's own sandbox does the confining; use claude (engine = "claude", or a Claude model), or remove can_only_write_to`])
   })
   test('claude, or no engine, loads', () => {
     expect(ok(spec('restricted = true\nengine = "claude"')).config.specialists.ops.engine).toBe('claude')
