@@ -47,7 +47,9 @@ function lastRows(opencodeId: string, limit: number): Row[] {
   try { return (db()?.query('select id, type, data from session_message where session_id = ? order by seq desc limit ?').all(opencodeId, limit) as Row[] | undefined) ?? [] } catch { return [] }
 }
 
-const parse = (s: string): Record<string, any> => { try { return JSON.parse(s) } catch { return {} } }
+/** The JSON fields hydra reads from a message or part row; OpenCode writes more. */
+type RowData = { time?: { created?: number }; text?: string; tokens?: { input?: number; cache?: { read?: number; write?: number } } }
+const parse = (s: string): RowData => { try { const v: unknown = JSON.parse(s); return v && typeof v === 'object' ? v as RowData : {} } catch { return {} } }
 
 /**
  * Whether the turn that answers a message delivered at sinceMs is over, and its answer: the session's last row is `idle`, written at or after

@@ -13,7 +13,7 @@ It runs in tmux like a Claude session, so `tmux attach -t <name>` shows OpenCode
 
 ## What does not (yet)
 
-- Specialists, `restricted`, `can_only_write_to` and `read_only`: OpenCode cannot limit a session's tools, so hydra refuses them.
+- `restricted`, `can_only_write_to` and `read_only`: OpenCode cannot limit a session's tools, so hydra refuses them. A specialist with neither runs on OpenCode (`engine = "opencode"` or an `oc-` model) with the operator's access, as on Codex.
 - Forking (`fork_from`) and templates (`respawn +f`).
 - A spawn with no prompt leaves the TUI on its home screen until the first chat message: OpenCode opens a session it has not seen only when it is given a prompt.
 
