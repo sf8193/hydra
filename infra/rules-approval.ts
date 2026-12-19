@@ -14,7 +14,7 @@ function read(stateDir: string): Approved {
   try {
     const v: unknown = JSON.parse(readFileSync(path, 'utf8'))
     return v && typeof v === 'object' && !Array.isArray(v) ? v as Approved : {}
-  } catch { return {} }   // unreadable approves nothing: a rule then backs no confirm-first or act (fail closed)
+  } catch { return {} }   // unreadable approves nothing: a rule then backs nothing (fail closed)
 }
 
 /** The operator approved `text` as the contents of `file`. */

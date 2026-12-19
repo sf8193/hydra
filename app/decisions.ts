@@ -33,14 +33,17 @@ export function cardDrawing(): CardDrawing {
   return { clock: profile.clockTime ?? utcClock, ...(gateway.relativeTime && { relative: (at: Date) => gateway.relativeTime!(at) }) }
 }
 
-/** The marks hydra's own lines of a card start with (the head 🧭 ☑️ ⚡, the rule 📜, a notice ⚠️ ⏳ ✅ 🚫), and the invisible characters that would hide one. */
-const HYDRA_MARKED_LINE = /^\s*(?:[-*•]\s+)?(?:[🧭☑⚡📜⚠⏳✅🚫\uFE0E\uFE0F\s])+/u
+/** The marks hydra's own lines of a card start with (the head 🧭 ☑️ ⚡, the rule 📜, a notice ⚠️ ⏳ ✅ 🚫), and a `:name:` shortcode, which Slack draws as the emoji it names (`:scroll:` is 📜). */
+const HYDRA_MARKED_LINE = /^\s*(?:[-*•]\s+)?(?:[🧭☑⚡📜⚠⏳✅🚫\uFE0E\uFE0F\s]|:[\w+-]+:)+/u
 /** Text a session wrote, as the card may show it: cleaned of every invisible and direction-changing character (`clean`, which would otherwise
  *  hide a mark from the check below), a CR or a Unicode line or paragraph separator read as the line break it may draw as, and no line
  *  starting as one of hydra's own does, so a session cannot put a rule line, a warning or a second head on a card. The marks are cut
  *  from the front of a line; the words stay. */
 export const sessionText = (text: string): string =>
   clean(text.replace(/\r\n?|[\u2028\u2029\u0085\u000B\u000C]/g, '\n')).split('\n').map(l => l.replace(HYDRA_MARKED_LINE, '')).join('\n').trim()
+
+/** A session's word that is one line on the card, a rule's quote or a button's label: cleaned, and its whitespace (a line break included) one space. */
+export const oneCleanLine = (text: string): string => clean(text).replace(/\s+/g, ' ').trim()
 
 /** `context` as the card shows it: each line a bullet (a bullet the session wrote is not doubled); a single line stays a line. */
 function contextLines(context: string | undefined): string[] {
@@ -93,7 +96,7 @@ function ruleStanding(kind: Kind, rule: string | undefined, stateDir: string): {
   if (typeof home === 'string') return { refusal: home }
   // A rule is cited only as the operator approved its file (infra/rules-approval.ts), since a session can write it: an ask's card shows the rule
   // line as hydra's own, so the words on it must be words the operator approved.
-  const backs = kind === 'ask' ? 'a decision cannot cite its rules' : 'its rules back no confirm-first or act'
+  const backs = 'its rules back nothing'
   const approval = rulesApproval(stateDir, home.file, readFileSync(home.file, 'utf8'))
   if (approval === 'unrecorded') return { refusal: `the rules file ${home.file} has no approval on record, so ${backs}; the operator approves it by hydra init, or by approving an edit of it (hydra config propose --file)` }
   if (approval === 'changed') return { changedFile: home.file, refusal: `the rules file ${home.file} changed since the operator approved it, outside a config proposal, so ${backs}; edit it only with hydra config propose --file` }
@@ -108,7 +111,7 @@ const toldChanged = new Set<string>()
 async function tellRulesChanged(threadId: string, file: string): Promise<void> {
   if (toldChanged.has(file)) return
   toldChanged.add(file)
-  await safeSend(threadId, `⚠️ The rules file ${file} changed outside a config proposal, so its rules back no confirm-first or act until you approve it again. Edit it with \`hydra config propose --file\`.`)
+  await safeSend(threadId, `⚠️ The rules file ${file} changed outside a config proposal, so its rules back nothing until you approve it again. Edit it with \`hydra config propose --file\`.`)
 }
 
 /** The longest a decision may wait before it expires: a case that needs longer asks again. */
@@ -158,14 +161,15 @@ export async function askDecision(callerSessionId: string | undefined, args: { k
   if (!question) throw new Error('decision: say the question; it is the first line of the card')
   const kind = (args.kind?.trim().toLowerCase() || 'ask') as NonNullable<Asked['kind']>
   if (kind !== 'ask' && kind !== 'confirm') throw new Error('decision: kind is ask or confirm (an act the session already did is act_and_report)')
-  const options = args.options.map(o => o.trim())
+  const options = args.options.map(oneCleanLine)
   const empty = options.findIndex(o => !o)
   if (empty >= 0) throw new Error(`decision: option (${LETTERS[empty] ?? empty + 1}) is empty; each option is a button's whole label, and the letters follow the order you give`)
   if (options.length < 2 || options.length > LETTERS.length) throw new Error(`decision: give 2 to ${LETTERS.length} options; got ${options.length}`)
   // A confirm-first is a prepared act behind one tap: its two options are doing it and not doing it.
   if (kind === 'confirm' && options.length !== 2) throw new Error(`decision: a confirm-first has two options, such as "Do it" and "Not now"; got ${options.length}`)
-  const rule = args.rule?.trim() || undefined
-  const { refusal, ruleLine, ruleFile, changedFile } = ruleStanding(kind, rule, stateDir)
+  const cited = clean(args.rule ?? '').trim() || undefined   // a quote across lines is refused (ruleHome); the card shows one line
+  const rule = cited && oneCleanLine(cited)
+  const { refusal, ruleLine, ruleFile, changedFile } = ruleStanding(kind, cited, stateDir)
   if (changedFile) await tellRulesChanged(caller.threadId, changedFile)
   if (refusal) throw new Error(`decision: ${refusal}`)
   const valid: readonly string[] = LETTERS.slice(0, options.length)
@@ -175,7 +179,7 @@ export async function askDecision(callerSessionId: string | undefined, args: { k
   const { maxButtonLabel } = gatewayProfile(gateway.platform)
   const long = options.flatMap((o, i) => [...o].length > maxButtonLabel ? [`(${LETTERS[i]}) is ${[...o].length}`] : [])
   if (long.length) throw new Error(`decision: an option is its button's label, at most ${maxButtonLabel} characters here; ${long.join(', ')}. Shorten it, or put the detail in context`)
-  const kase = args.case?.trim() || undefined, topic = args.topic?.trim() || undefined
+  const kase = oneCleanLine(args.case ?? '') || undefined, topic = oneCleanLine(args.topic ?? '') || undefined
   if (topic && !kase) throw new Error('decision: topic says what about a case the decision asks; give the case too')
   const expiresIn = args.expires_in?.trim() ? parseDuration(args.expires_in, MAX_DECISION_EXPIRY_MS) : undefined
   if (expiresIn === null) throw new Error(`decision: expires_in is a duration like 90m, 12h or 2d, at most ${formatDuration(MAX_DECISION_EXPIRY_MS)}; got "${args.expires_in}"`)
@@ -210,9 +214,9 @@ export async function askDecision(callerSessionId: string | undefined, args: { k
  *  is still posted and recorded, with why (`breach`), and is a miss. An Override tells the session to reverse what it did, and is a miss. */
 export async function actAndReport(callerSessionId: string | undefined, args: { did: string; rule?: string; context?: string; token?: string }, stateDir = STATE_DIR, now = Date.now()): Promise<string> {
   const caller = callerOf(callerSessionId, 'act_and_report', 'report one')
-  const did = sessionText(args.did), context = sessionText(args.context ?? ''), rule = args.rule?.trim() || undefined
+  const did = sessionText(args.did), context = sessionText(args.context ?? ''), cited = clean(args.rule ?? '').trim() || undefined, rule = cited && oneCleanLine(cited)
   if (!did) throw new Error('act_and_report: say what you did (did)')
-  const { refusal: breach, ruleLine, ruleFile } = ruleStanding('act', rule, stateDir)
+  const { refusal: breach, ruleLine, ruleFile } = ruleStanding('act', cited, stateDir)
   const id = randomBytes(5).toString('hex')
   const fields = { did, ...(context && { context }), ...(rule && { rule }), ...(ruleLine && { ruleLine }), ...(ruleFile && { ruleFile }), ...(breach && { breach }), ...(args.token?.trim() && { token: args.token.trim() }) }
   const text = decisionMessage(fields, cardDrawing())

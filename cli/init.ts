@@ -490,7 +490,7 @@ export async function initPlatform(
     if ((e as NodeJS.ErrnoException).code !== 'EEXIST') io.error(`warning: could not write ${rulesFile}: ${(e as Error).message}`)
   }
   // The operator chose this file at init, so what it holds now is approved: its rules back confirm-first and act (infra/rules-approval.ts).
-  try { approveRules(stateDir, rulesFile, readFileSync(rulesFile, 'utf8')) } catch (e) { io.error(`warning: could not record approval of ${rulesFile}: ${(e as Error).message}; its rules back no confirm-first or act until you approve it by a config proposal`) }
+  try { approveRules(stateDir, rulesFile, readFileSync(rulesFile, 'utf8')) } catch (e) { io.error(`warning: could not record approval of ${rulesFile}: ${(e as Error).message}; its rules back nothing until you approve it by a config proposal`) }
   io.log(`Claude sessions read your rules once ${join(cwd, 'CLAUDE.md')} links them; add this line there: @${rulesFile}`)
 
   // After the files, so a failed write above never leaves a system file changed.

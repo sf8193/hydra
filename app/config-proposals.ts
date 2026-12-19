@@ -227,7 +227,7 @@ function applyRules(p: Proposal & { file: string }, stateDir: string, now: numbe
   // The operator approved this text: the rules in it back confirm-first and act (infra/rules-approval.ts). The file is written by now, so a
   // failure here is said as that: its rules back nothing until the same text is proposed and approved again.
   try { approveRules(stateDir, p.file, p.text) } catch (e) {
-    return { ok: false, error: `${p.file} was written, but its approval could not be recorded (${(e as Error).message}; the file before is at ${backup}), so its rules back no confirm-first or act until a proposal for it is approved again.` }
+    return { ok: false, error: `${p.file} was written, but its approval could not be recorded (${(e as Error).message}; the file before is at ${backup}), so its rules back nothing until a proposal for it is approved again.` }
   }
   return { ok: true, backup }
 }
