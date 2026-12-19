@@ -147,8 +147,10 @@ export const WHY_LABELS: Record<WhyKind, string> = { once: 'Not this time', neve
 /** The card's text and buttons once `c` closed it: with the why row its line records (whyRow). */
 function closedWithRow(d: Decision, c: Answer | Override): { text: string; buttons?: ButtonDef[] } {
   const row = whyRow(c), text = closedCard(d, outcomeOf(d, c))
-  return row.length ? { text: `${text}\n${WHY_PROMPT}`, buttons: row.map(w => ({ id: `decision:${d.id}:why:${w}`, label: WHY_LABELS[w], style: 'secondary' })) } : { text }
+  return row.length ? { text: `${text}\n${WHY_PROMPT}`, buttons: whyButtons(d.id, row) } : { text }
 }
+/** The buttons of a why row: one per why it offers. */
+const whyButtons = (id: string, row: readonly WhyKind[]): ButtonDef[] => row.map(w => ({ id: `decision:${id}:why:${w}`, label: WHY_LABELS[w], style: 'secondary' }))
 /** What the session is told of the operator's why, so it learns the right lesson. `once` tells it nothing: there is no lesson, and a
  *  notice would wake it for none. */
 const WHY_TOLD: Record<Exclude<WhyKind, 'once'>, string> = {
@@ -393,6 +395,10 @@ export function bindDecisions(): () => void {
 /** The room the card's outcome line leaves for a void's reason, after "🚫 Voided by <name> (the operator had chosen <a button label>): ". */
 const VOID_REASON_MAX = OUTCOME_ROOM - 150
 
+/** The card's last line once its session voided it: who, the answer the operator had given (it still counts), and why it no longer stands. */
+const voidedOutcome = (a: Asked, answer: Answer | undefined, by: string, reason: string): string =>
+  `🚫 Voided by ${by}${answer ? ` (the operator had chosen ${answer.choice === NONE ? 'none of these' : optionOf(a, answer.choice)})` : ''}: ${reason}`
+
 /** `void_decision`: the session in a decision's thread says the decision, or the operator's answer to it, no longer stands (its case
  *  moved on). Final: nothing after a void counts; an answer the operator gave before it still counts, with its why. */
 export function voidDecision(callerSessionId: string | undefined, args: { id: string; reason: string }, stateDir = STATE_DIR, now = Date.now()): string {
@@ -410,11 +416,10 @@ export function voidDecision(callerSessionId: string | undefined, args: { id: st
   if (current && !isAnswer(current)) throw new Error(`void_decision: decision ${asked.id} is already closed (${current.how})`)
   const at = new Date(now).toISOString()
   append(stateDir, { event: 'closed', id: asked.id, how: 'voided', by: caller.tmuxName, evidence: { text: reason, at }, at })
-  const had = current ? ` (the operator had chosen ${current.choice === NONE ? 'none of these' : optionOf(asked, current.choice)})` : ''
-  const voided = `🚫 Voided by ${caller.tmuxName}${had}: ${reason}`
+  const voided = voidedOutcome(asked, current, caller.tmuxName, reason)
   // The answer still counts, and so does a why it was offered: a miss whose why is still owed keeps its row on the voided card, the one place the operator can give it.
   if (current && whyRow(current).length && whyOf(log, asked.id) === undefined) {
-    gateway.edit(asked.thread, asked.messageId, `${closedCard(asked, voided)}\n${WHY_PROMPT}`, { card: true })
+    gateway.edit(asked.thread, asked.messageId, `${closedCard(asked, voided)}\n${WHY_PROMPT}`, { card: true, buttons: whyButtons(asked.id, whyRow(current)) })
       .catch(e => process.stderr.write(`daemon: decision ${asked.id}: card not updated: ${(e as Error).message}\n`))
   } else closeCard(asked, voided)
   return `decision ${asked.id} voided${current ? '; the operator\'s answer still counts in the measures' : ''}`
@@ -583,13 +588,17 @@ export function decideWhyClick(customId: string, userId: string, operators: stri
 
 /** Records the operator's why, closes the row with their answer on it, and tells the session what lesson, if any, to take. */
 async function whyClick(click: ButtonClick, stateDir: string, now: number): Promise<void> {
-  const w = decideWhyClick(click.customId, click.userId, operatorIds(), readLog(stateDir))
+  const log = readLog(stateDir)
+  const w = decideWhyClick(click.customId, click.userId, operatorIds(), log)
   if (w.kind === 'not-ours') return
   if (w.kind === 'refuse') return await click.respond(w.text)
   const at = new Date(now).toISOString()
   // Recorded before any await, so a second tap reads it as said.
   append(stateDir, { event: 'why', id: w.decision.id, why: w.why, by: click.userId, at })
-  await click.clearButtons(closedCard(w.decision, `${outcomeOf(w.decision, w.closed)}\nWhy: ${WHY_LABELS[w.why]}`), { card: true })
+  // A card the session voided after the answer keeps its void line: the why is said of a miss that still counts, not of a live answer.
+  const last = closedLine(log, w.decision.id)
+  const outcome = last?.how === 'voided' && w.decision.event === 'asked' ? voidedOutcome(w.decision, w.closed as Answer, last.by, last.evidence.text) : outcomeOf(w.decision, w.closed)
+  await click.clearButtons(closedCard(w.decision, `${outcome}\nWhy: ${WHY_LABELS[w.why]}`), { card: true })
     .catch(e => process.stderr.write(`daemon: decision ${w.decision.id}: card not updated: ${(e as Error).message}\n`))
   if (w.why === 'once') return
   const r = await tellThread(w.decision.thread, `The operator said why your guess on decision ${w.decision.id} missed: ${WHY_TOLD[w.why]}`, stateDir)

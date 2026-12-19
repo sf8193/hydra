@@ -317,11 +317,12 @@ test('a void after a missed tap keeps the card\'s why buttons and shows the void
   registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
   registry.setThread('t1', 's1')
   operatorConfig()
-  const edits: { text: string; clear?: boolean }[] = []
-  gateway.edit = (async (_c: string, _m: string, text: string, o?: { clearButtons?: boolean }) => { edits.push({ text, clear: o?.clearButtons }); return 'm' }) as typeof gateway.edit
+  const edits: { text: string; clear?: boolean; buttons?: string[] }[] = []
+  gateway.edit = (async (_c: string, _m: string, text: string, o?: { clearButtons?: boolean; buttons?: { id: string }[] }) => { edits.push({ text, clear: o?.clearButtons, buttons: o?.buttons?.map(b => b.id) }); return 'm' }) as typeof gateway.edit
   let row: string[] = []
+  const shown: string[] = []
   const click = (customId: string) => ({ userId: '100', customId, messageContent: 'card', edited: async () => false,
-    respond: async (_t: string, b?: { id: string }[]) => { if (b) row = b.map(x => x.id) }, clearButtons: async () => { row = [] } }) as unknown as ButtonClick
+    respond: async (_t: string, b?: { id: string }[]) => { if (b) row = b.map(x => x.id) }, clearButtons: async (t: string) => { row = []; shown.push(t) } }) as unknown as ButtonClick
   const spy = spyOn(targets, 'toThread').mockImplementation(async () => ({ ok: true }) as any)
   await decisionClick(click('decision:0123456789:b'), dir, NOW)
   expect(row).toEqual(['decision:0123456789:why:once', 'decision:0123456789:why:other'])
@@ -332,9 +333,15 @@ test('a void after a missed tap keeps the card\'s why buttons and shows the void
   expect(edits[0]!.text).toContain('🚫 Voided by sloth')
   expect(edits[0]!.text).toContain('Why, if it helps?')
   expect(edits[0]!.clear).toBeUndefined()
+  // An edit that gives no buttons leaves them to the platform, and Slack's rewrites the blocks they are in: the void edit gives the row again.
+  expect(edits[0]!.buttons).toEqual(row)
   // A tap on a button the card still shows records the why, and the footer counts it as asked and said.
   await decisionClick(click(row[1]!), dir, NOW)
   expect(logOf(dir).filter(e => e.event === 'why')).toMatchObject([{ id: asked.id, why: 'other' }])
+  // The why is said of a miss that still counts; the card keeps its void line.
+  expect(shown.at(-1)).toContain('🚫 Voided by sloth (the operator had chosen')
+  expect(shown.at(-1)).toContain('Why: Other reason…')
+  expect(shown.at(-1)).not.toContain('✅ You chose')
   const m = decisionMeasures(readLog(dir), NOW)
   expect([m.whyAsked, m.why.other]).toEqual([1, 1])
   // Another decision whose why was said before the void: the void takes the buttons off.
