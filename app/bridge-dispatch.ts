@@ -55,7 +55,7 @@ import { bindHearing } from './hears.js'
 import { reviewChildSession } from './review-start.js'
 import { assertMayPeek } from './child-access.js'
 import { pinOrUnpin } from './pin-message.js'
-import { isDecisionTool, runDecisionTool } from './decisions.js'
+import { decisionCardRefusal, isDecisionTool, runDecisionTool } from './decisions.js'
 import { killSessionTool } from './kill-session-tool.js'
 
 const SEND_RETRY_ATTEMPTS = 3
@@ -434,6 +434,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         if (!chat_id || typeof message_id !== 'string' || text === undefined) {
           throw new Error('chat_id, message_id, and text are required')
         }
+        decisionCardRefusal(message_id)
         // An edit cannot add files: the gateway shapes the text with no room for any. It replaces the whole message, so the byline goes
         // again, when it fits: an edit is not chunked, and one that fit before must not be refused for its byline.
         const byline = await bylineFor(callerSessionId ? registry.get(callerSessionId) : undefined, chat_id, id => gateway.getThreadUrl(id))
@@ -450,6 +451,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         if (!chat_id || typeof message_id !== 'string') {
           throw new Error('chat_id and message_id are required')
         }
+        decisionCardRefusal(message_id)
         await gateway.delete(chat_id, message_id)
         return { content: [{ type: 'text', text: 'deleted' }] }
       }

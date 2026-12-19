@@ -5,6 +5,7 @@
 // A section's text holds at most 3000 characters: longer prose and code are split across blocks.
 
 import type { ButtonDef } from './gateway.js'
+import { cutFirstLine } from '../shared/hydra-marks.js'
 
 /** What a button click's payload says of the message it was on (Slack's `block_actions` body). */
 export type SlackClickBody = { message?: { ts?: string; edited?: unknown }; container?: { channel_id?: string; message_ts?: string }; channel?: { id?: string } }
@@ -41,29 +42,49 @@ function mrkdwnSafe(prose: string, card: boolean): string {
   return bold.split(/(`[^`\n]*`)/).map((part, i) => i % 2 ? escapeAll(part) : part.split(live).map((x, j) => j % 2 ? x : escapeAll(x)).join('')).join('')
 }
 
-/** Cuts text into pieces of at most `max` characters, at a line end where one is near. */
-function cut(text: string, max: number): string[] {
-  const out: string[] = []
+/** A piece of a block's text, and whether it begins at the start of a line of the text it was cut from. */
+type Piece = { text: string; lineStart: boolean }
+
+/** Cuts text into pieces of at most `max` characters, at a line end where one is near, else inside a line (a piece after that cut is not at a line start). */
+function cut(text: string, max: number, lineStart: boolean): Piece[] {
+  const out: Piece[] = []
   let rest = text
   while (rest.length > max) {
     const nl = rest.lastIndexOf('\n', max)
     const at = nl > max / 2 ? nl + 1 : max
-    out.push(rest.slice(0, at)); rest = rest.slice(at)
+    out.push({ text: rest.slice(0, at), lineStart }); rest = rest.slice(at); lineStart = at === nl + 1
   }
-  if (rest) out.push(rest)
+  if (rest) out.push({ text: rest, lineStart })
   return out
 }
 
+/** The prose and the fenced code of `text`, each with whether it begins a line: the words after a fence on the same line, or a fence's body
+ *  opened on its line, do not. Odd-numbered fence bodies drop their language tag. */
+function parts(text: string): Array<Piece & { code: boolean }> {
+  const out: Array<Piece & { code: boolean }> = []
+  let last = 0
+  for (const m of text.matchAll(/```[a-z]*(\n?)([\s\S]*?)\n?```/g)) {
+    const prose = text.slice(last, m.index)
+    out.push({ text: prose, lineStart: last === 0 || text[last - 1] === '\n' || prose.startsWith('\n'), code: false }, { text: m[2]!, lineStart: m[1] === '\n', code: true })
+    last = m.index! + m[0].length
+  }
+  const tail = text.slice(last)
+  out.push({ text: tail, lineStart: last === 0 || text[last - 1] === '\n' || tail.startsWith('\n'), code: false })
+  return out
+}
+
+/** The blocks of `text`. A block that begins inside a line of it (after a fence on that line, a fence body opened on its line, a hard split)
+ *  has its first line cut of hydra's marks, so no block the operator sees begins with one unless hydra's text did. Only a decision `card` is cut:
+ *  any other text, such as a permission's details, is shown as it is, so the operator approves what they see. */
 export function slackButtonBlocks(text: string, buttons?: ButtonDef[], card = false): Array<Record<string, unknown>> {
   const blocks: Array<Record<string, unknown>> = []
-  // Odd parts are a fence's body (its language tag dropped); even parts are prose.
-  text.split(/```[a-z]*\n?([\s\S]*?)\n?```/).forEach((part, i) => {
-    if (i % 2) {
-      for (const piece of cut(part, SLACK_SECTION_MAX)) blocks.push({ type: 'rich_text', elements: [{ type: 'rich_text_preformatted', elements: [{ type: 'text', text: piece }] }] })
-    } else if (part.trim()) {
-      for (const piece of cut(mrkdwnSafe(part.replace(/^\n+|\n+$/g, ''), card), SLACK_SECTION_MAX)) blocks.push({ type: 'section', text: { type: 'mrkdwn', text: piece } })
+  for (const part of parts(text)) {
+    if (part.code) {
+      for (const piece of cut(part.text, SLACK_SECTION_MAX, part.lineStart)) blocks.push({ type: 'rich_text', elements: [{ type: 'rich_text_preformatted', elements: [{ type: 'text', text: piece.lineStart || !card ? piece.text : cutFirstLine(piece.text) }] }] })
+    } else if (part.text.trim()) {
+      for (const piece of cut(mrkdwnSafe(part.text.replace(/^\n+|\n+$/g, ''), card), SLACK_SECTION_MAX, part.lineStart)) blocks.push({ type: 'section', text: { type: 'mrkdwn', text: piece.lineStart || !card ? piece.text : cutFirstLine(piece.text) } })
     }
-  })
+  }
   if (buttons?.length) blocks.push({
     type: 'actions',
     elements: buttons.map(b => ({

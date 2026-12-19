@@ -163,6 +163,10 @@ export type CLIJobsSyncParams = Record<string, never>
 export type CLIConfigProposeParams = {
   text?: string
   why?: string
+  /** One of hydra.toml's `[operator_rules]` files, absolute: the file the text replaces. Absent: hydra.toml. */
+  file?: string
+  /** Comma-separated ids of the decision misses the edit answers; only with `file`. */
+  cites?: string
 }
 
 /** `hydra progress`: the caller session's own progress, as set_progress takes it. `sessionId` is the HYDRA_SESSION_ID the caller's environment holds: it must be the session its token proves, so no flag can name another. */
@@ -356,7 +360,7 @@ const COMMAND_SPECS: CommandSpecs = {
   'jobs-run': { name: 'string' },
   'jobs-mark-done': { name: 'string' },
   'jobs-sync': {},
-  'config-propose': { text: 'string', why: 'string' },
+  'config-propose': { text: 'string', why: 'string', file: 'string', cites: 'string' },
   progress: { sessionId: 'string', progress: 'unknown' },
 }
 

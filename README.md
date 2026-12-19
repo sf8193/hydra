@@ -95,6 +95,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | Restarting the daemon while a review is running ([commands.md](docs/commands.md#a-restart-while-a-review-runs)) | you restart often (`hydra restart`, `restart` in chat) while sessions review each other | `hydra restart` names the runs in progress and stops; add `--force` (`restart +force` in chat) to go on. The run is saved to disk and picked up on boot: its reviewer rejoins, or the thread is told what was lost and how to run it again |
 | Schedules ([schedules.md](docs/schedules.md)) | something should run on a clock | — |
 | Decision cards (the `decision` tool; `decisions` in chat, [decisions.md](docs/decisions.md)) | sessions should put a choice to you as buttons, and you want to see what waits on you | nothing to add: sessions are told to use the tool; without it a session asks in prose and you reply in the thread |
+| Your rules files (`[operator_rules]` in hydra.toml, [decisions.md](docs/decisions.md#rules-files-and-kinds)) | you want sessions to guess your pick from rules you wrote, to act on one and report it, and to propose edits to those files that only your Approve writes (`hydra init` starts one) | sessions ask with no rule behind their pick; you edit your rules yourself |
 | A connector app, router, `[[rules]]` and `[guard]` ([slack.md](docs/slack.md#which-setup-do-you-want)) | people other than you tag a bot and need a session picked for them | the gateway alone |
 
 ## Docs
