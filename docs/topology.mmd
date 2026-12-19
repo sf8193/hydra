@@ -38,7 +38,6 @@ graph TD
     app_lifecycle_spawn["spawn.ts"]
     app_lifecycle_spawn-stages["spawn-stages.ts"]
     app_lifecycle_kill["kill.ts"]
-    app_lifecycle_hooks["hooks.ts"]
     app_lifecycle_channel["channel.ts"]
     app_reply-guard["reply-guard.ts"]
     app_commands_watch["watch.ts"]
@@ -65,6 +64,7 @@ graph TD
     infra_tmux["tmux.ts"]
     infra_worktree-manager["worktree-manager.ts"]
     engines_bridge-tools["bridge-tools.ts"]
+    infra_hooks["hooks.ts"]
     infra_idempotency["idempotency.ts"]
     infra_transcript-dump["transcript-dump.ts"]
     infra_util["util.ts"]
@@ -197,7 +197,7 @@ graph TD
   app_cli-handler --> connectors_clock_jobs-clock
   app_cli-handler --> app_protocol_state
   app_session-lifecycle --> app_lifecycle_channel
-  app_session-lifecycle --> app_lifecycle_hooks
+  app_session-lifecycle --> infra_hooks
   app_session-lifecycle --> app_lifecycle_kill
   app_session-lifecycle --> app_lifecycle_spawn-stages
   app_session-lifecycle --> app_lifecycle_spawn
@@ -234,13 +234,13 @@ graph TD
   app_lifecycle_kill --> sessions_anchor-state
   app_lifecycle_kill --> connectors_github_pr-watch
   app_lifecycle_kill --> infra_worktree-manager
-  app_lifecycle_kill --> app_lifecycle_hooks
+  app_lifecycle_kill --> infra_hooks
   app_lifecycle_handoff --> infra_config
   app_lifecycle_handoff --> infra_util
   app_lifecycle_handoff --> sessions_registry
   app_lifecycle_handoff --> sessions_bridge-transport
   app_lifecycle_handoff --> app_lifecycle_channel
-  app_lifecycle_handoff --> app_lifecycle_hooks
+  app_lifecycle_handoff --> infra_hooks
   app_lifecycle_handoff --> app_lifecycle_kill
   app_lifecycle_handoff --> app_lifecycle_spawn
   app_lifecycle_revive --> infra_util
@@ -249,7 +249,7 @@ graph TD
   app_lifecycle_revive --> sessions_anchor-state
   app_lifecycle_revive --> app_lifecycle_kill
   app_lifecycle_revive --> app_lifecycle_spawn
-  app_lifecycle_hooks --> infra_config
+  infra_hooks --> infra_config
   app_lifecycle_channel --> infra_config
   app_lifecycle_channel --> sessions_registry
   app_lifecycle_channel --> engines_bridge-tools

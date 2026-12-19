@@ -4,8 +4,11 @@ import { randomUUID } from 'crypto'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { basename } from 'path'
-import type { HostView, InteractAction, PaneTarget, PullAnswer, PullRequest, PutAnswer, PutRequest, ScreenOpts, SessionLiveness, StartSpec, StopOutcome, WorktreeAnswer, WorktreeOp } from '../../shared/host-protocol.js'
+import type { HostTask, HostTaskAnswer, HostView, InteractAction, PaneTarget, PullAnswer, PullRequest, PutAnswer, PutRequest, ScreenOpts, SessionLiveness, StartSpec, StopOutcome, WorktreeAnswer, WorktreeOp } from '../../shared/host-protocol.js'
 import { snapshotConfinedFiles } from '../../engines/write-confinement.js'
+import { askForkArgv, runFork } from '../claude-fork.js'
+import { detectPrUrl } from '../detect-pr.js'
+import { preHandoffTask } from '../hooks.js'
 import { INBOX_DIR, STATE_DIR } from '../config.js'
 import { discardInboxFiles, prepareConfinedInbox, writeInboxFile } from '../confined-inbox.js'
 import { spillIfLong } from '../quiet-send.js'
@@ -80,6 +83,11 @@ export class LocalHost {
   /** Reads files on this disk (PullRequest, PullAnswer). Read-only: the copies the confined checks make are removed before the answer. */
   async pull<R extends PullRequest>(req: R): Promise<PullAnswer[R['kind']]> {
     return (pullAnswers[req.kind] as unknown as (r: R) => Promise<PullAnswer[R['kind']]>)(req)
+  }
+
+  /** Runs a bounded job on this machine (the kinds and their answers: HostTask, HostTaskAnswer). A failure of the job comes back as the answer its kind defines; a throw is a bug. */
+  async runTask<T extends HostTask>(task: T): Promise<HostTaskAnswer[T['kind']]> {
+    return (taskAnswers[task.kind] as unknown as (t: T) => Promise<HostTaskAnswer[T['kind']]>)(task)
   }
 
   /** A pane's text as tmux prints it (callers trim); `lines` unset or 0 is the visible screen. Rejects when tmux fails or does not answer in time. */
@@ -163,6 +171,13 @@ const pullAnswers: { [K in PullRequest['kind']]: (req: Extract<PullRequest, { ki
     if ('refusal' in snap) return { ok: false, reason: snap.refusal }
     try { return { ok: true, files: snap.files.map(path => ({ name: basename(path), data: readFileSync(path) })) } } finally { snap.cleanup() }
   },
+}
+
+/** One handler per kind, each typed to its `HostTaskAnswer`. */
+const taskAnswers: { [K in HostTask['kind']]: (task: Extract<HostTask, { kind: K }>) => Promise<HostTaskAnswer[K]> } = {
+  ask_fork: task => runFork(askForkArgv(task.claudeSessionId, task.question, task.model), task.cwd, task.timeoutMs),
+  detect_pr: task => detectPrUrl(task.cwd),
+  pre_handoff: task => preHandoffTask(task.subject, task.letter),
 }
 
 async function perform(pane: string, action: Exclude<InteractAction, { kind: 'interrupt' }>): Promise<void> {

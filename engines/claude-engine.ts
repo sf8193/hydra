@@ -22,13 +22,13 @@ import type { BridgeTransport } from '../sessions/bridge-transport.js'
 import { parseContextFooter, safeSend, type ContextFooter } from '../infra/util.js'
 import { tmuxSync, tmuxWindowActivity } from '../infra/tmux.js'
 import { claudeConfigDir, contextWindowOf, isKnownModel } from '../shared/constants.js'
-import { claudeSignIn, describeSignIn, fallbackToken, noteLoginLapsed, signInEnv, signInSteps as signInStepsFor } from '../infra/claude-signin.js'
+import { claudeSignIn, describeSignIn, fallbackToken, noteLoginLapsed, signInSteps as signInStepsFor } from '../infra/claude-signin.js'
 import { projectDirName, projectsRoot, readTail, transcriptContext, transcriptPathFor, transcriptsModifiedSince } from '../infra/usage.js'
 import { answeredSince, claudeTurnOutcome, readLoginFailedTurn, type LoginFailedTurn } from './claude-transcript.js'
 import { readClaudeStatus } from './claude-status.js'
 import { defaultTurnSources } from './codex-observation.js'
 import { CLAUDE_CONFIG, SOCK_PATH, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR } from '../infra/config.js'
-import { SESSION_IDENTITY_VARS, capturedSpawnVars, stateEnvUnsets, scrubbedSpawnEnv, withRaisedFdLimit } from '../shared/spawn-env.js'
+import { capturedSpawnVars, stateEnvUnsets, withRaisedFdLimit } from '../shared/spawn-env.js'
 import { modsExport } from '../infra/mods.js'
 import { BRIDGE_CHANNEL_FLAG, BRIDGE_MCP_SERVER_KEY, BRIDGE_PLUGIN_ID, BRIDGE_TOOLS_PERMISSION, builtinPluginsOff, ownServersOffExports, ownServersOffSettings } from '../infra/plugin-manifest.js'
 import { type LaunchPolicy, PolicyRefusal, remedy, type RestrictedPolicy } from '../shared/launch-policy.js'
@@ -223,22 +223,6 @@ export function discoverClaudeSessionId(tmuxName: string): string | null {
   }
 }
 
-// ---------------------------------------------------------------------------
-// ask_predecessor: a one-shot read-only fork of a finished conversation
-// ---------------------------------------------------------------------------
-
-// Read-only by construction, not by instruction: only the read tools exist, in plan mode.
-// No MCP servers (plugins' included), so the fork can't register with Hydra; no session
-// persistence, so it leaves no transcript. `--` keeps a question starting with '-' from being a flag.
-export function askForkArgv(claudeSessionId: string, question: string, model?: string): string[] {
-  return [
-    '--resume', claudeSessionId, '--fork-session', '--no-session-persistence',
-    '--strict-mcp-config', '--permission-mode', 'plan', '--tools', 'Read,Grep,Glob',
-    ...(model ? ['--model', model] : []),
-    '-p', '--', `${question}\n\nAnswer only; change nothing.`,
-  ]
-}
-
 /**
  * Whether a launch under this policy may take the fallback token. A restricted or write-confined launch keeps only the allowlisted
  * part of the state .env (buildSpawnEnv), and a year-long operator token in its shell would undo that: it stays on the login.
@@ -249,58 +233,6 @@ const CLAUDE_FALLBACK: LoginFallback = {
   goesWithout: 'claude.ai connectors and Remote Control',
   loginLapsed: () => noteLoginLapsed(CLAUDE_CONFIG),
   loginBack: async () => (await claudeSignIn(CLAUDE_CONFIG))?.via === 'login',
-}
-
-// The fork must not look like any Hydra session: no identity or daemon socket to register with.
-export function askForkEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const env = scrubbedSpawnEnv(base)
-  for (const v of [...SESSION_IDENTITY_VARS, 'HYDRA_ROLE', 'DAEMON_SOCK', 'TMUX', 'TMUX_PANE']) delete env[v]
-  return { ...env, CLAUDE_CONFIG_DIR: CLAUDE_CONFIG }
-}
-
-/** Injectable for tests: the real one runs `claude`, detached so a timeout can kill its whole process group (rg, hooks). */
-export const claudeForkProcess = { spawn: (args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv }) => spawn('claude', args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'], detached: true }) }
-
-const FORK_KILL_GRACE_MS = 5_000
-const FORK_OUTPUT_CHARS = 400
-
-function killFork(child: { pid?: number; kill: (sig: NodeJS.Signals) => boolean }, sig: NodeJS.Signals): void {
-  try { if (child.pid) { process.kill(-child.pid, sig); return } } catch { /* group already gone: fall through to the pid */ }
-  try { child.kill(sig) } catch { /* already exited */ }
-}
-
-// Both streams, each from its start (an error's message line comes first; a stack's tail is its deepest frames).
-export function forkFailureOutput(stdout: string, stderr: string): string {
-  const parts = [['stderr', stderr.trim()], ['stdout', stdout.trim()]].filter(([, t]) => t)
-  return parts.length ? parts.map(([name, t]) => `${name}: ${t.length > FORK_OUTPUT_CHARS ? t.slice(0, FORK_OUTPUT_CHARS) + '…' : t}`).join(' | ') : 'no output'
-}
-
-async function runFork(args: string[], cwd: string, timeoutMs: number): Promise<string> {
-  // Otherwise spawn's ENOENT reads as "claude is not installed".
-  if (!existsSync(cwd)) throw new Error(`ask_predecessor: the predecessor's directory ${cwd} no longer exists`)
-  // Signed in as a session's launch is: the login while it holds, else the fallback (infra/claude-signin.ts). In its environment, not its arguments.
-  const env = signInEnv(await claudeSignIn(CLAUDE_CONFIG), askForkEnv())
-  return new Promise((resolve, reject) => {
-    const child = claudeForkProcess.spawn(args, { cwd, env })
-    let out = '', err = ''
-    child.stdout?.setEncoding('utf8'); child.stderr?.setEncoding('utf8')
-    child.stdout?.on('data', (d: string) => { out += d })
-    child.stderr?.on('data', (d: string) => { err += d })
-    const timer = setTimeout(() => {
-      killFork(child, 'SIGTERM')
-      // The group, not just claude: its children can outlive it.
-      setTimeout(() => killFork(child, 'SIGKILL'), FORK_KILL_GRACE_MS).unref()
-      reject(new Error(`ask_predecessor: the fork gave no answer within ${Math.round(timeoutMs / 1000)}s`))
-    }, timeoutMs)
-    child.on('error', e => { clearTimeout(timer); reject(new Error(`ask_predecessor: could not run claude: ${e.message}`)) })
-    child.on('close', (code, signal) => {
-      clearTimeout(timer)
-      const answer = out.trim()
-      if (code !== 0) reject(new Error(`ask_predecessor: the fork ${signal ? `was killed by ${signal}` : `exited ${code}`}: ${forkFailureOutput(out, err)}`))
-      else if (!answer) reject(new Error('ask_predecessor: the fork returned an empty answer'))
-      else resolve(answer)
-    })
-  })
 }
 
 // The pane is read for the transcript cross-check at most this often per session; only a `ctx:` footer is compared.
@@ -356,10 +288,13 @@ export class ClaudeEngine implements EngineAdapter {
     return discovered
   }
 
-  askFork(plan: ForkPlan, cwd: string, question: string, timeoutMs: number, model?: string): Promise<string> {
+  async askFork(plan: ForkPlan, cwd: string, question: string, timeoutMs: number, model?: string): Promise<string> {
     // Narrows the shared ForkPlan type: Claude's recoveryPlan only yields a fork that has the id.
-    if (!plan.claudeSessionId) return Promise.reject(new Error(`ask_predecessor: ${plan.parentName} has no Claude session id to fork`))
-    return runFork(askForkArgv(plan.claudeSessionId, question, model), cwd, timeoutMs)
+    if (!plan.claudeSessionId) throw new Error(`ask_predecessor: ${plan.parentName} has no Claude session id to fork`)
+    // The adapter interface carries no session record, so the fork runs on this machine; step 8 passes the asking session's host in.
+    const answer = await hosts.local.runTask({ kind: 'ask_fork', claudeSessionId: plan.claudeSessionId, cwd, question, model, timeoutMs })
+    if (!answer.ok) throw new Error(answer.reason)
+    return answer.text
   }
 
   isConnected(info: SessionInfo): boolean {

@@ -17,7 +17,7 @@ import { emit } from '../../infra/event-bus.js'
 import { clearInterceptsForSession } from '../pane-probe.js'
 import { cleanScratchWorktrees, destroyWorktree, removeAdoptedWorktree, sessionScratchpads, staleReason } from '../../infra/worktree-manager.js'
 import { sessionsNaming, worktreeSuccession } from '../session-worktrees.js'
-import { runKillHook } from './hooks.js'
+import { runKillHook } from '../../infra/hooks.js'
 
 // ---------------------------------------------------------------------------
 // Kill guard

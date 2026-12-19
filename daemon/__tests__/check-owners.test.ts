@@ -105,6 +105,15 @@ describe('check-owners: raw tmux liveness and exec only in owners', () => {
     expect(asked('engines/write-confinement.ts', 'export function snapshotConfinedFiles(dir) {}')).toEqual([])
   })
 
+  test('a host task is run only through the host: a stray call or an aliased import is caught; the task files and the host pass', () => {
+    const ran = (path: string, line: string) => hits(path, line).filter(v => v.includes('host tasks'))
+    expect(ran('app/zz.ts', 'await runPreHandoffHook(info, path)')).toHaveLength(1)
+    expect(ran('app/zz.ts', "import { detectPrUrl as d } from '../infra/detect-pr.js'")).toHaveLength(1)
+    expect(ran('engines/zz.ts', 'return runFork(argv, cwd, 5000)')).toHaveLength(1)
+    expect(ran('infra/host/local-host.ts', 'detectPrUrl(task.cwd)')).toEqual([])
+    expect(ran('infra/hooks.ts', 'runPreHandoffHook(info, path)')).toEqual([])
+  })
+
   test('has-session is asked only in infra/tmux.ts: any form, anywhere else, is caught', () => {
     const asked = (path: string, line: string) => hits(path, line).filter(v => v.includes('tmux has-session outside infra/tmux.ts'))
     expect(asked('app/router.ts', "execFileSync('tmux', ['has-session', '-t', n])")).toHaveLength(1)

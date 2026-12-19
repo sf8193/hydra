@@ -3,6 +3,8 @@ import type { ReattachResult, LinkedWorktree } from '../infra/worktree-manager.j
 import type { AdoptedWorktree } from '../sessions/registry.js'
 import type { InboxLimits } from '../config/write-confinement.js'
 import type { LaunchPolicy } from './launch-policy.js'
+import type { DetectResult } from '../infra/detect-pr.js'
+import type { HookSubject, PreHandoffAnswer } from '../infra/hooks.js'
 
 /**
  * What a session's host says about the session's execution. 'unreachable' means the host could not answer (a hung
@@ -113,3 +115,25 @@ export type PullRequest = { kind: 'confined'; policy: NonNullable<LaunchPolicy['
 
 /** `confined`: each file's bytes and the name to send it as, or the refusal's text. Names are unique within one answer: the host owns that (locally, the snapshot's `${i}-` prefix). */
 export type PullAnswer = { confined: { ok: true; files: { name: string; data: Uint8Array }[] } | Refused }
+
+/**
+ * A bounded job the host runs on its own machine. One kind per job and never a shell string; `HostTaskAnswer` types each answer.
+ * `ask_fork`: one question to a read-only fork of a finished Claude conversation, run in `cwd` (the fork has no Hydra identity).
+ * `detect_pr`: the open PR of the branch checked out in `cwd`. `pre_handoff`: the handoff letter's checks and the user's pre-handoff hook on the
+ * session's machine; `letter` is the path the session named (relative means the session's dir).
+ */
+export type HostTask =
+  | { kind: 'ask_fork'; claudeSessionId: string; cwd: string; question: string; model?: string; timeoutMs: number }
+  | { kind: 'detect_pr'; cwd: string }
+  | { kind: 'pre_handoff'; subject: HookSubject; letter: string | undefined }
+
+/**
+ * `ask_fork`: the answer, or why there is none (a timeout, a failed or empty fork, a gone folder): data, so no host call throws for it.
+ * `detect_pr`: the PR's URL, or the text a person is shown. `pre_handoff`: the letter's absolute path; refused when the letter is missing or empty,
+ * or the hook says no (a hook that gives no verdict is `ok`: it fails open).
+ */
+export type HostTaskAnswer = {
+  ask_fork: { ok: true; text: string } | Refused
+  detect_pr: DetectResult
+  pre_handoff: PreHandoffAnswer
+}

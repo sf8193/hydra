@@ -11,6 +11,7 @@ import { timed } from '../../shared/loop-watch.js'
 import { ghApiFetch, ghLogin, loadGhToken, type PrRef } from './gh-api.js'
 import { carryOwnPosts, forgetOwnPosts, ownPostsOn, recordOwnPost, type PostReport } from './own-posts.js'
 import { spelledBare, spelledTo } from '../../shared/target-kind.js'
+import { parsePrUrl } from '../../shared/pr-url.js'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -308,13 +309,7 @@ function loadPersisted(): void {
 // Parse PR URL → owner/repo/number
 // ---------------------------------------------------------------------------
 
-export function parsePrUrl(url: string): { owner: string; repo: string; prNumber: number } | null {
-  const match = url.match(/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/)
-  if (match) {
-    return { owner: match[1], repo: match[2], prNumber: parseInt(match[3]) }
-  }
-  return null
-}
+export { parsePrUrl }
 
 export async function fetchPrTitle(url: string): Promise<string | null> {
   const parsed = parsePrUrl(url)
