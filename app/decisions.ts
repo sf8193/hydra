@@ -445,8 +445,8 @@ function destroyDecisions(subject: { threadId: string; tmuxName: string }, held:
 }
 
 /** A kill under the decisions' hold, in its one order: the hold is decided (`killDecisions`), then `run` does the kill, then what it
- *  withdrew is read. `bySession`: a session is destroying (the tool with destroy, or `hydra kill --destroy` with a session's token), so asks waiting hold it
- *  unless `drop`; the operator's own kill never waits. `reply(text)`: the kill's reply with what it withdrew on the end, as every
+ *  withdrew is read. `bySession`: a session is destroying (the tool with destroy, or `hydra kill --destroy` with a session's token, or from main's shell), so asks waiting hold it
+ *  unless `drop`; a kill from a shell with no session identity never waits. `reply(text)`: the kill's reply with what it withdrew on the end, as every
  *  caller says it, including where a destroy was declined after the kill. */
 export async function killWithDecisions<R>(info: SessionInfo, bySession: boolean, drop: boolean, run: () => Promise<R>, stateDir = STATE_DIR, now = Date.now()):
   Promise<{ refusal: string } | { result: R; withdrew: string | undefined; reply: (text: string) => string }> {
@@ -461,7 +461,7 @@ export async function killWithDecisions<R>(info: SessionInfo, bySession: boolean
 
 /** A destroy of a thread whose session has ended (by thread id), under the same hold as a live session's: a session's destroy waits on the thread's open asks
  *  unless it drops them, whether or not it killed the session first (a plain kill is never held, so this is the destroy that would otherwise get past the wait).
- *  The operator's own destroy never waits. `name`: what the refusal calls the thread's last session. */
+ *  A destroy from a shell with no session identity never waits. `name`: what the refusal calls the thread's last session. */
 export async function destroyEndedWithDecisions<R>(threadId: string, name: string, bySession: boolean, drop: boolean, run: () => Promise<R>, stateDir = STATE_DIR, now = Date.now()):
   Promise<{ refusal: string } | { result: R; withdrew: string | undefined; reply: (text: string) => string }> {
   if (!decisionsEnabled()) return { result: await run(), withdrew: undefined, reply: text => text }
