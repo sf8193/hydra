@@ -117,7 +117,7 @@ flowchart TD
 
 **Shows as.** *Schema:* `progress.holder`, `progress.next`, `progress.next_url`. *Code:* `OverviewHolder` and `parseProgress` (`app/progress.ts:96`). *Drawn:* 🫵 / 🤖 / 🤼 and the move after the name. *Toml:* none; a session cannot group by anything else. *Glossary:* Holder, Turn.
 
-**Built.** Built today (`app/progress.ts:96-110`, `shared/home-board.ts:385`). One open question remains for the operator: on a board of every session, 🤖 is "each session's own move", which the operator reads as "on hydra". Keep "On me", or name the board-wide group by whose move it is.
+**Built.** Built today (`app/progress.ts:96-110`, `shared/home-board.ts:385`). On a board of every session, 🤖 is each session's own move, which the operator reads as "on hydra". The group keeps the operator's word, **On me** (pending the operator's word).
 
 ### 5. A need is a question to you
 
@@ -153,13 +153,13 @@ flowchart TD
 
 **Forces.** A session may be quiet for good reason (a long build). Expiring too fast erases a true claim; never expiring shows a false one. Only the session knows how long its claim should last.
 
-**Therefore.** Everything a session states lives until its next report, or until an expiry it sets, and no longer unmarked. When it lapses, the board drops it from the live parts and keeps the session's row with the age of its last word.
+**Therefore.** Everything a session states lives until its next report, or until a fact hydra holds says it cannot still be true: the session ended, it went idle past a quiet time, or the holder the claim names has answered. The session may set a shorter quiet time. Reading "until the next report only" is refused, because a silent session's claim would then last forever. When a claim lapses, the board drops it from the live parts and keeps the session's row with the age of its last word. *(Pending the operator's word.)*
 
 **Links.** ↓ 2. ↑ 13.
 
-**Shows as.** *Schema:* an optional `until` on a report, absent meaning "until my next report". *Code:* one reader that treats a lapsed claim as absent. *Drawn:* the age of the last word. *Toml:* none. *Glossary:* Progress.
+**Shows as.** *Schema:* an optional quiet time on a report (shorter than hydra's default); absent, hydra's default applies. *Code:* one reader that treats a lapsed claim as absent. *Drawn:* the age of the last word. *Toml:* none. *Glossary:* Progress.
 
-**Built.** To build. Today `progress: null` keeps the claim and its time (`app/progress.ts:97`) and nothing draws that time (`overview.at` is not drawn), so a claim never lapses. An open question for the operator: lapse only at the next report, or also after a quiet time the session sets.
+**Built.** To build. Today `progress: null` keeps the claim and its time (`app/progress.ts:97`) and nothing draws that time (`overview.at` is not drawn), so a claim never lapses. The expiry rule above is pending the operator's word.
 
 ### 8. Children report by turn
 
