@@ -721,6 +721,22 @@ test('a missed tap keeps a why row; the operator says why once, the session is t
   expect(measuresFooter(readLog(once), NOW)).toContain('All time, you said why on 1 of 1 missed card that asked: Not this time 1.')
 })
 
+// Review of #1206: the operator learns a why was lost only from this warning, so it is pinned.
+test('a why the session cannot be told is said in the thread', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  writeFileSync(join(dir, DECISIONS_LOG), [asked, { ...closed, offered: ['once', 'other'] }].map(e => '\n' + JSON.stringify(e)).join(''))
+  registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  registry.setThread('t1', 's1')
+  operatorConfig()
+  const posted: string[] = []
+  ;(gateway as any).isThreadId = () => true
+  ;(gateway as any).send = async (c: string, t: string) => { posted.push(t); return { id: 'w', channelId: c } }
+  spyOn(targets, 'toThread').mockImplementation(async () => ({ ok: false, exit: 3, reason: 'gone' }) as any)
+  const click = { userId: '100', customId: `decision:${asked.id}:why:other`, messageContent: 'card', edited: async () => true, respond: async () => {}, clearButtons: async () => {} } as unknown as ButtonClick
+  await decisionClick(click, dir, NOW)
+  expect(posted).toEqual([`⚠️ sloth could not be told why decision ${asked.id} missed: gone`])
+})
+
 // Review of #1206: "Not this time" speaks of the operator's preference, not of the rule. An act outside its rule stays on the list a
 // review reads after it, with its once, so the rule violation is still printed; an act inside its rule leaves.
 test('a one-off takes an overridden act off the review list only when the act was inside its rule', () => {
