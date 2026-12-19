@@ -15,22 +15,24 @@ import {
   type MessageMentionOptions,
 } from 'discord.js'
 import type { HomeDrawing, HomeRequest } from './gateway.js'
-import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
+import { NEEDS_LAYOUT, SESSIONS_LAYOUT, type HomeLayout } from '../shared/home-layout.js'
 import { moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, inTrouble, holderTitle, runsOf, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
 import { homeStatusName } from '../infra/home-status.js'
 import { cutAtWord } from '../shared/text.js'
 
-export const HOME_COMMAND: ChatInputApplicationCommandData = {
-  name: 'action_items',
-  description: 'Your sessions and where each is at, shown to you alone',
-  options: [{
-    type: ApplicationCommandOptionType.String as const,
-    name: 'scope',
-    description: "In a session's thread, the board is that session and the ones it spawned; all shows every session",
-    required: false,
-    choices: [{ name: 'all', value: 'all' }],
-  }],
-}
+const SCOPE_OPTIONS = [{
+  type: ApplicationCommandOptionType.String as const,
+  name: 'scope',
+  description: "In a session's thread, the board is that session and the ones it spawned; all shows every session",
+  required: false,
+  choices: [{ name: 'all', value: 'all' }],
+}]
+
+/** One command answers one question: `/action_items` what waits on whom, `/sessions` who is running. Each is a layout of the Home modules. */
+export const HOME_COMMAND: ChatInputApplicationCommandData = { name: 'action_items', description: 'What waits on you, on me and on others, shown to you alone', options: SCOPE_OPTIONS }
+export const SESSIONS_COMMAND: ChatInputApplicationCommandData = { name: 'sessions', description: 'Every session and where each is at, shown to you alone', options: SCOPE_OPTIONS }
+/** The commands, each with its fixed layout: none for `/action_items`, which draws the gateway's default (hydra.toml may set it). */
+export const HOME_COMMANDS: { command: ChatInputApplicationCommandData; layout?: HomeLayout }[] = [{ command: HOME_COMMAND }, { command: SESSIONS_COMMAND, layout: SESSIONS_LAYOUT }]
 
 /** The command's name before it was renamed: a guild that still has it registered gets it removed (registerHomeIn). */
 const RETIRED_COMMAND = 'home'
@@ -165,7 +167,7 @@ const onYouText = (needs: BoardNeed[], more: number, pastDay: number): string =>
 export const onYouFits: OnYouFits = (needs, more, pastDay) => onYouText(needs, more, pastDay).length <= ROW_MAX
 
 /** How Discord draws the board: rows with their builders rolled into them (no nesting), the default layout of `/action_items`. */
-export const HOME_DRAWING: HomeDrawing = { fits: onYouFits, surface: 'discord', layout: DEFAULT_LAYOUT, nests: false }
+export const HOME_DRAWING: HomeDrawing = { fits: onYouFits, surface: 'discord', layout: NEEDS_LAYOUT, nests: false }
 
 /** The On you as one group (none when the board's own row draws it): its title says how many, and under it one line per thing waiting, oldest first, then the counts of the rest. */
 function onYouGroup(o: BoardOnYou | null): Group {
@@ -303,7 +305,7 @@ export function discordHomePages(board: HomeBoard, maxPages = MAX_PAGES): APIEmb
 }
 
 /** Answers one `/action_items`: deferred at once (Discord waits 3 s for a first answer), then the handler's board or refusal, seen by the asker alone. */
-export async function answerHomeCommand(interaction: ChatInputCommandInteraction, handler: (req: HomeRequest) => Promise<void>): Promise<void> {
+export async function answerHomeCommand(interaction: ChatInputCommandInteraction, handler: (req: HomeRequest) => Promise<void>, layout?: HomeLayout): Promise<void> {
   await interaction.deferReply({ flags: MessageFlags.Ephemeral })
   let shown = false
   try {
@@ -312,6 +314,7 @@ export async function answerHomeCommand(interaction: ChatInputCommandInteraction
       channelId: interaction.channelId,
       all: interaction.options.getString('scope') === 'all',
       rows: HOME_ROWS,
+      ...(layout ? { layout } : {}),
       answer: async board => {
         const [first, ...rest] = discordHomePages(board)
         await interaction.editReply({ embeds: first!, allowedMentions: NO_MENTIONS })
@@ -329,18 +332,20 @@ export async function answerHomeCommand(interaction: ChatInputCommandInteraction
 }
 
 /** The registered command is ours as we set it: name, description and options. Fields Discord fills in itself (contexts, integration types) are not compared, or every restart would edit it. */
-function sameAsOurs(c: ApplicationCommand): boolean {
-  return c.name === HOME_COMMAND.name && c.description === HOME_COMMAND.description && ApplicationCommand.optionsEqual(c.options, HOME_COMMAND.options ?? [])
+function sameAsOurs(c: ApplicationCommand, ours: ChatInputApplicationCommandData): boolean {
+  return c.name === ours.name && c.description === ours.description && ApplicationCommand.optionsEqual(c.options, ours.options ?? [])
 }
 
-/** Registers `/action_items` in one guild if one of `operators` is in it, where it is missing or differs. True when it is there now. Throws what Discord refuses. */
+/** Registers `/action_items` and `/sessions` in one guild if one of `operators` is in it, where it is missing or differs. True when it is there now. Throws what Discord refuses. */
 export async function registerHomeIn(guild: Guild, operators: string[]): Promise<boolean> {
   const member = await Promise.any(operators.map(id => guild.members.fetch(id))).catch(() => null)
   if (!member) return false
   const commands = await guild.commands.fetch()
-  const existing = commands.find(c => c.name === HOME_COMMAND.name)
-  if (!existing) await guild.commands.create(HOME_COMMAND)
-  else if (!sameAsOurs(existing)) await existing.edit(HOME_COMMAND)
+  for (const { command } of HOME_COMMANDS) {
+    const existing = commands.find(c => c.name === command.name)
+    if (!existing) await guild.commands.create(command)
+    else if (!sameAsOurs(existing, command)) await existing.edit(command)
+  }
   // After the new command is there, so a failed create leaves the operator the old one.
   await commands.find(c => c.name === RETIRED_COMMAND)?.delete()
   return true

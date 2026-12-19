@@ -20,6 +20,12 @@ export type HomeLayout = { modules: readonly HomeModule[]; treeRoot?: string }
 /** Every surface's default: the three holder groups board-wide, then every session, those idle over a day, and the finished ones. (A surface that has an older board of its own keeps it until its config opts in.) */
 export const DEFAULT_LAYOUT: HomeLayout = { modules: ['on_you', 'on_me', 'on_others', 'tree', 'idle', 'recent'] }
 
+/** What waits on whom: the three holder groups, and nothing else. A session in trouble is still drawn (a layout without a tree draws only those), and a session's own turn of "you" is in On you. The default of Discord's `/action_items`. */
+export const NEEDS_LAYOUT: HomeLayout = { modules: ['on_you', 'on_me', 'on_others'] }
+
+/** Who is running: the tree of sessions, those idle over a day and the finished ones. The fixed layout of Discord's `/sessions`. It has no holder group, so a row draws its own needs: no module above lists them for it. */
+export const SESSIONS_LAYOUT: HomeLayout = { modules: ['tree', 'idle', 'recent'] }
+
 /**
  * What no layout may do, by the key someone would reach for, each with the reason the loader gives. The closed list of modules is
  * the whole of what a layout says; these keys are refused by name so the refusal says why, not only "unknown key".

@@ -167,6 +167,8 @@ export type HomeRequest = {
   all: boolean
   /** The most sessions the answer can show: past them, sessions are counted and their status is not read. */
   rows: number
+  /** The fixed layout of the command typed (`/sessions`); absent, the gateway's default layout, which hydra.toml may set. */
+  layout?: HomeLayout
   /** Shows them the board, as much of it as the platform's message limits hold. */
   answer(board: HomeBoard): Promise<void>
   refuse(text: string): Promise<void>

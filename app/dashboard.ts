@@ -240,9 +240,10 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
 }
 
 /** How the active gateway draws Home, and the layout it draws: `[home.<surface>]` when set, else the gateway's default. A platform with no Home draws no board, and a missing measure lists nothing rather than everything. */
-const homeDrawn = (): DrawOpts => {
+/** `command`: the fixed layout of the command asked (`/sessions`); absent, the gateway's own default, which hydra.toml may set. */
+const homeDrawn = (command?: HomeLayout): DrawOpts => {
   const d = gateway.homeDrawing
-  return d ? { fits: d.fits, nests: d.nests, layout: currentHydraConfig().home?.[d.surface] ?? d.layout, ...(gateway.botName ? { agent: gateway.botName } : {}) } : { fits: () => false }
+  return d ? { fits: d.fits, nests: d.nests, layout: command ?? currentHydraConfig().home?.[d.surface] ?? d.layout, ...(gateway.botName ? { agent: gateway.botName } : {}) } : { fits: () => false }
 }
 
 /** Whether the session holds a need on the operator: the one reading, carried on the BoardSession as `holds`. */
@@ -334,7 +335,8 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   // Every row's needs reach the On you, those of a folded session included (the row it was in is gone).
   const names = nested ? new Map(rows.map(r => [r.name.toLowerCase(), r.url] as const)) : undefined
   const gather = rows.map(r => ({ ...r, ...(names ? { names } : {}), ...(folded.has(r.sessionId) ? { kids: folded.get(r.sessionId)!.map(boardKid) } : {}), ...(foldedIds.has(r.sessionId) && r.status === 'needs_you' && !holdsNeed(r) ? { silentSince: r.lastActive } : {}) }))
-  const { onYou, shown, listed: youListed } = onYouOf(gather, opts.fits, at, opts.scope)
+  // Where the layout draws no On you, no module lists a need: each row draws its own.
+  const { onYou, shown, listed: youListed } = has('on_you') ? onYouOf(gather, opts.fits, at, opts.scope) : { onYou: null, shown: new Set<string>(), listed: new Set<string>() }
   const me = has('on_me') ? heldOf(gather, 'me', opts.fits, at, opts.scope) : { held: null, listed: new Set<string>() }
   const others = has('on_others') ? heldOf(gather, 'others', opts.fits, at, opts.scope) : { held: null, listed: new Set<string>() }
   const listed = new Set([...youListed, ...me.listed, ...others.listed])
@@ -402,23 +404,23 @@ function descendants(rows: readonly SessionRow[], root: SessionRow): Set<string>
  * and every session it spawned at any depth (homeScope), its own row first while it is live; anywhere else, or with `all`, every session.
  * Asks that arrive while the same board is being built share it, so a burst of them reads each status once.
  */
-function homeBoards(probe: Probe = sessionStatus): (channelId: string, all: boolean, rows: number) => Promise<HomeBoard> {
+function homeBoards(probe: Probe = sessionStatus): (channelId: string, all: boolean, rows: number, layout?: HomeLayout) => Promise<HomeBoard> {
   const building = new Map<string, Promise<HomeBoard>>()
-  const build = async (scope: ReturnType<typeof homeScope>, channelId: string, rows: number): Promise<HomeBoard> => {
+  const build = async (scope: ReturnType<typeof homeScope>, channelId: string, rows: number, layout?: HomeLayout): Promise<HomeBoard> => {
     if (!scope) {
       const { rows: shown, more } = await rowsOf(liveSessions(), rows, probe)
-      return buildBoard(shown, more, getRecentCompleted(), { ...homeDrawn() })
+      return buildBoard(shown, more, getRecentCompleted(), { ...homeDrawn(layout) })
     }
     const own = registry.getByThread(channelId)
     const { rows: shown, more } = await rowsOf(liveSessions(s => scope.has(s.sessionId), own), rows, probe)
-    return buildBoard(shown, more, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has, channelId), { title: `${scope.rootName}'s board`, scope: { own }, ...homeDrawn() })
+    return buildBoard(shown, more, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has, channelId), { title: `${scope.rootName}'s board`, scope: { own }, ...homeDrawn(layout) })
   }
-  return (channelId, all, rows) => {
+  return (channelId, all, rows, layout) => {
     const scope = all ? null : homeScope(channelId)
-    const key = `${scope ? channelId : 'all'} ${rows}`
+    const key = `${scope ? channelId : 'all'} ${rows} ${layout?.modules.join(',') ?? ''}`
     let board = building.get(key)
     if (!board) {
-      board = build(scope, channelId, rows).finally(() => building.delete(key))
+      board = build(scope, channelId, rows, layout).finally(() => building.delete(key))
       building.set(key, board)
     }
     return board
