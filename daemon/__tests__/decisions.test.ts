@@ -720,6 +720,18 @@ test('a missed tap keeps a why row; the operator says why once, the session is t
   expect(measuresFooter(readLog(once), NOW)).toContain('All time, you said why on 1 of 1 missed card that asked: Not this time 1.')
 })
 
+// Review of #1206: "Not this time" speaks of the operator's preference, not of the rule. An act outside its rule stays on the list a
+// review reads after it, with its once, so the rule violation is still printed; an act inside its rule leaves.
+test('a one-off takes an overridden act off the review list only when the act was inside its rule', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  const act = (id: string, extra = {}) => ({ event: 'acted', id, session: 'sloth', thread: 't1', messageId: 'c', did: 'x', rule: 'refund under $50', at: asked.at, ...extra })
+  const over = (id: string) => ({ event: 'closed', id, how: 'override', by: '100', evidence: { clickerId: '100', text: 'Override', at: closed.at }, at: closed.at, offered: ['once', 'never', 'other'] })
+  const once = (id: string) => ({ event: 'why', id, why: 'once', by: '100', at: closed.at })
+  const log = [act('a000000001'), over('a000000001'), once('a000000001'), act('a000000002', { breach: 'the rule is for under $50' }), over('a000000002'), once('a000000002')]
+  writeFileSync(join(dir, DECISIONS_LOG), log.map(e => '\n' + JSON.stringify(e)).join(''))
+  expect(unreviewedMisses(dir).map(m => [m.decision.id, m.why])).toEqual([['a000000002', 'once']])
+})
+
 // Guards (review of #1206): a miss closed before the row existed counted as a card that asked, so the footer read "1 of 42"; and a why
 // value from a newer build gave NaN in the measures.
 test('only a close whose line records the row offered counts as asking why, and a why this build does not know counts nowhere', () => {

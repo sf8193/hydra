@@ -15,7 +15,7 @@ import { registry, type SessionInfo } from '../sessions/registry.js'
 import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
 import { toThread } from './targets.js'
 import { on } from '../infra/event-bus.js'
-import { KINDS, LETTERS, NONE, appendLog as append, closedLine, decisionOf, expiredBy, isAnswer, openDecisions, readLog, whyOf, whyOffer, whyRow, WHYS, type Acted, type Answer, type Asked, type Closed, type Decision, type Entry, type Kind, type Letter, type Override, type WhyKind } from '../infra/decision-log.js'
+import { KINDS, LETTERS, NONE, appendLog as append, closedLine, decisionOf, expiredBy, isAnswer, openDecisions, readLog, offersWhy, whyOf, whyOffer, whyRow, WHYS, type Acted, type Answer, type Asked, type Closed, type Decision, type Entry, type Kind, type Letter, type Override, type TapAnswer, type WhyKind } from '../infra/decision-log.js'
 import { parseDuration } from '../shared/constants.js'
 import { gatewayProfile, utcClock } from '../shared/gateways/index.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
@@ -406,9 +406,9 @@ export function decideWhyClick(customId: string, userId: string, operators: stri
   if (!d) return { kind: 'refuse', text: 'hydra has no record of this decision.' }
   const closed = closedLine(log, d.id)
   // A typed answer may since have changed the tap's choice, or the session voided the decision: the close that counts offers no row.
-  if (!whyRow(closed).includes(m[2] as WhyKind)) return { kind: 'refuse', text: 'This decision no longer has a miss to explain. Nothing was recorded.' }
+  if (!offersWhy(closed) || !whyRow(closed).includes(m[2] as WhyKind)) return { kind: 'refuse', text: 'This decision no longer has a miss to explain. Nothing was recorded.' }
   if (whyOf(log, d.id)) return { kind: 'refuse', text: 'You already said why on this one. Nothing was recorded.' }
-  return { kind: 'why', decision: d, closed: closed as Answer | Override, why: m[2] as WhyKind }
+  return { kind: 'why', decision: d, closed, why: m[2] as WhyKind }
 }
 
 /** Records the operator's why, closes the row with their answer on it, and tells the session what lesson, if any, to take. */
@@ -453,9 +453,9 @@ export async function decisionClick(click: ButtonClick, stateDir = STATE_DIR, no
     }
     // Recorded before any await, so a second click reads it as answered.
     const option = optionOf(d.asked, d.choice)
-    const close: Answer & { how: 'tap' } = { event: 'closed', id: d.asked.id, how: 'tap', choice: d.choice, by: click.userId, evidence: { clickerId: click.userId, text: option, at }, at }
+    const close: TapAnswer = { event: 'closed', id: d.asked.id, how: 'tap', choice: d.choice, by: click.userId, evidence: { clickerId: click.userId, text: option, at }, at }
     const offered = whyOffer(d.asked, close)
-    const line: Answer = offered.length ? { ...close, offered } : close
+    const line: TapAnswer = offered.length ? { ...close, offered } : close
     append(stateDir, line)
     // The card first: the platform gives a click's update a few seconds, and telling the session can take longer. A miss keeps a why row.
     const card = closedWithRow(d.asked, line)

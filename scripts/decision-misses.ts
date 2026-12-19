@@ -1,13 +1,15 @@
 // A schedule's check: prints the decisions whose guess did not hold (an answer other than the session's pick, an act overridden or
 // outside its rule) and that no review has seen yet, for a review session to propose rule edits from (`hydra config propose --file
-// <rules file> --cites <ids>`). A miss the operator called a one-off ("Not this time") is left out; one they said why on says so.
+// <rules file> --cites <ids>`). A miss the operator called a one-off ("Not this time") is left out, unless an act was outside its rule;
+// one they said why on says so.
 // Prints nothing when there are none, so the schedule stays quiet. `--reviewed <id>...` marks misses seen without an edit.
 // Usage: bun scripts/decision-misses.ts <state dir> [--reviewed <id>...]
 import { existsSync } from 'fs'
 import { LETTERS, appendLog, unreviewedMisses, type Answer, type WhyKind } from '../infra/decision-log.js'
 
-/** What the operator's why on a miss asks of the review ("Not this time" misses are not listed). */
-const WHY_ASKS: Record<Exclude<WhyKind, 'once'>, string> = {
+/** What the operator's why on a miss asks of the review ("Not this time" is listed only on an act outside its rule). */
+const WHY_ASKS: Record<WhyKind, string> = {
+  once: 'the operator called it a one-off, which speaks of their preference: the act was still outside its rule',
   never: 'the operator said never do this kind without asking: draft the ask-only rule line for the rule it cites',
   other: 'the operator gave another reason: read it in the thread before drafting anything',
 }
