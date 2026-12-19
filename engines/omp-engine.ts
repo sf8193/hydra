@@ -71,7 +71,7 @@ export class OmpEngine implements EngineAdapter {
       `${args.join(' ')} 2>>${shq(stderrLog)}`,
     ].join(' && ')
     mkdirSync(SPAWN_LOGS_DIR, { recursive: true, mode: 0o700 })
-    try { await hosts.local.start({ tmuxName, command: withRaisedFdLimit(inner) }) } catch (err) { removeSpawnPrompt({ tmuxName, sessionId }); removeTokenFiles({ tmuxName, sessionId }); throw err }
+    try { await hosts.of(input).start({ tmuxName, command: withRaisedFdLimit(inner) }) } catch (err) { removeSpawnPrompt({ tmuxName, sessionId }); removeTokenFiles({ tmuxName, sessionId }); throw err }
     return { provider: 'omp', model, identity: {}, stderrLogPath: stderrLog }
   }
 

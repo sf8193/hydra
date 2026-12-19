@@ -545,10 +545,10 @@ export class ClaudeEngine implements EngineAdapter {
     mkdirSync(SPAWN_LOGS_DIR, { recursive: true, mode: 0o700 })
     let created: SessionLiveness
     try {
-      created = await hosts.local.start({ tmuxName, command: withRaisedFdLimit(inner) })
+      created = await hosts.of(input).start({ tmuxName, command: withRaisedFdLimit(inner) })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      process.stderr.write(`daemon: spawn ${tmuxName}: tmuxNewSession FAILED: ${msg}\n`)
+      process.stderr.write(`daemon: spawn ${tmuxName}: session create FAILED: ${msg}\n`)
       throw new Error(`failed to spawn tmux session: ${msg}`)
     }
 

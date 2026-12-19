@@ -42,7 +42,7 @@ export class LocalHost {
    * The create itself is tmuxCreateSession's own bounded sync call (its created-since check needs that order), as at every launch before it.
    */
   async start(spec: StartSpec): Promise<SessionLiveness> {
-    const state = tmuxCreateSession(spec.tmuxName, [...(spec.firstWindow ? ['-n', spec.firstWindow] : []), spec.command])
+    const state = tmuxCreateSession(spec.tmuxName, [spec.command])
     return state === 'not responding' ? 'unreachable' : state
   }
 
@@ -52,7 +52,7 @@ export class LocalHost {
    */
   async stop(tmuxName: string): Promise<StopOutcome> {
     try {
-      await tmuxAsync(['kill-session', '-t', tmuxName], KILL_TIMEOUT_MS)
+      await tmuxAsync(['kill-session', '-t', `=${tmuxName}`], KILL_TIMEOUT_MS)
       return 'stopped'
     } catch (err) {
       if (stalled(err)) return 'unreachable'

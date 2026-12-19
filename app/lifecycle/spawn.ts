@@ -19,6 +19,7 @@ import { resolveEngine } from '../../sessions/engine-instances.js'
 import { engineProgramRefusal } from '../../engines/engine-program.js'
 import { engineProfile } from '../../shared/engines/index.js'
 import { isResumeContinuation, launchContinuationFrom, type EngineAdapter } from '../../engines/engine-adapter.js'
+import type { HostName } from '../../shared/host-protocol.js'
 import { emojiOf } from '../../sessions/anchor-state.js'
 import { resolveListenState, spawnToolNames } from './channel.js'
 import {
@@ -99,6 +100,7 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
   if (!opts?.name && opts?.reuseName && isSpecialistName(opts.reuseName)) {
     throw new Error(`session name "${opts.reuseName}" is specialist ${opts.reuseName}'s: only its own session claims it, and this start did not`)
   }
+  const host: HostName = 'local'   // the one machine until placement exists: the launch and the record carry this one value
   const tmuxName = opts?.handedOffFrom ?? (opts?.name
     ? registry.claimSessionName(opts.name, replacing, s => occupancy(s) === 'dead')
     : registry.pickSessionName(opts?.reuseName ? { name: opts.reuseName, replacing } : undefined, threadRegistry.lastUsedByName(), listSpecialists().map(([id]) => id)))
@@ -171,7 +173,7 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
   let sessionMetadata: SessionMetadata
   try {
     launched = await adapter.launch({
-      sessionId, tmuxName, cwd: effectiveCwd, originalCwd: spawnCwd, model,
+      sessionId, tmuxName, host, cwd: effectiveCwd, originalCwd: spawnCwd, model,
       // A restricted kickoff starts with hydra's fixed preamble: a prompt, not a control. Operator and non-specialist kickoffs are untouched.
       prompt: restrictedPolicy ? `${RESTRICTED_PREAMBLE} ${prompt}` : prompt, sessionToken: issued.token,
       worktreePath: worktree?.path, forkFromOriginalCwd: !!worktreeTarget,
@@ -198,7 +200,7 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
     registry.set(sessionId, {
       sessionId, topic, threadId: thread.threadId, anchorMessageId: thread.anchorMessageId, anchorChannelId: thread.anchorChannelId,
       createdAt: now, lastActive: now,
-      tmuxName, host: 'local', listening: resolveListenState(thread.threadId, thread.chatId), originType, originFrom, sessionMetadata,
+      tmuxName, host, listening: resolveListenState(thread.threadId, thread.chatId), originType, originFrom, sessionMetadata,
       sessionType: spawnType,
       ...(policy && { policy }),
       ...(kickoffHash !== undefined && { kickoffHash }),

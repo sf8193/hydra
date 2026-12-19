@@ -2,7 +2,7 @@
 // tmux.test.ts; this file pins what the host adds). Stop runs on the real execFile path, a tmux shim on PATH: the seam cannot show a
 // child killed at its bound.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { LocalHost } from '../../infra/host/local-host.js'
@@ -20,10 +20,10 @@ describe('start', () => {
   }
   afterEach(() => _setTmuxForTesting())
 
-  test('creates a detached session named for it, with its first window and command, and says it is alive', async () => {
+  test('creates a detached session named for it, running its command, and says it is alive', async () => {
     const calls = fake(() => '')
-    expect(await host.start({ tmuxName: 's', command: 'sleep 60', firstWindow: 'w' })).toBe('alive')
-    expect(calls.find(c => c[0] === 'new-session')).toEqual(['new-session', '-d', '-s', 's', '-n', 'w', 'sleep 60'])
+    expect(await host.start({ tmuxName: 's', command: 'sleep 60' })).toBe('alive')
+    expect(calls.find(c => c[0] === 'new-session')).toEqual(['new-session', '-d', '-s', 's', 'sleep 60'])
   })
 
   test('a tmux that does not answer after the create is unreachable, not dead', async () => {
@@ -43,8 +43,10 @@ describe('stop', () => {
   const savedPath = process.env.PATH
   // `hang` in the name never answers; `gone` has no session; `stuck` refuses the kill but is still listed.
   beforeEach(() => {
+    _setTmuxForTesting()
     dir = mkdtempSync(join(tmpdir(), 'hydra-stop-'))
     writeFileSync(join(dir, 'tmux'), `#!/bin/sh
+echo "$*" >> "$(dirname "$0")/calls"
 case "$*" in
   *hang*) exec sleep 5 ;;
   kill-session*gone) exit 1 ;;
@@ -63,6 +65,11 @@ esac
     expect(await host.stop('hang')).toBe('unreachable')
     expect(Date.now() - start).toBeLessThan(4500)
   }, 8000)
+
+  test('the kill names the session exactly, so otter does not end otter-2', async () => {
+    await host.stop('otter')
+    expect(readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n')).toContain('kill-session -t =otter')
+  })
 
   test('a session that is not there is stopped; one the kill failed on and tmux still lists is still running', async () => {
     expect(await host.stop('live')).toBe('stopped')

@@ -6,7 +6,7 @@
 
 import type { SessionInfo, SpawnOpts } from '../sessions/registry.js'
 import type { LaunchPolicy, RestrictedPolicy } from '../shared/launch-policy.js'
-import type { SessionLiveness } from '../shared/host-protocol.js'
+import type { HostName, SessionLiveness } from '../shared/host-protocol.js'
 import type { EngineName } from '../shared/engines/index.js'
 /**
  * The last turn ended on the engine's auth failure (its login expired). `didWork`: a tool ran in that turn before it
@@ -205,6 +205,8 @@ export function launchContinuationFrom(
 export type LaunchInput = {
   readonly sessionId: string
   readonly tmuxName: string
+  /** The machine it starts on, the same value the session's record carries. Absent: local. */
+  readonly host?: HostName
   readonly cwd: string
   readonly originalCwd: string
   /** Absent: the engine picks its own default (Codex asks its app-server). Claude and omp are always given one. */

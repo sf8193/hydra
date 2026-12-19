@@ -79,6 +79,14 @@ describe('check-owners: raw tmux liveness and exec only in owners', () => {
     expect(hits('daemon/x.ts', 'export function tmuxLiveness(name: string): string {')).toEqual([])
   })
 
+  test('a session is created or killed only through the host: a stray tmuxNewSession, tmuxCreateSession or kill-session is caught', () => {
+    const made = (path: string, line: string) => hits(path, line).filter(v => v.includes('raw tmux session create or kill'))
+    expect(made('app/zz.ts', "tmuxNewSession(['-d', '-s', name, cmd])")).toHaveLength(1)
+    expect(made('app/zz.ts', 'await tmuxCreateSession(name, [cmd])')).toHaveLength(1)
+    expect(made('infra/tmux-session.ts', "tmuxNewSession(['-d'])")).toEqual([])
+    expect(made('infra/host/local-host.ts', 'tmuxCreateSession(name, [cmd])')).toEqual([])
+  })
+
   test('has-session is asked only in infra/tmux.ts: any form, anywhere else, is caught', () => {
     const asked = (path: string, line: string) => hits(path, line).filter(v => v.includes('tmux has-session outside infra/tmux.ts'))
     expect(asked('app/router.ts', "execFileSync('tmux', ['has-session', '-t', n])")).toHaveLength(1)

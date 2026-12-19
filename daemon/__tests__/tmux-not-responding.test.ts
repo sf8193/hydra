@@ -35,7 +35,7 @@ describe('stop on a tmux that does not answer', () => {
     const t = hungTmux()
     const info = session({ engine: 'claude', claudeSessionId: 'known' })
     expect(await engines.claude.stop(info)).toEqual({ status: 'uncertain', reason: 'tmux not responding' })
-    expect(t.calls).toEqual([['kill-session', '-t', info.tmuxName]])
+    expect(t.calls).toEqual([['kill-session', '-t', `=${info.tmuxName}`]])
   })
 
   test('codex: a kill-session that times out is uncertain, never stopped', async () => {

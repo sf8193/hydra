@@ -102,7 +102,7 @@ export class AgyEngine implements EngineAdapter {
       `unset HYDRA_ROLE CLAUDE_CONFIG_DIR`,
       `${args.join(' ')} 2>>${shq(stderrLog)}`,
     ].join(' && ')
-    try { await hosts.local.start({ tmuxName, command: withRaisedFdLimit(inner) }) } catch (err) { removeSpawnPrompt({ tmuxName, sessionId }); removeTokenFiles({ tmuxName, sessionId }); throw err }
+    try { await hosts.of(input).start({ tmuxName, command: withRaisedFdLimit(inner) }) } catch (err) { removeSpawnPrompt({ tmuxName, sessionId }); removeTokenFiles({ tmuxName, sessionId }); throw err }
     return { provider: 'agy', model, identity: {}, stderrLogPath: stderrLog }
   }
 
