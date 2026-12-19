@@ -35,7 +35,7 @@ const writeLog = (lines: object[]) => writeFileSync(join(STATE_DIR, DECISIONS_LO
 let tmux: FakeTmux, orig: Record<string, unknown> = {}, posts: string[] = [], deleted: string[] = [], seq = 0, offWithdrawals = () => {}
 const seeded: SessionInfo[] = []
 beforeAll(() => {
-  orig = { send: gateway.send, edit: gateway.edit, react: gateway.react, delete: gateway.delete, deleteThread: gateway.deleteThread, fetchChannel: gateway.fetchChannel, getThreadStarterInfo: gateway.getThreadStarterInfo, rp: registry.persist, tp: threadRegistry.persist }
+  orig = { send: gateway.send, edit: gateway.edit, react: gateway.react, delete: gateway.delete, deleteThread: gateway.deleteThread, fetchChannel: gateway.fetchChannel, getThreadStarterInfo: gateway.getThreadStarterInfo, isConnected: gateway.isConnected, rp: registry.persist, tp: threadRegistry.persist }
   ;(registry as any).persist = () => {}
   ;(threadRegistry as any).persist = () => {}
 })
