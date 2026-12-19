@@ -188,8 +188,8 @@ test('a missed tap keeps a why row; the operator says why once, the session is t
   const spy = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => { told.push(text); return { ok: true } as any })
   const click = (customId: string, edited = true) => ({ userId: '100', customId, messageContent: 'card', edited: async () => edited,
     respond: async (t: string, b?: { id: string }[]) => { seen.push(`respond:${t.split('\n').at(-1)}${b ? ` [${b.map(x => x.id.split(':').at(-1)).join(' ')}]` : ''}`) }, clearButtons: async (t: string) => { seen.push(`clear:${t.split('\n').slice(-2).join(' / ')}`) } }) as unknown as ButtonClick
-  // A held guess has no why row, and no why to give.
-  expect(decideWhyClick('decision:0123456789:why:never', '100', ['100'], [confirm, { ...closed, choice: 'a' } as Closed])).toMatchObject({ kind: 'refuse', text: expect.stringContaining('no longer has a miss') })
+  // A held guess has no why row (whyOffer, as its close is written), and no why to give.
+  expect(whyOffer(confirm, { ...closed, choice: 'a' } as TapAnswer)).toEqual([])
   expect(decideWhyClick('decision:0123456789:why:never', '100', ['100'], [confirm])).toMatchObject({ kind: 'refuse' })
   expect(decideWhyClick('decision:0123456789:why:never', '200', ['100'], [confirm, closed])).toMatchObject({ kind: 'refuse', text: expect.stringContaining('operator') })
   expect(decideWhyClick('decision:9999999999:why:never', '100', ['100'], [confirm, closed])).toMatchObject({ kind: 'refuse', text: expect.stringContaining('no record') })
@@ -267,7 +267,23 @@ test('only a close whose line records the row offered counts as asking why, and 
   expect(decideWhyClick('decision:0123456789:why:someday', '100', ['100'], log)).toEqual({ kind: 'not-ours' })
 })
 
-test('an ask, which already asked, offers no "Never this kind"; a void or a later answer takes the row back, and a why said before a change no longer counts', async () => {
+// Guards: the footer counted a missed card as one that asked why, while the click refused it ("no longer has a miss") once the session voided
+// the decision: a miss stays a miss after a void (answerOf), so its why stays givable, and the click and the count read the same close.
+test('an answered ask that is then voided stays a miss: it still takes a why, and the footer counts the card as asked and as said', () => {
+  const tap = { ...closed, offered: ['once', 'other'] } as Closed
+  const voided = { event: 'closed', id: asked.id, how: 'voided', by: 'sloth', evidence: { text: 'moved on', at: '2026-12-13T00:05:00Z' }, at: '2026-12-13T00:05:00Z' } as Closed
+  const log = [asked, tap, voided] as Entry[]
+  expect(closedLine(log, asked.id)?.how).toBe('voided')
+  expect(guessHeld(log, asked)).toBe(false)
+  expect(decisionMeasures(log, NOW)).toMatchObject({ whyAsked: 1, why: { once: 0, never: 0, other: 0 } })
+  const w = decideWhyClick(`decision:${asked.id}:why:once`, '100', ['100'], log)
+  expect(w).toMatchObject({ kind: 'why', why: 'once' })
+  const said = [...log, { event: 'why', id: asked.id, why: 'once', by: '100', at: '2026-12-13T00:06:00Z' }] as Entry[]
+  expect(decisionMeasures(said, NOW)).toMatchObject({ whyAsked: 1, why: { once: 1, never: 0, other: 0 } })
+  expect(decideWhyClick(`decision:${asked.id}:why:once`, '100', ['100'], said)).toMatchObject({ kind: 'refuse', text: expect.stringContaining('already said why') })
+})
+
+test('an ask, which already asked, offers no "Never this kind"; a later answer takes the row back, a void does not, and a why said before a change no longer counts', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
   writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify(asked))
   registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
@@ -284,15 +300,15 @@ test('an ask, which already asked, offers no "Never this kind"; a void or a late
   await decisionClick(click('decision:0123456789:why:other'), dir, NOW)
   appendFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify({ event: 'closed', id: asked.id, how: 'typed', choice: 'none', by: '100', evidence: { operatorMessageId: 'm2', text: 'neither', at: new Date(NOW + 60_000).toISOString() }, at: new Date(NOW + 60_000).toISOString() }))
   expect(unreviewedMisses(dir).map(m => m.why)).toEqual([undefined])
-  // The session voids it: a why tap on the old row, through the real route, is refused.
+  // The session voids it after the tap: the operator's answer still counts as a miss, so a why tap on the old row, through the real route, is recorded.
   const voided = mkdtempSync(join(tmpdir(), 'decisions-'))
   writeFileSync(join(voided, DECISIONS_LOG), '\n' + JSON.stringify(asked))
   await decisionClick(click('decision:0123456789:b', false), voided, NOW)
   voidDecision('s1', { id: asked.id, reason: 'moved on' }, voided)
   await decisionClick(click('decision:0123456789:why:other'), voided, NOW)
   spy.mockRestore()
-  expect(seen.at(-1)).toBe('This decision no longer has a miss to explain. Nothing was recorded.')
-  expect(logOf(voided).filter(e => e.event === 'why')).toEqual([])
+  expect(seen.at(-1)).toContain('Why: ')
+  expect(logOf(voided).filter(e => e.event === 'why')).toMatchObject([{ id: asked.id, why: 'other' }])
 })
 test('a tap on the session\'s pick keeps no why row and records none; an Override records the row it offered', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'decisions-'))

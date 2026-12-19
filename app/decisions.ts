@@ -19,7 +19,7 @@ import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
 import { deliverAllHeld, notTold, tellThread } from './decision-notices.js'
 import { toThread } from './targets.js'
 import { on } from '../infra/event-bus.js'
-import { KINDS, LETTERS, NONE, appendLog as append, closedLine, decisionOf, expiredBy, isAnswer, openDecisions, readLog, offersWhy, whyOf, whyOffer, whyRow, WHYS, type Acted, type Answer, type Asked, type Closed, type Decision, type Entry, type Kind, type Letter, type Override, type TapAnswer, type WhyKind } from '../infra/decision-log.js'
+import { KINDS, LETTERS, NONE, appendLog as append, answerOf, closedLine, decisionOf, expiredBy, isAnswer, openDecisions, readLog, offersWhy, whyOf, whyOffer, whyRow, WHYS, type Acted, type Answer, type Asked, type Closed, type Decision, type Entry, type Kind, type Letter, type Override, type TapAnswer, type WhyKind } from '../infra/decision-log.js'
 import { OUTCOME_ROOM, parseDuration } from '../shared/constants.js'
 import { clean } from '../shared/untrusted-text.js'
 import type { ParsedToolCall, ToolArgsMap } from '../shared/tool-args.js'
@@ -138,11 +138,11 @@ const closedCard = (a: Decision, outcome: string) => `${decisionMessage({ ...a, 
 function outcomeOf(d: Decision, c: Answer | Override): string {
   if (c.how === 'override' || d.event === 'acted') return '↩️ You overrode this; the session is told to reverse it.'
   if (c.how === 'typed') return `✅ Answered in the thread: ${c.choice === NONE ? 'none of these' : optionOf(d, c.choice)}`
-  return `✅ You chose ${optionOf(d, c.choice as Letter)}${c.choice === d.pick ? ' (my pick)' : ` (my pick was ${optionOf(d, d.pick)})`}`
+  return `✅ You chose ${optionOf(d, c.choice)}${c.choice === d.pick ? ' (my pick)' : ` (my pick was ${optionOf(d, d.pick)})`}`
 }
 
 /** The why row a card keeps after a close that offers one (whyOffer): optional, one tap. */
-export const WHY_PROMPT = 'Why, if it helps?'
+const WHY_PROMPT = 'Why, if it helps?'
 export const WHY_LABELS: Record<WhyKind, string> = { once: 'Not this time', never: 'Never this kind', other: 'Other reason…' }
 /** The card's text and buttons once `c` closed it: with the why row its line records (whyRow). */
 function closedWithRow(d: Decision, c: Answer | Override): { text: string; buttons?: ButtonDef[] } {
@@ -568,8 +568,9 @@ export function decideWhyClick(customId: string, userId: string, operators: stri
   if (!operators.includes(userId)) return { kind: 'refuse', text: "Only hydra.toml's operator says why." }
   const d = decisionOf(log, m[1])
   if (!d) return { kind: 'refuse', text: 'hydra has no record of this decision.' }
-  const closed = closedLine(log, d.id)
-  // A typed answer may since have changed the tap's choice, or the session voided the decision: the close that counts offers no row.
+  // The close that counts for a why is the operator's answer, as whyOf and the measures read it: a void after a tap does not take the row back
+  // (answerOf), so a miss the footer counts as asked is one this click can answer. A later answer replaces the tap, and offers its own row or none.
+  const closed = answerOf(log, d.id) ?? closedLine(log, d.id)
   if (!offersWhy(closed) || !whyRow(closed).includes(m[2] as WhyKind)) return { kind: 'refuse', text: 'This decision no longer has a miss to explain. Nothing was recorded.' }
   if (whyOf(log, d.id)) return { kind: 'refuse', text: 'You already said why on this one. Nothing was recorded.' }
   return { kind: 'why', decision: d, closed, why: m[2] as WhyKind }
