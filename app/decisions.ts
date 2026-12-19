@@ -607,7 +607,9 @@ async function whyClick(click: ButtonClick, stateDir: string, now: number): Prom
   const at = new Date(now).toISOString()
   // Recorded before any await, so a second tap reads it as said.
   append(stateDir, { event: 'why', id: w.decision.id, why: w.why, by: click.userId, at })
-  await click.clearButtons(closedCard(w.decision, cardOutcome(w.decision, readLog(stateDir)).outcome), { card: true })
+  const { outcome, row } = cardOutcome(w.decision, readLog(stateDir))
+  const card = keptCard(w.decision, outcome, row)
+  await (card.buttons ? click.respond(card.text, card.buttons, { card: true }) : click.clearButtons(card.text, { card: true }))
     .catch(e => process.stderr.write(`daemon: decision ${w.decision.id}: card not updated: ${(e as Error).message}\n`))
   if (!isLesson(w.why)) return true
   const r = await tellThread(w.decision.thread, `The operator said why your guess on decision ${w.decision.id} missed: ${WHY_TOLD[w.why]}`, stateDir)

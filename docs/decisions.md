@@ -64,7 +64,7 @@ Only the thread's destroy ends its questions, since the thread is gone: by `dest
 
 - decisions posted per kind in the last 7 days and the 7 before, however they closed;
 - guesses held per kind, by how answered (a tap, or a typed reply as the session read it) and per rule (by the line of the rules file it was found on: the 5 most cited, the rest counted);
-- the override rate, over every act whose guess is judged (`guessHeld`: an act outside its rule is a miss whatever the operator does, and one a kill withdrew, inside its rule, is not judged); acts outside their rule;
+- the override rate, over every act whose guess is judged (`guessHeld`: an act outside its rule is a miss whatever the operator does, and one withdrawn (its thread destroyed, or decisions turned off), inside its rule, is not judged); acts outside their rule;
 - expired and voided counts;
 - the median time to answer, from the question to the tap or typed reply;
 - how often the operator said why, of the missed cards that offered a why row.

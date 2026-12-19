@@ -177,7 +177,7 @@ export type Held = { held: number; of: number }
  *  misleads. All derived from the log, every count through guessHeld or closedLine. `weeks`: decisions posted by kind in the 7 days up
  *  to `now`, and the 7 before, so the trend shows. `held`: guesses held by kind. `byHow`: an ask's or a confirm's, by how the operator
  *  answered (a typed answer's letter is the session's reading of the operator's words, so it is shown apart). `overridden`: acts the operator overrode, of those
- *  guessHeld judges (so not one withdrawn by a kill, unless it was outside its rule and a miss regardless). `byRule`: guesses held per rule cited, by the line it is on (`ruleLine`, else its
+ *  guessHeld judges (so not one withdrawn (its thread destroyed, or decisions turned off), unless it was outside its rule and a miss regardless). `byRule`: guesses held per rule cited, by the line it is on (`ruleLine`, else its
  *  words). `expired`, `voided`: closes that count, of each. `outside`: acts outside their rule. `toAnswer`: the median time from an ask
  *  or a confirm to the operator's answer that counts (isAnswer: a tap or a typed reply, by its evidence's time), and of how many;
  *  absent with none. A decision of a kind this build does not
