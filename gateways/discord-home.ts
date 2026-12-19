@@ -51,23 +51,14 @@ const oneLine = (text: string): string => esc(text.replace(/\s*\n\s*/g, ' '))
 const link = (url: string, text: string): string => url ? `[${esc(text)}](${url.replace(/\)/g, '%29')})` : esc(text)
 
 /**
- * The CI marks a row draws, by the text of the row that drew them: the legend of the marks is keyed off these, not off a scan of the board's text
- * (a session's own words may hold a ✓). A row's final text is built inside `tracked`; the trial draws that fit it are not counted.
+ * The CI marks a row draws: the legend at the foot says what each drawn mark means, so it is keyed off the marks the rows drew (a session's own words may hold a ✓),
+ * not off a scan of the board's text. A row is drawn with its own `Ink`, which says each mark it lays down; the trial draws that fit an overview get a throwaway one.
  */
-const marksOf = new Map<string, Set<string>>()
-let collecting: Set<string> | null = null
-const drawn = (mark: string): string => { if (mark) collecting?.add(mark); return mark }
-const tracked = (draw: () => string): string => {
-  const outer = collecting
-  collecting = new Set()
-  const text = draw()
-  if (collecting.size) marksOf.set(text, collecting)
-  collecting = outer
-  return text
-}
+type Ink = (mark: string) => string
+const inkOf = (): { marks: Set<string>; ink: Ink } => { const marks = new Set<string>(); return { marks, ink: m => { if (m) marks.add(m); return m } } }
 
 /** A link as the line shows it: masked under a short name, never bare (Discord would draw a thread as a wrapping channel chip). A PR carries its CI mark. */
-const linkText = (l: BoardItemLink): string => `[${esc(l.label)}](<${l.url}>)${l.mark ? ` ${drawn(l.mark)}` : ''}`
+const linkText = (l: BoardItemLink, ink: Ink): string => `[${esc(l.label)}](<${l.url}>)${l.mark ? ` ${ink(l.mark)}` : ''}`
 
 /** A builder as a chip: its emoji and name linking to its thread, a ❗ after it when it holds a need open. A name no live session answers to is plain text. */
 const chipText = (c: BoardChip): string => `${c.emoji ? `${c.emoji} ` : ''}${c.url ? `[${esc(c.name)}](<${c.url}>)` : esc(c.name)}${c.holderWords ? ` · ${esc(c.holderWords)}` : ''}${c.trouble ? ` (${esc(c.trouble)})` : ''}${c.needs ? ' ❗' : ''}`
@@ -78,32 +69,34 @@ const needLines = (c: BoardChip): string[] => (c.lines ?? []).map(t => `  ↳ ${
 const moveText = (move: string, moveUrl?: string, mark?: string): string => moveUrl ? `[${oneLine(move)}](<${moveUrl}>)${mark ? ` ${mark}` : ''}` : oneLine(move)
 
 /** An item on one line: "- [KEY](url) Name · the move · ⚠ 2d · PR #12 ✓ · 🐸 frog", then under it what its builder holds open. */
-function itemLine(i: BoardItem, kind: OverviewGroup['kind']): string {
+function itemLine(i: BoardItem, kind: OverviewGroup['kind'], ink: Ink): string {
   const key = i.url ? `[${esc(i.key)}](<${i.url}>)` : `**${esc(i.key)}**`
-  const parts = [...(i.derived ? [] : [`${key}${i.name ? ` ${esc(i.name)}` : ''}${i.label ? ` \`${i.label.replaceAll('`', "'")}\`` : ''}`]), ...(kind === 'others' && typeof i.holder === 'object' ? [`**${esc(i.holder.external)}**`] : []), moveText(i.move, i.moveUrl, i.moveMark),
-    ...(i.wait ? [i.wait] : []), ...(i.chip ? [chipText(i.chip)] : []), ...(i.links ?? []).map(linkText)]
+  const parts = [...(i.derived ? [] : [`${key}${i.name ? ` ${esc(i.name)}` : ''}${i.label ? ` \`${i.label.replaceAll('`', "'")}\`` : ''}`]), ...(kind === 'others' && typeof i.holder === 'object' ? [`**${esc(i.holder.external)}**`] : []), moveText(i.move, i.moveUrl, i.moveMark ? ink(i.moveMark) : undefined),
+    ...(i.wait ? [i.wait] : []), ...(i.chip ? [chipText(i.chip)] : []), ...(i.links ?? []).map(l => linkText(l, ink))]
   return [`- ${parts.join(' · ')}`, ...(i.chip ? needLines(i.chip) : [])].join('\n')
 }
 
 /** A group's title and its count, in the form every group has (`🫵 On you · 7`, `· nothing` when empty), over its items, then how many are listed in the top On you. */
-function groupLines(g: OverviewGroup): string[] {
-  const items = g.items.map(i => itemLine(i, g.kind))
+function groupLines(g: OverviewGroup, ink: Ink): string[] {
+  const items = g.items.map(i => itemLine(i, g.kind, ink))
   const count = g.items.length + (g.above ?? 0)
   // An empty group says so in its title (`· nothing`), once: no second line.
-  return [`**${g.title} · ${count || 'nothing'}**`, ...items, ...(g.above ? [`_+${g.above} listed above_`] : [])]
+  return [`**${esc(g.title)} · ${count || 'nothing'}**`, ...items, ...(g.above ? [`_+${g.above} listed above_`] : [])]
 }
 
 /** An overview as lines: the lead, then each group's title over its items, then what was cut. Its counts are the groups' own (and `+N listed above` where the top block holds some), so no line repeats them. */
-function overviewLines(o: BoardOverview, hidden: number): string[] {
+function overviewLines(o: BoardOverview, hidden: number, ink: Ink): string[] {
   return [
     ...(o.lead ? [oneLine(o.lead)] : []),
-    ...o.groups.flatMap(groupLines),
+    ...o.groups.flatMap(g => groupLines(g, ink)),
     ...(hidden ? [`_+${hidden} more_`] : []),
     ...(o.others ? [`+${o.others.length} other builder${o.others.length === 1 ? '' : 's'}: ${o.others.map(chipText).join(' · ')}`, ...o.others.flatMap(needLines)] : []),
   ]
 }
 
-function rowText(s: BoardSession): string {
+/** A session's row: its text, and the CI marks it drew. */
+function rowText(s: BoardSession): Row {
+  const { marks, ink } = inkOf()
   const parent = s.parent ? ` ← ${link(s.parent.url, s.parent.name)}` : ''
   // The board's own session, with an overview, has no header: the title names it. A status that nothing else on the row says (blocked, disconnected) takes its place.
   const lines = ownOverview(s) ? (ownStatusShown(s) ? [`**${homeStatusName(s.status.state)}**`] : []) : [`${s.emoji} **${link(s.url, s.name)}**${parent} — ${oneLine(s.description)} · _${s.age}_${inTrouble(s.status.state) ? ` · ${homeStatusName(s.status.state)}` : ''}`]
@@ -118,34 +111,36 @@ function rowText(s: BoardSession): string {
       return [`- ${own.declared ? `${esc(holderWords(own.holder, s.name))} · ` : ''}${own.moveUrl ? moveText(move, own.moveUrl) : linked(move)}`]
     }
     // The watched PRs no drawn item holds, on one line (labelled when an overview is drawn above it); then the flag when the progress is stale, which stays last.
-    const restOf = (o?: BoardOverview): string[] => {
-      const ci = looseCi(p.ci, o?.groups ?? []).map(c => `${drawn(ciMark(c.check))} ${link(c.url, `#${c.number}`)}`.trim()).join(' · ')
+    const restOf = (o: BoardOverview | undefined, at: Ink): string[] => {
+      const ci = looseCi(p.ci, o?.groups ?? []).map(c => `${at(ciMark(c.check))} ${link(c.url, `#${c.number}`)}`.trim()).join(' · ')
       return [...(ci ? [`${o && holdsLinks(o.groups) ? 'Other PRs' : 'PRs'}: ${ci}`] : []), ...(p.stale ? [`_⚠ progress last updated ${p.stale}_`] : [])]
     }
     // The overview comes first and takes what the rest of the row leaves: unpinned items cut from the end, then what a folded session said cut at a word (fitOverview).
-    const final = collecting
-    collecting = null   // the trial draws that fit the overview are not the row
-    const fitted = p.overview ? fitOverview(p.overview, (o, hidden, sl) => [...lines, ...selfLines(sl), ...overviewLines(o, hidden), ...restOf(o)].join('\n').length <= ROW_MAX) : undefined
-    collecting = final
+    const trial = inkOf().ink   // the trial draws that fit the overview are not the row
+    const fitted = p.overview ? fitOverview(p.overview, (o, hidden, sl) => [...lines, ...selfLines(sl), ...overviewLines(o, hidden, trial), ...restOf(o, trial)].join('\n').length <= ROW_MAX) : undefined
     // What the session is on comes first: the counts and items under it are about the work it carries.
     lines.push(...selfLines(fitted?.selfLimit ?? Infinity))
-    if (fitted) lines.push(...overviewLines(fitted.overview, fitted.hidden))
-    lines.push(...restOf(fitted?.overview))
+    if (fitted) lines.push(...overviewLines(fitted.overview, fitted.hidden, ink))
+    lines.push(...restOf(fitted?.overview, ink))
   } else {
     lines.push(...s.links.map(l => {
       switch (l.kind) {
-        case 'watch': return `${link(l.url, l.label)} ${drawn(ciMark(l.check))}`.trimEnd()
+        case 'watch': return `${link(l.url, l.label)} ${ink(ciMark(l.check))}`.trimEnd()
         case 'artifact': return `📎 ${link(l.url, l.label)}`
         case 'context': return `🔗 ${link(l.url, l.label)}`
         case 'channel': return `🔗 #${esc(l.name)}`
       }
     }))
   }
-  return lines.join('\n')
+  return { text: lines.join('\n'), marks }
 }
 
+/** A row of a module: its text, and the CI marks it drew (the legend names those left on the board). */
+type Row = { text: string; marks?: ReadonlySet<string> }
+const plain = (text: string): Row => ({ text })
+
 /** `each`: how many sessions one of its rows stands for, when not one (the idle line names them all), so what does not fit is counted in sessions. */
-type Group = { title: string; rows: string[]; each?: number; /** The board's sessions: the group whose heading counts its rows, and the sessions the board counted without a row are counted in. */ sessions?: true }
+type Group = { title: string; rows: Row[]; each?: number; /** The board's sessions: the group whose heading counts its rows, and the sessions the board counted without a row are counted in. */ sessions?: true }
 
 /** The sessions idle over a day as one row, each name its link; the names past what one row holds are counted. */
 function longIdleRow(sessions: HomeBoard['longIdle']): string {
@@ -176,13 +171,13 @@ export const HOME_DRAWING: HomeDrawing = { fits: onYouFits, surface: 'discord', 
 function onYouGroup(o: BoardOnYou | null): Group {
   if (!o) return { title: '', rows: [] }
   const total = o.needs.length + o.more
-  return { title: `${holderTitle('you')} · ${total || 'nothing'}`, rows: total ? [tracked(() => onYouText(o.needs, o.more, o.pastDay))] : [] }
+  return { title: `${holderTitle('you')} · ${total || 'nothing'}`, rows: total ? [{ text: onYouText(o.needs, o.more, o.pastDay) }] : [] }
 }
 
 /** On me or On others as one group (none when nothing is held, or the board's own row draws it): its title says how many, and under it one line per item, oldest first, then the count of the rest. */
 function heldGroup(kind: 'me' | 'others', h: BoardHeld | null, agent?: string): Group {
   if (!h || !(h.items.length + h.more)) return { title: '', rows: [] }
-  return { title: `${holderTitle(kind, agent)} · ${h.items.length + h.more}`, rows: [tracked(() => onYouText(h.items, h.more, h.pastDay))] }
+  return { title: `${holderTitle(kind, agent)} · ${h.items.length + h.more}`, rows: [{ text: onYouText(h.items, h.more, h.pastDay) }] }
 }
 
 /** The board as titled groups of rows (its sessions, those idle over a day, then the finished ones), and the line that closes it. */
@@ -191,14 +186,14 @@ function groupsOf(board: HomeBoard): { groups: Group[]; footer: string } {
   // The heading is left out when there is nothing under it; once drawn, discordHomePages counts the rows that fit under it. Where the layout has no tree, the sessions are only those in trouble.
   const heading = board.sessions.length || board.more ? (board.troubleOnly ? '⚠ In trouble' : board.title).slice(0, EMBED_LIMITS.title) : !count && !board.troubleOnly ? board.title.slice(0, EMBED_LIMITS.title) : ''
   const outside = board.outside ? [`_+${board.outside.count} more outside ${esc(board.outside.root)}_`] : []
-  const sessions: Group = { title: heading, rows: board.troubleOnly ? board.sessions.map(s => tracked(() => rowText(s))) : count ? [...board.sessions.map(s => tracked(() => rowText(s))), ...outside] : [board.outside ? '_Nothing in this tree is running._' : '_No sessions running._', ...outside], sessions: true }
+  const sessions: Group = { title: heading, rows: board.troubleOnly ? board.sessions.map(rowText) : count ? [...board.sessions.map(rowText), ...outside.map(plain)] : [board.outside ? '_Nothing in this tree is running._' : '_No sessions running._', ...outside].map(plain), sessions: true }
   const of: Record<string, () => Group[]> = {
     on_you: () => [onYouGroup(board.onYou)],
     on_me: () => [heldGroup('me', board.onMe, board.agent)],
     on_others: () => [heldGroup('others', board.onOthers)],
     tree: () => [sessions],
-    idle: () => board.longIdle.length ? [{ title: `${LONG_IDLE_TITLE} (${board.longIdle.length})`, rows: [longIdleRow(board.longIdle)], each: board.longIdle.length }] : [],
-    recent: () => board.recent.length ? [{ title: `Recent (${board.recent.length})`, rows: board.recent.map(r => `${link(r.url, r.name)} — ${oneLine(r.description)}${r.duration ? ` · _${r.duration}_` : ''}`) }] : [],
+    idle: () => board.longIdle.length ? [{ title: `${LONG_IDLE_TITLE} (${board.longIdle.length})`, rows: [plain(longIdleRow(board.longIdle))], each: board.longIdle.length }] : [],
+    recent: () => board.recent.length ? [{ title: `Recent (${board.recent.length})`, rows: board.recent.map(r => plain(`${link(r.url, r.name)} — ${oneLine(r.description)}${r.duration ? ` · _${r.duration}_` : ''}`)) }] : [],
   }
   return { groups: board.layout.flatMap(m => of[m]!()), footer: `${footnoteText(board, esc) ? `_${footnoteText(board, esc)}_\n` : ''}Updated <t:${Math.floor(board.at / 1000)}:t>` }
 }
@@ -218,7 +213,7 @@ function clipRow(row: string): string {
 }
 
 /** One row of the board, with `head` (its group's title) over it when it is the first of its group in an embed. */
-type Piece = { group: number; text: string; head?: string; /** A module that goes on into this embed: its heading says so. */ cont?: true }
+type Piece = { group: number; text: string; marks?: ReadonlySet<string>; head?: string; /** A module that goes on into this embed: its heading says so. */ cont?: true }
 type Embed = Piece[]
 const pieceText = (p: Piece, count = ''): string => p.head ? `## ${esc(p.head)}${p.cont ? ' (cont.)' : count}${p.text ? `\n${p.text}` : ''}` : p.text
 /** Room kept in a heading for the count of rows drawn under it, which is known only when the pages are done. */
@@ -232,8 +227,8 @@ function notShown(groups: Group[], hidden: number[]): string | undefined {
 
 /** What each CI mark drawn on the board means, for the marks that are drawn: said once, at the foot, not at every PR. */
 const MARKS = [['✓', 'checks passed'], ['✗', 'checks failed'], ['⏳', 'checks running']] as const
-const legendOf = (kept: readonly string[]): string | undefined => {
-  const seen = new Set(kept.flatMap(text => [...(marksOf.get(text) ?? [])]))
+const legendOf = (kept: readonly Piece[]): string | undefined => {
+  const seen = new Set(kept.flatMap(p => [...(p.marks ?? [])]))
   const said = MARKS.filter(([mark]) => seen.has(mark))
   return said.length ? `_${said.map(([mark, what]) => `${mark} ${what}`).join(' · ')}_` : undefined
 }
@@ -246,7 +241,6 @@ const legendOf = (kept: readonly string[]): string | undefined => {
  * by module on the last embed, then the legend of the CI marks and the footer: rows come off the end until all fit.
  */
 export function discordHomePages(board: HomeBoard, maxPages = MAX_PAGES): APIEmbed[][] {
-  marksOf.clear()   // the marks of this render only: the map never outlives the board it was built for
   const { groups, footer } = groupsOf(board)
   const pages: Embed[][] = [[[]]]
   const sessionsAt = groups.findIndex(g => g.sessions)
@@ -267,24 +261,24 @@ export function discordHomePages(board: HomeBoard, maxPages = MAX_PAGES): APIEmb
   }
   let full = false
   groups.forEach((g, gi) => {
-    const rows = g.rows.map(clipRow)
+    const rows = g.rows.map(r => ({ ...r, text: clipRow(r.text) }))
     if (!g.title && !rows.length) return
     const each = g.each ?? 1
     // The heading goes over the module's first row; a module that goes on into the next embed says "(cont.)" in a heading there.
     let started = false
-    const headed = (text: string, goesOn = false): Piece => ({ group: gi, text, ...(g.title ? (!started ? { head: g.title } : goesOn ? { head: g.title.replace(/ \(\d+\)$/, ''), cont: true as const } : {}) : {}) })
-    const whole = (rows.length ? rows : ['']).map((text, k): Piece => ({ group: gi, text, ...(k === 0 && g.title ? { head: g.title } : {}) }))
+    const headed = (row: Row, goesOn = false): Piece => ({ group: gi, text: row.text, ...(row.marks ? { marks: row.marks } : {}), ...(g.title ? (!started ? { head: g.title } : goesOn ? { head: g.title.replace(/ \(\d+\)$/, ''), cont: true as const } : {}) : {}) })
+    const whole = (rows.length ? rows : [plain('')]).map((row, k): Piece => ({ group: gi, text: row.text, ...(row.marks ? { marks: row.marks } : {}), ...(k === 0 && g.title ? { head: g.title } : {}) }))
     // A module that fits an embed and a page whole is never split: it starts the next embed (or page) when what is left does not hold it. Only a module longer than that goes on over embeds.
     if (!full && here().length && !room(here(), page(), whole) && room([], [[]], whole)) next(whole[0]!, descOf(whole).length)
-    for (const text of rows.length ? rows : ['']) {
-      let piece = headed(text)
-      if (!full && !room(here(), page(), [piece]) && here().length) { piece = headed(text, true); full = !next(piece) }
+    for (const row of rows.length ? rows : [plain('')]) {
+      let piece = headed(row)
+      if (!full && !room(here(), page(), [piece]) && here().length) { piece = headed(row, true); full = !next(piece) }
       if (full) hidden[gi] += rows.length ? each : 0
       else { here().push(piece); started = true }
     }
   })
   // The count, the legend and the footer go last; a row comes off the end (and is counted) until they fit.
-  const extras = () => [notShown(groups, hidden), legendOf(pages.flat(2).map(p => p.text)), footer].filter((x): x is string => !!x)
+  const extras = () => [notShown(groups, hidden), legendOf(pages.flat(2)), footer].filter((x): x is string => !!x)
   for (;;) {
     const last = here()
     if (descOf(last, extras()).length <= EMBED_LIMITS.description && pageSize(page()) - descOf(last).length + descOf(last, extras()).length <= EMBED_LIMITS.total) break

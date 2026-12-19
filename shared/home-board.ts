@@ -390,7 +390,7 @@ export const holderTitle = (kind: keyof typeof GROUP_TITLES, agent?: string): st
 
 /**
  * The overview's groups, fixed and in this order: On you (always there, saying so when empty), On me, On others (each only when it has
- * items). Items are oldest first (`since ?? seen`), equal times as sent. The headline counts them, and only them: "1 on you · 1 on me · 2 on others", a zero left out except on you; a builder's need is its item's, never a count of its own.
+ * items). Items are oldest first (`since ?? seen`), equal times as sent. The headline (drawn by the Slack gateway; Discord's groups carry their own counts) counts them, and only them: "1 on you · 1 on me · 2 on others", a zero left out except on you; a builder's need is its item's, never a count of its own.
  */
 export function overviewGroups(o: { items: OverviewItem[] }, own = 0, agent?: string): { headline: string; groups: PlainGroup[] } {
   const kindOf = (i: OverviewItem): OverviewGroup['kind'] => i.holder === 'you' ? 'you' : i.holder === 'me' ? 'me' : 'others'
@@ -433,7 +433,7 @@ export function cutGroups<G extends { kind: OverviewGroup['kind']; items: unknow
 }
 
 /** An overview as the board draws it. `compact` (a row in a list of sessions): the headline, the On you items and the items that have a builder. `others`: the folded sessions no drawn item names. */
-export type BoardOverview = { /** Some of the items the headline counts are listed in the board's top blocks, not under it: the row says so, so a count is never left pointing at nothing. */ listedAbove?: true; /** Absent unless the session stated its overview (`stated`): a derived one has nothing of its own to count. */ headline?: string; stated: boolean; lead?: string; groups: OverviewGroup[]; compact: boolean; others?: BoardChip[] }
+export type BoardOverview = { /** What the Slack gateway draws over the groups; Discord's groups carry their own counts and draw none. Absent unless the session stated its overview (`stated`): a derived one has nothing of its own to count. */ headline?: string; stated: boolean; lead?: string; groups: OverviewGroup[]; compact: boolean; others?: BoardChip[] }
 
 /** What a row's overview draws from the sessions folded into it: `kids` (rollUp), `shown` the `sessionId\nline` needs the top On you lists, `ci` the CI state of the PRs it knows by URL. */
 export type OverviewContext = { /** The row's own status holds it on the operator (OnYouRow.statusNeed): one more on you, which the row's headline counts. */ statusNeed?: true; kids: readonly BoardKid[]; /** Other sessions on the board, which keep their own rows: a builder naming one is a chip to its thread too. */ known?: readonly BoardKid[]; shown: ReadonlySet<string>; ci: ReadonlyMap<string, string> }
@@ -497,8 +497,7 @@ export function boardOverview(o: { lead?: string; items: OverviewItem[] }, state
     const lines = k.lines.filter(t => !ctx.shown.has(`${k.sessionId}\n${t}`))
     return named.has(k.name.toLowerCase()) && !lines.length && (!k.trouble || (k.carried && listedBuilders.has(k.name.toLowerCase()))) ? [] : [{ ...chipOf(k.name, k), ...(lines.length ? { lines } : {}) }]
   })
-  const aboveAny = above > 0 || others.some(g => g.above)
-  return { ...(stated ? { headline } : {}), ...(aboveAny ? { listedAbove: true as const } : {}), stated, ...(o.lead && !compact ? { lead: o.lead } : {}), groups, compact, ...(rest.length ? { others: troubleFirst(rest) } : {}) }
+  return { ...(stated ? { headline } : {}), stated, ...(o.lead && !compact ? { lead: o.lead } : {}), groups, compact, ...(rest.length ? { others: troubleFirst(rest) } : {}) }
 }
 
 /** The chips of the other-builders line, the ones in trouble first (each keeping its order among its kind). */
