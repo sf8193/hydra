@@ -3,7 +3,7 @@ import { registry, type SessionInfo } from '../sessions/registry.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
 import { parsePrUrl, retargetWatches } from '../connectors/github/pr-watch.js'
-import { checkUnpushedCommits } from '../infra/worktree-manager.js'
+import { hosts } from '../infra/host/pool.js'
 
 // A PR URL the session posted into its own thread. extractArtifactLinks matches ANY github
 // pull URL in a reply (authored or merely referenced), so this is a shared-PR signal, not
@@ -55,11 +55,11 @@ async function skipReason(info: SessionInfo, base: string): Promise<string> {
   if (info.worktree) {
     const { branch } = info.worktree
     try {
-      const n = await checkUnpushedCommits(info.worktree.repo, branch)
+      const n = await hosts.of(info).worktree({ kind: 'unpushed', repo: info.worktree.repo, branch })
       if (n > 0) return `${base} — ⚠️ ${n} unpushed commit(s) on ${branch}, inspect before kill`
       if (n < 0) return `${base} — ⚠️ couldn't verify unpushed commits on ${branch} (transient git error), inspect before kill`
     } catch (err) {
-      // checkUnpushedCommits already maps expected git failures to -1 (handled above), so a throw
+      // the unpushed check already maps expected git failures to -1 (handled above), so a throw
       // here is truly unexpected (OOM, TypeError, …) — log it rather than swallow, but keep the
       // fall-through to the base reason (an unpushed-commit annotation is best-effort).
       process.stderr.write(`daemon: recover: skipReason unpushed-commit check errored for ${branch}: ${err instanceof Error ? err.message : err}\n`)

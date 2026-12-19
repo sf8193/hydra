@@ -1,3 +1,6 @@
+import type { ReattachResult, LinkedWorktree } from '../infra/worktree-manager.js'
+import type { AdoptedWorktree } from '../sessions/registry.js'
+
 /**
  * What a session's host says about the session's execution. 'unreachable' means the host could not answer (a hung
  * tmux): it concludes nothing, and is never read as 'dead'.
@@ -38,3 +41,38 @@ export type StartSpec = { tmuxName: string; command: string }
 
 /** `stop`'s answer: gone, or why the host cannot say it is: tmux did not answer in time, or the session is still there after the kill failed. */
 export type StopOutcome = 'stopped' | 'unreachable' | 'still running'
+
+/**
+ * One row of an `audit`: a worktree to judge, with what the daemon's own records already decided. `own`: a session's own worktree;
+ * `keptBy` is its succession verdict (other live sessions work in it), and only when null does the host check for work at risk.
+ * `made`: one the session made itself; `usedBy` names the other live sessions whose records claim the folder, and the host adds
+ * what only it can see (a lock, a process inside it, work at risk).
+ */
+export type AuditItem =
+  | { kind: 'own'; repo: string; path: string; branch: string; keptBy: string | null }
+  | { kind: 'made'; worktree: AdoptedWorktree; usedBy: readonly string[] }
+
+/**
+ * A question about a git worktree on the host's disk. One kind per question; `WorktreeAnswer` types each answer.
+ * `reattach`: put a pruned folder back on its existing branch. `adopt`: what git says the folder is. `unpushed`: commits on the
+ * branch no remote has; a separate kind (the design folded it into `audit`) because boot recovery asks it alone, for one branch.
+ * `audit`: why each item would be kept at kill, or null; the host reads its process list once for the whole call.
+ */
+export type WorktreeOp =
+  | { kind: 'reattach'; repo: string; path: string; branch: string }
+  | { kind: 'adopt'; path: string }
+  | { kind: 'unpushed'; repo: string; branch: string }
+  | { kind: 'audit'; items: readonly AuditItem[] }
+
+/**
+ * `reattach`: 'failed' is also the answer when the repo cannot be read (a volume not mounted, git timing out), so a caller
+ * refuses the revive as unavailable, never 'branch-gone'. There is no 'present': the caller sees the folder first, and a host
+ * call that could not answer in time is one more 'failed', not a separate state. `unpushed`: -1 is "could not tell" (a git error with the branch
+ * present), never a count. `audit`: one entry per item, in order.
+ */
+export type WorktreeAnswer = {
+  reattach: ReattachResult
+  adopt: LinkedWorktree
+  unpushed: number
+  audit: (string | null)[]
+}

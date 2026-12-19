@@ -1,4 +1,5 @@
-import { describe, test, expect } from 'bun:test'
+import { describe, test, expect, spyOn } from 'bun:test'
+import { hosts } from '../../infra/host/pool.js'
 import { workKey, dedupForRecovery } from '../../app/recovery-dedup.js'
 import { SESSION_NAMES, type SessionInfo } from '../../sessions/registry.js'
 import { listWatches, unwatchPr } from '../../connectors/github/pr-watch.js'
@@ -118,5 +119,21 @@ describe('dedupForRecovery — winner/loser + sibling watches', () => {
     } finally {
       unwatchPr(url)
     }
+  })
+
+  // Regression: a skipped session's unpushed work must reach the operator before a kill; -1 (could not tell) warns too, never reads as safe.
+  test('a skipped sibling with unpushed commits says how many, and says so when the host could not tell', async () => {
+    const wt = { repo: '/r', path: '/r/wt', branch: 'sf/x' } as any
+    const asked: unknown[] = []
+    let count = 3
+    const spy = spyOn(hosts.local, 'worktree').mockImplementation((async (op: unknown) => { asked.push(op); return count }) as any)
+    try {
+      const winner = mk({ sessionId: 'up-winner', artifacts: ['https://github.com/testorg/testrepo/pull/70031'], lastActive: 200 })
+      const loser = mk({ sessionId: 'up-loser', artifacts: ['https://github.com/testorg/testrepo/pull/70031'], lastActive: 100, worktree: wt })
+      expect((await dedupForRecovery([winner, loser])).skipped[0]!.reason).toContain('3 unpushed commit(s) on sf/x')
+      count = -1
+      expect((await dedupForRecovery([winner, loser])).skipped[0]!.reason).toContain("couldn't verify unpushed commits on sf/x")
+      expect(asked[0]).toEqual({ kind: 'unpushed', repo: '/r', branch: 'sf/x' })
+    } finally { spy.mockRestore() }
   })
 })

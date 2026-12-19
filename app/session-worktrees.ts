@@ -2,14 +2,16 @@
 // using a folder (and so who takes over a dying session's own worktree), and the `hydra worktrees` list. Removal at kill is in kill.ts, through infra/worktree-manager.ts.
 import { occupancy } from '../sessions/session-reachability.js'
 import { registry, type SessionInfo, type SessionWorktree } from '../sessions/registry.js'
-import { adoptedKeepReason, linkedWorktreeAt, processCwds, real, staleReason, workAtRisk } from '../infra/worktree-manager.js'
+import { hosts } from '../infra/host/pool.js'
+import { real, staleReason } from '../infra/worktree-manager.js'
+import type { AuditItem, HostName } from '../shared/host-protocol.js'
 import { confinedToWorkdir } from '../sessions/tool-surface.js'
 
-/** adopt_worktree: record the folder against the calling session. git, not the caller, says what the folder is (linkedWorktreeAt), so a wrong path is refused. */
+/** adopt_worktree: record the folder against the calling session. git, not the caller, says what the folder is (the host's `adopt`), so a wrong path is refused. */
 export async function adoptWorktree(sessionId: string | undefined, path: string): Promise<string> {
   const info = sessionId ? registry.get(sessionId) : undefined
   if (!info) throw new Error('adopt_worktree needs a session of its own')
-  const found = await linkedWorktreeAt(path)
+  const found = await hosts.of(info).worktree({ kind: 'adopt', path })
   if (!found.ok) throw new Error(found.reason)
   const wt = found.worktree
   if (info.worktree && real(info.worktree.path) === wt.path) throw new Error(`${wt.path} is this session's own worktree, which hydra already tracks`)
@@ -30,12 +32,13 @@ export async function adoptWorktree(sessionId: string | undefined, path: string)
  * and adoption share. An adopted entry for a folder since removed and created again names nothing. `liveOnly`: kill and the list ask
  * only about live sessions (a dead record's claim must not keep a folder); adoption asks about all. A working directory counts only for
  * a live session in every case: it is no claim, and a dead fork's old one must not block a newer folder made at a reused path.
+ * Only sessions on `host` count: the same path string on another machine is another folder.
  */
-export function sessionsUsing(path: string, self: SessionInfo | undefined, { liveOnly }: { liveOnly?: boolean } = {}): SessionInfo[] {
+export function sessionsUsing(host: HostName, path: string, self: SessionInfo | undefined, { liveOnly }: { liveOnly?: boolean } = {}): SessionInfo[] {
   const root = real(path)
   const inside = (dir: string | undefined) => !!dir && (real(dir) === root || real(dir).startsWith(root + '/'))
   return [...registry.values()].filter(s => {
-    if (s === self) return false
+    if (s === self || hosts.nameOf(s) !== host) return false
     const live = occupancy(s) !== 'dead'
     return (live || !liveOnly) && (
       (s.worktree && real(s.worktree.path) === root) // its own: the session may have switched branches in it, which is its right
@@ -46,7 +49,7 @@ export function sessionsUsing(path: string, self: SessionInfo | undefined, { liv
 
 /** The names of sessionsUsing's sessions. */
 export async function sessionsNaming(path: string, self: SessionInfo, opts: { liveOnly?: boolean } = {}): Promise<string[]> {
-  return sessionsUsing(path, self, opts).map(s => s.tmuxName)
+  return sessionsUsing(hosts.nameOf(self), path, self, opts).map(s => s.tmuxName)
 }
 
 /**
@@ -56,15 +59,15 @@ export async function sessionsNaming(path: string, self: SessionInfo, opts: { li
  * when none of them can hold it. Null when no other live session uses it: kill removes it if no work is at risk.
  */
 export function worktreeSuccession(wt: SessionWorktree, self: SessionInfo): { kept: string; heir?: SessionInfo } | null {
-  const users = sessionsUsing(wt.path, self, { liveOnly: true })
+  const users = sessionsUsing(hosts.nameOf(self), wt.path, self, { liveOnly: true })
   if (!users.length) return null
   const mayHold = (s: SessionInfo) => s.worktree ? real(s.worktree.path) === real(wt.path) : !confinedToWorkdir(s)
   return { kept: workingIn(users), heir: users.find(mayHold) }
 }
 
-/** Why a folder must stay for the live sessions working in it ("<names> is working in it"), or null when none is. A spawn asks this before it clears a worktree left at its name. */
+/** Why a folder must stay for the live sessions working in it ("<names> is working in it"), or null when none is. A spawn asks this before it clears a worktree left at its name (a spawn is on `local` until sessions start on other machines). */
 export function keptFor(path: string): string | null {
-  const users = sessionsUsing(path, undefined, { liveOnly: true })
+  const users = sessionsUsing('local', path, undefined, { liveOnly: true })
   return users.length ? workingIn(users) : null
 }
 
@@ -79,12 +82,21 @@ export type WorktreeRow = { session: string; dead: boolean; kind: 'own' | 'made'
  */
 export async function worktreeRows(): Promise<WorktreeRow[]> {
   const rows: WorktreeRow[] = []
-  let cwds: Promise<string[] | undefined> | undefined
-  const cwdsOnce = () => cwds ??= processCwds()
+  const byHost = new Map<ReturnType<typeof hosts.of>, { rows: WorktreeRow[]; items: AuditItem[] }>()
+  const add = (s: SessionInfo, row: WorktreeRow, item: AuditItem) => {
+    const batch = byHost.get(hosts.of(s)) ?? { rows: [], items: [] }
+    byHost.set(hosts.of(s), batch)
+    batch.rows.push(row); batch.items.push(item)
+    rows.push(row)
+  }
   for (const s of registry.values()) {
     const dead = occupancy(s) === 'dead'
-    if (s.worktree) rows.push({ session: s.tmuxName, dead, kind: 'own', path: s.worktree.path, branch: s.worktree.branch, reason: worktreeSuccession(s.worktree, s)?.kept ?? await workAtRisk(s.worktree.repo, s.worktree.path, s.worktree.branch) })
-    for (const w of s.adoptedWorktrees ?? []) rows.push({ session: s.tmuxName, dead, kind: 'made', path: w.path, branch: w.branch, reason: await adoptedKeepReason(w, await sessionsNaming(w.path, s, { liveOnly: true }), undefined, cwdsOnce) })
+    if (s.worktree) add(s, { session: s.tmuxName, dead, kind: 'own', path: s.worktree.path, branch: s.worktree.branch, reason: null }, { kind: 'own', repo: s.worktree.repo, path: s.worktree.path, branch: s.worktree.branch, keptBy: worktreeSuccession(s.worktree, s)?.kept ?? null })
+    for (const w of s.adoptedWorktrees ?? []) add(s, { session: s.tmuxName, dead, kind: 'made', path: w.path, branch: w.branch, reason: null }, { kind: 'made', worktree: w, usedBy: sessionsUsing(hosts.nameOf(s), w.path, s, { liveOnly: true }).map(u => u.tmuxName) })
+  }
+  for (const [host, batch] of byHost) {
+    const reasons = await host.worktree({ kind: 'audit', items: batch.items })
+    batch.rows.forEach((row, i) => { row.reason = reasons[i]! })
   }
   return rows
 }

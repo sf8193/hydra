@@ -2,8 +2,9 @@ import { mkdtemp, rm, writeFile } from 'fs/promises'
 import { randomUUID } from 'crypto'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import type { HostView, InteractAction, PaneTarget, ScreenOpts, SessionLiveness, StartSpec, StopOutcome } from '../../shared/host-protocol.js'
+import type { HostView, InteractAction, PaneTarget, ScreenOpts, SessionLiveness, StartSpec, StopOutcome, WorktreeAnswer, WorktreeOp } from '../../shared/host-protocol.js'
 import { exactSession, tmuxAsync, tmuxCreateSession, tmuxLiveness, tmuxTimedOut } from '../tmux.js'
+import { adoptedKeepReason, checkUnpushedCommits, linkedWorktreeAt, processCwds, reattachWorktree, workAtRisk } from '../worktree-manager.js'
 import { vitalsSnapshot, type VitalsSnapshot } from '../vitals-snapshot.js'
 
 /** A pane's text may be large (a long `-J` tail on a loaded machine): it keeps the 5 s the pane probe always gave it. */
@@ -57,6 +58,14 @@ export class LocalHost {
     }
   }
 
+  /**
+   * Answers a question about a worktree on this disk (the kinds and their answers: WorktreeOp, WorktreeAnswer). Git failures come back
+   * as the answer each kind defines; a throw is a bug and is not wrapped. A reattach takes the manager's per-repo lock, as before.
+   */
+  async worktree<O extends WorktreeOp>(op: O): Promise<WorktreeAnswer[O['kind']]> {
+    return answerWorktree(op) as Promise<WorktreeAnswer[O['kind']]>
+  }
+
   /** A pane's text as tmux prints it (callers trim); `lines` unset or 0 is the visible screen. Rejects when tmux fails or does not answer in time. */
   screen(target: PaneTarget, opts: ScreenOpts = {}): Promise<string> {
     const pane = paneName(target)
@@ -87,6 +96,25 @@ export class LocalHost {
     this.queues.set(pane, tail)
     void tail.then(() => { if (this.queues.get(pane) === tail) this.queues.delete(pane) })
     return done
+  }
+}
+
+async function answerWorktree(op: WorktreeOp): Promise<WorktreeAnswer[WorktreeOp['kind']]> {
+  switch (op.kind) {
+    case 'reattach': return reattachWorktree(op.repo, op.path, op.branch)
+    case 'adopt': return linkedWorktreeAt(op.path)
+    case 'unpushed': return checkUnpushedCommits(op.repo, op.branch)
+    case 'audit': {
+      let cwds: Promise<string[] | undefined> | undefined
+      const cwdsOnce = () => cwds ??= processCwds()
+      const reasons: (string | null)[] = []
+      for (const item of op.items) {
+        reasons.push(item.kind === 'own'
+          ? item.keptBy ?? await workAtRisk(item.repo, item.path, item.branch)
+          : await adoptedKeepReason(item.worktree, item.usedBy, undefined, cwdsOnce))
+      }
+      return reasons
+    }
   }
 }
 
