@@ -63,35 +63,25 @@ export const tmuxGraceFrom = (): number => hang.graceFrom
  */
 export function tmuxSync(args: string[], opts: { timeout?: number; ignoreHold?: boolean } = {}): string {
   const { timeout = tmuxTimeoutMs } = opts
-  refuseIfHeld(args, opts.ignoreHold)
+  if (!TMUX_ACTS.has(args[0]!) && !opts.ignoreHold && tmuxNow() < heldUntil) {
+    throw Object.assign(new Error(`tmux ${args[0]}: not asked, tmux timed out within the last ${TMUX_HOLD_MS / 1000}s`), { code: 'ETIMEDOUT' })
+  }
   try {
     const out = String(tmuxExec('tmux', args, { encoding: 'utf8', stdio: 'pipe', timeout, killSignal: 'SIGKILL' }))
     answered()
     return out
   } catch (err) {
-    noteFailure(args, err, timeout, timeout <= tmuxTimeoutMs)
+    if (exitedWithStatus(err)) answered()   // an exit status is still an answer: the server is there
+    if (!tmuxTimedOut(err) || timeout > tmuxTimeoutMs) throw err
+    // A timeout inside the hold (a kill, a spawn's read) is the same stall, not another look at it.
+    if (tmuxNow() >= heldUntil) {
+      process.stderr.write(`daemon: tmux ${args[0]} timed out at ${timeout}ms; tmux reads not asked for ${TMUX_HOLD_MS / 1000}s (a session with no bridge reads as unreachable)\n`)
+      hang.timeouts++
+    }
+    hang.since ??= tmuxNow()
+    heldUntil = tmuxNow() + TMUX_HOLD_MS
     throw err
   }
-}
-
-/** A read during the hold is not made: it fails at once as timed out. Calls that act still try. */
-function refuseIfHeld(args: string[], ignoreHold?: boolean): void {
-  if (!TMUX_ACTS.has(args[0]!) && !ignoreHold && tmuxNow() < heldUntil) {
-    throw Object.assign(new Error(`tmux ${args[0]}: not asked, tmux timed out within the last ${TMUX_HOLD_MS / 1000}s`), { code: 'ETIMEDOUT' })
-  }
-}
-
-/** What a failed call says of the server: an exit status is an answer; a timeout, when `startsHold`, starts the hold so one hung server costs one timeout, not one per caller. */
-function noteFailure(args: string[], err: unknown, timeout: number, startsHold: boolean): void {
-  if (exitedWithStatus(err)) answered()   // an exit status is still an answer: the server is there
-  if (!tmuxTimedOut(err) || !startsHold) return
-  // A timeout inside the hold (a kill, a spawn's read) is the same stall, not another look at it.
-  if (tmuxNow() >= heldUntil) {
-    process.stderr.write(`daemon: tmux ${args[0]} timed out at ${timeout}ms; tmux reads not asked for ${TMUX_HOLD_MS / 1000}s (a session with no bridge reads as unreachable)\n`)
-    hang.timeouts++
-  }
-  hang.since ??= tmuxNow()
-  heldUntil = tmuxNow() + TMUX_HOLD_MS
 }
 
 function answered(): void {
@@ -168,7 +158,7 @@ export function tmuxServerState(): 'running' | 'not running' | 'not responding' 
 
 // Looked up once, found or not, with no spawn: a freeze installed later is seen after a daemon restart.
 let freezeFound: boolean | undefined
-/** Whether `freeze` (the pane-to-PNG renderer paneScreenshot needs) is on PATH. */
+/** Whether `freeze` (the pane-to-PNG renderer renderPaneScreenshot needs) is on PATH. */
 export function hasFreeze(): boolean {
   return freezeFound ??= Bun.which('freeze') !== null
 }
@@ -198,34 +188,21 @@ function windowActivitySync(name: string): number | null {
 }
 
 /**
- * The async twin of tmuxSync for reads, under the same hold: refused during it, and a timeout starts it (whatever the
- * timeout, since a read that takes this long says the server is hung). `underHold` false: the window-activity reads, outside the hold by design. SIGKILLed at `timeoutMs`; never blocks the loop.
- * Rejects as execFile does, a timeout as `code: 'ETIMEDOUT'`.
+ * An async tmux read, outside the hold: the hold protects the loop from sync reads, and this never blocks it. A read refused
+ * by the hold would also make a session look gone when tmux answers again. SIGKILLed at `timeoutMs`, so a child that ignores
+ * SIGTERM cannot leave it pending. Rejects as execFile does.
  */
-export async function tmuxAsync(args: string[], timeoutMs: number, underHold = true): Promise<string> {
-  if (underHold) refuseIfHeld(args)
-  try {
-    const out = tmuxExec !== execFileSync
-      ? String(tmuxExec('tmux', args, { encoding: 'utf8', stdio: 'pipe', timeout: timeoutMs, killSignal: 'SIGKILL' }))
-      // SIGKILL: a child that ignored the default SIGTERM would leave this pending past its timeout.
-      : (await new Promise<{ stdout: string }>((resolve, reject) => {
-          execFile('tmux', args, { encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL' }, (err, stdout) => err ? reject(err) : resolve({ stdout }))
-        })).stdout
-    if (underHold) answered()
-    return out
-  } catch (err) {
-    // execFile reports what execFileSync does, differently: a kill as `killed`, an exit status as a numeric `code`.
-    const { killed, code } = err as { killed?: boolean; code?: unknown }
-    const failure = killed === true ? Object.assign(err as Error, { code: 'ETIMEDOUT' }) : typeof code === 'number' ? Object.assign(err as Error, { status: code }) : err
-    if (underHold) noteFailure(args, failure, timeoutMs, true)
-    throw failure
-  }
+export async function tmuxAsync(args: string[], timeoutMs: number): Promise<string> {
+  if (tmuxExec !== execFileSync) return String(tmuxExec('tmux', args, { encoding: 'utf8', stdio: 'pipe', timeout: timeoutMs, killSignal: 'SIGKILL' }))
+  return (await new Promise<{ stdout: string }>((resolve, reject) => {
+    execFile('tmux', args, { encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL' }, (err, stdout) => err ? reject(err) : resolve({ stdout }))
+  })).stdout
 }
 
 // async: outside the hold, never blocks the loop.
 async function windowActivity(name: string): Promise<number | null> {
   try {
-    const epoch = parseInt((await tmuxAsync(windowActivityArgs(name), TMUX_TIMEOUT_MS, false)).trim(), 10)
+    const epoch = parseInt((await tmuxAsync(windowActivityArgs(name), TMUX_TIMEOUT_MS)).trim(), 10)
     return isNaN(epoch) ? null : epoch
   } catch { return null }
 }

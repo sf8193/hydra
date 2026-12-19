@@ -1,11 +1,10 @@
 // A pane's text is read through the host (LocalHost.screen). On this machine it must read as the raw tmux calls did:
 // a tmux that does not answer fails the read (peek reports it; the probe and the reply guard see no pane), it is
-// then not asked again until the hold ends, and the pane asked for is exactly the one named, window and colors included.
+// and a hold started by a sync read does not hide a pane that is there; the pane asked for is exactly the one named, window and colors included.
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import type { execFileSync } from 'child_process'
 import { gateway } from '../../infra/config.js'
-import { _setTmuxForTesting, TMUX_HOLD_MS } from '../../infra/tmux.js'
-import { hosts } from '../../infra/host/pool.js'
+import { _setTmuxForTesting, tmuxLiveness } from '../../infra/tmux.js'
 import { registry } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { handlePeekIntercept } from '../../app/commands/thread.js'
@@ -96,14 +95,8 @@ test('a screenshot is made from the pane with its colors: -e reaches the capture
   expect(tmux.calls().some(c => /^capture-pane -t main -e /.test(c))).toBe(true)
 })
 
-test('a tmux that timed out is not asked again during the hold, and is asked once it ends', async () => {
-  let asked = 0, clock = 1_000
-  _setTmuxForTesting({ exec: (() => { asked++; throw Object.assign(new Error('tmux timed out'), { code: 'ETIMEDOUT' }) }) as unknown as typeof execFileSync, now: () => clock })
-  const read = () => hosts.of({ tmuxName: 'scr' }).screen({ tmuxName: 'scr' }).catch(e => e)
-  expect((await read()).code).toBe('ETIMEDOUT')
-  expect((await read()).code).toBe('ETIMEDOUT')
-  expect(asked).toBe(1)
-  clock += TMUX_HOLD_MS + 1
-  await read()
-  expect(asked).toBe(2)
+test('a hold started by a sync read does not refuse a pane read: the probe keeps seeing the pane', async () => {
+  _setTmuxForTesting({ exec: ((_c: string, args: string[]) => { if (args[0] === 'has-session') throw Object.assign(new Error('tmux timed out'), { code: 'ETIMEDOUT' }); return 'plan mode\n' }) as unknown as typeof execFileSync })
+  expect(tmuxLiveness('scr')).toBe('unreachable')   // a liveness read times out: the hold starts
+  expect(await paneProbeSeams.capturePaneTail('scr', 30)).toBe('plan mode')
 })
