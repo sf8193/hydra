@@ -117,7 +117,7 @@ flowchart TD
 
 **Shows as.** *Schema:* `progress.holder`, `progress.next`, `progress.next_url`. *Code:* `OverviewHolder` (`shared/home-board.ts:350`) and `parseProgress` (`app/progress.ts:96`). *Drawn:* 🫵 / 🤖 / 🤼 and the move after the name. *Toml:* none; a session cannot group by anything else. *Glossary:* Holder, Turn.
 
-**Built.** Built today (`app/progress.ts:96-110`, `shared/home-board.ts:385`). On a board of every session, 🤖 is each session's own move, which the operator reads as "on hydra". The group keeps the operator's word, **On me** (pending the operator's word).
+**Built.** Built today (`app/progress.ts:96-110`, `shared/home-board.ts:385`), except the agent's name in the 🤖 title, which build (a) adds. On a board of every session, 🤖 is each session's own move, which the operator reads as "on hydra". The operator's word: the group is titled **🤖 On me (<agent name>)**, a fixed pattern with the name of the app or agent the board belongs to (the bot's name on the platform; a specialist with its own app shows its own), so "me" is never read as the operator. Decided.
 
 ### 5. A need is a question to you
 
