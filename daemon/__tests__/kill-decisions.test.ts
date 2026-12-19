@@ -25,7 +25,7 @@ import { emit, on } from '../../infra/event-bus.js'
 import * as worktrees from '../../infra/worktree-manager.js'
 import { _setWatchForTesting, listWatches } from '../../connectors/github/pr-watch.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
-import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
+import { _setHydraConfigForTesting, currentHydraConfig } from '../../infra/hydra-config.js'
 import { operatorConfig } from './decision-fixtures.js'
 
 const NOW = Date.parse('2026-12-13T00:30:00Z')
@@ -85,7 +85,7 @@ test('only asks still waiting hold a destroy; a destroy withdraws them and stand
   writeLog([ask('a000000001', 'th-1'), ask('a000000002', 'th-1'), act('a000000003', 'th-1'), ask('a000000004', 'th-1', { expiresAt: '2026-12-13T00:10:00Z' }), ask('a000000005', 'th-2'),
     { event: 'closed', id: 'a000000002', how: 'tap', choice: 'a', by: '100', evidence: { clickerId: '100', text: 'x', at }, at }])
   const kid = { sessionId: 's-1', threadId: 'th-1', tmuxName: 'kid', sessionType: 'thread_owner' } as SessionInfo
-  expect(killDecisions(kid, true, STATE_DIR, NOW)).toEqual({ refusal: 'cannot destroy kid — its thread has a decision waiting on the operator: decision a000000001 "Q a000000001?". Nothing was killed or deleted. Wait for the answer, or destroy anyway with drop_decisions: true (hydra kill --destroy --drop-decisions): each of its decisions and acts is withdrawn, and you are told which, as is the thread\'s parent channel. A kill without destroy is not held' })
+  expect(killDecisions(kid, true, STATE_DIR, NOW)).toEqual({ refusal: 'cannot destroy kid — its thread has a decision waiting on the operator: decision a000000001 "Q a000000001?". Nothing was killed or deleted. Wait for the answer, or destroy anyway with drop_decisions: true (hydra kill --destroy --drop-decisions): each of its decisions and acts is withdrawn, and you are told which, as is the thread\'s parent channel. A kill without destroy is not held, and a destroy of the ended thread after it waits the same way' })
   expect(withdrawableDecisions(readLog(STATE_DIR), 'th-1', NOW).map(d => d.id)).toEqual(['a000000001', 'a000000003'])
   expect('refusal' in killDecisions(kid, false, STATE_DIR, NOW)).toBe(false)
   expect('refusal' in killDecisions({ ...kid, threadId: 'th-3' }, true, STATE_DIR, NOW)).toBe(false)
@@ -126,6 +126,37 @@ test('a session\'s destroy, and main\'s, is refused before anything is killed wh
   // The cards stay open for the session that next takes the thread; an answer is held until one does.
   expect(['a000000001', 'a000000002'].map(id => closedLine(readLog(STATE_DIR), id))).toEqual([undefined, undefined])
   expect(openDecisions(readLog(STATE_DIR), NOW).map(d => d.id)).toEqual(['a000000001', 'a000000002'])
+})
+
+// Guards: a plain kill (never held) then a destroy of the ended thread by id skipped the wait, and withdrew the operator's asks naming nothing.
+test('a plain kill then a destroy of the ended thread by id waits the same way, by the tool and by the CLI; with drop_decisions it destroys and names what it withdrew; the operator\'s destroy never waits', async () => {
+  _setHydraConfigForTesting({ ...currentHydraConfig(), allowThreadDestroy: true } as never)
+  const req = (params: Record<string, unknown>, caller?: unknown) => ({ type: 'cli' as const, command: 'kill', id: `kd-${++seq}`, params, ...(caller !== undefined && { caller }) })
+  const pm = seed('pm', 'th-pm')
+  const ended = async () => { const kid = seed('kid', 'th-kid', { parentId: pm.sessionId }); await killSession(kid, 'killed', { ended: 'killed' }); threadRegistry.threads.get('th-kid')!.sessionHistory.push({ sessionId: kid.sessionId, tmuxName: 'kid', spawnerThreadId: 'th-pm' } as never) }
+  const open = () => openDecisions(readLog(STATE_DIR), NOW).map(d => d.id)
+  try {
+    await ended()
+    writeLog([ask('a000000001', 'th-kid')])
+    const viaTool = await executeTool('kill_session', { thread_id: 'th-kid', destroy: true }, 'main')
+    expect(viaTool.isError).toBe(true)
+    expect(text(viaTool)).toContain('its thread has a decision waiting on the operator: decision a000000001 "Q a000000001?"')
+    const viaCli = await handleCLIRequest(req({ name: 'kid', destroy: true }, { token: `tok-${pm.sessionId}` }))
+    expect(viaCli.ok).toBe(false)
+    expect(String((viaCli as { error: unknown }).error)).toContain('its thread has a decision waiting on the operator')
+    expect(open()).toEqual(['a000000001'])
+    expect(deleted).toEqual([])
+    const dropped = await executeTool('kill_session', { thread_id: 'th-kid', destroy: true, drop_decisions: true }, 'main')
+    expect(dropped.isError).toBeFalsy()
+    expect(text(dropped)).toBe('deleted thread th-kid. Withdrawn with the destroy: decision a000000001 "Q a000000001?".')
+    expect(open()).toEqual([])
+    // The operator's shell never waits.
+    await ended()
+    writeLog([ask('a000000002', 'th-kid')])
+    const byOperator = await handleCLIRequest(req({ name: 'kid', destroy: true }))
+    expect(byOperator.ok).toBe(true)
+    expect(deleted).toEqual(['th-kid', 'th-kid'])
+  } finally { operatorConfig() }
 })
 
 test('a session with no authority over the target hears that, not the target\'s decisions', async () => {
@@ -447,8 +478,7 @@ test('a card posted while its thread is destroyed is withdrawn when it lands, wi
   // A thread id is never reused, but the marker is not kept for ever: the sweep drops it after a day, and then a card in a thread of that id is left open.
   const later = spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 86_400_000)
   ;(gateway as any).isConnected = () => true
-  startDecisionExpiry(STATE_DIR)()
-  later.mockRestore()
+  try { startDecisionExpiry(STATE_DIR)() } finally { later.mockRestore() }
   const again = seed('kid', 'th-kid')
   ;(gateway as any).send = async (c: string) => ({ id: 'card-2', channelId: c })
   await askDecision(again.sessionId, { question: 'Again?', options: ['Yes', 'No'], pick: 'a', case: 'c2' }, STATE_DIR, NOW)
@@ -501,7 +531,7 @@ test('an echo of a destroy that never arrives is forgotten after an hour', async
 })
 
 // Main kills a session to revive it: the cards its thread had stay open, the operator's answer is held while no session is there, and the revived session is told.
-test('after a plain kill the cards stay open, a tap on one is held, and the session that next registers in the thread is told', async () => {
+test('after a plain kill the cards stay open, a tap on one is held, and the next delivery to the thread tells its session', async () => {
   const kid = seed('kid', 'th-kid')
   writeLog([ask('a000000001', 'th-kid')])
   await killSession(kid, 'killed to revive', { ended: 'killed' })

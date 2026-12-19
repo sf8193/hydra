@@ -42,9 +42,9 @@ export type Choice = Letter | typeof NONE
  *  answer: the operator's message, its text as the platform holds it, and when it was sent. */
 export type Evidence = { clickerId: string; text: string; at: string } | { operatorMessageId: string; text: string; at: string }
 export type Answer = { event: 'closed'; id: string; how: 'tap' | 'typed'; choice: Choice; by: string; evidence: Evidence; at: string }
-/** Written when the session in the decision's thread is killed on purpose: the card's cleanup and the audit record. The open list reads
- *  the log alone, so this close is what takes the decision off it, for a successor in the thread too.
- *  It is not the operator's: any answer the operator gave, typed or tapped, before or after the kill, outranks it. */
+/** Written when the decision's thread is destroyed, or decisions are turned off: the card's cleanup and the audit record. The open list reads
+ *  the log alone, so this close is what takes the decision off it. A kill, a handoff or a crash writes none: the decision stays open for the next session.
+ *  It is not the operator's: any answer the operator gave, typed or tapped, before or after the withdrawal, outranks it. */
 export type Withdrawal = { event: 'closed'; id: string; how: 'withdrawn'; by: 'hydra'; evidence: { text: string; at: string }; at: string }
 /** Written when a decision reaches its `expiresAt` unanswered: silence, never the operator's answer. An answer the operator gave
  *  before that time still outranks it. */
@@ -113,7 +113,7 @@ export function answerOf(log: Entry[], id: string): Answer | undefined {
 
 /** Whether the session's guess held, the one rule every rate reads: on an ask or a confirm, whether the operator chose its pick, even
  *  if the session voided it after; on an act, whether the operator let it stand. Undefined when there is nothing to count: an ask the
- *  operator never answered (open, expired or voided unanswered), or an act withdrawn (its session killed, so no Override was left to
+ *  operator never answered (open, expired or voided unanswered), or an act withdrawn (its thread destroyed or decisions turned off, so no Override was left to
  *  tap). An act outside its rule is a miss regardless. */
 export function guessHeld(log: Entry[], d: Decision): boolean | undefined {
   if (d.event === 'acted') { const c = closedLine(log, d.id); return d.breach ? false : !c ? true : c.how === 'override' ? false : undefined }

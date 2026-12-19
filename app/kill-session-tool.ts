@@ -4,7 +4,7 @@ import { callerRefusal, endedDestroyRefusal, destroyDeclinedText, destroyThreadB
 import { killSession } from './session-lifecycle.js'
 import { registry, threadRegistry } from '../sessions/registry.js'
 import { resolveSessionId } from '../sessions/session-reachability.js'
-import { killWithDecisions } from './decisions.js'
+import { destroyEndedWithDecisions, killWithDecisions } from './decisions.js'
 import type { ToolArgsMap } from '../shared/tool-args.js'
 
 export async function killSessionTool(callerSessionId: string | undefined, args: ToolArgsMap['kill_session']): Promise<{ content: Array<{ type: 'text'; text: string }>; isError?: boolean }> {
@@ -22,9 +22,11 @@ export async function killSessionTool(callerSessionId: string | undefined, args:
     if (!sessionId && threadId && destroy) {
       const refusal = endedDestroyRefusal(callerSessionId, threadId, threadRegistry.get(threadId)?.sessionHistory.at(-1)?.tmuxName ?? threadId)
       if (refusal) throw new Error(refusal)
-      const out = await destroyThreadById(threadId, callerSessionId && callerSessionId !== 'main' ? (registry.get(callerSessionId)?.tmuxName ?? 'agent') : 'main')
-      if (!out.ok) return { content: [{ type: 'text', text: out.text }], isError: true }
-      return { content: [{ type: 'text', text: `deleted thread ${threadId}` }] }
+      const ended = await destroyEndedWithDecisions(threadId, threadRegistry.get(threadId)?.sessionHistory.at(-1)?.tmuxName ?? threadId, true, args.drop_decisions === true,
+        () => destroyThreadById(threadId, callerSessionId && callerSessionId !== 'main' ? (registry.get(callerSessionId)?.tmuxName ?? 'agent') : 'main'))
+      if ('refusal' in ended) throw new Error(ended.refusal)
+      if (!ended.result.ok) return { content: [{ type: 'text', text: ended.result.text }], isError: true }
+      return { content: [{ type: 'text', text: ended.reply(`deleted thread ${threadId}`) }] }
     }
     throw new Error('session not found')
   }

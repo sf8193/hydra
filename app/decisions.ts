@@ -219,7 +219,7 @@ export async function askDecision(callerSessionId: string | undefined, args: { k
   const key = kase ? caseKey(kase, topic) : undefined
   if (key) {
     const same = openDecisions(readLog(stateDir), now).find(a => a.case !== undefined && caseKey(a.case, a.topic) === key)
-    if (same) throw new Error(`decision: case ${kase} already has an open decision${topic ? ` on topic ${topic}` : ' with no topic'}: ${same.id} "${same.question}", asked by ${same.session}. Wait for its answer${topic ? ', or ask about another topic' : ''}`)
+    if (same) throw new Error(`decision: case ${kase} already has an open decision${topic ? ` on topic ${topic}` : ' with no topic'}: ${same.id} "${same.question}", asked by ${same.session}${registry.getByThread(same.thread) ? '' : ' (its thread has no session now: only the operator\'s answer, its expiry or a destroy of that thread frees it)'}. Wait for its answer${topic ? ', or ask about another topic' : ''}`)
     if (posting.has(key)) throw new Error(`decision: a decision on case ${kase}${topic ? `, topic ${topic},` : ''} is being posted now, and one case holds one open decision per topic. Wait for that decision's answer, or ask about another topic`)
     posting.add(key)
   }
@@ -415,7 +415,7 @@ export function withdrawableDecisions(log: Entry[], threadId: string, now: numbe
   return log.filter((d): d is Decision => (d.event === 'asked' || d.event === 'acted') && d.thread === threadId && !(d.event === 'asked' && expiredBy(d, now)) && !closedLine(log, d.id))
 }
 const named = (d: Decision) => d.event === 'acted' ? `act ${d.id} "${d.did}"` : `decision ${d.id} "${d.question}"`
-/** The line that names what a kill withdrew: posted in the thread, given back to whoever killed, and posted in the parent channel when
+/** The line that names what a destroy withdrew: posted in the thread, given back to whoever killed, and posted in the parent channel when
  *  the thread is deleted (`lead` says so). */
 export const withdrawnText = (ds: Decision[], lead = 'Withdrawn with the destroy'): string => `${lead}: ${ds.map(named).join('; ')}.`
 /** The thread's decisions whose counting close is a withdrawal at or after line `from` of the log: what kills withdrew, as the log
@@ -432,10 +432,16 @@ export function withdrawnFrom(log: Entry[], threadId: string, from = 0): Decisio
  *  question holds a destroy: nothing waits on an act. A kill that is not deliberate (a guest's) ends nothing, so nothing holds it. The operator's own kill is never held. The killer is told what was
  *  withdrawn as well as the thread: a destroy deletes the thread, and the notice with it. */
 export function killDecisions(info: SessionInfo, held: boolean, stateDir = STATE_DIR, now = Date.now()): { refusal: string } | { withdrew: () => string | undefined } {
-  const waiting = held && deliberateEnd(info) ? withdrawableDecisions(readLog(stateDir), info.threadId, now).filter(d => d.event === 'asked') : []
-  if (waiting.length) return { refusal: `cannot destroy ${info.tmuxName} — its thread has ${waiting.length === 1 ? 'a decision' : `${waiting.length} decisions`} waiting on the operator: ${waiting.map(named).join('; ')}. Nothing was killed or deleted. Wait for the answer, or destroy anyway with drop_decisions: true (hydra kill --destroy --drop-decisions): each of its decisions and acts is withdrawn, and you are told which, as is the thread's parent channel. A kill without destroy is not held` }
+  return destroyDecisions(info, held && deliberateEnd(info), stateDir, now)
+}
+
+/** The hold on a destroy, for a thread whose session is live (`killDecisions`) or ended (`destroyEndedWithDecisions`): the one place that says whether a
+ *  destroy waits on the thread's open asks, and reads afterwards what it withdrew. `subject`: the thread and the name the refusal uses. */
+function destroyDecisions(subject: { threadId: string; tmuxName: string }, held: boolean, stateDir: string, now: number): { refusal: string } | { withdrew: () => string | undefined } {
+  const waiting = held ? withdrawableDecisions(readLog(stateDir), subject.threadId, now).filter(d => d.event === 'asked') : []
+  if (waiting.length) return { refusal: `cannot destroy ${subject.tmuxName} — its thread has ${waiting.length === 1 ? 'a decision' : `${waiting.length} decisions`} waiting on the operator: ${waiting.map(named).join('; ')}. Nothing was killed or deleted. Wait for the answer, or destroy anyway with drop_decisions: true (hydra kill --destroy --drop-decisions): each of its decisions and acts is withdrawn, and you are told which, as is the thread's parent channel. A kill without destroy is not held, and a destroy of the ended thread after it waits the same way` }
   const from = readLog(stateDir).length
-  return { withdrew: () => { const ds = withdrawnFrom(readLog(stateDir), info.threadId, from); return ds.length ? withdrawnText(ds) : undefined } }
+  return { withdrew: () => { const ds = withdrawnFrom(readLog(stateDir), subject.threadId, from); return ds.length ? withdrawnText(ds) : undefined } }
 }
 
 /** A kill under the decisions' hold, in its one order: the hold is decided (`killDecisions`), then `run` does the kill, then what it
@@ -447,6 +453,19 @@ export async function killWithDecisions<R>(info: SessionInfo, bySession: boolean
   // Off: the kill is as it always was; no log is read, nothing is withdrawn, the reply is the kill's own.
   if (!decisionsEnabled()) return { result: await run(), withdrew: undefined, reply: text => text }
   const decisions = killDecisions(info, bySession && !drop, stateDir, now)
+  if ('refusal' in decisions) return decisions
+  const result = await run()
+  const withdrew = decisions.withdrew()
+  return { result, withdrew, reply: text => withdrew ? `${text.replace(/\.$/, '')}. ${withdrew}` : text }
+}
+
+/** A destroy of a thread whose session has ended (by thread id), under the same hold as a live session's: a session's destroy waits on the thread's open asks
+ *  unless it drops them, whether or not it killed the session first (a plain kill is never held, so this is the destroy that would otherwise get past the wait).
+ *  The operator's own destroy never waits. `name`: what the refusal calls the thread's last session. */
+export async function destroyEndedWithDecisions<R>(threadId: string, name: string, bySession: boolean, drop: boolean, run: () => Promise<R>, stateDir = STATE_DIR, now = Date.now()):
+  Promise<{ refusal: string } | { result: R; withdrew: string | undefined; reply: (text: string) => string }> {
+  if (!decisionsEnabled()) return { result: await run(), withdrew: undefined, reply: text => text }
+  const decisions = destroyDecisions({ threadId, tmuxName: name }, bySession && !drop, stateDir, now)
   if ('refusal' in decisions) return decisions
   const result = await run()
   const withdrew = decisions.withdrew()

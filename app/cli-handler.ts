@@ -7,7 +7,7 @@ import { doSpawnSession, killSession, refusedLaunches } from './session-lifecycl
 import { macosGateHealth } from './restricted.js'
 import { callerRefusal, endedDestroyRefusal, destroyDeclinedText, destroyThreadById, killThenDestroy } from './destroy.js'
 import { cliCaller } from '../sessions/cli-caller.js'
-import { killWithDecisions } from './decisions.js'
+import { destroyEndedWithDecisions, killWithDecisions } from './decisions.js'
 import { cancelHeldPost, heldPosts, holdInConversation, namesConversation, operatorPost } from '../connectors/slack/operator-post.js'
 import { heldTerms, heldView, mayManage, type Holder } from './held-terms.js'
 import { KEEP_SETTLED_MS, type HeldPost } from '../connectors/slack/held.js'
@@ -242,8 +242,10 @@ async function handleKill(req: CLIRequestFor<'kill'>): Promise<CLIResponse> {
     const [thread] = threads
     const refusal = endedDestroyRefusal(callerSessionId, thread, name)
     if (refusal) return respond(req, false, refusal)
-    const out = await destroyThreadById(thread, 'CLI')
-    return out.ok ? respond(req, true, { destroyed: thread }) : respond(req, false, out.text)
+    // A session's destroy waits on the thread's open asks here too, so a plain kill then this destroy is no way round the wait.
+    const ended = await destroyEndedWithDecisions(thread, name, caller.kind !== 'operator', dropDecisions === true, () => destroyThreadById(thread, 'CLI'))
+    if ('refusal' in ended) return respond(req, false, ended.refusal)
+    return ended.result.ok ? respond(req, true, { destroyed: thread, ...(ended.withdrew && { withdrew: ended.withdrew }) }) : respond(req, false, ended.result.text)
   }
 
   // Capture key before kill — getBySessionId only finds spawned/pending,
