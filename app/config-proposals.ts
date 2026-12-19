@@ -73,7 +73,7 @@ export function proposalMessage(p: Proposal): string {
     `📝 **${p.file === undefined ? 'hydra.toml' : `\`${p.file}\``} change proposed** by \`${p.by}\` (\`${p.id}\`)`,
     // The proposer's own words, shown as words: one line in a code span, which no markdown, fence or mention inside can leave.
     `Why, in the proposer's words: \`${showHidden(p.why.replace(/[`\r\n]+/g, ' '))}\``,
-    ...(p.file === undefined ? meaning(p.summary) : [...(p.target === p.file ? [] : [`⚠️ The file is a link: Approve writes \`${showHidden(p.target.replace(/[`\r\n]+/g, ' '))}\`, where it points now.`]), ...citedMisses(p.missLines), 'The text change:']),
+    ...(p.file === undefined ? meaning(p.summary) : [...(p.target === p.file ? [] : [`⚠️ The path resolves elsewhere: Approve writes \`${showHidden(p.target.replace(/[`\r\n]+/g, ' '))}\`, where it points now.`]), ...citedMisses(p.missLines), 'The text change:']),
     '```diff',
     ...p.diff.map(l => fenceSafe(showHidden(l))),
     '```',
@@ -240,6 +240,7 @@ function applyRules(p: Proposal & { file: string }, stateDir: string, now: numbe
   const backup = backupName(stateDir, basename(p.file), now, p.id)
   copyFileSync(p.file, backup)
   // To the approved place, not through the path: a rules file kept as a symlink stays one, and its target takes the edit.
+  // A link swapped in between the check above and this rename is not caught: a session that can win that race can already write the file itself.
   atomicWriteFileSync(p.target, p.text, statSync(p.target).mode & 0o777)
   // The operator approved this text: the rules in it back confirm-first and act (infra/rules-approval.ts). The file is written by now, so a
   // failure here is said as that: its rules back nothing until the same text is proposed and approved again.
