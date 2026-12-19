@@ -154,13 +154,15 @@ function schedule(sessionId: string): void {
     const back = kind === 'idle-reap' ? ' `resume` here brings it back.' : ''
     void safeSend(live.threadId, `_⏳ ${live.tmuxName}: no message here for ${idle} — ending in ${grace}m unless someone replies._${back}`)
 
-    entry.reap = setTimeout(async () => {
+    const reapNow = async (): Promise<void> => {
       const target = registry.get(sessionId)
       // A session that died meanwhile is already ended; reaping it would run killSession
       // without skipWorktreeDestroy and delete a branch recovery is preserving.
       if (!applies(target)) { timers.delete(sessionId); return }
       const later = await stillInUse(target, Date.now(), true)
       if (timers.get(sessionId) !== entry) return
+      // The nudge was sent: an unreachable host waits out its hold and the reap is tried again, not the whole cycle.
+      if (later !== undefined && occupancy(target) === 'unreachable') { entry.reap = setTimeout(reapNow, later - Date.now()); return }
       if (later !== undefined) return rearm(sessionId, later)
       timers.delete(sessionId)
       if (!reaper) {
@@ -173,7 +175,8 @@ function schedule(sessionId: string): void {
       void reap.catch(err => {
         process.stderr.write(`daemon: idle-limit: reap failed for ${target.tmuxName}: ${err}\n`)
       })
-    }, IDLE_GRACE_MS)
+    }
+    entry.reap = setTimeout(reapNow, IDLE_GRACE_MS)
   }, wait)
 
   timers.set(sessionId, entry)

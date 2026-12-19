@@ -16,12 +16,12 @@ afterEach(() => tmux.restore())
 describe('a tmux that does not answer', () => {
   const info = { sessionId: 'liv-1', tmuxName: 'liv-1' } as any
 
-  test('agy and omp report the Claude engine\'s answer: unreachable, and agy still counts as connected', () => {
+  test('agy and omp report the Claude engine\'s answer: unreachable, and agy does not count as connected', () => {
     const claude = new ClaudeEngine(new BridgeTransport())
     tmux.hang()
     expect(new AgyEngine(claude).liveness(info)).toBe('unreachable')
     expect(new OmpEngine(claude).liveness(info)).toBe('unreachable')
-    expect(new AgyEngine(claude).isConnected(info)).toBe(true)
+    expect(new AgyEngine(claude).isConnected(info)).toBe(false)
   })
 
   test('main is not read as gone', () => {
