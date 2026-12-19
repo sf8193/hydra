@@ -4,12 +4,10 @@
  */
 export type SessionLiveness = 'alive' | 'dead' | 'unreachable'
 
-/** 'unreachable' reads as not dead: callers act on dead for good (mark dead, recover over), while this at worst waits for the next look. */
+/** The one meaning of the old `tmuxHasSession`: a session is gone only when its host says dead. 'unreachable' is not dead: callers act on dead for good (mark dead, recover over), while this at worst waits for the next look. */
 export const notKnownDead = (l: SessionLiveness): boolean => l !== 'dead'
 
-export type HostName = string & { readonly __brand: 'HostName' }
-
-/** What the daemon last knew of a host. Liveness answers from the host's own tmux, never from a guess. */
+/** What a host says about its sessions. Liveness comes from the host's own tmux, never from a guess. */
 export interface HostView {
   liveness(tmuxName: string): SessionLiveness
 }
