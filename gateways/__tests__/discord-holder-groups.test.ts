@@ -38,8 +38,8 @@ describe('the board-wide On you, On me and On others on /action_items', () => {
   test('three groups, each across sessions, oldest first, the holder of others\' items named, the session named once above its run', () => {
     const g = groups(board([a, b]))
     expect(g.map(e => e.title)).toEqual(['🫵 On you · 1', '🤖 On me · 2', '🤼 On others · 2'])
-    expect(lines(g[1]!)).toEqual([expect.stringContaining('**[alpha]'), '- K-2 · reconcile', expect.stringContaining('**[beta]'), '- K-5 · write the test'])
-    expect(lines(g[2]!).filter(l => l.startsWith('- '))).toEqual(['- K-4 · **bank** · wait for the bank', '- K-3 · **legal** · sign off'])
+    expect(lines(g[1]!)).toEqual([expect.stringContaining('**[alpha]'), '- **K-2** · reconcile', expect.stringContaining('**[beta]'), '- **K-5** · write the test'])
+    expect(lines(g[2]!).filter(l => l.startsWith('- '))).toEqual(['- **K-4** · **bank** · wait for the bank', '- **K-3** · **legal** · sign off'])
   })
 
   test('an item listed at the top is not drawn again in its session\'s row', () => {
@@ -63,8 +63,8 @@ describe('the board-wide On you, On me and On others on /action_items', () => {
     const twin = session('gamma', [{ key: 'k-2', move: 'again', holder: 'me', since: 900_000 }], {}, 3)
     const g = groups(board([a, b, twin]))
     expect(g[1]!.title).toBe('🤖 On me · 3')
-    expect(lines(g[1]!).join('\n')).toContain('- k-2 · again')
-    expect(lines(g[1]!).join('\n')).toContain('- K-2 · reconcile')
+    expect(lines(g[1]!).join('\n')).toContain('- **k-2** · again')
+    expect(lines(g[1]!).join('\n')).toContain('- **K-2** · reconcile')
   })
 
   test('a parent\'s item that follows a builder carrying the same item is one item', () => {
@@ -101,7 +101,7 @@ describe('the board-wide On you, On me and On others on /action_items', () => {
     expect(e.title).toBe('🤼 On others · 30')
     expect(lines(e).filter(l => l.startsWith('- '))).toHaveLength(HELD_LINES)
     expect(lines(e).at(-1)).toBe(`_+${30 - HELD_LINES} more_`)
-    expect(lines(e)).toContain('- M-0 · **ops** · go')   // the oldest kept
+    expect(lines(e)).toContain('- **M-0** · **ops** · go')   // the oldest kept
   })
 
   test('the blocks leave the rows their room: 40 sessions each holding an item per holder are all drawn, inside the pages', () => {

@@ -71,11 +71,17 @@ const needLines = (c: BoardChip): string[] => (c.lines ?? []).map(t => `  ↳ ${
 /** A move as the line shows it: escaped text on one line, masked under its `move_url` when the item has one. */
 const moveText = (move: string, moveUrl?: string, mark?: string): string => moveUrl ? `[${oneLine(move)}](<${moveUrl}>)${mark ? ` ${mark}` : ''}` : oneLine(move)
 
-/** An item on one line: "- [KEY](url) Name · the move · ⚠ 2d · PR #12 ✓ · 🐸 frog", then under it what its builder holds open. */
+/** What an item is called, in bold: its name, else its key. The act is the link (pattern 25: **name** · [act](move_url) · … · [KEY](url)). */
+const titleText = (key: string, name?: string): string => `**${esc(name || key)}**`
+/** Where the act links: its `move_url`; with none, the item's own page when no name lets the key link there (the key stands in the name's place, so the act is the one tap). */
+const actUrl = (i: { moveUrl?: string; url?: string; name?: string }): string | undefined => i.moveUrl ?? (i.name ? undefined : i.url)
+/** The key of a named item, last on its line, linked to its page; an unnamed item has its key as its name, and a named one with no page has nothing to open. */
+const keyText = (key: string, url: string | undefined, name?: string): string[] => name && url ? [`[${esc(key)}](<${url}>)`] : []
+
+/** An item on one line: "- **Name** · [the move](move_url) · ⚠ 2d · PR #12 ✓ · 🐸 frog · [KEY](url)", then under it what its builder holds open. */
 function itemLine(i: BoardItem, kind: OverviewGroup['kind'], ink: Ink): string {
-  const key = i.url ? `[${esc(i.key)}](<${i.url}>)` : `**${esc(i.key)}**`
-  const parts = [...(i.derived ? [] : [`${key}${i.name ? ` ${esc(i.name)}` : ''}${i.label ? ` \`${i.label.replaceAll('`', "'")}\`` : ''}`]), ...(kind === 'others' && typeof i.holder === 'object' ? [`**${esc(i.holder.external)}**`] : []), moveText(i.move, i.moveUrl, i.moveMark ? ink(i.moveMark) : undefined),
-    ...(i.wait ? [i.wait] : []), ...(i.chip ? [chipText(i.chip)] : []), ...(i.links ?? []).map(l => linkText(l, ink))]
+  const parts = [...(i.derived ? [] : [`${titleText(i.key, i.name)}${i.label ? ` \`${i.label.replaceAll('`', "'")}\`` : ''}`]), ...(kind === 'others' && typeof i.holder === 'object' ? [`**${esc(i.holder.external)}**`] : []), moveText(i.move, actUrl(i), i.moveMark ? ink(i.moveMark) : undefined),
+    ...(i.wait ? [i.wait] : []), ...(i.chip ? [chipText(i.chip)] : []), ...(i.links ?? []).map(l => linkText(l, ink)), ...(i.derived ? [] : keyText(i.key, i.url, i.name))]
   return [`- ${parts.join(' · ')}`, ...(i.chip ? needLines(i.chip) : [])].join('\n')
 }
 
@@ -159,7 +165,7 @@ function longIdleRow(sessions: HomeBoard['longIdle']): string {
   return names.join(' · ')
 }
 
-const onYouLine = (n: BoardNeed): string => `- ${n.key ? `${n.url ? `[${esc(n.key)}](<${n.url}>)` : esc(n.key)}${n.name ? ` ${esc(n.name)}` : ''}${n.label ? ` \`${n.label.replaceAll('`', "'")}\`` : ''}${n.holder ? ` · **${esc(n.holder)}**` : ''} · ${moveText(n.text, n.moveUrl)}` : `${n.holder ? `**${esc(n.holder)}** · ` : ''}${moveText(n.text, n.moveUrl)}`}${n.wait ? ` · ${n.wait}` : ''}${n.chip ? ` · ${chipText(n.chip)}` : ''}`
+const onYouLine = (n: BoardNeed): string => `- ${n.key ? `${titleText(n.key, n.name)}${n.label ? ` \`${n.label.replaceAll('`', "'")}\`` : ''}${n.holder ? ` · **${esc(n.holder)}**` : ''} · ${moveText(n.text, actUrl(n))}` : `${n.holder ? `**${esc(n.holder)}** · ` : ''}${moveText(n.text, n.moveUrl)}`}${n.wait ? ` · ${n.wait}` : ''}${n.chip ? ` · ${chipText(n.chip)}` : ''}${n.key ? keyText(n.key, n.url, n.name).map(k => ` · ${k}`).join('') : ''}`
 /** One line per need, a session's run under its name once. */
 const onYouText = (needs: BoardNeed[], more: number, pastDay: number): string =>
   [...runsOf(needs).flatMap(r => [...(r.session ? [`**${link(r.session.url, r.session.name)}**`] : []), ...r.needs.map(onYouLine)]), ...(more ? [`_${moreText(more, pastDay)}_`] : [])].join('\n')

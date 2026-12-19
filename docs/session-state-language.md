@@ -27,6 +27,7 @@ flowchart TD
   subgraph Report["Report: the session"]
     p4["4 The turn"] --> p6["6 Items"]
     p5["5 A need is a question"] --> p6
+    p25["25 A need reads as an act"] --> p6
     p7["7 A claim expires"]
     p8["8 Children report by turn"]
   end
@@ -50,6 +51,7 @@ flowchart TD
     p22["22 The schema teaches"]
     p23["23 A specialist can bring its own template"] --> p24
   end
+  p22 --> p25
   Report --> Decide --> Show
   Configure -. "chooses among" .-> Show
   F["Foundation: 1 One language · 2 Facts over claims · 3 One owner per fact"] -. "holds everywhere" .-> Report
@@ -145,11 +147,25 @@ flowchart TD
 
 **Therefore.** One shape for each thing a session carries: `key` (what names it; links to `url`), `name` (two to four words), `label` (where it stands, up to 40 characters), `move` (the next act, verb first; linked when `move_url` names where it is done), `holder` (4), `since`, `links`, and `builder` (a child session carrying it). A session that states none gets its needs written as items held by `you` and its work as one item held by `me`.
 
-**Links.** ↓ none (but 1). ↑ 4, 5, 16, 17, 23.
+**Links.** ↓ none (but 1). ↑ 4, 5, 16, 17, 23, 25.
 
 **Shows as.** *Schema:* `progress.overview.items[]`. *Code:* `OverviewItem`, `itemsOf` (`shared/home-board.ts`). *Drawn:* `name · label · move` with the holder's emoji. *Toml:* none. *Glossary:* Item.
 
 **Built.** Built today for the Home board (`shared/home-board.ts:358`; the contract in [home-board-language.md](home-board-language.md#the-item)). The Slack classic tab does not use items (`app/home-classic.ts:135`).
+
+### 25. A need reads as an act
+
+**Problem.** An item held by `you` was written for the agent that wrote it: "Your yes on the 4 names + 2 picks; review the builder's PR". The operator cannot tell what to do, in what order, or where, and the board draws whatever it was sent.
+
+**Forces.** One line on a phone. The agent knows the work and not who will read it, so a line can lean on things only it remembers ("I", "if she says yes"). A refusal would lose the need; a silent draw loses the reader.
+
+**Therefore.** A need is drawn as **name** · [act](link): the name is two to four words, the act is the move (verb first, one ask) and is itself the link to where it is done, so the tap is the action. The key follows, last, as a link to the item's page (a named item only; links the session adds sit between the two). An item with no name draws its key in the name's place and the act links to the item's page when it has no `move_url`. The schema text teaches the shape (22); the result of the report warns where a need reads badly and still takes it; the board draws only that shape (an item with no name draws its key in the name's place; a move with no `move_url` is plain text). The check warns only on clear cases (a wait, a possessive, two asks, no link, no name): a missed warning costs less than a false one that teaches agents to ignore them.
+
+**Links.** ↓ 6, 22. ↑ none.
+
+**Shows as.** *Schema:* `overview.items[]` `name`, `move`, `move_url` descriptions. *Code:* `readNotes` (`shared/overview-reads.ts`), run by `parseOverview`. *Drawn:* `**Name** · [act](move_url) · … · [KEY](url)`. *Toml:* none. *Glossary:* Item.
+
+**Built.** Built with this pattern: the schema text, the warnings in the result and the one drawn shape.
 
 ### 7. A claim expires
 
@@ -393,7 +409,7 @@ flowchart TD
 
 **Therefore.** The report schema's own text tells the agent the shape (what each field is, its bound, an example). A refusal says why and what to send. A tool whose output reaches the operator says that shape in its schema text too.
 
-**Links.** ↓ 7. ↑ 23.
+**Links.** ↓ 7. ↑ 23, 25.
 
 **Shows as.** *Schema:* `PROGRESS_PROPERTIES` descriptions. *Code:* `parseProgress` refusals. *Drawn:* none. *Toml:* none. *Glossary:* Progress.
 
@@ -444,7 +460,7 @@ It is checked on every load, not once. A template that says otherwise does not l
 | Section of [home-board-language.md](home-board-language.md) | Absorbed by |
 |---|---|
 | The picture | 1, 3, 16 |
-| The item | 6, 17 |
+| The item | 6, 17, 25 |
 | The overview | 6, 8 |
 | The session's own turn | 4, 5, 7 |
 | The effective turn (and An item follows its builder's turn) | 9, 8 |

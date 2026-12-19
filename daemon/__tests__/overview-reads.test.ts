@@ -1,0 +1,49 @@
+// Pattern 25 (docs/session-state-language.md): an item the operator holds reads as an act: a name, a verb-first move of one ask, a link. The check warns, never refuses.
+import { describe, expect, test } from 'bun:test'
+import { readNotes } from '../../shared/overview-reads.js'
+import { parseProgress } from '../../app/progress.js'
+import type { SentItem } from '../../shared/home-board.js'
+
+const item = (over: Partial<SentItem> & { key: string; move: string }): SentItem => ({ seen: 1, holder: 'you', ...over }) as SentItem
+const PR = 'https://github.com/o/r/pull/1949'
+
+describe('rows from a real board, with the builder named generically', () => {
+  // Guards: "Your yes on the 4 names + 2 picks; review the builder's PR" on the operator's board: no verb first and two asks, with nothing to tap.
+  test('"Your yes on the 4 names + 2 picks; review the builder\'s PR" draws two warnings, and its fix reads clean', () => {
+    const bad = item({ key: 'NAMES-1', name: 'Name picks', move: "Your yes on the 4 names + 2 picks; review the builder's PR" })
+    const notes = readNotes([bad])[0]!
+    expect(notes).toContain('not an act')
+    expect(notes).toContain('two asks')
+    expect(notes).toContain('no move_url')
+    const fixed = [item({ key: 'NAMES-1', name: 'Name picks', move: 'approve the 4 names and 2 picks', moveUrl: 'https://x.test/names' }), item({ key: 'NAMES-2', name: 'Builder PR', move: 'review the PR', moveUrl: PR })]
+    expect(readNotes(fixed)).toEqual([])
+  })
+  test('a wait is not an act for the operator; a PR or ticket named without its link is flagged; "I", "my" and a condition on an answer are flagged', () => {
+    expect(readNotes([item({ key: 'A', name: 'Bank call', move: 'waiting for the bank', moveUrl: PR })])[0]).toContain('not an act')
+    expect(readNotes([item({ key: 'B', name: 'Merge fix', move: 'merge PR 2041', moveUrl: PR })])[0]).toContain('PR 2041 is named but not linked')
+    expect(readNotes([item({ key: 'C', name: 'Merge fix', move: 'merge PR 1949', moveUrl: PR })])).toEqual([])
+    expect(readNotes([item({ key: 'CASE-1', name: 'Wire', move: 'approve the wire in CASE-9', moveUrl: PR })])[0]).toContain('CASE-9 is named but not linked')
+    expect(readNotes([item({ key: 'E', name: 'Pick tier', move: 'pick my favourite tier', moveUrl: PR })])[0]).toContain('only you know')
+    expect(readNotes([item({ key: 'F', name: 'Ship it', move: 'ship it if the lead says yes', moveUrl: PR })])[0]).toContain('only you know')
+  })
+  // Guards: a false warning (a verb the check did not know, another language, a version or hash read as a ticket) teaching agents to ignore the true ones. Each of these reads well and draws none.
+  test('moves that read well draw no warning: any verb, another language, one ask joined by "and", a number that is no ticket or PR', () => {
+    const ok = ['edit the wire template', 'push the branch to the fork', 'revisar el PR y aprobar el reembolso', 'aprobar el reembolso', '承認してください', 'approve the names and picks',
+      'verify the UTF-8 handling', 'check the SHA-256 of the file', 'sign off phase I', 'approve step #2 of 3', 'rotate the key before 2026-12-31']
+    for (const move of ok) expect(readNotes([item({ key: 'CASE-1', name: 'Wire check', move, moveUrl: PR })]), move).toEqual([])
+  })
+  test('what others or I hold is not held to the operator\'s act rules', () => {
+    expect(readNotes([item({ key: 'G', holder: { external: 'legal' }, move: 'waiting for legal to review' }), item({ key: 'H', holder: 'me', move: 'finish the script' })])).toEqual([])
+  })
+})
+
+describe('the result of a report says so, and the overview is stored as sent', () => {
+  test('parseProgress notes each item that reads badly, and keeps it', () => {
+    const r = parseProgress({ in_flight: 'x', next: 'y', needs_you: [], holder: 'me', overview: { items: [{ key: 'K', move: 'Your yes on this', holder: 'you' }] } } as never, 5)
+    expect(r.kind).toBe('set')
+    if (r.kind !== 'set') return
+    expect(r.note).toContain('item K reads badly')
+    expect(r.progress.overview!.items).toHaveLength(1)
+    expect(r.refused).toBeUndefined()
+  })
+})

@@ -122,7 +122,7 @@ test('an item\'s move_url is kept as moveUrl; a bad or long one is dropped with 
     { key: 'E', move: 'm', holder: 'you' },
   ]
   const res = await executeTool('set_progress', { progress: { in_flight: 'i', next: 'n', needs_you: [], overview: { items } } }, SID)
-  expect(res.content[0]!.text).toBe('progress set, nothing posted\noverview dropped 3 move_urls that are not http(s) URLs of at most 500 characters once encoded')
+  expect(res.content[0]!.text).toContain('overview dropped 3 move_urls that are not http(s) URLs of at most 500 characters once encoded')
   const stored = registry.get(SID)!.progress!.overview!.items
   expect(stored.map(i => i.moveUrl)).toEqual(['https://admin.example.com/tasks/9', undefined, undefined, undefined, undefined])
   expect(stored.map(i => i.key)).toEqual(['A', 'B', 'C', 'D', 'E'])

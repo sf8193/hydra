@@ -26,19 +26,19 @@ One thing a session carries. A line on the board.
 
 | Field | Meaning | Type | Bound | Example |
 |---|---|---|---|---|
-| `key` | What names it: the case or ticket. Its identity: the same key with the same holder, sent again, is the same item. Drawn as a link when `url` is given. | string | required, 40 chars | `INC-2041` |
-| `name` | The words the operator reads beside the key: 2 to 4 words. | string | optional, 28 chars | `Stuck wire` |
+| `key` | What names it: the case or ticket. Its identity: the same key with the same holder, sent again, is the same item. Drawn last on the line, as a link to `url`, when the item has a `name` and a `url`; with no `name` it is drawn in the name's place, in bold. | string | required, 40 chars | `INC-2041` |
+| `name` | What the operator reads it as: 2 to 4 words, drawn first, in bold. With none, the key is drawn in its place. | string | optional, 28 chars | `Stuck wire` |
 | `label` | Where it stands, in a few words, drawn as a tag after the name; the name says what it is, the label how it is going. | string | optional, 40 chars | `cause fixed · impact restoring` |
 | `move` | The next act, verb first, in plain words. | string | required, 200 chars | `Call the bank to release it` |
-| `move_url` | Where the move is done (an admin page, a form, a PR to merge). The board draws the `move` text as a link to it, so the act is one tap away; the text stays escaped, only the URL is wrapped. A `links` entry equal to it is not drawn again. Stored as `moveUrl`. | http(s) URL | optional, 500 chars | `https://admin.example.com/tasks/9` |
+| `move_url` | Where the move is done (an admin page, a form, a PR to merge). The board draws the `move` text as the link, so the act is the tap; the text stays escaped, only the URL is wrapped. A `links` entry equal to it is not drawn again. Stored as `moveUrl`. | http(s) URL | optional, 500 chars | `https://admin.example.com/tasks/9` |
 | `holder` | Who the move waits on: `"you"` (the operator, never a session: a move waiting on the spawning session or another session is `{ external: "<session name>" }`), `"me"` (this session), or `{ external: "<who>" }`. | enum or object | required, except on an item that names a `builder`: left out, it follows that session's turn (see below); `external` 40 chars | `{ external: "the bank" }` |
 | `since` | When it began waiting. Drawn only past a day, as `⚠ 2d`. Absent: hydra uses when it first saw this key with this holder (`seen`). | ISO 8601 string | optional | `2026-12-15T09:00:00Z` |
-| `url` | Where the item lives. `key` links to it. | http(s) URL | optional, 500 chars | `https://linear.app/…/INC-2041` |
+| `url` | Where the item lives. Drawn last on a named item, as its `key`; on an item with no `name` and no `move_url`, the move links to it (the key stands in the name's place, so the act is the one tap). | http(s) URL | optional, 500 chars | `https://linear.app/…/INC-2041` |
 | `links` | Threads and pages around it, drawn last on the line. A PR's link carries its CI mark (✓ ✗ ⏳) when the session watches that PR. | list of http(s) URLs | optional, 3 | `["https://github.com/o/r/pull/12"]` |
 | `builder` | The child session carrying it, drawn as its emoji and name. See roll-up. An item that names one and sends no `holder` follows that session's effective turn (see below). | session name | optional, 40 chars | `worker-a` |
 
-A line reads: `- INC-2041 Stuck wire · Call the bank to release it · the bank · ⚠ 2d · 🛠 worker-a · PR #12 ✓`.
-The order is fixed: key, name and label (joined by spaces, the name plain text, the label a code tag), move (linked when `move_url` is given), who (the name, when others hold it), wait, builder, links.
+A line reads: `- **Stuck wire** · Call the bank to release it · the bank · ⚠ 2d · 🛠 worker-a · PR #12 ✓ · INC-2041`, the act a link when `move_url` is given and the key a link to `url`.
+The order is fixed: name (bold; the key when there is none) and label (joined by a space, the label a code tag), move (linked when `move_url` is given, else to `url` on an item with no name), who (the name, when others hold it), wait, builder, links, key (a link to `url`, on a named item).
 
 Text past its bound is cut, except `name` and `label`: a `name` over 28 characters or a `label` over 40 refuses the whole overview, like a missing key, and the reply is told why (`why`), so neither is cut mid-word. A bad link, `move_url` or time is dropped (the item stays, its move drawn plain) and the reply says so. An item without a key, a move or a holder (an item that names no builder), or with a holder that is none of the three, refuses the whole overview (`parseOverview`, `app/progress.ts`). A refusal is never a note: the rest of the progress is stored and the last overview stays, and the caller is told first, as an error where it can be (`set_progress`, and `hydra progress`, which exits 1), as the reply result's first lines where the reply has posted (`overview refused, the last one stays: <why>`, then `stored anyway: in_flight, next, ...`). At most 24 items.
 
@@ -233,12 +233,12 @@ Drawn on its own board (title `pm's board`, no header line):
 1 on you · 1 on me · 1 on others
 Two incidents open; one needs your call.
 🫵 On you
-- INC-2041 Stuck wire · Choose: wait or reroute · ⚠ 2d
+- **Stuck wire** · Choose: wait or reroute · ⚠ 2d
 🤖 On me
-- INC-2043 Late file · Verify the fix in staging · 🛠 worker-a · PR #12 ✓
+- **Late file** · Verify the fix in staging · 🛠 worker-a · PR #12 ✓
 +1 other builder: 🦀 worker-c
 🤼 On others
-- INC-2044 Bank hold · Release the hold · the bank
+- **Bank hold** · Release the hold · the bank
 ```
 
 ### A plain worker
@@ -273,8 +273,8 @@ Active Sessions
 🧭 pm — oncall · 5m ago · Working
 **1 on you · 1 on me · 1 on others**
 🫵 On you
-- INC-2041 Stuck wire · Choose: wait or reroute · ⚠ 2d
-- INC-2043 Late file · Verify the fix in staging · 🛠 worker-a · PR #12 ✓
+- **Stuck wire** · Choose: wait or reroute · ⚠ 2d
+- **Late file** · Verify the fix in staging · 🛠 worker-a · PR #12 ✓
 ```
 
 ## Edge cases, decided
@@ -330,7 +330,7 @@ Each new word is checked against the question it answers, the words already earn
 |---|---|---|---|
 | Item | What is one thing the session carries? | kept | Is `OverviewItem` in code today; the glossary says **Item**. |
 | Holder | Who does the move wait on? | kept | Earned in #1166. `you`, `me` and others (the field `external`): the operator's three. |
-| `name` | What words does the operator read for it? | new | `key` identifies, `name` reads: `INC-2041` and `Stuck wire`. Not the session's name, which is `builder`'s value. |
+| `name` | What words does the operator read for it? | new | `key` identifies, `name` reads: `INC-2041` and `Stuck wire`; the line leads with the name and ends with the key. Not the session's name, which is `builder`'s value. |
 | `builder` | Which child session carries it? | new | A child may also test or review; the item only says who carries it, and `builder` is the operator's word. |
 | Home board | What does the operator read? | kept | `HomeBoard`: one session, one tree, or every session. |
 | Overview | What does one session say it carries? | kept | `lead` plus `items`; the headline and groups are hydra's. |
