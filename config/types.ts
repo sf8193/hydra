@@ -243,7 +243,7 @@ type SpecialistBase = {
   model?: string
   /** Shown in its sessions' thread names in place of the default session emoji: one emoji character. Absent: the default. */
   emoji?: string
-  /** `home_layout`: the holder groups its sessions' overviews draw on Home, in order, never without `on_you`. Absent: all three. */
+  /** `home_layout`: the order of the three holder groups its sessions' overviews draw on Home (all three, once each). Absent: on_you, on_me, on_others. */
   homeLayout?: HolderGroup[]
   engine?: EngineName
   /** `~` expanded; a relative path is under `workdir`. */

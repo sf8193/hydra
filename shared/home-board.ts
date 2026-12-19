@@ -42,6 +42,8 @@ export type HomeBoard = {
   /** Everything on the board held by me, and by others: gathered like On you; null when the board's own row draws it all. */
   onMe: BoardHeld | null
   onOthers: BoardHeld | null
+  /** The board nests its sessions (a layout with a tree, on a gateway that nests): a session's children are under it, and a builder an item names is a link. */
+  nested: boolean
   /** When it was built, ms. */
   at: number
 }
@@ -87,7 +89,7 @@ export function turnsUnder(root: string, all: readonly TurnLender[]): ReadonlyMa
   return new Map(all.flatMap(l => l.sessionId !== root && under(l.sessionId) ? [[l.name.toLowerCase(), { ...l.turn, ...(l.lastNext ? { lastNext: l.lastNext } : {}), sessionId: l.sessionId }] as const] : []))
 }
 
-type OnYouRow = { sessionId: string; name: string; url: string; openLines: boolean; /** The turn of every live session by lowercase name: an item that names one as its `builder` takes its holder, next and next_url from it (itemsOf). */ turns?: ReadonlyMap<string, BuilderTurn>; /** An item takes this session's turn (itemsOf of some row): its own status and declared turn then count once, as that item (onYouOf), and not in its own row's headline. */ turnCarried?: true; /** The sessions folded into this row's overview, which its items' `builder` names. */ kids?: readonly BoardKid[]; /** Set (ms: its last activity) for a folded session whose status is Needs you with no line to say it: the top On you gives it one, so it counts there as in the headline. */ silentSince?: number; /** What its status holds it on the operator for (a dialog, a login, ...), when it does, and since when hydra first read it (ms): a need of its own, whatever its progress says or lacks. */ statusNeed?: { move: string; moveUrl?: string; since: number }; progress?: { inFlight?: string; next?: string; needsYou: string[]; at: number; needsSeen?: Record<string, number>; holder?: OverviewHolder; nextUrl?: string; /** Set when the turn is hydra's reading of a fact, not the session's word (effectiveTurn): the holder, next and nextUrl are then that fact's. */ by?: TurnFact; overview?: ProgressOverview } }
+type OnYouRow = { sessionId: string; name: string; url: string; openLines: boolean; /** The turn of every live session by lowercase name: an item that names one as its `builder` takes its holder, next and next_url from it (itemsOf). */ turns?: ReadonlyMap<string, BuilderTurn>; /** An item takes this session's turn (itemsOf of some row): its own status and declared turn then count once, as that item (onYouOf), and not in its own row's headline. */ turnCarried?: true; /** The sessions folded into this row's overview, which its items' `builder` names. */ kids?: readonly BoardKid[]; /** Where each live session's thread is, by lowercase name, on a board that nests: an item's `builder` is then a link to it, never a chip. */ names?: ReadonlyMap<string, string>; /** Set (ms: its last activity) for a folded session whose status is Needs you with no line to say it: the top On you gives it one, so it counts there as in the headline. */ silentSince?: number; /** What its status holds it on the operator for (a dialog, a login, ...), when it does, and since when hydra first read it (ms): a need of its own, whatever its progress says or lacks. */ statusNeed?: { move: string; moveUrl?: string; since: number }; progress?: { inFlight?: string; next?: string; needsYou: string[]; at: number; needsSeen?: Record<string, number>; holder?: OverviewHolder; nextUrl?: string; /** Set when the turn is hydra's reading of a fact, not the session's word (effectiveTurn): the holder, next and nextUrl are then that fact's. */ by?: TurnFact; overview?: ProgressOverview } }
 
 /** The longest a session's own item says of its work, each of in flight and next, at a word. */
 const OWN_FIELD_MAX = 140
@@ -155,9 +157,9 @@ export const holderNeed = (p: { holder?: OverviewHolder; next?: string; needsYou
   p && p.holder === 'you' && p.next && !p.by && !p.needsYou.length && linesAreNeeds(p) ? p.next : undefined
 
 /** An overview item as a line of a group: the one reading of it, whoever holds it (needsOf for On you, heldOf for On me and On others). */
-function keyedNeed(r: Pick<OnYouRow, 'kids'>, i: OverviewItem): Omit<BoardNeed, 'session'> {
+function keyedNeed(r: Pick<OnYouRow, 'kids' | 'names'>, i: OverviewItem): Omit<BoardNeed, 'session'> {
   const kid = i.builder ? r.kids?.find(k => k.name.toLowerCase() === i.builder!.toLowerCase()) : undefined
-  return { text: i.move, ...(i.moveUrl ? { moveUrl: i.moveUrl } : {}), key: i.key, ...(i.url ? { url: i.url } : {}), ...(i.name ? { name: i.name } : {}), ...(i.label ? { label: i.label } : {}), ...(i.builder ? { chip: chipOf(i.builder, kid) } : {}), since: i.since ?? i.seen }
+  return { text: i.move, ...(i.moveUrl ? { moveUrl: i.moveUrl } : {}), key: i.key, ...(i.url ? { url: i.url } : {}), ...(i.name ? { name: i.name } : {}), ...(i.label ? { label: i.label } : {}), ...(i.builder ? { chip: kid || !r.names ? chipOf(i.builder, kid) : { name: i.builder, ...(r.names.get(i.builder.toLowerCase()) ? { url: r.names.get(i.builder.toLowerCase())! } : {}) } } : {}), since: i.since ?? i.seen }
 }
 
 /** What one session puts on the operator: its items held by "you" (itemsOf), a derived one keyless (it is the session's line, not a keyed case). */
@@ -411,7 +413,14 @@ const NO_CONTEXT: OverviewContext = { kids: [], shown: new Set(), ci: new Map() 
 export const linkKey = (url: string): string => { try { return new URL(url).href } catch { return url } }
 
 /** The overview as a board row shows it, `now` being the board's time: in full on a session's own board, compact elsewhere. */
-export function boardOverview(o: { lead?: string; items: OverviewItem[] }, stated: boolean, compact: boolean, now: number, listed: (item: OverviewItem) => boolean = () => false, ctx: OverviewContext = NO_CONTEXT, order?: readonly HolderGroup[]): BoardOverview {
+/**
+ * How a layout changes what an overview draws. `order`: a specialist's `home_layout`, the holder groups in the order it sets (all three).
+ * `full`: the holder groups the board lists nowhere above (its layout leaves out the board-wide On me or On others), so a compact row draws
+ * all its items of that holder, and a count never points at nothing. `plain`: the board nests its sessions, so a builder an item names is a link
+ * to its thread, in a row as in On you, and never a chip.
+ */
+export type OverviewDraw = { order?: readonly HolderGroup[]; full?: readonly OverviewGroup['kind'][]; plain?: true }
+export function boardOverview(o: { lead?: string; items: OverviewItem[] }, stated: boolean, compact: boolean, now: number, listed: (item: OverviewItem) => boolean = () => false, ctx: OverviewContext = NO_CONTEXT, draw: OverviewDraw = {}): BoardOverview {
   const asking = ctx.kids.filter(k => k.lines.length || k.asks).length + (ctx.statusNeed ? 1 : 0)
   // The headline counts items, and the row's own status need: never a builder's chip (an item that names it already carries its turn).
   const { headline, groups: plain } = overviewGroups(o, ctx.statusNeed ? 1 : 0)
@@ -424,7 +433,7 @@ export function boardOverview(o: { lead?: string; items: OverviewItem[] }, state
     const { links, builder, ...rest } = i
     const kid = builder ? kids.get(builder.toLowerCase()) : undefined
     const live = kid ?? (builder ? known.get(builder.toLowerCase()) : undefined)
-    const chip = builder ? chipOf(builder, live) : undefined
+    const chip = builder ? (draw.plain ? (live ? { name: live.name, url: live.url } : { name: builder }) : chipOf(builder, live)) : undefined
     if (!kid && chip) delete chip.trouble   // a session with a row of its own says its status there
     if (kid && chip && !placed.has(kid)) {
       placed.add(kid)
@@ -446,10 +455,10 @@ export function boardOverview(o: { lead?: string; items: OverviewItem[] }, state
   // A you group with nothing in it is left out when a builder is asking: the headline counts it, and the builder's chip says so where it sits.
   // A you group whose items the top block lists all is left out of a row: the headline counts them, and the group would say them twice. A derived overview has no group saying "nothing on you".
   const youGroup = own.items.length || (!compact && !you!.items.length && !asking && stated) ? [own] : []
-  const visible = compact ? [...youGroup, ...others.map(g => ({ ...g, items: g.items.filter(i => i.builder) })).filter(g => g.items.length)] : [...youGroup, ...others]
+  const visible = compact ? [...youGroup, ...others.map(g => ({ ...g, items: draw.full?.includes(g.kind) ? g.items : g.items.filter(i => i.builder) })).filter(g => g.items.length)] : [...youGroup, ...others]
   // A specialist's `home_layout` picks the holder groups its overview draws, and their order (the loader keeps On you in it).
   const kindOf: Record<HolderGroup, OverviewGroup['kind']> = { on_you: 'you', on_me: 'me', on_others: 'others' }
-  const ordered = order ? order.flatMap(h => visible.filter(g => g.kind === kindOf[h])) : visible
+  const ordered = draw.order ? draw.order.flatMap(h => visible.filter(g => g.kind === kindOf[h])) : visible
   const groups = ordered.map(g => ({ ...g, items: g.items.map(drawn) }))
   // A folded session no drawn item names is in the line of the other builders: one that no item names at all, or a named one whose need is drawn nowhere else.
   const named = new Set(o.items.flatMap(i => i.builder ? [i.builder.toLowerCase()] : []))

@@ -31,12 +31,12 @@ describe('the keys absent, both surfaces draw their defaults', () => {
 
 describe('what a layout may do', () => {
   test('pick and order modules, root the tree at one session, drop idle and recent', () => {
-    const { home } = ok(`[home.slack]\nlayout = ["on_you", "on_me", "tree"]\ntree_root = "lead"\n[home.discord]\nlayout = ["on_others", "on_you"]\n`)
-    expect(home).toEqual({ slack: { modules: ['on_you', 'on_me', 'tree'], treeRoot: 'lead' }, discord: { modules: ['on_others', 'on_you'] } })
+    const { home } = ok(`[home.slack]\nlayout = ["on_you", "on_me", "tree"]\ntree_root = "lead"\n[home.discord]\nlayout = ["on_others", "on_you", "on_me"]\n`)
+    expect(home).toEqual({ slack: { modules: ['on_you', 'on_me', 'tree'], treeRoot: 'lead' }, discord: { modules: ['on_others', 'on_you', 'on_me'] } })
   })
-  test('a specialist picks the holder groups its overview draws, in order', () => {
-    const c = ok(`[specialists.ops]\nworkdir = "~/agents/ops"\nhome_layout = ["on_others", "on_you"]\n`)
-    expect(c.specialists.ops!.homeLayout).toEqual(['on_others', 'on_you'])
+  test('a specialist sets the order of its three holder groups', () => {
+    const c = ok(`[specialists.ops]\nworkdir = "~/agents/ops"\nhome_layout = ["on_others", "on_you", "on_me"]\n`)
+    expect(c.specialists.ops!.homeLayout).toEqual(['on_others', 'on_you', 'on_me'])
     expect(ok(`[specialists.ops]\nworkdir = "~/agents/ops"\n`).specialists.ops!.homeLayout).toBeUndefined()
   })
 })
@@ -47,6 +47,15 @@ describe('what a layout may not do is a load error', () => {
     expect(errorsOf('[home.slack]\nlayout = ["tree"]\n')[0]).toContain('on_you')
     expect(errorsOf(`[specialists.ops]\nworkdir = "~/agents/ops"\nhome_layout = ["on_me"]\n`)[0]).toContain('on_you')
   })
+  test('a layout with no tree must list On me and On others: no row would draw an item held by me or by others', () => {
+    expect(errorsOf('[home.discord]\nlayout = ["on_you", "on_others"]\n')[0]).toContain('"on_me" must be listed')
+    expect(errorsOf('[home.discord]\nlayout = ["on_you"]\n')[0]).toContain('"on_me" and "on_others" must be listed')
+    // With a tree, each row draws its own items of a holder the layout leaves out.
+    expect(ok('[home.slack]\nlayout = ["on_you", "tree"]\n').home).toEqual({ slack: { modules: ['on_you', 'tree'] } })
+  })
+  test('a specialist\'s home_layout sets the order of all three holder groups: leaving one out would hide its items', () => {
+    expect(errorsOf(`[specialists.ops]\nworkdir = "~/agents/ops"\nhome_layout = ["on_you", "on_others"]\n`)[0]).toContain('"on_me" out would hide')
+  })
   test('it may not name a module that is not on the closed list, nor one twice, nor a non-list', () => {
     expect(errorsOf('[home.slack]\nlayout = ["on_you", "banner"]\n')[0]).toContain('banner')
     expect(errorsOf('[home.slack]\nlayout = ["on_you", "on_you"]\n')[0]).toContain('on_you')
@@ -56,20 +65,20 @@ describe('what a layout may not do is a load error', () => {
   })
   test('it may not set a key that draws raw text, groups by something but holder, or hides a need, a session in trouble, an old wait or a cut count', () => {
     for (const [key, reason] of Object.entries(REFUSED_LAYOUT_KEYS)) {
-      const errs = errorsOf(`[home.discord]\nlayout = ["on_you"]\n${key} = "x"\n`)
+      const errs = errorsOf(`[home.discord]\nlayout = ["on_you", "on_me", "on_others"]\n${key} = "x"\n`)
       expect(errs, key).toEqual([`home.discord.${key}: ${reason}`])
     }
     expect(Object.keys(REFUSED_LAYOUT_KEYS)).toEqual(expect.arrayContaining(['text', 'group_by', 'hide_needs', 'hide_trouble', 'hide_old', 'hide_counts']))
   })
   test('tree_root needs a layout that draws the tree', () => {
-    expect(errorsOf('[home.slack]\nlayout = ["on_you"]\ntree_root = "lead"\n')[0]).toContain('home.slack.tree_root')
+    expect(errorsOf('[home.slack]\nlayout = ["on_you", "on_me", "on_others"]\ntree_root = "lead"\n')[0]).toContain('home.slack.tree_root')
     expect(errorsOf('[home.slack]\ntree_root = "lead"\n')[0]).toContain('home.slack.tree_root')
   })
   test('an unknown surface or key is refused', () => {
-    expect(errorsOf('[home.teams]\nlayout = ["on_you"]\n')[0]).toContain('teams')
-    expect(errorsOf('[home.slack]\nlayuot = ["on_you"]\n')[0]).toContain('layuot')
+    expect(errorsOf('[home.teams]\nlayout = ["on_you", "tree"]\n')[0]).toContain('teams')
+    expect(errorsOf('[home.slack]\nlayuot = ["on_you", "tree"]\n')[0]).toContain('layuot')
   })
   test('home_layout is a specialist\'s own: it cannot be a default', () => {
-    expect(errorsOf(`[defaults.specialist]\nhome_layout = ["on_you"]\n`)[0]).toContain('defaults.specialist.home_layout')
+    expect(errorsOf(`[defaults.specialist]\nhome_layout = ["on_you", "on_me", "on_others"]\n`)[0]).toContain('defaults.specialist.home_layout')
   })
 })

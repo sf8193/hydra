@@ -20,6 +20,18 @@ const discordText = (b: ReturnType<typeof tab>) => discordHomePages(b).flat().ma
 const rowsOf = (ss: readonly BoardSession[]): BoardSession[] => ss.flatMap(s => [s, ...rowsOf(s.children ?? [])])
 /** How many rows of `name` the text draws (a row names its session in bold, then a dash; a nested one may name its parent first). */
 const drawn = (text: string, name: string) => text.match(new RegExp(`\\|${name}>\\*( ←[^—\\n]*)? — `, 'g'))?.length ?? 0
+/** What the page says of sessions it does not draw as a row: the count of those folded, and the sessions named on a names line (its links, and the number left over). */
+const aside = (blocks: ReturnType<typeof slackHomeBlocks>) => {
+  let folded = 0
+  let named = 0
+  for (const b of blocks) {
+    if (b.type !== 'context') continue
+    const texts = b.elements.map(e => e.text)
+    folded += Number(/\+(\d+) working or idle sessions? folded to fit/.exec(texts[0]!)?.[1] ?? 0)
+    if (/block limit:_/.test(texts[0]!)) named += texts.reduce((n, t) => n + (t.match(/<https?:/g) ?? []).length, 0) + Number(/\+(\d+) more$/.exec(texts.at(-1)!)?.[1] ?? 0)
+  }
+  return { folded, named }
+}
 const kid = (name: string, parentId: string, over: Partial<Row> = {}) => row(name, '🐾', { parentId, progress: { inFlight: 'building', next: 'testing', needsYou: [], at: NOW - 3_600_000 }, ...over })
 
 describe('the tree: a child is nested under its parent, once', () => {
@@ -34,10 +46,21 @@ describe('the tree: a child is nested under its parent, once', () => {
     expect(t).not.toContain('❗')
   })
 
-  test('an item that names a builder names it, on both surfaces', () => {
-    const line = (t: string) => t.split('\n').find(l => l.includes('CASE-11'))!
-    expect(line(slackText(tab(pmRows())))).toContain('frog')
-    expect(line(discordText(command(pmRows())))).toContain('frog')
+  test('an item that names a builder links it by name, never as a chip, in On you and in a row alike; the rolled-in Discord board keeps its chip', () => {
+    const t = slackText(tab(pmRows()))
+    const line = (key: string) => t.split('\n').filter(l => l.includes(key))
+    // CASE-11 is on you (the top block); CASE-19 is held by someone else, so it is drawn in pm's row.
+    expect(line('CASE-11')).toHaveLength(1)
+    expect(line('CASE-11')[0]).toContain(`<${thread('frog-thread')}|frog>`)
+    expect(line('CASE-19')[0]).toContain(`<${thread('crab-thread')}|crab>`)
+    for (const l of [...line('CASE-11'), ...line('CASE-19')]) expect(l).not.toMatch(/[🐸🦀]|❗|\(Needs/)
+    expect(discordText(command(pmRows())).split('\n').find(l => l.includes('CASE-11'))).toContain('🐸')
+  })
+
+  test('a guest reviewer in its host\'s thread is drawn under the host; with the host off the board it is a root', () => {
+    const rows = [...pmRows(), row('rev', '🔎', { sessionType: 'thread_guest', hostId: 'pm' })]
+    expect(rowsOf(tab(rows).sessions.find(s => s.name === 'pm')!.children!).map(s => s.name)).toContain('rev')
+    expect(tab([row('rev', '🔎', { sessionType: 'thread_guest', hostId: 'gone' })]).sessions.map(s => s.name)).toEqual(['rev'])
   })
 
   test('a grandchild is nested two deep, once, under its own parent', () => {
@@ -151,11 +174,33 @@ describe('the Slack tab stays inside Slack\'s block cap', () => {
     expect(blocks.length).toBeLessThan(100)
     const t = slackText(tab(rows))
     const kept = (t.match(/ — /g) ?? []).length
-    expect(kept + Number(/\+(\d+) more sessions? past Slack's block limit/.exec(t)?.[1])).toBe(120)
+    expect(kept + aside(blocks).named).toBe(120)
+    for (const r of rows) expect(t).toContain(`|${r.name}>`)
   })
 
   test('a small board folds nothing', () => {
     expect(slackText(tab(pmRows()))).not.toContain('folded to fit')
+  })
+})
+
+describe('a layout that leaves out On me or On others hides nothing: each row draws its own items of that holder', () => {
+  const DAY = 24 * 3_600_000
+  const holding = (name: string, items: { key: string; holder: 'me' | { external: string }; days: number }[], over: Partial<Row> = {}) => row(name, '🐾', { progress: { inFlight: 'building', next: 'testing', needsYou: [], at: NOW - 1000, overview: { at: NOW - 1000, items: items.map(i => ({ key: i.key, move: `move ${i.key}`, holder: i.holder, seen: NOW - i.days * DAY, since: NOW - i.days * DAY })) } } as never, ...over })
+  const rows = [
+    holding('a', [{ key: 'ME-1', holder: 'me', days: 2 }, { key: 'OT-1', holder: { external: 'legal' }, days: 3 }, { key: 'ME-2', holder: 'me', days: 0 }]),
+    holding('b', [{ key: 'ME-3', holder: 'me', days: 5 }, { key: 'OT-2', holder: { external: 'bank' }, days: 0 }], { parentId: 'a' }),
+    holding('c', [{ key: 'OT-3', holder: { external: 'legal' }, days: 4 }], { parentId: 'b' }),
+  ]
+  const layouts: HomeLayout[] = [{ modules: ['on_you', 'tree'] }, { modules: ['on_you', 'on_me', 'tree'] }, { modules: ['on_you', 'on_others', 'tree'] }, { modules: ['on_you', 'on_me', 'on_others', 'tree'] }, { modules: ['on_you', 'on_me', 'on_others'] }]
+  test('every held item, and every wait past a day, is drawn somewhere, on both surfaces, in every layout', () => {
+    for (const layout of layouts) {
+      // Slack nests; the Discord board rolls builders in. A layout with no tree draws no rows, so the loader requires all three holders there.
+      const texts = [slackText(tab(rows, layout)), discordText(command(rows, layout))]
+      for (const t of texts) {
+        for (const key of ['ME-1', 'ME-2', 'ME-3', 'OT-1', 'OT-2', 'OT-3']) expect(t, `${layout.modules.join()} ${key}`).toContain(key)
+        for (const mark of ['⚠ 2d', '⚠ 3d', '⚠ 4d', '⚠ 5d']) expect(t, `${layout.modules.join()} ${mark}`).toContain(mark)
+      }
+    }
   })
 })
 
@@ -232,8 +277,7 @@ describe('fuzz: random forests on the Slack tab', () => {
       const blocks = slackHomeBlocks(b)
       const text = slackText(b)
       expect(blocks.length, `seed ${seed}`).toBeLessThan(100)
-      const folded = Number(/\+(\d+) working or idle sessions? folded/.exec(text)?.[1] ?? 0)
-      const left = Number(/\+(\d+) more sessions? past Slack's block limit/.exec(text)?.[1] ?? 0)
+      const { folded, named: left } = aside(blocks)
       const names = rowsOf(b.sessions).map(s => s.name)
       expect(new Set(names).size, `seed ${seed}`).toBe(names.length)
       expect(names.length + b.longIdle.length + b.more, `seed ${seed}`).toBe(n)
@@ -241,7 +285,7 @@ describe('fuzz: random forests on the Slack tab', () => {
       const onPage = (text.match(/ — /g) ?? []).length
       expect(onPage + folded + left + b.longIdle.length + b.more, `seed ${seed}`).toBe(n)
       const troubled = rows.filter(r => r.status !== 'working' && r.status !== 'idle')
-      if (!left) for (const r of troubled) expect(text, `seed ${seed} ${r.name}`).toContain(`|${r.name}>`)
+      for (const r of troubled) expect(text, `seed ${seed} ${r.name}`).toContain(`|${r.name}>`)
       const you = b.onYou!
       expect(you.needs.length + you.more + you.older, `seed ${seed}`).toBeGreaterThanOrEqual(rows.filter(r => (r.progress as { needsYou: string[] }).needsYou.length).length)
       t.boards++; t.sessions += n; t.trouble += troubled.length; t.folded += folded; t.needs += you.needs.length + you.more + you.older; t.over += left ? 1 : 0
@@ -250,12 +294,40 @@ describe('fuzz: random forests on the Slack tab', () => {
   }, 60_000)
 })
 
+describe('fuzz: one parent with a wide family of sessions in trouble', () => {
+  test('100 parents with 50 to 200 children, all in trouble, all with progress: 100 blocks at most, every session in trouble named', () => {
+    let kids = 0
+    let blocksMax = 0
+    for (let n = 50; n < 150; n++) {
+      const count = 50 + Math.floor((n - 50) * 1.5)
+      const rows = [row('lead', '🧭'), ...Array.from({ length: count }, (_, i) => kid(`c${String(i).padStart(3, '0')}`, 'lead', { status: i % 2 ? 'needs_you' : 'login_required', lastActive: NOW - 1000 * i }))]
+      const b = tab(rows)
+      const blocks = slackHomeBlocks(b)
+      expect(blocks.length, `${count} children`).toBeLessThanOrEqual(100)
+      const text = slackText(b)
+      for (const r of rows.filter(r => r.status !== 'working')) expect(text, `${count} children: ${r.name}`).toContain(`|${r.name}>`)
+      kids += count; blocksMax = Math.max(blocksMax, blocks.length)
+    }
+    console.log(`wide fuzz: 100 families, ${kids} children in trouble, at most ${blocksMax} blocks`)
+  }, 60_000)
+})
+
 describe('a specialist\'s home_layout', () => {
   const items = [{ key: 'A', move: 'a', holder: 'you' as const, seen: 0 }, { key: 'B', move: 'b', holder: { external: 'legal' }, seen: 0 }, { key: 'C', move: 'c', holder: 'me' as const, seen: 0 }]
   test('picks the holder groups its overview draws, in order; none picked is drawn', () => {
-    const kinds = (order?: Parameters<typeof boardOverview>[6]) => boardOverview({ items }, true, false, NOW, () => false, undefined, order).groups.map(g => g.kind)
+    const kinds = (order?: readonly ('on_you' | 'on_me' | 'on_others')[]) => boardOverview({ items }, true, false, NOW, () => false, undefined, { ...(order ? { order } : {}) }).groups.map(g => g.kind)
     expect(kinds()).toEqual(['you', 'me', 'others'])
-    expect(kinds(['on_others', 'on_you'])).toEqual(['others', 'you'])
+    expect(kinds(['on_others', 'on_you', 'on_me'])).toEqual(['others', 'you', 'me'])
+  })
+})
+
+describe('a specialist\'s order reaches its row', () => {
+  test('a row whose specialist sets `home_layout` draws its holder groups in that order, on the session\'s own board', () => {
+    const items = [{ key: 'A', move: 'a', holder: 'you', seen: NOW - 1000 }, { key: 'B', move: 'b', holder: { external: 'legal' }, seen: NOW - 1000 }, { key: 'C', move: 'c', holder: 'me', seen: NOW - 1000 }]
+    const progress = { inFlight: '', next: '', needsYou: [], at: NOW - 1000, overview: { at: NOW - 1000, items } } as never
+    const kinds = (holders?: Row['holders']) => dashboardTest!.buildBoard([row('ops', '🛠', { progress, ...(holders ? { holders } : {}) })], 0, [], { at: NOW, fits: slackFits, scope: { own: 'ops' } }).sessions[0]!.progress!.overview!.groups.map(g => g.kind)
+    expect(kinds()).toEqual(['you', 'me', 'others'])
+    expect(kinds(['on_others', 'on_you', 'on_me'])).toEqual(['others', 'you', 'me'])
   })
 })
 

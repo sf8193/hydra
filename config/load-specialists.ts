@@ -53,7 +53,7 @@ export function readSpecialists(doc: Table, r: Readers, env: LoadEnv, v: Values,
   for (const k of RESTRICTION_KEYS) if (has(defaults, k)) error(`defaults.specialist.${k}`, `can't be a default: ${k} says what one specialist's session may reach. Set it under [specialists.<id>] by editing hydra.toml`)
   if (has(defaults, 'emoji')) error('defaults.specialist.emoji', "can't be a default: an emoji tells one specialist's threads from the others'. Set it under [specialists.<id>]")
   if (has(defaults, 'handoff_at_pct')) error('defaults.specialist.handoff_at_pct', "can't be a default: it sets when one specialist's sessions hand off. Set it under [specialists.<id>]")
-  if (has(defaults, 'home_layout')) error('defaults.specialist.home_layout', "can't be a default: it sets the groups one specialist's overviews draw. Set it under [specialists.<id>]")
+  if (has(defaults, 'home_layout')) error('defaults.specialist.home_layout', "can't be a default: it sets the order of the holder groups one specialist's overviews draw. Set it under [specialists.<id>]")
   if (has(defaults, 'handoff_protocol')) error('defaults.specialist.handoff_protocol', "can't be a default: it sets how one specialist's sessions hand off. Set it under [specialists.<id>]")
   if (defaults.workdir !== undefined && typeof defaults.workdir === 'string' && !defaults.workdir.includes('{id}')) {
     warn('defaults.specialist.workdir', 'has no {id}, so every specialist without its own workdir shares one folder')

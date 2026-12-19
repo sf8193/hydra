@@ -211,13 +211,43 @@ function rowBlocks(s: BoardSession, depth: number): HomeTabBlock[] {
   return blocks
 }
 
-const treeBlocks = (rows: readonly BoardSession[], depth = 0): HomeTabBlock[] => rows.flatMap(s => [...rowBlocks(s, depth), ...treeBlocks(s.children ?? [], depth + 1)])
+/** The sessions a collapsed row stands for, by that row's id: its whole subtree, named on one line. */
+type Collapsed = ReadonlyMap<string, readonly BoardSession[]>
 
-/** The tree as blocks: roots divided, each with its children under it; `folded` Working or Idle rows past the room are one line of count. */
-function sessionBlocks(roots: readonly BoardSession[], folded: number, more: number, left: number): HomeTabBlock[] {
-  const out = roots.flatMap((s, i): HomeTabBlock[] => [...treeBlocks([s]), ...(i < roots.length - 1 ? [{ type: 'divider' as const }] : [])])
+const treeBlocks = (rows: readonly BoardSession[], depth: number, collapsed: Collapsed): HomeTabBlock[] => rows.flatMap(s => [...rowBlocks(s, depth), ...(collapsed.has(s.sessionId) ? namesBlock(`${'\u2003'.repeat(depth + 1)}↳ ${collapsed.get(s.sessionId)!.length} under ${esc(s.name)}, folded to fit Slack's block limit:`, collapsed.get(s.sessionId)!) : treeBlocks(s.children ?? [], depth + 1, collapsed))])
+
+/** Every row of the trees, parents before the sessions under them. */
+const flatRows = (rows: readonly BoardSession[]): BoardSession[] => rows.flatMap(s => [s, ...flatRows(s.children ?? [])])
+
+/** One block that names `sessions`, links only: those in trouble first, so a cut ever reaches only quiet ones. The names fill up to ten elements; the rest are counted. */
+function namesBlock(lead: string, sessions: readonly BoardSession[]): HomeTabBlock[] {
+  const quiet = (s: BoardSession) => s.status.state === 'working' || s.status.state === 'idle'
+  const ordered = [...sessions.filter(s => !quiet(s)), ...sessions.filter(quiet)]
+  const elements: string[] = []
+  let cur: string[] = []
+  const textOf = (names: string[], tail = ''): string => `${elements.length ? '' : `_${lead}_ `}${names.join(' · ')}${tail}`
+  let at = 0
+  while (at < ordered.length) {
+    const name = link(ordered[at]!.url, firstChars(ordered[at]!.name, NAME_MAX))
+    const rest = ordered.length - at - 1
+    if (textOf([...cur, name], rest ? ` · +${rest} more` : '').length > CONTEXT_TEXT_MAX) {
+      if (!cur.length || elements.length === 9) break
+      elements.push(textOf(cur))
+      cur = []
+      continue
+    }
+    cur.push(name)
+    at++
+  }
+  elements.push(textOf(cur, at < ordered.length ? `${cur.length ? ' · ' : ''}+${ordered.length - at} more` : ''))
+  return [{ type: 'context', elements: elements.map(text => ({ type: 'mrkdwn', text })) }]
+}
+
+/** The tree as blocks: roots divided, each with its children under it. `folded` Working or Idle rows past the room are one line of count; `left` roots (with all under them) are named on one line. */
+function sessionBlocks(roots: readonly BoardSession[], folded: number, more: number, left: readonly BoardSession[], collapsed: Collapsed): HomeTabBlock[] {
+  const out = roots.flatMap((s, i): HomeTabBlock[] => [...treeBlocks([s], 0, collapsed), ...(i < roots.length - 1 ? [{ type: 'divider' as const }] : [])])
   if (folded) out.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `_+${folded} working or idle session${folded === 1 ? '' : 's'} folded to fit Slack's block limit_` }] })
-  if (left) out.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `_+${left} more session${left === 1 ? '' : 's'} past Slack's block limit_` }] })
+  if (left.length) out.push(...namesBlock(`${left.length} more session${left.length === 1 ? '' : 's'} past Slack's block limit:`, left))
   if (more) out.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `_+${more} more not shown_` }] })
   return out
 }
@@ -248,25 +278,35 @@ export function slackHomeBlocks(board: HomeBoard): HomeTabBlock[] {
   const recent: HomeTabBlock[] = board.recent.length ? [{ type: 'divider' }, { type: 'header', text: { type: 'plain_text', text: `Recent (${board.recent.length})` } }, ...board.recent.map((r): HomeTabBlock => ({ type: 'section', text: { type: 'mrkdwn', text: `${link(r.url, r.name)} — ${esc(r.description)}${r.duration ? ` · _${r.duration}_` : ''}` } }))] : []
   // A layout with no tree still draws the sessions in trouble, after the holder blocks.
   const modules = board.troubleOnly ? [...board.layout.filter(m => m === 'on_you' || m === 'on_me' || m === 'on_others'), 'tree', ...board.layout.filter(m => m === 'idle' || m === 'recent')] : board.layout
-  const build = (roots: readonly BoardSession[], folded: number, withRecent: boolean, divided: boolean, left = 0): HomeTabBlock[] => {
+  type Shape = { roots: readonly BoardSession[]; folded: number; withRecent: boolean; divided: boolean; left: readonly BoardSession[]; collapsed: Collapsed }
+  const build = ({ roots, folded, withRecent, divided, left, collapsed }: Shape): HomeTabBlock[] => {
     const of: Record<string, () => HomeTabBlock[]> = {
       on_you: () => board.onYou ? [{ type: 'section', text: { type: 'mrkdwn', text: onYouText(board.onYou) } }, { type: 'divider' }] : [],
       on_me: () => heldBlocks('🤖', 'on me', board.onMe),
       on_others: () => heldBlocks('🤼', 'on others', board.onOthers),
-      tree: () => [...heading(roots, folded), ...(count === 0 && !board.troubleOnly ? [{ type: 'section' as const, text: { type: 'mrkdwn' as const, text: '_No sessions running._' } }] : sessionBlocks(roots, folded, board.more, left)), ...outside],
+      tree: () => [...heading(roots, folded), ...(count === 0 && !board.troubleOnly ? [{ type: 'section' as const, text: { type: 'mrkdwn' as const, text: '_No sessions running._' } }] : sessionBlocks(roots, folded, board.more, left, collapsed)), ...outside],
       idle: () => idle,
       recent: () => withRecent ? recent : [],
     }
     const all = [...modules.flatMap(m => of[m]!()), ...tail]
     return divided ? all : all.filter(b => b.type !== 'divider')
   }
-  // The deepest Working or Idle rows fold into a count until the blocks fit. Past that only rows that matter remain: the dividers go, then Recent, then the last roots, each counted.
-  const { roots, folded } = foldDeepest(board.sessions, (rs, f) => build(rs, f, true, true).length <= BLOCK_BUDGET)
-  for (const [withRecent, divided] of [[true, true], [true, false], [false, false]] as const) {
-    const blocks = build(roots, folded, withRecent, divided)
-    if (blocks.length <= BLOCK_BUDGET) return blocks
+  const fits = (shape: Shape) => build(shape).length <= BLOCK_BUDGET
+  // The deepest Working or Idle rows fold into a count until the blocks fit. Past that only rows that matter remain, and the page is bounded by construction, at every level: the dividers go, then Recent, then the sessions under one row (the widest first) are named on one line, then the last roots are, each in trouble named before any is counted.
+  const { roots, folded } = foldDeepest(board.sessions, (rs, f) => fits({ roots: rs, folded: f, withRecent: true, divided: true, left: [], collapsed: new Map() }))
+  let shape: Shape = { roots, folded, withRecent: true, divided: true, left: [], collapsed: new Map() }
+  for (const step of [{ divided: false }, { withRecent: false }] as const) if (!fits(shape)) shape = { ...shape, ...step }
+  while (!fits(shape)) {
+    // The open row with the most sessions under it (a row already collapsed, or inside one, is not open).
+    const open = (rows: readonly BoardSession[]): BoardSession[] => rows.flatMap(s => shape.collapsed.has(s.sessionId) ? [] : [...(s.children?.length ? [s] : []), ...open(s.children ?? [])])
+    const widest = open(shape.roots).sort((a, b) => rowCount(b.children!) - rowCount(a.children!))[0]
+    if (!widest) break
+    shape = { ...shape, collapsed: new Map([...shape.collapsed, [widest.sessionId, flatRows(widest.children!)]]) }
   }
-  let keep = roots.length
-  while (keep > 1 && build(roots.slice(0, keep), folded, false, false, rowCount(roots.slice(keep))).length > BLOCK_BUDGET) keep--
-  return build(roots.slice(0, keep), folded, false, false, rowCount(roots.slice(keep)))
+  let keep = shape.roots.length
+  while (!fits(shape) && keep > 1) {
+    keep--
+    shape = { ...shape, roots: roots.slice(0, keep), left: flatRows(roots.slice(keep)) }
+  }
+  return build(shape)
 }
