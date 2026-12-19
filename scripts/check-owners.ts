@@ -65,7 +65,7 @@ export const RULES: Rule[] = [
     skipLine: l => /^import\b/.test(l) || /\bfunction vitalsSnapshot\b/.test(l),
     allowed: ['infra/vitals-snapshot.ts', 'infra/host/local-host.ts'],
     tests: false, ts: true,
-    why: 'read the machine through hosts.of(...).snapshot(), so a host other than this one answers the same question',
+    why: 'read the machine through hosts.local.snapshot() (or the session\'s host): the reading belongs to the host; it is not yet on a shared host interface',
   },
   {
     name: 'tmux has-session outside infra/tmux.ts',
