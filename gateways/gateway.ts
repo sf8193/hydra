@@ -7,7 +7,11 @@
  */
 import type { InboxLimits } from '../config/write-confinement.js'
 import type { HomeBoard, OnYouFits } from '../shared/home-board.js'
+import type { HomeLayout } from '../shared/home-layout.js'
 import type { ClassicBoard } from '../shared/home-board-classic.js'
+
+/** How a platform draws the Home board (ChatGateway.homeDrawing). */
+export type HomeDrawing = { fits: OnYouFits; surface: string; /** The layout it draws when `[home.<surface>]` sets none; absent when the surface draws a board only when one is set (the Slack gateway's Home tab). */ layout?: HomeLayout; nests: boolean }
 
 export type AttachmentInfo = {
   id: string
@@ -304,9 +308,14 @@ export interface ChatGateway {
   homeTabHandler?: ((userId: string) => Promise<void>) | null
   homeSpawnHandler?: ((topic: string, userId: string) => Promise<void>) | null
   homeStatusHandler?: ((sessionId: string, shown: string) => Promise<void>) | null
-  publishHomeTab?(userId: string, board: ClassicBoard): Promise<void>
-  /** Optional, Discord only (Slack's Home tab does not use the board): whether this platform's Home has room for the board-wide On you with some lines listed and the rest counted. The board is built with it, so a row never says "listed above" of a line the platform did not draw. */
-  homeOnYouFits?: OnYouFits
+  /** The Home tab: the classic board, or the new one when its `[home.<surface>]` table is set. */
+  publishHomeTab?(userId: string, board: ClassicBoard | HomeBoard): Promise<void>
+  /**
+   * Optional: how this platform draws the Home board (shared/home-board.ts), for the board to be built to it: `fits`, whether it has room for a board-wide block with some lines
+   * listed and the rest counted (so a row never says a line is above that the platform did not draw); `surface`, the key of its `[home.<surface>]` table; `layout`, the modules it draws
+   * when that table is absent (Slack's Home tab is the classic board until the table is set); `nests`, whether it draws a session's children nested under it.
+   */
+  homeDrawing?: HomeDrawing
   /**
    * Optional: the Home board on demand, where the platform has a command for it (Discord's `/action_items`). The gateway offers the command
    * where `operators()` can reach it and hands every use of it to `handler`, whoever typed it; the handler decides.

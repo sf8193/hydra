@@ -9,10 +9,11 @@ import { invalidSpecialistName } from '../shared/specialist-name.js'
 import { spelledApp } from '../shared/value-kind.js'
 import { parsePlace, placeKey, type LoadEnv, type McpServer, type SlackApp, type Specialist, SESSIONS_MODES, WORKDIR_TOOLS, HANDOFF_PROTOCOLS, type HandoffProtocol, type HandoffWithoutTool } from './types.js'
 import type { Values } from './load-values.js'
+import { readSpecialistLayout } from './load-home.js'
 import { has, type Table, type Readers } from './readers.js'
 
 // Reads [defaults.specialist] and [specialists]: each specialist's folder, reach, tools and confinement.
-const SPECIALIST_KEYS = ['workdir', 'kickoff', 'kickoff_file', 'pinned_to', 'speaks_as', 'reachable_by', 'sessions', 'max_sessions', 'idle', 'home_place', 'model', 'emoji', 'engine', 'env_file', 'renamed_from', 'handoff_at_pct', 'handoff_protocol', 'restricted', 'can_only_write_to', 'cannot_read', 'deny_commands', 'browser_profile', 'tools', 'mcp_servers', 'sends_to']
+const SPECIALIST_KEYS = ['workdir', 'kickoff', 'kickoff_file', 'pinned_to', 'speaks_as', 'reachable_by', 'sessions', 'max_sessions', 'idle', 'home_place', 'model', 'emoji', 'engine', 'env_file', 'renamed_from', 'handoff_at_pct', 'handoff_protocol', 'restricted', 'can_only_write_to', 'cannot_read', 'deny_commands', 'browser_profile', 'tools', 'mcp_servers', 'sends_to', 'home_layout']
 export const RESTRICTION_KEYS = ['restricted', 'can_only_write_to', 'cannot_read', 'deny_commands', 'browser_profile', 'tools', 'mcp_servers', 'sends_to'] as const
 
 /** The engines a specialist can run on, as an error message lists them. */
@@ -52,6 +53,7 @@ export function readSpecialists(doc: Table, r: Readers, env: LoadEnv, v: Values,
   for (const k of RESTRICTION_KEYS) if (has(defaults, k)) error(`defaults.specialist.${k}`, `can't be a default: ${k} says what one specialist's session may reach. Set it under [specialists.<id>] by editing hydra.toml`)
   if (has(defaults, 'emoji')) error('defaults.specialist.emoji', "can't be a default: an emoji tells one specialist's threads from the others'. Set it under [specialists.<id>]")
   if (has(defaults, 'handoff_at_pct')) error('defaults.specialist.handoff_at_pct', "can't be a default: it sets when one specialist's sessions hand off. Set it under [specialists.<id>]")
+  if (has(defaults, 'home_layout')) error('defaults.specialist.home_layout', "can't be a default: it sets the order of the holder groups one specialist's overviews draw. Set it under [specialists.<id>]")
   if (has(defaults, 'handoff_protocol')) error('defaults.specialist.handoff_protocol', "can't be a default: it sets how one specialist's sessions hand off. Set it under [specialists.<id>]")
   if (defaults.workdir !== undefined && typeof defaults.workdir === 'string' && !defaults.workdir.includes('{id}')) {
     warn('defaults.specialist.workdir', 'has no {id}, so every specialist without its own workdir shares one folder')
@@ -60,7 +62,7 @@ export function readSpecialists(doc: Table, r: Readers, env: LoadEnv, v: Values,
   // Defaults are type-checked once, here, so a bad default is reported once, not once per specialist.
   const goodDefaults: Table = {}
   for (const k of Object.keys(defaults)) {
-    if (!SPECIALIST_KEYS.includes(k) || k === 'emoji' || k === 'handoff_at_pct' || k === 'handoff_protocol' || (RESTRICTION_KEYS as readonly string[]).includes(k)) continue
+    if (!SPECIALIST_KEYS.includes(k) || k === 'emoji' || k === 'home_layout' || k === 'handoff_at_pct' || k === 'handoff_protocol' || (RESTRICTION_KEYS as readonly string[]).includes(k)) continue
     const n = errors.length
     readSpecialistKeyTypes({ [k]: defaults[k] }, 'defaults.specialist')
     if (errors.length === n && k === 'idle') checkIdle(defaults.idle as string, 'defaults.specialist.idle')
@@ -162,6 +164,7 @@ export function readSpecialists(doc: Table, r: Readers, env: LoadEnv, v: Values,
     // One emoji character, for its threads' names (shared/emoji.ts). Read raw, so an empty or spaced value gets what to write, not the generic string message.
     const emojiWhy = t.emoji === undefined ? undefined : emojiProblem(t.emoji)
     if (emojiWhy) error(at('emoji'), emojiWhy)
+    const homeLayout = readSpecialistLayout(t, path, r)
     const engine = oneOf(t, 'engine', path, ENGINES)
     // One rule for the engine a specialist runs on: its `engine`, else the one its model names. A model no engine places is refused unless `engine` names another
     // engine, whose own CLI judges it: on Claude it would launch as `--model <it>`. omp can't be restricted or pinned to a thread's tools, so no specialist runs on it.
@@ -316,6 +319,7 @@ export function readSpecialists(doc: Table, r: Readers, env: LoadEnv, v: Values,
       ...(homePlace !== undefined && { homePlace: homeParsed?.ok ? placeKey(homeParsed.place) : homePlace }),
       ...(model !== undefined && { model }),
       ...(t.emoji !== undefined && !emojiWhy && { emoji: t.emoji as string }),
+      ...(homeLayout && { homeLayout }),
       ...(engine !== undefined && { engine }),
       ...(envFile !== undefined && { envFile: underWorkdir(envFile) }),
     }

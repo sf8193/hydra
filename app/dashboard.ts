@@ -3,8 +3,9 @@
  */
 
 import { gateway, PLATFORM } from '../infra/config.js'
-import { boardOverview, type BuilderTurn, carriedText, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, onYouOf, rollUp, waitMark, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type TurnFact, type OnYouFits, type OverviewContext } from '../shared/home-board.js'
+import { boardOverview, type BuilderTurn, carriedText, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, onYouOf, inTrouble, QUIET_STATUSES, rollUp, waitMark, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type TurnFact, type OnYouFits, type OverviewContext, type OverviewDraw } from '../shared/home-board.js'
 import { authorityId, registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
+import { actsFor } from '../sessions/specialists.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { formatDuration } from '../infra/util.js'
@@ -22,7 +23,11 @@ import { timed } from '../shared/loop-watch.js'
 import { ago } from './progress.js'
 import { cutAtWord } from '../shared/text.js'
 import { homeScope } from './home-scope.js'
+import { currentHydraConfig } from '../infra/hydra-config.js'
+import { DEFAULT_LAYOUT, type HolderGroup, type HomeLayout, type HomeModule } from '../shared/home-layout.js'
+import { nest, rowCount } from '../shared/home-tree.js'
 import { classicTab } from './home-classic.js'
+import type { ClassicBoard } from '../shared/home-board-classic.js'
 const DEBOUNCE_MS = 2000
 const PERIODIC_REFRESH_MS = 5 * 60 * 1000
 const STATUS_CHECK_MS = 20_000
@@ -46,6 +51,10 @@ type SessionRow = {
   parent?: { name: string; url: string }
   /** Its parent's session id (authorityId): what a fold into the parent's overview follows. */
   parentId?: string
+  /** The session whose thread it shares, when it is a guest in it: a board that nests draws it under that host. */
+  hostId?: string
+  /** The holder groups its specialist's overview draws, in order (`home_layout`). */
+  holders?: readonly HolderGroup[]
   oauthUrl: string | null
   progress?: SessionProgress & { by?: TurnFact }
   /** What its status holds it on the operator for, and since when hydra first read it (OnYouRow.statusNeed). */
@@ -106,6 +115,9 @@ async function rowsOf(live: SessionInfo[], limit: number, probe: Probe = session
   const turns = shown.map((s, i) => effectiveTurnOf(s, statuses[i]!.status, now))
   const rows = shown.map((s, i): SessionRow => {
     const parentInfo = s.parentId ? registry.get(s.parentId) : undefined
+    const host = s.sessionType === 'thread_guest' && !s.parentId ? registry.getByThread(s.threadId) : undefined
+    const specialist = actsFor(s)
+    const holders = specialist ? currentHydraConfig().specialists[specialist]?.homeLayout : undefined
     return {
       name: s.tmuxName,
       sessionId: s.sessionId,
@@ -126,6 +138,8 @@ async function rowsOf(live: SessionInfo[], limit: number, probe: Probe = session
       now,
       parent: parentInfo ? { name: parentInfo.tmuxName, url: sessionUrl(parentInfo) } : undefined,
       ...(authorityId(s) ? { parentId: authorityId(s)! } : {}),
+      ...(host && host !== s.sessionId ? { hostId: host } : {}),
+      ...(holders ? { holders } : {}),
     }
   })
   return { rows, more: live.length - shown.length }
@@ -187,18 +201,18 @@ const boardKid = (k: SessionRow): BoardKid => {
   // What an item that took this session's turn says (carriedText) is on that item, not again under its chip.
   const lines = needsOf(k).filter(n => carriedText(k, n) === undefined).map(n => n.text)
   // Needs you with no line to say it (its progress holds no open need) is still said, on its chip.
-  const trouble = !QUIET.includes(k.status) ? homeStatusName(k.status) : k.status === 'needs_you' && !lines.length ? homeStatusName(k.status) : undefined
+  const trouble = !QUIET_STATUSES.includes(k.status) ? homeStatusName(k.status) : k.status === 'needs_you' && !lines.length ? homeStatusName(k.status) : undefined
   const holder = k.progress?.holder
   return { sessionId: k.sessionId, name: k.name, emoji: k.emoji, url: k.url, lines, asks: k.status === 'needs_you', ...(k.turnCarried ? { carried: true as const } : {}), ...(holder && holder !== 'me' ? { holder } : {}), ...(k.owesReport ? { owesReport: true as const } : {}), ...(trouble ? { trouble } : {}) }
 }
 
 /** `own`: the board is of this session (its own thread's), so its overview is drawn in full; in a list of sessions it is compact. `kids`: the sessions folded into its overview (foldRows). */
-function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: ReadonlySet<string>, own = false, kids: readonly SessionRow[] = [], others: readonly SessionRow[] = []): BoardSession {
+function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: ReadonlySet<string>, own = false, kids: readonly SessionRow[] = [], others: readonly SessionRow[] = [], draw: Omit<OverviewDraw, 'order'> = {}): BoardSession {
   const p = r.progress
   // Everything the row says of its session's work is its items (itemsOf), stated or not: one overview, one drawing. An answered need is not an item (openLines). The board's own overview says what it is on, so its own line would say it twice.
   const it = itemsOf(r)
   const stated = !!it.stated
-  const overview = p ? boardOverview({ ...(it.stated?.lead ? { lead: it.stated.lead } : {}), items: it.items }, stated, !own, r.now, i => (i.derived ? shown : listed).has(`${r.sessionId}\n${i.derived ? i.move : i.key}`), overviewContext(r, kids, shown, others)) : undefined
+  const overview = p ? boardOverview({ ...(it.stated?.lead ? { lead: it.stated.lead } : {}), items: it.items }, stated, !own, r.now, i => (i.derived ? shown : listed).has(`${r.sessionId}\n${i.derived ? i.move : i.key}`), overviewContext(r, kids, shown, others), { ...draw, ...(r.holders ? { order: r.holders } : {}) }) : undefined
   const board = { ...(overview && (overview.stated || overview.groups.length || overview.others) ? { overview } : {}), ...(it.self && (!own || !stated) && !listed.has(selfListedKey(r.sessionId)) ? { self: it.self } : {}) }
   return {
     sessionId: r.sessionId,
@@ -209,6 +223,8 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
     ...(r.parent ? { parent: r.parent } : {}),
     description: cutAtWord(r.desc, DESCRIPTION_MAX),
     age: ago(r.lastActive, r.now),
+    holds: holdsNeed(r),
+    activeAt: r.lastActive,
     status: { state: r.status, actionable: r.actionable, url: r.oauthUrl ?? r.url },
     ...(p ? {
       progress: {
@@ -223,12 +239,15 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
   }
 }
 
-/** The room the active gateway has for the board-wide On you; a platform with no Home draws no board, and a missing measure lists nothing rather than everything. */
-const homeFits = (): OnYouFits => gateway.homeOnYouFits ?? (() => false)
+/** How the active gateway draws Home, and the layout it draws: `[home.<surface>]` when set, else the gateway's default. A platform with no Home draws no board, and a missing measure lists nothing rather than everything. */
+const homeDrawn = (): DrawOpts => {
+  const d = gateway.homeDrawing
+  return d ? { fits: d.fits, nests: d.nests, layout: currentHydraConfig().home?.[d.surface] ?? d.layout } : { fits: () => false }
+}
 
+/** Whether the session holds a need on the operator: the one reading, carried on the BoardSession as `holds`. */
+const holdsNeed = (r: SessionRow): boolean => needsOf(r).length > 0
 const isLongIdle = (r: SessionRow) => r.status === 'idle' && r.now - r.lastActive > LONG_IDLE_MS
-/** The statuses that are not trouble to a folded session: its chip says nothing of them (a need is its lines, marked ❗). Any other (a dialog, a login, gone) the chip or the line of other builders says. */
-const QUIET: readonly HomeStatus[] = ['working', 'idle', 'needs_you']
 
 /**
  * The sessions folded into an overview-sending row, by that row's id. A row that sends an overview says what it carries, so the
@@ -250,10 +269,11 @@ function withBuilderTurns(rows: SessionRow[]): SessionRow[] {
   return withTurns.map(r => took.has(r.sessionId) ? { ...r, turnCarried: true as const } : r)
 }
 
-function foldRows(rows: SessionRow[], own?: string): Map<string, SessionRow[]> {
+/** `tree`: the tree_root keeps its own row whatever it sends, and no session inside the tree is folded into a row outside it. */
+function foldRows(rows: SessionRow[], own?: string, tree?: { root: string; inside: ReadonlySet<string> }): Map<string, SessionRow[]> {
   const sends = (r: SessionRow) => !!r.progress?.overview
   // A row with any progress says what it carries (its overview, stated or derived: itemsOf), so the sessions under it fold into it; one that states an overview itself keeps its row.
-  const into = rollUp(rows.map(r => ({ sessionId: r.sessionId, parentId: r.parentId, root: !!r.progress && (r.sessionId === own || !isLongIdle(r)), stays: sends(r) })))
+  const into = rollUp(rows.map(r => ({ sessionId: r.sessionId, parentId: r.parentId, root: !!r.progress && (r.sessionId === own || r.sessionId === tree?.root || !isLongIdle(r)), stays: sends(r) || r.sessionId === tree?.root })))
   const byId = new Map(rows.map(r => [r.sessionId, r]))
   const folded = new Map<string, SessionRow[]>()
   // The row a session is drawn in: the nearest ancestor that keeps a row. A session folded into one that is itself folded goes on to that one's row, so no session is left in a row that is not drawn.
@@ -268,7 +288,7 @@ function foldRows(rows: SessionRow[], own?: string): Map<string, SessionRow[]> {
   }
   for (const id of into.keys()) {
     const rootId = home(id)
-    if (rootId) folded.set(rootId, [...folded.get(rootId) ?? [], byId.get(id)!])
+    if (rootId && !(tree?.inside.has(id) && !tree.inside.has(rootId))) folded.set(rootId, [...folded.get(rootId) ?? [], byId.get(id)!])
   }
   for (const kids of folded.values()) kids.sort((a, b) => b.lastActive - a.lastActive)
   return folded
@@ -280,36 +300,100 @@ function foldRows(rows: SessionRow[], own?: string): Map<string, SessionRow[]> {
  * that tree's): `own`, that session while it is live, stays ahead of the rest and keeps its row. A row idle past LONG_IDLE_MS is named
  * in `longIdle` instead.
  */
-function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], opts: { title?: string; at?: number; scope?: { own?: string }; fits: OnYouFits }): HomeBoard {
+type DrawOpts = { fits: OnYouFits; layout?: HomeLayout; /** The gateway nests a session's children under it (a tree module) instead of rolling them into its row. */ nests?: boolean }
+type BoardOpts = DrawOpts & { title?: string; at?: number; scope?: { own?: string } }
+
+/** The session a row hangs under: the one that spawned it, else the host whose thread it is a guest in. */
+const upOf = (r: SessionRow): string | undefined => r.parentId ?? r.hostId
+
+/** The names of `rows` and the sessions under them, as the one line of sessions idle over a day. */
+const namesOf = (rows: readonly BoardSession[]): { name: string; url: string }[] => rows.flatMap(r => [{ name: r.name, url: r.url }, ...namesOf(r.children ?? [])])
+
+function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], opts: BoardOpts): HomeBoard {
   const rows = withBuilderTurns(listed0)
   const first = opts.scope?.own
   const at = opts.at ?? Date.now()
-  const folded = foldRows(rows, first)
+  const layout = opts.layout ?? DEFAULT_LAYOUT
+  const has = (m: HomeModule) => layout.modules.includes(m)
+  const tree = has('tree')
+  const nested = tree && !!opts.nests
+  // `tree_root`: the tree is of one session and the ones under it. A session outside it still shows when it is in trouble or holds a need. Which rows stay on the board is decided first, and only those are folded: a session never folds into a row that is not drawn, and the root always has its own row.
+  const rootName = opts.layout?.treeRoot
+  const root = rootName === undefined ? undefined : rows.find(r => r.name.toLowerCase() === rootName.toLowerCase())
+  const inside = root ? descendants(rows, root) : undefined
+  const outsideRows = inside ? rows.filter(r => !inside.has(r.sessionId) && !inTrouble(r.status) && !holdsNeed(r)) : []
+  const gone = new Set(outsideRows.map(r => r.sessionId))
+  // Where a layout draws no tree, the board has no row to hold what a session says: only a session in trouble is drawn, and nothing is rolled up.
+  const folded = tree && !nested ? foldRows(rows.filter(r => !gone.has(r.sessionId)), first, root && inside ? { root: root.sessionId, inside } : undefined) : new Map<string, SessionRow[]>()
   const foldedIds = new Set([...folded.values()].flat().map(k => k.sessionId))
-  const drawn = rows.filter(r => !foldedIds.has(r.sessionId))
-  // A session wants the operator as much as the most urgent one under it: the rank of a row is the lowest of its folded sessions' and its own.
-  const rank = (r: SessionRow) => Math.min(homeStatusRank(r.status), ...(folded.get(r.sessionId) ?? []).map(k => homeStatusRank(k.status)))
-  const own = drawn.filter(r => r.sessionId === first)
-  const rest = drawn.filter(r => r.sessionId !== first).sort((a, b) => rank(a) - rank(b) || b.lastActive - a.lastActive)
+  const drawn = rows.filter(r => !foldedIds.has(r.sessionId) && !gone.has(r.sessionId) && (tree || inTrouble(r.status)))
+  // A session wants the operator as much as the most urgent one under it: the rank of a row is the lowest of its folded sessions' and its own (nested: of its subtree).
+  const under = nested ? new Map(nest(drawn, upOf).children) : undefined
+  const rankOf = (r: SessionRow): number => Math.min(homeStatusRank(r.status), ...(folded.get(r.sessionId) ?? []).map(k => homeStatusRank(k.status)), ...(under?.get(r.sessionId) ?? []).map(rankOf))
+  const byWant = (a: SessionRow, b: SessionRow) => rankOf(a) - rankOf(b) || b.lastActive - a.lastActive
   // Every row's needs reach the On you, those of a folded session included (the row it was in is gone).
-  const gather = rows.map(r => ({ ...r, ...(folded.has(r.sessionId) ? { kids: folded.get(r.sessionId)!.map(boardKid) } : {}), ...(foldedIds.has(r.sessionId) && r.status === 'needs_you' && !needsOf(r).length ? { silentSince: r.lastActive } : {}) }))
+  const names = nested ? new Map(rows.map(r => [r.name.toLowerCase(), r.url] as const)) : undefined
+  const gather = rows.map(r => ({ ...r, ...(names ? { names } : {}), ...(folded.has(r.sessionId) ? { kids: folded.get(r.sessionId)!.map(boardKid) } : {}), ...(foldedIds.has(r.sessionId) && r.status === 'needs_you' && !holdsNeed(r) ? { silentSince: r.lastActive } : {}) }))
   const { onYou, shown, listed: youListed } = onYouOf(gather, opts.fits, at, opts.scope)
-  const me = heldOf(gather, 'me', opts.fits, at, opts.scope)
-  const others = heldOf(gather, 'others', opts.fits, at, opts.scope)
+  const me = has('on_me') ? heldOf(gather, 'me', opts.fits, at, opts.scope) : { held: null, listed: new Set<string>() }
+  const others = has('on_others') ? heldOf(gather, 'others', opts.fits, at, opts.scope) : { held: null, listed: new Set<string>() }
   const listed = new Set([...youListed, ...me.listed, ...others.listed])
-  const session = (r: SessionRow, isOwn = false) => boardSession(r, shown, listed, isOwn, folded.get(r.sessionId), rows.filter(o => o !== r && !foldedIds.has(o.sessionId)))
+  const session = (r: SessionRow, isOwn = false) => boardSession(r, shown, listed, isOwn, folded.get(r.sessionId), rows.filter(o => o !== r && !foldedIds.has(o.sessionId)), nested ? { plain: true as const } : {})
+  // A subtree is on the idle line only when every session in it, at any depth, is idle over a day: one that is not (working, or in trouble) keeps its row.
+  const activeBelow = (r: SessionRow): boolean => (under?.get(r.sessionId) ?? []).some(c => !idleRow(c) || activeBelow(c))
+  // The tree_root is never on the idle line: it is the board's own row.
+  const idleRow = (r: SessionRow) => isLongIdle(r) && r.sessionId !== root?.sessionId
+  const idle = (r: SessionRow) => idleRow(r) && !(nested && activeBelow(r))
+  let sessions: BoardSession[]
+  let longIdle: HomeBoard['longIdle'] = []
+  if (nested) {
+    // Every session once: a root (no live parent in the board) with its children under it, those that want the operator first. A subtree idle over a day is one line of names.
+    const { roots, children } = nest(drawn, upOf)
+    const build = (r: SessionRow, isOwn = false): BoardSession => {
+      const kids = (children.get(r.sessionId) ?? []).sort(byWant).map(k => build(k))
+      return { ...session(r, isOwn), ...(kids.length ? { children: kids } : {}) }
+    }
+    const ordered = [...roots.filter(r => r.sessionId === first), ...roots.filter(r => r.sessionId !== first).sort(byWant)]
+    const live = ordered.filter(r => !idle(r) || r.sessionId === first)
+    sessions = live.map(r => build(r, r.sessionId === first))
+    if (has('idle')) longIdle = namesOf(ordered.filter(r => !live.includes(r)).map(r => build(r)))
+  } else {
+    const own = drawn.filter(r => r.sessionId === first)
+    const rest = drawn.filter(r => r.sessionId !== first).sort(byWant)
+    sessions = [...own.map(r => session(r, true)), ...rest.filter(r => !idleRow(r)).map(r => session(r))]
+    if (has('idle')) longIdle = rest.filter(idleRow).map(r => ({ name: r.name, url: r.url }))
+  }
+  // Every session is a row, rolled into one, on the idle line, outside the tree_root (counted), or counted here.
+  // The two sets are disjoint: only rows that stay on the board are folded.
+  const undrawn = rows.length - gone.size - foldedIds.size - rowCount(sessions) - longIdle.length
   return {
     title: opts.title ?? 'Active Sessions',
     scoped: !!opts.scope,
-    sessions: [...own.map(r => session(r, true)), ...rest.filter(r => !isLongIdle(r)).map(r => session(r))],
+    sessions,
     more,
-    longIdle: rest.filter(isLongIdle).map(r => ({ name: r.name, url: r.url })),
+    longIdle,
+    layout: tree ? layout.modules : [...layout.modules.filter(m => m === 'on_you' || m === 'on_me' || m === 'on_others'), 'tree', ...layout.modules.filter(m => m === 'idle' || m === 'recent')],
+    nested,
+    ...(undrawn || (!has('recent') && recent.length) ? { notListed: { sessions: undrawn, idle: tree, recent: has('recent') ? 0 : recent.length } } : {}),
+    troubleOnly: !tree,
+    ...(outsideRows.length && root ? { outside: { root: root.name, count: outsideRows.length } } : {}),
+    ...(rootName !== undefined && !root ? { rootMissing: rootName } : {}),
     onYou,
     onMe: me.held,
     onOthers: others.held,
-    recent: recent.map(r => ({ name: r.name, description: cutAtWord(r.desc, RECENT_DESCRIPTION_MAX), ...(r.duration ? { duration: r.duration } : {}), url: r.url })),
+    recent: has('recent') ? recent.map(r => ({ name: r.name, description: cutAtWord(r.desc, RECENT_DESCRIPTION_MAX), ...(r.duration ? { duration: r.duration } : {}), url: r.url })) : [],
     at,
   }
+}
+
+/** `root` and every row under it, by parent. */
+function descendants(rows: readonly SessionRow[], root: SessionRow): Set<string> {
+  const out = new Set([root.sessionId])
+  for (let grew = true; grew;) {
+    grew = false
+    for (const r of rows) if (upOf(r) && out.has(upOf(r)!) && !out.has(r.sessionId)) { out.add(r.sessionId); grew = true }
+  }
+  return out
 }
 
 /**
@@ -322,11 +406,11 @@ function homeBoards(probe: Probe = sessionStatus): (channelId: string, all: bool
   const build = async (scope: ReturnType<typeof homeScope>, channelId: string, rows: number): Promise<HomeBoard> => {
     if (!scope) {
       const { rows: shown, more } = await rowsOf(liveSessions(), rows, probe)
-      return buildBoard(shown, more, getRecentCompleted(), { fits: homeFits() })
+      return buildBoard(shown, more, getRecentCompleted(), { ...homeDrawn() })
     }
     const own = registry.getByThread(channelId)
     const { rows: shown, more } = await rowsOf(liveSessions(s => scope.has(s.sessionId), own), rows, probe)
-    return buildBoard(shown, more, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has, channelId), { title: `${scope.rootName}'s board`, scope: { own }, fits: homeFits() })
+    return buildBoard(shown, more, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has, channelId), { title: `${scope.rootName}'s board`, scope: { own }, ...homeDrawn() })
   }
   return (channelId, all, rows) => {
     const scope = all ? null : homeScope(channelId)
@@ -347,17 +431,32 @@ function homeTabUser(): string | null {
   return operatorIds()[0] ?? null
 }
 
-let publishedStatuses = ''
+/** The most sessions a Home tab that draws the board reads; the rest are counted. */
+const HOME_TAB_SESSIONS = 60
+
+let publishedKey = ''
+
+/** Everything the tab draws, as one string: what a publish compares to skip itself when nothing changed. Not the clock's: the board's own time, the ages ("5m ago"), the "progress last updated" text and the last-active times move on their own and are refreshed by the periodic publish. */
+const boardKey = (board: HomeBoard): string => Bun.hash(JSON.stringify(board, (k, v) => k === 'age' || k === 'stale' || k === 'activeAt' || k === 'at' ? undefined : v)).toString(36)
+
+/** The Home tab's board: the classic one, unless hydra.toml sets a layout for the surface this gateway draws, which draws the board the layout names. */
+async function tabBoard(): Promise<{ board: ClassicBoard | HomeBoard; key: string }> {
+  // The Home tab is the classic board unless hydra.toml sets a layout for the surface this gateway draws.
+  const d = gateway.homeDrawing
+  if (!d || !currentHydraConfig().home?.[d.surface]) return classicTab()
+  const board = await homeBoardFor('', true, HOME_TAB_SESSIONS)
+  return { board, key: boardKey(board) }
+}
 
 async function publish(onlyIfStatusChanged: boolean): Promise<void> {
   const userId = homeTabUser()
   if (!userId || !gateway.publishHomeTab) return
-  const { board, key } = await classicTab()
-  if (onlyIfStatusChanged && key === publishedStatuses) return
+  const { board, key } = await tabBoard()
+  if (onlyIfStatusChanged && key === publishedKey) return
 
   try {
     await gateway.publishHomeTab(userId, board)
-    publishedStatuses = key
+    publishedKey = key
   } catch (err) {
     process.stderr.write(`dashboard: home tab publish failed for ${userId}: ${err}\n`)
   }
@@ -406,4 +505,4 @@ export function startDashboardTimers(): void {
   setInterval(() => timed('dashboard-status', () => void doUpdate(true)), STATUS_CHECK_MS)
 }
 
-export const __test = process.env.NODE_ENV === 'test' ? { publish, coalesced, buttonTarget, buildBoard, rowsOf, liveSessions, homeBoards, withBuilderTurns } : undefined
+export const __test = process.env.NODE_ENV === 'test' ? { boardKey, publish, tabBoard, coalesced, buttonTarget, buildBoard, rowsOf, liveSessions, homeBoards, withBuilderTurns } : undefined

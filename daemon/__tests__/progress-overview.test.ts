@@ -1,7 +1,7 @@
 // A reply's `progress.overview` (a lead and items, each held by you, me or someone else): parsed, bounded, kept, cleared, derived.
 import { expect, test } from 'bun:test'
 import { parseProgress, recordProgress } from '../../app/progress.js'
-import { boardOverview, cutGroups, fitOverview, linesAreNeeds, linkLabel, OLD_NEED_MS, onYouOf as onYouAt, overviewGroups, waitMark, type ProgressOverview } from '../../shared/home-board.js'
+import { moreText, boardOverview, cutGroups, fitOverview, linesAreNeeds, linkLabel, OLD_NEED_MS, onYouOf as onYouAt, overviewGroups, waitMark, type ProgressOverview } from '../../shared/home-board.js'
 import { homeStatus, needsOperator, openLines, openNeed } from '../../infra/home-status.js'
 import type { SessionInfo, SessionProgress } from '../../sessions/registry.js'
 
@@ -306,14 +306,19 @@ test('waitMark: nothing under a day, whole days from a day, nothing for a time t
 })
 
 // Guards: a need waiting for days taking the top of the block of every session, past the ones that need the operator now.
-test('On you: a need older than a day is counted as older, not listed, on an all-sessions board only; its row still draws it', () => {
+test('On you: oldest first, so a wait past a day is listed before a fresh one; past the room the count says how many are past a day', () => {
   const NOW = 10 * OLD_NEED_MS
   const rows = [rowOf('old', { needsYou: ['stale'], at: NOW - OLD_NEED_MS - 1 }), rowOf('edge', { needsYou: ['a day'], at: NOW - OLD_NEED_MS }), rowOf('new', { needsYou: ['fresh'], at: NOW - 1000 })]
   const all = onYouAt(rows, () => true, NOW)
-  expect(all.onYou!.needs.map(n => n.text)).toEqual(['fresh'])   // a day exactly is old: the same test as the wait mark
-  expect(all.onYou).toMatchObject({ more: 0, older: 2 })
-  expect([...all.shown].sort()).toEqual(['new\nfresh'])
-  expect(onYouAt(rows, () => true, NOW, { own: 'new' }).onYou).toMatchObject({ older: 0, more: 0 })
+  expect(all.onYou!.needs.map(n => n.text)).toEqual(['stale', 'a day', 'fresh'])   // a day exactly is old: the same test as the wait mark
+  expect(all.onYou).toMatchObject({ more: 0, pastDay: 0 })
+  expect([...all.shown].sort()).toEqual(['edge\na day', 'new\nfresh', 'old\nstale'])
+  // Room for one: the oldest is listed; of the two counted, 'a day' is past a day.
+  const room = onYouAt(rows, needs => needs.length <= 1, NOW)
+  expect(room.onYou!.needs.map(n => n.text)).toEqual(['stale'])
+  expect(room.onYou).toMatchObject({ more: 2, pastDay: 1 })
+  expect(moreText(2, 1)).toBe('+2 more, 1 past a day')
+  expect(moreText(2, 0)).toBe('+2 more')
   expect(onYouAt(rows, () => true, NOW, {}).onYou!.needs).toHaveLength(3)
 })
 

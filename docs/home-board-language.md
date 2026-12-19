@@ -1,8 +1,8 @@
 # The Home board language
 
-**A session says what it carries as items; hydra groups them by who holds the next move; the Discord renderer draws them, on a session's own board and on the default `/action_items` alike.** Slack's Home tab does not use this board (last section).
+**A session says what it carries as items; hydra groups them by who holds the next move; a surface draws them in its layout: modules in an order a config may change, never what is hidden.** Slack's Home tab is the older classic board unless `[home.slack]` opts in (last section).
 
-Status: built (on the Discord board; Slack's tab does not use it). The stated form (`progress.overview`, #1166), `name`, `builder`, the CI mark on a PR link and the roll-up (#1174), and the default board's derived items (`itemsOf` in `shared/home-board.ts`, the one adapter every row is drawn from) exist. This page is the contract they meet.
+Status: built (on the Discord board; Slack's tab uses it only when `[home.slack]` is set). The stated form (`progress.overview`, #1166), `name`, `builder`, the CI mark on a PR link and the roll-up (#1174), and the default board's derived items (`itemsOf` in `shared/home-board.ts`, the one adapter every row is drawn from) exist. This page is the contract they meet.
 
 The board is read on a phone. Every rule below is chosen for one glance: who it waits on, what the next move is, how long it has waited.
 
@@ -144,7 +144,7 @@ A knob is added when a real board needs it and not before. `group_by`, if it eve
 
 **Order.** Derived. The renderer sorts each holder group oldest first by `since ?? seen`; items with equal times keep the order the session sent them in. The same sort orders the all-sessions top block: each session's run lists its items oldest first, and the runs are ordered by their oldest item (`runsOf`, as #1172 does).
 
-**Between boards.** Rows go what wants the operator first, then working, then idle, each by last activity. The all-sessions board has three blocks on top, one per holder, each gathered across every session: `🫵 On you` with every item held by `"you"` (and every `needs_you` line), `🤖 On me` with every item held by `"me"`, `🤼 On others` with every item held by someone else (and every session's own declared turn held by someone else), the holder's name in bold on each line. Each is listed once under its own session's name, oldest first, a move with a `move_url` linked there too. The titles count every item (`🤖 3 on me`). On you folds an item older than a day into `+N older` (each stays in its row) and lists ten lines; On me and On others list five each, so the rows keep their room, and count the rest in `+N more`; they mark a wait past a day (`⚠ 1d`). On me and On others have no block when nothing is held.
+**Between boards.** Rows go what wants the operator first, then working, then idle, each by last activity. The all-sessions board has three blocks on top, one per holder, each gathered across every session: `🫵 On you` with every item held by `"you"` (and every `needs_you` line), `🤖 On me` with every item held by `"me"`, `🤼 On others` with every item held by someone else (and every session's own declared turn held by someone else), the holder's name in bold on each line. Each is listed once under its own session's name, oldest first, a move with a `move_url` linked there too. The titles count every item (`🤖 3 on me`). One rule for all three: each group lists its items oldest first (so a wait past a day comes before a fresh one), ten lines for On you and five each for On me and On others, so the rows keep their room, and counts the rest as `+N more`, with how many of those are past a day when some are (`+5 more, 2 past a day`). An item is never folded into a row, which may not be drawn (idle over a day, folded to fit Slack's blocks, collapsed); a wait past a day is marked (`⚠ 1d`). On me and On others have no block when nothing is held.
 
 Identity: On you merges a key held in two sessions (the oldest kept). On me and On others take each session's item as its own: two sessions holding the same key are two items. They are one only when a parent's item follows a builder (`builder`) and that builder carries the same key held the same way; the parent's is kept. A session's own declared turn of "me" is not gathered, or every working session would be in On me.
 
@@ -166,6 +166,39 @@ Builders roll up onto the items they work. A builder is a session under the one 
 - **The fold line** lists children in trouble first, then the rest, most recently active first. A child that Needs you with no open line has its chip read `(Needs you) ❗`; it is in the headline only through the item that names it.
 - **The On you group** is left out of a stated overview that has no item held by you when a child is asking: the child's chip says so where it sits, and the headline reads `0 on you` until an item is held by you.
 - **Other PRs.** When items hold some of the session's watched PRs, the rest stay in one line labelled `Other PRs:`.
+
+## Layouts
+
+Three layers. **Data** makes **modules**, modules make **layouts**, and each surface picks one:
+
+1. *Data*: sessions, turns, needs and items (the sections above).
+2. *Modules*: a row, an item line, a holder group, the tree, an overview. Hydra writes them; a config cannot.
+3. *Layout*: an ordered list of modules from a closed list: `on_you`, `on_me`, `on_others`, `tree`, `idle`, `recent`.
+
+The two modules that are lists of sessions: `tree` is every live session, each drawn once, a session's row with its children under it (Slack) or with its builders rolled into the row (Discord); `idle` is the sessions idle over a day, on one line.
+
+| Surface | Reads as | Default layout |
+|---|---|---|
+| Discord `/action_items` | what is on me now | all six, in the order above, rows with builders rolled in |
+| Slack Home tab | the classic board, exactly as before | not a layout: `[home.slack]` opts in to the same six, children nested |
+
+```toml
+[home.slack]
+layout = ["on_you", "on_me", "on_others", "tree", "idle", "recent"]   # opt in; the three holder groups are required, the rest optional
+tree_root = "lead"                               # root the tree at one session (needs "tree")
+
+[home.discord]
+layout = ["on_you", "on_me", "on_others"]
+
+[specialists.ops]
+home_layout = ["on_you", "on_others", "on_me"]   # the order of the three holder groups its overview draws
+```
+
+**The three holder groups are required in every layout**, as On you always was: config sets their order and may drop `tree`, `idle` and `recent`, never On you, On me or On others. Every held item is then in a board-wide group, whatever happens to its row (idle over a day, folded to fit Slack's blocks, cut, or not drawn at all). What a layout leaves out is counted in one line (`+N idle`, `+N working or idle` with no `tree`, `+N recent`, then "(not in this layout)"), so a session or a finished thread is never gone uncounted; a session in trouble is always drawn, with or without a `tree` (under "⚠ In trouble" when there is none), and every need is listed in its group. A specialist's `home_layout` sets the order of the three holder groups its own overview draws (all three, once each; it cannot name the tree), for the session of the specialist it acts for. `tree_root` draws one session's subtree; any other session in trouble or holding a need is still drawn, and the rest are counted (`+N more outside <root>`). The root always has its own row, and a session is folded only into a row that stays on the board (the root's tree, and the sessions outside it that are in trouble or hold a need), so none is lost under a row that is not drawn. The name matches in any case; one that names no live session (ended, renamed, past the rows read) draws the whole tree and says so on the closing line (`tree_root <name> is not live: every session is drawn`). On a board that nests, a builder an item names is a link to its session by name, in On you and in a row alike, never a chip; a guest reviewer in its host's thread is drawn under the host, and a subtree is on the idle line only when every session in it is idle over a day.
+
+What a layout may **not** do is a load error with the reason (`config/load-home.ts`, one test each): draw raw text (`text`, `title`, `header`, `footer`), group by anything but holder (`group_by`, `sort`, `order_by`), drop On you, On me or On others, or hide a need, a session in trouble, a wait past a day or the count of what was cut. A key it names that the loader does not know is refused too.
+
+**Slack's block cap.** A Home tab holds 100 blocks. When the tree does not fit, the deepest Working or Idle rows are folded into a count (`+N working or idle sessions folded to fit Slack's block limit`), deepest first and, among those, idle first. A row in trouble, waiting on the operator, or holding an item for the operator is never folded. The page is bounded at every level: if only those remain, the dividers go, then Recent (counted: `+N recent not shown to fit Slack's block limit`), then the sessions under the widest row are named on one line (links only, those in trouble first; the rest counted), then the last roots are named the same way.
 
 ## What is never hidden
 
@@ -226,9 +259,10 @@ Drawn as a row of the all-sessions board (the need is listed in the top block, s
 ```
 Active Sessions
 🫵 2 on you
+**worker-a**
+- sign the form · ⚠ 3d
 **worker-b**
 - pick the split
-_+1 older_
 
 🔧 worker-b — parser port · 3m ago · Needs you
 - porting the parser · next: tests
@@ -261,7 +295,7 @@ Everything not listed draws as today. The code PR pins each line below with a go
 | Today | After | Why |
 |---|---|---|
 | A default row's `Now: X · Next: Y` | `- X · next: Y` | One item line, nothing to decode. |
-| A default row's `Needs you: text` line | no line on the row while the top block lists it; on the row when the block folded it (`+N older`) or cut it (`+N more`) | Same rule as a stated item: drawn once, and never nowhere. |
+| A default row's `Needs you: text` line | no line on the row while the top block lists it; on the row when the block cut it (`+N more`) | Same rule as a stated item: drawn once, and never nowhere. |
 | A stated row's `🫵 On you` title and `+N listed above` when the block lists every item | headline only | The headline counts them; the title and the aside say it twice. |
 | A stated row's Now and Next lines | the session's own item, `- X · next: Y`, first under the header | Same shape as the default; today the lines follow the overview. |
 | A plain row's Needs-you lines under its overview | an item in the row's `🫵 On you` group | One drawing for every session. |
@@ -295,6 +329,6 @@ Each new word is checked against the question it answers, the words already earn
 
 Grep before naming: `holder`, `overview` and `lead` exist in `shared/home-board.ts`; `item` is `OverviewItem`; `builder` and `name` are not item fields in the code today, and the session registry uses `name` for the session, so an item's `name` is always read as the item's own.
 
-## Slack's Home tab is a separate board
+## Slack's Home tab
 
-Slack's App Home tab is a frozen copy of how the tab looked before this language: sessions as rows with a status button, a progress block (in flight, next, needs you), watched PRs with their CI mark, and the finished sessions under Recent. It reads session data only (`app/home-classic.ts`) and draws it in `gateways/slack-home-classic.ts` from its own board type (`shared/home-board-classic.ts`), sharing no board code with `shared/home-board.ts`, so a change to the board above cannot change the tab. A session's `overview` items, holder and `next_url` do not reach it. Its golden file, `gateways/__tests__/fixtures/slack-home-classic.golden.json`, is the tab as it was drawn. The two now differ in their status words: the tab says "Your turn" and "Parked", the board says "Needs you" and "Idle".
+With no `[home.slack]`, the Slack Home tab is a frozen copy of how the tab looked before this language: sessions as rows with a status button, a progress block (in flight, next, needs you), watched PRs with their CI mark, and the finished sessions under Recent. It reads session data only (`app/home-classic.ts`) and draws it in `gateways/slack-home-classic.ts` from its own board type (`shared/home-board-classic.ts`), sharing no board code with `shared/home-board.ts`, so a change to the board above cannot change the tab. Its golden file, `gateways/__tests__/fixtures/slack-home-classic.golden.json`, is the tab as it was drawn. Setting `[home.slack]` replaces it with the board above, drawn in Block Kit by `gateways/slack-home.ts` in the layout set. The two differ in their status words: the classic tab says "Your turn" and "Parked", the board says "Needs you" and "Idle".

@@ -95,7 +95,7 @@ export const TOP: Record<keyof HydraConfig, Class> = {
   connectors: 'loud', gateways: 'loud', gateSettings: 'loud', guard: 'loud',
   // What confined specialists may use, and what the operator's CLI may destroy.
   mcpServers: 'loud', offLimits: 'loud', allowUnprovenMacos: 'loud', allowThreadDestroy: 'loud', agyLinkClaude: 'loud',
-  main: 'plain', slackLineEmoji: 'plain', vitals: 'plain', events: 'plain',
+  main: 'plain', slackLineEmoji: 'plain', vitals: 'plain', events: 'plain', home: 'plain',
 }
 export const SPECIALIST: Record<KeysOf<Specialist>, Class> = {
   restricted: 'own', canOnlyWriteTo: 'own', cannotRead: 'own', denyCommands: 'own', browserProfile: 'own', tools: 'own', mcpServerNames: 'own', sendsTo: 'own',
@@ -104,7 +104,7 @@ export const SPECIALIST: Record<KeysOf<Specialist>, Class> = {
   // conversations, `sessions` decides whether conversations share one session, `home_place` and `speaks_as` where it posts and as whom.
   workdir: 'loud', kickoff: 'loud', kickoffFile: 'loud', envFile: 'loud', pinnedTo: 'loud', renamedFrom: 'loud', sessions: 'loud', homePlace: 'loud', speaksAs: 'loud',
   // How many, how long, on what (the loader refuses an engine that cannot confine a confined specialist), and how it looks.
-  maxSessions: 'plain', idleMs: 'plain', model: 'plain', emoji: 'plain', engine: 'plain', handoffAtPct: 'plain', handoffProtocol: 'plain',
+  maxSessions: 'plain', idleMs: 'plain', model: 'plain', emoji: 'plain', homeLayout: 'plain', engine: 'plain', handoffAtPct: 'plain', handoffProtocol: 'plain',
 }
 export const SCHEDULE: Record<keyof Schedule, Class> = {
   id: 'own',

@@ -3,69 +3,13 @@
  */
 
 import { ciMark, classicStatusAction, classicStatusLabel, classicStatusTone, prMentions, PROGRESS_ICON, type ClassicBoard, type ClassicLink, type ClassicProgress, type ClassicSession, type ClassicStatus } from '../shared/home-board-classic.js'
-import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
-
-/** The Block Kit the Home tab is drawn in. */
-export type HomeTabPlainText = { type: 'plain_text'; text: string; emoji?: boolean }
-export type HomeTabMrkdwnText = { type: 'mrkdwn'; text: string }
-export type HomeTabButton = {
-  type: 'button'
-  action_id: string
-  text: HomeTabPlainText
-  style?: 'primary' | 'danger'
-  value?: string
-  url?: string
-  confirm?: {
-    title: HomeTabPlainText
-    text: HomeTabPlainText
-    confirm: HomeTabPlainText
-    deny: HomeTabPlainText
-  }
-}
-export type HomeTabBlock =
-  | { type: 'header'; text: HomeTabPlainText }
-  | { type: 'section'; text: HomeTabMrkdwnText; accessory?: HomeTabButton }
-  | { type: 'context'; elements: HomeTabMrkdwnText[] }
-  | { type: 'divider' }
-  | {
-      type: 'input'
-      dispatch_action: true
-      element: {
-        type: 'plain_text_input'
-        action_id: string
-        placeholder: HomeTabPlainText
-        max_length: number
-        dispatch_action_config: { trigger_actions_on: ['on_enter_pressed'] }
-      }
-      label: HomeTabPlainText
-    }
+import { esc, link, statusButton, type HomeTabBlock, type HomeTabButton } from './slack-blocks.js'
 
 /** A row's status as its button: pressing it confirms then acts (`actionable` and a status that acts), or else opens `url`. */
 export function classicStatusAccessory(status: ClassicStatus, sessionId: string, url: string, actionable = true): HomeTabButton {
-  const style = classicStatusTone(status)
-  const action = actionable ? classicStatusAction(status) : undefined
-  return {
-    type: 'button',
-    action_id: `${HOME_STATUS_ACTION_PREFIX}${sessionId}`,
-    text: { type: 'plain_text', text: classicStatusLabel(status), emoji: true },
-    ...(style ? { style } : {}),
-    ...(action
-      ? {
-          value: status,
-          confirm: {
-            title: { type: 'plain_text', text: action.title },
-            text: { type: 'plain_text', text: action.text },
-            confirm: { type: 'plain_text', text: action.confirm },
-            deny: { type: 'plain_text', text: 'Cancel' },
-          },
-        }
-      : url ? { url } : {}),
-  }
+  return statusButton({ status, label: classicStatusLabel(status), tone: classicStatusTone(status), action: actionable ? classicStatusAction(status) : undefined }, sessionId, url)
 }
 
-/** Plain text as mrkdwn: Slack's three entities escaped, and the marks that would open bold, strike or code dropped. */
-const esc = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/[*~`]/g, '')
-const link = (url: string, text: string): string => url ? `<${url}|${esc(text)}>` : esc(text)
 
 const PROGRESS_TEXT_MAX = 2900  // the joined progress text, under Slack's 3000 for one context element
 

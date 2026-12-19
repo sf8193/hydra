@@ -14,8 +14,9 @@ import {
   type Guild,
   type MessageMentionOptions,
 } from 'discord.js'
-import type { HomeRequest } from './gateway.js'
-import { ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
+import type { HomeDrawing, HomeRequest } from './gateway.js'
+import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
+import { moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
 import { homeStatusName } from '../infra/home-status.js'
 import { cutAtWord } from '../shared/text.js'
 
@@ -142,39 +143,44 @@ function longIdleRow(sessions: HomeBoard['longIdle']): string {
 
 const onYouLine = (n: BoardNeed): string => `- ${n.key ? `${n.url ? `[${esc(n.key)}](<${n.url}>)` : esc(n.key)}${n.name ? ` ${esc(n.name)}` : ''}${n.label ? ` \`${n.label.replaceAll('`', "'")}\`` : ''}${n.holder ? ` · **${esc(n.holder)}**` : ''} · ${moveText(n.text, n.moveUrl)}` : `${n.holder ? `**${esc(n.holder)}** · ` : ''}${moveText(n.text, n.moveUrl)}`}${n.wait ? ` · ${n.wait}` : ''}${n.chip ? ` · ${chipText(n.chip)}` : ''}`
 /** One line per need, a session's run under its name once. */
-const onYouText = (needs: BoardNeed[], more: number, older: number): string =>
-  [...runsOf(needs).flatMap(r => [...(r.session ? [`**${link(r.session.url, r.session.name)}**`] : []), ...r.needs.map(onYouLine)]), ...(more ? [`_+${more} more_`] : []), ...(older ? [`_+${older} older_`] : [])].join('\n')
+const onYouText = (needs: BoardNeed[], more: number, pastDay: number): string =>
+  [...runsOf(needs).flatMap(r => [...(r.session ? [`**${link(r.session.url, r.session.name)}**`] : []), ...r.needs.map(onYouLine)]), ...(more ? [`_${moreText(more, pastDay)}_`] : [])].join('\n')
 
-/** Whether one row has room for the On you with these `needs` listed, `more` counted past them and `older` folded. */
-export const onYouFits: OnYouFits = (needs, more, older) => onYouText(needs, more, older).length <= ROW_MAX
+/** Whether one row has room for the On you with these `needs` listed, `more` counted past them (`pastDay` of those past a day). */
+export const onYouFits: OnYouFits = (needs, more, pastDay) => onYouText(needs, more, pastDay).length <= ROW_MAX
+
+/** How Discord draws the board: rows with their builders rolled into them (no nesting), the default layout of `/action_items`. */
+export const HOME_DRAWING: HomeDrawing = { fits: onYouFits, surface: 'discord', layout: DEFAULT_LAYOUT, nests: false }
 
 /** The On you as one group (none when the board's own row draws it): its title says how many, and under it one line per thing waiting, oldest first, then the counts of the rest. */
 function onYouGroup(o: BoardOnYou | null): Group {
   if (!o) return { title: '', rows: [] }
-  const total = o.needs.length + o.more + o.older
-  return { title: `🫵 ${total ? `${total} on you` : 'nothing on you'}`, rows: total ? [onYouText(o.needs, o.more, o.older)] : [] }
+  const total = o.needs.length + o.more
+  return { title: `🫵 ${total ? `${total} on you` : 'nothing on you'}`, rows: total ? [onYouText(o.needs, o.more, o.pastDay)] : [] }
 }
 
 /** On me or On others as one group (none when nothing is held, or the board's own row draws it): its title says how many, and under it one line per item, oldest first, then the count of the rest. */
 function heldGroup(emoji: string, what: string, h: BoardHeld | null): Group {
   if (!h || !(h.items.length + h.more)) return { title: '', rows: [] }
-  return { title: `${emoji} ${h.items.length + h.more} ${what}`, rows: [onYouText(h.items, h.more, 0)] }
+  return { title: `${emoji} ${h.items.length + h.more} ${what}`, rows: [onYouText(h.items, h.more, h.pastDay)] }
 }
 
 /** The board as titled groups of rows (its sessions, those idle over a day, then the finished ones), and the line that closes it. */
 function groupsOf(board: HomeBoard): { groups: Group[]; footer: string } {
   const count = board.sessions.length + board.more + board.longIdle.length
-  // The heading is left out when there is nothing under it; once drawn, discordHomePages counts the rows that fit under it.
-  const heading = board.sessions.length || board.more ? board.title.slice(0, EMBED_LIMITS.title) : ''
-  const groups: Group[] = [onYouGroup(board.onYou), heldGroup('🤖', 'on me', board.onMe), heldGroup('🤼', 'on others', board.onOthers), { title: heading, rows: count ? board.sessions.map(rowText) : ['_No sessions running._'], sessions: true }]
-  if (board.longIdle.length) groups.push({ title: `${LONG_IDLE_TITLE} (${board.longIdle.length})`, rows: [longIdleRow(board.longIdle)], each: board.longIdle.length })
-  if (board.recent.length) {
-    groups.push({
-      title: `Recent (${board.recent.length})`,
-      rows: board.recent.map(r => `${link(r.url, r.name)} — ${oneLine(r.description)}${r.duration ? ` · _${r.duration}_` : ''}`),
-    })
+  // The heading is left out when there is nothing under it; once drawn, discordHomePages counts the rows that fit under it. Where the layout has no tree, the sessions are only those in trouble.
+  const heading = board.sessions.length || board.more ? (board.troubleOnly ? '⚠ In trouble' : board.title).slice(0, EMBED_LIMITS.title) : ''
+  const outside = board.outside ? [`_+${board.outside.count} more outside ${esc(board.outside.root)}_`] : []
+  const sessions: Group = { title: heading, rows: board.troubleOnly ? board.sessions.map(rowText) : count ? [...board.sessions.map(rowText), ...outside] : [board.outside ? '_Nothing in this tree is running._' : '_No sessions running._', ...outside], sessions: true }
+  const of: Record<string, () => Group[]> = {
+    on_you: () => [onYouGroup(board.onYou)],
+    on_me: () => [heldGroup('🤖', 'on me', board.onMe)],
+    on_others: () => [heldGroup('🤼', 'on others', board.onOthers)],
+    tree: () => [sessions],
+    idle: () => board.longIdle.length ? [{ title: `${LONG_IDLE_TITLE} (${board.longIdle.length})`, rows: [longIdleRow(board.longIdle)], each: board.longIdle.length }] : [],
+    recent: () => board.recent.length ? [{ title: `Recent (${board.recent.length})`, rows: board.recent.map(r => `${link(r.url, r.name)} — ${oneLine(r.description)}${r.duration ? ` · _${r.duration}_` : ''}`) }] : [],
   }
-  return { groups, footer: `Updated <t:${Math.floor(board.at / 1000)}:t>` }
+  return { groups: board.layout.flatMap(m => of[m]!()), footer: `${footnoteText(board, esc) ? `_${footnoteText(board, esc)}_\n` : ''}Updated <t:${Math.floor(board.at / 1000)}:t>` }
 }
 
 const ROW_GAP = '\n\n'
