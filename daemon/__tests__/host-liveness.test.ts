@@ -25,11 +25,11 @@ function seedHung(): SessionInfo {
   return info
 }
 
-test('hydra status prints a hung tmux as "not responding", not dead', async () => {
+test('hydra status prints a hung tmux as unreachable, not dead', async () => {
   const info = seedHung()
   try {
     const res = await handleCLIRequest({ type: 'cli', command: 'status', id: 'hl-status', params: { name: info.tmuxName } } as any)
-    expect((res.data as any).tmux).toBe('not responding')
+    expect((res.data as any).tmux).toBe('unreachable')
   } finally { registry.delete(info.sessionId) }
 })
 

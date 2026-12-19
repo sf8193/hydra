@@ -2,7 +2,7 @@
 // seam, so no tmux is touched.
 import { describe, test, expect, afterEach, spyOn } from 'bun:test'
 import { execFileSync } from 'child_process'
-import { hasFreeze, tmuxCreateSession, tmuxHasSession, tmuxSessionState, tmuxServerState, tmuxProbeHang, tmuxSync, tmuxWindowActivity, _setTmuxForTesting, TMUX_TIMEOUT_MS, TMUX_HOLD_MS } from '../../infra/tmux.js'
+import { hasFreeze, tmuxCreateSession, tmuxSessionState, tmuxServerState, tmuxProbeHang, tmuxSync, tmuxWindowActivity, _setTmuxForTesting, TMUX_TIMEOUT_MS, TMUX_HOLD_MS } from '../../infra/tmux.js'
 
 describe('tmuxSync and the hold', () => {
   afterEach(() => _setTmuxForTesting())
@@ -24,7 +24,6 @@ describe('tmuxSync and the hold', () => {
     _setTmuxForTesting({ exec: ((_f: string, _a: string[], opts: object) => execFileSync('sleep', ['30'], opts)) as any, timeoutMs: 250 })
     const started = performance.now()
     expect(tmuxSessionState('hung')).toBe('not responding')
-    expect(tmuxHasSession('hung')).toBe(true)
     expect(performance.now() - started).toBeLessThan(450)
   })
 
@@ -66,7 +65,7 @@ describe('tmuxSync and the hold', () => {
 
   test('a session tmux says is missing is dead', () => {
     const f = fake(missing)
-    try { expect(tmuxSessionState('gone')).toBe('dead'); expect(tmuxHasSession('gone')).toBe(false) } finally { f.done() }
+    try { expect(tmuxSessionState('gone')).toBe('dead'); } finally { f.done() }
   })
 
   test('after a timeout, reads are not asked for TMUX_HOLD_MS; an act still is; the hold is logged once, and its end', () => {

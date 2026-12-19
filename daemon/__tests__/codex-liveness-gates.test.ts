@@ -3,7 +3,7 @@
 // window that outlives a dead app-server must not count. Each gate gets two cases:
 //   (a) Codex dead:  engine disconnected, anchor tmux alive → NOT live
 //   (b) Codex live:  engine connected, tmux gone            → live
-// Put `tmuxHasSession(x.tmuxName)` back at any gate and one of these fails.
+// Put a raw tmux liveness read back at any gate and one of these fails.
 
 import { describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test'
 import { writeFileSync, mkdtempSync, rmSync } from 'fs'

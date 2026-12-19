@@ -49,11 +49,12 @@ export const RULES: Rule[] = [
     why: 'deleting work goes through workAtRisk in worktree-manager',
   },
   {
-    name: 'raw tmux liveness (tmuxHasSession, tmuxSessionState, tmuxLiveness)',
-    pattern: /\btmux(?:HasSession|SessionState|Liveness)\b/g,
-    skipLine: l => /^import\b/.test(l) || /\bfunction tmux(?:HasSession|SessionState|Liveness)\b/.test(l),
-    // New code asks occupancy() (session-reachability.ts, rules in occupancy.ts), or hosts.of(info).view().liveness().
-    // sessions/registry.ts restores records at load, before a host can be asked; PR #1189 rewrites that load.
+    name: 'raw tmux liveness (tmuxSessionState, tmuxLiveness)',
+    pattern: /\btmux(?:SessionState|Liveness)\b/g,
+    skipLine: l => /^import\b/.test(l) || /\bfunction tmux(?:SessionState|Liveness)\b/.test(l),
+    // New code asks occupancy() (session-reachability.ts, rules in occupancy.ts), or hosts.of(info).view().liveness(): the host
+    // call is the sanctioned reader, so the pattern does not match it.
+    // sessions/registry.ts restores records at load, before a host can be asked.
     allowed: ['infra/tmux.ts', 'infra/host/local-host.ts', 'sessions/registry.ts'],
     tests: false, ts: true,
     why: 'liveness is occupancy() (sessions/occupancy.ts; the adapter decides) or hosts.of(info).view().liveness()',
