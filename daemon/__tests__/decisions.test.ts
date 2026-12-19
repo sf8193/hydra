@@ -5,6 +5,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { answerDecision, askDecision, decideDecisionClick, decisionClick, decisionMessage, expireDue, startDecisionExpiry, voidDecision } from '../../app/decisions.js'
 import * as targets from '../../app/targets.js'
+import * as dashboard from '../../app/dashboard.js'
 import { DECISIONS_LOG, closedLine, guessHeld, openDecisions, readLog, unreviewedMisses, type Closed } from '../../infra/decision-log.js'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { safeSend } from '../../infra/util.js'
@@ -436,4 +437,20 @@ test('a tap on another feature\'s button is not answered, refused or recorded by
   try { await decisionClick(click, dir, NOW) } finally { write.mockRestore() }
   expect(said).toEqual([])
   expect(err).toEqual([])
+})
+
+// A board skips a refresh while a session's status key is unchanged, and a session already waiting on the operator keeps the same key:
+// without its own refresh, a second card would show only at the periodic one.
+test('a card opening or closing refreshes the published boards', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  const refresh = spyOn(dashboard, 'refreshDashboard').mockImplementation(() => {})
+  registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  registry.setThread('t1', 's1')
+  ;(gateway as any).isThreadId = () => true
+  ;(gateway as any).send = async (c: string) => ({ id: 'm1', channelId: c })
+  await askDecision('s1', { question: 'Q?', options: ['x', 'y'], pick: 'a' }, dir)
+  expect(refresh).toHaveBeenCalledTimes(1)
+  const id = (readLog(dir).at(-1) as { id: string }).id
+  voidDecision('s1', { id, reason: 'no longer needed' }, dir)
+  expect(refresh).toHaveBeenCalledTimes(2)
 })

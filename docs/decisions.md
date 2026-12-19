@@ -83,3 +83,9 @@ A decision of a kind this build does not know is in no measure.
 One tap per close; a why said before a later answer changed the choice no longer counts. A held guess is never asked why, and a typed answer gets no row: its words are in the thread. The row offered is recorded on the close line (`offered`), so a miss from before the row counts for nothing.
 
 ![A closed card that missed its pick, with the why row: Not this time, Never this kind, Other reason…](images/decision-why-row.png)
+
+## Home
+
+A decision card waiting on the operator is a need of its session on the Home board (Discord's `/action_items`): in 🫵 On you, or else in its row (never in On me or On others, which list items held by someone), and the session reads *Needs you*; `hydra list` and `list_sessions` say the same. Hydra reads it from the log: a card still open. The Slack Home tab shows them when `[home.slack]` is set (the tab is then built from this board, past its row cap too). The classic tab, the default, reads its statuses elsewhere and shows none. A guest in a thread shows only the cards it asked itself. [home-board-language.md](home-board-language.md).
+
+![The Home board with two open cards on one session: 2 on you, and the session reads Needs you](images/decision-home.png)

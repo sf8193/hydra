@@ -1,6 +1,6 @@
 import { registry, threadRegistry } from '../sessions/registry.js'
 import { lendersOf, overviewOf, turnOf } from './turn.js'
-import { listedStatus } from './dashboard.js'
+import { listedStatuses } from './dashboard.js'
 import { isToolAllowed, pushChangedToolSurfaces, refusalText } from '../sessions/tool-surface.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { doSpawnSession, killSession, refusedLaunches } from './session-lifecycle.js'
@@ -175,7 +175,7 @@ async function handleList(req: CLIRequestFor<'list'>): Promise<CLIResponse> {
     try { ended = endedSessions(endedWithinDays(withinDays)) } catch (err) { return respond(req, false, err instanceof Error ? err.message : String(err)) }
   }
   const sorted = [...registry.values()].sort((a, b) => b.lastActive - a.lastActive)
-  const statuses = await Promise.all(sorted.map(listedStatus))
+  const statuses = await listedStatuses(sorted)
   const lenders = lendersOf(sorted, statuses)
   const list = sorted.map((s, i) => ({
     name: s.tmuxName,

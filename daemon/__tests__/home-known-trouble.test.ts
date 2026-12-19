@@ -1,5 +1,12 @@
 // Trouble hydra knows without a probe ranks first, and the row cap never hides what waits on the operator: it limits the rows, not which needs exist or how many are counted.
-import { afterAll, expect, spyOn, test } from 'bun:test'
+import { afterAll, beforeEach, expect, spyOn, test } from 'bun:test'
+import { rmSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { STATE_DIR } from '../../infra/config.js'
+import { DECISIONS_LOG, openCards } from '../../infra/decision-log.js'
+import { cardsByThread } from '../../infra/home-status.js'
+import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
+import { operatorConfig } from './decision-fixtures.js'
 import { registry } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { DEFAULT_LAYOUT } from '../../shared/home-layout.js'
@@ -18,7 +25,8 @@ for (const [i, id] of ids.entries()) {
     listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => true, usage: () => null }),
   } as never)
 }
-afterAll(() => { for (const id of ids) { registry.delete(id); transport.delete(id) } })
+beforeEach(() => { operatorConfig() })   // decisions on: the card below is the feature's
+afterAll(() => { for (const id of ids) { registry.delete(id); transport.delete(id) } _setHydraConfigForTesting(undefined) })
 
 const probe = async (s: { sessionId: string }) => ({ status: (transport.has(s.sessionId) ? 'idle' : 'disconnected') as 'idle' | 'disconnected', actionable: false, oauthUrl: null })
 
@@ -61,4 +69,43 @@ test('the cap filled with sessions in trouble does not hide a session stuck at a
     expect(board.sessions.find(s => s.sessionId === 'kt-59')!.status.state).toBe('login_required')
     expect((board.onYou?.needs.length ?? 0) + (board.onYou?.more ?? 0)).toBe(1)
   } finally { stuck.mockRestore() }
+})
+
+// Guards: the past-cap read taking only Progress and a confirmed dialog: a session whose one need is a decision card, past a cap filled with sessions that have no bridge, cut from the board and from On you.
+test('the cap filled with sessions in trouble does not hide a session whose only need is a decision card: it is read, its card in On you and counted', async () => {
+  for (const id of ids) transport.delete(id)
+  for (const id of ids.slice(0, 50)) registry.get(id)!.lastActive = Date.now()
+  for (const id of ids) registry.get(id)!.progress = undefined
+  const carded = registry.get('kt-56')!
+  wire('kt-56')
+  registry.setThread(carded.threadId, carded.sessionId)
+  const asked = { event: 'asked', kind: 'ask', id: 'c1', session: carded.tmuxName, thread: carded.threadId, messageId: 'm-c1', question: 'Q c1?', options: ['x', 'y'], pick: 'a', at: new Date().toISOString() }
+  writeFileSync(join(STATE_DIR, DECISIONS_LOG), '\n' + JSON.stringify(asked))
+  try {
+    const board = await dashboardTest!.homeBoards(probe)('C-general', true, 40, DEFAULT_LAYOUT)
+    expect(board.sessions.some(s => s.sessionId === 'kt-56')).toBe(true)
+    expect((board.onYou?.needs ?? []).map(n => n.text)).toEqual(['Q c1?'])
+    expect(board.onYou?.more ?? 0).toBe(0)
+  } finally {
+    rmSync(join(STATE_DIR, DECISIONS_LOG), { force: true })
+    registry.deleteThread(carded.threadId)
+  }
+})
+
+// Guards: the row order ignoring cards (its read past the cap still finds the session, so only this order shows it): the session whose only need is a card is read before an idle one active more recently.
+test('a session whose only need is a decision card is ordered before sessions with no need, however recently they were active', () => {
+  for (const id of ids) wire(id)
+  for (const id of ids) registry.get(id)!.progress = undefined
+  const carded = registry.get('kt-58')!, now = Date.now()
+  registry.setThread(carded.threadId, carded.sessionId)
+  const asked = { event: 'asked', kind: 'ask', id: 'c2', session: carded.tmuxName, thread: carded.threadId, messageId: 'm-c2', question: 'Q c2?', options: ['x', 'y'], pick: 'a', at: new Date(now).toISOString() }
+  writeFileSync(join(STATE_DIR, DECISIONS_LOG), '\n' + JSON.stringify(asked))
+  try {
+    const order = dashboardTest!.liveSessions(cardsByThread(openCards(STATE_DIR, now))).map(s => s.sessionId)
+    expect(order[0]).toBe('kt-58')   // kt-0 is the most recently active, kt-58 the second least
+    expect(order.slice(1, 4)).toEqual(['kt-0', 'kt-1', 'kt-2'])
+  } finally {
+    rmSync(join(STATE_DIR, DECISIONS_LOG), { force: true })
+    registry.deleteThread(carded.threadId)
+  }
 })
