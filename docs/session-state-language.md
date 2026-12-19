@@ -199,7 +199,7 @@ flowchart TD
 
 **Forces.** A status is a fact hydra can see about the screen (running, idle, ended, a login, a limit, a plan, a dialog); a turn is whose move it is. The two are different questions that one word was made to answer.
 
-**Therefore.** A small closed set of statuses, the same words everywhere. A status says only what hydra observes about the session. **Waiting on you is a turn (9), not a status**: a session paused for the operator is *on you*. `login_required`, `usage_limit`, `plan_mode` and `unknown_dialog` stay statuses: each is a fact about the screen, and 9 derives the turn from it (the turn is `you`, the fix its move). A status word is drawn only when the session is in trouble (11).
+**Therefore.** A small closed set of statuses, the same words everywhere. A status says only what hydra observes about the session. **Waiting on you is a turn (9), not a status**: a session paused for the operator is *on you*. The operator statuses (`OPERATOR_STATUSES`, `infra/home-status.ts:98`: `login_required`, `usage_limit`, `plan_mode`, `resume_prompt`, `unknown_dialog`) stay statuses: each is a fact about the screen, and 9 derives the turn from it (the turn is `you`, the fix its move). A status word is drawn only when the session is in trouble (11).
 
 **Links.** ↓ 3, 11. ↑ 9, 15.
 
@@ -213,7 +213,7 @@ flowchart TD
 
 **Forces.** Not every state is worth a word. Showing every status buries the one that matters.
 
-**Therefore.** Only something hydra holds is trouble: the session has ended or disconnected, or its status is `login_required`, `usage_limit`, `plan_mode` or `unknown_dialog`. Trouble is always shown, never cut by a limit or a layout, and is counted on its own.
+**Therefore.** Only something hydra holds is trouble: the session has ended or disconnected, or its status is one of the operator statuses (`OPERATOR_STATUSES`: `login_required`, `usage_limit`, `plan_mode`, `resume_prompt`, `unknown_dialog`). Trouble is always shown, never cut by a limit or a layout, and is counted on its own.
 
 **Links.** ↓ 3. ↑ 10, 20, 24.
 
