@@ -47,7 +47,7 @@ export const oneCleanLine = (text: string): string => withoutMarks(clean(text)).
 /** A decision card is hydra's: a session may not rewrite or delete it with `edit_message` or `delete_message` (an edit would put words of its
  *  own on a card the operator reads as hydra's, with the buttons still live). It voids the decision instead. Throws for a message id the log holds as a card. */
 export function decisionCardRefusal(messageId: string, stateDir = STATE_DIR): void {
-  if (!decisionsEnabled()) return   // no card exists to protect: none was drawn
+  if (!decisionsEnabled()) return   // off, a card's buttons record nothing
   if (readLog(stateDir).some(e => (e.event === 'asked' || e.event === 'acted') && e.messageId === messageId)) throw new Error('a decision card is hydra\'s: it cannot be edited or deleted by a session; void it with void_decision')
 }
 
@@ -104,7 +104,7 @@ function ruleStanding(kind: Kind, rule: string | undefined, stateDir: string): {
   // line as hydra's own, so the words on it must be words the operator approved.
   const backs = 'its rules back nothing'
   const approval = rulesApproval(stateDir, home.file, home.text)   // the text ruleHome read: one read, so a file that vanished is ruleHome's refusal
-  if (approval === 'unrecorded') return { refusal: `the rules file ${home.file} has no approval on record, so ${backs}; the operator approves it by hydra init, or by approving an edit of it (hydra config propose --file)` }
+  if (approval === 'unrecorded') return { refusal: `the rules file ${home.file} has no approval on record, so ${backs}; the operator approves it by approving a config proposal for it (hydra config propose --file)` }
   if (approval === 'changed') return { changedFile: { file: home.file, text: home.text }, refusal: `the rules file ${home.file} changed since the operator approved it, outside a config proposal, so ${backs}; edit it only with hydra config propose --file` }
   if (KINDS.indexOf(kind) > KINDS.indexOf(home.ceiling)) return { ruleLine: home.line, ruleFile: home.file, refusal: `the rule is in ${home.file}, which hydra.toml marks ${home.ceiling === 'ask' ? 'ask_only: its rules back only an ask' : 'confirm: its rules back an ask or a confirm-first, not an act-and-report'}` }
   return { ruleLine: home.line, ruleFile: home.file }

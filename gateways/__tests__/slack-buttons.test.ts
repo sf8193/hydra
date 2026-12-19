@@ -62,6 +62,13 @@ test('a card whose last piece is only a custom :name: after a closing fence post
   expect(blocks.map(b => b.type)).toEqual(['rich_text'])
 })
 
+// Guards: a code piece that begins mid-line is cut as a section's is, and came out as a preformatted block with no text.
+test('a card whose code piece is only a custom :name: posts no empty preformatted block', () => {
+  const blocks = slackButtonBlocks('q\n```:myemoji:```', undefined, true) as any[]
+  const texts = blocks.flatMap(b => b.type === 'rich_text' ? b.elements.flatMap((e: any) => e.elements.map((x: any) => x.text)) : [])
+  expect(texts.includes('')).toBe(false)
+})
+
 // Hydra's mark rules are for its decision cards: any other button message (a permission's details) is shown whole, so the operator approves what they see.
 test('a button message that is not a decision card keeps a leading :name: across a hard split, and a card loses it', () => {
   const text = 'a'.repeat(SLACK_SECTION_MAX) + ':8080: open'

@@ -94,7 +94,7 @@ export const TOP: Record<keyof HydraConfig, Class> = {
   // Who hydra hears and as whom: a repo is a source, a token variable is an identity, the guard and the gate decide delivery.
   connectors: 'loud', gateways: 'loud', gateSettings: 'loud', guard: 'loud',
   // What confined specialists may use, and what the operator's CLI may destroy.
-  mcpServers: 'loud', offLimits: 'loud', operatorRules: 'loud', operatorRuleCeilings: 'loud', allowUnprovenMacos: 'loud', allowThreadDestroy: 'loud', agyLinkClaude: 'loud',
+  mcpServers: 'loud', offLimits: 'loud', operatorRules: 'loud', operatorRuleRealPaths: 'own', operatorRuleCeilings: 'loud', allowUnprovenMacos: 'loud', allowThreadDestroy: 'loud', agyLinkClaude: 'loud',
   main: 'plain', slackLineEmoji: 'plain', vitals: 'plain', events: 'plain', home: 'plain',
   // Whether sessions may put choices to the operator, and what hydra writes and draws for them.
   decisions: 'loud',

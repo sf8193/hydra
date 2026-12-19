@@ -1,6 +1,6 @@
 // The text of each rules file the operator last approved. A rules file lives in the work folder, where sessions run and can write, so
-// a rule a confirm-first or an act cites backs it only while the file is as the operator last approved it: at `hydra init`, or when they
-// approved an edit of it as a config proposal (app/config-proposals.ts), which diffs against this text. No session reads this file.
+// a rule a confirm-first or an act cites backs it only while the file is as the operator last approved it: when they
+// approved a config proposal for it (app/config-proposals.ts), which diffs against this text. No session reads this file.
 import { existsSync, readFileSync, statSync } from 'fs'
 import { join } from 'path'
 import { atomicWriteFileSync } from './atomic-write.js'
@@ -18,7 +18,7 @@ function read(stateDir: string): Approved {
 }
 
 /** For each file, the change outside a proposal the operator was told of while the daemon runs: the text it held and the state of the approvals file then.
- *  Told once for that pair. Any approval, here or by `hydra init` in its own process, rewrites the approvals file, so the next edit is told again,
+ *  Told once for that pair. Any approval rewrites the approvals file, so the next edit is told again,
  *  even an edit to a text told before (approve A, a session writes B, approve A again, it writes B again). */
 const toldChanged = new Map<string, string>()
 /** The key a told note is kept under: the text and the state of the approvals file now. Computed once by the caller, before it sends, and stored

@@ -186,7 +186,7 @@ function rulesProposal(input: { by: string; thread?: string; why: string; text: 
   const files = currentHydraConfig().operatorRules ?? []
   if (!files.includes(input.file)) return { ok: false, error: `--file is one of hydra.toml's [operator_rules] files: ${files.join(', ') || 'none is listed'}` }
   // A miss stays unreviewed until the operator applies an edit citing it (a rejected edit marks nothing); one waiting edit cites it at a time. The session
-  // that asked a decision may not cite it: it would be explaining its own guess.
+  // that asked a decision may not cite it when it identifies itself: it would be explaining its own guess. A caller with no token is labelled as such and is not refused here: the proposal says so, and only Approve marks a miss.
   const waiting = new Set([...pending.values()].flatMap(p => p.file === undefined ? [] : p.cites))
   const open = unreviewedMisses(d.stateDir)
   const misses = new Map(open.map(m => [m.decision.id, m.decision.session]))
@@ -231,11 +231,15 @@ const backupName = (stateDir: string, name: string, now: number, id: string) => 
 function applyRules(p: Proposal & { file: string }, stateDir: string, now: number): { ok: true; backup: string } | { ok: false; error: string } {
   // hydra.toml may have dropped the file since it was proposed: the list is checked again at the write.
   if (!(currentHydraConfig().operatorRules ?? []).includes(p.file)) return { ok: false, error: `${p.file} is no longer in hydra.toml's [operator_rules] files. Nothing was written.` }
+  // The file is where it was when the config loaded. A link planted since (a rules file sits where a session can write) would send an approved edit
+  // to whatever it points at, so it is refused; a file kept as a link from the start (into a dotfiles repo, say) still resolves to the same place.
+  const real = realpathSync(p.file)
+  const loaded = currentHydraConfig().operatorRuleRealPaths?.[p.file]
+  if (loaded === undefined || real !== loaded) return { ok: false, error: `${p.file} now resolves to ${real}, not where hydra.toml was loaded with it (${loaded ?? 'unknown'}); it may have been replaced by a link. Nothing was written. Check the file, then reload hydra.toml.` }
   if (readFileSync(p.file, 'utf8') !== p.base) return { ok: false, error: `${p.file} changed after this was proposed, so the diff above no longer says what approving would do. Nothing was written; ask for a fresh proposal.` }
   const backup = backupName(stateDir, basename(p.file), now, p.id)
   copyFileSync(p.file, backup)
-  // Through the link: a rules file kept as a symlink (into a dotfiles repo, say) stays one, and its target takes the edit.
-  const real = realpathSync(p.file)
+  // Through the link, to the place it had at load: a rules file kept as a symlink stays one, and its target takes the edit.
   atomicWriteFileSync(real, p.text, statSync(real).mode & 0o777)
   // The operator approved this text: the rules in it back confirm-first and act (infra/rules-approval.ts). The file is written by now, so a
   // failure here is said as that: its rules back nothing until the same text is proposed and approved again.

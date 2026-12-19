@@ -80,7 +80,10 @@ export function slackButtonBlocks(text: string, buttons?: ButtonDef[], card = fa
   const blocks: Array<Record<string, unknown>> = []
   for (const part of parts(text)) {
     if (part.code) {
-      for (const piece of cut(part.text, SLACK_SECTION_MAX, part.lineStart)) blocks.push({ type: 'rich_text', elements: [{ type: 'rich_text_preformatted', elements: [{ type: 'text', text: piece.lineStart || !card ? piece.text : cutFirstLine(piece.text) }] }] })
+      for (const piece of cut(part.text, SLACK_SECTION_MAX, part.lineStart)) {
+        const text = piece.lineStart || !card ? piece.text : cutFirstLine(piece.text)
+        if (text) blocks.push({ type: 'rich_text', elements: [{ type: 'rich_text_preformatted', elements: [{ type: 'text', text }] }] })   // as for a section: a piece of only hydra's marks is nothing
+      }
     } else if (part.text.trim()) {
       for (const piece of cut(mrkdwnSafe(part.text.replace(/^\n+|\n+$/g, ''), card), SLACK_SECTION_MAX, part.lineStart)) {
         const text = piece.lineStart || !card ? piece.text : cutFirstLine(piece.text)
