@@ -131,8 +131,3 @@ export function readPlainFile(path: string, max: number): Buffer {
     return readFileSync(fd)
   } finally { closeSync(fd) }
 }
-
-/** Copies a file the daemon already holds (its own download) into a specialist's inbox, and returns the new path. */
-export function placeInInbox(workdir: string, src: string, name: string, limits: InboxLimits = INBOX_LIMITS): string {
-  return writeInboxFile(prepareConfinedInbox(workdir), name, readPlainFile(src, limits.maxFileBytes), limits)
-}

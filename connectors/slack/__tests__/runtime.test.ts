@@ -1370,6 +1370,28 @@ describe('placeFileFor (a download for a specialist that reads only its own fold
       expect(await placeFileFor(undefined, src, 'a.pdf')).toBeUndefined()
     } finally { rmSync(root, { recursive: true, force: true }) }
   })
+  test('a link as .inbox refuses the copy and writes nothing outside', async () => {
+    const fs = require('fs') as typeof import('fs')
+    const root = fs.realpathSync(fs.mkdtempSync(join(require('os').tmpdir(), 'place-file-')))
+    try {
+      const src = join(root, 'F1-a.pdf'); fs.writeFileSync(src, 'bytes')
+      const work = join(root, 'work'), out = join(root, 'out'); fs.mkdirSync(work); fs.mkdirSync(out)
+      fs.symlinkSync(out, join(work, '.inbox'))
+      await expect(placeFileFor({ canOnlyWriteTo: 'workdir', workdir: work }, src, 'a.pdf')).rejects.toThrow()
+      expect(fs.readdirSync(out)).toEqual([])
+    } finally { rmSync(root, { recursive: true, force: true }) }
+  })
+  test('a download with a second name (a hardlink) is refused, so a file outside the download folder is never copied in', async () => {
+    const fs = require('fs') as typeof import('fs')
+    const root = fs.realpathSync(fs.mkdtempSync(join(require('os').tmpdir(), 'place-file-')))
+    try {
+      const secret = join(root, 'secret'); fs.writeFileSync(secret, 'keep')
+      const src = join(root, 'F1-a.pdf'); fs.linkSync(secret, src)
+      const work = join(root, 'work'); fs.mkdirSync(work)
+      await expect(placeFileFor({ canOnlyWriteTo: 'workdir', workdir: work }, src, 'a.pdf')).rejects.toThrow()
+      expect(fs.existsSync(join(work, '.inbox')) ? fs.readdirSync(join(work, '.inbox')) : []).toEqual([])
+    } finally { rmSync(root, { recursive: true, force: true }) }
+  })
 })
 
 describe('reply with an idempotency_key, and hydra deliver to a Slack conversation: one message, through post-once.ts', () => {

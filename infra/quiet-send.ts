@@ -3,6 +3,7 @@ import { randomBytes } from 'crypto'
 import { join } from 'path'
 import { clean } from '../shared/untrusted-text.js'
 import type { SendType } from '../shared/tool-definitions.js'
+import type { PutAnswer } from '../shared/host-protocol.js'
 
 // Session-to-session sends reach the recipient's session in full. A question or a result shows one
 // subtext line in each thread instead of the whole text: 📨 in the recipient's, 📤 in the sender's.
@@ -98,7 +99,7 @@ export function shouldQuiet(o: { protocolParticipant: boolean; hasFiles: boolean
 
 export type QuietIO = {
   /** Saves a long text for the recipient (`put` `text_file` on its host) and says what it is shown; a refusal is `{ ok: false }`, and the full text is delivered. */
-  spill: (text: string, from: string, to: string) => Promise<{ ok: true; text: string; path?: string } | { ok: false; reason: string }>
+  spill: (text: string, from: string, to: string) => Promise<PutAnswer['text_file']>
   postLine: (line: string) => Promise<unknown>
   /** Posts to the sender's own thread; absent when there is none to post to. */
   postEcho?: (line: string) => Promise<unknown>

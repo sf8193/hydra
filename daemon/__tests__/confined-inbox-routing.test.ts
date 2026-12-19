@@ -38,16 +38,19 @@ const inboxOf = () => join(WORK, INBOX_DIR_NAME)
 const sharedFiles = () => (existsSync(INBOX_DIR) ? readdirSync(INBOX_DIR).filter(f => f.endsWith('-report.pdf')) : [])
 
 let calls: { dir: string }[]
+let asked: number
 let spies: { mockRestore(): void }[] = []
 const stderr = process.stderr.write
 beforeEach(() => {
   calls = []
+  asked = 0
   process.stderr.write = (() => true) as any
   ;(transport as any).sendOrQueue = () => {}
   rmSync(inboxOf(), { recursive: true, force: true }); rmSync(INBOX_DIR, { recursive: true, force: true })
   spies = [
     // What a real gateway does with the store it is given: it hands over the message's files, and the session's host saves them.
     spyOn(gateway, 'downloadAttachments').mockImplementation((async (_c: string, _m: string, store: InboxStore) => {
+      asked++
       const [path] = await store([{ name: 'report.pdf', data: Buffer.from('data') }])
       calls.push({ dir: dirname(path!) })
       return [{ path: path!, name: 'report.pdf', contentType: 'application/pdf', sizeKB: '0' }]
@@ -94,6 +97,7 @@ describe('a message with an attachment arrives for a write-confined session', ()
   test('a link where .inbox should be: nothing is saved anywhere, and the session is told why', async () => {
     symlinkSync(OUT, inboxOf())
     const { meta, content } = await buildNotificationPayload(inbound(), 'ib-confined-thread', 'ib-confined')
+    expect(asked).toBe(1) // the folder is checked at save, after the download
     expect(calls).toEqual([])
     expect(readdirSync(OUT)).toEqual(['victim'])
     expect(meta.downloaded_files).toBeUndefined()
@@ -104,6 +108,8 @@ describe('a message with an attachment arrives for a write-confined session', ()
   test('a plain file where .inbox should be is refused the same way', async () => {
     writeFileSync(inboxOf(), 'x')
     const { meta } = await buildNotificationPayload(inbound(), 'ib-confined-thread', 'ib-confined')
+    expect(asked).toBe(1) // the folder is checked at save, after the download
+    expect(calls).toEqual([])
     expect(meta.downloaded_files).toBeUndefined()
     expect(meta.attachments).toContain('not saved')
   })

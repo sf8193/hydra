@@ -115,7 +115,7 @@ export const RULES: Rule[] = [
   },
   {
     name: 'inbox/spill/confinement file helpers outside the host',
-    pattern: /\b(?:writeInboxFile|discardInboxFiles|placeInInbox|prepareConfinedInbox|spillIfLong|snapshotConfinedFiles)\b/g,
+    pattern: /\b(?:writeInboxFile|discardInboxFiles|prepareConfinedInbox|spillIfLong|snapshotConfinedFiles)\b/g,
     // Files are saved and read with hosts.of(...).put()/pull(), so a session's files are checked and kept on its own host, with the same refusals as here.
     // Each helper stays in its own file (infra/confined-inbox.ts, infra/quiet-send.ts, engines/write-confinement.ts) and the host calls it; tests may use them directly.
     allowed: ['infra/confined-inbox.ts', 'infra/quiet-send.ts', 'engines/write-confinement.ts', 'infra/host/local-host.ts'],
