@@ -33,7 +33,7 @@ function seedState(s: State): void {
   else registry.set(s.id, { ...common, engine: 'codex', adapter: fakeCodexAdapter({ isConnected: () => s.running, isSocketLive: async () => s.running }) } as any)
   if (s.nameHeld) registry.set(`${s.id}-succ`, { ...common, sessionId: `${s.id}-succ`, deadAt: undefined, engine: 'claude', adapter: engines.claude } as any)
   if (s.engine === 'claude' && !s.bridge && s.droppedMsAgo !== null) (transport as any).droppedAt?.set(s.id, Date.now() - s.droppedMsAgo)   // the parent keeps no drop time
-  if (s.engine === 'claude' && s.bridge) transport.bridges.set(s.id, { sessionId: s.id, buf: '', socket: { write: () => true, end() {}, destroyed: false } as any })
+  if (s.engine === 'claude' && s.bridge) transport.bridges.set(s.id, { sourceHost: 'local', sessionId: s.id, buf: '', socket: { write: () => true, end() {}, destroyed: false } as any })
 }
 function clear(s: State): void { (transport as any).droppedAt?.delete(s.id); registry.delete(s.id); registry.delete(`${s.id}-succ`); transport.bridges.delete(s.id); transport.messageQueues.delete(s.id) }
 

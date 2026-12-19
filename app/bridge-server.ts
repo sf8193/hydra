@@ -36,7 +36,7 @@ import { pidAlive, pruneBridgeLife, readBridgeLife } from '../infra/bridge-life-
 import type { ButtonDef } from '../gateways/gateway.js'
 import { engineProfile } from '../shared/engines/index.js'
 import { parseBridgeToDaemonMessage } from '../shared/bridge-protocol.js'
-import { bridgeRegistrationPolicy, remoteCliGate, remoteRegisterGate, verifyBridgeRegistration } from '../sessions/cli-caller.js'
+import { bridgeRegistrationPolicy, isRemoteConn, remoteCliGate, remoteRegisterGate, verifyBridgeRegistration } from '../sessions/cli-caller.js'
 import { dropsNotificationsNow, landsAsTurn } from './delivery-expectation.js'
 import { endOnDone } from './ephemeral-done.js'
 
@@ -139,7 +139,7 @@ function handleBridgeMessage(conn: BridgeConn, raw: string): void {
     case 'register': {
       const sessionId = msg.sessionId
       // A host's own listener admits only that host's bridges for that host's sessions, with their tokens; decided before the local policy below, which is lenient for older local bridges.
-      const remote = conn.sourceHost && conn.sourceHost !== 'local' ? remoteRegisterGate(msg, conn.sourceHost, registry.get(sessionId)) : undefined
+      const remote = isRemoteConn(conn) ? remoteRegisterGate(msg, conn.sourceHost, registry.get(sessionId)) : undefined
       if (remote && !remote.ok) {
         process.stderr.write(`daemon: bridge for ${sessionId} on ${conn.sourceHost} refused (${remote.reason})\n`)
         try { conn.socket.destroy() } catch {}
@@ -465,7 +465,7 @@ function handleBridgeMessage(conn: BridgeConn, raw: string): void {
 
     case 'cli': {
       // A host's own listener never speaks as the operator: only a session of that host, by its token.
-      const gate = conn.sourceHost && conn.sourceHost !== 'local' ? remoteCliGate({ caller: msg.caller }, conn.sourceHost) : undefined
+      const gate = isRemoteConn(conn) ? remoteCliGate({ caller: msg.caller, command: msg.command }, conn.sourceHost) : undefined
       if (gate && !gate.ok) {
         process.stderr.write(`daemon: cli from ${conn.sourceHost} refused (${gate.reason})\n`)
         conn.socket.write(JSON.stringify({ type: 'cli-response', id: typeof msg.id === 'string' ? msg.id : '', ok: false, error: `refused: ${gate.reason}` }) + '\n')
@@ -647,7 +647,7 @@ function serveConnection(socket: Socket, sourceHost: HostName): void {
 }
 
 /** The daemon's own socket: every connection on it is the local machine's. */
-export const socketServer = makeBridgeServer('local')
+export const socketServer = makeBridgeServer(hosts.localName)
 
 /**
  * The socket one host's bridges reach the daemon through (forwarded over that host's SSH link): `sockPath`, in a 0700 directory made here.

@@ -18,8 +18,8 @@ export type BridgeConn = {
   sessionId: string
   socket: Socket
   buf: string
-  /** The host whose listener accepted this connection: set once by that listener, never read from the wire. Every listener tags what it accepts; a connection built by hand in a spec carries none, and is the local machine's. */
-  readonly sourceHost?: HostName
+  /** The host whose listener accepted this connection: set once by that listener, never read from the wire. Every listener tags what it accepts (`serveConnection` is the only constructor). */
+  readonly sourceHost: HostName
   /** Link heartbeat (app/bridge-heartbeat.ts): pings sent, pings since the last pong, and whether this bridge ever answered one. */
   pingSeq?: number
   unanswered?: number

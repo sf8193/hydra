@@ -27,7 +27,7 @@ const make = (id: string): SessionInfo => {
   registry.set(id, info)
   registry.setThread(info.threadId, id)
   threadRegistry.set(info.threadId, { threadId: info.threadId, sessionHistory: [], totalMessages: 0, lastHeard: 1 } as any)
-  transport.set(id, { sessionId: id, buf: '', socket: { write: () => true, end() {}, destroyed: false } as any })
+  transport.set(id, { sourceHost: 'local', sessionId: id, buf: '', socket: { write: () => true, end() {}, destroyed: false } as any })
   return info
 }
 const inChat = (channelId: string, parentChannelId: string | null = null) => ({ channelId, effectiveThreadId: parentChannelId ? channelId : null, parentChannelId })

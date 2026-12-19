@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { formatNotification } from '../shared/constants.js'
 import { buildSessionInstructions, initialToolsForBridgeEnv, parseChatPlatform } from '../shared/session-instructions.js'
 import type { ChatPlatform } from '../shared/gateways/index.js'
-import { parseDaemonToBridgeMessage, type BridgeToDaemonMessage, type BridgeToolContent, type BridgeToolDef } from '../shared/bridge-protocol.js'
+import { parseDaemonToBridgeMessage, pongFor, type BridgeToDaemonMessage, type BridgeToolContent, type BridgeToolDef } from '../shared/bridge-protocol.js'
 import { SESSION_TOKEN_VAR } from '../shared/caller.js'
 
 // The part of omp's ExtensionAPI this file uses (omp is not a hydra dependency, so its types are not imported).
@@ -106,6 +106,7 @@ export default function (pi: ExtensionAPI) {
     }
     const m = parsed.msg
     switch (m.type) {
+      case 'ping': send(pongFor(m)); break
       case 'registered':
         if (m.platform) activePlatform = parseChatPlatform(m.platform)
         if (m.tools) updateLiveTools(m.tools)

@@ -150,9 +150,24 @@ export const BRIDGE_PING_INTERVAL_MS = 15_000
 export const BRIDGE_MAX_MISSED_PONGS = 3
 export const BRIDGE_SILENCE_LIMIT_MS = BRIDGE_PING_INTERVAL_MS * BRIDGE_MAX_MISSED_PONGS
 
+/** What a bridge knows of the daemon's heartbeat on its current connection. */
+export type DaemonLink = { pinged: boolean; lastFrameAt: number }
+
+export const daemonLinkOpened = (now: number): DaemonLink => ({ pinged: false, lastFrameAt: now })
+
+/** Anything arrived from the daemon. */
+export const daemonLinkHeard = (link: DaemonLink, now: number): DaemonLink => ({ ...link, lastFrameAt: now })
+
+/** The reply every bridge owes a ping: one owner of its shape. */
+export const pongFor = (ping: DaemonPingMessage): BridgePongMessage => ({ type: 'pong', seq: ping.seq })
+
+/** A ping arrived: from now on silence counts. */
+export const daemonLinkPinged = (link: DaemonLink, ping: DaemonPingMessage): { link: DaemonLink; reply: BridgePongMessage } =>
+  ({ link: { ...link, pinged: true }, reply: pongFor(ping) })
+
 /** Whether a bridge should drop its socket: the daemon has pinged it before, and nothing has arrived from the daemon for the silence limit. */
-export function daemonSilent(o: { pinged: boolean; lastFrameAt: number; now: number }): boolean {
-  return o.pinged && o.now - o.lastFrameAt >= BRIDGE_SILENCE_LIMIT_MS
+export function daemonSilent(link: DaemonLink, now: number): boolean {
+  return link.pinged && now - link.lastFrameAt >= BRIDGE_SILENCE_LIMIT_MS
 }
 
 /** What the daemon does at a heartbeat tick for one bridge: drop it (it has answered before and now has MAX_MISSED_PONGS pings unanswered) or ping it. */

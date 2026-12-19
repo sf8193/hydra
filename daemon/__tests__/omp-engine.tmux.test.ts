@@ -34,7 +34,7 @@ function stubDaemon(transport: BridgeTransport) {
         const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1)
         if (m.type === 'register') {
           registers.push(m.sessionId)
-          transport.set(m.sessionId, { sessionId: m.sessionId, socket: s, buf: '' })
+          transport.set(m.sessionId, { sourceHost: 'local', sessionId: m.sessionId, socket: s, buf: '' })
           // The real tool surface of a thread session: every schema must be accepted by omp and the API.
           const tools = computeToolsForSession('thread_owner', new Set(['protocol_context', 'protocol_spawn']))
           s.write(JSON.stringify({ type: 'registered', sessionId: m.sessionId, tools }) + '\n')

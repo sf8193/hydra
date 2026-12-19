@@ -44,7 +44,7 @@ const codex = (id: string, calls: string[], extra: Record<string, unknown> = {})
 })
 const bridge = (id: string) => {
   const written: string[] = []
-  transport.set(id, { sessionId: id, buf: '', socket: { write: (d: string) => { written.push(d); return true }, end() {}, destroyed: false } as any })
+  transport.set(id, { sourceHost: 'local', sessionId: id, buf: '', socket: { write: (d: string) => { written.push(d); return true }, end() {}, destroyed: false } as any })
   return written
 }
 const persisted = (id: string) => JSON.stringify(JSON.parse(readFileSync(join(STATE_DIR, 'message-queue.json'), 'utf8'))[id])

@@ -285,7 +285,7 @@ describe('the wait after [done] is the session\'s own: its idle clock stops at t
     await post(info, '[done]')
     expect(_idleTimersForTesting().has(info.sessionId)).toBe(false)
     // The bridge reconnects while the session is still in its turn, as after a bridge restart.
-    const conn = { sessionId: info.sessionId, socket: { destroyed: false, write: () => true, end: () => {} } } as any
+    const conn = { sourceHost: 'local', sessionId: info.sessionId, socket: { destroyed: false, write: () => true, end: () => {} } } as any
     bridgeServerTest!.handleBridgeMessage(conn, JSON.stringify({ type: 'register', sessionId: info.sessionId }))
     await sleep(50)
     expect(logged.some(l => l.includes(`bridge registered for session ${info.sessionId}`))).toBe(true)

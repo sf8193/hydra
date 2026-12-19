@@ -3,7 +3,7 @@
 // value ('mini2'); a real second host over SSH stays unproven until step 8.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { connect, type Server } from 'net'
-import { mkdtempSync, rmSync, statSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync, statSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { __test as bridgeServerTest, socketServer, startHostBridgeListener } from '../../app/bridge-server.js'
@@ -11,8 +11,8 @@ import { heartbeatTick } from '../../app/bridge-heartbeat.js'
 import { registry, type SessionInfo } from '../../sessions/registry.js'
 import { transport, type BridgeConn } from '../../sessions/bridge-transport.js'
 import { engines } from '../../sessions/engine-instances.js'
-import { issueSessionToken } from '../../sessions/cli-caller.js'
-import { BRIDGE_MAX_MISSED_PONGS, BRIDGE_SILENCE_LIMIT_MS, daemonSilent } from '../../shared/bridge-protocol.js'
+import { issueSessionToken, REMOTE_CLI_COMMANDS, remoteCliGate } from '../../sessions/cli-caller.js'
+import { BRIDGE_MAX_MISSED_PONGS, BRIDGE_SILENCE_LIMIT_MS, daemonLinkHeard, daemonLinkOpened, daemonLinkPinged, daemonSilent, pongFor } from '../../shared/bridge-protocol.js'
 import type { HostName } from '../../shared/host-protocol.js'
 import './arm-gate.js'
 
@@ -118,7 +118,24 @@ describe('remote cli gate', () => {
   test('a session token of another host is refused on this host\'s listener', async () => {
     const s = seed(undefined)
     transport.set(s.id, { sessionId: s.id, socket: { destroyed: false, write: () => true } } as any)
-    expect(await cli(remoteSock, 'list', {}, { token: s.token })).toMatchObject({ ok: false, error: expect.stringContaining('not mini2') })
+    expect(await cli(remoteSock, 'progress', { sessionId: s.id, progress: {} }, { token: s.token })).toMatchObject({ ok: false, error: expect.stringContaining('not mini2') })
+  })
+})
+
+describe('remote cli command allow-list', () => {
+  test('a remote session cannot kill another host\'s session with its own token: refused, and the victim is untouched', async () => {
+    const victim = seed(undefined)
+    const mine = seed(MINI)
+    transport.set(mine.id, { sessionId: mine.id, socket: { destroyed: false, write: () => true } } as any)
+    const res = await cli(remoteSock, 'kill', { name: victim.info.tmuxName }, { token: mine.token })
+    expect(res).toMatchObject({ ok: false, error: expect.stringContaining('not available from a remote host') })
+    expect(registry.get(victim.id)).toBeDefined()
+  })
+  test('every command on the allow-list passes the gate for a live session of this host, and nothing else about the request matters', () => {
+    const s = seed(MINI)
+    transport.set(s.id, { sessionId: s.id, socket: { destroyed: false, write: () => true } } as any)
+    for (const command of REMOTE_CLI_COMMANDS) expect(remoteCliGate({ caller: { token: s.token }, command }, MINI)).toEqual({ ok: true })
+    expect([...REMOTE_CLI_COMMANDS].sort()).toEqual(['config-propose', 'held', 'progress'])
   })
 })
 
@@ -175,10 +192,32 @@ describe('heartbeat', () => {
 })
 
 describe('bridge side', () => {
+  const T = 10 * BRIDGE_SILENCE_LIMIT_MS
   test('silence reconnects only after a ping has been seen: an older daemon that never pings is not left', () => {
-    const now = 10 * BRIDGE_SILENCE_LIMIT_MS
-    expect(daemonSilent({ pinged: false, lastFrameAt: 0, now })).toBe(false)
-    expect(daemonSilent({ pinged: true, lastFrameAt: now - BRIDGE_SILENCE_LIMIT_MS + 1, now })).toBe(false)
-    expect(daemonSilent({ pinged: true, lastFrameAt: now - BRIDGE_SILENCE_LIMIT_MS, now })).toBe(true)
+    expect(daemonSilent(daemonLinkOpened(0), T)).toBe(false)
+    expect(daemonSilent({ pinged: true, lastFrameAt: T - BRIDGE_SILENCE_LIMIT_MS + 1 }, T)).toBe(false)
+    expect(daemonSilent({ pinged: true, lastFrameAt: T - BRIDGE_SILENCE_LIMIT_MS }, T)).toBe(true)
+  })
+  test('a ping marks the daemon as pinging and owes a pong with its seq', () => {
+    const r = daemonLinkPinged(daemonLinkOpened(0), { type: 'ping', seq: 7 })
+    expect(r.link.pinged).toBe(true)
+    expect(r.reply).toEqual({ type: 'pong', seq: 7 })
+    expect(pongFor({ type: 'ping', seq: 9 })).toEqual({ type: 'pong', seq: 9 })
+  })
+  test('any frame from the daemon refreshes the silence clock', () => {
+    const pinged = daemonLinkPinged(daemonLinkOpened(0), { type: 'ping', seq: 1 }).link
+    expect(daemonSilent(pinged, T)).toBe(true)
+    expect(daemonSilent(daemonLinkHeard(pinged, T - 1), T)).toBe(false)
+  })
+})
+
+describe('host listener directory', () => {
+  test('a hosts/ directory that already exists with looser permissions is tightened to 0700', async () => {
+    const d = mkdtempSync(join(tmpdir(), 'bridge-host-dir-'))
+    mkdirSync(join(d, 'hosts'), { mode: 0o755 })
+    const srv = startHostBridgeListener(MINI, join(d, 'hosts', 'x.sock'))
+    await new Promise<void>(r => srv.once('listening', () => r()))
+    expect(statSync(join(d, 'hosts')).mode & 0o777).toBe(0o700)
+    srv.close(); rmSync(d, { recursive: true, force: true })
   })
 })
