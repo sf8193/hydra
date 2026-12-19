@@ -3,7 +3,8 @@ import { afterAll, beforeEach, expect, spyOn, test } from 'bun:test'
 import { rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { STATE_DIR } from '../../infra/config.js'
-import { DECISIONS_LOG } from '../../infra/decision-log.js'
+import { DECISIONS_LOG, openCards } from '../../infra/decision-log.js'
+import { cardsByThread } from '../../infra/home-status.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import { operatorConfig } from './decision-fixtures.js'
 import { registry } from '../../sessions/registry.js'
@@ -85,6 +86,24 @@ test('the cap filled with sessions in trouble does not hide a session whose only
     expect(board.sessions.some(s => s.sessionId === 'kt-56')).toBe(true)
     expect((board.onYou?.needs ?? []).map(n => n.text)).toEqual(['Q c1?'])
     expect(board.onYou?.more ?? 0).toBe(0)
+  } finally {
+    rmSync(join(STATE_DIR, DECISIONS_LOG), { force: true })
+    registry.deleteThread(carded.threadId)
+  }
+})
+
+// Guards: the row order ignoring cards (its read past the cap still finds the session, so only this order shows it): the session whose only need is a card is read before an idle one active more recently.
+test('a session whose only need is a decision card is ordered before sessions with no need, however recently they were active', () => {
+  for (const id of ids) wire(id)
+  for (const id of ids) registry.get(id)!.progress = undefined
+  const carded = registry.get('kt-58')!, now = Date.now()
+  registry.setThread(carded.threadId, carded.sessionId)
+  const asked = { event: 'asked', kind: 'ask', id: 'c2', session: carded.tmuxName, thread: carded.threadId, messageId: 'm-c2', question: 'Q c2?', options: ['x', 'y'], pick: 'a', at: new Date(now).toISOString() }
+  writeFileSync(join(STATE_DIR, DECISIONS_LOG), '\n' + JSON.stringify(asked))
+  try {
+    const order = dashboardTest!.liveSessions(cardsByThread(openCards(STATE_DIR, now))).map(s => s.sessionId)
+    expect(order[0]).toBe('kt-58')   // kt-0 is the most recently active, kt-58 the second least
+    expect(order.slice(1, 4)).toEqual(['kt-0', 'kt-1', 'kt-2'])
   } finally {
     rmSync(join(STATE_DIR, DECISIONS_LOG), { force: true })
     registry.deleteThread(carded.threadId)

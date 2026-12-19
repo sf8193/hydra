@@ -12,6 +12,8 @@ const { registry } = await import('../../sessions/registry.js')
 const { _setHydraConfigForTesting } = await import('../../infra/hydra-config.js')
 const { refreshDashboardNow, __test: dashboardTest } = await import('../../app/dashboard.js')
 const { fakeAdapter } = await import('./test-harness.js')
+const { transport } = await import('../../sessions/bridge-transport.js')
+const { DECISIONS_LOG } = await import('../../infra/decision-log.js')
 const { HOME_DRAWING } = await import('../../gateways/discord-home.js')
 const { DEFAULT_LAYOUT } = await import('../../shared/home-layout.js')
 
@@ -131,5 +133,32 @@ describe('rowsOf reads what the board nests and orders by: a guest\'s host, and 
       expect(rows.find(r => r.name === 'hts-ops')!.holders).toEqual(['on_others', 'on_you', 'on_me'])
       expect(rows.find(r => r.name === 'ops')!.holders).toBeUndefined()
     } finally { done('hts-ops', 'ops') }
+  })
+})
+
+describe('a decision card on the Slack tab', () => {
+  const ids = Array.from({ length: 70 }, (_, i) => `htc-${i}`)
+  const wire = (id: string) => transport.set(id, { sessionId: id, buf: '', socket: { write: () => true, end() {}, destroyed: false } } as never)
+  // Guards: the docs saying the Slack tab shows no cards: with [home.slack] set it is built from the board, so a card shows, past the tab's 60-row cap too.
+  test('with [home.slack] set, a card on a session past the tab\'s row cap (60 sessions with no bridge rank first) is in On you; off, it is nowhere', async () => {
+    for (const [i, id] of ids.entries()) {
+      registry.set(id, { sessionId: id, tmuxName: `htc${i}`, threadId: `${id}-thread`, topic: 't', createdAt: Date.now(), lastActive: Date.now() - i, listening: false, engine: 'claude', sessionType: 'thread_owner',
+        adapter: fakeAdapter({ isAlive: () => true, usage: () => null }) } as never)
+      if (id === 'htc-69') wire(id)
+    }
+    const carded = registry.get('htc-69')!
+    registry.setThread(carded.threadId, carded.sessionId)
+    writeFileSync(join(STATE_DIR, DECISIONS_LOG), '\n' + JSON.stringify({ event: 'asked', kind: 'ask', id: 'c1', session: carded.tmuxName, thread: carded.threadId, messageId: 'm-c1', question: 'Q c1?', options: ['x', 'y'], pick: 'a', at: new Date().toISOString() }))
+    const needs = async () => ((await tab()).onYou as { needs: Array<{ text: string }> } | undefined)?.needs.map(n => n.text) ?? []
+    try {
+      _setHydraConfigForTesting({ decisions: { enabled: true }, operator: 'op', connectors: {}, gateways: {}, slackApps: {}, places: {}, schedules: {}, rules: [], specialists: {}, people: { op: { id: 'op', addresses: ['slack:U1'], roles: [], name: 'op' } }, home: { slack: { modules: ['on_you', 'tree'] } } } as any)
+      expect(await needs()).toEqual(['Q c1?'])
+      config({ slack: { modules: ['on_you', 'tree'] } })
+      expect(await needs()).toEqual([])
+    } finally {
+      rmSync(join(STATE_DIR, DECISIONS_LOG), { force: true })
+      registry.deleteThread(carded.threadId)
+      for (const id of ids) { registry.delete(id); transport.delete(id) }
+    }
   })
 })
