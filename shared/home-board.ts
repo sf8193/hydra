@@ -10,10 +10,15 @@ import type { HolderGroup, HomeModule } from './home-layout.js'
  * What a session's status button says: connected or not, working, stuck on a dialog (one per blocking kind), waiting on the operator
  * (its Progress names a need they have not answered), or idle at its prompt with nothing asked.
  */
-export type HomeStatus =
-  | 'disconnected' | 'working' | 'blocked'
-  | 'login_required' | 'usage_limit' | 'plan_mode' | 'resume_prompt' | 'unknown_dialog'
-  | 'needs_you' | 'idle'
+export const HOME_STATUSES = [
+  'disconnected', 'working', 'blocked',
+  'login_required', 'usage_limit', 'plan_mode', 'resume_prompt', 'unknown_dialog',
+  'needs_you', 'idle',
+] as const
+export type HomeStatus = typeof HOME_STATUSES[number]
+
+/** A session is in trouble at any status but Working and Idle: Needs you, Blocked, a login, a usage limit, a dialog, gone. The one place that says so: what a layout can never hide, what a fold can never take and what Slack names first all read it. */
+export const inTrouble = (state: HomeStatus): boolean => state !== 'working' && state !== 'idle'
 
 /** How long a session sits idle, nothing asked, before the board stops giving it a row and names it in one line instead. */
 export const LONG_IDLE_MS = 24 * 60 * 60 * 1000
@@ -328,6 +333,8 @@ export type BoardSession = {
   progress?: BoardProgress
   /** Shown when there is no progress. */
   links: BoardLink[]
+  /** Whether it holds a need on the operator (needsOf): decided once on the row, read by what may fold and what sits outside a tree_root. */
+  holds: boolean
   /** Its last activity, epoch ms: what orders the rows a gateway folds into a count. */
   activeAt: number
   /** The sessions it spawned that are live, nested under it and each drawn once, when the board nests (a layout with a tree, on a gateway that nests). */

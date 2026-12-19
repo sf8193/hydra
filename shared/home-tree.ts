@@ -3,7 +3,7 @@
  * drawn once. Pure: it orders and nests rows; a gateway draws them, and folds the deepest into a count when its room is short.
  */
 
-import type { BoardSession, HomeStatus } from './home-board.js'
+import { inTrouble, type BoardSession } from './home-board.js'
 
 /** `rows` nested by `parentOf`: the roots (a row whose parent is not among `rows`, or that has none, or that is in a cycle) and each row's children, both in the order of `rows`. A row is in exactly one place. */
 export function nest<T extends { sessionId: string }>(rows: readonly T[], parentOf: (r: T) => string | undefined): { roots: T[]; children: Map<string, T[]> } {
@@ -32,10 +32,8 @@ export function nest<T extends { sessionId: string }>(rows: readonly T[], parent
   return { roots, children }
 }
 
-/** The statuses a session is not in trouble at, and that ask nothing of the operator: its row may be folded into a count. Anything else (a dialog, a login, gone, Needs you) is always drawn. */
-const FOLDABLE: readonly HomeStatus[] = ['working', 'idle']
-/** Whether a row may be folded into a count: it is Working or Idle and holds nothing on the operator (its needs are in the board-wide On you whatever its row does), so nothing of its is lost but its line. */
-export const foldable = (s: BoardSession): boolean => FOLDABLE.includes(s.status.state) && !s.progress?.overview?.groups.some(g => g.kind === 'you' && g.items.length > 0)
+/** Whether a row may be folded into a count: it is not in trouble (Working or Idle) and holds nothing on the operator (its needs are in the board-wide On you whatever its row does), so nothing of its is lost but its line. */
+export const foldable = (s: BoardSession): boolean => !inTrouble(s.status.state) && !s.holds
 
 /** Every row of the trees, `depth` 0 at the roots. */
 const flat = (roots: readonly BoardSession[], depth = 0): { row: BoardSession; depth: number }[] => roots.flatMap(row => [{ row, depth }, ...flat(row.children ?? [], depth + 1)])

@@ -3,7 +3,7 @@
  */
 
 import { gateway, PLATFORM } from '../infra/config.js'
-import { boardOverview, type BuilderTurn, carriedText, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, onYouOf, rollUp, waitMark, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type TurnFact, type OnYouFits, type OverviewContext, type OverviewDraw } from '../shared/home-board.js'
+import { boardOverview, type BuilderTurn, carriedText, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, onYouOf, inTrouble, rollUp, waitMark, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type TurnFact, type OnYouFits, type OverviewContext, type OverviewDraw } from '../shared/home-board.js'
 import { authorityId, registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { actsFor } from '../sessions/specialists.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
@@ -223,6 +223,7 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
     ...(r.parent ? { parent: r.parent } : {}),
     description: cutAtWord(r.desc, DESCRIPTION_MAX),
     age: ago(r.lastActive, r.now),
+    holds: holdsNeed(r),
     activeAt: r.lastActive,
     status: { state: r.status, actionable: r.actionable, url: r.oauthUrl ?? r.url },
     ...(p ? {
@@ -238,13 +239,14 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
   }
 }
 
-/** The room the active gateway has for the board-wide On you; a platform with no Home draws no board, and a missing measure lists nothing rather than everything. */
 /** How the active gateway draws Home, and the layout it draws: `[home.<surface>]` when set, else the gateway's default. A platform with no Home draws no board, and a missing measure lists nothing rather than everything. */
 const homeDrawn = (): DrawOpts => {
   const d = gateway.homeDrawing
   return d ? { fits: d.fits, nests: d.nests, layout: currentHydraConfig().home?.[d.surface] ?? d.layout } : { fits: () => false }
 }
 
+/** Whether the session holds a need on the operator: the one reading, carried on the BoardSession as `holds`. */
+const holdsNeed = (r: SessionRow): boolean => needsOf(r).length > 0
 const isLongIdle = (r: SessionRow) => r.status === 'idle' && r.now - r.lastActive > LONG_IDLE_MS
 /** The statuses that are not trouble to a folded session: its chip says nothing of them (a need is its lines, marked ❗). Any other (a dialog, a login, gone) the chip or the line of other builders says. */
 const QUIET: readonly HomeStatus[] = ['working', 'idle', 'needs_you']
@@ -273,7 +275,7 @@ function withBuilderTurns(rows: SessionRow[]): SessionRow[] {
 function foldRows(rows: SessionRow[], own?: string, tree?: { root: string; inside: ReadonlySet<string> }): Map<string, SessionRow[]> {
   const sends = (r: SessionRow) => !!r.progress?.overview
   // A row with any progress says what it carries (its overview, stated or derived: itemsOf), so the sessions under it fold into it; one that states an overview itself keeps its row.
-  const into = rollUp(rows.map(r => ({ sessionId: r.sessionId, parentId: r.parentId, root: !!r.progress && (r.sessionId === own || !isLongIdle(r)), stays: sends(r) || r.sessionId === tree?.root })))
+  const into = rollUp(rows.map(r => ({ sessionId: r.sessionId, parentId: r.parentId, root: !!r.progress && (r.sessionId === own || r.sessionId === tree?.root || !isLongIdle(r)), stays: sends(r) || r.sessionId === tree?.root })))
   const byId = new Map(rows.map(r => [r.sessionId, r]))
   const folded = new Map<string, SessionRow[]>()
   // The row a session is drawn in: the nearest ancestor that keeps a row. A session folded into one that is itself folded goes on to that one's row, so no session is left in a row that is not drawn.
@@ -306,9 +308,6 @@ type BoardOpts = DrawOpts & { title?: string; at?: number; scope?: { own?: strin
 /** The session a row hangs under: the one that spawned it, else the host whose thread it is a guest in. */
 const upOf = (r: SessionRow): string | undefined => r.parentId ?? r.hostId
 
-/** A session that is not Working or Idle: Needs you, Blocked, a login, a usage limit, a dialog, gone. A layout can never hide it. */
-const inTrouble = (r: SessionRow): boolean => r.status !== 'working' && r.status !== 'idle'
-
 /** The names of `rows` and the sessions under them, as the one line of sessions idle over a day. */
 const namesOf = (rows: readonly BoardSession[]): { name: string; url: string }[] => rows.flatMap(r => [{ name: r.name, url: r.url }, ...namesOf(r.children ?? [])])
 
@@ -324,13 +323,12 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   const rootName = opts.layout?.treeRoot
   const root = rootName === undefined ? undefined : rows.find(r => r.name.toLowerCase() === rootName.toLowerCase())
   const inside = root ? descendants(rows, root) : undefined
-  const holds = (r: SessionRow) => needsOf(r).length > 0
-  const outsideRows = inside ? rows.filter(r => !inside.has(r.sessionId) && !inTrouble(r) && !holds(r)) : []
+  const outsideRows = inside ? rows.filter(r => !inside.has(r.sessionId) && !inTrouble(r.status) && !holdsNeed(r)) : []
   const gone = new Set(outsideRows.map(r => r.sessionId))
   // Where a layout draws no tree, the board has no row to hold what a session says: only a session in trouble is drawn, and nothing is rolled up.
   const folded = tree && !nested ? foldRows(rows.filter(r => !gone.has(r.sessionId)), first, root && inside ? { root: root.sessionId, inside } : undefined) : new Map<string, SessionRow[]>()
   const foldedIds = new Set([...folded.values()].flat().map(k => k.sessionId))
-  const drawn = rows.filter(r => !foldedIds.has(r.sessionId) && !gone.has(r.sessionId) && (tree || inTrouble(r)))
+  const drawn = rows.filter(r => !foldedIds.has(r.sessionId) && !gone.has(r.sessionId) && (tree || inTrouble(r.status)))
   // A session wants the operator as much as the most urgent one under it: the rank of a row is the lowest of its folded sessions' and its own (nested: of its subtree).
   const under = nested ? new Map(nest(drawn, upOf).children) : undefined
   const rankOf = (r: SessionRow): number => Math.min(homeStatusRank(r.status), ...(folded.get(r.sessionId) ?? []).map(k => homeStatusRank(k.status)), ...(under?.get(r.sessionId) ?? []).map(rankOf))
@@ -438,10 +436,10 @@ function homeTabUser(): string | null {
 /** The most sessions a Home tab that draws the board reads; the rest are counted. */
 const HOME_TAB_SESSIONS = 60
 
-let publishedStatuses = ''
+let publishedKey = ''
 
-/** The sessions' ids and statuses, nested, in order: what a publish compares to skip itself when none changed. */
-const statusesOf = (rows: readonly BoardSession[]): string => rows.map(s => `${s.sessionId}:${s.status.state}[${statusesOf(s.children ?? [])}]`).join(',')
+/** Everything the tab draws, as one string: what a publish compares to skip itself when nothing changed. Not the clock's: the board's own time, the ages ("5m ago") and the last-active times move on their own and are refreshed by the periodic publish. */
+const boardKey = (board: HomeBoard): string => Bun.hash(JSON.stringify(board, (k, v) => k === 'age' || k === 'activeAt' || k === 'at' ? undefined : v)).toString(36)
 
 /** The Home tab's board: the classic one, unless hydra.toml sets a layout for the surface this gateway draws, which draws the board the layout names. */
 async function tabBoard(): Promise<{ board: ClassicBoard | HomeBoard; key: string }> {
@@ -449,18 +447,18 @@ async function tabBoard(): Promise<{ board: ClassicBoard | HomeBoard; key: strin
   const d = gateway.homeDrawing
   if (!d || !currentHydraConfig().home?.[d.surface]) return classicTab()
   const board = await homeBoardFor('', true, HOME_TAB_SESSIONS)
-  return { board, key: `${statusesOf(board.sessions)}|${board.longIdle.length}|${board.onYou?.needs.length ?? 0}` }
+  return { board, key: boardKey(board) }
 }
 
 async function publish(onlyIfStatusChanged: boolean): Promise<void> {
   const userId = homeTabUser()
   if (!userId || !gateway.publishHomeTab) return
   const { board, key } = await tabBoard()
-  if (onlyIfStatusChanged && key === publishedStatuses) return
+  if (onlyIfStatusChanged && key === publishedKey) return
 
   try {
     await gateway.publishHomeTab(userId, board)
-    publishedStatuses = key
+    publishedKey = key
   } catch (err) {
     process.stderr.write(`dashboard: home tab publish failed for ${userId}: ${err}\n`)
   }
@@ -509,4 +507,4 @@ export function startDashboardTimers(): void {
   setInterval(() => timed('dashboard-status', () => void doUpdate(true)), STATUS_CHECK_MS)
 }
 
-export const __test = process.env.NODE_ENV === 'test' ? { publish, tabBoard, coalesced, buttonTarget, buildBoard, rowsOf, liveSessions, homeBoards, withBuilderTurns } : undefined
+export const __test = process.env.NODE_ENV === 'test' ? { boardKey, publish, tabBoard, coalesced, buttonTarget, buildBoard, rowsOf, liveSessions, homeBoards, withBuilderTurns } : undefined

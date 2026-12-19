@@ -57,6 +57,15 @@ describe('the Home tab is the classic board unless hydra.toml sets a layout for 
     expect(((await published()).layout)).toEqual(['on_you', 'tree'])
   })
 
+  test('the publish key moves with what the tab draws, not only with statuses: a tree_root that is not live is a line on the tab, and a second read of the same board has the same key', async () => {
+    const key = async () => (await dashboardTest!.tabBoard()).key
+    config({ slack: { modules: ['on_you', 'tree'] } })
+    const before = await key()
+    expect(await key()).toBe(before)
+    config({ slack: { modules: ['on_you', 'tree'], treeRoot: 'ghost' } })
+    expect(await key()).not.toBe(before)
+  })
+
   test('only [home.discord] set: the Slack tab stays classic', async () => {
     config({ discord: { modules: ['on_you', 'on_me', 'on_others'] } })
     expect('layout' in await tab()).toBe(false)

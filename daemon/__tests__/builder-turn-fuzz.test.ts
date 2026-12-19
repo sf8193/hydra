@@ -80,8 +80,8 @@ type Pin = { none: Record<string, string>; held: Record<string, string> }
 const MAIN: Pin = REGEN ? { none: {}, held: {} } : JSON.parse(readFileSync(FIXTURE, 'utf8'))
 const fresh: Pin = { none: {}, held: {} }
 afterAll(() => { if (REGEN) writeFileSync(FIXTURE, '{\n"none": {\n' + Object.entries(fresh.none).map(([k, v]) => `"${k}": "${v}"`).join(',\n') + '\n},\n"held": {\n' + Object.entries(fresh.held).map(([k, v]) => `"${k}": "${v}"`).join(',\n') + '\n}\n}\n') })
-/** The fields a board has gained since the boards were pinned (the layout, whether it nests, what a layout with no tree draws, a row's last activity): the pin is of what the board says, not of how it is laid out. */
-const LAYOUT_KEYS = new Set(['layout', 'nested', 'troubleOnly', 'activeAt'])
+/** The fields a board has gained since the boards were pinned (the layout, whether it nests, what a layout with no tree draws, a row's last activity, whether it holds a need): the pin is of what the board says, not of how it is laid out. */
+const LAYOUT_KEYS = new Set(['layout', 'nested', 'troubleOnly', 'activeAt', 'holds'])
 const pinned = (v: unknown) => JSON.stringify(v, (k, x) => LAYOUT_KEYS.has(k) ? undefined : x)
 const hashOf = (v: string) => createHash('sha1').update(v).digest('hex')
 

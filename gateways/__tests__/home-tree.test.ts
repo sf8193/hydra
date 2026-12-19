@@ -4,9 +4,9 @@ import { describe, expect, test } from 'bun:test'
 import { discordHomePages, EMBED_LIMITS, onYouFits as discordFits } from '../discord-home.js'
 import { slackHomeBlocks, onYouFits as slackFits } from '../slack-home.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
-import { moreText, notListedText, boardOverview, LONG_IDLE_MS, type BoardNeed, type BoardSession } from '../../shared/home-board.js'
+import { moreText, notListedText, boardOverview, HOME_STATUSES, inTrouble, LONG_IDLE_MS, type BoardNeed, type BoardSession } from '../../shared/home-board.js'
 import { DEFAULT_LAYOUT, type HomeLayout } from '../../shared/home-layout.js'
-import { foldDeepest, nest, rowCount } from '../../shared/home-tree.js'
+import { foldable, foldDeepest, nest, rowCount } from '../../shared/home-tree.js'
 import { __test as classicTest } from '../../app/home-classic.js'
 import { NOW, pmRows, row, thread } from './fixtures/rollup-board.js'
 
@@ -212,9 +212,44 @@ describe('the layout picks the modules; some guarantees are not the layout\'s to
     for (const rootOver of [{ progress: undefined as never }, { status: 'idle' as const, lastActive: NOW - 3 * LONG_IDLE_MS }]) {
       const rows = [sends('outer', { status: 'login_required' }), kid('sub', 'outer', rootOver), kid('inner', 'sub')]   // `outer` is in trouble, so it stays on the board
       const b = command(rows, { modules: ['on_you', 'tree'], treeRoot: 'sub' })
-      expect(rowsOf(b.sessions).map(x => x.name)).toEqual(expect.arrayContaining(['sub', 'inner']))
-      expect(rowsOf(b.sessions).map(x => x.name)).toContain('outer')
+      expect(rowsOf(b.sessions).map(x => x.name)).toEqual(expect.arrayContaining(['sub', 'outer']))
+      expect(JSON.stringify(rowsOf(b.sessions).find(x => x.name === 'outer'))).not.toContain('inner')   // inner is a row of its own or folded into sub, never into outer
     }
+  })
+
+  test('folds follow a tree_root idle over a day: the session under it folds into its row, not into a row of its own', () => {
+    const old = { status: 'idle' as const, lastActive: NOW - 3 * LONG_IDLE_MS }
+    const rows = [kid('sub', 'nobody', old), kid('under', 'sub')]
+    const b = command(rows, { modules: ['on_you', 'tree'], treeRoot: 'sub' })
+    expect(rowsOf(b.sessions).map(x => x.name)).toEqual(['sub'])
+  })
+
+  test('"in trouble" is one predicate: a status that is neither Working nor Idle is drawn outside a tree_root and never folded, for every status', () => {
+    for (const state of HOME_STATUSES) {
+      const outside = dashboardTest!.buildBoard([kid('sub', 'nobody'), kid('x', 'nobody2', { status: state })], 0, [], { at: NOW, fits: discordFits, layout: { modules: ['on_you', 'tree'], treeRoot: 'sub' } })
+      expect([state, rowsOf(outside.sessions).some(s => s.name === 'x')]).toEqual([state, inTrouble(state)])
+      expect([state, foldable({ status: { state }, holds: false } as unknown as BoardSession)]).toEqual([state, !inTrouble(state)])
+    }
+    expect(foldable({ status: { state: 'working' }, holds: true } as unknown as BoardSession)).toBe(false)
+  })
+
+  test('a row that holds a need says so once, on the BoardSession: it is drawn outside a tree_root and is not foldable', () => {
+    const holder = kid('h', 'nobody2', { progress: { inFlight: '', next: '', needsYou: ['sign it'], at: NOW - 1000 } })
+    const b = command([kid('sub', 'nobody'), holder], { modules: ['on_you', 'tree'], treeRoot: 'sub' })
+    const h = rowsOf(b.sessions).find(s => s.name === 'h')
+    expect(h?.holds).toBe(true)
+    expect(foldable(h!)).toBe(false)
+  })
+
+  test('the publish key covers everything the tab draws, and not the clock', () => {
+    const key = (rows: Row[], layout: HomeLayout) => dashboardTest!.boardKey(tab(rows, layout))
+    const layout = { modules: ['on_you', 'on_me', 'on_others', 'tree'], treeRoot: 'sub' } as HomeLayout
+    const base = [kid('sub', 'nobody'), kid('o1', 'nobody2')]
+    expect(key([...base, kid('o2', 'nobody3')], layout)).not.toBe(key(base, layout))   // outside count
+    expect(key(base, { ...layout, treeRoot: 'ghost' })).not.toBe(key(base, layout))    // rootMissing
+    const b = tab(base, layout)
+    const later = { ...b, sessions: b.sessions.map(s => ({ ...s, age: '9h ago', activeAt: s.activeAt + 1 })) }
+    expect(dashboardTest!.boardKey(later)).toBe(dashboardTest!.boardKey(b))
   })
 
   test('when nothing in the tree is drawn the board says that, and the outside count with it', () => {
