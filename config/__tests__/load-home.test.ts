@@ -31,12 +31,12 @@ describe('the keys absent, both surfaces draw their defaults', () => {
 
 describe('what a layout may do', () => {
   test('pick and order modules, root the tree at one session, drop idle and recent', () => {
-    const { home } = ok(`[home.slack]\nlayout = ["on_you", "on_me", "on_others", "tree"]\ntree_root = "lead"\n[home.discord]\nlayout = ["on_others", "on_you", "on_me"]\n`)
-    expect(home).toEqual({ slack: { modules: ['on_you', 'on_me', 'on_others', 'tree'], treeRoot: 'lead' }, discord: { modules: ['on_others', 'on_you', 'on_me'] } })
+    const { home } = ok(`[home.slack]\nlayout = ["on_you", "on_me", "on_others", "tree"]\ntree_root = "lead"\n[home.discord]\nlayout = ["on_you", "on_others", "on_me"]\n`)
+    expect(home).toEqual({ slack: { modules: ['on_you', 'on_me', 'on_others', 'tree'], treeRoot: 'lead' }, discord: { modules: ['on_you', 'on_others', 'on_me'] } })
   })
   test('a specialist sets the order of its three holder groups', () => {
-    const c = ok(`[specialists.ops]\nworkdir = "~/agents/ops"\nhome_layout = ["on_others", "on_you", "on_me"]\n`)
-    expect(c.specialists.ops!.homeLayout).toEqual(['on_others', 'on_you', 'on_me'])
+    const c = ok(`[specialists.ops]\nworkdir = "~/agents/ops"\nhome_layout = ["on_you", "on_others", "on_me"]\n`)
+    expect(c.specialists.ops!.homeLayout).toEqual(['on_you', 'on_others', 'on_me'])
     expect(ok(`[specialists.ops]\nworkdir = "~/agents/ops"\n`).specialists.ops!.homeLayout).toBeUndefined()
   })
 })
@@ -52,10 +52,17 @@ describe('what a layout may not do is a load error', () => {
     expect(errorsOf('[home.discord]\nlayout = ["on_you", "on_me", "tree"]\n')[0]).toContain('"on_others"')
     expect(errorsOf('[home.slack]\nlayout = ["on_you", "tree"]\n')[0]).toContain('"on_me", "on_others"')
     // The holder groups required, idle and recent may go (their sessions are counted), and the order is the config's.
-    expect(ok('[home.slack]\nlayout = ["on_others", "on_you", "tree", "on_me"]\n').home).toEqual({ slack: { modules: ['on_others', 'on_you', 'tree', 'on_me'] } })
+    expect(ok('[home.slack]\nlayout = ["on_you", "on_others", "tree", "on_me"]\n').home).toEqual({ slack: { modules: ['on_you', 'on_others', 'tree', 'on_me'] } })
   })
   test('a specialist\'s home_layout sets the order of all three holder groups: leaving one out would hide its items', () => {
     expect(errorsOf(`[specialists.ops]\nworkdir = "~/agents/ops"\nhome_layout = ["on_you", "on_others"]\n`)[0]).toContain('"on_me"')
+  })
+  // Guards: a layout that puts On you later, where a page cut takes it first and the operator's needs are the first thing lost (pattern 14).
+  test('On you comes first: a layout or a specialist\'s home_layout that puts it later is refused', () => {
+    expect(errorsOf('[home.discord]\nlayout = ["on_me", "on_you", "on_others"]\n')[0]).toContain('"on_you" first')
+    expect(errorsOf('[home.slack]\nlayout = ["tree", "on_you", "on_me", "on_others"]\n')[0]).toContain('"on_you" first')
+    expect(errorsOf(`[specialists.ops]\nworkdir = "~/agents/ops"\nhome_layout = ["on_others", "on_you", "on_me"]\n`)[0]).toContain('"on_you" first')
+    expect(ok('[home.slack]\nlayout = ["on_you", "tree", "on_me", "on_others"]\n').home).toEqual({ slack: { modules: ['on_you', 'tree', 'on_me', 'on_others'] } })
   })
   test('it may not name a module that is not on the closed list, nor one twice, nor a non-list', () => {
     expect(errorsOf('[home.slack]\nlayout = ["on_you", "banner"]\n')[0]).toContain('banner')

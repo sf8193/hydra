@@ -19,7 +19,7 @@ describe('two commands, each a layout', () => {
   test('/action_items draws the three holder groups and no session tree; /sessions draws the tree and no holder group heading (a row still draws what its session holds)', () => {
     expect(HOME_DRAWING.layout).toBe(NEEDS_LAYOUT)
     expect(NEEDS_LAYOUT.modules).toEqual(['on_you', 'on_me', 'on_others'])
-    expect(SESSIONS_LAYOUT.modules).toEqual(['tree', 'idle', 'recent'])
+    expect(SESSIONS_LAYOUT.modules).toEqual(['tree', 'idle'])
     const needs = draw(pmRows(), NEEDS_LAYOUT)
     expect(needs.text).not.toMatch(/Active Sessions/)
     expect(needs.text).toMatch(/^## .*On you · \d+/m)

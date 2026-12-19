@@ -384,6 +384,20 @@ test('fitOverview: the session\'s own line is cut before any item is; it keeps a
   expect(fitOverview(ov, () => true)).toMatchObject({ hidden: 0, selfLimit: Infinity })
 })
 
+// Guards: the last resort returning an overview over the room it was given (Slack rejects a block that long); it cuts the asks too, and counts every one it cuts.
+test('fitOverview: the result is never over the room, even when the held-by-you asks alone were: it drops asks from the end and counts them', () => {
+  const asks = Array.from({ length: 12 }, (_, i) => ({ key: `A-${i}`, move: `approve change number ${i} with all of its reasons`, holder: 'you' as const, seen: 1, since: i, chip: { name: `k${i}`, url: `https://x.test/k${i}`, lines: [`k${i} needs a ruling`], needs: true } }))
+  const ov = { stated: true, headline: 'h', groups: [{ kind: 'you' as const, title: 'On you', items: asks }], compact: false } as never
+  // Each ask takes 30 whatever its words (cutting words cannot help), and the "+N more" 10 when any were cut: room for 3 asks.
+  const used = (o: { groups: { items: unknown[] }[] }, hidden: number) => o.groups.reduce((n, g) => n + g.items.length * 30, 0) + (hidden ? 10 : 0)
+  const r = fitOverview(ov, (o, hidden) => used(o, hidden) <= 100)
+  expect(used(r.overview as never, r.hidden)).toBeLessThanOrEqual(100)
+  const kept = r.overview.groups.reduce((n, g) => n + g.items.length, 0)
+  expect(kept + r.hidden).toBe(12)
+  expect(kept).toBeGreaterThan(0)
+  expect(r.overview.groups[0]!.items[0]!.key).toBe('A-0')   // the oldest kept
+})
+
 // Guards: the label lost between the reply and the stored item, a label past its bound cut mid-word, and an item with no label changing.
 test('label: kept as sent, a label of more than 40 characters refuses the overview whole, none sent adds no field', () => {
   const label = 'cause fixed · impact restoring'

@@ -501,7 +501,7 @@ describe('fuzz: every layout the loader accepts loses no session, no held item a
   const seeded = (seed: number) => () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296
   const HOLD = ['on_you', 'on_me', 'on_others'] as const
   const layouts: HomeLayout[] = [0, 1, 2, 3, 4, 5, 6, 7].map((m): HomeLayout => ({ modules: [...HOLD, ...(m & 1 ? ['tree' as const] : []), ...(m & 2 ? ['idle' as const] : []), ...(m & 4 ? ['recent' as const] : [])] }))
-    .concat([{ modules: ['on_others', 'tree', 'on_you', 'recent', 'on_me', 'idle'] }, { modules: [...HOLD, 'tree', 'idle', 'recent'], treeRoot: nameAt('s', 0) }, { modules: [...HOLD, 'tree'], treeRoot: 'ghost' }])
+    .concat([{ modules: ['on_you', 'on_others', 'tree', 'recent', 'on_me', 'idle'] }, { modules: [...HOLD, 'tree', 'idle', 'recent'], treeRoot: nameAt('s', 0) }, { modules: [...HOLD, 'tree'], treeRoot: 'ghost' }])
   test('Slack and Discord, 11 layouts (two with a tree_root) x 80 forests: every session is a row, named or counted; every held item is listed or counted in its group, oldest first, the count saying how many are past a day (all three groups)', () => {
     const total = { boards: 0, sessions: 0, items: 0, old: 0, counted: 0, pastDayCounted: 0 }
     for (const layout of layouts) {

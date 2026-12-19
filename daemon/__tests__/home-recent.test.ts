@@ -2,7 +2,10 @@
 // never the board's own session or a placeholder that made a thread and said nothing.
 import { afterAll, expect, test } from 'bun:test'
 import { __test as dashboardTest } from '../../app/dashboard.js'
-import { SESSIONS_LAYOUT } from '../../shared/home-layout.js'
+import type { HomeLayout } from '../../shared/home-layout.js'
+
+/** `recent` is an opt-in module (`/sessions` no longer draws it). */
+const SESSIONS_LAYOUT: HomeLayout = { modules: ['tree', 'idle', 'recent'] }
 import { registry, threadRegistry, type ThreadMetadata } from '../../sessions/registry.js'
 import { executeTool } from '../../app/bridge-dispatch.js'
 import { fakeAdapter } from './test-harness.js'

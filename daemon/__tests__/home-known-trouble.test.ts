@@ -1,0 +1,64 @@
+// Trouble hydra knows without a probe ranks first, and the row cap never hides what waits on the operator: it limits the rows, not which needs exist or how many are counted.
+import { afterAll, expect, spyOn, test } from 'bun:test'
+import { registry } from '../../sessions/registry.js'
+import { transport } from '../../sessions/bridge-transport.js'
+import { DEFAULT_LAYOUT } from '../../shared/home-layout.js'
+import { fakeAdapter } from './test-harness.js'
+
+import * as paneProbeModule from '../../app/pane-probe.js'
+import { __test as dashboardTest } from '../../app/dashboard.js'
+
+const STUCK = 'stuck-name'
+
+const ids = Array.from({ length: 60 }, (_, i) => `kt-${i}`)
+const wire = (id: string) => transport.set(id, { sessionId: id, buf: '', socket: { write: () => true, end() {}, destroyed: false } } as never)
+for (const [i, id] of ids.entries()) {
+  registry.set(id, {
+    sessionId: id, tmuxName: id === 'kt-59' ? STUCK : `kt${i}`, threadId: `${id}-thread`, topic: 't', createdAt: Date.now(), lastActive: Date.now() - i,
+    listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => true, usage: () => null }),
+  } as never)
+}
+afterAll(() => { for (const id of ids) { registry.delete(id); transport.delete(id) } })
+
+const probe = async (s: { sessionId: string }) => ({ status: (transport.has(s.sessionId) ? 'idle' : 'disconnected') as 'idle' | 'disconnected', actionable: false, oauthUrl: null })
+
+// Guards: removing the confirmed-stuck branch of knownTrouble: a connected session whose dialog a probe confirmed, least active of 60, would rank by activity, past the cap.
+test('a session with a confirmed stuck dialog, least recently active of 60, is read among the first 40 rows', async () => {
+  for (const id of ids) wire(id)
+  const stuck = spyOn(paneProbeModule, 'confirmedStuckState').mockImplementation((name: string) => name === STUCK ? { kind: 'unknown_dialog', planPath: null, loginStage: null, oauthUrl: null } as never : null)
+  try {
+  const board = await dashboardTest!.homeBoards(probe)('C-general', true, 40, DEFAULT_LAYOUT)
+  expect(board.sessions.map(s => s.sessionId)).toContain('kt-59')
+  expect(board.sessions).toHaveLength(40)
+  } finally { stuck.mockRestore() }
+})
+
+// Guards: trouble ranked first pushing a need off the board: the cap filled with sessions that have no bridge, one session waiting on the operator past it.
+test('the cap filled with sessions in trouble does not hide a session waiting on the operator: its On you item and the count show', async () => {
+  for (const id of ids) transport.delete(id)
+  for (const id of ids.slice(0, 50)) registry.get(id)!.lastActive = Date.now()        // 50 sessions with no bridge: more than the 40 rows
+  const waiting = registry.get('kt-55')!
+  wire('kt-55')
+  waiting.progress = { inFlight: 'x', next: 'y', needsYou: ['pick the refund'], at: Date.now() }
+  const board = await dashboardTest!.homeBoards(probe)('C-general', true, 40, DEFAULT_LAYOUT)
+  const needs = board.onYou?.needs ?? []
+  expect(needs.map(n => n.text)).toContain('pick the refund')
+  expect((board.onYou?.needs.length ?? 0) + (board.onYou?.more ?? 0)).toBe(1)
+  expect(board.sessions.some(s => s.sessionId === 'kt-55')).toBe(true)
+})
+
+// Guards: a session stuck at a login dialog, which has no need line of its own, dropped past a cap filled with sessions that have no bridge.
+test('the cap filled with sessions in trouble does not hide a session stuck at a login: it is read, in On you and counted', async () => {
+  for (const id of ids) transport.delete(id)
+  for (const id of ids.slice(0, 50)) registry.get(id)!.lastActive = Date.now()
+  registry.get('kt-55')!.progress = undefined
+  wire('kt-59')
+  const stuck = spyOn(paneProbeModule, 'confirmedStuckState').mockImplementation((name: string) => name === STUCK ? { kind: 'login_required', planPath: null, loginStage: null, oauthUrl: null } as never : null)
+  try {
+    const stuckProbe = async (s: { sessionId: string; tmuxName: string }) => ({ status: (!transport.has(s.sessionId) ? 'disconnected' : s.tmuxName === STUCK ? 'login_required' : 'idle') as 'idle' | 'disconnected' | 'login_required', actionable: false, oauthUrl: null })
+    const board = await dashboardTest!.homeBoards(stuckProbe)('C-general', true, 40, DEFAULT_LAYOUT)
+    expect(board.sessions.some(s => s.sessionId === 'kt-59')).toBe(true)
+    expect(board.sessions.find(s => s.sessionId === 'kt-59')!.status.state).toBe('login_required')
+    expect((board.onYou?.needs.length ?? 0) + (board.onYou?.more ?? 0)).toBe(1)
+  } finally { stuck.mockRestore() }
+})

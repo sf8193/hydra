@@ -270,7 +270,7 @@ describe('the typed `sessions` command and the /sessions slash command are one a
     } finally { (gateway as any).postHome = undefined }
     expect(posted).toHaveLength(1)
     expect(posted[0]).toMatchObject({ channelId: 'c9', replyTo: 'in9' })
-    expect(posted[0]!.board.layout).toEqual(['tree', 'idle', 'recent'])
+    expect(posted[0]!.board.layout).toEqual(['tree', 'idle'])
     expect(status.trackedListMsgs().some((m: any) => m.channelId === 'c9')).toBe(false)
   })
 })

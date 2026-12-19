@@ -3,6 +3,7 @@ import { afterAll, expect, test } from 'bun:test'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { SESSIONS_LAYOUT } from '../../shared/home-layout.js'
 import { registry } from '../../sessions/registry.js'
+import { transport } from '../../sessions/bridge-transport.js'
 import { fakeAdapter } from './test-harness.js'
 
 const ids = Array.from({ length: 200 }, (_, i) => `board-${i}`)
@@ -73,4 +74,17 @@ test('the board a command asks for is the gateway\'s drawing: 14 sessions waitin
     expect(board.onYou!.needs.filter(n => /^ask \d+$/.test(n.text))).toHaveLength(14)
     expect(board.onYou!.more).toBe(0)
   } finally { for (const id of names) { registry.delete(id); registry.deleteThread(`${id}-thread`) } }
+})
+
+// Guards: a session in trouble that hydra already knows of without a probe (no bridge connected) ranked past the rows a board reads, so it is only counted (pattern 11: trouble is never cut).
+test('a session with no bridge, least recently active of 200, is read among the first 40 rows, ahead of the recent', async () => {
+  const live = ids.slice(0, 199)
+  for (const id of live) transport.set(id, { sessionId: id, buf: '', socket: { write: () => true, end() {}, destroyed: false } } as never)
+  try {
+    const boardFor = dashboardTest!.homeBoards(async s => ({ status: transport.has(s.sessionId) ? 'idle' : 'disconnected', actionable: false, oauthUrl: null }))
+    const board = await boardFor('C-general', false, 40, SESSIONS_LAYOUT)
+    expect(board.sessions[0]!.sessionId).toBe(ids.at(-1)!)
+    expect(board.sessions[0]!.status.state).toBe('disconnected')
+    expect(board.sessions).toHaveLength(40)
+  } finally { for (const id of live) transport.delete(id) }
 })
