@@ -10,7 +10,7 @@ All operations go through the `hydra` CLI (`bun cli/hydra.ts`, or an alias to `h
 hydra install|uninstall|preflight <platform>   # launchd watchdog; preflight verifies the deployment
 hydra up|down|restart <platform>               # daemon + byte; restart restarts the daemon only
 hydra spawn|list|status|kill|peek|health ...  # sessions and diagnostics; `kill --destroy` also deletes its thread
-hydra progress <platform>                      # a session's script sets that session's own /home progress (JSON on stdin); see below
+hydra progress <platform>                      # a session's script sets that session's own progress on the Home board (JSON on stdin); see below
 hydra worktrees                                # each session's worktrees and whether a kill would remove them: `safe`, or why it is kept
 ```
 

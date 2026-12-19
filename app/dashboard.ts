@@ -1,5 +1,5 @@
 /**
- * Dashboard — the Home board: auto-updating in Slack's App Home tab, and on demand where a gateway offers it (Discord's `/home`).
+ * Dashboard — the Home board: auto-updating in Slack's App Home tab, and on demand where a gateway offers it (Discord's `/action_items`).
  */
 
 import { gateway, PLATFORM } from '../infra/config.js'
@@ -22,13 +22,10 @@ import { timed } from '../shared/loop-watch.js'
 import { ago } from './progress.js'
 import { cutAtWord } from '../shared/text.js'
 import { homeScope } from './home-scope.js'
+import { classicTab } from './home-classic.js'
 const DEBOUNCE_MS = 2000
 const PERIODIC_REFRESH_MS = 5 * 60 * 1000
 const STATUS_CHECK_MS = 20_000
-// The Home tab's rows. Each session = up to 3 blocks (section + context + divider). Slack caps views at 100.
-// Counted out: 25 sessions = 74 (a divider between rows), the header and the On you section with its divider = 3, the idle line and its
-// divider = 2, "more not shown" = 1, Recent = 7, the spawn input with its divider, spacer and timestamp = 4: 91. slack-home.test.ts holds it.
-const MAX_SESSION_BLOCKS = 25
 const MAX_RECENT_BLOCKS = 5
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -345,18 +342,15 @@ function homeTabUser(): string | null {
 }
 
 let publishedStatuses = ''
-const statusKey = (rows: SessionRow[]) =>
-  rows.map(r => `${r.sessionId}=${r.status}:${r.actionable}:${r.oauthUrl ?? ''}`).sort().join('|')
 
 async function publish(onlyIfStatusChanged: boolean): Promise<void> {
   const userId = homeTabUser()
   if (!userId || !gateway.publishHomeTab) return
-  const { rows, more } = await rowsOf(liveSessions(), MAX_SESSION_BLOCKS)
-  const key = statusKey(rows)
+  const { board, key } = await classicTab()
   if (onlyIfStatusChanged && key === publishedStatuses) return
 
   try {
-    await gateway.publishHomeTab(userId, buildBoard(rows, more, getRecentCompleted(), { fits: homeFits() }))
+    await gateway.publishHomeTab(userId, board)
     publishedStatuses = key
   } catch (err) {
     process.stderr.write(`dashboard: home tab publish failed for ${userId}: ${err}\n`)
@@ -406,4 +400,4 @@ export function startDashboardTimers(): void {
   setInterval(() => timed('dashboard-status', () => void doUpdate(true)), STATUS_CHECK_MS)
 }
 
-export const __test = process.env.NODE_ENV === 'test' ? { statusKey, coalesced, buttonTarget, buildBoard, rowsOf, liveSessions, homeBoards, withBuilderTurns } : undefined
+export const __test = process.env.NODE_ENV === 'test' ? { publish, coalesced, buttonTarget, buildBoard, rowsOf, liveSessions, homeBoards, withBuilderTurns } : undefined

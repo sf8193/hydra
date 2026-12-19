@@ -8,7 +8,7 @@ import {
   boardLinks,
   type WatchLine,
 } from '../../infra/artifacts.js'
-import { slackLinkLine } from '../../gateways/slack-home.js'
+import { classicLinkLine as slackLinkLine } from '../../gateways/slack-home-classic.js'
 
 // The board's links as the Slack Home tab shows them.
 const slackArtifactLine = (url: string) => slackLinkLine(artifactLink(url))

@@ -1,5 +1,5 @@
 /**
- * Discord's `/home`: the Home board (shared/home-board.ts) shown to the one who typed it, as embeds in an ephemeral reply, its plain
+ * Discord's `/action_items`: the Home board (shared/home-board.ts) shown to the one who typed it, as embeds in an ephemeral reply, its plain
  * text escaped here and nowhere else. The command is registered per guild an operator is in: a guild command is live at once.
  */
 
@@ -20,7 +20,7 @@ import { homeStatusName } from '../infra/home-status.js'
 import { cutAtWord } from '../shared/text.js'
 
 export const HOME_COMMAND: ChatInputApplicationCommandData = {
-  name: 'home',
+  name: 'action_items',
   description: 'Your sessions and where each is at, shown to you alone',
   options: [{
     type: ApplicationCommandOptionType.String as const,
@@ -31,11 +31,14 @@ export const HOME_COMMAND: ChatInputApplicationCommandData = {
   }],
 }
 
+/** The command's name before it was renamed: a guild that still has it registered gets it removed (registerHomeIn). */
+const RETIRED_COMMAND = 'home'
+
 /** Discord's limits on one message's embeds. */
 export const EMBED_LIMITS = { description: 4096, title: 256, total: 6000, embeds: 10 }
-/** The most messages one `/home` answers with: the reply and its follow-ups. */
+/** The most messages one `/action_items` answers with: the reply and its follow-ups. */
 export const MAX_PAGES = 4
-/** The most sessions one `/home` shows: MAX_PAGES hold about 47 rows when every row carries progress. Past it, sessions are counted and their status is not read. */
+/** The most sessions one `/action_items` shows: MAX_PAGES hold about 47 rows when every row carries progress. Past it, sessions are counted and their status is not read. */
 export const HOME_ROWS = 40
 const COLOR = 0x5865f2
 const NO_MENTIONS = { parse: [] } satisfies MessageMentionOptions
@@ -250,7 +253,7 @@ export function discordHomePages(board: HomeBoard, maxPages = MAX_PAGES): APIEmb
   }))
 }
 
-/** Answers one `/home`: deferred at once (Discord waits 3 s for a first answer), then the handler's board or refusal, seen by the asker alone. */
+/** Answers one `/action_items`: deferred at once (Discord waits 3 s for a first answer), then the handler's board or refusal, seen by the asker alone. */
 export async function answerHomeCommand(interaction: ChatInputCommandInteraction, handler: (req: HomeRequest) => Promise<void>): Promise<void> {
   await interaction.deferReply({ flags: MessageFlags.Ephemeral })
   let shown = false
@@ -281,18 +284,21 @@ function sameAsOurs(c: ApplicationCommand): boolean {
   return c.name === HOME_COMMAND.name && c.description === HOME_COMMAND.description && ApplicationCommand.optionsEqual(c.options, HOME_COMMAND.options ?? [])
 }
 
-/** Registers `/home` in one guild if one of `operators` is in it, where it is missing or differs. True when it is there now. Throws what Discord refuses. */
+/** Registers `/action_items` in one guild if one of `operators` is in it, where it is missing or differs. True when it is there now. Throws what Discord refuses. */
 export async function registerHomeIn(guild: Guild, operators: string[]): Promise<boolean> {
   const member = await Promise.any(operators.map(id => guild.members.fetch(id))).catch(() => null)
   if (!member) return false
-  const existing = (await guild.commands.fetch()).find(c => c.name === HOME_COMMAND.name)
+  const commands = await guild.commands.fetch()
+  const existing = commands.find(c => c.name === HOME_COMMAND.name)
   if (!existing) await guild.commands.create(HOME_COMMAND)
   else if (!sameAsOurs(existing)) await existing.edit(HOME_COMMAND)
+  // After the new command is there, so a failed create leaves the operator the old one.
+  await commands.find(c => c.name === RETIRED_COMMAND)?.delete()
   return true
 }
 
 /**
- * Registers `/home` in every guild one of `operators` is in (registerHomeIn): Discord allows 200 creates a guild a day, so a restart
+ * Registers `/action_items` in every guild one of `operators` is in (registerHomeIn): Discord allows 200 creates a guild a day, so a restart
  * that changes nothing creates nothing. Returns the guilds' names; a guild that fails is logged and the next still registers.
  */
 export async function registerHomeCommand(client: Pick<Client, 'guilds'>, operators: string[]): Promise<string[]> {
@@ -301,7 +307,7 @@ export async function registerHomeCommand(client: Pick<Client, 'guilds'>, operat
     try {
       if (await registerHomeIn(guild, operators)) done.push(guild.name)
     } catch (err) {
-      process.stderr.write(`discord gateway: /home registration failed in guild ${guild.id}: ${err}\n`)
+      process.stderr.write(`discord gateway: /action_items registration failed in guild ${guild.id}: ${err}\n`)
     }
   }
   return done

@@ -1,5 +1,5 @@
 /**
- * The Home board on demand (a gateway's `onHomeRequest`, Discord's `/home`): the operator gets the board, anyone else a refusal.
+ * The Home board on demand (a gateway's `onHomeRequest`, Discord's `/action_items`): the operator gets the board, anyone else a refusal.
  * Where the gateway has no such command (Slack keeps its Home tab live instead), this binds nothing.
  */
 

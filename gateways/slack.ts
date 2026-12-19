@@ -40,8 +40,8 @@ import type {
   SessionVisualOpts,
   SendOptions,
 } from './gateway.js'
-import type { HomeBoard } from '../shared/home-board.js'
-import { onYouFits, slackHomeBlocks } from './slack-home.js'
+import type { ClassicBoard } from '../shared/home-board-classic.js'
+import { slackClassicHomeBlocks } from './slack-home-classic.js'
 
 const RECENT_SENT_CAP = 200
 
@@ -864,15 +864,13 @@ export class SlackGateway implements ChatGateway {
     } catch {}
   }
 
-  homeOnYouFits = onYouFits
-
-  async publishHomeTab(userId: string, board: HomeBoard): Promise<void> {
+  async publishHomeTab(userId: string, board: ClassicBoard): Promise<void> {
     if (!this.visualApi) throw new Error('not connected')
     await this.visualApi.views.publish({
       user_id: userId,
       view: {
         type: 'home',
-        blocks: slackHomeBlocks(board),
+        blocks: slackClassicHomeBlocks(board),
       },
     })
   }

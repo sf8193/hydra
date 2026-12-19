@@ -16,7 +16,7 @@ flowchart LR
   SP -.-> WC["<b>Write-confined specialist</b><br/>the operator's account,<br/>writes only in its workdir"]
   DO["<b>Disown</b><br/>a spawner lets go: the session<br/>answers to the operator alone"] -. "no owner, as a specialist's session has none" .-> SP
   SE["<b>Progress</b><br/>what a session says on each reply, and whose turn<br/>it is, unless hydra sees otherwise (effectiveTurn)"] --> IT["<b>Item</b><br/>one thing it carries (a name, a label of where it stands),<br/>held by you (the operator), me or others"]
-  IT --> BD["<b>Home board</b><br/>every session's items,<br/>one renderer per platform"]
+  IT --> BD["<b>Home board</b><br/>every session's items,<br/>drawn on Discord"]
   GW -. "draws" .-> BD
   classDef core fill:#ecfdf5,stroke:#10b981,color:#1f2937
   classDef step fill:#eef2ff,stroke:#6366f1,color:#1f2937

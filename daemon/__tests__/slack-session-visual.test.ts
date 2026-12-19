@@ -209,3 +209,16 @@ describe('SlackGateway session visuals', () => {
     expect(await priority('D1:1.5', { ...base, paused: true })).toBe('high')
   })
 })
+
+// Guards: the Home tab going to the wrong user, or publishing no blocks: it is published for `userId` as a `home` view of the classic drawer's blocks.
+describe('publishHomeTab', () => {
+  test('publishes the classic board as the home view of the user', async () => {
+    const gw = new SlackGateway('xapp-dummy')
+    const calls: any[] = []
+    ;(gw as any).visualApi = { views: { publish: async (a: unknown) => { calls.push(a) } } }
+    await gw.publishHomeTab('U1', { title: 'Active Sessions', sessions: [], more: 0, recent: [], at: 0 })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({ user_id: 'U1', view: { type: 'home' } })
+    expect(calls[0].view.blocks.length).toBeGreaterThan(0)
+  })
+})

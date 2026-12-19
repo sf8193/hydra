@@ -32,7 +32,7 @@ What you type in chat, grouped by what you want done. Only the operator's comman
 
 ## Take over a session another session started
 
-A session that spawns another owns it: it can kill it and peek at it, it is owed a report after every turn the child ends, it hears when the child ends, and the child hangs under it on /home. When you drive that child yourself, the report and the tree are noise. **Disown** it:
+A session that spawns another owns it: it can kill it and peek at it, it is owed a report after every turn the child ends, it hears when the child ends, and the child hangs under it on /action_items. When you drive that child yourself, the report and the tree are noise. **Disown** it:
 
 | You want to | Type |
 |---|---|
@@ -73,7 +73,7 @@ A review is saved to the state dir (`runs/`) as it takes each step. When the dae
 |---|---|
 | Running sessions | `list sessions` (or `/sessions`) |
 | Ended sessions | `history` |
-| Everything on one page | the Slack app's Home tab, or `/home` on Discord |
+| Everything on one page | the Slack app's Home tab, or `/action_items` on Discord |
 | Daemon health | `health`; `reconnect` re-opens the chat connection; `restart` restarts the daemon, and refuses while a review or build is running; `restart +force` restarts anyway (the run is picked up again on boot) |
 | Renew the Claude login for every session, after hydra posts a login alert | `login` in main |
 

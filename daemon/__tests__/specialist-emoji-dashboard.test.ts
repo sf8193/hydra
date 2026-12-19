@@ -12,10 +12,10 @@ const { gateway, STATE_DIR, PLATFORM } = await import('../../infra/config.js')
 for (const [k, v] of [['CHAT_PLATFORM', env.p], ['SLACK_BOT_TOKEN', env.b], ['SLACK_APP_TOKEN', env.a]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
 const { registry } = await import('../../sessions/registry.js')
 const { _setHydraConfigForTesting } = await import('../../infra/hydra-config.js')
-const { refreshDashboardNow } = await import('../../app/dashboard.js')
+const { refreshDashboardNow, __test: dashboardTest } = await import('../../app/dashboard.js')
 const { fakeAdapter } = await import('./test-harness.js')
-const { slackHomeBlocks } = await import('../../gateways/slack-home.js')
-type HomeBoard = import('../../shared/home-board.js').HomeBoard
+const { slackClassicHomeBlocks } = await import('../../gateways/slack-home-classic.js')
+type ClassicBoard = import('../../shared/home-board-classic.js').ClassicBoard
 
 process.stderr.write = (() => true) as any
 
@@ -27,7 +27,7 @@ afterAll(() => { rmSync(ACCESS, { force: true }); _setHydraConfigForTesting(unde
 /** The home tab as the dashboard publishes it and Slack draws it: every block's text, one string. */
 function published(): Promise<string> {
   return new Promise((resolve, reject) => {
-    ;(gateway as any).publishHomeTab = async (_user: string, board: HomeBoard) => { resolve(JSON.stringify(slackHomeBlocks(board))) }
+    ;(gateway as any).publishHomeTab = async (_user: string, board: ClassicBoard) => { resolve(JSON.stringify(slackClassicHomeBlocks(board))) }
     setTimeout(() => reject(new Error('the dashboard did not publish')), 5000).unref()
     refreshDashboardNow()
   })
@@ -61,5 +61,33 @@ describe('dashboard.ts rows', () => {
         expect(tab).toContain(`${k.prism} *${k.name}* — fixing auth middleware`)
       } finally { registry.delete(id) }
     }
+  })
+
+  // Guards: the tab publishing the board other surfaces draw instead of the classic one (its sessions carry `status.state`, its title is fixed),
+  // and a periodic status check publishing when no status changed, or never publishing again once one did.
+  test('the tab is the classic board, and a status check publishes only when a status changed', async () => {
+    const id = `eve-dash-${++n}`
+    const info = {
+      sessionId: id, tmuxName: 'prism', threadId: `${id}-thread`, topic: 'x', description: 'x', createdAt: Date.now(), lastActive: Date.now(),
+      listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => true, usage: () => null }),
+    }
+    registry.set(id, info as any)
+    const boards: ClassicBoard[] = []
+    const users: string[] = []
+    let failNext = true
+    ;(gateway as any).publishHomeTab = async (user: string, board: ClassicBoard) => { users.push(user); if (failNext) { failNext = false; throw new Error('slack down') } boards.push(board) }
+    try {
+      await dashboardTest!.publish(true)   // fails: the next unchanged check must try again, not skip as already published
+      expect(boards).toHaveLength(0)
+      await dashboardTest!.publish(true)
+      await dashboardTest!.publish(true)
+      expect(boards).toHaveLength(1)
+      expect(users).toEqual(['U1', 'U1'])
+      expect(boards[0]!.title).toBe('Active Sessions')
+      expect(boards[0]!.sessions.find(s => s.sessionId === id)!.status.state).toBeDefined()
+      ;(info as any).adapter = fakeAdapter({ isAlive: () => true, isConnected: () => true, usage: () => null })   // it connects: the status changes
+      await dashboardTest!.publish(true)
+      expect(boards).toHaveLength(2)
+    } finally { registry.delete(id) }
   })
 })

@@ -1,8 +1,8 @@
 # The Home board language
 
-**A session says what it carries as items; hydra groups them by who holds the next move; one renderer per platform draws them, on a session's own board and on the default `/home` alike.**
+**A session says what it carries as items; hydra groups them by who holds the next move; the Discord renderer draws them, on a session's own board and on the default `/action_items` alike.** Slack's Home tab does not use this board (last section).
 
-Status: built. The stated form (`progress.overview`, #1166), `name`, `builder`, the CI mark on a PR link and the roll-up (#1174), and the default board's derived items (`itemsOf` in `shared/home-board.ts`, the one adapter every row is drawn from) exist. This page is the contract they meet.
+Status: built (on the Discord board; Slack's tab does not use it). The stated form (`progress.overview`, #1166), `name`, `builder`, the CI mark on a PR link and the roll-up (#1174), and the default board's derived items (`itemsOf` in `shared/home-board.ts`, the one adapter every row is drawn from) exist. This page is the contract they meet.
 
 The board is read on a phone. Every rule below is chosen for one glance: who it waits on, what the next move is, how long it has waited.
 
@@ -16,10 +16,9 @@ flowchart LR
   I --> O["overview<br/>lead · headline · groups"]
   O --> B["board model<br/>one session, one tree, or all"]
   B --> D["Discord renderer<br/>embeds"]
-  B --> L["Slack renderer<br/>Block Kit"]
 ```
 
-`itemsOf` is the one adapter: whatever a session said, it comes out as items. The board model has one drawing path. A renderer escapes text for its platform's markup and fits it to its platform's limits; it decides nothing about what is shown.
+`itemsOf` is the one adapter: whatever a session said, it comes out as items. The board model has one drawing path (Discord). The Discord renderer escapes text for Discord's markup and fits it to Discord's limits; it decides nothing about what is shown.
 
 ## The item
 
@@ -118,7 +117,7 @@ This is a data shape that sessions send, not a language to parse, and it does no
 
 **A board of one session's tree** draws that session's overview with no header line: the title names it, with no count, and a status other than Working, Idle or Needs you takes the header's place on one line. It has no Now/Next fields and no "as of" line, lists that tree only, does not name its own session, and has no On you block when the session's overview draws every item in its own row.
 
-## How the default `/home` writes every session
+## How the default `/action_items` writes every session
 
 A session with no overview is read through the same language. `itemsOf(session)`:
 
@@ -291,3 +290,7 @@ Each new word is checked against the question it answers, the words already earn
 | Overview | What does one session say it carries? | kept | `lead` plus `items`; the headline and groups are hydra's. |
 
 Grep before naming: `holder`, `overview` and `lead` exist in `shared/home-board.ts`; `item` is `OverviewItem`; `builder` and `name` are not item fields in the code today, and the session registry uses `name` for the session, so an item's `name` is always read as the item's own.
+
+## Slack's Home tab is a separate board
+
+Slack's App Home tab is a frozen copy of how the tab looked before this language: sessions as rows with a status button, a progress block (in flight, next, needs you), watched PRs with their CI mark, and the finished sessions under Recent. It reads session data only (`app/home-classic.ts`) and draws it in `gateways/slack-home-classic.ts` from its own board type (`shared/home-board-classic.ts`), sharing no board code with `shared/home-board.ts`, so a change to the board above cannot change the tab. A session's `overview` items, holder and `next_url` do not reach it. Its golden file, `gateways/__tests__/fixtures/slack-home-classic.golden.json`, is the tab as it was drawn. The two now differ in their status words: the tab says "Your turn" and "Parked", the board says "Needs you" and "Idle".

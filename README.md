@@ -89,8 +89,8 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | A teammate in a place's `allow` ([ACCESS.md](ACCESS.md)) | they should drive sessions in that channel | 👍 the bot's "Stranger danger" prompt: that one person, in that one thread (they may still need to tag the bot) |
 | A session bound to a thread ([ACCESS.md](ACCESS.md#binding-a-session-to-a-thread)) | a session started elsewhere should follow a channel thread | — |
 | Specialists ([specialists.md](docs/specialists.md)) | a standing job with a fixed name (an on-call watcher, a digest), or a bot other people may use with limited powers (they reach it through a connector app and a `[[rules]]` entry) | `spawn:` a session |
-| A session's script setting its own progress (`hydra progress`, [reference.md](docs/reference.md#cli)) | a script a session runs (a ledger, a merge helper) changes what the operator should see on /home, and waiting for the model to say so leaves the board stale | the session's `reply` or `set_progress` |
-| Disowning a session (`hydra disown <name>`, [commands.md](docs/commands.md#take-over-a-session-another-session-started)) | you drive a session another session spawned, and it should stop reporting to its spawner and leave that spawner's tree on /home | the spawner keeps its hold: every turn the session ends is relayed to it as an unreported report |
+| A session's script setting its own progress (`hydra progress`, [reference.md](docs/reference.md#cli)) | a script a session runs (a ledger, a merge helper) changes what the operator should see on /action_items, and waiting for the model to say so leaves the board stale | the session's `reply` or `set_progress` |
+| Disowning a session (`hydra disown <name>`, [commands.md](docs/commands.md#take-over-a-session-another-session-started)) | you drive a session another session spawned, and it should stop reporting to its spawner and leave that spawner's tree on /action_items | the spawner keeps its hold: every turn the session ends is relayed to it as an unreported report |
 | Restarting the daemon while a review is running ([commands.md](docs/commands.md#a-restart-while-a-review-runs)) | you restart often (`hydra restart`, `restart` in chat) while sessions review each other | `hydra restart` names the runs in progress and stops; add `--force` (`restart +force` in chat) to go on. The run is saved to disk and picked up on boot: its reviewer rejoins, or the thread is told what was lost and how to run it again |
 | Schedules ([schedules.md](docs/schedules.md)) | something should run on a clock | — |
 | A connector app, router, `[[rules]]` and `[guard]` ([slack.md](docs/slack.md#which-setup-do-you-want)) | people other than you tag a bot and need a session picked for them | the gateway alone |
@@ -109,7 +109,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 - [Handoff](docs/handoff.md): move a session to a fresh context in the same thread, keeping its work.
 - [Forking](docs/forking.md): start a session from a copy of another's conversation.
 - [Other engines](docs/agy.md): sessions on Google's Antigravity CLI; [Codex recovery notes](docs/CODEX_COMMAND_PARITY.md).
-- [Home board](docs/home-board-language.md): how sessions report progress on the Slack Home tab and `/home`.
+- [Home board](docs/home-board-language.md): how sessions report progress on Discord's `/action_items`. Slack's Home tab is a separate, older board (see the page's last section).
 
 **Extend**
 - [Specialists](docs/specialists.md): standing named sessions, including ones others may talk to with limited powers; [laying out a specialist's workdir](docs/specialist-workdir.md).
