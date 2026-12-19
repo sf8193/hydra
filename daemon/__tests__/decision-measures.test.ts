@@ -352,6 +352,9 @@ test('a void after a missed tap keeps the card\'s why buttons and shows the void
   voidDecision('s1', { id: said.id, reason: 'moved on' }, dir)
   await new Promise(r => setTimeout(r, 0))
   expect(edits.at(-1)!.clear).toBe(true)
+  // A void after a why keeps the why on the card, as a why after a void does (one owner of a card's last lines).
+  expect(edits.at(-1)!.text).toContain('🚫 Voided by sloth (the operator had chosen')
+  expect(edits.at(-1)!.text).toContain('Why: Not this time')
   spy.mockRestore()
 })
 test('a tap on the session\'s pick keeps no why row and records none; an Override records the row it offered', async () => {
@@ -394,4 +397,33 @@ test("a why the operator gave survives the session voiding the miss afterwards",
   const log = [asked, { ...closed, offered: ['once', 'other'] }, why, voided] as Entry[]
   expect(whyOf(log, asked.id)).toBe('other')
   expect(decisionMeasures(log, NOW).why.other).toBe(1)
+})
+
+// One definition of the close that counts for a why (whyCloseOf): the footer's "asked" and the why tap must agree on every log, an act's typed
+// close and a void after the answer included.
+test('the footer counts a card as asking why exactly when a why tap on it is taken, over every ordering of its closes', () => {
+  const ask1 = { ...asked } as Entry, conf = { ...asked, kind: 'confirm' } as Entry
+  const act1 = { event: 'acted', id: asked.id, session: 'sloth', thread: 't1', messageId: 'm1', did: 'did', at: '2026-12-13T00:00:00Z' } as Entry
+  const at = (n: number) => `2026-12-13T00:0${n}:00Z`
+  const closes = (n: number): Closed[] => [
+    { ...closed, offered: ['once', 'never', 'other'], evidence: { ...closed.evidence, at: at(n) }, at: at(n) } as Closed,
+    { ...closed, how: 'typed', choice: 'none', evidence: { operatorMessageId: 'm2', text: 'neither', at: at(n) }, at: at(n) } as unknown as Closed,
+    { event: 'closed', id: asked.id, how: 'override', by: '100', evidence: { clickerId: '100', text: 'override', at: at(n) }, at: at(n), offered: ['once', 'never', 'other'] } as Closed,
+    { event: 'closed', id: asked.id, how: 'withdrawn', by: 'hydra', evidence: { text: 'killed', at: at(n) }, at: at(n) } as unknown as Closed,
+    { event: 'closed', id: asked.id, how: 'expired', by: 'hydra', evidence: { text: 'expired', at: at(n) }, at: at(n) } as unknown as Closed,
+    { event: 'closed', id: asked.id, how: 'voided', by: 'sloth', evidence: { text: 'moved on', at: at(n) }, at: at(n) } as Closed,
+  ]
+  let logs = 0
+  // The closes a decision can reach: an Override only an act's, a tap and a void only an ask's.
+  const reach = (d: Entry) => d.event === 'acted' ? [1, 2, 3, 4] : [0, 1, 3, 4, 5]
+  for (const d of [ask1, conf, act1]) for (const i of reach(d)) for (const j of reach(d)) for (const said of [false, true]) {
+    const log = [d, closes(1)[i]!, closes(2)[j]!, ...(said ? [{ event: 'why', id: asked.id, why: 'once', by: '100', at: at(3) } as Entry] : [])] as Entry[]
+    const m = decisionMeasures(log, NOW)
+    const takes = (['once', 'never', 'other'] as const).some(w => decideWhyClick(`decision:${asked.id}:why:${w}`, '100', ['100'], log).kind === 'why')
+    // A tap is taken exactly when the card asked and no why is said yet; the footer's asked counts the card either way, its said only a why that counts.
+    expect(takes).toBe(m.whyAsked === 1 && whyOf(log, asked.id) === undefined)
+    expect(m.why.once).toBe(whyOf(log, asked.id) === 'once' && m.whyAsked === 1 ? 1 : 0)
+    logs++
+  }
+  expect(logs).toBe(2 * 5 * 5 * 2 + 4 * 4 * 2)
 })

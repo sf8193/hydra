@@ -67,6 +67,8 @@ export type Reviewed = { event: 'reviewed'; ids: string[]; by: string; at: strin
  *  `other`, another reason, which the operator says in the thread. One per close: a second tap is refused. */
 export const WHYS = ['once', 'never', 'other'] as const
 export type WhyKind = typeof WHYS[number]
+/** What the operator reads for each why: on the card's row and its footer. */
+export const WHY_LABELS: Record<WhyKind, string> = { once: 'Not this time', never: 'Never this kind', other: 'Other reason…' }
 export type Why = { event: 'why'; id: string; why: WhyKind; by: string; at: string }
 export type Entry = Asked | Acted | Closed | Reviewed | Why
 
@@ -88,11 +90,17 @@ export function closedLine(log: Entry[], id: string): Closed | undefined {
   return counting
 }
 
-/** What the operator said of a decision's miss, if a kind this build knows, given since the close that counts: a why given before a
- *  later answer, whatever its choice, was said of a close that no longer counts, so it is dropped (the later close offers its own row,
- *  or none). A void after the answer does not move that point (answerOf), so it does not take the why away with it. */
+/** The close that counts for a decision's why, the one definition the why tap, the card and the measures read: an ask's is the operator's
+ *  answer (answerOf), so a void after it does not take the why away; an act's is the close that counts (an Override). */
+export const whyCloseOf = (log: Entry[], d: Decision): Closed | undefined =>
+  d.event === 'asked' ? answerOf(log, d.id) ?? closedLine(log, d.id) : closedLine(log, d.id)
+
+/** What the operator said of a decision's miss, if a kind this build knows, given since the close that counts for a why (whyCloseOf): a
+ *  why given before a later answer, whatever its choice, was said of a close that no longer counts, so it is dropped (the later close
+ *  offers its own row, or none). */
 export function whyOf(log: Entry[], id: string): WhyKind | undefined {
-  const since = (answerOf(log, id) ?? closedLine(log, id))?.at
+  const d = decisionOf(log, id)
+  const since = d && whyCloseOf(log, d)?.at
   return since === undefined ? undefined : log.find((e): e is Why => e.event === 'why' && e.id === id && e.at >= since && (WHYS as readonly string[]).includes(e.why))?.why
 }
 
@@ -210,7 +218,7 @@ export function decisionMeasures(log: Entry[], now: number): DecisionMeasures {
     if (closed?.how === 'expired') m.expired++
     if (closed?.how === 'voided') m.voided++
     // What the operator chose still counts after a void (guessHeld), so the rates read the answer, not the close that outranks it.
-    const c = d.event === 'asked' ? answerOf(log, d.id) ?? closed : closed
+    const c = whyCloseOf(log, d)
     if (isAnswer(c)) waits.push(Date.parse(c.evidence.at) - Date.parse(d.at))
     const held = guessHeld(log, d)
     if (held === undefined) continue
