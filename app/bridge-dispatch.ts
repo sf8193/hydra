@@ -31,6 +31,7 @@ import { attachmentTarget } from './attachment-target.js'
 import { fileRefusal } from '../config/write-confinement.js'
 import { bindConversation, unbindConversation, formatConversationsFor, replyInConversation, editInConversation, deleteInConversation, fetchInConversation, ownConversationRefusal, type OwnUse } from '../connectors/slack/runtime.js'
 import { reactOrUnreact } from './react-message.js'
+import { notKnownDead } from '../shared/host-protocol.js'
 import { parseArchiveUrl, conversationId, TOP_LEVEL } from '../shared/slack-conversation.js'
 import { emojiOf, emojiOfName, sessionUrl } from '../sessions/anchor-state.js'
 import { listedStatus, refreshDashboard } from './dashboard.js'
@@ -868,8 +869,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         if (!found) throw new Error(`no session named "${name}"`)
 
         assertMayPeek(callerSessionId, found)
-
-        if (hosts.of(found).view().liveness(name) === 'dead') throw new Error(`session "${name}" tmux not running`)
+        if (!notKnownDead(hosts.of(found).view().liveness(name))) throw new Error(`session "${name}" tmux not running`)
 
         const adapter = found.adapter
         const output = adapter.peek(found, lines)

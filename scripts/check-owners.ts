@@ -54,6 +54,8 @@ export const RULES: Rule[] = [
     skipLine: l => /^import\b/.test(l) || /\bfunction tmux(?:SessionState|Liveness)\b/.test(l),
     // New code asks occupancy() (session-reachability.ts, rules in occupancy.ts), or hosts.of(info).view().liveness(): the host
     // call is the sanctioned reader, so the pattern does not match it.
+    // For a Codex session tmux is only an anchor: hosts.of(info).view().liveness() says whether the anchor window is there, while
+    // occupancy() (and CodexEngineAdapter.liveness) say whether the app-server is connected; ask occupancy() for "is the session usable".
     // sessions/registry.ts restores records at load, before a host can be asked.
     allowed: ['infra/tmux.ts', 'infra/host/local-host.ts', 'sessions/registry.ts'],
     tests: false, ts: true,
