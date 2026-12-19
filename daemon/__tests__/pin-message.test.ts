@@ -19,7 +19,7 @@ function session(id: string, policy?: object) {
   registry.set(id, {
     sessionId: id, tmuxName: id, topic: '', threadId: `${id}-thread`, threadUrl: `https://x/${id}`,
     createdAt: Date.now(), lastActive: Date.now(), listening: false, engine: 'claude',
-    adapter: { stop: async () => {}, isAlive: () => true, isConnected: () => false }, sessionType: 'thread_owner', specialist: 'ops', ...(policy && { policy }),
+    adapter: { stop: async () => {}, liveness: () => 'alive', isConnected: () => false }, sessionType: 'thread_owner', specialist: 'ops', ...(policy && { policy }),
   } as any)
 }
 

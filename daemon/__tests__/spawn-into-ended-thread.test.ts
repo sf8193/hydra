@@ -34,7 +34,7 @@ const launched: Array<{ sessionId: string; sessionToken?: string }> = []
 const fakeClaude = {
   provider: 'claude', channel: 'bridge',
   launch: async (i: { sessionId: string; sessionToken?: string }) => { launched.push(i); return { provider: 'claude', model: 'claude-x', identity: { claudeSessionId: 'c1' } } },
-  stop: async () => ({ status: 'stopped' }), isAlive: () => false, surface: () => null,
+  stop: async () => ({ status: 'stopped' }), liveness: () => 'dead', surface: () => null,
 }
 const orig: Record<string, any> = {}
 let fake: FakeTmux
@@ -89,7 +89,7 @@ let seq = 0
 function live(name: string, threadId: string, over: Partial<SessionInfo> = {}): SessionInfo {
   const info = {
     sessionId: `sie-${name}-${++seq}`, tmuxName: name, topic: 't', threadId, createdAt: Date.now(), lastActive: Date.now(), listening: false,
-    engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => true }), ...over,
+    engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ liveness: () => 'alive' }), ...over,
   } as SessionInfo
   info.sessionTokenHash = sessionTokenHash(`tok-${info.sessionId}`)
   registry.set(info.sessionId, info)
@@ -105,7 +105,7 @@ function endedChild(spawnerThread: string | undefined, threadId = KID_T): void {
   threadRegistry.threads.set(threadId, { threadId, topic: 't', respawnCount: 0, createdAt: 1, lastActive: 1, totalMessages: 0, hydraMade: true, parentChannelId: PARENT,
     sessionHistory: [{ sessionId: deadKid, tmuxName: 'kid', originType: 'spawn', engine: 'claude', startedAt: 1, endedAt: 2, messageCount: 0, hydraMade: true, ...(spawnerThread && { spawnerThreadId: spawnerThread }) }] })
   registry.set(deadKid, { sessionId: deadKid, tmuxName: 'kid', topic: 't', threadId, createdAt: 1, lastActive: 1, listening: false, engine: 'claude',
-    sessionType: 'thread_owner', deadAt: 2, adapter: fakeAdapter({ isAlive: () => false, stop: async () => undefined }) } as any)
+    sessionType: 'thread_owner', deadAt: 2, adapter: fakeAdapter({ liveness: () => 'dead', stop: async () => undefined }) } as any)
   registry.setThread(threadId, deadKid)
 }
 const spawnInto = (askedBy: SpawnOpts['askedBy'], threadId = KID_T) => doSpawnSession('t', threadId, undefined, askedBy === undefined ? {} : { askedBy })
@@ -215,7 +215,7 @@ describe('hydra\'s own starts in a thread continue it', () => {
     const into = await spawnInto(undefined)
     expect(lastEntry(KID_T).hydraMade).toBe(false)
     registry.get(into.sessionId)!.deadAt = 3
-    ;(registry.get(into.sessionId) as any).adapter = fakeAdapter({ isAlive: () => false, stop: async () => undefined })
+    ;(registry.get(into.sessionId) as any).adapter = fakeAdapter({ liveness: () => 'dead', stop: async () => undefined })
     await doSpawnSession('t', undefined, undefined, { existingThreadId: KID_T, resurrectFrom: 'kid' })
     expect(lastEntry(KID_T).hydraMade).toBe(false)
   })

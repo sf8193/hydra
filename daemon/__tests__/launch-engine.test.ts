@@ -47,7 +47,7 @@ const fakeEngine = (provider: ProviderId) => ({
     launches.push({ ...input, provider })
     return { provider, model: input.model, identity: {}, ...launchSignIn }
   },
-  stop: async () => ({ status: 'stopped' }), isAlive: () => false, surface: () => null,
+  stop: async () => ({ status: 'stopped' }), liveness: () => 'dead', surface: () => null,
   recoveryPlan: (s: any, o: any) => orig[provider].recoveryPlan(s, o),
 })
 const lastLaunch = () => launches.at(-1)!

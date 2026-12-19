@@ -292,6 +292,8 @@ async function resumeThread(msg: RecoveryAnchor, claudeSessionIdArg?: string): P
         void gateway.react(msg.channelId, msg.id, '⏯️').catch(() => {})
         const note = occ === 'starting'
           ? `Session **${liveInfo.tmuxName}** is still starting up — give its bridge a moment to connect.`
+          : occ === 'unreachable'
+          ? `Session **${liveInfo.tmuxName}** cannot be reached right now — it is waiting for its host, and nothing is torn down. Try again when the host answers.`
           : occ === 'stuck'
           ? `Session **${liveInfo.tmuxName}** is starting, but waiting on a dialog — answer it in its pane (\`tmux attach -t ${liveInfo.tmuxName}\`) and it connects on its own.`
           : `Session **${liveInfo.tmuxName}** is already running.${surfaceReady ? '' : ' Its interactive surface is unavailable; the server is alive and may still be reconnecting.'}`
@@ -371,7 +373,7 @@ async function respawnThread(msg: InboundMessage, topic?: string, templateName?:
     if (liveInfo) {
       const occ = occupancy(liveInfo)
       if (blocksRecovery(occ)) {
-        await reportError(msg.channelId, msg.id, 'respawn', `thread has a live session (**${liveInfo.tmuxName}**)`, 'Use `kill` first, or `spawn:` for a new thread.')
+        await reportError(msg.channelId, msg.id, 'respawn', `thread has a live session (**${liveInfo.tmuxName}**)`, occ === 'unreachable' ? 'Its host cannot be reached; it is waiting for it. Try again when the host answers.' : 'Use `kill` first, or `spawn:` for a new thread.')
         return
       }
       // An orphaned session would otherwise wedge respawn behind a kill the alert never mentioned; the revive tears

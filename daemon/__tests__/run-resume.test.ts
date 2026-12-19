@@ -28,7 +28,7 @@ const { runs, threadToRun, sessionToRun } = __test
 
 let h: TestHarness
 let aliveSpy: ReturnType<typeof spyOn>
-beforeEach(() => { aliveSpy = spyOn(engines.claude, 'isAlive').mockReturnValue(true) })
+beforeEach(() => { aliveSpy = spyOn(engines.claude, 'liveness').mockReturnValue('alive') })
 afterEach(() => {
   aliveSpy.mockRestore()
   _setTmuxForTesting()

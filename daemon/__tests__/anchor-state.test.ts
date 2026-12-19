@@ -17,7 +17,7 @@ afterEach(() => { seen.length = 0 })
 let n = 0
 function stateOf(over: Record<string, unknown>, opts?: { state?: SessionVisualOpts['state'] }) {
   const id = `anchor-s${++n}`, threadId = `anchor-t${n}`
-  registry.set(id, { sessionId: id, tmuxName: 'glyph', threadId, createdAt: Date.now(), lastActive: Date.now(), listening: true, sessionType: 'thread_owner', adapter: { isAlive: () => true, isConnected: () => true }, ...over } as any)
+  registry.set(id, { sessionId: id, tmuxName: 'glyph', threadId, createdAt: Date.now(), lastActive: Date.now(), listening: true, sessionType: 'thread_owner', adapter: { liveness: () => 'alive', isConnected: () => true }, ...over } as any)
   registry.setThread(threadId, id)
   refreshSessionVisual(threadId, opts)
   return seen.at(-1)!.state
@@ -44,7 +44,7 @@ describe('anchor state', () => {
   })
 
   test('a dead session is crashed, whatever its respawn count', () => {
-    expect(stateOf({ respawnCount: 2, adapter: { isAlive: () => false, isConnected: () => false }, deadAt: Date.now() })).toBe('crashed')
+    expect(stateOf({ respawnCount: 2, adapter: { liveness: () => 'dead', isConnected: () => false }, deadAt: Date.now() })).toBe('crashed')
   })
 
   test('a respawn count never reaches the state of a session the caller marked killed', () => {

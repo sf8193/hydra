@@ -140,7 +140,7 @@ describe('auto-refreshing /list display', () => {
       registry.set(sid, {
         sessionId: sid, topic: 'topic', threadId: `list-thread-many-${n}`,
         createdAt: Date.now(), lastActive: Date.now(), tmuxName: `many${n}`, description: `session description number ${n}`,
-        listening: false, engine: 'claude', adapter: fakeAdapter({ usage: () => null, isAlive: () => true }),
+        listening: false, engine: 'claude', adapter: fakeAdapter({ usage: () => null, liveness: () => 'alive' }),
         sessionType: 'thread_owner',
       } as SessionInfo)
       trackedSessions.add(sid)
@@ -169,7 +169,7 @@ describe('auto-refreshing /list display', () => {
       registry.set(sid, {
         sessionId: sid, topic: 'topic', threadId: `list-thread-race-${n}`,
         createdAt: Date.now(), lastActive: Date.now(), tmuxName: `race${n}`, description: `session description number ${n}`,
-        listening: false, engine: 'claude', adapter: fakeAdapter({ usage: () => null, isAlive: () => true }),
+        listening: false, engine: 'claude', adapter: fakeAdapter({ usage: () => null, liveness: () => 'alive' }),
         sessionType: 'thread_owner',
       } as SessionInfo)
       trackedSessions.add(sid)
@@ -206,7 +206,7 @@ describe('auto-refreshing /list display', () => {
       registry.set(sid, {
         sessionId: sid, topic: 'topic', threadId: `list-thread-grow-${n}`,
         createdAt: Date.now(), lastActive: Date.now(), tmuxName: `grow${n}`, description: `session description number ${n}`,
-        listening: false, engine: 'claude', adapter: fakeAdapter({ usage: () => null, isAlive: () => true }),
+        listening: false, engine: 'claude', adapter: fakeAdapter({ usage: () => null, liveness: () => 'alive' }),
         sessionType: 'thread_owner',
       } as SessionInfo)
       trackedSessions.add(sid)

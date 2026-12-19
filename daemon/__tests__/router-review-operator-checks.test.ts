@@ -49,7 +49,7 @@ afterAll(() => { for (const s of spies) s.mockRestore(); __test!.resetLifecycle(
 
 const owner = {
   sessionId: 'rh-owner', tmuxName: 'rh-owner', topic: 't', threadId: THREAD, createdAt: Date.now() - 600_000, lastActive: 1, listening: true,
-  engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => true, usage: () => null }),
+  engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ liveness: () => 'alive', usage: () => null }),
 } as unknown as SessionInfo
 
 async function holding(): Promise<void> {

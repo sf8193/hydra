@@ -119,7 +119,7 @@ describe('scratchpad worktree cleanup', () => {
 
 describe('whose scratchpads a kill cleans', () => {
   // A stand-in is running unless stamped dead (occupancy() asks its adapter).
-  const rec = (over: Record<string, unknown>) => ({ sessionId: 'x', tmuxName: 'x', threadId: 't', sessionType: 'thread_owner', adapter: { isAlive: (i: any) => !i.deadAt, isConnected: () => false }, ...over }) as any
+  const rec = (over: Record<string, unknown>) => ({ sessionId: 'x', tmuxName: 'x', threadId: 't', sessionType: 'thread_owner', adapter: { liveness: (i: any) => i.deadAt ? 'dead' : 'alive', isConnected: () => false }, ...over }) as any
   const history = [{ claudeSessionId: 'pred-1' }, {}, { claudeSessionId: 'pred-2' }, { claudeSessionId: 'me' }]
 
   test('a thread owner: itself plus its handoff predecessors', () => {
@@ -242,7 +242,7 @@ describe('killSession: forceWorktreeCleanup wiring', () => {
     const info = {
       sessionId: 'kfc-me', tmuxName: 'kfc', threadId, createdAt: Date.now(), lastActive: Date.now(),
       listening: false, engine: 'claude', sessionType: 'thread_owner', ephemeral: true,
-      adapter: { stop: async () => {}, isAlive: (i: any) => !i.deadAt, isConnected: () => false }, claudeSessionId: 'me-2',
+      adapter: { stop: async () => {}, liveness: (i: any) => i.deadAt ? 'dead' : 'alive', isConnected: () => false }, claudeSessionId: 'me-2',
       worktree: { repo: '/fake/repo', path: '/fake/repo/../.worktrees/kfc', branch: 'wt/kfc' },
       forceWorktreeCleanup: true,
     } as unknown as SessionInfo

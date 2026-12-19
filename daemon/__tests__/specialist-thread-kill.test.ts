@@ -27,7 +27,7 @@ const info = { sessionId: 'kt-s', tmuxName: 'kt-s' } as unknown as SessionInfo
 
 const mk = (id: string) => registry.set(id, {
   sessionId: id, tmuxName: id, topic: '', threadId: 'kt1', createdAt: Date.now(), lastActive: Date.now(),
-  listening: false, engine: 'claude', adapter: { stop: async () => {}, isAlive: (i: any) => !i.deadAt, isConnected: () => false }, sessionType: 'thread_owner',
+  listening: false, engine: 'claude', adapter: { stop: async () => {}, liveness: (i: any) => i.deadAt ? 'dead' : 'alive', isConnected: () => false }, sessionType: 'thread_owner',
 } as any)
 
 beforeEach(() => {

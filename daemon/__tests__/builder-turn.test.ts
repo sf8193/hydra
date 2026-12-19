@@ -14,7 +14,7 @@ const now = Date.now()
 const mk = (id: string, name: string, over: Partial<SessionInfo> = {}): SessionInfo => {
   const info = {
     sessionId: id, tmuxName: name, topic: 't', threadId: `${id}-thread`, createdAt: now - 60_000, lastActive: now - 1000,
-    threadUrl: `https://chat.test/${id}`, listening: false, engine: 'claude', adapter: { stop: async () => {}, isAlive: (i: any) => !i.deadAt, isConnected: () => false, usage: () => null }, sessionType: 'thread_owner', ...over,
+    threadUrl: `https://chat.test/${id}`, listening: false, engine: 'claude', adapter: { stop: async () => {}, liveness: (i: any) => i.deadAt ? 'dead' : 'alive', isConnected: () => false, usage: () => null }, sessionType: 'thread_owner', ...over,
   } as SessionInfo
   registry.set(id, info)
   return info

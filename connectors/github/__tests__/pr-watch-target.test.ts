@@ -40,7 +40,7 @@ function record(id: string, threadId: string, over: Partial<SessionInfo> = {}): 
   const info = {
     sessionId: id, threadId, tmuxName: id, topic: 't', createdAt: Date.now(), lastActive: Date.now(), listening: false,
     engine: 'claude', sessionType: 'thread_owner',
-    adapter: { stop: async () => ({ status: 'stopped' }), isAlive: () => false, isConnected: () => false }, ...over,
+    adapter: { stop: async () => ({ status: 'stopped' }), liveness: () => 'dead', isConnected: () => false }, ...over,
   } as unknown as SessionInfo
   registry.set(id, info)
   return info
@@ -313,7 +313,7 @@ describe('watches persisted before targets', () => {
 test('a low-priority delivery reaches the engine as low priority (Codex may hold it for its next turn)', async () => {
   const seen: any[] = []
   const info = record('w-live', 'thread-live', {
-    adapter: { isAlive: () => true, isConnected: () => true, deliver: async (_i: any, m: any) => { seen.push(m); return { status: 'accepted' } } },
+    adapter: { liveness: () => 'alive', isConnected: () => true, deliver: async (_i: any, m: any) => { seen.push(m); return { status: 'accepted' } } },
   } as unknown as Partial<SessionInfo>)
   const has = transport.has
   const stuck = paneProbe.stuckState

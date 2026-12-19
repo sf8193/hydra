@@ -6,6 +6,7 @@
 
 import type { SessionInfo, SpawnOpts } from '../sessions/registry.js'
 import type { LaunchPolicy, RestrictedPolicy } from '../shared/launch-policy.js'
+import type { SessionLiveness } from '../shared/host-protocol.js'
 import type { EngineName } from '../shared/engines/index.js'
 /**
  * The last turn ended on the engine's auth failure (its login expired). `didWork`: a tool ran in that turn before it
@@ -288,14 +289,14 @@ export interface EngineAdapter {
   stop(info: SessionInfo): Promise<StopResult>
 
   // Observation
-  // Is a delivery channel connected? Backs transport.has(). Codex: same answer as isAlive.
+  // Is a delivery channel connected? Backs transport.has(). Codex: same answer as liveness.
   isConnected(info: SessionInfo): boolean
   // The session's turn as seen now: last activity, and whether the turn that
   // answers a message delivered at sinceMs ended and what it said.
   turn(info: SessionInfo, sinceMs: number): Turn
-  // Is the execution alive? Claude: its tmux session. Codex: its app-server socket is
+  // Is the execution alive? Claude: its tmux session ('unreachable' when tmux does not answer). Codex: its app-server socket is
   // connected or its runtime is reconnecting it (tmux is only a replaceable anchor).
-  isAlive(info: SessionInfo): boolean
+  liveness(info: SessionInfo): SessionLiveness
   peek(info: SessionInfo, lines?: number): string
   usage(info: SessionInfo): ContextUsage | null
 

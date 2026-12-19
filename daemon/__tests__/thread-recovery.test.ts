@@ -309,6 +309,17 @@ describe('resume stamps a gone live record dead (Z5)', () => {
     expect(info.deadAt).toBeUndefined()
   })
 
+  test('Claude: a record whose tmux does not answer is left alone by resume and by respawn: nothing torn down, and the host is named', async () => {
+    _setDaemonStartedAtForTesting(0)
+    const info = goneLive('claude', { claudeSessionId: 'C-z5u' })
+    tmux.hang()
+    await handleResumeIntercept(msg())
+    await handleRespawnIntercept(msg('respawn'))
+    expect(sent.filter(s => s.includes('host') || s.includes('cannot be reached'))).toHaveLength(2)
+    expect(info.deadAt).toBeUndefined()
+    expect(calls.some(c => c.fn === 'tryResume' || c.fn === 'tryRespawn')).toBe(false)
+  })
+
   test('Claude: an old record with no bridge on a long-running daemon is torn down and resumed', async () => {
     _setDaemonStartedAtForTesting(0)
     const info = goneLive('claude', { claudeSessionId: 'C-z5o' })

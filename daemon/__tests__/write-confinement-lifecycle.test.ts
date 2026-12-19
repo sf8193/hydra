@@ -52,7 +52,7 @@ const fakeClaude = {
   },
   // The real start check, on the fake engine's launch.
   verifyConfinement: (policy: LaunchPolicy, launched: any) => verifyConfinement({ ...confinementRules(policy.canOnlyWriteTo!), servers: confinementServers(policy.canOnlyWriteTo!) }, launched.debugLogPath),
-  stop: async (info: SessionInfo) => { stops.push(info.sessionId); return { status: 'stopped' } }, isAlive: () => false, surface: () => null,
+  stop: async (info: SessionInfo) => { stops.push(info.sessionId); return { status: 'stopped' } }, liveness: () => 'dead', surface: () => null,
   recoveryPlan: (s: any, o: any) => orig.claude.recoveryPlan(s, o),
 }
 /** A debug file, as Claude Code writes it, that shows the policy's rules applied. */

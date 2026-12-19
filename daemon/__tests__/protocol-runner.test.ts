@@ -645,7 +645,7 @@ describe('protocol runner — health monitor', () => {
 })
 
 describe('health monitor — callback behavior', () => {
-  const fakeAdapter = (alive: boolean) => harnessFakeAdapter({ isAlive: () => alive, usage: () => null })
+  const fakeAdapter = (alive: boolean) => harnessFakeAdapter({ liveness: () => alive ? 'alive' : 'dead', usage: () => null })
 
   function setupSession(sessionId: string, overrides: Record<string, unknown> = {}) {
     registry.set(sessionId, {
@@ -677,7 +677,7 @@ describe('health monitor — callback behavior', () => {
 
   test('working session is not nudged', async () => {
     const run = createTestRun()
-    setupSession('test-critic', { lastActive: Date.now() - 6 * 60 * 1000, adapter: harnessFakeAdapter({ isAlive: () => true, usage: () => null, turn: () => ({ live: 'working', activityAt: null, confirmedComplete: false, answer: () => null }) }) })
+    setupSession('test-critic', { lastActive: Date.now() - 6 * 60 * 1000, adapter: harnessFakeAdapter({ liveness: () => 'alive', usage: () => null, turn: () => ({ live: 'working', activityAt: null, confirmedComplete: false, answer: () => null }) }) })
     setupSession('test-owner')
     transport.bridges.set('test-critic', { sessionId: 'test-critic', socket: {} as any, buf: '' })
 

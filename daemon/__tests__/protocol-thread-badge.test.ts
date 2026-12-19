@@ -19,7 +19,7 @@ const had = gateway.updateSessionVisual
 const painted: Array<string | undefined> = []
 
 beforeEach(() => {
-  aliveSpy = spyOn(engines.claude, 'isAlive').mockReturnValue(true)
+  aliveSpy = spyOn(engines.claude, 'liveness').mockReturnValue('alive')
   // The harness's thread is not a platform thread and not indexed: let the repaint through to the gateway.
   isThread = spyOn(gateway, 'isThreadId').mockReturnValue(true)
   owns = spyOn(registry, 'getByThread').mockImplementation(t => [...registry.values()].find(i => i.threadId === t && i.sessionType === 'thread_owner')?.sessionId)

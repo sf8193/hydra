@@ -6,6 +6,7 @@
 
 import { execFileSync, execFile } from 'child_process'
 import { tmuxNewSession } from './tmux-session.js'
+import type { SessionLiveness } from '../shared/host-protocol.js'
 
 /** How long a sync tmux call on the daemon's loop may take before it is killed. */
 export const TMUX_TIMEOUT_MS = 2_000
@@ -83,6 +84,12 @@ export function tmuxSessionState(name: string, opts: { ignoreHold?: boolean } = 
   } catch (err) {
     return exitedWithStatus(err) ? 'dead' : 'not responding'
   }
+}
+
+/** A session's liveness as tmux reports it: a tmux that does not answer is 'unreachable', not 'dead'. */
+export function tmuxLiveness(name: string, opts: { ignoreHold?: boolean } = {}): SessionLiveness {
+  const state = tmuxSessionState(name, opts)
+  return state === 'not responding' ? 'unreachable' : state
 }
 
 /**
