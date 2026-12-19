@@ -99,7 +99,7 @@ describe('deliver --thread <id> --revive', () => {
 
   test('a session whose host does not answer waits (exit 5): not reported as an orphan (4), not revived over', async () => {
     const { threadId } = seedThread({ hung: true })
-    expect(await deliver(threadId)).toMatchObject({ ok: false, exitCode: 5, error: expect.stringContaining('waiting for it') })
+    expect(await deliver(threadId)).toMatchObject({ ok: false, exitCode: 5, error: expect.stringContaining('host cannot be reached') })
     expect(spawns).toHaveLength(0)
   })
 

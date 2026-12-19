@@ -42,7 +42,7 @@ function gateReason(info: SessionInfo): string | undefined {
 
 /**
  * The one way to hand a message to a session's engine: the drift gate first (a session whose policy no longer matches hydra.toml, or that
- * was never verified, is not delivered to), then `deliverable` (an orphaned, dead or unreachable session is refused, not queued behind a bridge that
+ * was never verified, is not delivered to), then `deliverable` (an orphaned or dead session is refused, not queued behind a bridge that
  * will never read it), then the adapter. Every adapter delivery goes through here, so no engine checks either (a session with no adapter,
  * such as main, is not one). `bridge` is the caller's transport's `bridgeState`.
  */
@@ -52,8 +52,7 @@ export function deliverToAdapter(info: SessionInfo, msg: Notification, bridge: B
   const can = deliverable(occupancyOf(info, bridge))
   if (!can.ok) {
     const reason = `${info.tmuxName} is ${can.reason}`
-    // A host that cannot answer is a wait, not a verdict: the sender retries, and a schedule keeps it owed.
-    return Promise.resolve(can.why === 'unreachable' ? { status: 'rejected', retryable: true, reason } : { status: 'rejected', retryable: false, reason, standing: true })
+    return Promise.resolve({ status: 'rejected', retryable: false, reason, standing: true })
   }
   const delivery = info.adapter.deliver(info, msg)
   // Counted beside the caller's promise, not through it: the caller's own timing and its failures are as the adapter gave them.

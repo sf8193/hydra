@@ -1391,6 +1391,10 @@
       "shared_constants"
     ],
     [
+      "sessions_idle-limit",
+      "infra_tmux"
+    ],
+    [
       "app_session-health",
       "sessions_registry"
     ],
