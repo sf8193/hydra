@@ -263,6 +263,19 @@ describe('bridgeWaitMs across a tmux hang', () => {
     expect(occupancyOf(rec, { connected: false }, now + ORPHAN_GRACE_MS, [rec])).toBe('starting')
     expect(occupancyOf(rec, { connected: false }, now + ORPHAN_GRACE_MS + 1, [rec])).toBe('orphaned')
   })
+
+  it('a short blip does not restart the grace: a real orphan stays an orphan', () => {
+    _setDaemonStartedAtForTesting(0)
+    let now = 1_000_000
+    let answering = true
+    _setTmuxForTesting({ now: () => now, exec: (() => { if (!answering) throw Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }); return '' }) as any })
+    const rec = { sessionId: 'h-2', tmuxName: 'h-2', createdAt: now - 10 * 60_000, adapter: engines.claude } as any
+    expect(occupancyOf(rec, { connected: false }, now, [rec])).toBe('orphaned')
+    answering = false
+    occupancyOf(rec, { connected: false }, now, [rec])   // one timeout starts a hold
+    now += 30_000; answering = true
+    expect(occupancyOf(rec, { connected: false }, now, [rec])).toBe('orphaned')
+  })
 })
 
 describe('an unreachable session', () => {

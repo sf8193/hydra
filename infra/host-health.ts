@@ -20,7 +20,7 @@ import type { Vitals } from '../config/types.js'
 import { VITALS_DEFAULTS } from '../config/load.js'
 import { currentHydraConfig } from './hydra-config.js'
 import { awakeSince, suspendedSince } from '../shared/resume.js'
-import { tmuxHungSince } from './tmux.js'
+import { tmuxProbeHang } from './tmux.js'
 
 /** How many processes the memory alert lists. */
 const TOP_PROCESSES = 5
@@ -167,7 +167,7 @@ export type HostHealthDeps = {
   limits?: () => Vitals
   /** Whether the machine woke from sleep in the `ms` before `now` (shared/resume.ts). */
   resumedWithin?: (ms: number, now: number) => boolean
-  /** When tmux began not answering, while it still does not (infra/tmux.ts). */
+  /** When tmux began not answering, while it still does not: asks tmux once, see tmuxProbeHang (infra/tmux.ts). */
   tmuxHungSince?: () => number | undefined
   /** How long the machine was awake between two times (shared/resume.ts): a hang across a sleep is not as long as the clock says. */
   awakeMs?: (since: number, now: number) => number
@@ -180,7 +180,7 @@ export function createHostHealth({
   // A held loop is a suspension too, but not a wake: a stalling, saturated host must still be judged. A gap not yet
   // named ('asleep or stalled') counts as a wake until the OS says otherwise.
   resumedWithin = (ms, now) => { const s = suspendedSince(now - ms, now); return s !== null && s.cause !== 'stalled' },
-  tmuxHungSince: hungSince = tmuxHungSince,
+  tmuxHungSince: hungSince = tmuxProbeHang,
   awakeMs = (since, now) => awakeSince(since, now),
 }: HostHealthDeps) {
   const overload = createEpisode()
@@ -208,7 +208,7 @@ export function createHostHealth({
           toldHangSince = since
           log(`daemon: tmux has not answered for ${Math.round(hungFor / 1000)}s\n`)
           send('tmux hang', `🔌 **tmux is not answering**: no answer for ${Math.round(hungFor / 60_000)} min. Sessions with no bridge are left alone (not orphaned, not dead) until it answers.`, () => { tmuxHang.retract(hungFired); if (toldHangSince === since) toldHangSince = undefined })
-        } else if (toldHangSince !== undefined && since !== toldHangSince) {
+        } else if (toldHangSince !== undefined && since === undefined) {
           toldHangSince = undefined
           log('daemon: tmux is answering again\n')
           send('tmux recovery', '🔌 **tmux is answering again.**', () => {})
