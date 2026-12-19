@@ -17,7 +17,7 @@ import { registry, type SessionInfo } from '../sessions/registry.js'
 import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
 import { deliverAllHeld, notTold, tellThread } from './decision-notices.js'
 import { on } from '../infra/event-bus.js'
-import { KINDS, LETTERS, NONE, appendLog as append, answerOf, closedLine, decisionOf, expiredBy, isAnswer, openDecisions, readLog, offersWhy, whyOf, whyOffer, whyRow, WHYS, type Acted, type Answer, type Asked, type Closed, type Decision, type Entry, type Kind, type Letter, type Override, type TapAnswer, type WhyKind } from '../infra/decision-log.js'
+import { KINDS, LETTERS, NONE, appendLog as append, answerOf, closedLine, decisionOf, expiredBy, isAnswer, openDecisions, readLog, offersWhy, whyOf, whyCloseOf, whyOffer, whyRow, WHYS, WHY_LABELS, type Acted, type Answer, type Asked, type Closed, type Decision, type Entry, type Kind, type Letter, type Override, type TapAnswer, type WhyKind } from '../infra/decision-log.js'
 import { OUTCOME_ROOM, parseDuration } from '../shared/constants.js'
 import { clean } from '../shared/untrusted-text.js'
 import type { ParsedToolCall, ToolArgsMap } from '../shared/tool-args.js'
@@ -142,7 +142,6 @@ function outcomeOf(d: Decision, c: Answer | Override): string {
 
 /** The why row a card keeps after a close that offers one (whyOffer): optional, one tap. */
 const WHY_PROMPT = 'Why, if it helps?'
-export const WHY_LABELS: Record<WhyKind, string> = { once: 'Not this time', never: 'Never this kind', other: 'Other reason…' }
 /** The card's text and buttons once `c` closed it: with the why row its line records (whyRow). */
 function closedWithRow(d: Decision, c: Answer | Override): { text: string; buttons?: ButtonDef[] } {
   const row = whyRow(c), text = closedCard(d, outcomeOf(d, c))
@@ -368,6 +367,16 @@ const VOID_REASON_MAX = OUTCOME_ROOM - 150
 const voidedOutcome = (a: Asked, answer: Answer | undefined, by: string, reason: string): string =>
   `🚫 Voided by ${by}${answer ? ` (the operator had chosen ${answer.choice === NONE ? 'none of these' : optionOf(a, answer.choice)})` : ''}: ${reason}`
 
+/** A closed card's last lines as the log stands, and the why row it still offers: the one place that says what a card keeps. A void takes
+ *  the live answer's line off but keeps the answer in its own, and the row its miss was offered until the operator says why; a why said
+ *  stays on the card, voided or not. */
+function cardOutcome(d: Decision, log: Entry[]): { outcome: string; row: readonly WhyKind[] } {
+  const counting = closedLine(log, d.id), answer = whyCloseOf(log, d)
+  const base = counting?.how === 'voided' && d.event === 'asked' ? voidedOutcome(d, isAnswer(answer) ? answer : undefined, counting.by, counting.evidence.text) : outcomeOf(d, answer as Answer | Override)
+  const why = whyOf(log, d.id)
+  return why ? { outcome: `${base}\nWhy: ${WHY_LABELS[why]}`, row: [] } : { outcome: base, row: whyRow(answer) }
+}
+
 /** `void_decision`: the session in a decision's thread says the decision, or the operator's answer to it, no longer stands (its case
  *  moved on). Final: nothing after a void counts; an answer the operator gave before it still counts, with its why. */
 export function voidDecision(callerSessionId: string | undefined, args: { id: string; reason: string }, stateDir = STATE_DIR, now = Date.now()): string {
@@ -385,12 +394,11 @@ export function voidDecision(callerSessionId: string | undefined, args: { id: st
   if (current && !isAnswer(current)) throw new Error(`void_decision: decision ${asked.id} is already closed (${current.how})`)
   const at = new Date(now).toISOString()
   append(stateDir, { event: 'closed', id: asked.id, how: 'voided', by: caller.tmuxName, evidence: { text: reason, at }, at })
-  const voided = voidedOutcome(asked, current, caller.tmuxName, reason)
-  // The answer still counts, and so does a why it was offered: a miss whose why is still owed keeps its row on the voided card, the one place the operator can give it.
-  if (current && whyRow(current).length && whyOf(log, asked.id) === undefined) {
-    gateway.edit(asked.thread, asked.messageId, `${closedCard(asked, voided)}\n${WHY_PROMPT}`, { card: true, buttons: whyButtons(asked.id, whyRow(current)) })
+  const { outcome, row } = cardOutcome(asked, readLog(stateDir))
+  if (row.length) {
+    gateway.edit(asked.thread, asked.messageId, `${closedCard(asked, outcome)}\n${WHY_PROMPT}`, { card: true, buttons: whyButtons(asked.id, row) })
       .catch(e => process.stderr.write(`daemon: decision ${asked.id}: card not updated: ${(e as Error).message}\n`))
-  } else closeCard(asked, voided)
+  } else closeCard(asked, outcome)
   return `decision ${asked.id} voided${current ? '; the operator\'s answer still counts in the measures' : ''}`
 }
 
@@ -517,9 +525,8 @@ export function decideWhyClick(customId: string, userId: string, operators: stri
   if (!operators.includes(userId)) return { kind: 'refuse', text: "Only hydra.toml's operator says why." }
   const d = decisionOf(log, m[1])
   if (!d) return { kind: 'refuse', text: 'hydra has no record of this decision.' }
-  // The close that counts for a why is the operator's answer, as whyOf and the measures read it: a void after a tap does not take the row back
-  // (answerOf), so a miss the footer counts as asked is one this click can answer. A later answer replaces the tap, and offers its own row or none.
-  const closed = answerOf(log, d.id) ?? closedLine(log, d.id)
+  // The close that counts for a why (whyCloseOf), as the footer reads it: a miss the footer counts as asked is one this click can answer.
+  const closed = whyCloseOf(log, d)
   if (!offersWhy(closed) || !whyRow(closed).includes(m[2] as WhyKind)) return { kind: 'refuse', text: 'This decision no longer has a miss to explain. Nothing was recorded.' }
   if (whyOf(log, d.id)) return { kind: 'refuse', text: 'You already said why on this one. Nothing was recorded.' }
   return { kind: 'why', decision: d, closed, why: m[2] as WhyKind }
@@ -534,10 +541,7 @@ async function whyClick(click: ButtonClick, stateDir: string, now: number): Prom
   const at = new Date(now).toISOString()
   // Recorded before any await, so a second tap reads it as said.
   append(stateDir, { event: 'why', id: w.decision.id, why: w.why, by: click.userId, at })
-  // A card the session voided after the answer keeps its void line: the why is said of a miss that still counts, not of a live answer.
-  const last = closedLine(log, w.decision.id)
-  const outcome = last?.how === 'voided' && w.decision.event === 'asked' ? voidedOutcome(w.decision, w.closed as Answer, last.by, last.evidence.text) : outcomeOf(w.decision, w.closed)
-  await click.clearButtons(closedCard(w.decision, `${outcome}\nWhy: ${WHY_LABELS[w.why]}`), { card: true })
+  await click.clearButtons(closedCard(w.decision, cardOutcome(w.decision, readLog(stateDir)).outcome), { card: true })
     .catch(e => process.stderr.write(`daemon: decision ${w.decision.id}: card not updated: ${(e as Error).message}\n`))
   if (w.why === 'once') return
   const r = await tellThread(w.decision.thread, `The operator said why your guess on decision ${w.decision.id} missed: ${WHY_TOLD[w.why]}`, stateDir)

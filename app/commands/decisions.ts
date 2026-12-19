@@ -2,9 +2,8 @@
 // measures (measuresFooter): how many decisions were posted, how often the sessions' guesses held, and how often the operator overrode.
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { formatDuration, safeSend } from '../../infra/util.js'
-import { KINDS, WHYS, decisionMeasures, openDecisions, readLog, type Asked, type DecisionMeasures, type Entry, type Held, type Kind } from '../../infra/decision-log.js'
+import { KINDS, WHYS, WHY_LABELS, decisionMeasures, openDecisions, readLog, type Asked, type DecisionMeasures, type Entry, type Held, type Kind } from '../../infra/decision-log.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
-import { WHY_LABELS } from '../decisions.js'
 
 /** The case and topic a decision belongs to, before its question, so a case's decisions read together. */
 const caseLabel = (a: Asked) => a.case ? `[${a.case}${a.topic ? ` · ${a.topic}` : ''}] ` : ''
