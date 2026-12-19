@@ -240,6 +240,31 @@ describe('idle reap (HYDRA_IDLE_REAP_DAYS)', () => {
     expect(a.idleDeadline!).toBeGreaterThan(Date.now() + DAY)
   })
 
+  test('a session whose host does not answer is not nudged, and one that stops answering after the nudge is not reaped', async () => {
+    process.env.HYDRA_IDLE_REAP_DAYS = '2'
+    jest.useFakeTimers()
+    let liveness: 'alive' | 'unreachable' = 'unreachable'
+    const adapter = { liveness: () => liveness, isConnected: () => false } as any
+    const a = owner('a', { idleDeadline: Date.now() - 1, lastActive: Date.now() - 3 * DAY, adapter })
+    resumeIdleLimit('a')
+    jest.advanceTimersByTime(1)
+    await settle()
+    expect(sent).toEqual([])
+    expect(a.idleDeadline!).toBeGreaterThan(Date.now() + DAY)
+
+    a.idleDeadline = Date.now() - 1
+    liveness = 'alive'
+    clearIdleLimit('a')
+    resumeIdleLimit('a')
+    jest.advanceTimersByTime(1)
+    await settle()
+    expect(sent.length).toBe(1)
+    liveness = 'unreachable'
+    jest.advanceTimersByTime(IDLE_GRACE_MS)
+    await settle()
+    expect(reapCalls).toEqual([])
+  })
+
   test('an ephemeral reap is unchanged by the knob, working or not', async () => {
     process.env.HYDRA_IDLE_REAP_DAYS = '2'
     jest.useFakeTimers()

@@ -402,6 +402,7 @@ describe('D2: a message written to a session as it starts is pushed again until 
     expect(at({ turnStarted: undefined })).toBe('clear')
     expect(at({ occupancy: 'dead' })).toBe('clear')
     expect(at({ occupancy: 'stuck' })).toBe('wait')
+    expect(at({ occupancy: 'unreachable' })).toBe('wait')
     expect(at({ idle: false })).toBe('wait')
     expect(at({ ageMs: EXPECT_WINDOW_MS - 1 })).toBe('wait')
   })
