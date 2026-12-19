@@ -14,6 +14,11 @@ import { getWatchesBySession } from '../../connectors/github/pr-watch.js'
 import { getActiveRuns } from '../protocol-runner.js'
 import { isForMain, mainAlive, mainContext, mainStartedAt, mainTmux } from '../../sessions/main.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
+import { homeBoardFor } from '../dashboard.js'
+import { SESSIONS_LAYOUT } from '../../shared/home-layout.js'
+
+/** The most sessions a typed `sessions` reads, as the slash command does. */
+const HOME_LIST_ROWS = 40
 
 export const daemonStartedAt = Date.now()
 
@@ -243,6 +248,8 @@ async function refreshListDisplay(): Promise<void> {
 
 export async function handleListIntercept(msg: InboundMessage): Promise<void> {
   void gateway.react(msg.channelId, msg.id, '📊').catch(() => {})
+  // Where the platform draws the Home board in messages, `sessions` is the board's own sessions layout: the answer of the `/sessions` command, not a second list.
+  if (gateway.postHome) return gateway.postHome(msg.channelId, await homeBoardFor(msg.channelId, true, HOME_LIST_ROWS, SESSIONS_LAYOUT), msg.id)
   const text = await renderLiveList()
   // safeSend chunks over-length output — a raw gateway.send silently drops
   // the whole list once enough sessions push it past Discord's 2000-char cap.

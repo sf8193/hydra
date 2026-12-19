@@ -229,7 +229,7 @@ const ownStates = (rows: OnYouRow[], scope?: { own?: string }): boolean => !!sco
  * ON_YOU_LINES that `fits` the gateway's room are listed, oldest first, the rest counted in `more` and `pastDay` (listOldest: the rule of all three groups); `shown` and `listed` tell a row which of its
  * own lines and items are there, so it does not repeat them. The gateway draws exactly the lines returned, and cuts none.
  */
-export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: { own?: string }): { onYou: BoardOnYou | null; shown: Set<string>; listed: Set<string> } {
+export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: { own?: string }, uncut?: true): { onYou: BoardOnYou | null; shown: Set<string>; listed: Set<string> } {
   if (ownStates(rows, scope) && !needsOf(rows.find(r => r.sessionId === scope!.own)!).some(n => !n.key)) return { onYou: null, shown: new Set(), listed: new Set() }
   const all = new Map<string, BoardNeed>()
   const wait = (since: number) => { const w = waitMark(since, now); return w ? { wait: w } : {} }
@@ -247,7 +247,7 @@ export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: 
     else add(keyOf(r, n), entry(r, n))
   }
   const sorted = [...all.values()].sort((a, b) => a.since - b.since)
-  const { drawn, more, pastDay } = listOldest(sorted, ON_YOU_LINES, fits, now)
+  const { drawn, more, pastDay } = listOldest(sorted, uncut ? Infinity : ON_YOU_LINES, fits, now)
   const kept = new Set(drawn)
   const shown = new Set<string>()
   const listed = new Set<string>()
@@ -269,7 +269,7 @@ export const selfListedKey = (sessionId: string): string => `${sessionId}\n\0sel
  * every working session would be there. `listed` tells a row which of its items are listed (`sessionId\nkey`, `selfListedKey`), so it does not
  * draw them again. Null on the board the board's own overview draws in full (as onYouOf).
  */
-export function heldOf(rows: OnYouRow[], kind: 'me' | 'others', fits: OnYouFits, now: number, scope?: { own?: string }): { held: BoardHeld | null; listed: Set<string> } {
+export function heldOf(rows: OnYouRow[], kind: 'me' | 'others', fits: OnYouFits, now: number, scope?: { own?: string }, uncut?: true): { held: BoardHeld | null; listed: Set<string> } {
   if (ownStates(rows, scope)) return { held: null, listed: new Set() }
   const heldBy = (i: OverviewItem) => !i.derived && (kind === 'me' ? i.holder === 'me' : typeof i.holder === 'object')
   const id = (r: Pick<OnYouRow, 'sessionId'>, key: string) => `${r.sessionId}\n${key.toLowerCase()}`
@@ -291,7 +291,7 @@ export function heldOf(rows: OnYouRow[], kind: 'me' | 'others', fits: OnYouFits,
     if (own?.declared && typeof own.holder === 'object' && !r.turnCarried) all.set(`${r.sessionId}\n\0self`, entryOf(r, { text: own.move, ...(own.moveUrl ? { moveUrl: own.moveUrl } : {}), since: r.progress!.at }, own.holder))
   }
   const sorted = [...all.values()].sort((a, b) => a.since - b.since)
-  const { drawn, more, pastDay } = listOldest(sorted, HELD_LINES, fits, now)
+  const { drawn, more, pastDay } = listOldest(sorted, uncut ? Infinity : HELD_LINES, fits, now)
   const kept = new Set(drawn)
   const listed = new Set<string>()
   for (const r of rows) {

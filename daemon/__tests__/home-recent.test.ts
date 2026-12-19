@@ -2,6 +2,7 @@
 // never the board's own session or a placeholder that made a thread and said nothing.
 import { afterAll, expect, test } from 'bun:test'
 import { __test as dashboardTest } from '../../app/dashboard.js'
+import { SESSIONS_LAYOUT } from '../../shared/home-layout.js'
 import { registry, threadRegistry, type ThreadMetadata } from '../../sessions/registry.js'
 import { executeTool } from '../../app/bridge-dispatch.js'
 import { fakeAdapter } from './test-harness.js'
@@ -38,12 +39,12 @@ const probe = async () => ({ status: 'idle' as const, actionable: false, oauthUr
 
 // Guards: Recent filled with the prompts sessions were given, and with the board's own session and placeholders.
 test('Recent lists described threads only, the board\'s own thread left out', async () => {
-  const scoped = await dashboardTest!.homeBoards(probe)('rc-own-thread', false, 40)
+  const scoped = await dashboardTest!.homeBoards(probe)('rc-own-thread', false, 40, SESSIONS_LAYOUT)
   expect(scoped.recent.map(r => [r.name, r.description])).toEqual([['rc-done-name', 'Shipped the refund fix']])   // the handoff thread, whose last session is running, is not there
 })
 
 test('the all-sessions board lists every described thread, newest first, and no prompt', async () => {
-  const all = await dashboardTest!.homeBoards(probe)('C-elsewhere', true, 40)
+  const all = await dashboardTest!.homeBoards(probe)('C-elsewhere', true, 40, SESSIONS_LAYOUT)
   const mine = all.recent.filter(r => r.name.startsWith('rc-'))
   expect(mine.map(r => r.description)).toEqual(["The earlier life of the board's own session", 'Shipped the refund fix'])
   expect(all.recent.some(r => r.description.includes('You are a builder'))).toBe(false)
@@ -60,6 +61,6 @@ test('what a session says it did with set_description is what Recent lists once 
   await executeTool('set_description', { session_id: sid, description: 'Fixed the retry loop' }, sid)
   threadRegistry.closeHistoryEntry(tid, registry.get(sid)!)
   registry.delete(sid)
-  const all = await dashboardTest!.homeBoards(probe)('C-elsewhere', true, 40)
+  const all = await dashboardTest!.homeBoards(probe)('C-elsewhere', true, 40, SESSIONS_LAYOUT)
   expect(all.recent.find(r => r.name === 'rclive')?.description).toBe('Fixed the retry loop')
 })

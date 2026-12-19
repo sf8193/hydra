@@ -13,24 +13,27 @@ import {
   type Client,
   type Guild,
   type MessageMentionOptions,
+  type TextBasedChannel,
 } from 'discord.js'
 import type { HomeDrawing, HomeRequest } from './gateway.js'
-import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
+import { NEEDS_LAYOUT, SESSIONS_LAYOUT, type HomeLayout } from '../shared/home-layout.js'
 import { moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, inTrouble, holderTitle, runsOf, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
 import { homeStatusName } from '../infra/home-status.js'
 import { cutAtWord } from '../shared/text.js'
 
-export const HOME_COMMAND: ChatInputApplicationCommandData = {
-  name: 'action_items',
-  description: 'Your sessions and where each is at, shown to you alone',
-  options: [{
-    type: ApplicationCommandOptionType.String as const,
-    name: 'scope',
-    description: "In a session's thread, the board is that session and the ones it spawned; all shows every session",
-    required: false,
-    choices: [{ name: 'all', value: 'all' }],
-  }],
-}
+const SCOPE_OPTIONS = [{
+  type: ApplicationCommandOptionType.String as const,
+  name: 'scope',
+  description: "In a session's thread, the board is that session and the ones it spawned; all shows every session",
+  required: false,
+  choices: [{ name: 'all', value: 'all' }],
+}]
+
+/** One command answers one question: `/action_items` what waits on whom, `/sessions` who is running. Each is a layout of the Home modules. */
+export const HOME_COMMAND: ChatInputApplicationCommandData = { name: 'action_items', description: 'What waits on you, on me and on others, shown to you alone', options: SCOPE_OPTIONS }
+export const SESSIONS_COMMAND: ChatInputApplicationCommandData = { name: 'sessions', description: 'Every session and where each is at, shown to you alone', options: SCOPE_OPTIONS }
+/** The commands, each with its fixed layout: none for `/action_items`, which draws the gateway's default (hydra.toml may set it). */
+export const HOME_COMMANDS: { command: ChatInputApplicationCommandData; layout?: HomeLayout }[] = [{ command: HOME_COMMAND }, { command: SESSIONS_COMMAND, layout: SESSIONS_LAYOUT }]
 
 /** The command's name before it was renamed: a guild that still has it registered gets it removed (registerHomeIn). */
 const RETIRED_COMMAND = 'home'
@@ -136,7 +139,7 @@ function rowText(s: BoardSession): Row {
 }
 
 /** A row of a module: its text, and the CI marks it drew (the legend names those left on the board). */
-type Row = { text: string; marks?: ReadonlySet<string> }
+type Row = { text: string; marks?: ReadonlySet<string>; /** How many asks (item lines) this row holds, when it is a slice of a longer list: what is left off is counted in asks, not in slices. */ count?: number }
 const plain = (text: string): Row => ({ text })
 
 /** `each`: how many sessions one of its rows stands for, when not one (the idle line names them all), so what does not fit is counted in sessions. */
@@ -164,20 +167,34 @@ const onYouText = (needs: BoardNeed[], more: number, pastDay: number): string =>
 /** Whether one row has room for the On you with these `needs` listed, `more` counted past them (`pastDay` of those past a day). */
 export const onYouFits: OnYouFits = (needs, more, pastDay) => onYouText(needs, more, pastDay).length <= ROW_MAX
 
+/** Discord cuts no group: what waits on the operator is drawn whole, a session's run of lines being one row, and the pages take as many embeds as it needs. When the pages run out, rows come off the end of the board, On others and On me before On you. */
+const never: OnYouFits = () => true
+
 /** How Discord draws the board: rows with their builders rolled into them (no nesting), the default layout of `/action_items`. */
-export const HOME_DRAWING: HomeDrawing = { fits: onYouFits, surface: 'discord', layout: DEFAULT_LAYOUT, nests: false }
+export const HOME_DRAWING: HomeDrawing = { fits: never, surface: 'discord', layout: NEEDS_LAYOUT, nests: false, uncut: true }
+
+/** A group's text as rows of at most ROW_MAX, cut between lines: one row when it fits (the common case), else as many as it takes, each carried to the next embed or page rather than cut. */
+function chunked(text: string): Row[] {
+  const rows: Row[] = []
+  let cur = ''
+  for (const line of text.split('\n')) {
+    if (cur && cur.length + 1 + line.length > ROW_MAX) { rows.push(plain(cur)); cur = line } else cur = cur ? `${cur}\n${line}` : line
+  }
+  rows.push(plain(cur))
+  return rows.length === 1 ? rows : rows.map(r => ({ ...r, count: r.text.split('\n').filter(l => l.startsWith('- ')).length }))
+}
 
 /** The On you as one group (none when the board's own row draws it): its title says how many, and under it one line per thing waiting, oldest first, then the counts of the rest. */
 function onYouGroup(o: BoardOnYou | null): Group {
   if (!o) return { title: '', rows: [] }
   const total = o.needs.length + o.more
-  return { title: `${holderTitle('you')} · ${total || 'nothing'}`, rows: total ? [{ text: onYouText(o.needs, o.more, o.pastDay) }] : [] }
+  return { title: `${holderTitle('you')} · ${total || 'nothing'}`, rows: total ? chunked(onYouText(o.needs, o.more, o.pastDay)) : [] }
 }
 
 /** On me or On others as one group (none when nothing is held, or the board's own row draws it): its title says how many, and under it one line per item, oldest first, then the count of the rest. */
 function heldGroup(kind: 'me' | 'others', h: BoardHeld | null, agent?: string): Group {
   if (!h || !(h.items.length + h.more)) return { title: '', rows: [] }
-  return { title: `${holderTitle(kind, agent)} · ${h.items.length + h.more}`, rows: [{ text: onYouText(h.items, h.more, h.pastDay) }] }
+  return { title: `${holderTitle(kind, agent)} · ${h.items.length + h.more}`, rows: chunked(onYouText(h.items, h.more, h.pastDay)) }
 }
 
 /** The board as titled groups of rows (its sessions, those idle over a day, then the finished ones), and the line that closes it. */
@@ -213,7 +230,7 @@ function clipRow(row: string): string {
 }
 
 /** One row of the board, with `head` (its group's title) over it when it is the first of its group in an embed. */
-type Piece = { group: number; text: string; marks?: ReadonlySet<string>; head?: string; /** A module that goes on into this embed: its heading says so. */ cont?: true }
+type Piece = { group: number; text: string; count?: number; marks?: ReadonlySet<string>; head?: string; /** A module that goes on into this embed: its heading says so. */ cont?: true }
 type Embed = Piece[]
 const pieceText = (p: Piece, count = ''): string => p.head ? `## ${esc(p.head)}${p.cont ? ' (cont.)' : count}${p.text ? `\n${p.text}` : ''}` : p.text
 /** Room kept in a heading for the count of rows drawn under it, which is known only when the pages are done. */
@@ -221,7 +238,7 @@ const COUNT_ROOM = ' (000)'
 
 /** What did not fit, by group: "Not shown: 152 more in Active Sessions, 5 in Recent". */
 function notShown(groups: Group[], hidden: number[]): string | undefined {
-  const parts = groups.flatMap((g, i) => hidden[i] ? [`${hidden[i]} ${i === hidden.findIndex(Boolean) ? 'more ' : ''}in ${oneLine(g.title.replace(/ \(\d+\)$/, ''))}`] : [])
+  const parts = groups.flatMap((g, i) => hidden[i] ? [`${hidden[i]} ${i === hidden.findIndex(Boolean) ? 'more ' : ''}in ${oneLine(g.title.replace(/ (\(\d+\)| · \d+)$/, ''))}${g.title.startsWith(holderTitle('you')) ? ' (all on /sessions)' : ''}`] : [])
   return parts.length ? `_Not shown: ${parts.join(', ')}_` : undefined
 }
 
@@ -266,14 +283,14 @@ export function discordHomePages(board: HomeBoard, maxPages = MAX_PAGES): APIEmb
     const each = g.each ?? 1
     // The heading goes over the module's first row; a module that goes on into the next embed says "(cont.)" in a heading there.
     let started = false
-    const headed = (row: Row, goesOn = false): Piece => ({ group: gi, text: row.text, ...(row.marks ? { marks: row.marks } : {}), ...(g.title ? (!started ? { head: g.title } : goesOn ? { head: g.title.replace(/ \(\d+\)$/, ''), cont: true as const } : {}) : {}) })
-    const whole = (rows.length ? rows : [plain('')]).map((row, k): Piece => ({ group: gi, text: row.text, ...(row.marks ? { marks: row.marks } : {}), ...(k === 0 && g.title ? { head: g.title } : {}) }))
+    const headed = (row: Row, goesOn = false): Piece => ({ group: gi, text: row.text, ...(row.count ? { count: row.count } : {}), ...(row.marks ? { marks: row.marks } : {}), ...(g.title ? (!started ? { head: g.title } : goesOn ? { head: g.title.replace(/ (\(\d+\)| · \d+)$/, ''), cont: true as const } : {}) : {}) })
+    const whole = (rows.length ? rows : [plain('')]).map((row, k): Piece => ({ group: gi, text: row.text, ...(row.count ? { count: row.count } : {}), ...(row.marks ? { marks: row.marks } : {}), ...(k === 0 && g.title ? { head: g.title } : {}) }))
     // A module that fits an embed and a page whole is never split: it starts the next embed (or page) when what is left does not hold it. Only a module longer than that goes on over embeds.
     if (!full && here().length && !room(here(), page(), whole) && room([], [[]], whole)) next(whole[0]!, descOf(whole).length)
     for (const row of rows.length ? rows : [plain('')]) {
       let piece = headed(row)
       if (!full && !room(here(), page(), [piece]) && here().length) { piece = headed(row, true); full = !next(piece) }
-      if (full) hidden[gi] += rows.length ? each : 0
+      if (full) hidden[gi] += rows.length ? row.count ?? each : 0
       else { here().push(piece); started = true }
     }
   })
@@ -288,7 +305,7 @@ export function discordHomePages(board: HomeBoard, maxPages = MAX_PAGES): APIEmb
     if (!from) break
     const at = from.findLastIndex(p => p.text)
     const [gone] = from.splice(at, 1)
-    hidden[gone!.group] += groups[gone!.group]!.each ?? 1
+    hidden[gone!.group] += gone!.count ?? groups[gone!.group]!.each ?? 1
     if (gone!.head && at < from.length && from[at]!.group === gone!.group) from[at] = { ...from[at]!, head: gone!.head }
     if (!last.length && page().length > 1) page().pop()
   }
@@ -303,7 +320,7 @@ export function discordHomePages(board: HomeBoard, maxPages = MAX_PAGES): APIEmb
 }
 
 /** Answers one `/action_items`: deferred at once (Discord waits 3 s for a first answer), then the handler's board or refusal, seen by the asker alone. */
-export async function answerHomeCommand(interaction: ChatInputCommandInteraction, handler: (req: HomeRequest) => Promise<void>): Promise<void> {
+export async function answerHomeCommand(interaction: ChatInputCommandInteraction, handler: (req: HomeRequest) => Promise<void>, layout?: HomeLayout): Promise<void> {
   await interaction.deferReply({ flags: MessageFlags.Ephemeral })
   let shown = false
   try {
@@ -312,6 +329,7 @@ export async function answerHomeCommand(interaction: ChatInputCommandInteraction
       channelId: interaction.channelId,
       all: interaction.options.getString('scope') === 'all',
       rows: HOME_ROWS,
+      ...(layout ? { layout } : {}),
       answer: async board => {
         const [first, ...rest] = discordHomePages(board)
         await interaction.editReply({ embeds: first!, allowedMentions: NO_MENTIONS })
@@ -328,19 +346,27 @@ export async function answerHomeCommand(interaction: ChatInputCommandInteraction
   }
 }
 
-/** The registered command is ours as we set it: name, description and options. Fields Discord fills in itself (contexts, integration types) are not compared, or every restart would edit it. */
-function sameAsOurs(c: ApplicationCommand): boolean {
-  return c.name === HOME_COMMAND.name && c.description === HOME_COMMAND.description && ApplicationCommand.optionsEqual(c.options, HOME_COMMAND.options ?? [])
+/** The board as messages in a channel, one per page, the first replying to `replyTo`: the typed `sessions` command, which answers as the slash command does but to everyone there. */
+export async function postHomePages(ch: TextBasedChannel, board: HomeBoard, replyTo?: string): Promise<void> {
+  if (!('send' in ch)) return   // a group DM cannot be sent to
+  for (const [i, embeds] of discordHomePages(board).entries()) await ch.send({ embeds, allowedMentions: NO_MENTIONS, ...(i === 0 && replyTo ? { reply: { messageReference: replyTo, failIfNotExists: false as const } } : {}) })
 }
 
-/** Registers `/action_items` in one guild if one of `operators` is in it, where it is missing or differs. True when it is there now. Throws what Discord refuses. */
+/** The registered command is ours as we set it: name, description and options. Fields Discord fills in itself (contexts, integration types) are not compared, or every restart would edit it. */
+function sameAsOurs(c: ApplicationCommand, ours: ChatInputApplicationCommandData): boolean {
+  return c.name === ours.name && c.description === ours.description && ApplicationCommand.optionsEqual(c.options, ours.options ?? [])
+}
+
+/** Registers `/action_items` and `/sessions` in one guild if one of `operators` is in it, where it is missing or differs. True when it is there now. Throws what Discord refuses. */
 export async function registerHomeIn(guild: Guild, operators: string[]): Promise<boolean> {
   const member = await Promise.any(operators.map(id => guild.members.fetch(id))).catch(() => null)
   if (!member) return false
   const commands = await guild.commands.fetch()
-  const existing = commands.find(c => c.name === HOME_COMMAND.name)
-  if (!existing) await guild.commands.create(HOME_COMMAND)
-  else if (!sameAsOurs(existing)) await existing.edit(HOME_COMMAND)
+  for (const { command } of HOME_COMMANDS) {
+    const existing = commands.find(c => c.name === command.name)
+    if (!existing) await guild.commands.create(command)
+    else if (!sameAsOurs(existing, command)) await existing.edit(command)
+  }
   // After the new command is there, so a failed create leaves the operator the old one.
   await commands.find(c => c.name === RETIRED_COMMAND)?.delete()
   return true

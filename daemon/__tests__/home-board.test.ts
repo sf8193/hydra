@@ -1,6 +1,7 @@
 // The Home board on demand reads a status only for the rows it will show, and asks that arrive while one board is being built share it.
 import { afterAll, expect, test } from 'bun:test'
 import { __test as dashboardTest } from '../../app/dashboard.js'
+import { SESSIONS_LAYOUT } from '../../shared/home-layout.js'
 import { registry } from '../../sessions/registry.js'
 import { fakeAdapter } from './test-harness.js'
 
@@ -17,13 +18,13 @@ afterAll(() => { for (const id of ids) registry.delete(id) })
 test('200 live sessions: 40 rows read once for two asks at the same time, the other 160 counted unread', async () => {
   let probes = 0
   const boardFor = dashboardTest!.homeBoards(async () => { probes++; await Bun.sleep(5); return { status: 'idle', actionable: false, oauthUrl: null } })
-  const [a, b] = await Promise.all([boardFor('C-general', false, 40), boardFor('C-general', false, 40)])
+  const [a, b] = await Promise.all([boardFor('C-general', false, 40, SESSIONS_LAYOUT), boardFor('C-general', false, 40, SESSIONS_LAYOUT)])
   expect(probes).toBe(40)
   expect(b).toBe(a)
   expect(a.sessions.map(s => s.sessionId)).toEqual(ids.slice(0, 40))
   expect(a.more).toBe(160)
   // Once built, the next ask reads afresh.
-  await boardFor('C-general', false, 40)
+  await boardFor('C-general', false, 40, SESSIONS_LAYOUT)
   expect(probes).toBe(80)
 })
 
@@ -33,7 +34,7 @@ test('a session whose Progress waits on the operator is read first, however long
   last.progress = { inFlight: 'x', next: 'y', needsYou: ['pick one'], at: Date.now() }
   try {
     const boardFor = dashboardTest!.homeBoards(async s => ({ status: s.progress?.needsYou.length ? 'needs_you' : 'idle', actionable: false, oauthUrl: null }))
-    const board = await boardFor('C-general', false, 40)
+    const board = await boardFor('C-general', false, 40, SESSIONS_LAYOUT)
     expect(board.sessions[0]!.sessionId).toBe(ids.at(-1)!)
     expect(board.sessions[0]!.status.state).toBe('needs_you')
     expect(board.sessions).toHaveLength(40)
@@ -57,4 +58,19 @@ test('a board asked for in a thread lists the needs of that thread\'s tree only;
     const all = await boardFor('tree-root-thread', true, 40)
     expect(all.onYou!.needs.map(n => n.text).sort()).toEqual(['kid asks', 'outsider asks', 'root asks'])
   } finally { for (const id of ['tree-root', 'tree-kid', 'tree-outsider']) { registry.delete(id); registry.deleteThread(`${id}-thread`) } }
+})
+
+// Guards: `uncut` dropped between the gateway's drawing and the board it builds (the live /action_items path), which cuts On you at 10 lines and counts the rest.
+test('the board a command asks for is the gateway\'s drawing: 14 sessions waiting on the operator are 14 needs in On you, none only counted', async () => {
+  const mk = (i: number) => { const id = `uncut-${i}`; registry.setThread(`${id}-thread`, id); registry.set(id, {
+    sessionId: id, tmuxName: id, threadId: `${id}-thread`, topic: 't', createdAt: Date.now(), lastActive: Date.now() - i, listening: false, engine: 'claude', sessionType: 'thread_owner',
+    progress: { inFlight: 'x', next: 'y', needsYou: [`ask ${i}`], at: Date.now() }, adapter: fakeAdapter({ isAlive: () => true, usage: () => null }),
+  } as never) }
+  const names = Array.from({ length: 14 }, (_, i) => `uncut-${i}`)
+  names.forEach((_, i) => mk(i))
+  try {
+    const board = await dashboardTest!.homeBoards(async () => ({ status: 'needs_you', actionable: false, oauthUrl: null }))('uncut-0-thread', true, 40)
+    expect(board.onYou!.needs.filter(n => /^ask \d+$/.test(n.text))).toHaveLength(14)
+    expect(board.onYou!.more).toBe(0)
+  } finally { for (const id of names) { registry.delete(id); registry.deleteThread(`${id}-thread`) } }
 })

@@ -49,7 +49,7 @@ import type {
 } from './gateway.js'
 import { shapeDiscordOutbound } from './discord-format.js'
 import { buttonRow } from './discord-buttons.js'
-import { answerHomeCommand, HOME_COMMAND, HOME_DRAWING, registerHomeCommand, registerHomeIn } from './discord-home.js'
+import { answerHomeCommand, HOME_COMMANDS, HOME_DRAWING, postHomePages, registerHomeCommand, registerHomeIn } from './discord-home.js'
 import { readDiscordLink } from './discord-link.js'
 import { readDiscordMessage, readDiscordPage, readDiscordRecent } from './discord-history.js'
 import { ThrottledQueue } from '../throttled-queue.js'
@@ -242,6 +242,7 @@ export class DiscordGateway implements ChatGateway {
   }
 
   homeDrawing = HOME_DRAWING
+  postHome: NonNullable<ChatGateway['postHome']> = async (channelId, board, replyTo) => { await postHomePages(await this.fetchTextChannel(channelId), board, replyTo) }
 
   onHomeRequest(operators: () => string[], handler: (req: HomeRequest) => Promise<void>): void {
     this.home = { operators, handler }
@@ -737,9 +738,8 @@ export class DiscordGateway implements ChatGateway {
   /** A button click: hands it to the registered handler, whose respond and clearButtons edit or answer the message it was on. `/action_items` goes to discord-home.ts. */
   private handleInteraction(interaction: import('discord.js').Interaction): void {
     if (!interaction.isButton()) {
-      if (interaction.isChatInputCommand() && interaction.commandName === HOME_COMMAND.name && this.home) {
-        answerHomeCommand(interaction, this.home.handler).catch(e => process.stderr.write(`discord gateway: /action_items failed: ${e}\n`))
-      }
+      const home = interaction.isChatInputCommand() ? HOME_COMMANDS.find(h => h.command.name === interaction.commandName) : undefined
+      if (home && interaction.isChatInputCommand() && this.home) answerHomeCommand(interaction, this.home.handler, home.layout).catch(e => process.stderr.write(`discord gateway: /${home.command.name} failed: ${e}\n`))
       return
     }
     if (!this.buttonClickHandler) return
