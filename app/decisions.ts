@@ -15,7 +15,7 @@ import { registry, type SessionInfo } from '../sessions/registry.js'
 import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
 import { toThread } from './targets.js'
 import { on } from '../infra/event-bus.js'
-import { KINDS, LETTERS, NONE, appendLog as append, closedLine, decisionOf, expiredBy, isAnswer, openDecisions, readLog, offersWhy, whyOf, whyOffer, whyRow, WHYS, type Acted, type Answer, type Asked, type Closed, type Decision, type Entry, type Kind, type Letter, type Override, type TapAnswer, type WhyKind } from '../infra/decision-log.js'
+import { KINDS, LETTERS, NONE, appendLog as append, closedLine, decisionOf, expiredBy, isAnswer, openDecisions, readLog, isLesson, offersWhy, whyOf, whyOffer, whyRow, WHYS, type Acted, type Answer, type Asked, type Closed, type Decision, type Entry, type Kind, type Letter, type Lesson, type Override, type TapAnswer, type WhyKind } from '../infra/decision-log.js'
 import { parseDuration } from '../shared/constants.js'
 import { gatewayProfile, utcClock } from '../shared/gateways/index.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
@@ -115,9 +115,9 @@ function closedWithRow(d: Decision, c: Answer | Override): { text: string; butto
   const row = whyRow(c), text = closedCard(d, outcomeOf(d, c))
   return row.length ? { text: `${text}\n${WHY_PROMPT}`, buttons: row.map(w => ({ id: `decision:${d.id}:why:${w}`, label: WHY_LABELS[w], style: 'secondary' })) } : { text }
 }
-/** What the session is told of the operator's why, so it learns the right lesson. `once` tells it nothing: there is no lesson, and a
- *  notice would wake it for none. */
-const WHY_TOLD: Record<Exclude<WhyKind, 'once'>, string> = {
+/** What the session is told of the operator's why, so it learns the right lesson: one line per Lesson. A why with no lesson tells it
+ *  nothing, since a notice would wake it for none. */
+const WHY_TOLD: Record<Lesson, string> = {
   never: 'never do this kind without asking: next time ask first, with nothing done or prepared; a review of misses drafts the ask-only rule line',
   other: 'another reason: if the operator says it in the thread, take the lesson from their words, not your guess',
 }
@@ -421,7 +421,7 @@ async function whyClick(click: ButtonClick, stateDir: string, now: number): Prom
   append(stateDir, { event: 'why', id: w.decision.id, why: w.why, by: click.userId, at })
   await click.clearButtons(closedCard(w.decision, `${outcomeOf(w.decision, w.closed)}\nWhy: ${WHY_LABELS[w.why]}`))
     .catch(e => process.stderr.write(`daemon: decision ${w.decision.id}: card not updated: ${(e as Error).message}\n`))
-  if (w.why === 'once' || !threadHasSession(w.decision.thread)) return
+  if (!isLesson(w.why) || !threadHasSession(w.decision.thread)) return
   const r = await toThread(w.decision.thread, `The operator said why your guess on decision ${w.decision.id} missed: ${WHY_TOLD[w.why]}`, { initiator: 'decision', source: 'decision', queue: true }, false)
   if (!r.ok) await safeSend(w.decision.thread, `⚠️ ${w.decision.session} could not be told why decision ${w.decision.id} missed: ${r.reason}`)
 }

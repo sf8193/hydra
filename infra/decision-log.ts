@@ -65,6 +65,9 @@ export type Reviewed = { event: 'reviewed'; ids: string[]; by: string; at: strin
  *  `other`, another reason, which the operator says in the thread. One per close: a second tap is refused. */
 export const WHYS = ['once', 'never', 'other'] as const
 export type WhyKind = typeof WHYS[number]
+/** The whys that carry a lesson: the session is told it, and the miss stays on the list a review reads. `once` carries none. */
+export type Lesson = Exclude<WhyKind, 'once'>
+export const isLesson = (w: WhyKind): w is Lesson => w !== 'once'
 export type Why = { event: 'why'; id: string; why: WhyKind; by: string; at: string }
 export type Entry = Asked | Acted | Closed | Reviewed | Why
 
@@ -218,6 +221,6 @@ export function unreviewedMisses(stateDir: string): Miss[] {
   return log.flatMap(d => {
     if ((d.event !== 'asked' && d.event !== 'acted') || reviewed.has(d.id) || guessHeld(log, d) !== false) return []
     const why = whyOf(log, d.id)
-    return why === 'once' && !(d.event === 'acted' && d.breach) ? [] : [{ decision: d, closed: closedLine(log, d.id), ...(why && { why }) } as Miss]
+    return why && !isLesson(why) && !(d.event === 'acted' && d.breach) ? [] : [{ decision: d, closed: closedLine(log, d.id), ...(why && { why }) } as Miss]
   })
 }
