@@ -187,6 +187,8 @@ export type SendOptions = {
 export interface ChatGateway {
   readonly platform: 'discord' | 'slack'
   readonly botId: string | null
+  /** Optional: the name the bot is known by on this platform; the board's On me says whose move it is with it ("On me (hydra)"), so "me" is never read as the operator. */
+  readonly botName?: string | null
 
   readonly canThreadInDM: boolean
   readonly dmThreadsAreExclusive: boolean

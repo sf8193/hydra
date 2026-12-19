@@ -30,6 +30,8 @@ export type HomeBoard = {
   title: string
   /** A board of one session's tree, not of every session: its title carries no count. */
   scoped: boolean
+  /** The agent the board belongs to (the bot's name on the platform), named in On me so that "me" is never read as the operator. */
+  agent?: string
   sessions: BoardSession[]
   /** Live sessions past the rows read: counted, not read. */
   more: number
@@ -302,7 +304,7 @@ export function heldOf(rows: OnYouRow[], kind: 'me' | 'others', fits: OnYouFits,
 /** The board's own session with an overview: the title names it, so its row opens with the overview and has no header line. */
 export const ownOverview = (s: BoardSession): boolean => !!s.own && !!s.progress?.overview?.stated
 /** The statuses a row or chip says nothing of: working and idle are not trouble, and a need is its lines (marked ❗). Any other (a dialog, a login, gone) is said: by a folded session's chip, by the header-less own row's status line. */
-export const QUIET_STATUSES: readonly HomeStatus[] = ['working', 'idle', 'needs_you']
+export const QUIET_STATUSES: readonly HomeStatus[] = HOME_STATUSES.filter(s => !inTrouble(s) || s === 'needs_you')
 /** Whether a header-less own row says its status (it is blocked, disconnected, at a login, ...): the one thing the dropped header carried that nothing else shows. */
 export const ownStatusShown = (s: BoardSession): boolean => ownOverview(s) && !QUIET_STATUSES.includes(s.status.state)
 
@@ -383,12 +385,14 @@ export type OverviewGroup = { kind: 'you' | 'me' | 'others'; title: string; item
 type PlainGroup = Omit<OverviewGroup, 'items'> & { items: OverviewItem[] }
 
 const GROUP_TITLES = { you: '🫵 On you', me: '🤖 On me', others: '🤼 On others' } as const
+/** A holder group's title, the one word on every surface; On me names the agent the board belongs to, so "me" is never read as the operator. */
+export const holderTitle = (kind: keyof typeof GROUP_TITLES, agent?: string): string => kind === 'me' && agent ? `${GROUP_TITLES.me} (${agent})` : GROUP_TITLES[kind]
 
 /**
  * The overview's groups, fixed and in this order: On you (always there, saying so when empty), On me, On others (each only when it has
- * items). Items are oldest first (`since ?? seen`), equal times as sent. The headline counts them, and only them: "1 on you · 1 on me · 2 on others", a zero left out except on you; a builder's need is its item's, never a count of its own.
+ * items). Items are oldest first (`since ?? seen`), equal times as sent. The headline (drawn by the Slack gateway; Discord's groups carry their own counts) counts them, and only them: "1 on you · 1 on me · 2 on others", a zero left out except on you; a builder's need is its item's, never a count of its own.
  */
-export function overviewGroups(o: { items: OverviewItem[] }, own = 0): { headline: string; groups: PlainGroup[] } {
+export function overviewGroups(o: { items: OverviewItem[] }, own = 0, agent?: string): { headline: string; groups: PlainGroup[] } {
   const kindOf = (i: OverviewItem): OverviewGroup['kind'] => i.holder === 'you' ? 'you' : i.holder === 'me' ? 'me' : 'others'
   // Oldest first by when it began waiting; equal times keep the order sent (the sort is stable).
   const of = (kind: OverviewGroup['kind']) => o.items.filter(i => kindOf(i) === kind).sort((a, b) => (a.since ?? a.seen) - (b.since ?? b.seen))
@@ -396,14 +400,14 @@ export function overviewGroups(o: { items: OverviewItem[] }, own = 0): { headlin
   const headline = [`${you.length + own} on you`, ...(me.length ? [`${me.length} on me`] : []), ...(others.length ? [`${others.length} on others`] : [])].join(' · ')
   const groups: PlainGroup[] = [
     { kind: 'you', title: GROUP_TITLES.you, items: you, empty: 'nothing on you' },
-    ...(me.length ? [{ kind: 'me' as const, title: GROUP_TITLES.me, items: me }] : []),
+    ...(me.length ? [{ kind: 'me' as const, title: holderTitle('me', agent), items: me }] : []),
     ...(others.length ? [{ kind: 'others' as const, title: GROUP_TITLES.others, items: others }] : []),
   ]
   return { headline, groups }
 }
 
-/** Whose turn it is, as a row says it: "On you", "On me", "On <name>". */
-export const holderWords = (h: OverviewHolder): string => `On ${typeof h === 'string' ? h : h.external}`
+/** Whose turn it is, as a row says it: "On you", "On <name>". On a session's row "me" is that session, not the bot: `session` names it ("On <session>"); a surface that has no such row passes none and keeps "On me". */
+export const holderWords = (h: OverviewHolder, session?: string): string => `On ${typeof h === 'string' ? (h === 'me' && session ? session : h) : h.external}`
 
 /** The items waiting on the operator, by key. */
 export const youKeys = (o: ProgressOverview | undefined): string[] => o?.items.filter(i => i.holder === 'you').map(i => i.key) ?? []
@@ -429,7 +433,7 @@ export function cutGroups<G extends { kind: OverviewGroup['kind']; items: unknow
 }
 
 /** An overview as the board draws it. `compact` (a row in a list of sessions): the headline, the On you items and the items that have a builder. `others`: the folded sessions no drawn item names. */
-export type BoardOverview = { /** Some of the items the headline counts are listed in the board's top blocks, not under it: the row says so, so a count is never left pointing at nothing. */ listedAbove?: true; /** Absent unless the session stated its overview (`stated`): a derived one has nothing of its own to count. */ headline?: string; stated: boolean; lead?: string; groups: OverviewGroup[]; compact: boolean; others?: BoardChip[] }
+export type BoardOverview = { /** What the Slack gateway draws over the groups; Discord's groups carry their own counts and draw none. Absent unless the session stated its overview (`stated`): a derived one has nothing of its own to count. */ headline?: string; stated: boolean; lead?: string; groups: OverviewGroup[]; compact: boolean; others?: BoardChip[] }
 
 /** What a row's overview draws from the sessions folded into it: `kids` (rollUp), `shown` the `sessionId\nline` needs the top On you lists, `ci` the CI state of the PRs it knows by URL. */
 export type OverviewContext = { /** The row's own status holds it on the operator (OnYouRow.statusNeed): one more on you, which the row's headline counts. */ statusNeed?: true; kids: readonly BoardKid[]; /** Other sessions on the board, which keep their own rows: a builder naming one is a chip to its thread too. */ known?: readonly BoardKid[]; shown: ReadonlySet<string>; ci: ReadonlyMap<string, string> }
@@ -444,11 +448,11 @@ export const linkKey = (url: string): string => { try { return new URL(url).href
  * `plain`: the board nests its sessions, so a builder an item names is a link
  * to its thread, in a row as in On you, and never a chip.
  */
-export type OverviewDraw = { order?: readonly HolderGroup[]; plain?: true }
+export type OverviewDraw = { order?: readonly HolderGroup[]; plain?: true; /** The agent the board belongs to: named in On me. */ agent?: string }
 export function boardOverview(o: { lead?: string; items: OverviewItem[] }, stated: boolean, compact: boolean, now: number, listed: (item: OverviewItem) => boolean = () => false, ctx: OverviewContext = NO_CONTEXT, draw: OverviewDraw = {}): BoardOverview {
   const asking = ctx.kids.filter(k => k.lines.length || k.asks).length + (ctx.statusNeed ? 1 : 0)
   // The headline counts items, and the row's own status need: never a builder's chip (an item that names it already carries its turn).
-  const { headline, groups: plain } = overviewGroups(o, ctx.statusNeed ? 1 : 0)
+  const { headline, groups: plain } = overviewGroups(o, ctx.statusNeed ? 1 : 0, draw.agent)
   const kids = new Map(ctx.kids.map(k => [k.name.toLowerCase(), k]))
   const known = new Map((ctx.known ?? []).map(k => [k.name.toLowerCase(), k]))
   const ci = new Map([...ctx.ci].map(([u, c]) => [linkKey(u), c]))
@@ -493,8 +497,7 @@ export function boardOverview(o: { lead?: string; items: OverviewItem[] }, state
     const lines = k.lines.filter(t => !ctx.shown.has(`${k.sessionId}\n${t}`))
     return named.has(k.name.toLowerCase()) && !lines.length && (!k.trouble || (k.carried && listedBuilders.has(k.name.toLowerCase()))) ? [] : [{ ...chipOf(k.name, k), ...(lines.length ? { lines } : {}) }]
   })
-  const aboveAny = above > 0 || others.some(g => g.above)
-  return { ...(stated ? { headline } : {}), ...(aboveAny ? { listedAbove: true as const } : {}), stated, ...(o.lead && !compact ? { lead: o.lead } : {}), groups, compact, ...(rest.length ? { others: troubleFirst(rest) } : {}) }
+  return { ...(stated ? { headline } : {}), stated, ...(o.lead && !compact ? { lead: o.lead } : {}), groups, compact, ...(rest.length ? { others: troubleFirst(rest) } : {}) }
 }
 
 /** The chips of the other-builders line, the ones in trouble first (each keeping its order among its kind). */

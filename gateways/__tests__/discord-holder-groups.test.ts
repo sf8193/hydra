@@ -17,9 +17,12 @@ const session = (id: string, items: Held[], over: Partial<Row> = {}, i = 0): Row
 })
 const board = (rows: Row[]): HomeBoard => dashboardTest!.buildBoard(rows, 0, [], { at: NOW, fits: onYouFits })
 const HOLDER_TITLE = /^(🫵|🤖|🤼)/
-const groups = (b: HomeBoard) => discordHomePages(b).flat().filter(e => HOLDER_TITLE.test(e.title ?? ''))
-const rowsText = (b: HomeBoard) => discordHomePages(b).flat().filter(e => !HOLDER_TITLE.test(e.title ?? '')).map(e => e.description ?? '').join('\n\n')
-const lines = (e: APIEmbed) => (e.description ?? '').split('\n')
+// The board is one card: each module is a `## ` heading in the description, so a module is read back from the text.
+type Module = { title?: string; description: string }
+const modulesOf = (pages: APIEmbed[][]): Module[] => pages.flat().map(e => e.description ?? '').join('\n\n').split(/\n\n(?=## )/).map(m => m.startsWith('## ') ? { title: m.slice(3, m.includes('\n') ? m.indexOf('\n') : undefined), description: m.includes('\n') ? m.slice(m.indexOf('\n') + 1) : '' } : { description: m })
+const groups = (b: HomeBoard) => modulesOf(discordHomePages(b)).filter(m => HOLDER_TITLE.test(m.title ?? ''))
+const rowsText = (b: HomeBoard) => modulesOf(discordHomePages(b)).filter(m => !HOLDER_TITLE.test(m.title ?? '')).map(m => m.description).join('\n\n')
+const lines = (e: Module) => e.description.split('\n')
 
 describe('the board-wide On you, On me and On others on /action_items', () => {
   const a = session('alpha', [
@@ -34,7 +37,7 @@ describe('the board-wide On you, On me and On others on /action_items', () => {
 
   test('three groups, each across sessions, oldest first, the holder of others\' items named, the session named once above its run', () => {
     const g = groups(board([a, b]))
-    expect(g.map(e => e.title)).toEqual(['🫵 1 on you', '🤖 2 on me', '🤼 2 on others'])
+    expect(g.map(e => e.title)).toEqual(['🫵 On you · 1', '🤖 On me · 2', '🤼 On others · 2'])
     expect(lines(g[1]!)).toEqual([expect.stringContaining('**[alpha]'), '- K-2 · reconcile', expect.stringContaining('**[beta]'), '- K-5 · write the test'])
     expect(lines(g[2]!).filter(l => l.startsWith('- '))).toEqual(['- K-4 · **bank** · wait for the bank', '- K-3 · **legal** · sign off'])
   })
@@ -47,11 +50,10 @@ describe('the board-wide On you, On me and On others on /action_items', () => {
     ], {}, 5)
     const kid = session('kid', [], { parentId: 'lead' }, 6)
     const b2 = board([lead, kid])
-    expect(groups(b2).map(e => e.title)).toEqual(['🫵 nothing on you', '🤖 1 on me', '🤼 1 on others'])
+    expect(groups(b2).map(e => e.title)).toEqual(['🫵 On you · nothing', '🤖 On me · 1', '🤼 On others · 1'])
     const text = rowsText(b2)
     expect(text).not.toContain('L-1')
     expect(text).not.toContain('L-2')
-    expect(text).toContain('in the blocks above')
     // With no room at the top, the same items stay in the row.
     const none = dashboardTest!.buildBoard([lead, kid], 0, [], { at: NOW, fits: needs => needs.length === 0 && false })
     expect(rowsText(none)).toContain('L-1')
@@ -60,7 +62,7 @@ describe('the board-wide On you, On me and On others on /action_items', () => {
   test('two sessions that hold the same key are two items, each listed', () => {
     const twin = session('gamma', [{ key: 'k-2', move: 'again', holder: 'me', since: 900_000 }], {}, 3)
     const g = groups(board([a, b, twin]))
-    expect(g[1]!.title).toBe('🤖 3 on me')
+    expect(g[1]!.title).toBe('🤖 On me · 3')
     expect(lines(g[1]!).join('\n')).toContain('- k-2 · again')
     expect(lines(g[1]!).join('\n')).toContain('- K-2 · reconcile')
   })
@@ -69,28 +71,34 @@ describe('the board-wide On you, On me and On others on /action_items', () => {
     const parent = session('pm', [{ key: 'T-1', move: 'ship', holder: 'me', since: 100, builder: 'kid' }], {}, 3)
     const kid = session('kid', [{ key: 'T-1', move: 'ship', holder: 'me', since: 90 }], { parentId: 'pm' }, 4)
     const g = groups(board([parent, kid]))
-    expect(g.find(e => e.title!.startsWith('🤖'))!.title).toBe('🤖 1 on me')
+    expect(g.find(e => e.title!.startsWith('🤖'))!.title).toBe('🤖 On me · 1')
   })
 
   test('a session\'s own turn held by someone else is in On others; its own "me" turn is not in On me', () => {
     const waiting = session('waiter', [], { progress: { inFlight: 'sent it', next: 'wait for the vendor', needsYou: [], at: 5, holder: { external: 'vendor' } } as never }, 3)
     const working = session('worker', [], {}, 4)
     const b2 = board([waiting, { ...working, progress: { ...working.progress!, holder: 'me' } as never }])
-    expect(groups(b2).map(e => e.title)).toEqual(['🫵 nothing on you', '🤼 1 on others'])
+    expect(groups(b2).map(e => e.title)).toEqual(['🫵 On you · nothing', '🤼 On others · 1'])
     expect(lines(groups(b2)[1]!).filter(l => l.startsWith('- '))).toEqual(['- **vendor** · wait for the vendor'])
     expect(rowsText(b2)).not.toContain('wait for the vendor')   // its row does not say it again
   })
 
+  test('On me names the agent the board belongs to, so "me" is never read as the operator; On you and On others do not', () => {
+    const withAgent = dashboardTest!.buildBoard([a, b], 0, [], { at: NOW, fits: onYouFits, agent: 'hydra' })
+    expect(groups(withAgent).map(e => e.title)).toEqual(['🫵 On you · 1', '🤖 On me (hydra) · 2', '🤼 On others · 2'])
+    expect(groups(board([a, b])).map(e => e.title)).toEqual(['🫵 On you · 1', '🤖 On me · 2', '🤼 On others · 2'])   // a gateway that names no bot draws as before
+  })
+
   test('a group with nothing in it is not drawn; On you always is', () => {
     const g = groups(board([session('solo', [{ key: 'K-9', move: 'x', holder: 'me', since: 1 }])]))
-    expect(g.map(e => e.title)).toEqual(['🫵 nothing on you', '🤖 1 on me'])
+    expect(g.map(e => e.title)).toEqual(['🫵 On you · nothing', '🤖 On me · 1'])
   })
 
   test('past the lines kept (fewer than On you, so the rows keep their room), the rest is counted, and the title counts every item', () => {
     const many = Array.from({ length: 30 }, (_, i): Held => ({ key: `M-${i}`, move: 'go', holder: { external: 'ops' }, since: 1000 + i }))
     const g = groups(board([session('busy', many)]))
     const e = g.find(x => x.title!.startsWith('🤼'))!
-    expect(e.title).toBe('🤼 30 on others')
+    expect(e.title).toBe('🤼 On others · 30')
     expect(lines(e).filter(l => l.startsWith('- '))).toHaveLength(HELD_LINES)
     expect(lines(e).at(-1)).toBe(`_+${30 - HELD_LINES} more_`)
     expect(lines(e)).toContain('- M-0 · **ops** · go')   // the oldest kept
@@ -105,7 +113,7 @@ describe('the board-wide On you, On me and On others on /action_items', () => {
     const pages = discordHomePages(board(rows))
     expect(pages.length).toBeLessThan(4)   // main draws these 40 rows in 3 pages too
     expect((rowsText(board(rows)).match(/🧭 \*\*\[/g) ?? []).length).toBe(40)
-    expect(groups(board(rows)).map(e => e.title)).toEqual(['🫵 40 on you', '🤖 40 on me', '🤼 40 on others'])
+    expect(groups(board(rows)).map(e => e.title)).toEqual(['🫵 On you · 40', '🤖 On me · 40', '🤼 On others · 40'])
   })
 
   test('every need and every session in trouble appears, with held items gathered beside them', () => {
@@ -180,7 +188,7 @@ describe('fuzz: random boards lose no need, no session in trouble and no held it
       expect(held(b.onMe)).toBe(expected('me'))
       expect(held(b.onOthers)).toBe(expected('others'))
       // A line is listed once under its session's name.
-      for (const e of pages.flat().filter(e => HOLDER_TITLE.test(e.title ?? ''))) {
+      for (const e of modulesOf(pages).filter(m => HOLDER_TITLE.test(m.title ?? ''))) {
         let session = ''
         const seen = lines(e).flatMap(l => l.startsWith('- ') ? [`${session}|${l}`] : (session = l, []))
         expect(new Set(seen).size).toBe(seen.length)

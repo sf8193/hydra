@@ -24,8 +24,8 @@ describe('the session row names whose turn it is', () => {
     expect(discord(rows)).toContain(`- On you · [open the PR](<${pr(7)}>)`)
   })
 
-  test('"me" says On me and links nothing unless next_url is given; an outside holder is named', () => {
-    expect(discord(withProgress({ holder: 'me' }))).toContain('- On me · open the PR')
+  test('"me" on a row is the session: On <session>, linking nothing unless next_url is given; an outside holder is named', () => {
+    expect(discord(withProgress({ holder: 'me' }))).toContain('- On ash · open the PR')
     expect(discord(withProgress({ holder: 'me' }))).not.toContain('[open the PR]')
     expect(discord(withProgress({ holder: { external: 'legal' } }))).toContain('- **legal** · open the PR')   // listed in On others, under the session's name
   })

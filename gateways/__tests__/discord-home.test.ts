@@ -4,7 +4,8 @@ import { discordHomePages, EMBED_LIMITS, HOME_COMMAND, MAX_PAGES, onYouFits, reg
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { DiscordGateway } from '../discord.js'
 import { UNIVERSAL_TOOLS } from '../../shared/tool-definitions.js'
-import type { HomeBoard } from '../../shared/home-board.js'
+import { HOME_STATUSES, inTrouble, type HomeBoard } from '../../shared/home-board.js'
+import { homeStatusName } from '../../infra/home-status.js'
 
 type Row = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[0][number]
 type Recent = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[2][number]
@@ -26,11 +27,17 @@ const row = (i: number): Row => ({
 })
 const recent = Array.from({ length: 5 }, (_, i) => ({ name: `old${i}`, desc: 'a finished review', duration: '41m', url: url(100 + i) }))
 const board = (n: number, more = 0) => boardOf(Array.from({ length: n }, (_, i) => row(i)), recent, more)
-/** The first embed that is not the board-wide On you. */
+/** The board is one card: its modules are `## Title` headings over their rows. A module is its title and the text under it (the last carries the count of what did not fit, then the footer). */
+type Module = { title?: string; description: string }
+const modulesOf = (pages: APIEmbed[][]): Module[] => pages.flat().map(e => e.description ?? '').join('\n\n').split(/\n\n(?=## )/).map(m => m.startsWith('## ') ? { title: m.slice(3, m.includes('\n') ? m.indexOf('\n') : undefined), description: m.includes('\n') ? m.slice(m.indexOf('\n') + 1) : '' } : { description: m })
+/** The text of the first module: the top On you. */
+const topOf = (pages: APIEmbed[][]) => modulesOf(pages)[0]!.description
+const titlesOf = (pages: APIEmbed[][]) => modulesOf(pages).flatMap(m => m.title ? [m.title] : [])
 const HOLDER_TITLE = /^(🫵|🤖|🤼)/
-const sessionsEmbed = (pages: APIEmbed[][]) => pages.flat().find(e => !HOLDER_TITLE.test(e.title ?? ''))!
-/** The board's text without its On you, On me and On others embeds (whose lines name sessions too). */
-const textOf = (pages: APIEmbed[][]) => pages.flat().filter(e => !HOLDER_TITLE.test(e.title ?? '')).map(e => e.description ?? '').join('\n\n')
+/** The first module that is not a holder group: the sessions. */
+const sessionsEmbed = (pages: APIEmbed[][]): Module => modulesOf(pages).find(m => !HOLDER_TITLE.test(m.title ?? ''))!
+/** The board's text without its On you, On me and On others modules (whose lines name sessions too). */
+const textOf = (pages: APIEmbed[][]) => modulesOf(pages).filter(m => !HOLDER_TITLE.test(m.title ?? '')).map(m => m.description).join('\n\n')
 const size = (e: APIEmbed) => (e.title?.length ?? 0) + (e.description?.length ?? 0)
 
 function expectWithinLimits(pages: APIEmbed[][]): void {
@@ -82,7 +89,92 @@ describe('the board as Discord markdown', () => {
   test('progress: PRs the session owns are linked, its CI marks on one line, its age last', () => {
     const text = textOf(discordHomePages(boardOf([row(0)])))
     expect(text).toContain('\n- Writing the renderer tests for [#1150](https://github.com/o/hydra/pull/1150); the page packer')
-    expect(text).toContain('\n⏳ [#1150](https://github.com/o/hydra/pull/1150)')
+    expect(text).toContain('\nPRs: ⏳ [#1150](https://github.com/o/hydra/pull/1150)')   // labelled, the mark said once at the foot
+    expect(text).toContain('_⏳ checks running_')
+  })
+})
+
+describe('one card: the whole board is one embed, split only where Discord forces it, and then between modules', () => {
+  test('a board that fits is one embed, every module a heading in it', () => {
+    for (const n of [1, 2, 3]) {
+      const pages = discordHomePages(board(n))
+      expect(pages.flat()).toHaveLength(1)
+      expect(titlesOf(pages)).toEqual(['🫵 On you · 1', `Active Sessions (${n})`, 'Recent (5)'])
+      expect(pages[0]![0]!.title).toBeUndefined()   // no embed title: the modules are headings in the description
+    }
+  })
+
+  // Guards: a module cut across two embeds when it would have fit one of its own.
+  test('when it does not fit one embed it is split between modules: each embed after the first starts at a module heading, and no module that fits whole is cut', () => {
+    for (const n of [7, 8]) {
+      const pages = discordHomePages(board(n))
+      expectWithinLimits(pages)
+      const embeds = pages.flat()
+      expect(embeds.length).toBeGreaterThan(1)
+      for (const e of embeds) expect(e.description).toStartWith('## ')
+      expect(titlesOf(pages)).toEqual([expect.stringMatching(/^🫵 /), `Active Sessions (${n})`, 'Recent (5)'])
+      // Every module is in whole: the last session of the board and the last Recent line are both there.
+      expect(textOf(pages)).toContain(`**[${row(n - 1).name}](${url(n - 1)})**`)
+      expect(textOf(pages)).toContain(`[old4](${url(104)})`)
+    }
+  })
+
+  // Guards: a module longer than an embed having nowhere to go.
+  test('a module longer than a whole embed goes on into the next, its heading there saying so', () => {
+    const pages = discordHomePages(board(12))
+    expect(pages.flat().length).toBeGreaterThan(1)
+    const titles = titlesOf(pages).filter(t => t.startsWith('Active Sessions'))
+    expect(titles[0]).toBe('Active Sessions (12)')
+    expect(titles.slice(1).every(t => t === 'Active Sessions (cont.)')).toBe(true)
+    expect(titles.length).toBeGreaterThan(1)
+  })
+})
+
+describe('a status is said only when the session is in trouble', () => {
+  const line = (status: Row['status'], over: Partial<Row> = {}) => textOf(discordHomePages(boardOf([{ ...row(0), progress: undefined, watches: [], status, ...over }]))).split('\n')[0]!
+  // Guards: "Working" or "Idle" over every row, which the operator reads as noise, and a word the session is not in.
+  test('Working and Idle say nothing; Needs you, Blocked, a login and the rest say it', () => {
+    for (const quiet of ['working', 'idle'] as const) expect(line(quiet)).toEndWith('_2h 5m ago_')
+    for (const [status, word] of [['needs_you', 'Needs you'], ['blocked', 'Blocked'], ['login_required', 'Login needed'], ['disconnected', 'Disconnected']] as const) expect(line(status)).toEndWith(`_2h 5m ago_ · ${word}`)
+  })
+
+  test('the words drawn are exactly the ones inTrouble names, for every status', () => {
+    for (const status of HOME_STATUSES) expect([status, line(status).includes(' · ' + homeStatusName(status))]).toEqual([status, inTrouble(status)])
+  })
+})
+
+describe('no count line over a row: the modules already say what is on whom', () => {
+  test('a row with an overview says what it is on and has no "N on you · N on me" line, whether or not the top lists its items', () => {
+    const overview = { at: 0, lead: 'BANK-1 first', items: [
+      { key: 'BANK-1', move: 'approve', holder: 'you' as const, since: 120_000, seen: 1 },
+      { key: 'BANK-2', move: 'reconcile', holder: 'me' as const, since: 240_000, seen: 1 },
+      { key: 'BANK-3', move: 'wait', holder: { external: 'bank' }, since: 360_000, seen: 1 },
+    ] }
+    const withOverview = { ...row(1), watches: [], progress: { ...row(1).progress!, needsYou: [], overview } } as Row
+    for (const rows of [[withOverview], [withOverview, { ...row(2), progress: undefined, watches: [] }]]) {
+      const text = discordHomePages(boardOf(rows)).flat().map(e => e.description).join('\n')
+      expect(text).not.toMatch(/\*\*\d+ on you|in the blocks above/)
+      expect(text).toContain('- Writing the renderer tests')   // the row still says what it is on
+    }
+  })
+})
+
+describe('the PR strip says what it is, and what a mark means is said once at the foot', () => {
+  const watched = (...checks: string[]): Row => ({ ...row(0), watches: checks.map((c, i) => ({ prUrl: `https://github.com/o/hydra/pull/${1190 - i}`, prNumber: 1190 - i, lastCheckStatus: c })) as Row['watches'] })
+  const strip = (r: Row) => textOf(discordHomePages(boardOf([r]))).split('\n').find(l => l.includes('#1190'))
+  // Guards: the line of marks and numbers under a row with nothing to say what it is.
+  test('it starts with "PRs:" and the marks of the checks are explained in the footer, only the ones drawn', () => {
+    const text = (...checks: string[]) => discordHomePages(boardOf([watched(...checks)])).flat().map(e => e.description).join('\n')
+    expect(strip(watched('success', 'success', 'pending'))).toStartWith('PRs: ✓ [#1190]')
+    expect(text('success', 'success', 'pending')).toContain('\n_✓ checks passed · ⏳ checks running_\n')
+    expect(text('success')).toContain('_✓ checks passed_')
+    expect(text('success')).not.toContain('checks failed')
+    expect(text('failure')).toContain('_✗ checks failed_')
+  })
+
+  test('a board that draws no mark has no explanation of one', () => {
+    const text = discordHomePages(boardOf([{ ...row(0), watches: [] }])).flat().map(e => e.description).join('\n')
+    expect(text).not.toMatch(/checks (passed|failed|running)/)
   })
 })
 
@@ -100,7 +192,7 @@ describe('discordHomePages: the board inside Discord\'s message limits', () => {
     expect(text).toContain(' · Needs you\n')
     expect(text).toContain('\n- Writing the renderer tests for [#1150](https://github.com/o/hydra/pull/1150)')
     expect(sessionsEmbed(pages).title).toBe('Active Sessions (30)')
-    expect(pages.flat().map(e => e.title).filter(Boolean)).toEqual(['🫵 8 on you', 'Active Sessions (30)', 'Recent (5)'])
+    expect(titlesOf(pages).filter(t => !t.endsWith('(cont.)'))).toEqual(['🫵 On you · 8', 'Active Sessions (30)', 'Recent (5)'])
   })
 
   // Guards: one total that counted Recent rows and the footer as sessions, the board's update time lost on a full page, and the
@@ -117,7 +209,7 @@ describe('discordHomePages: the board inside Discord\'s message limits', () => {
       const shownRecent = recent.filter(r => text.includes(`[${r.name}](`)).length
       const counted = [`${200 - shownActive} more in Active Sessions`, 5 - shownRecent && `${5 - shownRecent} in Recent`].filter(Boolean)
       const last = pages.at(-1)!.at(-1)!.description!
-      expect(last).toMatch(new RegExp(`_Not shown: ${counted.join(', ')}_\\n\\nUpdated <t:\\d+:t>$`))
+      expect(last).toMatch(new RegExp(`_Not shown: ${counted.join(', ')}_\\n\\n(_[^\\n]*_\\n\\n)?Updated <t:\\d+:t>$`))
     }
   })
 
@@ -144,10 +236,10 @@ describe('discordHomePages: the board inside Discord\'s message limits', () => {
   test('sessions idle over a day are one group of linked names after the live rows, counted in the total', () => {
     const quiet = Array.from({ length: 12 }, (_, i) => ({ ...row(10 + i), progress: undefined, watches: [], status: 'idle' as const, lastActive: 600_000 - (2 + i) * 86_400_000 }))
     const pages = discordHomePages(boardOf([row(0), ...quiet]))
-    const embeds = pages.flat()
-    expect(embeds.map(e => e.title)).toEqual(['🫵 1 on you', 'Active Sessions (1)', 'Idle over a day (12)'])
-    expect(embeds[2]!.description).toStartWith(`[${quiet[0]!.name}](${url(10)}) · [${quiet[1]!.name}](${url(11)})`)
-    expect(embeds[1]!.description).not.toContain(quiet[0]!.name)
+    const mods = modulesOf(pages)
+    expect(titlesOf(pages)).toEqual(['🫵 On you · 1', 'Active Sessions (1)', 'Idle over a day (12)'])
+    expect(mods[2]!.description).toStartWith(`[${quiet[0]!.name}](${url(10)}) · [${quiet[1]!.name}](${url(11)})`)
+    expect(mods[1]!.description).not.toContain(quiet[0]!.name)
   })
 
   // Guards: the idle line, dropped from a full page, counted as one session when it names many.
@@ -161,15 +253,15 @@ describe('discordHomePages: the board inside Discord\'s message limits', () => {
     const quiet = Array.from({ length: 200 }, (_, i) => ({ ...row(10 + i), progress: undefined, watches: [], status: 'idle' as const, lastActive: -86_400_000 * 2 }))
     const pages = discordHomePages(boardOf(quiet))
     expectWithinLimits(pages)
-    const idle = pages.flat().find(e => e.title === 'Idle over a day (200)')!.description!
+    const idle = modulesOf(pages).find(m => m.title === 'Idle over a day (200)')!.description
     expect(idle).toMatch(/ · \+\d+ more/)
   })
 
   test('an empty board says so', () => {
     const pages = discordHomePages(boardOf([]))
-    expect(pages[0]![0]!.title).toBe('🫵 nothing on you')
+    expect(modulesOf(pages)[0]!.title).toBe('🫵 On you · nothing')
     const embed = sessionsEmbed(pages)
-    expect(embed.title).toBeUndefined()
+    expect(embed.title).toBe('Active Sessions')   // the heading is there, with no count: there is nothing to count
     expect(embed.description).toStartWith('_No sessions running._')
   })
 
@@ -177,8 +269,8 @@ describe('discordHomePages: the board inside Discord\'s message limits', () => {
   test('a board with no row to draw has no sessions heading, only the idle line', () => {
     const idle = { ...row(1), status: 'idle' as const, lastActive: 0, now: 3 * 86_400_000, progress: undefined, openLines: false }
     const pages = discordHomePages(dashboardTest!.buildBoard([idle], 0, [], { at: 3 * 86_400_000, fits: onYouFits }))
-    const titles = pages.flat().map(e => e.title).filter(Boolean)
-    expect(titles).toEqual(['🫵 nothing on you', 'Idle over a day (1)'])
+    const titles = titlesOf(pages)
+    expect(titles).toEqual(['🫵 On you · nothing', 'Idle over a day (1)'])
   })
 })
 
@@ -199,6 +291,71 @@ test('the gateway answers /action_items and not /home; the tools tell sessions /
   const text = JSON.stringify(UNIVERSAL_TOOLS)
   expect(text).toContain('/action_items')
   expect(text).not.toMatch(/(?<![\w/])\/home\b(?!\/)/)
+})
+
+describe('one card: a module is never split when it fits, and a split one says so', () => {
+  // Guards: `## Recent (32)` going to the second message with no heading, from a module that fits a message whole.
+  const finished = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `done${i}`, desc: 'a finished review of a long-running piece of work', duration: '41m', url: url(200 + i) })) as never
+  const SESSIONS = [0, 1, 3, 5, 12, 30, 40]
+  const RECENT = [0, 1, 5, 20, 32, 40]
+  test('over 1-40 sessions and 0-40 finished ones: every message holds a module, every embed opens on a heading or on the legend/footer, a module that fits one embed is not split, and a cut board still ends on its footer', () => {
+    let boards = 0
+    let cuts = 0
+    for (const n of SESSIONS) for (const m of RECENT) {
+      const pages = discordHomePages(boardOf(Array.from({ length: n }, (_, i) => row(i)), finished(m)))
+      boards++
+      for (const page of pages) {
+        const embeds = page.map(e => e.description ?? '')
+        expect(embeds.some(d => d.startsWith('## ')), `${n} sessions, ${m} recent: a message with no module in it`).toBe(true)
+        for (const d of embeds) if (d && !d.startsWith('## ')) expect(d, `${n} sessions, ${m} recent: an embed that opens on rows`).toMatch(/^(_|Updated)/)
+        expect(page.reduce((t, e) => t + (e.description ?? '').length, 0)).toBeLessThanOrEqual(EMBED_LIMITS.total)
+      }
+      // A module is split only when it is longer than one embed: the base and its continuations together are.
+      const mods = modulesOf(pages)
+      const cut = pages.flat().some(e => (e.description ?? '').includes('_Not shown'))   // past the last message, rows are counted and a module ends where the room does
+      if (cut) {
+        cuts++
+        expect(pages.at(-1)!.at(-1)!.description, `${n} sessions, ${m} recent: a cut board's last embed`).toMatch(/Updated <t:\d+:t>$/)   // the footer path: the count of what was left off, then the footer, on the last embed
+      }
+      for (const mod of mods) if (!cut && mod.title?.endsWith(' (cont.)')) {
+        const base = mod.title.replace(/ \(cont\.\)$/, '')
+        const whole = mods.filter(x => x.title?.startsWith(base)).map(x => x.description).join('').length
+        expect(whole, `${n} sessions, ${m} recent: "${base}" split though it fits one embed`).toBeGreaterThan(EMBED_LIMITS.description - 700)
+      }
+      // A module that is short enough to sit in one embed is one piece: its title is drawn once.
+      const titles = titlesOf(pages).filter(t => !t.endsWith('(cont.)'))
+      expect(new Set(titles).size).toBe(titles.length)
+    }
+    expect(boards).toBe(SESSIONS.length * RECENT.length)
+    expect(cuts, 'the sweep reaches boards that are cut').toBeGreaterThan(0)
+  })
+
+  test('Recent (32) is a module of its own: it opens on its heading, and where it runs on each embed says so', () => {
+    const pages = discordHomePages(boardOf(Array.from({ length: 5 }, (_, i) => row(i)), finished(32)))
+    const titles = titlesOf(pages).filter(t => t.startsWith('Recent'))
+    expect(titles[0]).toBe('Recent (32)')
+    expect(titles.slice(1).every(t => t === 'Recent (cont.)')).toBe(true)
+    for (const e of pages.flat()) expect(e.description ?? '').toMatch(/^(## |_|Updated)/)
+  })
+})
+
+describe('On me names the agent in a session\'s own board too, so one word holds on every view', () => {
+  test('the group inside a row says "(hydra)" as the top group does', () => {
+    const own = { ...row(1), watches: [], progress: { ...row(1).progress!, needsYou: [], overview: { at: 0, items: [{ key: 'B-1', move: 'reconcile the ledger', holder: 'me' as const, since: 1, seen: 1 }] } as never } }
+    const b = dashboardTest!.buildBoard([own], 0, [], { scope: { own: own.sessionId }, title: "x's board", fits: onYouFits, agent: 'hydra' })
+    expect(discordHomePages(b).flat().map(e => e.description).join('\n')).toContain('**🤖 On me (hydra) · 1**')
+  })
+})
+
+describe('"me" on a session\'s row is that session', () => {
+  // Guards: a row's own turn drawing "On me" beside the bot's "On me (hydra)" group, two "me" with different owners on one card.
+  test('a row whose own turn is its own says "On <session>"; "On me" stays the bot\'s group, with its name', () => {
+    const r = { ...row(1), progress: { ...row(1).progress!, holder: 'me' as const, next: 'reconcile the ledger' } }
+    const b = dashboardTest!.buildBoard([r], 0, [], { fits: onYouFits, agent: 'hydra', layout: { modules: ['on_you', 'on_me', 'on_others', 'tree'] } })
+    const text = discordHomePages(b).flat().map(e => e.description).join('\n')
+    expect(text).toContain(`On ${r.name} · reconcile the ledger`)
+    expect(text).not.toMatch(/On me(?! \()/)
+  })
 })
 
 describe('registerHomeCommand: /action_items in the guilds an operator is in, created only when missing or changed', () => {
@@ -272,29 +429,29 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
   const own = (o: unknown, over: Partial<Row> = {}): Row => ({ ...row(1), watches: [], progress: { ...row(1).progress!, needsYou: [], overview: o as never }, ...over })
   const scoped = (rows: Row[]) => dashboardTest!.buildBoard(rows, 0, [], { scope: { own: rows[0]!.sessionId }, title: "builder's board", fits: onYouFits })
 
-  // Guards: the look the operator reads, as one real message: derived groups in order, the headline, the lead, masked and bare links, the holder of others' items in bold, session text staying text.
+  // Guards: the look the operator reads, as one real message: derived groups in order, the lead (no headline: the groups' own titles say what is on whom), masked and bare links, the holder of others' items in bold, session text staying text.
   test('golden: a session\'s own board draws the overview in full', () => {
     const waiting = { ...overview, items: overview.items.map(i => i.key === 'BANK-1' ? { ...i, since: 600_000 - 2 * DAY - 60_000 } : i) }
     const pages = discordHomePages(scoped([own(waiting)]))
-    expect(pages.flat().some(e => e.title?.startsWith('🫵'))).toBe(false)   // its own row draws every item: no block that repeats them
+    expect(titlesOf(pages).some(t => t.startsWith('🫵'))).toBe(false)   // its own row draws every item: no block that repeats them
     expect(sessionsEmbed(pages).description!.split('\n\n')[0]).toBe([
-      '**1 on you · 1 on me · 2 on others**',   // no header line: the title names the session
       'BANK-1 first \\<urgent\\> \\*now\\*',
-      '**🫵 On you**',
+      '**🫵 On you · 1**',
       '- [BANK-1](<https://linear.app/x/issue/BANK-1>) · approve the refund · ⚠ 2d',   // a wait under a day draws no age
-      '**🤖 On me**',
+      '**🤖 On me · 1**',
       '- [BANK-2](<https://linear.app/x/issue/BANK-2>) · reconcile the ledger · [thread](<' + thread(7) + '>) · [PR #10216](<https://github.com/o/hydra/pull/10216>)',   // links last, on the item's own line, a thread as a plain link
-      '**🤼 On others**',
+      '**🤼 On others · 2**',
       '- [BANK-4](<https://linear.app/x/issue/BANK-4>) · **legal** · sign off',   // oldest first by since ?? seen: with no `since`, BANK-4 is as old as when it was first seen (1), before BANK-3 (360000)
       '- **BANK-3** · **Acme \\*Bank\\*** · wait for the bank \\[x\\](https://evil.test)',
     ].join('\n'))
   })
 
   // Guards: the all-sessions list carrying a session's whole overview.
-  test('in a list of sessions the row has the headline and what it is on, its On you items being listed at the top and so not drawn again', () => {
+  test('in a list of sessions the row says what it is on and no count line: its On you items are listed at the top and not drawn again', () => {
     const rows = [own(overview), { ...own(undefined), sessionId: 's9', name: 'other' }]
     const text = sessionsEmbed(discordHomePages(dashboardTest!.buildBoard(rows, 0, [], { at: 600_000, fits: onYouFits }))).description!.split('\n\n')[0]!
-    expect(text).toMatch(/\n- Writing the renderer tests[^\n]*\n\*\*1 on you · 1 on me · 2 on others\*\* _· in the blocks above_$/)   // what it is on, then the headline, which counts the item the top lists; no On you title or "listed above" aside says it again
+    expect(text).toMatch(/\n- Writing the renderer tests[^\n]*$/)   // what it is on, and nothing after it: the counts are the modules' own, so no line repeats them
+    expect(text).not.toMatch(/on you ·|blocks above/)
     expect(text).not.toContain('On you')
     for (const absent of ['BANK-1', 'BANK-2', 'BANK-3', 'On me', 'On others', 'as of', 'urgent']) expect(text).not.toContain(absent)
   })
@@ -303,7 +460,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
   test('nothing on you says so; empty me and others groups are not drawn', () => {
     const pages = discordHomePages(scoped([own({ at: SENT, items: [{ key: 'K', move: 'm', holder: 'me' }] })]))
     const text = sessionsEmbed(pages).description!
-    expect(text).toContain('**🫵 On you**\n_nothing on you_\n**🤖 On me**\n- **K** · m')
+    expect(text).toContain('**🫵 On you · nothing**\n**🤖 On me · 1**\n- **K** · m')
     expect(text).not.toContain('On others')
   })
 
@@ -317,8 +474,8 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     expect(drawn).toBeGreaterThan(0)
     const pages = discordHomePages(board)
     expectWithinLimits(pages)
-    const top = pages[0]![0]!
-    expect(top.title).toBe('🫵 10 on you')
+    const top = modulesOf(pages)[0]!
+    expect(top.title).toBe('🫵 On you · 10')
     expect(top.description!.split('\n').filter(l => l.startsWith('- '))).toHaveLength(drawn)
     expect(top.description!.split('\n').at(-1)).toBe(`_+${10 - drawn} more_`)
     expect(textOf(pages)).not.toMatch(/\+\d+ listed above/)
@@ -331,7 +488,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     const withLabel = [{ key: 'K-1', name: 'Stuck wire', label: 'cause fixed · impact restoring', move: 'approve', holder: 'you', since: 300_000 }, { key: 'K-2', name: 'Late fee', label: 'waiting `bank`', move: 'wait', holder: 'me', since: 300_000 }]
     const without = [{ key: 'K-1', name: 'Stuck wire', move: 'approve', holder: 'you', since: 300_000 }, { key: 'K-2', move: 'wait', holder: 'me', since: 300_000 }]
     // The top On you line, then an item line in a row drawn in full (the board's own).
-    const top = (items: Record<string, unknown>[]) => discordHomePages(dashboardTest!.buildBoard([own({ at: SENT, items: items as never }, { name: 'alpha', sessionId: 'a' }), { ...own(undefined), sessionId: 'b', name: 'beta' }], 0, [], { at: 600_000, fits: onYouFits }))[0]![0]!.description!
+    const top = (items: Record<string, unknown>[]) => topOf(discordHomePages(dashboardTest!.buildBoard([own({ at: SENT, items: items as never }, { name: 'alpha', sessionId: 'a' }), { ...own(undefined), sessionId: 'b', name: 'beta' }], 0, [], { at: 600_000, fits: onYouFits })))
     expect(top(withLabel)).toContain('- K-1 Stuck wire `cause fixed · impact restoring` · approve')
     expect(top(without)).toContain('- K-1 Stuck wire · approve')
     expect(board(withLabel, { own: 'a' })).toContain("- **K-2** Late fee `waiting 'bank'` · wait")
@@ -345,8 +502,8 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     const a = own({ at: SENT, items: [{ key: 'K-1', move: 'approve', holder: 'you', since: 300_000 }] }, { name: 'alpha', sessionId: 'a' })
     const b = { ...own(undefined, { name: 'beta', sessionId: 'b' }), progress: { inFlight: 'x', next: 'y', needsYou: ['pick one'], at: 200_000 } }
     const pages = discordHomePages(dashboardTest!.buildBoard([a, b], 0, [], { at: 600_000, fits: onYouFits }))
-    expect(pages[0]![0]!.title).toBe('🫵 2 on you')
-    expect(pages[0]![0]!.description!.split('\n')).toEqual([
+    expect(modulesOf(pages)[0]!.title).toBe('🫵 On you · 2')
+    expect(modulesOf(pages)[0]!.description.split('\n')).toEqual([
       `**[beta](${url(1)})**`,   // a session's name once over its run, no name on each line
       '- pick one',   // a wait under a day draws no age
       `**[alpha](${url(1)})**`,
@@ -361,8 +518,8 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
   test('a session\'s own board: its lines do not name it, a child\'s does, and the heading counts what is drawn', () => {
     const rows = [asking('builder', 's1', 200_000), asking('helper', 's2', 300_000, 'sign it')]
     const pages = discordHomePages(dashboardTest!.buildBoard(rows, 0, [], { at: 600_000, scope: { own: 's1' }, title: "builder's board", fits: onYouFits }))
-    expect(pages[0]![0]!.title).toBe('🫵 2 on you')
-    expect(pages[0]![0]!.description!.split('\n')).toEqual(['- pick one', `**[helper](${url(1)})**`, '- sign it'])
+    expect(modulesOf(pages)[0]!.title).toBe('🫵 On you · 2')
+    expect(modulesOf(pages)[0]!.description.split('\n')).toEqual(['- pick one', `**[helper](${url(1)})**`, '- sign it'])
   })
 
   // Guards: a need waiting for days heading the block of every session; the heading counting only the lines drawn.
@@ -370,10 +527,10 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     const day = 24 * 3_600_000
     const rows = [asking('old1', 's1', 1000, 'stale one'), asking('old2', 's2', 2000, 'stale two'), asking('now1', 's3', 5 * day - 60_000, 'fresh')].map(r => ({ ...r, now: 5 * day }))
     const pages = discordHomePages(dashboardTest!.buildBoard(rows, 0, [], { at: 5 * day, fits: onYouFits }))
-    expect(pages[0]![0]!.title).toBe('🫵 3 on you')
-    expect(pages[0]![0]!.description).toContain('- stale one · ⚠ 4d')
-    expect(pages[0]![0]!.description).toContain('- stale two · ⚠ 4d')
-    expect(pages[0]![0]!.description!.indexOf('stale one')).toBeLessThan(pages[0]![0]!.description!.indexOf('- fresh'))
+    expect(modulesOf(pages)[0]!.title).toBe('🫵 On you · 3')
+    expect(topOf(pages)).toContain('- stale one · ⚠ 4d')
+    expect(topOf(pages)).toContain('- stale two · ⚠ 4d')
+    expect(modulesOf(pages)[0]!.description.indexOf('stale one')).toBeLessThan(modulesOf(pages)[0]!.description.indexOf('- fresh'))
   })
 
   // Guards: a row's need with no age (a two-day-old ask reading like a new one), and a scoped board of a session with an overview and children repeating their asks above their rows.
@@ -382,7 +539,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     const pm = own({ at: 600_000 - 10 * 60_000, items: [{ key: 'K-1', move: 'approve', holder: 'you', since: 500_000 }] }, { name: 'pm', sessionId: 'pm' })
     const kids = [asking('alpha', 'k1', 600_000 - 2 * day, 'Say whether to drop it'), asking('beta', 'k2', 600_000 - 2 * day, 'Pick a name'), asking('gamma', 'k3', 600_000 - 2 * 3_600_000, 'Approve the schema')]
     const pages = discordHomePages(dashboardTest!.buildBoard([pm, ...kids], 0, [], { at: 600_000, scope: { own: 'pm' }, title: "pm's board", fits: onYouFits }))
-    expect(pages.flat().some(e => e.title?.startsWith('🫵'))).toBe(false)
+    expect(titlesOf(pages).some(t => t.startsWith('🫵'))).toBe(false)
     const text = textOf(pages)
     for (const l of ['- Say whether to drop it · ⚠ 2d', '- Pick a name · ⚠ 2d']) expect(text).toContain(l)
     expect(text).toMatch(/^- Approve the schema$/m)   // a two-hour wait draws no age
@@ -415,9 +572,8 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     test('the real board: every item is one bullet line ending in its links, no age under a day, no line outside the bullets', () => {
       const text = sessionsEmbed(render()).description!
       expect(text.split('\n\n')[0]!.split('\n').slice(0, 15)).toEqual([
-        '**7 on you · 4 on others**',
         '7 fixes are ready to merge; one choice is open on the two Plaid PRs',
-        '**🫵 On you**',
+        '**🫵 On you · 7**',
         '- [NOCF-86](<https://linear.app/x/issue/NOCF-86>) · merge the fix, then ops cancel and retry the stuck wire · [PR #10229](<https://github.com/o/hydra/pull/10229>)',
         '- [NOCF-87](<https://linear.app/x/issue/NOCF-87>) · review the state-code cleanup task, then run it: dry run first · [PR #1949](<https://github.com/o/hydra/pull/1949>)',
         '- [NOCF-88](<https://linear.app/x/issue/NOCF-88>) · merge the fix (one review thread still open) · [PR #10144](<https://github.com/o/hydra/pull/10144>)',
@@ -425,7 +581,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
         '- [NOCF-91](<https://linear.app/x/issue/NOCF-91>) · merge the fix; ops add postal codes to 2 wire accounts to free held payments · [PR #10228](<https://github.com/o/hydra/pull/10228>)',
         `- [BANK-3350](<https://linear.app/x/issue/BANK-3350>) · merge the Plaid fix (see the duplicate card); needs a reviewer · [PR #10232](<${pr(10232)}>) · [thread](<${thread(1)}>)`,
         `- [BANK-3351](<https://linear.app/x/issue/BANK-3351>) · decide the 3 retry choices in the PR, then merge; it needs a reviewer · [PR #10231](<${pr(10231)}>) · [thread](<${thread(2)}>)`,
-        '**🤼 On others**',
+        '**🤼 On others · 4**',
         '- [NOCF-78](<https://linear.app/x/issue/NOCF-78>) · **Legal** · legal signs the vendor terms · ⚠ 2d',   // the longest wait first
         '- [NOCF-77](<https://linear.app/x/issue/NOCF-77>) · **Infra** · infra buys the 4 certificates',
         '- [NOCF-79](<https://linear.app/x/issue/NOCF-79>) · **Bank** · bank confirms the cutoff',
@@ -452,7 +608,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
 
     // Guards: the top block (which an all-sessions board folds past a day, a scoped board does not) drawing a long wait in another style, or none.
     test('the top On you of a scoped board marks a long wait the same way, and a short one not at all', () => {
-      const top = (ago: number) => discordHomePages(dashboardTest!.buildBoard([asking('a', 'a', 600_000 - 1000), asking('b', 'b', 600_000 - ago)], 0, [], { at: 600_000, scope: { own: 'a' }, title: "a's board", fits: onYouFits }))[0]![0]!.description!.split('\n')
+      const top = (ago: number) => topOf(discordHomePages(dashboardTest!.buildBoard([asking('a', 'a', 600_000 - 1000), asking('b', 'b', 600_000 - ago)], 0, [], { at: 600_000, scope: { own: 'a' }, title: "a's board", fits: onYouFits }))).split('\n')
       expect(top(3 * DAY + 1000)).toEqual(['- pick one', `**[b](${url(1)})**`, '- pick one · ⚠ 3d'])   // the board's own lines first and unnamed, then each session's run under its name once
       expect(top(DAY - 1000)).toEqual(['- pick one', `**[b](${url(1)})**`, '- pick one'])
     })
@@ -460,7 +616,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     // Guards: every need drawn as a run of its own (the name over every line), a session named twice because another's need falls between its own, or runs out of the order of their oldest need.
     test('the top On you has one run per session, its name once, runs ordered by their oldest need', () => {
       const two = (name: string, a: number, b: number): Row => ({ ...own(undefined, { name, sessionId: name }), progress: { inFlight: 'x', next: 'y', needsYou: [`${name} first`, `${name} second`], at: 600_000, needsSeen: { [`${name} first`]: 600_000 - a, [`${name} second`]: 600_000 - b } } as never })
-      const top = (rows: Row[]) => discordHomePages(dashboardTest!.buildBoard(rows, 0, [], { at: 600_000, fits: onYouFits }))[0]![0]!.description!.split('\n')
+      const top = (rows: Row[]) => topOf(discordHomePages(dashboardTest!.buildBoard(rows, 0, [], { at: 600_000, fits: onYouFits }))).split('\n')
       const name = (n: string) => `**[${n}](${url(1)})**`
       expect(top([two('x', 5000, 4000)])).toEqual([name('x'), '- x first', '- x second'])
       const between = { ...asking('y', 'y', 600_000 - 4500, 'y only') }
@@ -487,7 +643,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     // Guards: the dropped header having been the only place the own session's status was drawn: a blocked or disconnected own session reading as fine.
     test('the own row says its status when nothing else on it does, and not when it is Working, Idle or Needs you', () => {
       const first = (status: string) => sessionsEmbed(discordHomePages(dashboardTest!.buildBoard([{ ...pm, status } as never], 0, [], { at: 600_000, scope: { own: 'pm' }, title: "pm's board", fits: onYouFits }))).description!.split('\n')[0]
-      for (const quiet of ['working', 'idle', 'needs_you']) expect(first(quiet)).toBe('**7 on you · 4 on others**')
+      for (const quiet of ['working', 'idle', 'needs_you']) expect(first(quiet)).toBe('7 fixes are ready to merge; one choice is open on the two Plaid PRs')   // no status line: its lead is the first line
       expect(first('disconnected')).toBe('**Disconnected**')
       expect(first('blocked')).toBe('**Blocked**')
       expect(first('login_required')).toBe('**Login needed**')
@@ -510,7 +666,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     const hidden = Number(/_\+(\d+) more_/.exec(text)![1])
     expect(hidden).toBeGreaterThan(0)
     expect((text.match(/\n- \[C-/g) ?? []).length + hidden).toBe(24)   // its own row draws every item, so every one is there or counted
-    expect(text).toContain('**🫵 On you**\n- [C-0]')
+    expect(text).toMatch(/\*\*🫵 On you · \d+\*\*\n- \[C-0\]/)
     expect(text).not.toMatch(/-# as of /)
     expect(text).not.toContain('\nNow: ')   // the overview is what the row says
     expect(text.split('\n').filter(l => l.startsWith('- [C-')).every(l => /\[thread\]\(<[^>]+>\)$/.test(l))).toBe(true)

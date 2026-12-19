@@ -84,6 +84,20 @@ describe('the Home tab is the classic board unless hydra.toml sets a layout for 
   })
 })
 
+describe('the agent a board names is the gateway\'s bot name', () => {
+  // Guards: `gateway.botName` never reaching the board, so every On me group drew without the agent the operator reads it as.
+  const probe = async () => ({ status: 'working' as const, actionable: false, oauthUrl: null })
+  test('homeBoards puts the gateway\'s botName on the board as `agent`; a gateway with none leaves it off', async () => {
+    ;(gateway as any).homeDrawing = HOME_DRAWING
+    try {
+      ;(gateway as any).botName = 'hydra'
+      expect((await dashboardTest!.homeBoards(probe)('none', true, 10)).agent).toBe('hydra')
+      ;(gateway as any).botName = null
+      expect((await dashboardTest!.homeBoards(probe)('none', true, 10)).agent).toBeUndefined()
+    } finally { delete (gateway as any).botName; ;(gateway as any).homeDrawing = slackDrawing }
+  })
+})
+
 describe('rowsOf reads what the board nests and orders by: a guest\'s host, and its specialist\'s home_layout', () => {
   const probe = async () => ({ status: 'working' as const, actionable: false, oauthUrl: null })
   const live = (id: string, over: Record<string, unknown> = {}) => {

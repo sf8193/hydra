@@ -138,9 +138,9 @@ export class DiscordGateway implements ChatGateway {
     })
   }
 
-  get botId(): string | null {
-    return this.client.user?.id ?? null
-  }
+  get botName(): string | null { return this.client.user?.displayName ?? this.client.user?.username ?? null }
+
+  get botId(): string | null { return this.client.user?.id ?? null }
 
   async start(token: string): Promise<void> {
     this.token = token
