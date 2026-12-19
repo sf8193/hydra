@@ -164,10 +164,10 @@ test("a chat message from the operator answers what waits on them; a guest's rea
     await say('st-plain-op', 'a teammate chimes in', 'someone-else'); await settle()
     expect(landed.map(l => l.to)).toEqual([live.sessionId])
     expect(rec().lastUserMessageAt).toBeUndefined()   // never reached markUserMessaged
-    expect(needsOperator(rec())).toBe(true)
+    expect(needsOperator(rec(), [])).toBe(true)
     await say('st-plain-op'); await settle()
     expect(rec().lastOperatorMessageAt).toBeGreaterThan(5)
-    expect(needsOperator(rec())).toBe(false)
+    expect(needsOperator(rec(), [])).toBe(false)
   } finally { transport.bridges.delete(live.sessionId) }
 })
 

@@ -23,7 +23,7 @@ const progress = (over: Record<string, unknown> = {}) => ({ inFlight: 'building'
 afterEach(() => { for (const s of [...registry.values()]) if (s.sessionId.startsWith('bt-')) registry.delete(s.sessionId); _resetReplyGuardForTesting(); _clearAsks() })
 
 const boardOf = async (ss: SessionInfo[], status: (s: SessionInfo) => HomeStatus) => {
-  const { rows } = await dashboardTest!.rowsOf(ss, 50, async s => ({ status: status(s), actionable: false, oauthUrl: null }))
+  const { rows } = await dashboardTest!.rowsOf(ss, 50, new Map(), async s => ({ status: status(s), actionable: false, oauthUrl: null }))
   return dashboardTest!.buildBoard(rows, 0, [], { at: now, fits: () => true })
 }
 const item = (key: string, builder: string | undefined, holder: any, move = 'm') => ({ key, move, ...(holder ? { holder } : {}), ...(builder ? { builder } : {}), seen: now - 1000 })
@@ -32,10 +32,28 @@ const follow = (key: string, builder: string, move = 'm') => item(key, builder, 
 const flat = (board: any) => (board.sessions[0].progress.overview.groups as any[]).flatMap(g => g.items.map((i: any) => ({ ...i, group: g.kind })))
 const ownerOf = (items: unknown[], over: Record<string, unknown> = {}) => mk('bt-o', 'owner', { progress: progress({ overview: { at: now, items } as never, ...over }) })
 const ownBoard = async (ss: SessionInfo[], status: (s: SessionInfo) => HomeStatus) => {
-  const { rows } = await dashboardTest!.rowsOf(ss, 50, async s => ({ status: status(s), actionable: false, oauthUrl: null }))
+  const { rows } = await dashboardTest!.rowsOf(ss, 50, new Map(), async s => ({ status: status(s), actionable: false, oauthUrl: null }))
   return dashboardTest!.buildBoard(rows, 0, [], { at: now, scope: { own: 'bt-o' }, fits: () => true })
 }
 const headline = (b: any, name = 'owner') => b.sessions.find((s: any) => s.name === name).progress.overview.headline as string
+
+// Guards: the host died while a guest still ran in its thread; On you listed the host's card under the guest's name.
+describe('a row draws the decision cards of its own session', () => {
+  const card = (id: string, session: string) => ({ event: 'asked', kind: 'ask', id, session, thread: 'bt-h-thread', messageId: `m-${id}`, question: `Q ${id}?`, options: ['x', 'y'], pick: 'a', at: new Date(now - 3_600_000).toISOString() }) as any
+  const draws = async (ss: SessionInfo[], cards: Array<[string, any[]]>) => {
+    const { rows } = await dashboardTest!.rowsOf(ss, 50, new Map(cards), async () => ({ status: 'idle' as HomeStatus, actionable: false, oauthUrl: null }))
+    return Object.fromEntries(rows.map(r => [r.name, (r.decisions ?? []).map(d => d.id)]))
+  }
+  test('a thread guest draws only the cards it asked, and the thread owner draws the thread\'s', async () => {
+    const host = mk('bt-h', 'host', { threadId: 'bt-h-thread' })
+    const guest = mk('bt-g', 'critic', { threadId: 'bt-h-thread', sessionType: 'thread_guest' })
+    expect(await draws([host, guest], [['bt-h-thread', [card('d-host', 'host'), card('d-critic', 'critic')]]])).toEqual({ host: ['d-host', 'd-critic'], critic: ['d-critic'] })
+  })
+  test('with the host gone, the guest draws none of the host\'s cards', async () => {
+    const guest = mk('bt-g', 'critic', { threadId: 'bt-h-thread', sessionType: 'thread_guest' })
+    expect(await draws([guest], [['bt-h-thread', [card('d-host', 'host')]]])).toEqual({ critic: [] })
+  })
+})
 
 describe('an item that sends a holder is exactly as sent', () => {
   test('an owner\'s "you" is its need while its builder is on a turn of its own, or at a login: the header, the top On you and the item all say it', async () => {

@@ -93,7 +93,7 @@ const board = (rows: any[]) => dashboardTest!.buildBoard(rows, 0, [], { at: NOW,
 test('with no fact applying, the board and the turn equal main\'s across generated sessions', async () => {
   for (let seed = 1; seed <= 1500; seed++) {
     const g = generate(seed, false)
-    const { rows } = await dashboardTest!.rowsOf(g.sessions, 99, probe(g))
+    const { rows } = await dashboardTest!.rowsOf(g.sessions, 99, new Map(), probe(g))
     const mainRows = rows.map(r => ({ ...r, progress: standingProgress(g.sessions.find(s => s.sessionId === r.sessionId)!) }))
     expect(JSON.stringify(board(rows)), `seed ${seed}`).toBe(JSON.stringify(board(mainRows)))
     for (const s of g.sessions) {
@@ -110,7 +110,7 @@ test('with facts, each session\'s turn is the first fact in the order, and a ses
   let touched = 0
   for (let seed = 10_001; seed <= 11_500; seed++) {
     const g = generate(seed, true)
-    const { rows } = await dashboardTest!.rowsOf(g.sessions, 99, probe(g))
+    const { rows } = await dashboardTest!.rowsOf(g.sessions, 99, new Map(), probe(g))
     const b = board(rows)
     for (const s of g.sessions) {
       const status = g.statuses.get(s.sessionId)!

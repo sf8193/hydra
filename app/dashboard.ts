@@ -2,8 +2,8 @@
  * Dashboard — the Home board: auto-updating in Slack's App Home tab, and on demand where a gateway offers it (Discord's `/action_items`).
  */
 
-import { gateway, PLATFORM } from '../infra/config.js'
-import { boardOverview, type BuilderTurn, carriedText, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, onYouOf, inTrouble, QUIET_STATUSES, rollUp, waitMark, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type TurnFact, type OnYouFits, type OverviewContext, type OverviewDraw } from '../shared/home-board.js'
+import { STATE_DIR, gateway, PLATFORM } from '../infra/config.js'
+import { boardOverview, type BuilderTurn, carriedText, itemMark, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, onYouOf, inTrouble, QUIET_STATUSES, rollUp, waitMark, type BoardDecision, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type TurnFact, type OnYouFits, type OverviewContext, type OverviewDraw } from '../shared/home-board.js'
 import { authorityId, registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { actsFor } from '../sessions/specialists.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
@@ -13,7 +13,8 @@ import { operatorIds } from '../sessions/access.js'
 import { getWatchesBySession, type WatchEntry } from '../connectors/github/pr-watch.js'
 import { boardLinks } from '../infra/artifacts.js'
 import { sessionLiveAsync } from '../sessions/session-activity.js'
-import { homeRecoverable, homeStatus, homeStatusName, homeStatusRank, needsOperator, openLines, standingProgress, withTurn } from '../infra/home-status.js'
+import { cardsByThread, cardsOf, homeRecoverable, homeStatus, homeStatusName, homeStatusRank, needsOperator, openLines, standingProgress, withTurn, type CardsByThread } from '../infra/home-status.js'
+import { openCards, type Asked } from '../infra/decision-log.js'
 import { effectiveTurnOf, lenderOf } from './turn.js'
 import { confirmedStuckState, homeActionable } from './pane-probe.js'
 import type { BlockingState } from '../engines/engine-adapter.js'
@@ -69,12 +70,15 @@ type SessionRow = {
   owesReport?: true
   /** Its Progress has `needs_you` lines the operator has not answered (openLines): only then are they shown. */
   openLines: boolean
+  /** The decision cards in its thread waiting on the operator, oldest first: each a need of the session (itemsOf). */
+  decisions?: BoardDecision[]
   now: number
 }
 
-type Probe = (s: SessionInfo) => Promise<{ status: HomeStatus; actionable: boolean; oauthUrl: string | null }>
+/** A session's status, given whether something waits on the operator (needsOperator, read with its thread's decision cards). */
+type Probe = (s: SessionInfo, waitsOnOperator: boolean) => Promise<{ status: HomeStatus; actionable: boolean; oauthUrl: string | null }>
 
-const sessionStatus: Probe = async s => {
+const sessionStatus: Probe = async (s, waitsOnOperator) => {
   const { live, working } = await sessionLiveAsync(s)
   const stuck = confirmedStuckState(s.tmuxName)
   const status = homeStatus({
@@ -82,7 +86,7 @@ const sessionStatus: Probe = async s => {
     live,
     working,
     stuck: stuck?.kind ?? null,
-    waitsOnOperator: needsOperator(s),
+    waitsOnOperator,
   })
   return { status, ...buttonTarget(status, stuck, s.sessionType, daemonPastOrphanGrace()) }
 }
@@ -94,24 +98,55 @@ function buttonTarget(status: HomeStatus, stuck: BlockingState | null, sessionTy
   }
 }
 
+/** A session's own decision cards (`cards`, the decision log read once for a whole board) and whether anything waits on the operator in it: the
+ *  one reading of both, so a row's status and its cards cannot disagree, and the cards are looked up once. */
+const cardsAndWaits = (cards: CardsByThread, s: SessionInfo): { own: readonly Asked[]; waits: boolean } => {
+  const own = cardsOf(cards, s)
+  return { own, waits: needsOperator(s, own) }
+}
+
 /**
- * The live sessions `include` keeps, in the order their statuses are read: `first` (when given), then those whose Progress waits on the
- * operator (known without a probe, so a row cap never hides them), then the most recently active.
+ * The live sessions `include` keeps, in the order their statuses are read: `first` (when given), then those waiting on the operator
+ * (their Progress, hydra's call or a decision card in `cards`, known without a probe, so a row cap never hides them), then the most
+ * recently active.
  */
-function liveSessions(include: (s: SessionInfo) => boolean = () => true, first?: string): SessionInfo[] {
-  return [...registry.values()].filter(include)
-    .sort((a, b) => Number(b.sessionId === first) - Number(a.sessionId === first)
-      || Number(needsOperator(b)) - Number(needsOperator(a)) || b.lastActive - a.lastActive)
+function liveSessions(cards: CardsByThread, include: (s: SessionInfo) => boolean = () => true, first?: string): SessionInfo[] {
+  const kept = [...registry.values()].filter(include)
+  const waits = new Map(kept.map(s => [s.sessionId, Number(cardsAndWaits(cards, s).waits)]))
+  return kept
+    .sort((a, b) => Number(b.sessionId === first) - Number(a.sessionId === first) || waits.get(b.sessionId)! - waits.get(a.sessionId)! || b.lastActive - a.lastActive)
     .filter(s => occupied(occupancy(s)))
 }
 
-/** A session's Home status as list_sessions and `hydra list --json` say it: what the board's probe reads, except that a session with no bridge is Disconnected without a probe of its screen (the status says so first, whatever the screen shows). */
-export const listedStatus = async (s: SessionInfo): Promise<HomeStatus> => transport.has(s.sessionId) ? (await sessionStatus(s)).status : 'disconnected'
+/** A session's Home status as list_sessions and `hydra list --json` say it: what the board's probe reads (its thread's decision cards included), except that a session with no bridge is Disconnected without a probe of its screen (the status says so first, whatever the screen shows). */
+const listedStatus = async (s: SessionInfo, cards: CardsByThread): Promise<HomeStatus> => transport.has(s.sessionId) ? (await sessionStatus(s, cardsAndWaits(cards, s).waits)).status : 'disconnected'
 
-/** Rows for the first `limit` of `live`, each with its status read by `probe`; the rest are counted, not read. `now` is the clock every row's ages are drawn against (a test fixes it). */
-async function rowsOf(live: SessionInfo[], limit: number, probe: Probe = sessionStatus, now: number = Date.now()): Promise<{ rows: SessionRow[]; more: number }> {
+/** `listedStatus` of each session, the decision log read once for all of them. */
+export const listedStatuses = (sessions: SessionInfo[]): Promise<HomeStatus[]> => {
+  const cards = readCards(Date.now())
+  return Promise.all(sessions.map(s => listedStatus(s, cards)))
+}
+
+/** The decision cards open now, by thread: the decision log's open-cards index (infra/decision-log.ts: it reads no file unless the log changed). A log that cannot be read (readLog
+ *  throws on anything but a missing file) leaves the board, `hydra list` and `list_sessions` working, with no card shown: said once. */
+let cardsUnreadable = false
+function readCards(now: number): CardsByThread {
+  try {
+    const cards = cardsByThread(openCards(STATE_DIR, now))
+    cardsUnreadable = false
+    return cards
+  } catch (e) {
+    if (!cardsUnreadable) process.stderr.write(`daemon: decision cards not shown, decisions.jsonl unreadable: ${(e as Error).message}\n`)
+    cardsUnreadable = true
+    return new Map()
+  }
+}
+
+/** Rows for the first `limit` of `live`, each with its status read by `probe` and its thread's decision cards (`cards`, read by the caller that ordered `live` by them); the rest are counted, not read. `now` is the clock every row's ages are drawn against (a test fixes it). */
+async function rowsOf(live: SessionInfo[], limit: number, cards: CardsByThread, probe: Probe = sessionStatus, now: number = Date.now()): Promise<{ rows: SessionRow[]; more: number }> {
   const shown = live.slice(0, limit)
-  const statuses = await Promise.all(shown.map(probe))
+  const read = shown.map(s => cardsAndWaits(cards, s))
+  const statuses = await Promise.all(shown.map((s, i) => probe(s, read[i]!.waits)))
   const turns = shown.map((s, i) => effectiveTurnOf(s, statuses[i]!.status, now))
   const rows = shown.map((s, i): SessionRow => {
     const parentInfo = s.parentId ? registry.get(s.parentId) : undefined
@@ -135,6 +170,7 @@ async function rowsOf(live: SessionInfo[], limit: number, probe: Probe = session
       ...(turns[i]!.fact === 'status' ? { statusNeed: { move: turns[i]!.next!, moveUrl: turns[i]!.nextUrl, since: turns[i]!.since! } } : {}),
       ...(s.reportOwedSince !== undefined ? { owesReport: true as const } : {}),
       openLines: openLines(s),
+      decisions: read[i]!.own.map(a => ({ id: a.id, question: a.question, since: Date.parse(a.at) })),
       now,
       parent: parentInfo ? { name: parentInfo.tmuxName, url: sessionUrl(parentInfo) } : undefined,
       ...(authorityId(s) ? { parentId: authorityId(s)! } : {}),
@@ -199,20 +235,21 @@ function overviewContext(r: SessionRow, kids: readonly SessionRow[], shown: Read
 }
 const boardKid = (k: SessionRow): BoardKid => {
   // What an item that took this session's turn says (carriedText) is on that item, not again under its chip.
-  const lines = needsOf(k).filter(n => carriedText(k, n) === undefined).map(n => n.text)
+  const needs = needsOf(k).filter(n => carriedText(k, n) === undefined).map(({ text, key, decision }) => ({ text, ...(key ? { key } : {}), ...(decision ? { decision } : {}) }))
   // Needs you with no line to say it (its progress holds no open need) is still said, on its chip.
-  const trouble = !QUIET_STATUSES.includes(k.status) ? homeStatusName(k.status) : k.status === 'needs_you' && !lines.length ? homeStatusName(k.status) : undefined
+  const trouble = !QUIET_STATUSES.includes(k.status) ? homeStatusName(k.status) : k.status === 'needs_you' && !needs.length ? homeStatusName(k.status) : undefined
   const holder = k.progress?.holder
-  return { sessionId: k.sessionId, name: k.name, emoji: k.emoji, url: k.url, lines, asks: k.status === 'needs_you', ...(k.turnCarried ? { carried: true as const } : {}), ...(holder && holder !== 'me' ? { holder } : {}), ...(k.owesReport ? { owesReport: true as const } : {}), ...(trouble ? { trouble } : {}) }
+  return { sessionId: k.sessionId, name: k.name, emoji: k.emoji, url: k.url, needs, asks: k.status === 'needs_you', ...(k.turnCarried ? { carried: true as const } : {}), ...(holder && holder !== 'me' ? { holder } : {}), ...(k.owesReport ? { owesReport: true as const } : {}), ...(trouble ? { trouble } : {}) }
 }
 
 /** `own`: the board is of this session (its own thread's), so its overview is drawn in full; in a list of sessions it is compact. `kids`: the sessions folded into its overview (foldRows). */
 function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: ReadonlySet<string>, own = false, kids: readonly SessionRow[] = [], others: readonly SessionRow[] = [], draw: Omit<OverviewDraw, 'order'> = {}): BoardSession {
   const p = r.progress
   // Everything the row says of its session's work is its items (itemsOf), stated or not: one overview, one drawing. An answered need is not an item (openLines). The board's own overview says what it is on, so its own line would say it twice.
+  // A decision card is an item whether or not the session sent progress: a row with cards and no progress still draws them.
   const it = itemsOf(r)
   const stated = !!it.stated
-  const overview = p ? boardOverview({ ...(it.stated?.lead ? { lead: it.stated.lead } : {}), items: it.items }, stated, !own, r.now, i => (i.derived ? shown : listed).has(`${r.sessionId}\n${i.derived ? i.move : i.key}`), overviewContext(r, kids, shown, others), { ...draw, ...(r.holders ? { order: r.holders } : {}) }) : undefined
+  const overview = p || it.items.length ? boardOverview({ ...(it.stated?.lead ? { lead: it.stated.lead } : {}), items: it.items }, stated, !own, r.now, i => (i.derived ? shown : listed).has(itemMark(r.sessionId, i)), overviewContext(r, kids, shown, others), { ...draw, ...(r.holders ? { order: r.holders } : {}) }) : undefined
   const board = { ...(overview && (overview.stated || overview.groups.length || overview.others) ? { overview } : {}), ...(it.self && (!own || !stated) && !listed.has(selfListedKey(r.sessionId)) ? { self: it.self } : {}) }
   return {
     sessionId: r.sessionId,
@@ -226,12 +263,12 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
     holds: holdsNeed(r),
     activeAt: r.lastActive,
     status: { state: r.status, actionable: r.actionable, url: r.oauthUrl ?? r.url },
-    ...(p ? {
+    ...(p || overview ? {
       progress: {
         prs: [...r.watches.map(w => w.prUrl), ...r.artifacts],
         // The PRs a folded session watches are the row's too: no item holding one leaves it in this line, since that session has no row.
         ci: [...new Map([...r.watches, ...kids.flatMap(k => k.watches)].map(w => [w.prUrl, w] as const)).values()].slice(0, CI_WATCHES_MAX).map(w => ({ url: w.prUrl, number: w.prNumber, check: w.lastCheckStatus })),
-        ...(r.status === 'working' && r.lastActive - p.at > PROGRESS_STALE_MS ? { stale: ago(p.at, r.now) } : {}),
+        ...(p && r.status === 'working' && r.lastActive - p.at > PROGRESS_STALE_MS ? { stale: ago(p.at, r.now) } : {}),
         ...board,
       },
     } : {}),
@@ -404,12 +441,13 @@ function descendants(rows: readonly SessionRow[], root: SessionRow): Set<string>
 function homeBoards(probe: Probe = sessionStatus): (channelId: string, all: boolean, rows: number) => Promise<HomeBoard> {
   const building = new Map<string, Promise<HomeBoard>>()
   const build = async (scope: ReturnType<typeof homeScope>, channelId: string, rows: number): Promise<HomeBoard> => {
+    const cards = readCards(Date.now())
     if (!scope) {
-      const { rows: shown, more } = await rowsOf(liveSessions(), rows, probe)
+      const { rows: shown, more } = await rowsOf(liveSessions(cards), rows, cards, probe)
       return buildBoard(shown, more, getRecentCompleted(), { ...homeDrawn() })
     }
     const own = registry.getByThread(channelId)
-    const { rows: shown, more } = await rowsOf(liveSessions(s => scope.has(s.sessionId), own), rows, probe)
+    const { rows: shown, more } = await rowsOf(liveSessions(cards, s => scope.has(s.sessionId), own), rows, cards, probe)
     return buildBoard(shown, more, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has, channelId), { title: `${scope.rootName}'s board`, scope: { own }, ...homeDrawn() })
   }
   return (channelId, all, rows) => {
