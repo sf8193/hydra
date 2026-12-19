@@ -203,3 +203,13 @@ export function staleIdRefusal(sessionId: string, resolved: ResolvedSessionId, c
   if (verb === 'kill' && caller && endedParentId === caller.sessionId && isParentOf(caller, occupant)) return undefined
   return `session ${sessionId} ended; its thread now runs ${occupant.tmuxName} (id ${occupant.sessionId})`
 }
+
+/** A thread was deleted in the chat app. A session in it is killed with it; with none (it ended first), what hangs on the thread
+ *  is let go as a `destroy` does, so its open decisions are withdrawn and its held notices dropped. */
+export function onThreadDeleted(threadId: string): void {
+  const sessionId = registry.getByThread(threadId)
+  const info = sessionId ? registry.get(sessionId) : undefined
+  if (!info) { emit('thread:destroyed', { threadId }); return }
+  process.stderr.write(`daemon: thread ${threadId} deleted, killing session ${info.tmuxName}\n`)
+  void killSession(info, 'thread deleted', { ended: 'killed & destroyed' })
+}

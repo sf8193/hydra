@@ -48,7 +48,7 @@ A rules file's ceiling caps the kind its rules may back: `ask_only` files back a
 
 ## Kills
 
-A deliberate kill (not a handoff, respawn or revive, and not a guest's) ends its thread's questions. A thread that loses its session any other way (a crash, an idle end) keeps them open, as under Open, until its thread is destroyed: destroying a thread is deliberate, so whatever is still open in it is withdrawn then, whether or not a kill came first, and the parent channel is told which.
+A deliberate kill (not a handoff, respawn or revive, and not a guest's) ends its thread's questions. A thread that loses its session any other way (a crash, an idle end) keeps them open, as under Open, until its thread is destroyed (by `destroy`, or deleted in the chat app): destroying a thread is deliberate, so whatever is still open in it is withdrawn then, whether or not a kill came first, and the parent channel is told which.
 
 - **Withdrawn.** The kill closes the thread's waiting asks and standing acts as `withdrawn`, takes their buttons off, names them in the thread and in the kill's reply, and when the thread is deleted names them in its parent channel (the thread's notice goes with it). An answer the operator gave, before or after the kill, outranks the withdrawal. A withdrawn act keeps its card and loses its Override: no session is left that did it.
 - **A session's destroy waits.** A session's `kill_session` (main's too: a kill is authority over the session, not over the operator's questions) is refused while the thread has asks waiting on the operator, and the refusal lists them, unless it passes `drop_decisions: true`. The same for `hydra kill --destroy` from a session's shell (its token checked), unless `--drop-decisions`. Acts do not hold a kill.
