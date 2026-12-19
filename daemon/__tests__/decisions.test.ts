@@ -1,5 +1,5 @@
 // A decision is answered once, only by the operator's click, and the log alone says whether it is closed (it survives a restart).
-import { afterEach, expect, spyOn, test } from 'bun:test'
+import { afterEach, expect, mock, spyOn, test } from 'bun:test'
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -72,7 +72,8 @@ const rulesConfig = (files: Record<string, string>, ceilings: Record<string, 'as
 }
 
 const orig = { send: gateway.send, edit: gateway.edit, isThreadId: gateway.isThreadId, maxMessageLength: gateway.maxMessageLength, fetchMessageById: gateway.fetchMessageById }
-afterEach(() => { Object.assign(gateway, orig); for (const s of ['s1', 's2', 's3']) registry.delete(s); for (const t of ['t1', 't2', 't3']) registry.deleteThread(t); _setHydraConfigForTesting(undefined) })
+// A spy a failed spec left in place (its own restore never ran) is undone here, so later specs do not fail for the wrong reason.
+afterEach(() => { mock.restore(); Object.assign(gateway, orig); for (const s of ['s1', 's2', 's3']) registry.delete(s); for (const t of ['t1', 't2', 't3']) registry.deleteThread(t); _setHydraConfigForTesting(undefined) })
 
 // Regression: writing before the post left a line for a card the operator never saw; a post that fails must leave no line.
 test('the asked line is written only after the card posts, and carries the card\'s message id', async () => {
