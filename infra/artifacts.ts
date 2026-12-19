@@ -39,6 +39,8 @@ export const cachedSlackChannel = (id: string): string | undefined => slackChann
 // In-memory Slack thread summary cache — keyed by archive URL.
 const slackThreadSummaries = new Map<string, string>()
 export function cacheSlackThread(url: string, summary: string): void { boundedSet(slackThreadSummaries, url, summary) }
+export const cachedPrTitle = (url: string): string | undefined => prTitleCache.get(url)
+export const cachedSlackThread = (url: string): string | undefined => slackThreadSummaries.get(url)
 
 // Strict per-type matchers. Each captures the pieces needed to build a *canonical*
 // URL — so trailing markdown (`*`, `**`), quotes/brackets (["url"]), HTML entities
