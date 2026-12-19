@@ -159,7 +159,7 @@ async function vitalsTick(isConnected: (id: string) => boolean, host: HostHealth
   for (const s of live) if (s.debugLogPath) trimSpawnLog(s.debugLogPath)
   // Ahead of the empty-fleet return: a runaway can outlive every session.
   trimDaemonLog()
-  const snap = await hosts.of({ tmuxName: byteTmuxName(PLATFORM) }).snapshot()
+  const snap = await hosts.local.snapshot()
   const { pressure } = snap
   // Ahead of the empty-fleet return: the host can be in trouble with no session running.
   // Like CPU sampling: a failure here must not cost the RSS line.
