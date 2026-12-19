@@ -2,6 +2,8 @@
 
 Optional: a practice for setting up a [specialist](specialists.md), not something hydra requires or checks.
 
+In this doc, `CLAUDE.md` means the specialist's own file in its workdir, one per specialist: not the operator's global `~/.claude/CLAUDE.md`, and not the repo's.
+
 A specialist is woken many times, by a schedule or by a message, and a fresh session remembers nothing of the last one. So every file in its `workdir` is shaped by **when it is read**. Decide that first; then write the files.
 
 ## When each thing is read
@@ -18,7 +20,8 @@ Names are examples; name each file for what it holds.
 
 | File | Holds | Read |
 |---|---|---|
-| `CLAUDE.md` | who the specialist is, whom it serves, its hard rules, and the one list of the files below with when each is read | every start |
+| `CLAUDE.md` | only what never changes: who the specialist is, whom it serves, its few hard lines, and the one list of the files below with when each is read | every start |
+| `write-grants.md` | what the operator tunes: what the specialist may write, its modes, its caps | every wake, because the checklist opens it |
 | `kickoff.md` | a few undated lines: where a fresh session starts (read the state file, then the wake checklist) | when a session starts fresh |
 | `wake-checklist.md` | one page of steps for each wake, each naming the file it opens | every wake, because the schedule's `message` points at it |
 | `state.md` | current state only, kept short and rewritten | every wake |
@@ -31,14 +34,25 @@ Names are examples; name each file for what it holds.
 ## Rules
 
 1. **List every reader and every read-time before you write**, then write the files that list calls for.
-2. **Who the specialist is and its hard rules go in `CLAUDE.md`; the kickoff only starts the work.** Neither holds dated work or live state. Keep the kickoff to a few lines, since a change to it starts a fresh session at the next refill. Live state goes in the state file, where an edit costs nothing.
-3. **What must still hold late in a session goes in `CLAUDE.md`.** It is re-read; the kickoff is read once and fades as the context grows, and a `letter` handoff does not bring it back. To start each successor from the kickoff, set `handoff_at_pct` with `handoff_protocol = "kill_and_respawn"`.
+2. **Who the specialist is and its few hard lines go in `CLAUDE.md`; the kickoff only starts the work.** Neither holds dated work or live state. Keep the kickoff to a few lines, since a change to it starts a fresh session at the next refill. Live state goes in the state file, where an edit costs nothing.
+3. **What must still hold late in a session, and never changes, goes in `CLAUDE.md`.** What a person tunes goes in a policy file, named for what it holds, that the operator and the specialist both edit freely; a decision is never parked in the always-loaded file. `CLAUDE.md` is re-read; the kickoff is read once and fades as the context grows, and a `letter` handoff does not bring it back. To start each successor from the kickoff, set `handoff_at_pct` with `handoff_protocol = "kill_and_respawn"`.
 4. **One fact, one home.** No two files say the same thing, so none can disagree.
 5. **The wake checklist is one page of read-do steps.** It opens by reading state and closes by writing it. It names procedures and never contains them, and it says which file is authoritative for state.
 6. **One procedure per job, named in `CLAUDE.md`'s list of files**, not reached only through another file.
 7. **State lives in files:** current (rewritten), history (appended), and exact status (JSON, changed by a tool or one named step). Keep the original ask verbatim; a summary drops detail.
 8. **Deterministic work is a tool, not prose.** The checklist says "run `tools/x`", and the script has a test.
 9. **Start small; add a rule when a wake goes wrong**, and log why.
+
+## Useful first
+
+A specialist exists to make its operator's day easier. Every rule costs that, so each must earn its place.
+
+- **Each rule names the harm it prevents and what it costs the operator.** A rule with no harm the operator would care about goes.
+- **Show the operator a restriction's day-to-day effect before they approve it.** "Read-only" is not enough; say "so it cannot resolve an incident".
+- **A short judgment loop beats a long procedure.** A ledger of states, gates and ask-once tokens is compensating machinery: a sign the foundation is wrong.
+- **A review that only adds rules needs a counterweight.** Someone owns "does this make the specialist worse at its job?", and a round that adds a rule says what it removes.
+- **The specialist may change every file except `CLAUDE.md`**, and logs why in `log.md`. `CLAUDE.md` has one owner, an owner the operator names; the specialist sends that owner a change with its reason. If every change needs the operator, the operator has become its operator.
+- **Run it dry once, with the operator watching,** before it acts for real.
 
 ## Woken by a schedule, woken by a message
 
