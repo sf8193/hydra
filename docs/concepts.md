@@ -18,7 +18,7 @@ Read these first: each word below is used in more than one sense across the docs
 
 ## Core abstractions
 
-Thirty-six names carry the design. Each answers one question.
+The names that carry the design each answer one question.
 
 | Name | Question | Sentence |
 |---|---|---|
