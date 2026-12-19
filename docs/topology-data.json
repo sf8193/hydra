@@ -412,10 +412,6 @@
     ],
     [
       "daemon",
-      "infra_tmux"
-    ],
-    [
-      "daemon",
       "connectors_clock_jobs-clock"
     ],
     [
@@ -549,10 +545,6 @@
     [
       "app_bridge-dispatch",
       "infra_util"
-    ],
-    [
-      "app_bridge-dispatch",
-      "infra_tmux"
     ],
     [
       "app_bridge-dispatch",
@@ -1053,10 +1045,6 @@
     [
       "app_lifecycle_revive",
       "infra_util"
-    ],
-    [
-      "app_lifecycle_revive",
-      "infra_tmux"
     ],
     [
       "app_lifecycle_revive",

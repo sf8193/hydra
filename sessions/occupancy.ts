@@ -21,7 +21,8 @@
  * (`deliverable`). `occupancy` (session-reachability.ts) is the same question asked of the live registry and transport.
  */
 import { registry } from './registry.js'
-import { tmuxLiveness, tmuxGraceFrom } from '../infra/tmux.js'
+import { tmuxGraceFrom } from '../infra/tmux.js'
+import { hosts } from '../infra/host/pool.js'
 import type { SessionLiveness } from '../shared/host-protocol.js'
 import { awakeSince } from '../shared/resume.js'
 import { STUCK_PREFIX } from '../shared/exit-codes.js'
@@ -118,7 +119,7 @@ export function occupancyOf(
   if (!info) return 'none'
   if (bridge.connected) return 'connected'
   if (nameHeldByAnother(info, records)) return 'dead'
-  const liveness = info.adapter ? info.adapter.liveness(info as never) : tmuxLiveness(info.tmuxName)
+  const liveness = info.adapter ? info.adapter.liveness(info as never) : hosts.of(info).view().liveness(info.tmuxName)
   return classifyOccupancy({
     liveness,
     connected: false,

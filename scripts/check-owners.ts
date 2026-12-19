@@ -52,15 +52,9 @@ export const RULES: Rule[] = [
     name: 'raw tmux liveness (tmuxHasSession, tmuxSessionState, tmuxLiveness)',
     pattern: /\btmux(?:HasSession|SessionState|Liveness)\b/g,
     skipLine: l => /^import\b/.test(l) || /\bfunction tmux(?:HasSession|SessionState|Liveness)\b/.test(l),
-    // Existing owners. New code asks occupancy() (session-reachability.ts, rules in occupancy.ts): for Codex, tmux is only an anchor.
-    // bridge-server, cli-handler and sessions ask tmux itself: a death check, `hydra status`'s tmux line, and
-    // restoring records at load, before occupancy can be asked.
-    allowed: [
-      'daemon.ts', 'infra/tmux.ts', 'app/bridge-dispatch.ts', 'app/commands/thread.ts',
-      'engines/claude-engine.ts', 'engines/codex-engine-adapter.ts', 'app/recovery.ts',
-      'app/lifecycle/kill.ts', 'app/lifecycle/revive.ts', 'sessions/occupancy.ts', 'app/bridge-server.ts', 'app/cli-handler.ts',
-      'sessions/registry.ts',
-    ],
+    // New code asks occupancy() (session-reachability.ts, rules in occupancy.ts), or hosts.of(info).view().liveness().
+    // sessions/registry.ts restores records at load, before a host can be asked; PR #1189 rewrites that load.
+    allowed: ['infra/tmux.ts', 'infra/host/local-host.ts', 'sessions/registry.ts'],
     tests: false, ts: true,
     why: 'liveness is occupancy() (sessions/occupancy.ts; the adapter decides)',
   },

@@ -85,7 +85,6 @@ graph TD
   daemon --> app_bridge-server
   daemon --> app_commands_global
   daemon --> app_recovery
-  daemon --> infra_tmux
   daemon --> connectors_clock_jobs-clock
   daemon --> sessions_phase-budget
   daemon --> sessions_idle-limit
@@ -120,7 +119,6 @@ graph TD
   app_bridge-dispatch --> sessions_access
   app_bridge-dispatch --> app_session-lifecycle
   app_bridge-dispatch --> infra_util
-  app_bridge-dispatch --> infra_tmux
   app_bridge-dispatch --> sessions_protocol-registry
   app_bridge-dispatch --> connectors_github_pr-watch
   app_bridge-dispatch --> sessions_anchor-state
@@ -246,7 +244,6 @@ graph TD
   app_lifecycle_handoff --> app_lifecycle_kill
   app_lifecycle_handoff --> app_lifecycle_spawn
   app_lifecycle_revive --> infra_util
-  app_lifecycle_revive --> infra_tmux
   app_lifecycle_revive --> sessions_registry
   app_lifecycle_revive --> sessions_bridge-transport
   app_lifecycle_revive --> sessions_anchor-state

@@ -13,7 +13,8 @@ import type { ThreadMetadata, ThreadSessionEntry, SessionConversation, SessionIn
 import { recoveryCarry, doSpawnSession, killSession, restoreIfNotStarted, tryResume, tryRespawn, RECOVERY_REVERIFY_GUARD } from './session-lifecycle.js'
 import type { SessionEnd } from './parent-notice.js'
 import { baseNameFromBranch, safeSend } from '../infra/util.js'
-import { tmuxSessionState, TMUX_HOLD_MS } from '../infra/tmux.js'
+import { TMUX_HOLD_MS } from '../infra/tmux.js'
+import { hosts } from '../infra/host/pool.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
 import { unwatchBySession } from '../connectors/github/pr-watch.js'
@@ -725,8 +726,8 @@ export async function autoRecoverAfterBoot(gapMs?: number, only?: ReadonlySet<st
   }
 
   const candidates = [...registry.values()].filter(info => bootRecoveryCandidate(info) && (!only || only.has(info.sessionId)))
-  const state = new Map(candidates.map(info => [info, tmuxSessionState(info.tmuxName)]))
-  const deferred = candidates.filter(info => state.get(info) === 'not responding')
+  const state = new Map(candidates.map(info => [info, hosts.of(info).view().liveness(info.tmuxName)]))
+  const deferred = candidates.filter(info => state.get(info) === 'unreachable')
   const { revive: due, leftIdle } = splitIdle(candidates.filter(info => state.get(info) === 'dead'), stoppedAt, info => !!specialistForThread(info.threadId), info => threadRegistry.get(info.threadId)?.threadUrl)
   seedHeard(due)
   try {
