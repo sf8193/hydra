@@ -42,7 +42,7 @@ export type Choice = Letter | typeof NONE
  *  answer: the operator's message, its text as the platform holds it, and when it was sent. */
 export type Evidence = { clickerId: string; text: string; at: string } | { operatorMessageId: string; text: string; at: string }
 /** A tap on an option. `offered`: the why row the tap put on its card (whyOffer), when it put one. */
-export type TapAnswer = { event: 'closed'; id: string; how: 'tap'; choice: Choice; by: string; evidence: Evidence; at: string; offered?: readonly WhyKind[] }
+export type TapAnswer = { event: 'closed'; id: string; how: 'tap'; choice: Letter; by: string; evidence: Evidence; at: string; offered?: readonly WhyKind[] }
 /** A typed answer: its words are in the thread, so it offers no why row. */
 export type TypedAnswer = { event: 'closed'; id: string; how: 'typed'; choice: Choice; by: string; evidence: Evidence; at: string }
 export type Answer = TapAnswer | TypedAnswer
@@ -89,8 +89,8 @@ export function closedLine(log: Entry[], id: string): Closed | undefined {
 }
 
 /** What the operator said of a decision's miss, if a kind this build knows, given since the close that counts: a why given before a
- *  later answer changed it was said of another choice. A void after the answer does not move that point (answerOf), so it does not
- *  take the why away with it. */
+ *  later answer, whatever its choice, was said of a close that no longer counts, so it is dropped (the later close offers its own row,
+ *  or none). A void after the answer does not move that point (answerOf), so it does not take the why away with it. */
 export function whyOf(log: Entry[], id: string): WhyKind | undefined {
   const since = (answerOf(log, id) ?? closedLine(log, id))?.at
   return since === undefined ? undefined : log.find((e): e is Why => e.event === 'why' && e.id === id && e.at >= since && (WHYS as readonly string[]).includes(e.why))?.why
