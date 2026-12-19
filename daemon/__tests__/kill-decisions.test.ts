@@ -319,3 +319,22 @@ test('a thread deleted in the chat app with no session left in it has its open a
   expect(events).toEqual([])   // the kill path ends it; no destroyed event is raised for a thread that had a session
   expect(registry.get(live.sessionId)).toBeUndefined()
 })
+
+// A session that crashed or went idle keeps its record mapped to the thread: it is dead, so a deleted thread is destroyed, not killed over.
+test('a thread deleted in the chat app after its session crashed withdraws its asks with no edit or post to the thread, and cleans the dead record', async () => {
+  const kid = seed('kid', 'th-kid', { parentId: undefined, deadAt: Date.now() })
+  tmux.dead('kid')   // the crash: the record stays mapped to the thread
+  writeLog([ask('a000000001', 'th-kid')])
+  const edits: string[] = []
+  ;(gateway as any).edit = async (_c: string, id: string) => { edits.push(id); return id }
+  const events: string[] = []
+  const off = on('thread:destroyed', ({ threadId }) => { events.push(threadId) }, 'test')
+  onThreadDeleted('th-kid')
+  await flush()
+  off()
+  expect(events).toEqual(['th-kid'])
+  expect(closedLine(readLog(STATE_DIR), 'a000000001')).toMatchObject({ how: 'withdrawn', by: 'hydra', evidence: { text: 'its thread was destroyed' } })
+  expect(edits).toEqual([])
+  expect(posts.filter(p => p.startsWith('th-kid:'))).toEqual([])
+  expect(registry.get(kid.sessionId)).toBeUndefined()
+})
