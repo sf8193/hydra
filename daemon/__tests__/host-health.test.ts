@@ -56,6 +56,18 @@ describe('tmux hang', () => {
     expect(alerts[1]).toContain('answering again')
   })
 
+  test('a new hang that replaces the told one before the next tick is not a recovery', async () => {
+    const alerts: string[] = []
+    let since: number | undefined = 0
+    const host = createHostHealth({ alert: async t => { alerts.push(t); return true }, log: () => {}, resumedWithin: () => false, tmuxHungSince: () => since, awakeMs: (s0, n) => n - s0 })
+    const idle = { pressure: pressure({ load15: 1, idlePct: 90 }) }
+    host.tick(idle, 121_000)
+    since = 10 * MIN   // answered and hung again between two ticks
+    host.tick(idle, 10 * MIN + 1_000)
+    await settle()
+    expect(alerts).toHaveLength(1)
+  })
+
   test('a hang alert that was not delivered is sent again while the hang holds', async () => {
     const alerts: string[] = []
     const host = createHostHealth({ alert: async t => { alerts.push(t); return alerts.length > 1 }, log: () => {}, resumedWithin: () => false, tmuxHungSince: () => 0, awakeMs: (s0, n) => n - s0 })
