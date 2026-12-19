@@ -211,6 +211,7 @@ export function createHostHealth({
         } else if (toldHangSince !== undefined && since === undefined) {
           toldHangSince = undefined
           log('daemon: tmux is answering again\n')
+          // Best-effort by design: the hang alert retries; this recovery line is only a courtesy.
           send('tmux recovery', '🔌 **tmux is answering again.**', () => {})
         }
       }

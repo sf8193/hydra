@@ -231,7 +231,7 @@ describe('orphan detection', () => {
     expect(to(info, '⚠️')).toHaveLength(1)
   })
 
-  test('an alerted orphan whose grace a tmux hang restarted reads starting for a poll: no second alert when it is an orphan again', () => {
+  test('a session with no bridge inside its grace reads starting, not orphaned: an alerted orphan whose grace restarted gets no second alert when it is an orphan again', () => {
     const info = seed({ ageMs: OLD, claudeSessionId: 'known' })
     tmux.alive(info.tmuxName)
     pollSessionsOnce(NOW)
