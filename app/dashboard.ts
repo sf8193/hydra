@@ -323,7 +323,8 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   const folded = tree && !nested ? foldRows(rows, first) : new Map<string, SessionRow[]>()
   const foldedIds = new Set([...folded.values()].flat().map(k => k.sessionId))
   // `tree_root`: the tree is of one session and the ones under it. A session outside it still shows when it is in trouble or holds a need.
-  const root = opts.layout?.treeRoot === undefined ? undefined : rows.find(r => r.name === opts.layout!.treeRoot)
+  const rootName = opts.layout?.treeRoot
+  const root = rootName === undefined ? undefined : rows.find(r => r.name.toLowerCase() === rootName.toLowerCase())
   const inside = root ? descendants(rows, root) : undefined
   const holds = (r: SessionRow) => needsOf(r).length > 0
   const outsideRows = inside ? rows.filter(r => !inside.has(r.sessionId) && !inTrouble(r) && !holds(r)) : []
@@ -371,11 +372,12 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
     sessions,
     more,
     longIdle,
-    layout: layout.modules,
+    layout: tree ? layout.modules : [...layout.modules.filter(m => m === 'on_you' || m === 'on_me' || m === 'on_others'), 'tree', ...layout.modules.filter(m => m === 'idle' || m === 'recent')],
     nested,
     ...(undrawn || (!has('recent') && recent.length) ? { notListed: { sessions: undrawn, idle: tree, recent: has('recent') ? 0 : recent.length } } : {}),
     troubleOnly: !tree,
     ...(outsideRows.length && root ? { outside: { root: root.name, count: outsideRows.length } } : {}),
+    ...(rootName !== undefined && !root ? { rootMissing: rootName } : {}),
     onYou,
     onMe: me.held,
     onOthers: others.held,

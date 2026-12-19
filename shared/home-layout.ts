@@ -55,5 +55,3 @@ export function layoutProblem(modules: unknown, allowed: readonly string[]): str
   return undefined
 }
 
-/** The holder groups of a list, in the order given. */
-export const groupsIn = (modules: readonly string[]): HolderGroup[] => modules.filter((m): m is HolderGroup => (HOLDER_GROUPS as readonly string[]).includes(m))

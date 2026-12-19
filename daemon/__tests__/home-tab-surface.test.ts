@@ -38,8 +38,9 @@ const published = () => new Promise<Record<string, unknown>>((resolve, reject) =
 })
 
 describe('the Home tab is the classic board unless hydra.toml sets a layout for the surface the gateway draws', () => {
-  test('the Slack gateway names its surface "slack" and draws the tree, nested', () => {
-    expect(slackDrawing).toMatchObject({ surface: 'slack', nests: true, layout: DEFAULT_LAYOUT })
+  test('the Slack gateway names its surface "slack" and draws the tree, nested; it has no default layout, so the tab is the classic board until one is set', () => {
+    expect(slackDrawing).toMatchObject({ surface: 'slack', nests: true })
+    expect(slackDrawing.layout).toBeUndefined()
   })
 
   test('no [home] table: the classic board, and that is what is published', async () => {
@@ -68,7 +69,7 @@ describe('the Home tab is the classic board unless hydra.toml sets a layout for 
       expect('layout' in await tab()).toBe(false)
       config({ discord: { modules: ['on_you', 'on_me', 'on_others'] } })
       const b = await tab()
-      expect(b.layout).toEqual(['on_you', 'on_me', 'on_others'])
+      expect(b.layout).toEqual(['on_you', 'on_me', 'on_others', 'tree'])   // the sessions in trouble are always drawn
       expect(b.nested).toBe(false)
     } finally { ;(gateway as any).homeDrawing = slackDrawing }
   })

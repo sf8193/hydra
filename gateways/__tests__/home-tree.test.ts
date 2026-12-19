@@ -132,6 +132,16 @@ describe('the layout picks the modules; some guarantees are not the layout\'s to
     expect(b.outside).toEqual({ root: 'pm', count: 1 })
     expect(slackText(b)).toContain('+1 more outside pm')
   })
+
+  test('tree_root matches the name in any case, and one that names no live session is said on the board, the whole tree still drawn', () => {
+    const rows = pmRows()
+    expect(tab(rows, { modules: ['on_you', 'tree'], treeRoot: 'PM' }).rootMissing).toBeUndefined()
+    for (const [b, text] of [[tab(rows, { modules: ['on_you', 'tree'], treeRoot: 'lead' }), slackText], [command(rows, { modules: ['on_you', 'tree'], treeRoot: 'lead' }), discordText]] as const) {
+      expect(b.rootMissing).toBe('lead')
+      expect(rowsOf(b.sessions).length).toBeGreaterThan(0)
+      expect(text(b)).toContain('tree_root lead is not live')
+    }
+  })
 })
 
 describe('the Slack tab stays inside Slack\'s block cap', () => {
@@ -155,6 +165,22 @@ describe('the Slack tab stays inside Slack\'s block cap', () => {
     expect(accounted(forest(1, 39)).folded).toBe(0)
     accounted(forest(40, 0))
     accounted(forest(10, 3))
+  })
+  test('one root with the fixed modules at their largest still fits: On you, On me, On others, the idle line, the not-live and outside lines, Recent and a huge subtree', () => {
+    const DAYS = 24 * 3_600_000
+    const items = Array.from({ length: 40 }, (_, k) => ({ key: `K${k}`, name: 'a'.repeat(28), move: 'm'.repeat(150), holder: (['you', 'me', { external: 'bank' }] as const)[k % 3]!, seen: NOW - (k + 1) * DAYS / 7, since: NOW - (k + 1) * DAYS / 7 }))
+    const lead = row('lead', '🧭', { progress: { inFlight: 'building', next: 'testing', needsYou: [], at: NOW - 3_600_000, overview: { at: NOW - 3_600_000, items } } as never })
+    const kids = Array.from({ length: 300 }, (_, i) => kid(`c${String(i).padStart(3, '0')}`, 'lead', { status: i % 3 ? 'login_required' : 'working', lastActive: NOW - 1000 * i }))
+    const idles = Array.from({ length: 80 }, (_, i) => row(`z${String(i).padStart(2, '0')}`, '🐾', { status: 'idle', lastActive: NOW - 5 * DAYS }))
+    const recent = Array.from({ length: 40 }, (_, i) => ({ name: `rec${i}`, desc: 'did it', url: `https://x.test/r${i}` }))
+    let most = 0
+    for (const treeRoot of [undefined, 'lead', 'ghost']) {
+      const b = dashboardTest!.buildBoard([lead, ...kids, ...idles], 0, recent, { at: NOW, fits: slackFits, nests: true, layout: { modules: ['on_you', 'on_me', 'on_others', 'tree', 'idle', 'recent'], ...(treeRoot ? { treeRoot } : {}) } })
+      const blocks = slackHomeBlocks(b)
+      expect(blocks.length, `tree_root ${treeRoot}`).toBeLessThanOrEqual(99)
+      most = Math.max(most, blocks.length)
+    }
+    console.log(`fixed part at its largest: at most ${most} blocks`)
   })
   test('more roots than the cap has room for: the deepest working or idle rows fold, and the count is the number folded', () => {
     const { folded, t } = accounted(forest(60, 0))

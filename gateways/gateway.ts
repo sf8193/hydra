@@ -11,7 +11,7 @@ import type { HomeLayout } from '../shared/home-layout.js'
 import type { ClassicBoard } from '../shared/home-board-classic.js'
 
 /** How a platform draws the Home board (ChatGateway.homeDrawing). */
-export type HomeDrawing = { fits: OnYouFits; surface: string; layout: HomeLayout; nests: boolean }
+export type HomeDrawing = { fits: OnYouFits; surface: string; /** The layout it draws when `[home.<surface>]` sets none; absent when the surface draws a board only when one is set (the Slack gateway's Home tab). */ layout?: HomeLayout; nests: boolean }
 
 export type AttachmentInfo = {
   id: string

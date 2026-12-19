@@ -16,7 +16,7 @@ import {
 } from 'discord.js'
 import type { HomeDrawing, HomeRequest } from './gateway.js'
 import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
-import { moreText, notListedText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
+import { moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
 import { homeStatusName } from '../infra/home-status.js'
 import { cutAtWord } from '../shared/text.js'
 
@@ -180,11 +180,7 @@ function groupsOf(board: HomeBoard): { groups: Group[]; footer: string } {
     idle: () => board.longIdle.length ? [{ title: `${LONG_IDLE_TITLE} (${board.longIdle.length})`, rows: [longIdleRow(board.longIdle)], each: board.longIdle.length }] : [],
     recent: () => board.recent.length ? [{ title: `Recent (${board.recent.length})`, rows: board.recent.map(r => `${link(r.url, r.name)} — ${oneLine(r.description)}${r.duration ? ` · _${r.duration}_` : ''}`) }] : [],
   }
-  // A layout with no tree still draws the sessions in trouble, after the blocks it lists first: nothing a layout says hides one.
-  const modules = board.troubleOnly ? [...board.layout, 'tree'] : board.layout
-  const holders = modules.filter(m => m === 'on_you' || m === 'on_me' || m === 'on_others')
-  const order = board.troubleOnly ? [...holders, 'tree', ...modules.filter(m => m === 'idle' || m === 'recent')] : modules
-  return { groups: order.flatMap(m => of[m]!()), footer: `${notListedText(board.notListed) ? `_${notListedText(board.notListed)}_\n` : ''}Updated <t:${Math.floor(board.at / 1000)}:t>` }
+  return { groups: board.layout.flatMap(m => of[m]!()), footer: `${footnoteText(board, esc) ? `_${footnoteText(board, esc)}_\n` : ''}Updated <t:${Math.floor(board.at / 1000)}:t>` }
 }
 
 const ROW_GAP = '\n\n'

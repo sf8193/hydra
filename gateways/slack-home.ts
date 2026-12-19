@@ -2,7 +2,7 @@
  * The Home board (shared/home-board.ts) as Slack's App Home tab: Block Kit, the board's plain text escaped here and nowhere else.
  */
 
-import { moreText, notListedText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardHeld } from '../shared/home-board.js'
+import { moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardHeld } from '../shared/home-board.js'
 import { cutAtWord, firstChars } from '../shared/text.js'
 import { homeStatusAction, homeStatusLabel, homeStatusName, homeStatusTone } from '../infra/home-status.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
@@ -185,8 +185,8 @@ function onYouText(o: BoardOnYou): string {
   return [`*🫵 ${total ? `${total} on you` : 'nothing on you'}*`, ...onYouBody(o.needs, o.more, o.pastDay)].join('\n')
 }
 
-/** How the Slack gateway draws the board when `[home.slack]` sets a layout: sessions nested under their parent, each drawn once. Its default layout is the state one. */
-export const SLACK_HOME_DRAWING: HomeDrawing = { fits: onYouFits, surface: 'slack', layout: DEFAULT_LAYOUT, nests: true }
+/** How the Slack gateway draws the board when `[home.slack]` sets a layout: sessions nested under their parent, each drawn once. It has no default layout: the tab is the classic board until `[home.slack]` sets one. */
+export const SLACK_HOME_DRAWING: HomeDrawing = { fits: onYouFits, surface: 'slack', nests: true }
 
 /** Slack's block cap, less the one block of the spawn input's section kept apart. */
 const BLOCK_BUDGET = 99
@@ -272,12 +272,11 @@ export function slackHomeBlocks(board: HomeBoard): HomeTabBlock[] {
       },
       label: { type: 'plain_text', text: 'Spawn Session' },
     },
-    { type: 'context', elements: [{ type: 'mrkdwn', text: `${notListedText(board.notListed) ? `_${notListedText(board.notListed)}_\n` : ''}<!date^${Math.floor(board.at / 1000)}^Updated {time}|Updated just now>` }] },
+    { type: 'context', elements: [{ type: 'mrkdwn', text: `${footnoteText(board, esc) ? `_${footnoteText(board, esc)}_\n` : ''}<!date^${Math.floor(board.at / 1000)}^Updated {time}|Updated just now>` }] },
   ]
   const idle: HomeTabBlock[] = board.longIdle.length ? [...(board.sessions.length ? [{ type: 'divider' as const }] : []), { type: 'context', elements: [{ type: 'mrkdwn', text: longIdleLine(board.longIdle) }] }] : []
   const recent: HomeTabBlock[] = board.recent.length ? [{ type: 'divider' }, { type: 'header', text: { type: 'plain_text', text: `Recent (${board.recent.length})` } }, ...board.recent.map((r): HomeTabBlock => ({ type: 'section', text: { type: 'mrkdwn', text: `${link(r.url, r.name)} — ${esc(r.description)}${r.duration ? ` · _${r.duration}_` : ''}` } }))] : []
-  // A layout with no tree still draws the sessions in trouble, after the holder blocks.
-  const modules = board.troubleOnly ? [...board.layout.filter(m => m === 'on_you' || m === 'on_me' || m === 'on_others'), 'tree', ...board.layout.filter(m => m === 'idle' || m === 'recent')] : board.layout
+  const modules = board.layout
   type Shape = { roots: readonly BoardSession[]; folded: number; withRecent: boolean; divided: boolean; left: readonly BoardSession[]; collapsed: Collapsed }
   const build = ({ roots, folded, withRecent, divided, left, collapsed }: Shape): HomeTabBlock[] => {
     const of: Record<string, () => HomeTabBlock[]> = {

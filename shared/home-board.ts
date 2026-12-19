@@ -33,12 +33,14 @@ export type HomeBoard = {
   recent: BoardRecent[]
   /** Everything on the board waiting on the operator, oldest first; null when the board's own row draws it all (onYouOf). */
   onYou: BoardOnYou | null
-  /** The modules the board draws, in order (the surface's layout, shared/home-layout.ts): a gateway draws these and no others. */
+  /** The modules the board draws, in order: the surface's layout (shared/home-layout.ts), with `tree` after the holder groups when the layout has none (the sessions in trouble are always drawn). A gateway draws these and no others. */
   layout: readonly HomeModule[]
   /** `sessions` are only the sessions in trouble, because the layout has no tree: titled so, never counted as the whole list. */
   troubleOnly: boolean
   /** The tree is rooted at one session (`tree_root`): how many live sessions are outside it and not drawn (those in trouble or holding a need are drawn anyway). */
   outside?: { root: string; count: number }
+  /** `tree_root` names no live session (ended, renamed or past the rows read): the whole tree is drawn, and the board says so. */
+  rootMissing?: string
   /** Everything on the board held by me, and by others: gathered like On you; null when the board's own row draws it all. */
   onMe: BoardHeld | null
   onOthers: BoardHeld | null
@@ -55,6 +57,9 @@ export const notListedText = (n: HomeBoard['notListed']): string | undefined => 
   const parts = n ? [...(n.sessions ? [`+${n.sessions} ${n.idle ? 'idle' : 'working or idle'}`] : []), ...(n.recent ? [`+${n.recent} recent`] : [])] : []
   return parts.length ? `${parts.join(' · ')} (not in this layout)` : undefined
 }
+
+/** The closing line of what the board did not draw as the config says: what the layout leaves out (notListedText) and a `tree_root` that is not live. Undefined when there is nothing to say. */
+export const footnoteText = (b: Pick<HomeBoard, 'notListed' | 'rootMissing'>, escape: (s: string) => string = s => s): string | undefined => [...(b.rootMissing ? [`tree_root ${escape(b.rootMissing)} is not live: every session is drawn`] : []), ...(notListedText(b.notListed) ? [notListedText(b.notListed)!] : [])].join(' · ') || undefined
 
 /** One thing waiting on the operator: a `needs_you` line or an overview item held by "you", with the session it is in (absent on that session's own board, where every line is its). */
 export type BoardNeed = { session?: { name: string; url: string }; /** Who holds it, when it is someone else's (On others). */ holder?: string; text: string; /** Where the move is done, when the item has it: the text is drawn as a link. */ moveUrl?: string; /** The item's key, when it is one. */ key?: string; url?: string; /** The item's short name, its label and the builder working on it, when it has them. */ name?: string; label?: string; chip?: BoardChip; /** When it began waiting, ms. */ since: number; /** How long it has waited, when that is long (waitMark). */ wait?: string }
