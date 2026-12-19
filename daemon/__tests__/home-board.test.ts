@@ -1,8 +1,13 @@
 // The Home board on demand reads a status only for the rows it will show, and asks that arrive while one board is being built share it.
 import { afterAll, expect, test } from 'bun:test'
+import { rmSync, writeFileSync } from 'fs'
+import { join } from 'path'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { registry } from '../../sessions/registry.js'
 import { fakeAdapter } from './test-harness.js'
+import { STATE_DIR } from '../../infra/config.js'
+import { DECISIONS_LOG } from '../../infra/decision-log.js'
+import type { BoardSession } from '../../shared/home-board.js'
 
 const ids = Array.from({ length: 200 }, (_, i) => `board-${i}`)
 for (const [i, id] of ids.entries()) {
@@ -57,4 +62,36 @@ test('a board asked for in a thread lists the needs of that thread\'s tree only;
     const all = await boardFor('tree-root-thread', true, 40)
     expect(all.onYou!.needs.map(n => n.text).sort()).toEqual(['kid asks', 'outsider asks', 'root asks'])
   } finally { for (const id of ['tree-root', 'tree-kid', 'tree-outsider']) { registry.delete(id); registry.deleteThread(`${id}-thread`) } }
+})
+
+// Guards: two decision cards waiting on the operator about 15 hours on a session whose Progress named no need: its row said Idle, and
+// the 🫵 On you block said nothing was on them. The log is read once per board; open is openDecisions' alone.
+test('a session whose thread has cards waiting is read first and says Needs you; On you lists every card, oldest first; one in a thread with no session counts nowhere', async () => {
+  const last = registry.get(ids.at(-1)!)!
+  const now = Date.now()
+  const H = 3_600_000
+  const ask = (id: string, thread: string, agoMs: number) =>
+    ({ event: 'asked', kind: 'ask', id, session: 'kid', thread, messageId: `m-${id}`, question: `Q ${id}?`, options: ['x', 'y'], pick: 'a', at: new Date(now - agoMs).toISOString() })
+  registry.setThread(last.threadId, last.sessionId)
+  writeFileSync(join(STATE_DIR, DECISIONS_LOG), [ask('d1', last.threadId, 15 * H), ask('d2', last.threadId, H), ask('d3', 'no-session-thread', 20 * H), ask('d4', last.threadId, 30 * H)].map(l => '\n' + JSON.stringify(l)).join(''))
+  try {
+    const boardFor = dashboardTest!.homeBoards(async (_s, waits) => ({ status: waits ? 'needs_you' : 'idle', actionable: false, oauthUrl: null }))
+    const board = await boardFor('C-general', false, 40)
+    expect(board.sessions[0]!.sessionId).toBe(ids.at(-1)!)
+    expect(board.sessions[0]!.status.state).toBe('needs_you')
+    expect(board.sessions.filter(s => s.status.state === 'needs_you')).toHaveLength(1)
+    // Every card is listed, oldest first, in On you; a day-old one carries its wait mark, and none is drawn again in its row.
+    expect(board.onYou!.needs.map(n => [n.session?.name, n.text, n.wait])).toEqual([[last.tmuxName, 'Q d4?', '⚠ 1d'], [last.tmuxName, 'Q d1?', undefined], [last.tmuxName, 'Q d2?', undefined]])
+    expect([board.onYou!.more, board.onYou!.pastDay]).toEqual([0, 0])
+    const youItems = (s: BoardSession) => (s.progress?.overview?.groups ?? []).filter(g => g.kind === 'you').flatMap(g => g.items.map(i => [i.move, i.wait]))
+    expect(youItems(board.sessions[0]!)).toEqual([])
+    last.progress = { inFlight: 'x', next: 'y', needsYou: [], at: now }
+    const withProgress = await boardFor('C-general', false, 40)
+    expect(youItems(withProgress.sessions[0]!)).toEqual([])
+    expect(withProgress.sessions[0]!.progress!.self?.move).toBe('x · next: y')
+  } finally {
+    last.progress = undefined
+    rmSync(join(STATE_DIR, DECISIONS_LOG), { force: true })
+    registry.deleteThread(last.threadId)
+  }
 })

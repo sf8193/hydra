@@ -2,14 +2,17 @@
 // its start and its end, through the routes that make and end the fact, and read where the board, list_sessions and `hydra list --json` read it.
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import * as panes from '../../app/pane-probe.js'
-import { gateway } from '../../infra/config.js'
+import { STATE_DIR, gateway } from '../../infra/config.js'
+import { DECISIONS_LOG } from '../../infra/decision-log.js'
+import { mkdirSync, rmSync, writeFileSync } from 'fs'
+import { join } from 'path'
 import * as access from '../../sessions/access.js'
 import { registry } from '../../sessions/registry.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { executeTool } from '../../app/bridge-dispatch.js'
 import { handleCLIRequest } from '../../app/cli-handler.js'
-import { __test as dashboardTest, listedStatus } from '../../app/dashboard.js'
+import { __test as dashboardTest, listedStatuses } from '../../app/dashboard.js'
 import { probeAllSessions, _setIO, _resetIO, _resetForTesting, paneProbeSeams, type PaneProbeIO } from '../../app/pane-probe.js'
 import { bindProbeSeams } from '../../app/login-outage.js'
 import { CLAUDE_LOGIN, detectBlockingState } from '../../engines/claude-blocking.js'
@@ -96,7 +99,7 @@ describe('effectiveTurn: the order of facts', () => {
 describe('the operator is needed, as the status says (rule 1)', () => {
   const probeOf = (status: HomeStatus) => async () => ({ status, actionable: true, oauthUrl: null })
   const boardOf = async (ss: SessionInfo[], status: HomeStatus) => {
-    const { rows } = await dashboardTest!.rowsOf(ss, 5, probeOf(status))
+    const { rows } = await dashboardTest!.rowsOf(ss, 5, new Map(), probeOf(status))
     return { rows, board: dashboardTest!.buildBoard(rows, 0, [], { at: Date.now(), fits: () => true }) }
   }
 
@@ -135,14 +138,14 @@ describe('the operator is needed, as the status says (rule 1)', () => {
 
   test('the row\'s own count agrees with the top On you: a stated overview stuck at plan approval says 1 on you in both, on the list and on its own board', async () => {
     const s = mk('et-hc', 'ethc', { progress: progress({ at: Date.now() - 5000, overview: { at: Date.now(), items: [{ key: 'T-1', move: 'ship', holder: 'me', seen: Date.now() - 1000 }] } as never }) })
-    const { rows } = await dashboardTest!.rowsOf([s], 5, probeOf('plan_mode'))
+    const { rows } = await dashboardTest!.rowsOf([s], 5, new Map(), probeOf('plan_mode'))
     for (const scope of [undefined, { own: 'et-hc' }] as const) {
       const board = dashboardTest!.buildBoard(rows, 0, [], { at: Date.now(), fits: () => true, ...(scope ? { scope } : {}) } as never)
       const headline = board.sessions[0]!.progress?.overview?.headline ?? ''
       expect(headline, JSON.stringify(scope)).toMatch(/^1 on you · 1 on me/)
       if (!scope) expect(board.onYou!.needs.map(n => n.text)).toEqual(['Approve plan'])
     }
-    const calm = await dashboardTest!.rowsOf([s], 5, probeOf('working'))
+    const calm = await dashboardTest!.rowsOf([s], 5, new Map(), probeOf('working'))
     expect(dashboardTest!.buildBoard(calm.rows, 0, [], { at: Date.now(), fits: () => true }).sessions[0]!.progress?.overview?.headline).toMatch(/^0 on you · 1 on me/)
   })
 
@@ -157,7 +160,7 @@ describe('the operator is needed, as the status says (rule 1)', () => {
   })
   test('a need read an hour ago is drawn with its wait', async () => {
     const s = mk('et-w2', 'etw2', { progress: progress() })
-    const { rows } = await dashboardTest!.rowsOf([s], 5, probeOf('plan_mode'))
+    const { rows } = await dashboardTest!.rowsOf([s], 5, new Map(), probeOf('plan_mode'))
     const since = NOW - 3 * 86_400_000
     const need = needsOf({ ...rows[0]!, statusNeed: { ...rows[0]!.statusNeed!, since } }).find(n => n.text === 'Approve plan')!
     expect(need.since).toBe(since)
@@ -187,19 +190,67 @@ describe('rule 1 through the real screen probe, not a stubbed status', () => {
     try {
       tail = PLAN
       await probeAllSessions(T0)
-      expect(await listedStatus(s)).not.toBe('plan_mode')   // one reading is not enough
+      expect((await listedStatuses([s]))[0]).not.toBe('plan_mode')   // one reading is not enough
       await probeAllSessions(T0 + 60_000)
-      const status = await listedStatus(s)
+      const status = (await listedStatuses([s]))[0]
       expect(status).toBe('plan_mode')
       expect(effectiveTurnOf(s, status)).toMatchObject({ holder: 'you', next: 'Approve plan', nextUrl: 'https://chat.test/et-pr', fact: 'status' })
       expect(turnOf(s, status)).toMatchObject({ holder: 'you', next: 'Approve plan' })
       tail = 'all done\n❯\n  ctx: 1%'
       await probeAllSessions(T0 + 120_000)
-      const after = await listedStatus(s)
+      const after = (await listedStatuses([s]))[0]
       expect(after).not.toBe('plan_mode')
       expect(effectiveTurnOf(s, after).fact).toBeUndefined()
       expect(turnOf(s, after)).toMatchObject({ holder: { external: 'legal' }, next: 'open the PR' })
     } finally { has.mockRestore() }
+  })
+
+  test('list_sessions and hydra list say Needs you of a session whose thread has a decision card waiting, the log read once for all of them', async () => {
+    const adapter = { stop: async () => {}, isAlive: () => true, isConnected: () => true, usage: () => null, channel: 'bridge', login: CLAUDE_LOGIN, detectBlockingState: (_i: unknown, t: string) => detectBlockingState(t) } as any
+    const s = mk('et-card', 'etcard', { adapter, lastActive: T0 - 60_000 })
+    registry.setThread(s.threadId, s.sessionId)
+    const ask = { event: 'asked', kind: 'ask', id: 'd1', session: 'etcard', thread: s.threadId, messageId: 'm1', question: 'Q?', options: ['x', 'y'], pick: 'a', at: new Date().toISOString() }
+    writeFileSync(join(STATE_DIR, DECISIONS_LOG), '\n' + JSON.stringify(ask))
+    const has = spyOn(transport, 'has').mockReturnValue(true)
+    try {
+      tail = 'all done\n❯\n  ctx: 1%'
+      await probeAllSessions(T0)
+      expect(await listedStatuses([s])).toEqual(['needs_you'])
+    } finally { has.mockRestore(); registry.deleteThread(s.threadId); rmSync(join(STATE_DIR, DECISIONS_LOG), { force: true }) }
+  })
+
+  // Regression guard: a guest in a thread carries the host's thread id, so it read the host's cards and showed Needs you for them.
+  test("a guest in a thread shows only the cards it asked itself; the host's card is not on the guest's row", async () => {
+    const adapter = { stop: async () => {}, isAlive: () => true, isConnected: () => true, usage: () => null, channel: 'bridge', login: CLAUDE_LOGIN, detectBlockingState: (_i: unknown, t: string) => detectBlockingState(t) } as any
+    const host = mk('et-host', 'ethost', { adapter, lastActive: T0 - 60_000 })
+    const guest = mk('et-guest', 'etguest', { adapter, lastActive: T0 - 60_000, threadId: host.threadId, sessionType: 'thread_guest' })
+    registry.setThread(host.threadId, host.sessionId)
+    const ask = (id: string, session: string) => JSON.stringify({ event: 'asked', kind: 'ask', id, session, thread: host.threadId, messageId: `m-${id}`, question: 'Q?', options: ['x', 'y'], pick: 'a', at: new Date().toISOString() })
+    const has = spyOn(transport, 'has').mockReturnValue(true)
+    try {
+      tail = 'all done\n❯\n  ctx: 1%'
+      await probeAllSessions(T0)
+      writeFileSync(join(STATE_DIR, DECISIONS_LOG), '\n' + ask('d1', 'ethost'))
+      expect(await listedStatuses([host, guest])).toEqual(['needs_you', 'idle'])
+      writeFileSync(join(STATE_DIR, DECISIONS_LOG), '\n' + ask('d2', 'etguest'))
+      expect(await listedStatuses([host, guest])).toEqual(['needs_you', 'needs_you'])
+    } finally { has.mockRestore(); registry.deleteThread(host.threadId); rmSync(join(STATE_DIR, DECISIONS_LOG), { force: true }) }
+  })
+
+  // Regression guard: readLog throws on anything but a missing file, which failed Home, `hydra list` and `list_sessions` with it.
+  test('a decision log that cannot be read leaves the statuses working with no card shown, and says so once', async () => {
+    const adapter = { stop: async () => {}, isAlive: () => true, isConnected: () => true, usage: () => null, channel: 'bridge', login: CLAUDE_LOGIN, detectBlockingState: (_i: unknown, t: string) => detectBlockingState(t) } as any
+    const s = mk('et-bad', 'etbad', { adapter, lastActive: T0 - 60_000 })
+    const has = spyOn(transport, 'has').mockReturnValue(true)
+    const err = spyOn(process.stderr, 'write').mockImplementation(() => true)
+    try {
+      tail = 'all done\n❯\n  ctx: 1%'
+      await probeAllSessions(T0)
+      mkdirSync(join(STATE_DIR, DECISIONS_LOG))
+      expect(await listedStatuses([s])).toEqual(['idle'])
+      expect(await listedStatuses([s])).toEqual(['idle'])
+      expect(err.mock.calls.filter(c => String(c[0]).includes('decisions.jsonl unreadable'))).toHaveLength(1)
+    } finally { has.mockRestore(); err.mockRestore(); rmSync(join(STATE_DIR, DECISIONS_LOG), { recursive: true, force: true }) }
   })
 })
 
@@ -215,7 +266,7 @@ describe('the session owes the operator an answer (rule 2)', () => {
   })
   test('a declared turn of "you" is still the operator\'s need while a reply is owed', async () => {
     const s = mk('et-r2', 'etr2', { progress: progress({ holder: 'you' }) })
-    const needs = async () => { const { rows } = await dashboardTest!.rowsOf([s], 5, async () => ({ status: 'needs_you', actionable: false, oauthUrl: null })); return dashboardTest!.buildBoard(rows, 0, [], { at: NOW, fits: () => true }).onYou?.needs.length ?? 0 }
+    const needs = async () => { const { rows } = await dashboardTest!.rowsOf([s], 5, new Map(), async () => ({ status: 'needs_you', actionable: false, oauthUrl: null })); return dashboardTest!.buildBoard(rows, 0, [], { at: NOW, fits: () => true }).onYou?.needs.length ?? 0 }
     expect(await needs()).toBe(1)
     pending('et-r2')
     expect(await needs()).toBe(1)
@@ -344,7 +395,7 @@ describe('a child that owes its parent a report (the report guard)', () => {
     const parent = mk('et-pp', 'etpp', { progress: progress({ overview: { at: NOW - 1000, items: [{ key: 'T-1', move: 'ship', holder: 'me', seen: NOW - 9000, builder: 'etkid' }] } as never }) })
     const kid = mk('et-kid', 'etkid', { parentId: 'et-pp', reportOwedSince: NOW - 4000, progress: progress({ holder: 'me' }) })
     const chip = async () => {
-      const { rows } = await dashboardTest!.rowsOf([parent, kid], 5, async () => ({ status: 'working', actionable: false, oauthUrl: null }))
+      const { rows } = await dashboardTest!.rowsOf([parent, kid], 5, new Map(), async () => ({ status: 'working', actionable: false, oauthUrl: null }))
       const b = dashboardTest!.buildBoard(rows, 0, [], { at: NOW, fits: () => true })
       // The item is held by me, so the board's On me lists it (the row says how many listed above) and its chip is drawn there.
       return JSON.stringify([b.onMe, b.onOthers, b.sessions[0]!.progress!.overview])

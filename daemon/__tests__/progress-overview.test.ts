@@ -1,7 +1,7 @@
 // A reply's `progress.overview` (a lead and items, each held by you, me or someone else): parsed, bounded, kept, cleared, derived.
 import { expect, test } from 'bun:test'
 import { parseProgress, recordProgress } from '../../app/progress.js'
-import { moreText, boardOverview, cutGroups, fitOverview, linesAreNeeds, linkLabel, OLD_NEED_MS, onYouOf as onYouAt, overviewGroups, waitMark, type ProgressOverview } from '../../shared/home-board.js'
+import { moreText, boardOverview, cutGroups, fitOverview, linesAreNeeds, heldOf, linkLabel, needMark, OLD_NEED_MS, onYouOf as onYouAt, overviewGroups, waitMark, type ProgressOverview } from '../../shared/home-board.js'
 import { homeStatus, needsOperator, openLines, openNeed } from '../../infra/home-status.js'
 import type { SessionInfo, SessionProgress } from '../../sessions/registry.js'
 
@@ -187,7 +187,7 @@ test('with an overview, a needs_you line counts only when sent after it', () => 
   const info = { progress: later, lastOperatorMessageAt: 0, attentionAt: 0 }
   const r2 = onYouOf([{ ...rowOf('a', {}), progress: later }], () => true)
   expect(r2.onYou.needs.map(n => n.key ?? n.text)).toEqual(['pick a vendor', 'K-2'])   // oldest first
-  expect(needsOperator(info)).toBe(true)
+  expect(needsOperator(info, [])).toBe(true)
   // With the overview holding nothing for the operator, the newer line alone is what shows.
   const nothing = set(parseProgress({ ...base, overview: { items: [item('K-9', 'me')] } } as any, 100)).progress
   const later2 = set(parseProgress({ ...base, needs_you: ['pick a vendor'] } as any, 900, nothing)).progress
@@ -327,17 +327,17 @@ test('a needs_you line older than the overview is not a need: the status follows
   const info = { progress: { needsYou: ['pick one'], at: 30, overview: { at: 40, items: [{ key: 'K-1', move: 'wait', holder: 'me' as const, seen: 10 }] } }, lastOperatorMessageAt: 0, attentionAt: 0 }
   expect(openLines(info)).toBe(true)
   expect(openNeed(info)).toBe(false)
-  expect(needsOperator(info)).toBe(false)
+  expect(needsOperator(info, [])).toBe(false)
   expect(openNeed({ ...info, progress: { ...info.progress, overview: undefined } })).toBe(true)
 })
 
 // Guards: the view saying On you while the status says nothing is needed: the two are one rule, so an operator's reply moves neither for an item.
 test('an item held by you: the status and the On you block agree after the operator writes', () => {
   const info = { progress: { needsYou: ['pick one'], at: 50, overview: { at: 40, items: [{ key: 'K-1', move: 'nod', holder: 'you', since: 10 }] } }, lastOperatorMessageAt: 99, attentionAt: 0 } as any
-  expect(needsOperator(info)).toBe(true)
+  expect(needsOperator(info, [])).toBe(true)
   expect(onYouOf([{ sessionId: 's', name: 's', url: 'u', openLines: openLines(info), progress: info.progress }], () => true).onYou.needs.map(n => n.key)).toEqual(['K-1'])
   info.progress.overview.items[0].holder = 'me'
-  expect(needsOperator(info)).toBe(false)
+  expect(needsOperator(info, [])).toBe(false)
   expect(onYouOf([{ sessionId: 's', name: 's', url: 'u', openLines: openLines(info), progress: info.progress }], () => true).onYou.needs).toEqual([])
 })
 
@@ -438,4 +438,67 @@ test('a turn keeps its age when only the wording changes: the case of a next ste
   const bank = set(parseProgress({ ...base, holder: { external: 'bank' }, next: 'bank confirms the return' } as any, 5))
   expect(set(parseProgress({ ...base, holder: { external: 'bank' }, next: 'waiting on the bank' } as any, 900, bank.progress)).progress.turnSeen).toBe(5)
   expect(set(parseProgress({ ...base, holder: { external: 'legal' }, next: 'waiting on the bank' } as any, 901, bank.progress)).progress.turnSeen).toBe(901)
+})
+
+// Guards: a decision card waiting on the operator absent from the 🫵 On you block, so the board said nothing was on them while a card sat open.
+test('On you: each decision card waiting on the operator is a line, by its question, among the rest oldest first, with or without Progress', () => {
+  const cards = [{ id: 'd1', question: 'Ship the fix now?', since: 50 }, { id: 'd2', question: 'Name it Foo or Bar?', since: 300 }]
+  const withProgress = { sessionId: 'a', name: 'a', url: 'ua', openLines: true, progress: { needsYou: ['review the PR'], at: 200 }, decisions: cards }
+  const cardsOnly = { sessionId: 'b', name: 'b', url: 'ub', openLines: false, decisions: [{ id: 'd3', question: 'Retry the job?', since: 100 }] }
+  const { onYou } = onYouOf([withProgress, cardsOnly], () => true)
+  expect(onYou.needs.map(n => [n.session?.name, n.text, n.since])).toEqual([['a', 'Ship the fix now?', 50], ['b', 'Retry the job?', 100], ['a', 'review the PR', 200], ['a', 'Name it Foo or Bar?', 300]])
+  expect(onYou.needs.filter(n => n.decision).map(n => [n.decision, n.key])).toEqual([['d1', undefined], ['d3', undefined], ['d2', undefined]])
+  expect(onYouOf([{ ...cardsOnly, decisions: [] }], () => true).onYou).toEqual({ needs: [], more: 0, pastDay: 0 })
+})
+
+// Guards: the card's id lives in `decision` alone (its row key is the session and its question, like a line's): two cards with one question, and a
+// card and a `needs_you` line with the same words, are still each their own entry, marked by the id or the words.
+test('On you: the card id is the card\'s only identity: equal questions are two entries, and a line with the same words is a third', () => {
+  const row = { sessionId: 'a', name: 'a', url: 'u', openLines: true, progress: { needsYou: ['Ship it?'], at: 1 }, decisions: [{ id: 'd1', question: 'Ship it?', since: 5 }, { id: 'd2', question: 'Ship it?', since: 6 }] }
+  const r = onYouOf([row], () => true)
+  expect(r.onYou!.needs.map(n => n.decision ?? 'line')).toEqual(['line', 'd1', 'd2'])
+  expect([...r.shown].sort()).toEqual(['a\nShip it?', 'a\ndecision:d1', 'a\ndecision:d2'])
+})
+
+// Guards: a card is a need of the operator; On me and On others (items held by me, or by someone else) never list it, whoever else holds items in that session.
+test('a decision card is in On you only, never in On me or On others', () => {
+  const overview = ovOf([{ key: 'K-1', move: 'mine to do', seen: 5, holder: 'me' as const }, { key: 'K-2', move: 'the bank replies', seen: 6, holder: { external: 'bank' } as const }])
+  const rows = [{ sessionId: 'a', name: 'a', url: 'u', openLines: false, progress: { needsYou: [], at: 1, overview }, decisions: [{ id: 'd1', question: 'Ship it?', since: 2 }] }]
+  expect(onYouOf(rows, () => true).onYou!.needs.map(n => n.decision ?? n.key)).toEqual(['d1'])
+  const me = heldOf(rows, 'me', () => true, 1000), others = heldOf(rows, 'others', () => true, 1000)
+  expect(me.held!.items.map(n => n.key)).toEqual(['K-1'])
+  expect(others.held!.items.map(n => n.key)).toEqual(['K-2'])
+  expect([...me.listed, ...others.listed].some(k => k.includes('d1'))).toBe(false)
+})
+
+// Guards: a card drawn twice (top block and row) or in neither, under the rules of one source per session and the own board's missing block.
+test('On you: a card is listed once, in the top block or, cut, counted; on its own board it brings the block back', () => {
+  const DAY = 24 * 3_600_000
+  const row = (decisions: { id: string; question: string; since: number }[], extra = {}) => ({ sessionId: 'a', name: 'a', url: 'u', openLines: false, decisions, ...extra })
+  const fresh = { id: 'd1', question: 'Ship it?', since: 2 * DAY }, stale = { id: 'd2', question: 'Old one?', since: 0 }
+  const all = onYouAt([row([fresh, stale])], () => true, 2 * DAY + 1000)
+  // Oldest first, none folded for its age: a card two days old is listed with its mark, the fresh one without.
+  expect(all.onYou!.needs.map(n => [n.decision, n.wait])).toEqual([['d2', '⚠ 2d'], ['d1', undefined]])
+  expect([...all.shown].sort()).toEqual([needMark('a', { decision: 'd1', text: 'Ship it?' }), needMark('a', { decision: 'd2', text: 'Old one?' })].sort())
+  const cut = onYouAt([row([fresh])], () => false, 2 * DAY + 1000)
+  expect([cut.onYou!.more, cut.shown.size]).toEqual([1, 0])
+  const overview = ovOf([{ key: 'K-1', move: 'x', seen: 5, holder: 'you' as const }])
+  const own = onYouAt([row([], { progress: { needsYou: [], at: 1, overview } })], () => true, 1000, { own: 'a' })
+  expect(own.onYou).toBeNull()
+  const ownWithCard = onYouAt([row([{ ...fresh, since: 10 }], { progress: { needsYou: [], at: 1, overview } })], () => true, 1000, { own: 'a' })
+  expect(ownWithCard.onYou!.needs.map(n => [n.session, n.key ?? n.decision])).toEqual([[undefined, 'K-1'], [undefined, 'd1']])
+  // The block lists the needs of every session, oldest first, a card beside that session's lines.
+  const mixed = onYouAt([row([{ ...fresh, since: 30 }], { openLines: true, progress: { needsYou: ['Review it'], at: 10 } }), { ...row([{ id: 'd9', question: 'Other?', since: 20 }]), sessionId: 'b', name: 'b' }], () => true, 1000)
+  expect(mixed.onYou!.needs.map(n => [n.session?.name, n.decision ?? n.text])).toEqual([['a', 'Review it'], ['b', 'd9'], ['a', 'd1']])
+  // A card and a line with the same words are two needs: the card listed does not mark the line as listed.
+  const twin = onYouAt([row([{ ...fresh, since: 10 }], { openLines: true, progress: { needsYou: ['Ship it?'], at: 20 } })], (needs) => needs.length <= 1, 1000)
+  expect(twin.onYou!.needs.map(n => n.decision ?? 'line')).toEqual(['d1'])
+  expect(twin.shown.has(needMark('a', { text: 'Ship it?' }))).toBe(false)
+})
+
+test('On you: decision cards past the lines that fit are counted, not listed', () => {
+  const decisions = Array.from({ length: 12 }, (_, i) => ({ id: `d${i}`, question: `Q${i}?`, since: i }))
+  const { onYou } = onYouOf([{ sessionId: 'a', name: 'a', url: 'u', openLines: false, decisions }], () => true)
+  expect(onYou.needs.map(n => n.text)).toEqual(decisions.slice(0, 10).map(d => d.question))
+  expect(onYou.more).toBe(2)
 })
