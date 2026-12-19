@@ -5,7 +5,9 @@ import { readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { handleCLIRequest } from '../../app/cli-handler.js'
 import { carryOver } from '../../app/lifecycle/channel.js'
-import { hostForSpawn } from '../../app/placement.js'
+import { PolicyRefusal } from '../../shared/launch-policy.js'
+import { hostForSpawn, pendingOn } from '../../app/placement.js'
+import { doSpawnSession } from '../../app/session-lifecycle.js'
 import { deliverToSession } from '../../app/targets.js'
 import { ClaudeEngine } from '../../engines/claude-engine.js'
 import { STATE_DIR } from '../../infra/config.js'
@@ -77,6 +79,12 @@ describe('a successor stays on its predecessor\'s machine', () => {
     // mini2 is not declared and not answering: the revive still names it, and nothing starts elsewhere.
     expect(hostForSpawn({ carryOver: carryOver({ host: MINI } as SessionInfo) }, 'claude')).toMatchObject({ host: MINI })
   })
+
+  test('a handoff to an engine that only runs on local is refused when the work is on another machine', () => {
+    const carried = { carryOver: carryOver({ host: MINI } as SessionInfo) }
+    for (const engine of ['codex', 'agy', 'omp'] as const) expect(hostForSpawn(carried, engine)).toEqual({ refused: expect.stringContaining(`runs only on local; this session's work is on mini2`) })
+    expect(hostForSpawn({ carryOver: carryOver({} as SessionInfo) }, 'codex')).toMatchObject({ host: hosts.localName })
+  })
 })
 
 describe('a session on a declared host', () => {
@@ -97,10 +105,35 @@ describe('a session on a declared host', () => {
   })
 })
 
+test('hosts.of(a record naming no host) is local even when other hosts are configured', () => {
+  hosts.configure([{ name: MINI, bridgeEndpoint: '/x', view: () => ({ liveness: () => 'alive' }) } as unknown as DeclaredHost])
+  expect(hosts.of({})).toBe(hosts.local)
+})
+
+test('a message to a local session whose tmux does not answer keeps the old wording and names no host', async () => {
+  const info = { sessionId: 'hp-n', tmuxName: 'hp-n-tmux', threadId: 'hp-n-th', topic: '', engine: 'claude', adapter: engines.claude, sessionType: 'thread_owner', createdAt: Date.now(), lastActive: Date.now(), listening: false } as unknown as SessionInfo
+  registry.set(info.sessionId, info)
+  const view = hosts.local.view
+  hosts.local.view = () => ({ liveness: () => 'unreachable' })
+  try {
+    const res = await deliverToSession(info, 'hi', {})
+    expect(res).toEqual({ ok: false, exit: 5, reason: expect.stringContaining('hp-n-tmux is unreachable (its host cannot be reached)') })
+    expect((res as { reason: string }).reason).not.toContain('waits for')
+  } finally { hosts.local.view = view; registry.delete(info.sessionId) }
+})
+
 test('a message to a session whose host is not answering is refused naming the host, ', async () => {
   const info = { sessionId: 'hp-m', tmuxName: 'hp-m-tmux', threadId: 'hp-m-th', topic: '', engine: 'claude', adapter: engines.claude, sessionType: 'thread_owner', createdAt: Date.now(), lastActive: Date.now(), listening: false, host: MINI } as unknown as SessionInfo
   registry.set(info.sessionId, info)
   try {
     expect(await deliverToSession(info, 'hi', {})).toEqual({ ok: false, exit: 5, reason: expect.stringContaining('session hp-m-tmux waits for mini2') })
   } finally { registry.delete(info.sessionId) }
+})
+
+test('a spawn that throws after placement leaves nothing counted as starting', async () => {
+  // The gateway has no token here, so the spawn fails opening its thread: after placement, and not as a refusal.
+  const err = await doSpawnSession('t', 'chan', 'msg', {}).catch(e => e)
+  expect(err).toBeInstanceOf(Error)
+  expect(err).not.toBeInstanceOf(PolicyRefusal)
+  expect(pendingOn(hosts.localName)).toBe(0)
 })

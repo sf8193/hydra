@@ -144,9 +144,13 @@ export function removeStaleArgv(target: string, remoteSock: string): string[] {
 
 /**
  * Runs the forward for as long as the daemon lives: each time, the far socket is removed first, then ssh forwards; when that ssh ends (link down, far side restarted)
- * it starts again after `FORWARD_RETRY_MS`. `spawn` is the test seam; the returned function stops it.
+ * it starts again after `FORWARD_RETRY_MS` and `onExit` is told its exit code. `spawn` is the test seam; the returned function stops it.
  */
-export function startForward(target: string, remoteSock: string, localSock: string, spawn: (argv: string[]) => ChildProcess = argv => nodeSpawn('ssh', argv, { stdio: 'ignore' })): () => void {
+export function startForward(
+  target: string, remoteSock: string, localSock: string,
+  onExit: (code: number | null) => void = () => {},
+  spawn: (argv: string[]) => ChildProcess = argv => nodeSpawn('ssh', argv, { stdio: 'ignore' }),
+): () => void {
   let child: ChildProcess | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let stopped = false
@@ -154,7 +158,7 @@ export function startForward(target: string, remoteSock: string, localSock: stri
     if (stopped) return
     child = spawn(forwardArgv(target, remoteSock, localSock))
     child.on('error', () => {})
-    child.on('close', () => { if (!stopped) { timer = setTimeout(run, FORWARD_RETRY_MS); timer.unref() } })
+    child.on('close', code => { if (!stopped) { onExit(code); timer = setTimeout(run, FORWARD_RETRY_MS); timer.unref() } })
   }
   const run = () => {
     child = spawn(removeStaleArgv(target, remoteSock))
@@ -214,6 +218,7 @@ export function sshRunner(target: string, controlDir: string = join(STATE_DIR, '
 export class SshHost implements Host {
   readonly name: HostName
   readonly bridgeEndpoint: string
+  readonly maxSessions?: number
   private readonly sshRun: SshRun
   private readonly command: string
   private readonly now: () => number
@@ -227,10 +232,11 @@ export class SshHost implements Host {
   /** When a start or stop last completed: a snapshot asked before it does not know its effect, and is not kept. */
   private changedAt = 0
 
-  constructor(opts: { name: HostName; target: string; command?: string; run?: SshRun; now?: () => number }) {
+  constructor(opts: { name: HostName; target: string; command?: string; maxSessions?: number; run?: SshRun; now?: () => number }) {
     this.command = opts.command ?? 'hydra'
     this.name = opts.name
     this.channels = new Channels(opts.name)
+    if (opts.maxSessions !== undefined) this.maxSessions = opts.maxSessions
     this.bridgeEndpoint = remoteBridgeSock(opts.name)
     this.sshRun = opts.run ?? sshRunner(opts.target)
     this.now = opts.now ?? Date.now

@@ -1,6 +1,8 @@
 // Which machine a new session starts on: the host that answers, has room, and has the most free memory once its starting sessions are counted.
 import { expect, test } from 'bun:test'
-import { PENDING_SPAWN_MB, choosePlacement, type PlacementHost } from '../../app/placement.js'
+import { PENDING_SPAWN_MB, REMOTE_LAUNCH_READY, choosePlacement, hostForSpawn, type PlacementHost } from '../../app/placement.js'
+import { hosts, type DeclaredHost } from '../../infra/host/pool.js'
+import { record, _resetReadingsForTesting } from '../../infra/host/readings.js'
 import { LOCAL_HOST, type HostName } from '../../shared/host-protocol.js'
 
 const GB = 1024
@@ -32,8 +34,25 @@ test('a host that has not said its RAM competes only when none has, and then loc
   expect(pick([h('mini2'), h('mini3')])).toEqual({ host: MINI2 })
 })
 
-test('with no host configured it is local, and when no machine has room the answer is a refusal that names each', () => {
+test('a host with little free memory is still chosen when it has the most: there is no memory floor', () => {
+  expect(pick([h('local', { freeRamMB: 1 * GB })])).toEqual({ host: LOCAL_HOST })
+  expect(pick([h('local', { freeRamMB: 1 * GB }), h('mini2', { freeRamMB: 1.5 * GB })])).toEqual({ host: MINI2 })
+})
+
+test('with no host configured it is local, and when no host answers or has a free session slot the answer is a refusal that names each', () => {
   expect(pick([h('local')])).toEqual({ host: LOCAL_HOST })
-  const refused = pick([h('local', { freeRamMB: 1 * GB }), h('mini2', { reachable: false })])
-  expect(refused).toMatchObject({ refused: expect.stringContaining('local: 1.0 GB free; mini2: not answering') })
+  const refused = pick([h('mini2', { reachable: false }), h('mini3', { sessions: 4, maxSessions: 4 })])
+  expect(refused).toMatchObject({ refused: expect.stringContaining('mini2: not answering; mini3: at its 4 sessions') })
+})
+
+test('while remote launch is not ready, a spawn is placed on local even when a reachable remote has the most free memory', () => {
+  const mini = { name: MINI2, bridgeEndpoint: '/x', maxSessions: 4, view: () => ({ liveness: () => 'alive' }) } as unknown as DeclaredHost
+  hosts.configure([mini])
+  record(MINI2, { reachable: true, freeRamMB: 64 * GB })
+  try {
+    expect(REMOTE_LAUNCH_READY).toBe(false)
+    const placed = hostForSpawn(undefined, 'claude')
+    expect(placed).toMatchObject({ host: LOCAL_HOST })
+    if ('started' in placed) placed.started()
+  } finally { hosts.configure([]); _resetReadingsForTesting() }
 })

@@ -341,13 +341,13 @@ describe('the ssh runner always returns', () => {
     await runner(script(`printf '%s\\n' "$@" > ${out}`))(['hydra', 'host', 'stop'], '', 5_000)
     const argv = readFileSync(out, 'utf8').trim().split('\n')
     for (const o of ['ControlMaster=auto', 'ControlPersist=10m', 'BatchMode=yes', 'StrictHostKeyChecking=yes', 'ServerAliveInterval=10', 'ServerAliveCountMax=3']) expect(argv).toContain(o)
-    expect(argv.slice(-5)).toEqual(['--', 'mini', 'hydra', 'host', 'stop'])
+    expect(argv.slice(-7)).toEqual(['--', 'mini', 'env', 'PATH=/opt/homebrew/bin:/usr/local/bin:$PATH', 'hydra', 'host', 'stop'])
   })
 
   // Regression: a target that starts with `-` is an ssh option (-oProxyCommand=...), and whitespace or control characters split or corrupt it.
   for (const bad of ['-oProxyCommand=touch /tmp/x', '-J', 'a b', 'host\nname', 'host\x00', '']) {
     test(`target ${JSON.stringify(bad)} is refused at construction`, () => {
-      expect(() => new SshHost({ name: 'mini', target: bad })).toThrow(InvalidSshTargetError)
+      expect(() => new SshHost({ name: 'mini' as HostName, target: bad })).toThrow(InvalidSshTargetError)
     })
   }
 
@@ -370,7 +370,7 @@ describe('what the far side says is checked, not trusted', () => {
 
   // Regression: a far side answering more files than asked for must not pass them on.
   test('a pull answered with more files than maxFiles is a protocol error', async () => {
-    const host = new SshHost({ name: 'mini', target: 'unused', run: () => Promise.resolve(answer('pull', { ok: true, files: [file('a'), file('b')] })) })
+    const host = new SshHost({ name: 'mini' as HostName, target: 'unused', run: () => Promise.resolve(answer('pull', { ok: true, files: [file('a'), file('b')] })) })
     await expect(host.pull({ kind: 'confined', policy, files: ['a', 'b'], maxFiles: 1 })).rejects.toBeInstanceOf(HostProtocolError)
     expect(await host.pull({ kind: 'confined', policy, files: ['a', 'b'], maxFiles: 2 })).toMatchObject({ ok: true })
   })
@@ -379,7 +379,7 @@ describe('what the far side says is checked, not trusted', () => {
   for (const [what, other] of [['hostname', { hostname: 'other' }], ['state dir', { stateDir: '/other' }]] as const) {
     test(`a snapshot from another ${what} than the first is a protocol error and liveness is unreachable`, async () => {
       let next = answer('snapshot', snapshotOf(['s']))
-      const host = new SshHost({ name: 'mini', target: 'unused', run: () => Promise.resolve(next), now: () => 0 })
+      const host = new SshHost({ name: 'mini' as HostName, target: 'unused', run: () => Promise.resolve(next), now: () => 0 })
       await host.snapshot()
       expect(host.view().liveness('s')).toBe('alive')
       next = answer('snapshot', { ...snapshotOf([]), ...other })
@@ -394,7 +394,7 @@ describe('what the far side says is checked, not trusted', () => {
     const real = globalThis.setTimeout
     globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => real(fn, ms === SCREEN_TIMEOUT_MS + 2 * TRANSPORT_MARGIN_MS ? 50 : ms, ...rest)) as typeof setTimeout
     try {
-      const host = new SshHost({ name: 'mini', target: 'unused', run: () => new Promise(() => {}) })
+      const host = new SshHost({ name: 'mini' as HostName, target: 'unused', run: () => new Promise(() => {}) })
       for (let i = 0; i < SSH_CHANNELS - SSH_RESERVED; i++) void host.screen({ tmuxName: 's' })
       expect(await host.screen({ tmuxName: 's' }).catch(e => e)).toBeInstanceOf(HostUnreachableError)
     } finally { globalThis.setTimeout = real }

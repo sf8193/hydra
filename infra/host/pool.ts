@@ -27,10 +27,12 @@ class UnknownHost implements Host {
 const local = new LocalHost()
 const LOCAL: HostName = LOCAL_HOST
 const nameOf = (session: { host?: HostName }): HostName => session.host ?? LOCAL
-let byName = new Map<HostName, Host>([[LOCAL, local]])
+let byName = new Map<HostName, PoolHost>([[LOCAL, local]])
 const unknown = new Map<string, Host>()
 /** A declared host, as the pool takes it: a `Host` that knows its name. */
-export type DeclaredHost = Host & { readonly name: HostName }
+export type DeclaredHost = Host & { readonly name: HostName; readonly maxSessions?: number }
+/** A host in the pool; `maxSessions` is its cap from boot (`local` has none). */
+type PoolHost = Host & { readonly maxSessions?: number }
 
 /** Which host runs a session: the one its record names. `local` is the machine the daemon runs on, for what is about that machine and no session. */
 export const hosts = {
@@ -49,9 +51,9 @@ export const hosts = {
   localName: LOCAL,
   local,
   /** Every host the pool answers for, `local` first. */
-  all: (): { name: HostName; host: Host }[] => [...byName].map(([name, host]) => ({ name, host })),
+  all: (): { name: HostName; host: Host; maxSessions?: number }[] => [...byName].map(([name, host]) => ({ name, host, ...(host.maxSessions !== undefined && { maxSessions: host.maxSessions }) })),
   /** Boot, once, from hydra.toml's `[hosts.*]`: the pool is `local` and these. With none declared the pool is `local` alone, as it always was. */
   configure: (declared: readonly DeclaredHost[]): void => {
-    byName = new Map<HostName, Host>([[LOCAL, local], ...declared.map(h => [h.name, h] as const)])
+    byName = new Map<HostName, PoolHost>([[LOCAL, local], ...declared.map(h => [h.name, h] as const)])
   },
 }

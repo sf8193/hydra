@@ -5,46 +5,51 @@ import { registry } from '../sessions/registry.js'
 import { hosts } from '../infra/host/pool.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { readingOf } from '../infra/host/readings.js'
-import type { HostConfig } from '../config/types.js'
-import { currentHydraConfig } from '../infra/hydra-config.js'
 
 /** What a Claude session is assumed to take while it starts and no snapshot shows it yet (a session's own RSS is a few hundred MB; its tools and build take more). */
 export const PENDING_SPAWN_MB = 2_048
 /** A start that never answers stops counting against its host after this. */
 export const PENDING_BOUND_MS = 2 * 60_000
 
+/**
+ * Placement considers `local` only until a session can start on another machine end to end. A spawn placed on a remote host today starts half a session: its worktree,
+ * token, prompt, exit and log files, trust entry and plugin sync are written on the daemon's disk (app/lifecycle/spawn-stages.ts, engines/claude-engine.ts, the
+ * launch's pipe-pane and capture-pane, and the death check that reads the exit and log files in app/bridge-server.ts), and the tmux command `cd`s into a daemon path
+ * the other machine does not have. Each of those moves to the host (`put`, `worktree`, `runTask`) before this becomes true.
+ */
+export const REMOTE_LAUNCH_READY = false
+
 /** One host as placement sees it. `freeRamMB` undefined: the host has not said. `sessions`: live records on it; `pending`: starts begun there that no snapshot shows yet. */
 export type PlacementHost = { name: HostName; freeRamMB?: number; sessions: number; pending: number; maxSessions?: number; reachable: boolean }
 export type Placement = { host: HostName } | { refused: string }
 
-const gb = (mb: number) => `${(mb / 1024).toFixed(1)} GB`
-
 /**
  * Which machine a new session starts on. Pure: the caller (app/lifecycle/spawn.ts) acts on the answer.
  * Only an engine that `runsOnOtherHost` (Claude) goes to another machine; Codex, agy and omp stay on `local` (they hold a function or a local app server that cannot cross the wire).
- * A host has room when it answers, is under its `max_sessions`, and (when it has said) its free RAM less its pending starts still fits one more session.
- * The most room wins; a host that has not said its RAM competes only when none has, and then `local` is preferred. With `local` alone, `local`.
+ * A host is a candidate when it answers and is under its `max_sessions`. The most free RAM, less its pending starts, wins; a host that has not said its RAM competes only when none has, and then `local` is preferred. With `local` alone, `local`.
  */
 export function choosePlacement(input: { engine: EngineName; hosts: readonly PlacementHost[]; pendingSpawnMB: number }): Placement {
   const { engine, hosts: all, pendingSpawnMB } = input
   if (!engineProfile(engine).runsOnOtherHost || all.every(h => h.name === LOCAL_HOST)) return { host: LOCAL_HOST }
   const room = (h: PlacementHost) => h.freeRamMB === undefined ? undefined : h.freeRamMB - h.pending * pendingSpawnMB
-  const open = all.filter(h => h.reachable && (h.maxSessions === undefined || h.sessions + h.pending < h.maxSessions) && (room(h) ?? Infinity) >= pendingSpawnMB)
+  const open = all.filter(h => h.reachable && (h.maxSessions === undefined || h.sessions + h.pending < h.maxSessions))
   const known = open.filter(h => room(h) !== undefined)
   const best = known.length > 0
     ? known.reduce((a, b) => (room(b)! > room(a)! ? b : a))
     : open.find(h => h.name === LOCAL_HOST) ?? open[0]
   if (best) return { host: best.name }
-  const why = all.map(h => `${h.name}: ${!h.reachable ? 'not answering' : h.maxSessions !== undefined && h.sessions + h.pending >= h.maxSessions ? `at its ${h.maxSessions} sessions` : `${gb(room(h) ?? 0)} free`}`)
-  return { refused: `no machine has room for a new session (${why.join('; ')}). Free memory on one, or retry when a host answers.` }
+  const why = all.map(h => `${h.name}: ${!h.reachable ? 'not answering' : `at its ${h.maxSessions} sessions`}`)
+  return { refused: `no machine has room for a new session (${why.join('; ')}). End a session, or retry when a host answers.` }
 }
 
-/** Starts begun and not yet answered, by host. */
-const starting = new Map<HostName, number>()
+/** Starts begun and not yet answered, by host: one token each. */
+const starting = new Map<HostName, Set<object>>()
+/** How many starts on `name` have begun and not yet answered. */
+export const pendingOn = (name: HostName): number => starting.get(name)?.size ?? 0
 
-/** The hosts placement chooses among, each as the daemon last read it. */
-function placementHosts(declared: Readonly<Record<string, HostConfig>>): PlacementHost[] {
-  return hosts.all().map(({ name }) => {
+/** The hosts placement chooses among, each as the daemon last read it: `local` alone until `REMOTE_LAUNCH_READY`. */
+function placementHosts(): PlacementHost[] {
+  return hosts.all().filter(({ name }) => REMOTE_LAUNCH_READY || name === LOCAL_HOST).map(({ name, maxSessions }) => {
     const reading = readingOf(name)
     return {
       name,
@@ -52,8 +57,8 @@ function placementHosts(declared: Readonly<Record<string, HostConfig>>): Placeme
       reachable: name === LOCAL_HOST || reading?.reachable === true,
       ...(reading?.reachable && reading.freeRamMB !== undefined && { freeRamMB: reading.freeRamMB }),
       sessions: [...registry.values()].filter(s => hosts.nameOf(s) === name && occupancy(s) !== 'dead').length,
-      pending: starting.get(name) ?? 0,
-      ...(declared[name]?.maxSessions !== undefined && { maxSessions: declared[name]!.maxSessions }),
+      pending: pendingOn(name),
+      ...(maxSessions !== undefined && { maxSessions }),
     }
   })
 }
@@ -68,20 +73,19 @@ export type SpawnHost = { host: HostName; started: () => void } | { refused: str
 export function hostForSpawn(opts: SpawnOpts | undefined, engine: EngineName): SpawnHost {
   const parent = opts?.forkFrom ? registry.findByName(opts.forkFrom.parentName) : undefined
   const stays = opts?.carryOver?.host ?? (parent && hosts.nameOf(parent))
-  if (stays) return { host: stays, started: () => {} }
-  const fleet = placementHosts(currentHydraConfig().hosts ?? {})
-  const placed = choosePlacement({ engine, hosts: fleet, pendingSpawnMB: PENDING_SPAWN_MB })
+  if (stays) {
+    // Only Claude's session can live on another machine, and a handoff may change the engine: it cannot take its work elsewhere.
+    if (stays !== LOCAL_HOST && !engineProfile(engine).runsOnOtherHost) return { refused: `${engineProfile(engine).label} runs only on ${LOCAL_HOST}; this session's work is on ${stays}` }
+    return { host: stays, started: () => {} }
+  }
+  const placed = choosePlacement({ engine, hosts: placementHosts(), pendingSpawnMB: PENDING_SPAWN_MB })
   if ('refused' in placed) return placed
   const host = placed.host
-  if (fleet.length === 1) return { host, started: () => {} }   // `local` alone: nothing to rank, so nothing to count
-  starting.set(host, (starting.get(host) ?? 0) + 1)
-  let done = false
-  const started = () => {
-    if (done) return
-    done = true
-    const n = (starting.get(host) ?? 1) - 1
-    if (n <= 0) starting.delete(host); else starting.set(host, n)
-  }
+  const token = {}
+  const pending = starting.get(host) ?? new Set<object>()
+  pending.add(token)
+  starting.set(host, pending)
+  const started = () => { pending.delete(token) }
   setTimeout(started, PENDING_BOUND_MS).unref()
   return { host, started }
 }

@@ -32,7 +32,7 @@ import { announceUnsavedTranscripts } from './app/protocol/save-and-strike.js'
 import { announceRestartComplete } from './app/commands/global.js'
 import { deliverWatchdogAlert } from './app/watchdog-alert.js'
 import { autoRecoverAfterBoot, bootRecoveryCandidate } from './app/recovery.js'
-import { startHosts } from './app/host-fleet.js'
+import { startHosts, stopHosts } from './app/host-fleet.js'
 import { sendRecoveryReport } from './app/recovery-report.js'
 import { backfillLastReplyIds, backfillArtifacts, startBackgroundBackfills } from './app/startup-backfills.js'
 import { startJobsClock, stopJobsClock, realDeps } from './connectors/clock/jobs-clock.js'
@@ -117,6 +117,7 @@ function shutdown(): void {
   stopConversationTable()
   stopJobsClock()
   stopHydraConfig()
+  stopHosts()
   registry.persist()
   threadRegistry.persist()
   transport.persistQueues()

@@ -4,7 +4,7 @@ import type { HostConfig } from '../config/types.js'
 import { STATE_DIR } from '../infra/config.js'
 import { hosts } from '../infra/host/pool.js'
 import { record, type HostReading } from '../infra/host/readings.js'
-import { SshHost, remoteBridgeSock, startForward } from '../infra/host/ssh-host.js'
+import { SshHost, FORWARD_RETRY_MS, startForward } from '../infra/host/ssh-host.js'
 import { registry } from '../sessions/registry.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { checkSessionDeath, startHostBridgeListener } from './bridge-server.js'
@@ -45,15 +45,27 @@ export async function observeHosts(): Promise<void> {
  * Boot, once, after hydra.toml loads: the pool is `local` plus each declared host, each with its bridge listener and its SSH forward, and each asked for a snapshot
  * now and every `HOST_POLL_MS`. A change to `[hosts.*]` takes a restart. With none declared this does nothing.
  */
-export function startHosts(declared: Readonly<Record<string, HostConfig>>): void {
-  const remote = Object.values(declared).map(h => ({ config: h, host: new SshHost({ name: h.name, target: h.ssh, ...(h.command && { command: h.command }) }) }))
+export function startHosts(
+  declared: Readonly<Record<string, HostConfig>>,
+  deps: { forward: typeof startForward; listen: typeof startHostBridgeListener; observe: () => Promise<void> } = { forward: startForward, listen: startHostBridgeListener, observe: observeHosts },
+): void {
+  const remote = Object.values(declared).map(config => ({ config, host: new SshHost({ name: config.name, target: config.ssh, ...(config.command && { command: config.command }), ...(config.maxSessions !== undefined && { maxSessions: config.maxSessions }) }) }))
   hosts.configure(remote.map(r => r.host))
-  if (remote.length === 0) return
-  for (const { config } of remote) {
-    startHostBridgeListener(config.name, hostListenerSock(config.name))
-    startForward(config.ssh, remoteBridgeSock(config.name), hostListenerSock(config.name))
+  for (const { config, host } of remote) {
+    deps.listen(config.name, hostListenerSock(config.name))
+    stops.push(deps.forward(config.ssh, host.bridgeEndpoint, hostListenerSock(config.name),
+      code => process.stderr.write(`daemon: host ${config.name}: ssh forward exited (code ${code}), restarting in ${FORWARD_RETRY_MS / 1000} s\n`)))
   }
-  const tick = () => { void observeHosts().catch(err => process.stderr.write(`daemon: host observe failed: ${err}\n`)) }
+  if (remote.length === 0) return
+  const tick = () => { void deps.observe().catch(err => process.stderr.write(`daemon: host observe failed: ${err}\n`)) }
   tick()
-  setInterval(tick, HOST_POLL_MS).unref()
+  const interval = setInterval(tick, HOST_POLL_MS)
+  interval.unref()
+  stops.push(() => clearInterval(interval))
+}
+
+const stops: Array<() => void> = []
+/** At shutdown: ends each host's ssh forward and its snapshot interval, so no ssh child outlives the daemon. */
+export function stopHosts(): void {
+  for (const stop of stops.splice(0)) stop()
 }

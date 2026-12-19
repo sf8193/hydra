@@ -1,7 +1,7 @@
 // A host that stops answering and then answers again: its sessions are neither declared dead while it is silent nor revived before it speaks.
 // On its return the snapshot is taken first, and only what the host then says is dead gets the usual death handling.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { hostListenerSock, observeHosts } from '../../app/host-fleet.js'
+import { hostListenerSock, observeHosts, startHosts, stopHosts } from '../../app/host-fleet.js'
 import { gateway } from '../../infra/config.js'
 import { hosts, type DeclaredHost } from '../../infra/host/pool.js'
 import { readingOf, _resetReadingsForTesting } from '../../infra/host/readings.js'
@@ -87,17 +87,20 @@ test('the ssh forward is a remote unix-socket forward that replaces a stale sock
 
   const spawned: string[][] = []
   const closers: Array<() => void> = []
-  const stop = startForward('m', '/r', '/l', a => { spawned.push(a); return { on: (ev: string, cb: () => void) => { if (ev === 'close') closers.push(cb) }, kill: () => {} } as never })
+  const exits: Array<number | null> = []
+  const stop = startForward('m', '/r', '/l', c => exits.push(c), a => { spawned.push(a); return { on: (ev: string, cb: (c?: number) => void) => { if (ev === 'close') closers.push(() => cb(255)) }, kill: () => {} } as never })
   // The far socket is removed first, and it is exactly the path the forward ends at; only when that ends does the forward start.
   expect(spawned).toHaveLength(1)
   expect(spawned[0]!.slice(-3)).toEqual(['rm', '-f', '/r'])
   closers[0]!()
   expect(spawned).toHaveLength(2)
   expect(spawned[1]!).toContain('/r:/l')
+  expect(exits).toEqual([])   // the removal ending is not the forward ending
   const timers: Array<() => void> = []
   const set = globalThis.setTimeout
   ;(globalThis as any).setTimeout = (fn: () => void, ms: number) => { expect(ms).toBe(FORWARD_RETRY_MS); timers.push(fn); return { unref() {} } }
   try { closers[1]!() } finally { globalThis.setTimeout = set }
+  expect(exits).toEqual([255])
   timers[0]!()
   expect(spawned).toHaveLength(3)   // the retry removes again before it forwards
   expect(spawned[2]!.slice(-3)).toEqual(['rm', '-f', '/r'])
@@ -109,5 +112,22 @@ test('the far command is the configured one, run under a PATH that has the Homeb
   const host = new SshHost({ name: MINI, target: 'm', command: '/usr/local/bin/hydra', run: async argv => { seen.push(argv); return { code: 255, signal: null, stdout: '' } } })
   await host.start({ tmuxName: 'secret-name', command: 'echo secret' })
   expect(seen[0]).toEqual(['/usr/local/bin/hydra', 'host', 'start'])
-  expect(runnerArgv(['-o', 'X=y'], 'user@m', seen[0]!)).toEqual(['-o', 'X=y', 'user@m', 'env', 'PATH=/opt/homebrew/bin:/usr/local/bin:$PATH', '/usr/local/bin/hydra', 'host', 'start'])
+  expect(runnerArgv(['-o', 'X=y'], 'user@m', seen[0]!)).toEqual(['-o', 'X=y', '--', 'user@m', 'env', 'PATH=/opt/homebrew/bin:/usr/local/bin:$PATH', '/usr/local/bin/hydra', 'host', 'start'])
+})
+
+test('shutdown stops every host\'s forward; a forward\'s end is logged with the host name and exit code', () => {
+  const stopped: string[] = [], told: string[] = []
+  const written = process.stderr.write
+  process.stderr.write = ((m: string) => { told.push(m); return true }) as any
+  try {
+    startHosts({ mini2: { name: MINI, ssh: 'u@mini2', maxSessions: 3 } }, {
+      listen: (() => {}) as never, observe: async () => {},
+      forward: ((_t: string, remote: string, _l: string, onExit: (c: number | null) => void) => { onExit(255); return () => stopped.push(remote) }) as never,
+    })
+    expect(hosts.all().find(h => h.name === MINI)).toMatchObject({ maxSessions: 3 })   // the pool carries the cap placement reads
+    expect(stopped).toEqual([])
+    stopHosts()
+    expect(stopped).toEqual(['/tmp/hydra-bridge-mini2.sock'])   // the host's own endpoint, not a second computation
+    expect(told.join('')).toContain('host mini2: ssh forward exited (code 255), restarting in 5 s')
+  } finally { process.stderr.write = written }
 })
