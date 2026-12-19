@@ -4,8 +4,8 @@ import { afterEach, expect, spyOn, test } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { DECISION_NOTICES, bindDecisionNotices, deliverHeld, tellThread } from '../../app/decision-notices.js'
-import { expireDue } from '../../app/decisions.js'
+import { DECISION_NOTICES, NOTICE_MAX_AGE_MS, bindDecisionNotices, deliverAllHeld, deliverHeld, tellThread } from '../../app/decision-notices.js'
+import { expireDue, startDecisionExpiry } from '../../app/decisions.js'
 import * as targets from '../../app/targets.js'
 import { DECISIONS_LOG } from '../../infra/decision-log.js'
 import { STATE_DIR, gateway } from '../../infra/config.js'
@@ -15,14 +15,16 @@ import { NOW, asked } from './decision-fixtures.js'
 
 const dirs: string[] = []
 const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'notices-')); dirs.push(d); return d }
+/** What is held, by thread, as its texts. */
+const heldTexts = (dir: string) => Object.fromEntries(Object.entries(JSON.parse(readFileSync(join(dir, DECISION_NOTICES), 'utf8')) as Record<string, Array<{ text: string }>>).map(([t, ns]) => [t, ns.map(n => n.text)]))
 const orig = { send: gateway.send, edit: gateway.edit, isThreadId: gateway.isThreadId, isConnected: gateway.isConnected }
 afterEach(() => { Object.assign(gateway, orig); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
 
 test('a notice the real toThread refuses (no session record for the thread) is held, not lost', async () => {
   const dir = tmp()
   const r = await tellThread('t-none', 'the operator chose (b)', dir)
-  expect(r).toMatchObject({ ok: false, exit: 3, reason: expect.stringContaining('not found') })
-  expect(JSON.parse(readFileSync(join(dir, DECISION_NOTICES), 'utf8'))).toEqual({ 't-none': ['the operator chose (b)'] })
+  expect(r).toMatchObject({ ok: false, reason: expect.stringContaining('not found') })
+  expect(heldTexts(dir)).toEqual({ 't-none': ['the operator chose (b)'] })
 })
 
 test('an expiry in a thread with no session is held, and the session that next registers there hears it exactly once', async () => {
@@ -34,7 +36,7 @@ test('an expiry in a thread with no session is held, and the session that next r
   ;(gateway as any).send = async (c: string) => ({ id: 'w', channelId: c })
   expireDue(dir, NOW)
   await new Promise(r => setTimeout(r, 20))
-  expect(Object.keys(JSON.parse(readFileSync(join(dir, DECISION_NOTICES), 'utf8')))).toEqual(['t-none'])
+  expect(Object.keys(heldTexts(dir))).toEqual(['t-none'])
   // A session registers in the thread: the notice goes to it, queued, and is no longer held.
   const told: Array<[string, string, unknown]> = []
   const spy = spyOn(targets, 'toThread').mockImplementation(async (t: string, text: string, o: unknown) => { told.push([t, text, o]); return { ok: true } as any })
@@ -44,7 +46,7 @@ test('an expiry in a thread with no session is held, and the session that next r
   expect(told).toHaveLength(1)
   expect(told[0][1]).toContain(`Decision ${due.id}`)
   expect(told[0][2]).toMatchObject({ queue: true })
-  expect(JSON.parse(readFileSync(join(dir, DECISION_NOTICES), 'utf8'))).toEqual({})
+  expect(heldTexts(dir)).toEqual({})
 })
 
 test('a held notice that still cannot be delivered stays held', async () => {
@@ -53,7 +55,7 @@ test('a held notice that still cannot be delivered stays held', async () => {
   const spy = spyOn(targets, 'toThread').mockImplementation(async () => ({ ok: false, exit: 5, reason: 'stuck' }) as any)
   await deliverHeld('t-none', dir)
   spy.mockRestore()
-  expect(JSON.parse(readFileSync(join(dir, DECISION_NOTICES), 'utf8'))).toEqual({ 't-none': ['first'] })
+  expect(heldTexts(dir)).toEqual({ 't-none': ['first'] })
   expect(existsSync(join(dir, DECISION_NOTICES))).toBe(true)
 })
 
@@ -77,7 +79,7 @@ test('a notice that was delivered leaves nothing held', async () => {
   const r = await tellThread('t-live', 'told once', dir)
   spy.mockRestore()
   expect(r.ok).toBe(true)
-  expect(existsSync(join(dir, DECISION_NOTICES))).toBe(false)
+  expect(heldTexts(dir)).toEqual({})
 })
 
 test('a thread whose record is there but whose session is dead refuses with "session is gone", and the notice is held', async () => {
@@ -85,20 +87,20 @@ test('a thread whose record is there but whose session is dead refuses with "ses
   threadRegistry.set('t-dead', { threadId: 't-dead', sessionHistory: [] } as any)
   try {
     const r = await tellThread('t-dead', 'for the next one', dir)
-    expect(r).toMatchObject({ ok: false, exit: 3, reason: expect.stringContaining('session is gone') })
-    expect(JSON.parse(readFileSync(join(dir, DECISION_NOTICES), 'utf8'))).toEqual({ 't-dead': ['for the next one'] })
+    expect(r).toMatchObject({ ok: false, reason: expect.stringContaining('session is gone') })
+    expect(heldTexts(dir)).toEqual({ 't-dead': ['for the next one'] })
   } finally { threadRegistry.delete('t-dead') }
 })
 
 test('taking the thread delivers what the registration before it had to hold', async () => {
   await tellThread('t-claim', 'for the owner')
-  expect(JSON.parse(readFileSync(join(STATE_DIR, DECISION_NOTICES), 'utf8'))).toEqual({ 't-claim': ['for the owner'] })
+  expect(heldTexts(STATE_DIR)).toEqual({ 't-claim': ['for the owner'] })
   const told: string[] = []
   const off = bindDecisionNotices()
   try {
     emit('session:bridge-registered', { sessionId: 's-c', threadId: 't-claim' })   // real toThread: no occupant yet, so it is held again
     await new Promise(r => setTimeout(r, 20))
-    expect(JSON.parse(readFileSync(join(STATE_DIR, DECISION_NOTICES), 'utf8'))).toEqual({ 't-claim': ['for the owner'] })
+    expect(heldTexts(STATE_DIR)).toEqual({ 't-claim': ['for the owner'] })
     const spy = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => { told.push(text); return { ok: true } as any })
     emit('thread:claimed', { threadId: 't-claim', sessionId: 's-c' })
     await new Promise(r => setTimeout(r, 20))
@@ -113,7 +115,7 @@ test('a destroyed thread drops its held notices', async () => {
   const off = bindDecisionNotices()
   try {
     emit('thread:destroyed', { threadId: 't-gone' })
-    expect(JSON.parse(readFileSync(join(STATE_DIR, DECISION_NOTICES), 'utf8'))).toEqual({ 't-kept': ['still waiting'] })
+    expect(heldTexts(STATE_DIR)).toEqual({ 't-kept': ['still waiting'] })
   } finally { off(); rmSync(join(STATE_DIR, DECISION_NOTICES), { force: true }) }
 })
 
@@ -123,7 +125,72 @@ test('a thread still mapped to a dead session record refuses before anything is 
   registry.setThread('t-mapped', 's-dead')
   try {
     const r = await tellThread('t-mapped', 'for the next one', dir)
-    expect(r).toMatchObject({ ok: false, exit: 3, reason: expect.stringContaining('gone is gone') })
-    expect(JSON.parse(readFileSync(join(dir, DECISION_NOTICES), 'utf8'))).toEqual({ 't-mapped': ['for the next one'] })
+    expect(r).toMatchObject({ ok: false, reason: expect.stringContaining('gone is gone') })
+    expect(heldTexts(dir)).toEqual({ 't-mapped': ['for the next one'] })
   } finally { registry.delete('s-dead'); registry.deleteThread('t-mapped') }
+})
+
+test('a send that is stuck holds the notice, and a later sweep delivers it, once', async () => {
+  const dir = tmp()
+  const told: string[] = []
+  let stuck = true
+  const spy = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => stuck ? ({ ok: false, exit: 5, reason: 'stuck: permission dialog' }) as any : (told.push(text), { ok: true } as any))
+  try {
+    const first = await tellThread('t-live', 'chose (b)', dir)
+    expect(first).toEqual({ ok: false, reason: 'stuck: permission dialog' })
+    expect(heldTexts(dir)).toEqual({ 't-live': ['chose (b)'] })
+    await deliverAllHeld(dir)   // still stuck: still held
+    expect(heldTexts(dir)).toEqual({ 't-live': ['chose (b)'] })
+    stuck = false
+    await deliverAllHeld(dir)
+    await deliverAllHeld(dir)
+  } finally { spy.mockRestore() }
+  expect(told).toEqual(['chose (b)'])
+  expect(heldTexts(dir)).toEqual({})
+})
+
+test('the notice is on disk before the send starts: a restart in the send loses nothing, and the next boot delivers it', async () => {
+  const dir = tmp()
+  let during: Record<string, string[]> | undefined
+  const crash = spyOn(targets, 'toThread').mockImplementation(async () => { during = heldTexts(dir); throw new Error('daemon went down') })
+  try { await tellThread('t-live', 'chose (b)', dir) } finally { crash.mockRestore() }
+  expect(during).toEqual({ 't-live': ['chose (b)'] })
+  // The process "restarts": a new run reads the file and delivers.
+  const told: string[] = []
+  const boot = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => (told.push(text), { ok: true } as any))
+  try { await deliverAllHeld(dir) } finally { boot.mockRestore() }
+  expect(told).toEqual(['chose (b)'])
+  expect(heldTexts(dir)).toEqual({})
+})
+
+test('the expiry sweep delivers what is held', async () => {
+  const dir = tmp()
+  await tellThread('t-none', 'held for a session', dir)
+  ;(gateway as any).isConnected = () => true
+  const told: string[] = []
+  const spy = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => (told.push(text), { ok: true } as any))
+  const stop = startDecisionExpiry(dir)
+  try { await new Promise(r => setTimeout(r, 30)) } finally { stop(); spy.mockRestore() }
+  expect(told).toEqual(['held for a session'])
+})
+
+test('a notice held for more than a day is dropped with a log line, and never reaches a session', async () => {
+  const dir = tmp()
+  await tellThread('t-none', 'old news', dir, NOW)
+  const told: string[] = []
+  const spy = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => (told.push(text), { ok: true } as any))
+  const err: string[] = []
+  const w = process.stderr.write
+  process.stderr.write = ((t: string) => { err.push(String(t)); return true }) as typeof process.stderr.write
+  try {
+    await deliverHeld('t-none', dir, NOW + NOTICE_MAX_AGE_MS - 1)   // a millisecond short of a day: still delivered
+  } finally { process.stderr.write = w; spy.mockRestore() }
+  expect(told).toEqual(['old news'])
+  await tellThread('t-none', 'older news', dir, NOW)
+  const spy2 = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => (told.push(text), { ok: true } as any))
+  process.stderr.write = ((t: string) => { err.push(String(t)); return true }) as typeof process.stderr.write
+  try { await deliverHeld('t-none', dir, NOW + 25 * 3_600_000) } finally { process.stderr.write = w; spy2.mockRestore() }
+  expect(told).toEqual(['old news'])
+  expect(err.join('')).toContain('dropped 1 held for more than 24 h')
+  expect(heldTexts(dir)).toEqual({})
 })

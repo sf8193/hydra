@@ -8,7 +8,7 @@ import { formatDuration, safeSend } from '../infra/util.js'
 import { operatorIds } from '../sessions/access.js'
 import { registry, type SessionInfo } from '../sessions/registry.js'
 import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
-import { tellThread } from './decision-notices.js'
+import { deliverAllHeld, tellThread } from './decision-notices.js'
 import { LETTERS, NONE, appendLog as append, closedLine, decisionOf, expiredBy, isAnswer, openDecisions, readLog, type Answer, type Asked, type Closed, type Entry, type Letter } from '../infra/decision-log.js'
 import { OUTCOME_ROOM, parseDuration } from '../shared/constants.js'
 import type { ParsedToolCall, ToolArgsMap } from '../shared/tool-args.js'
@@ -82,7 +82,9 @@ function assertFitsCard(tool: string, text: string, shorten: string): void {
 export async function askDecision(callerSessionId: string | undefined, args: { question: string; options: string[]; pick: string; case?: string; topic?: string; context?: string; token?: string; expires_in?: string }, stateDir = STATE_DIR, now = Date.now()): Promise<string> {
   const caller = callerOf(callerSessionId, 'decision', 'ask one')
   if (!args.question.trim()) throw new Error('decision: say the question; it is the first line of the card')
-  const options = args.options.map(o => o.trim()).filter(Boolean)
+  const options = args.options.map(o => o.trim())
+  const empty = options.findIndex(o => !o)
+  if (empty >= 0) throw new Error(`decision: option (${LETTERS[empty] ?? empty + 1}) is empty; each option is a button's whole label, and the letters follow the order you give`)
   if (options.length < 2 || options.length > LETTERS.length) throw new Error(`decision: give 2 to ${LETTERS.length} options; got ${options.length}`)
   const valid: readonly string[] = LETTERS.slice(0, options.length)
   const pick = args.pick.trim().toLowerCase()
@@ -178,10 +180,15 @@ export function expireDue(stateDir = STATE_DIR, now = Date.now()): Asked[] {
 /** How often hydra looks for decisions past their expiry: an expiry lands within this of its time. */
 const EXPIRY_SWEEP_MS = 30_000
 /** Started once the gateway is up (app/boot-after-gateway.ts): an expiry edits its card, and before login that edit fails. */
-export function startDecisionExpiry(): () => void {
+export function startDecisionExpiry(stateDir = STATE_DIR): () => void {
   // While the gateway is down an expiry's card edit would fail and keep its buttons: the decision waits for the next sweep, and a tap
   // past its expiry is refused meanwhile (expiredBy).
-  const sweep = () => { if (!gateway.isConnected()) return; try { expireDue() } catch (e) { process.stderr.write(`daemon: decision expiry: ${(e as Error).message}\n`) } }
+  const sweep = () => {
+    if (!gateway.isConnected()) return
+    try { expireDue(stateDir) } catch (e) { process.stderr.write(`daemon: decision expiry: ${(e as Error).message}\n`) }
+    // What a registration could not deliver (a session already registered, stuck on a dialog) is tried again each sweep.
+    void deliverAllHeld(stateDir).catch(e => process.stderr.write(`daemon: decision notices: ${(e as Error).message}\n`))
+  }
   sweep()  // what expired while the daemon was down closes now, not a sweep later
   const timer = setInterval(sweep, EXPIRY_SWEEP_MS)
   timer.unref()
@@ -219,9 +226,10 @@ type DecisionCall = Extract<ParsedToolCall, { name: DecisionToolName }>
 export const isDecisionTool = (call: ParsedToolCall): call is DecisionCall => call.name in DECISION_TOOLS
 export const runDecisionTool = <N extends DecisionToolName>(call: { name: N; args: ToolArgsMap[N] }, callerSessionId: string | undefined) => (DECISION_TOOLS[call.name] as DecisionTools[N])(callerSessionId, call.args)
 
-/** What a tap on a closed decision is told, by how it closed. A close of a kind this build does not know gets a generic text. */
-const CLOSED_REFUSAL: Record<Exclude<Closed['how'], 'tap' | 'typed'> | 'answered', string> = {
-  answered: 'This decision is already answered. To change it, say so in the thread.',
+/** What a tap on a closed decision is told, by how it closed. */
+const CLOSED_REFUSAL: Record<Closed['how'], string> = {
+  tap: 'This decision is already answered. To change it, say so in the thread.',
+  typed: 'This decision is already answered. To change it, say so in the thread.',
   expired: 'This decision expired unanswered, and the session was told. Nothing was recorded.',
   voided: 'The session voided this decision: its case moved on. Nothing was recorded.',
 }
@@ -239,7 +247,7 @@ export function decideDecisionClick(customId: string, userId: string, operators:
   const asked = decisionOf(log, m[1])
   if (!asked) return { kind: 'refuse', text: 'hydra has no record of this decision.' }
   const closed = closedLine(log, m[1])
-  if (closed) return { kind: 'refuse', text: CLOSED_REFUSAL[isAnswer(closed) ? 'answered' : closed.how] ?? 'This decision is closed. Nothing was recorded.' }
+  if (closed) return { kind: 'refuse', text: CLOSED_REFUSAL[closed.how] }
   // Past its expiry, a decision is closed whether or not the sweep has written it yet: silence was its answer.
   if (expiredBy(asked, now)) return { kind: 'refuse', text: CLOSED_REFUSAL.expired }
   if (edited !== false) return { kind: 'refuse', text: edited ? 'This card was edited after hydra posted it, so it may not show what you would be choosing. Nothing was recorded; ask the session to post it again.' : "hydra can't tell whether this card was edited after it was posted. Nothing was recorded; ask the session to post it again." }
@@ -260,10 +268,12 @@ export async function decisionClick(click: ButtonClick, stateDir = STATE_DIR, no
     const option = optionOf(d.asked, d.choice)
     const close: Answer & { how: 'tap' } = { event: 'closed', id: d.asked.id, how: 'tap', choice: d.choice, by: click.userId, evidence: { clickerId: click.userId, text: option, at }, at }
     append(stateDir, close)
-    // The card first: the platform gives a click's update a few seconds, and telling the session can take longer.
+    // The notice is held at once (tellThread writes it before its first await), so a restart during the card edit loses nothing; the card
+    // is then awaited first: the platform gives a click's update a few seconds, and telling the session can take longer.
+    const told = tellThread(d.asked.thread, `The operator chose (${d.choice}) on decision ${d.asked.id} ("${d.asked.question}") at ${at}: ${option}${tokenNote(d.asked)}`, stateDir)
     await click.clearButtons(closedCard(d.asked, outcomeOf(d.asked, close)), { card: true })
       .catch(e => process.stderr.write(`daemon: decision ${d.asked.id}: card not updated: ${(e as Error).message}\n`))
-    const r = await tellThread(d.asked.thread, `The operator chose (${d.choice}) on decision ${d.asked.id} ("${d.asked.question}") at ${at}: ${option}${tokenNote(d.asked)}`, stateDir)
+    const r = await told
     if (!r.ok) await safeSend(d.asked.thread, `⚠️ ${d.asked.session} could not be told the answer to decision ${d.asked.id}: ${r.reason}. It is held for the next session in this thread.`)
   } catch (e) {
     process.stderr.write(`daemon: decision click ${click.customId}: ${(e as Error).message}\n`)
