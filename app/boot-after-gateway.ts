@@ -16,8 +16,8 @@ export type AfterGatewayDeps = {
   resumeRuns(): Promise<void>
   /** Starts the specialists of the answers loadHeld read back. */
   drainRestored(): void
-  /** Closes the decisions past their expiry and starts the sweep (app/decisions.ts). An expiry edits its card, which needs the gateway, and tells the thread's session, which recovery may have just revived. */
-  startDecisionExpiry(): void
+  /** Starts the decisions' expiry sweep, if they are on (app/decisions.ts): it closes the decisions past their expiry. An expiry edits its card, which needs the gateway, and tells the thread's session, which recovery may have just revived. */
+  startDecisions(): void
   log(line: string): void
 }
 
@@ -36,6 +36,6 @@ export async function afterGatewayUp(d: AfterGatewayDeps): Promise<void> {
   } finally {
     // After recovery: an expiry is told to the thread's session, held for the next one if none can hear it, so a decision that ran out during the downtime, in a thread recovery
     // just revived, reaches the session that must apply its default.
-    d.startDecisionExpiry()
+    d.startDecisions()
   }
 }

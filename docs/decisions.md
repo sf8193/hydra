@@ -1,5 +1,7 @@
 # Decisions
 
+**Off unless you turn it on.** `[decisions] enabled = true` in `hydra.toml` (read at each use, so an edit applies at once). Off, hydra is as it was without decisions: sessions are offered no decision tool, no card is drawn, no notice is held, no file of decisions is written, the `decisions` command is an ordinary message, and a tap on a card left from when it was on is told that decisions are turned off and records nothing. A Codex or agy session lists its tools when it launches, so it follows the switch at its next launch; its calls are refused meanwhile.
+
 A session that needs the operator to choose puts the choice to them as a card with buttons, in its own thread, instead of asking in prose. Hydra posts the card, records it in `<state dir>/decisions.jsonl` (the one owner of whether a decision is closed; it survives a daemon restart), and tells the session what the operator chose. Hydra never decides: it records, and it shows.
 
 The states a decision moves through: [decision-states.mmd](../diagrams/decision-states.mmd) ([picture](../diagrams/decision-states.png)). The words: [concepts.md](concepts.md#core-abstractions).

@@ -2,7 +2,7 @@
 //
 // Tool access is determined by session type (base set) + capabilities (dynamic addons).
 // Definitions live in shared/tool-definitions.ts. Name sets live in shared/constants.ts.
-import { BASE_TOOLS, ALL_CAPABILITY_TOOLS } from '../shared/constants.js'
+import { BASE_TOOLS, ALL_CAPABILITY_TOOLS, DECISION_TOOL_NAMES } from '../shared/constants.js'
 import type { ToolBase, Capability, DerivedCapability, ToolName } from '../shared/constants.js'
 import { REPLY_TEXT, RESTRICTED_SEND_TYPES, UNIVERSAL_TOOLS } from '../shared/tool-definitions.js'
 
@@ -72,6 +72,8 @@ export function computeToolsForSession(type: ToolBase, capabilities: Set<Capabil
 
 /** Codex MCP cannot accept tools_update, so advertise the union of dynamic
  * protocol tools and enforce the live subset at the daemon boundary. */
-export function codexStaticTools(): SessionTool[] {
-  return computeToolsForSession('thread_owner', new Set(['protocol_context', 'protocol_spawn']))
+export function codexStaticTools(decisions = process.env.HYDRA_DECISIONS === '1'): SessionTool[] {
+  const tools = computeToolsForSession('thread_owner', new Set(['protocol_context', 'protocol_spawn']))
+  // The sidecar cannot read hydra.toml: the daemon tells it at launch (HYDRA_DECISIONS=1, only while [decisions] enabled is on).
+  return decisions ? tools : tools.filter(t => !DECISION_TOOL_NAMES.has(t.name))
 }

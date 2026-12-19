@@ -1,6 +1,6 @@
 // A notice for a thread with no session is held, and told once to the next session that registers there. The first leg runs the real
 // `toThread`, which refuses a thread it has no record of before anything is queued.
-import { afterEach, expect, spyOn, test } from 'bun:test'
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -11,14 +11,16 @@ import { DECISIONS_LOG, closedLine, readLog } from '../../infra/decision-log.js'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
 import { emit } from '../../infra/event-bus.js'
-import { NOW, asked } from './decision-fixtures.js'
+import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
+import { NOW, asked, operatorConfig } from './decision-fixtures.js'
 
 const dirs: string[] = []
 const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'notices-')); dirs.push(d); return d }
 /** What is held, by thread, as its texts. */
 const heldTexts = (dir: string) => Object.fromEntries(Object.entries(JSON.parse(readFileSync(join(dir, DECISION_NOTICES), 'utf8')) as Record<string, Array<{ text: string }>>).map(([t, ns]) => [t, ns.map(n => n.text)]))
 const orig = { send: gateway.send, edit: gateway.edit, isThreadId: gateway.isThreadId, isConnected: gateway.isConnected }
-afterEach(() => { Object.assign(gateway, orig); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
+beforeEach(() => { operatorConfig() })   // decisions are on: [decisions] enabled
+afterEach(() => { _setHydraConfigForTesting(undefined); Object.assign(gateway, orig); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
 
 test('a notice the real toThread refuses (no session record for the thread) is held, not lost', async () => {
   const dir = tmp()

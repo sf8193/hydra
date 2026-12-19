@@ -571,6 +571,8 @@ export type HydraConfig = {
   allowUnprovenMacos?: boolean
   /** `[threads] allow_destroy = true`: `hydra kill <name or thread id> --destroy` and main's `kill_session` may delete a thread whose session record is gone (a killed session, or none ever). Absent: they refuse and name the key. */
   allowThreadDestroy?: boolean
+  /** `[decisions] enabled = true`: sessions may put a choice to the operator as a card (`decision`), and everything that serves one is on. Absent: off, and hydra is as it was without decisions. */
+  decisions?: { enabled: boolean }
   /** `[home.<surface>]`: the layout a surface draws Home in, by surface (`discord`, `slack`). Absent: each surface draws its default (shared/home-layout.ts). */
   home?: Record<string, HomeLayout>
   /** `[agy] link_claude = true`: each agy launch links the operator's Claude skills and CLAUDE.md where agy reads them, in `~/.gemini`, and copies their Claude MCP servers into agy's `mcp_config.json`. Absent: it links and copies nothing. */

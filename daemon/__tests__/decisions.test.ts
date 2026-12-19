@@ -69,8 +69,7 @@ test('the asked line is written only after the card posts, and carries the card\
 test('a tap\'s notice is held on disk before its card is edited', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
   writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify({ ...asked, expiresAt: '2099-01-01T00:00:00Z' }))
-  _setHydraConfigForTesting({ operator: 'op', connectors: {}, gateways: {}, slackApps: {}, specialists: {}, places: {}, schedules: {}, rules: [],
-    people: { op: { id: 'op', addresses: ['discord:100'], roles: [], name: 'op' } } } as HydraConfig)
+  operatorConfig()
   ;(gateway as any).isThreadId = () => true
   ;(gateway as any).send = async (c: string) => ({ id: 'x', channelId: c })
   let heldDuringEdit = ''
@@ -84,8 +83,7 @@ test('two clicks record one answer and refuse the second, after a cut-short line
   const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
   writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify({ ...asked, expiresAt: '2099-01-01T00:00:00Z' }) + '\n{"event":"clo')
   registry.setThread('t1', 's1')
-  _setHydraConfigForTesting({ operator: 'op', connectors: {}, gateways: {}, slackApps: {}, specialists: {}, places: {}, schedules: {}, rules: [],
-    people: { op: { id: 'op', addresses: ['discord:100'], roles: [], name: 'op' } } } as HydraConfig)
+  operatorConfig()
   ;(gateway as any).isThreadId = () => true
   ;(gateway as any).send = async (c: string) => ({ id: 'x', channelId: c })
   const seen: string[] = []
@@ -122,8 +120,7 @@ test('a typed answer is recorded only from the operator\'s own message in the th
   const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
   writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify(asked))
   registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
-  _setHydraConfigForTesting({ operator: 'op', connectors: {}, gateways: {}, slackApps: {}, specialists: {}, places: {}, schedules: {}, rules: [],
-    people: { op: { id: 'op', addresses: ['discord:100'], roles: [], name: 'op' } } } as HydraConfig)
+  operatorConfig()
   const msgs: Record<string, { authorId: string; content: string; at: string }> = {
     early: { authorId: '100', content: 'a', at: '2026-12-12T23:59:00Z' }, guest: { authorId: '300', content: 'b', at: '2026-12-13T00:02:00Z' },
     first: { authorId: '100', content: '1b', at: '2026-12-13T00:02:00Z' }, second: { authorId: '100', content: 'actually none', at: '2026-12-13T00:03:00Z' },

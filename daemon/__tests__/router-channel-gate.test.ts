@@ -21,6 +21,9 @@ const spies: Array<{ mockRestore(): void }> = []
 // hydra.toml as the operator has it: they are the operator, and `ours` is the one channel this daemon is in.
 const U1 = '100000000000000001', OURS = '300000000000000001', FRESH = '300000000000000002'
 const TOML = `operator = "operator"\n[people.operator]\naddresses = ["discord:${U1}"]\n[places."discord:${OURS}".access]\nallow = ["anyone"]\n`
+// With decisions on: the `decisions` command is answered; off, it is an ordinary message.
+const TOML_ON = `${TOML}[decisions]\nenabled = true\n`
+const decisionsOn = () => { writeFileSync(hydraConfigPath(), TOML_ON); reloadHydraConfig() }
 let tagged = false
 const mentionCalls: any[][] = []
 
@@ -99,23 +102,34 @@ test('spawn in a DM from an operator still spawns', async () => {
 // `decisions` lists what waits on the operator across every thread, so it is answered wherever it is asked, not only inside a thread.
 const decisionsAnswered = (channelId: string) => sent.some(a => a[0] === channelId && /waiting on you/i.test(String(a[1])))
 test('decisions typed in an allowed channel is answered there', async () => {
+  decisionsOn()
   await say(OURS, {}, 'decisions')
   expect(decisionsAnswered(OURS)).toBe(true)
 })
 
 test('decisions typed in an operator DM is answered there', async () => {
+  decisionsOn()
   await say('dm-1', { isDM: true }, '/decisions')
   expect(decisionsAnswered('dm-1')).toBe(true)
 })
 
 test('decisions typed in a thread of an allowed channel is still answered', async () => {
+  decisionsOn()
   await say('thread-1', { parentChannelId: OURS }, 'decisions')
   expect(decisionsAnswered('thread-1')).toBe(true)
 })
 
 test('decisions typed in a channel this daemon is not allowed in is not answered', async () => {
+  decisionsOn()
   await say('theirs', {}, 'decisions')
   expect(decisionsAnswered('theirs')).toBe(false)
+})
+
+test('with decisions off, the word decisions is not a command anywhere', async () => {
+  await say(OURS, {}, 'decisions')
+  await say('thread-1', { parentChannelId: OURS }, '/decisions')
+  expect(decisionsAnswered(OURS)).toBe(false)
+  expect(decisionsAnswered('thread-1')).toBe(false)
 })
 
 test('knife reaction deletes in an allowed channel', async () => {

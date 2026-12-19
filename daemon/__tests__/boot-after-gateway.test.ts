@@ -12,7 +12,7 @@ function steps(over: Partial<AfterGatewayDeps> = {}) {
     recover: async () => { order.push('recover started'); await recovered; order.push('recover done') },
     resumeRuns: async () => { order.push('runs') },
     drainRestored: () => { order.push('held') },
-    startDecisionExpiry: () => { order.push('expiry') },
+    startDecisions: () => { order.push('expiry') },
     log: line => { order.push(`log: ${line.trim()}`) },
     ...over,
   }

@@ -53,8 +53,8 @@ test('daemon.ts hands the gateway its outage recovery report', () => {
 })
 
 // Regression: the first sweep ran in bindDaemon, before the gateway logged in, so an expiry's card edit failed and kept its buttons.
-test('daemon.ts starts decision expiry only once the gateway is up, never in bindDaemon', () => {
-  expect(daemon).toMatch(/void startGateway\(startupGapMs\)\.then\(\(\) => afterGatewayUp\(\{[^]*?\n    startDecisionExpiry,\n[^]*?\}\)\)/)
+test('daemon.ts starts the decisions\' expiry sweep only once the gateway is up, never in bindDaemon', () => {
+  expect(daemon).toMatch(/void startGateway\(startupGapMs\)\.then\(\(\) => afterGatewayUp\(\{[^]*?\n    startDecisions: bootDecisions,\n[^]*?\}\)\)/)
   expect(readFileSync(join(import.meta.dir, '../../app/bind.ts'), 'utf8')).not.toContain('DecisionExpiry')
 })
 

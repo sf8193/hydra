@@ -4,6 +4,7 @@
 // The thread's session records a typed answer (`answer_decision`) by the operator's message id; hydra reads that message itself.
 import { randomBytes } from 'crypto'
 import { STATE_DIR, gateway } from '../infra/config.js'
+import { decisionsEnabled, onHydraConfigLoad } from '../infra/hydra-config.js'
 import { formatDuration, safeSend } from '../infra/util.js'
 import { operatorIds } from '../sessions/access.js'
 import { registry, type SessionInfo } from '../sessions/registry.js'
@@ -195,6 +196,24 @@ export function startDecisionExpiry(stateDir = STATE_DIR): () => void {
   return () => clearInterval(timer)
 }
 
+/** The sweep while it runs, and whether the gateway is up (the sweep edits cards, so it never starts before). Module state, set only by `bootDecisions` and a config load. */
+let stopSweep: (() => void) | undefined
+let gatewayUp = false
+
+/** Brings the sweep to what `[decisions] enabled` says: started once the gateway is up and decisions are on, stopped when they go off. */
+function syncSweep(): void {
+  if (decisionsEnabled() && gatewayUp && !stopSweep) stopSweep = startDecisionExpiry()
+  else if (!decisionsEnabled() && stopSweep) { stopSweep(); stopSweep = undefined }
+}
+
+/** The boot's call once the gateway is up (app/boot-after-gateway.ts). */
+export function bootDecisions(): void { gatewayUp = true; syncSweep() }
+
+/** Follows `[decisions] enabled` as hydra.toml reloads, so the sweep starts and stops without a restart. */
+export function bindDecisions(): () => void {
+  return onHydraConfigLoad(syncSweep)
+}
+
 /** The room the card's outcome line leaves for a void's reason, after "🚫 Voided by <name> (the operator had chosen <a button label>): ". */
 const VOID_REASON_MAX = OUTCOME_ROOM - 150
 
@@ -225,6 +244,9 @@ export const DECISION_TOOLS: DecisionTools = { decision: askDecision, answer_dec
 type DecisionCall = Extract<ParsedToolCall, { name: DecisionToolName }>
 export const isDecisionTool = (call: ParsedToolCall): call is DecisionCall => call.name in DECISION_TOOLS
 export const runDecisionTool = <N extends DecisionToolName>(call: { name: N; args: ToolArgsMap[N] }, callerSessionId: string | undefined) => (DECISION_TOOLS[call.name] as DecisionTools[N])(callerSessionId, call.args)
+
+/** What a tap on a decision card is told while `[decisions] enabled` is off. */
+const TURNED_OFF = 'Decisions are turned off in hydra.toml ([decisions] enabled). Nothing was recorded.'
 
 /** What a tap on a closed decision is told, by how it closed. */
 const CLOSED_REFUSAL: Record<Closed['how'], string> = {
@@ -257,6 +279,8 @@ export function decideDecisionClick(customId: string, userId: string, operators:
 export async function decisionClick(click: ButtonClick, stateDir = STATE_DIR, now = Date.now()): Promise<void> {
   try {
     if (!CLICK_RE.test(click.customId)) return
+    // A card left from when decisions were on: its tap records nothing, and is told so.
+    if (!decisionsEnabled()) return await click.respond(TURNED_OFF)
     // hydra edits a card only to close it, so one edited before the tap may not show what the operator is choosing (the asking session
     // can edit its own messages). Asked before the log is read: nothing may await between that read and the append.
     const edited = await (click.edited?.() ?? Promise.resolve(undefined)).catch(() => undefined)

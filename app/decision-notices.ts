@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { atomicWriteFileSync } from '../infra/atomic-write.js'
 import { STATE_DIR } from '../infra/config.js'
+import { decisionsEnabled } from '../infra/hydra-config.js'
 import { on } from '../infra/event-bus.js'
 import { toThread, type DeliverOutcome } from './targets.js'
 
@@ -99,14 +100,14 @@ export async function deliverAllHeld(stateDir = STATE_DIR, now = Date.now()): Pr
 /** Forgets a thread's held notices: a destroyed thread has no session to tell, now or later. */
 function drop(stateDir: string, thread: string): void { release(stateDir, thread, (read(stateDir)[thread] ?? []).map(n => n.id)) }
 
-const deliverIn = (threadId: string) => { void deliverHeld(threadId).catch(e => process.stderr.write(`daemon: decision notices for ${threadId}: ${(e as Error).message}\n`)) }
+const deliverIn = (threadId: string) => { if (decisionsEnabled()) void deliverHeld(threadId).catch(e => process.stderr.write(`daemon: decision notices for ${threadId}: ${(e as Error).message}\n`)) }
 
 export function bindDecisionNotices(): () => void {
   // Either order of a session's two arrivals delivers: its bridge registering, and its taking the thread (a restricted session's bridge can come first).
   const offs = [
     on('session:bridge-registered', ({ threadId }) => deliverIn(threadId), 'decisions: deliver the notices held for a thread when a session registers in it'),
     on('thread:claimed', ({ threadId }) => deliverIn(threadId), 'decisions: deliver the notices held for a thread when a session takes it, for a bridge that registered first'),
-    on('thread:destroyed', ({ threadId }) => drop(STATE_DIR, threadId), 'decisions: drop the notices held for a destroyed thread'),
+    on('thread:destroyed', ({ threadId }) => { if (decisionsEnabled()) drop(STATE_DIR, threadId) }, 'decisions: drop the notices held for a destroyed thread'),
   ]
   return () => { for (const off of offs) off() }
 }

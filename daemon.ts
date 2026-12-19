@@ -70,7 +70,7 @@ import { markBootStep } from './infra/boot-step.js'
 import { afterGatewayUp } from './app/boot-after-gateway.js'
 import { startGoneCrashSweep, intervalClock } from './app/gone-crashes.js'
 import { resumeRuns } from './app/protocol/resume.js'
-import { startDecisionExpiry } from './app/decisions.js'
+import { bootDecisions } from './app/decisions.js'
 
 const OUTAGE_THRESHOLD_MS = 10 * 60_000
 const GATEWAY_RETRY_INTERVAL_MS = 10_000
@@ -318,7 +318,7 @@ export async function boot(): Promise<void> {
     recover: () => { step('auto-recovering sessions'); return autoRecoverAfterBoot(startupGapMs ?? undefined, undefined, lastHeartbeat) },
     resumeRuns,
     drainRestored,
-    startDecisionExpiry,
+    startDecisions: bootDecisions,
     log: line => process.stderr.write(line),
   })).then(() => { startGoneCrashSweep({ exists: id => gateway.threadExists(id), isThreadId: id => gateway.isThreadId(id), log: line => process.stderr.write(line), every: intervalClock }); step('running') })
 
