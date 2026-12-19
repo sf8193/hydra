@@ -15,6 +15,7 @@ import { boardLinks } from '../infra/artifacts.js'
 import { sessionLiveAsync } from '../sessions/session-activity.js'
 import { cardsByThread, cardsOf, homeRecoverable, homeStatus, homeStatusName, homeStatusRank, needsOperator, openLines, standingProgress, withTurn, type CardsByThread } from '../infra/home-status.js'
 import { openCards, type Asked } from '../infra/decision-log.js'
+import { decisionsEnabled } from '../infra/hydra-config.js'
 import { effectiveTurnOf, lenderOf } from './turn.js'
 import { confirmedStuckState, homeActionable } from './pane-probe.js'
 import type { BlockingState } from '../engines/engine-adapter.js'
@@ -142,6 +143,7 @@ export const listedStatuses = (sessions: SessionInfo[]): Promise<HomeStatus[]> =
  *  throws on anything but a missing file) leaves the board, `hydra list` and `list_sessions` working, with no card shown: said once. */
 let cardsUnreadable = false
 function readCards(now: number): CardsByThread {
+  if (!decisionsEnabled()) return new Map()   // off: no card is drawn, no log is read
   try {
     const cards = cardsByThread(openCards(STATE_DIR, now))
     cardsUnreadable = false

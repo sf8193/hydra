@@ -1,5 +1,5 @@
 // The Home board on demand reads a status only for the rows it will show, and asks that arrive while one board is being built share it.
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, beforeEach, expect, test } from 'bun:test'
 import { rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { __test as dashboardTest } from '../../app/dashboard.js'
@@ -9,6 +9,8 @@ import { transport } from '../../sessions/bridge-transport.js'
 import { fakeAdapter } from './test-harness.js'
 import { STATE_DIR } from '../../infra/config.js'
 import { DECISIONS_LOG } from '../../infra/decision-log.js'
+import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
+import { operatorConfig } from './decision-fixtures.js'
 import type { BoardSession } from '../../shared/home-board.js'
 
 const ids = Array.from({ length: 200 }, (_, i) => `board-${i}`)
@@ -18,7 +20,8 @@ for (const [i, id] of ids.entries()) {
     listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => true, usage: () => null }),
   } as never)
 }
-afterAll(() => { for (const id of ids) registry.delete(id) })
+beforeEach(() => { operatorConfig() })   // decisions on: the cards below are the feature's
+afterAll(() => { for (const id of ids) registry.delete(id); _setHydraConfigForTesting(undefined) })
 
 // Guards: a status probe (a pane read, a liveness check) for every live session on each /home, and one burst of /home reading each of them again.
 test('200 live sessions: 40 rows read once for two asks at the same time, the other 160 counted unread', async () => {

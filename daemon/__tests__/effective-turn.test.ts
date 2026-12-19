@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import * as panes from '../../app/pane-probe.js'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { DECISIONS_LOG } from '../../infra/decision-log.js'
+import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
+import { operatorConfig } from './decision-fixtures.js'
 import { mkdirSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import * as access from '../../sessions/access.js'
@@ -42,7 +44,7 @@ const pending = (sid: string, over: Record<string, string> = {}) => notePendingR
 
 const saved = { send: gateway.send, deliver: transport.deliver, getThreadUrl: gateway.getThreadUrl }
 beforeEach(() => {
-  _resetReplyGuardForTesting(); _clearAsks()
+  _resetReplyGuardForTesting(); _clearAsks(); operatorConfig()   // decisions on: the cards below are the feature's
   ;(gateway as any).send = async (channel: string) => ({ id: 'm', channelId: channel })
   ;(transport as any).deliver = async () => ({ status: 'accepted' })
 })
@@ -50,7 +52,7 @@ afterEach(() => {
   ;(gateway as any).send = saved.send
   ;(transport as any).deliver = saved.deliver
   for (const s of [...registry.values()]) if (s.sessionId.startsWith('et-')) registry.delete(s.sessionId)
-  _resetReplyGuardForTesting(); _clearAsks()
+  _resetReplyGuardForTesting(); _clearAsks(); _setHydraConfigForTesting(undefined)
 })
 
 const OPERATOR_STATUSES: HomeStatus[] = ['login_required', 'usage_limit', 'plan_mode', 'resume_prompt', 'unknown_dialog']
