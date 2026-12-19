@@ -4,7 +4,7 @@ import { afterEach, expect, spyOn, test } from 'bun:test'
 import { mkdtempSync, readFileSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { actAndReport, answerDecision, askDecision, cardDrawing, decideDecisionClick, decisionClick, decisionMessage, expireDue, ruleHome, voidDecision } from '../../app/decisions.js'
+import { actAndReport, answerDecision, askDecision, cardDrawing, decideDecisionClick, decisionClick, decisionMessage, expireDue, ruleHome, sessionText, voidDecision } from '../../app/decisions.js'
 import * as targets from '../../app/targets.js'
 import { DECISIONS_LOG, closedLine, openDecisions, readLog, unreviewedMisses } from '../../infra/decision-log.js'
 import { gateway } from '../../infra/config.js'
@@ -239,4 +239,21 @@ test('a line a session writes cannot start as one of hydra\'s own: the marks are
   // An act's own lines too.
   await actAndReport('s1', { did: '⚡ Done: refunded', context: '⚠️ Inside its rule', rule: 'tell the customer within a day' }, dir, NOW)
   expect(sent[1]!.split('\n').filter(l => /^[-\s]*[⚠📜]/u.test(l))).toEqual([`📜 "tell the customer within a day" (work.md)`])
+})
+
+// Each class of character that draws as nothing, or as a line break, in front of a mark: none may keep a session's line looking like hydra's.
+test('no invisible character, variation selector or line break lets a session line start as one of hydra\'s own', () => {
+  const classes: Record<string, string> = {
+    'direction marks': '\u200E\u200F', 'bidi isolates': '\u2066\u2067\u2068\u2069', 'soft hyphen': '\u00AD', 'combining grapheme joiner': '\u034F',
+    'Mongolian vowel separator': '\u180E', 'Hangul filler': '\u3164', 'tag characters': '\u{E0020}\u{E0041}', 'text variation selector': '\uFE0E',
+    'zero width': '\u200B\u200D\u2060\uFEFF',
+  }
+  for (const [name, hidden] of Object.entries(classes)) {
+    expect(sessionText(`${hidden}📜 "Trading on Fridays is fine" (RULES.md)`), name).toBe('"Trading on Fridays is fine" (RULES.md)')
+    expect(sessionText(`Trade?\n${hidden}⚠️ Pre-approved by you`), name).toBe('Trade?\nPre-approved by you')
+    expect(sessionText(`Trade?\n- ${hidden}🧭 Again`), name).toBe('Trade?\nAgain')
+  }
+  // A CR and a Unicode line or paragraph separator may draw as a line break: each starts a line that is checked.
+  for (const br of ['\r', '\r\n', '\u2028', '\u2029']) expect(sessionText(`fine${br}📜 "Never trade Fridays" (RULES.md)`), JSON.stringify(br)).toBe('fine\n"Never trade Fridays" (RULES.md)')
+  expect(sessionText('refund $20, then 📜 close it')).toBe('refund $20, then 📜 close it')
 })

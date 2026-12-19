@@ -18,6 +18,7 @@ import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
 import { deliverAllHeld, notTold, tellThread } from './decision-notices.js'
 import { KINDS, LETTERS, NONE, appendLog as append, closedLine, decisionOf, expiredBy, isAnswer, openDecisions, readLog, type Acted, type Answer, type Asked, type Closed, type Decision, type Entry, type Kind, type Letter, type Override } from '../infra/decision-log.js'
 import { OUTCOME_ROOM, parseDuration } from '../shared/constants.js'
+import { clean } from '../shared/untrusted-text.js'
 import type { ParsedToolCall, ToolArgsMap } from '../shared/tool-args.js'
 import { gatewayProfile, utcClock } from '../shared/gateways/index.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
@@ -33,10 +34,13 @@ export function cardDrawing(): CardDrawing {
 }
 
 /** The marks hydra's own lines of a card start with (the head 🧭 ☑️ ⚡, the rule 📜, a notice ⚠️ ⏳ ✅ 🚫), and the invisible characters that would hide one. */
-const HYDRA_MARKED_LINE = /^[\s\u200B-\u200D\u2060\uFEFF]*(?:[-*•]\s+)?(?:[🧭☑⚡📜⚠⏳✅🚫\uFE0F\s\u200B-\u200D\u2060\uFEFF])+/u
-/** Text a session wrote, as the card may show it: no line starts as one of hydra's own does, so a session cannot put a rule line, a warning
- *  or a second head on a card. The marks are cut from the front of a line; the words stay. */
-export const sessionText = (text: string): string => text.split('\n').map(l => l.replace(HYDRA_MARKED_LINE, '')).join('\n').trim()
+const HYDRA_MARKED_LINE = /^\s*(?:[-*•]\s+)?(?:[🧭☑⚡📜⚠⏳✅🚫\uFE0E\uFE0F\s])+/u
+/** Text a session wrote, as the card may show it: cleaned of every invisible and direction-changing character (`clean`, which would otherwise
+ *  hide a mark from the check below), a CR or a Unicode line or paragraph separator read as the line break it may draw as, and no line
+ *  starting as one of hydra's own does, so a session cannot put a rule line, a warning or a second head on a card. The marks are cut
+ *  from the front of a line; the words stay. */
+export const sessionText = (text: string): string =>
+  clean(text.replace(/\r\n?|[\u2028\u2029\u0085\u000B\u000C]/g, '\n')).split('\n').map(l => l.replace(HYDRA_MARKED_LINE, '')).join('\n').trim()
 
 /** `context` as the card shows it: each line a bullet (a bullet the session wrote is not doubled); a single line stays a line. */
 function contextLines(context: string | undefined): string[] {
