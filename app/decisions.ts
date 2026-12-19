@@ -108,10 +108,10 @@ function outcomeOf(d: Decision, c: Answer | Override): string {
 }
 
 /** The why row a card keeps after a close that offers one (whyOffer): optional, one tap. */
-export const WHY_PROMPT = 'Why, if it helps?'
+const WHY_PROMPT = 'Why, if it helps?'
 export const WHY_LABELS: Record<WhyKind, string> = { once: 'Not this time', never: 'Never this kind', other: 'Other reason…' }
 /** The card's text and buttons once `c` closed it: with the why row its line records (whyRow). */
-function closedWithRow(d: Decision, c: Answer | Override): { text: string; buttons?: ButtonDef[] } {
+function closedWithRow(d: Decision, c: TapAnswer | Override): { text: string; buttons?: ButtonDef[] } {
   const row = whyRow(c), text = closedCard(d, outcomeOf(d, c))
   return row.length ? { text: `${text}\n${WHY_PROMPT}`, buttons: row.map(w => ({ id: `decision:${d.id}:why:${w}`, label: WHY_LABELS[w], style: 'secondary' })) } : { text }
 }
@@ -394,7 +394,7 @@ export function decideDecisionClick(customId: string, userId: string, operators:
   return asked.event === 'acted' ? { kind: 'override', act: asked } : { kind: 'answer', asked, choice: m[2] as Letter }
 }
 
-export type WhyClick = { kind: 'not-ours' } | { kind: 'refuse'; text: string } | { kind: 'why'; decision: Decision; closed: Answer | Override; why: WhyKind }
+export type WhyClick = { kind: 'not-ours' } | { kind: 'refuse'; text: string } | { kind: 'why'; decision: Decision; closed: TapAnswer | Override; why: WhyKind }
 
 /** What a tap on a why row means, from the log alone: only the operator says why, once, and only of a guess that missed. No edit check:
  *  the row is on a card hydra itself redrew. */
