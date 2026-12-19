@@ -56,7 +56,7 @@ export const RULES: Rule[] = [
     // sessions/registry.ts restores records at load, before a host can be asked; PR #1189 rewrites that load.
     allowed: ['infra/tmux.ts', 'infra/host/local-host.ts', 'sessions/registry.ts'],
     tests: false, ts: true,
-    why: 'liveness is occupancy() (sessions/occupancy.ts; the adapter decides)',
+    why: 'liveness is occupancy() (sessions/occupancy.ts; the adapter decides) or hosts.of(info).view().liveness()',
   },
   {
     name: 'tmux has-session outside infra/tmux.ts',
@@ -65,7 +65,7 @@ export const RULES: Rule[] = [
     // so a slow tmux reads the same everywhere. The CLI files and the recovery script are their own processes.
     allowed: ['infra/tmux.ts', 'cli/helpers.ts', 'scripts/check-codex-recovery.ts'],
     tests: false, ts: true,
-    why: 'ask tmuxSessionState / tmuxHasSession (infra/tmux.ts) or occupancy, not has-session',
+    why: 'ask hosts.of(info).view().liveness() or occupancy(), not has-session',
   },
   {
     name: 'raw tmux kill-session|window|pane exec',
