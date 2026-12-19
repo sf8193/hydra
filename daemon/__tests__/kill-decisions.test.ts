@@ -1,22 +1,24 @@
-// The kill rule: a kill is authority over a session, not over the operator's questions. A session's kill (`kill_session`, any caller,
-// main's too, or `hydra kill` from a session's shell with its token) is refused while the target's thread has decisions waiting on the operator, listing them,
-// unless it drops them; the operator's own kill is not held. A kill that goes ahead withdraws them and names every one, in the thread
-// and to the killer (a destroy deletes the thread, and the notice with it).
+// The kill rule: a destroy is authority over a session and its thread, not over the operator's questions in it. A session's destroy
+// (`kill_session` with `destroy`, any caller, main's too, or `hydra kill --destroy` from a session's shell with its token) is refused while
+// the thread has decisions waiting on the operator, listing them, unless it drops them; the operator's own kill is not held, nor a
+// session's plain kill. Every deliberate kill that goes ahead withdraws them and names every one, in the thread and to the killer (a destroy
+// deletes the thread, and the notice with it).
 
 import { afterEach, beforeAll, afterAll, beforeEach, expect, spyOn, test } from 'bun:test'
 import * as lifecycle from '../../app/session-lifecycle.js'
-import { rmSync, writeFileSync } from 'fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { engines } from '../../sessions/engine-instances.js'
 import { executeTool } from '../../app/bridge-dispatch.js'
 import { handleCLIRequest } from '../../app/cli-handler.js'
 import { killSession } from '../../app/session-lifecycle.js'
-import { actAndReport, askDecision, bindDecisionWithdrawals, killDecisions, withdrawThread, withdrawableDecisions } from '../../app/decisions.js'
+import { DECISION_NOTICES } from '../../app/decision-notices.js'
+import { _clearEndedForTesting, actAndReport, expireDue, askDecision, bindDecisionWithdrawals, startDecisionExpiry, killDecisions, withdrawThread, withdrawableDecisions } from '../../app/decisions.js'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { sessionTokenHash } from '../../sessions/cli-caller.js'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { DECISIONS_LOG, closedLine, openDecisions, readLog } from '../../infra/decision-log.js'
-import { _clearDestroyEchoesForTesting, destroyThread, onThreadDeleted } from '../../app/destroy.js'
+import { _clearDestroyEchoesForTesting, destroyDeclinedText, destroyThread, killThenDestroy, onThreadDeleted } from '../../app/destroy.js'
 import { emit, on } from '../../infra/event-bus.js'
 import * as worktrees from '../../infra/worktree-manager.js'
 import { _setWatchForTesting, listWatches } from '../../connectors/github/pr-watch.js'
@@ -54,6 +56,7 @@ beforeEach(() => {
 afterEach(() => {
   offWithdrawals()
   _clearDestroyEchoesForTesting()
+  _clearEndedForTesting()
   tmux.restore()
   for (const s of seeded.splice(0)) { registry.delete(s.sessionId); registry.deleteThread(s.threadId); threadRegistry.threads.delete(s.threadId) }
   rmSync(join(STATE_DIR, DECISIONS_LOG), { force: true })
@@ -76,7 +79,7 @@ test('only asks still waiting hold a kill; it withdraws them and standing acts, 
   writeLog([ask('a000000001', 'th-1'), ask('a000000002', 'th-1'), act('a000000003', 'th-1'), ask('a000000004', 'th-1', { expiresAt: '2026-12-13T00:10:00Z' }), ask('a000000005', 'th-2'),
     { event: 'closed', id: 'a000000002', how: 'tap', choice: 'a', by: '100', evidence: { clickerId: '100', text: 'x', at }, at }])
   const kid = { sessionId: 's-1', threadId: 'th-1', tmuxName: 'kid', sessionType: 'thread_owner' } as SessionInfo
-  expect(killDecisions(kid, true, STATE_DIR, NOW)).toEqual({ refusal: 'cannot kill kid — its thread has a decision waiting on the operator: decision a000000001 "Q a000000001?". Nothing was killed. Wait for the answer, or kill anyway with drop_decisions: true (hydra kill: --drop-decisions): each of its decisions and acts is withdrawn, its card says so, and you are told which, as is the thread (its parent channel, if you destroy it)' })
+  expect(killDecisions(kid, true, STATE_DIR, NOW)).toEqual({ refusal: 'cannot destroy kid — its thread has a decision waiting on the operator: decision a000000001 "Q a000000001?". Nothing was killed or deleted. Wait for the answer, or destroy anyway with drop_decisions: true (hydra kill --destroy --drop-decisions): each of its decisions and acts is withdrawn, and you are told which, as is the thread\'s parent channel. A kill without destroy is not held' })
   expect(withdrawableDecisions(readLog(STATE_DIR), 'th-1', NOW).map(d => d.id)).toEqual(['a000000001', 'a000000003'])
   expect('refusal' in killDecisions(kid, false, STATE_DIR, NOW)).toBe(false)
   expect('refusal' in killDecisions({ ...kid, threadId: 'th-3' }, true, STATE_DIR, NOW)).toBe(false)
@@ -168,7 +171,7 @@ test('hydra kill --destroy from a session waits on the decisions unless --drop-d
   const kid = seed('kid', 'th-kid', { parentId: pm.sessionId })
   writeLog([ask('a000000001', 'th-kid')])
   const held = await handleCLIRequest(req({ name: 'kid', destroy: true }, { token: `tok-${pm.sessionId}` }))
-  expect(held).toMatchObject({ ok: false, error: expect.stringContaining('cannot kill kid — its thread has a decision waiting on the operator') })
+  expect(held).toMatchObject({ ok: false, error: expect.stringContaining('cannot destroy kid — its thread has a decision waiting on the operator') })
   expect(registry.get(kid.sessionId)).toBeDefined()
   const dropped = await handleCLIRequest(req({ name: 'kid', destroy: true, dropDecisions: true }, { token: `tok-${pm.sessionId}` }))
   expect(dropped).toMatchObject({ ok: true, data: { killed: 'kid', withdrew: 'Withdrawn with the kill: decision a000000001 "Q a000000001?".' } })
@@ -306,6 +309,21 @@ test('a thread destroyed by id after its session ended with no kill has its open
 })
 
 
+// A decision with an expiry is closed with its destroyed thread, so the expiry sweep has nothing of it to tell: no notice is held for a gone thread.
+test('a destroyed thread\'s expiring decision is withdrawn with it, and the expiry sweep holds nothing for it', async () => {
+  const later = new Date(Date.now() + 3 * 3_600_000).toISOString()
+  writeLog([ask('a000000001', 'th-gone', { expiresAt: later }), ask('a000000002', 'th-live', { expiresAt: later })])
+  emit('thread:destroyed', { threadId: 'th-gone', parentChannelId: 'ch-parent' })
+  await flush()
+  expireDue(STATE_DIR, Date.now() + 4 * 3_600_000)
+  await flush()
+  const held = existsSync(join(STATE_DIR, DECISION_NOTICES)) ? readFileSync(join(STATE_DIR, DECISION_NOTICES), 'utf8') : ''
+  expect(closedLine(readLog(STATE_DIR), 'a000000001')).toMatchObject({ how: 'withdrawn', evidence: { text: 'its thread was destroyed' } })
+  expect(closedLine(readLog(STATE_DIR), 'a000000002')?.how).toBe('expired')
+  expect(held).toContain('th-live')    // the control: a live thread's expiry is held when no session can take it
+  expect(held).not.toContain('th-gone')
+})
+
 // A thread deleted in the chat app after its session ended is destroyed as `destroy` does it: the router lets go of what hangs on it.
 test('a thread deleted in the chat app with no session left in it has its open ask withdrawn; one with a live session is killed, not double-handled', async () => {
   const kid = seed('kid', 'th-kid', { parentId: undefined })
@@ -319,10 +337,18 @@ test('a thread deleted in the chat app with no session left in it has its open a
   const events: string[] = []
   const off = on('thread:destroyed', ({ threadId }) => { events.push(threadId) }, 'test')
   const live = seed('live', 'th-live', { parentId: undefined })
+  writeLog([ask('a000000003', 'th-live')])
+  const edits: string[] = []
+  ;(gateway as any).edit = async (_c: string, id: string) => { edits.push(id); return id }
   onThreadDeleted('th-live')
   await flush()
   off()
-  expect(events).toEqual([])   // the kill path ends it; no destroyed event is raised for a thread that had a session
+  // One cleanup path, live or dead: the thread is destroyed once, what was open in it is withdrawn with nothing edited or posted in it, and the session is ended.
+  expect(events).toEqual(['th-live'])
+  expect(closedLine(readLog(STATE_DIR), 'a000000003')).toMatchObject({ how: 'withdrawn', by: 'hydra', evidence: { text: 'its thread was destroyed' } })
+  expect(edits).toEqual([])
+  expect(posts.filter(p => p.startsWith('th-live:'))).toEqual([])
+  expect(posts).toContain('ch-parent: Withdrawn from thread th-live, now deleted: decision a000000003 "Q a000000003?".')   // the parent channel is told
   expect(registry.get(live.sessionId)).toBeUndefined()
 })
 
@@ -347,6 +373,7 @@ test('a thread deleted in the chat app after its session crashed: asks withdrawn
   expect(closedLine(readLog(STATE_DIR), 'a000000001')).toMatchObject({ how: 'withdrawn', by: 'hydra', evidence: { text: 'its thread was destroyed' } })
   expect(edits).toEqual([])
   expect(posts.filter(p => p.startsWith('th-kid:'))).toEqual([])
+  expect(posts).toContain('ch-parent: Withdrawn from thread th-kid, now deleted: decision a000000001 "Q a000000001?".')
   expect(listWatches().filter(w => w.threadId === 'th-kid')).toEqual([])
   expect(removed).toEqual([['/r/repo', '/r/repo-kid', 'sf/kid']])
   expect(registry.get(kid.sessionId)).toBeUndefined()
@@ -390,3 +417,74 @@ for (const when of ['before the destroy cleans up', 'after the destroy is done']
     expect(removed).toEqual([])
   })
 }
+
+// The kill's own note of a deliberate end goes with the destroyed thread, so a destroy that finishes while a card is still being posted into
+// the thread must still reach that card: it lands open in a gone thread, on `decisions` for good, holding its case and topic.
+test('a card posted while its thread is destroyed is withdrawn when it lands, with nothing edited or posted in the gone thread; the marker is dropped after a day', async () => {
+  const kid = seed('kid', 'th-kid')
+  const edits: string[] = []
+  ;(gateway as any).edit = async (_c: string, id: string) => { edits.push(id); return id }
+  ;(gateway as any).send = async (c: string, t: string) => { posts.push(`${c}: ${t}`); return c === 'th-kid' && t.includes('Ship it') ? (await killThenDestroy(kid, 'killed', 'test'), { id: 'card-1', channelId: c }) : { id: 'n', channelId: c } }
+  await askDecision(kid.sessionId, { question: 'Ship it?', options: ['Yes', 'No'], pick: 'a', case: 'c1' }, STATE_DIR, NOW).catch(() => {})
+  const log = readLog(STATE_DIR), first = log.find(e => e.event === 'asked')!
+  expect(closedLine(log, first.id)).toMatchObject({ how: 'withdrawn', evidence: { text: 'its thread was destroyed' } })
+  expect(openDecisions(log, NOW)).toEqual([])
+  expect(edits).toEqual([])
+  expect(posts.filter(p => p.startsWith('th-kid: ') && p.includes('Withdrawn'))).toEqual([])
+  // The parent channel is told of the late card too, by the parent the destroy carried on the marker.
+  expect(posts.filter(p => p.startsWith('ch-parent: Withdrawn from thread th-kid, now deleted') && p.includes('Ship it?'))).toHaveLength(1)
+  // A thread id is never reused, but the marker is not kept for ever: the sweep drops it after a day, and then a card in a thread of that id is left open.
+  const later = spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 86_400_000)
+  ;(gateway as any).isConnected = () => true
+  startDecisionExpiry(STATE_DIR)()
+  later.mockRestore()
+  const again = seed('kid', 'th-kid')
+  ;(gateway as any).send = async (c: string) => ({ id: 'card-2', channelId: c })
+  await askDecision(again.sessionId, { question: 'Again?', options: ['Yes', 'No'], pick: 'a', case: 'c2' }, STATE_DIR, NOW)
+  expect(openDecisions(readLog(STATE_DIR), NOW).map(d => d.question)).toEqual(['Again?'])
+})
+
+test('a thread delete that reaches the chat app but fails here is still cleaned up, and two destroys of one thread end it once', async () => {
+  seed('kid', 'th-kid', { deadAt: Date.now() } as any)
+  tmux.dead('kid')
+  writeLog([ask('a000000001', 'th-kid')])
+  const events: string[] = []
+  const off = on('thread:destroyed', ({ threadId }) => { events.push(threadId) }, 'test')
+  try {
+    // The echo arrives, then the call rejects: the echo was left to the destroy, so the destroy cleans up.
+    const gone: string[] = []
+    ;(gateway as any).delete = async (c: string, m: string) => { gone.push(`${c}:${m}`) }
+    ;(gateway as any).deleteThread = async (id: string) => { onThreadDeleted(id); throw new Error('timeout') }
+    expect((await destroyThread('th-kid', 'test')).ok).toBe(true)   // the thread is gone, so the destroy is done, not failed
+    expect(events).toEqual(['th-kid'])
+    expect(gone).toHaveLength(1)   // and it is done as a destroy is: the anchor message in the parent channel goes too
+    expect(gone[0]).toStartWith('ch-parent:')
+    expect(closedLine(readLog(STATE_DIR), 'a000000001')?.how).toBe('withdrawn')
+    // Two at once: the second does nothing while the first runs.
+    seed('kid2', 'th-kid2', { deadAt: Date.now() } as any)
+    tmux.dead('kid2')
+    ;(gateway as any).deleteThread = async (id: string) => { await new Promise(r => setTimeout(r, 10)); deleted.push(id) }
+    const [a, b] = await Promise.all([destroyThread('th-kid2', 'test'), destroyThread('th-kid2', 'test')])
+    expect([a.ok, b.ok].sort()).toEqual([false, true])
+    expect(b.ok ? a : b).toMatchObject({ kind: 'in-progress' })
+    expect(destroyDeclinedText('kid2', { killed: true, out: (b.ok ? a : b) })).toBe('killed kid2; its thread is already being destroyed by another request.')
+    onThreadDeleted('th-kid2')
+    expect(events).toEqual(['th-kid', 'th-kid2'])
+  } finally { off() }
+})
+
+test('an echo of a destroy that never arrives is forgotten after an hour', async () => {
+  for (const [name, t] of [['ka', 'th-ka'], ['kb', 'th-kb']] as const) { seed(name, t, { deadAt: Date.now() } as any); tmux.dead(name) }
+  const events: string[] = []
+  const off = on('thread:destroyed', ({ threadId }) => { events.push(threadId) }, 'test')
+  try {
+    expect((await destroyThread('th-ka', 'test')).ok).toBe(true)
+    const later = spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 3_600_000)
+    try { expect((await destroyThread('th-kb', 'test')).ok).toBe(true) } finally { later.mockRestore() }
+    events.length = 0
+    onThreadDeleted('th-kb')   // an echo that comes in time is left to the destroy
+    expect(events).toEqual([])
+    onThreadDeleted('th-ka')   // one that comes after the hour is cleaned up as any deleted thread is
+    expect(events).toEqual(['th-ka'])
+  } finally { off() }
+})

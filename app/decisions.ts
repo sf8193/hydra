@@ -169,8 +169,22 @@ function assertFitsCard(tool: string, text: string, shorten: string): void {
 let deliberateEnds = 0
 const endedAt = new Map<string, number>()
 const noteDeliberateEnd = (threadId: string): void => { endedAt.set(threadId, ++deliberateEnds) }
+/** Threads destroyed, with when: a card whose post was still in flight when its thread was deleted lands in a thread that is gone, so it is
+ *  withdrawn the moment it is recorded, with nothing edited or posted there. A thread id is never reused, so the marker is kept for as
+ *  long as a post can be in flight (a day, dropped on the sweep) and no longer. */
+const destroyedAt = new Map<string, { at: number; parentChannelId?: string }>()
+const DESTROYED_KEPT_MS = 86_400_000
+const forgetOldDestroyed = (now: number): void => { for (const [id, d] of destroyedAt) if (now - d.at > DESTROYED_KEPT_MS) destroyedAt.delete(id) }
+export const _clearEndedForTesting = (): void => { endedAt.clear(); destroyedAt.clear() }
+/** A deleted thread takes its withdrawal notice with it, so the parent channel, where it is known, is told what was withdrawn from it. */
+function nameToParent(parentChannelId: string | undefined, threadId: string, ds: Decision[]): void {
+  if (!ds.length || !parentChannelId) return
+  void safeSend(parentChannelId, withdrawnText(ds, `Withdrawn from thread ${threadId}, now deleted`)).catch(e => process.stderr.write(`daemon: decisions withdrawn from ${threadId}: notice not posted: ${(e as Error).message}\n`))
+}
 function withdrawIfEndedSince(threadId: string, since: number, stateDir: string, now: number): void {
-  if ((endedAt.get(threadId) ?? 0) > since) withdrawThread(threadId, stateDir, now)
+  const destroyed = destroyedAt.get(threadId)
+  if (destroyed) nameToParent(destroyed.parentChannelId, threadId, withdrawThread(threadId, stateDir, now, 'destroyed'))
+  else if ((endedAt.get(threadId) ?? 0) > since) withdrawThread(threadId, stateDir, now)
 }
 
 /** Posts the decision in the caller's own thread, then records it. Returns the tool's answer text; throws what the session got wrong. */
@@ -317,6 +331,7 @@ export function startDecisionExpiry(stateDir = STATE_DIR): () => void {
   const sweep = () => {
     if (!gateway.isConnected()) return
     try { expireDue(stateDir) } catch (e) { process.stderr.write(`daemon: decision expiry: ${(e as Error).message}\n`) }
+    forgetOldDestroyed(Date.now())
     // What a registration could not deliver (a session already registered, stuck on a dialog) is tried again each sweep.
     void deliverAllHeld(stateDir).catch(e => process.stderr.write(`daemon: decision notices: ${(e as Error).message}\n`))
   }
@@ -384,7 +399,7 @@ export function withdrawnFrom(log: Entry[], threadId: string, from = 0): Decisio
  *  withdrawn as well as the thread: a destroy deletes the thread, and the notice with it. */
 export function killDecisions(info: SessionInfo, held: boolean, stateDir = STATE_DIR, now = Date.now()): { refusal: string } | { withdrew: () => string | undefined } {
   const waiting = held && deliberateEnd(info) ? withdrawableDecisions(readLog(stateDir), info.threadId, now).filter(d => d.event === 'asked') : []
-  if (waiting.length) return { refusal: `cannot kill ${info.tmuxName} — its thread has ${waiting.length === 1 ? 'a decision' : `${waiting.length} decisions`} waiting on the operator: ${waiting.map(named).join('; ')}. Nothing was killed. Wait for the answer, or kill anyway with drop_decisions: true (hydra kill: --drop-decisions): each of its decisions and acts is withdrawn, its card says so, and you are told which, as is the thread (its parent channel, if you destroy it)` }
+  if (waiting.length) return { refusal: `cannot destroy ${info.tmuxName} — its thread has ${waiting.length === 1 ? 'a decision' : `${waiting.length} decisions`} waiting on the operator: ${waiting.map(named).join('; ')}. Nothing was killed or deleted. Wait for the answer, or destroy anyway with drop_decisions: true (hydra kill --destroy --drop-decisions): each of its decisions and acts is withdrawn, and you are told which, as is the thread's parent channel. A kill without destroy is not held` }
   const from = readLog(stateDir).length
   return { withdrew: () => { const ds = withdrawnFrom(readLog(stateDir), info.threadId, from); return ds.length ? withdrawnText(ds) : undefined } }
 }
@@ -418,14 +433,14 @@ export function withdrawThread(threadId: string, stateDir = STATE_DIR, now = Dat
 }
 
 export function bindDecisionWithdrawals(stateDir = STATE_DIR): () => void {
-  const offDeath = on('session:death', ({ threadId, deliberate }) => { if (deliberate) { noteDeliberateEnd(threadId); withdrawThread(threadId, stateDir) } }, 'decisions: withdraw the open decisions of a thread whose session was killed on purpose')
+  const offDeath = on('session:death', ({ threadId, deliberate }) => { if (deliberate) { if (!destroyedAt.has(threadId)) noteDeliberateEnd(threadId); withdrawThread(threadId, stateDir) } }, 'decisions: withdraw the open decisions of a thread whose session was killed on purpose')
   // A deleted thread takes its withdrawal notice with it, so its parent channel is told what was withdrawn from it.
   // Destroying a thread is deliberate whether or not a session ended it first: its cards are gone with it, so what is still open in it is withdrawn here too.
   const offDestroyed = on('thread:destroyed', ({ threadId, parentChannelId }) => {
     withdrawThread(threadId, stateDir, Date.now(), 'destroyed')
-    endedAt.delete(threadId) // the thread is gone: nothing more is posted in it
-    const ds = withdrawnFrom(readLog(stateDir), threadId)
-    if (ds.length && parentChannelId) void safeSend(parentChannelId, withdrawnText(ds, `Withdrawn from thread ${threadId}, now deleted`)).catch(e => process.stderr.write(`daemon: decisions withdrawn from ${threadId}: notice not posted: ${(e as Error).message}\n`))
+    endedAt.delete(threadId)
+    destroyedAt.set(threadId, { at: Date.now(), ...(parentChannelId && { parentChannelId }) })   // a card still being posted into it is withdrawn when it lands (withdrawIfEndedSince), and named to the same parent
+    nameToParent(parentChannelId, threadId, withdrawnFrom(readLog(stateDir), threadId))
   }, 'decisions: withdraw what is still open in a destroyed thread, and name in the parent channel what was withdrawn from it')
   return () => { offDeath(); offDestroyed() }
 }
