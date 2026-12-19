@@ -150,12 +150,22 @@ test('a plain kill then a destroy of the ended thread by id waits the same way, 
     expect(dropped.isError).toBeFalsy()
     expect(text(dropped)).toBe('deleted thread th-kid. Withdrawn with the destroy: decision a000000001 "Q a000000001?".')
     expect(open()).toEqual([])
+    // Main's shell (HYDRA_ROLE=main) is a session's: it waits too, and drops with --drop-decisions. Only a shell with no session identity never waits.
+    await ended()
+    writeLog([ask('a000000003', 'th-kid')])
+    const byMain = await handleCLIRequest(req({ name: 'kid', destroy: true }, { main: true }))
+    expect(byMain.ok).toBe(false)
+    expect(String((byMain as { error: unknown }).error)).toContain('its thread has a decision waiting on the operator')
+    expect(open()).toEqual(['a000000003'])
+    const droppedByMain = await handleCLIRequest(req({ name: 'kid', destroy: true, dropDecisions: true }, { main: true }))
+    expect(droppedByMain.ok).toBe(true)
+    expect(open()).toEqual([])
     // The operator's shell never waits.
     await ended()
     writeLog([ask('a000000002', 'th-kid')])
     const byOperator = await handleCLIRequest(req({ name: 'kid', destroy: true }))
     expect(byOperator.ok).toBe(true)
-    expect(deleted).toEqual(['th-kid', 'th-kid'])
+    expect(deleted).toEqual(['th-kid', 'th-kid', 'th-kid'])
   } finally { operatorConfig() }
 })
 

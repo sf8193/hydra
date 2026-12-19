@@ -6,7 +6,7 @@ import { transport } from '../sessions/bridge-transport.js'
 import { doSpawnSession, killSession, refusedLaunches } from './session-lifecycle.js'
 import { macosGateHealth } from './restricted.js'
 import { callerRefusal, endedDestroyRefusal, destroyDeclinedText, destroyThreadById, killThenDestroy } from './destroy.js'
-import { cliCaller } from '../sessions/cli-caller.js'
+import { cliCaller, type CLICaller } from '../sessions/cli-caller.js'
 import { destroyEndedWithDecisions, killWithDecisions } from './decisions.js'
 import { cancelHeldPost, heldPosts, holdInConversation, namesConversation, operatorPost } from '../connectors/slack/operator-post.js'
 import { heldTerms, heldView, mayManage, type Holder } from './held-terms.js'
@@ -224,6 +224,9 @@ function endedThreadsOf(name: string): string[] {
   return [...threadRegistry.threads.values()].filter(t => t.sessionHistory.at(-1)?.tmuxName === name && !registry.getByThread(t.threadId)).map(t => t.threadId)
 }
 
+/** Whether a CLI destroy waits on the thread's open decisions: every session's does, main's too (its shell is the operator's for every other command); only a shell with no session identity, the operator at a terminal, never waits. */
+const waitsOnDecisions = (caller: CLICaller): boolean => caller.kind !== 'operator' || caller.main === true
+
 async function handleKill(req: CLIRequestFor<'kill'>): Promise<CLIResponse> {
   const { name, destroy, dropDecisions } = req.params
   if (!name) return respond(req, false, 'name is required')
@@ -243,7 +246,7 @@ async function handleKill(req: CLIRequestFor<'kill'>): Promise<CLIResponse> {
     const refusal = endedDestroyRefusal(callerSessionId, thread, name)
     if (refusal) return respond(req, false, refusal)
     // A session's destroy waits on the thread's open asks here too, so a plain kill then this destroy is no way round the wait.
-    const ended = await destroyEndedWithDecisions(thread, name, caller.kind !== 'operator', dropDecisions === true, () => destroyThreadById(thread, 'CLI'))
+    const ended = await destroyEndedWithDecisions(thread, name, waitsOnDecisions(caller), dropDecisions === true, () => destroyThreadById(thread, 'CLI'))
     if ('refusal' in ended) return respond(req, false, ended.refusal)
     return ended.result.ok ? respond(req, true, { destroyed: thread, ...(ended.withdrew && { withdrew: ended.withdrew }) }) : respond(req, false, ended.result.text)
   }
@@ -259,7 +262,7 @@ async function handleKill(req: CLIRequestFor<'kill'>): Promise<CLIResponse> {
     if (refusal) return respond(req, false, refusal)
   }
   // A session's destroy then waits on the thread's open decisions, unless it drops them; its plain kill leaves them open, and the operator's shell never waits.
-  const kill = await killWithDecisions(info, destroy === true && caller.kind !== 'operator', dropDecisions === true, () => destroy === true ? killThenDestroy(info, 'killed via CLI', 'CLI') : killSession(info, 'killed via CLI', { ended: 'killed' }).then(() => undefined))
+  const kill = await killWithDecisions(info, destroy === true && waitsOnDecisions(caller), dropDecisions === true, () => destroy === true ? killThenDestroy(info, 'killed via CLI', 'CLI') : killSession(info, 'killed via CLI', { ended: 'killed' }).then(() => undefined))
   if ('refusal' in kill) return respond(req, false, kill.refusal)
   const res = kill.result
 
