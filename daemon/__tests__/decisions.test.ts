@@ -1,5 +1,5 @@
 // A decision is answered once, only by the operator's click or typed reply, and the log alone says whether it is closed (it survives a restart).
-import { afterEach, expect, spyOn, test } from 'bun:test'
+import { afterEach, expect, mock, spyOn, test } from 'bun:test'
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -16,7 +16,8 @@ import type { ButtonClick } from '../../gateways/gateway.js'
 import { NOW, asked, closed, logOf, opMessage, operatorConfig } from './decision-fixtures.js'
 
 const orig = { send: gateway.send, edit: gateway.edit, isThreadId: gateway.isThreadId, maxMessageLength: gateway.maxMessageLength, fetchMessageById: gateway.fetchMessageById, isConnected: gateway.isConnected }
-afterEach(() => { Object.assign(gateway, orig); for (const s of ['s1', 's2', 's3']) registry.delete(s); for (const t of ['t1', 't2', 't3']) registry.deleteThread(t); _setHydraConfigForTesting(undefined) })
+// A spy a failed spec left in place (its own restore never ran) is undone here, so later specs do not fail for the wrong reason.
+afterEach(() => { mock.restore(); Object.assign(gateway, orig); for (const s of ['s1', 's2', 's3']) registry.delete(s); for (const t of ['t1', 't2', 't3']) registry.deleteThread(t); _setHydraConfigForTesting(undefined) })
 
 test('the operator answers an open decision; anyone else, a second click, an unknown id or another feature\'s button does not', () => {
   expect(decideDecisionClick('decision:0123456789:b', '100', ['100'], [asked], false, NOW)).toEqual({ kind: 'answer', asked, choice: 'b' })
