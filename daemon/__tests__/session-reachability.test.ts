@@ -247,18 +247,14 @@ describe('bridgeWaitMs', () => {
 })
 
 describe('an unreachable session', () => {
-  it('tells a sender to wait, exit 5 (deferred), never "gone" or "kill it"', () => {
-    const refusal = senderRefusal({ tmuxName: 'mini-a' }, 'unreachable')
-    expect(refusal?.exit).toBe(5)
-    expect(refusal?.reason).toContain('host cannot be reached')
-    expect(refusal?.reason).not.toContain('gone')
-  })
-
-  it('`deliver --queue` lands on it, and a send without `queue` is told to wait (exit 5)', async () => {
+  it('a queue send lands on it, a send without queue is told to wait (exit 5), and send_to_thread is let through', async () => {
     setDeliveryGate(() => undefined)
     const info = { sessionId: 'u-2', tmuxName: 'u-2', createdAt: 0, adapter: { liveness: () => 'unreachable', deliver: async () => ({ status: 'accepted' }) } } as any
     expect(await deliverToSession(info, 'x', { queue: true })).toMatchObject({ ok: true })
-    expect(await deliverToSession(info, 'x', {})).toMatchObject({ ok: false, exit: 5 })
+    const wait = await deliverToSession(info, 'x', {})
+    expect(wait).toMatchObject({ ok: false, exit: 5 })
+    expect(wait.ok === false && wait.reason).not.toContain('gone')
+    expect(senderRefusal({ tmuxName: 'u-2' }, 'unreachable')).toBeUndefined()
   })
 
   it('a message to it is handed to the engine to queue, as for a booting session (an operator message during a tmux hold must not be dropped)', async () => {

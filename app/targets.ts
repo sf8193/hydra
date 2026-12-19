@@ -132,8 +132,9 @@ export async function deliverToSession(info: SessionInfo, text: string, opts: { 
 > {
   const occ = occupancy(info)
   const refused = senderRefusal(info, occ)
-  // Like a booting one, an unreachable session takes a `queue` send: its bridge flushes the queue on connect.
-  if (refused && !(opts.queue && occ === 'unreachable')) return { ok: false, ...refused }
+  if (refused) return { ok: false, ...refused }
+  // Like a booting one, an unreachable session (its host cannot answer) takes a `queue` send: its bridge flushes the queue on connect.
+  if (occ === 'unreachable' && !opts.queue) return { ok: false, exit: 5, reason: `${info.tmuxName} is unreachable (its host cannot be reached): retry later; do not kill or revive it` }
   if (occ === 'starting' && !opts.queue) return { ok: false, exit: 5, reason: `${info.tmuxName} is still booting — retry in ~${Math.max(1, Math.ceil((ORPHAN_GRACE_MS - bridgeWaitMs(info.createdAt)) / 1000))}s` }
   if (occ === 'connected') {
     const stuck = paneProbe.stuckState(info.tmuxName)
