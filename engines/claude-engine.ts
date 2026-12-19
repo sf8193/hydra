@@ -655,15 +655,15 @@ export class ClaudeEngine implements EngineAdapter {
   surface(info: ClaudeSubject): string | null { return notKnownDead(this.liveness(info)) ? info.tmuxName : null }
 
   async sendKeys(info: ClaudeSubject, keys: string, opts?: { raw?: boolean; trailingKey?: string }): Promise<{ queued: boolean }> {
-    // Its own 3 s, as before: typing a long message into a busy pane can outlast a read.
-    const send = (args: string[]) => tmuxSync(['send-keys', '-t', info.tmuxName, ...args], { timeout: 3_000 })
-    if (opts?.raw) send(keys.split(/\s+/))
-    else { send(['-l', keys]); send([opts?.trailingKey ?? 'Enter']) }
+    const host = hosts.of(info), pane = { tmuxName: info.tmuxName }
+    // Two awaits: a `!` interrupt is not queued and can land between the text and its Enter (as Codex's could).
+    if (opts?.raw) await host.interact(pane, { kind: 'keys', keys: keys.split(/\s+/) })
+    else await host.interact(pane, { kind: 'literal', text: keys, trailingKey: opts?.trailingKey })
     return { queued: false }
   }
 
   async interrupt(info: SessionInfo): Promise<void> {
-    Bun.spawn(['tmux', 'send-keys', '-t', info.tmuxName, 'Escape'], { stdio: ['pipe', 'pipe', 'pipe'] })
+    await hosts.of(info).interact({ tmuxName: info.tmuxName }, { kind: 'interrupt' })
   }
 
   // The transcript says whether the last turn failed on a login that is still lapsed; the pane's wording answers only

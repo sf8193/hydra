@@ -188,9 +188,8 @@ test.skipIf(!tmuxUp)('a message with quotes, backticks, $vars, a blank line, an 
   const pane = Bun.spawnSync(['tmux', 'capture-pane', '-p', '-S', '-', '-t', name]).stdout.toString()
   const trimmed = (t: string) => t.split('\n').map(l => l.trimEnd()).join('\n')   // the pane drops trailing spaces
   expect(trimmed(pane)).toContain(`<channel source="hydra" chat_id="1" message_id="9">\n${trimmed(content)}\n</channel>`)
-  // nothing is left behind: no tmux paste buffer, no paste file
+  // nothing is left behind: no tmux paste buffer
   expect(Bun.spawnSync(['tmux', 'list-buffers', '-F', '#{buffer_name}']).stdout.toString()).not.toContain('hydra-deliver-1')
-  expect(readdirSync(join(STATE_DIR, 'agy-paste'))).toEqual([])
 })
 
 test.skipIf(!tmuxUp)('a message to a session still starting waits for agy\'s first event before it is pasted', async () => {
@@ -274,7 +273,7 @@ test('an Enter that fails after the paste is a non-retryable rejection (the text
   } finally { _setTmuxForTesting() }
 })
 
-test('a message the paste cannot reach is a retryable rejection, and leaves no paste file', async () => {
+test('a message the paste cannot reach is a retryable rejection', async () => {
   _setTmuxForTesting({ exec: ((_cmd: string, args: string[]) => { if (args[0] === 'paste-buffer') throw new Error('no such pane'); return '' }) as any })
   try {
     const r = await engine.deliver({ sessionId: 'deliver-6', tmuxName: 'x' } as any, { type: 'notification', content: 'hi' })

@@ -3,7 +3,7 @@ import { execFileSync } from 'child_process'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { keyTiming, sendTmuxKeys } from '../../engines/codex-key-queue.js'
+import { keyTiming, LocalHost } from '../../infra/host/local-host.js'
 import { CodexEngineAdapter } from '../../engines/codex-engine-adapter.js'
 import { fakeCodexAdapter } from './test-harness.js'
 
@@ -42,6 +42,11 @@ async function withTmux(fn: (calls: (all?: boolean) => Array<{ args: string[]; a
   }
 }
 
+const host = new LocalHost()
+const literal = (tmuxName: string, text: string, o: { trailingKey?: string; ready?: () => Promise<void> } = {}) =>
+  host.interact({ tmuxName }, { kind: 'literal', text, trailingKey: o.trailingKey, pinned: { ready: o.ready ?? (async () => {}) } })
+const raw = (tmuxName: string, ...keys: string[]) => host.interact({ tmuxName }, { kind: 'keys', keys })
+
 // Shrink real delays; production defaults are pinned below.
 const defaults = { settleMs: keyTiming.settleMs, deadline: CodexEngineAdapter.COMPOSER_DEADLINE_MS, poll: CodexEngineAdapter.COMPOSER_POLL_MS }
 beforeEach(() => { keyTiming.settleMs = 30; CodexEngineAdapter.COMPOSER_POLL_MS = 10 })
@@ -63,7 +68,7 @@ describe('Codex key submission', () => {
 
   test('settles literal text before the single default Enter', async () => {
     await withTmux(async calls => {
-      await sendTmuxKeys({ target: 'a', mode: 'literal', text: '/status' })
+      await literal('a', '/status')
       const sent = calls()
       expect(sent.map(call => call.args.slice(3))).toEqual([['-l', '/status'], ['Enter']])
       expect(sent[1].at - sent[0].at).toBeGreaterThanOrEqual(keyTiming.settleMs)
@@ -73,9 +78,9 @@ describe('Codex key submission', () => {
   test('keeps literal text and one trailing key atomic with raw controls in FIFO order', async () => {
     await withTmux(async calls => {
       await Promise.all([
-        sendTmuxKeys({ target: 'a', mode: 'literal', text: '/status' }),
-        sendTmuxKeys({ target: 'a', mode: 'raw', keys: ['Down', 'Enter'] }),
-        sendTmuxKeys({ target: 'a', mode: 'literal', text: '/model', trailingKey: 'Escape' }),
+        literal('a', '/status'),
+        raw('a', 'Down', 'Enter'),
+        literal('a', '/model', { trailingKey: 'Escape' }),
       ])
       const sent = calls()
       expect(sent.map(call => call.args.slice(3))).toEqual([
@@ -90,8 +95,8 @@ describe('Codex key submission', () => {
     await withTmux(async calls => {
       let release!: () => void
       const waiting = new Promise<void>(resolve => { release = resolve })
-      const first = sendTmuxKeys({ target: 'a', mode: 'literal', text: '/status' }, () => waiting)
-      await sendTmuxKeys({ target: 'b', mode: 'raw', keys: ['Escape'] })
+      const first = literal('a', '/status', { ready: () => waiting })
+      await raw('b', 'Escape')
       expect(calls().map(call => call.args[2])).toEqual(['b'])
       release()
       await first
@@ -100,8 +105,8 @@ describe('Codex key submission', () => {
 
   test('failed text sends no trailing key and subsequent same-target action succeeds', async () => {
     await withTmux(async calls => {
-      const first = sendTmuxKeys({ target: 'a', mode: 'literal', text: 'FAIL' })
-      const second = sendTmuxKeys({ target: 'a', mode: 'raw', keys: ['Escape'] })
+      const first = literal('a', 'FAIL')
+      const second = raw('a', 'Escape')
       await expect(first).rejects.toThrow()
       await second
       expect(calls().map(call => call.args.slice(3))).toEqual([['-l', 'FAIL'], ['Escape']])
@@ -110,10 +115,8 @@ describe('Codex key submission', () => {
 
   test('readiness failure sends nothing and does not poison the next action', async () => {
     await withTmux(async calls => {
-      await expect(sendTmuxKeys({ target: 'a', mode: 'literal', text: '/status' }, async () => {
-        throw new Error('cold')
-      })).rejects.toThrow('cold')
-      await sendTmuxKeys({ target: 'a', mode: 'raw', keys: ['Enter'] })
+      await expect(literal('a', '/status', { ready: async () => { throw new Error('cold') } })).rejects.toThrow('cold')
+      await raw('a', 'Enter')
       expect(calls().map(call => call.args.slice(3))).toEqual([['Enter']])
     })
   })

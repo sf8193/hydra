@@ -1,12 +1,26 @@
-import type { HostView, PaneTarget, ScreenOpts } from '../../shared/host-protocol.js'
+import { mkdtemp, rm, writeFile } from 'fs/promises'
+import { randomUUID } from 'crypto'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import type { HostView, InteractAction, PaneTarget, ScreenOpts } from '../../shared/host-protocol.js'
 import { tmuxAsync, tmuxLiveness } from '../tmux.js'
 import { vitalsSnapshot, type VitalsSnapshot } from '../vitals-snapshot.js'
 
 /** A pane's text may be large (a long `-J` tail on a loaded machine): it keeps the 5 s the pane probe always gave it. */
 const SCREEN_TIMEOUT_MS = 5_000
+/** Every write into a pane. Longer than a read's TMUX_TIMEOUT_MS: typing a long message into a busy pane can outlast a read. */
+const INTERACT_TIMEOUT_MS = 3_000
+/** Tests shorten this. In the installed Codex TUI an immediate Enter can leave text in the composer; a settling interval submitted reliably. */
+export const keyTiming = { settleMs: 250 }
+
+const paneName = (t: PaneTarget): string => (t.window ? `${t.tmuxName}:${t.window}` : t.tmuxName)
+const run = (args: string[]): Promise<string> => tmuxAsync(args, INTERACT_TIMEOUT_MS)
 
 /** This machine. Asks tmux directly on every call: local liveness must never be a cached answer. */
 export class LocalHost {
+  /** Per pane, the tail of its queued actions: one action's keys never land between another's. */
+  private readonly queues = new Map<string, Promise<void>>()
+
   view(): HostView {
     return { liveness: tmuxName => tmuxLiveness(tmuxName) }
   }
@@ -18,10 +32,75 @@ export class LocalHost {
 
   /** A pane's text as tmux prints it (callers trim); `lines` unset or 0 is the visible screen. Rejects when tmux fails or does not answer in time. */
   screen(target: PaneTarget, opts: ScreenOpts = {}): Promise<string> {
-    const pane = target.window ? `${target.tmuxName}:${target.window}` : target.tmuxName
+    const pane = paneName(target)
     return tmuxAsync(
       ['capture-pane', '-t', pane, ...(opts.ansi ? ['-e'] : []), '-p', ...(opts.joinWrapped ? ['-J'] : []), ...(opts.lines ? ['-S', `-${opts.lines}`] : [])],
       SCREEN_TIMEOUT_MS,
     )
+  }
+
+  /**
+   * Writes into a pane. Actions on one pane run one after another, each complete, and a failed one does not poison the next;
+   * `interrupt` goes at once. Rejects when tmux fails or does not answer in 3 s, or when a pinned pane was replaced.
+   */
+  interact(target: PaneTarget, action: InteractAction): Promise<void> {
+    const pane = paneName(target)
+    if (action.kind === 'interrupt') return run(['send-keys', '-t', pane, 'Escape']).then(() => {})
+    const previous = this.queues.get(pane) ?? Promise.resolve()
+    const done = previous.then(() => perform(pane, action))
+    const tail = done.catch(() => {})
+    this.queues.set(pane, tail)
+    void tail.then(() => { if (this.queues.get(pane) === tail) this.queues.delete(pane) })
+    return done
+  }
+}
+
+async function perform(pane: string, action: Exclude<InteractAction, { kind: 'interrupt' }>): Promise<void> {
+  switch (action.kind) {
+    case 'keys':
+      await run(['send-keys', '-t', pane, ...action.keys])
+      return
+    case 'paste':
+      // tmux refuses a command line past about 16 KB, so the text reaches the buffer by file (private to this call).
+      const buffer = `hydra-${randomUUID()}`   // unique per call: a shared name lets concurrent pastes land in each other's pane
+      const dir = await mkdtemp(join(tmpdir(), 'hydra-paste-'))
+      try {
+        const file = join(dir, 'text')
+        await writeFile(file, action.text, { mode: 0o600 })
+        await run(['load-buffer', '-b', buffer, file])
+      } finally { await rm(dir, { recursive: true, force: true }) }
+      await run(['paste-buffer', '-p', '-d', '-b', buffer, '-t', pane])
+      return
+    case 'literal': {
+      const trailingKey = action.trailingKey ?? 'Enter'
+      if (!action.pinned) {
+        await run(['send-keys', '-t', pane, '-l', action.text])
+        await run(['send-keys', '-t', pane, trailingKey])
+        return
+      }
+      // Window names can be reused during surface repair. Pin both the pane and its process so neither a replacement nor a
+      // respawn receives this action's remainder.
+      const pinned = await paneIdentity(pane)
+      await action.pinned.ready(pinned.id)
+      await assertSamePane(pinned)
+      await run(['send-keys', '-t', pinned.id, '-l', action.text])
+      await Bun.sleep(keyTiming.settleMs)
+      await assertSamePane(pinned)
+      await run(['send-keys', '-t', pinned.id, trailingKey])
+    }
+  }
+}
+
+async function paneIdentity(target: string): Promise<{ id: string; pid: string }> {
+  const stdout = await run(['display-message', '-p', '-t', target, '#{pane_id} #{pane_pid} #{pane_dead}'])
+  const match = /^(%\d+) (\d+) 0$/.exec(stdout.trim())
+  if (!match) throw new Error(`Codex key target is unavailable: ${target}`)
+  return { id: match[1]!, pid: match[2]! }
+}
+
+async function assertSamePane(pane: { id: string; pid: string }): Promise<void> {
+  const current = await paneIdentity(pane.id)
+  if (current.id !== pane.id || current.pid !== pane.pid) {
+    throw new Error('Codex key target changed during submission; remaining keys were not sent')
   }
 }

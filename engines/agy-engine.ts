@@ -6,7 +6,7 @@
 // delivery, observation and recovery differ. Observation is agy's own files (agy-session.ts); a resume continues the conversation its record names.
 
 import { engineCommand } from './engine-program.js'
-import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, rmSync, statSync } from 'fs'
 import { join } from 'path'
 import type { SessionInfo } from '../sessions/registry.js'
 import type {
@@ -16,10 +16,11 @@ import type {
 import { withoutIntents } from './engine-adapter.js'
 import type { BlockingState } from './engine-adapter.js'
 import type { SessionLiveness } from '../shared/host-protocol.js'
+import { hosts } from '../infra/host/pool.js'
 import { CLAUDE_WORKING_SILENCE_S, type ClaudeEngine } from './claude-engine.js'
 import { FRESH_START_MS, SOCK_PATH, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR } from '../infra/config.js'
 import { removeTokenFiles, removeSpawnPrompt, shq, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
-import { tmuxCreateSession, tmuxSync, tmuxWindowActivity } from '../infra/tmux.js'
+import { tmuxCreateSession, tmuxWindowActivity } from '../infra/tmux.js'
 import { currentHydraConfig, hydraConfigLoadedOk } from '../infra/hydra-config.js'
 import { AGY_API_KEY_NAME, claudeConfigDir, contextWindowOf, formatNotification } from '../shared/constants.js'
 import { buildSessionInstructions, initialToolsForBridgeEnv, parseChatPlatform } from '../shared/session-instructions.js'
@@ -29,7 +30,6 @@ import { agyContextTokens, agyState, agyStateDir, agyStateFile, agyTurn } from '
 
 /** A Gemini API key, if the operator keeps one: agy then runs in its API-key mode, else on its own login. Only this file's path is on a command line. */
 export const AGY_API_KEY_FILE = join(STATE_DIR, AGY_API_KEY_NAME)
-const PASTE_DIR = join(STATE_DIR, 'agy-paste')
 const LANDED_WAIT_MS = 8_000
 // A session still in FRESH_START_MS may be on agy's boot, login or folder-trust screen: its first hook event (turn().live is null until then) says agy takes input.
 const READY_WAIT_MS = 60_000
@@ -133,19 +133,16 @@ export class AgyEngine implements EngineAdapter {
     const pane = async () => collapse(await this.peek(info, 200)), hits = (needle: string, p: string) => p.split(needle).length - 1
     const seen = async () => { const p = await pane(); return hits(tail, p) + hits(head, p) }
     const before = await seen()
-    mkdirSync(PASTE_DIR, { recursive: true, mode: 0o700 })
-    const file = join(PASTE_DIR, `${info.sessionId}.txt`)
+    const host = hosts.of(info), target = { tmuxName: info.tmuxName }
     try {
-      writeFileSync(file, text, { mode: 0o600 })
-      tmuxSync(['load-buffer', '-b', `hydra-${info.sessionId}`, file])
-      tmuxSync(['paste-buffer', '-p', '-d', '-b', `hydra-${info.sessionId}`, '-t', info.tmuxName])
+      await host.interact(target, { kind: 'paste', text })
     } catch (err) {
       return { status: 'rejected', retryable: true, reason: `tmux paste into ${info.tmuxName} failed: ${err instanceof Error ? err.message : err}` }
-    } finally { rmSync(file, { force: true }) }
+    }
     // The text is in agy's input now: a failed Enter must not be retried as a whole message, or it would be pasted twice. A caller retries an `unknown` (targets.ts `outcomeOf`), so these are non-retryable rejections.
     try {
       await Bun.sleep(150)   // the pane takes the paste before the Enter that sends it
-      tmuxSync(['send-keys', '-t', info.tmuxName, 'Enter'])
+      await host.interact(target, { kind: 'keys', keys: ['Enter'] })
     } catch (err) {
       return { status: 'rejected', retryable: false, reason: `the message was pasted into ${info.tmuxName} but Enter failed: ${err instanceof Error ? err.message : err}` }
     }
