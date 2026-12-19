@@ -8,6 +8,7 @@
 import type { InboxLimits } from '../config/write-confinement.js'
 import type { HomeBoard, OnYouFits } from '../shared/home-board.js'
 import type { HomeLayout } from '../shared/home-layout.js'
+import type { PermissionGap } from '../shared/permission-gaps.js'
 import type { ClassicBoard } from '../shared/home-board-classic.js'
 
 /** How a platform draws the Home board (ChatGateway.homeDrawing). */
@@ -227,6 +228,11 @@ export interface ChatGateway {
   delete(channelId: string, messageId: string): Promise<void>
   pin?(channelId: string, messageId: string): Promise<void>
   unpin?(channelId: string, messageId: string): Promise<void>
+  /**
+   * Optional: where the bot's account lacks a permission hydra uses, one entry per server with a gap (none for a server with none).
+   * Read from what the gateway already holds, so it is cheap to ask and never throws. A platform with no per-server permissions leaves it out.
+   */
+  permissionGaps?(): PermissionGap[]
   /** Optional: who wrote a message (compare with `botId`). The daemon asks before it pins or unpins, so a session pins only the bot's own. */
   messageAuthorId?(channelId: string, messageId: string): Promise<string>
   react(channelId: string, messageId: string, emoji: string): Promise<void>

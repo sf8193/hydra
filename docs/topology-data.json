@@ -840,6 +840,10 @@
     ],
     [
       "app_cli-handler",
+      "infra_config"
+    ],
+    [
+      "app_cli-handler",
       "sessions_anchor-state"
     ],
     [

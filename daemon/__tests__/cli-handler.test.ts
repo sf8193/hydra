@@ -8,6 +8,7 @@ import { transport } from '../../sessions/bridge-transport.js'
 import { issueSessionToken } from '../../sessions/cli-caller.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { emit } from '../../infra/event-bus.js'
+import { gateway } from '../../infra/config.js'
 import { getIdempotencyEntry } from '../../infra/idempotency.js'
 import { _setDaemonStartedAtForTesting, paneProbe } from '../../sessions/occupancy.js'
 import './arm-gate.js'
@@ -46,6 +47,20 @@ describe('cli-handler', () => {
     // No probe runs under test, so nothing has been late.
     expect(data.loopLagMaxMs).toBe(0)
     expect('loopLastStall' in data).toBe(false)
+  })
+
+  test('health carries the gateway\'s permission gaps, and leaves them out when it has none or cannot tell', async () => {
+    const own = Object.getOwnPropertyDescriptor(gateway, 'permissionGaps')
+    try {
+      ;(gateway as any).permissionGaps = () => [{ server: 'Old server', missing: ['Pin Messages'] }]
+      expect(((await handleCLIRequest(makeReq({ command: 'health' }))).data as any).permissionGaps).toEqual([{ server: 'Old server', missing: ['Pin Messages'] }])
+      ;(gateway as any).permissionGaps = () => []
+      expect('permissionGaps' in ((await handleCLIRequest(makeReq({ command: 'health' }))).data as any)).toBe(false)
+      delete (gateway as any).permissionGaps
+      expect('permissionGaps' in ((await handleCLIRequest(makeReq({ command: 'health' }))).data as any)).toBe(false)
+    } finally {
+      if (own) Object.defineProperty(gateway, 'permissionGaps', own); else delete (gateway as any).permissionGaps
+    }
   })
 
   test('list returns a row per seeded session', async () => {

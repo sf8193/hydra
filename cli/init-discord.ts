@@ -2,17 +2,15 @@
 
 import type { FetchLike } from './init-http.js'
 import { fetchSignal } from './init-http.js'
+import { DISCORD_INVITE_PERMISSIONS } from '../shared/discord-permissions.js'
 
-// View Channels (10), Send Messages (11), Send Messages in Threads (38),
-// Read Message History (16), Attach Files (15), Add Reactions (6) — docs/discord.md step 3.
-const DISCORD_PERMISSIONS = '274878008384'
 const DISCORD_GATEWAY_URL = 'wss://gateway.discord.gg/?v=10&encoding=json'
 // DIRECT_MESSAGES (1 << 12) | MESSAGE_CONTENT (1 << 15)
 const DISCORD_PAIR_INTENTS = (1 << 12) | (1 << 15)
 const PAIR_TIMEOUT_MS = 120_000
 
 export function discordInviteUrl(applicationId: string): string {
-  return `https://discord.com/oauth2/authorize?client_id=${encodeURIComponent(applicationId)}&scope=bot&permissions=${DISCORD_PERMISSIONS}`
+  return `https://discord.com/oauth2/authorize?client_id=${encodeURIComponent(applicationId)}&scope=bot&permissions=${DISCORD_INVITE_PERMISSIONS}`
 }
 
 export type DiscordVerifyResult =

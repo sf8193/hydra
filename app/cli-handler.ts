@@ -27,6 +27,7 @@ import { spawnSpecialist, specialistStatus, SpecialistError } from './specialist
 import { actsFor, boundAs, declaredInToml, getSpecialist, listSpecialists, specialistForThread, removeSpecialist, setSpecialist, setSpecialistThread, withTargetLock, type Specialist } from '../sessions/specialists.js'
 import { getConversationTable, slackConversationHealth, formatConversations, conversationRows, operatorBind, operatorUnbind, placeAliases, ownConversationRefusal } from '../connectors/slack/runtime.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
+import { gateway } from '../infra/config.js'
 import { routeFor } from '../routing/route-request.js'
 import { disown, type Disowner } from './disown.js'
 import { deliverToTarget, deliverVia, sessionByName, toSession, toThread, type DeliverOutcome } from './targets.js'
@@ -288,6 +289,7 @@ function handleHealth(req: CLIRequestFor<'health'>): CLIResponse {
   const macosGate = macosGateHealth()
   const slack = slackConversationHealth()
   const runs = runsInProgress()
+  const permissionGaps = gateway.permissionGaps?.() ?? []
   return respond(req, true, {
     sessions: { total: sessions.length, connected, disconnected },
     tmux: tmuxServerState(),
@@ -297,6 +299,7 @@ function handleHealth(req: CLIRequestFor<'health'>): CLIResponse {
     ...(refused.length ? { refusedLaunches: refused } : {}),
     ...(macosGate ? { macosGate } : {}),
     ...(slack ? { slack } : {}),
+    ...(permissionGaps.length ? { permissionGaps } : {}),
     runs,
     ...(jobsClock() ? { jobs: jobsClock()!.health() } : {}),
   })
