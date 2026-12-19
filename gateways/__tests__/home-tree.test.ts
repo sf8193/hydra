@@ -1,7 +1,7 @@
 // The tree module of the Home design language (docs/home-board-language.md): every live session is one row, nested under the session that
 // spawned it; a builder an item names is a link, not a chip; the Slack tab stays inside Slack's block cap by folding the deepest rows into a count.
 import { describe, expect, test } from 'bun:test'
-import { discordHomePages, onYouFits as discordFits } from '../discord-home.js'
+import { discordHomePages, EMBED_LIMITS, onYouFits as discordFits } from '../discord-home.js'
 import { slackHomeBlocks, onYouFits as slackFits } from '../slack-home.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { moreText, notListedText, boardOverview, LONG_IDLE_MS, type BoardNeed, type BoardSession } from '../../shared/home-board.js'
@@ -26,11 +26,27 @@ const checked = (b: ReturnType<typeof tab>): ReturnType<typeof slackHomeBlocks> 
       for (const e of x.elements) { expect(e.text.length, `block ${i} context text`).toBeLessThanOrEqual(3000); expect(e.text.length, `block ${i} empty element`).toBeGreaterThan(0) }
     }
     if (x.type === 'header') expect(x.text.text.length, `block ${i} header`).toBeLessThanOrEqual(150)
+    if (x.type === 'section' && x.accessory) {
+      expect(x.accessory.action_id.length, `block ${i} button action_id`).toBeLessThanOrEqual(255)
+      expect((x.accessory.url ?? '').length, `block ${i} button url`).toBeLessThanOrEqual(3000)
+      expect((x.accessory.value ?? '').length, `block ${i} button value`).toBeLessThanOrEqual(2000)
+    }
+    if (x.type === 'input') { expect(x.element.action_id.length, `block ${i} input action_id`).toBeLessThanOrEqual(255); expect(x.element.placeholder.text.length, `block ${i} placeholder`).toBeLessThanOrEqual(150) }
   })
   return blocks
 }
 const slackText = (b: ReturnType<typeof tab>) => checked(b).flatMap(x => x.type === 'context' ? x.elements.map(e => e.text) : x.type === 'section' ? [x.text.text] : []).join('\n')
-const discordText = (b: ReturnType<typeof tab>) => discordHomePages(b).flat().map(e => `${e.title ?? ''}\n${e.description ?? ''}`).join('\n')
+/** The board as Discord pages, each held to Discord's limits: embeds per message, a title, a description, and the characters of a whole message. */
+const embedsChecked = (b: ReturnType<typeof tab>): ReturnType<typeof discordHomePages> => {
+  const pages = discordHomePages(b)
+  for (const [p, page] of pages.entries()) {
+    expect(page.length, `page ${p} embeds`).toBeLessThanOrEqual(EMBED_LIMITS.embeds)
+    expect(page.reduce((n, e) => n + (e.title?.length ?? 0) + (e.description?.length ?? 0) + (e.footer?.text.length ?? 0), 0), `page ${p} characters`).toBeLessThanOrEqual(EMBED_LIMITS.total)
+    for (const e of page) { expect((e.title ?? '').length, `page ${p} title`).toBeLessThanOrEqual(EMBED_LIMITS.title); expect((e.description ?? '').length, `page ${p} description`).toBeLessThanOrEqual(EMBED_LIMITS.description) }
+  }
+  return pages
+}
+const discordText = (b: ReturnType<typeof tab>) => embedsChecked(b).flat().map(e => `${e.title ?? ''}\n${e.description ?? ''}`).join('\n')
 const rowsOf = (ss: readonly BoardSession[]): BoardSession[] => ss.flatMap(s => [s, ...rowsOf(s.children ?? [])])
 /** How many rows of `name` the text draws (a row names its session in bold, then a dash; a nested one may name its parent first). */
 const drawn = (text: string, name: string) => text.match(new RegExp(`\\|${name}>\\*( ←[^—\\n]*)? — `, 'g'))?.length ?? 0
@@ -157,6 +173,36 @@ describe('the layout picks the modules; some guarantees are not the layout\'s to
       expect(rowsOf(b.sessions).map(x => x.name)).not.toContain('other-kid')
     }
     expect(discordText(command(rows, { modules: ['on_you', 'tree'], treeRoot: 'pm' }))).not.toMatch(/\+-\d/)
+  })
+
+  /** A row whose session sends an overview: the sessions under it fold into its row (Discord) unless the board keeps them. */
+  const sends = (name: string, over: Partial<Row> = {}) => row(name, '🧭', { progress: { inFlight: 'building', next: 'testing', needsYou: [], at: NOW - 3_600_000, overview: { at: NOW - 3_600_000, items: [{ key: `K-${name}`, move: 'ship it', holder: 'me', seen: NOW - 3_600_000, since: NOW - 3_600_000 }] } } as never, ...over })
+  test('a session in trouble outside the tree_root is drawn, whatever it is folded under: it is not folded into a row that is not drawn', () => {
+    const rows = [kid('mine', 'nobody'), sends('lead'), kid('stuck', 'lead', { status: 'login_required' })]
+    const layout = { modules: ['on_you', 'tree'], treeRoot: 'mine' } as HomeLayout
+    for (const [b, text] of [[command(rows, layout), discordText], [tab(rows, layout), slackText]] as const) {
+      expect(rowsOf(b.sessions).map(x => x.name), 'a row of its own').toContain('stuck')
+      expect(text(b)).toMatch(/stuck/)
+      expect(b.outside).toEqual({ root: 'mine', count: 1 })
+    }
+  })
+
+  test('the tree_root always has its own row, even as a child of a session that sends an overview', () => {
+    const rows = [sends('lead'), kid('sub', 'lead'), kid('sub-kid', 'sub')]
+    const layout = { modules: ['on_you', 'tree'], treeRoot: 'sub' } as HomeLayout
+    for (const b of [command(rows, layout), tab(rows, layout)]) {
+      expect(rowsOf(b.sessions).map(x => x.name)).toContain('sub')
+      expect(b.outside).toEqual({ root: 'sub', count: 1 })
+    }
+    expect(discordText(command(rows, layout))).not.toContain('No sessions running')
+    // A root that has been idle over a day is still the board's own row, not a name on the idle line.
+    const idleRoot = [sends('lead'), kid('sub', 'lead', { status: 'idle', lastActive: NOW - 3 * LONG_IDLE_MS })]
+    for (const b of [command(idleRoot, layout), tab(idleRoot, layout)]) expect(rowsOf(b.sessions).map(x => x.name)).toContain('sub')
+  })
+
+  test('when nothing in the tree is drawn the board says that, and the outside count with it', () => {
+    const b = { ...tab([kid('mine', 'nobody'), kid('other', 'nobody2')], { modules: ['on_you', 'tree'], treeRoot: 'mine' }), sessions: [] as never[], longIdle: [] }
+    for (const text of [slackText(b), discordText(b)]) { expect(text).toContain('Nothing in this tree is running'); expect(text).toContain('more outside mine') }
   })
 
   test('tree_root matches the name in any case, and one that names no live session is said on the board, the whole tree still drawn', () => {
@@ -330,6 +376,7 @@ describe('fuzz: random forests on the Slack tab', () => {
         rows.push(row(name, '🐾', { ...(parent ? { parentId: parent } : {}), status, lastActive: NOW - Math.floor(rnd() * 3 * LONG_IDLE_MS), progress: { inFlight: 'building', next: 'testing', needsYou: asks ? [`q ${name}`] : [], at: NOW - 3_600_000 } }))
       }
       const b = tab(rows)
+      embedsChecked(command(rows))   // the same forest on Discord stays inside its embed limits
       const blocks = checked(b)
       const text = slackText(b)
       expect(blocks.length, `seed ${seed}`).toBeLessThan(100)
@@ -358,6 +405,7 @@ describe('fuzz: one parent with a wide family of sessions in trouble', () => {
       const count = 50 + Math.floor((n - 50) * 1.5)
       const rows = [row('lead', '🧭'), ...Array.from({ length: count }, (_, i) => kid(nameAt('c', i), 'lead', { status: i % 2 ? 'needs_you' : 'login_required', lastActive: NOW - 1000 * i }))]
       const b = tab(rows)
+      embedsChecked(command(rows))   // the same forest on Discord stays inside its embed limits
       const blocks = checked(b)
       expect(blocks.length, `${count} children`).toBeLessThanOrEqual(100)
       const text = slackText(b)
@@ -454,6 +502,44 @@ describe('fuzz: every layout the loader accepts loses no session, no held item a
     }
     console.log(`layout fuzz: ${total.boards} boards, ${total.sessions} sessions, ${total.items} held items (${total.old} waits past a day drawn, ${total.counted} counted past a group's room, ${total.pastDayCounted} of those past a day)`)
   }, 120_000)
+})
+
+describe('fuzz: tree_root at every depth, with and without overviews, trouble outside the root', () => {
+  const seeded = (seed: number) => () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296
+  test('Slack and Discord: the root has its own row, every session in trouble is drawn, and the sessions are drawn or counted exactly', () => {
+    const t = { boards: 0, sessions: 0, trouble: 0, folded: 0 }
+    for (const modules of [['on_you', 'tree'], ['on_you', 'tree', 'idle'], ['on_you', 'tree', 'idle', 'recent']] as const) {
+      for (let seed = 1; seed <= 150; seed++) {
+        const rnd = seeded(seed * 17 + modules.length)
+        const n = 2 + Math.floor(rnd() * 30)
+        const rows: Row[] = []
+        for (let i = 0; i < n; i++) {
+          const name = nameAt('s', i)
+          const parent = i && rnd() < 0.8 ? nameAt('s', Math.floor(rnd() * i)) : undefined
+          const status = (['working', 'idle', 'needs_you', 'login_required', 'working', 'idle'] as const)[Math.floor(rnd() * 6)]!
+          const overview = rnd() < 0.5 ? { overview: { at: NOW - 3_600_000, items: [{ key: `K${i}`, move: 'go', holder: 'me', seen: NOW - 3_600_000, since: NOW - 3_600_000 }] } } : {}
+          rows.push(row(name, '🐾', { ...(parent ? { parentId: parent } : {}), status, lastActive: NOW - Math.floor(rnd() * 3 * LONG_IDLE_MS), progress: { inFlight: 'building', next: 'testing', needsYou: [], at: NOW - 3_600_000, ...overview } as never }))
+        }
+        const rootAt = Math.floor(rnd() * n)
+        const layout: HomeLayout = { modules: [...modules], treeRoot: nameAt('s', rootAt) }
+        const where = `${modules.join()} seed ${seed} root ${rootAt}`
+        for (const surface of ['slack', 'discord'] as const) {
+          const b = dashboardTest!.buildBoard(rows, 0, [], { at: NOW, fits: surface === 'slack' ? slackFits : discordFits, layout, nests: surface === 'slack' })
+          const text = surface === 'slack' ? slackText(b) : discordText(b)
+          const named = (name: string) => text.includes(surface === 'slack' ? `|${name}>` : `[${name}](`)
+          expect(rowsOf(b.sessions).map(x => x.name), `${where} ${surface} the root's own row`).toContain(layout.treeRoot!)
+          for (const r of rows.filter(r => r.status !== 'working' && r.status !== 'idle')) { expect(named(r.name), `${where} ${surface} ${r.name} in trouble`).toBe(true); t.trouble++ }
+          expect(b.notListed?.sessions ?? 0, `${where} ${surface} not-listed`).toBeGreaterThanOrEqual(0)
+          const rolled = n - rowCount(b.sessions) - b.longIdle.length - (b.outside?.count ?? 0) - (b.notListed?.sessions ?? 0)
+          // Slack nests every session: none is rolled into a row. Discord rolls the sessions under a row that sends an overview into it, and only those.
+          if (surface === 'slack') expect(rolled, `${where} slack drawn + counted = total`).toBe(0)
+          else expect(rolled, `${where} discord rolled-in`).toBeGreaterThanOrEqual(0)
+          t.folded += rolled; t.boards++; t.sessions += n
+        }
+      }
+    }
+    console.log(`tree_root fuzz: ${t.boards} boards, ${t.sessions} sessions, ${t.trouble} in trouble all drawn, ${t.folded} rolled into a row`)
+  }, 60_000)
 })
 
 describe('a specialist\'s home_layout', () => {

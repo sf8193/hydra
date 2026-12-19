@@ -269,10 +269,11 @@ function withBuilderTurns(rows: SessionRow[]): SessionRow[] {
   return withTurns.map(r => took.has(r.sessionId) ? { ...r, turnCarried: true as const } : r)
 }
 
-function foldRows(rows: SessionRow[], own?: string): Map<string, SessionRow[]> {
+/** `keeps`: a session that keeps its own row whatever it sends (the tree_root). */
+function foldRows(rows: SessionRow[], own?: string, keeps?: string): Map<string, SessionRow[]> {
   const sends = (r: SessionRow) => !!r.progress?.overview
   // A row with any progress says what it carries (its overview, stated or derived: itemsOf), so the sessions under it fold into it; one that states an overview itself keeps its row.
-  const into = rollUp(rows.map(r => ({ sessionId: r.sessionId, parentId: r.parentId, root: !!r.progress && (r.sessionId === own || !isLongIdle(r)), stays: sends(r) })))
+  const into = rollUp(rows.map(r => ({ sessionId: r.sessionId, parentId: r.parentId, root: !!r.progress && (r.sessionId === own || !isLongIdle(r)), stays: sends(r) || r.sessionId === keeps })))
   const byId = new Map(rows.map(r => [r.sessionId, r]))
   const folded = new Map<string, SessionRow[]>()
   // The row a session is drawn in: the nearest ancestor that keeps a row. A session folded into one that is itself folded goes on to that one's row, so no session is left in a row that is not drawn.
@@ -319,16 +320,16 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   const has = (m: HomeModule) => layout.modules.includes(m)
   const tree = has('tree')
   const nested = tree && !!opts.nests
-  // Where a layout draws no tree, the board has no row to hold what a session says: only a session in trouble is drawn, and nothing is rolled up.
-  const folded = tree && !nested ? foldRows(rows, first) : new Map<string, SessionRow[]>()
-  const foldedIds = new Set([...folded.values()].flat().map(k => k.sessionId))
-  // `tree_root`: the tree is of one session and the ones under it. A session outside it still shows when it is in trouble or holds a need.
+  // `tree_root`: the tree is of one session and the ones under it. A session outside it still shows when it is in trouble or holds a need. Which rows stay on the board is decided first, and only those are folded: a session never folds into a row that is not drawn, and the root always has its own row.
   const rootName = opts.layout?.treeRoot
   const root = rootName === undefined ? undefined : rows.find(r => r.name.toLowerCase() === rootName.toLowerCase())
   const inside = root ? descendants(rows, root) : undefined
   const holds = (r: SessionRow) => needsOf(r).length > 0
   const outsideRows = inside ? rows.filter(r => !inside.has(r.sessionId) && !inTrouble(r) && !holds(r)) : []
   const gone = new Set(outsideRows.map(r => r.sessionId))
+  // Where a layout draws no tree, the board has no row to hold what a session says: only a session in trouble is drawn, and nothing is rolled up.
+  const folded = tree && !nested ? foldRows(rows.filter(r => !gone.has(r.sessionId)), first, root?.sessionId) : new Map<string, SessionRow[]>()
+  const foldedIds = new Set([...folded.values()].flat().map(k => k.sessionId))
   const drawn = rows.filter(r => !foldedIds.has(r.sessionId) && !gone.has(r.sessionId) && (tree || inTrouble(r)))
   // A session wants the operator as much as the most urgent one under it: the rank of a row is the lowest of its folded sessions' and its own (nested: of its subtree).
   const under = nested ? new Map(nest(drawn, upOf).children) : undefined
@@ -344,7 +345,9 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   const session = (r: SessionRow, isOwn = false) => boardSession(r, shown, listed, isOwn, folded.get(r.sessionId), rows.filter(o => o !== r && !foldedIds.has(o.sessionId)), nested ? { plain: true as const } : {})
   // A subtree is on the idle line only when every session in it, at any depth, is idle over a day: one that is not (working, or in trouble) keeps its row.
   const activeBelow = (r: SessionRow): boolean => (under?.get(r.sessionId) ?? []).some(c => !isLongIdle(c) || activeBelow(c))
-  const idle = (r: SessionRow) => isLongIdle(r) && !(nested && activeBelow(r))
+  // The tree_root is never on the idle line: it is the board's own row.
+  const idleRow = (r: SessionRow) => isLongIdle(r) && r.sessionId !== root?.sessionId
+  const idle = (r: SessionRow) => idleRow(r) && !(nested && activeBelow(r))
   let sessions: BoardSession[]
   let longIdle: HomeBoard['longIdle'] = []
   if (nested) {
@@ -361,13 +364,12 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   } else {
     const own = drawn.filter(r => r.sessionId === first)
     const rest = drawn.filter(r => r.sessionId !== first).sort(byWant)
-    sessions = [...own.map(r => session(r, true)), ...rest.filter(r => !isLongIdle(r)).map(r => session(r))]
-    if (has('idle')) longIdle = rest.filter(isLongIdle).map(r => ({ name: r.name, url: r.url }))
+    sessions = [...own.map(r => session(r, true)), ...rest.filter(r => !idleRow(r)).map(r => session(r))]
+    if (has('idle')) longIdle = rest.filter(idleRow).map(r => ({ name: r.name, url: r.url }))
   }
   // Every session is a row, rolled into one, on the idle line, outside the tree_root (counted), or counted here.
-  // A session can be in both sets (outside the tree_root, and folded into its parent that is outside it too): it is away once.
-  const away = new Set([...gone, ...foldedIds])
-  const undrawn = rows.length - away.size - rowCount(sessions) - longIdle.length
+  // The two sets are disjoint: only rows that stay on the board are folded.
+  const undrawn = rows.length - gone.size - foldedIds.size - rowCount(sessions) - longIdle.length
   return {
     title: opts.title ?? 'Active Sessions',
     scoped: !!opts.scope,

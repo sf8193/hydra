@@ -283,7 +283,7 @@ export function slackHomeBlocks(board: HomeBoard): HomeTabBlock[] {
       on_you: () => board.onYou ? [{ type: 'section', text: { type: 'mrkdwn', text: onYouText(board.onYou) } }, { type: 'divider' }] : [],
       on_me: () => heldBlocks('🤖', 'on me', board.onMe),
       on_others: () => heldBlocks('🤼', 'on others', board.onOthers),
-      tree: () => [...heading(roots, folded), ...(count === 0 && !board.troubleOnly ? [{ type: 'section' as const, text: { type: 'mrkdwn' as const, text: '_No sessions running._' } }] : sessionBlocks(roots, folded, board.more, left, collapsed)), ...outside],
+      tree: () => [...heading(roots, folded), ...(count === 0 && !board.troubleOnly ? [{ type: 'section' as const, text: { type: 'mrkdwn' as const, text: board.outside ? '_Nothing in this tree is running._' : '_No sessions running._' } }] : sessionBlocks(roots, folded, board.more, left, collapsed)), ...outside],
       idle: () => idle,
       recent: () => withRecent ? recent : [],
     }

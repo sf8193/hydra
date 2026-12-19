@@ -171,7 +171,7 @@ function groupsOf(board: HomeBoard): { groups: Group[]; footer: string } {
   // The heading is left out when there is nothing under it; once drawn, discordHomePages counts the rows that fit under it. Where the layout has no tree, the sessions are only those in trouble.
   const heading = board.sessions.length || board.more ? (board.troubleOnly ? '⚠ In trouble' : board.title).slice(0, EMBED_LIMITS.title) : ''
   const outside = board.outside ? [`_+${board.outside.count} more outside ${esc(board.outside.root)}_`] : []
-  const sessions: Group = { title: heading, rows: board.troubleOnly ? board.sessions.map(rowText) : count ? [...board.sessions.map(rowText), ...outside] : ['_No sessions running._'], sessions: true }
+  const sessions: Group = { title: heading, rows: board.troubleOnly ? board.sessions.map(rowText) : count ? [...board.sessions.map(rowText), ...outside] : [board.outside ? '_Nothing in this tree is running._' : '_No sessions running._', ...outside], sessions: true }
   const of: Record<string, () => Group[]> = {
     on_you: () => [onYouGroup(board.onYou)],
     on_me: () => [heldGroup('🤖', 'on me', board.onMe)],
