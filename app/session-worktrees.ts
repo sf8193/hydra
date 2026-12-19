@@ -67,7 +67,7 @@ export function worktreeSuccession(wt: SessionWorktree, self: SessionInfo): { ke
 
 /** Why a folder must stay for the live sessions working in it ("<names> is working in it"), or null when none is. A spawn asks this before it clears a worktree left at its name (a spawn is on `local` until sessions start on other machines). */
 export function keptFor(path: string): string | null {
-  const users = sessionsUsing('local', path, undefined, { liveOnly: true })
+  const users = sessionsUsing(hosts.localName, path, undefined, { liveOnly: true })
   return users.length ? workingIn(users) : null
 }
 

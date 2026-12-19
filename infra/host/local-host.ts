@@ -60,10 +60,10 @@ export class LocalHost {
 
   /**
    * Answers a question about a worktree on this disk (the kinds and their answers: WorktreeOp, WorktreeAnswer). Git failures come back
-   * as the answer each kind defines; a throw is a bug and is not wrapped. A reattach takes the manager's per-repo lock, as before.
+   * as the answer each kind defines; a throw is a bug and is not wrapped.
    */
   async worktree<O extends WorktreeOp>(op: O): Promise<WorktreeAnswer[O['kind']]> {
-    return answerWorktree(op) as Promise<WorktreeAnswer[O['kind']]>
+    return (worktreeAnswers[op.kind] as unknown as (o: O) => Promise<WorktreeAnswer[O['kind']]>)(op)
   }
 
   /** A pane's text as tmux prints it (callers trim); `lines` unset or 0 is the visible screen. Rejects when tmux fails or does not answer in time. */
@@ -99,23 +99,22 @@ export class LocalHost {
   }
 }
 
-async function answerWorktree(op: WorktreeOp): Promise<WorktreeAnswer[WorktreeOp['kind']]> {
-  switch (op.kind) {
-    case 'reattach': return reattachWorktree(op.repo, op.path, op.branch)
-    case 'adopt': return linkedWorktreeAt(op.path)
-    case 'unpushed': return checkUnpushedCommits(op.repo, op.branch)
-    case 'audit': {
-      let cwds: Promise<string[] | undefined> | undefined
-      const cwdsOnce = () => cwds ??= processCwds()
-      const reasons: (string | null)[] = []
-      for (const item of op.items) {
-        reasons.push(item.kind === 'own'
-          ? item.keptBy ?? await workAtRisk(item.repo, item.path, item.branch)
-          : await adoptedKeepReason(item.worktree, item.usedBy, undefined, cwdsOnce))
-      }
-      return reasons
+/** One answer per kind, each typed to its `WorktreeAnswer`: a handler returning the wrong kind's answer does not compile. */
+const worktreeAnswers: { [K in WorktreeOp['kind']]: (op: Extract<WorktreeOp, { kind: K }>) => Promise<WorktreeAnswer[K]> } = {
+  reattach: op => reattachWorktree(op.repo, op.path, op.branch),
+  adopt: op => linkedWorktreeAt(op.path),
+  unpushed: op => checkUnpushedCommits(op.repo, op.branch),
+  audit: async op => {
+    let cwds: Promise<string[] | undefined> | undefined
+    const cwdsOnce = () => cwds ??= processCwds()
+    const reasons: (string | null)[] = []
+    for (const item of op.items) {
+      reasons.push(item.kind === 'own'
+        ? item.keptBy ?? await workAtRisk(item.repo, item.path, item.branch)
+        : await adoptedKeepReason(item.worktree, item.usedBy, undefined, cwdsOnce))
     }
-  }
+    return reasons
+  },
 }
 
 async function perform(pane: string, action: Exclude<InteractAction, { kind: 'interrupt' }>): Promise<void> {

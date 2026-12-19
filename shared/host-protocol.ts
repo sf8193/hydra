@@ -55,7 +55,7 @@ export type AuditItem =
 /**
  * A question about a git worktree on the host's disk. One kind per question; `WorktreeAnswer` types each answer.
  * `reattach`: put a pruned folder back on its existing branch. `adopt`: what git says the folder is. `unpushed`: commits on the
- * branch no remote has; a separate kind (the design folded it into `audit`) because boot recovery asks it alone, for one branch.
+ * branch no remote has; its own kind because boot recovery asks it alone, for one branch.
  * `audit`: why each item would be kept at kill, or null; the host reads its process list once for the whole call.
  */
 export type WorktreeOp =

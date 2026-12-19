@@ -109,7 +109,6 @@ export const RULES: Rule[] = [
     pattern: /\b(?:reattachWorktree|linkedWorktreeAt|checkUnpushedCommits|adoptedKeepReason|processCwds)\b/g,
     // A worktree is asked about with hosts.of(...).worktree({ kind }), so a host other than this one answers from its own disk.
     // createWorktree, destroyWorktree, removeAdoptedWorktree, cleanScratchWorktrees and workAtRisk stay in the create/destroy paths.
-    skipLine: l => /^import\b/.test(l),
     allowed: ['infra/worktree-manager.ts', 'infra/host/local-host.ts'],
     tests: false, ts: true,
     why: 'ask a worktree question through hosts.of(...).worktree(), not the manager function',
