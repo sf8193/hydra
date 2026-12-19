@@ -24,7 +24,8 @@ import { endedSessions, endedWithinDays } from '../sessions/ended-sessions.js'
 import { formatContextPercent, type DeliveryResult } from '../engines/engine-adapter.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import { dispatchAdvance, finishPrivateProtocolChildLaunch, isProtocolParticipant, markPrivateProtocolChildLaunching, protocolChildRequiresPrivate, protocolSpawnRequiresPrivate, registerProtocolChild, registerProtocolChildResult } from '../sessions/protocol-registry.js'
-import { watchPr, unwatchPr, reportGithubPost, listWatches, getWatchesBySession, formatWatchEntry, fetchPrTitle, parsePrUrl } from '../connectors/github/pr-watch.js'
+import { watchPr, unwatchPr, reportGithubPost, listWatches, getWatchesBySession, formatWatchEntry, fetchPrTitle } from '../connectors/github/pr-watch.js'
+import { parsePrUrl } from '../shared/pr-url.js'
 import { resolvePrUrl } from '../connectors/github/detect-pr.js'
 import { adoptWorktree } from './session-worktrees.js'
 import { fileArgTools } from '../engines/write-confinement.js'
@@ -677,8 +678,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
       case 'watch_pr': {
         const sessionId = callerSessionId ?? 'main'
         const info = registry.get(sessionId)
-        // A caller with no record (main) is asked on this machine; step 8 needs the record.
-        const found = await resolvePrUrl(call.args.pr_url, info?.sessionMetadata?.cwd, info ? hosts.of(info) : hosts.local)
+        const found = await resolvePrUrl(call.args.pr_url, info)
         if (!found.ok) throw new Error(found.reason)
         const prUrl = found.url
         const threadId = call.args.chat_id ?? info?.threadId ?? ''

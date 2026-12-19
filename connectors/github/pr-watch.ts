@@ -309,8 +309,6 @@ function loadPersisted(): void {
 // Parse PR URL → owner/repo/number
 // ---------------------------------------------------------------------------
 
-export { parsePrUrl }
-
 export async function fetchPrTitle(url: string): Promise<string | null> {
   const parsed = parsePrUrl(url)
   if (!parsed) return null

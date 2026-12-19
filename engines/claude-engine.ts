@@ -291,7 +291,7 @@ export class ClaudeEngine implements EngineAdapter {
   async askFork(plan: ForkPlan, cwd: string, question: string, timeoutMs: number, model?: string): Promise<string> {
     // Narrows the shared ForkPlan type: Claude's recoveryPlan only yields a fork that has the id.
     if (!plan.claudeSessionId) throw new Error(`ask_predecessor: ${plan.parentName} has no Claude session id to fork`)
-    // The adapter interface carries no session record, so the fork runs on this machine; step 8 passes the asking session's host in.
+    // the predecessor's host (Predecessor records none yet)
     const answer = await hosts.local.runTask({ kind: 'ask_fork', claudeSessionId: plan.claudeSessionId, cwd, question, model, timeoutMs })
     if (!answer.ok) throw new Error(answer.reason)
     return answer.text

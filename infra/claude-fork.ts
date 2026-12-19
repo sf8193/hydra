@@ -4,7 +4,7 @@ import { SESSION_IDENTITY_VARS, scrubbedSpawnEnv } from '../shared/spawn-env.js'
 import { CLAUDE_CONFIG } from './config.js'
 import { claudeSignIn, signInEnv } from './claude-signin.js'
 
-// The one-shot read-only fork behind ask_predecessor. Only the host runs it (check-owners: host tasks); engines/claude-engine.ts re-exports what its specs read.
+// The one-shot read-only fork behind ask_predecessor. Only the host runs it (check-owners: host tasks).
 
 // Read-only by construction, not by instruction: only the read tools exist, in plan mode.
 // No MCP servers (plugins' included), so the fork can't register with Hydra; no session
