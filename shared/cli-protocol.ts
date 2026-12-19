@@ -37,7 +37,7 @@ export type CLIStatusParams = {
 export type CLIKillParams = {
   name?: string
   destroy?: boolean
-  /** Kill even while the thread has decisions waiting on the operator: each is withdrawn and named. */
+  /** Destroy even while the thread has decisions waiting on the operator: each is withdrawn and named. */
   dropDecisions?: boolean
   /** Legacy self-reported caller id from older CLIs; preserved so cliCaller fails closed as unverified. */
   callerSessionId?: unknown

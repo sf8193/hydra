@@ -523,6 +523,10 @@
       "shared_constants"
     ],
     [
+      "sessions_tool-surface",
+      "shared_tool-definitions"
+    ],
+    [
       "app_bridge-dispatch",
       "infra_config"
     ],

@@ -256,7 +256,7 @@ async function handleKill(req: CLIRequestFor<'kill'>): Promise<CLIResponse> {
     const refusal = callerRefusal(registry.get(callerSessionId), info, 'destroy')
     if (refusal) return respond(req, false, refusal)
   }
-  // A session's destroy then waits on the thread's open decisions, unless it drops them; its plain kill withdraws them, and the operator's shell never waits.
+  // A session's destroy then waits on the thread's open decisions, unless it drops them; its plain kill leaves them open, and the operator's shell never waits.
   const kill = await killWithDecisions(info, destroy === true && caller.kind !== 'operator', dropDecisions === true, () => destroy === true ? killThenDestroy(info, 'killed via CLI', 'CLI') : killSession(info, 'killed via CLI', { ended: 'killed' }).then(() => undefined))
   if ('refusal' in kill) return respond(req, false, kill.refusal)
   const res = kill.result
