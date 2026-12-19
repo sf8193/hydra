@@ -71,7 +71,7 @@ flowchart TD
 
 **Shows as.** *Schema:* `holder`, `next`, `needs_you`, `overview.items`. *Code:* one definition per word, imported. *Drawn:* 🫵 On you · `🤖 On me (<agent name>)` · 🤼 On others (the operator's own words, with the agent's name in the second). *Toml:* `[home.<surface>]`, `home_layout`. *Glossary:* Progress, Item, Holder, Turn, Need, Layout, Home board.
 
-**Built.** Partly built. The item, holder, layout and board words are one word in every register (`shared/home-board.ts:356`, `shared/home-layout.ts:14`, the glossary rows). The status words are not: `HOME_STATUSES` (`shared/home-board.ts:13`), the live state in `engines/claude-status.ts:17`, the button table `BUTTONS` (`infra/home-status.ts`), the list serializers (`app/bridge-dispatch.ts:584`, `app/cli-handler.ts:166`) and the classic Slack tab (the older Home tab, drawn until `[home.slack]` is set, which does not use the language) each spell them their own way. See 10.
+**Built.** Partly built. The item, holder, layout and board words are one word in every register (`shared/home-board.ts:358`, `shared/home-layout.ts:14`, the glossary rows). The status words are not: `HOME_STATUSES` (`shared/home-board.ts:13`), the live state in `engines/claude-status.ts:17`, the button table `BUTTONS` (`infra/home-status.ts`), the list serializers (`app/bridge-dispatch.ts:584`, `app/cli-handler.ts:166`) and the classic Slack tab (the older Home tab, drawn until `[home.slack]` is set, which does not use the language) each spell them their own way. See 10.
 
 ### 2. Facts over claims
 
@@ -99,7 +99,7 @@ flowchart TD
 
 **Shows as.** *Schema:* a field is written by one party. *Code:* `homeStatus`, `effectiveTurn`, `inTrouble`, `ciMark` each have one home. *Drawn:* the same fact reads the same on every surface. *Toml:* a key is read in one loader (`config/load-home.ts`). *Glossary:* one row per word.
 
-**Built.** Partly built. Status, turn and trouble each have one decider (`infra/home-status.ts:171`, `:128`; `shared/home-board.ts:21`). `ciMark` has two copies (`shared/home-board.ts:632`, `shared/home-board-classic.ts:62`), and the list of sessions is serialized twice (`app/bridge-dispatch.ts:584-607`, `app/cli-handler.ts:166-192`).
+**Built.** Partly built. Status, turn and trouble each have one decider (`infra/home-status.ts:171`, `:128`; `shared/home-board.ts:21`). `ciMark` has two copies (`shared/home-board.ts:635`, `shared/home-board-classic.ts:62`), and the list of sessions is serialized twice (`app/bridge-dispatch.ts:584-607`, `app/cli-handler.ts:166-192`).
 
 ---
 
@@ -115,9 +115,13 @@ flowchart TD
 
 **Links.** ↓ 6. ↑ 9, 14.
 
-**Shows as.** *Schema:* `progress.holder`, `progress.next`, `progress.next_url`. *Code:* `OverviewHolder` (`shared/home-board.ts:350`) and `parseProgress` (`app/progress.ts:96`). *Drawn:* 🫵 / 🤖 / 🤼 and the move after the name. *Toml:* none; a session cannot group by anything else. *Glossary:* Holder, Turn.
+**Shows as.** *Schema:* `progress.holder`, `progress.next`, `progress.next_url`. *Code:* `OverviewHolder` (`shared/home-board.ts:352`) and `parseProgress` (`app/progress.ts:96`). *Drawn:* 🫵 / 🤖 / 🤼 and the move after the name. *Toml:* none; a session cannot group by anything else. *Glossary:* Holder, Turn.
 
-**Built.** Built today: the turn (`app/progress.ts:96-110`, `shared/home-board.ts:385`). To build: the title `🤖 On me (<agent name>)` with the bot's name on Discord (change one of the build order below, open as a pull request), a specialist with its own app showing that app's name, and the Slack gateway naming its bot. The operator's word: on a board of every session 🤖 is each session's own move, which the operator reads as "on hydra", so the group names the agent and "me" is never read as the operator. Decided.
+**Built.** Built today: the turn (`app/progress.ts:96-110`, `shared/home-board.ts:395`), and on Discord the title `🤖 On me (<agent name>)` (`holderTitle`). The operator's word: on a board of every session 🤖 is each session's own move, which the operator reads as "on hydra", so the group names the agent and "me" is never read as the operator. Decided.
+
+**Not yet true.** An `external` holder that names the operator (`you`, `operator`, their name) is accepted (`holderOf`, `app/progress.ts:38`): it draws under On others, or as On you on a row.
+
+**To build.** Refuse that holder at parse; a specialist with its own app shows that app's name; the Slack gateway names its bot.
 
 ### 5. A need is a question to you
 
@@ -145,7 +149,7 @@ flowchart TD
 
 **Shows as.** *Schema:* `progress.overview.items[]`. *Code:* `OverviewItem`, `itemsOf` (`shared/home-board.ts`). *Drawn:* `name · label · move` with the holder's emoji. *Toml:* none. *Glossary:* Item.
 
-**Built.** Built today for the Home board (`shared/home-board.ts:356`; the contract in [home-board-language.md](home-board-language.md#the-item)). The Slack classic tab does not use items (`app/home-classic.ts:135`).
+**Built.** Built today for the Home board (`shared/home-board.ts:358`; the contract in [home-board-language.md](home-board-language.md#the-item)). The Slack classic tab does not use items (`app/home-classic.ts:135`).
 
 ### 7. A claim expires
 
@@ -159,7 +163,7 @@ flowchart TD
 
 **Shows as.** *Schema:* `holder`, `next`, `needs_you` replace; `overview.items` merge by `key`, with a way to remove one; an optional quiet time, shorter than hydra's default. *Code:* `parseProgress` (`app/progress.ts:96`) decides each, and one reader treats a lapsed claim as absent. *Drawn:* the age of the last word. *Toml:* none. *Glossary:* Progress, Item.
 
-**Built.** Partly built. Already built: the turn is replaced on each report, an overview left out keeps the last one, and a need ends when the operator writes to the session at all, as in 5 (`app/progress.ts:96-110`, `infra/home-status.ts:81`). To build, as change four of the build order below: merging items by `key` and removing one item (today an `overview` object replaces every item), the quiet time, a lapsed claim leaving the live parts, and drawing a claim's age (`overview.at` is not drawn). The operator approved the rule ("as long as the system is crystal clear and ergonomic and inclines correct usage"): the reply tool's schema text says the two verbs, as part of that change.
+**Built.** Partly built. Already built: the turn is replaced on each report, an overview left out keeps the last one, and a need ends when the operator writes to the session at all, as in 5 (`app/progress.ts:96-110`, `infra/home-status.ts:81`). To build, as step 3 of the build order below: merging items by `key` and removing one item (today an `overview` object replaces every item), the quiet time, a lapsed claim leaving the live parts, and drawing a claim's age (`overview.at` is not drawn). The operator approved the rule ("as long as the system is crystal clear and ergonomic and inclines correct usage"): the reply tool's schema text says the two verbs, as part of that change.
 
 ### 8. Children report by turn
 
@@ -171,9 +175,9 @@ flowchart TD
 
 **Links.** ↓ 9. ↑ 18.
 
-**Shows as.** *Schema:* `item.builder`. *Code:* `itemsOf` takes the builder's `BuilderTurn` (`shared/home-board.ts:110`). *Drawn:* the builder's emoji and name on its item; `+2 other builders` for the rest. *Toml:* none. *Glossary:* Item.
+**Shows as.** *Schema:* `item.builder`. *Code:* `itemsOf` takes the builder's `BuilderTurn` (`shared/home-board.ts:112`). *Drawn:* the builder's emoji and name on its item; `+2 other builders` for the rest. *Toml:* none. *Glossary:* Item.
 
-**Built.** Built today (`shared/home-board.ts:110,133`; [roll-up](home-board-language.md#roll-up)).
+**Built.** Built today (`shared/home-board.ts:112,135`; [roll-up](home-board-language.md#roll-up)).
 
 ---
 
@@ -191,7 +195,7 @@ flowchart TD
 
 **Shows as.** *Schema:* read-only; a session never sends it. *Code:* `effectiveTurn` and `TurnFacts` (`infra/home-status.ts:128`). *Drawn:* the holder emoji and the move. *Toml:* none. *Glossary:* Turn.
 
-**Built.** Partly built. The function exists and orders its facts as above (`infra/home-status.ts:128-139`). A session that waits on a permission prompt is read as *blocked*, which is not an operator status (`infra/home-status.ts:98`, `:175`; `engines/claude-status.ts:17`), so its turn stays the session's and not the operator's.
+**Built.** Partly built. The function exists and orders its facts as above (`infra/home-status.ts:128-139`). A session that waits on a permission prompt is read as *blocked*, which is not an operator status (`infra/home-status.ts:98`, `:175`; `engines/claude-status.ts:17`), so its turn stays the session's and not the operator's. Every Claude `waiting` is read this way, and `waitingFor` is free text (`engines/claude-status.ts:25-27`), so hydra cannot tell a wait on the operator from any other.
 
 ### 10. One status vocabulary
 
@@ -199,13 +203,13 @@ flowchart TD
 
 **Forces.** A status is a fact hydra can see about the screen (running, idle, ended, a login, a limit, a plan, a dialog); a turn is whose move it is. The two are different questions that one word was made to answer.
 
-**Therefore.** A small closed set of statuses, the same words everywhere. A status says only what hydra observes about the session. **Waiting on you is a turn (9), not a status**: a session paused for the operator is *on you*. The operator statuses (`OPERATOR_STATUSES`, `infra/home-status.ts:98`: `login_required`, `usage_limit`, `plan_mode`, `resume_prompt`, `unknown_dialog`) stay statuses: each is a fact about the screen, and 9 derives the turn from it (the turn is `you`, the fix its move). A status word is drawn only when the session is in trouble (11).
+**Therefore.** A small closed set of statuses, the same words everywhere. A status says only what hydra observes about the session. A status, a turn and trouble are three questions about one screen, each answered once. **Waiting on you is a turn (9), not a status**: a session paused for the operator is *on you*. The operator statuses (`OPERATOR_STATUSES`, `infra/home-status.ts:98`: `login_required`, `usage_limit`, `plan_mode`, `resume_prompt`, `unknown_dialog`) stay statuses: each is a fact about the screen, and 9 derives the turn from it (the turn is `you`, the fix its move). A status word is drawn only when the session is in trouble (11).
 
 **Links.** ↓ 3, 11. ↑ 9, 15.
 
 **Shows as.** *Schema:* `HOME_STATUSES` (`shared/home-board.ts:13`). *Code:* `homeStatus` (`infra/home-status.ts:171`). *Drawn:* a word beside the name only for trouble. *Toml:* none. *Glossary:* Status.
 
-**Built.** To build, in two changes. One list exists (`shared/home-board.ts:13-18`) and `homeStatus` decides from it, but the list still holds `needs_you` and `blocked`, and `homeStatus` returns *Blocked* before *Needs you* (`infra/home-status.ts:175-176`). A session paused on a permission or waiting prompt is therefore drawn *Blocked*, with its turn the session's; that, and *Blocked* leaving the list, is change two of the build order below. Change six is the rest: the live state (`engines/claude-status.ts:17`), the button table (`infra/home-status.ts:18`), the two list serializers (`app/bridge-dispatch.ts:584`, `app/cli-handler.ts:166`) and the classic Slack tab each carry their own spelling, and a thread's title never carries a status.
+**Built.** To build, in steps 2 and 5 of the build order. One list exists (`shared/home-board.ts:13-18`) and `homeStatus` decides from it, but the list still holds `needs_you` and `blocked`, and `homeStatus` returns *Blocked* before *Needs you* (`infra/home-status.ts:175-176`). A session paused on a permission or waiting prompt is therefore drawn *Blocked*, with its turn the session's; that, and *Blocked* leaving the list, is step 2 of the build order. Step 5 is the rest: the live state (`engines/claude-status.ts:17`), the button table (`infra/home-status.ts:18`), the two list serializers (`app/bridge-dispatch.ts:584`, `app/cli-handler.ts:166`) and the classic Slack tab each carry their own spelling, and a thread's title never carries a status.
 
 ### 11. Trouble is a fact
 
@@ -213,13 +217,17 @@ flowchart TD
 
 **Forces.** Not every state is worth a word. Showing every status buries the one that matters.
 
-**Therefore.** Only something hydra holds is trouble: the session has ended or disconnected, or its status is one of the operator statuses (`OPERATOR_STATUSES`: `login_required`, `usage_limit`, `plan_mode`, `resume_prompt`, `unknown_dialog`). Trouble is always shown, never cut by a limit or a layout, and is counted on its own.
+**Therefore.** Only something hydra holds is trouble: the session has ended or disconnected, or its status is one of the operator statuses (`OPERATOR_STATUSES`: `login_required`, `usage_limit`, `plan_mode`, `resume_prompt`, `unknown_dialog`). Trouble is always shown and never cut by a limit or a layout, and it is counted once: in the group of whoever holds it (On you for every operator status), else on its row.
 
 **Links.** ↓ 3. ↑ 10, 20, 24.
 
 **Shows as.** *Schema:* none; derived. *Code:* `inTrouble` (`shared/home-board.ts:21`). *Drawn:* the status word beside the name, only here. *Toml:* a layout that would hide it is refused (20). *Glossary:* Status.
 
-**Built.** Partly built. Trouble is always shown and a layout that would hide it is refused (`shared/home-board.ts:21,305`; `shared/home-layout.ts:47`). What is left: `inTrouble` is every status but Working and Idle, so it counts *Needs you* and *Blocked*, which under 10 are turns and not trouble. It narrows to what hydra holds (ended or disconnected, a login, a limit, a plan, a dialog) when change two of the build order below lands. The classic Slack tab draws every status unfiltered (`app/home-classic.ts:135`).
+**Built.** Partly built. Trouble is always shown and a layout that would hide it is refused (`shared/home-board.ts:21,305`; `shared/home-layout.ts:47`). What is left: `inTrouble` is every status but Working and Idle, so it counts *Needs you* and *Blocked*, which under 10 are turns and not trouble. It narrows to what hydra holds (ended or disconnected, a login, a limit, a plan, a dialog) at step 2 of the build order. The classic Slack tab draws every status unfiltered (`app/home-classic.ts:135`).
+
+**Not yet true.** The row cap reads statuses only for the first 40 rows on Discord and 60 on the Slack tab (`discord-home.ts:43`, `app/dashboard.ts:436`), so trouble past it is only counted.
+
+**To build.** Sort on the cheap facts (disconnected, a confirmed stuck dialog) before the cap (step 1).
 
 ### 12. Durable facts
 
@@ -259,13 +267,17 @@ flowchart TD
 
 **Forces.** The operator opens the board to answer, and a phone shows only the top. Every other group is context.
 
-**Therefore.** What waits on you comes first and alone, ahead of every other group, ordered oldest first. It carries each need's age past a day. It is the first module of every default layout.
+**Therefore.** What waits on you comes first and alone, ahead of every other group, ordered oldest first. It carries each need's age past a day. It is the first module of every layout, a specialist's `home_layout` included.
 
 **Links.** ↓ 2, 4, 5, 9. ↑ 15, 20, 24.
 
-**Shows as.** *Schema:* holder `you`. *Code:* `overviewGroups` (`shared/home-board.ts:391`). *Drawn:* **🫵 On you**. *Toml:* a layout that drops `on_you` is refused. *Glossary:* Holder.
+**Shows as.** *Schema:* holder `you`. *Code:* `overviewGroups` (`shared/home-board.ts:395`). *Drawn:* **🫵 On you**. *Toml:* a layout that drops `on_you` or puts it later is refused. *Glossary:* Holder.
 
-**Built.** Built today (`shared/home-board.ts:385-400`, `shared/home-layout.ts:21`).
+**Built.** Built for the default layout only (`shared/home-board.ts:389-403`, `shared/home-layout.ts:21`).
+
+**Not yet true.** `layoutProblem` requires all three groups but not their order, so `on_you` last is valid and a page cut takes it first; a specialist's `home_layout` order is not checked either. A status need's age under-reports after a restart (`heldSince`, see 12).
+
+**To build.** `layoutProblem` refuses `on_you` anywhere but first, for a specialist's `home_layout` too (step 1). Two sessions with the same key are two items in On you, keyed by session plus key as `heldOf` does (step 1).
 
 ### 15. One glance
 
@@ -277,9 +289,9 @@ flowchart TD
 
 **Links.** ↓ 10, 14, 16. ↑ none.
 
-**Shows as.** *Schema:* none. *Code:* the surface's fit (`HomeDrawing.fits`, `gateways/discord-home.ts:153`). *Drawn:* one card, `## ` headings per module. *Toml:* `[home.<surface>] layout`. *Glossary:* Layout, Home board.
+**Shows as.** *Schema:* none. *Code:* the surface's fit (`HomeDrawing.fits`, `onYouFits` (`gateways/discord-home.ts:165`)). *Drawn:* one card, `## ` headings per module. *Toml:* `[home.<surface>] layout`. *Glossary:* Layout, Home board.
 
-**Built.** To build. The Discord board splits into several embeds and writes a headline count over the groups (`shared/home-board.ts:391`); one card with no repeated count is the first build. `/sessions` is a plain list today; as a layout of the modules it is its own change after that.
+**Built.** Built on Discord: one card, packed at module boundaries (`gateways/discord-home.ts`), with no headline count. Not built on the Slack Home tab, which keeps its headline. `/sessions` is a plain list today; as a layout of the modules it is its own change (#1239). The Slack Home tab's headline is `🫵 N on you`; every surface says `🫵 On you · N`, so Slack follows at step 4.
 
 ### 16. Derived once, drawn once
 
@@ -293,7 +305,7 @@ flowchart TD
 
 **Shows as.** *Schema:* `links` on the item. *Code:* `ciMark` once. *Drawn:* `PRs:` only for the PRs no item holds. *Toml:* none. *Glossary:* Item.
 
-**Built.** Partly built. The item carries its links and their marks; the headline restates counts and `ciMark` has two copies (3).
+**Built.** Partly built. The item carries its links and their marks; the Discord headline no longer restates counts (the Slack tab's still does), and `ciMark` has two copies (3).
 
 ### 17. Every mark explains itself
 
@@ -305,9 +317,9 @@ flowchart TD
 
 **Links.** ↓ 6. ↑ none.
 
-**Shows as.** *Schema:* `url`, `move_url`, `next_url`. *Code:* `ciMark`, `waitMark` (`shared/home-board.ts:83`). *Drawn:* `✓ checks passed · ✗ checks failed · ⏳ checks running`. *Toml:* none. *Glossary:* Item.
+**Shows as.** *Schema:* `url`, `move_url`, `next_url`. *Code:* `ciMark`, `waitMark` (`shared/home-board.ts:85`). *Drawn:* `✓ checks passed · ✗ checks failed · ⏳ checks running`. *Toml:* none. *Glossary:* Item.
 
-**Built.** Partly built. Names and moves link (`shared/home-board.ts:356`); the check marks and the PR strip carry no label.
+**Built.** Partly built. Names and moves link (`shared/home-board.ts:358`); on Discord the check marks carry a legend of the marks drawn (`discord-home.ts:229`); the Slack tab has none.
 
 ### 18. The tree is authority
 
@@ -321,7 +333,7 @@ flowchart TD
 
 **Shows as.** *Schema:* the record's `parentId`. *Code:* the nesting of the board (`shared/home-board.ts:52`). *Drawn:* the tree module, nested where the surface nests. *Toml:* `[home.<surface>] tree_root`. *Glossary:* Disown.
 
-**Built.** Built today (`shared/home-board.ts:52,120`; [edge cases](home-board-language.md#edge-cases-decided)).
+**Built.** Built today (`shared/home-tree.ts`; [edge cases](home-board-language.md#edge-cases-decided)).
 
 ### 19. Live, or stamped
 
@@ -335,7 +347,7 @@ flowchart TD
 
 **Shows as.** *Schema:* `HomeBoard.at`. *Code:* `boardKey` (`app/dashboard.ts:440`). *Drawn:* a stamp line on a reply; none on a live tab. *Toml:* none. *Glossary:* Home board.
 
-**Built.** Partly built. The key excludes time (`app/dashboard.ts:440`); nothing draws the board's own `at`.
+**Built.** Partly built. The key excludes time (`app/dashboard.ts:440`); both surfaces stamp: Discord draws `Updated <t:…>` (`discord-home.ts:198`), the Slack Home tab `Updated {time}` (`slack-home.ts:219`).
 
 ---
 
@@ -347,13 +359,17 @@ flowchart TD
 
 **Forces.** Operators differ in what they want on a small screen; some want the tree, some do not.
 
-**Therefore.** A layout chooses and orders modules from a closed list (the three holder groups, the tree, idle, recent). It may drop `tree`, `idle` and `recent`, each counted in one line, and root the tree at one session. It can never hide a need, a session in trouble, a wait past a day, or the count of what was cut; each is a load error.
+**Therefore.** A layout chooses and orders modules from a closed list (the three holder groups, the tree, idle, recent), with `on_you` first. It may drop `tree`, `idle` and `recent`, each counted in one line, and root the tree at one session. It can never hide a need, a session in trouble, a wait past a day, or the count of what was cut; each is a load error.
 
 **Links.** ↓ 11, 14, 24. ↑ none.
 
 **Shows as.** *Schema:* none. *Code:* `HomeLayout`, `layoutProblem` (`shared/home-layout.ts:47`). *Drawn:* the modules in order. *Toml:* `[home.discord]`, `[home.slack]`, `layout`, `tree_root`, and a specialist's `home_layout`. *Glossary:* Layout.
 
-**Built.** Built today (`shared/home-layout.ts:14-53`, `config/load-home.ts:9-46`). Two frictions: `[home.slack]` is all or nothing, and the loader needs all three groups in `home_layout` (`config/load-home.ts:45-46`).
+**Built.** The layout checks (`shared/home-layout.ts:14-53`, `config/load-home.ts:9-46`). Two frictions: `[home.slack]` is all or nothing, and the loader needs all three groups in `home_layout` (`config/load-home.ts:45-46`).
+
+**Not yet true.** A cap still hides needs: On you lists 10 lines and each held group 5 (`ON_YOU_LINES`, `HELD_LINES`, `listOldest`), and the Slack Home's On you fits one section, so the rest is only counted. `fitOverview`'s last resort can return text over `fits` (`shared/home-board.ts:559-588`).
+
+**To build.** The Discord board never cuts On you (`uncut`, #1239). `fitOverview` cuts harder and counts the cut, never exceeding `fits` (step 1).
 
 ### 21. The key is the word
 
@@ -383,6 +399,8 @@ flowchart TD
 
 **Built.** Built today (`shared/tool-definitions.ts:31-41`, `app/progress.ts:106`).
 
+**Not yet true.** Two texts disagree with the parser: `needs_you` says only "Empty when you need nothing", and `holder` says "say it on every reply" while `parseProgress` accepts none (`app/progress.ts:104`).
+
 ### 23. A specialist can bring its own template
 
 **Problem.** A specialist whose work has its own kinds of item (an incident, a ticket with stages) has to squeeze them into one shape, and the operator reads them without the words that make them clear.
@@ -403,7 +421,15 @@ flowchart TD
 
 **Forces.** Expressive inside is useful. Fixed at the edges is what makes the board trustworthy.
 
-**Therefore.** Whatever a template says, these stay as the language says: the turn words, needs first, trouble shown, the age of an old wait, and the count of what was cut. A template also never renames a word of the language, never shows an expired claim (7) as live, and never sets a status hydra did not decide (10). A template that says otherwise does not load.
+**Therefore.** Whatever a template says, these stay as the language says: the turn words, needs first, trouble shown, the age of an old wait, and the count of what was cut. A template also:
+
+- never renames a word of the language;
+- never shows an expired claim (7) as live;
+- never sets a status hydra did not decide (10), and never names a stage or kind with a status or turn word;
+- never assigns a holder: it draws an item's, never decides it;
+- never draws outside `fits` and the surface's size budget.
+
+It is checked on every load, not once. A template that says otherwise does not load.
 
 **Links.** ↓ 11, 14. ↑ 20, 23.
 
@@ -438,10 +464,11 @@ flowchart TD
 
 Each is its own change, smallest first, citing its patterns. The numbers are the order.
 
-1. One card, no status word that says nothing, no repeated count, marks that say what they mean, On me naming the agent (15, 16, 17, 4).
-2. A permission or waiting prompt makes the turn the operator's, and "Blocked" leaves the statuses (9, 10, 11).
-3. A need closes on its answer, on both surfaces (5).
-4. A claim lapses; the items merge by key; the schema text teaches both (7, 13, 22).
-5. Turn facts survive a restart (12).
-6. One status vocabulary across surfaces (10).
-7. An optional specialist template (23, 24).
+Done on Discord: one card, a status word only in trouble, no repeated count, labelled marks, On me naming the agent (15, 16, 17, 4).
+
+1. No need hidden: On you never cut (#1239), `on_you` first in a layout, trouble sorted on cheap facts before the row cap, the same key from two sessions kept as two items, and `fitOverview` never over `fits` (14, 20, 11).
+2. "Needs you" only from the turn: hydra's own call for attention becomes a fact of the turn, `disconnected` gets a turn, an unread status is never "no need", and when `needs_you[]` and `holder` disagree one wins (the lines, as today); an `external` holder naming the operator is refused (9, 10, 11, 4).
+3. A need closes on its answer; a claim lapses; the items merge by key; the schema text teaches the three (5, 7, 13, 22).
+4. The Slack tab under the same rules, with the headline `🫵 On you · N`: its cap, its statuses and its need expiry, or retire the classic tab as the default (1, 11, 15, 19, 20).
+5. Turn facts survive a restart, `heldSince` included; one status vocabulary across surfaces (12, 10).
+6. An optional specialist template, with the guarantees of 24 (23, 24).
