@@ -171,8 +171,8 @@ describe('markDead', () => {
     try {
       const info = { sessionId, threadId, tmuxName: 'md', createdAt: 0, lastActive: 0, topic: 't', listening: false, messageCount: 3 } as SessionInfo
       threadRegistry.recordSpawn(threadId, { topic: 't', respawnCount: 0, sessionId, tmuxName: 'md', originType: 'spawn', engine: 'claude', label: undefined })
-      markDead(info, 1_000)
-      markDead(info, 2_000)
+      markDead(info, 'died from crash', 1_000)
+      markDead(info, 'died from crash', 2_000)
       expect(info.deadAt).toBe(1_000)
       const entry = threadRegistry.get(threadId)!.sessionHistory.find(h => h.sessionId === sessionId)!
       expect(entry.endedAt).toBeDefined()

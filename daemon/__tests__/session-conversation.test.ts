@@ -175,7 +175,7 @@ describe('whose it is, read from the record; the name only for a record from bef
     const offDead = on('session:marked-dead', e => { seen.push(e) }, 'test: capture')
     emitSessionDeath({ sessionId: 'sc-d', threadId: 't', tmuxName: 'review-w49', sessionType: 'thread_owner', conversation: CONV } as SessionInfo)
     const found = { sessionId: 'sc-md', threadId: 't', tmuxName: 'review-w49', sessionType: 'thread_owner', conversation: CONV, adapter: { stop: async () => ({}) } } as unknown as SessionInfo
-    markDead(found)   // found dead (a crash, an idle end the health poll sees)
+    markDead(found, 'died from crash')   // found dead (a crash, an idle end the health poll sees)
     off(); offDead()
     expect(seen).toEqual([expect.objectContaining({ tmuxName: 'review-w49', conversation: CONV }), expect.objectContaining({ sessionId: 'sc-md', conversation: CONV })])
   })

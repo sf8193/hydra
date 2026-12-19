@@ -302,7 +302,7 @@ async function resumeThread(msg: RecoveryAnchor, claudeSessionIdArg?: string): P
       // carries, so the cascade can reattach to its conversation.
       if (occ === 'orphaned') orphan = { info: liveInfo, reason: 'bridge was unreachable — reattaching to this conversation' }
       // Gone: mark it dead as the health poll would, so the poll doesn't announce a second death after this resume.
-      else if (markDead(liveInfo)) notifyParentOfEnd(liveInfo, 'died from crash', 'process exited before resume')
+      else if (markDead(liveInfo, 'died from crash')) notifyParentOfEnd(liveInfo, 'died from crash', 'process exited before resume')
     }
   }
 

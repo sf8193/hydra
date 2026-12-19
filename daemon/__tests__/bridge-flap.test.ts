@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { socketServer } from '../../app/bridge-server.js'
-import { registry } from '../../sessions/registry.js'
+import { registry, threadRegistry } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { engines } from '../../sessions/engine-instances.js'
 import type { SessionInfo } from '../../sessions/registry.js'
@@ -70,6 +70,17 @@ describe('bridge flap circuit breaker', () => {
       for (const s of sockets) s.destroy()
       registry.delete(id)
     }
+  })
+
+  test('a bridge that re-registers past the threshold with no rival ends its session as killed by hydra, the end it records', async () => {
+    const id = 'flap-kill-1'
+    const info = session(id)
+    threadRegistry.set(info.threadId, { threadId: info.threadId, topic: 't', respawnCount: 0, createdAt: 1, lastActive: 1, totalMessages: 0, sessionHistory: [{ sessionId: id, tmuxName: id, originType: 'spawn', engine: 'claude', startedAt: 1, messageCount: 0 }] } as never)
+    try {
+      for (let i = 0; i < 14 && !info.deadAt; i++) { (await bridge(id)).socket.destroy(); await sleep(40) }   // each leaves before the next: no rival, only the rate
+      expect(info.deadAt).toBeDefined()
+      expect(threadRegistry.get(info.threadId)!.sessionHistory[0]!.endedAs).toBe('killed by hydra')
+    } finally { threadRegistry.threads.delete(info.threadId); registry.delete(id) }
   })
 
   test('a refused newcomer that claims to be restricted does not narrow the live session it was refused for', async () => {

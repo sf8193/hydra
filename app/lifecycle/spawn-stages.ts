@@ -606,7 +606,7 @@ export async function verifyPolicyLaunch(params: {
         checkLabel: 'confinement check',
         verb: 'applied',
         killReason: 'stopped: it did not apply the write confinement its launch policy gives',
-        killOpts: { keepWatches: true },
+        killOpts: { keepWatches: true, ended: 'killed by hydra' as const },
         sessionAdj: 'unchecked',
         refusal: (why: string) => confinementRefusal(specialist, sessionName, why),
         successLine: `daemon: spawn ${tmuxName}: write confinement applied, from ${debugLogPath}\n`,

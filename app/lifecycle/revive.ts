@@ -124,7 +124,7 @@ export async function tryResume(dead: {
         if (!s || s.deadAt) return
         if (occupancy(s) === 'dead') {
           process.stderr.write(`daemon: resume recheck: ${s.tmuxName} died after orphan classification — marking dead\n`)
-          if (markDead(s)) notifyParentOfEnd(s, 'died from crash', 'died after orphan classification')
+          if (markDead(s, 'died from crash')) notifyParentOfEnd(s, 'died from crash', 'died after orphan classification')
           void safeSend(s.threadId, `💀 **${s.tmuxName}** died. Use \`resume\` to restore context or \`respawn\` for a fresh start.`)
           refreshSessionVisual(s.threadId, { state: 'crashed' })
         }

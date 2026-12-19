@@ -154,7 +154,7 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
   if (opts?.name && !opts.handedOffFrom) {
     for (const s of registry.values()) {
       if (s.tmuxName !== tmuxName || occupancy(s) !== 'dead') continue
-      if (markDead(s)) notifyParentOfEnd(s, 'died from crash', 'process exited')
+      if (markDead(s, 'died from crash')) notifyParentOfEnd(s, 'died from crash', 'process exited')
       clearIdleLimit(s.sessionId)
       clearPhaseBudget(s.sessionId)
     }

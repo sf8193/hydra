@@ -1,4 +1,5 @@
 import { markDead, registry, threadRegistry } from '../sessions/registry.js'
+import { killsInProgress } from './session-lifecycle.js'
 import { fallbackDescription, safeSend } from '../infra/util.js'
 import { formatContextPercent } from '../engines/engine-adapter.js'
 import { mainChannel, mainContext, mainTmux } from '../sessions/main.js'
@@ -30,9 +31,9 @@ export function pollSessionsOnce(now: number): void {
     const occ = info.sessionType === 'thread_guest' ? undefined : occupancy(info, now)
     // Bridge-only disconnects are handled by the bridge-server disconnect handler (3s delay + tmux check).
     // Codex owns its deaths: finaliseCodexDeath drops its queue. Claude and agy are judged by their tmux here.
-    if (occ === 'dead' && !info.deadAt && !engineProfile(info.engine).judgesOwnDeath && !crashAlerted.has(info.sessionId)) {
+    if (occ === 'dead' && !info.deadAt && !killsInProgress.has(info.sessionId) && !engineProfile(info.engine).judgesOwnDeath && !crashAlerted.has(info.sessionId)) {
       crashAlerted.add(info.sessionId)
-      markDead(info, now)
+      markDead(info, 'died from crash', now)
       process.stderr.write(`daemon: crash detected: ${info.tmuxName}\n`)
       void safeSend(info.threadId, `💀 **${info.tmuxName}** died. Use \`resume\` to restore context or \`respawn\` for a fresh start.`)
       refreshSessionVisual(info.threadId, { state: 'crashed' })

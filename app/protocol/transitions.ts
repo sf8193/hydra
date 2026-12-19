@@ -270,7 +270,7 @@ export async function resumeParticipant(run: ProtocolRun, role: string, deadSess
     return
   }
 
-  if (info) markDead(info)
+  if (info) markDead(info, 'died from crash')
   sessionToRun.delete(deadSessionId)
   run.sessionToRole.delete(deadSessionId)
   run.disconnectTimers.delete(deadSessionId)

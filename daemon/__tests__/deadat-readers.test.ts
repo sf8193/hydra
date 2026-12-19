@@ -70,7 +70,7 @@ const ALLOWED: Record<string, { why: string; lines: string[] }> = {
   'app/session-health.ts': {
     why: 'a crash is announced once: not again once written',
     lines: [
-      "if (occ === 'dead' && !info.deadAt && !engineProfile(info.engine).judgesOwnDeath && !crashAlerted.has(info.sessionId)) {",
+      "if (occ === 'dead' && !info.deadAt && !killsInProgress.has(info.sessionId) && !engineProfile(info.engine).judgesOwnDeath && !crashAlerted.has(info.sessionId)) {",
     ],
   },
   'app/lifecycle/channel.ts': {
@@ -116,7 +116,7 @@ const ALLOWED: Record<string, { why: string; lines: string[] }> = {
       "delete info.deadAt",
       "info.deadAt = info.deadAt ?? Date.now()",
       "if (!session.deadAt) { if (this.reopenHistoryEntry(session.threadId, session.sessionId)) reopened++; continue }",
-      "if (entry) { this.closeEntry(entry, session, session.deadAt); entry.engine = session.engine; closed++ }",
+      "if (entry) { this.closeEntry(entry, session, session.deadAt, 'died from crash'); entry.hostDown = true; entry.engine = session.engine; closed++ }",
       "const fresh = info.deadAt === undefined",
       "info.deadAt ??= at",
       "delete info.deadAt",

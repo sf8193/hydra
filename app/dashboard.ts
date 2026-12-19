@@ -118,9 +118,9 @@ function liveSessions(include: (s: SessionInfo) => boolean = () => true, first?:
 /** A session's Home status as list_sessions and `hydra list --json` say it: what the board's probe reads, except that a session with no bridge is Disconnected without a probe of its screen (the status says so first, whatever the screen shows). */
 export const listedStatus = async (s: SessionInfo): Promise<HomeStatus> => transport.has(s.sessionId) ? (await sessionStatus(s)).status : 'disconnected'
 
-/** Rows for the first `limit` of `live`, each with its status read by `probe`; the rest are counted, not read. `now` is the clock every row's ages are drawn against (a test fixes it). */
+/** Rows for the first `limit` of `live`, each with its status read by `probe`, and every session past `limit` whose turn is the operator's (holdsOperatorTurn); the rest are counted, not read. `now` is the clock every row's ages are drawn against (a test fixes it). */
 async function rowsOf(live: SessionInfo[], limit: number, probe: Probe = sessionStatus, now: number = Date.now()): Promise<{ rows: SessionRow[]; more: number }> {
-  // The cap limits the rows read and drawn, never which needs exist: a session whose turn is the operator's past it is read all the same, so its items and its count reach On you.
+  // The cap limits which sessions are read for their own sake, never which needs exist: a session whose turn is the operator's past it is read all the same, so its items and its count reach On you.
   const shown = [...live.slice(0, limit), ...live.slice(limit).filter(holdsOperatorTurn)]
   const statuses = await Promise.all(shown.map(probe))
   const turns = shown.map((s, i) => effectiveTurnOf(s, statuses[i]!.status, now))
@@ -187,6 +187,23 @@ function getRecentCompleted(limit: number = MAX_RECENT_BLOCKS, include: (session
       url: t.threadUrl ?? '',
     }
   })
+}
+
+/**
+ * The ended sessions whose end is trouble the operator has not seen (endIsTrouble): each is one need on the board, as a live session in a dialog is, with the thread as the move's link.
+ * They have no row, so they come as On you rows of their own. `include`: the sessions a scoped board is of.
+ */
+function unseenCrashes(include: (sessionId: string) => boolean = () => true, except?: string): OnYouEnded[] {
+  const crashed = threadRegistry.unseenCrashes().filter(c => c.thread.threadId !== except && include(c.last.sessionId)).map(c => ({ last: c.last, url: c.thread.threadUrl ?? '' }))
+  const row = (sessionId: string, name: string, url: string, move: string, since: number): OnYouEnded => ({ sessionId, name, url, openLines: false, statusNeed: { move, ...(url ? { moveUrl: url } : {}), since } })
+  // A host that went down ends every session at once: the ones a boot close recorded are one item, not a flood of them.
+  const host = crashed.filter(c => c.last.hostDown)
+  const alone = host.length > 1 ? crashed.filter(c => !c.last.hostDown) : crashed
+  const oldest = host.reduce((a, c) => c.last.endedAt! < a.last.endedAt! ? c : a, host[0]!)
+  return [
+    ...alone.map(c => row(c.last.sessionId, c.last.tmuxName, c.url, 'resume it (it crashed)', c.last.endedAt!)),
+    ...(host.length > 1 ? [row('host-down', `${host.length} sessions`, oldest.url, 'resume each from its thread (the host went down)', oldest.last.endedAt!)] : []),
+  ]
 }
 
 const waitOf = (since: number, now: number) => { const wait = waitMark(since, now); return wait ? { wait } : {} }
@@ -313,7 +330,8 @@ function foldRows(rows: SessionRow[], own?: string, tree?: { root: string; insid
  * in `longIdle` instead.
  */
 type DrawOpts = { fits: OnYouFits; layout?: HomeLayout; /** The gateway nests a session's children under it (a tree module) instead of rolling them into its row. */ nests?: boolean; /** The agent the board belongs to, named in its On me group. */ agent?: string; /** Every item of On you, On me and On others is listed, none counted in `more` (HomeDrawing.uncut). */ uncut?: true }
-type BoardOpts = DrawOpts & { title?: string; at?: number; scope?: { own?: string } }
+type OnYouEnded = Parameters<typeof onYouOf>[0][number]
+type BoardOpts = DrawOpts & { title?: string; at?: number; scope?: { own?: string }; /** Ended sessions whose crash is unseen (unseenCrashes): needs on the operator with no row. */ ended?: OnYouEnded[] }
 
 /** The session a row hangs under: the one that spawned it, else the host whose thread it is a guest in. */
 const upOf = (r: SessionRow): string | undefined => r.parentId ?? r.hostId
@@ -347,7 +365,7 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   const names = nested ? new Map(rows.map(r => [r.name.toLowerCase(), r.url] as const)) : undefined
   const gather = rows.map(r => ({ ...r, ...(names ? { names } : {}), ...(folded.has(r.sessionId) ? { kids: folded.get(r.sessionId)!.map(boardKid) } : {}), ...(foldedIds.has(r.sessionId) && r.status === 'needs_you' && !holdsNeed(r) ? { silentSince: r.lastActive } : {}) }))
   // Where the layout draws no On you, no module lists a need: each row draws its own.
-  const { onYou, shown, listed: youListed } = has('on_you') ? onYouOf(gather, opts.fits, at, opts.scope, opts.uncut) : { onYou: null, shown: new Set<string>(), listed: new Set<string>() }
+  const { onYou, shown, listed: youListed } = has('on_you') ? onYouOf([...gather, ...(opts.ended ?? [])], opts.fits, at, opts.scope, opts.uncut) : { onYou: null, shown: new Set<string>(), listed: new Set<string>() }
   const me = has('on_me') ? heldOf(gather, 'me', opts.fits, at, opts.scope, opts.uncut) : { held: null, listed: new Set<string>() }
   const others = has('on_others') ? heldOf(gather, 'others', opts.fits, at, opts.scope, opts.uncut) : { held: null, listed: new Set<string>() }
   const listed = new Set([...youListed, ...me.listed, ...others.listed])
@@ -411,7 +429,7 @@ function descendants(rows: readonly SessionRow[], root: SessionRow): Set<string>
 }
 
 /**
- * The board on demand, asked for in `channelId`, at most `rows` sessions read (the rest counted): from a session's thread, that session
+ * The board on demand, asked for in `channelId`, the first `rows` sessions read, and any past them whose turn is the operator's (the rest counted): from a session's thread, that session
  * and every session it spawned at any depth (homeScope), its own row first while it is live; anywhere else, or with `all`, every session.
  * Asks that arrive while the same board is being built share it, so a burst of them reads each status once.
  */
@@ -420,11 +438,11 @@ function homeBoards(probe: Probe = sessionStatus): (channelId: string, all: bool
   const build = async (scope: ReturnType<typeof homeScope>, channelId: string, rows: number, layout?: HomeLayout): Promise<HomeBoard> => {
     if (!scope) {
       const { rows: shown, more } = await rowsOf(liveSessions(), rows, probe)
-      return buildBoard(shown, more, getRecentCompleted(), { ...homeDrawn(layout) })
+      return buildBoard(shown, more, getRecentCompleted(), { ended: unseenCrashes(), ...homeDrawn(layout) })
     }
     const own = registry.getByThread(channelId)
     const { rows: shown, more } = await rowsOf(liveSessions(s => scope.has(s.sessionId), own), rows, probe)
-    return buildBoard(shown, more, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has, channelId), { title: `${scope.rootName}'s board`, scope: { own }, ...homeDrawn(layout) })
+    return buildBoard(shown, more, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has, channelId), { title: `${scope.rootName}'s board`, scope: { own }, ended: unseenCrashes(scope.has, channelId), ...homeDrawn(layout) })
   }
   return (channelId, all, rows, layout) => {
     const scope = all ? null : homeScope(channelId)

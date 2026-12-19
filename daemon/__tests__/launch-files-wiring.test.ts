@@ -70,7 +70,7 @@ describe("a session's prompt file is removed where the session ends", () => {
 
   test('markDead', () => {
     const { info, other } = seed()
-    markDead(info)
+    markDead(info, 'died from crash')
     expect(gone(info)).toBe(true)
     expect(gone(other)).toBe(false)
   })
