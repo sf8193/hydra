@@ -3,7 +3,6 @@
 // Claude engine adapter — wraps tmux + bridge socket communication.
 
 import { randomUUID } from 'crypto'
-import { spawn } from 'child_process'
 import { existsSync, mkdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import type { SessionInfo, SessionMetadata } from '../sessions/registry.js'

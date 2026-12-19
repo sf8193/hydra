@@ -14,7 +14,7 @@ import { getSpecialist } from '../sessions/specialists.js'
 import { ensureSpecialist } from './specialist-deliver.js'
 import { envelopeFor, sendToThread, sendsToRefusal } from './sends-to.js'
 import { countsOf, noteReply, noteSent } from '../sessions/message-tally.js'
-import { READ_ONLY_DISALLOWED_TOOLS, claudeLaunchCwd, doSpawnSession, handOff, handoffNoteFate, reportHandoffFailure, killSession, predecessorOf, preHandoffRefusal, type PreHandoffAnswer } from './session-lifecycle.js'
+import { READ_ONLY_DISALLOWED_TOOLS, claudeLaunchCwd, doSpawnSession, handOff, handoffNoteFate, reportHandoffFailure, killSession, predecessorOf, preHandoffRefusal, hookSubjectOf, type PreHandoffAnswer } from './session-lifecycle.js'
 import { fallbackDescription, formatDuration, chunk, checkSendable, parseDuration, safeSend, withOutbound } from '../infra/util.js'
 import { hosts } from '../infra/host/pool.js'
 import { hasSession } from '../infra/host/session-presence.js'
@@ -628,7 +628,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         const release = () => handoffChecksInFlight.delete(info.sessionId)
         let check: PreHandoffAnswer
         // The check resolves on every path it knows; this guards the claim against one it doesn't (a leaked claim blocks every later handoff).
-        try { check = await hosts.of(info).runTask({ kind: 'pre_handoff', subject: info, letter: call.args.path }) } catch (err) { release(); throw err }
+        try { check = await hosts.of(info).runTask({ kind: 'pre_handoff', subject: hookSubjectOf(info), letter: call.args.path }) } catch (err) { release(); throw err }
         if (!check.ok) { release(); throw new Error(preHandoffRefusal(check)) }
         const path = check.path
         if (registry.get(info.sessionId) !== info) { release(); throw new Error(`${info.tmuxName} ended during the pre-handoff check`) }

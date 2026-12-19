@@ -82,7 +82,7 @@ export type WorktreeAnswer = {
   audit: (string | null)[]
 }
 
-/** A refusal of outside input (a full inbox, a link where a folder should be, a file over the limit, a path the session may not send): data, so no host call throws for it. `reason` is the text a person is shown. */
+/** A refusal of outside input (a full inbox, a link where a folder should be, a file over the limit, a path the session may not send): data, so no host call throws for it (an unexpected bug still throws). `reason` is the text a person is shown. */
 export type Refused = { ok: false; reason: string }
 
 /** Where an inbox batch lands: the shared inbox of the host's state folder, or a write-confined session's own `<workdir>/.inbox`, with the limits the host enforces on it. */
@@ -128,7 +128,7 @@ export type HostTask =
   | { kind: 'pre_handoff'; subject: HookSubject; letter: string | undefined }
 
 /**
- * `ask_fork`: the answer, or why there is none (a timeout, a failed or empty fork, a gone folder): data, so no host call throws for it.
+ * `ask_fork`: the answer, or why there is none (a timeout, a failed or empty fork, a gone folder): data, not thrown (an unexpected bug still throws).
  * `detect_pr`: the PR's URL, or the text a person is shown. `pre_handoff`: the letter's absolute path; refused when the letter is missing or empty,
  * or the hook says no (a hook that gives no verdict is `ok`: it fails open).
  */

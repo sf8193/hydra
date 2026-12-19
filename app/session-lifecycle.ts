@@ -23,6 +23,7 @@ export {
   runKillHook,
   sessionDir,
   type HookSubject,
+  hookSubjectOf,
   type PreHandoffAnswer,
   preHandoffRefusal,
 } from '../infra/hooks.js'

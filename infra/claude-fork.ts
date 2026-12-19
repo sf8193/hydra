@@ -44,7 +44,7 @@ export function forkFailureOutput(stdout: string, stderr: string): string {
   return parts.length ? parts.map(([name, t]) => `${name}: ${t.length > FORK_OUTPUT_CHARS ? t.slice(0, FORK_OUTPUT_CHARS) + '…' : t}`).join(' | ') : 'no output'
 }
 
-/** The fork's answer text, or why there is none (a failure of the fork is data: its caller decides what it means). */
+/** The fork's answer text, or why there is none (the declared failures — a timeout, a bad folder, a non-zero exit — are data, and its caller decides what they mean; an unexpected bug, as in the sign-in or the spawn call, still throws). */
 export async function runFork(args: string[], cwd: string, timeoutMs: number): Promise<ForkResult> {
   // Otherwise spawn's ENOENT reads as "claude is not installed".
   if (!existsSync(cwd)) return { ok: false, reason: `ask_predecessor: the predecessor's directory ${cwd} no longer exists` }
