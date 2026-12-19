@@ -1,0 +1,232 @@
+import { spawn } from 'child_process'
+import { mkdirSync } from 'fs'
+import { join } from 'path'
+import type { Host, HostTask, HostView, InteractAction, PaneTarget, PullAnswer, PullRequest, PutAnswer, PutRequest, ScreenOpts, SessionLiveness, StartSpec, StopOutcome, WorktreeAnswer, WorktreeOp, HostTaskAnswer } from '../../shared/host-protocol.js'
+import { decodeResponse, encodeRequest, type WireArgs, type WireOp, type WireValue } from '../../shared/host-wire.js'
+import type { VitalsSnapshot } from '../../shared/vitals-types.js'
+import { STATE_DIR } from '../config.js'
+import { snapshotFrom } from '../vitals-snapshot.js'
+import { SCREEN_TIMEOUT_MS } from './local-host.js'
+import { PaneQueue, paneName } from './pane-queue.js'
+
+/** The far side did not answer: the link is down, `hydra` is not there, or the call outlived its time. A caller's own failure path runs; nothing is queued. */
+export class HostUnreachableError extends Error {
+  /** `why`: the tail of the far side's stderr (ssh's own words), when there is one. */
+  constructor(readonly host: string, why = '') { super(`host ${host} is not answering${why ? `: ${why}` : ''}`) }
+}
+
+/** The far side answered, but not as the wire form says (another exit, no answer line, bad JSON, another version, or the op threw there). It says nothing about the session: never read as 'dead' or empty. */
+export class HostProtocolError extends Error {
+  constructor(readonly host: string, op: WireOp, why: string) { super(`host ${host}: ${op}: ${why}`) }
+}
+
+/** What runs one far-side command: `argv` is the command there (`hydra host <op>`), `stdin` its request. A killed process has `code: null`. */
+export type SshRun = (argv: string[], stdin: string, timeoutMs: number) => Promise<{ code: number | null; signal: string | null; stdout: string; stderr?: string }>
+
+/** After an unreachable answer, calls fail at once for this long, so a down link costs one timeout and not one per call. It is the ssh link's own number: tmux's hold (TMUX_HOLD_MS) is another fact that changes for another reason. */
+export const UNREACHABLE_HOLD_MS = 30_000
+/** A snapshot older than this says nothing about liveness: the vitals tick is a minute apart, so two ticks and a margin. */
+export const SNAPSHOT_FRESH_MS = 150_000
+/** How many calls run at once, and how many of those only a snapshot or a stop may take: a slow task never starves a health check. */
+export const SSH_CHANNELS = 6
+export const SSH_RESERVED = 2
+/** Tasks that name no time of their own (a PR lookup; the pre-handoff hook has 15 s of its own). */
+const TASK_DEFAULT_MS = 30_000
+/** What a call may take beyond the far side's own limit: the ssh round trip and the far `hydra` starting up. The call's timeout is always the far bound plus this, so the far side times out first and says so. */
+export const TRANSPORT_MARGIN_MS = 3_000
+/** The far side bounds a typed message or a paste at this (several tmux calls and the settling pause). */
+const INTERACT_TEXT_MS = 10_000
+/** Bytes of the far side's stderr kept in an error's reason. */
+const STDERR_KEPT = 500
+
+const TIMEOUT_MS: { [K in WireOp]: (args: WireArgs[K]) => number } = {
+  snapshot: () => 5_000,
+  screen: () => SCREEN_TIMEOUT_MS + TRANSPORT_MARGIN_MS,
+  interact: args => (args.action.kind === 'paste' || args.action.kind === 'literal' ? INTERACT_TEXT_MS : 5_000),
+  start: () => 30_000,
+  stop: () => 10_000,
+  worktree: args => (args.kind === 'audit' ? 30_000 : 20_000),
+  put: () => 30_000,
+  pull: () => 30_000,
+  task: args => (args.kind === 'ask_fork' ? args.timeoutMs + TRANSPORT_MARGIN_MS : TASK_DEFAULT_MS),
+}
+const RESERVED_OPS: ReadonlySet<WireOp> = new Set<WireOp>(['snapshot', 'stop'])
+
+/** Exits that mean the far side did not run our command: ssh's own failure (255), a `hydra` that cannot run (126) or is not found (127). */
+const UNREACHABLE_EXITS: ReadonlySet<number> = new Set([255, 126, 127])
+
+class Channels {
+  private active = 0
+  private ordinary = 0
+  private readonly waiting: { reserved: boolean; go: (release: () => void) => void }[] = []
+
+  acquire(reserved: boolean): Promise<() => void> {
+    return new Promise(go => { this.waiting.push({ reserved, go }); this.pump() })
+  }
+
+  private pump(): void {
+    for (let i = 0; i < this.waiting.length;) {
+      const w = this.waiting[i]!
+      if (this.active >= SSH_CHANNELS || (!w.reserved && this.ordinary >= SSH_CHANNELS - SSH_RESERVED)) { i++; continue }
+      this.waiting.splice(i, 1)
+      this.active++
+      if (!w.reserved) this.ordinary++
+      w.go(() => { this.active--; if (!w.reserved) this.ordinary--; this.pump() })
+    }
+  }
+}
+
+/** The production runner: the only place ssh and its flags appear. One master connection per target, so a call costs a channel and not a login. */
+export function sshRunner(target: string, controlDir: string = join(STATE_DIR, 'ssh')): SshRun {
+  mkdirSync(controlDir, { recursive: true, mode: 0o700 })
+  const flags = [
+    '-o', 'ControlMaster=auto', '-o', `ControlPath=${join(controlDir, '%C')}`, '-o', 'ControlPersist=10m',
+    '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3',
+  ]
+  return (argv, stdin, timeoutMs) => new Promise(resolve => {
+    let stdout = '', stderr = ''
+    const child = spawn('ssh', [...flags, target, ...argv], { stdio: ['pipe', 'pipe', 'pipe'] })
+    const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs)
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', (d: string) => { stdout += d })
+    child.stderr.setEncoding('utf8')
+    child.stderr.on('data', (d: string) => { stderr = (stderr + d).slice(-STDERR_KEPT) })
+    child.stdin.on('error', () => {})
+    child.stdin.end(stdin)
+    // No ssh binary: the same answer as a `hydra` that is not found.
+    child.on('error', () => { clearTimeout(timer); resolve({ code: 127, signal: null, stdout, stderr }) })
+    child.on('close', (code, signal) => { clearTimeout(timer); resolve({ code, signal, stdout, stderr }) })
+  })
+}
+
+/**
+ * Another machine, driven over SSH (`hydra host <op>` there: cli/host-cli.ts). The far side is a `LocalHost` and answers as it does; this class only carries
+ * the call and says so, as the kind's own 'unreachable' (start, stop, liveness) or a `HostUnreachableError`, when the far side did not answer. Liveness is read from
+ * the last good snapshot, never from a guess, and a snapshot that is old or failed reads 'unreachable' for every name.
+ */
+export class SshHost implements Host {
+  /** The host's name in messages. A plain string until the host config types it (`HostName`). */
+  readonly name: string
+  private readonly sshRun: SshRun
+  private readonly now: () => number
+  private readonly channels = new Channels()
+  private readonly panes = new PaneQueue()
+  private heldUntil = 0
+  /** The last good snapshot's tmux sessions and when it was asked; undefined when none, or the last one failed. */
+  private cached: { at: number; roots: ReadonlyMap<string, number> | undefined } | undefined
+  /** When a start or stop last completed: a snapshot asked before it does not know its effect, and is not kept. */
+  private changedAt = 0
+
+  constructor(opts: { name: string; target: string; run?: SshRun; now?: () => number }) {
+    this.name = opts.name
+    this.sshRun = opts.run ?? sshRunner(opts.target)
+    this.now = opts.now ?? Date.now
+  }
+
+  view(): HostView {
+    return { liveness: tmuxName => this.liveness(tmuxName) }
+  }
+
+  private liveness(tmuxName: string): SessionLiveness {
+    const c = this.cached
+    if (!c?.roots || this.now() - c.at > SNAPSHOT_FRESH_MS) return 'unreachable'
+    return c.roots.has(tmuxName) ? 'alive' : 'dead'
+  }
+
+  /** Rejects with `HostUnreachableError` when the far side does not answer: there is no reading to give. */
+  async snapshot(): Promise<VitalsSnapshot> {
+    const at = this.now()
+    try {
+      const wire = await this.call('snapshot', {})
+      const roots = wire.roots && new Map(wire.roots)
+      if (at >= this.changedAt) this.cached = { at, roots }
+      return snapshotFrom(wire.procs && new Map(wire.procs), roots, wire.pressure)
+    } catch (err) {
+      this.cached = undefined
+      throw err
+    }
+  }
+
+  async start(spec: StartSpec): Promise<SessionLiveness> {
+    try {
+      return await this.changing(() => this.call('start', spec))
+    } catch (err) {
+      if (err instanceof HostUnreachableError) return 'unreachable'
+      throw err
+    }
+  }
+
+  async stop(tmuxName: string): Promise<StopOutcome> {
+    try {
+      return await this.changing(() => this.call('stop', { tmuxName }))
+    } catch (err) {
+      if (err instanceof HostUnreachableError) return 'unreachable'
+      throw err
+    }
+  }
+
+  screen(target: PaneTarget, opts: ScreenOpts = {}): Promise<string> {
+    return this.call('screen', { target, opts })
+  }
+
+  interact(target: PaneTarget, action: InteractAction): Promise<void> {
+    const write = action.kind === 'interrupt' ? 'interrupt' : action.kind === 'literal' ? 'pair' : 'queued'
+    return this.panes.submit(paneName(target), write, async () => { await this.call('interact', { target, action }) })
+  }
+
+  async worktree<O extends WorktreeOp>(op: O): Promise<WorktreeAnswer[O['kind']]> {
+    return await this.call('worktree', op) as WorktreeAnswer[O['kind']]
+  }
+
+  async put<R extends PutRequest>(req: R): Promise<PutAnswer[R['kind']]> {
+    return await this.call('put', req) as PutAnswer[R['kind']]
+  }
+
+  async pull<R extends PullRequest>(req: R): Promise<PullAnswer[R['kind']]> {
+    return await this.call('pull', req) as PullAnswer[R['kind']]
+  }
+
+  async runTask<T extends HostTask>(task: T): Promise<HostTaskAnswer[T['kind']]> {
+    return await this.call('task', task) as HostTaskAnswer[T['kind']]
+  }
+
+  /**
+   * A start or stop may have changed what the far side runs, whatever its outcome (a call that timed out may still have run): no reading from before it is
+   * believed, so liveness reads 'unreachable' until a snapshot taken after it. One is taken now when the call answered.
+   */
+  private async changing<T>(act: () => Promise<T>): Promise<T> {
+    let answered = false
+    try {
+      const outcome = await act()
+      answered = true
+      return outcome
+    } finally {
+      this.cached = undefined
+      this.changedAt = this.now()
+      if (answered) await this.snapshot().catch(() => {})
+    }
+  }
+
+  private failIfHeld(): void {
+    if (this.now() < this.heldUntil) throw new HostUnreachableError(this.name)
+  }
+
+  private async call<K extends WireOp>(op: K, args: WireArgs[K]): Promise<WireValue[K]> {
+    this.failIfHeld()
+    const release = await this.channels.acquire(RESERVED_OPS.has(op))
+    let result: Awaited<ReturnType<SshRun>>
+    try {
+      this.failIfHeld()
+      result = await this.sshRun(['hydra', 'host', op], encodeRequest(op, args), TIMEOUT_MS[op](args))
+    } finally { release() }
+    const stderrTail = (result.stderr ?? '').trim().slice(-STDERR_KEPT)
+    if (result.code === null || UNREACHABLE_EXITS.has(result.code)) {
+      this.heldUntil = this.now() + UNREACHABLE_HOLD_MS
+      throw new HostUnreachableError(this.name, stderrTail)
+    }
+    if (result.code !== 0) throw new HostProtocolError(this.name, op, `exit ${result.code}${stderrTail && `: ${stderrTail}`}`)
+    const answer = decodeResponse(op, result.stdout)
+    if (!answer.ok) throw new HostProtocolError(this.name, op, `${answer.reason}${stderrTail && `: ${stderrTail}`}`)
+    return answer.value
+  }
+}

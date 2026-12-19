@@ -5,7 +5,8 @@ import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { dirname, isAbsolute, join, resolve } from 'path'
 import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from 'fs'
-import type { AdoptedWorktree, SessionWorktree } from '../sessions/registry.js'
+import type { AdoptedWorktree, LinkedWorktree, ReattachResult, SessionWorktree } from '../shared/host-protocol.js'
+export type { LinkedWorktree, ReattachResult }
 
 const execAsync = promisify(execFile)
 
@@ -166,7 +167,6 @@ export async function createWorktree(config: WorktreeConfig): Promise<WorktreeRe
 // longer exists (nothing to preserve); 'failed' = the branch DOES exist but `worktree
 // add` failed (stale registration, lock, FS hiccup) — transient/retryable, and the
 // caller must keep the worktree metadata so the branch isn't orphaned + later reaped.
-export type ReattachResult = 'present' | 'attached' | 'branch-gone' | 'failed'
 
 /**
  * Recovery: re-materialize a worktree dir for an EXISTING branch when the dir was
@@ -438,7 +438,6 @@ export async function cleanScratchWorktrees(dirs: string[], force?: boolean, ski
 // Worktrees a session made itself (`git worktree add` in its own shell; the mod reports each: adopt_worktree)
 // ---------------------------------------------------------------------------
 
-export type LinkedWorktree = { ok: true; worktree: AdoptedWorktree } | { ok: false; reason: string }
 
 /**
  * What git says the folder is, never what a caller says: the root of a linked worktree (its `.git` is a file) on a branch, with the

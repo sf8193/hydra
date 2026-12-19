@@ -334,7 +334,8 @@ export class CodexEngineAdapter implements EngineAdapter {
 
   async sendKeys(info: SessionInfo, keys: string, opts?: { raw?: boolean; trailingKey?: string }): Promise<{ queued: boolean }> {
     const pane = { tmuxName: info.tmuxName, window: 'hydra-chat' }
-    await hosts.of(info).interact(pane, opts?.raw
+    // Codex is pinned to the local host: `pinned.ready` is a function and cannot cross to another machine.
+    await hosts.local.interact(pane, opts?.raw
       ? { kind: 'keys', keys: keys.split(/\s+/) }
       : { kind: 'literal', text: keys, trailingKey: opts?.trailingKey, pinned: { ready: paneId => this.waitForComposer(paneId) } })
     return { queued: false }

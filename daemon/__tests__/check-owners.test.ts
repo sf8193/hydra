@@ -150,6 +150,20 @@ describe('check-owners: raw tmux liveness and exec only in owners', () => {
   })
 })
 
+describe('check-owners: ssh is spawned only by SshHost', () => {
+  const raw = (path: string, ...lines: string[]) => hits(path, ...lines).filter(v => v.includes('raw ssh spawn'))
+  test('a second ssh spawn is caught in the forms the rule lists; SshHost passes', () => {
+    expect(raw('app/foo.ts', "spawn('ssh', ['-o', 'BatchMode=yes', host])")).toHaveLength(1)
+    expect(raw('app/foo.ts', "Bun.spawn(['ssh', host, 'ls'])")).toHaveLength(1)
+    expect(raw('app/foo.ts', 'execSync(`ssh ${host} ls`)')).toHaveLength(1)
+    expect(raw('app/foo.ts', "spawn('/usr/bin/ssh', [host])")).toHaveLength(1)
+    expect(raw('app/foo.ts', "await execa('ssh', [host])")).toHaveLength(1)
+    expect(raw('app/foo.ts', 'await $`ssh ${host} ls`')).toHaveLength(1)
+    expect(raw('app/foo.ts', "spawn('sshd-check', [])", "const sshHost = 1")).toEqual([])
+    expect(raw('infra/host/ssh-host.ts', "spawn('ssh', [target])")).toEqual([])
+  })
+})
+
 describe('check-owners: raw gateway.send() outside safeSend', () => {
   const raw = (path: string, ...lines: string[]) => hits(path, ...lines).filter(v => v.includes('raw gateway.send() outside safeSend'))
 

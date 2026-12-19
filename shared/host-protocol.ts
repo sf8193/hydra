@@ -1,10 +1,46 @@
-// these three types move into shared/ when the SSH-host slice defines the wire form.
-import type { ReattachResult, LinkedWorktree } from '../infra/worktree-manager.js'
-import type { AdoptedWorktree } from '../sessions/registry.js'
 import type { InboxLimits } from '../config/write-confinement.js'
+import type { SessionType } from './constants.js'
+import type { EngineName } from './engines/index.js'
 import type { LaunchPolicy } from './launch-policy.js'
-import type { DetectResult } from '../infra/detect-pr.js'
-import type { HookSubject, PreHandoffAnswer } from '../infra/hooks.js'
+import type { VitalsSnapshot } from './vitals-types.js'
+
+/**
+ * A session's own git worktree: the repository it was cut from, the folder, and the branch checked out there. The three are
+ * known together or not at all: the branch is the one the worktree was created on, never derived from a session's name
+ * (a revived session keeps its predecessor's branch under a new name).
+ */
+export type SessionWorktree = { repo: string; path: string; branch: string }
+export type AdoptedWorktree = SessionWorktree & { birthtimeMs: number /* the folder's own, to tell it from one created again at the same path; `branch` is for display */ }
+
+export type LinkedWorktree = { ok: true; worktree: AdoptedWorktree } | { ok: false; reason: string }
+export type ReattachResult = 'present' | 'attached' | 'branch-gone' | 'failed'
+
+export type DetectResult =
+  | { ok: true; url: string }
+  | { ok: false; reason: string }
+
+/**
+ * The pre-handoff check as the host runs it: the letter must exist and be non-empty (a relative path means the session's dir), then
+ * the hook judges it. `letter` absent is a missing letter. `path` is the letter's absolute path.
+ */
+export type PreHandoffAnswer =
+  | { ok: true; path: string }
+  | { ok: false; kind: 'letter'; path: string | undefined }
+  | { ok: false; kind: 'hook'; output: string }
+
+/** What the hooks read about a session. Main has no SessionInfo, so hooks take only this (it has no thread and no worktree). */
+export type HookSubject = {
+  tmuxName: string
+  sessionId: string
+  threadId?: string
+  engine?: EngineName
+  claudeSessionId?: string
+  codexHomeName?: string
+  sessionType?: SessionType
+  policy?: LaunchPolicy
+  worktree?: SessionWorktree
+  sessionMetadata?: { cwd: string }
+}
 
 /**
  * What a session's host says about the session's execution. 'unreachable' means the host could not answer (a hung
@@ -28,15 +64,21 @@ export type ScreenOpts = { lines?: number; ansi?: boolean; joinWrapped?: boolean
 
 /**
  * A write into a pane. `keys`: tmux key names, as named. `literal`: typed text, then `trailingKey` (default Enter) in the same
- * serialized action. `pinned`: the pane is pinned (id and process) before the text, `ready` runs once pinned with the pane's id and may wait on the pane (a throw
- * sends nothing), and no key goes to a pane that was replaced or respawned in between. `paste`: bracketed paste of `text` (any length) through a
+ * serialized action. `paste`: bracketed paste of `text` (any length) through a
  * tmux buffer the host names uniquely per call; the caller sends its own Enter. `interrupt`: Escape, not queued behind other actions on the pane, but it waits for an unpinned `literal` already typing so it never lands between the text and its key.
  */
 export type InteractAction =
   | { kind: 'keys'; keys: string[] }
-  | { kind: 'literal'; text: string; trailingKey?: string; pinned?: { ready: (paneId: string) => Promise<void> } }
+  | { kind: 'literal'; text: string; trailingKey?: string }
   | { kind: 'paste'; text: string }
   | { kind: 'interrupt' }
+
+/**
+ * What only the local host takes: a `literal` that pins the pane. `pinned`: the pane is pinned (id and process) before the text, `ready` runs once pinned
+ * with the pane's id and may wait on the pane (a throw sends nothing), and no key goes to a pane that was replaced or respawned in between.
+ * `ready` is a function, so this action cannot cross a host boundary: it is Codex's, and Codex is pinned to the local host.
+ */
+export type LocalInteractAction = InteractAction | { kind: 'literal'; text: string; trailingKey?: string; pinned: { ready: (paneId: string) => Promise<void> } }
 
 /** The hosts there are. One value until a second machine exists: a name no host answers to cannot be written. */
 export type HostName = 'local'
@@ -89,7 +131,7 @@ export type Refused = { ok: false; reason: string }
 export type InboxTarget = { mode: 'shared' } | { mode: 'confined'; workdir: string; limits: InboxLimits }
 
 /**
- * A write on the host's disk. One kind per thing written; `PutAnswer` types each answer. Bytes are `Uint8Array` here: how they cross a wire is the transport's concern (the SSH-host slice).
+ * A write on the host's disk. One kind per thing written; `PutAnswer` types each answer. Bytes are `Uint8Array` here; they cross a wire as base64 (shared/host-wire.ts).
  * `inbox_batch`: a message's files, saved all or none (a refused file leaves no file of the batch behind). `text_file`: a long message saved for the recipient to read; the host owns where.
  */
 export type PutRequest =
@@ -136,4 +178,21 @@ export type HostTaskAnswer = {
   ask_fork: { ok: true; text: string } | Refused
   detect_pr: DetectResult
   pre_handoff: PreHandoffAnswer
+}
+
+/**
+ * A machine that runs sessions. `LocalHost` is the one the daemon runs on; `SshHost` drives another over SSH. Every answer is one a caller can act on
+ * whichever host gave it, and a host that cannot answer says so in the kind's own terms ('unreachable') or rejects (`HostUnreachableError`), never as 'dead' or empty.
+ */
+export interface Host {
+  view(): HostView
+  snapshot(): Promise<VitalsSnapshot>
+  start(spec: StartSpec): Promise<SessionLiveness>
+  stop(tmuxName: string): Promise<StopOutcome>
+  screen(target: PaneTarget, opts?: ScreenOpts): Promise<string>
+  interact(target: PaneTarget, action: InteractAction): Promise<void>
+  worktree<O extends WorktreeOp>(op: O): Promise<WorktreeAnswer[O['kind']]>
+  put<R extends PutRequest>(req: R): Promise<PutAnswer[R['kind']]>
+  pull<R extends PullRequest>(req: R): Promise<PullAnswer[R['kind']]>
+  runTask<T extends HostTask>(task: T): Promise<HostTaskAnswer[T['kind']]>
 }

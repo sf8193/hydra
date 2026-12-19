@@ -1,5 +1,7 @@
 // The PR a working directory's branch has open, found with `gh pr view` there: for a bare `watch` or a `watch_pr` with no URL.
 import { parsePrUrl } from '../shared/pr-url.js'
+import type { DetectResult } from '../shared/host-protocol.js'
+export type { DetectResult }
 
 export const WATCH_ERRORS = {
   NO_SESSION: 'bare `watch` only works in a session thread — provide a PR URL',
@@ -9,9 +11,6 @@ export const WATCH_ERRORS = {
   INVALID_URL: (url: string) => `detected URL from current branch but it doesn't look like a GitHub PR: ${url}`,
 } as const
 
-export type DetectResult =
-  | { ok: true; url: string }
-  | { ok: false; reason: string }
 
 /** Only the host runs this (check-owners: host tasks). */
 export async function detectPrUrl(cwd: string): Promise<DetectResult> {

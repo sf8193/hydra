@@ -325,6 +325,12 @@ async function main(): Promise<void> {
     process.exit(await browserMain(filtered.slice(2), stateDirOpt))
   }
 
+  // The far side of an SSH host call: stdin in, one answer line out. Loaded here and not at the top: it reaches infra/config.ts, which refuses to load without the
+  // platform's token, and no other command may need one.
+  if (command === 'host') {
+    process.exit(await (await import('./host-cli.js')).hostCommand(filtered.slice(1)))
+  }
+
   if (command === 'people') {
     if (daemonName) { console.error('error: people takes --state-dir <dir>, not --daemon'); process.exit(1) }
     process.exit(peopleCommand(filtered.slice(1), stateDirOpt))

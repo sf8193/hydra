@@ -18,6 +18,8 @@ export const ALLOWED: readonly string[] = [
   'boot-probe.ts -> ./infra/config.js',
   'boot-probe.ts -> ./sessions/bridge-transport.js',
   'boot-probe.ts -> ./sessions/registry.js',
+  // cli/hydra.ts loads host-cli on `hydra host` only: it reaches infra/config.ts, which exits without the platform token, and every other hydra command runs without one.
+  'cli/hydra.ts -> ./host-cli.js',
   'infra/config.ts -> ../gateways/discord.js',
   'infra/config.ts -> ../gateways/slack.js',
 ]
