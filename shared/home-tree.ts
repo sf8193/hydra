@@ -34,7 +34,7 @@ export function nest<T extends { sessionId: string }>(rows: readonly T[], parent
 
 /** The statuses a session is not in trouble at, and that ask nothing of the operator: its row may be folded into a count. Anything else (a dialog, a login, gone, Needs you) is always drawn. */
 const FOLDABLE: readonly HomeStatus[] = ['working', 'idle']
-/** Whether a row may be folded into a count: it is Working or Idle and holds nothing on the operator (a need older than a day is listed only in its row), so nothing of its is lost but its line. */
+/** Whether a row may be folded into a count: it is Working or Idle and holds nothing on the operator (its needs are in the board-wide On you whatever its row does), so nothing of its is lost but its line. */
 export const foldable = (s: BoardSession): boolean => FOLDABLE.includes(s.status.state) && !s.progress?.overview?.groups.some(g => g.kind === 'you' && g.items.length > 0)
 
 /** Every row of the trees, `depth` 0 at the roots. */

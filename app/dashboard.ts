@@ -336,7 +336,7 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   // Every row's needs reach the On you, those of a folded session included (the row it was in is gone).
   const names = nested ? new Map(rows.map(r => [r.name.toLowerCase(), r.url] as const)) : undefined
   const gather = rows.map(r => ({ ...r, ...(names ? { names } : {}), ...(folded.has(r.sessionId) ? { kids: folded.get(r.sessionId)!.map(boardKid) } : {}), ...(foldedIds.has(r.sessionId) && r.status === 'needs_you' && !needsOf(r).length ? { silentSince: r.lastActive } : {}) }))
-  const { onYou, shown, listed: youListed } = onYouOf(gather, opts.fits, at, opts.scope, tree)
+  const { onYou, shown, listed: youListed } = onYouOf(gather, opts.fits, at, opts.scope)
   const me = has('on_me') ? heldOf(gather, 'me', opts.fits, at, opts.scope) : { held: null, listed: new Set<string>() }
   const others = has('on_others') ? heldOf(gather, 'others', opts.fits, at, opts.scope) : { held: null, listed: new Set<string>() }
   const listed = new Set([...youListed, ...me.listed, ...others.listed])

@@ -162,9 +162,9 @@ describe('the operator is needed, as the status says (rule 1)', () => {
     const need = needsOf({ ...rows[0]!, statusNeed: { ...rows[0]!.statusNeed!, since } }).find(n => n.text === 'Approve plan')!
     expect(need.since).toBe(since)
     expect(waitMark(need.since, NOW)).toBe('⚠ 3d')
-    // On the board itself the first need to wait this long is counted in "older", as every long wait is.
+    // On the board itself the first need to wait this long is listed with its mark, as every long wait is.
     const board = dashboardTest!.buildBoard([{ ...rows[0]!, statusNeed: { ...rows[0]!.statusNeed!, since } }], 0, [], { at: NOW, fits: () => true })
-    expect(board.onYou).toMatchObject({ older: 1 })
+    expect(board.onYou!.needs.map(n => n.wait)).toEqual(['⚠ 3d'])
   })
 })
 

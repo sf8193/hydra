@@ -366,15 +366,14 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
   })
 
   // Guards: a need waiting for days heading the block of every session; the heading counting only the lines drawn.
-  test('an all-sessions board: needs older than a day are one closing line, and the heading counts them', () => {
+  test('an all-sessions board: needs are listed oldest first, a wait past a day before a fresh one, and the heading counts them', () => {
     const day = 24 * 3_600_000
     const rows = [asking('old1', 's1', 1000, 'stale one'), asking('old2', 's2', 2000, 'stale two'), asking('now1', 's3', 5 * day - 60_000, 'fresh')].map(r => ({ ...r, now: 5 * day }))
     const pages = discordHomePages(dashboardTest!.buildBoard(rows, 0, [], { at: 5 * day, fits: onYouFits }))
     expect(pages[0]![0]!.title).toBe('🫵 3 on you')
-    expect(pages[0]![0]!.description!.split('\n')).toEqual([`**[now1](${url(1)})**`, '- fresh', '_+2 older_'])
-    // Each older need is still in its own row.
-    expect(textOf(pages)).toContain('**🫵 On you**\n- stale one · ⚠ 4d')
-    expect(textOf(pages)).toContain('**🫵 On you**\n- stale two · ⚠ 4d')
+    expect(pages[0]![0]!.description).toContain('- stale one · ⚠ 4d')
+    expect(pages[0]![0]!.description).toContain('- stale two · ⚠ 4d')
+    expect(pages[0]![0]!.description!.indexOf('stale one')).toBeLessThan(pages[0]![0]!.description!.indexOf('- fresh'))
   })
 
   // Guards: a row's need with no age (a two-day-old ask reading like a new one), and a scoped board of a session with an overview and children repeating their asks above their rows.

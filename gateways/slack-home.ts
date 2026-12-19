@@ -2,7 +2,7 @@
  * The Home board (shared/home-board.ts) as Slack's App Home tab: Block Kit, the board's plain text escaped here and nowhere else.
  */
 
-import { notListedText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardHeld } from '../shared/home-board.js'
+import { moreText, notListedText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardHeld } from '../shared/home-board.js'
 import { cutAtWord, firstChars } from '../shared/text.js'
 import { homeStatusAction, homeStatusLabel, homeStatusName, homeStatusTone } from '../infra/home-status.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
@@ -174,15 +174,15 @@ function longIdleLine(sessions: HomeBoard['longIdle']): string {
 
 const onYouLine = (n: BoardNeed): string => `• ${n.key ? `${n.url ? `<${url(n.url)}|${esc(n.key)}>` : esc(n.key)}${n.name ? ` ${esc(n.name)}` : ''}${n.label ? ` \`${esc(n.label)}\`` : ''}${n.holder ? ` · *${esc(n.holder)}*` : ''} · ${moveText(n.text, n.moveUrl)}` : `${n.holder ? `*${esc(n.holder)}* · ` : ''}${moveText(n.text, n.moveUrl)}`}${n.wait ? ` · ${n.wait}` : ''}${n.chip ? ` · ${chipText(n.chip)}` : ''}`
 /** One line per need, a session's run under its name once. */
-const onYouBody = (needs: BoardNeed[], more: number, older: number): string[] => [...runsOf(needs).flatMap(r => [...(r.session ? [`*${link(r.session.url, r.session.name)}*`] : []), ...r.needs.map(onYouLine)]), ...(more ? [`_+${more} more_`] : []), ...(older ? [`_+${older} older_`] : [])]
+const onYouBody = (needs: BoardNeed[], more: number, pastDay: number): string[] => [...runsOf(needs).flatMap(r => [...(r.session ? [`*${link(r.session.url, r.session.name)}*`] : []), ...r.needs.map(onYouLine)]), ...(more ? [`_${moreText(more, pastDay)}_`] : [])]
 
-/** Whether the On you section has room for the On you with these `needs` listed, `more` counted past them and `older` folded (its head line is the longest, 'nothing on you'). */
-export const onYouFits: OnYouFits = (needs, more, older) => ['*🫵 nothing on you*', ...onYouBody(needs, more, older)].join('\n').length <= SECTION_TEXT_MAX
+/** Whether the On you section has room for the On you with these `needs` listed, `more` counted past them (`pastDay` of those past a day) (its head line is the longest, 'nothing on you'). */
+export const onYouFits: OnYouFits = (needs, more, pastDay) => ['*🫵 nothing on you*', ...onYouBody(needs, more, pastDay)].join('\n').length <= SECTION_TEXT_MAX
 
 /** The On you as one section's text: how many, then one line per thing waiting, oldest first, then the counts of the rest. */
 function onYouText(o: BoardOnYou): string {
-  const total = o.needs.length + o.more + o.older
-  return [`*🫵 ${total ? `${total} on you` : 'nothing on you'}*`, ...onYouBody(o.needs, o.more, o.older)].join('\n')
+  const total = o.needs.length + o.more
+  return [`*🫵 ${total ? `${total} on you` : 'nothing on you'}*`, ...onYouBody(o.needs, o.more, o.pastDay)].join('\n')
 }
 
 /** How the Slack gateway draws the board when `[home.slack]` sets a layout: sessions nested under their parent, each drawn once. Its default layout is the state one. */
@@ -194,7 +194,7 @@ const BLOCK_BUDGET = 99
 /** On me or On others as one section's text, or nothing when nothing is held. */
 function heldBlocks(emoji: string, what: string, h: BoardHeld | null): HomeTabBlock[] {
   if (!h || !(h.items.length + h.more)) return []
-  return [{ type: 'section', text: { type: 'mrkdwn', text: [`*${emoji} ${h.items.length + h.more} ${what}*`, ...onYouBody(h.items, h.more, 0)].join('\n') } }, { type: 'divider' }]
+  return [{ type: 'section', text: { type: 'mrkdwn', text: [`*${emoji} ${h.items.length + h.more} ${what}*`, ...onYouBody(h.items, h.more, h.pastDay)].join('\n') } }, { type: 'divider' }]
 }
 
 /** A row's blocks: its line with its status button, then its progress or links. `depth` indents a child under the session that spawned it. */

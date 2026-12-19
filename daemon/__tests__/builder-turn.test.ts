@@ -114,12 +114,12 @@ describe('an item that sends no holder follows its builder\'s effective turn', (
     // Sent a second ago, the same turn first seen a minute ago: listed, with the minute.
     mk('bt-inv2', 'inv2', { parentId: 'bt-o', progress: progress({ holder: 'you', next: 'pick A or B', at: now - 1000, turnSeen: now - 60_000 } as never) })
     const board = await boardOf([owner, registry.get('bt-inv2')!], () => 'working')
-    expect(board.onYou!.older).toBe(0)
+    expect(board.onYou).toMatchObject({ more: 0, pastDay: 0 })
     expect(board.onYou!.needs.map(n => [n.key, n.text, n.since])).toEqual([['INC-2', 'pick A or B', now - 60_000]])
     // The turn first seen three days ago is an old need, whenever it was sent.
     registry.get('bt-inv2')!.progress!.turnSeen = now - 3 * 86_400_000
     const old = await boardOf([owner, registry.get('bt-inv2')!], () => 'working')
-    expect(old.onYou!.older).toBe(1)
+    expect(old.onYou!.needs.map(n => n.wait)).toEqual(['⚠ 3d'])   // listed with its wait, not folded away
   })
 
   test('two items following one builder count its turn once: the first takes it, the other says it is with the first', async () => {

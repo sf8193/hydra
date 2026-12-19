@@ -51,7 +51,7 @@ export function layoutProblem(modules: unknown, allowed: readonly string[]): str
   const twice = modules.find((m, i) => modules.indexOf(m) !== i)
   if (twice !== undefined) return `"${twice}" is listed twice: a module is drawn once`
   const missing = HOLDER_GROUPS.filter(g => !modules.includes(g))
-  if (missing.length) return `must include ${missing.map(g => `"${g}"`).join(', ')}: an item held by ${missing.map(g => g === 'on_you' ? 'the operator' : g === 'on_me' ? 'me' : 'others').join(' or ')} is never left out of the board-wide groups`
+  if (missing.length) return `must include ${missing.map(g => `"${g}"`).join(', ')}: leaving ${missing.length === 1 ? 'it' : 'them'} out would hide the items held by ${missing.map(g => g === 'on_you' ? 'the operator' : g === 'on_me' ? 'me' : 'others').join(' or ')}`
   return undefined
 }
 

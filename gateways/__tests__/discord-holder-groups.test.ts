@@ -185,7 +185,7 @@ describe('fuzz: random boards lose no need, no session in trouble and no held it
         const seen = lines(e).flatMap(l => l.startsWith('- ') ? [`${session}|${l}`] : (session = l, []))
         expect(new Set(seen).size).toBe(seen.length)
       }
-      const you = b.onYou ? b.onYou.needs.length + b.onYou.more + b.onYou.older : 0
+      const you = b.onYou ? b.onYou.needs.length + b.onYou.more : 0
       counts.needs += you
       // Every keyed need is counted; beyond them only a folded child that needs you with no line of its own adds one (it has no row to say it).
       const keyed = new Set(rows.flatMap(s => (items.get(s.sessionId) ?? []).filter(i => holds('you', i)).map(i => i.key.toLowerCase()))).size

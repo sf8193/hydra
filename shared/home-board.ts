@@ -58,12 +58,12 @@ export const notListedText = (n: HomeBoard['notListed']): string | undefined => 
 
 /** One thing waiting on the operator: a `needs_you` line or an overview item held by "you", with the session it is in (absent on that session's own board, where every line is its). */
 export type BoardNeed = { session?: { name: string; url: string }; /** Who holds it, when it is someone else's (On others). */ holder?: string; text: string; /** Where the move is done, when the item has it: the text is drawn as a link. */ moveUrl?: string; /** The item's key, when it is one. */ key?: string; url?: string; /** The item's short name, its label and the builder working on it, when it has them. */ name?: string; label?: string; chip?: BoardChip; /** When it began waiting, ms. */ since: number; /** How long it has waited, when that is long (waitMark). */ wait?: string }
-export type BoardOnYou = { needs: BoardNeed[]; /** Past the lines kept: counted, not listed. */ more: number; /** Waiting longer than OLD_NEED_MS on an all-sessions board: counted, not listed; each is still in its session's row. */ older: number }
+export type BoardOnYou = { needs: BoardNeed[]; /** Past the lines kept: counted, not listed. */ more: number; /** Of those counted in `more`, how many have waited a day or more. */ pastDay: number }
 /** The board-wide On me or On others: the items held by me or by someone else, oldest first, as many as the gateway has room for; the rest counted in `more`. Each item names its holder (`holder`) when it is someone else. */
-export type BoardHeld = { items: BoardNeed[]; /** Past the lines kept: counted, not listed. */ more: number }
-/** How long a need waits before the all-sessions board folds it into "+N older". */
+export type BoardHeld = { items: BoardNeed[]; /** Past the lines kept: counted, not listed. */ more: number; /** Of those counted in `more`, how many have waited a day or more. */ pastDay: number }
+/** How long a need or item waits before it carries the wait mark and counts as "past a day". */
 export const OLD_NEED_MS = 24 * 60 * 60 * 1000
-/** Whether a need or item has waited a day or more: the one test of the mark (waitMark) and of the all-sessions board's fold into "+N older". A missing time is not long. */
+/** Whether a need or item has waited a day or more: the one test of the mark (waitMark) and of a group's "past a day" count. A missing time is not long. */
 export const isLongWait = (since: number, now: number): boolean => now - since >= OLD_NEED_MS
 /**
  * How long a need or item has waited, drawn only when long: nothing under OLD_NEED_MS, then "⚠ 2d" in whole days. The one age style of
@@ -73,8 +73,18 @@ export const isLongWait = (since: number, now: number): boolean => now - since >
 export const waitMark = (since: number, now: number): string | undefined => isLongWait(since, now) ? `⚠ ${Math.floor((now - since) / OLD_NEED_MS)}d` : undefined
 /** The most lines the board-wide On you lists. */
 export const ON_YOU_LINES = 10
-/** Whether a gateway has room to draw the On you with these `needs` listed, `more` counted past them and `older` folded. */
-export type OnYouFits = (needs: BoardNeed[], more: number, older: number) => boolean
+/** Whether a gateway has room to draw a group with these `needs` listed and `more` counted past them, `pastDay` of those past a day. */
+export type OnYouFits = (needs: BoardNeed[], more: number, pastDay: number) => boolean
+/** What a group counts past the lines it lists (`rest`, oldest first listed): how many, and how many of those have waited a day or more. One rule for On you, On me and On others. */
+const overflow = (rest: BoardNeed[], now: number): { more: number; pastDay: number } => ({ more: rest.length, pastDay: rest.filter(n => isLongWait(n.since, now)).length })
+/** The line a group draws for what it counts past its lines: "+5 more", or "+5 more, 2 past a day" when some have waited that long. */
+export const moreText = (more: number, pastDay: number): string => `+${more} more${pastDay ? `, ${pastDay} past a day` : ''}`
+/** The group's lines: the oldest first (so a wait past a day is listed before a fresh one), as many as `max` and `fits` allow; the rest are counted (overflow). An item leaves a group only into a count, never into a row that may not be drawn. */
+function listOldest(sorted: BoardNeed[], max: number, fits: OnYouFits, now: number): { drawn: BoardNeed[]; more: number; pastDay: number } {
+  const drawn = sorted.slice(0, max)
+  while (drawn.length && !fits(drawn, sorted.length - drawn.length, overflow(sorted.slice(drawn.length), now).pastDay)) drawn.pop()
+  return { drawn, ...overflow(sorted.slice(drawn.length), now) }
+}
 
 /**
  * Whether a session's `needs_you` lines are needs of the operator: with no overview they are; with one, only the lines sent after it
@@ -203,11 +213,11 @@ const ownStates = (rows: OnYouRow[], scope?: { own?: string }): boolean => !!sco
  * The On you at the top of the board: what `rows` put on the operator (needsOf), one entry per item key (the oldest kept, from any
  * session) or per `needs_you` line (its session and text; equal lines from two sessions are two entries), oldest first. `scope` is set on
  * a board of one session's tree, `own` being that session: its lines do not name it, and when it sends an overview its own row draws
- * every item, so there is no block (null). Elsewhere a need older than OLD_NEED_MS is counted in `older`, not listed, when `foldOld`: each stays in its row. With no rows (a layout without a tree) there is no row to stay in, so `foldOld` is false and it is listed. The first
- * ON_YOU_LINES that `fits` the gateway's room are listed, the rest counted in `more`; `shown` and `listed` tell a row which of its
+ * every item, so there is no block (null). The first
+ * ON_YOU_LINES that `fits` the gateway's room are listed, oldest first, the rest counted in `more` and `pastDay` (listOldest: the rule of all three groups); `shown` and `listed` tell a row which of its
  * own lines and items are there, so it does not repeat them. The gateway draws exactly the lines returned, and cuts none.
  */
-export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: { own?: string }, foldOld = true): { onYou: BoardOnYou | null; shown: Set<string>; listed: Set<string> } {
+export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: { own?: string }): { onYou: BoardOnYou | null; shown: Set<string>; listed: Set<string> } {
   if (ownStates(rows, scope) && !needsOf(rows.find(r => r.sessionId === scope!.own)!).some(n => !n.key)) return { onYou: null, shown: new Set(), listed: new Set() }
   const all = new Map<string, BoardNeed>()
   const wait = (since: number) => { const w = waitMark(since, now); return w ? { wait: w } : {} }
@@ -225,15 +235,12 @@ export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: 
     else add(keyOf(r, n), entry(r, n))
   }
   const sorted = [...all.values()].sort((a, b) => a.since - b.since)
-  const older = scope || !foldOld ? [] : sorted.filter(n => isLongWait(n.since, now))
-  const fresh = sorted.filter(n => !older.includes(n))
-  const drawn = fresh.slice(0, ON_YOU_LINES)
-  while (drawn.length && !fits(drawn, fresh.length - drawn.length, older.length)) drawn.pop()
+  const { drawn, more, pastDay } = listOldest(sorted, ON_YOU_LINES, fits, now)
   const kept = new Set(drawn)
   const shown = new Set<string>()
   const listed = new Set<string>()
   for (const r of rows) for (const n of needsOf(r)) if (kept.has(standsFor.get(`${r.sessionId}\n${n.text}`) ?? all.get(keyOf(r, n))!)) (n.key ? listed : shown).add(`${r.sessionId}\n${n.key ?? n.text}`)
-  return { onYou: { needs: drawn, more: fresh.length - drawn.length, older: older.length }, shown, listed }
+  return { onYou: { needs: drawn, more, pastDay }, shown, listed }
 }
 
 /** The most lines the board-wide On me and On others list each: a full board keeps room for its rows, and the rest is counted. */
@@ -272,15 +279,14 @@ export function heldOf(rows: OnYouRow[], kind: 'me' | 'others', fits: OnYouFits,
     if (own?.declared && typeof own.holder === 'object' && !r.turnCarried) all.set(`${r.sessionId}\n\0self`, entryOf(r, { text: own.move, ...(own.moveUrl ? { moveUrl: own.moveUrl } : {}), since: r.progress!.at }, own.holder))
   }
   const sorted = [...all.values()].sort((a, b) => a.since - b.since)
-  const drawn = sorted.slice(0, HELD_LINES)
-  while (drawn.length && !fits(drawn, sorted.length - drawn.length, 0)) drawn.pop()
+  const { drawn, more, pastDay } = listOldest(sorted, HELD_LINES, fits, now)
   const kept = new Set(drawn)
   const listed = new Set<string>()
   for (const r of rows) {
     for (const i of itemsOf(r).items.filter(heldBy)) if (kept.has(all.get(collapsed.get(id(r, i.key)) ?? id(r, i.key))!)) listed.add(`${r.sessionId}\n${i.key}`)
     if (kept.has(all.get(`${r.sessionId}\n\0self`)!)) listed.add(selfListedKey(r.sessionId))
   }
-  return { held: { items: drawn, more: sorted.length - drawn.length }, listed }
+  return { held: { items: drawn, more, pastDay }, listed }
 }
 
 /** The board's own session with an overview: the title names it, so its row opens with the overview and has no header line. */

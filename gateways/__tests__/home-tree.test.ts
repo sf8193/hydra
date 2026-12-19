@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test'
 import { discordHomePages, onYouFits as discordFits } from '../discord-home.js'
 import { slackHomeBlocks, onYouFits as slackFits } from '../slack-home.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
-import { notListedText, boardOverview, LONG_IDLE_MS, type BoardSession } from '../../shared/home-board.js'
+import { moreText, notListedText, boardOverview, LONG_IDLE_MS, type BoardNeed, type BoardSession } from '../../shared/home-board.js'
 import { DEFAULT_LAYOUT, type HomeLayout } from '../../shared/home-layout.js'
 import { foldDeepest, nest } from '../../shared/home-tree.js'
 import { __test as classicTest } from '../../app/home-classic.js'
@@ -187,19 +187,44 @@ describe('what is cut is counted', () => {
   test('30 sessions that each ask the operator: On you lists what fits and counts the rest, on both layouts, so listed + counted is all 30', () => {
     const rows = Array.from({ length: 30 }, (_, i) => row(`a${String(i).padStart(2, '0')}`, '🐾', { status: 'needs_you', progress: { inFlight: '', next: '', needsYou: [`question ${i}`], at: NOW - 60_000 * i } }))
     for (const b of [command(rows), tab(rows)]) {
-      expect(b.onYou!.needs.length + b.onYou!.more + b.onYou!.older).toBe(30)
+      expect(b.onYou!.needs.length + b.onYou!.more).toBe(30)
       expect(b.onYou!.more).toBeGreaterThan(0)
     }
     expect(discordText(command(rows))).toMatch(/\+\d+ more/)
   })
 
-  test('a need older than a day is listed, not folded away, where the layout draws no row to keep it in', () => {
+  test('a need older than a day is listed, oldest first and never folded into a row, on both layouts', () => {
     const rows = [row('old', '🐾', { status: 'needs_you', progress: { inFlight: '', next: '', needsYou: ['ancient question'], at: NOW - 3 * 24 * 3_600_000 } })]
-    expect(command(rows, HOLDERS).onYou!.older).toBe(0)
+    for (const b of [command(rows, HOLDERS), command(rows), tab(rows)]) {
+      expect(b.onYou).toMatchObject({ more: 0, pastDay: 0 })
+      expect(b.onYou!.needs.map(n => n.text)).toEqual(['ancient question'])
+    }
     expect(discordText(command(rows, HOLDERS))).toContain('ancient question')
-    expect(tab(rows).onYou!.older).toBe(1)
+  })
+
+  test('an On you need past a day in a session idle over a day is listed with its key and link, not left to a row that is not drawn', () => {
+    const idle = row('quiet', '🐾', { status: 'idle', lastActive: NOW - 3 * 24 * 3_600_000, progress: { inFlight: '', next: '', needsYou: ['sign the form'], at: NOW - 3 * 24 * 3_600_000 } })
+    for (const b of [command([idle]), tab([idle])]) {
+      expect(b.onYou!.needs.map(n => n.text)).toEqual(['sign the form'])
+      expect(b.onYou!.needs[0]!.session?.name).toBe('quiet')
+    }
+  })
+
+  test('past the room the count says how many of the rest are past a day', () => {
+    const day = 24 * 3_600_000
+    const rows = Array.from({ length: 30 }, (_, i) => row(`a${String(i).padStart(2, '0')}`, '🐾', { status: 'needs_you', progress: { inFlight: '', next: '', needsYou: [`question ${i}`], at: NOW - (i < 3 ? 3 * day : 60_000) } }))
+    const b = command(rows)
+    expect(b.onYou!.needs.slice(0, 3).every(n => n.wait)).toBe(true)   // the three past a day come first
+    expect(b.onYou!.pastDay).toBe(0)
+    expect(b.onYou!.more).toBeGreaterThan(0)
+    expect(discordText(b)).toMatch(/\+\d+ more/)
+    // With every need past a day, so is everything counted.
+    const old = command(rows.map((r, i) => ({ ...r, progress: { ...(r.progress as object), at: NOW - (2 + i / 100) * day } }) as Row))
+    expect(old.onYou!.pastDay).toBe(old.onYou!.more)
+    expect(discordText(old)).toContain(`+${old.onYou!.more} more, ${old.onYou!.more} past a day`)
   })
 })
+
 
 describe('nest and foldDeepest', () => {
   const r = (id: string, parent?: string) => ({ sessionId: id, parent })
@@ -266,8 +291,8 @@ describe('fuzz: random forests on the Slack tab', () => {
       const troubled = rows.filter(r => r.status !== 'working' && r.status !== 'idle')
       for (const r of troubled) expect(text, `seed ${seed} ${r.name}`).toContain(`|${r.name}>`)
       const you = b.onYou!
-      expect(you.needs.length + you.more + you.older, `seed ${seed}`).toBeGreaterThanOrEqual(rows.filter(r => (r.progress as { needsYou: string[] }).needsYou.length).length)
-      t.boards++; t.sessions += n; t.trouble += troubled.length; t.folded += folded; t.needs += you.needs.length + you.more + you.older; t.over += left ? 1 : 0
+      expect(you.needs.length + you.more, `seed ${seed}`).toBeGreaterThanOrEqual(rows.filter(r => (r.progress as { needsYou: string[] }).needsYou.length).length)
+      t.boards++; t.sessions += n; t.trouble += troubled.length; t.folded += folded; t.needs += you.needs.length + you.more; t.over += left ? 1 : 0
     }
     console.log(`slack tab fuzz: ${t.boards} boards, ${t.sessions} sessions, ${t.trouble} in trouble, ${t.folded} folded into counts, ${t.over} boards past the last-resort cut, ${t.needs} needs listed or counted`)
   }, 60_000)
@@ -297,8 +322,8 @@ describe('fuzz: every layout the loader accepts loses no session, no held item a
   const HOLD = ['on_you', 'on_me', 'on_others'] as const
   const layouts: HomeLayout[] = [0, 1, 2, 3, 4, 5, 6, 7].map(m => ({ modules: [...HOLD, ...(m & 1 ? ['tree' as const] : []), ...(m & 2 ? ['idle' as const] : []), ...(m & 4 ? ['recent' as const] : [])] }))
     .concat([{ modules: ['on_others', 'tree', 'on_you', 'recent', 'on_me', 'idle'] }])
-  test('Slack and Discord, 9 layouts x 80 forests: every session is a row, named or counted; every held item is listed or counted in its group; every wait past a day is drawn', () => {
-    const total = { boards: 0, sessions: 0, items: 0, old: 0, counted: 0 }
+  test('Slack and Discord, 9 layouts x 80 forests: every session is a row, named or counted; every held item is listed or counted in its group, oldest first, the count saying how many are past a day (all three groups)', () => {
+    const total = { boards: 0, sessions: 0, items: 0, old: 0, counted: 0, pastDayCounted: 0 }
     for (const layout of layouts) {
       for (let seed = 1; seed <= 80; seed++) {
         const rnd = seeded(seed * 31 + layout.modules.length)
@@ -313,7 +338,7 @@ describe('fuzz: every layout the loader accepts loses no session, no held item a
             const holder = (['you', 'me', { external: 'bank' }] as const)[Math.floor(rnd() * 3)]!
             const days = rnd() * 5
             const key = `K${name}${k}`
-            held.push({ key, holder: holder === 'you' ? 'you' : holder === 'me' ? 'me' : 'others', old: days >= 1.05 })
+            held.push({ key, holder: holder === 'you' ? 'you' : holder === 'me' ? 'me' : 'others', old: days >= 1 })
             return { key, move: `move ${key}`, holder, seen: NOW - days * DAY, since: NOW - days * DAY }
           })
           rows.push(row(name, '🐾', { ...(parent ? { parentId: parent } : {}), status, lastActive: NOW - Math.floor(rnd() * 3 * LONG_IDLE_MS), progress: { inFlight: 'building', next: 'testing', needsYou: [], at: NOW - 3_600_000, overview: { at: NOW - 3_600_000, items } } as never }))
@@ -335,24 +360,40 @@ describe('fuzz: every layout the loader accepts loses no session, no held item a
           } else {
             expect(text, `${where} the line of what the layout left out`).toContain(b.notListed ? notListedText(b.notListed)! : '')
           }
-          // Every held item is listed or counted in its group.
-          for (const [kind, group] of [['me', b.onMe], ['others', b.onOthers]] as const) {
+          // One rule for On you, On me and On others: the oldest first, the rest counted with how many of them are past a day, and every item listed or counted.
+          for (const [kind, group] of [['you', b.onYou], ['me', b.onMe], ['others', b.onOthers]] as const) {
             const mine = held.filter(h => h.holder === kind)
-            expect((group?.items.length ?? 0) + (group?.more ?? 0), `${where} ${surface} ${kind}`).toBe(mine.length)
-            if (!group?.more) for (const h of mine) {
-              const line = text.split('\n').find(l => l.includes(h.key))
-              expect(line, `${where} ${surface} ${h.key}`).toBeDefined()
-              // A wait past a day is drawn with its mark.
-              if (h.old) expect(line, `${where} ${surface} ${h.key} wait`).toContain('⚠')
-              total.old += h.old ? 1 : 0
-            } else total.counted += group.more
+            const g = group as { needs?: BoardNeed[]; items?: BoardNeed[]; more: number; pastDay: number } | null
+            const listed: BoardNeed[] = g?.items ?? g?.needs ?? []
+            const more = g?.more ?? 0
+            const pastDay = g?.pastDay ?? 0
+            expect(listed.length + more, `${where} ${surface} ${kind} listed or counted`).toBeGreaterThanOrEqual(mine.length)
+            if (kind !== 'you') expect(listed.length + more, `${where} ${surface} ${kind}`).toBe(mine.length)
+            expect(listed.map(n => n.since), `${where} ${surface} ${kind} oldest first`).toEqual([...listed.map(n => n.since)].sort((x, y) => x - y))
+            expect(pastDay, `${where} ${surface} ${kind} past a day within the count`).toBeLessThanOrEqual(more)
+            if (kind !== 'you') expect(pastDay, `${where} ${surface} ${kind} past-a-day count`).toBe(mine.sort((x, y) => (x.old === y.old ? 0 : x.old ? -1 : 1)).filter(h => h.old).length - listed.filter(n => n.wait).length)
+            // A wait past a day is never counted while a fresh item is listed ahead of it.
+            if (pastDay) expect(listed.every(n => n.wait), `${where} ${surface} ${kind} a fresh item listed before a wait past a day`).toBe(true)
+            if (more) expect(text, `${where} ${surface} ${kind} the count's words`).toContain(moreText(more, pastDay))
+            for (const n of listed.filter(n => n.key)) expect(!!n.wait, `${where} ${surface} ${kind} ${n.key} wait mark`).toBe(!!held.find(h => h.key === n.key)?.old)
+            for (const h of mine) {
+              const drawn = listed.some(n => n.key === h.key)
+              if (drawn) {
+                const line = text.split('\n').find(l => l.includes(h.key))
+                expect(line, `${where} ${surface} ${h.key}`).toBeDefined()
+                if (h.old) expect(line, `${where} ${surface} ${h.key} wait`).toContain('⚠')
+                total.old += h.old ? 1 : 0
+              }
+            }
+            total.counted += more
+            total.pastDayCounted += pastDay
             total.items += mine.length
           }
           total.boards++; total.sessions += n
         }
       }
     }
-    console.log(`layout fuzz: ${total.boards} boards, ${total.sessions} sessions, ${total.items} held items (${total.old} waits past a day drawn, ${total.counted} counted past a group's room)`)
+    console.log(`layout fuzz: ${total.boards} boards, ${total.sessions} sessions, ${total.items} held items (${total.old} waits past a day drawn, ${total.counted} counted past a group's room, ${total.pastDayCounted} of those past a day)`)
   }, 120_000)
 })
 

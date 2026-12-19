@@ -80,7 +80,7 @@ describe('the board order', () => {
     expect(boardOf(true).onYou!.needs.map(n => [n.session?.name, n.text, n.since])).toEqual([['s', 'pick a name', NOW - 60_000]])
     expect(selfOf(boardOf(true))).toBe('build · next: ship')
     expect(drawnNeeds(boardOf(true).sessions[0])).toEqual([])
-    expect(boardOf(false).onYou).toEqual({ needs: [], more: 0, older: 0 })
+    expect(boardOf(false).onYou).toEqual({ needs: [], more: 0, pastDay: 0 })
     expect(selfOf(boardOf(false))).toBe('build · next: ship')
     expect(drawnNeeds(boardOf(false).sessions[0])).toEqual([])
   })
@@ -139,20 +139,20 @@ describe('the board order', () => {
   })
 
   // Guards: a need waiting for days heading the block of every session; and a need folded out of the block vanishing from the board.
-  test('an all-sessions board folds needs older than a day into "older"; each stays in its own row', () => {
+  test('an all-sessions board lists needs oldest first, a wait past a day before a fresh one; a need is never folded into a row', () => {
     const progress = (at: number) => ({ inFlight: 'a', next: 'b', needsYou: ['sign it'], at })
     const rows = [
       { ...row('stale', 'needs_you', 0), openLines: true, progress: progress(NOW - LONG_IDLE_MS - 1) },
       { ...row('fresh', 'needs_you', 0), openLines: true, progress: progress(NOW - 60_000) },
     ]
     const board = build(rows)
-    expect(board.onYou).toMatchObject({ more: 0, older: 1 })
-    expect(board.onYou!.needs.map(n => n.session?.name)).toEqual(['fresh'])
+    expect(board.onYou).toMatchObject({ more: 0, pastDay: 0 })
+    expect(board.onYou!.needs.map(n => n.session?.name)).toEqual(['stale', 'fresh'])
     const drawn = (name: string) => drawnNeeds(board.sessions.find(s => s.name === name)!)
-    expect(drawn('stale')).toEqual(['sign it'])
+    expect(drawn('stale')).toEqual([])
     expect(drawn('fresh')).toEqual([])
-    // The same needs on a scoped board are all listed.
-    expect(build(rows, 'fresh').onYou).toMatchObject({ older: 0 })
+    // Past the room, the count says how many of the rest are past a day.
+    expect(build(rows, 'fresh').onYou).toMatchObject({ pastDay: 0 })
   })
 
   // Guards: an operator's reply clearing an item the session still holds on them, which left an On you above a row that said nothing was needed.

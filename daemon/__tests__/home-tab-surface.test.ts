@@ -101,11 +101,11 @@ describe('rowsOf reads what the board nests and orders by: a guest\'s host, and 
       specialists: { ops: { id: 'ops', workdir: '/srv/x', kickoff: 'k', homePlace: '555', reachableBy: [], sessions: 'shared', maxSessions: 20, renamedFrom: [], restricted: false, homeLayout: ['on_others', 'on_you', 'on_me'] } },
     } as any)
     const bornFor = live('hts-ops', { policy: { specialist: 'ops', restricted: false } })
-    const plain = live('hts-plain')
+    const plain = live('ops')   // named as the specialist: a lookup by the session's name would hand it the layout
     try {
       const { rows } = await dashboardTest!.rowsOf([bornFor, plain], 10, probe)
       expect(rows.find(r => r.name === 'hts-ops')!.holders).toEqual(['on_others', 'on_you', 'on_me'])
-      expect(rows.find(r => r.name === 'hts-plain')!.holders).toBeUndefined()
-    } finally { done('hts-ops', 'hts-plain') }
+      expect(rows.find(r => r.name === 'ops')!.holders).toBeUndefined()
+    } finally { done('hts-ops', 'ops') }
   })
 })
