@@ -15,7 +15,7 @@ const wire = (id: string) => transport.set(id, { sessionId: id, buf: '', socket:
 for (const [i, id] of ids.entries()) {
   registry.set(id, {
     sessionId: id, tmuxName: id === 'kt-59' ? STUCK : `kt${i}`, threadId: `${id}-thread`, topic: 't', createdAt: Date.now(), lastActive: Date.now() - i,
-    listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => true, usage: () => null }),
+    listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ liveness: () => 'alive', usage: () => null }),
   } as never)
 }
 afterAll(() => { for (const id of ids) { registry.delete(id); transport.delete(id) } })
