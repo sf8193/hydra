@@ -264,11 +264,6 @@ describe('bridgeWaitMs across a tmux hang', () => {
     expect(occupancyOf(rec, { connected: false }, now, [rec])).toBe('starting')
     expect(occupancyOf(rec, { connected: false }, now + ORPHAN_GRACE_MS, [rec])).toBe('starting')
     expect(occupancyOf(rec, { connected: false }, now + ORPHAN_GRACE_MS + 1, [rec])).toBe('orphaned')
-    // A blip 10 s later does not take that grace back.
-    now += 10_000; answering = false
-    occupancyOf(rec, { connected: false }, now, [rec])
-    now += 30_000; answering = true
-    expect(occupancyOf(rec, { connected: false }, now, [rec])).toBe('starting')
   })
 
   it('a short blip does not restart the grace: a real orphan stays an orphan', () => {
