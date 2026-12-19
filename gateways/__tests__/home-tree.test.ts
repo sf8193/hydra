@@ -213,7 +213,10 @@ describe('the layout picks the modules; some guarantees are not the layout\'s to
       const rows = [sends('outer', { status: 'login_required' }), kid('sub', 'outer', rootOver), kid('inner', 'sub')]   // `outer` is in trouble, so it stays on the board
       const b = command(rows, { modules: ['on_you', 'tree'], treeRoot: 'sub' })
       expect(rowsOf(b.sessions).map(x => x.name)).toEqual(expect.arrayContaining(['sub', 'outer']))
-      expect(JSON.stringify(rowsOf(b.sessions).find(x => x.name === 'outer'))).not.toContain('inner')   // inner is a row of its own or folded into sub, never into outer
+      expect(JSON.stringify(rowsOf(b.sessions).find(x => x.name === 'outer'))).not.toContain('inner')   // never into outer
+      const names = rowsOf(b.sessions).map(x => x.name)
+      // inner is a row of its own, or folded into sub (a root idle over a day receives folds): then it is no row and sub's row names it
+      expect(names.includes('inner') || JSON.stringify(rowsOf(b.sessions).find(x => x.name === 'sub')).includes('inner')).toBe(true)
     }
   })
 
@@ -239,6 +242,16 @@ describe('the layout picks the modules; some guarantees are not the layout\'s to
     const h = rowsOf(b.sessions).find(s => s.name === 'h')
     expect(h?.holds).toBe(true)
     expect(foldable(h!)).toBe(false)
+  })
+
+  test('a need already listed in the top On you still makes its row hold: the row is not folded, though its overview no longer lists the need', () => {
+    const holder = kid('h', 'nobody2', { progress: { inFlight: '', next: '', needsYou: ['sign it'], at: NOW - 1000 } })
+    const b = tab([kid('sub', 'nobody'), holder], { modules: ['on_you', 'tree'] })
+    expect(b.onYou?.needs.map(n => n.text)).toContain('sign it')
+    const h = rowsOf(b.sessions).find(s => s.name === 'h')!
+    expect(h.progress?.overview?.groups.some(g => g.kind === 'you' && g.items.length > 0)).toBeFalsy()   // what the fold check used to read: it saw nothing held
+    expect(h.holds).toBe(true)
+    expect(foldable(h)).toBe(false)
   })
 
   test('the publish key covers everything the tab draws, and not the clock', () => {
