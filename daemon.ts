@@ -19,7 +19,8 @@ import { bootRefusal, BOOT_REFUSED_FILE } from './infra/migrate.js'
 import { gateway, TOKEN, PLATFORM, STATE_DIR, SOCK_PATH, heartbeatPath, DEFAULT_SESSION_CHANNEL, resolveDefaultChannel } from './infra/config.js'
 import { syncMods } from './infra/mods.js'
 import { syncDaemonBridge } from './engines/bridge-sync.js'
-import { registry, threadRegistry, reattachAdapters, engineRecords } from './sessions/registry.js'
+import { registry, threadRegistry, reattachAdapters, engineRecords, unsavedRecordNotices } from './sessions/registry.js'
+import { recordStore } from './sessions/record-store.js'
 import { engines, resolveEngine } from './sessions/engine-instances.js'
 import { startCodexRuntime } from './app/codex-runtime.js'
 import { bindDaemon } from './app/bind.js'
@@ -86,6 +87,7 @@ async function startGateway(startupGapMs: number | null, attempt = 0): Promise<v
     void announceRestartComplete()
     void deliverWatchdogAlert()
     void retryHydraConfigAlert()
+    for (const notice of unsavedRecordNotices()) void notifyOperator(`⚠️ ${notice}`).then(sent => { if (!sent) process.stderr.write('daemon: the operator was not told that records are not being saved; hydra health shows it\n') })
     // Send the standalone recovery report only if auto-recovery won't post: otherwise the gap is folded into its summary
     // (~30s later), and this report would mislead with "N disconnected" right before recovery fixes them. Recovery posts when
     // it has a candidate (bootRecoveryCandidate: the one test both read; a record already left dead as idle is none).
@@ -128,7 +130,7 @@ function shutdown(): void {
 
   setTimeout(() => process.exit(0), 2000)
   // A save still waiting on the platform dies with this process: say so in its thread first.
-  void announceUnsavedTranscripts().finally(() => Promise.resolve(gateway.stop()).finally(() => process.exit(0)))
+  void Promise.allSettled([recordStore.flush(), announceUnsavedTranscripts().finally(() => gateway.stop())]).finally(() => process.exit(0))
 }
 
 /** Explicit daemon boot sequence — runs every startup gate, bind, engine start, and timer in order. */
@@ -168,7 +170,8 @@ export async function boot(): Promise<void> {
     try { unlinkSync(marker) } catch {}
   }
 
-  threadRegistry.boot(registry)
+  await registry.load()
+  await threadRegistry.boot(registry)
   reattachAdapters(resolveEngine)
   for (const info of registry.values()) {
     if (!info.adapter) throw new Error(`boot: session ${info.sessionId} (${info.tmuxName}) has no adapter after reattach`)

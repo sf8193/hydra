@@ -16,6 +16,9 @@ import { policyIdFor } from '../../app/restricted.js'
 import { threadNotices } from '../../shared/notice-limit.js'
 import type { HydraConfig, Specialist } from '../../config/types.js'
 import './arm-gate.js'
+import { bootSharedRegistries } from './loaded-registry.js'
+
+await bootSharedRegistries()
 
 process.stderr.write = (() => true) as any
 

@@ -1,10 +1,11 @@
 // `hydra progress`: a session's script sets its own /home progress over the CLI socket, through the one writer set_progress uses.
-import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
+import { afterEach, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { handleCLIRequest } from '../../app/cli-handler.js'
 import { progressCommand } from '../../cli/progress.js'
-import { registry, SessionRegistry } from '../../sessions/registry.js'
+import { registry } from '../../sessions/registry.js'
+import { bootSharedRegistries, loadedRegistry } from './loaded-registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { issueSessionToken } from '../../sessions/cli-caller.js'
 import { notePendingReply, _pendingForTesting, _resetReplyGuardForTesting } from '../../app/reply-guard.js'
@@ -31,6 +32,7 @@ function seed() {
 const progress = (caller: unknown, params: Record<string, unknown>) =>
   handleCLIRequest({ type: 'cli', command: 'progress', id: `p-${++n}`, params, ...(caller !== undefined ? { caller } : {}) })
 
+beforeAll(bootSharedRegistries)
 beforeEach(() => _resetReplyGuardForTesting())
 afterEach(() => { for (const id of ids.splice(0)) { registry.delete(id); transport.bridges.delete(id) }; _resetReplyGuardForTesting() })
 
@@ -94,7 +96,7 @@ test('the progress is in sessions.json when the answer comes, and a registry loa
   expect(res.ok).toBe(true)
   const saved = JSON.parse(readFileSync(join(STATE_DIR, 'sessions.json'), 'utf8')).find((r: any) => r.sessionId === s.sessionId)
   expect(saved.progress).toMatchObject({ inFlight: 'merging', next: 'confirm the merge' })
-  const reloaded = new SessionRegistry().get(s.sessionId)
+  const reloaded = (await loadedRegistry()).get(s.sessionId)
   expect(reloaded?.progress).toMatchObject({ inFlight: 'merging', next: 'confirm the merge', needsYou: [] })
 })
 

@@ -453,3 +453,9 @@ test('`hydra conversations` without --json prints the lines and health as before
   expect(print(false)).toBe(JSON.stringify(view, null, 2))
   expect(JSON.parse(print(true)).data.entries).toEqual(entries)
 })
+
+test('hydra health says which saved records are not being saved and why; none reported, no line', () => {
+  const notice = "Sessions are not being saved. /s/sessions.json couldn't be loaded (JSON Parse error), so hydra started without some or all of the sessions saved in it. Anything that changes from now on is lost at the next restart. Fix: repair the file and restart. Moving it aside instead restarts with none of the saved sessions."
+  expect(capturedHealth({ ...HEALTH, unsavedRecords: [notice] })).toContain(`NOT SAVING: ${notice}`)
+  expect(capturedHealth(HEALTH)).not.toContain('not being saved')
+})

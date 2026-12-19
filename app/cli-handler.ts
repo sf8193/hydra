@@ -1,4 +1,4 @@
-import { registry, threadRegistry } from '../sessions/registry.js'
+import { registry, threadRegistry, unsavedRecordNotices } from '../sessions/registry.js'
 import { lendersOf, overviewOf, turnOf } from './turn.js'
 import { listedStatus } from './dashboard.js'
 import { isToolAllowed, pushChangedToolSurfaces, refusalText } from '../sessions/tool-surface.js'
@@ -290,6 +290,7 @@ function handleHealth(req: CLIRequestFor<'health'>): CLIResponse {
   const slack = slackConversationHealth()
   const runs = runsInProgress()
   const permissionGaps = gateway.permissionGaps?.() ?? []
+  const unsavedRecords = unsavedRecordNotices()
   return respond(req, true, {
     sessions: { total: sessions.length, connected, disconnected },
     tmux: tmuxServerState(),
@@ -302,6 +303,7 @@ function handleHealth(req: CLIRequestFor<'health'>): CLIResponse {
     ...(permissionGaps.length ? { permissionGaps } : {}),
     runs,
     ...(jobsClock() ? { jobs: jobsClock()!.health() } : {}),
+    ...(unsavedRecords.length ? { unsavedRecords } : {}),
   })
 }
 
