@@ -569,8 +569,6 @@ export type HydraConfig = {
   offLimits?: string[]
   /** `[operator_rules] files`: the operator's own rules files (absolute), the only files besides hydra.toml a `hydra config propose --file` may change, on the operator's tap. Absent: none. */
   operatorRules?: string[]
-  /** For each `[operator_rules] files` entry, the real path (symlinks resolved) it had when the config loaded. A write to the file goes only there. */
-  operatorRuleRealPaths?: Record<string, string>
   /** `[operator_rules] ask_only` and `confirm`: for a listed file, the highest kind of decision its rules may back. `ask`: only an ask
    *  (hard lines); `confirm`: an ask or a confirm-first. A listed file not here may back any kind, act-and-report included. Absent: none. */
   operatorRuleCeilings?: Record<string, 'ask' | 'confirm'>

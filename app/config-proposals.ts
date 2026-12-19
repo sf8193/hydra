@@ -15,7 +15,7 @@
 // in memory: a daemon restart drops them, and a click on one then says so.
 
 import { randomBytes } from 'crypto'
-import { appendFileSync, closeSync, constants, copyFileSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'fs'
+import { appendFileSync, closeSync, constants, copyFileSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'fs'
 import { basename, join } from 'path'
 import { STATE_DIR, gateway, PLATFORM } from '../infra/config.js'
 import { BUSY, withHydraTomlLock, writeKeepingMode } from '../infra/append.js'
@@ -45,9 +45,9 @@ export const CONFIG_CHANGES_LOG = 'config-changes.jsonl'
 const CLICK_RE = /^cfgprop:(approve|reject):([0-9a-f]{10})$/
 
 /** `thread`: the proposing session's thread, told the outcome; absent for a caller with no session token. `file`: a rules file the
- *  text replaces, with `cites`, the decision misses it answers (`missLines`: each in one line, for the operator, who sees what Approve marks as seen); absent: hydra.toml, with `summary`, what the change means. */
+ *  text replaces, with `target`, where it really is when proposed (a rules file may be kept as a link), and `cites`, the decision misses it answers (`missLines`: each in one line, for the operator, who sees what Approve marks as seen); absent: hydra.toml, with `summary`, what the change means. */
 export type Proposal = { id: string; by: string; thread?: string; why: string; base: string; text: string; at: number; diff: string[] } &
-  ({ file?: undefined; summary: ChangeSummary } | { file: string; cites: string[]; missLines: string[] })
+  ({ file?: undefined; summary: ChangeSummary } | { file: string; target: string; cites: string[]; missLines: string[] })
 /** The file a proposal changes, as messages name it. */
 const target = (p: { file?: string }) => p.file ?? 'hydra.toml'
 const pending = new Map<string, Proposal>()
@@ -68,12 +68,12 @@ const showHidden = (line: string) => line.replace(HIDDEN, c => `\\u{${c.codePoin
 
 export function proposalMessage(p: Proposal): string {
   // Only what came from the file or the proposer is written out: hydra's own lines (a ⚠️ is an emoji and its variation selector) are not.
-  const fromProposer = [p.why, ...(p.file === undefined ? [...p.summary.loud, ...p.summary.newWarnings, ...p.summary.plain] : []), ...p.diff]
+  const fromProposer = [p.why, ...(p.file === undefined ? [...p.summary.loud, ...p.summary.newWarnings, ...p.summary.plain] : p.target === p.file ? [] : [p.target]), ...p.diff]
   return [
     `📝 **${p.file === undefined ? 'hydra.toml' : `\`${p.file}\``} change proposed** by \`${p.by}\` (\`${p.id}\`)`,
     // The proposer's own words, shown as words: one line in a code span, which no markdown, fence or mention inside can leave.
     `Why, in the proposer's words: \`${showHidden(p.why.replace(/[`\r\n]+/g, ' '))}\``,
-    ...(p.file === undefined ? meaning(p.summary) : [...citedMisses(p.missLines), 'The text change:']),
+    ...(p.file === undefined ? meaning(p.summary) : [...(p.target === p.file ? [] : [`⚠️ The file is a link: Approve writes \`${showHidden(p.target.replace(/[`\r\n]+/g, ' '))}\`, where it points now.`]), ...citedMisses(p.missLines), 'The text change:']),
     '```diff',
     ...p.diff.map(l => fenceSafe(showHidden(l))),
     '```',
@@ -197,10 +197,11 @@ function rulesProposal(input: { by: string; thread?: string; why: string; text: 
   try { base = readFileSync(input.file, 'utf8') } catch (e) { return { ok: false, error: `can't read ${input.file}: ${(e as Error).message}` } }
   // The diff is against what the operator last approved, not the file as it is: a line a session added straight to the file is then part of
   // what they are asked to approve. With none on record the whole file is shown. `base` stays the file as it is, for the check at the write.
+  const target = realpathSync(input.file)   // read above, so it exists
   const diff = lineDiff(approvedRules(d.stateDir, input.file) ?? '', input.text)
   if (!diff) return { ok: false, error: 'the change is too large to show as a diff; propose it in smaller steps' }
   if (!diff.length) return { ok: false, error: `the proposed file is what the operator last approved for ${input.file}; nothing new to approve` }
-  return { ok: true, p: { ...head(input, d), base, diff, file: input.file, cites: input.cites, missLines: input.cites.map(id => missLine(open.find(m => m.decision.id === id)!)) } }
+  return { ok: true, p: { ...head(input, d), base, diff, file: input.file, target, cites: input.cites, missLines: input.cites.map(id => missLine(open.find(m => m.decision.id === id)!)) } }
 }
 
 export type ClickDecision =
@@ -231,16 +232,15 @@ const backupName = (stateDir: string, name: string, now: number, id: string) => 
 function applyRules(p: Proposal & { file: string }, stateDir: string, now: number): { ok: true; backup: string } | { ok: false; error: string } {
   // hydra.toml may have dropped the file since it was proposed: the list is checked again at the write.
   if (!(currentHydraConfig().operatorRules ?? []).includes(p.file)) return { ok: false, error: `${p.file} is no longer in hydra.toml's [operator_rules] files. Nothing was written.` }
-  // The file is where it was when the config loaded. A link planted since (a rules file sits where a session can write) would send an approved edit
-  // to whatever it points at, so it is refused; a file kept as a link from the start (into a dotfiles repo, say) still resolves to the same place.
+  // The operator approved a write to p.target, where the file really was when proposed (a rules file sits where a session can write, and may be a link
+  // from the start, into a dotfiles repo, say). Anywhere else it resolves now, or a link in place of that target, is refused: nothing else is written.
   const real = realpathSync(p.file)
-  const loaded = currentHydraConfig().operatorRuleRealPaths?.[p.file]
-  if (loaded === undefined || real !== loaded) return { ok: false, error: `${p.file} now resolves to ${real}, not where hydra.toml was loaded with it (${loaded ?? 'unknown'}); it may have been replaced by a link. Nothing was written. Check the file, then reload hydra.toml.` }
+  if (real !== p.target || lstatSync(p.target).isSymbolicLink()) return { ok: false, error: `${p.file} now resolves to ${real}, not ${p.target}, where it was when this was proposed; it may have been replaced by a link. Nothing was written. Ask for a fresh proposal.` }
   if (readFileSync(p.file, 'utf8') !== p.base) return { ok: false, error: `${p.file} changed after this was proposed, so the diff above no longer says what approving would do. Nothing was written; ask for a fresh proposal.` }
   const backup = backupName(stateDir, basename(p.file), now, p.id)
   copyFileSync(p.file, backup)
-  // Through the link, to the place it had at load: a rules file kept as a symlink stays one, and its target takes the edit.
-  atomicWriteFileSync(real, p.text, statSync(real).mode & 0o777)
+  // To the approved place, not through the path: a rules file kept as a symlink stays one, and its target takes the edit.
+  atomicWriteFileSync(p.target, p.text, statSync(p.target).mode & 0o777)
   // The operator approved this text: the rules in it back confirm-first and act (infra/rules-approval.ts). The file is written by now, so a
   // failure here is said as that: its rules back nothing until the same text is proposed and approved again.
   try { approveRules(stateDir, p.file, p.text) } catch (e) {
