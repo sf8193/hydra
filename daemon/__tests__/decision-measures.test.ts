@@ -3,7 +3,7 @@
 // override rate over acts whose Override stood, acts outside their rule, expired and voided closes, and the why the operator gave a miss.
 // Volume counts every decision posted, however it closed; only the rates leave out what a guess cannot be judged by (guessHeld). This
 // file pins the footer, once; the other decision tests pin the facts, not the words.
-import { afterEach, expect, spyOn, test } from 'bun:test'
+import { afterEach, expect, mock, spyOn, test } from 'bun:test'
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -18,7 +18,8 @@ import type { ButtonClick } from '../../gateways/gateway.js'
 import { asked, closed, logOf, operatorConfig } from './decision-fixtures.js'
 
 const orig = { send: gateway.send, edit: gateway.edit, isThreadId: gateway.isThreadId }
-afterEach(() => { Object.assign(gateway, orig); registry.delete('s1'); registry.deleteThread('t1'); _setHydraConfigForTesting(undefined) })
+// A spy a failed spec left in place (its own restore never ran) is undone here, so later specs do not fail for the wrong reason.
+afterEach(() => { mock.restore(); Object.assign(gateway, orig); registry.delete('s1'); registry.deleteThread('t1'); _setHydraConfigForTesting(undefined) })
 
 const NOW = Date.parse('2026-12-13T00:30:00Z')
 const ago = (days: number) => new Date(NOW - days * 86_400_000).toISOString()
