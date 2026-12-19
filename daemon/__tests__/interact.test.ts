@@ -13,7 +13,7 @@ const calls = () => readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n').
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'hydra-interact-'))
   writeFileSync(join(dir, 'calls'), '')
-  // One JSON array per call; display-message answers as a live pane. `hang` never answers; a buffer named `bad` fails.
+  // One JSON array per call; display-message answers as a live pane. `hang` never answers.
   writeFileSync(join(dir, 'tmux'), `#!/usr/bin/perl
 my $q = sub { my $s = shift; $s =~ s/(["\\\\])/\\\\$1/g; $s =~ s/\\n/\\\\n/g; "\\"$s\\"" };
 open(my $l, '>>', '${dir}/calls') or die;
@@ -24,7 +24,6 @@ if ($ARGV[0] eq 'load-buffer') { select(undef, undef, undef, 0.15); system('cp',
 if ($ARGV[0] eq 'paste-buffer') { select(undef, undef, undef, 0.15); system("cat '${dir}/buf-$ARGV[4]' >> '${dir}/pane-$ARGV[6]'"); }
 print "%1 100 0\\n" if $ARGV[0] eq 'display-message';
 exec 'sleep', '5' if grep { $_ eq 'hang' } @ARGV;
-exit 1 if grep { $_ eq 'bad' } @ARGV;
 `)
   chmodSync(join(dir, 'tmux'), 0o755)
   process.env.PATH = `${dir}:${savedPath}`
@@ -33,7 +32,7 @@ afterEach(() => { process.env.PATH = savedPath; rmSync(dir, { recursive: true, f
 
 const paneLog = (pane: string) => readFileSync(join(dir, `pane-${pane}`), 'utf8')
 
-test('a paste of any length reaches the named pane through a buffer and a file that are gone afterwards, and a failed load pastes nothing', async () => {
+test('a paste of any length reaches the named pane through a buffer and a file that are gone afterwards', async () => {
   await host.interact({ tmuxName: 's', window: 'w' }, { kind: 'paste', text: 'x'.repeat(40_000) })
   const [load, paste] = calls()
   expect(load!.slice(0, 2)).toEqual(['load-buffer', '-b'])
@@ -41,6 +40,13 @@ test('a paste of any length reaches the named pane through a buffer and a file t
   expect(paste!.slice(5)).toEqual(['-t', 's:w'])
   expect(paneLog('s:w')).toBe('x'.repeat(40_000))
   expect(existsSync(load![3]!)).toBe(false)
+})
+
+test('a paste that fails deletes its buffer', async () => {
+  writeFileSync(join(dir, 'tmux'), readFileSync(join(dir, 'tmux'), 'utf8').replace("if ($ARGV[0] eq 'paste-buffer') {", "exit 1 if $ARGV[0] eq 'paste-buffer';\nif ($ARGV[0] eq 'paste-buffer') {"))
+  await expect(host.interact({ tmuxName: 's' }, { kind: 'paste', text: 'x' })).rejects.toThrow()
+  const [load] = calls()
+  expect(calls().some(c => c[0] === 'delete-buffer' && c[2] === load![2])).toBe(true)
 })
 
 test('two concurrent pastes to two panes each reach their own pane', async () => {

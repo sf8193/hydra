@@ -69,7 +69,11 @@ async function perform(pane: string, action: Exclude<InteractAction, { kind: 'in
         await writeFile(file, action.text, { mode: 0o600 })
         await run(['load-buffer', '-b', buffer, file])
       } finally { await rm(dir, { recursive: true, force: true }) }
-      await run(['paste-buffer', '-p', '-d', '-b', buffer, '-t', pane])
+      // -d deletes the buffer only after a successful paste, so a failed paste removes it here.
+      try { await run(['paste-buffer', '-p', '-d', '-b', buffer, '-t', pane]) } catch (err) {
+        await run(['delete-buffer', '-b', buffer]).catch(() => {})
+        throw err
+      }
       return
     case 'literal': {
       const trailingKey = action.trailingKey ?? 'Enter'

@@ -20,17 +20,12 @@ export type ScreenOpts = { lines?: number; ansi?: boolean; joinWrapped?: boolean
 
 /**
  * A write into a pane. `keys`: tmux key names, as named. `literal`: typed text, then `trailingKey` (default Enter) in the same
- * serialized action. `pinned`: the pane is pinned (id and process) before the text, `ready` runs once pinned with the pane's id (a throw
+ * serialized action. `pinned`: the pane is pinned (id and process) before the text, `ready` runs once pinned with the pane's id and may wait on the pane (a throw
  * sends nothing), and no key goes to a pane that was replaced or respawned in between. `paste`: bracketed paste of `text` (any length) through a
  * tmux buffer the host names uniquely per call; the caller sends its own Enter. `interrupt`: Escape, not queued behind other actions on the pane.
  */
 export type InteractAction =
   | { kind: 'keys'; keys: string[] }
-  | { kind: 'literal'; text: string; trailingKey?: string; /**
-   * Known gap, to resolve in step 8: `ready` runs the daemon's own tmux (Codex's composer wait) between pin and send, so a remote host
-   * cannot do pin+send in one call; the 250 ms settle and the 'Codex key target' error text are Codex quirks in the generic LocalHost.
-   * Step 8 expresses readiness as data (prompt prefix, min cursor x, deadline, settle ms).
-   */
-  pinned?: { ready: (paneId: string) => Promise<void> } }
+  | { kind: 'literal'; text: string; trailingKey?: string; pinned?: { ready: (paneId: string) => Promise<void> } }
   | { kind: 'paste'; text: string }
   | { kind: 'interrupt' }
