@@ -95,12 +95,11 @@ export function whyOf(log: Entry[], id: string): WhyKind | undefined {
 }
 
 /** The why row a tap or an Override puts on its card, decided once as the close is written and recorded on its line (`offered`): a
- *  tap on another option than the session's pick, or an Override, offers one; a held guess offers none, and so does every other close
- *  (a typed answer, whose words are in the thread, an expiry, a void, a withdrawal), which never calls this. `never` only where the session did not already ask: a confirm-first (a
- *  prepared act) or an act. */
+ *  close that makes the guess a miss (guessHeld, the one rule of a miss) offers one, a held guess none. Every other close (a typed
+ *  answer, whose words are in the thread, an expiry, a void, a withdrawal) never calls this. `never` only where the session did not
+ *  already ask: a confirm-first (a prepared act) or an act. */
 export function whyOffer(d: Decision, c: TapAnswer | Override): readonly WhyKind[] {
-  const missed = c.how === 'override' || (d.event === 'asked' && c.choice !== d.pick)
-  if (!missed) return []
+  if (guessHeld([d, c], d) !== false) return []
   return d.event === 'acted' || d.kind === 'confirm' ? WHYS : WHYS.filter(w => w !== 'never')
 }
 
