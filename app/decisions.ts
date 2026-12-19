@@ -8,14 +8,14 @@ import { formatDuration, safeSend } from '../infra/util.js'
 import { operatorIds } from '../sessions/access.js'
 import { registry, type SessionInfo } from '../sessions/registry.js'
 import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
-import { deliverAllHeld, tellThread } from './decision-notices.js'
+import { deliverAllHeld, notTold, tellThread } from './decision-notices.js'
 import { LETTERS, NONE, appendLog as append, closedLine, decisionOf, expiredBy, isAnswer, openDecisions, readLog, type Answer, type Asked, type Closed, type Entry, type Letter } from '../infra/decision-log.js'
 import { OUTCOME_ROOM, parseDuration } from '../shared/constants.js'
 import type { ParsedToolCall, ToolArgsMap } from '../shared/tool-args.js'
 import { gatewayProfile, utcClock } from '../shared/gateways/index.js'
 
 /** A button on a card: an option's letter. */
-const CLICK_RE = /^decision:([0-9a-f]{10}):([a-d])$/
+const CLICK_RE = new RegExp(`^decision:([0-9a-f]{10}):([${LETTERS.join('')}])$`)
 /** How this gateway draws a card: a clock time in the reader's own timezone (else UTC), a live relative time if it draws one, and
  *  whether its buttons show their color, so the pick's green button names the pick. */
 export type CardDrawing = { clock: (at: Date) => string; relative?: (at: Date) => string }
@@ -171,7 +171,7 @@ export function expireDue(stateDir = STATE_DIR, now = Date.now()): Asked[] {
     closeCard(a, '⏳ Expired unanswered.')
     // Held when no session can hear it, and told to the next one in the thread; the line and the card record the expiry either way.
     void tellThread(a.thread, `Decision ${a.id} ("${a.question}") expired unanswered at ${a.expiresAt}: the operator gave no answer, so apply your own default${tokenNote(a)}`, stateDir)
-      .then(async r => { if (!r.ok) await safeSend(a.thread, `⚠️ ${a.session} could not be told that decision ${a.id} expired: ${r.reason}. It is held for the next session in this thread.`) })
+      .then(async r => { if (!r.ok) await safeSend(a.thread, `⚠️ ${a.session} could not be told that decision ${a.id} expired: ${notTold(r)}`) })
       .catch(e => process.stderr.write(`daemon: decision ${a.id}: expiry notice: ${(e as Error).message}\n`))
   }
   return due
@@ -274,7 +274,7 @@ export async function decisionClick(click: ButtonClick, stateDir = STATE_DIR, no
     await click.clearButtons(closedCard(d.asked, outcomeOf(d.asked, close)), { card: true })
       .catch(e => process.stderr.write(`daemon: decision ${d.asked.id}: card not updated: ${(e as Error).message}\n`))
     const r = await told
-    if (!r.ok) await safeSend(d.asked.thread, `⚠️ ${d.asked.session} could not be told the answer to decision ${d.asked.id}: ${r.reason}. It is held for the next session in this thread.`)
+    if (!r.ok) await safeSend(d.asked.thread, `⚠️ ${d.asked.session} could not be told the answer to decision ${d.asked.id}: ${notTold(r)}`)
   } catch (e) {
     process.stderr.write(`daemon: decision click ${click.customId}: ${(e as Error).message}\n`)
   }
