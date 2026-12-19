@@ -4,17 +4,17 @@ import { describe, expect, test } from 'bun:test'
 import { discordHomePages, onYouFits as discordFits } from '../discord-home.js'
 import { slackHomeBlocks, onYouFits as slackFits } from '../slack-home.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
-import { boardOverview, LONG_IDLE_MS, type BoardSession } from '../../shared/home-board.js'
-import { COMMAND_LAYOUT, STATE_LAYOUT, type HomeLayout } from '../../shared/home-layout.js'
+import { notListedText, boardOverview, LONG_IDLE_MS, type BoardSession } from '../../shared/home-board.js'
+import { DEFAULT_LAYOUT, type HomeLayout } from '../../shared/home-layout.js'
 import { foldDeepest, nest } from '../../shared/home-tree.js'
 import { __test as classicTest } from '../../app/home-classic.js'
 import { NOW, pmRows, row, thread } from './fixtures/rollup-board.js'
 
 type Row = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[0][number]
-const tab = (rows: Row[], layout: HomeLayout = STATE_LAYOUT) => dashboardTest!.buildBoard(rows, 0, [], { at: NOW, fits: slackFits, layout, nests: true })
+const tab = (rows: Row[], layout: HomeLayout = DEFAULT_LAYOUT) => dashboardTest!.buildBoard(rows, 0, [], { at: NOW, fits: slackFits, layout, nests: true })
 /** The holder groups alone: no tree, so no row holds what a session says. */
 const HOLDERS: HomeLayout = { modules: ['on_you', 'on_me', 'on_others'] }
-const command = (rows: Row[], layout: HomeLayout = COMMAND_LAYOUT) => dashboardTest!.buildBoard(rows, 0, [], { at: NOW, fits: discordFits, layout })
+const command = (rows: Row[], layout: HomeLayout = DEFAULT_LAYOUT) => dashboardTest!.buildBoard(rows, 0, [], { at: NOW, fits: discordFits, layout })
 const slackText = (b: ReturnType<typeof tab>) => slackHomeBlocks(b).flatMap(x => x.type === 'context' ? x.elements.map(e => e.text) : x.type === 'section' ? [x.text.text] : []).join('\n')
 const discordText = (b: ReturnType<typeof tab>) => discordHomePages(b).flat().map(e => `${e.title ?? ''}\n${e.description ?? ''}`).join('\n')
 const rowsOf = (ss: readonly BoardSession[]): BoardSession[] => ss.flatMap(s => [s, ...rowsOf(s.children ?? [])])
@@ -119,12 +119,12 @@ describe('the layout picks the modules; some guarantees are not the layout\'s to
     expect(b.sessions.map(s => s.name)).toContain('stuck')
     expect(b.sessions.every(s => s.status.state !== 'working' && s.status.state !== 'idle')).toBe(true)
     expect(discordText(b)).toContain('stuck')
-    expect(slackHomeBlocks(tab(rows, { modules: ['on_you'] })).some(x => x.type === 'header' && x.text.text.startsWith('⚠ In trouble'))).toBe(true)
+    expect(slackHomeBlocks(tab(rows, HOLDERS)).some(x => x.type === 'header' && x.text.text.startsWith('⚠ In trouble'))).toBe(true)
   })
 
   test('tree_root draws one session\'s subtree, the others counted; a session in trouble outside it is still drawn', () => {
     const rows = [...pmRows(), kid('other-root', 'nobody'), kid('other-stuck', 'nobody2', { status: 'login_required' })]
-    const b = tab(rows, { modules: ['on_you', 'tree'], treeRoot: 'pm' })
+    const b = tab(rows, { modules: ['on_you', 'on_me', 'on_others', 'tree'], treeRoot: 'pm' })
     const names = rowsOf(b.sessions).map(s => s.name)
     expect(names).toContain('pm')
     expect(names).toContain('other-stuck')
@@ -180,27 +180,6 @@ describe('the Slack tab stays inside Slack\'s block cap', () => {
 
   test('a small board folds nothing', () => {
     expect(slackText(tab(pmRows()))).not.toContain('folded to fit')
-  })
-})
-
-describe('a layout that leaves out On me or On others hides nothing: each row draws its own items of that holder', () => {
-  const DAY = 24 * 3_600_000
-  const holding = (name: string, items: { key: string; holder: 'me' | { external: string }; days: number }[], over: Partial<Row> = {}) => row(name, '🐾', { progress: { inFlight: 'building', next: 'testing', needsYou: [], at: NOW - 1000, overview: { at: NOW - 1000, items: items.map(i => ({ key: i.key, move: `move ${i.key}`, holder: i.holder, seen: NOW - i.days * DAY, since: NOW - i.days * DAY })) } } as never, ...over })
-  const rows = [
-    holding('a', [{ key: 'ME-1', holder: 'me', days: 2 }, { key: 'OT-1', holder: { external: 'legal' }, days: 3 }, { key: 'ME-2', holder: 'me', days: 0 }]),
-    holding('b', [{ key: 'ME-3', holder: 'me', days: 5 }, { key: 'OT-2', holder: { external: 'bank' }, days: 0 }], { parentId: 'a' }),
-    holding('c', [{ key: 'OT-3', holder: { external: 'legal' }, days: 4 }], { parentId: 'b' }),
-  ]
-  const layouts: HomeLayout[] = [{ modules: ['on_you', 'tree'] }, { modules: ['on_you', 'on_me', 'tree'] }, { modules: ['on_you', 'on_others', 'tree'] }, { modules: ['on_you', 'on_me', 'on_others', 'tree'] }, { modules: ['on_you', 'on_me', 'on_others'] }]
-  test('every held item, and every wait past a day, is drawn somewhere, on both surfaces, in every layout', () => {
-    for (const layout of layouts) {
-      // Slack nests; the Discord board rolls builders in. A layout with no tree draws no rows, so the loader requires all three holders there.
-      const texts = [slackText(tab(rows, layout)), discordText(command(rows, layout))]
-      for (const t of texts) {
-        for (const key of ['ME-1', 'ME-2', 'ME-3', 'OT-1', 'OT-2', 'OT-3']) expect(t, `${layout.modules.join()} ${key}`).toContain(key)
-        for (const mark of ['⚠ 2d', '⚠ 3d', '⚠ 4d', '⚠ 5d']) expect(t, `${layout.modules.join()} ${mark}`).toContain(mark)
-      }
-    }
   })
 })
 
@@ -310,6 +289,71 @@ describe('fuzz: one parent with a wide family of sessions in trouble', () => {
     }
     console.log(`wide fuzz: 100 families, ${kids} children in trouble, at most ${blocksMax} blocks`)
   }, 60_000)
+})
+
+describe('fuzz: every layout the loader accepts loses no session, no held item and no wait past a day', () => {
+  const DAY = 24 * 3_600_000
+  const seeded = (seed: number) => () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296
+  const HOLD = ['on_you', 'on_me', 'on_others'] as const
+  const layouts: HomeLayout[] = [0, 1, 2, 3, 4, 5, 6, 7].map(m => ({ modules: [...HOLD, ...(m & 1 ? ['tree' as const] : []), ...(m & 2 ? ['idle' as const] : []), ...(m & 4 ? ['recent' as const] : [])] }))
+    .concat([{ modules: ['on_others', 'tree', 'on_you', 'recent', 'on_me', 'idle'] }])
+  test('Slack and Discord, 9 layouts x 80 forests: every session is a row, named or counted; every held item is listed or counted in its group; every wait past a day is drawn', () => {
+    const total = { boards: 0, sessions: 0, items: 0, old: 0, counted: 0 }
+    for (const layout of layouts) {
+      for (let seed = 1; seed <= 80; seed++) {
+        const rnd = seeded(seed * 31 + layout.modules.length)
+        const n = 1 + Math.floor(rnd() * 45)
+        const rows: Row[] = []
+        const held: { key: string; holder: 'you' | 'me' | 'others'; old: boolean }[] = []
+        for (let i = 0; i < n; i++) {
+          const name = `s${String(i).padStart(3, '0')}`
+          const parent = i && rnd() < 0.7 ? `s${String(Math.floor(rnd() * i)).padStart(3, '0')}` : undefined
+          const status = (['working', 'idle', 'idle', 'needs_you', 'login_required', 'working'] as const)[Math.floor(rnd() * 6)]!
+          const items = Array.from({ length: Math.floor(rnd() * 3) }, (_, k) => {
+            const holder = (['you', 'me', { external: 'bank' }] as const)[Math.floor(rnd() * 3)]!
+            const days = rnd() * 5
+            const key = `K${name}${k}`
+            held.push({ key, holder: holder === 'you' ? 'you' : holder === 'me' ? 'me' : 'others', old: days >= 1.05 })
+            return { key, move: `move ${key}`, holder, seen: NOW - days * DAY, since: NOW - days * DAY }
+          })
+          rows.push(row(name, '🐾', { ...(parent ? { parentId: parent } : {}), status, lastActive: NOW - Math.floor(rnd() * 3 * LONG_IDLE_MS), progress: { inFlight: 'building', next: 'testing', needsYou: [], at: NOW - 3_600_000, overview: { at: NOW - 3_600_000, items } } as never }))
+        }
+        const recent = layout.modules.includes('recent') || rnd() < 0.5 ? Array.from({ length: Math.floor(rnd() * 4) }, (_, i) => ({ name: `rec${i}`, desc: 'did it', url: `https://x.test/r${i}` })) : []
+        const where = `${layout.modules.join()} seed ${seed}`
+        for (const surface of ['slack', 'discord'] as const) {
+          const b = dashboardTest!.buildBoard(rows, 0, recent, { at: NOW, fits: surface === 'slack' ? slackFits : discordFits, layout, nests: surface === 'slack' })
+          const blocks = slackHomeBlocks(b)
+          const text = surface === 'slack' ? slackText(b) : discordText(b)
+          // Every session in trouble is named, whatever the layout.
+          for (const r of rows.filter(r => r.status !== 'working' && r.status !== 'idle')) expect(text, `${where} ${surface} ${r.name}`).toContain(surface === 'slack' ? `|${r.name}>` : `[${r.name}](`)
+          // Every session: a row, folded into a count, named, on the idle line, or counted in the layout's own line.
+          if (surface === 'slack') {
+            const { folded, named } = aside(blocks)
+            const rowsDrawn = (text.match(/\*<[^|>]+\|s\d{3}>\*( ←[^—\n]*)? — /g) ?? []).length
+            const listed = layout.modules.includes('idle') ? b.longIdle.length : 0
+            expect(rowsDrawn + folded + named + listed + (b.notListed?.sessions ?? 0) + b.more, `${where} sessions`).toBe(n)
+          } else {
+            expect(text, `${where} the line of what the layout left out`).toContain(b.notListed ? notListedText(b.notListed)! : '')
+          }
+          // Every held item is listed or counted in its group.
+          for (const [kind, group] of [['me', b.onMe], ['others', b.onOthers]] as const) {
+            const mine = held.filter(h => h.holder === kind)
+            expect((group?.items.length ?? 0) + (group?.more ?? 0), `${where} ${surface} ${kind}`).toBe(mine.length)
+            if (!group?.more) for (const h of mine) {
+              const line = text.split('\n').find(l => l.includes(h.key))
+              expect(line, `${where} ${surface} ${h.key}`).toBeDefined()
+              // A wait past a day is drawn with its mark.
+              if (h.old) expect(line, `${where} ${surface} ${h.key} wait`).toContain('⚠')
+              total.old += h.old ? 1 : 0
+            } else total.counted += group.more
+            total.items += mine.length
+          }
+          total.boards++; total.sessions += n
+        }
+      }
+    }
+    console.log(`layout fuzz: ${total.boards} boards, ${total.sessions} sessions, ${total.items} held items (${total.old} waits past a day drawn, ${total.counted} counted past a group's room)`)
+  }, 120_000)
 })
 
 describe('a specialist\'s home_layout', () => {

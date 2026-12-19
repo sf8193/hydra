@@ -36,19 +36,11 @@ export function readHome(doc: Table, r: Readers): Record<string, HomeLayout> {
     const modules = readModules<HomeModule>(t, 'layout', path, HOME_MODULES, r)
     const treeRoot = r.str(t, 'tree_root', path)
     if (treeRoot !== undefined && modules && !modules.includes('tree')) r.error(join2(path, 'tree_root'), 'roots the tree, and this layout draws no "tree"')
-    // With no tree, no row draws a session's items: each holder group must be listed, or an item held by me or by others is drawn nowhere.
-    const dropped = modules && !modules.includes('tree') ? (['on_me', 'on_others'] as const).filter(g => !modules.includes(g)) : []
-    if (dropped.length) r.error(join2(path, 'layout'), `draws no "tree", so ${dropped.map(g => `"${g}"`).join(' and ')} must be listed: an item held by ${dropped.includes('on_me') ? 'me' : 'others'} would be drawn nowhere`)
-    if (modules && !dropped.length) out[surface] = { modules, ...(treeRoot !== undefined ? { treeRoot } : {}) }
+    if (modules) out[surface] = { modules, ...(treeRoot !== undefined ? { treeRoot } : {}) }
     else if (treeRoot !== undefined && !has(t, 'layout')) r.error(join2(path, 'tree_root'), 'needs a "layout" that draws the "tree"')
   }
   return out
 }
 
-/** A specialist's `home_layout`: the order of the three holder groups its overview draws. It sets their order only: a group left out would hide its items. Undefined when absent or refused. */
-export function readSpecialistLayout(t: Table, path: string, r: Readers): HolderGroup[] | undefined {
-  const order = readModules<HolderGroup>(t, 'home_layout', path, HOLDER_GROUPS, r)
-  const missing = order && HOLDER_GROUPS.filter(g => !order.includes(g))
-  if (missing?.length) { r.error(join2(path, 'home_layout'), `must list ${HOLDER_GROUPS.map(g => `"${g}"`).join(', ')}: it sets their order, and leaving ${missing.map(g => `"${g}"`).join(' or ')} out would hide the items it holds`); return undefined }
-  return order
-}
+/** A specialist's `home_layout`: the order of the three holder groups its overview draws (all three, once each: readModules requires them). Undefined when absent or refused. */
+export const readSpecialistLayout = (t: Table, path: string, r: Readers): HolderGroup[] | undefined => readModules<HolderGroup>(t, 'home_layout', path, HOLDER_GROUPS, r)

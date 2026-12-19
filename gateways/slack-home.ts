@@ -2,12 +2,12 @@
  * The Home board (shared/home-board.ts) as Slack's App Home tab: Block Kit, the board's plain text escaped here and nowhere else.
  */
 
-import { ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardHeld } from '../shared/home-board.js'
+import { notListedText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardHeld } from '../shared/home-board.js'
 import { cutAtWord, firstChars } from '../shared/text.js'
 import { homeStatusAction, homeStatusLabel, homeStatusName, homeStatusTone } from '../infra/home-status.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
 import { foldDeepest, rowCount } from '../shared/home-tree.js'
-import { STATE_LAYOUT } from '../shared/home-layout.js'
+import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
 import type { HomeDrawing } from './gateway.js'
 
 /** The Block Kit the Home tab is drawn in. */
@@ -186,7 +186,7 @@ function onYouText(o: BoardOnYou): string {
 }
 
 /** How the Slack gateway draws the board when `[home.slack]` sets a layout: sessions nested under their parent, each drawn once. Its default layout is the state one. */
-export const SLACK_HOME_DRAWING: HomeDrawing = { fits: onYouFits, surface: 'slack', layout: STATE_LAYOUT, nests: true }
+export const SLACK_HOME_DRAWING: HomeDrawing = { fits: onYouFits, surface: 'slack', layout: DEFAULT_LAYOUT, nests: true }
 
 /** Slack's block cap, less the one block of the spawn input's section kept apart. */
 const BLOCK_BUDGET = 99
@@ -214,7 +214,7 @@ function rowBlocks(s: BoardSession, depth: number): HomeTabBlock[] {
 /** The sessions a collapsed row stands for, by that row's id: its whole subtree, named on one line. */
 type Collapsed = ReadonlyMap<string, readonly BoardSession[]>
 
-const treeBlocks = (rows: readonly BoardSession[], depth: number, collapsed: Collapsed): HomeTabBlock[] => rows.flatMap(s => [...rowBlocks(s, depth), ...(collapsed.has(s.sessionId) ? namesBlock(`${'\u2003'.repeat(depth + 1)}↳ ${collapsed.get(s.sessionId)!.length} under ${esc(s.name)}, folded to fit Slack's block limit:`, collapsed.get(s.sessionId)!) : treeBlocks(s.children ?? [], depth + 1, collapsed))])
+const treeBlocks = (rows: readonly BoardSession[], depth: number, collapsed: Collapsed): HomeTabBlock[] => rows.flatMap(s => [...rowBlocks(s, depth), ...(collapsed.has(s.sessionId) ? namesBlock(`${'\u2003'.repeat(depth + 1)}↳ ${collapsed.get(s.sessionId)!.length} under ${esc(firstChars(s.name, NAME_MAX))}, folded to fit Slack's block limit:`, collapsed.get(s.sessionId)!) : treeBlocks(s.children ?? [], depth + 1, collapsed))])
 
 /** Every row of the trees, parents before the sessions under them. */
 const flatRows = (rows: readonly BoardSession[]): BoardSession[] => rows.flatMap(s => [s, ...flatRows(s.children ?? [])])
@@ -272,7 +272,7 @@ export function slackHomeBlocks(board: HomeBoard): HomeTabBlock[] {
       },
       label: { type: 'plain_text', text: 'Spawn Session' },
     },
-    { type: 'context', elements: [{ type: 'mrkdwn', text: `<!date^${Math.floor(board.at / 1000)}^Updated {time}|Updated just now>` }] },
+    { type: 'context', elements: [{ type: 'mrkdwn', text: `${notListedText(board.notListed) ? `_${notListedText(board.notListed)}_\n` : ''}<!date^${Math.floor(board.at / 1000)}^Updated {time}|Updated just now>` }] },
   ]
   const idle: HomeTabBlock[] = board.longIdle.length ? [...(board.sessions.length ? [{ type: 'divider' as const }] : []), { type: 'context', elements: [{ type: 'mrkdwn', text: longIdleLine(board.longIdle) }] }] : []
   const recent: HomeTabBlock[] = board.recent.length ? [{ type: 'divider' }, { type: 'header', text: { type: 'plain_text', text: `Recent (${board.recent.length})` } }, ...board.recent.map((r): HomeTabBlock => ({ type: 'section', text: { type: 'mrkdwn', text: `${link(r.url, r.name)} — ${esc(r.description)}${r.duration ? ` · _${r.duration}_` : ''}` } }))] : []

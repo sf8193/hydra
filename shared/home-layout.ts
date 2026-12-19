@@ -1,7 +1,7 @@
 /**
  * The Home layout: the third layer of the Home design language (docs/home-board-language.md). Primitives (a session, its turn, a need, an
  * item) make modules (a row, an item line, a holder group, a tree, an overview); a layout is an ordered list of modules from the closed
- * list below, and each surface (Discord's `/home`, Slack's Home tab) draws the one it is given. A layout holds no text and no data: it
+ * list below, and each surface a gateway draws Home on draws the one it is given. A layout holds no text and no data: it
  * picks and orders, and the board's data fills each module. What a layout can never do is set here too, so the config loader and the
  * renderers read one rule.
  */
@@ -17,10 +17,8 @@ export type HomeModule = (typeof HOME_MODULES)[number]
 /** A surface's layout: its modules in the order they are drawn, and the one session its tree is rooted at, when it is not every session. */
 export type HomeLayout = { modules: readonly HomeModule[]; treeRoot?: string }
 
-/** Discord's `/action_items`: the three holder groups board-wide, then every session, those idle over a day, and the finished ones. */
-export const COMMAND_LAYOUT: HomeLayout = { modules: ['on_you', 'on_me', 'on_others', 'tree', 'idle', 'recent'] }
-/** Slack's Home tab, when its config opts into the layout (the classic tab is the default): what is on you, then every session in its tree, then idle, then recent. */
-export const STATE_LAYOUT: HomeLayout = { modules: ['on_you', 'tree', 'idle', 'recent'] }
+/** Every surface's default: the three holder groups board-wide, then every session, those idle over a day, and the finished ones. (A surface that has an older board of its own keeps it until its config opts in.) */
+export const DEFAULT_LAYOUT: HomeLayout = { modules: ['on_you', 'on_me', 'on_others', 'tree', 'idle', 'recent'] }
 
 /**
  * What no layout may do, by the key someone would reach for, each with the reason the loader gives. The closed list of modules is
@@ -45,14 +43,15 @@ export const REFUSED_LAYOUT_KEYS: Readonly<Record<string, string>> = {
   fields: 'a layout cannot add fields to an item',
 }
 
-/** Why `modules` is no layout from `allowed`, or undefined when it is one: a list of modules from the closed list, each once, with On you among them. */
+/** Why `modules` is no layout from `allowed`, or undefined when it is one: a list of modules from the closed list, each once, with the three holder groups among them: every held item is then in a board-wide group, whatever happens to its row (idle, folded or cut). */
 export function layoutProblem(modules: unknown, allowed: readonly string[]): string | undefined {
   if (!Array.isArray(modules) || !modules.every(m => typeof m === 'string')) return `must be a list of modules, from: ${allowed.join(', ')}`
   const unknown = modules.filter(m => !allowed.includes(m))
   if (unknown.length) return `${unknown.map(m => `"${m}"`).join(', ')} ${unknown.length === 1 ? 'is' : 'are'} not in the closed list of modules: ${allowed.join(', ')}`
   const twice = modules.find((m, i) => modules.indexOf(m) !== i)
   if (twice !== undefined) return `"${twice}" is listed twice: a module is drawn once`
-  if (!modules.includes('on_you')) return 'must include "on_you": what is waiting on the operator is never left out'
+  const missing = HOLDER_GROUPS.filter(g => !modules.includes(g))
+  if (missing.length) return `must include ${missing.map(g => `"${g}"`).join(', ')}: an item held by ${missing.map(g => g === 'on_you' ? 'the operator' : g === 'on_me' ? 'me' : 'others').join(' or ')} is never left out of the board-wide groups`
   return undefined
 }
 

@@ -15,8 +15,8 @@ import {
   type MessageMentionOptions,
 } from 'discord.js'
 import type { HomeDrawing, HomeRequest } from './gateway.js'
-import { COMMAND_LAYOUT } from '../shared/home-layout.js'
-import { ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
+import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
+import { notListedText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
 import { homeStatusName } from '../infra/home-status.js'
 import { cutAtWord } from '../shared/text.js'
 
@@ -150,7 +150,7 @@ const onYouText = (needs: BoardNeed[], more: number, older: number): string =>
 export const onYouFits: OnYouFits = (needs, more, older) => onYouText(needs, more, older).length <= ROW_MAX
 
 /** How Discord draws the board: rows with their builders rolled into them (no nesting), the default layout of `/action_items`. */
-export const HOME_DRAWING: HomeDrawing = { fits: onYouFits, surface: 'discord', layout: COMMAND_LAYOUT, nests: false }
+export const HOME_DRAWING: HomeDrawing = { fits: onYouFits, surface: 'discord', layout: DEFAULT_LAYOUT, nests: false }
 
 /** The On you as one group (none when the board's own row draws it): its title says how many, and under it one line per thing waiting, oldest first, then the counts of the rest. */
 function onYouGroup(o: BoardOnYou | null): Group {
@@ -184,7 +184,7 @@ function groupsOf(board: HomeBoard): { groups: Group[]; footer: string } {
   const modules = board.troubleOnly ? [...board.layout, 'tree'] : board.layout
   const holders = modules.filter(m => m === 'on_you' || m === 'on_me' || m === 'on_others')
   const order = board.troubleOnly ? [...holders, 'tree', ...modules.filter(m => m === 'idle' || m === 'recent')] : modules
-  return { groups: order.flatMap(m => of[m]!()), footer: `Updated <t:${Math.floor(board.at / 1000)}:t>` }
+  return { groups: order.flatMap(m => of[m]!()), footer: `${notListedText(board.notListed) ? `_${notListedText(board.notListed)}_\n` : ''}Updated <t:${Math.floor(board.at / 1000)}:t>` }
 }
 
 const ROW_GAP = '\n\n'

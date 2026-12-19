@@ -13,7 +13,7 @@ const { _setHydraConfigForTesting } = await import('../../infra/hydra-config.js'
 const { refreshDashboardNow, __test: dashboardTest } = await import('../../app/dashboard.js')
 const { fakeAdapter } = await import('./test-harness.js')
 const { HOME_DRAWING } = await import('../../gateways/discord-home.js')
-const { STATE_LAYOUT } = await import('../../shared/home-layout.js')
+const { DEFAULT_LAYOUT } = await import('../../shared/home-layout.js')
 
 process.stderr.write = (() => true) as any
 const ACCESS = join(STATE_DIR, 'access.json')
@@ -39,7 +39,7 @@ const published = () => new Promise<Record<string, unknown>>((resolve, reject) =
 
 describe('the Home tab is the classic board unless hydra.toml sets a layout for the surface the gateway draws', () => {
   test('the Slack gateway names its surface "slack" and draws the tree, nested', () => {
-    expect(slackDrawing).toMatchObject({ surface: 'slack', nests: true, layout: STATE_LAYOUT })
+    expect(slackDrawing).toMatchObject({ surface: 'slack', nests: true, layout: DEFAULT_LAYOUT })
   })
 
   test('no [home] table: the classic board, and that is what is published', async () => {
@@ -71,5 +71,41 @@ describe('the Home tab is the classic board unless hydra.toml sets a layout for 
       expect(b.layout).toEqual(['on_you', 'on_me', 'on_others'])
       expect(b.nested).toBe(false)
     } finally { ;(gateway as any).homeDrawing = slackDrawing }
+  })
+})
+
+describe('rowsOf reads what the board nests and orders by: a guest\'s host, and its specialist\'s home_layout', () => {
+  const probe = async () => ({ status: 'working' as const, actionable: false, oauthUrl: null })
+  const live = (id: string, over: Record<string, unknown> = {}) => {
+    const info = { sessionId: id, tmuxName: id, threadId: `${id}-thread`, topic: 'x', description: 'x', createdAt: Date.now(), lastActive: Date.now(), listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => true, usage: () => null }), ...over }
+    registry.set(id, info as any)
+    return info as any
+  }
+  const done = (...ids: string[]) => { for (const id of ids) registry.delete(id) }
+
+  test('a guest in its host\'s thread has the host as hostId; a session that spawned another has no hostId', async () => {
+    const host = live('hts-host')
+    const guest = live('hts-guest', { sessionType: 'thread_guest', threadId: host.threadId })
+    registry.setThread(host.threadId, 'hts-host')
+    try {
+      const { rows } = await dashboardTest!.rowsOf([host, guest], 10, probe)
+      expect(rows.find(r => r.name === 'hts-guest')!.hostId).toBe('hts-host')
+      expect(rows.find(r => r.name === 'hts-host')!.hostId).toBeUndefined()
+    } finally { done('hts-host', 'hts-guest'); registry.deleteThread('hts-host-thread') }
+  })
+
+  test('a session\'s row carries the home_layout of the specialist it acts for, by its policy (actsFor), not by its name', async () => {
+    _setHydraConfigForTesting({
+      operator: 'op', connectors: {}, gateways: {}, slackApps: {}, places: {}, schedules: {}, rules: [],
+      people: { op: { id: 'op', addresses: ['slack:U1'], roles: [], name: 'op' } },
+      specialists: { ops: { id: 'ops', workdir: '/srv/x', kickoff: 'k', homePlace: '555', reachableBy: [], sessions: 'shared', maxSessions: 20, renamedFrom: [], restricted: false, homeLayout: ['on_others', 'on_you', 'on_me'] } },
+    } as any)
+    const bornFor = live('hts-ops', { policy: { specialist: 'ops', restricted: false } })
+    const plain = live('hts-plain')
+    try {
+      const { rows } = await dashboardTest!.rowsOf([bornFor, plain], 10, probe)
+      expect(rows.find(r => r.name === 'hts-ops')!.holders).toEqual(['on_others', 'on_you', 'on_me'])
+      expect(rows.find(r => r.name === 'hts-plain')!.holders).toBeUndefined()
+    } finally { done('hts-ops', 'hts-plain') }
   })
 })

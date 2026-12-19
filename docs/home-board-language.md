@@ -180,11 +180,11 @@ The two modules that are lists of sessions: `tree` is every live session, each d
 | Surface | Reads as | Default layout |
 |---|---|---|
 | Discord `/action_items` | what is on me now | all six, in the order above, rows with builders rolled in |
-| Slack Home tab | the classic board, exactly as before | not a layout: `[home.slack]` opts in to `on_you`, `tree`, `idle`, `recent`, children nested |
+| Slack Home tab | the classic board, exactly as before | not a layout: `[home.slack]` opts in to the same six, children nested |
 
 ```toml
 [home.slack]
-layout = ["on_you", "tree", "idle", "recent"]   # opt in; pick and order modules; on_you is required
+layout = ["on_you", "on_me", "on_others", "tree", "idle", "recent"]   # opt in; the three holder groups are required, the rest optional
 tree_root = "lead"                               # root the tree at one session (needs "tree")
 
 [home.discord]
@@ -194,9 +194,9 @@ layout = ["on_you", "on_me", "on_others"]
 home_layout = ["on_you", "on_others", "on_me"]   # the order of the three holder groups its overview draws
 ```
 
-A specialist's `home_layout` sets the order of the three holder groups its own overview draws (all three, once each; it cannot name the tree), for the session of the specialist it acts for. The board-wide `on_me` and `on_others` may be left out of a surface's layout, but then **each row draws all its own items of that holder**, so a count never points at nothing. A layout with no `tree` draws no rows, so it must list all three holder groups (the loader refuses it otherwise): only a session in trouble is drawn (under "⚠ In trouble"), and needs older than a day are listed, not folded into a row. On a board that nests, a builder an item names is a link to its session by name, in On you and in a row alike, never a chip; a guest reviewer in its host's thread is drawn under the host. `tree_root` draws one session's subtree; any other session in trouble or holding a need is still drawn, and the rest are counted (`+N more outside <root>`).
+**The three holder groups are required in every layout**, as On you always was: config sets their order and may drop `tree`, `idle` and `recent`, never On you, On me or On others. Every held item is then in a board-wide group, whatever happens to its row (idle over a day, folded to fit Slack's blocks, cut, or not drawn at all). What a layout leaves out is counted in one line (`+N idle`, `+N working or idle` when there is no `tree`, `+N recent`, then "(not in this layout)"), so a session or a finished thread is never gone uncounted; a session in trouble is always drawn, with or without a `tree` (under "⚠ In trouble" when there is none), and needs older than a day are listed, not folded into a row. A specialist's `home_layout` sets the order of the three holder groups its own overview draws (all three, once each; it cannot name the tree), for the session of the specialist it acts for. `tree_root` draws one session's subtree; any other session in trouble or holding a need is still drawn, and the rest are counted (`+N more outside <root>`). On a board that nests, a builder an item names is a link to its session by name, in On you and in a row alike, never a chip; a guest reviewer in its host's thread is drawn under the host, and a subtree is on the idle line only when every session in it is idle over a day.
 
-What a layout may **not** do is a load error with the reason (`config/load-home.ts`, one test each): draw raw text (`text`, `title`, `header`, `footer`), group by anything but holder (`group_by`, `sort`, `order_by`), drop On you, or hide a need, a session in trouble, a wait past a day or the count of what was cut. A key it names that the loader does not know is refused too.
+What a layout may **not** do is a load error with the reason (`config/load-home.ts`, one test each): draw raw text (`text`, `title`, `header`, `footer`), group by anything but holder (`group_by`, `sort`, `order_by`), drop On you, On me or On others, or hide a need, a session in trouble, a wait past a day or the count of what was cut. A key it names that the loader does not know is refused too.
 
 **Slack's block cap.** A Home tab holds 100 blocks. When the tree does not fit, the deepest Working or Idle rows are folded into a count (`+N working or idle sessions folded to fit Slack's block limit`), deepest first and, among those, idle first. A row in trouble, waiting on the operator, or holding an item for the operator (an older need lives only in its row) is never folded. The page is bounded at every level: if only those remain, the dividers go, then Recent, then the sessions under the widest row are named on one line (links only, those in trouble first; the rest counted), then the last roots are named the same way.
 

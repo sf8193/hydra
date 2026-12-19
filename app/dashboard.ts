@@ -24,8 +24,8 @@ import { ago } from './progress.js'
 import { cutAtWord } from '../shared/text.js'
 import { homeScope } from './home-scope.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
-import { COMMAND_LAYOUT, type HolderGroup, type HomeLayout, type HomeModule } from '../shared/home-layout.js'
-import { nest } from '../shared/home-tree.js'
+import { DEFAULT_LAYOUT, type HolderGroup, type HomeLayout, type HomeModule } from '../shared/home-layout.js'
+import { nest, rowCount } from '../shared/home-tree.js'
 import { classicTab } from './home-classic.js'
 import type { ClassicBoard } from '../shared/home-board-classic.js'
 const DEBOUNCE_MS = 2000
@@ -315,7 +315,7 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   const rows = withBuilderTurns(listed0)
   const first = opts.scope?.own
   const at = opts.at ?? Date.now()
-  const layout = opts.layout ?? COMMAND_LAYOUT
+  const layout = opts.layout ?? DEFAULT_LAYOUT
   const has = (m: HomeModule) => layout.modules.includes(m)
   const tree = has('tree')
   const nested = tree && !!opts.nests
@@ -340,10 +340,10 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   const me = has('on_me') ? heldOf(gather, 'me', opts.fits, at, opts.scope) : { held: null, listed: new Set<string>() }
   const others = has('on_others') ? heldOf(gather, 'others', opts.fits, at, opts.scope) : { held: null, listed: new Set<string>() }
   const listed = new Set([...youListed, ...me.listed, ...others.listed])
-  // A holder group the layout lists nowhere above is drawn in full in each row, so a count never points at nothing.
-  const full = (['me', 'others'] as const).filter(k => !has(k === 'me' ? 'on_me' : 'on_others'))
-  const session = (r: SessionRow, isOwn = false) => boardSession(r, shown, listed, isOwn, folded.get(r.sessionId), rows.filter(o => o !== r && !foldedIds.has(o.sessionId)), { full, ...(nested ? { plain: true as const } : {}) })
-  const idle = (r: SessionRow) => isLongIdle(r) && !(nested && (under?.get(r.sessionId) ?? []).some(c => !isLongIdle(c)))
+  const session = (r: SessionRow, isOwn = false) => boardSession(r, shown, listed, isOwn, folded.get(r.sessionId), rows.filter(o => o !== r && !foldedIds.has(o.sessionId)), nested ? { plain: true as const } : {})
+  // A subtree is on the idle line only when every session in it, at any depth, is idle over a day: one that is not (working, or in trouble) keeps its row.
+  const activeBelow = (r: SessionRow): boolean => (under?.get(r.sessionId) ?? []).some(c => !isLongIdle(c) || activeBelow(c))
+  const idle = (r: SessionRow) => isLongIdle(r) && !(nested && activeBelow(r))
   let sessions: BoardSession[]
   let longIdle: HomeBoard['longIdle'] = []
   if (nested) {
@@ -363,6 +363,8 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
     sessions = [...own.map(r => session(r, true)), ...rest.filter(r => !isLongIdle(r)).map(r => session(r))]
     if (has('idle')) longIdle = rest.filter(isLongIdle).map(r => ({ name: r.name, url: r.url }))
   }
+  // Every session is a row, rolled into one, on the idle line, outside the tree_root (counted), or counted here.
+  const undrawn = rows.length - gone.size - foldedIds.size - rowCount(sessions) - longIdle.length
   return {
     title: opts.title ?? 'Active Sessions',
     scoped: !!opts.scope,
@@ -371,6 +373,7 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
     longIdle,
     layout: layout.modules,
     nested,
+    ...(undrawn || (!has('recent') && recent.length) ? { notListed: { sessions: undrawn, idle: tree, recent: has('recent') ? 0 : recent.length } } : {}),
     troubleOnly: !tree,
     ...(outsideRows.length && root ? { outside: { root: root.name, count: outsideRows.length } } : {}),
     onYou,
@@ -426,7 +429,7 @@ function homeTabUser(): string | null {
   return operatorIds()[0] ?? null
 }
 
-/** The most sessions the opt-in Slack tab reads; the rest are counted. */
+/** The most sessions a Home tab that draws the board reads; the rest are counted. */
 const HOME_TAB_SESSIONS = 60
 
 let publishedStatuses = ''
@@ -434,7 +437,7 @@ let publishedStatuses = ''
 /** The sessions' ids and statuses, nested, in order: what a publish compares to skip itself when none changed. */
 const statusesOf = (rows: readonly BoardSession[]): string => rows.map(s => `${s.sessionId}:${s.status.state}[${statusesOf(s.children ?? [])}]`).join(',')
 
-/** The Home tab's board: the classic one, unless `[home.slack]` sets a layout, which draws the board the layout names. */
+/** The Home tab's board: the classic one, unless hydra.toml sets a layout for the surface this gateway draws, which draws the board the layout names. */
 async function tabBoard(): Promise<{ board: ClassicBoard | HomeBoard; key: string }> {
   // The Home tab is the classic board unless hydra.toml sets a layout for the surface this gateway draws.
   const d = gateway.homeDrawing

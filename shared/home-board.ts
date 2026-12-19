@@ -44,8 +44,16 @@ export type HomeBoard = {
   onOthers: BoardHeld | null
   /** The board nests its sessions (a layout with a tree, on a gateway that nests): a session's children are under it, and a builder an item names is a link. */
   nested: boolean
+  /** What the layout draws nowhere, counted so a session or a finished thread is never gone uncounted: sessions not drawn as a row, named or rolled into one (idle over a day when the layout has no `idle`; working or idle when it has no `tree`), and finished threads when it has no `recent`. */
+  notListed?: { sessions: number; /** Those sessions are idle (else working or idle). */ idle: boolean; recent: number }
   /** When it was built, ms. */
   at: number
+}
+
+/** What a layout draws nowhere, as the one counted line that says so (HomeBoard.notListed), or undefined when it left nothing out. */
+export const notListedText = (n: HomeBoard['notListed']): string | undefined => {
+  const parts = n ? [...(n.sessions ? [`+${n.sessions} ${n.idle ? 'idle' : 'working or idle'}`] : []), ...(n.recent ? [`+${n.recent} recent`] : [])] : []
+  return parts.length ? `${parts.join(' · ')} (not in this layout)` : undefined
 }
 
 /** One thing waiting on the operator: a `needs_you` line or an overview item held by "you", with the session it is in (absent on that session's own board, where every line is its). */
@@ -415,11 +423,10 @@ export const linkKey = (url: string): string => { try { return new URL(url).href
 /** The overview as a board row shows it, `now` being the board's time: in full on a session's own board, compact elsewhere. */
 /**
  * How a layout changes what an overview draws. `order`: a specialist's `home_layout`, the holder groups in the order it sets (all three).
- * `full`: the holder groups the board lists nowhere above (its layout leaves out the board-wide On me or On others), so a compact row draws
- * all its items of that holder, and a count never points at nothing. `plain`: the board nests its sessions, so a builder an item names is a link
+ * `plain`: the board nests its sessions, so a builder an item names is a link
  * to its thread, in a row as in On you, and never a chip.
  */
-export type OverviewDraw = { order?: readonly HolderGroup[]; full?: readonly OverviewGroup['kind'][]; plain?: true }
+export type OverviewDraw = { order?: readonly HolderGroup[]; plain?: true }
 export function boardOverview(o: { lead?: string; items: OverviewItem[] }, stated: boolean, compact: boolean, now: number, listed: (item: OverviewItem) => boolean = () => false, ctx: OverviewContext = NO_CONTEXT, draw: OverviewDraw = {}): BoardOverview {
   const asking = ctx.kids.filter(k => k.lines.length || k.asks).length + (ctx.statusNeed ? 1 : 0)
   // The headline counts items, and the row's own status need: never a builder's chip (an item that names it already carries its turn).
@@ -455,7 +462,7 @@ export function boardOverview(o: { lead?: string; items: OverviewItem[] }, state
   // A you group with nothing in it is left out when a builder is asking: the headline counts it, and the builder's chip says so where it sits.
   // A you group whose items the top block lists all is left out of a row: the headline counts them, and the group would say them twice. A derived overview has no group saying "nothing on you".
   const youGroup = own.items.length || (!compact && !you!.items.length && !asking && stated) ? [own] : []
-  const visible = compact ? [...youGroup, ...others.map(g => ({ ...g, items: draw.full?.includes(g.kind) ? g.items : g.items.filter(i => i.builder) })).filter(g => g.items.length)] : [...youGroup, ...others]
+  const visible = compact ? [...youGroup, ...others.map(g => ({ ...g, items: g.items.filter(i => i.builder) })).filter(g => g.items.length)] : [...youGroup, ...others]
   // A specialist's `home_layout` picks the holder groups its overview draws, and their order (the loader keeps On you in it).
   const kindOf: Record<HolderGroup, OverviewGroup['kind']> = { on_you: 'you', on_me: 'me', on_others: 'others' }
   const ordered = draw.order ? draw.order.flatMap(h => visible.filter(g => g.kind === kindOf[h])) : visible

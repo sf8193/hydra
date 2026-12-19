@@ -97,13 +97,13 @@ idle = "8h"                          # a session quiet this long is ended and re
 
 # --- home: how each surface draws the Home board. A layout is an ordered list of modules from a closed list, nothing else: it picks and orders, and the board's data fills each module.
 # Leave this out and Discord's /action_items draws the default below, and Slack's Home tab draws the classic board (the new tab layout is opt-in: set [home.slack]).
-# A layout can't draw text of its own, group by anything but holder, leave out on_you, or hide a need, a session in trouble, a wait past a day or the count of what was cut: hydra.toml is refused.
+# A layout can't draw text of its own, group by anything but holder, leave out on_you, on_me or on_others (every held item stays in a board-wide group), or hide a need, a session in trouble, a wait past a day or the count of what was cut: hydra.toml is refused.
 [home.discord]
 layout = ["on_you", "on_me", "on_others", "tree", "idle", "recent"]   # modules, drawn in this order: on_you, on_me, on_others (the holder groups, board-wide), tree (every session: a row each, its builders on the items they work), idle (sessions idle over a day, named in one line), recent (finished sessions)
 
 # Opt Slack's Home tab into the layout instead of the classic board: every session once, children nested under their parent, each with its overview.
 # [home.slack]
-# layout = ["on_you", "tree", "idle", "recent"]
+# layout = ["on_you", "on_me", "on_others", "tree", "idle", "recent"]
 # tree_root = "lead"                            # optional: draw the tree of this one session and the ones under it (needs "tree" in the layout); a session outside it that is in trouble or holds a need is still drawn
 
 # --- specialists: standing agents. hydra keeps each one alive; what it knows lives in its workdir, never here. ---
