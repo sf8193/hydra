@@ -27,7 +27,7 @@ const pct = (n: Held) => `${Math.round(100 * n.held / n.of)}%`
 /** The most rules the footer lists by name; the rest are counted. */
 const RULES_SHOWN = 5
 /** The most characters of a rule the footer quotes: five rules and every other line still fit one message on any gateway. */
-export const RULE_QUOTED_MAX = 80
+const RULE_QUOTED_MAX = 80
 /** A rule as the footer quotes it: a code span, so the markup a rules file's line carries (`**`, `_`) shows as written. A longer
  *  line is cut at its last word inside the cap (by character, so no emoji is split), with the ellipsis outside the span. */
 function quoteRule(r: string): string {

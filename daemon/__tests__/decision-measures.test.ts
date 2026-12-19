@@ -10,7 +10,7 @@ import { join } from 'path'
 import { decideDecisionClick, decideWhyClick, decisionClick, voidDecision } from '../../app/decisions.js'
 import * as targets from '../../app/targets.js'
 import { DECISIONS_LOG, closedLine, decisionMeasures, guessHeld, readLog, unreviewedMisses, whyOf, whyOffer, whyRow, type Asked, type Closed, type Entry, type TapAnswer } from '../../infra/decision-log.js'
-import { RULE_QUOTED_MAX, footerText, measuresFooter } from '../../app/commands/decisions.js'
+import { footerText, measuresFooter } from '../../app/commands/decisions.js'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { registry } from '../../sessions/registry.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
@@ -108,9 +108,11 @@ test('five long rules are each cut at a word, outside their code span, and the f
     // The span holds a whole-word start of the rule's line, within the cap; the ellipsis follows the closing backtick.
     const inner = q.slice(1, -2)
     expect(q).toEndWith('`…')
-    expect(inner.length).toBeLessThanOrEqual(RULE_QUOTED_MAX)
+    expect(inner.length).toBeLessThanOrEqual(80)   // the footer's cap on a quoted rule
     expect(long(n).startsWith(inner) && long(n)[inner.length] === ' ').toBe(true)
   })
+  // The quoted text itself: a rule's line cut at the last word inside 80 characters, the ellipsis after the closing backtick.
+  expect(quoted).toContain('`- **Rule 0**: refund the customer in full whenever refund the customer in full`…')
   expect(byRule).toEndWith('; and 3 more rules.')
   expect(`No decisions waiting on you.${footerText([...log, ...rules] as Entry[], NOW)}`.length).toBeLessThan(2000)
   // A rule within the cap is quoted whole.

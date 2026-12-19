@@ -140,7 +140,7 @@ test('an override starts its notice before it edits the card, as a tap does', as
   const order: string[] = []
   const spy = spyOn(targets, 'toThread').mockImplementation(async () => { order.push('told'); return { ok: true } as any })
   const click = { userId: '100', customId: `decision:${act.id}:override`, messageContent: card, edited: async () => false,
-    respond: async () => {}, clearButtons: async () => { order.push('card edited') } } as unknown as ButtonClick
+    respond: async () => { order.push('card edited') }, clearButtons: async () => { order.push('card edited') } } as unknown as ButtonClick
   await decisionClick(click, dir, NOW)
   spy.mockRestore()
   expect(order).toEqual(['told', 'card edited'])

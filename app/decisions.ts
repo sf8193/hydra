@@ -143,13 +143,13 @@ function outcomeOf(d: Decision, c: Answer | Override): string {
 
 /** The why row a card keeps after a close that offers one (whyOffer): optional, one tap. */
 const WHY_PROMPT = 'Why, if it helps?'
-/** The card's text and buttons once `c` closed it: with the why row its line records (whyRow). */
-function closedWithRow(d: Decision, c: Answer | Override): { text: string; buttons?: ButtonDef[] } {
-  const row = whyRow(c), text = closedCard(d, outcomeOf(d, c))
-  return row.length ? { text: `${text}\n${WHY_PROMPT}`, buttons: whyButtons(d.id, row) } : { text }
-}
 /** The buttons of a why row: one per why it offers. */
 const whyButtons = (id: string, row: readonly WhyKind[]): ButtonDef[] => row.map(w => ({ id: `decision:${id}:why:${w}`, label: WHY_LABELS[w], style: 'secondary' }))
+/** The card a closed decision keeps: its outcome lines, and the why row it still offers (none, once a why is said). The one place a closed card's text and buttons are built. */
+const keptCard = (d: Decision, outcome: string, row: readonly WhyKind[]): { text: string; buttons?: ButtonDef[] } =>
+  row.length ? { text: `${closedCard(d, outcome)}\n${WHY_PROMPT}`, buttons: whyButtons(d.id, row) } : { text: closedCard(d, outcome) }
+/** The card once `c` closed it: with the why row its line records (whyRow). */
+const closedWithRow = (d: Decision, c: TapAnswer | Override) => keptCard(d, outcomeOf(d, c), whyRow(c))
 /** What the session is told of the operator's why, so it learns the right lesson: one line per Lesson. A why with no lesson tells it
  *  nothing, since a notice would wake it for none. */
 const WHY_TOLD: Record<Lesson, string> = {
@@ -430,7 +430,8 @@ export function voidDecision(callerSessionId: string | undefined, args: { id: st
   append(stateDir, { event: 'closed', id: asked.id, how: 'voided', by: caller.tmuxName, evidence: { text: reason, at }, at })
   const { outcome, row } = cardOutcome(asked, readLog(stateDir))
   if (row.length) {
-    gateway.edit(asked.thread, asked.messageId, `${closedCard(asked, outcome)}\n${WHY_PROMPT}`, { card: true, buttons: whyButtons(asked.id, row) })
+    const card = keptCard(asked, outcome, row)
+    gateway.edit(asked.thread, asked.messageId, card.text, { card: true, buttons: card.buttons })
       .catch(e => process.stderr.write(`daemon: decision ${asked.id}: card not updated: ${(e as Error).message}\n`))
   } else closeCard(asked, outcome)
   return `decision ${asked.id} voided${current ? '; the operator\'s answer still counts in the measures' : ''}`
@@ -579,7 +580,7 @@ export function decideDecisionClick(customId: string, userId: string, operators:
   return asked.event === 'acted' ? { kind: 'override', act: asked } : { kind: 'answer', asked, choice: m[2] as Letter }
 }
 
-export type WhyClick = { kind: 'not-ours' } | { kind: 'refuse'; text: string } | { kind: 'why'; decision: Decision; closed: Answer | Override; why: WhyKind }
+export type WhyClick = { kind: 'not-ours' } | { kind: 'refuse'; text: string } | { kind: 'why'; decision: Decision; closed: TapAnswer | Override; why: WhyKind }
 
 /** What a tap on a why row means, from the log alone: only the operator says why, once, and only of a guess that missed. No edit check:
  *  the row is on a card hydra itself redrew. */
