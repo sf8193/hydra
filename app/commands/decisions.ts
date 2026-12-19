@@ -2,9 +2,9 @@
 // measures (measuresFooter): how many decisions were posted, how often the sessions' guesses held, and how often the operator overrode.
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { formatDuration, safeSend } from '../../infra/util.js'
-import { KINDS, decisionMeasures, openDecisions, readLog, type Asked, type Entry, type Held, type Kind } from '../../infra/decision-log.js'
+import { KINDS, WHYS, decisionMeasures, openDecisions, readLog, type Asked, type Entry, type Held, type Kind } from '../../infra/decision-log.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
-import { threadHasSession } from '../decisions.js'
+import { WHY_LABELS, threadHasSession } from '../decisions.js'
 
 /** The case and topic a decision belongs to, before its question, so a case's decisions read together. */
 const caseLabel = (a: Asked) => a.case ? `[${a.case}${a.topic ? ` · ${a.topic}` : ''}] ` : ''
@@ -42,6 +42,10 @@ export function measuresFooter(log: Entry[], now: number): string[] {
   // Most-cited first; a tie keeps the order the rules were first cited in.
   const rules = [...m.byRule].sort(([, a], [, b]) => b.of - a.of).map(([rule, n]) => `${quoteRule(rule)} ${n.held} of ${n.of}`)
   const more = rules.length - RULES_SHOWN
+  // Each why by the label of the button the operator tapped, of the misses whose card offered the row: a miss with no row is no
+  // why left unsaid.
+  const whys = WHYS.filter(w => m.why[w]).map(w => `${WHY_LABELS[w]} ${m.why[w]}`)
+  const said = WHYS.reduce((n, w) => n + m.why[w], 0)
   return [
     ...(KINDS.some(k => week[k] || before[k]) ? [`Last 7 days: ${kinds(week)}; the 7 before: ${kinds(before)}.`] : []),
     ...(all.of ? [`All time, guesses held: ${heldKinds.map(k => `${m.held[k].held} of ${count(m.held[k].of, k)}`).join(', ')}; ${all.held} of ${all.of} in all (${pct(all)}).`] : []),
@@ -49,6 +53,7 @@ export function measuresFooter(log: Entry[], now: number): string[] {
     ...(m.overridden.of ? [`All time, you overrode ${m.overridden.held} of ${count(m.overridden.of, 'acted')} (${pct(m.overridden)}).`] : []),
     ...(m.outside ? [`All time, ${m.outside} ${m.outside === 1 ? 'act was outside your rules, so it' : 'acts were outside your rules, so they'} should have been asked first.`] : []),
     ...(rules.length ? [`All time, guesses held by rule: ${rules.slice(0, RULES_SHOWN).join('; ')}${more > 0 ? `; and ${more} more ${more === 1 ? 'rule' : 'rules'}` : ''}.`] : []),
+    ...(whys.length ? [`All time, you said why on ${said} of ${m.whyAsked} missed ${m.whyAsked === 1 ? 'card' : 'cards'} that asked: ${whys.join(', ')}.`] : []),
     ...(m.expired || m.voided ? [`All time, expired unanswered: ${m.expired}; voided by their session: ${m.voided}.`] : []),
   ]
 }

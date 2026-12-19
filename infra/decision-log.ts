@@ -39,7 +39,11 @@ export type Choice = Letter | typeof NONE
 /** `evidence`: what the platform says. A tap: who clicked, the option the button stands for, and when hydra handled it. A typed
  *  answer: the operator's message, its text as the platform holds it, and when it was sent. */
 export type Evidence = { clickerId: string; text: string; at: string } | { operatorMessageId: string; text: string; at: string }
-export type Answer = { event: 'closed'; id: string; how: 'tap' | 'typed'; choice: Choice; by: string; evidence: Evidence; at: string }
+/** A tap on an option. `offered`: the why row the tap put on its card (whyOffer), when it put one. */
+export type TapAnswer = { event: 'closed'; id: string; how: 'tap'; choice: Letter; by: string; evidence: Evidence; at: string; offered?: readonly WhyKind[] }
+/** A typed answer: its words are in the thread, so it offers no why row. */
+export type TypedAnswer = { event: 'closed'; id: string; how: 'typed'; choice: Choice; by: string; evidence: Evidence; at: string }
+export type Answer = TapAnswer | TypedAnswer
 /** Written when the session in the decision's thread is killed on purpose: the audit record and the card's cleanup. The kill already
  *  closed the decision by leaving the thread without a session; this keeps it off the open list if a new session takes the thread.
  *  It is not the operator's: any answer the operator gave, typed or tapped, before or after the kill, outranks it. */
@@ -51,11 +55,21 @@ export type Expiry = { event: 'closed'; id: string; how: 'expired'; by: 'hydra';
  *  that session; `evidence.text`: its reason. Final: nothing after it counts, and the decision is in no rate. */
 export type Voiding = { event: 'closed'; id: string; how: 'voided'; by: string; evidence: { text: string; at: string }; at: string }
 /** The operator's Override on an act: a miss, and the session is told to reverse what it did. */
-export type Override = { event: 'closed'; id: string; how: 'override'; by: string; evidence: { clickerId: string; text: string; at: string }; at: string }
+export type Override = { event: 'closed'; id: string; how: 'override'; by: string; evidence: { clickerId: string; text: string; at: string }; at: string; offered?: readonly WhyKind[] }
 export type Closed = Answer | Withdrawal | Expiry | Voiding | Override
 /** Misses a review has seen: cited by a proposed rule edit, or marked by hand. A miss is a decision whose guess did not hold (guessHeld). */
 export type Reviewed = { event: 'reviewed'; ids: string[]; by: string; at: string }
-export type Entry = Asked | Acted | Closed | Reviewed
+/** Why the operator's choice was not the session's guess, in the operator's own tap on the closed card: optional, and only a tap
+ *  writes it. `once`, this time only: no lesson, so the miss leaves the ones a review reads. `never`, never do this kind without
+ *  asking: a review drafts the ask-only rule line; offered only on a confirm-first or an act, since an ask already asked (whyOffer).
+ *  `other`, another reason, which the operator says in the thread. One per close: a second tap is refused. */
+export const WHYS = ['once', 'never', 'other'] as const
+export type WhyKind = typeof WHYS[number]
+/** The whys that carry a lesson: the session is told it, and the miss stays on the list a review reads. `once` carries none. */
+export type Lesson = Exclude<WhyKind, 'once'>
+export const isLesson = (w: WhyKind): w is Lesson => w !== 'once'
+export type Why = { event: 'why'; id: string; why: WhyKind; by: string; at: string }
+export type Entry = Asked | Acted | Closed | Reviewed | Why
 
 /** The decision, ask or act, with this id. */
 export const decisionOf = (log: Entry[], id: string): Decision | undefined => log.find((e): e is Decision => (e.event === 'asked' || e.event === 'acted') && e.id === id)
@@ -75,6 +89,30 @@ export function closedLine(log: Entry[], id: string): Closed | undefined {
   }
   return counting
 }
+
+/** What the operator said of a decision's miss, if a kind this build knows, given since the close that counts: a why given before a
+ *  later answer, whatever its choice, was said of a close that no longer counts, so it is dropped (the later close offers its own row,
+ *  or none). */
+export function whyOf(log: Entry[], id: string): WhyKind | undefined {
+  const since = closedLine(log, id)?.at
+  return since === undefined ? undefined : log.find((e): e is Why => e.event === 'why' && e.id === id && e.at >= since && (WHYS as readonly string[]).includes(e.why))?.why
+}
+
+/** The why row a tap or an Override puts on its card, decided once as the close is written and recorded on its line (`offered`): a
+ *  close that makes the guess a miss (guessHeld, the one rule of a miss) offers one, a held guess none. Every other close (a typed
+ *  answer, whose words are in the thread, an expiry, a void, a withdrawal) never calls this. `never` only where the session did not
+ *  already ask: a confirm-first (a prepared act) or an act. */
+export function whyOffer(d: Decision, c: TapAnswer | Override): readonly WhyKind[] {
+  if (guessHeld([d, c], d) !== false) return []
+  return d.event === 'acted' || d.kind === 'confirm' ? WHYS : WHYS.filter(w => w !== 'never')
+}
+
+/** The why row the close that counts put on its card, as its line records it: none for a close written before the row existed, or one
+ *  that offered none. A why value this build does not know is left out. */
+export const whyRow = (c: Closed | undefined): readonly WhyKind[] =>
+  (offersWhy(c) ? c.offered ?? [] : []).filter(w => (WHYS as readonly string[]).includes(w))
+/** The closes that may carry a why row: a tap and an Override. */
+export const offersWhy = (c: Closed | undefined): c is TapAnswer | Override => c?.how === 'tap' || c?.how === 'override'
 
 /** Each line starts with its newline, so a line a crash cut short is followed by a whole one, never joined to it. A line that doesn't
  *  parse is such a cut-short write: it never happened, so it is skipped. */
@@ -131,6 +169,9 @@ export type DecisionMeasures = {
   byHow: Partial<Record<Answer['how'], Held>>
   overridden: Held
   byRule: Map<string, Held>
+  /** Misses the operator said why on, by why (whyOf), of `whyAsked`: the closes whose line records a why row offered (whyRow). */
+  why: Record<WhyKind, number>
+  whyAsked: number
   expired: number
   voided: number
   outside: number
@@ -143,7 +184,7 @@ export function kindOf(d: Decision): Kind | undefined {
 }
 export function decisionMeasures(log: Entry[], now: number): DecisionMeasures {
   const zero = <T>(f: () => T) => Object.fromEntries(KINDS.map(k => [k, f()])) as Record<Kind, T>
-  const m: DecisionMeasures = { weeks: [zero(() => 0), zero(() => 0)], held: zero(() => ({ held: 0, of: 0 })), byHow: {}, overridden: { held: 0, of: 0 }, byRule: new Map(), expired: 0, voided: 0, outside: outsideRule(log) }
+  const m: DecisionMeasures = { weeks: [zero(() => 0), zero(() => 0)], held: zero(() => ({ held: 0, of: 0 })), byHow: {}, overridden: { held: 0, of: 0 }, byRule: new Map(), why: { once: 0, never: 0, other: 0 }, whyAsked: 0, expired: 0, voided: 0, outside: outsideRule(log) }
   for (const d of log) {
     if (d.event !== 'asked' && d.event !== 'acted') continue
     const kind = kindOf(d)
@@ -155,6 +196,11 @@ export function decisionMeasures(log: Entry[], now: number): DecisionMeasures {
     if (c?.how === 'voided') m.voided++
     const held = guessHeld(log, d)
     if (held === undefined) continue
+    if (whyRow(c).length) {
+      m.whyAsked++
+      const why = whyOf(log, d.id)
+      if (why) m.why[why]++
+    }
     // The acts guessHeld can judge, and of those the ones the operator overrode: the rate counts what every other rate counts.
     if (d.event === 'acted') { m.overridden.of++; if (c?.how === 'override') m.overridden.held++ }
     const how = isAnswer(c) ? [m.byHow[c.how] ??= { held: 0, of: 0 }] : []
@@ -165,10 +211,16 @@ export function decisionMeasures(log: Entry[], now: number): DecisionMeasures {
   return m
 }
 
-/** Decisions whose guess did not hold (an answer other than the pick, an overridden act), that no `reviewed` line names yet. */
-export type Miss = { decision: Asked; closed: Answer } | { decision: Acted; closed: Closed | undefined }
+/** Decisions whose guess did not hold (an answer other than the pick, an overridden act, an act outside its rule), that no `reviewed`
+ *  line names yet and that the operator did not call a one-off (`once`). A one-off speaks of the operator's preference, not of the
+ *  rule: an act outside its rule stays, with its `once`. `why`: what the operator said of it, when they did. */
+export type Miss = ({ decision: Asked; closed: Answer } | { decision: Acted; closed: Closed | undefined }) & { why?: WhyKind }
 export function unreviewedMisses(stateDir: string): Miss[] {
   const log = readLog(stateDir)
   const reviewed = new Set(log.flatMap(e => e.event === 'reviewed' ? e.ids : []))
-  return log.flatMap(d => (d.event === 'asked' || d.event === 'acted') && !reviewed.has(d.id) && guessHeld(log, d) === false ? [{ decision: d, closed: closedLine(log, d.id) } as Miss] : [])
+  return log.flatMap(d => {
+    if ((d.event !== 'asked' && d.event !== 'acted') || reviewed.has(d.id) || guessHeld(log, d) !== false) return []
+    const why = whyOf(log, d.id)
+    return why && !isLesson(why) && !(d.event === 'acted' && d.breach) ? [] : [{ decision: d, closed: closedLine(log, d.id), ...(why && { why }) } as Miss]
+  })
 }
