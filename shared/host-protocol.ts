@@ -1,4 +1,4 @@
-// these three types move into shared/ when step 8 defines the wire form.
+// these three types move into shared/ when the SSH-host slice defines the wire form.
 import type { ReattachResult, LinkedWorktree } from '../infra/worktree-manager.js'
 import type { AdoptedWorktree } from '../sessions/registry.js'
 
