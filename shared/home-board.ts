@@ -222,8 +222,8 @@ export const carriedText = (r: Pick<OnYouRow, 'turnCarried' | 'statusNeed' | 'pr
 const ownStates = (rows: OnYouRow[], scope?: { own?: string }): boolean => !!scope?.own && rows.some(r => r.sessionId === scope.own && itemsOf(r).stated)
 
 /**
- * The On you at the top of the board: what `rows` put on the operator (needsOf), one entry per item key (the oldest kept, from any
- * session) or per `needs_you` line (its session and text; equal lines from two sessions are two entries), oldest first. `scope` is set on
+ * The On you at the top of the board: what `rows` put on the operator (needsOf), one entry per item (its session and key: two sessions with the same key are two
+ * items, as in heldOf; a parent's item that names a builder, and the same key on that builder's own overview, are one: the parent's) or per `needs_you` line (its session and text), oldest first. `scope` is set on
  * a board of one session's tree, `own` being that session: its lines do not name it, and when it sends an overview its own row draws
  * every item, so there is no block (null). The first
  * ON_YOU_LINES that `fits` the gateway's room are listed, oldest first, the rest counted in `more` and `pastDay` (listOldest: the rule of all three groups); `shown` and `listed` tell a row which of its
@@ -234,17 +234,31 @@ export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: 
   const all = new Map<string, BoardNeed>()
   const wait = (since: number) => { const w = waitMark(since, now); return w ? { wait: w } : {} }
   const add = (k: string, n: BoardNeed) => { const old = all.get(k); if (!old || n.since < old.since) all.set(k, n) }
-  const keyOf = (r: OnYouRow, n: Omit<BoardNeed, 'session'>) => n.key ? `k:${n.key.toLowerCase()}` : `t:${r.sessionId}\n${n.text.toLowerCase()}`
+  // A parent's item that names a builder, by that builder's name and the key: the builder's own item of that key is the parent's, listed once.
+  const followedBy = new Map<string, string>()
+  for (const r of rows) for (const n of needsOf(r)) if (n.key && n.chip) followedBy.set(`${n.chip.name.toLowerCase()}\n${n.key.toLowerCase()}`, r.sessionId)
+  // Followed up a chain (a grandparent names a parent, which names the builder, all on one key): the entry is the top one's, so a builder is never listed under an entry that was itself folded.
+  const byId = new Map(rows.map(r => [r.sessionId, r]))
+  const parentOf = (r: OnYouRow, n: Omit<BoardNeed, 'session'>): string | undefined => {
+    let top: string | undefined
+    for (let cur = r, seen = new Set([r.sessionId]); n.key; ) {
+      const p = followedBy.get(`${cur.name.toLowerCase()}\n${n.key.toLowerCase()}`)
+      if (!p || seen.has(p)) break
+      seen.add(p); top = p; cur = byId.get(p)!
+    }
+    return top
+  }
+  const keyOf = (r: OnYouRow, n: Omit<BoardNeed, 'session'>) => n.key ? `k:${parentOf(r, n) ?? r.sessionId}\n${n.key.toLowerCase()}` : `t:${r.sessionId}\n${n.text.toLowerCase()}`
   const entry = (r: OnYouRow, n: Omit<BoardNeed, 'session'>): BoardNeed => ({ ...n, ...wait(n.since), ...(r.sessionId === scope?.own ? {} : { session: { name: r.name, url: r.url } }) })
   // A status or declared turn of "you" that an item took (turnCarried) is that item's need: listed under the item, and under the session only when no listed item stands for it.
   const standsFor = new Map<string, BoardNeed>()
-  for (const r of rows) for (const n of needsOf(r)) if (carriedText(r, n) === undefined) add(keyOf(r, n), entry(r, n))
+  for (const r of rows) for (const n of needsOf(r)) if (carriedText(r, n) === undefined && !parentOf(r, n)) add(keyOf(r, n), entry(r, n))
   for (const r of rows) for (const n of needsOf(r)) {
     const text = carriedText(r, n)
     if (text === undefined) continue
     const item = [...all.values()].find(a => a.key && a.chip?.name.toLowerCase() === r.name.toLowerCase() && a.text === text)
     if (item) standsFor.set(`${r.sessionId}\n${n.text}`, item)
-    else add(keyOf(r, n), entry(r, n))
+    else if (!parentOf(r, n)) add(keyOf(r, n), entry(r, n))
   }
   const sorted = [...all.values()].sort((a, b) => a.since - b.since)
   const { drawn, more, pastDay } = listOldest(sorted, uncut ? Infinity : ON_YOU_LINES, fits, now)
@@ -286,6 +300,8 @@ export function heldOf(rows: OnYouRow[], kind: 'me' | 'others', fits: OnYouFits,
     const child = i.builder ? byName.get(i.builder.toLowerCase()) : undefined
     if (child && child !== r && all.has(id(child, i.key))) { all.delete(id(child, i.key)); collapsed.set(id(child, i.key), id(r, i.key)) }
   }
+  // A chain of builders on one key: each was folded into the next one up, so the entry is the top one's.
+  const topOf = (k: string): string => { for (let n = 0; collapsed.has(k) && n < collapsed.size; n++) k = collapsed.get(k)!; return k }
   if (kind === 'others') for (const r of rows) {
     const own = itemsOf(r).self
     if (own?.declared && typeof own.holder === 'object' && !r.turnCarried) all.set(`${r.sessionId}\n\0self`, entryOf(r, { text: own.move, ...(own.moveUrl ? { moveUrl: own.moveUrl } : {}), since: r.progress!.at }, own.holder))
@@ -295,7 +311,7 @@ export function heldOf(rows: OnYouRow[], kind: 'me' | 'others', fits: OnYouFits,
   const kept = new Set(drawn)
   const listed = new Set<string>()
   for (const r of rows) {
-    for (const i of itemsOf(r).items.filter(heldBy)) if (kept.has(all.get(collapsed.get(id(r, i.key)) ?? id(r, i.key))!)) listed.add(`${r.sessionId}\n${i.key}`)
+    for (const i of itemsOf(r).items.filter(heldBy)) if (kept.has(all.get(topOf(id(r, i.key)))!)) listed.add(`${r.sessionId}\n${i.key}`)
     if (kept.has(all.get(`${r.sessionId}\n\0self`)!)) listed.add(selfListedKey(r.sessionId))
   }
   return { held: { items: drawn, more, pastDay }, listed }
@@ -553,8 +569,8 @@ const allChips = (ov: BoardOverview): BoardChip[] => troubleFirst([...new Map([.
  * gives up what a folded session says, only how much room it takes. Rungs, each tried only when the one before did not fit:
  * unpinned items come off the end, counted in `hidden`, a chip whose item was cut moving to the line of the other builders; the pinned
  * items' words are cut at a word, at 120 down to 15 characters; their links are dropped too; at last only the line of the builders is
- * drawn, with the session's own asks (its items held by you, words cut) and every session in it with its trouble and its ❗, its lines cut at a word, then without them. The last rung is returned even
- * over `fits`: it is never nothing.
+ * drawn, with the session's own asks (its items held by you, words cut) and every session in it with its trouble and its ❗, its lines cut at a word, then without them; then the asks come
+ * off the end, counted in `hidden`. What is returned fits, unless only the builders' line is left, which has nothing to cut.
  */
 export function fitOverview(ov: BoardOverview, fits: (o: BoardOverview, hidden: number, selfLimit: number) => boolean): { overview: BoardOverview; hidden: number; selfLimit: number } {
   // The session's own line gives room first: its words are cut at a word, down to SELF_FLOOR, before any item is cut.
@@ -585,7 +601,15 @@ export function fitOverview(ov: BoardOverview, fits: (o: BoardOverview, hidden: 
     last = { ...ov, groups, others: chips.map(c => c.lines ? c : (({ lines: _l, ...rest }) => rest)(c)) }
     if (fits(last, total - kept, selfLimit)) break search
   }
-  return { overview: last, hidden: total - kept, selfLimit }
+  // Still over the room: the asks themselves come off the end (the newest first), each counted, until it fits. Never over `fits`: a surface may refuse what is. What stays is the line of
+  // the builders with their trouble, which has no item to cut.
+  let hidden = total - kept
+  while (!fits(last, hidden, selfLimit) && last.groups.some(g => g.items.length)) {
+    const from = [...last.groups].reverse().find(g => g.items.length)!
+    last = { ...last, groups: last.groups.map(g => g === from ? { ...g, items: g.items.slice(0, -1) } : g) }
+    hidden++
+  }
+  return { overview: last, hidden, selfLimit }
 }
 
 /** Whether a drawn item holds a PR link: only then is the CI line of the row "Other PRs". */

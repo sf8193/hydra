@@ -94,14 +94,24 @@ function buttonTarget(status: HomeStatus, stuck: BlockingState | null, sessionTy
   }
 }
 
+/** The status of a connected session whose stuck dialog a probe already confirmed (a login, a limit, a plan, a dialog): the one status hydra holds without reading the screen again. */
+const confirmedStatus = (s: SessionInfo): HomeStatus | undefined => transport.has(s.sessionId) ? confirmedStuckState(s.tmuxName)?.kind : undefined
+
+/** Whether the operator holds this session's turn as far as hydra knows without a probe: what its progress says (`needsOperator`) or the turn the board would read it at (effectiveTurnOf, at the status a confirmed dialog gives). The past-cap read takes exactly these, so the cap never hides a need. */
+const holdsOperatorTurn = (s: SessionInfo): boolean => needsOperator(s) || effectiveTurnOf(s, confirmedStatus(s)).holder === 'you'
+
+/** Trouble hydra holds without a probe of the screen: the session has no bridge (Disconnected), or a stuck dialog was already confirmed. */
+const knownTrouble = (s: SessionInfo): boolean => !transport.has(s.sessionId) || confirmedStuckState(s.tmuxName) !== null
+
 /**
- * The live sessions `include` keeps, in the order their statuses are read: `first` (when given), then those whose Progress waits on the
- * operator (known without a probe, so a row cap never hides them), then the most recently active.
+ * The live sessions `include` keeps, in the order their statuses are read: `first` (when given), then those in trouble that hydra knows of without reading a
+ * screen (no bridge, or a stuck dialog a probe already confirmed), then those whose Progress waits on the operator, then the most recently active. The cap
+ * limits how many rows are read from this order; rowsOf reads every session whose turn is the operator's past it too, so a need is never past the cap. Trouble found only by reading a screen is not known here, so it still ranks by activity.
  */
 function liveSessions(include: (s: SessionInfo) => boolean = () => true, first?: string): SessionInfo[] {
   return [...registry.values()].filter(include)
     .sort((a, b) => Number(b.sessionId === first) - Number(a.sessionId === first)
-      || Number(needsOperator(b)) - Number(needsOperator(a)) || b.lastActive - a.lastActive)
+      || Number(knownTrouble(b)) - Number(knownTrouble(a)) || Number(needsOperator(b)) - Number(needsOperator(a)) || b.lastActive - a.lastActive)
     .filter(s => occupied(occupancy(s)))
 }
 
@@ -110,7 +120,8 @@ export const listedStatus = async (s: SessionInfo): Promise<HomeStatus> => trans
 
 /** Rows for the first `limit` of `live`, each with its status read by `probe`; the rest are counted, not read. `now` is the clock every row's ages are drawn against (a test fixes it). */
 async function rowsOf(live: SessionInfo[], limit: number, probe: Probe = sessionStatus, now: number = Date.now()): Promise<{ rows: SessionRow[]; more: number }> {
-  const shown = live.slice(0, limit)
+  // The cap limits the rows read and drawn, never which needs exist: a session whose turn is the operator's past it is read all the same, so its items and its count reach On you.
+  const shown = [...live.slice(0, limit), ...live.slice(limit).filter(holdsOperatorTurn)]
   const statuses = await Promise.all(shown.map(probe))
   const turns = shown.map((s, i) => effectiveTurnOf(s, statuses[i]!.status, now))
   const rows = shown.map((s, i): SessionRow => {

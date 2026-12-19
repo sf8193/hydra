@@ -23,8 +23,8 @@ export const DEFAULT_LAYOUT: HomeLayout = { modules: ['on_you', 'on_me', 'on_oth
 /** What waits on whom: the three holder groups, and nothing else. A session in trouble is still drawn (a layout without a tree draws only those), and a session's own turn of "you" is in On you. The default of Discord's `/action_items`. */
 export const NEEDS_LAYOUT: HomeLayout = { modules: ['on_you', 'on_me', 'on_others'] }
 
-/** Who is running: the tree of sessions, those idle over a day and the finished ones. The fixed layout of Discord's `/sessions`. It has no holder group, so a row draws its own needs: no module above lists them for it. */
-export const SESSIONS_LAYOUT: HomeLayout = { modules: ['tree', 'idle', 'recent'] }
+/** Who is running: the tree of sessions and those idle over a day. The fixed layout of Discord's `/sessions`; `recent` stays an opt-in module (a finished result reaches the operator as an item from its parent). It has no holder group, so a row draws its own needs: no module above lists them for it. */
+export const SESSIONS_LAYOUT: HomeLayout = { modules: ['tree', 'idle'] }
 
 /**
  * What no layout may do, by the key someone would reach for, each with the reason the loader gives. The closed list of modules is
@@ -49,7 +49,7 @@ export const REFUSED_LAYOUT_KEYS: Readonly<Record<string, string>> = {
   fields: 'a layout cannot add fields to an item',
 }
 
-/** Why `modules` is no layout from `allowed`, or undefined when it is one: a list of modules from the closed list, each once, with the three holder groups among them: every held item is then in a board-wide group, whatever happens to its row (idle, folded or cut). */
+/** Why `modules` is no layout from `allowed`, or undefined when it is one: a list of modules from the closed list, each once, with the three holder groups among them and On you first: every held item is then in a board-wide group, whatever happens to its row (idle, folded or cut). */
 export function layoutProblem(modules: unknown, allowed: readonly string[]): string | undefined {
   if (!Array.isArray(modules) || !modules.every(m => typeof m === 'string')) return `must be a list of modules, from: ${allowed.join(', ')}`
   const unknown = modules.filter(m => !allowed.includes(m))
@@ -58,6 +58,7 @@ export function layoutProblem(modules: unknown, allowed: readonly string[]): str
   if (twice !== undefined) return `"${twice}" is listed twice: a module is drawn once`
   const missing = HOLDER_GROUPS.filter(g => !modules.includes(g))
   if (missing.length) return `must include ${missing.map(g => `"${g}"`).join(', ')}: leaving ${missing.length === 1 ? 'it' : 'them'} out would hide the items held by ${missing.map(g => g === 'on_you' ? 'the operator' : g === 'on_me' ? 'me' : 'others').join(' or ')}`
+  if (modules[0] !== 'on_you') return 'must put "on_you" first: what waits on the operator leads, so a page cut never takes it before the rest'
   return undefined
 }
 

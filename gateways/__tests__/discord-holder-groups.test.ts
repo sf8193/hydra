@@ -172,7 +172,7 @@ describe('fuzz: random boards lose no need, no session in trouble and no held it
       }
       // What each group should count: one item per session and key, a parent's item and the builder's own item with its key held the same way being one, and a declared turn held by someone else (On others only).
       const holds = (kind: 'you' | 'me' | 'others', i: Held) => kind === 'others' ? typeof i.holder === 'object' : i.holder === kind
-      const expected = (kind: 'me' | 'others'): number => {
+      const expected = (kind: 'you' | 'me' | 'others'): number => {
         const all = new Set(rows.flatMap(s => (items.get(s.sessionId) ?? []).filter(i => holds(kind, i)).map(i => `${s.sessionId}\n${i.key.toLowerCase()}`)))
         for (const s of rows) for (const i of (items.get(s.sessionId) ?? []).filter(i => holds(kind, i) && i.builder)) {
           const child = rows.find(c => c.name === i.builder)
@@ -195,8 +195,8 @@ describe('fuzz: random boards lose no need, no session in trouble and no held it
       }
       const you = b.onYou ? b.onYou.needs.length + b.onYou.more : 0
       counts.needs += you
-      // Every keyed need is counted; beyond them only a folded child that needs you with no line of its own adds one (it has no row to say it).
-      const keyed = new Set(rows.flatMap(s => (items.get(s.sessionId) ?? []).filter(i => holds('you', i)).map(i => i.key.toLowerCase()))).size
+      // Every keyed need is counted once per session and key (the same key on two sessions is two needs, a parent's item and its builder's own being one); beyond them only a session that needs you with no line of its own adds one.
+      const keyed = expected('you')
       const silent = rows.filter(s => s.status === 'needs_you' && s.parentId).length
       expect(you).toBeGreaterThanOrEqual(keyed)
       expect(you).toBeLessThanOrEqual(keyed + silent + rows.filter(s => s.status === 'needs_you').length)

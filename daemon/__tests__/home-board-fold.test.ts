@@ -2,7 +2,7 @@
 // activity; a session idle past LONG_IDLE_MS named on one line instead of a row.
 import { describe, expect, test } from 'bun:test'
 import { __test as dashboardTest } from '../../app/dashboard.js'
-import { LONG_IDLE_MS, type HomeStatus } from '../../shared/home-board.js'
+import { LONG_IDLE_MS, heldOf, type HomeStatus } from '../../shared/home-board.js'
 
 type Row = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[0][number]
 const NOW = 10 * LONG_IDLE_MS
@@ -97,14 +97,46 @@ describe('the board order', () => {
     expect(drawn('s11')).toEqual(['need 11'])
   })
 
-  // Guards: the same key in two sessions counting twice.
-  test('On you: the same item key in two sessions is one entry, the oldest, and each row keeps the item it listed', () => {
+  // Guards: two sessions' items that share a key (a ticket two sessions both carry) merged into one, so one of the operator's asks is on no list; heldOf already keys by session and key.
+  test('On you: the same item key in two sessions is two entries, each its own session\'s, oldest first; a builder\'s item that a parent follows is the parent\'s one', () => {
     const item = (since: number) => ({ key: 'BANK-1', move: 'approve', holder: 'you' as const, since, seen: since })
     const rows = [
       { ...row('a', 'needs_you', 0), progress: { inFlight: 'a', next: 'b', needsYou: [], at: NOW, overview: { at: NOW, items: [item(NOW - 5000)] } } },
       { ...row('b', 'needs_you', 0), progress: { inFlight: 'a', next: 'b', needsYou: [], at: NOW, overview: { at: NOW, items: [item(NOW - 9000)] } } },
     ]
-    expect(build(rows).onYou!.needs.map(n => [n.session?.name, n.key, n.since])).toEqual([['b', 'BANK-1', NOW - 9000]])
+    expect(build(rows).onYou!.needs.map(n => [n.session?.name, n.key, n.since])).toEqual([['b', 'BANK-1', NOW - 9000], ['a', 'BANK-1', NOW - 5000]])
+    // The same key on a parent's item that names the builder and on that builder's own overview is one ask: the parent's.
+    const follow = [
+      { ...row('lead', 'needs_you', 0), progress: { inFlight: 'a', next: 'b', needsYou: [], at: NOW, overview: { at: NOW, items: [{ ...item(NOW - 5000), builder: 'kid' }] } } },
+      { ...row('kid', 'needs_you', 0), progress: { inFlight: 'a', next: 'b', needsYou: [], at: NOW, overview: { at: NOW, items: [item(NOW - 9000)] } } },
+    ]
+    expect(build(follow).onYou!.needs.map(n => [n.session?.name, n.key])).toEqual([['lead', 'BANK-1']])
+  })
+
+  // Guards: a grandparent, a parent and a builder carrying one key: the builder's item was listed under an entry the parent's had already folded into the grandparent's, so its row drew it again.
+  test('a chain of builders on one key is one ask, the top one\'s, and no row below it draws it again', () => {
+    const item = (since: number, builder?: string) => ({ key: 'BANK-1', move: 'approve', holder: 'you' as const, since, seen: since, ...(builder ? { builder } : {}) })
+    const own = (name: string, it: ReturnType<typeof item>) => ({ ...row(name, 'needs_you', 0), progress: { inFlight: 'a', next: 'b', needsYou: [], at: NOW, overview: { at: NOW, items: [it] } } })
+    const board = build([own('top', item(NOW - 1000, 'mid')), own('mid', item(NOW - 2000, 'kid')), own('kid', item(NOW - 3000))])
+    expect(board.onYou!.needs.map(n => [n.session?.name, n.key])).toEqual([['top', 'BANK-1']])
+    const keysIn = (name: string) => (board.sessions.find(s => s.name === name)!.progress?.overview?.groups ?? []).flatMap(g => g.items.map(i => i.key))
+    expect(keysIn('mid')).toEqual([])
+    expect(keysIn('kid')).toEqual([])
+  })
+
+  // Guards: the same chain held by me or by someone else: heldOf folded one hop, so the builder's item was listed under an entry already gone and its row drew it again.
+  test('a chain of builders on one key, held by me or by others, is one item and no row below the top draws it again', () => {
+    for (const holder of ['me', { external: 'legal' }] as const) {
+      const item = (since: number, builder?: string) => ({ key: 'BANK-1', move: 'wait', holder, since, seen: since, ...(builder ? { builder } : {}) })
+      const own = (name: string, it: ReturnType<typeof item>) => ({ ...row(name, 'idle', 0), progress: { inFlight: 'a', next: 'b', needsYou: [], at: NOW, overview: { at: NOW, items: [it] } } })
+      const board = build([own('top', item(NOW - 1000, 'mid')), own('mid', item(NOW - 2000, 'kid')), own('kid', item(NOW - 3000))])
+      const held = holder === 'me' ? board.onMe : board.onOthers
+      expect(held!.items.map(n => [n.session?.name, n.key])).toEqual([['top', 'BANK-1']])
+      // Every session's item is accounted for as listed (the top's entry), so no row draws it again.
+      const rows = [own('top', item(NOW - 1000, 'mid')), own('mid', item(NOW - 2000, 'kid')), own('kid', item(NOW - 3000))]
+      const { listed, held: heldNow } = heldOf(rows as never, holder === 'me' ? 'me' : 'others', () => true, NOW)
+      expect([...listed].sort()).toEqual(['kid\nBANK-1', 'mid\nBANK-1', 'top\nBANK-1'].map(k => k.replace(/^(\w+)/, m => rows.find(r => r.name === m)!.sessionId)).sort())
+    }
   })
 
   // Guards: a session with an overview also drawing its needs_you lines, which put a case on the board a second time (here as on you, while its overview holds it for someone else).

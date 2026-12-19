@@ -51,7 +51,7 @@ flowchart TD
     p22["22 The schema teaches"]
     p23["23 A specialist can bring its own template"] --> p24
   end
-  p22 --> p25
+  p25 --> p22
   Report --> Decide --> Show
   Configure -. "chooses among" .-> Show
   F["Foundation: 1 One language · 2 Facts over claims · 3 One owner per fact"] -. "holds everywhere" .-> Report
@@ -159,13 +159,13 @@ flowchart TD
 
 **Forces.** One line on a phone. The agent knows the work and not who will read it, so a line can lean on things only it remembers ("I", "if she says yes"). A refusal would lose the need; a silent draw loses the reader.
 
-**Therefore.** A need is drawn as **name** · [act](link): the name is two to four words, the act is the move (verb first, one ask) and is itself the link to where it is done, so the tap is the action. The key follows, last, as a link to the item's page (a named item only; links the session adds sit between the two). An item with no name draws its key in the name's place and the act links to the item's page when it has no `move_url`. The schema text teaches the shape (22); the result of the report warns where a need reads badly and still takes it; the board draws only that shape (an item with no name draws its key in the name's place; a move with no `move_url` is plain text). The check warns only on clear cases (a wait, a possessive, two asks, no link, no name): a missed warning costs less than a false one that teaches agents to ignore them.
+**Therefore.** A need is drawn as **name** · [act](link): the name is two to four words, the act is the move (verb first, one ask) and is itself the link to where it is done, so the tap is the action. The key follows, last, as a link to the item's page (a named item only; links the session adds sit between the two). An item with no name draws its key in the name's place and the act links to the item's page when it has no `move_url`. The schema text teaches the shape (22); the result of the report warns where a need reads badly and still takes it; the Discord board draws only that shape (an item with no name draws its key in the name's place; a move with no `move_url` is plain text on a named item and links to the item's page on an unnamed one). Slack keeps its old shape until step 4. The check warns only on clear cases (a wait, a possessive, two asks, no link, no name): a missed warning costs less than a false one that teaches agents to ignore them.
 
 **Links.** ↓ 6, 22. ↑ none.
 
 **Shows as.** *Schema:* `overview.items[]` `name`, `move`, `move_url` descriptions. *Code:* `readNotes` (`shared/overview-reads.ts`), run by `parseOverview`. *Drawn:* `**Name** · [act](move_url) · … · [KEY](url)`. *Toml:* none. *Glossary:* Item.
 
-**Built.** Built with this pattern: the schema text, the warnings in the result and the one drawn shape.
+**Built.** Built with this pattern: the schema text, the warnings in the result and the one drawn shape, on Discord (Slack keeps its old shape until step 4).
 
 ### 7. A claim expires
 
@@ -241,9 +241,9 @@ flowchart TD
 
 **Built.** Partly built. Trouble is always shown and a layout that would hide it is refused (`shared/home-board.ts:21,305`; `shared/home-layout.ts:47`). What is left: `inTrouble` is every status but Working and Idle, so it counts *Needs you* and *Blocked*, which under 10 are turns and not trouble. It narrows to what hydra holds (ended or disconnected, a login, a limit, a plan, a dialog) at step 2 of the build order. The classic Slack tab draws every status unfiltered (`app/home-classic.ts:135`).
 
-**Not yet true.** The row cap reads statuses only for the first 40 rows on Discord and 60 on the Slack tab (`discord-home.ts:43`, `app/dashboard.ts:436`), so trouble past it is only counted.
+**Not yet true.** An end that was not a clean finish (a crash, the bridge gone, a kill that was not `[done]` or the operator's own) is not yet trouble: hydra records only that a session ended (`endedAt`), not how, so Recent shows a crash like a finish. Once the end is recorded, such an end is trouble until the operator has seen it. A finished result reaches the operator as an item from its parent, not as a Recent row; `/sessions` no longer draws Recent (it stays an opt-in module).
 
-**To build.** Sort on the cheap facts (disconnected, a confirmed stuck dialog) before the cap (step 1).
+**Not yet true.** The row cap reads statuses only for the first 40 rows on Discord and 60 on the Slack tab (`discord-home.ts:43`, `app/dashboard.ts:436`). A session with no bridge or a stuck dialog a probe already confirmed ranks first (`knownTrouble`), but trouble found only by reading a screen still ranks by activity, so past the cap it is only counted.
 
 ### 12. Durable facts
 
@@ -289,11 +289,9 @@ flowchart TD
 
 **Shows as.** *Schema:* holder `you`. *Code:* `overviewGroups` (`shared/home-board.ts:395`). *Drawn:* **🫵 On you**. *Toml:* a layout that drops `on_you` or puts it later is refused. *Glossary:* Holder.
 
-**Built.** Built for the default layout only (`shared/home-board.ts:389-403`, `shared/home-layout.ts:21`).
+**Built.** Built (`shared/home-board.ts:389-403`, `shared/home-layout.ts`): `layoutProblem` refuses `on_you` anywhere but first, a specialist's `home_layout` included, and two sessions with the same key are two items in On you, keyed by session plus key as `heldOf` does (a parent's item that names a builder is the one for that builder's own).
 
-**Not yet true.** `layoutProblem` requires all three groups but not their order, so `on_you` last is valid and a page cut takes it first; a specialist's `home_layout` order is not checked either. A status need's age under-reports after a restart (`heldSince`, see 12).
-
-**To build.** `layoutProblem` refuses `on_you` anywhere but first, for a specialist's `home_layout` too (step 1). Two sessions with the same key are two items in On you, keyed by session plus key as `heldOf` does (step 1).
+**Not yet true.** A status need's age under-reports after a restart (`heldSince`, see 12).
 
 ### 15. One glance
 
@@ -383,9 +381,7 @@ flowchart TD
 
 **Built.** The layout checks (`shared/home-layout.ts:14-53`, `config/load-home.ts:9-46`). Two frictions: `[home.slack]` is all or nothing, and the loader needs all three groups in `home_layout` (`config/load-home.ts:45-46`).
 
-**Not yet true.** A cap still hides needs: On you lists 10 lines and each held group 5 (`ON_YOU_LINES`, `HELD_LINES`, `listOldest`), and the Slack Home's On you fits one section, so the rest is only counted. `fitOverview`'s last resort can return text over `fits` (`shared/home-board.ts:559-588`).
-
-**To build.** The Discord board never cuts On you (`uncut`, #1239). `fitOverview` cuts harder and counts the cut, never exceeding `fits` (step 1).
+**Not yet true.** A cap still hides needs: On you lists 10 lines and each held group 5 (`ON_YOU_LINES`, `HELD_LINES`, `listOldest`), and the Slack Home's On you fits one section, so the rest is only counted. The Discord board never cuts On you (`uncut`).
 
 ### 21. The key is the word
 
@@ -482,7 +478,7 @@ Each is its own change, smallest first, citing its patterns. The numbers are the
 
 Done on Discord: one card, a status word only in trouble, no repeated count, labelled marks, On me naming the agent (15, 16, 17, 4).
 
-1. No need hidden: On you never cut (#1239), `on_you` first in a layout, trouble sorted on cheap facts before the row cap, the same key from two sessions kept as two items, and `fitOverview` never over `fits` (14, 20, 11).
+1. No need hidden: On you never cut on Discord (#1239, built), `on_you` first in a layout, trouble that is known without a probe ranked before the row cap, the same key from two sessions kept as two items, and `fitOverview` cut until it fits, except where only the builders' line is left, which can still be over (14, 20, 11); the row cap limits the rows read and drawn, never which needs exist: every session whose turn is the operator's (its progress waits on them, or a confirmed dialog holds it) is read past it. Built; Slack's own cap on On you is step 4. `/sessions` also drops Recent (11).
 2. "Needs you" only from the turn: hydra's own call for attention becomes a fact of the turn, `disconnected` gets a turn, an unread status is never "no need", and when `needs_you[]` and `holder` disagree one wins (the lines, as today); an `external` holder naming the operator is refused (9, 10, 11, 4).
 3. A need closes on its answer; a claim lapses; the items merge by key; the schema text teaches the three (5, 7, 13, 22).
 4. The Slack tab under the same rules, with the headline `🫵 On you · N`: its cap, its statuses and its need expiry, or retire the classic tab as the default (1, 11, 15, 19, 20).
