@@ -80,6 +80,21 @@ describe('remote register gate', () => {
     expect(accepted(await register(remoteSock, s.id, s.token))).toBe(false)
     expect(accepted(await register(localSock, s.id, s.token))).toBe(true)
   })
+  test('a refused remote register leaves the session\'s live local bridge as it was', async () => {
+    const s = seed(undefined)
+    const live = connect(localSock)
+    let got = ''
+    live.on('data', d => { got += d.toString() })
+    live.write(JSON.stringify({ type: 'register', sessionId: s.id, sessionToken: s.token }) + '\n')
+    for (let i = 0; i < 100 && !got.includes('"registered"'); i++) await Bun.sleep(20)
+    const incumbent = transport.get(s.id)
+    expect(incumbent).toBeDefined()
+    const before = { ...s.info }
+    expect(accepted(await register(remoteSock, s.id, s.token))).toBe(false)
+    expect(transport.get(s.id)).toBe(incumbent)
+    expect(s.info).toEqual(before)
+    live.destroy()
+  })
   test('this host\'s session with its token is accepted; without a token, a wrong token, or no record, refused', async () => {
     const s = seed(MINI)
     expect(accepted(await register(remoteSock, s.id, s.token))).toBe(true)
@@ -101,12 +116,12 @@ describe('remote register gate, older record', () => {
 
 describe('remote cli gate', () => {
   test('no token: refused on the remote listener, while the same request on the local socket is still the operator\'s', async () => {
-    expect(await cli(remoteSock, 'list', {})).toMatchObject({ ok: false, error: expect.stringContaining('refused') })
+    expect(await cli(remoteSock, 'held', { action: 'list' })).toMatchObject({ ok: false, error: expect.stringContaining('refused') })
     expect(await cli(localSock, 'list', {})).toMatchObject({ ok: true })
   })
   test('a session claim without its token (inSession, or a named callerSessionId) is refused, not read as the operator', async () => {
-    expect(await cli(remoteSock, 'list', {}, { inSession: true })).toMatchObject({ ok: false })
-    expect(await cli(remoteSock, 'list', { callerSessionId: 'x' })).toMatchObject({ ok: false })
+    expect(await cli(remoteSock, 'held', { action: 'list' }, { inSession: true })).toMatchObject({ ok: false, error: expect.stringContaining('refused') })
+    expect(await cli(remoteSock, 'held', { action: 'list', callerSessionId: 'x' })).toMatchObject({ ok: false, error: expect.stringContaining('refused') })
   })
   test('a session token of this host: `hydra progress` keeps working with the session\'s own authority', async () => {
     const s = seed(MINI)

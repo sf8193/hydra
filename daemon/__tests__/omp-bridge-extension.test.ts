@@ -66,3 +66,14 @@ test('a second extension load in the same process does not open a second bridge'
   extension(second.pi)
   expect(Object.keys(second.handlers)).toEqual([])
 })
+
+test('a daemon ping is answered with a pong carrying its seq', async () => {
+  const t = setup(['A'])
+  extension(t.pi)
+  expect(await until(t.registered)).toBe(true)
+  const pongs: any[] = []
+  conn!.on('data', d => { for (const l of d.toString().split('\n').filter(Boolean)) { const m = JSON.parse(l); if (m.type === 'pong') pongs.push(m) } })
+  conn!.write(JSON.stringify({ type: 'ping', seq: 7 }) + '\n')
+  expect(await until(() => pongs.length === 1)).toBe(true)
+  expect(pongs[0]).toEqual({ type: 'pong', seq: 7 })
+})
