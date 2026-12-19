@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
-import { BASE_TOOLS, CONFINED_TOOLS } from '../constants.js'
+import { BASE_TOOLS, CONFINED_TOOLS, DECISION_TOOL_NAMES } from '../constants.js'
 import { GATEWAY_PLATFORMS, gatewayProfile } from '../gateways/index.js'
 import { ENGINES, engineProfile, type EngineName } from '../engines/index.js'
 import { UNIVERSAL_TOOLS } from '../tool-definitions.js'
@@ -139,12 +139,22 @@ describe('buildSessionInstructions (#908)', () => {
   })
 
   test('initialToolsForBridgeEnv & parseChatPlatform map env flags to the exact base tool sets', () => {
-    expect(initialToolsForBridgeEnv({ isMain: true })).toBe(BASE_TOOLS.master_orchestrator)
-    expect(initialToolsForBridgeEnv({ writeConfined: true })).toBe(CONFINED_TOOLS)
-    expect(initialToolsForBridgeEnv({ restricted: true })).toBe(BASE_TOOLS.restricted)
-    expect(initialToolsForBridgeEnv({ sessionType: 'thread_guest' })).toBe(BASE_TOOLS.thread_guest)
-    expect(initialToolsForBridgeEnv({ sessionType: 'thread_owner' })).toBe(BASE_TOOLS.thread_owner)
-    expect(initialToolsForBridgeEnv({})).toBe(BASE_TOOLS.thread_owner)
+    expect(initialToolsForBridgeEnv({ isMain: true, decisions: true })).toBe(BASE_TOOLS.master_orchestrator)
+    expect(initialToolsForBridgeEnv({ writeConfined: true, decisions: true })).toBe(CONFINED_TOOLS)
+    expect(initialToolsForBridgeEnv({ restricted: true, decisions: true })).toBe(BASE_TOOLS.restricted)
+    expect(initialToolsForBridgeEnv({ sessionType: 'thread_guest', decisions: true })).toBe(BASE_TOOLS.thread_guest)
+    expect(initialToolsForBridgeEnv({ sessionType: 'thread_owner', decisions: true })).toBe(BASE_TOOLS.thread_owner)
+    expect(initialToolsForBridgeEnv({ decisions: true })).toBe(BASE_TOOLS.thread_owner)
+
+    // Off, no decision tool is in any set, and so the instructions name none.
+    for (const env of [{ isMain: true }, { writeConfined: true }, { restricted: true }, { sessionType: 'thread_guest' }, { sessionType: 'thread_owner' }, {}]) {
+      const off = initialToolsForBridgeEnv(env)
+      for (const t of DECISION_TOOL_NAMES) expect(off.has(t as never)).toBe(false)
+    }
+    const offText = buildSessionInstructions({ tools: initialToolsForBridgeEnv({ sessionType: 'thread_owner' }), platform: 'discord' })
+    expect(offText).not.toContain('decision tool')
+    expect(offText).not.toContain('answer_decision')
+    expect(buildSessionInstructions({ tools: initialToolsForBridgeEnv({ sessionType: 'thread_owner', decisions: true }), platform: 'discord' })).toContain('goes through the decision tool')
 
     expect(parseChatPlatform('slack')).toBe('slack')
     expect(parseChatPlatform('discord')).toBe('discord')

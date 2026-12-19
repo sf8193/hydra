@@ -82,7 +82,7 @@ export class AgyEngine implements EngineAdapter {
     try {
       // agy has limitsAccess: false, so sessions are never restricted or write-confined.
       const instructions = buildSessionInstructions({
-        tools: initialToolsForBridgeEnv({ sessionType: input.sessionType }),
+        tools: initialToolsForBridgeEnv({ sessionType: input.sessionType, decisions: decisionsEnabled() }),
         platform: parseChatPlatform(PLATFORM),
         engine: 'agy',
       })

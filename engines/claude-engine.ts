@@ -35,7 +35,7 @@ import { verifyConfinement as verifyConfinementLoaded, verifyLaunch as verifyLoa
 import { removeTokenFiles, removeSpawnPrompt, shq, writeClaudeOAuthToken, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
 import { makeServerTmpDirs, removeRestrictedFiles, serverTmpDir, serverTmpRoot, writeRestrictedFiles } from '../infra/restricted-files.js'
 import { sandboxedServer, sandboxIssues } from '../config/server-sandbox.js'
-import { currentHydraConfig, hydraLoadEnv } from '../infra/hydra-config.js'
+import { currentHydraConfig, decisionsEnabled, hydraLoadEnv } from '../infra/hydra-config.js'
 import { offLimitRoots, type PrivateRoot } from '../config/restricted-workdir.js'
 import type { HydraConfig, LoadEnv } from '../config/types.js'
 import { bridgeServerCommands, claudeBuiltins, claudeSettingsProblems, claudeVersionRefusal, confinementRules, confinementServers, makeBrowserDirs, confinementLogLine, confinementMcp, confinementSettings } from './write-confinement.js'
@@ -164,6 +164,8 @@ function buildSpawnEnv(input: LaunchInput): string[] {
     ...(isRestricted(input) ? ['export HYDRA_RESTRICTED=1'] : []),
     // A write-confined launch says so to its bridge, which declares it at registration (tool-surface noteDeclaredRestrictions): a record that is gone must not widen it.
     ...(input.policy?.canOnlyWriteTo ? ['export HYDRA_WRITE_CONFINED=1'] : []),
+    // The bridge cannot read hydra.toml: the daemon says at launch whether decisions are on, and the bridge's instructions follow it.
+    ...(decisionsEnabled() ? ['export HYDRA_DECISIONS=1'] : []),
     ...(forkedFromClaudeSessionId ? [`export HYDRA_FORKED_FROM_CLAUDE_SESSION_ID=${shq(forkedFromClaudeSessionId)}`] : []),
     `export DAEMON_SOCK=${shq(SOCK_PATH)}`,
     `export CLAUDE_CONFIG_DIR=${shq(CLAUDE_CONFIG)}`,

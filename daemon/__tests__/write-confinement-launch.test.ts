@@ -1,4 +1,6 @@
 // `can_only_write_to = "workdir"`: what every start of such a specialist's session launches with, and how its stored policy is read and compared.
+import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
+import { operatorConfig } from './decision-fixtures.js'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { createHash } from 'crypto'
 import { chmodSync, existsSync, realpathSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
@@ -121,6 +123,14 @@ describe('every way a session starts gets the settings', () => {
   test('every start tells its bridge it is write-confined (HYDRA_WRITE_CONFINED), so a record that is gone cannot widen it; no other launch does', async () => {
     for (const extra of [{}, { continuation: { kind: 'resume-claude', claudeSessionId: 'C-old' } }, { continuation: { kind: 'fork-claude', claudeSessionId: 'C-parent' } }]) expect(await launch(extra)).toContain("export HYDRA_WRITE_CONFINED=1")
     expect(await launch({}, null)).not.toContain('HYDRA_WRITE_CONFINED')
+  })
+
+  test('a launch tells its bridge decisions are on (HYDRA_DECISIONS), so its instructions follow the switch; off, it says nothing', async () => {
+    try {
+      expect(await launch({})).not.toContain('HYDRA_DECISIONS')
+      operatorConfig()
+      expect(await launch({})).toContain('export HYDRA_DECISIONS=1')
+    } finally { _setHydraConfigForTesting(undefined) }
   })
 
   test('a write-confined session keeps only the allowlisted part of the state .env: every other name it sets is unset, on every shape; no other launch has the line', async () => {

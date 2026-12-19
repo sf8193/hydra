@@ -6,8 +6,8 @@ import { dirname, join } from 'path'
 import { AGY_API_KEY_FILE, AgyEngine, agySettings } from '../../engines/agy-engine.js'
 import { ClaudeEngine } from '../../engines/claude-engine.js'
 import { BridgeTransport } from '../../sessions/bridge-transport.js'
-import { BASE_TOOLS, claudeConfigDir } from '../../shared/constants.js'
-import { buildSessionInstructions } from '../../shared/session-instructions.js'
+import { claudeConfigDir } from '../../shared/constants.js'
+import { buildSessionInstructions, initialToolsForBridgeEnv } from '../../shared/session-instructions.js'
 import { _setTmuxForTesting } from '../../infra/tmux.js'
 import * as hydraConfig from '../../infra/hydra-config.js'
 import { _setHydraConfigForTesting, currentHydraConfig } from '../../infra/hydra-config.js'
@@ -134,7 +134,8 @@ test('while hydra.toml has not loaded, a launch neither links nor removes: the s
 test('the first prompt is hydra\'s reply rules, then the spawn prompt', async () => {
   const cmd = await launchCommand('say hi')
   const file = /cat '([^']+\.prompt)'/.exec(cmd)![1]
-  expect(readFileSync(file, 'utf8')).toBe(`${buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'discord', engine: 'agy' })}\n\nsay hi`)
+  expect(readFileSync(file, 'utf8')).toBe(`${buildSessionInstructions({ tools: initialToolsForBridgeEnv({ sessionType: 'thread_owner' }), platform: 'discord', engine: 'agy' })}\n\nsay hi`)
+  expect(readFileSync(file, 'utf8')).not.toContain('decision tool')   // decisions are off here: the first prompt names no decision tool
 })
 
 test('the spawn env names the session, its thread and type, empty when unknown', async () => {
