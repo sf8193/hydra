@@ -100,6 +100,8 @@ function hasLiveChild(info: SessionInfo): boolean {
  * live child or being busy counts: the session's own answer to the nudge is a tool call, and must not save it.
  */
 async function stillInUse(info: SessionInfo, now: number, sinceNudge = false): Promise<number | undefined> {
+  // A host that cannot answer says nothing about the session: it is not reaped for what cannot be seen.
+  if (occupancy(info) === 'unreachable') return now + idleTtlMs(info)
   if (kindOf(info) !== 'idle-reap') return undefined
   const ttl = idleTtlMs(info)
   if (awaitingReply(info) || hasLiveChild(info) || await isBusy(info).catch(() => false)) return now + ttl
