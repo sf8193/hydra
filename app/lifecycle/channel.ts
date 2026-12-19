@@ -8,7 +8,8 @@ import { reportUnaddressableThreads } from '../../sessions/thread-route.js'
 import { computeToolsForSession } from '../../engines/bridge-tools.js'
 import { resolveEngine } from '../../sessions/engine-instances.js'
 import type { EngineAdapter, ResumeContinuation } from '../../engines/engine-adapter.js'
-import type { ToolBase } from '../../shared/constants.js'
+import { DECISION_TOOL_NAMES, type ToolBase } from '../../shared/constants.js'
+import { decisionsEnabled } from '../../infra/hydra-config.js'
 import { readHandoffTemplate } from '../handoff-templates.js'
 import { projectDirName, transcriptPathFor } from '../../infra/usage.js'
 import { answeredAt } from '../../infra/home-status.js'
@@ -137,7 +138,7 @@ export function buildWorktreePromptAppend(isFork: boolean, worktreePath: string 
 /** Tool names recorded in a spawn's sessionMetadata. Codex sessions discover
  *  tools via their own MCP sidecar, not the daemon bridge. */
 export function spawnToolNames(adapter: EngineAdapter, spawnType: ToolBase): string[] {
-  return adapter.channel === 'bridge' ? computeToolsForSession(spawnType, new Set()).map(t => t.name) : []
+  return adapter.channel === 'bridge' ? computeToolsForSession(spawnType, new Set()).map(t => t.name).filter(n => decisionsEnabled() || !DECISION_TOOL_NAMES.has(n)) : []
 }
 
 export function resolveListenState(threadId: string, channelId?: string): boolean {

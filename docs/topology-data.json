@@ -1096,6 +1096,10 @@
     ],
     [
       "app_lifecycle_channel",
+      "shared_constants"
+    ],
+    [
+      "app_lifecycle_channel",
       "infra_usage"
     ],
     [

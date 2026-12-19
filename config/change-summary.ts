@@ -96,6 +96,8 @@ export const TOP: Record<keyof HydraConfig, Class> = {
   // What confined specialists may use, and what the operator's CLI may destroy.
   mcpServers: 'loud', offLimits: 'loud', allowUnprovenMacos: 'loud', allowThreadDestroy: 'loud', agyLinkClaude: 'loud',
   main: 'plain', slackLineEmoji: 'plain', vitals: 'plain', events: 'plain', home: 'plain',
+  // Whether sessions may put choices to the operator, and what hydra writes and draws for them.
+  decisions: 'loud',
 }
 export const SPECIALIST: Record<KeysOf<Specialist>, Class> = {
   restricted: 'own', canOnlyWriteTo: 'own', cannotRead: 'own', denyCommands: 'own', browserProfile: 'own', tools: 'own', mcpServerNames: 'own', sendsTo: 'own',

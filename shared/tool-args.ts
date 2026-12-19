@@ -124,6 +124,25 @@ export type ToolArgsMap = {
     /** Required by the schema, not here: parseProgress says what is wrong with a missing or bad one. */
     progress?: ReplyProgress | null
   }
+  decision: {
+    question: string
+    options: string[]
+    pick: string
+    case?: string
+    topic?: string
+    context?: string
+    token?: string
+    expires_in?: string
+  }
+  answer_decision: {
+    id: string
+    choice: string
+    message_id: string
+  }
+  void_decision: {
+    id: string
+    reason: string
+  }
   handoff: {
     path?: string
   }
@@ -315,6 +334,25 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
   },
   set_progress: {
     progress: 'unknown|null',
+  },
+  decision: {
+    question: { kind: 'string', required: true },
+    options: { kind: 'string[]', required: true },
+    pick: { kind: 'string', required: true },
+    case: 'string',
+    topic: 'string',
+    context: 'string',
+    token: 'string',
+    expires_in: 'string',
+  },
+  answer_decision: {
+    id: { kind: 'string', required: true },
+    choice: { kind: 'string', required: true },
+    message_id: { kind: 'string', required: true },
+  },
+  void_decision: {
+    id: { kind: 'string', required: true },
+    reason: { kind: 'string', required: true },
   },
   handoff: {
     path: 'string',

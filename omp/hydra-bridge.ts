@@ -50,6 +50,7 @@ export default function (pi: ExtensionAPI) {
   // omp has limitsAccess: false, so sessions are never restricted or write-confined.
   let liveTools: ReadonlySet<string> = initialToolsForBridgeEnv({
     sessionType: process.env.HYDRA_SESSION_TYPE,
+    decisions: process.env.HYDRA_DECISIONS === '1',
   })
 
   function updateLiveTools(tools: BridgeToolDef[]) {

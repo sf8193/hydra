@@ -1,4 +1,4 @@
-import { BASE_TOOLS, CONFINED_TOOLS, type SessionType, type ToolName } from './constants.js'
+import { BASE_TOOLS, CONFINED_TOOLS, DECISION_TOOL_NAMES, type SessionType, type ToolName } from './constants.js'
 import { gatewayProfile, isChatPlatform, type ChatPlatform } from './gateways/index.js'
 import { engineProfile, type EngineName } from './engines/index.js'
 
@@ -25,7 +25,14 @@ export function initialToolsForBridgeEnv(env: {
   sessionType?: string
   restricted?: boolean
   writeConfined?: boolean
+  /** `[decisions] enabled`, as the launch says it (HYDRA_DECISIONS=1, or the daemon's own switch for a launcher in the daemon). Off, the decision tools are not in the set, so the instructions name none. */
+  decisions?: boolean
 }): ReadonlySet<ToolName> {
+  const base = baseToolsForBridgeEnv(env)
+  return env.decisions ? base : new Set([...base].filter(t => !DECISION_TOOL_NAMES.has(t)))
+}
+
+function baseToolsForBridgeEnv(env: { isMain?: boolean; sessionType?: string; restricted?: boolean; writeConfined?: boolean }): ReadonlySet<ToolName> {
   if (env.isMain) return BASE_TOOLS.master_orchestrator
   if (env.writeConfined) return CONFINED_TOOLS
   if (env.restricted) return BASE_TOOLS.restricted
@@ -57,6 +64,13 @@ export function buildSessionInstructions(opts: SessionInstructionsOptions): stri
   if (tools.has('reply')) {
     paragraphs.push(
       'The sender reads chat, not this session. Anything you want them to see must go through the reply tool — your transcript output never reaches their chat.',
+    )
+  }
+
+  // Second, right after the reply rule: Claude Code cuts a server's instructions at about 2000 characters, and this must survive it.
+  if (tools.has('decision')) {
+    paragraphs.push(
+      `Any decision you put to the operator goes through the decision tool, one call per question, whatever format the operator's rules give for asking. With more than four choices, narrow to four; keep options short and put detail in context. A decision notice with an id you have already seen is a repeat.${tools.has('answer_decision') ? ' Record a typed reply to one with answer_decision.' : ''}`,
     )
   }
 

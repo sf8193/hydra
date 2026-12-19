@@ -4,6 +4,7 @@ import { describe, test, expect } from 'bun:test'
 import { connectionRoleFor, __test as bridgeServerTest } from '../../app/bridge-server.js'
 import { spawnToolNames } from '../../app/session-lifecycle.js'
 import { computeToolsForSession } from '../../engines/bridge-tools.js'
+import { DECISION_TOOL_NAMES } from '../../shared/constants.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 import { engines } from '../../sessions/engine-instances.js'
 
@@ -30,7 +31,7 @@ describe('connectionRoleFor', () => {
 
 describe('spawnToolNames', () => {
   test('Claude gets the computed tool list', () => {
-    const expected = computeToolsForSession('thread_owner', new Set()).map(t => t.name)
+    const expected = computeToolsForSession('thread_owner', new Set()).map(t => t.name).filter(n => !DECISION_TOOL_NAMES.has(n))
     expect(expected.length).toBeGreaterThan(0)
     expect(spawnToolNames(engines.claude, 'thread_owner')).toEqual(expected)
   })

@@ -145,6 +145,9 @@ export function reloadHydraConfig(): void {
   watch?.reload()
 }
 
+/** `[decisions] enabled`: whether the decision cards are on. Read at each use, so an edit applies at once; off when absent. */
+export const decisionsEnabled = (): boolean => currentHydraConfig().decisions?.enabled === true
+
 /** The last config that loaded; the empty config before the first. */
 export function currentHydraConfig(): HydraConfig {
   return override ?? live ?? EMPTY_CONFIG

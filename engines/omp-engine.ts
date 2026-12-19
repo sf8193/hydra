@@ -15,6 +15,7 @@ import type {
 import type { BlockingState } from './engine-adapter.js'
 import type { ClaudeEngine } from './claude-engine.js'
 import { SOCK_PATH, PLATFORM, SPAWN_LOGS_DIR } from '../infra/config.js'
+import { decisionsEnabled } from '../infra/hydra-config.js'
 import { removeTokenFiles, removeSpawnPrompt, shq, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
 import { tmuxCreateSession, tmuxWindowActivity } from '../infra/tmux.js'
 import { ompContextTokens, ompSessionDir, ompTurn } from './omp-session.js'
@@ -60,6 +61,7 @@ export class OmpEngine implements EngineAdapter {
       `cd ${shq(input.cwd)}`,
       `export HYDRA_SESSION_ID=${shq(sessionId)}`, `export HYDRA_SESSION_NAME=${shq(tmuxName)}`,
       `export HYDRA_THREAD_ID=${shq(input.threadId ?? '')}`, `export HYDRA_SESSION_TYPE=${shq(input.sessionType ?? '')}`,
+      ...(decisionsEnabled() ? ['export HYDRA_DECISIONS=1'] : []),
       `export DAEMON_SOCK=${shq(SOCK_PATH)}`, `export CHAT_PLATFORM=${shq(PLATFORM)}`,
       ...(tokenFile ? [tokenFile.load] : []),
       ...(promptFile ? [promptFile.load, `export HYDRA_SPAWN_PROMPT=${promptFile.ref}`] : []),

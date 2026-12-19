@@ -19,6 +19,8 @@ import { bindTypedDeliveryFlush } from './typed-delivery.js'
 import { bindDeliveryExpectations } from './delivery-expectation.js'
 import { bindWelcome } from './welcome.js'
 import { bindHomeCommand } from './home-command.js'
+import { bindDecisionNotices } from './decision-notices.js'
+import { bindDecisions } from './decisions.js'
 
 export function bindDaemon(): void {
   bindPreviewConfig()
@@ -38,4 +40,6 @@ export function bindDaemon(): void {
   bindDeliveryExpectations()
   bindWelcome()
   bindHomeCommand()
+  bindDecisionNotices()
+  bindDecisions()
 }

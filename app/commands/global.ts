@@ -8,6 +8,7 @@ import { emojiOfName } from '../../sessions/anchor-state.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { doSpawnSession, killSession } from '../session-lifecycle.js'
 import { safeSend } from '../../infra/util.js'
+import { decisionsEnabled } from '../../infra/hydra-config.js'
 import { occupancy } from '../../sessions/session-reachability.js'
 import { occupied } from '../../sessions/occupancy.js'
 import { debouncedRefreshListDisplay } from './status.js'
@@ -292,7 +293,7 @@ export async function handleCommandsIntercept(msg: InboundMessage): Promise<void
     '',
     '**PR watching** (thread):',
     '• 👁️ `watch [pr-url]` — auto-detect or specify PR to watch (`+green` also posts when CI goes green)',
-    '• 🙈 `unwatch <pr-url>` · 📡 `watches` — list watched PRs',
+    '• 🙈 `unwatch <pr-url>` · 📡 `watches` — list watched PRs' + (decisionsEnabled() ? ' · 🧭 `decisions` — list decisions waiting on you' : ''),
     '',
     '**Daemon:**',
     '• 💚 `health` · 🧩 `protocols` · 🔌 `reconnect` · 🔄 `restart`',

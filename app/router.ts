@@ -28,6 +28,7 @@ import { getRunByThread, cancelRun, takeOperatorAnswer } from './protocol-runner
 import { refreshSessionVisual } from '../sessions/anchor-state.js'
 import { handleListIntercept, handleUsageIntercept, handleHealthIntercept, handleProtocolsIntercept, handleHistoryIntercept } from './commands/status.js'
 import { handleWatchIntercept, handleUnwatchIntercept, handleWatchesIntercept, parseWatchCommand } from './commands/watch.js'
+import { handleDecisionsCommand } from './commands/decisions.js'
 import { killSession } from './session-lifecycle.js'
 import { touchIdleLimit } from '../sessions/idle-limit.js'
 import { pendingPermissions } from './permission.js'
@@ -535,6 +536,8 @@ export function bindRouter(): void {
         return
       }
 
+      if (handleDecisionsCommand(msg)) return   // the list is global, answered wherever it is asked
+
       // Template as first-class command: "review: topic", "design: topic", etc.
       // Placed AFTER all hardcoded commands so new commands naturally take priority.
       // Skip in active session threads — let thread-scoped commands (design, review, build) handle it.
@@ -728,12 +731,7 @@ export function bindRouter(): void {
           return
         }
 
-        const watchesMatch = msg.content.match(/^(?:\/watches|watches)\s*$/i)
-        if (watchesMatch) {
-          void handleWatchesIntercept(msg)
-          return
-        }
-
+        if (/^(?:\/watches|watches)\s*$/i.test(msg.content)) { void handleWatchesIntercept(msg); return }
       }
 
       msg = inbound

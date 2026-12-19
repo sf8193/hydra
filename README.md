@@ -96,6 +96,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | Restarting the daemon while a review is running ([commands.md](docs/commands.md#a-restart-while-a-review-runs)) | you restart often (`hydra restart`, `restart` in chat) while sessions review each other | `hydra restart` names the runs in progress and stops; add `--force` (`restart +force` in chat) to go on. The run is saved to disk and picked up on boot: its reviewer rejoins, or the thread is told what was lost and how to run it again |
 | The bot in more than one Discord server ([discord.md](docs/discord.md#when-the-bot-is-in-more-than-one-server)) | a pin, reaction or thread fails in one server and works in another | `hydra health --daemon discord` names each server where the bot's role lacks a permission hydra uses; until you read it, you learn of a gap when the call fails |
 | Schedules ([schedules.md](docs/schedules.md)) | something should run on a clock | — |
+| Decision cards (`[decisions] enabled = true` in `hydra.toml`; the `decision` tool; `decisions` in chat, [decisions.md](docs/decisions.md)) | sessions should put a choice to you as buttons, and you want to see what waits on you | nothing: it is off unless you turn it on, and a session asks in prose and you reply in the thread |
 | A connector app, router, `[[rules]]` and `[guard]` ([slack.md](docs/slack.md#which-setup-do-you-want)) | people other than you tag a bot and need a session picked for them | the gateway alone |
 
 ## Docs
@@ -113,6 +114,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 - [Forking](docs/forking.md): start a session from a copy of another's conversation.
 - [Other engines](docs/agy.md): sessions on Google's Antigravity CLI; [Codex recovery notes](docs/CODEX_COMMAND_PARITY.md).
 - [The session-state language](docs/session-state-language.md): the 25 patterns for how a session reports its state, how hydra decides what is true now, and how any surface shows it. Home is one configuration of it.
+- [Decisions](docs/decisions.md): sessions put a choice to you as a card with buttons; your rules files, kills, and the measures.
 - [Home board](docs/home-board-language.md): how sessions report progress on Discord's `/action_items`, and the layouts a surface may draw it in. Slack's Home tab is the older classic board unless `[home.slack]` opts in (see the page's last section).
 
 **Extend**

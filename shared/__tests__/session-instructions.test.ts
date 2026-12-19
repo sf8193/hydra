@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
-import { BASE_TOOLS, CONFINED_TOOLS } from '../constants.js'
+import { BASE_TOOLS, CONFINED_TOOLS, DECISION_TOOL_NAMES } from '../constants.js'
 import { GATEWAY_PLATFORMS, gatewayProfile } from '../gateways/index.js'
 import { ENGINES, engineProfile, type EngineName } from '../engines/index.js'
 import { UNIVERSAL_TOOLS } from '../tool-definitions.js'
@@ -79,6 +79,15 @@ describe('buildSessionInstructions (#908)', () => {
     expect(buildSessionInstructions({ tools: CONFINED_TOOLS, platform: 'discord' })).not.toContain('create_thread')
   })
 
+  // Regression: sessions followed the operator's prose format for asks and never called the decision tool, since nothing said to.
+  test('a session with the decision tool is told every decision goes through it; one without is not', () => {
+    // Claude Code cuts a server's instructions at about 2000 characters: the line must start well before that.
+    const owner = buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'discord' })
+    expect(owner.indexOf('Any decision you put to the operator goes through the decision tool')).toBeGreaterThan(-1)
+    expect(owner.indexOf('Any decision you put to the operator goes through the decision tool')).toBeLessThan(1000)
+    expect(buildSessionInstructions({ tools: BASE_TOOLS.thread_guest, platform: 'discord' })).not.toContain('decision tool')
+  })
+
   test('spawn_session / list_sessions / kill_session appear only for sessions with spawn_session, using spawn: syntax', () => {
     const ownerText = buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'discord' })
     expect(ownerText).toContain('spawn: <topic>')
@@ -130,12 +139,22 @@ describe('buildSessionInstructions (#908)', () => {
   })
 
   test('initialToolsForBridgeEnv & parseChatPlatform map env flags to the exact base tool sets', () => {
-    expect(initialToolsForBridgeEnv({ isMain: true })).toBe(BASE_TOOLS.master_orchestrator)
-    expect(initialToolsForBridgeEnv({ writeConfined: true })).toBe(CONFINED_TOOLS)
-    expect(initialToolsForBridgeEnv({ restricted: true })).toBe(BASE_TOOLS.restricted)
-    expect(initialToolsForBridgeEnv({ sessionType: 'thread_guest' })).toBe(BASE_TOOLS.thread_guest)
-    expect(initialToolsForBridgeEnv({ sessionType: 'thread_owner' })).toBe(BASE_TOOLS.thread_owner)
-    expect(initialToolsForBridgeEnv({})).toBe(BASE_TOOLS.thread_owner)
+    expect(initialToolsForBridgeEnv({ isMain: true, decisions: true })).toBe(BASE_TOOLS.master_orchestrator)
+    expect(initialToolsForBridgeEnv({ writeConfined: true, decisions: true })).toBe(CONFINED_TOOLS)
+    expect(initialToolsForBridgeEnv({ restricted: true, decisions: true })).toBe(BASE_TOOLS.restricted)
+    expect(initialToolsForBridgeEnv({ sessionType: 'thread_guest', decisions: true })).toBe(BASE_TOOLS.thread_guest)
+    expect(initialToolsForBridgeEnv({ sessionType: 'thread_owner', decisions: true })).toBe(BASE_TOOLS.thread_owner)
+    expect(initialToolsForBridgeEnv({ decisions: true })).toBe(BASE_TOOLS.thread_owner)
+
+    // Off, no decision tool is in any set, and so the instructions name none.
+    for (const env of [{ isMain: true }, { writeConfined: true }, { restricted: true }, { sessionType: 'thread_guest' }, { sessionType: 'thread_owner' }, {}]) {
+      const off = initialToolsForBridgeEnv(env)
+      for (const t of DECISION_TOOL_NAMES) expect(off.has(t as never)).toBe(false)
+    }
+    const offText = buildSessionInstructions({ tools: initialToolsForBridgeEnv({ sessionType: 'thread_owner' }), platform: 'discord' })
+    expect(offText).not.toContain('decision tool')
+    expect(offText).not.toContain('answer_decision')
+    expect(buildSessionInstructions({ tools: initialToolsForBridgeEnv({ sessionType: 'thread_owner', decisions: true }), platform: 'discord' })).toContain('goes through the decision tool')
 
     expect(parseChatPlatform('slack')).toBe('slack')
     expect(parseChatPlatform('discord')).toBe('discord')
@@ -161,13 +180,14 @@ describe('buildSessionInstructions (#908)', () => {
     // Full-structure pin for the canonical Discord thread_owner session
     const owner = buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'discord' })
     const paragraphs = owner.split('\n\n')
-    expect(paragraphs).toHaveLength(7)
+    expect(paragraphs).toHaveLength(8)
     expect(paragraphs[0]).toContain('The sender reads chat, not this session.')
-    expect(paragraphs[1]).toContain('<channel source=')
-    expect(paragraphs[2]).toContain('reply accepts file paths')
-    expect(paragraphs[3]).toContain('GitHub-flavored')
-    expect(paragraphs[4]).toContain('fetch_messages pulls real chat history.')
-    expect(paragraphs[5]).toContain('/hydra:access')
-    expect(paragraphs[6]).toContain('Session management:')
+    expect(paragraphs[1]).toContain('goes through the decision tool')
+    expect(paragraphs[2]).toContain('<channel source=')
+    expect(paragraphs[3]).toContain('reply accepts file paths')
+    expect(paragraphs[4]).toContain('GitHub-flavored')
+    expect(paragraphs[5]).toContain('fetch_messages pulls real chat history.')
+    expect(paragraphs[6]).toContain('/hydra:access')
+    expect(paragraphs[7]).toContain('Session management:')
   })
 })

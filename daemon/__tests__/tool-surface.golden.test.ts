@@ -1,9 +1,12 @@
 // Golden: which tools every non-restricted session may call, over every tool the daemon defines. Written against the
 // code before the restricted tool set and kept green through it: adding a type must not move any other type.
-import { expect, test } from 'bun:test'
+import { afterEach, expect, test } from 'bun:test'
 import { registry } from '../../sessions/registry.js'
 import { getToolsForSession, isToolAllowed } from '../../sessions/tool-surface.js'
 import { UNIVERSAL_TOOLS } from '../../shared/tool-definitions.js'
+import { DECISION_TOOL_NAMES } from '../../shared/constants.js'
+import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
+import { EMPTY_CONFIG } from '../../config/load.js'
 
 process.stderr.write = (() => true) as any
 
@@ -13,8 +16,11 @@ const mk = (id: string, sessionType: string, extra: Record<string, unknown> = {}
   listening: false, engine: 'claude', adapter: { stop: async () => {} }, sessionType, ...extra,
 } as any)
 
+afterEach(() => _setHydraConfigForTesting(undefined))
+
 const allowed = (id: string) => ALL.filter(n => isToolAllowed(id, n))
 
+// The snapshot is the surface before decisions existed: with `[decisions] enabled` unset, nothing of them is offered or allowed.
 test('tool surface of each non-restricted session, advertised and enforced, is pinned', () => {
   mk('g-owner', 'thread_owner'); mk('g-guest', 'thread_guest'); mk('g-orch', 'master_orchestrator')
   mk('g-guest-proto', 'thread_guest', { capabilities: ['protocol_context'] })
@@ -27,5 +33,20 @@ test('tool surface of each non-restricted session, advertised and enforced, is p
     expect(surface).toMatchSnapshot()
   } finally {
     for (const id of ['g-owner', 'g-guest', 'g-orch', 'g-guest-proto', 'g-owner-spawn']) registry.delete(id)
+  }
+})
+
+// With decisions on, a thread owner gains the decision tools and nothing else; a guest and the orchestrator (main) gain none.
+test('turning decisions on adds the decision tools to the sessions that have them, and only those', () => {
+  mk('g-owner', 'thread_owner'); mk('g-guest', 'thread_guest'); mk('g-orch', 'master_orchestrator')
+  try {
+    const names = (id: string): string[][] => [allowed(id), getToolsForSession(id).map(t => t.name).sort()]
+    const off = Object.fromEntries(['g-owner', 'g-guest', 'g-orch', 'main'].map(id => [id, names(id)]))
+    _setHydraConfigForTesting({ ...EMPTY_CONFIG, decisions: { enabled: true } })
+    const gained = (id: string) => names(id).map((on, i) => on.filter(n => !off[id][i].includes(n)))
+    expect(gained('g-owner')).toEqual([[...DECISION_TOOL_NAMES].sort(), [...DECISION_TOOL_NAMES].sort()])
+    for (const id of ['g-orch', 'g-guest', 'main']) expect(gained(id)).toEqual([[], []])
+  } finally {
+    for (const id of ['g-owner', 'g-guest', 'g-orch']) registry.delete(id)
   }
 })

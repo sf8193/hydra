@@ -19,7 +19,7 @@ import { CLAUDE_WORKING_SILENCE_S, type ClaudeEngine } from './claude-engine.js'
 import { FRESH_START_MS, SOCK_PATH, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR } from '../infra/config.js'
 import { removeTokenFiles, removeSpawnPrompt, shq, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
 import { tmuxCreateSession, tmuxSync, tmuxWindowActivity } from '../infra/tmux.js'
-import { currentHydraConfig, hydraConfigLoadedOk } from '../infra/hydra-config.js'
+import { currentHydraConfig, decisionsEnabled, hydraConfigLoadedOk } from '../infra/hydra-config.js'
 import { AGY_API_KEY_NAME, claudeConfigDir, contextWindowOf, formatNotification } from '../shared/constants.js'
 import { buildSessionInstructions, initialToolsForBridgeEnv, parseChatPlatform } from '../shared/session-instructions.js'
 import { withRaisedFdLimit } from '../shared/spawn-env.js'
@@ -82,7 +82,7 @@ export class AgyEngine implements EngineAdapter {
     try {
       // agy has limitsAccess: false, so sessions are never restricted or write-confined.
       const instructions = buildSessionInstructions({
-        tools: initialToolsForBridgeEnv({ sessionType: input.sessionType }),
+        tools: initialToolsForBridgeEnv({ sessionType: input.sessionType, decisions: decisionsEnabled() }),
         platform: parseChatPlatform(PLATFORM),
         engine: 'agy',
       })
@@ -92,7 +92,7 @@ export class AgyEngine implements EngineAdapter {
     const args = [agy, `--model ${shq(model)}`, `--settings ${shq(agySettings(input.cwd, apiKeyMode))}`, '--dangerously-skip-permissions', ...(conversation ? [`--conversation ${shq(conversation)}`] : []), `-i ${promptFile.ref}`]
     const inner = [
       `cd ${shq(input.cwd)}`,
-      `export HYDRA_SESSION_ID=${shq(sessionId)}`, `export HYDRA_SESSION_NAME=${shq(tmuxName)}`,
+      `export HYDRA_SESSION_ID=${shq(sessionId)}`, `export HYDRA_SESSION_NAME=${shq(tmuxName)}`, ...(decisionsEnabled() ? ['export HYDRA_DECISIONS=1'] : []),
       `export HYDRA_THREAD_ID=${shq(input.threadId ?? '')}`, `export HYDRA_SESSION_TYPE=${shq(input.sessionType ?? '')}`,
       `export DAEMON_SOCK=${shq(SOCK_PATH)}`, `export CHAT_PLATFORM=${shq(PLATFORM)}`, `export HYDRA_AGY_STATE=${shq(agyStateFile(sessionId))}`,
       ...(apiKeyMode ? [`GEMINI_API_KEY=$(cat ${shq(AGY_API_KEY_FILE)}) && export GEMINI_API_KEY`] : []),
