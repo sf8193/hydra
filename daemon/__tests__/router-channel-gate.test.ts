@@ -16,6 +16,7 @@ let onReaction: (event: any) => Promise<void>
 const spawns: any[][] = []
 const lists: any[][] = []
 const deletes: string[][] = []
+const sent: any[][] = []
 const spies: Array<{ mockRestore(): void }> = []
 // hydra.toml as the operator has it: they are the operator, and `ours` is the one channel this daemon is in.
 const U1 = '100000000000000001', OURS = '300000000000000001', FRESH = '300000000000000002'
@@ -26,7 +27,7 @@ const mentionCalls: any[][] = []
 beforeAll(async () => {
   spies.push(spyOn(gateway, 'onMessage').mockImplementation(((cb: any) => { onMessage = cb }) as any))
   spies.push(spyOn(gateway, 'onReaction' as any).mockImplementation(((cb: any) => { onReaction = cb }) as any))
-  spies.push(spyOn(gateway, 'send').mockImplementation((async () => ({ id: 'x' })) as any))
+  spies.push(spyOn(gateway, 'send').mockImplementation((async (...a: any[]) => { sent.push(a); return { id: 'x' } }) as any))
   spies.push(spyOn(gateway, 'delete' as any).mockImplementation((async (c: string, m: string) => { deletes.push([c, m]) }) as any))
   spies.push(spyOn(gateway, 'isMentioned').mockImplementation((async (...a: any[]) => { mentionCalls.push(a); return tagged }) as any))
   writeFileSync(hydraConfigPath(), TOML)
@@ -36,7 +37,7 @@ beforeAll(async () => {
   ;(await import('../../app/router.js')).bindRouter()
 })
 afterAll(() => { for (const s of spies) s.mockRestore(); stopHydraConfig(); rmSync(hydraConfigPath(), { force: true }) })
-beforeEach(() => { writeFileSync(hydraConfigPath(), TOML); reloadHydraConfig(); mentionCalls.length = 0; tagged = false; spawns.length = 0; lists.length = 0; deletes.length = 0 })
+beforeEach(() => { writeFileSync(hydraConfigPath(), TOML); reloadHydraConfig(); mentionCalls.length = 0; tagged = false; spawns.length = 0; lists.length = 0; deletes.length = 0; sent.length = 0 })
 
 test('the operator tagging the bot in a new channel admits it, mention-only, and the spawn runs', async () => {
   tagged = true
@@ -93,6 +94,28 @@ test('spawn in a thread of a channel that is not allowed does nothing', async ()
 test('spawn in a DM from an operator still spawns', async () => {
   await say('dm-1', { isDM: true })
   expect(spawns).toHaveLength(1)
+})
+
+// `decisions` lists what waits on the operator across every thread, so it is answered wherever it is asked, not only inside a thread.
+const decisionsAnswered = (channelId: string) => sent.some(a => a[0] === channelId && /waiting on you/i.test(String(a[1])))
+test('decisions typed in an allowed channel is answered there', async () => {
+  await say(OURS, {}, 'decisions')
+  expect(decisionsAnswered(OURS)).toBe(true)
+})
+
+test('decisions typed in an operator DM is answered there', async () => {
+  await say('dm-1', { isDM: true }, '/decisions')
+  expect(decisionsAnswered('dm-1')).toBe(true)
+})
+
+test('decisions typed in a thread of an allowed channel is still answered', async () => {
+  await say('thread-1', { parentChannelId: OURS }, 'decisions')
+  expect(decisionsAnswered('thread-1')).toBe(true)
+})
+
+test('decisions typed in a channel this daemon is not allowed in is not answered', async () => {
+  await say('theirs', {}, 'decisions')
+  expect(decisionsAnswered('theirs')).toBe(false)
 })
 
 test('knife reaction deletes in an allowed channel', async () => {

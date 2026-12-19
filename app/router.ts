@@ -536,6 +536,9 @@ export function bindRouter(): void {
         return
       }
 
+      // `decisions` lists what waits on the operator, everywhere (the list is global); `watches` only in a thread (commands/lists.ts).
+      if (handleWatchesOrDecisionsIntercept(msg)) return
+
       // Template as first-class command: "review: topic", "design: topic", etc.
       // Placed AFTER all hardcoded commands so new commands naturally take priority.
       // Skip in active session threads — let thread-scoped commands (design, review, build) handle it.
@@ -728,8 +731,6 @@ export function bindRouter(): void {
           void handleUnwatchIntercept(msg, unwatchMatch[1].trim())
           return
         }
-
-        if (handleWatchesOrDecisionsIntercept(msg)) return
 
       }
 

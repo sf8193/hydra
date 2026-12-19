@@ -15,7 +15,7 @@ import type { HydraConfig } from '../../config/types.js'
 import type { ButtonClick } from '../../gateways/gateway.js'
 import { NOW, asked, closed, logOf, opMessage, operatorConfig } from './decision-fixtures.js'
 
-const orig = { send: gateway.send, edit: gateway.edit, isThreadId: gateway.isThreadId, maxMessageLength: gateway.maxMessageLength, fetchMessageById: gateway.fetchMessageById }
+const orig = { send: gateway.send, edit: gateway.edit, isThreadId: gateway.isThreadId, maxMessageLength: gateway.maxMessageLength, fetchMessageById: gateway.fetchMessageById, isConnected: gateway.isConnected }
 afterEach(() => { Object.assign(gateway, orig); for (const s of ['s1', 's2', 's3']) registry.delete(s); for (const t of ['t1', 't2', 't3']) registry.deleteThread(t); _setHydraConfigForTesting(undefined) })
 
 test('the operator answers an open decision; anyone else, a second click, an unknown id or another feature\'s button does not', () => {
@@ -343,7 +343,7 @@ test('an expiry is queued for the thread whether or not a session is there now; 
   ;(gateway as any).isThreadId = () => true
   ;(gateway as any).send = async (c: string, t: string) => { posted.push(t); return { id: 'w', channelId: c } }
   expireDue(dir, NOW)
-  await new Promise(r => setTimeout(r, 10))
+  for (let i = 0; i < 200 && posted.length < 1; i++) await new Promise(r => setTimeout(r, 5))   // until the notice's chain has posted, not a fixed wait
   spy.mockRestore()
   expect(told.length).toBe(1)
   expect(posted).toEqual([`⚠️ sloth could not be told that decision ${due.id} expired: gone. It is held for the next session in this thread.`])
