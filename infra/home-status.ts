@@ -172,8 +172,9 @@ export function homeStatus(s: HomeStatusInputs): HomeStatus {
   if (!s.connected) return 'disconnected'
   if (s.stuck) return s.stuck
   if (s.working) return 'working'
-  if (s.live === 'blocked') return 'blocked'
+  // Paused for the operator's answer (the provider says it is waiting, and its own Progress holds the turn for the operator): it needs them, it is not stuck.
   if (s.waitsOnOperator) return 'needs_you'
+  if (s.live === 'blocked') return 'blocked'
   return 'idle'
 }
 
