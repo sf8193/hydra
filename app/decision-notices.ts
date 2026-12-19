@@ -1,8 +1,8 @@
 // What hydra tells a decision's thread (an answer, an expiry, a why) and holds when no session can hear it. `toThread` refuses a thread
 // with no session record, or a dead session, before anything is queued, so a notice for a thread between sessions would be lost with
 // only a warning. It is held here, in `decision-notices.json` in the state folder (it survives a restart), before it is sent and until a
-// session took it, and delivered when a session next registers in that thread or at the next sweep: at least once, its id and token
-// making a repeat safe. A notice goes only to the session in its own thread, and one older than a day is dropped.
+// session took it, and delivered when a session next registers in that thread or at the next sweep: at least once, so a repeat carries the same
+// decision id. A notice goes only to the session in its own thread, and one older than a day is dropped.
 import { randomBytes } from 'crypto'
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
@@ -10,6 +10,7 @@ import { atomicWriteFileSync } from '../infra/atomic-write.js'
 import { STATE_DIR } from '../infra/config.js'
 import { decisionsEnabled } from '../infra/hydra-config.js'
 import { on } from '../infra/event-bus.js'
+import { safeSend } from '../infra/util.js'
 import { toThread, type DeliverOutcome } from './targets.js'
 
 export const DECISION_NOTICES = 'decision-notices.json'
@@ -21,10 +22,11 @@ type Held = Record<string, Notice[]>
 function read(stateDir: string): Held {
   const path = join(stateDir, DECISION_NOTICES)
   if (!existsSync(path)) return {}
+  const text = readFileSync(path, 'utf8')   // a read error throws: `hold` would otherwise write over every other thread's held notices
   try {
-    const v: unknown = JSON.parse(readFileSync(path, 'utf8'))
+    const v: unknown = JSON.parse(text)
     return v && typeof v === 'object' && !Array.isArray(v) ? v as Held : {}
-  } catch { return {} }   // unreadable holds nothing: the warning posted in the thread already said the notice was not delivered
+  } catch { return {} }   // text that is not JSON holds nothing
 }
 
 const write = (stateDir: string, held: Held) => atomicWriteFileSync(join(stateDir, DECISION_NOTICES), JSON.stringify(held, null, 1) + '\n', 0o600)
@@ -55,15 +57,18 @@ const sending = new Set<string>()
 
 const send = (thread: string, text: string) => toThread(thread, text, { initiator: 'decision', source: 'decision', queue: true }, false)
 
-/** One attempt: the notice is released only when a session took it. It is delivered at least once; its id and token make a repeat safe for the session. */
+/** One attempt: the notice is released only when a session took it. It is delivered at least once, so a session may be told the same notice twice. A release that fails
+ *  after a session took the notice is logged, not returned: the notice was delivered, and the next attempt finds it held and sends it again, a repeat. */
 async function attempt(stateDir: string, thread: string, n: Notice): Promise<Told> {
   // A delivery that began before this one may have sent it already, or be sending it: telling the session twice is safe, but needless.
   if (sending.has(n.id)) return { ok: false, held: true, reason: 'its send is in flight' }
-  if (!(read(stateDir)[thread] ?? []).some(h => h.id === n.id)) return { ok: true }
+  try { if (!(read(stateDir)[thread] ?? []).some(h => h.id === n.id)) return { ok: true } } catch (e) { return { ok: false, held: true, reason: `the held notices could not be read (${(e as Error).message})` } }
   sending.add(n.id)
   try {
     const r = await send(thread, n.text).catch((e): DeliverOutcome => ({ ok: false, exit: 5, reason: (e as Error).message }))
-    if (r.ok) release(stateDir, thread, [n.id])
+    if (r.ok) {
+      try { release(stateDir, thread, [n.id]) } catch (e) { process.stderr.write(`daemon: decision notice ${n.id} for ${thread} was delivered but could not be released: ${(e as Error).message}\n`) }
+    }
     return r.ok ? { ok: true } : { ok: false, held: true, reason: r.reason }
   } finally { sending.delete(n.id) }
 }
@@ -81,13 +86,15 @@ export async function tellThread(thread: string, text: string, stateDir = STATE_
   return attempt(stateDir, thread, notice)
 }
 
-/** Delivers what is held for `thread`: each is released when a session takes it, and stays held when none can. One older than a day is dropped, and the log says so. */
+/** Delivers what is held for `thread`: each is released when a session takes it, and stays held when none can. One older than a day is dropped; the log says so, and so does the thread,
+ *  with the notice, so the operator knows its session was never told. */
 export async function deliverHeld(thread: string, stateDir = STATE_DIR, now = Date.now()): Promise<void> {
   const notices = read(stateDir)[thread] ?? []
   const stale = notices.filter(n => now - n.at > NOTICE_MAX_AGE_MS)
   if (stale.length) {
     release(stateDir, thread, stale.map(n => n.id))
     process.stderr.write(`daemon: decision notices for ${thread}: dropped ${stale.length} held for more than ${NOTICE_MAX_AGE_MS / 3_600_000} h\n`)
+    for (const n of stale) await safeSend(thread, `⚠️ A session was never told this, and it is no longer held (no session took it in ${NOTICE_MAX_AGE_MS / 3_600_000} h): ${n.text.slice(0, 400)}`)
   }
   for (const n of notices.filter(n => !stale.includes(n) && !sending.has(n.id))) await attempt(stateDir, thread, n)
 }

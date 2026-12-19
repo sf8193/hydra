@@ -63,7 +63,7 @@ export function buildSessionInstructions(opts: SessionInstructionsOptions): stri
   // Second, right after the reply rule: Claude Code cuts a server's instructions at about 2000 characters, and this must survive it.
   if (tools.has('decision')) {
     paragraphs.push(
-      `Any decision you put to the operator goes through the decision tool, one call per question, whatever format the operator's rules give for asking. With more than four choices, narrow to four; keep options short and put detail in context.${tools.has('answer_decision') ? ' Record a typed reply to one with answer_decision.' : ''}`,
+      `Any decision you put to the operator goes through the decision tool, one call per question, whatever format the operator's rules give for asking. With more than four choices, narrow to four; keep options short and put detail in context. A decision notice with an id you have already seen is a repeat.${tools.has('answer_decision') ? ' Record a typed reply to one with answer_decision.' : ''}`,
     )
   }
 

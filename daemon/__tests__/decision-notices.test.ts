@@ -197,6 +197,49 @@ test('a notice held for more than a day is dropped with a log line, and never re
   expect(heldTexts(dir)).toEqual({})
 })
 
+test('a notice dropped for its age is said to the operator in its thread, with the notice, so the session was never told is not silent', async () => {
+  const dir = tmp()
+  await tellThread('t-none', `The operator chose (b) on decision ${asked.id} ("Q?") at 2026-12-13T00:00:00Z: ship it`, dir, NOW)
+  const posted: Array<[string, string]> = []
+  ;(gateway as any).isThreadId = () => true
+  ;(gateway as any).send = async (c: string, t: string) => { posted.push([c, t]); return { id: 'w', channelId: c } }
+  const err = spyOn(process.stderr, 'write').mockImplementation((() => true) as any)
+  try { await deliverHeld('t-none', dir, NOW + 25 * 3_600_000) } finally { err.mockRestore() }
+  expect(posted).toHaveLength(1)
+  expect(posted[0][0]).toBe('t-none')
+  expect(posted[0][1]).toContain(`decision ${asked.id}`)
+  expect(posted[0][1]).toContain('ship it')
+  expect(posted[0][1]).toContain('never told')
+})
+
+test('a release that fails after a session took the notice is logged, and the notice is still told as delivered', async () => {
+  const dir = tmp()
+  const spy = spyOn(targets, 'toThread').mockImplementation(async () => {
+    rmSync(join(dir, DECISION_NOTICES)); mkdirSync(join(dir, DECISION_NOTICES))   // what release reads next cannot be read: it throws
+    return { ok: true } as any
+  })
+  const err: string[] = []
+  const w = spyOn(process.stderr, 'write').mockImplementation(((t: string) => (err.push(String(t)), true)) as any)
+  try {
+    expect(await tellThread('t1', 'x', dir)).toEqual({ ok: true })
+  } finally { w.mockRestore(); spy.mockRestore() }
+  expect(err.join('')).toContain('was delivered but could not be released')
+})
+
+test('a held-notices file that cannot be read is not written over; one that is not JSON holds nothing', async () => {
+  const dir = tmp()
+  writeFileSync(join(dir, DECISION_NOTICES), JSON.stringify({ other: [{ id: 'keep', text: 'kept', at: NOW }] }))
+  await tellThread('t-none', 'mine', dir, NOW)
+  expect(Object.keys(heldTexts(dir)).sort()).toEqual(['other', 't-none'])   // a read keeps every other thread's notices
+  const bad = tmp()
+  mkdirSync(join(bad, DECISION_NOTICES))   // a read error, not a parse error
+  expect(await tellThread('t-none', 'x', bad)).toMatchObject({ ok: false, held: false })
+  const junk = tmp()
+  writeFileSync(join(junk, DECISION_NOTICES), 'not json')
+  expect(await tellThread('t-none', 'y', junk)).toMatchObject({ ok: false, held: true })
+  expect(heldTexts(junk)).toEqual({ 't-none': ['y'] })
+})
+
 // A spawn emits its registration and its claim together, and the sweep can overlap either: two deliveries over the same held notices.
 test('two deliveries at once send each held notice once', async () => {
   const dir = tmp()
