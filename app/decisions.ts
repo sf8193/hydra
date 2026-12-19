@@ -8,7 +8,6 @@
 import { randomBytes } from 'crypto'
 import { readFileSync } from 'fs'
 import { cutMarks, withoutMarks } from '../shared/hydra-marks.js'
-import { threadLockHeld } from '../sessions/specialists.js'
 import { changeTold, noteChangeTold, rulesApproval, toldKey } from '../infra/rules-approval.js'
 import { basename } from 'path'
 import { STATE_DIR, gateway } from '../infra/config.js'
@@ -162,12 +161,16 @@ function assertFitsCard(tool: string, text: string, shorten: string): void {
   if (text.length > room) throw new Error(`${tool}: ${text.length} characters; one card holds ${room}. Shorten ${shorten}`)
 }
 
-/** A kill that ran while a card was being posted withdrew nothing (the card was not in the log yet) and left the thread with no session: the
- *  line just recorded would stay open, buttons live, with nobody to act on the answer. Withdrawn now, as the kill would have. Not while
- *  the thread's lock is held: a handoff, respawn or revive kills the old session before the new one registers, and its own end decides
- *  (the successor keeps the card). */
-function withdrawIfOrphaned(threadId: string, stateDir: string, now: number): void {
-  if (registry.getByThread(threadId) === undefined && !threadLockHeld(threadId)) withdrawThread(threadId, stateDir, now)
+/** Deliberate ends so far, and the last of each thread, in memory (a count, not a clock: two in one millisecond still order). A card is
+ *  posted across an await, and a kill that ran in it withdrew nothing (the card was not in the log yet) and left the thread with no session:
+ *  the line just recorded would stay open, buttons live, with nobody to act on the answer. So a post notes the count before it starts and,
+ *  once recorded, withdraws its own thread's decisions if a deliberate end of that thread came after. A crash, a handoff or an idle end is
+ *  no deliberate end (`session:death`'s `deliberate`): the card stays open for the session that takes the thread. */
+let deliberateEnds = 0
+const endedAt = new Map<string, number>()
+const noteDeliberateEnd = (threadId: string): void => { endedAt.set(threadId, ++deliberateEnds) }
+function withdrawIfEndedSince(threadId: string, since: number, stateDir: string, now: number): void {
+  if ((endedAt.get(threadId) ?? 0) > since) withdrawThread(threadId, stateDir, now)
 }
 
 /** Posts the decision in the caller's own thread, then records it. Returns the tool's answer text; throws what the session got wrong. */
@@ -214,12 +217,13 @@ export async function askDecision(callerSessionId: string | undefined, args: { k
     if (posting.has(key)) throw new Error(`decision: a decision on case ${kase}${topic ? `, topic ${topic},` : ''} is being posted now, and one case holds one open decision per topic. Wait for that decision's answer, or ask about another topic`)
     posting.add(key)
   }
+  const since = deliberateEnds
   try {
     const [sent] = await safeSend(caller.threadId, text, { buttons, oneMessage: true, card: true })
     if (!sent) throw new Error('decision: the message could not be posted as one message (too long once formatted, or the post failed); nothing is open')
     // A crash between the post and this line leaves buttons that refuse ("no record"): accepted.
     append(stateDir, { event: 'asked', kind, id, session: caller.tmuxName, thread: caller.threadId, messageId: sent, ...fields, pick: pick as Letter, ...(rule && { rule }), ...(ruleLine && { ruleLine }), ...(ruleFile && { ruleFile }), ...(args.token?.trim() && { token: args.token.trim() }) })
-    withdrawIfOrphaned(caller.threadId, stateDir, now)
+    withdrawIfEndedSince(caller.threadId, since, stateDir, now)
   } finally {
     if (key) posting.delete(key)
   }
@@ -238,10 +242,11 @@ export async function actAndReport(callerSessionId: string | undefined, args: { 
   const fields = { did, ...(context && { context }), ...(rule && { rule }), ...(ruleLine && { ruleLine }), ...(ruleFile && { ruleFile }), ...(breach && { breach }), ...(args.token?.trim() && { token: args.token.trim() }) }
   const text = decisionMessage(fields, cardDrawing())
   assertFitsCard('act_and_report', text, 'what you did or the context')
+  const since = deliberateEnds
   const [sent] = await safeSend(caller.threadId, text, { buttons: [{ id: `decision:${id}:override`, label: 'Override', style: 'danger' }], oneMessage: true, card: true })
   if (!sent) throw new Error('act_and_report: the message could not be posted as one message (too long once formatted, or the post failed); nothing was recorded')
   append(stateDir, { event: 'acted', id, session: caller.tmuxName, thread: caller.threadId, messageId: sent, ...fields, at: new Date(now).toISOString() })
-  withdrawIfOrphaned(caller.threadId, stateDir, now)
+  withdrawIfEndedSince(caller.threadId, since, stateDir, now)
   return `act ${id} reported${breach ? `, outside its rule: ${breach}. The operator sees that on the card and it counts as a miss; next time, ask first with decision` : ''}; if the operator overrides it, you are told as a message: then reverse what you did`
 }
 
@@ -393,31 +398,33 @@ export async function killWithDecisions<R>(info: SessionInfo, bySession: boolean
   if ('refusal' in decisions) return decisions
   const result = await run()
   const withdrew = decisions.withdrew()
-  return { result, withdrew, reply: text => [text, withdrew].filter(Boolean).join('. ') }
+  return { result, withdrew, reply: text => withdrew ? `${text.replace(/\.$/, '')}. ${withdrew}` : text }
 }
 
 /** A deliberate kill: closes the thread's waiting asks and standing acts as withdrawn (the open list reads the log alone, so this is
  *  what ends them), takes the buttons off each card, and names them all in the thread, so a kill by hand or by a session drops nothing
  *  unnamed. A handoff, fork, respawn or crash is no deliberate end: its decisions stay open, for the session that takes the thread. */
-export function withdrawThread(threadId: string, stateDir = STATE_DIR, now = Date.now()): Decision[] {
+export function withdrawThread(threadId: string, stateDir = STATE_DIR, now = Date.now(), end: 'killed' | 'destroyed' = 'killed'): Decision[] {
   const at = new Date(now).toISOString()
   const out = withdrawableDecisions(readLog(stateDir), threadId, now)
   for (const a of out) {
-    append(stateDir, { event: 'closed', id: a.id, how: 'withdrawn', by: 'hydra', evidence: { text: 'the session in its thread was killed', at }, at })
-    // An act stands: only the Override goes, with no session left to reverse it.
-    closeCard(a, a.event === 'acted' ? ACT_WITHDRAWN : 'Withdrawn: the session in this thread was killed.')
+    append(stateDir, { event: 'closed', id: a.id, how: 'withdrawn', by: 'hydra', evidence: { text: end === 'killed' ? 'the session in its thread was killed' : 'its thread was destroyed', at }, at })
+    // An act stands: only the Override goes, with no session left to reverse it. A destroyed thread has no card left to edit or thread to post in.
+    if (end === 'killed') closeCard(a, a.event === 'acted' ? ACT_WITHDRAWN : 'Withdrawn: the session in this thread was killed.')
   }
-  if (out.length) void safeSend(threadId, withdrawnText(out)).catch(e => process.stderr.write(`daemon: decisions withdrawn in ${threadId}: notice not posted: ${(e as Error).message}\n`))
+  if (out.length && end === 'killed') void safeSend(threadId, withdrawnText(out)).catch(e => process.stderr.write(`daemon: decisions withdrawn in ${threadId}: notice not posted: ${(e as Error).message}\n`))
   return out
 }
 
 export function bindDecisionWithdrawals(stateDir = STATE_DIR): () => void {
-  const offDeath = on('session:death', ({ threadId, deliberate }) => { if (deliberate) withdrawThread(threadId, stateDir) }, 'decisions: withdraw the open decisions of a thread whose session was killed on purpose')
+  const offDeath = on('session:death', ({ threadId, deliberate }) => { if (deliberate) { noteDeliberateEnd(threadId); withdrawThread(threadId, stateDir) } }, 'decisions: withdraw the open decisions of a thread whose session was killed on purpose')
   // A deleted thread takes its withdrawal notice with it, so its parent channel is told what was withdrawn from it.
+  // Destroying a thread is deliberate whether or not a session ended it first: its cards are gone with it, so what is still open in it is withdrawn here too.
   const offDestroyed = on('thread:destroyed', ({ threadId, parentChannelId }) => {
+    withdrawThread(threadId, stateDir, Date.now(), 'destroyed')
     const ds = withdrawnFrom(readLog(stateDir), threadId)
     if (ds.length && parentChannelId) void safeSend(parentChannelId, withdrawnText(ds, `Withdrawn from thread ${threadId}, now deleted`)).catch(e => process.stderr.write(`daemon: decisions withdrawn from ${threadId}: notice not posted: ${(e as Error).message}\n`))
-  }, 'decisions: name in the parent channel what was withdrawn from a deleted thread')
+  }, 'decisions: withdraw what is still open in a destroyed thread, and name in the parent channel what was withdrawn from it')
   return () => { offDeath(); offDestroyed() }
 }
 

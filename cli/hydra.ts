@@ -12,6 +12,7 @@ import {
   type InstallOpts,
 } from './lifecycle.js'
 import { peek } from './peek.js'
+import { parseKillArgs } from './kill-args.js'
 import { ROUTE_USAGE, routeFlags } from '../routing/route-request.js'
 import { migrateCommand } from './migrate.js'
 import { initPlatform, type InitOptions } from './init.js'
@@ -555,14 +556,12 @@ async function main(): Promise<void> {
     }
 
     case 'kill': {
-      const rest = filtered.slice(1)
-      const destroy = rest.some(a => a === '--destroy' || a === '+d' || a === '+destroy')
-      const dropDecisions = rest.includes('--drop-decisions')
-      const name = rest.find(a => a !== '--destroy' && a !== '+d' && a !== '+destroy' && a !== '--drop-decisions')
-      if (!name) {
-        console.error('error: session name required')
+      const parsed = parseKillArgs(filtered.slice(1))
+      if ('error' in parsed) {
+        console.error(`error: ${parsed.error}`)
         process.exit(1)
       }
+      const { name, destroy, dropDecisions } = parsed
       const response = await sendRequest(socketPath(), {
         type: 'cli', command: 'kill', id: randomUUID(), params: { name, ...(destroy && { destroy }), ...(dropDecisions && { dropDecisions }) },
       })
