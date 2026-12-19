@@ -94,6 +94,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | Disowning a session (`hydra disown <name>`, [commands.md](docs/commands.md#take-over-a-session-another-session-started)) | you drive a session another session spawned, and it should stop reporting to its spawner and leave that spawner's tree on /action_items | the spawner keeps its hold: every turn the session ends is relayed to it as an unreported report |
 | Restarting the daemon while a review is running ([commands.md](docs/commands.md#a-restart-while-a-review-runs)) | you restart often (`hydra restart`, `restart` in chat) while sessions review each other | `hydra restart` names the runs in progress and stops; add `--force` (`restart +force` in chat) to go on. The run is saved to disk and picked up on boot: its reviewer rejoins, or the thread is told what was lost and how to run it again |
 | Schedules ([schedules.md](docs/schedules.md)) | something should run on a clock | — |
+| Decision cards (the `decision` tool; `decisions` in chat, [decisions.md](docs/decisions.md)) | sessions should put a choice to you as buttons, and you want to see what waits on you | nothing to add: sessions are told to use the tool; without it a session asks in prose and you reply in the thread |
 | A connector app, router, `[[rules]]` and `[guard]` ([slack.md](docs/slack.md#which-setup-do-you-want)) | people other than you tag a bot and need a session picked for them | the gateway alone |
 
 ## Docs
@@ -110,6 +111,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 - [Handoff](docs/handoff.md): move a session to a fresh context in the same thread, keeping its work.
 - [Forking](docs/forking.md): start a session from a copy of another's conversation.
 - [Other engines](docs/agy.md): sessions on Google's Antigravity CLI; [Codex recovery notes](docs/CODEX_COMMAND_PARITY.md).
+- [Decisions](docs/decisions.md): sessions put a choice to you as a card with buttons; your rules files, kills, and the measures.
 - [Home board](docs/home-board-language.md): how sessions report progress on Discord's `/action_items`, and the layouts a surface may draw it in. Slack's Home tab is the older classic board unless `[home.slack]` opts in (see the page's last section).
 
 **Extend**

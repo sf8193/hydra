@@ -322,11 +322,11 @@ export class SlackGateway implements ChatGateway {
         customId: actionId,
         messageContent: slackUnescape(body.message?.text ?? ''),
         edited: () => slackMessageEdited(body, client),
-        respond: async (text, buttons) => {
-          if (buttons) await respond({ ...slackButtonMessage(text, buttons), replace_original: true } as Parameters<typeof respond>[0])
+        respond: async (text, buttons, opts) => {
+          if (buttons) await respond({ ...slackButtonMessage(text, buttons, opts?.card), replace_original: true } as Parameters<typeof respond>[0])
           else await respond({ text, replace_original: false })
         },
-        clearButtons: async (text) => { await respond({ ...slackButtonMessage(text), replace_original: true } as Parameters<typeof respond>[0]) },
+        clearButtons: async (text, opts) => { await respond({ ...slackButtonMessage(text, undefined, opts?.card), replace_original: true } as Parameters<typeof respond>[0]) },
       })
     })
 
@@ -434,7 +434,7 @@ export class SlackGateway implements ChatGateway {
     }
 
     // Buttons via Block Kit, with text a session wrote kept inert (gateways/slack-buttons.ts)
-    if (opts?.buttons?.length) Object.assign(payload, slackButtonMessage(text, opts.buttons))
+    if (opts?.buttons?.length) Object.assign(payload, slackButtonMessage(text, opts.buttons, opts.card))
     if (opts?.byline) addSlackByline(payload, opts.byline, text)
 
     // Upload files first if any, then post message
@@ -457,11 +457,13 @@ export class SlackGateway implements ChatGateway {
     return { id: sentId, channelId }
   }
 
-  async edit(channelId: string, messageId: string, text: string, opts?: Pick<SendOptions, 'byline'>): Promise<string> {
+  async edit(channelId: string, messageId: string, text: string, opts?: Pick<SendOptions, 'byline' | 'card'> & { clearButtons?: boolean }): Promise<string> {
     if (!this.app) throw new Error('not connected')
     const { channel } = this.parseChannelId(channelId)
     const payload: Record<string, unknown> = { channel, ts: messageId }
-    applyMessageBody(payload, text, false)
+    // A button message's buttons are an `actions` block; blocks without one replace them, where a text-only update would keep them.
+    if (opts?.clearButtons) Object.assign(payload, slackButtonMessage(text, undefined, opts.card))
+    else applyMessageBody(payload, text, false)
     if (opts?.byline) addSlackByline(payload, opts.byline, text)
     const result = await this.throttledSend(() => this.app!.client.chat.update(payload as unknown as webApi.ChatUpdateArguments))
     return result.ts!

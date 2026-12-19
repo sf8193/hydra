@@ -74,6 +74,7 @@ A review is saved to the state dir (`runs/`) as it takes each step. When the dae
 | Running sessions | `list sessions` (or `/sessions`) |
 | Ended sessions | `history` |
 | Everything on one page | the Slack app's Home tab, or `/action_items` on Discord |
+| What sessions are waiting on you to decide | `decisions` ([decisions.md](decisions.md)) |
 | Daemon health | `health`; `reconnect` re-opens the chat connection; `restart` restarts the daemon, and refuses while a review or build is running; `restart +force` restarts anyway (the run is picked up again on boot) |
 | Renew the Claude login for every session, after hydra posts a login alert | `login` in main |
 

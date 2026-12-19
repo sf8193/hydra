@@ -39,3 +39,18 @@ describe('a button message on Slack', () => {
     expect(texts(blocks.filter(b => b.type === 'rich_text')).join('')).toBe(long)
   })
 })
+
+test('a decision card keeps hydra\'s own clock time live and turns markdown bold into mrkdwn bold', () => {
+  const card = (t: string) => (slackButtonMessage(t, undefined, true).blocks[0] as { text: { text: string } }).text.text
+  expect(card('☑️ **Resolve it?**\n⏳ Expires <!date^1765584000^{time}|04:00 UTC> <b>x</b> **a** `**code**`')).toBe('☑️ *Resolve it?*\n⏳ Expires <!date^1765584000^{time}|04:00 UTC> &lt;b&gt;x&lt;/b&gt; *a* `**code**`')
+  // Bold around a code span or a mention is bold too.
+  expect(card('☑️ **Merge `main` now?**')).toBe('☑️ *Merge `main` now?*')
+  expect(card('**Ask <@U0ABC> & go**')).toBe('*Ask <@U0ABC> &amp; go*')
+})
+
+// Guards: the permission Details view runs a tool's raw input through a button message, and the operator approves what it shows.
+test('a message that is not a card shows its text exactly: no bold rewrite, no live date', () => {
+  const plain = (t: string) => (slackButtonMessage(t).blocks[0] as { text: { text: string } }).text.text
+  expect(plain('Permission: Bash\ninput_preview:\nls **/a **/b')).toBe('Permission: Bash\ninput_preview:\nls **/a **/b')
+  expect(plain('echo <!date^1765584000^{time}|x> <@U0ABC>')).toBe('echo &lt;!date^1765584000^{time}|x&gt; <@U0ABC>')
+})

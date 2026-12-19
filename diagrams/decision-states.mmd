@@ -1,0 +1,15 @@
+stateDiagram-v2
+  [*] --> asked: decision (the card posted, with its message id)
+  asked --> answered: operator taps, or answer_decision with the operator's message id
+  answered --> answered: a later operator message changes it (newest evidence counts)
+  asked --> expired: expiresAt reached unanswered (not open from then, before the sweep writes it. Hydra tells the asker)
+  hidden --> expired: expiresAt passes (written, no one to tell)
+  expired --> answered: an operator message sent before expiresAt (the asker is told it stands. One sent at or after is refused)
+  asked --> voided: void_decision (the case moved on)
+  answered --> voided: void_decision (the answer no longer stands)
+  asked --> hidden: the thread has no session (not open)
+  hidden --> asked: a session takes the thread again
+  note right of voided: final. An expiry is hydra's close, so an answer outranks it
+  answered --> [*]
+  expired --> [*]
+  voided --> [*]

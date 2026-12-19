@@ -27,7 +27,8 @@ import { isThreadOccupied } from '../sessions/protocol-registry.js'
 import { getRunByThread, cancelRun, takeOperatorAnswer } from './protocol-runner.js'
 import { refreshSessionVisual } from '../sessions/anchor-state.js'
 import { handleListIntercept, handleUsageIntercept, handleHealthIntercept, handleProtocolsIntercept, handleHistoryIntercept } from './commands/status.js'
-import { handleWatchIntercept, handleUnwatchIntercept, handleWatchesIntercept, parseWatchCommand } from './commands/watch.js'
+import { handleWatchIntercept, handleUnwatchIntercept, parseWatchCommand } from './commands/watch.js'
+import { handleWatchesOrDecisionsIntercept } from './commands/lists.js'
 import { killSession } from './session-lifecycle.js'
 import { touchIdleLimit } from '../sessions/idle-limit.js'
 import { pendingPermissions } from './permission.js'
@@ -535,6 +536,9 @@ export function bindRouter(): void {
         return
       }
 
+      // `decisions` lists what waits on the operator, everywhere (the list is global); `watches` only in a thread (commands/lists.ts).
+      if (handleWatchesOrDecisionsIntercept(msg)) return
+
       // Template as first-class command: "review: topic", "design: topic", etc.
       // Placed AFTER all hardcoded commands so new commands naturally take priority.
       // Skip in active session threads — let thread-scoped commands (design, review, build) handle it.
@@ -725,12 +729,6 @@ export function bindRouter(): void {
         const unwatchMatch = msg.content.match(/^(?:\/unwatch|unwatch)\s+<?(?:(https:\/\/[^\s|>]+)(?:\|[^>]*)?)>?\s*$/i)
         if (unwatchMatch) {
           void handleUnwatchIntercept(msg, unwatchMatch[1].trim())
-          return
-        }
-
-        const watchesMatch = msg.content.match(/^(?:\/watches|watches)\s*$/i)
-        if (watchesMatch) {
-          void handleWatchesIntercept(msg)
           return
         }
 

@@ -292,7 +292,7 @@ export async function handleCommandsIntercept(msg: InboundMessage): Promise<void
     '',
     '**PR watching** (thread):',
     '• 👁️ `watch [pr-url]` — auto-detect or specify PR to watch (`+green` also posts when CI goes green)',
-    '• 🙈 `unwatch <pr-url>` · 📡 `watches` — list watched PRs',
+    '• 🙈 `unwatch <pr-url>` · 📡 `watches` — list watched PRs · 🧭 `decisions` — list decisions waiting on you',
     '',
     '**Daemon:**',
     '• 💚 `health` · 🧩 `protocols` · 🔌 `reconnect` · 🔄 `restart`',
