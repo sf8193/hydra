@@ -29,7 +29,7 @@ import { DISCORD_DM_ID } from '../shared/gateways/discord.js'
 import { gatewayProfile } from '../shared/gateways/index.js'
 import { customEmojiId } from '../shared/slack-lines.js'
 import type {
-  ChatGateway,
+  ChatGateway, EditOptions,
   InboundMessage,
   SentMessage,
   ChannelInfo,
@@ -386,13 +386,13 @@ export class DiscordGateway implements ChatGateway {
     return { id: sent.id, channelId: sent.channelId }
   }
 
-  async edit(channelId: string, messageId: string, text: string, opts?: Pick<SendOptions, 'byline' | 'card'> & { clearButtons?: boolean }): Promise<string> {
+  async edit(channelId: string, messageId: string, text: string, opts?: EditOptions): Promise<string> {
     const ch = await this.fetchTextChannel(channelId)
     const msg = await ch.messages.fetch(messageId)
     // An edit replaces the whole content, so a byline is written again; and it re-embeds links unless it says again that the place wants none.
     const content = withByline(text, opts?.byline)
-    const edited = await (linkPreviewsOff('discord', this.previewIds(ch), {}, content) ? msg.edit({ content, flags: MessageFlags.SuppressEmbeds, ...(opts?.clearButtons && { components: [] }) }) : msg.edit(opts?.clearButtons ? { content, components: [] } : content))
-    return edited.id
+    const components = opts?.clearButtons ? [] : opts?.buttons?.length ? [buttonRow(opts.buttons)] : undefined, noEmbeds = linkPreviewsOff('discord', this.previewIds(ch), {}, content)
+    return (await (noEmbeds || components ? msg.edit({ content, ...(noEmbeds && { flags: MessageFlags.SuppressEmbeds }), ...(components && { components }) }) : msg.edit(content))).id
   }
 
   async deleteThread(threadId: string): Promise<void> {
