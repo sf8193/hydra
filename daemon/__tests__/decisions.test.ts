@@ -42,6 +42,7 @@ test('the open list leaves out closed decisions', () => {
 test('the asked line is written only after the card posts, and carries the card\'s message id', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
   registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  registry.setThread('t1', 's1')
   ;(gateway as any).isThreadId = () => true
   ;(gateway as any).send = async () => { throw new Error('down') }
   await expect(askDecision('s1', { question: 'Q?', options: ['x', 'y'], pick: 'a' }, dir)).rejects.toThrow('nothing is open')
@@ -122,6 +123,7 @@ test('a typed answer is recorded only from the operator\'s own message in the th
   const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
   writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify(asked))
   registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  registry.setThread('t1', 's1')
   _setHydraConfigForTesting({ operator: 'op', connectors: {}, gateways: {}, slackApps: {}, specialists: {}, places: {}, schedules: {}, rules: [],
     people: { op: { id: 'op', addresses: ['discord:100'], roles: [], name: 'op' } } } as HydraConfig)
   const msgs: Record<string, { authorId: string; content: string; at: string }> = {
@@ -150,6 +152,7 @@ test('a typed answer is recorded only from the operator\'s own message in the th
   const c = closedLine(readFileSync(join(dir, DECISIONS_LOG), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)), asked.id)
   expect(c).toMatchObject({ how: 'typed', choice: 'none', by: '100', evidence: { operatorMessageId: 'second', text: 'actually none' } })
   registry.set('s2', { sessionId: 's2', tmuxName: 'other', threadId: 't2' } as any)
+  registry.setThread('t2', 's2')
   await expect(answerDecision('s2', { id: asked.id, choice: 'a', message_id: 'first' }, dir)).rejects.toThrow('in your thread')
   registry.delete('s2')
 })
@@ -199,6 +202,7 @@ test('a second open decision with the same case and topic is refused; another to
 test('an ask may carry a token and an expiry: the card says how long it waits, and a malformed or too long expiry is refused', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
   registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  registry.setThread('t1', 's1')
   ;(gateway as any).isThreadId = () => true
   let card = ''
   ;(gateway as any).send = async (c: string, t: string) => { card = t; return { id: 'card-1', channelId: c } }
@@ -268,6 +272,7 @@ test('a card closed by hydra drops its expiry and shows only how it ended', () =
   const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
   writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify({ ...asked, context: 'one fact', expiresAt: '2099-01-01T00:00:00Z' }))
   registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  registry.setThread('t1', 's1')
   let text = ''
   ;(gateway as any).edit = async (_c: string, id: string, t: string) => { text = t; return id }
   voidDecision('s1', { id: asked.id, reason: 'moved on' }, dir)
@@ -280,7 +285,9 @@ test('the thread\'s session voids a decision, open or answered: final, the card 
   const answered = { ...asked, id: 'aaaaaaaaaa' }, expired = { ...asked, id: 'xxxxxxxxxx' }
   writeFileSync(join(dir, DECISIONS_LOG), [asked, answered, { ...closed, id: answered.id }, expired, { event: 'closed', id: expired.id, how: 'expired', by: 'hydra', evidence: { text: 'no answer', at: asked.at }, at: asked.at }].map(e => '\n' + JSON.stringify(e)).join(''))
   registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  registry.setThread('t1', 's1')
   registry.set('s2', { sessionId: 's2', tmuxName: 'other', threadId: 't2' } as any)
+  registry.setThread('t2', 's2')
   const edits: string[] = []
   ;(gateway as any).edit = async (_c: string, id: string, text: string) => { edits.push(text.split('\n').at(-1)!); return id }
   expect(() => voidDecision('s2', { id: asked.id, reason: 'moved on' }, dir)).toThrow('in your thread')
@@ -379,6 +386,7 @@ test('a void\'s reason is shown on the card, so one too long for the card\'s out
   const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
   writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify(asked))
   registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  registry.setThread('t1', 's1')
   expect(() => voidDecision('s1', { id: asked.id, reason: 'x'.repeat(151) }, dir)).toThrow('keep it to 150')
   ;(gateway as any).edit = async (_c: string, id: string) => id
   expect(voidDecision('s1', { id: asked.id, reason: 'x'.repeat(150) }, dir)).toContain('voided')

@@ -67,6 +67,7 @@ test('an ask is refused above its rule\'s file ceiling, an act above it is poste
   const hard = join(dir, 'hard.md'), work = join(dir, 'work.md'), grant = join(dir, 'grant.md')
   rulesConfig(dir, { [hard]: 'never change production unasked\n', [work]: 'tell the customer within a day\n', [grant]: 'refund under $50\n' }, { [hard]: 'ask', [work]: 'confirm' })
   registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  registry.setThread('t1', 's1')
   ;(gateway as any).isThreadId = () => true
   ;(gateway as any).send = async (c: string) => ({ id: 'card', channelId: c })
   ;(gateway as any).edit = async (_c: string, id: string) => id
@@ -98,6 +99,7 @@ test('an act reported with no rule is posted and recorded as outside its rule', 
   const dir = mkdtempSync(join(tmpdir(), 'rules-'))
   rulesConfig(dir, { [join(dir, 'grant.md')]: 'refund under $50\n' })
   registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  registry.setThread('t1', 's1')
   let card = ''
   ;(gateway as any).send = async (c: string, t: string) => { card = t; return { id: 'card-1', channelId: c } }
   const parsed = parseToolCall('act_and_report', { did: 'Refunded $20' })
@@ -114,6 +116,7 @@ test('an act outside its rule says so on its card', async () => {
   const work = join(dir, 'work.md')
   rulesConfig(dir, { [work]: 'tell the customer within a day\n' }, { [work]: 'confirm' })
   registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  registry.setThread('t1', 's1')
   let card = ''
   ;(gateway as any).send = async (c: string, t: string) => { card = t; return { id: 'card-1', channelId: c } }
   await actAndReport('s1', { did: 'Emailed the customer', rule: 'tell the customer within a day' }, dir)
@@ -196,6 +199,7 @@ test('a session that edits a rules file itself cannot cite it for a confirm-firs
   const work = join(dir, 'work.md')
   rulesConfig(dir, { [work]: 'tell the customer within a day\n' })
   registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  registry.setThread('t1', 's1')
   const sent: string[] = []
   ;(gateway as any).send = async (c: string, text: string) => { sent.push(text); return { id: 'm1', channelId: c } }
   ;(gateway as any).edit = async () => 'm1'
