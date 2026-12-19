@@ -198,7 +198,7 @@ home_layout = ["on_you", "on_others", "on_me"]   # the order of the three holder
 
 What a layout may **not** do is a load error with the reason (`config/load-home.ts`, one test each): draw raw text (`text`, `title`, `header`, `footer`), group by anything but holder (`group_by`, `sort`, `order_by`), drop On you, On me or On others, or hide a need, a session in trouble, a wait past a day or the count of what was cut. A key it names that the loader does not know is refused too.
 
-**Slack's block cap.** A Home tab holds 100 blocks. When the tree does not fit, the deepest Working or Idle rows are folded into a count (`+N working or idle sessions folded to fit Slack's block limit`), deepest first and, among those, idle first. A row in trouble, waiting on the operator, or holding an item for the operator is never folded. The page is bounded at every level: if only those remain, the dividers go, then Recent, then the sessions under the widest row are named on one line (links only, those in trouble first; the rest counted), then the last roots are named the same way.
+**Slack's block cap.** A Home tab holds 100 blocks. When the tree does not fit, the deepest Working or Idle rows are folded into a count (`+N working or idle sessions folded to fit Slack's block limit`), deepest first and, among those, idle first. A row in trouble, waiting on the operator, or holding an item for the operator is never folded. The page is bounded at every level: if only those remain, the dividers go, then Recent (counted: `+N recent not shown to fit Slack's block limit`), then the sessions under the widest row are named on one line (links only, those in trouble first; the rest counted), then the last roots are named the same way.
 
 ## What is never hidden
 

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { createHash } from 'crypto'
 import { classicStatus } from '../../shared/home-board-classic.js'
 import { classicStatusAccessory, slackClassicHomeBlocks } from '../slack-home-classic.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../../shared/constants.js'
@@ -97,4 +98,13 @@ test('the fullest tab stays within 100 blocks and 3000 characters a text', () =>
   expect(blocks.length).toBeLessThanOrEqual(100)
   const texts = blocks.flatMap(b => b.type === 'section' ? [b.text.text] : b.type === 'context' ? b.elements.map(e => e.text) : [])
   for (const t of texts) expect(t.length).toBeLessThanOrEqual(3000)
+})
+
+// Guards: the classic tab's button changing when the Block Kit pieces it shares with the new tab (gateways/slack-blocks.ts) are touched. The hash is of
+// the button for every classic status, acting or not, with and without a link, as drawn before those pieces were shared.
+test('the classic status button is byte for byte what it was before the shared Block Kit module', () => {
+  const statuses = ['working', 'idle', 'your_turn', 'blocked', 'disconnected', 'login_required', 'usage_limit', 'plan_mode', 'resume_prompt', 'unknown_dialog'] as const
+  const buttons = statuses.flatMap(s => [true, false].flatMap(actionable => ['', 'https://x.test/p'].map(url => classicStatusAccessory(s, 's1', url, actionable))))
+  expect(buttons).toHaveLength(40)
+  expect(createHash('sha1').update(JSON.stringify(buttons)).digest('hex')).toBe('af9395d40b07dbebc6abdb2d3356525c3fd25ba7')
 })

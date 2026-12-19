@@ -5,72 +5,16 @@
 import { moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, runsOf, LONG_IDLE_TITLE, prMentions, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardHeld } from '../shared/home-board.js'
 import { cutAtWord, firstChars } from '../shared/text.js'
 import { homeStatusAction, homeStatusLabel, homeStatusName, homeStatusTone } from '../infra/home-status.js'
-import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
+import { esc, link, statusButton, type HomeTabBlock, type HomeTabButton } from './slack-blocks.js'
 import { foldDeepest, rowCount } from '../shared/home-tree.js'
-import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
+import { DEFAULT_LAYOUT, type HomeModule } from '../shared/home-layout.js'
 import type { HomeDrawing } from './gateway.js'
-
-/** The Block Kit the Home tab is drawn in. */
-export type HomeTabPlainText = { type: 'plain_text'; text: string; emoji?: boolean }
-export type HomeTabMrkdwnText = { type: 'mrkdwn'; text: string }
-export type HomeTabButton = {
-  type: 'button'
-  action_id: string
-  text: HomeTabPlainText
-  style?: 'primary' | 'danger'
-  value?: string
-  url?: string
-  confirm?: {
-    title: HomeTabPlainText
-    text: HomeTabPlainText
-    confirm: HomeTabPlainText
-    deny: HomeTabPlainText
-  }
-}
-export type HomeTabBlock =
-  | { type: 'header'; text: HomeTabPlainText }
-  | { type: 'section'; text: HomeTabMrkdwnText; accessory?: HomeTabButton }
-  | { type: 'context'; elements: HomeTabMrkdwnText[] }
-  | { type: 'divider' }
-  | {
-      type: 'input'
-      dispatch_action: true
-      element: {
-        type: 'plain_text_input'
-        action_id: string
-        placeholder: HomeTabPlainText
-        max_length: number
-        dispatch_action_config: { trigger_actions_on: ['on_enter_pressed'] }
-      }
-      label: HomeTabPlainText
-    }
 
 /** A row's status as its button: pressing it confirms then acts (`actionable` and a status that acts), or else opens `url`. */
 export function homeStatusAccessory(status: HomeStatus, sessionId: string, url: string, actionable = true): HomeTabButton {
-  const style = homeStatusTone(status)
-  const action = actionable ? homeStatusAction(status) : undefined
-  return {
-    type: 'button',
-    action_id: `${HOME_STATUS_ACTION_PREFIX}${sessionId}`,
-    text: { type: 'plain_text', text: homeStatusLabel(status), emoji: true },
-    ...(style ? { style } : {}),
-    ...(action
-      ? {
-          value: status,
-          confirm: {
-            title: { type: 'plain_text', text: action.title },
-            text: { type: 'plain_text', text: action.text },
-            confirm: { type: 'plain_text', text: action.confirm },
-            deny: { type: 'plain_text', text: 'Cancel' },
-          },
-        }
-      : url ? { url } : {}),
-  }
+  return statusButton({ status, label: homeStatusLabel(status), tone: homeStatusTone(status), action: actionable ? homeStatusAction(status) : undefined }, sessionId, url)
 }
 
-/** Plain text as mrkdwn: Slack's three entities escaped, and the marks that would open bold, strike or code dropped. */
-const esc = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/[*~`]/g, '')
-const link = (url: string, text: string): string => url ? `<${url}|${esc(text)}>` : esc(text)
 
 const HEADER_MAX = 150  // a header's text, Slack's limit
 const SECTION_TEXT_MAX = 3000
@@ -279,13 +223,13 @@ export function slackHomeBlocks(board: HomeBoard): HomeTabBlock[] {
   const modules = board.layout
   type Shape = { roots: readonly BoardSession[]; folded: number; withRecent: boolean; divided: boolean; left: readonly BoardSession[]; collapsed: Collapsed }
   const build = ({ roots, folded, withRecent, divided, left, collapsed }: Shape): HomeTabBlock[] => {
-    const of: Record<string, () => HomeTabBlock[]> = {
+    const of: Record<HomeModule, () => HomeTabBlock[]> = {
       on_you: () => board.onYou ? [{ type: 'section', text: { type: 'mrkdwn', text: onYouText(board.onYou) } }, { type: 'divider' }] : [],
       on_me: () => heldBlocks('🤖', 'on me', board.onMe),
       on_others: () => heldBlocks('🤼', 'on others', board.onOthers),
-      tree: () => [...heading(roots, folded), ...(count === 0 && !board.troubleOnly ? [{ type: 'section' as const, text: { type: 'mrkdwn' as const, text: board.outside ? '_Nothing in this tree is running._' : '_No sessions running._' } }] : sessionBlocks(roots, folded, board.more, left, collapsed)), ...outside],
+      tree: () => [...heading(roots, folded + rowCount(left)), ...(count === 0 && !board.troubleOnly ? [{ type: 'section' as const, text: { type: 'mrkdwn' as const, text: board.outside ? '_Nothing in this tree is running._' : '_No sessions running._' } }] : sessionBlocks(roots, folded, board.more, left, collapsed)), ...outside],
       idle: () => idle,
-      recent: () => withRecent ? recent : [],
+      recent: () => withRecent ? recent : board.recent.length ? [{ type: 'context', elements: [{ type: 'mrkdwn', text: `_+${board.recent.length} recent not shown to fit Slack's block limit_` }] }] : [],
     }
     const all = [...modules.flatMap(m => of[m]!()), ...tail]
     return divided ? all : all.filter(b => b.type !== 'divider')

@@ -271,6 +271,18 @@ describe('the Slack tab stays inside Slack\'s block cap', () => {
     }
     console.log(`fixed part at its largest: at most ${most} blocks`)
   })
+  test('110 roots that need the operator: the header counts every live session, the roots cut from the page included, and Recent that is dropped says so', () => {
+    const rows = Array.from({ length: 110 }, (_, i) => row(`t${String(i).padStart(3, '0')}`, '🐾', { status: 'needs_you', lastActive: NOW - 1000 * i, progress: { inFlight: '', next: '', needsYou: [], at: NOW - 60_000 } }))
+    const recent = Array.from({ length: 3 }, (_, i) => ({ name: `rec${i}`, desc: 'did it', url: `https://x.test/r${i}` }))
+    const b = dashboardTest!.buildBoard(rows, 0, recent, { at: NOW, fits: slackFits, layout: DEFAULT_LAYOUT, nests: true })
+    const blocks = checked(b)
+    const text = slackText(b)
+    expect(blocks.some(x => x.type === 'header' && x.text.text === 'Active Sessions (110)')).toBe(true)
+    expect(text).toContain('past Slack')   // the roots that did not fit are named on a line
+    expect(blocks.some(x => x.type === 'header' && x.text.text.startsWith('Recent'))).toBe(false)
+    expect(text).toContain('+3 recent not shown')
+  })
+
   test('more roots than the cap has room for: the deepest working or idle rows fold, and the count is the number folded', () => {
     const { folded, t } = accounted(forest(60, 0))
     expect(folded).toBeGreaterThan(0)
