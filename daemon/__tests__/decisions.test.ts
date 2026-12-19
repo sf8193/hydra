@@ -7,7 +7,7 @@ import { actAndReport, answerDecision, askDecision, bindDecisionWithdrawals, car
 import * as targets from '../../app/targets.js'
 import { emit } from '../../infra/event-bus.js'
 import { parseToolCall } from '../../shared/tool-args.js'
-import { DECISIONS_LOG, closedLine, decisionMeasures, guessHeld, openDecisions, readLog, unreviewedMisses, whyRow, type Asked, type Closed, type Entry } from '../../infra/decision-log.js'
+import { DECISIONS_LOG, closedLine, decisionMeasures, guessHeld, openDecisions, readLog, unreviewedMisses, whyOffer, whyRow, type Asked, type Closed, type Entry, type TapAnswer } from '../../infra/decision-log.js'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { safeSend } from '../../infra/util.js'
 import { utcClock } from '../../shared/gateways/index.js'
@@ -685,8 +685,8 @@ test('a missed tap keeps a why row; the operator says why once, the session is t
   const spy = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => { told.push(text); return { ok: true } as any })
   const click = (customId: string, edited = true) => ({ userId: '100', customId, messageContent: 'card', edited: async () => edited,
     respond: async (t: string, b?: { id: string }[]) => { seen.push(`respond:${t.split('\n').at(-1)}${b ? ` [${b.map(x => x.id.split(':').at(-1)).join(' ')}]` : ''}`) }, clearButtons: async (t: string) => { seen.push(`clear:${t.split('\n').slice(-2).join(' / ')}`) } }) as unknown as ButtonClick
-  // A held guess has no why row, and no why to give.
-  expect(decideWhyClick('decision:0123456789:why:never', '100', ['100'], [confirm, { ...closed, choice: 'a' }])).toMatchObject({ kind: 'refuse', text: expect.stringContaining('no longer has a miss') })
+  // A held guess has no why row (whyOffer, as its close is written), and no why to give.
+  expect(whyOffer(confirm, { ...closed, choice: 'a' } as TapAnswer)).toEqual([])
   expect(decideWhyClick('decision:0123456789:why:never', '100', ['100'], [confirm])).toMatchObject({ kind: 'refuse' })
   expect(decideWhyClick('decision:0123456789:why:never', '200', ['100'], [confirm, closed])).toMatchObject({ kind: 'refuse', text: expect.stringContaining('operator') })
   expect(decideWhyClick('decision:9999999999:why:never', '100', ['100'], [confirm, closed])).toMatchObject({ kind: 'refuse', text: expect.stringContaining('no record') })

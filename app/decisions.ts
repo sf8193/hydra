@@ -104,7 +104,7 @@ const closedCard = (a: Decision, outcome: string) => `${decisionMessage({ ...a, 
 function outcomeOf(d: Decision, c: Answer | Override): string {
   if (c.how === 'override' || d.event === 'acted') return '↩️ You overrode this; the session is told to reverse it.'
   if (c.how === 'typed') return `✅ Answered in the thread: ${c.choice === NONE ? 'none of these' : optionOf(d, c.choice)}`
-  return `✅ You picked ${optionOf(d, c.choice as Letter)}${c.choice === d.pick ? ' (my pick)' : ` (my pick was ${optionOf(d, d.pick)})`}`
+  return `✅ You picked ${optionOf(d, c.choice)}${c.choice === d.pick ? ' (my pick)' : ` (my pick was ${optionOf(d, d.pick)})`}`
 }
 
 /** The why row a card keeps after a close that offers one (whyOffer): optional, one tap. */
