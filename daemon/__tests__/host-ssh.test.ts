@@ -1,11 +1,11 @@
 // SshHost carries a Host call to another machine and says plainly when that machine did not answer. There is no second machine here: the far side is
 // `hydra host <op>` as a child process over a real LocalHost (host-remote.ts), so the marshalling is real and ssh is not. Real ssh behaviour is unverified.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs'
+import { chmodSync, mkdirSync, statSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { INBOX_LIMITS } from '../../config/write-confinement.js'
-import { HostProtocolError, HostUnreachableError, SNAPSHOT_FRESH_MS, SSH_CHANNELS, SSH_RESERVED, SshHost, TRANSPORT_MARGIN_MS, UNREACHABLE_HOLD_MS, type SshRun } from '../../infra/host/ssh-host.js'
+import { HostProtocolError, HostUnreachableError, InvalidSshTargetError, SNAPSHOT_FRESH_MS, SSH_DRAIN_MS, sshRunner, SSH_CHANNELS, SSH_RESERVED, SshHost, TRANSPORT_MARGIN_MS, UNREACHABLE_HOLD_MS, type SshRun } from '../../infra/host/ssh-host.js'
 import { INTERACT_TIMEOUT_MS, KILL_TIMEOUT_MS, SCREEN_TIMEOUT_MS } from '../../infra/host/local-host.js'
 import { NEW_SESSION_TIMEOUT_MS } from '../../infra/tmux-session.js'
 import { TMUX_TIMEOUT_MS } from '../../infra/tmux.js'
@@ -17,7 +17,7 @@ const root = realpathSync(mkdtempSync(join(tmpdir(), 'host-ssh-')))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 
 const answer = <K extends WireOp>(op: K, value: WireValue[K]) => ({ code: 0, signal: null, stdout: `${encodeResponse(op, value)}\n` })
-const snapshotOf = (names: string[] | undefined): WireValue['snapshot'] => ({ procs: [], roots: names?.map((n, i) => [n, i + 1] as [string, number]), pressure: { load1: 0, cores: 1 } })
+const snapshotOf = (names: string[] | undefined): WireValue['snapshot'] => ({ procs: [], roots: names?.map((n, i) => [n, i + 1] as [string, number]), pressure: { load1: 0, cores: 1 }, hostname: 'mini', stateDir: '/state' })
 
 describe('every op end to end through the far side', () => {
   const state = join(root, 'far-state'), work = join(root, 'work')
@@ -293,5 +293,109 @@ describe('timeouts and stderr', () => {
     const down = await exit(255).screen({ tmuxName: 's' }).catch(e => e)
     expect(down.message).toBe(`host mini is not answering: ${long.slice(-500)}`)
     expect((await new SshHost({ name: 'mini', target: 'unused', run: () => Promise.resolve({ code: 255, signal: null, stdout: '' }) }).screen({ tmuxName: 's' }).catch(e => e)).message).toBe('host mini is not answering')
+  })
+})
+
+describe('the ssh runner always returns', () => {
+  // A script stands in for ssh: it is given the flags and the far command as argv and does what the test says.
+  const script = (body: string) => {
+    const path = join(mkdtempSync(join(root, 'bin-')), 'fakessh')
+    writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+    return path
+  }
+  const runner = (bin: string, cap?: number) => sshRunner('mini', join(mkdtempSync(join(root, 'ctl-')), 'ssh'), bin, cap)
+
+  // Regression: a ControlMaster forked by the client holds our pipes for its life, so waiting for `close` never returns.
+  test('a child left holding the pipes does not delay the answer past the drain', async () => {
+    const run = runner(script('sleep 3 >&2 &\necho answer'))
+    const t0 = Date.now()
+    const r = await run(['hydra', 'host', 'screen'], '', 30_000)
+    expect(r).toMatchObject({ code: 0, stdout: 'answer\n' })
+    expect(Date.now() - t0).toBeLessThan(SSH_DRAIN_MS + 1_500)
+  })
+
+  // Regression: the timer's kill hit an exited client while the pipes stayed open, so the call never resolved.
+  test('the timeout resolves with code null even when the pipes stay open', async () => {
+    const run = runner(script('sleep 3 >&2 &\nexec sleep 30'))
+    const t0 = Date.now()
+    expect(await run(['x'], '', 300)).toMatchObject({ code: null, signal: 'SIGKILL' })
+    expect(Date.now() - t0).toBeLessThan(2_000)
+  })
+
+  test('a missing binary resolves with 127', async () => {
+    expect(await runner(join(root, 'no-such-ssh'))(['x'], '', 5_000)).toMatchObject({ code: 127 })
+  })
+
+  // Regression: an answer without a bound fills the daemon's memory.
+  test('stdout past the cap kills the call and reads as a protocol failure, not unreachable', async () => {
+    const r = await runner(script("head -c 5000 /dev/zero | tr '\\0' a; sleep 3"), 1_000)(['x'], '', 5_000)
+    expect(r.code).toBe(1)
+    expect(r.stdout).toBe('')
+    expect(r.stderr).toContain('over 1000 bytes')
+  })
+
+  // Regression: the flags are the trust and safety of every call: host keys are checked, a target cannot be read as an option, and the far command follows it.
+  test('the argv it builds', async () => {
+    const out = join(root, 'argv.txt')
+    await runner(script(`printf '%s\\n' "$@" > ${out}`))(['hydra', 'host', 'stop'], '', 5_000)
+    const argv = readFileSync(out, 'utf8').trim().split('\n')
+    for (const o of ['ControlMaster=auto', 'ControlPersist=10m', 'BatchMode=yes', 'StrictHostKeyChecking=yes', 'ServerAliveInterval=10', 'ServerAliveCountMax=3']) expect(argv).toContain(o)
+    expect(argv.slice(-5)).toEqual(['--', 'mini', 'hydra', 'host', 'stop'])
+  })
+
+  // Regression: a target that starts with `-` is an ssh option (-oProxyCommand=...), and whitespace or control characters split or corrupt it.
+  for (const bad of ['-oProxyCommand=touch /tmp/x', '-J', 'a b', 'host\nname', 'host\x00', '']) {
+    test(`target ${JSON.stringify(bad)} is refused at construction`, () => {
+      expect(() => new SshHost({ name: 'mini', target: bad })).toThrow(InvalidSshTargetError)
+    })
+  }
+
+  // Regression: mkdir's mode applies only on create, so an old loose dir would keep its sockets readable; a dir others can write is not ours to trust.
+  test('the control dir is tightened to 0700, and refused when others can write it', () => {
+    const base = mkdtempSync(join(root, 'ctl-'))
+    const loose = join(base, 'a')
+    mkdirSync(loose); chmodSync(loose, 0o755)
+    sshRunner('mini', loose)
+    expect(statSync(loose).mode & 0o777).toBe(0o700)
+    const open = join(base, 'b')
+    mkdirSync(open); chmodSync(open, 0o777)
+    expect(() => sshRunner('mini', open)).toThrow('control dir')
+  })
+})
+
+describe('what the far side says is checked, not trusted', () => {
+  const policy = { workdir: '/w', denyCommands: [], cannotRead: [], servers: [] }
+  const file = (name: string) => ({ name, data: new Uint8Array([1]) })
+
+  // Regression: a far side answering more files than asked for must not pass them on.
+  test('a pull answered with more files than maxFiles is a protocol error', async () => {
+    const host = new SshHost({ name: 'mini', target: 'unused', run: () => Promise.resolve(answer('pull', { ok: true, files: [file('a'), file('b')] })) })
+    await expect(host.pull({ kind: 'confined', policy, files: ['a', 'b'], maxFiles: 1 })).rejects.toBeInstanceOf(HostProtocolError)
+    expect(await host.pull({ kind: 'confined', policy, files: ['a', 'b'], maxFiles: 2 })).toMatchObject({ ok: true })
+  })
+
+  // Regression: a non-interactive login that reaches another tmux server answers a valid snapshot lacking our sessions; that must not read as everything dead.
+  for (const [what, other] of [['hostname', { hostname: 'other' }], ['state dir', { stateDir: '/other' }]] as const) {
+    test(`a snapshot from another ${what} than the first is a protocol error and liveness is unreachable`, async () => {
+      let next = answer('snapshot', snapshotOf(['s']))
+      const host = new SshHost({ name: 'mini', target: 'unused', run: () => Promise.resolve(next), now: () => 0 })
+      await host.snapshot()
+      expect(host.view().liveness('s')).toBe('alive')
+      next = answer('snapshot', { ...snapshotOf([]), ...other })
+      await expect(host.snapshot()).rejects.toBeInstanceOf(HostProtocolError)
+      expect(host.view().liveness('s')).toBe('unreachable')
+    })
+  }
+
+  // Regression: a stuck call must not hold the pool for ever: a waiter gives up with the call's own timeout plus the margin.
+  test('a call waiting for a channel past its own timeout rejects as unreachable', async () => {
+    // The waiter's deadline is the call's timeout plus the margin (a screen's timeout has one already); shorten exactly that timer so the spec does not wait 8 s.
+    const real = globalThis.setTimeout
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => real(fn, ms === SCREEN_TIMEOUT_MS + 2 * TRANSPORT_MARGIN_MS ? 50 : ms, ...rest)) as typeof setTimeout
+    try {
+      const host = new SshHost({ name: 'mini', target: 'unused', run: () => new Promise(() => {}) })
+      for (let i = 0; i < SSH_CHANNELS - SSH_RESERVED; i++) void host.screen({ tmuxName: 's' })
+      expect(await host.screen({ tmuxName: 's' }).catch(e => e)).toBeInstanceOf(HostUnreachableError)
+    } finally { globalThis.setTimeout = real }
   })
 })

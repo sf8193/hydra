@@ -42,3 +42,17 @@ test('a request it can run is answered with one sentinel line and exit 0', async
   expect(r.code).toBe(0)
   expect(r.stdout.trim()).toBe(`${WIRE_SENTINEL}${JSON.stringify({ v: WIRE_VERSION, ok: true, value: 'stopped' })}`)
 }, 20_000)
+
+// Regression: a failed start's error names the tmux argv, which holds the launch command (tokens), and the far side's stderr crosses the link.
+test('a failed start does not print the launch command on stderr', async () => {
+  const start = JSON.stringify({ v: WIRE_VERSION, op: 'start', args: { tmuxName: 'clidupe', command: 'cat # SECRET-TOKEN-456' } })
+  try {
+    expect((await runHostCli(['start'], start, state)).code).toBe(0)
+    const again = await runHostCli(['start'], start, state)
+    expect(again.code).toBe(1)
+    expect(again.stderr).toContain('clidupe')
+    expect(again.stderr).not.toContain('SECRET-TOKEN-456')
+  } finally {
+    await runHostCli(['stop'], req({ args: { tmuxName: 'clidupe' } }), state)
+  }
+}, 30_000)

@@ -1,9 +1,10 @@
 import { spawn } from 'child_process'
-import { mkdirSync } from 'fs'
+import { chmodSync, lstatSync, mkdirSync } from 'fs'
 import { join } from 'path'
 import type { Host, HostTask, HostView, InteractAction, PaneTarget, PullAnswer, PullRequest, PutAnswer, PutRequest, ScreenOpts, SessionLiveness, StartSpec, StopOutcome, WorktreeAnswer, WorktreeOp, HostTaskAnswer } from '../../shared/host-protocol.js'
 import { decodeResponse, encodeRequest, type WireArgs, type WireOp, type WireValue } from '../../shared/host-wire.js'
 import type { VitalsSnapshot } from '../../shared/vitals-types.js'
+import { MAX_ATTACHMENT_BYTES } from '../../shared/constants.js'
 import { STATE_DIR } from '../config.js'
 import { snapshotFrom } from '../vitals-snapshot.js'
 import { NEW_SESSION_TIMEOUT_MS } from '../tmux-session.js'
@@ -65,8 +66,19 @@ class Channels {
   private ordinary = 0
   private readonly waiting: { reserved: boolean; go: (release: () => void) => void }[] = []
 
-  acquire(reserved: boolean): Promise<() => void> {
-    return new Promise(go => { this.waiting.push({ reserved, go }); this.pump() })
+  constructor(private readonly host: string) {}
+
+  /** Rejects as unreachable when no channel frees within `waitMs`: a stuck call cannot starve the pool for ever. */
+  acquire(reserved: boolean, waitMs: number): Promise<() => void> {
+    return new Promise((go, reject) => {
+      const w = { reserved, go: (release: () => void) => { clearTimeout(timer); go(release) } }
+      const timer = setTimeout(() => {
+        this.waiting.splice(this.waiting.indexOf(w), 1)
+        reject(new HostUnreachableError(this.host, 'no free ssh channel'))
+      }, waitMs)
+      this.waiting.push(w)
+      this.pump()
+    })
   }
 
   private pump(): void {
@@ -81,26 +93,64 @@ class Channels {
   }
 }
 
-/** The production runner: the only place ssh and its flags appear. One master connection per target, so a call costs a channel and not a login. */
-export function sshRunner(target: string, controlDir: string = join(STATE_DIR, 'ssh')): SshRun {
-  mkdirSync(controlDir, { recursive: true, mode: 0o700 })
+/** After the ssh client exits, how long its stdout may still be read: a forked ControlMaster can hold the pipes open for its whole life, so `close` may never come. */
+export const SSH_DRAIN_MS = 200
+/**
+ * The most stdout a call may return. The largest answer is a `pull` of the most files a message carries (10, the gateways' `maxAttachments`) at
+ * MAX_ATTACHMENT_BYTES (25 MiB) each, as base64 (4/3 the size): 10 x 25 MiB x 4/3 = 333.3 MiB, plus 1 MiB for the envelope and a margin.
+ */
+export const SSH_STDOUT_CAP = Math.ceil(10 * MAX_ATTACHMENT_BYTES * 4 / 3) + 1024 * 1024
+
+/** A target is a host name or `user@host` that ssh reads as a destination: no leading `-` (an option), no whitespace or control characters. */
+export class InvalidSshTargetError extends Error {
+  constructor(readonly target: string) { super(`ssh target ${JSON.stringify(target)} is not a host name`) }
+}
+const VALID_TARGET = /^[^\s\x00-\x1f\x7f-][^\s\x00-\x1f\x7f]*$/
+
+/**
+ * The control dir holds the master sockets, so anyone who can write there can ride our logins. It must stay under the state dir: write-confined
+ * sessions cannot read it. Refused when it is not ours or others can write it; tightened to 0700 otherwise (mkdir's mode only applies on create).
+ */
+function secureControlDir(dir: string): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const st = lstatSync(dir)
+  if (!st.isDirectory() || st.uid !== process.getuid!() || (st.mode & 0o022) !== 0) throw new Error(`ssh control dir ${dir} is not a directory of ours that only we can write`)
+  chmodSync(dir, 0o700)
+}
+
+/** The production runner: the only place ssh and its flags appear. One master connection per target, so a call costs a channel and not a login. `bin` and `maxStdout` are for specs. */
+export function sshRunner(target: string, controlDir: string = join(STATE_DIR, 'ssh'), bin = 'ssh', maxStdout = SSH_STDOUT_CAP): SshRun {
+  if (!VALID_TARGET.test(target)) throw new InvalidSshTargetError(target)
+  secureControlDir(controlDir)
   const flags = [
     '-o', 'ControlMaster=auto', '-o', `ControlPath=${join(controlDir, '%C')}`, '-o', 'ControlPersist=10m',
-    '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3',
+    '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3',
   ]
   return (argv, stdin, timeoutMs) => new Promise(resolve => {
-    let stdout = '', stderr = ''
-    const child = spawn('ssh', [...flags, target, ...argv], { stdio: ['pipe', 'pipe', 'pipe'] })
-    const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs)
+    let stdout = '', stdoutBytes = 0, stderr = '', done = false
+    const child = spawn(bin, [...flags, '--', target, ...argv], { stdio: ['pipe', 'pipe', 'pipe'] })
+    const finish = (r: { code: number | null; signal: string | null; stderr?: string }) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      child.stdout.destroy()
+      child.stderr.destroy()
+      resolve({ stdout, stderr, ...r })
+    }
+    const timer = setTimeout(() => { child.kill('SIGKILL'); finish({ code: null, signal: 'SIGKILL' }) }, timeoutMs)
     child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (d: string) => { stdout += d })
+    child.stdout.on('data', (d: string) => {
+      stdoutBytes += Buffer.byteLength(d)
+      if (stdoutBytes > maxStdout) { child.kill('SIGKILL'); stdout = ''; finish({ code: 1, signal: 'SIGKILL', stderr: `answer is over ${maxStdout} bytes` }) }
+      else stdout += d
+    })
     child.stderr.setEncoding('utf8')
     child.stderr.on('data', (d: string) => { stderr = (stderr + d).slice(-STDERR_KEPT) })
     child.stdin.on('error', () => {})
     child.stdin.end(stdin)
     // No ssh binary: the same answer as a `hydra` that is not found.
-    child.on('error', () => { clearTimeout(timer); resolve({ code: 127, signal: null, stdout, stderr }) })
-    child.on('close', (code, signal) => { clearTimeout(timer); resolve({ code, signal, stdout, stderr }) })
+    child.on('error', () => finish({ code: 127, signal: null }))
+    child.on('exit', (code, signal) => { setTimeout(() => finish({ code, signal }), SSH_DRAIN_MS) })
   })
 }
 
@@ -114,9 +164,11 @@ export class SshHost implements Host {
   readonly name: string
   private readonly sshRun: SshRun
   private readonly now: () => number
-  private readonly channels = new Channels()
+  private readonly channels: Channels
   private readonly panes = new PaneQueue()
   private heldUntil = 0
+  /** Who answered the first good snapshot: a later one from another machine or state dir is a different place, not a session gone. */
+  private identity: { hostname: string; stateDir: string } | undefined
   /** The last good snapshot's tmux sessions and when it was asked; undefined when none, or the last one failed. */
   private cached: { at: number; roots: ReadonlyMap<string, number> | undefined } | undefined
   /** When a start or stop last completed: a snapshot asked before it does not know its effect, and is not kept. */
@@ -124,6 +176,7 @@ export class SshHost implements Host {
 
   constructor(opts: { name: string; target: string; run?: SshRun; now?: () => number }) {
     this.name = opts.name
+    this.channels = new Channels(opts.name)
     this.sshRun = opts.run ?? sshRunner(opts.target)
     this.now = opts.now ?? Date.now
   }
@@ -143,6 +196,10 @@ export class SshHost implements Host {
     const at = this.now()
     try {
       const wire = await this.call('snapshot', {})
+      this.identity ??= { hostname: wire.hostname, stateDir: wire.stateDir }
+      if (wire.hostname !== this.identity.hostname || wire.stateDir !== this.identity.stateDir) {
+        throw new HostProtocolError(this.name, 'snapshot', `answered by ${wire.hostname}:${wire.stateDir}, not ${this.identity.hostname}:${this.identity.stateDir}`)
+      }
       const roots = wire.roots && new Map(wire.roots)
       if (at >= this.changedAt) this.cached = { at, roots }
       return snapshotFrom(wire.procs && new Map(wire.procs), roots, wire.pressure)
@@ -188,7 +245,9 @@ export class SshHost implements Host {
   }
 
   async pull<R extends PullRequest>(req: R): Promise<PullAnswer[R['kind']]> {
-    return await this.call('pull', req) as PullAnswer[R['kind']]
+    const answer = await this.call('pull', req) as PullAnswer[R['kind']]
+    if (answer.ok && answer.files.length > req.maxFiles) throw new HostProtocolError(this.name, 'pull', `${answer.files.length} files for a request of at most ${req.maxFiles}`)
+    return answer
   }
 
   async runTask<T extends HostTask>(task: T): Promise<HostTaskAnswer[T['kind']]> {
@@ -218,11 +277,12 @@ export class SshHost implements Host {
 
   private async call<K extends WireOp>(op: K, args: WireArgs[K]): Promise<WireValue[K]> {
     this.failIfHeld()
-    const release = await this.channels.acquire(RESERVED_OPS.has(op))
+    const timeoutMs = TIMEOUT_MS[op](args)
+    const release = await this.channels.acquire(RESERVED_OPS.has(op), timeoutMs + TRANSPORT_MARGIN_MS)
     let result: Awaited<ReturnType<SshRun>>
     try {
       this.failIfHeld()
-      result = await this.sshRun(['hydra', 'host', op], encodeRequest(op, args), TIMEOUT_MS[op](args))
+      result = await this.sshRun(['hydra', 'host', op], encodeRequest(op, args), timeoutMs)
     } finally { release() }
     const stderrTail = (result.stderr ?? '').trim().slice(-STDERR_KEPT)
     if (result.code === null || UNREACHABLE_EXITS.has(result.code)) {

@@ -12,10 +12,13 @@ export const WIRE_VERSION = 1
 /** The line the answer starts with: anything else the far side prints (a login banner) is ignored. */
 export const WIRE_SENTINEL = '__HYDRA_HOST_JSON__:'
 
-/** What `snapshot` says as data: `VitalsSnapshot` without its derived readers (`snapshotFrom` rebuilds them). */
-export type WireSnapshot = { procs?: [number, ProcStat][]; roots?: [string, number][]; pressure: SystemPressure }
+/** Which machine and state dir answered a snapshot: a login that reaches another tmux server answers a valid snapshot without our sessions. */
+export type HostIdentity = { hostname: string; stateDir: string }
 
-export const snapshotToWire = (s: VitalsSnapshot): WireSnapshot => ({ procs: s.procs && [...s.procs], roots: s.roots && [...s.roots], pressure: s.pressure })
+/** What `snapshot` says as data: `VitalsSnapshot` without its derived readers (`snapshotFrom` rebuilds them), and who answered. */
+export type WireSnapshot = HostIdentity & { procs?: [number, ProcStat][]; roots?: [string, number][]; pressure: SystemPressure }
+
+export const snapshotToWire = (s: VitalsSnapshot, who: HostIdentity): WireSnapshot => ({ ...who, procs: s.procs && [...s.procs], roots: s.roots && [...s.roots], pressure: s.pressure })
 
 /** The arguments of each op. `put` carries bytes in memory; they are base64 on the wire (`encodeBytes`). */
 export type WireArgs = {
@@ -157,7 +160,7 @@ const ARG_CHECKS: { [K in WireOp]: Check } = {
 
 /** The same for an answer: what a caller reads is there, whatever the far side says. */
 const VALUE_CHECKS: { [K in WireOp]: Check } = {
-  snapshot: v => fields({ pressure: 'object', 'procs?': 'array', 'roots?': 'array' }, 'open')(v),
+  snapshot: v => fields({ hostname: 'string', stateDir: 'string', pressure: 'object', 'procs?': 'array', 'roots?': 'array' }, 'open')(v),
   start: oneOf('alive', 'dead', 'unreachable'),
   stop: oneOf('stopped', 'unreachable', 'still running'),
   screen: v => (typeof v === 'string' ? undefined : 'is not text'),

@@ -2,6 +2,8 @@
 // machine's host and prints the answer line. It runs only the ops the table below names, each on `hosts.local`, and never a shell string from the request.
 // Exit: 0 answered; 2 the request is refused (nothing ran); 1 the op threw (a failed tmux call, a bug), its message on stderr.
 
+import { hostname } from 'os'
+import { STATE_DIR } from '../infra/config.js'
 import { hosts } from '../infra/host/pool.js'
 import { decodeRequest, encodeResponse, isWireOp, snapshotToWire, type WireArgs, type WireOp, type WireValue } from '../shared/host-wire.js'
 
@@ -9,7 +11,7 @@ const host = hosts.local
 
 /** One handler per op, each typed to the op's answer: a handler returning another op's answer does not compile. */
 const handlers: { [K in WireOp]: (args: WireArgs[K]) => Promise<WireValue[K]> } = {
-  snapshot: async () => snapshotToWire(await host.snapshot()),
+  snapshot: async () => snapshotToWire(await host.snapshot(), { hostname: hostname(), stateDir: STATE_DIR }),
   start: args => host.start(args),
   stop: args => host.stop(args.tmuxName),
   screen: args => host.screen(args.target, args.opts),
@@ -43,7 +45,11 @@ export async function hostCommand(argv: string[], readStdin: () => Promise<strin
     await new Promise<void>(done => process.stdout.write(`${encodeResponse(op, value)}\n`, () => done()))
     return 0
   } catch (err) {
-    process.stderr.write(`hydra host ${op}: ${err instanceof Error ? err.message : String(err)}\n`)
+    // The failed tmux call's message names its argv, which holds the launch command (tokens), and stderr crosses the link.
+    const message = err instanceof Error ? err.message : String(err)
+    const command = op === 'start' ? (request.args as WireArgs['start']).command : ''
+    const redacted = command ? message.split(command).join('<launch command>') : message
+    process.stderr.write(`hydra host ${op}: ${redacted}\n`)
     return 1
   }
 }
