@@ -438,8 +438,8 @@ const HOME_TAB_SESSIONS = 60
 
 let publishedKey = ''
 
-/** Everything the tab draws, as one string: what a publish compares to skip itself when nothing changed. Not the clock's: the board's own time, the ages ("5m ago") and the last-active times move on their own and are refreshed by the periodic publish. */
-const boardKey = (board: HomeBoard): string => Bun.hash(JSON.stringify(board, (k, v) => k === 'age' || k === 'activeAt' || k === 'at' ? undefined : v)).toString(36)
+/** Everything the tab draws, as one string: what a publish compares to skip itself when nothing changed. Not the clock's: the board's own time, the ages ("5m ago"), the "progress last updated" text and the last-active times move on their own and are refreshed by the periodic publish. */
+const boardKey = (board: HomeBoard): string => Bun.hash(JSON.stringify(board, (k, v) => k === 'age' || k === 'stale' || k === 'activeAt' || k === 'at' ? undefined : v)).toString(36)
 
 /** The Home tab's board: the classic one, unless hydra.toml sets a layout for the surface this gateway draws, which draws the board the layout names. */
 async function tabBoard(): Promise<{ board: ClassicBoard | HomeBoard; key: string }> {

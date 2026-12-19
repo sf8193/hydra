@@ -248,7 +248,7 @@ describe('the layout picks the modules; some guarantees are not the layout\'s to
     expect(key([...base, kid('o2', 'nobody3')], layout)).not.toBe(key(base, layout))   // outside count
     expect(key(base, { ...layout, treeRoot: 'ghost' })).not.toBe(key(base, layout))    // rootMissing
     const b = tab(base, layout)
-    const later = { ...b, sessions: b.sessions.map(s => ({ ...s, age: '9h ago', activeAt: s.activeAt + 1 })) }
+    const later = { ...b, sessions: b.sessions.map(s => ({ ...s, age: '9h ago', activeAt: s.activeAt + 1, ...(s.progress ? { progress: { ...s.progress, stale: '45m ago' } } : {}) })) }
     expect(dashboardTest!.boardKey(later)).toBe(dashboardTest!.boardKey(b))
   })
 
