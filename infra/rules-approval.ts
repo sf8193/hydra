@@ -17,8 +17,14 @@ function read(stateDir: string): Approved {
   } catch { return {} }   // unreadable approves nothing: a rule then backs nothing (fail closed)
 }
 
+/** Files whose change outside a proposal the operator was told of, while the daemon runs: told once, until they approve the file again. */
+const toldChanged = new Set<string>()
+export const changeTold = (file: string): boolean => toldChanged.has(file)
+export const noteChangeTold = (file: string): void => { toldChanged.add(file) }
+
 /** The operator approved `text` as the contents of `file`. */
 export function approveRules(stateDir: string, file: string, text: string): void {
+  toldChanged.delete(file)
   atomicWriteFileSync(join(stateDir, RULES_APPROVED), JSON.stringify({ ...read(stateDir), [file]: text }, null, 1) + '\n')
 }
 

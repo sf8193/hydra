@@ -464,16 +464,19 @@ test('a rules file listed in [operator_rules] is proposed, cited and written lik
   const r = await proposeConfigChange({ ...edit, file: rules, cites: [asked.id] }, deps())
   if (!r.ok) throw new Error(r.error)
   expect(posts.at(-1)!.text).toContain(rules)
+  // The operator sees each cited miss, as one line: its question and what they answered.
+  expect(posts.at(-1)!.text).toContain(`• \`${asked.id}: "Q?", you answered "y", not the pick "x"\``)
   await refused({ cites: [asked.id] }, asked.id)
   expect(unreviewedMisses(STATE_DIR).length).toBe(2)
   const rejected = await proposeConfigChange({ ...edit, file: rules, cites: [other.id] }, deps())
   if (!rejected.ok) throw new Error(rejected.error)
   await onConfigClick(click('100', reject(rejected.id)).c, NOW, STATE_DIR, tell)
-  expect(unreviewedMisses(STATE_DIR).map(m => m.decision.id)).toEqual([asked.id])
+  // A reject marks nothing seen: no edit answered the miss it cites.
+  expect(unreviewedMisses(STATE_DIR).map(m => m.decision.id)).toEqual([asked.id, other.id])
   writeFileSync(rules, '- Keep it simple. Edited by hand.\n')
   await onConfigClick(click('100', approve(r.id)).c, NOW, STATE_DIR, tell)
   expect(readFileSync(rules, 'utf8')).toBe('- Keep it simple. Edited by hand.\n')
-  expect(unreviewedMisses(STATE_DIR).length).toBe(1)
+  expect(unreviewedMisses(STATE_DIR).length).toBe(2)
   writeFileSync(rules, '- Keep it simple.\n')
   const unlisted = await proposeConfigChange({ ...edit, file: rules }, deps())
   if (!unlisted.ok) throw new Error(unlisted.error)
@@ -488,7 +491,7 @@ test('a rules file listed in [operator_rules] is proposed, cited and written lik
   // The operator's tap approved this text: its rules back a confirm-first and an act (an edit made any other way would not be recorded).
   expect(rulesApproval(STATE_DIR, rules, edit.text)).toBe('approved')
   expect(rulesApproval(STATE_DIR, rules, edit.text + 'more\n')).toBe('changed')
-  expect(unreviewedMisses(STATE_DIR)).toEqual([])
+  expect(unreviewedMisses(STATE_DIR).map(m => m.decision.id)).toEqual([other.id])   // Approve marked the cited one; the rejected edit's stays
   expect(readdirSync(STATE_DIR).some(f => f.startsWith('rules.md.bak-'))).toBe(true)
   for (const f of [DECISIONS_LOG, RULES_APPROVED, ...readdirSync(STATE_DIR).filter(f => f.startsWith('rules.md.bak-'))]) rmSync(join(STATE_DIR, f), { force: true })
   rmSync(dir, { recursive: true })
