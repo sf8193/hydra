@@ -4,7 +4,7 @@ import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { executeTool, handoffWait } from '../../app/bridge-dispatch.js'
 import { PRE_HANDOFF_HOOK_PATH } from '../../app/session-lifecycle.js'
-import { runPreHandoffHook } from '../../infra/hooks.js'
+import { hookSubjectOf, runPreHandoffHook } from '../../infra/hooks.js'
 import { registry, type SessionInfo } from '../../sessions/registry.js'
 import { STATE_DIR } from '../../infra/config.js'
 import { openHandoffThread, waitFor, type HandoffThread } from './handoff-thread.js'
@@ -189,4 +189,16 @@ test('a timeout kills the hook\'s whole process group', async () => {
   let alive = true
   try { process.kill(pid, 0) } catch { alive = false }
   expect(alive).toBe(false)
+})
+
+test('the hook gets every identity field of the session as env', async () => {
+  const out = join(dir, 'env')
+  writeHook(`echo "$HYDRA_THREAD_ID|$HYDRA_ENGINE|$HYDRA_CLAUDE_SESSION_ID|$HYDRA_CODEX_HOME_NAME|$HYDRA_SESSION_TYPE|$HYDRA_RESTRICTED|$HYDRA_CWD" > ${out}`)
+  Object.assign(info, {
+    threadId: 'thr-1', engine: 'codex', claudeSessionId: 'cl-1', codexHomeName: 'home-1', sessionType: 'thread_owner',
+    policy: { specialist: 'sp', id: 'p1', restricted: true, workdir: dir, tools: [], servers: [] },
+    sessionMetadata: { cwd: dir },
+  })
+  expect(await runPreHandoffHook(hookSubjectOf(info), letter)).toEqual({ ok: true })
+  expect(readFileSync(out, 'utf8').trim()).toBe(`thr-1|codex|cl-1|home-1|thread_owner|1|${dir}`)
 })

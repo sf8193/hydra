@@ -69,7 +69,8 @@ export type HookSubject = Pick<SessionInfo, 'tmuxName' | 'sessionId'>
 /** The fields the hooks read from a session record (`hookEnv`, `sessionDir`), and nothing else: this is what crosses to a host. */
 export function hookSubjectOf(info: SessionInfo): HookSubject {
   const { tmuxName, sessionId, threadId, engine, claudeSessionId, codexHomeName, sessionType, policy, worktree } = info
-  return { tmuxName, sessionId, threadId, engine, claudeSessionId, codexHomeName, sessionType, policy, worktree, sessionMetadata: info.sessionMetadata && { cwd: info.sessionMetadata.cwd } }
+  const subject: { [K in keyof HookSubject & string]: Required<HookSubject>[K] | (K extends 'tmuxName' | 'sessionId' ? never : undefined) } = { tmuxName, sessionId, threadId, engine, claudeSessionId, codexHomeName, sessionType, policy, worktree, sessionMetadata: info.sessionMetadata && { cwd: info.sessionMetadata.cwd } }
+  return subject
 }
 
 /** Where the session works: its Hydra worktree, else the cwd it was launched in. */
