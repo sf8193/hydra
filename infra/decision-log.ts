@@ -256,6 +256,6 @@ export function unreviewedMisses(stateDir: string): Miss[] {
   return log.flatMap(d => {
     if ((d.event !== 'asked' && d.event !== 'acted') || reviewed.has(d.id) || guessHeld(log, d) !== false) return []
     const why = whyOf(log, d.id)
-    return why === 'once' && !(d.event === 'acted' && d.breach) ? [] : [{ decision: d, closed: d.event === 'asked' ? answerOf(log, d.id) : closedLine(log, d.id), ...(why && { why }) } as Miss]
+    return why === 'once' && !(d.event === 'acted' && d.breach) ? [] : [{ decision: d, closed: whyCloseOf(log, d), ...(why && { why }) } as Miss]
   })
 }

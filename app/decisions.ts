@@ -372,7 +372,10 @@ const voidedOutcome = (a: Asked, answer: Answer | undefined, by: string, reason:
  *  stays on the card, voided or not. */
 function cardOutcome(d: Decision, log: Entry[]): { outcome: string; row: readonly WhyKind[] } {
   const counting = closedLine(log, d.id), answer = whyCloseOf(log, d)
-  const base = counting?.how === 'voided' && d.event === 'asked' ? voidedOutcome(d, isAnswer(answer) ? answer : undefined, counting.by, counting.evidence.text) : outcomeOf(d, answer as Answer | Override)
+  let base: string
+  if (counting?.how === 'voided' && d.event === 'asked') base = voidedOutcome(d, isAnswer(answer) ? answer : undefined, counting.by, counting.evidence.text)
+  else if (isAnswer(answer) || answer?.how === 'override') base = outcomeOf(d, answer)
+  else throw new Error(`decision ${d.id} has no answer or void to draw a card from`)
   const why = whyOf(log, d.id)
   return why ? { outcome: `${base}\nWhy: ${WHY_LABELS[why]}`, row: [] } : { outcome: base, row: whyRow(answer) }
 }
@@ -545,7 +548,7 @@ async function whyClick(click: ButtonClick, stateDir: string, now: number): Prom
     .catch(e => process.stderr.write(`daemon: decision ${w.decision.id}: card not updated: ${(e as Error).message}\n`))
   if (w.why === 'once') return
   const r = await tellThread(w.decision.thread, `The operator said why your guess on decision ${w.decision.id} missed: ${WHY_TOLD[w.why]}`, stateDir)
-  if (!r.ok) await safeSend(w.decision.thread, `⚠️ ${w.decision.session} could not be told why decision ${w.decision.id} missed: ${r.reason}. It is held for the next session in this thread.`)
+  if (!r.ok) await safeSend(w.decision.thread, `⚠️ ${w.decision.session} could not be told why decision ${w.decision.id} missed: ${r.reason}. It is held and delivered when a session in this thread can take it.`)
 }
 
 export async function decisionClick(click: ButtonClick, stateDir = STATE_DIR, now = Date.now()): Promise<void> {
