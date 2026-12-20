@@ -40,6 +40,8 @@ Example: `AUTO_CONVERGE_PCT=50`, `AUTO_HANDOFF_FULL=1` and `AUTO_HANDOFF_FULL_PC
 
 `hooks/on-kill` in the state dir runs on every kill, including a handoff (`HYDRA_KILL_REASON='handed off'`).
 
+Both hooks run with a session's name and id but not its token, so `hydra kill` and `hydra spawn` run inside one are refused as from an unidentified session (they are the operator's own only from the operator's shell).
+
 `hooks/pre-handoff` runs before a handoff and can refuse it; use it to check your own definition of done. It must be executable. It gets the letter's absolute path as its first argument, the `HYDRA_*` identity variables and `HYDRA_CWD`, and runs in the session's directory. Exit 0 lets the handoff go ahead. Any other exit refuses it: the session is not killed and gets `handoff refused by hooks/pre-handoff:` plus the last 1,500 characters of the hook's output. A hook that runs past 15 seconds, cannot start, dies from a signal or exits 126 or 127 fails open, so a broken script never traps a session. Every run logs one daemon line with its outcome (`pass`, `refused` or `fail-open`).
 
 ```sh

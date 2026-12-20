@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { homeStatus, homeStatusRank, needsOperator, parseHomeStatusClick, markAttention, markUserMessaged, markReplied, standingProgress, type HomeStatusInputs } from '../../infra/home-status.js'
+import { decisionsByThread, homeStatus, homeStatusRank, needsOperator, parseHomeStatusClick, markAttention, markUserMessaged, markReplied, standingProgress, type HomeStatusInputs } from '../../infra/home-status.js'
+import type { Asked, Entry } from '../../infra/decision-log.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { gateway } from '../../infra/config.js'
 import { sessionUrl } from '../../sessions/anchor-state.js'
@@ -40,19 +41,19 @@ describe('needsOperator', () => {
   const progress = (needsYou: string[], at: number) => ({ inFlight: 'x', next: 'y', needsYou, at })
   type Info = { threadId: string; progress?: ReturnType<typeof progress>; lastUserMessageAt?: number; lastOperatorMessageAt?: number; attentionAt?: number }
   test('a need in its Progress, said after the operator last wrote to it', () => {
-    expect(needsOperator({ progress: progress(['pick a name'], 200), lastOperatorMessageAt: 100 })).toBe(true)
-    expect(needsOperator({ progress: progress(['pick a name'], 200) })).toBe(true)
+    expect(needsOperator({ progress: progress(['pick a name'], 200), lastOperatorMessageAt: 100 }, [])).toBe(true)
+    expect(needsOperator({ progress: progress(['pick a name'], 200) }, [])).toBe(true)
   })
   test('no need named, or no Progress: nothing waits on the operator', () => {
-    expect(needsOperator({ progress: progress([], 200) })).toBe(false)
-    expect(needsOperator({})).toBe(false)
+    expect(needsOperator({ progress: progress([], 200) }, [])).toBe(false)
+    expect(needsOperator({}, [])).toBe(false)
   })
   test("the operator's message since answers it, until the session names a need again", () => {
     const info: Info = { threadId: 't1', progress: progress(['pick a name'], 200) }
     markUserMessaged(info, true, 300)
-    expect(needsOperator(info)).toBe(false)
+    expect(needsOperator(info, [])).toBe(false)
     info.progress = progress(['and a colour'], 400)
-    expect(needsOperator(info)).toBe(true)
+    expect(needsOperator(info, [])).toBe(true)
   })
   // Guards: a teammate's message in a listening thread clearing the row while the operator had still not answered.
   test("anyone else's message answers nothing", () => {
@@ -60,22 +61,22 @@ describe('needsOperator', () => {
     const info: Info = { threadId: 't1', progress: progress(['pick a name'], 200), lastOperatorMessageAt: 0 }
     markUserMessaged(info, false, 300)
     expect(info.lastUserMessageAt).toBe(300)
-    expect(needsOperator(info)).toBe(true)
+    expect(needsOperator(info, [])).toBe(true)
   })
   // Guards: a stalled Codex turn or a silent session, which hydra tells the operator about, showing as plain Idle.
   test("hydra's own call for attention waits on the operator until they write", () => {
     const info: Info = { threadId: 't1' }
     expect(markAttention(info, 't1', 500)).toBe(true)
-    expect(needsOperator(info)).toBe(true)
+    expect(needsOperator(info, [])).toBe(true)
     markUserMessaged(info, true, 600)
-    expect(needsOperator(info)).toBe(false)
+    expect(needsOperator(info, [])).toBe(false)
   })
   // Guards: a session that recovered by itself still showing Needs you until the operator wrote.
   test('a call for attention ends when the session replies, with no need named', () => {
     const info: Info & { lastReplyAt?: number } = { threadId: 't1' }
     markAttention(info, 't1', 500)
     markReplied(info, 't1', 700)
-    expect(needsOperator(info)).toBe(false)
+    expect(needsOperator(info, [])).toBe(false)
   })
   // Guards: a Needs you the session already replied past coming back when that reply is deleted (app/router.ts clears lastReplyAt).
   test('a call for attention the session replied past stays ended when the reply is deleted', () => {
@@ -84,22 +85,61 @@ describe('needsOperator', () => {
     markReplied(info, 't1', 700)
     info.lastReplyAt = undefined
     expect(info.attentionAt).toBeUndefined()
-    expect(needsOperator(info)).toBe(false)
+    expect(needsOperator(info, [])).toBe(false)
     // A reply in the same moment is the call itself (markAttention stamps both): it stands.
     markAttention(info, 't1', 900)
-    expect(needsOperator(info)).toBe(true)
+    expect(needsOperator(info, [])).toBe(true)
   })
   test('a call for attention in another chat marks nothing', () => {
     const info: Info = { threadId: 't1' }
     expect(markAttention(info, 'elsewhere', 500)).toBe(false)
-    expect(needsOperator(info)).toBe(false)
+    expect(needsOperator(info, [])).toBe(false)
   })
   // Guards: deploy day, when no record has lastOperatorMessageAt yet, lighting up every need ever answered.
   test('a record from before lastOperatorMessageAt is answered by its last message from anyone', () => {
-    expect(needsOperator({ progress: progress(['pick a name'], 200), lastUserMessageAt: 300 })).toBe(false)
-    expect(needsOperator({ progress: progress(['pick a name'], 400), lastUserMessageAt: 300 })).toBe(true)
+    expect(needsOperator({ progress: progress(['pick a name'], 200), lastUserMessageAt: 300 }, [])).toBe(false)
+    expect(needsOperator({ progress: progress(['pick a name'], 400), lastUserMessageAt: 300 }, [])).toBe(true)
     // Once the operator has written under this build, only their messages count.
-    expect(needsOperator({ progress: progress(['pick a name'], 400), lastUserMessageAt: 500, lastOperatorMessageAt: 300 })).toBe(true)
+    expect(needsOperator({ progress: progress(['pick a name'], 400), lastUserMessageAt: 500, lastOperatorMessageAt: 300 }, [])).toBe(true)
+  })
+})
+
+// Guards: two decision cards open about 15 hours on a session whose Progress named no need, its row Idle, nothing on Home showing them.
+// Open is openDecisions' alone: asked, not closed (answered, withdrawn, expired, voided), not past expiresAt.
+describe('decisionsByThread: the decision cards waiting on the operator, by thread', () => {
+  const H = 3_600_000
+  const NOW = Date.parse('2026-12-15T12:00:00Z')
+  const iso = (ms: number) => new Date(ms).toISOString()
+  const ask = (id: string, thread: string, at: number, extra = {}): Entry =>
+    ({ event: 'asked', kind: 'ask', id, session: 'kid', thread, messageId: `m-${id}`, question: `Q ${id}?`, options: ['x', 'y'], pick: 'a', at: iso(at), ...extra }) as Entry
+  const close = (id: string, how: string): Entry => ({ event: 'closed', id, how, by: 'hydra', evidence: { text: how, at: iso(NOW - H) }, at: iso(NOW - H) }) as Entry
+  const ids = (cards: Asked[] | undefined) => cards?.map(a => a.id)
+
+  test('a thread with open cards: each of them, oldest first', () => {
+    expect(ids(decisionsByThread([ask('d1', 'T', NOW - 15 * H), ask('d2', 'T', NOW - 2 * H), ask('d3', 'U', NOW - H)], NOW).get('T'))).toEqual(['d1', 'd2'])
+  })
+
+  test('a closed, voided or expired card waits on no one', () => {
+    const log = [
+      ask('answered', 'T', NOW - 9 * H), close('answered', 'tap'),
+      ask('voided', 'T', NOW - 8 * H), close('voided', 'voided'),
+      ask('expired-written', 'T', NOW - 7 * H), close('expired-written', 'expired'),
+      ask('past-expiry', 'T', NOW - 6 * H, { expiresAt: iso(NOW - H) }),
+      ask('open', 'T', NOW - 3 * H),
+    ]
+    expect(ids(decisionsByThread(log, NOW).get('T'))).toEqual(['open'])
+    expect(decisionsByThread(log.slice(0, -1), NOW).size).toBe(0)
+  })
+
+  test('an act waits on no one', () => {
+    const act = { event: 'acted', id: 'a1', session: 'kid', thread: 'T', messageId: 'm-a1', did: 'did it', rule: 'r', at: iso(NOW - H) } as Entry
+    expect(decisionsByThread([act], NOW).size).toBe(0)
+  })
+
+  test('a session with an open card and no Progress need waits on the operator, whatever it was last told', () => {
+    const info = { lastOperatorMessageAt: NOW }
+    expect(needsOperator(info, [])).toBe(false)
+    expect(needsOperator(info, [ask('d1', 'T', NOW - 15 * H) as Asked])).toBe(true)
   })
 })
 
@@ -243,9 +283,9 @@ describe('standingProgress', () => {
 describe('a declared turn of "you" is a need', () => {
   const prog = (over: Record<string, unknown> = {}) => ({ inFlight: 'f', next: 'sign the form', needsYou: [], at: 100, holder: 'you', ...over }) as never
   test('it waits on the operator until they answer, and not when another holds the turn or needs_you already speaks', () => {
-    expect(needsOperator({ progress: prog(), lastOperatorMessageAt: 50 })).toBe(true)
-    expect(needsOperator({ progress: prog(), lastOperatorMessageAt: 100 })).toBe(false)
-    for (const over of [{ holder: 'me' }, { holder: { external: 'legal' } }, { holder: undefined }, { next: '' }]) expect(needsOperator({ progress: prog(over), lastOperatorMessageAt: 0 })).toBe(false)
-    expect(needsOperator({ progress: prog({ needsYou: ['pick one'] }), lastOperatorMessageAt: 50 })).toBe(true)
+    expect(needsOperator({ progress: prog(), lastOperatorMessageAt: 50 }, [])).toBe(true)
+    expect(needsOperator({ progress: prog(), lastOperatorMessageAt: 100 }, [])).toBe(false)
+    for (const over of [{ holder: 'me' }, { holder: { external: 'legal' } }, { holder: undefined }, { next: '' }]) expect(needsOperator({ progress: prog(over), lastOperatorMessageAt: 0 }, [])).toBe(false)
+    expect(needsOperator({ progress: prog({ needsYou: ['pick one'] }), lastOperatorMessageAt: 50 }, [])).toBe(true)
   })
 })
