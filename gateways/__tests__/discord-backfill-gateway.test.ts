@@ -143,7 +143,7 @@ describe('the outage report', () => {
     await h.ready()
     expect(h.outages).toHaveLength(1)
     expect(h.outages[0]![0]).toBeGreaterThanOrEqual(30 * 60_000)
-    expect(h.outages[0]![1]).toEqual({ replayed: BACKFILL_CAP, notRun: 0, overCap: 2, tooLong: false })
+    expect(h.outages[0]![1]).toEqual({ replayed: BACKFILL_CAP, notRun: 0, lost: 0, overCap: 2, tooLong: false })
   })
 
   test('a machine that slept hears of the drop on waking: the outage is measured from the last good moment, not from that event', async () => {
@@ -162,7 +162,7 @@ describe('the outage report', () => {
     await h.ready()
     await h.ready()
     expect(h.outages).toHaveLength(1)
-    expect(h.outages[0]![1]).toEqual({ replayed: BACKFILL_CAP, notRun: 0, overCap: 3, tooLong: false })
+    expect(h.outages[0]![1]).toEqual({ replayed: BACKFILL_CAP, notRun: 0, lost: 0, overCap: 3, tooLong: false })
   })
 
   test('a reconnect with no recorded disconnect is not an outage, but its messages are still replayed', async () => {
@@ -208,6 +208,17 @@ describe('a live message during the boot fill', () => {
     third.g.bootBackfill.release()
     await third.ready()
     expect(third.got).toEqual([])
+  })
+})
+
+describe('a replay that fails', () => {
+  test('is told after a short drop too, as lost', async () => {
+    const h = harness({ C1: [{ id: idAt(T0 + 99000, 1), channelId: 'C1' }] })
+    h.g.onMessage(async () => { throw new Error('handler down') })
+    await h.ready()
+    await h.ready()
+    expect(h.outages).toHaveLength(1)
+    expect(h.outages[0]![1]).toEqual({ replayed: 0, notRun: 0, lost: 1, overCap: 0, tooLong: false })
   })
 })
 
@@ -267,6 +278,6 @@ describe('a daemon restart', () => {
     after.g.bootBackfill.release()
     await after.ready()
     expect(after.got.map(m => [m.id, m.late])).toEqual([[missed, true]])
-    expect(await after.g.bootBackfill.done).toEqual({ replayed: 1, notRun: 0, overCap: 0, tooLong: false })
+    expect(await after.g.bootBackfill.done).toEqual({ replayed: 1, notRun: 0, lost: 0, overCap: 0, tooLong: false })
   })
 })

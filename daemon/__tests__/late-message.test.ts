@@ -63,34 +63,39 @@ describe('the recovery DM', () => {
   afterEach(() => dm.mockRestore())
 
   test('says how many were replayed and how many were not', () => {
-    sendRecoveryReport(30 * 60_000, { replayed: 5, notRun: 0, overCap: 3, tooLong: false })
+    sendRecoveryReport(30 * 60_000, { replayed: 5, notRun: 0, lost: 0, overCap: 3, tooLong: false })
     expect(sent[0]).toContain('5 messages replayed')
     expect(sent[0]).toContain('3 older not replayed: over the cap')
   })
 
   test('says nothing of messages when none were fetched, and a single one in the singular', () => {
-    sendRecoveryReport(30 * 60_000, { replayed: 0, notRun: 0, overCap: 0, tooLong: false })
-    sendRecoveryReport(30 * 60_000, { replayed: 1, notRun: 0, overCap: 0, tooLong: false })
+    sendRecoveryReport(30 * 60_000, { replayed: 0, notRun: 0, lost: 0, overCap: 0, tooLong: false })
+    sendRecoveryReport(30 * 60_000, { replayed: 1, notRun: 0, lost: 0, overCap: 0, tooLong: false })
     expect(sent[0]).not.toContain('replayed')
     expect(sent[1]).toContain('1 message replayed')
   })
 
   test('the late note alone says what was left, and nothing when nothing was fetched', () => {
-    sendLateNote({ replayed: 0, notRun: 0, overCap: 0, tooLong: false })
-    sendLateNote({ replayed: 2, notRun: 0, overCap: 4, tooLong: false })
+    sendLateNote({ replayed: 0, notRun: 0, lost: 0, overCap: 0, tooLong: false })
+    sendLateNote({ replayed: 2, notRun: 0, lost: 0, overCap: 4, tooLong: false })
     expect(sent).toHaveLength(1)
     expect(sent[0]).toContain('2 messages replayed')
     expect(sent[0]).toContain('4 older not replayed')
   })
 
   test('commands refused late are said, apart from what was replayed', () => {
-    sendLateNote({ replayed: 2, notRun: 3, overCap: 0, tooLong: false })
+    sendLateNote({ replayed: 2, notRun: 3, lost: 0, overCap: 0, tooLong: false })
     expect(sent[0]).toContain('2 messages replayed')
     expect(sent[0]).toContain('3 typed commands not run')
   })
 
+  test('a replay that failed is said apart from the replayed', () => {
+    sendLateNote({ replayed: 1, notRun: 0, lost: 2, overCap: 0, tooLong: false })
+    expect(sent[0]).toContain('2 messages may not have been delivered')
+  })
+
   test('a gap over 24 hours says nothing was replayed', () => {
-    sendLateNote({ replayed: 0, notRun: 0, overCap: 0, tooLong: true })
+    sendLateNote({ replayed: 0, notRun: 0, lost: 0, overCap: 0, tooLong: true })
     expect(sent[0]).toContain('over 24 hours')
   })
 

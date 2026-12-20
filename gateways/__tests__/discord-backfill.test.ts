@@ -204,6 +204,21 @@ describe('what a restart must not deliver again', () => {
   })
 })
 
+describe('a gap opening', () => {
+  test('is written at once: a heartbeat newer than the file, left by a drop, is not read after an exit as another build', () => {
+    const path = join(dir, 'seen.json'), beatPath = join(dir, 'daemon.alive')
+    const l = ledger(path)
+    l.claim('C1', idAt(T0 - 3600_000))
+    const lastGood = l.gapFrom()
+    utimesSync(path, (T0 - 600_000) / 1000, (T0 - 600_000) / 1000) // the drop's minutes pass with nothing written
+    l.open()
+    writeFileSync(beatPath, `${Date.now()}\n`) // the reconnect's heartbeat
+    const reborn = new SeenLedger(path, () => now, beatPath)
+    expect(reborn.gapFrom()).toBe(lastGood)
+    expect(reborn.after('C1', reborn.gapFrom())).toBe(idAt(T0 - 3600_000))
+  })
+})
+
 describe('backfillGap', () => {
   const run = (l: SeenLedger, found: Record<string, M[]>, over: { channels?: string[]; gapFrom?: number } = {}) => {
     const replayed: string[] = []
@@ -223,7 +238,7 @@ describe('backfillGap', () => {
     const l = ledger()
     const [a, b, c] = [person(T0 - 3000), person(T0 - 2000), person(T0 - 1000)]
     const r = run(l, { C1: [c, a, b] })
-    expect(await r.result).toEqual({ replayed: 3, notRun: 0, overCap: 0, failed: 0, tooLong: false })
+    expect(await r.result).toEqual({ replayed: 3, notRun: 0, lost: 0, overCap: 0, failed: 0, tooLong: false })
     expect(r.replayed).toEqual([a.id, b.id, c.id])
     expect(r.asked[0]![1]).toBe(snowflakeAt(T0 - 3600_000 - 60_000))
   })
@@ -248,7 +263,7 @@ describe('backfillGap', () => {
     const l = ledger()
     const mine = bot(T0 - 2000), human = person(T0 - 1000)
     const r = run(l, { C1: [mine, human] })
-    expect(await r.result).toEqual({ replayed: 1, notRun: 0, overCap: 0, failed: 0, tooLong: false })
+    expect(await r.result).toEqual({ replayed: 1, notRun: 0, lost: 0, overCap: 0, failed: 0, tooLong: false })
     expect(r.replayed).toEqual([human.id])
     expect(l.after('C1', 0)).toBe(human.id)
   })
@@ -257,7 +272,7 @@ describe('backfillGap', () => {
     const l = ledger()
     const all = Array.from({ length: BACKFILL_CAP + 7 }, (_, i) => person(T0 - 60_000 + i * 100))
     const r = run(l, { C1: all })
-    expect(await r.result).toEqual({ replayed: BACKFILL_CAP, notRun: 0, overCap: 7, failed: 0, tooLong: false })
+    expect(await r.result).toEqual({ replayed: BACKFILL_CAP, notRun: 0, lost: 0, overCap: 7, failed: 0, tooLong: false })
     expect(r.replayed).toEqual(all.slice(7).map(m => m.id))
     expect(l.after('C1', 0)).toBe(all.at(-1)!.id)
   })
@@ -267,14 +282,14 @@ describe('backfillGap', () => {
     // Ids are unique across conversations, as Discord's are.
     const many = (n: number, salt: number) => Array.from({ length: BACKFILL_CAP + n }, (_, i) => person(T0 - 60_000 + i * 100, salt))
     const r = run(l, { C1: many(1, 1), C2: many(2, 2) })
-    expect(await r.result).toEqual({ replayed: 2 * BACKFILL_CAP, notRun: 0, overCap: 3, failed: 0, tooLong: false })
+    expect(await r.result).toEqual({ replayed: 2 * BACKFILL_CAP, notRun: 0, lost: 0, overCap: 3, failed: 0, tooLong: false })
   })
 
   test('a conversation Discord will not give is counted, and the others still run', async () => {
     const l = ledger()
     const a = person(T0 - 1000)
     const r = run(l, { C2: [a] }, { channels: ['C1', 'C2'] })
-    expect(await r.result).toEqual({ replayed: 1, notRun: 0, overCap: 0, failed: 1, tooLong: false })
+    expect(await r.result).toEqual({ replayed: 1, notRun: 0, lost: 0, overCap: 0, failed: 1, tooLong: false })
   })
 
   test('a message the live stream claims while an earlier conversation is fetched does not move where this one is fetched from', async () => {
@@ -301,7 +316,7 @@ describe('backfillGap', () => {
       fetchAfter: async (_c, after) => { pages.push(after); return pages.length === 1 ? bots : [human] },
       replay: async () => {},
     })
-    expect(out).toEqual({ replayed: 1, notRun: 0, overCap: 0, failed: 0, tooLong: false })
+    expect(out).toEqual({ replayed: 1, notRun: 0, lost: 0, overCap: 0, failed: 0, tooLong: false })
     expect(pages[1]).toBe(bots.at(-1)!.id)
   })
 
@@ -314,7 +329,7 @@ describe('backfillGap', () => {
   test('a gap longer than the age bound replays nothing, fetches nothing, and is not filled by the next gap', async () => {
     const l = ledger()
     const r = run(l, { C1: [person(T0 - 2 * BACKFILL_MAX_AGE_MS)] }, { gapFrom: T0 - 3 * BACKFILL_MAX_AGE_MS })
-    expect(await r.result).toEqual({ replayed: 0, notRun: 0, overCap: 0, failed: 0, tooLong: true })
+    expect(await r.result).toEqual({ replayed: 0, notRun: 0, lost: 0, overCap: 0, failed: 0, tooLong: true })
     expect(r.asked).toEqual([])
     expect(l.after('C1', T0 - 3600_000)).toBe(snowflakeAt(T0))
   })
@@ -348,7 +363,17 @@ describe('backfillGap', () => {
       fetchAfter: async () => [a, b],
       replay: async m => (m.id === a.id ? 'not-run' : undefined),
     })
-    expect(out).toEqual({ replayed: 1, notRun: 1, overCap: 0, failed: 0, tooLong: false })
+    expect(out).toEqual({ replayed: 1, notRun: 1, lost: 0, overCap: 0, failed: 0, tooLong: false })
+  })
+
+  test('a replay that throws or times out is counted as lost, apart from replayed', async () => {
+    const [a, b, c] = [person(T0 - 3000), person(T0 - 2000), person(T0 - 1000)]
+    const out = await backfillGap<M>({
+      ledger: ledger(), gapFrom: T0 - 3600_000, channels: ['C1'], replayTimeoutMs: 20, now: () => now,
+      fetchAfter: async () => [a, b, c],
+      replay: m => (m.id === a.id ? Promise.reject(new Error('boom')) : m.id === b.id ? new Promise<void>(() => {}) : Promise.resolve()),
+    })
+    expect(out).toEqual({ replayed: 1, notRun: 0, lost: 2, overCap: 0, failed: 0, tooLong: false })
   })
 
   test('a replay that never answers is given up on, and the next message is still delivered', async () => {
@@ -359,7 +384,8 @@ describe('backfillGap', () => {
       fetchAfter: async () => [a, b],
       replay: m => (m.id === a.id ? new Promise<void>(() => {}) : (got.push(m.id), Promise.resolve())),
     })
-    expect(out.replayed).toBe(2)
+    expect(out.replayed).toBe(1)
+    expect(out.lost).toBe(1)
     expect(got).toEqual([b.id])
   })
 
@@ -372,7 +398,8 @@ describe('backfillGap', () => {
       fetchAfter: async () => [a, b],
       replay: async m => { got.push(m.id); if (m.id === a.id) throw new Error('boom') },
     })
-    expect(out.replayed).toBe(2)
+    expect(out.replayed).toBe(1)
+    expect(out.lost).toBe(1)
     expect(got).toEqual([a.id, b.id])
   })
 })

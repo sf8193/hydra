@@ -8,11 +8,15 @@ import { PERMISSION_REPLY_RE } from '../infra/config.js'
 import { LOGIN_WORD } from './login-outage.js'
 import { RESPAWN_RE } from '../infra/recovery-selection.js'
 import { modifiersLast } from '../protocols/modifiers.js'
+import { decisionsEnabled } from '../infra/hydra-config.js'
 import { parseTemplateCommand } from './templates.js'
 import { decisionsAsked } from './commands/decisions.js'
 import { parseWatchCommand } from './commands/watch.js'
 import { safeSend } from '../infra/util.js'
 import type { InboundMessage } from '../gateways/gateway.js'
+
+/** The words that answer a review run's prelude: it reads them with the tag stripped and `.`/`!` trimmed. */
+const PRELUDE_WORD_RE = /^(?:approve|reject|cancel)[.!]*\s*$/i
 
 /**
  * What a typed command in plain chat is as the router reads it: the one place that says "this text is a command, not a message for a session".
@@ -23,15 +27,18 @@ const PATTERNS: readonly RegExp[] = [
   KILL_RE, LIST_RE, TEMPLATES_RE, RESTART_RE, HEALTH_RE, PROTOCOLS_RE, HISTORY_RE, RECONNECT_RE, RECOVER_RE, COMMANDS_RE, THREAD_KILL_RE, DESTROY_RE,
   KILL_REVIEW_RE, USAGE_RE, FORK_RE, FORKS_RE, FORK_MODEL_RE, FORK_EPH_RE, REVIEW_RE, BUILD_RE, DELEGATE_QUICK_RE, DELEGATE_RE, KILL_DELEGATE_RE,
   KILL_BUILD_RE, SPIKE_RE, KILL_SPIKE_RE, UNWATCH_RE, WATCHES_RE, RESUME_RE, PEEK_RE, RESPAWN_RE, LISTEN_RE, PAUSE_RE, KEYS_RE, PERM_REPLY_RE,
-  /^(?:approve|reject)\s*$/i, PERMISSION_REPLY_RE,
+  PRELUDE_WORD_RE, PERMISSION_REPLY_RE,
 ]
 
+/** Whether a thread's text, tag stripped, would answer a review run's prelude if typed now. */
+export const isPreludeWord = (bare: string): boolean => PRELUDE_WORD_RE.test(bare)
+
 /** Whether the operator's text would be run as a command if typed now. `bare`: the text without the bot's leading tag. */
-export function isTypedCommand(bare: string): boolean {
+export function isTypedCommand(bare: string, where: { liveThread: boolean }): boolean {
   const text = bare.trim()
   return PATTERNS.some(p => p.test(text)) || REVIEW_RE.test(modifiersLast(text)) || parseHandoffCommand(text) !== null || parseWatchCommand(text) !== null
     || (text.startsWith('!') && text.length > 1) || text.toLowerCase() === LOGIN_WORD
-    || parseTemplateCommand(text) !== null || decisionsAsked(text)
+    || (!where.liveThread && parseTemplateCommand(text) !== null) || (decisionsEnabled() && decisionsAsked(text))
 }
 
 /**

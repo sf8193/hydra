@@ -40,6 +40,7 @@ function lateLines(late: LateReport): string[] {
   return [
     ...(late.replayed > 0 ? [`• ${late.replayed} message${late.replayed === 1 ? '' : 's'} replayed (sent while offline, marked late)`] : []),
     ...(late.notRun > 0 ? [`• ${late.notRun} typed command${late.notRun === 1 ? '' : 's'} not run (typed during the outage): send again to run`] : []),
+    ...(late.lost > 0 ? [`• ${late.lost} message${late.lost === 1 ? '' : 's'} may not have been delivered: read them in the chat`] : []),
     ...(late.overCap > 0 ? [`• ${late.overCap} older not replayed: over the cap, read them in the chat`] : []),
     ...(late.tooLong ? ['• The gap was over 24 hours: nothing was replayed, read the chat'] : []),
   ]
