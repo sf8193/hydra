@@ -38,6 +38,7 @@ import { deliverUserMessage } from './typed-delivery.js'
 import { replyContextMeta, resolveReplyContext } from '../shared/reply-context.js'
 import { getThreadIntercept } from './pane-probe.js'
 import { takeLoginWord } from './login-outage.js'
+import { isRelayed, takeNeedReply } from './need-handles.js'
 import { reportError, safeSend } from '../infra/util.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
@@ -155,8 +156,8 @@ function heardWithoutAsking(info: SessionInfo, msg: InboundMessage): boolean {
 
 async function deliverToSession(msg: InboundMessage, targetSessionId: string, before?: Promise<unknown>): Promise<void> {
   // Nothing here may yield before enqueueUserMessage: its ingress slot is reserved synchronously.
-  void gateway.typing(msg.channelId).catch(() => {})
-  const ack = ackReactionOf()
+  if (!isRelayed(msg)) void gateway.typing(msg.channelId).catch(() => {})
+  const ack = isRelayed(msg) ? undefined : ackReactionOf()
   if (ack) {
     void gateway.react(msg.channelId, msg.id, ack).catch(() => {})
   }
@@ -272,7 +273,7 @@ export function bindRouter(): void {
     }
 
     if (isAllowed) {
-      if (msg.isThread) threadRegistry.markEndSeen(registry.resolveThreadId(msg))   // the operator wrote here: a crash that ended the thread's last session is seen, no longer trouble (endIsTrouble)
+      if (msg.isThread && !isRelayed(msg)) threadRegistry.markEndSeen(registry.resolveThreadId(msg))   // the operator wrote here: a crash that ended the thread's last session is seen, no longer trouble (endIsTrouble)
       // A run in its prelude (`review +owner-prompted`) takes the operator's prose; every command still goes to its handler.
       const takenByRun = async () => !!(await takeOperatorAnswer(registry.resolveThreadId(msg), bare, emoji => { void gateway.react(msg.channelId, msg.id, emoji).catch(() => {}) }))
       // Pane-probe intercept for non-thread messages (byte plan-mode posts to root channel)
@@ -923,6 +924,12 @@ export function bindRouter(): void {
 
     let chat_id = registry.resolveThreadId(msg)
 
+    // `Y3 <words>` where no session owns the conversation: the operator answers the need Y3 stands for (app/need-handles.ts). A session's own thread (live or dead), a
+    // specialist's, and a chat a session hears are theirs and are never taken from them; a top-level message or a DM is main's, taken before it opens a thread.
+    const owned = msg.isThread && (registry.getByThread(registry.resolveThreadId(msg)) || threadRegistry.get(registry.resolveThreadId(msg)) || specialistForThread(registry.resolveThreadId(msg)))
+    const needReply = isAllowed && !owned && !hearerOf(msg) ? await takeNeedReply(msg, onInbound) : {}
+    if (needReply.taken) return
+
     if (!msg.isDM && !msg.isThread) {
       const policy = channelPolicy(msg)
       if (policy?.threadReply) {
@@ -942,6 +949,7 @@ export function bindRouter(): void {
       }
     }
 
+    if (needReply.note) void safeSend(chat_id, needReply.note, chat_id === msg.channelId ? { replyTo: msg.id } : undefined)   // where the message itself lands
     const permMatch = PERMISSION_REPLY_RE.exec(msg.content)
     if (permMatch && isAllowed) {
       const requestId = permMatch[2]!.toLowerCase()
@@ -961,9 +969,9 @@ export function bindRouter(): void {
       return
     }
 
-    void gateway.typing(msg.channelId).catch(() => {})
+    if (!isRelayed(msg)) void gateway.typing(msg.channelId).catch(() => {})
 
-    const ack = ackReactionOf()
+    const ack = isRelayed(msg) ? undefined : ackReactionOf()
     if (ack) {
       void gateway.react(msg.channelId, msg.id, ack).catch(() => {})
     }
