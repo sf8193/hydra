@@ -176,14 +176,16 @@ export const RULES: Rule[] = [
     pattern: /\bgateway(?:\s*[!?]?\s*\.send|\s+as\s+\w+\s*\.send)\b/g,
     // infra/util.ts owns safeSend. Every other file below is pinned to its exact sanctioned count so no new raw send can enter
     // and removals tighten the cap. Lexical (aliases like `const { send } = gateway` aren't tracked); `gateway.sendDM` is out of scope (user IDs, not threads):
-    // - app/bridge-dispatch.ts (3): MCP reply, loud send_to_thread, and quiet-send subtext helper (all wrap raw gateway.send in retrySend and propagate errors/IDs)
+    // - app/bridge-dispatch.ts (2): MCP reply and loud send_to_thread (both wrap raw gateway.send in retrySend and propagate errors/IDs)
+    // - app/rolling-notes.ts (1): the notes' one-message post, in retrySend, whose message id the rolling edit needs (safeSend chunks and swallows errors)
     // - app/lifecycle/spawn-stages.ts (1): thread anchor creation must throw on failure and return anchor.id
     // - connectors/slack/runtime.ts (1): bindNotice catches failure to fall back to toOperatorDm
     // - app/reply-guard.ts (1): defaultDeps.gatewaySend seam for screenshot fallback on throw
     // - app/home-actions.ts (2): Slack Home spawn errors sent to Slack userId (U..., not a thread ID)
     allowed: ['infra/util.ts'],
     max: {
-      'app/bridge-dispatch.ts': 3,
+      'app/bridge-dispatch.ts': 2,
+      'app/rolling-notes.ts': 1,
       'app/lifecycle/spawn-stages.ts': 1,
       'connectors/slack/runtime.ts': 1,
       'app/reply-guard.ts': 1,

@@ -175,11 +175,11 @@ describe('check-owners: raw gateway.send() outside safeSend', () => {
   })
 
   test('capped files pass at their exact cap, fail above (with line numbers), and fail below (self-tightening)', () => {
-    expect(raw('app/bridge-dispatch.ts', 'gateway.send(a, b)', 'gateway.send(a, b)', 'gateway.send(a, b)')).toEqual([])
-    const over = raw('app/bridge-dispatch.ts', 'gateway.send(a, b)', 'gateway.send(a, b)', 'gateway.send(a, b)', 'gateway.send(a, b)')
+    expect(raw('app/bridge-dispatch.ts', 'gateway.send(a, b)', 'gateway.send(a, b)')).toEqual([])
+    const over = raw('app/bridge-dispatch.ts', 'gateway.send(a, b)', 'gateway.send(a, b)', 'gateway.send(a, b)')
     expect(over).toHaveLength(1)
-    expect(over[0]).toContain('lines 1, 2, 3, 4')
-    const under = raw('app/bridge-dispatch.ts', 'gateway.send(a, b)', 'gateway.send(a, b)')
+    expect(over[0]).toContain('lines 1, 2, 3')
+    const under = raw('app/bridge-dispatch.ts', 'gateway.send(a, b)')
     expect(under).toHaveLength(1)
     expect(under[0]).toContain('lower the cap')
   })

@@ -16,7 +16,7 @@ describe('the table', () => {
     ['discord', { label: 'Discord', channelNames: false, perAppDms: false, previewsWrappedLinks: false, postsReactions: true, accessSkill: '/hydra:access', maxButtonLabel: 80 }],
     ['slack', { label: 'Slack', channelNames: true, perAppDms: true, previewsWrappedLinks: true, postsReactions: false, maxButtonLabel: 75 }],
   ] as const)('%s flags', (platform, flags) => {
-    const { isDmId: _i, clockTime: _c, ...rest } = GATEWAY_PROFILES[platform]
+    const { isDmId: _i, clockTime: _c, relativeTime: _r, ...rest } = GATEWAY_PROFILES[platform]
     expect(rest).toEqual(flags)
   })
   test.each([
@@ -27,6 +27,9 @@ describe('the table', () => {
   test.each([
     ['discord', `<t:${unix}:t>`], ['slack', `<!date^${unix}^{time}|14:05 UTC>`],
   ] as const)('%s draws a clock time as %s, in the reader\'s timezone', (platform, drawn) => expect(gatewayProfile(platform).clockTime!(at)).toBe(drawn))
+  test.each([
+    ['discord', `<t:${unix}:R>`], ['slack', `<!date^${unix}^{ago}|14:05 UTC>`],
+  ] as const)('%s draws a time kept current as %s', (platform, drawn) => expect(gatewayProfile(platform).relativeTime!(at)).toBe(drawn))
   test('written out, a clock time is UTC', () => expect(utcClock(at)).toBe('14:05 UTC'))
 })
 

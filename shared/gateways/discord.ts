@@ -9,4 +9,6 @@ export const discord: GatewayProfile = {
   isDmId: id => id === DISCORD_DM_ID,
   // The client draws `<t:…:t>` as a short clock time.
   clockTime: at => `<t:${Math.floor(at.getTime() / 1000)}:t>`,
+  // `<t:…:R>`: the client keeps it current.
+  relativeTime: at => `<t:${Math.floor(at.getTime() / 1000)}:R>`,
 }

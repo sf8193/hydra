@@ -457,6 +457,10 @@ export class SlackGateway implements ChatGateway {
     return { id: sentId, channelId }
   }
 
+  messageLost(err: unknown): boolean {
+    return slackErrorCode(err) === 'message_not_found'
+  }
+
   async edit(channelId: string, messageId: string, text: string, opts?: EditOptions): Promise<string> {
     if (!this.app) throw new Error('not connected')
     const { channel } = this.parseChannelId(channelId)
@@ -464,6 +468,7 @@ export class SlackGateway implements ChatGateway {
     // A button message's buttons are an `actions` block, and an update replaces the blocks: blocks without one take the buttons off
     // (`clearButtons`), and a text edit that is to keep them gives them again (`buttons`).
     if (opts?.clearButtons || opts?.buttons?.length) Object.assign(payload, slackButtonMessage(text, opts.clearButtons ? undefined : opts.buttons, opts.card))
+    else if (opts?.subtext) { payload.text = text; payload.blocks = slackSubtextBlocks(text) }
     else applyMessageBody(payload, text, false)
     if (opts?.byline) addSlackByline(payload, opts.byline, text)
     const result = await this.throttledSend(() => this.app!.client.chat.update(payload as unknown as webApi.ChatUpdateArguments))

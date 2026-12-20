@@ -3,10 +3,13 @@ import { randomBytes } from 'crypto'
 import { join } from 'path'
 import { clean } from '../shared/untrusted-text.js'
 import type { SendType } from '../shared/tool-definitions.js'
+import { noteWhere, shownPeers, TYPE_MARK, type NoteEntry, type Peer, type SessionNotes } from '../shared/rolling-notes.js'
 import type { PutAnswer } from '../shared/host-protocol.js'
 
-// Session-to-session sends reach the recipient's session in full. A question or a result shows one
-// subtext line in each thread instead of the whole text: 📨 in the recipient's, 📤 in the sender's.
+// Session-to-session sends reach the recipient's session in full. What each thread shows instead is `[threads] session_notes`
+// (shared/rolling-notes.ts): by default one message per thread, rewritten in place, a line per session it talks with (a question is
+// its peer's line until it is answered); under "lines", a subtext line for every question or result (📨 in the recipient's thread,
+// 📤 in the sender's); under "off", none.
 // A progress send shows none: it is the sessions' own traffic, and its lines buried the threads.
 
 /** Past this many characters the recipient gets a file path and the opening lines, not the whole text. */
@@ -15,8 +18,6 @@ const HEAD_LINES = 6
 const HEAD_MAX_CHARS = 600
 const NOTE_SUMMARY_MAX = 140
 const SPILL_TTL_MS = 7 * 24 * 60 * 60 * 1000
-
-const TYPE_MARK: Record<SendType, string> = { progress: '', question: '❓ ', result: '✅ ' }
 
 /** A session as the line names it. Its URL links its own thread. */
 export type Party = { name: string; emoji: string; url?: string }
@@ -53,6 +54,17 @@ export function noteLine(dir: 'from' | 'to', party: Party, type: SendType, text:
   return path ? `${line} · \`${path}\`` : line
 }
 
+/**
+ * A thread's rolling message: one line per session it talks with, the name linking that session's thread (where the sends are in full).
+ * `time` words a moment (the gateway's own clock text); a gateway with none leaves the time out.
+ */
+export function rollingText(peers: readonly Peer[], time: (at: number) => string | undefined): string {
+  return shownPeers(peers).map(p => {
+    const when = time(p.at)
+    return `🔁 ${p.emoji} ${partyName(p)} · ${p.count} ${p.count === 1 ? 'msg' : 'msgs'}${when ? ` · ${when}` : ''} ${TYPE_MARK[p.type]}${p.headline}`
+  }).join('\n')
+}
+
 /** A party's name, linked to its thread when it has a link. */
 function partyName(party: Party): string {
   return party.url ? `[${party.name}](<${party.url}>)` : party.name
@@ -87,26 +99,24 @@ export function spillIfLong(text: string, dir: string, from: string, to: string,
   return { text: `${head}\n[full text: ${path}]`, path }
 }
 
-/** Whether a send of this type shows a line in the threads: a question or a result does; progress is between the sessions. */
-export function showsLine(type: SendType): boolean {
-  return type !== 'progress'
-}
-
 /** Whether a send is shown as a one-line note. A protocol child's result must be posted in full to count, so it stays loud. */
 export function shouldQuiet(o: { protocolParticipant: boolean; hasFiles: boolean }): boolean {
   return !o.protocolParticipant && !o.hasFiles
 }
 
+/** What a send adds to a thread: where it shows (`noteWhere`), the line of its own, and its share of the rolling message. */
+export type Note = { where: 'line' | 'fold'; line: string; entry: NoteEntry }
+
 export type QuietIO = {
   /** Saves a long text for the recipient (`put` `text_file` on its host) and says what it is shown; a refusal is `{ ok: false }`, and the full text is delivered. */
   spill: (text: string, from: string, to: string) => Promise<PutAnswer['text_file']>
-  postLine: (line: string) => Promise<unknown>
+  postLine: (note: Note) => Promise<unknown>
   /** Posts to the sender's own thread; absent when there is none to post to. */
-  postEcho?: (line: string) => Promise<unknown>
+  postEcho?: (note: Note) => Promise<unknown>
   log: (msg: string) => void
 }
 
-/** The lines a send posted: absent when its type shows none (`showsLine`). */
+/** The notes a send posted or, under "rolling", queued: absent when the setting or its type shows none (`noteWhere`). */
 export type Lines = { posted: boolean; echoed: boolean; headline: string }
 
 /** What the recipient's thread holds of a quiet send, for a refusal's wording: its line, or nothing for a type that shows none. */
@@ -115,8 +125,10 @@ export function threadHolds(lines?: Lines): 'note' | 'nothing' {
 }
 
 /** What the sender's tool result says the threads show of a quiet send. */
-export function linesNote(lines?: Lines): string {
-  if (!lines) return '; a progress send posts no line in either thread'
+export function linesNote(lines?: Lines, notes: SessionNotes = 'lines'): string {
+  if (!lines) return notes === 'off' ? '; session notes are off: no line in either thread' : '; a progress send posts no line in either thread'
+  // A rolling note is queued behind the platform, never awaited: the line below is all that is known of it.
+  if (notes === 'rolling') return `; note queued in their thread${lines.echoed ? ' and yours' : ''}`
   return `${lines.posted ? '' : ' (note failed, logged)'}; one-line note in their thread${lines.echoed ? ' and yours' : ''}`
 }
 
@@ -127,7 +139,7 @@ export function linesNote(lines?: Lines): string {
  * speaking to the human: only a session's own reply does that.
  */
 export async function quietSend(
-  o: { from: Party; to: Party; type: SendType; text: string; summary?: string },
+  o: { from: Party; to: Party; type: SendType; text: string; summary?: string; notes: SessionNotes },
   io: QuietIO,
 ): Promise<{ delivered: string; lines?: Lines }> {
   let delivered = o.text
@@ -137,7 +149,8 @@ export async function quietSend(
     delivered = spilled.text
     path = spilled.path
   } else io.log(`quiet-send: spill failed, delivering full text: ${spilled.reason}`)
-  if (!showsLine(o.type)) return { delivered }
+  const where = noteWhere(o.notes, o.type)
+  if (where === 'none') return { delivered }
   const post = async (what: string, send: () => Promise<unknown>) => {
     try {
       await send()
@@ -148,11 +161,17 @@ export async function quietSend(
     }
   }
   const echo = io.postEcho
+  const headline = oneLine(o.text, o.summary, o.from.name)
+  const noteFor = (dir: 'from' | 'to', peer: Party, spill?: string): Note => ({
+    where,
+    line: noteLine(dir, peer, o.type, o.text, o.summary, spill, o.from.name),
+    entry: { peer: { key: peer.name, name: peer.name, emoji: peer.emoji, ...(peer.url && { url: peer.url }) }, type: o.type, headline, at: Date.now() },
+  })
   const [posted, echoed] = await Promise.all([
-    post('note', () => io.postLine(noteLine('from', o.from, o.type, o.text, o.summary, path, o.from.name))),
-    echo ? post('echo', () => echo(noteLine('to', o.to, o.type, o.text, o.summary, undefined, o.from.name))) : false,
+    post('note', () => io.postLine(noteFor('from', o.from, path))),
+    echo ? post('echo', () => echo(noteFor('to', o.to))) : false,
   ])
-  return { delivered, lines: { posted, echoed, headline: oneLine(o.text, o.summary, o.from.name) } }
+  return { delivered, lines: { posted, echoed, headline } }
 }
 
 /**

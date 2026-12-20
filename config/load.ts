@@ -3,6 +3,7 @@
 // Strict: an unknown key, a malformed address or place, or a reference to nothing is an error, and any error rejects the whole file.
 
 import { isAbsolute, resolve } from 'path'
+import { DEFAULT_SESSION_NOTES, SESSION_NOTES } from '../shared/rolling-notes.js'
 import { engineOfModel, modelRefusal } from '../shared/constants.js'
 import { ALLOW_UNPROVEN_MACOS, unquotablePath } from './server-sandbox.js'
 import { RESTRICTION_KEYS, readSpecialists } from './load-specialists.js'
@@ -45,7 +46,7 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
     return { ok: false, errors: [{ path: '', message: `not valid TOML: ${(e as Error).message}` }], warnings }
   }
   const r = makeReaders(env, errors, warnings)
-  const { error, unknownKeys, table, str, bool, strList, expand } = r
+  const { error, unknownKeys, table, str, bool, strList, expand, oneOf } = r
 
   unknownKeys(doc, TOP_KEYS, '')
 
@@ -81,8 +82,10 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
 
   // [threads]: `allow_destroy` lets `hydra kill <name or thread id> --destroy` and main's `kill_session` delete a thread whose session record is gone (a killed session, or none ever).
   const threadsTable = table(doc.threads, 'threads') ?? {}
-  unknownKeys(threadsTable, ['allow_destroy'], 'threads')
+  unknownKeys(threadsTable, ['allow_destroy', 'session_notes'], 'threads')
   const allowThreadDestroy = bool(threadsTable, 'allow_destroy', 'threads') ?? false
+  // `session_notes`: what a thread shows of the sends between sessions (shared/rolling-notes.ts). Absent: "rolling".
+  const sessionNotes = oneOf(threadsTable, 'session_notes', 'threads', SESSION_NOTES)
   // [decisions]: `enabled` turns on the decision cards (docs/decisions.md). Absent or false: nothing of them is offered, drawn, swept or written.
   const decisionsTable = table(doc.decisions, 'decisions') ?? {}
   unknownKeys(decisionsTable, ['enabled'], 'decisions')
@@ -135,5 +138,5 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
   wholeFileChecks({ operator, people, specialists, slackApps, mcpServers, rules, schedules, places, connectors, gateways }, r, env)
 
   if (errors.length) return { ok: false, errors, warnings }
-  return { ok: true, config: { ...(operator && { operator }), ...(main && { main }), connectors, gateways, ...(Object.keys(gateSettings).length && { gateSettings }), ...(Object.keys(channels).length && { channels }), slackApps, ...(slackLineEmoji && { slackLineEmoji }), people, specialists, places, schedules, rules, ...(Object.keys(mcpServers).length && { mcpServers }), ...(offLimits.length && { offLimits }), ...(operatorRules.length && { operatorRules }), ...(Object.keys(operatorRuleCeilings).length && { operatorRuleCeilings }), ...(allowUnprovenMacos && { allowUnprovenMacos }), ...(Object.keys(home).length && { home }), ...(Object.keys(hosts).length && { hosts }), ...(allowThreadDestroy && { allowThreadDestroy }), ...(decisionsOn && { decisions: { enabled: true } }), ...(agyLinkClaude && { agyLinkClaude }), ...(guard && { guard }), ...(vitals && { vitals }), ...(events && { events }) }, warnings }
+  return { ok: true, config: { ...(operator && { operator }), ...(main && { main }), connectors, gateways, ...(Object.keys(gateSettings).length && { gateSettings }), ...(Object.keys(channels).length && { channels }), slackApps, ...(slackLineEmoji && { slackLineEmoji }), people, specialists, places, schedules, rules, ...(Object.keys(mcpServers).length && { mcpServers }), ...(offLimits.length && { offLimits }), ...(operatorRules.length && { operatorRules }), ...(Object.keys(operatorRuleCeilings).length && { operatorRuleCeilings }), ...(allowUnprovenMacos && { allowUnprovenMacos }), ...(Object.keys(home).length && { home }), ...(Object.keys(hosts).length && { hosts }), ...(allowThreadDestroy && { allowThreadDestroy }), ...(sessionNotes && sessionNotes !== DEFAULT_SESSION_NOTES && { sessionNotes }), ...(decisionsOn && { decisions: { enabled: true } }), ...(agyLinkClaude && { agyLinkClaude }), ...(guard && { guard }), ...(vitals && { vitals }), ...(events && { events }) }, warnings }
 }
