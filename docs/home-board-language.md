@@ -13,6 +13,7 @@ flowchart LR
   S["a session's reply<br/>progress"] --> A{{"itemsOf(session)"}}
   A -- "stated: overview.items" --> I["items"]
   A -- "not stated:<br/>needs_you, in_flight, next" --> I
+  C["its thread's open<br/>decision cards"] --> A
   I --> O["overview<br/>lead · headline · groups"]
   O --> B["board model<br/>one session, one tree, or all"]
   B --> D["Discord renderer<br/>embeds"]
@@ -125,6 +126,7 @@ A session with no overview is read through the same language. `itemsOf(session)`
 |---|---|---|
 | `needs_you` line | an item held by `"you"`: `key` is the session's name plus the line (so two needs of one session are two items, each with its own age), `move` the line, `since` when hydra first saw the line | Only a line the operator has not answered counts (`openLines`), and only one sent after the overview, if any (`linesAreNeeds`). Drawn without its key: the session's name is already on the row or the run. |
 | `in_flight`, `next` | the session's own item held by `"me"`: `key` the session's name, `move` is `in_flight`, then `next: …` when set | At most one, drawn on its own line under the row's header: not in a group and not counted. An item keyed with the session's own name draws without the key; the header already says it. |
+| a decision card waiting on the operator in its thread | an item held by `"you"`: `move` the card's question, `since` when it was asked, `decision` its id | Whatever the session's progress says, and with no progress at all: only an answer, a void or the card's expiry closes it. Named by its id, so a card and a line with the same words are two needs. |
 | an `overview` | its items, as stated | The session's own item is added only when the overview has no item keyed as the session. |
 
 One rule fixes the counts: **the headline is drawn only for an overview the session stated.** A plain worker's derived items are what its row already says (its status, its own line); counting them again would put "1 on you" on a row marked Needs you.

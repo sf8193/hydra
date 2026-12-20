@@ -140,7 +140,7 @@ test('an override starts its notice before it edits the card, as a tap does', as
   const order: string[] = []
   const spy = spyOn(targets, 'toThread').mockImplementation(async () => { order.push('told'); return { ok: true } as any })
   const click = { userId: '100', customId: `decision:${act.id}:override`, messageContent: card, edited: async () => false,
-    respond: async () => {}, clearButtons: async () => { order.push('card edited') } } as unknown as ButtonClick
+    respond: async () => { order.push('card edited') }, clearButtons: async () => { order.push('card edited') } } as unknown as ButtonClick
   await decisionClick(click, dir, NOW)
   spy.mockRestore()
   expect(order).toEqual(['told', 'card edited'])
@@ -169,7 +169,7 @@ test('an act is posted with one Override button, is not open, counts as held; an
   const told: string[] = [], seen: string[] = [], cardOpts: unknown[] = []
   const spy = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => { told.push(text); return { ok: true } as any })
   const click = { userId: '100', customId: `decision:${act.id}:override`, messageContent: card, edited: async () => false,
-    respond: async (t: string) => { seen.push(t) }, clearButtons: async (t: string, o?: unknown) => { seen.push(t); cardOpts.push(o) } } as unknown as ButtonClick
+    respond: async (t: string, buttons?: unknown, o?: unknown) => { seen.push(t); if (buttons) cardOpts.push(o) }, clearButtons: async (t: string, o?: unknown) => { seen.push(t); cardOpts.push(o) } } as unknown as ButtonClick
   await decisionClick(click, dir, NOW)
   await decisionClick(click, dir, NOW)
   spy.mockRestore()

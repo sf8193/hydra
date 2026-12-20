@@ -2,6 +2,8 @@ import type { LiveState } from '../engines/engine-adapter.js'
 import type { BlockingKind, BlockingState } from '../engines/engine-adapter.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
 import { holderNeed, linesAreNeeds, youKeys, type HomeStatus, type OverviewHolder, type ProgressOverview, type TurnFact } from '../shared/home-board.js'
+import { openDecisions, type Asked, type Entry } from './decision-log.js'
+import type { SessionInfo } from '../sessions/registry.js'
 
 export type HomeStatusInputs = {
   connected: boolean
@@ -161,11 +163,32 @@ export const openNeed = (info: WaitFields): boolean =>
   youKeys(info.progress?.overview).length > 0 || (!!info.progress && linesAreNeeds(info.progress) && openLines(info)) || !!holderNeed(standingProgress(info))
 
 /**
- * Something waits on the operator: a need the session named (openNeed), or hydra's own call for their attention that neither the
- * operator has answered (a session that recovers and replies clears it: markReplied).
+ * Each thread's decision cards waiting on the operator, oldest first, by thread id. Open is openDecisions' alone; the board reads the
+ * decision log once and looks every row up here.
  */
-export function needsOperator(info: WaitFields): boolean {
-  return openNeed(info) || (info.attentionAt ?? 0) > answeredAt(info)
+export type CardsByThread = Map<string, Asked[]>
+export const decisionsByThread = (log: Entry[], now: number): CardsByThread => cardsByThread(openDecisions(log, now))
+/** The open decisions grouped by their thread, in the order given. */
+export function cardsByThread(open: readonly Asked[]): CardsByThread {
+  const byThread: CardsByThread = new Map()
+  for (const a of open) byThread.set(a.thread, [...byThread.get(a.thread) ?? [], a])
+  return byThread
+}
+
+/** The cards a session's row shows. A thread's own session shows its thread's; a guest in that thread carries the host's thread id, so it
+ *  shows only the cards it asked itself (by name, as the card records its asker), never the host's. */
+export const cardsOf = (cards: CardsByThread, s: Pick<SessionInfo, 'threadId' | 'sessionType' | 'tmuxName'>): readonly Asked[] => {
+  const inThread = cards.get(s.threadId) ?? []
+  return s.sessionType === 'thread_guest' ? inThread.filter(a => a.session === s.tmuxName) : inThread
+}
+
+/**
+ * Something waits on the operator: a need the session named (openNeed), hydra's own call for their attention that neither the
+ * operator has answered (a session that recovers and replies clears it: markReplied), or a decision card in its thread (`decisions`,
+ * from decisionsByThread), which only an answer, a void or its expiry closes, not a message.
+ */
+export function needsOperator(info: WaitFields, decisions: readonly Asked[]): boolean {
+  return decisions.length > 0 || openNeed(info) || (info.attentionAt ?? 0) > answeredAt(info)
 }
 
 export function homeStatus(s: HomeStatusInputs): HomeStatus {
