@@ -16,7 +16,7 @@ A session calls the `decision` tool with a question, 2 to 4 options and its **pi
 - **Case and topic.** A decision may name the `case` it belongs to (an incident, a ticket), across threads and sessions, and a `topic` within it. One case holds one open decision per topic; no topic counts as a topic of its own. Both are opaque to hydra, which only compares them.
 - **Token.** The asker's own marker of its case's state, given back with the answer and with an expiry, so it can re-check the case before acting.
 - **Expiry.** `expires_in` (like `90m`, `12h`, `2d`; at most 7 days). Unanswered by then, hydra closes it as expired, takes its buttons off and tells the asker, which applies its own default. Silence is never an answer: a reply sent at or after the expiry answers nothing. A reply sent before it still counts, even if the expiry was already written.
-- **Void.** The thread's session voids a decision whose case moved on (`void_decision`, with a `reason`), open or answered. A void is final: no later answer counts. An answer the operator gave before it still counts in the measures: a session cannot void away a miss.
+- **Void.** The thread's session voids a decision whose case moved on (`void_decision`, with a `reason`), open or answered. A void is final: no later answer counts. An answer the operator gave before it still counts in the measures: a session cannot void away a miss. The voided card shows the reason and keeps a missed answer's why buttons (on every platform: the edit gives them again), so the operator can still say why, and the card keeps its void line after the why. A void after a why keeps the `Why:` line on the card, as a why after a void keeps the void line.
 - **Open.** A decision is open while it is not closed and not past its expiry; the log alone decides. With no session in the thread it stays open and listed: the notice of a tap or an expiry is written to `decision-notices.json` in the state folder before it is sent, and kept until a session took it: it is delivered when a session registers in the thread or takes it, and at every 30 s sweep after (at least once: its id and token make a repeat safe, so a session on a permission dialog, or a restart in the middle, loses nothing). A notice goes only to a session in its own thread, and one older than 24 h is dropped, with a line in the daemon log (a destroyed thread drops what was held). A decision is closed only by an answer, its expiry or a void.
 - **Which close counts.** A void outranks everything; the operator's answer outranks hydra's own close (an expiry); between answers, the newest evidence.
 
@@ -56,4 +56,36 @@ Only the thread's destroy ends its questions, since the thread is gone: by `dest
 - **A session's destroy waits.** A session's `kill_session` with `destroy: true` (main's too: a kill is authority over the session, not over the operator's questions) is refused while the thread has asks waiting on the operator, and the refusal lists them, unless it passes `drop_decisions: true`. The same for `hydra kill --destroy` from a session's shell (its token checked) or from main's shell, unless `--drop-decisions`; only a shell with no session identity, the operator at a terminal, never waits. Acts do not hold a destroy.
 - **A card posted as the thread is destroyed.** A card whose post was in flight when its thread was deleted lands in a thread that is gone. A destroyed thread is noted (in memory, for a day): a card whose post lands in it after the delete is withdrawn the moment it is recorded, with nothing edited or posted in the gone thread. A destroy the gateway declines still killed the session but withdrew nothing: the thread is still there, and its cards stay open.
 - **A session's plain kill.** A kill without `destroy` (the tool, or `hydra kill` from a session's shell) is never held and withdraws nothing. `drop_decisions` and `--drop-decisions` matter only with a destroy.
+- **A session's other kills.** `hydra spawn` from a session records it as the new session's parent (`parentId`), as `spawn_session` does. `hydra kill` run from a session answers to the same rules as `kill_session`: only what it spawned (never itself, a sibling, a specialist's home session or a protocol participant). A caller that cannot show which session it is cannot kill at all. The parent link does more than the kill's authority: the spawner is told in its own thread when the child ends, the child nests under it on Home, it may peek at the child and send it a private message, and a live child holds the spawner from the idle reap. So a script that runs `hydra spawn` from a session's shell now gets a death notice per child and holds that session from idle reap while they live; this is intended, the same as for `spawn_session`. The operator can always kill any session. A `--destroy` waits on the thread's open decisions (or names `--drop-decisions`) for every session's shell, main's included; only a shell with no session identity, the operator at a terminal, never waits.
 - **The operator.** The operator's own kill is never held.
+
+## Measures and the why row
+
+**Measures.** `decisions` ends with the measures to read together, since success is fewer asks while overrides stay low; the held rate alone misleads. A guess *held* when the operator chose its pick, or let its act stand. The first line counts the last two weeks; every other line is all time and says so:
+
+- decisions posted per kind in the last 7 days and the 7 before, however they closed;
+- guesses held per kind, by how answered (a tap, or a typed reply as the session read it) and per rule (by the line of the rules file it was found on: the 5 most cited, the rest counted);
+- the override rate, over every act whose guess is judged (`guessHeld`: an act outside its rule is a miss whatever the operator does, and one withdrawn (its thread destroyed, or decisions turned off), inside its rule, is not judged); acts outside their rule;
+- expired and voided counts;
+- the median time to answer, from the question to the tap or typed reply;
+- how often the operator said why, of the missed cards that offered a why row.
+
+A decision of a kind this build does not know is in no measure.
+
+**The why row.** A tap that misses the session's pick, or an Override, keeps one optional row on the card, *Why, if it helps?*:
+
+| Button | Means | The session |
+|---|---|---|
+| `Not this time` | no lesson | is not told; the miss leaves the list a review reads, unless it is an act outside its rule: that speaks of the operator's preference, not of the rule, so it stays, marked as a one-off |
+| `Never this kind` | never do this kind without asking (offered on a confirm-first or an act only: an ask already asked) | is told to ask first; a review drafts the ask-only rule line (for the rule the act cited, or a new line for its kind when it cited none) |
+| `Other reason…` | said in the thread | is told to take the lesson from the operator's words |
+
+One tap per close; a why said before a later answer changed the choice no longer counts. A held guess is never asked why, and a typed answer gets no row: its words are in the thread. The row offered is recorded on the close line (`offered`), so a miss from before the row counts for nothing.
+
+![A closed card that missed its pick, with the why row: Not this time, Never this kind, Other reason…](images/decision-why-row.png)
+
+## Home
+
+A decision card waiting on the operator is a need of its session on the Home board (Discord's `/action_items`): in 🫵 On you, or else in its row (never in On me or On others, which list items held by someone), and the session reads *Needs you*; `hydra list` and `list_sessions` say the same. Hydra reads it from the log: a card still open. The Slack Home tab shows them when `[home.slack]` is set (the tab is then built from this board, past its row cap too). The classic tab, the default, reads its statuses elsewhere and shows none. A guest in a thread shows only the cards it asked itself. [home-board-language.md](home-board-language.md).
+
+![The Home board with two open cards on one session: 2 on you, and the session reads Needs you](images/decision-home.png)
