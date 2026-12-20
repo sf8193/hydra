@@ -119,6 +119,9 @@ export function isSlackThreadId(id: string): boolean {
   return /^[CDG][A-Z0-9]+(:\d+\.\d+)?$/.test(id)
 }
 
+/** The `message` event subtypes that are a new message (no subtype is a plain one); the others (`message_changed`, `message_deleted`, `message_replied`, channel notices) are not. */
+const NEW_MESSAGE_SUBTYPES: Array<string | undefined> = [undefined, 'bot_message', 'file_share', 'thread_broadcast', 'me_message']
+
 export class SlackGateway implements ChatGateway {
   readonly platform = 'slack' as const
   readonly canThreadInDM = true
@@ -210,6 +213,9 @@ export class SlackGateway implements ChatGateway {
     // Handle all messages
     this.app.message(async ({ message, client }) => {
       this.touchHeartbeat()
+      // Any new message in a thread moves its tail, another app's too, before the filters below; an edit or a delete is not one.
+      const ev = message as { channel?: string; ts?: string; thread_ts?: string; subtype?: string; user?: string }
+      if (ev.channel && ev.ts && NEW_MESSAGE_SUBTYPES.includes(ev.subtype)) this.saw(ev.thread_ts ? `${ev.channel}:${ev.thread_ts}` : ev.channel, ev.ts, ev.user)
       if (!this.messageHandler) return
       // Skip bot messages
       if (message.subtype === 'bot_message') return
@@ -373,6 +379,10 @@ export class SlackGateway implements ChatGateway {
     this.messageHandler = handler
   }
 
+  private seenHandlers?: Array<(threadId: string, messageId: string, authorId?: string) => void>   // unset until something listens: tests build gateways without a constructor
+  onMessageSeen(handler: (threadId: string, messageId: string, authorId?: string) => void): void { (this.seenHandlers ??= []).push(handler) }
+  private saw(threadId: string, messageId: string, authorId?: string): void { this.seenHandlers?.forEach(h => h(threadId, messageId, authorId)) }
+
   onThreadDelete(handler: (threadId: string) => void): void {
     this.threadDeleteHandler = handler
   }
@@ -454,6 +464,7 @@ export class SlackGateway implements ChatGateway {
     const result = await this.throttledSend(() => this.postMessage(payload))
     const sentId = result.ts!
     this.noteSent(sentId)
+    this.saw(channelId, sentId)
     return { id: sentId, channelId }
   }
 

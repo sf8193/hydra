@@ -22,6 +22,7 @@ import { bindDecisionWithdrawals } from './decisions.js'
 import { bindHomeCommand } from './home-command.js'
 import { bindDecisionNotices } from './decision-notices.js'
 import { bindDecisions } from './decisions.js'
+import { bindRollingNotes } from './rolling-notes.js'
 
 export function bindDaemon(): void {
   bindPreviewConfig()
@@ -44,4 +45,5 @@ export function bindDaemon(): void {
   bindHomeCommand()
   bindDecisionNotices()
   bindDecisions()
+  bindRollingNotes()
 }

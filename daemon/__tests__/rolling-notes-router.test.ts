@@ -42,7 +42,7 @@ const say = (authorId: string, thread = 'T1', channelId = thread) => onMessage({
   id: 'm1', channelId, authorId, authorUsername: authorId, content: 'hello there', isBot: false, attachments: [], createdAt: new Date(),
   isDM: false, isThread: true, parentChannelId: 'ch', effectiveThreadId: thread, referenceMessageId: null, hasExistingThread: false, existingThreadId: null,
 }).catch(() => {})
-const fold = (): Note => ({ where: 'fold', line: 'x', entry: { peer: { key: 'vale', name: 'vale', emoji: '⚡' }, type: 'result', headline: 'done', at: 1 } })
+const fold = (): Note => ({ where: 'fold', line: 'x', entry: { peer: { key: 'vale', name: 'vale', emoji: '⚡' }, dir: 'received', type: 'result', headline: 'done', at: 1 } })
 
 // Guards: the router no longer telling the notes the operator wrote, or telling them for anyone who writes in the thread.
 test('the operator writing in the thread ends its rolling message: the next note is a new message', async () => {

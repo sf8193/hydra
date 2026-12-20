@@ -4,6 +4,7 @@ import { expect, test } from 'bun:test'
 import { DiscordGateway } from '../discord.js'
 import { SlackGateway } from '../slack.js'
 import type { ButtonDef } from '../gateway.js'
+import { _resetTails, noteTail, tailOf } from '../../infra/thread-tail.js'
 import { gatewayProfile } from '../../shared/gateways/index.js'
 
 const WHY: ButtonDef[] = [{ id: 'decision:0123456789:why:once', label: 'Not this time', style: 'secondary' }, { id: 'decision:0123456789:why:other', label: 'Other reason…', style: 'secondary' }]
@@ -88,4 +89,39 @@ test('a deleted message or an archived thread is told apart from any other edit 
   const s = Object.create(SlackGateway.prototype) as SlackGateway
   expect(s.messageLost!({ data: { error: 'message_not_found' } })).toBe(true)
   expect(s.messageLost!({ data: { error: 'ratelimited' } })).toBe(false)
+})
+
+// What the notes ask (infra/thread-tail.ts): the newest message in a thread is the last the daemon posted or heard.
+test('Slack: a post is the thread\'s newest message', async () => {
+  _resetTails()
+  const gw = Object.create(SlackGateway.prototype) as SlackGateway
+  ;(gw as any).seenHandlers = []; gw.onMessageSeen(noteTail)
+  ;(gw as any).app = { client: { chat: { postMessage: async () => ({ ts: '9.9' }) } } }
+  ;(gw as any)._sendChain = Promise.resolve(); (gw as any)._lastSendAt = 0; (gw as any)._sendRateMs = 0; (gw as any).noteSent = () => {}
+  await gw.send('C0OPS:1700.1', 'hi')
+  expect(tailOf('C0OPS:1700.1')).toBe('9.9')
+})
+
+test('Discord: a post is the thread\'s newest message', async () => {
+  _resetTails()
+  const d = Object.create(DiscordGateway.prototype) as DiscordGateway
+  ;(d as any).seenHandlers = []; d.onMessageSeen(noteTail)
+  const ch = { id: '100', isTextBased: () => true, isThread: () => false, parentId: null, send: async () => ({ id: '7007', channelId: '100' }) }
+  ;(d as any).client = { channels: { fetch: async () => ch } }
+  ;(d as any).noteSent = () => {}
+  await d.send('100', 'hi')
+  expect(tailOf('100')).toBe('7007')
+})
+
+test('Discord: a silent post carries SUPPRESS_NOTIFICATIONS (4096), beside suppress-embeds when that is asked; a post that is not silent carries neither', async () => {
+  const d = Object.create(DiscordGateway.prototype) as DiscordGateway
+
+  const bodies: any[] = []
+  const ch = { id: '100', isTextBased: () => true, isThread: () => false, parentId: null, send: async (b: any) => { bodies.push(b); return { id: 'm1', channelId: '100' } } }
+  ;(d as any).client = { channels: { fetch: async () => ch } }
+  ;(d as any).noteSent = () => {}
+  await d.send('100', 'note', { subtext: true, silent: true })
+  await d.send('100', 'note', { subtext: true, silent: true, unfurl: false })
+  await d.send('100', 'note', { subtext: true })
+  expect(bodies.map(b => b.flags)).toEqual([4096, 4 | 4096, undefined])
 })

@@ -167,7 +167,7 @@ export async function sendToThread(callerSessionId: string, args: Record<string,
       const party = { name: me, emoji: emojiOf({ tmuxName: me }, me) }
       const note: Note = {
         where, line: noteLine('from', party, type as SendType, text, undefined, undefined, me),
-        entry: { peer: { key: me, ...party }, type: type as SendType, headline: oneLine(text, undefined, me), at: Date.now() },
+        entry: { peer: { key: me, ...party }, dir: 'received', type: type as SendType, headline: oneLine(text, undefined, me), at: Date.now() },
       }
       const hung = new Promise<void>(r => { const t = setTimeout(r, sendDeps.noteTimeoutMs); t.unref?.() })
       await Promise.race([sendDeps.note(landedIn.threadId, note), hung]).catch(err => log(`note in ${landedIn!.threadId} failed: ${err instanceof Error ? err.message : String(err)}`))

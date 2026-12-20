@@ -143,3 +143,31 @@ describe('SlackEventDedupe', () => {
     expect(delivered).toEqual([])
   })
 })
+
+describe('what the gateway reports as seen in a thread', () => {
+  test('every message, another app\'s and a thread reply included, before the filters drop it', async () => {
+    const { gw, got, msg } = await started()
+    const seen: Array<Array<string | undefined>> = []
+    gw.onMessageSeen((t, id, who) => seen.push([t, id, who]))
+    try {
+      await msg({ type: 'message', subtype: 'bot_message', bot_id: 'B9', channel: 'C1', ts: '1794969983.100000', text: 'hi' })
+      await msg({ ...messageEvent(), ts: '1794969983.200000', thread_ts: '1794969983.000001', files: [] })
+      await sleep(50)
+      expect(seen).toEqual([['C1', '1794969983.100000', undefined], ['C1:1794969983.000001', '1794969983.200000', 'UANN']])
+      expect(got).toHaveLength(1)
+    } finally { await gw.stop() }
+  })
+
+  test('an edit, a delete or any other event that is not a new message is not one', async () => {
+    const { gw, msg } = await started()
+    const seen: string[][] = []
+    gw.onMessageSeen((t, id) => seen.push([t, id]))
+    try {
+      await msg({ type: 'message', subtype: 'message_changed', channel: 'C1', ts: '1794969983.300000', message: { ts: '1794969983.100000' } })
+      await msg({ type: 'message', subtype: 'message_deleted', channel: 'C1', ts: '1794969983.400000', deleted_ts: '1794969983.100000' })
+      await msg({ type: 'message', subtype: 'channel_join', user: 'UANN', channel: 'C1', ts: '1794969983.500000' })
+      await sleep(50)
+      expect(seen).toEqual([])
+    } finally { await gw.stop() }
+  })
+})

@@ -13,14 +13,21 @@ export const DEFAULT_SESSION_NOTES: SessionNotes = 'rolling'
 /** The mark a line puts before its text for what kind of send it is. Progress is the sessions' own traffic and shows no line (`noteWhere`). */
 export const TYPE_MARK: Record<SendType, string> = { progress: '', question: '❓ ', result: '✅ ' }
 
-/** The most session lines one rolling message holds: the most recent ones, so it stays inside the shortest message a gateway takes. */
+/** The most session lines one rolling message holds: the most recently active ones, so it stays inside the shortest message a gateway takes. */
 export const ROLLING_MAX_PEERS = 8
 
-/** A session a thread's rolling message has a line for. */
-export type Peer = { key: string; name: string; emoji: string; url?: string; count: number; at: number; type: SendType; headline: string }
+/** Which way a send went, from the thread's session: `received` (📨, from the peer) or `sent` (📤, to the peer). */
+export type NoteDir = 'sent' | 'received'
+
+/** A session a thread's rolling message has a line for: what has passed between it and the thread's session, and the latest of it. */
+export type Peer = {
+  key: string; name: string; emoji: string; url?: string
+  sent: number; received: number
+  at: number; dir: NoteDir; type: SendType; headline: string
+}
 
 /** What one send adds to a thread's rolling message. */
-export type NoteEntry = { peer: Omit<Peer, 'count' | 'at' | 'type' | 'headline'>; type: SendType; headline: string; at: number }
+export type NoteEntry = { peer: Pick<Peer, 'key' | 'name' | 'emoji' | 'url'>; dir: NoteDir; type: SendType; headline: string; at: number }
 
 /**
  * Where a send shows in a thread: as a line of its own (`"lines"`), folded into the rolling message (`"rolling"`), or nowhere. A progress send
@@ -31,16 +38,26 @@ export function noteWhere(mode: SessionNotes, type: SendType): 'line' | 'fold' |
   return mode === 'lines' ? 'line' : 'fold'
 }
 
-/** The peers after one more send: the session's line counts it and shows its kind and headline; a new session gets a line after the others. */
+/**
+ * The peers after one more send: the session's line counts it in its direction and shows its direction, kind and headline, and moves to the
+ * end (the most recently active line is last, at the bottom). Past ROLLING_MAX_PEERS the least recently active is dropped from the top.
+ */
 export function foldPeer(peers: readonly Peer[], e: NoteEntry): Peer[] {
   const seen = peers.find(p => p.key === e.peer.key)
-  const next: Peer = { ...e.peer, count: (seen?.count ?? 0) + 1, at: e.at, type: e.type, headline: e.headline }
-  return seen ? peers.map(p => p === seen ? next : p) : [...peers, next]
+  const next: Peer = {
+    ...e.peer,
+    sent: (seen?.sent ?? 0) + (e.dir === 'sent' ? 1 : 0), received: (seen?.received ?? 0) + (e.dir === 'received' ? 1 : 0),
+    at: e.at, dir: e.dir, type: e.type, headline: e.headline,
+  }
+  return [...peers.filter(p => p !== seen), next].slice(-ROLLING_MAX_PEERS)
 }
 
-/** The peers a rolling message shows: the most recently heard from, in the order they first appeared. */
-export function shownPeers(peers: readonly Peer[]): Peer[] {
-  if (peers.length <= ROLLING_MAX_PEERS) return [...peers]
-  const keep = new Set([...peers].sort((a, b) => b.at - a.at).slice(0, ROLLING_MAX_PEERS).map(p => p.key))
-  return peers.filter(p => keep.has(p.key))
+/** A message id as a platform issues it: a Discord snowflake (digits) or a Slack ts (digits, a dot, digits). */
+export const isMessageId = (id: unknown): id is string => typeof id === 'string' && /^\d+(\.\d+)?$/.test(id)
+
+/** Whether message `a` was posted after `b`: snowflakes and Slack timestamps both grow with time, compared as numbers (never as floats: a snowflake is past 2^53). */
+export function newerMessage(a: string, b: string): boolean {
+  const [ai = '', af = ''] = a.split('.'), [bi = '', bf = ''] = b.split('.')
+  const w = Math.max(af.length, bf.length)
+  return BigInt(ai + af.padEnd(w, '0')) > BigInt(bi + bf.padEnd(w, '0'))
 }

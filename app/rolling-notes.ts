@@ -1,18 +1,31 @@
 import { foldPeer, type Peer } from '../shared/rolling-notes.js'
 import { rollingText, type Note } from '../infra/quiet-send.js'
-import { gateway } from '../infra/config.js'
+import { rmSync } from 'fs'
+import { join } from 'path'
+import { gateway, STATE_DIR } from '../infra/config.js'
+import { loadRolling, saveRolling, type SavedRolling } from '../infra/rolling-notes-store.js'
 import { retrySend } from '../infra/util.js'
 import { gatewayProfile } from '../shared/gateways/index.js'
+import { noteTail, tailOf } from '../infra/thread-tail.js'
+import { on } from '../infra/event-bus.js'
+import { fromOperator } from '../sessions/access.js'
 
 // A thread's rolling message (`[threads] session_notes = "rolling"`): one message the sends between sessions rewrite in place, a line per session.
 // A new one starts only after the operator has written in the thread, so it sits beside what they read; until then the current one is edited.
 // An edit is at most one per EDIT_GAP_MS per message; sends in between wait for the next one, so a burst is one edit, not a rate limit.
 // A fold is queued and never awaited: the send that made it is delivered whether or not the platform answers.
+// Each thread's stretch is saved to a file after every write and read back at the first use after a start, so a restart goes on with the same message.
+// The message stays where the operator is looking: when anything has been posted below it, a write deletes it and posts the text again at the bottom.
+// What the thread holds after a restart is unknown until a message in it is seen or sent, so the first write of a restored message moves it.
 
 export const EDIT_GAP_MS = 5_000
 
 type Rolling = {
   messageId?: string
+  /** Read from the file: the thread's newest message is not known until one is seen or sent. */
+  restored?: boolean
+  /** The operator wrote after this message: its stretch is over, and no write moves it below what they wrote. */
+  closed?: boolean
   peers: Peer[]
   shownAt: number
   /** The peers hold something the message does not yet show. */
@@ -25,23 +38,51 @@ type Rolling = {
 }
 
 const threads = new Map<string, Rolling>()
+let loaded = false
 
 /** What the notes touch outside this file; a test swaps them. */
 export const noteDeps = {
   now: (): number => Date.now(),
+  path: join(STATE_DIR, 'rolling-notes.json'),
   gapMs: EDIT_GAP_MS,
   // One message holds a note (at most ROLLING_MAX_PEERS lines of a bounded length), so it is sent whole, as the one post of its kind that is not chunked.
-  send: async (threadId: string, text: string): Promise<string> => (await retrySend(() => gateway.send(threadId, text, { subtext: true }))).id,
+  // A rolling note is posted silent (it is activity to glance at, not news); a line of its own pings as it always did.
+  send: async (threadId: string, text: string, silent: boolean): Promise<string> => (await retrySend(() => gateway.send(threadId, text, { subtext: true, ...(silent && { silent }) }))).id,
   edit: async (threadId: string, messageId: string, text: string): Promise<unknown> => retrySend(() => gateway.edit(threadId, messageId, text, { subtext: true })),
+  /** The newest message the thread is known to hold (infra/thread-tail.ts); none known reads as the note's own. */
+  newest: (threadId: string): string | undefined => tailOf(threadId),
+  /** Deletes a message the note moves away from. */
+  remove: async (threadId: string, messageId: string): Promise<unknown> => retrySend(() => gateway.delete(threadId, messageId)),
   /** Whether an edit failed because the message can no longer be edited where it is (deleted, or its thread archived): the only failure answered with a new post. */
   lost: (err: unknown): boolean => gateway.messageLost?.(err) === true,
   time: (at: number): string | undefined => gatewayProfile(gateway.platform).relativeTime?.(new Date(at)),
+  /** Whether a person who wrote in a thread is the operator. */
+  isOperator: (authorId: string): boolean => fromOperator({ authorId }),
   log: (msg: string): void => { process.stderr.write(`daemon: ${msg}\n`) },
 }
 
-export function _resetRollingNotes(): void {
+/** Tests: forgets every thread's note and its saved file, or with `keepFile` only memory, as a restart does. */
+export function _resetRollingNotes(keepFile = false): void {
   for (const t of threads.values()) if (t.timer) clearTimeout(t.timer)
   threads.clear()
+  loaded = false
+  if (!keepFile) rmSync(noteDeps.path, { force: true })
+}
+
+/** At the first use after a start: takes up what the file holds. */
+function ensureLoaded(): void {
+  if (loaded) return
+  loaded = true
+  for (const [threadId, s] of Object.entries(loadRolling(noteDeps.path, noteDeps.now()))) {
+    threads.set(threadId, { messageId: s.messageId, restored: true, peers: s.peers, shownAt: 0, dirty: false, version: 0, chain: Promise.resolve() })
+  }
+}
+
+/** Writes every thread's stretch; a file that cannot be written is logged, and the notes go on in memory. */
+function persist(): void {
+  const out: Record<string, SavedRolling> = {}
+  for (const [threadId, t] of threads) if (t.messageId) out[threadId] = { messageId: t.messageId, peers: t.peers, at: t.peers.at(-1)?.at ?? noteDeps.now() }
+  try { saveRolling(noteDeps.path, out) } catch (err) { noteDeps.log(`rolling notes: could not save ${noteDeps.path}: ${err instanceof Error ? err.message : err}`) }
 }
 
 /** Resolves once every post and edit queued so far has run. For tests. */
@@ -54,22 +95,43 @@ const run = <T>(t: Rolling, fn: () => Promise<T>): Promise<T> => {
 }
 
 /**
- * Writes what the thread's message should now say: an edit of it, or a new message when it has none or can no longer be edited where it is
- * (deleted, or its thread archived: a send reopens a live session's thread, so the notes stay in view). Any other failed edit leaves the
- * message as it is and the peers unshown, so the next send tries again; no second copy is posted beside a message that still exists.
- * A send folded in while this waited on the platform is not shown by it: it stays dirty and the write queued behind this one shows it.
+ * Writes what the thread's message should now say. Where the message is no longer the newest in the thread it moves (unless the stretch is closed: the
+ * operator has written, so a write still waiting, or queued, edits in place and the message stays above their post as the record): deleted and posted again
+ * at the bottom (one write, however many sends it carries). Where it is, it is edited. A message that can no longer be edited where it is
+ * (deleted, or its thread archived: a send reopens a live session's thread) is posted again. Any other failed delete or edit leaves the
+ * message where it is, and a failed delete is followed by an edit in place; the peers stay unshown after a failed edit, so the next send tries
+ * again, and no second copy is posted beside a message that still exists. A post that fails after the delete is tried once more; if that fails too, the
+ * thread has no message and the next send posts one. A send folded in while this waited on the platform is not shown by
+ * it: it stays dirty and the write queued behind this one shows it.
  */
 async function show(threadId: string, t: Rolling): Promise<void> {
   const seen = t.version
   const text = rollingText(t.peers, noteDeps.time)
-  const shown = () => { t.shownAt = noteDeps.now(); if (t.version === seen) t.dirty = false }
+  const shown = () => { t.shownAt = noteDeps.now(); if (t.version === seen) t.dirty = false; persist() }
+  let deleted = false
   if (t.messageId) {
-    try { await noteDeps.edit(threadId, t.messageId, text); shown(); return } catch (err) {
-      if (!noteDeps.lost(err)) throw err
-      noteDeps.log(`rolling note in ${threadId}: its message is gone or closed, posting a new one`)
+    const newest = noteDeps.newest(threadId)
+    const buried = !t.closed && (newest === undefined ? t.restored === true : newest !== t.messageId)
+    if (buried) {
+      try { await noteDeps.remove(threadId, t.messageId); deleted = true } catch (err) {
+        if (noteDeps.lost(err)) deleted = true   // already gone, or closed over: a new message is the only place it can show
+        else noteDeps.log(`rolling note in ${threadId}: could not delete it to move it, editing in place: ${err instanceof Error ? err.message : err}`)
+      }
+    }
+    if (deleted) t.messageId = undefined
+    else {
+      try { await noteDeps.edit(threadId, t.messageId, text); shown(); return } catch (err) {
+        if (!noteDeps.lost(err)) throw err
+        noteDeps.log(`rolling note in ${threadId}: its message is gone or closed, posting a new one`)
+      }
     }
   }
-  t.messageId = await noteDeps.send(threadId, text)
+  try { t.messageId = await noteDeps.send(threadId, text, true) } catch (err) {
+    if (!deleted) throw err
+    noteDeps.log(`rolling note in ${threadId}: could not post it again after deleting it, trying once more: ${err instanceof Error ? err.message : err}`)
+    t.messageId = await noteDeps.send(threadId, text, true)
+  }
+  t.restored = false
   shown()
 }
 
@@ -77,7 +139,8 @@ const failed = (threadId: string) => (err: unknown): void => noteDeps.log(`rolli
 
 /** A line of its own (awaited, as it always was), or a send folded into the thread's rolling message (queued: it resolves at once). */
 export async function postNote(threadId: string, note: Note): Promise<void> {
-  if (note.where === 'line') { await noteDeps.send(threadId, note.line); return }
+  if (note.where === 'line') { await noteDeps.send(threadId, note.line, false); return }
+  ensureLoaded()
   const t = threads.get(threadId) ?? { peers: [], shownAt: 0, dirty: false, version: 0, chain: Promise.resolve() }
   threads.set(threadId, t)
   t.peers = foldPeer(t.peers, note.entry)
@@ -97,8 +160,30 @@ export async function postNote(threadId: string, note: Note): Promise<void> {
 
 /** The operator wrote in this thread: what waits is shown now, and the next note starts a new message below what they wrote. */
 export function noteOperatorPost(threadId: string): void {
+  ensureLoaded()
   const t = threads.get(threadId)
   if (!t) return
+  t.closed = true
   threads.delete(threadId)
+  persist()
   if (t.dirty) void run(t, () => show(threadId, t)).catch(failed(threadId))
+}
+
+/** A session ended on purpose: its thread's saved stretch goes with it. */
+export function forgetNote(threadId: string): void {
+  ensureLoaded()
+  const t = threads.get(threadId)
+  if (!t) return
+  if (t.timer) clearTimeout(t.timer)
+  threads.delete(threadId)
+  persist()
+}
+
+/** Boot: what the gateway sees in a thread keeps the newest message known, and a killed session's stretch is dropped. */
+export function bindRollingNotes(): void {
+  gateway.onMessageSeen?.((threadId, messageId, authorId) => {
+    noteTail(threadId, messageId)
+    if (authorId && noteDeps.isOperator(authorId)) noteOperatorPost(threadId)   // as soon as it is heard: the router reaches the same call later, after awaits a waiting write can run in
+  })
+  on('session:death', ({ threadId, deliberate }) => { if (deliberate) forgetNote(threadId) }, 'rolling-notes: drop the saved stretch of a session killed on purpose')
 }

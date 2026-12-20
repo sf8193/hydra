@@ -130,7 +130,7 @@ export class DiscordGateway implements ChatGateway {
     this.gap = new GapFill(opts?.ledgerPath ?? null, opts?.heartbeatPath ?? null, () => ({
       targets: () => this.backfillTargets?.() ?? [],
       fetchAfter: async (id, after, limit) => [...(await (await this.fetchTextChannel(id)).messages.fetch({ after, limit })).values()],
-      replay: this.messageHandler ? msg => this.messageHandler!(normalizeDiscordMessage(msg, true)) : null,
+      replay: this.messageHandler ? msg => { this.saw(msg.channelId, msg.id, msg.author.id); return this.messageHandler!(normalizeDiscordMessage(msg, true)) } : null,
       report: (gapMs, late) => this.onReconnectAfterOutage?.(gapMs, late),
     }))
     this.client = new Client({
@@ -167,6 +167,7 @@ export class DiscordGateway implements ChatGateway {
 
     this.client.on('messageCreate', msg => {
       this.alive()
+      this.saw(msg.channelId, msg.id, msg.author.id)
       // One claim per message: a replay that fetched it first, or a repeat, finds it taken.
       if (!this.gap.claimLive(msg.channelId, msg.id, placesOf(msg))) return
       if (!this.messageHandler) return
@@ -312,6 +313,9 @@ export class DiscordGateway implements ChatGateway {
     this.messageHandler = handler
   }
 
+  private seenHandlers?: Array<(threadId: string, messageId: string, authorId?: string) => void>   // unset until something listens: tests build gateways without a constructor
+  onMessageSeen(handler: (threadId: string, messageId: string, authorId?: string) => void): void { (this.seenHandlers ??= []).push(handler) }
+  private saw(threadId: string, messageId: string, authorId?: string): void { this.seenHandlers?.forEach(h => h(threadId, messageId, authorId)) }
   onThreadDelete(handler: (threadId: string) => void): void {
     this.threadDeleteHandler = handler
   }
@@ -360,13 +364,10 @@ export class DiscordGateway implements ChatGateway {
     if (opts?.replyTo) {
       payload.reply = { messageReference: opts.replyTo, failIfNotExists: false }
     }
-    if (opts?.buttons?.length) {
-      const row = buttonRow(opts.buttons)
-      payload.components = [row]
-    }
-
-    const sent = await ch.send(this.previewPolicy(payload, this.previewIds(ch), content, opts?.unfurl === false))
-    this.noteSent(sent.id)
+    if (opts?.buttons?.length) payload.components = [buttonRow(opts.buttons)]
+    const body = this.previewPolicy(payload, this.previewIds(ch), content, opts?.unfurl === false)
+    const sent = await ch.send(opts?.silent ? { ...body, flags: Number(body.flags ?? 0) | MessageFlags.SuppressNotifications } : body)
+    this.noteSent(sent.id); this.saw(channelId, sent.id)
     return { id: sent.id, channelId: sent.channelId }
   }
 
