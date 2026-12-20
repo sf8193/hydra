@@ -200,6 +200,8 @@ function handleStatus(req: CLIRequestFor<'status'>): CLIResponse {
 
   const info = sessionByName(name)
   if (!info) return respond(req, false, `session "${name}" not found`)
+  const host = hosts.of(info)
+  if (attach === true && host !== hosts.local && host.sshTarget() === undefined) return respond(req, false, `session "${name}" is on host ${hosts.nameOf(info)}, which hydra.toml does not declare`)
 
   return respond(req, true, {
     name: info.tmuxName,
@@ -217,7 +219,7 @@ function handleStatus(req: CLIRequestFor<'status'>): CLIResponse {
     // Only `hydra attach` asks: surface() may recreate tmux and relaunch the Codex TUI.
     attachTarget: attach === true ? info.adapter.surface(info) : undefined,
     // Set when the session's tmux is on another machine: `hydra attach` runs tmux there, over ssh.
-    attachVia: attach === true ? hosts.of(info).sshTarget() : undefined,
+    attachVia: attach === true ? host.sshTarget() : undefined,
   })
 }
 

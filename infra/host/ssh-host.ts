@@ -6,7 +6,7 @@ import { decodeResponse, encodeRequest, type WireArgs, type WireOp, type WireVal
 import type { VitalsSnapshot } from '../../shared/vitals-types.js'
 import { MAX_ATTACHMENT_BYTES } from '../../shared/constants.js'
 import { PLATFORM, STATE_DIR } from '../config.js'
-import { FAR_PATH } from './ssh-argv.js'
+import { FAR_PATH, HOST_KEY_FLAGS } from './ssh-argv.js'
 import { snapshotFrom } from '../vitals-snapshot.js'
 import { NEW_SESSION_TIMEOUT_MS } from '../tmux-session.js'
 import { TMUX_TIMEOUT_MS } from '../tmux.js'
@@ -125,7 +125,7 @@ function secureControlDir(dir: string): void {
 export const remoteBridgeSock = (name: HostName): string => `/tmp/hydra-bridge-${name}.sock`
 
 /** The ssh flags that keep a dead link from lingering: 3 missed probes 10 s apart end the connection. */
-const LINK_FLAGS = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3']
+const LINK_FLAGS = ['-o', 'BatchMode=yes', ...HOST_KEY_FLAGS, '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3']
 /** How long after the forward's ssh ends before the next is started. */
 export const FORWARD_RETRY_MS = 5_000
 

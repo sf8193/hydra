@@ -117,8 +117,17 @@ describe('hydra attach (Z1)', () => {
       const r = await attach(name, `${bin}:${process.env.PATH}`)
       expect(r.code).toBe(0)
       expect(r.attached).toEqual([])
-      expect((await Bun.file(out).text()).trim().split('\n')).toEqual(['-t', '-o', 'StrictHostKeyChecking=yes', '--', 'u@mini2', 'env', 'PATH=/opt/homebrew/bin:/usr/local/bin:$PATH', 'tmux', 'attach', '-t', name])
+      expect((await Bun.file(out).text()).trim().split('\n')).toEqual(['-t', '-o', 'StrictHostKeyChecking=yes', '--', 'u@mini2', 'env', 'PATH=/opt/homebrew/bin:/usr/local/bin:$PATH', 'tmux', 'attach', '-t', `'${name}'`])
     } finally { hosts.configure([]) }
+  }, 15000)
+
+  // Regression: a record naming a host hydra.toml no longer declares must not fall back to the local tmux, which may hold an unrelated session of that name.
+  test('a session on an undeclared host → exit 1, local tmux is not asked', async () => {
+    const name = seed('claude', { host: 'gone' as HostName }); fake.alive(name)
+    const r = await attach(name)
+    expect(r.code).toBe(1)
+    expect(r.attached).toEqual([])
+    expect(r.stderr).toContain('does not declare')
   }, 15000)
 
   // tmux killed by a signal leaves spawnSync's status null: attach must still fail.

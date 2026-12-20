@@ -7,6 +7,7 @@ import { join } from 'path'
 import { INBOX_LIMITS } from '../../config/write-confinement.js'
 import { HostProtocolError, HostUnreachableError, InvalidSshTargetError, SNAPSHOT_FRESH_MS, SSH_DRAIN_MS, sshRunner, SSH_CHANNELS, SSH_RESERVED, SshHost, TRANSPORT_MARGIN_MS, UNREACHABLE_HOLD_MS, type SshRun } from '../../infra/host/ssh-host.js'
 import { PLATFORM } from '../../infra/config.js'
+import { attachArgv } from '../../infra/host/ssh-argv.js'
 import { INTERACT_TIMEOUT_MS, KILL_TIMEOUT_MS, SCREEN_TIMEOUT_MS } from '../../infra/host/local-host.js'
 import { NEW_SESSION_TIMEOUT_MS } from '../../infra/tmux-session.js'
 import { TMUX_TIMEOUT_MS } from '../../infra/tmux.js'
@@ -401,4 +402,9 @@ describe('what the far side says is checked, not trusted', () => {
       expect(await host.screen({ tmuxName: 's' }).catch(e => e)).toBeInstanceOf(HostUnreachableError)
     } finally { globalThis.setTimeout = real }
   })
+})
+
+// Regression: the far login shell re-reads the attach command line, so a tmux name is quoted, not trusted to be tame.
+test('the attach argv quotes the tmux name for the far shell', () => {
+  expect(attachArgv('u@h', "a b;c'd").at(-1)).toBe(`'a b;c'\\''d'`)
 })
