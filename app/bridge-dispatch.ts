@@ -33,7 +33,7 @@ import { bindConversation, unbindConversation, formatConversationsFor, replyInCo
 import { reactOrUnreact } from './react-message.js'
 import { parseArchiveUrl, conversationId, TOP_LEVEL } from '../shared/slack-conversation.js'
 import { emojiOf, emojiOfName, sessionUrl } from '../sessions/anchor-state.js'
-import { listedStatus, refreshDashboard } from './dashboard.js'
+import { listedStatuses, refreshDashboard } from './dashboard.js'
 import { recordProgress } from './progress.js'
 import { turnOf } from './turn.js'
 import { noteSend } from '../sessions/asks.js'
@@ -588,7 +588,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
 
       case 'list_sessions': {
         const sorted = [...registry.values()].filter(s => occupied(occupancy(s))).sort((a, b) => b.lastActive - a.lastActive)
-        const statuses = await Promise.all(sorted.map(listedStatus))
+        const statuses = await listedStatuses(sorted)
         const list = sorted.map((s, i) => {
           const desc = s.description ?? fallbackDescription(s.topic)
           return {
