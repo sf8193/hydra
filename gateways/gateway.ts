@@ -189,6 +189,8 @@ export type HomeRequest = {
 }
 
 /** How one message is sent. */
+export type MessageLoss = 'gone' | 'closed'
+
 export type SendOptions = {
   replyTo?: string
   files?: string[]
@@ -198,6 +200,8 @@ export type SendOptions = {
   subtext?: boolean
   /** Post without a notification (Discord's SUPPRESS_NOTIFICATIONS). A Slack thread reply is already no broadcast and pings no one extra, so it adds nothing there. */
   silent?: boolean
+  /** Makes the post safe to try again: the same key sent twice yields one message (Discord's nonce; the Slack gateway has no such key, so a retried post there can duplicate). */
+  nonce?: string
   /** One line naming who wrote the message, shown above it as subtext in the same message, so the two cannot come apart. */
   byline?: string
   /** The text is a decision card, hydra's own markdown: Slack draws its `**bold**` and clock time. Any other text, a tool's input among it, is shown exactly as written. */
@@ -239,8 +243,8 @@ export interface ChatGateway {
   // Event registration
   onMessage(handler: (msg: InboundMessage) => Promise<InboundOutcome>): void
   onThreadDelete(handler: (threadId: string) => void): void
-  /** Optional: told of every new message that appears in a thread, one the gateway sends, one it hears (live, or fetched again after a gap), by anyone (`authorId` when a person wrote it): the daemon keeps which is the newest, and who wrote it. Never an edit or a delete. */
-  onMessageSeen?(handler: (threadId: string, messageId: string, authorId?: string) => void): void
+  /** Optional: told of every new message that appears in a thread, one the gateway sends, one it hears (live, or fetched again after a gap), by anyone: the daemon keeps which is the newest. Never an edit or a delete. */
+  onMessageSeen?(handler: (threadId: string, messageId: string) => void): void
   onMessageDelete(handler: (messageId: string, threadId: string | null) => void): void
   onButtonClick(handler: (click: ButtonClick) => void): void
   onReaction?(handler: (event: ReactionEvent) => Promise<void>): void
@@ -325,8 +329,12 @@ export interface ChatGateway {
    */
   relativeTime?(at: Date): string
 
-  /** Whether an `edit` failed because the message can no longer be edited where it is (deleted, or its thread archived): the one failure a caller answers by posting it again. Any other is the platform being unwell, and the message is still there. */
-  messageLost?(err: unknown): boolean
+  /**
+   * Whether an `edit` or `delete` failed because the message can no longer be touched where it is, and which way: `gone` (deleted) or `closed`
+   * (its thread is archived: the message still exists, and a post reopens the thread). The two failures a caller answers by posting again; any
+   * other is the platform being unwell, and the message is still there.
+   */
+  messageLost?(err: unknown): MessageLoss | undefined
 
   // Sent message tracking (for mention-by-reply detection)
   noteSent(id: string): void

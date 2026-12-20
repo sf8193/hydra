@@ -15,6 +15,10 @@ export const TYPE_MARK: Record<SendType, string> = { progress: '', question: '�
 
 /** The most session lines one rolling message holds: the most recently active ones, so it stays inside the shortest message a gateway takes. */
 export const ROLLING_MAX_PEERS = 8
+/** A session's line is dropped when it has had no note for this long, so the message shows what is current. */
+export const ROLLING_IDLE_MS = 24 * 60 * 60 * 1000
+/** The file keeps this many threads, the most recently noted: a thread's message is never let go for being quiet (a new one would leave it behind), so this bounds the file. Known limit: past it, the quietest thread's next note posts a second message. */
+export const ROLLING_MAX_THREADS = 2_000
 
 /** Which way a send went, from the thread's session: `received` (📨, from the peer) or `sent` (📤, to the peer). */
 export type NoteDir = 'sent' | 'received'
@@ -40,16 +44,17 @@ export function noteWhere(mode: SessionNotes, type: SendType): 'line' | 'fold' |
 
 /**
  * The peers after one more send: the session's line counts it in its direction and shows its direction, kind and headline, and moves to the
- * end (the most recently active line is last, at the bottom). Past ROLLING_MAX_PEERS the least recently active is dropped from the top.
+ * end (the most recently active line is last, at the bottom). Past ROLLING_MAX_PEERS the least recently active is dropped from the top, and a line with no note for ROLLING_IDLE_MS is dropped. The counts run from when the session's line first appears.
  */
 export function foldPeer(peers: readonly Peer[], e: NoteEntry): Peer[] {
-  const seen = peers.find(p => p.key === e.peer.key)
+  const live = peers.filter(p => e.at - p.at <= ROLLING_IDLE_MS)
+  const seen = live.find(p => p.key === e.peer.key)
   const next: Peer = {
     ...e.peer,
     sent: (seen?.sent ?? 0) + (e.dir === 'sent' ? 1 : 0), received: (seen?.received ?? 0) + (e.dir === 'received' ? 1 : 0),
     at: e.at, dir: e.dir, type: e.type, headline: e.headline,
   }
-  return [...peers.filter(p => p !== seen), next].slice(-ROLLING_MAX_PEERS)
+  return [...live.filter(p => p !== seen), next].slice(-ROLLING_MAX_PEERS)
 }
 
 /** A message id as a platform issues it: a Discord snowflake (digits) or a Slack ts (digits, a dot, digits). */

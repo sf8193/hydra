@@ -47,7 +47,7 @@ import type {
   SessionVisualOpts,
   Outbound,
   ReplyContext,
-  SendOptions,
+  SendOptions, MessageLoss,
   HomeRequest,
   InboundOutcome,
 } from './gateway.js'
@@ -130,7 +130,7 @@ export class DiscordGateway implements ChatGateway {
     this.gap = new GapFill(opts?.ledgerPath ?? null, opts?.heartbeatPath ?? null, () => ({
       targets: () => this.backfillTargets?.() ?? [],
       fetchAfter: async (id, after, limit) => [...(await (await this.fetchTextChannel(id)).messages.fetch({ after, limit })).values()],
-      replay: this.messageHandler ? msg => { this.saw(msg.channelId, msg.id, msg.author.id); return this.messageHandler!(normalizeDiscordMessage(msg, true)) } : null,
+      replay: this.messageHandler ? msg => { this.saw(msg.channelId, msg.id); return this.messageHandler!(normalizeDiscordMessage(msg, true)) } : null,
       report: (gapMs, late) => this.onReconnectAfterOutage?.(gapMs, late),
     }))
     this.client = new Client({
@@ -167,7 +167,7 @@ export class DiscordGateway implements ChatGateway {
 
     this.client.on('messageCreate', msg => {
       this.alive()
-      this.saw(msg.channelId, msg.id, msg.author.id)
+      this.saw(msg.channelId, msg.id)
       // One claim per message: a replay that fetched it first, or a repeat, finds it taken.
       if (!this.gap.claimLive(msg.channelId, msg.id, placesOf(msg))) return
       if (!this.messageHandler) return
@@ -313,9 +313,9 @@ export class DiscordGateway implements ChatGateway {
     this.messageHandler = handler
   }
 
-  private seenHandlers?: Array<(threadId: string, messageId: string, authorId?: string) => void>   // unset until something listens: tests build gateways without a constructor
-  onMessageSeen(handler: (threadId: string, messageId: string, authorId?: string) => void): void { (this.seenHandlers ??= []).push(handler) }
-  private saw(threadId: string, messageId: string, authorId?: string): void { this.seenHandlers?.forEach(h => h(threadId, messageId, authorId)) }
+  private seenHandlers?: Array<(threadId: string, messageId: string) => void>   // unset until something listens: tests build gateways without a constructor
+  onMessageSeen(handler: (threadId: string, messageId: string) => void): void { (this.seenHandlers ??= []).push(handler) }
+  private saw(threadId: string, messageId: string): void { this.seenHandlers?.forEach(h => h(threadId, messageId)) }
   onThreadDelete(handler: (threadId: string) => void): void {
     this.threadDeleteHandler = handler
   }
@@ -366,15 +366,15 @@ export class DiscordGateway implements ChatGateway {
     }
     if (opts?.buttons?.length) payload.components = [buttonRow(opts.buttons)]
     const body = this.previewPolicy(payload, this.previewIds(ch), content, opts?.unfurl === false)
-    const sent = await ch.send(opts?.silent ? { ...body, flags: Number(body.flags ?? 0) | MessageFlags.SuppressNotifications } : body)
+    const sent = await ch.send({ ...body, ...(opts?.silent && { flags: Number(body.flags ?? 0) | MessageFlags.SuppressNotifications }), ...(opts?.nonce && { nonce: opts.nonce, enforceNonce: true }) })
     this.noteSent(sent.id); this.saw(channelId, sent.id)
     return { id: sent.id, channelId: sent.channelId }
   }
 
-  /** Discord's "Unknown Message" (10008) and "Thread is archived" (50083). */
-  messageLost(err: unknown): boolean {
+  /** Discord's "Unknown Message" (10008) is gone; "Thread is archived" (50083) is closed: the message is there, and a post reopens the thread. */
+  messageLost(err: unknown): MessageLoss | undefined {
     const code = (err as { code?: unknown } | null)?.code
-    return code === 10008 || code === 50083
+    return code === 10008 ? 'gone' : code === 50083 ? 'closed' : undefined
   }
 
   async edit(channelId: string, messageId: string, text: string, opts?: EditOptions): Promise<string> {
