@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test'
 import type { APIEmbed } from 'discord.js'
 import { discordHomePages, onYouFits as discordFits } from '../discord-home.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
-import { boardOverview, LONG_IDLE_MS } from '../../shared/home-board.js'
+import { boardOverview, LONG_IDLE_MS, pinned } from '../../shared/home-board.js'
 import { NOW, pmRows, pr, row, thread } from './fixtures/rollup-board.js'
 
 type Row = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[0][number]
@@ -316,5 +316,36 @@ describe('the sessions under an overview-sending one are rolled into its items',
     const pages = discordHomePages(board(pmRows(), false))
     for (const page of pages) for (const e of page) expect((e.description ?? '').length).toBeLessThanOrEqual(4096)
     expect(text(pages)).toContain("pm's board (1)")
+  })
+})
+
+// Guards: a folded session's decision card drawn twice (the top On you and its chip), or lost when the session's row is gone.
+describe('a folded session\'s decision card is one of its needs', () => {
+  const card = (id: string, question: string) => ({ id, question, since: NOW - 3_600_000 })
+  const withCards = edit(edit(pmRows(), 'crab', { decisions: [card('d1', 'Ship the crab fix?')], status: 'needs_you' }), 'owl', { decisions: [card('d2', 'Retire the owl job?')], status: 'needs_you' })
+  const count = (t: string, s: string) => t.split(s).length - 1
+
+  test('on the board of its parent, with no top block, it is under its chip or in the other builders\' line, marked ❗ and pinned', () => {
+    const b = board(withCards)
+    expect(b.onYou).toBeNull()
+    const crab = b.sessions[0]!.progress!.overview!.groups.flatMap(g => g.items).find(i => i.chip?.name === 'crab')!
+    expect(crab.chip).toMatchObject({ needs: true, lines: ['Ship the crab fix?'] })
+    expect(pinned(crab)).toBe(true)
+    expect(b.sessions[0]!.progress!.overview!.others!.find(c => c.name === 'owl')).toMatchObject({ needs: true, lines: ['Retire the owl job?'] })
+    const t = discord(withCards)
+    expect([count(t, 'Ship the crab fix?'), count(t, 'Retire the owl job?')]).toEqual([1, 1])
+  })
+
+  test('on the all-sessions board the top On you lists it, or counts it past the lines kept, and its chip does not say it again', () => {
+    const b = board(withCards, false)
+    // The block keeps its ten oldest needs: crab's card is among them, owl's newest-of-all is counted past them and drawn in its session's row instead.
+    expect(b.onYou!.needs.filter(n => n.decision).map(n => [n.session?.name, n.text])).toEqual([['crab', 'Ship the crab fix?']])
+    expect(b.onYou!.more).toBe(1)
+    // Its item is listed above, in On others, and carries the chip there: the chip names the session and says it needs you, and has no line.
+    const crab = b.onOthers!.items.find(i => i.chip?.name === 'crab')!
+    expect(crab.chip).toMatchObject({ needs: true })
+    expect(crab.chip!.lines).toBeUndefined()
+    const t = discord(withCards, false)
+    expect([count(t, 'Ship the crab fix?'), count(t, 'Retire the owl job?')]).toEqual([1, 1])
   })
 })
