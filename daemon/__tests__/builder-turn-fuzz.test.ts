@@ -88,7 +88,7 @@ const hashOf = (v: string) => createHash('sha1').update(v).digest('hex')
 test('with no item naming a builder, the boards are the pinned ones, byte for byte', async () => {
   for (let seed = 1; seed <= 1500; seed++) {
     const g = generate(seed, false)
-    const { rows } = await dashboardTest!.rowsOf(g.sessions, 99, probe(g), NOW)
+    const { rows } = await dashboardTest!.rowsOf(g.sessions, 99, new Map(), probe(g), NOW)
     const h = hashOf(pinned([board(rows), board(rows, { own: g.owner.sessionId })]))
     fresh.none[seed] = h
     if (!REGEN) expect(h, `seed ${seed}`).toBe(MAIN.none[seed]!)
@@ -104,7 +104,7 @@ const withoutHeadline = (v: unknown) => JSON.stringify(v, (k, x) => k === 'headl
 test('with every item sending its holder, builders named, the board is the pinned one but for its headline, and each item is as sent', async () => {
   for (let seed = 10_001; seed <= 11_500; seed++) {
     const g = generate(seed, true)
-    const { rows } = await dashboardTest!.rowsOf(g.sessions, 99, probe(g), NOW)
+    const { rows } = await dashboardTest!.rowsOf(g.sessions, 99, new Map(), probe(g), NOW)
     const boards = [board(rows), board(rows, { own: g.owner.sessionId })]
     const ownerRow = (dashboardTest!.withBuilderTurns?.(rows) ?? rows).find(r => r.sessionId === g.owner.sessionId)!   // (main has no turns to read)
     const sent = g.owner.progress!.overview!.items
@@ -122,7 +122,7 @@ test('an item that sends no holder follows its builder\'s turn or waits on the b
   const c = { boards: 0, items: 0, followed: 0, waits: 0, sent: 0, chips: 0 }
   for (let seed = 20_001; seed <= 21_500; seed++) {
     const g = generate(seed, true, true)
-    const { rows } = await dashboardTest!.rowsOf(g.sessions, 99, probe(g), NOW)
+    const { rows } = await dashboardTest!.rowsOf(g.sessions, 99, new Map(), probe(g), NOW)
     const b = board(rows, { own: g.owner.sessionId })
     const ownerRow = dashboardTest!.withBuilderTurns(rows).find(r => r.sessionId === g.owner.sessionId)!
     const items = itemsOf(ownerRow as never).items.filter(i => !i.derived)

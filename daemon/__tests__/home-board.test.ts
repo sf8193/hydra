@@ -1,10 +1,17 @@
 // The Home board on demand reads a status only for the rows it will show, and asks that arrive while one board is being built share it.
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, beforeEach, expect, test } from 'bun:test'
+import { rmSync, writeFileSync } from 'fs'
+import { join } from 'path'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { SESSIONS_LAYOUT } from '../../shared/home-layout.js'
 import { registry } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { fakeAdapter } from './test-harness.js'
+import { STATE_DIR } from '../../infra/config.js'
+import { DECISIONS_LOG } from '../../infra/decision-log.js'
+import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
+import { operatorConfig } from './decision-fixtures.js'
+import type { BoardSession } from '../../shared/home-board.js'
 
 const ids = Array.from({ length: 200 }, (_, i) => `board-${i}`)
 for (const [i, id] of ids.entries()) {
@@ -13,7 +20,8 @@ for (const [i, id] of ids.entries()) {
     listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ liveness: () => 'alive', usage: () => null }),
   } as never)
 }
-afterAll(() => { for (const id of ids) registry.delete(id) })
+beforeEach(() => { operatorConfig() })   // decisions on: the cards below are the feature's
+afterAll(() => { for (const id of ids) registry.delete(id); _setHydraConfigForTesting(undefined) })
 
 // Guards: a status probe (a pane read, a liveness check) for every live session on each /home, and one burst of /home reading each of them again.
 test('200 live sessions: 40 rows read once for two asks at the same time, the other 160 counted unread', async () => {
@@ -87,4 +95,36 @@ test('a session with no bridge, least recently active of 200, is read among the 
     expect(board.sessions[0]!.status.state).toBe('disconnected')
     expect(board.sessions).toHaveLength(40)
   } finally { for (const id of live) transport.delete(id) }
+})
+
+// Guards: two decision cards waiting on the operator about 15 hours on a session whose Progress named no need: its row said Idle, and
+// the 🫵 On you block said nothing was on them. The log is read once per board; open is openDecisions' alone.
+test('a session whose thread has cards waiting is read first and says Needs you; On you lists every card, oldest first; one in a thread with no session counts nowhere', async () => {
+  const last = registry.get(ids.at(-1)!)!
+  const now = Date.now()
+  const H = 3_600_000
+  const ask = (id: string, thread: string, agoMs: number) =>
+    ({ event: 'asked', kind: 'ask', id, session: 'kid', thread, messageId: `m-${id}`, question: `Q ${id}?`, options: ['x', 'y'], pick: 'a', at: new Date(now - agoMs).toISOString() })
+  registry.setThread(last.threadId, last.sessionId)
+  writeFileSync(join(STATE_DIR, DECISIONS_LOG), [ask('d1', last.threadId, 15 * H), ask('d2', last.threadId, H), ask('d3', 'no-session-thread', 20 * H), ask('d4', last.threadId, 30 * H)].map(l => '\n' + JSON.stringify(l)).join(''))
+  try {
+    const boardFor = dashboardTest!.homeBoards(async (_s, waits) => ({ status: waits ? 'needs_you' : 'idle', actionable: false, oauthUrl: null }))
+    const board = await boardFor('C-general', false, 40)
+    expect(board.sessions[0]!.sessionId).toBe(ids.at(-1)!)
+    expect(board.sessions[0]!.status.state).toBe('needs_you')
+    expect(board.sessions.filter(s => s.status.state === 'needs_you')).toHaveLength(1)
+    // Every card is listed, oldest first, in On you; a day-old one carries its wait mark, and none is drawn again in its row.
+    expect(board.onYou!.needs.map(n => [n.session?.name, n.text, n.wait])).toEqual([[last.tmuxName, 'Q d4?', '⚠ 1d'], [last.tmuxName, 'Q d1?', undefined], [last.tmuxName, 'Q d2?', undefined]])
+    expect([board.onYou!.more, board.onYou!.pastDay]).toEqual([0, 0])
+    const youItems = (s: BoardSession) => (s.progress?.overview?.groups ?? []).filter(g => g.kind === 'you').flatMap(g => g.items.map(i => [i.move, i.wait]))
+    expect(youItems(board.sessions[0]!)).toEqual([])
+    last.progress = { inFlight: 'x', next: 'y', needsYou: [], at: now }
+    const withProgress = await boardFor('C-general', false, 40)
+    expect(youItems(withProgress.sessions[0]!)).toEqual([])
+    expect(withProgress.sessions[0]!.progress!.self?.move).toBe('x · next: y')
+  } finally {
+    last.progress = undefined
+    rmSync(join(STATE_DIR, DECISIONS_LOG), { force: true })
+    registry.deleteThread(last.threadId)
+  }
 })
