@@ -858,7 +858,7 @@ export function bindRouter(): void {
                   }
                 } catch (err) {
                   void gateway.react(msg.channelId, msg.id, '❌').catch(() => {})
-                  process.stderr.write(`daemon: send-keys failed for ${info.tmuxName}: ${err instanceof Error ? err.message : err}\n`)
+                  process.stderr.write(`daemon: sending keys failed for ${info.tmuxName}: ${err instanceof Error ? err.message : err}\n`)
                 }
                 return
               }
