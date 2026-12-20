@@ -314,6 +314,7 @@ function connectSocket(): void {
   if (sock && !sock.destroyed) return
 
   sock = connect(SOCKET_PATH)
+  daemonLink = daemonLinkOpened(Date.now())   // a slow connect is not judged against the last socket's silence
 
   sock.on('connect', () => {
     process.stderr.write(`bridge: connected to daemon\n`)

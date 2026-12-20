@@ -2,7 +2,7 @@
 // state files hold nothing a caller could present.
 
 import { createHash, randomBytes, timingSafeEqual } from 'crypto'
-import { registry } from './registry.js'
+import { registry, type SessionInfo } from './registry.js'
 import { occupancy } from './session-reachability.js'
 import type { HostName } from '../shared/host-protocol.js'
 import { hosts } from '../infra/host/pool.js'
@@ -78,7 +78,7 @@ export function verifyBridgeRegistration(opts: {
  * to its own tools, not a process that sets out to look like the operator.
  */
 /** `main`: the shell main runs in, the operator's for every command, except that main is a session whose destroy waits on open decisions. */
-export type CLICaller = { kind: 'operator'; main?: true } | { kind: 'session'; sessionId: string } | { kind: 'unverified'; why: string }
+export type CLICaller = { kind: 'operator'; main?: true } | { kind: 'session'; sessionId: string; record: SessionInfo } | { kind: 'unverified'; why: string }
 
 export function cliCaller(req: { caller?: unknown; params: Record<string, unknown> }): CLICaller {
   const claim = req.caller as { token?: unknown; inSession?: unknown; main?: unknown } | undefined
@@ -89,7 +89,7 @@ export function cliCaller(req: { caller?: unknown; params: Record<string, unknow
       if (!s) return { kind: 'unverified', why: 'the session token it presented belongs to no session hydra knows' }
       // A process that outlived its session (a crash leaves the record behind) does not act as it.
       if (occupancy(s) === 'dead') return { kind: 'unverified', why: `the session token it presented is ${s.tmuxName}'s, which has ended` }
-      return { kind: 'session', sessionId: s.sessionId }
+      return { kind: 'session', sessionId: s.sessionId, record: s }
     }
     if (claim.inSession) return { kind: 'unverified', why: 'it runs in a hydra session\'s environment but presented no session token (a session launched before tokens, or one that dropped HYDRA_SESSION_TOKEN)' }
   }
@@ -135,7 +135,7 @@ export function remoteCliGate(req: { caller?: unknown; command?: unknown }, sour
   if (typeof req.command !== 'string' || !REMOTE_CLI_COMMANDS.has(req.command)) return { ok: false, reason: `the command ${String(req.command)} is not available from a remote host` }
   const caller = cliCaller({ caller: req.caller, params: {} })
   if (caller.kind !== 'session') return { ok: false, reason: caller.kind === 'unverified' ? caller.why : 'a remote host must present a session token' }
-  const host = hosts.nameOf(registry.get(caller.sessionId) ?? {})
+  const host = hosts.nameOf(caller.record)
   if (host !== sourceHost) return { ok: false, reason: `session ${caller.sessionId} runs on ${host}, not ${sourceHost}` }
   return { ok: true }
 }
