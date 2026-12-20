@@ -1,6 +1,7 @@
 import { spawn } from 'child_process'
 import { existsSync } from 'fs'
 import { SESSION_IDENTITY_VARS, scrubbedSpawnEnv } from '../shared/spawn-env.js'
+import type { HostTaskAnswer } from '../shared/host-protocol.js'
 import { CLAUDE_CONFIG } from './config.js'
 import { claudeSignIn, signInEnv } from './claude-signin.js'
 
@@ -28,7 +29,7 @@ export function askForkEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.Proces
 /** Injectable for tests: the real one runs `claude`, detached so a timeout can kill its whole process group (rg, hooks). */
 export const claudeForkProcess = { spawn: (args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv }) => spawn('claude', args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'], detached: true }) }
 
-type ForkResult = { ok: true; text: string } | { ok: false; reason: string }
+type ForkResult = HostTaskAnswer['ask_fork']
 
 const FORK_KILL_GRACE_MS = 5_000
 const FORK_OUTPUT_CHARS = 400
@@ -47,7 +48,7 @@ export function forkFailureOutput(stdout: string, stderr: string): string {
 /** The fork's answer text, or why there is none (the declared failures — a timeout, a bad folder, a non-zero exit — are data, and its caller decides what they mean; an unexpected bug, as in the sign-in or the spawn call, still throws). */
 export async function runFork(args: string[], cwd: string, timeoutMs: number): Promise<ForkResult> {
   // Otherwise spawn's ENOENT reads as "claude is not installed".
-  if (!existsSync(cwd)) return { ok: false, reason: `ask_predecessor: the predecessor's directory ${cwd} no longer exists` }
+  if (!existsSync(cwd)) return { ok: false, reason: `the predecessor's directory ${cwd} no longer exists` }
   // Signed in as a session's launch is: the login while it holds, else the fallback (infra/claude-signin.ts). In its environment, not its arguments.
   const env = signInEnv(await claudeSignIn(CLAUDE_CONFIG), askForkEnv())
   return new Promise(resolve => {
@@ -60,14 +61,14 @@ export async function runFork(args: string[], cwd: string, timeoutMs: number): P
       killFork(child, 'SIGTERM')
       // The group, not just claude: its children can outlive it.
       setTimeout(() => killFork(child, 'SIGKILL'), FORK_KILL_GRACE_MS).unref()
-      resolve({ ok: false, reason: `ask_predecessor: the fork gave no answer within ${Math.round(timeoutMs / 1000)}s` })
+      resolve({ ok: false, reason: `the fork gave no answer within ${Math.round(timeoutMs / 1000)}s` })
     }, timeoutMs)
-    child.on('error', e => { clearTimeout(timer); resolve({ ok: false, reason: `ask_predecessor: could not run claude: ${e.message}` }) })
+    child.on('error', e => { clearTimeout(timer); resolve({ ok: false, reason: `could not run claude: ${e.message}` }) })
     child.on('close', (code, signal) => {
       clearTimeout(timer)
       const answer = out.trim()
-      if (code !== 0) resolve({ ok: false, reason: `ask_predecessor: the fork ${signal ? `was killed by ${signal}` : `exited ${code}`}: ${forkFailureOutput(out, err)}` })
-      else if (!answer) resolve({ ok: false, reason: 'ask_predecessor: the fork returned an empty answer' })
+      if (code !== 0) resolve({ ok: false, reason: `the fork ${signal ? `was killed by ${signal}` : `exited ${code}`}: ${forkFailureOutput(out, err)}` })
+      else if (!answer) resolve({ ok: false, reason: 'the fork returned an empty answer' })
       else resolve({ ok: true, text: answer })
     })
   })

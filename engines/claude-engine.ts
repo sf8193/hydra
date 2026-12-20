@@ -292,7 +292,7 @@ export class ClaudeEngine implements EngineAdapter {
     if (!plan.claudeSessionId) throw new Error(`ask_predecessor: ${plan.parentName} has no Claude session id to fork`)
     // the predecessor's host (Predecessor records none yet)
     const answer = await hosts.local.runTask({ kind: 'ask_fork', claudeSessionId: plan.claudeSessionId, cwd, question, model, timeoutMs })
-    if (!answer.ok) throw new Error(answer.reason)
+    if (!answer.ok) throw new Error(`ask_predecessor: ${answer.reason}`)
     return answer.text
   }
 
