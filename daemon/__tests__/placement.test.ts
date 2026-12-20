@@ -1,6 +1,6 @@
 // Which machine a new session starts on: the host that answers, has room, and has the most free memory once its starting sessions are counted.
 import { expect, test } from 'bun:test'
-import { PENDING_SPAWN_MB, REMOTE_LAUNCH_READY, choosePlacement, hostForSpawn, type PlacementHost } from '../../app/placement.js'
+import { PENDING_SPAWN_MB, choosePlacement, hostForSpawn, type PlacementHost } from '../../app/placement.js'
 import { hosts, type DeclaredHost } from '../../infra/host/pool.js'
 import { LOCAL_HOST, type HostName } from '../../shared/host-protocol.js'
 
@@ -39,9 +39,8 @@ test('a host with little free memory is still chosen when it has the most: there
 })
 
 // Regression: a record naming a declared remote host (carried over by a revive, recovery or handoff) must not launch there while launch writes to the daemon's disk.
-test('a session carried over from a remote host is refused while remote launch is not ready', () => {
-  expect(REMOTE_LAUNCH_READY).toBe(false)
-  expect(hostForSpawn({ carryOver: { host: MINI2 } } as never, 'claude')).toMatchObject({ refused: expect.stringContaining('remote launch is not ready') })
+test('a session carried over from a remote host is refused: remote launch is not built', () => {
+  expect(hostForSpawn({ carryOver: { host: MINI2 } } as never, 'claude')).toMatchObject({ refused: expect.stringContaining('remote launch is not built') })
 })
 
 test('with no host configured it is local, and when no host answers or has a free session slot the answer is a refusal that names each', () => {
@@ -50,11 +49,10 @@ test('with no host configured it is local, and when no host answers or has a fre
   expect(refused).toMatchObject({ refused: expect.stringContaining('mini2: not answering; mini3: at its 4 sessions') })
 })
 
-test('while remote launch is not ready, a spawn is placed on local even when a reachable remote has the most free memory', () => {
+test('a spawn is placed on local even when a reachable remote has the most free memory', () => {
   const mini = { name: MINI2, bridgeEndpoint: '/x', maxSessions: 4, view: () => ({ liveness: () => 'alive' }), reading: () => ({ freeRamMB: 64 * GB }) } as unknown as DeclaredHost
   hosts.configure([mini])
   try {
-    expect(REMOTE_LAUNCH_READY).toBe(false)
     const placed = hostForSpawn(undefined, 'claude')
     expect(placed).toMatchObject({ host: LOCAL_HOST })
     if ('started' in placed) placed.started()

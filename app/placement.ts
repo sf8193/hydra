@@ -11,12 +11,11 @@ export const PENDING_SPAWN_MB = 2_048
 export const PENDING_BOUND_MS = 2 * 60_000
 
 /**
- * Placement considers `local` only until a session can start on another machine end to end. A spawn placed on a remote host today starts half a session: its worktree,
- * token, prompt, exit and log files, trust entry and plugin sync are written on the daemon's disk (app/lifecycle/spawn-stages.ts, engines/claude-engine.ts, the
- * launch's pipe-pane and capture-pane, and the death check that reads the exit and log files in app/bridge-server.ts), and the tmux command `cd`s into a daemon path
- * the other machine does not have. Each of those moves to the host (`put`, `worktree`, `runTask`) before this becomes true.
+ * A session cannot start on another machine yet: its worktree, token, prompt, exit and log files, trust entry and plugin sync are written on the daemon's disk
+ * (app/lifecycle/spawn-stages.ts, engines/claude-engine.ts, the launch's pipe-pane and capture-pane, and the death check that reads the exit and log files in
+ * app/bridge-server.ts), and the tmux command `cd`s into a daemon path the other machine does not have. So placement offers `local` only and a continuation of a
+ * session on another machine is refused. Each of those moves to the host (`put`, `worktree`, `runTask`) before either changes.
  */
-export const REMOTE_LAUNCH_READY = false
 
 /** One host as placement sees it. `freeRamMB` undefined: the host has not said. `sessions`: live records on it; `pending`: starts begun there that no snapshot shows yet. */
 export type PlacementHost = { name: HostName; freeRamMB?: number; sessions: number; pending: number; maxSessions?: number; reachable: boolean }
@@ -46,9 +45,9 @@ const starting = new Map<HostName, Set<object>>()
 /** How many starts on `name` have begun and not yet answered. */
 export const pendingOn = (name: HostName): number => starting.get(name)?.size ?? 0
 
-/** The hosts placement chooses among, each as the daemon last read it: `local` alone until `REMOTE_LAUNCH_READY`. */
+/** The hosts placement chooses among, each as the daemon last read it: `local` alone (see above). */
 function placementHosts(): PlacementHost[] {
-  return hosts.all().filter(({ name }) => REMOTE_LAUNCH_READY || name === LOCAL_HOST).map(({ name, host, maxSessions }) => {
+  return hosts.all().filter(({ name }) => name === LOCAL_HOST).map(({ name, host, maxSessions }) => {
     const reading = host.reading()
     return {
       name,
@@ -75,7 +74,7 @@ export function hostForSpawn(opts: SpawnOpts | undefined, engine: EngineName): S
   if (stays) {
     // Only Claude's session can live on another machine, and a handoff may change the engine: it cannot take its work elsewhere.
     if (stays !== LOCAL_HOST && !engineProfile(engine).runsOnOtherHost) return { refused: `${engineProfile(engine).label} runs only on ${LOCAL_HOST}; this session's work is on ${stays}` }
-    if (stays !== LOCAL_HOST && !REMOTE_LAUNCH_READY) return { refused: `remote launch is not ready: this session's work is on ${stays}` }
+    if (stays !== LOCAL_HOST) return { refused: `a session cannot start on ${stays} yet: remote launch is not built` }
     return { host: stays, started: () => {} }
   }
   const placed = choosePlacement({ engine, hosts: placementHosts(), pendingSpawnMB: PENDING_SPAWN_MB })

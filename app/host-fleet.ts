@@ -50,7 +50,12 @@ export function startHosts(
   declared: Readonly<Record<string, HostConfig>>,
   deps: { forward: typeof startForward; listen: typeof startHostBridgeListener; observe: () => Promise<void> } = { forward: startForward, listen: startHostBridgeListener, observe: observeHosts },
 ): void {
-  const remote = Object.values(declared).map(config => ({ config, host: new SshHost({ name: config.name, target: config.ssh, ...(config.command && { command: config.command }), ...(config.maxSessions !== undefined && { maxSessions: config.maxSessions }) }) }))
+  const remote: { config: HostConfig; host: SshHost }[] = []
+  for (const config of Object.values(declared)) {
+    try { remote.push({ config, host: new SshHost({ name: config.name, target: config.ssh, ...(config.command && { command: config.command }), ...(config.maxSessions !== undefined && { maxSessions: config.maxSessions }) }) }) } catch (err) {
+      process.stderr.write(`daemon: host ${config.name} is not used: ${err}\n`)
+    }
+  }
   hosts.configure(remote.map(r => r.host))
   for (const { config, host } of remote) {
     try { deps.listen(config.name, hostListenerSock(config.name)) } catch (err) {
@@ -74,7 +79,7 @@ export function startHosts(
 }
 
 const stops: Array<() => void> = []
-/** At shutdown: ends each host's ssh forward and its snapshot interval, so no ssh child outlives the daemon. */
+/** At shutdown: ends each host's ssh forward and its snapshot interval, so no forward outlives the daemon (the ssh control masters of `SshHost` stay up to ten minutes and a restarted daemon reuses them). */
 export function stopHosts(): void {
   for (const stop of stops.splice(0)) stop()
   answering.clear()

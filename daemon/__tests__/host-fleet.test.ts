@@ -76,10 +76,10 @@ test('a host that stays up is not reconciled again on the next tick', async () =
   expect(host.log).toEqual(['snapshot'])
 })
 
-test('the ssh forward is a remote unix-socket forward that replaces a stale socket and ends when it cannot be made; it starts again when ssh ends', async () => {
+test('the ssh forward is a remote unix-socket forward that ends when it cannot be made; it starts again when ssh ends', async () => {
   const argv = forwardArgv('user@mini2', '/tmp/hydra-bridge-mini2.sock', hostListenerSock(MINI))
   expect(argv.join(' ')).toContain(`-R /tmp/hydra-bridge-mini2.sock:${hostListenerSock(MINI)}`)
-  for (const f of ['ExitOnForwardFailure=yes', 'StreamLocalBindUnlink=yes', 'ServerAliveInterval=10', 'ServerAliveCountMax=3', 'BatchMode=yes']) expect(argv).toContain(f)
+  for (const f of ['ExitOnForwardFailure=yes', 'ServerAliveInterval=10', 'ServerAliveCountMax=3', 'BatchMode=yes']) expect(argv).toContain(f)
   expect(argv.at(-1)).toBe('user@mini2')
 
   const spawned: string[][] = []
@@ -127,4 +127,15 @@ test('shutdown stops every host\'s forward; a forward\'s end is logged with the 
     expect(stopped).toEqual(['/tmp/hydra-bridge-mini2.sock'])   // the host's own endpoint, not a second computation
     expect(told.join('')).toContain('host mini2: ssh forward exited (code 255), restarting in 5 s')
   } finally { process.stderr.write = written }
+})
+
+// Regression: an unusable host entry (a target ssh would read as an option) must not stop the daemon booting or the other hosts.
+test('a host whose ssh target is refused is left out; the others are still set up', () => {
+  const told: string[] = [], written = process.stderr.write
+  process.stderr.write = ((m: string) => { told.push(m); return true }) as any
+  try {
+    startHosts({ bad: { name: 'bad' as HostName, ssh: '-oProxyCommand=x' }, mini2: { name: MINI, ssh: 'u@mini2' } }, { listen: (() => {}) as never, observe: async () => {}, forward: (() => () => {}) as never })
+    expect(hosts.all().map(h => h.name).sort()).toEqual(['local' as HostName, MINI])
+    expect(told.join('')).toContain('host bad is not used')
+  } finally { process.stderr.write = written; stopHosts() }
 })

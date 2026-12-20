@@ -37,6 +37,7 @@ describe('[hosts.<name>]', () => {
     expect(errorsOf(`[hosts.mini2]\nmax_sessions = 2\n`)).toContain('hosts.mini2.ssh: is required: what ssh connects to, like "mini2" or "user@mini2.local"')
     expect(errorsOf(`[hosts.mini2]\nssh = "-oProxyCommand=x"\n`)[0]).toContain('no leading "-"')
     expect(errorsOf(`[hosts.mini2]\nssh = "a b"\n`)[0]).toContain('no spaces')
+    expect(errorsOf(`[hosts.mini2]\nssh = "a\\u0007b"\n`)[0]).toContain('control characters')
   })
 
   test('command is a program name or path; anything the remote shell would read as syntax is refused', () => {

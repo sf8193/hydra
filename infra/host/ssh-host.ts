@@ -1,7 +1,7 @@
 import { spawn as nodeSpawn, type ChildProcess } from 'child_process'
 import { chmodSync, lstatSync, mkdirSync } from 'fs'
 import { join } from 'path'
-import type { Host, HostName, HostTask, HostView, InteractAction, PaneTarget, PullAnswer, PullRequest, PutAnswer, PutRequest, ScreenOpts, SessionLiveness, StartSpec, StopOutcome, WorktreeAnswer, WorktreeOp, HostTaskAnswer } from '../../shared/host-protocol.js'
+import { isValidSshTarget, type Host, HostName, HostTask, HostView, InteractAction, PaneTarget, PullAnswer, PullRequest, PutAnswer, PutRequest, ScreenOpts, SessionLiveness, StartSpec, StopOutcome, WorktreeAnswer, WorktreeOp, HostTaskAnswer } from '../../shared/host-protocol.js'
 import { decodeResponse, encodeRequest, type WireArgs, type WireOp, type WireValue } from '../../shared/host-wire.js'
 import type { VitalsSnapshot } from '../../shared/vitals-types.js'
 import { MAX_ATTACHMENT_BYTES } from '../../shared/constants.js'
@@ -105,7 +105,6 @@ export const SSH_STDOUT_CAP = Math.ceil(10 * MAX_ATTACHMENT_BYTES * 4 / 3) + 102
 export class InvalidSshTargetError extends Error {
   constructor(readonly target: string) { super(`ssh target ${JSON.stringify(target)} is not a host name`) }
 }
-const VALID_TARGET = /^[^\s\x00-\x1f\x7f-][^\s\x00-\x1f\x7f]*$/
 
 /**
  * The control dir holds the master sockets, so anyone who can write there can ride our logins. It must stay under the state dir: write-confined
@@ -129,9 +128,9 @@ const LINK_FLAGS = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-
 /** How long after the forward's ssh ends before the next is started. */
 export const FORWARD_RETRY_MS = 5_000
 
-/** `ssh -N -R <far socket>:<daemon's socket for this host> <target>`: the far side's bridges reach `localSock`. A forward that cannot be made ends ssh at once (`ExitOnForwardFailure`). `StreamLocalBindUnlink` replaces a socket left by an earlier forward. */
+/** `ssh -N -R <far socket>:<daemon's socket for this host> <target>`: the far side's bridges reach `localSock`. A forward that cannot be made ends ssh at once (`ExitOnForwardFailure`). A socket left by an earlier forward is removed first (`removeStaleArgv`). */
 export function forwardArgv(target: string, remoteSock: string, localSock: string): string[] {
-  return [...LINK_FLAGS, '-o', 'ExitOnForwardFailure=yes', '-o', 'StreamLocalBindUnlink=yes', '-o', 'ControlMaster=no', '-o', 'ControlPath=none', '-N', '-R', `${remoteSock}:${localSock}`, '--', target]
+  return [...LINK_FLAGS, '-o', 'ExitOnForwardFailure=yes', '-o', 'ControlMaster=no', '-o', 'ControlPath=none', '-N', '-R', `${remoteSock}:${localSock}`, '--', target]
 }
 
 /**
@@ -179,7 +178,7 @@ export const runnerArgv = (flags: string[], target: string, argv: string[]): str
 
 /** The production runner: the only place ssh and its flags appear. One master connection per target, so a call costs a channel and not a login. `bin` and `maxStdout` are for specs. */
 export function sshRunner(target: string, controlDir: string = join(STATE_DIR, 'ssh'), bin = 'ssh', maxStdout = SSH_STDOUT_CAP): SshRun {
-  if (!VALID_TARGET.test(target)) throw new InvalidSshTargetError(target)
+  if (!isValidSshTarget(target)) throw new InvalidSshTargetError(target)
   secureControlDir(controlDir)
   const flags = ['-o', 'ControlMaster=auto', '-o', `ControlPath=${join(controlDir, '%C')}`, '-o', 'ControlPersist=10m', ...LINK_FLAGS]
   return (argv, stdin, timeoutMs) => new Promise(resolve => {

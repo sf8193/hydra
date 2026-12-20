@@ -1,4 +1,4 @@
-import { HOST_NAME_RE, LOCAL_HOST, type HostName } from '../shared/host-protocol.js'
+import { HOST_NAME_RE, LOCAL_HOST, isValidSshTarget, type HostName } from '../shared/host-protocol.js'
 import { join2, type Table, type Readers } from './readers.js'
 import type { HostConfig } from './types.js'
 
@@ -20,9 +20,8 @@ export function readHosts(doc: Table, r: Readers): Record<HostName, HostConfig> 
     unknownKeys(t, HOST_KEYS, path)
     const target = str(t, 'ssh', path)
     if (t.ssh === undefined) error(join2(path, 'ssh'), 'is required: what ssh connects to, like "mini2" or "user@mini2.local"')
-    // A target that starts with "-" would be read by ssh as an option.
-    const sshOk = target !== undefined && !target.startsWith('-') && !/\s/.test(target)
-    if (target !== undefined && !sshOk) error(join2(path, 'ssh'), `"${target}" must be a host, or user@host, with no spaces and no leading "-"`)
+    const sshOk = target !== undefined && isValidSshTarget(target)
+    if (target !== undefined && !sshOk) error(join2(path, 'ssh'), `"${target}" must be a host, or user@host, with no spaces or control characters and no leading "-"`)
     const maxSessions = positiveInt(t, 'max_sessions', path)
     const command = str(t, 'command', path)
     const commandOk = command === undefined || COMMAND_RE.test(command)

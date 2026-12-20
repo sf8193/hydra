@@ -87,6 +87,9 @@ declare const hostNameBrand: unique symbol
  * `hosts.of` answers for a name the config no longer has.
  */
 export type HostName = string & { readonly [hostNameBrand]: true }
+/** What ssh may be given as a destination: a host name or `user@host`, no leading `-` (an option), no whitespace or control characters. The one check, for the config loader and for `SshHost`. */
+export const isValidSshTarget = (t: string): boolean => /^[^\s\x00-\x1f\x7f-][^\s\x00-\x1f\x7f]*$/.test(t)
+
 export const LOCAL_HOST = 'local' as HostName
 /** What a `[hosts.<name>]` name may be: lowercase letters, digits and "-", at most 24 characters. It is part of a socket path, so no more. */
 export const HOST_NAME_RE = /^[a-z0-9][a-z0-9-]{0,23}$/
