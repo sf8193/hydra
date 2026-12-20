@@ -5,7 +5,7 @@ import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
 import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { discardInboxFiles, inboxHooks, inboxSafeName, placeInInbox, prepareConfinedInbox, readPlainFile, writeInboxFile } from '../../infra/confined-inbox.js'
+import { discardInboxFiles, inboxHooks, inboxSafeName, prepareConfinedInbox, readPlainFile, writeInboxFile } from '../../infra/confined-inbox.js'
 import { INBOX_DIR_NAME, INBOX_LIMITS } from '../../config/write-confinement.js'
 
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), 'confined-inbox-')))
@@ -202,22 +202,6 @@ describe('writeInboxFile', () => {
     const a = writeInboxFile(shared, 'a.txt', Buffer.from('1')), b = writeInboxFile(shared, 'a.txt', Buffer.from('2'))
     expect(a).not.toBe(b)
     expect(names(shared).length).toBe(2)
-  })
-})
-
-describe('placeInInbox (a file the daemon already holds, copied in)', () => {
-  test('copies the bytes under a safe name and returns the new path', () => {
-    const src = join(ROOT, 'downloaded.pdf'); writeFileSync(src, 'pdf-bytes')
-    const p = placeInInbox(WORK, src, 'inv oice.pdf')
-    expect(p.startsWith(join(WORK, INBOX_DIR_NAME) + '/')).toBe(true)
-    expect(readFileSync(p, 'utf8')).toBe('pdf-bytes')
-    expect(readFileSync(src, 'utf8')).toBe('pdf-bytes')
-  })
-  test('a link as .inbox refuses the copy and writes nothing outside', () => {
-    const src = join(ROOT, 'downloaded.pdf'); writeFileSync(src, 'pdf-bytes')
-    symlinkSync(OUT, join(WORK, INBOX_DIR_NAME))
-    expect(() => placeInInbox(WORK, src, 'a.pdf')).toThrow()
-    expect(names(OUT)).toEqual(['victim'])
   })
 })
 

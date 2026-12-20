@@ -1,8 +1,14 @@
+import { readFileSync } from 'fs'
 import { mkdtemp, rm, writeFile } from 'fs/promises'
 import { randomUUID } from 'crypto'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import type { HostView, InteractAction, PaneTarget, ScreenOpts, SessionLiveness, StartSpec, StopOutcome, WorktreeAnswer, WorktreeOp } from '../../shared/host-protocol.js'
+import { basename } from 'path'
+import type { HostView, InteractAction, PaneTarget, PullAnswer, PullRequest, PutAnswer, PutRequest, ScreenOpts, SessionLiveness, StartSpec, StopOutcome, WorktreeAnswer, WorktreeOp } from '../../shared/host-protocol.js'
+import { snapshotConfinedFiles } from '../../engines/write-confinement.js'
+import { INBOX_DIR, STATE_DIR } from '../config.js'
+import { discardInboxFiles, prepareConfinedInbox, writeInboxFile } from '../confined-inbox.js'
+import { spillIfLong } from '../quiet-send.js'
 import { exactSession, tmuxAsync, tmuxCreateSession, tmuxLiveness, tmuxTimedOut } from '../tmux.js'
 import { adoptedKeepReason, checkUnpushedCommits, linkedWorktreeAt, processCwds, reattachWorktree, workAtRisk } from '../worktree-manager.js'
 import { vitalsSnapshot, type VitalsSnapshot } from '../vitals-snapshot.js'
@@ -66,6 +72,16 @@ export class LocalHost {
     return (worktreeAnswers[op.kind] as unknown as (o: O) => Promise<WorktreeAnswer[O['kind']]>)(op)
   }
 
+  /** Writes on this disk (the kinds and their answers: PutRequest, PutAnswer). Outside input that is refused comes back as `{ ok: false, reason }`, never thrown. */
+  async put<R extends PutRequest>(req: R): Promise<PutAnswer[R['kind']]> {
+    return (putAnswers[req.kind] as unknown as (r: R) => Promise<PutAnswer[R['kind']]>)(req)
+  }
+
+  /** Reads files on this disk (PullRequest, PullAnswer). Read-only: the copies the confined checks make are removed before the answer. */
+  async pull<R extends PullRequest>(req: R): Promise<PullAnswer[R['kind']]> {
+    return (pullAnswers[req.kind] as unknown as (r: R) => Promise<PullAnswer[R['kind']]>)(req)
+  }
+
   /** A pane's text as tmux prints it (callers trim); `lines` unset or 0 is the visible screen. Rejects when tmux fails or does not answer in time. */
   screen(target: PaneTarget, opts: ScreenOpts = {}): Promise<string> {
     const pane = paneName(target)
@@ -114,6 +130,38 @@ const worktreeAnswers: { [K in WorktreeOp['kind']]: (op: Extract<WorktreeOp, { k
         : await adoptedKeepReason(item.worktree, item.usedBy, undefined, cwdsOnce))
     }
     return reasons
+  },
+}
+
+const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+/** One answer per kind, each typed to its `PutAnswer`. */
+const putAnswers: { [K in PutRequest['kind']]: (req: Extract<PutRequest, { kind: K }>) => Promise<PutAnswer[K]> } = {
+  inbox_batch: async req => {
+    const saved: string[] = []
+    try {
+      const confined = req.target.mode === 'confined' ? req.target : undefined
+      const dir = confined ? prepareConfinedInbox(confined.workdir) : INBOX_DIR
+      for (const f of req.files) saved.push(writeInboxFile(dir, f.name, f.data, confined?.limits))
+      return { ok: true, paths: saved }
+    } catch (err) {
+      discardInboxFiles(saved)
+      return { ok: false, reason: reasonOf(err) }
+    }
+  },
+  text_file: async req => {
+    try {
+      return { ok: true, ...spillIfLong(req.text, join(STATE_DIR, 'messages'), req.from, req.to) }
+    } catch (err) { return { ok: false, reason: reasonOf(err) } }
+  },
+}
+
+const pullAnswers: { [K in PullRequest['kind']]: (req: Extract<PullRequest, { kind: K }>) => Promise<PullAnswer[K]> } = {
+  confined: async req => {
+    if (req.files.length > req.maxFiles) return { ok: false, reason: `at most ${req.maxFiles} ${req.maxFiles === 1 ? "file" : "files"} can be attached to one message` }
+    const snap = snapshotConfinedFiles(req.policy, req.files)
+    if ('refusal' in snap) return { ok: false, reason: snap.refusal }
+    try { return { ok: true, files: snap.files.map(path => ({ name: basename(path), data: readFileSync(path) })) } } finally { snap.cleanup() }
   },
 }
 

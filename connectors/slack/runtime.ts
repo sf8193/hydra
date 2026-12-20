@@ -36,7 +36,9 @@ import { speaksAsOf } from '../../config/pins.js'
 import { NO_SLACK_APP, SLACK_APP_NEEDS, appName, notConnected } from './app.js'
 import { timed } from '../../shared/loop-watch.js'
 import { registerSlackChannelNames } from '../../shared/link-previews.js'
-import { placeInInbox } from '../../infra/confined-inbox.js'
+import { readPlainFile } from '../../infra/confined-inbox.js'
+import { hosts } from '../../infra/host/pool.js'
+import { INBOX_LIMITS } from '../../config/write-confinement.js'
 import { oneLine } from '../../shared/untrusted-text.js'
 import { checkUploads, postThenFiles, type Upload, type UploadResult, type ReplyFiles } from './files.js'
 import { BROADCAST_UNKEYED, BroadcastNotInChannel, KEYED_TOP_LEVEL, onceSlack, postOnce, reusedLine, type OneMessage } from './post-once.js'
@@ -175,9 +177,12 @@ function alertChannel(to: string): string | undefined {
 let watcher: ConversationTable | undefined
 let sweepTimer: ReturnType<typeof setInterval> | undefined
 
-/** A downloaded file's path for a recipient: a copy in its own inbox when it is write-confined (it cannot read the state folder the download is in), else undefined (the download's path stands). */
-export const placeFileFor = (specialist: { canOnlyWriteTo?: unknown; workdir: string } | undefined, src: string, name: string): string | undefined =>
-  specialist?.canOnlyWriteTo ? placeInInbox(specialist.workdir, src, name) : undefined
+/** A downloaded file's path for a recipient: a copy in its own inbox when it is write-confined (it cannot read the state folder the download is in), else undefined (the download's path stands). Rejects with the host's reason when the inbox refuses it. A specialist has no record to name a host and its workdir is on the daemon's machine: `hosts.local` until the SSH-host slice gives it a record. */
+export async function placeFileFor(specialist: { canOnlyWriteTo?: unknown; workdir: string } | undefined, src: string, name: string): Promise<string | undefined> {
+  if (!specialist?.canOnlyWriteTo) return undefined
+  const saved = await hosts.local.put({ kind: 'inbox_batch', target: { mode: 'confined', workdir: specialist.workdir, limits: INBOX_LIMITS }, files: [{ name, data: readPlainFile(src, INBOX_LIMITS.maxFileBytes) }] })
+  return saved.ok ? saved.paths[0] : Promise.reject(new Error(saved.reason))
+}
 
 /**
  * The daemon's one watcher, wired to the state dir and to specialist delivery.

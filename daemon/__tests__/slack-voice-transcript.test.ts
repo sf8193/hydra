@@ -5,6 +5,7 @@ import { join } from 'path'
 import type { InboundMessage } from '../../gateways/gateway.js'
 import { SlackGateway } from '../../gateways/slack.js'
 import { gateway } from '../../infra/config.js'
+import { writeInboxFile } from '../../infra/confined-inbox.js'
 import { buildNotificationPayload } from '../../app/router.js'
 
 // A voice clip through the Slack gateway: the real SlackGateway.downloadAttachments (Slack's API and the file host faked) feeding the real
@@ -37,7 +38,7 @@ let prevEnabled: string | undefined
 function useSlackFile(file: unknown) {
   const gw = new SlackGateway('xapp-dummy')
   ;(gw as any).app = { client: { token: 'xoxb-dummy', conversations: { history: async () => ({ ok: true, messages: [{ ts: TS, files: [file] }] }) } } }
-  gateway.downloadAttachments = ((chatId: string, messageId: string, _dir: string, limits?: any) => gw.downloadAttachments(chatId, messageId, inbox, limits)) as typeof gateway.downloadAttachments
+  gateway.downloadAttachments = ((chatId: string, messageId: string) => gw.downloadAttachments(chatId, messageId, async files => files.map(f => writeInboxFile(inbox, f.name, f.data)))) as typeof gateway.downloadAttachments
 }
 
 beforeEach(() => {

@@ -20,8 +20,6 @@ import {
 } from 'discord.js'
 import { statSync } from 'fs'
 import { COUNT_EMOJI } from './gateway.js'
-import { discardInboxFiles, writeInboxFile } from '../infra/confined-inbox.js'
-import type { InboxLimits } from '../config/write-confinement.js'
 import { GatewayHealth } from '../infra/gateway-health.js'
 import { planReactionReconciliation } from '../shared/reaction-reconcile.js'
 import { linkPreviewsOff } from '../shared/link-previews.js'
@@ -37,6 +35,7 @@ import type {
   MessagePage,
   ThreadInfo,
   DownloadedFile,
+  InboxStore,
   ButtonDef,
   ButtonClick,
   AttachmentInfo,
@@ -483,32 +482,27 @@ export class DiscordGateway implements ChatGateway {
     return { id: thread.id, url }
   }
 
-  async downloadAttachments(channelId: string, messageId: string, inboxDir: string, limits?: InboxLimits): Promise<DownloadedFile[]> {
+  async downloadAttachments(channelId: string, messageId: string, store: InboxStore): Promise<DownloadedFile[]> {
     const msg = await this.fetchMessage(channelId, messageId)
     if (msg.attachments.size === 0) return []
 
-    const results: DownloadedFile[] = []
-    try {
-      for (const att of msg.attachments.values()) {
-        if (att.size > MAX_ATTACHMENT_BYTES) {
-          throw new Error(`attachment too large: ${(att.size / 1024 / 1024).toFixed(1)}MB, max 25MB`)
-        }
-        const res = await fetch(att.url)
-        const buf = Buffer.from(await res.arrayBuffer())
-        const path = writeInboxFile(inboxDir, att.name || `${att.id}`, buf, limits)
-        results.push({
-          path,
-          name: (att.name ?? att.id).replace(/[\[\]\r\n;]/g, '_'),
-          contentType: att.contentType ?? 'unknown',
-          sizeKB: (att.size / 1024).toFixed(0),
-        })
+    const atts = [...msg.attachments.values()]
+    // All of a message's files are held in memory together (at most maxAttachments x the size limit) because the batch is saved all-or-none.
+    const downloaded: { name: string; data: Buffer }[] = []
+    for (const att of atts) {
+      if (att.size > MAX_ATTACHMENT_BYTES) {
+        throw new Error(`attachment too large: ${(att.size / 1024 / 1024).toFixed(1)}MB, max 25MB`)
       }
-    } catch (err) {
-      // A confined session's inbox is its own folder: files this call already saved are not left behind for a message that says none were.
-      if (limits) discardInboxFiles(results.map(r => r.path))
-      throw err
+      const res = await fetch(att.url)
+      downloaded.push({ name: att.name || `${att.id}`, data: Buffer.from(await res.arrayBuffer()) })
     }
-    return results
+    const paths = await store(downloaded)
+    return atts.map((att, i) => ({
+      path: paths[i]!,
+      name: (att.name ?? att.id).replace(/[\[\]\r\n;]/g, '_'),
+      contentType: att.contentType ?? 'unknown',
+      sizeKB: (att.size / 1024).toFixed(0),
+    }))
   }
 
   async sendDM(userId: string, text: string, buttons?: ButtonDef[]): Promise<void> {

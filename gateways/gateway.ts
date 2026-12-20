@@ -5,7 +5,6 @@
  * Each gateway handles its own connection lifecycle, message normalization,
  * and platform-specific API calls.
  */
-import type { InboxLimits } from '../config/write-confinement.js'
 import type { BoardNeed, HomeBoard, OnYouFits } from '../shared/home-board.js'
 import type { HomeLayout } from '../shared/home-layout.js'
 import type { PermissionGap } from '../shared/permission-gaps.js'
@@ -83,6 +82,9 @@ export type ReplyContext = {
   content: string | null
   byUs: boolean
 }
+
+/** Saves one message's files, all or none, and returns their paths in order; rejects with the reason when a file is refused. */
+export type InboxStore = (files: readonly { name: string; data: Uint8Array }[]) => Promise<string[]>
 
 export type DownloadedFile = {
   path: string
@@ -278,8 +280,8 @@ export interface ChatGateway {
   getThreadStarterInfo(channelId: string): Promise<ThreadStarterInfo | null>
 
   // Attachments
-  /** Saves a message's attachments in `inboxDir`. `limits` is given for a write-confined specialist's own inbox (its caps and the checks of infra/confined-inbox.ts); absent for the shared inbox. */
-  downloadAttachments(channelId: string, messageId: string, inboxDir: string, limits?: InboxLimits): Promise<DownloadedFile[]>
+  /** Downloads a message's attachments, then saves them all with `store` (one call, so a refused file leaves none of the message's files behind): nothing is saved when a download fails. */
+  downloadAttachments(channelId: string, messageId: string, store: InboxStore): Promise<DownloadedFile[]>
 
   // Users
   sendDM(userId: string, text: string, buttons?: ButtonDef[]): Promise<void>

@@ -16,6 +16,7 @@ import { envelopeFor, sendToThread, sendsToRefusal } from './sends-to.js'
 import { countsOf, noteReply, noteSent } from '../sessions/message-tally.js'
 import { READ_ONLY_DISALLOWED_TOOLS, claudeLaunchCwd, doSpawnSession, handOff, handoffNoteFate, reportHandoffFailure, killSession, predecessorOf, runPreHandoffHook, sessionDir, type PreHandoffVerdict } from './session-lifecycle.js'
 import { fallbackDescription, formatDuration, chunk, checkSendable, parseDuration, safeSend, withOutbound } from '../infra/util.js'
+import { hosts } from '../infra/host/pool.js'
 import { hasSession } from '../infra/host/session-presence.js'
 import { occupancy, resolveSendTarget } from '../sessions/session-reachability.js'
 import { occupied, senderRefusal } from '../sessions/occupancy.js'
@@ -26,8 +27,9 @@ import { dispatchAdvance, finishPrivateProtocolChildLaunch, isProtocolParticipan
 import { watchPr, unwatchPr, reportGithubPost, listWatches, getWatchesBySession, formatWatchEntry, fetchPrTitle, parsePrUrl } from '../connectors/github/pr-watch.js'
 import { resolvePrUrl } from '../connectors/github/detect-pr.js'
 import { adoptWorktree } from './session-worktrees.js'
-import { fileArgTools, snapshotConfinedFiles } from '../engines/write-confinement.js'
-import { attachmentTarget } from './attachment-target.js'
+import { fileArgTools } from '../engines/write-confinement.js'
+import { attachmentStore } from './attachment-target.js'
+import { stagePulled } from './pulled-files.js'
 import { fileRefusal } from '../config/write-confinement.js'
 import { bindConversation, unbindConversation, formatConversationsFor, replyInConversation, editInConversation, deleteInConversation, fetchInConversation, ownConversationRefusal, type OwnUse } from '../connectors/slack/runtime.js'
 import { reactOrUnreact } from './react-message.js'
@@ -291,9 +293,13 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
     // checked here, once, for every tool it holds that takes `files`; the gateway is given daemon-owned copies, never the session's paths. A session
     // known to be confined only by its bridge's declaration (no record, so no policy) attaches nothing.
     if (callerSessionId && isWriteConfinedSession(callerSessionId) && fileArgTools().includes(name) && args.files !== undefined) {
-      const w = registry.get(callerSessionId)?.policy?.canOnlyWriteTo
-      const checked = w && Array.isArray(args.files) ? snapshotConfinedFiles(w, args.files) : { refusal: w ? fileRefusal(String(args.files)) : 'this session is write-confined but has no record to say which files it may read, so nothing is attached' }
-      if ('refusal' in checked) throw new Error(`${name}: ${checked.refusal}`)
+      const record = registry.get(callerSessionId)
+      const w = record?.policy?.canOnlyWriteTo
+      if (!record || !w) throw new Error(`${name}: this session is write-confined but has no record to say which files it may read, so nothing is attached`)
+      if (!Array.isArray(args.files)) throw new Error(`${name}: ${fileRefusal(String(args.files))}`)
+      const pulled = await hosts.of(record).pull({ kind: 'confined', policy: w, files: args.files, maxFiles: gateway.maxAttachments })
+      if (!pulled.ok) throw new Error(`${name}: ${pulled.reason}`)
+      const checked = stagePulled(pulled.files)
       cleanups.push(checked.cleanup)
       args = { ...args, files: checked.files }
     }
@@ -478,13 +484,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
 
       case 'download_attachment': {
         // The one answer for where this session's files go (app/attachment-target.ts); a confined session with no record gets a refusal.
-        const { dir, limits } = attachmentTarget(callerSessionId)
-        const results = await gateway.downloadAttachments(
-          call.args.chat_id,
-          call.args.message_id,
-          dir,
-          limits,
-        )
+        const results = await gateway.downloadAttachments(call.args.chat_id, call.args.message_id, attachmentStore(callerSessionId))
         if (results.length === 0) {
           return { content: [{ type: 'text', text: `message ${call.args.message_id} has no downloadable attachments` }] }
         }
@@ -796,8 +796,9 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         const quietOutcome = wantsQuiet
           ? await Promise.all([caller ? partyOf(caller, id => gateway.getThreadUrl(id)) : { name: senderName, emoji: emojiOfName(senderName) }, partyOf(targetSession, id => gateway.getThreadUrl(id))])
             .then(([from, to]) => quietSend(
-              { from, to, type: msgType as SendType, text, summary, dir: join(STATE_DIR, 'messages') },
+              { from, to, type: msgType as SendType, text, summary },
               {
+                spill: (t, f, r) => hosts.of(targetSession).put({ kind: 'text_file', text: t, from: f, to: r }),
                 postLine: line => postThread ? postSubtext(postThread, line) : Promise.reject(new Error(`${targetSession.tmuxName} has no thread the gateway can address`)),
                 ...(echoThread ? { postEcho: (line: string) => postSubtext(echoThread, line) } : {}),
                 log: m => process.stderr.write(`daemon: ${m}\n`),

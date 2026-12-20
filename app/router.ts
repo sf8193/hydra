@@ -1,5 +1,5 @@
 import { gateway, PERMISSION_REPLY_RE } from '../infra/config.js'
-import { attachmentTarget, tellsSaveFailure } from './attachment-target.js'
+import { attachmentStore, tellsSaveFailure } from './attachment-target.js'
 import { reserveUserIngress } from './user-ingress.js'
 import { extractContextLinks, warmContextLink, MAX_CONTEXT_LINKS } from './context-links.js'
 import { refreshDashboard } from './dashboard.js'
@@ -81,8 +81,7 @@ export async function buildNotificationPayload(
   if (msg.attachments.length > 0) {
     try {
       // A write-confined session reads only its own folder: its files go to its own inbox there, and the path is told to it.
-      const { dir, limits } = attachmentTarget(targetSessionId)
-      downloadedFiles = await gateway.downloadAttachments(registry.resolveThreadId(msg), msg.id, dir, limits)
+      downloadedFiles = await gateway.downloadAttachments(registry.resolveThreadId(msg), msg.id, attachmentStore(targetSessionId))
     } catch (err) {
       process.stderr.write(`daemon: auto-download failed for ${msg.id}: ${err}\n`)
       // A confined session is told why (a full or replaced inbox is its own folder's to fix); the shared inbox's failures stay in the log, as before.

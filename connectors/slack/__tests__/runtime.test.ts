@@ -1356,18 +1356,40 @@ describe('reply_to answers in the thread of one message', () => {
 })
 
 describe('placeFileFor (a download for a specialist that reads only its own folder)', () => {
-  test('a write-confined specialist gets a copy in <workdir>/.inbox; any other recipient gets nothing, so the download stands', () => {
+  test('a write-confined specialist gets a copy in <workdir>/.inbox; any other recipient gets nothing, so the download stands', async () => {
     const { mkdtempSync, writeFileSync, readFileSync, realpathSync } = require('fs') as typeof import('fs')
     const { tmpdir } = require('os') as typeof import('os')
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'place-file-')))
     try {
       const src = join(root, 'F1-a.pdf'); writeFileSync(src, 'bytes')
       const work = join(root, 'work'); require('fs').mkdirSync(work)
-      const p = placeFileFor({ canOnlyWriteTo: 'workdir', workdir: work }, src, 'a.pdf')!
+      const p = (await placeFileFor({ canOnlyWriteTo: 'workdir', workdir: work }, src, 'a.pdf'))!
       expect(p.startsWith(join(work, '.inbox') + '/')).toBe(true)
       expect(readFileSync(p, 'utf8')).toBe('bytes')
-      expect(placeFileFor({ workdir: work }, src, 'a.pdf')).toBeUndefined()
-      expect(placeFileFor(undefined, src, 'a.pdf')).toBeUndefined()
+      expect(await placeFileFor({ workdir: work }, src, 'a.pdf')).toBeUndefined()
+      expect(await placeFileFor(undefined, src, 'a.pdf')).toBeUndefined()
+    } finally { rmSync(root, { recursive: true, force: true }) }
+  })
+  test('a link as .inbox refuses the copy and writes nothing outside', async () => {
+    const fs = require('fs') as typeof import('fs')
+    const root = fs.realpathSync(fs.mkdtempSync(join(require('os').tmpdir(), 'place-file-')))
+    try {
+      const src = join(root, 'F1-a.pdf'); fs.writeFileSync(src, 'bytes')
+      const work = join(root, 'work'), out = join(root, 'out'); fs.mkdirSync(work); fs.mkdirSync(out)
+      fs.symlinkSync(out, join(work, '.inbox'))
+      await expect(placeFileFor({ canOnlyWriteTo: 'workdir', workdir: work }, src, 'a.pdf')).rejects.toThrow()
+      expect(fs.readdirSync(out)).toEqual([])
+    } finally { rmSync(root, { recursive: true, force: true }) }
+  })
+  test('a download with a second name (a hardlink) is refused, so a file outside the download folder is never copied in', async () => {
+    const fs = require('fs') as typeof import('fs')
+    const root = fs.realpathSync(fs.mkdtempSync(join(require('os').tmpdir(), 'place-file-')))
+    try {
+      const secret = join(root, 'secret'); fs.writeFileSync(secret, 'keep')
+      const src = join(root, 'F1-a.pdf'); fs.linkSync(secret, src)
+      const work = join(root, 'work'); fs.mkdirSync(work)
+      await expect(placeFileFor({ canOnlyWriteTo: 'workdir', workdir: work }, src, 'a.pdf')).rejects.toThrow()
+      expect(fs.existsSync(join(work, '.inbox')) ? fs.readdirSync(join(work, '.inbox')) : []).toEqual([])
     } finally { rmSync(root, { recursive: true, force: true }) }
   })
 })

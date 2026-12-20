@@ -40,8 +40,8 @@ beforeEach(() => {
   lookups = []
   realDownload = gateway.downloadAttachments
   realStarter = gateway.getThreadStarterInfo
-  gateway.downloadAttachments = (async (chatId: string, messageId: string, inboxDir: string) => {
-    lookups.push(`${chatId} ${messageId} ${inboxDir}`)
+  gateway.downloadAttachments = (async (chatId: string, messageId: string) => {
+    lookups.push(`${chatId} ${messageId}`)
     return []
   }) as typeof gateway.downloadAttachments
   gateway.getThreadStarterInfo = (async () => null) as typeof gateway.getThreadStarterInfo
@@ -60,13 +60,13 @@ describe('buildNotificationPayload attachment lookup', () => {
       existingThreadId: `${CHANNEL}:${THREAD_TS}`,
     }), `${CHANNEL}:${THREAD_TS}`)
 
-    expect(lookups).toEqual([`${CHANNEL}:${THREAD_TS} ${MESSAGE_TS} ${INBOX_DIR}`])
+    expect(lookups).toEqual([`${CHANNEL}:${THREAD_TS} ${MESSAGE_TS}`])
   })
 
   test('a top-level message is looked up by the bare channel ID', async () => {
     await buildNotificationPayload(inbound(), CHANNEL)
 
-    expect(lookups).toEqual([`${CHANNEL} ${MESSAGE_TS} ${INBOX_DIR}`])
+    expect(lookups).toEqual([`${CHANNEL} ${MESSAGE_TS}`])
   })
 
   test('the session thread is not used as the lookup ID', async () => {
@@ -75,7 +75,7 @@ describe('buildNotificationPayload attachment lookup', () => {
       effectiveThreadId: `${CHANNEL}:${THREAD_TS}`,
     }), `${CHANNEL}:1789999999.000001`)
 
-    expect(lookups).toEqual([`${CHANNEL}:${THREAD_TS} ${MESSAGE_TS} ${INBOX_DIR}`])
+    expect(lookups).toEqual([`${CHANNEL}:${THREAD_TS} ${MESSAGE_TS}`])
   })
 
   test('a failed download leaves the notification intact without local paths', async () => {

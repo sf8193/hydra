@@ -3,6 +3,7 @@ import { randomBytes } from 'crypto'
 import { join } from 'path'
 import { clean } from '../shared/untrusted-text.js'
 import type { SendType } from '../shared/tool-definitions.js'
+import type { PutAnswer } from '../shared/host-protocol.js'
 
 // Session-to-session sends reach the recipient's session in full. A question or a result shows one
 // subtext line in each thread instead of the whole text: 📨 in the recipient's, 📤 in the sender's.
@@ -97,6 +98,8 @@ export function shouldQuiet(o: { protocolParticipant: boolean; hasFiles: boolean
 }
 
 export type QuietIO = {
+  /** Saves a long text for the recipient (`put` `text_file` on its host) and says what it is shown; a refusal is `{ ok: false }`, and the full text is delivered. */
+  spill: (text: string, from: string, to: string) => Promise<PutAnswer['text_file']>
   postLine: (line: string) => Promise<unknown>
   /** Posts to the sender's own thread; absent when there is none to post to. */
   postEcho?: (line: string) => Promise<unknown>
@@ -124,18 +127,16 @@ export function linesNote(lines?: Lines): string {
  * speaking to the human: only a session's own reply does that.
  */
 export async function quietSend(
-  o: { from: Party; to: Party; type: SendType; text: string; summary?: string; dir: string },
+  o: { from: Party; to: Party; type: SendType; text: string; summary?: string },
   io: QuietIO,
 ): Promise<{ delivered: string; lines?: Lines }> {
   let delivered = o.text
   let path: string | undefined
-  try {
-    const spilled = spillIfLong(o.text, o.dir, o.from.name, o.to.name)
+  const spilled = await io.spill(o.text, o.from.name, o.to.name).catch(err => ({ ok: false as const, reason: err instanceof Error ? err.message : String(err) }))
+  if (spilled.ok) {
     delivered = spilled.text
     path = spilled.path
-  } catch (err) {
-    io.log(`quiet-send: spill failed, delivering full text: ${err instanceof Error ? err.message : err}`)
-  }
+  } else io.log(`quiet-send: spill failed, delivering full text: ${spilled.reason}`)
   if (!showsLine(o.type)) return { delivered }
   const post = async (what: string, send: () => Promise<unknown>) => {
     try {

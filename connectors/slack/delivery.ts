@@ -378,7 +378,7 @@ export class Delivery {
           }
           local = dest
           // A recipient that reads only its own folder is handed a copy there: the download stays where the state folder keeps it, for the next recipient and the sweep.
-          try { ref.path = this.host.deps.placeFile?.(to, dest, f.name) ?? dest } catch (err) {
+          try { ref.path = await this.host.deps.placeFile?.(to, dest, f.name) ?? dest } catch (err) {
             ref.note = `not saved in its inbox (${err instanceof Error ? err.message : err})`
             this.host.deps.log(`daemon: slack connector: saving ${f.id} for ${to} in its inbox failed: ${ref.note}\n`)
           }

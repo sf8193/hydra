@@ -1,6 +1,8 @@
 // these three types move into shared/ when the SSH-host slice defines the wire form.
 import type { ReattachResult, LinkedWorktree } from '../infra/worktree-manager.js'
 import type { AdoptedWorktree } from '../sessions/registry.js'
+import type { InboxLimits } from '../config/write-confinement.js'
+import type { LaunchPolicy } from './launch-policy.js'
 
 /**
  * What a session's host says about the session's execution. 'unreachable' means the host could not answer (a hung
@@ -77,3 +79,37 @@ export type WorktreeAnswer = {
   unpushed: number
   audit: (string | null)[]
 }
+
+/** A refusal of outside input (a full inbox, a link where a folder should be, a file over the limit, a path the session may not send): data, so no host call throws for it. `reason` is the text a person is shown. */
+export type Refused = { ok: false; reason: string }
+
+/** Where an inbox batch lands: the shared inbox of the host's state folder, or a write-confined session's own `<workdir>/.inbox`, with the limits the host enforces on it. */
+export type InboxTarget = { mode: 'shared' } | { mode: 'confined'; workdir: string; limits: InboxLimits }
+
+/**
+ * A write on the host's disk. One kind per thing written; `PutAnswer` types each answer. Bytes are `Uint8Array` here: how they cross a wire is the transport's concern (the SSH-host slice).
+ * `inbox_batch`: a message's files, saved all or none (a refused file leaves no file of the batch behind). `text_file`: a long message saved for the recipient to read; the host owns where.
+ */
+export type PutRequest =
+  | { kind: 'inbox_batch'; target: InboxTarget; files: readonly { name: string; data: Uint8Array }[] }
+  | { kind: 'text_file'; text: string; from: string; to: string }
+
+/**
+ * `inbox_batch`: the paths saved, one per file in order. `text_file`: what the recipient is shown (`text`: the message itself when it is short, else its head and the path) and
+ * the path it was saved under (absent when it was short and nothing was written).
+ */
+export type PutAnswer = {
+  inbox_batch: { ok: true; paths: string[] } | Refused
+  text_file: { ok: true; text: string; path?: string } | Refused
+}
+
+/**
+ * A read of files on the host's disk. `confined`: the `files` a write-confined session named to attach, checked as `snapshotConfinedFiles` checks them (the decision on the path, the
+ * open without following a link, one name only, the size limit) on the host; the answer is the bytes of each, in order. One refusal refuses all.
+ */
+/** A file as the session's tool call named it: not trusted here, checked by the host that reads it (`snapshotConfinedFiles`). */
+export type RequestedFile = unknown
+export type PullRequest = { kind: 'confined'; policy: NonNullable<LaunchPolicy['canOnlyWriteTo']>; files: readonly RequestedFile[]; maxFiles: number }
+
+/** `confined`: each file's bytes and the name to send it as, or the refusal's text. Names are unique within one answer: the host owns that (locally, the snapshot's `${i}-` prefix). */
+export type PullAnswer = { confined: { ok: true; files: { name: string; data: Uint8Array }[] } | Refused }
