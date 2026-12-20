@@ -73,9 +73,9 @@ export function hostForSpawn(opts: SpawnOpts | undefined, engine: EngineName): S
   const parent = opts?.forkFrom ? registry.findByName(opts.forkFrom.parentName) : undefined
   const stays = opts?.carryOver?.host ?? (parent && hosts.nameOf(parent))
   if (stays) {
-    if (stays !== LOCAL_HOST && !REMOTE_LAUNCH_READY) return { refused: `remote launch is not ready: this session's work is on ${stays}` }
     // Only Claude's session can live on another machine, and a handoff may change the engine: it cannot take its work elsewhere.
     if (stays !== LOCAL_HOST && !engineProfile(engine).runsOnOtherHost) return { refused: `${engineProfile(engine).label} runs only on ${LOCAL_HOST}; this session's work is on ${stays}` }
+    if (stays !== LOCAL_HOST && !REMOTE_LAUNCH_READY) return { refused: `remote launch is not ready: this session's work is on ${stays}` }
     return { host: stays, started: () => {} }
   }
   const placed = choosePlacement({ engine, hosts: placementHosts(), pendingSpawnMB: PENDING_SPAWN_MB })

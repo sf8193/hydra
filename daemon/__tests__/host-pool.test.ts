@@ -76,8 +76,8 @@ describe('a successor stays on its predecessor\'s machine', () => {
   test('carryOver names the host (local for a record that names none), and a spawn that carries it is not placed', () => {
     expect(carryOver({ host: MINI } as SessionInfo).host).toBe(MINI)
     expect(carryOver({} as SessionInfo).host).toBe(hosts.localName)
-    // mini2 is not declared and not answering: the revive still names it, and nothing starts elsewhere.
-    expect(hostForSpawn({ carryOver: carryOver({ host: MINI } as SessionInfo) }, 'claude')).toMatchObject({ host: MINI })
+    // mini2 is not declared and not answering: the revive still names it, and nothing starts elsewhere (it is refused while remote launch is not ready).
+    expect(hostForSpawn({ carryOver: carryOver({ host: MINI } as SessionInfo) }, 'claude')).toMatchObject({ refused: expect.stringContaining('remote launch is not ready') })
   })
 
   test('a handoff to an engine that only runs on local is refused when the work is on another machine', () => {
