@@ -15,9 +15,9 @@ import {
   type MessageMentionOptions,
   type TextBasedChannel,
 } from 'discord.js'
-import type { HomeDrawing, HomeRequest } from './gateway.js'
+import type { NeedDrawing, HomeDrawing, HomeRequest } from './gateway.js'
 import { NEEDS_LAYOUT, SESSIONS_LAYOUT, type HomeLayout } from '../shared/home-layout.js'
-import { moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, inTrouble, holderTitle, runsOf, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
+import { moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, inTrouble, holderTitle, runsOf, needGroups, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
 import { homeStatusName } from '../infra/home-status.js'
 import { cutAtWord } from '../shared/text.js'
 
@@ -42,7 +42,7 @@ const RETIRED_COMMAND = 'home'
 export const EMBED_LIMITS = { description: 4096, title: 256, total: 6000, embeds: 10 }
 /** The most messages one `/action_items` answers with: the reply and its follow-ups. */
 export const MAX_PAGES = 4
-/** The most sessions one `/action_items` shows: MAX_PAGES hold about 47 rows when every row carries progress. Past it, sessions are counted and their status is not read. */
+/** The most sessions one `/action_items` shows: MAX_PAGES hold about 47 rows when every row carries progress. Past it, sessions are counted and their status is not read, except one that holds an operator turn or is known to be in trouble (rowsOf). */
 export const HOME_ROWS = 40
 const COLOR = 0x5865f2
 const NO_MENTIONS = { parse: [] } satisfies MessageMentionOptions
@@ -165,10 +165,11 @@ function longIdleRow(sessions: HomeBoard['longIdle']): string {
   return names.join(' · ')
 }
 
-const onYouLine = (n: BoardNeed): string => `- ${n.key ? `${titleText(n.key, n.name)}${n.label ? ` \`${n.label.replaceAll('`', "'")}\`` : ''}${n.holder ? ` · **${esc(n.holder)}**` : ''} · ${moveText(n.text, actUrl(n))}` : `${n.holder ? `**${esc(n.holder)}** · ` : ''}${moveText(n.text, n.moveUrl)}`}${n.wait ? ` · ${n.wait}` : ''}${n.chip ? ` · ${chipText(n.chip)}` : ''}${n.key ? keyText(n.key, n.url, n.name).map(k => ` · ${k}`).join('') : ''}`
+const handleText = (n: BoardNeed): string => n.handle ? `**${n.handle}** ` : ''
+const onYouLine = (n: BoardNeed): string => `- ${handleText(n)}${n.key ? `${titleText(n.key, n.name)}${n.label ? ` \`${n.label.replaceAll('`', "'")}\`` : ''}${n.holder ? ` · **${esc(n.holder)}**` : ''} · ${moveText(n.text, n.post ?? actUrl(n))}` : `${n.holder ? `**${esc(n.holder)}** · ` : ''}${moveText(n.text, n.post ?? n.moveUrl)}`}${n.wait ? ` · ${n.wait}` : ''}${n.chip ? ` · ${chipText(n.chip)}` : ''}${n.key ? keyText(n.key, n.url, n.name).map(k => ` · ${k}`).join('') : ''}`
 /** One line per need, a session's run under its name once. */
 const onYouText = (needs: BoardNeed[], more: number, pastDay: number): string =>
-  [...runsOf(needs).flatMap(r => [...(r.session ? [`**${link(r.session.url, r.session.name)}**`] : []), ...r.needs.map(onYouLine)]), ...(more ? [`_${moreText(more, pastDay)}_`] : [])].join('\n')
+  [...needGroups(needs).flatMap(g => [...(g.kind ? [`__${g.kind}__ · ${g.needs.length}`] : []), ...runsOf(g.needs).flatMap(r => [...(r.session ? [`**${link(r.session.url, r.session.name)}**`] : []), ...r.needs.map(onYouLine)])]), ...(more ? [`_${moreText(more, pastDay)}_`] : [])].join('\n')
 
 /** Whether one row has room for the On you with these `needs` listed, `more` counted past them (`pastDay` of those past a day). */
 export const onYouFits: OnYouFits = (needs, more, pastDay) => onYouText(needs, more, pastDay).length <= ROW_MAX
@@ -177,7 +178,48 @@ export const onYouFits: OnYouFits = (needs, more, pastDay) => onYouText(needs, m
 const never: OnYouFits = () => true
 
 /** How Discord draws the board: rows with their builders rolled into them (no nesting), the default layout of `/action_items`. */
-export const HOME_DRAWING: HomeDrawing = { fits: never, surface: 'discord', layout: NEEDS_LAYOUT, nests: false, uncut: true }
+/** The most a post may hold: Discord's message limit, which a post is never split past (it is edited whole). */
+const POST_MAX = 2000
+/** `s` cut at a word to at most `n` characters, ending `…` when anything was left out. */
+const cutText = (s: string, n: number): string => {
+  if (s.length <= n) return s
+  if (n <= 1) return ''
+  const head = s.slice(0, n - 1), at = head.lastIndexOf(' ')
+  return `${(at > n / 2 ? head.slice(0, at) : head).trimEnd()}…`
+}
+/**
+ * The need post: one message in its session's thread that says the need whole, so the operator never has to open the board to act. The act and its link
+ * first (the handle, the name, the act as the link), then the context (at most 3 lines), then have, default and links, then how to answer. Closed, it is struck through and ticked.
+ */
+const needPost: NeedDrawing['post'] = (n, handle, closed, guest) => {
+  const head = `**${handle}** · ${n.name || n.key ? `**${esc(n.name || n.key!)}** · ` : ''}${moveText(n.text, actUrl(n))}`
+  const a = n.detail
+  const draw = (context: string | undefined, have: string | undefined, links: string[] | undefined, cut: boolean): string => {
+    const body = [
+      ...(context ? [context.split('\n').map(l => esc(l)).join('\n')] : []),
+      ...(have ? [`**Have** ${esc(have)}`] : []),
+      ...(a?.default ? [`**Default** ${esc(a.default)}`] : []),
+      ...(links?.length ? [links.map(u => `<${u}>`).join(' · ')] : []),
+      ...(cut ? ['_Cut to fit._'] : []),
+    ]
+    const text = [head, ...body, ...(closed || guest ? [] : [`_Answer here, or in your main thread as \`${handle} <your words>\`._`])].join('\n')
+    return closed ? `✅ ${text.split('\n').map(l => l ? `~~${l}~~` : l).join('\n')}` : text
+  }
+  // One message, edited whole: past the limit the post is cut to fit, the context first, then `have`, then the links, and says it was.
+  let context = a?.context, have = a?.have, links = a?.links, cut = false
+  let text = draw(context, have, links, cut)
+  while (text.length > POST_MAX && (context || have || links?.length)) {
+    const over = text.length - POST_MAX + (cut ? 0 : 20)   // the first cut adds the line that says so
+    cut = true
+    if (context) context = cutText(context, Math.max(0, context.length - over)) || undefined
+    else if (have) have = cutText(have, Math.max(0, have.length - over)) || undefined
+    else links = links!.slice(0, -1)
+    text = draw(context, have, links, cut)
+  }
+  return text
+}
+
+export const HOME_DRAWING: HomeDrawing = { fits: never, surface: 'discord', layout: NEEDS_LAYOUT, nests: false, uncut: true, needs: { post: needPost } }
 
 /** A group's text as rows of at most ROW_MAX, cut between lines: one row when it fits (the common case), else as many as it takes, each carried to the next embed or page rather than cut. */
 function chunked(text: string): Row[] {
