@@ -512,12 +512,12 @@ const handlesOpt = (): Pick<BoardOpts, 'handles'> => gateway.homeDrawing?.needs 
 
 /** The most sessions the need sync reads: sessions past it that hold an operator turn are read all the same (rowsOf). */
 const NEED_SYNC_ROWS = 60
-/** Every need on the board now, whole (no layout or row cap can leave one out): what the need sync (app/need-handles.ts) posts and closes by. */
+/** Every need on the board now, whole (no layout or row cap can leave one out) and stamped (it carries its handle: the sync posts nothing without one): what the need sync (app/need-handles.ts) posts and closes by. */
 export async function currentNeeds(probe: Probe = sessionStatus): Promise<NeedNow[]> {
   const out: NeedNow[] = []
   const cards = readCards(Date.now())
   const { rows: shown, more } = await rowsOf(liveSessions(cards), NEED_SYNC_ROWS, cards, probe)
-  buildBoard(shown, more, [], { ended: unseenCrashes(), ...homeDrawn(DEFAULT_LAYOUT), uncut: true, handles: (o, ids) => { for (const [need, a] of ids) out.push({ ...a, need }); return stampNeeds(o, ids) } })
+  buildBoard(shown, more, [], { ended: unseenCrashes(), ...homeDrawn(DEFAULT_LAYOUT), uncut: true, handles: (o, ids) => { const stamped = stampNeeds(o, ids); o.needs.forEach((n, i) => { const a = ids.get(n); if (a) out.push({ ...a, need: stamped.needs[i]! }) }); return stamped } })
   return out
 }
 
