@@ -69,7 +69,11 @@ export const notListedText = (n: HomeBoard['notListed']): string | undefined => 
 export const footnoteText = (b: Pick<HomeBoard, 'notListed' | 'rootMissing'>, escape: (s: string) => string = s => s): string | undefined => [...(b.rootMissing ? [`tree_root ${escape(b.rootMissing)} is not live: every session is drawn`] : []), ...(notListedText(b.notListed) ? [notListedText(b.notListed)!] : [])].join(' · ') || undefined
 
 /** One thing waiting on the operator: a `needs_you` line, an overview item held by "you" or a decision card, with the session it is in (absent on that session's own board, where every line is its). */
-export type BoardNeed = { session?: { name: string; url: string }; /** Who holds it, when it is someone else's (On others). */ holder?: string; text: string; /** Where the move is done, when the item has it: the text is drawn as a link. */ moveUrl?: string; /** The item's key, when it is one. */ key?: string; /** The decision card's id, when it is one. */ decision?: string; url?: string; /** The item's short name, its label and the builder working on it, when it has them. */ name?: string; label?: string; chip?: BoardChip; /** When it began waiting, ms. */ since: number; /** How long it has waited, when that is long (waitMark). */ wait?: string }
+export type BoardNeed = { session?: { name: string; url: string }; /** Who holds it, when it is someone else's (On others). */ holder?: string; text: string; /** Where the move is done, when the item has it: the text is drawn as a link. */ moveUrl?: string; /** The item's key, when it is one. */ key?: string; /** The decision card's id, when it is one. */ decision?: string; url?: string; /** The item's short name, its label and the builder working on it, when it has them. */ name?: string; label?: string; chip?: BoardChip; /** When it began waiting, ms. */ since: number; /** How long it has waited, when that is long (waitMark). */ wait?: string; /** Its stable handle, `Y3`, when the gateway draws handles (app/need-handles.ts stamps it). */ handle?: string; /** The post that says it in its session's thread: the act links there. */ post?: string; /** What an item sent to say more (context, have, default, links): the need post draws them. */ detail?: NeedFields }
+/** What a need is, to be given a handle: the identity it was gathered under and the session whose turn it is. */
+export type NeedId = { id: string; sessionId: string }
+/** What an item says beyond its act: the need post's body. */
+export type NeedFields = { context?: string; have?: string; default?: string; links?: string[] }
 export type BoardOnYou = { needs: BoardNeed[]; /** Past the lines kept: counted, not listed. */ more: number; /** Of those counted in `more`, how many have waited a day or more. */ pastDay: number }
 /** The board-wide On me or On others: the items held by me or by someone else, oldest first, as many as the gateway has room for; the rest counted in `more`. Each item names its holder (`holder`) when it is someone else. */
 export type BoardHeld = { items: BoardNeed[]; /** Past the lines kept: counted, not listed. */ more: number; /** Of those counted in `more`, how many have waited a day or more. */ pastDay: number }
@@ -84,7 +88,20 @@ export const isLongWait = (since: number, now: number): boolean => now - since >
  */
 export const waitMark = (since: number, now: number): string | undefined => isLongWait(since, now) ? `⚠ ${Math.floor((now - since) / OLD_NEED_MS)}d` : undefined
 /** A decision card waiting on the operator (infra/decision-log.ts openDecisions): its id, its question, and when it was asked, ms. */
-export type BoardDecision = { id: string; question: string; since: number }
+export type BoardDecision = { id: string; question: string; since: number; /** The card's own link, when the gateway can name a message. */ url?: string }
+/** The kinds of need, in the order On you groups them once it holds NEED_GROUP_FROM or more: what the operator does with it. */
+export const NEED_KINDS = ['Decide', 'Merge', 'Do', 'Answer'] as const
+export type NeedKind = typeof NEED_KINDS[number]
+export const NEED_GROUP_FROM = 5
+const DECIDE_VERB = /^(?:decide|choose|pick|approve|reject|sign off|green-?light|accept|deny|prioriti[sz]e)\b/i
+const MERGE_VERB = /^(?:merge|land|ship|release|deploy)\b/i
+const ANSWER_VERB = /^(?:answer|reply|respond|tell|confirm|clarify|say|explain)\b/i
+/** What the operator does with a need, from its act: a card or an approval is Decide, a merge or a PR to land is Merge, a question to answer is Answer, anything else Do. The one rule of the four groups. */
+export const needKind = (n: Pick<BoardNeed, 'text' | 'decision' | 'moveUrl'>): NeedKind =>
+  n.decision || DECIDE_VERB.test(n.text) ? 'Decide' : MERGE_VERB.test(n.text) || (n.moveUrl !== undefined && /\/pull\/\d+/.test(n.moveUrl) && !ANSWER_VERB.test(n.text)) ? 'Merge' : ANSWER_VERB.test(n.text) || n.text.trimEnd().endsWith('?') ? 'Answer' : 'Do'
+/** The needs in the order the groups draw them: by kind (NEED_KINDS), oldest first within each; one group, in the order given, until there are NEED_GROUP_FROM. */
+export const needGroups = (needs: readonly BoardNeed[]): Array<{ kind?: NeedKind; needs: BoardNeed[] }> =>
+  needs.length < NEED_GROUP_FROM ? [{ needs: [...needs] }] : NEED_KINDS.map(kind => ({ kind, needs: needs.filter(n => needKind(n) === kind) })).filter(g => g.needs.length)
 /** The most lines the board-wide On you lists. */
 export const ON_YOU_LINES = 10
 /** Whether a gateway has room to draw a group with these `needs` listed and `more` counted past them, `pastDay` of those past a day. */
@@ -136,7 +153,7 @@ const OWN_FIELD_MAX = 140
  */
 export function itemsOf(r: Pick<OnYouRow, 'name' | 'url' | 'openLines' | 'progress' | 'decisions'> & Partial<Pick<OnYouRow, 'sessionId' | 'turns'>>): { stated?: ProgressOverview; items: OverviewItem[]; self?: OwnItem } {
   // A card is the session's whatever its progress says: only an answer, a void or its expiry closes it.
-  const cards = (r.decisions ?? []).map((d): OverviewItem => ({ key: `${r.name}\n${d.question}`, move: d.question, holder: 'you', since: d.since, seen: d.since, derived: true, decision: d.id }))
+  const cards = (r.decisions ?? []).map((d): OverviewItem => ({ key: `${r.name}\n${d.question}`, move: d.question, holder: 'you', since: d.since, seen: d.since, derived: true, decision: d.id, ...(d.url ? { moveUrl: d.url } : {}) }))
   const p = r.progress
   if (!p) return { items: cards }
   const needs = linesAreNeeds(p) && r.openLines ? p.needsYou.map((text): OverviewItem => { const since = p.needsSeen?.[text.toLowerCase()] ?? p.at; return { key: `${r.name}\n${text}`, move: text, holder: 'you', since, seen: since, derived: true } }) : []
@@ -193,14 +210,14 @@ export const holderNeed = (p: { holder?: OverviewHolder; next?: string; needsYou
 /** An overview item as a line of a group: the one reading of it, whoever holds it (needsOf for On you, heldOf for On me and On others). */
 function keyedNeed(r: Pick<OnYouRow, 'kids' | 'names'>, i: OverviewItem): Omit<BoardNeed, 'session'> {
   const kid = i.builder ? r.kids?.find(k => k.name.toLowerCase() === i.builder!.toLowerCase()) : undefined
-  return { text: i.move, ...(i.moveUrl ? { moveUrl: i.moveUrl } : {}), key: i.key, ...(i.url ? { url: i.url } : {}), ...(i.name ? { name: i.name } : {}), ...(i.label ? { label: i.label } : {}), ...(i.builder ? { chip: kid || !r.names ? chipOf(i.builder, kid) : { name: i.builder, ...(r.names.get(i.builder.toLowerCase()) ? { url: r.names.get(i.builder.toLowerCase())! } : {}) } } : {}), since: i.since ?? i.seen }
+  return { text: i.move, ...(i.moveUrl ? { moveUrl: i.moveUrl } : {}), key: i.key, ...(i.url ? { url: i.url } : {}), ...(i.name ? { name: i.name } : {}), ...(i.label ? { label: i.label } : {}), ...(i.builder ? { chip: kid || !r.names ? chipOf(i.builder, kid) : { name: i.builder, ...(r.names.get(i.builder.toLowerCase()) ? { url: r.names.get(i.builder.toLowerCase())! } : {}) } } : {}), ...(i.context || i.have || i.default ? { detail: { ...(i.context ? { context: i.context } : {}), ...(i.have ? { have: i.have } : {}), ...(i.default ? { default: i.default } : {}), ...(i.links ? { links: i.links } : {}) } } : {}), since: i.since ?? i.seen }
 }
 
 /** What one session puts on the operator: its items held by "you" (itemsOf), a derived one keyless (it is the session's line or card, not a keyed case). */
 export function needsOf(r: OnYouRow): Omit<BoardNeed, 'session'>[] {
   const status: Omit<BoardNeed, 'session'>[] = r.statusNeed ? [{ text: r.statusNeed.move, moveUrl: r.statusNeed.moveUrl ?? r.url, since: r.statusNeed.since }] : []
   const items = itemsOf(r).items.filter(i => i.holder === 'you').map(i => {
-    if (i.derived) return { text: i.move, ...(i.decision ? { decision: i.decision } : {}), since: i.since ?? i.seen }
+    if (i.derived) return { text: i.move, ...(i.decision ? { decision: i.decision } : {}), ...(i.moveUrl ? { moveUrl: i.moveUrl } : {}), since: i.since ?? i.seen }
     return keyedNeed(r, i)
   })
   const turn = holderNeed(r.progress)
@@ -238,11 +255,12 @@ const ownStates = (rows: OnYouRow[], scope?: { own?: string }): boolean => !!sco
  * ON_YOU_LINES that `fits` the gateway's room are listed, oldest first, the rest counted in `more` and `pastDay` (listOldest: the rule of all three groups); `shown` and `listed` tell a row which of its
  * own lines and items are there, so it does not repeat them. The gateway draws exactly the lines returned, and cuts none.
  */
-export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: { own?: string }, uncut?: true): { onYou: BoardOnYou | null; shown: Set<string>; listed: Set<string> } {
-  if (ownStates(rows, scope) && !needsOf(rows.find(r => r.sessionId === scope!.own)!).some(n => !n.key)) return { onYou: null, shown: new Set(), listed: new Set() }
+export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: { own?: string }, uncut?: true): { onYou: BoardOnYou | null; shown: Set<string>; listed: Set<string>; /** What each need drawn is, for the stable handle it is given (app/need-handles.ts): its identity (the key it was gathered under) and the session it is the turn of. */ ids: Map<BoardNeed, NeedId> } {
+  if (ownStates(rows, scope) && !needsOf(rows.find(r => r.sessionId === scope!.own)!).some(n => !n.key)) return { onYou: null, shown: new Set(), listed: new Set(), ids: new Map() }
   const all = new Map<string, BoardNeed>()
   const wait = (since: number) => { const w = waitMark(since, now); return w ? { wait: w } : {} }
-  const add = (k: string, n: BoardNeed) => { const old = all.get(k); if (!old || n.since < old.since) all.set(k, n) }
+  const owner = new Map<string, string>()
+  const add = (k: string, n: BoardNeed, sessionId: string) => { const old = all.get(k); if (!old || n.since < old.since) { all.set(k, n); owner.set(k, sessionId) } }
   // A parent's item that names a builder, by that builder's name and the key: the builder's own item of that key is the parent's, listed once.
   const followedBy = new Map<string, string>()
   for (const r of rows) for (const n of needsOf(r)) if (n.key && n.chip) followedBy.set(`${n.chip.name.toLowerCase()}\n${n.key.toLowerCase()}`, r.sessionId)
@@ -261,13 +279,13 @@ export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: 
   const entry = (r: OnYouRow, n: Omit<BoardNeed, 'session'>): BoardNeed => ({ ...n, ...wait(n.since), ...(r.sessionId === scope?.own ? {} : { session: { name: r.name, url: r.url } }) })
   // A status or declared turn of "you" that an item took (turnCarried) is that item's need: listed under the item, and under the session only when no listed item stands for it.
   const standsFor = new Map<string, BoardNeed>()
-  for (const r of rows) for (const n of needsOf(r)) if (carriedText(r, n) === undefined && !parentOf(r, n)) add(keyOf(r, n), entry(r, n))
+  for (const r of rows) for (const n of needsOf(r)) if (carriedText(r, n) === undefined && !parentOf(r, n)) add(keyOf(r, n), entry(r, n), r.sessionId)
   for (const r of rows) for (const n of needsOf(r)) {
     const text = carriedText(r, n)
     if (text === undefined) continue
     const item = [...all.values()].find(a => a.key && a.chip?.name.toLowerCase() === r.name.toLowerCase() && a.text === text)
     if (item) standsFor.set(`${r.sessionId}\n${n.text}`, item)
-    else if (!parentOf(r, n)) add(keyOf(r, n), entry(r, n))
+    else if (!parentOf(r, n)) add(keyOf(r, n), entry(r, n), r.sessionId)
   }
   const sorted = [...all.values()].sort((a, b) => a.since - b.since)
   const { drawn, more, pastDay } = listOldest(sorted, uncut ? Infinity : ON_YOU_LINES, fits, now)
@@ -275,7 +293,8 @@ export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: 
   const shown = new Set<string>()
   const listed = new Set<string>()
   for (const r of rows) for (const n of needsOf(r)) if (kept.has(standsFor.get(`${r.sessionId}\n${n.text}`) ?? all.get(keyOf(r, n))!)) (n.key ? listed : shown).add(needMark(r.sessionId, n))
-  return { onYou: { needs: drawn, more, pastDay }, shown, listed }
+  const ids = new Map<BoardNeed, NeedId>(drawn.flatMap(n => { const k = [...all].find(([, v]) => v === n)?.[0]; return k ? [[n, { id: k, sessionId: owner.get(k)! }] as const] : [] }))
+  return { onYou: { needs: drawn, more, pastDay }, shown, listed, ids }
 }
 
 /** The most lines the board-wide On me and On others list each: a full board keeps room for its rows, and the rest is counted. */
@@ -368,6 +387,11 @@ export type BoardSession = {
   children?: BoardSession[]
 }
 
+/** The most lines an item's `context` may have, and the most characters in all (a line is cut at a word, never mid-word, and the result says so). */
+export const NEED_CONTEXT_LINES = 3
+export const NEED_CONTEXT_MAX = 420
+/** The most characters of an item's `have` and of its `default`. */
+export const NEED_FIELD_MAX = 200
 /** The longest short name an item may carry. */
 export const ITEM_NAME_MAX = 28
 /** The most characters an item's `label` (where it stands: "cause fixed · impact restoring") may have. */
@@ -380,7 +404,7 @@ export type TurnFact = 'status' | 'reply' | 'ask'
 /** What a chip says of a folded session that owes its parent a report and holds no other turn. */
 export const OWES_REPORT = 'Owes a report'
 /** One thing the session is carrying: `key` names it (a case, a ticket), `url` is where it lives, `move` the next step in plain words, `since` (epoch ms) when it began waiting, `links` the threads and pages around it. */
-export type OverviewItem = { key: string; url?: string; /** Where the move is done: the board draws the move text as a link to it (the key keeps linking to `url`). */ moveUrl?: string; /** A short name for it (2–4 words, at most ITEM_NAME_MAX characters), drawn after the key. */ name?: string; /** Where it stands, in a few words (at most ITEM_LABEL_MAX characters), drawn as a tag after the name; the name says what it is, the label how it is going. */ label?: string; /** The session working on it, by name: drawn as a chip linking to its thread. */ builder?: string; move: string; holder: OverviewHolder; since?: number; /** When hydra first saw this key with this holder, ms: an item with no `since` is as old as this, however often the session sends it again. */ seen: number; links?: string[]; /** Written by hydra from the session's own fields (itemsOf), not sent: its key names the session and is not drawn, since the row or run already does. */ derived?: true; /** The decision card it is, when derived from one (itemsOf). */ decision?: string }
+export type OverviewItem = { key: string; url?: string; /** Where the move is done: the board draws the move text as a link to it (the key keeps linking to `url`). */ moveUrl?: string; /** A short name for it (2–4 words, at most ITEM_NAME_MAX characters), drawn after the key. */ name?: string; /** Where it stands, in a few words (at most ITEM_LABEL_MAX characters), drawn as a tag after the name; the name says what it is, the label how it is going. */ label?: string; /** The session working on it, by name: drawn as a chip linking to its thread. */ builder?: string; move: string; holder: OverviewHolder; since?: number; /** When hydra first saw this key with this holder, ms: an item with no `since` is as old as this, however often the session sends it again. */ seen: number; links?: string[]; /** Written by hydra from the session's own fields (itemsOf), not sent: its key names the session and is not drawn, since the row or run already does. */ derived?: true; /** The decision card it is, when derived from one (itemsOf). */ decision?: string; /** Up to NEED_CONTEXT_LINES short facts, one per line, for a reader who was not there: the need post's second block. */ context?: string; /** What the session has, ready for the operator (a draft, a diff, a number): the need post's `have` line. */ have?: string; /** What the session would do if the operator said nothing more: the need post's `default` line. */ default?: string }
 /**
  * An item as the session sent it, and as it is stored: an item that names a `builder` may leave `holder` out, which follows that session's turn (itemsOf). Everything
  * that draws or counts reads the item as itemsOf gives it, an OverviewItem, which always has a holder.
