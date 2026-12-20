@@ -6,10 +6,12 @@
 // under it; a declined destroy leaves the kill standing and says so; main and the
 // CLI keep their reach.
 
-import { describe, test, expect, beforeEach, afterEach, beforeAll, afterAll } from 'bun:test'
+import { describe, test, expect, beforeEach, afterEach, beforeAll, afterAll, spyOn } from 'bun:test'
 import { engines } from '../../sessions/engine-instances.js'
 import { executeTool } from '../../app/bridge-dispatch.js'
 import { handleCLIRequest } from '../../app/cli-handler.js'
+import * as destroyModule from '../../app/destroy.js'
+import { killedBy } from '../../app/destroy.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 import { gateway } from '../../infra/config.js'
@@ -254,6 +256,20 @@ describe('hydra kill --destroy', () => {
     })
   }
 
+  // `reason` and `by` are both strings, so a swap between them would pass anything that only checks the mapping: pin what the destroy is given.
+  test('a destroy is given its kill reason and its by in that order: the session named, or the operator shell as CLI', async () => {
+    const calls: unknown[][] = []
+    const spy = spyOn(destroyModule, 'killThenDestroy').mockImplementation((async (_i: unknown, reason: unknown, by: unknown) => { calls.push([reason, by]); return { killed: true, out: { ok: true } } }) as any)
+    try {
+      const pm = seed('pm-c11', 'th-pm-c11')
+      seed('kid-cli11', 'th-cli11', { parentId: pm.sessionId })
+      await handleCLIRequest(req({ name: 'kid-cli11', destroy: true }, as(pm)))
+      seed('kid-cli12', 'th-cli12')
+      await handleCLIRequest(req({ name: 'kid-cli12', destroy: true }))
+    } finally { spy.mockRestore() }
+    expect(calls).toEqual([['session ended by pm-c11', 'pm-c11'], ['killed via CLI', 'CLI']])
+  })
+
   test('the token of a session that has ended (a crash left its record) is unverified: nothing is killed', async () => {
     const pm = seed('pm-c10', 'th-pm-c10')
     seed('kid-cli10', 'th-cli10', { parentId: pm.sessionId })
@@ -274,4 +290,11 @@ describe('hydra kill --destroy', () => {
     expect(JSON.stringify(res)).toContain('you can only destroy sessions you spawned')
     expect(deleted).toEqual([])
   })
+})
+
+// One owner of "who a kill is by": the tool and the CLI name a session caller the same way, and each keeps its own operator wording.
+test('a kill is by the session that did it, else by the operator\'s own wording', () => {
+  const operator = { reason: 'killed via CLI', by: 'CLI' }
+  expect(killedBy({ tmuxName: 'pm' } as SessionInfo, operator)).toEqual({ reason: 'session ended by pm', by: 'pm' })
+  expect(killedBy(undefined, operator)).toEqual(operator)
 })

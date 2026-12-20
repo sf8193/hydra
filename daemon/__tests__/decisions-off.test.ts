@@ -9,6 +9,7 @@ import { onThreadDeleted } from '../../app/destroy.js'
 import * as lifecycle from '../../app/session-lifecycle.js'
 import { bindDecisionNotices, DECISION_NOTICES } from '../../app/decision-notices.js'
 import { spawnToolNames } from '../../app/session-lifecycle.js'
+import { listedStatuses } from '../../app/dashboard.js'
 import { decisionsAsked } from '../../app/commands/decisions.js'
 import { codexStaticTools } from '../../engines/bridge-tools.js'
 import { engines } from '../../sessions/engine-instances.js'
@@ -153,4 +154,13 @@ test('turning decisions off withdraws what is open: the card loses its buttons, 
     expect(edits.some(e => e.includes('decisions were turned off'))).toBe(true)
     expect(told.some(t => t.includes('Withdrawn, decisions are turned off') && t.includes('prose'))).toBe(true)
   } finally { (gateway as any).edit = edit; toThread.mockRestore(); rmSync(dir, { recursive: true, force: true }); rmSync(join(STATE_DIR, DECISIONS_LOG), { force: true }) }
+})
+
+test('off, the board and list_sessions read no decision log, so no card is drawn', async () => {
+  const read = spyOn(declog, 'openCards')
+  try {
+    expect(await listedStatuses([])).toEqual([])
+    await listedStatuses([{ sessionId: 's', threadId: 't' } as any])
+    expect(read).not.toHaveBeenCalled()
+  } finally { read.mockRestore() }
 })
