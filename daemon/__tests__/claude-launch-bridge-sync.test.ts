@@ -9,7 +9,7 @@ import { claudeConfigDir } from '../../shared/constants.js'
 import { withFakeTmux } from './fake-tmux.js'
 
 const BRIDGE = join(import.meta.dir, '..', '..', 'bridge.ts')
-const input = { sessionId: 'bs-s', tmuxName: 'bs-t', cwd: '/tmp', originalCwd: '/tmp', model: 'claude-opus-4-1', prompt: 'hi' }
+const input = { sessionId: 'bs-s', tmuxName: 'bs-t', host: 'local' as const, cwd: '/tmp', originalCwd: '/tmp', model: 'claude-opus-4-1', prompt: 'hi' }
 const realReadiness = bridgeReadiness.run
 afterEach(() => { bridgeReadiness.run = realReadiness })
 

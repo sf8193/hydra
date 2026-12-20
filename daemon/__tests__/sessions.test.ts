@@ -4,6 +4,7 @@ import { join } from 'path'
 import { STATE_DIR } from '../../infra/config.js'
 import { authorityId, parentSessionOf, SessionRegistry, ThreadRegistry, SESSION_NAMES, sessionEmoji, ensureSessionType, type SessionInfo, type ThreadMetadata } from '../../sessions/registry.js'
 import { _setTmuxForTesting } from '../../infra/tmux.js'
+import { hosts } from '../../infra/host/pool.js'
 
 // Suppress stderr
 process.stderr.write = (() => true) as any
@@ -56,6 +57,15 @@ describe('SessionRegistry', () => {
       expect(persists).toBe(1)
       reg.dropArtifact('https://x/pr/none')
       expect(persists).toBe(1)
+    } finally { if (saved === null) rmSync(file, { force: true }); else writeFileSync(file, saved) }
+  })
+
+  test('a record saved before `host` existed is on the local host', () => {
+    const file = join(STATE_DIR, 'sessions.json')
+    const saved = existsSync(file) ? readFileSync(file, 'utf8') : null
+    try {
+      writeFileSync(file, JSON.stringify([makeInfo({ sessionId: 'test-no-host', tmuxName: 'test-no-host' })]))   // makeInfo has no host: a pre-field record
+      expect(hosts.of(new SessionRegistry().get('test-no-host')!)).toBe(hosts.local)
     } finally { if (saved === null) rmSync(file, { force: true }); else writeFileSync(file, saved) }
   })
 

@@ -124,6 +124,7 @@ export function keepGuest(info: { sessionId: string; tmuxName: string; claudeSes
   const mine = records.some(r => r.participants.some(p => p.sessionId === info.sessionId && p.sessionId !== r.ownerSessionId))
   if (mine) guestsAtBoot.set(info.sessionId, info.claudeSessionId)
   if ((mine || unreadable.length > 0) && !tmuxGone) return true
+  // Raw on purpose: this runs inside the registry's synchronous boot load (its rewrite is open as #1189), where no host call can be awaited.
   if (STATE_WRITABLE) try { tmuxSync(['kill-session', '-t', info.tmuxName]) } catch {}
   return false
 }

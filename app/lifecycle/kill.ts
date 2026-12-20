@@ -1,6 +1,6 @@
 import { gateway } from '../../infra/config.js'
 import { formatSpawnLine, safeSend } from '../../infra/util.js'
-import { tmuxSync, tmuxTimedOut } from '../../infra/tmux.js'
+import { hosts } from '../../infra/host/pool.js'
 import { hasSession } from '../../infra/host/session-presence.js'
 import { removeLaunchFiles } from '../../infra/launch-files.js'
 import { occupancy } from '../../sessions/session-reachability.js'
@@ -287,18 +287,18 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
     runKillHook(info, reason)
     if (archive) void archiveWhenClear(info, cleanups)
 
-    setTimeout(() => {
+    setTimeout(async () => {
+      // Only kill if the tmux session isn't owned by a new session (name recycling)
       try {
-        // Only kill if the tmux session isn't owned by a new session (name recycling)
         const currentOwner = [...registry.values()].find(s => s !== info && s.tmuxName === tmuxName)
+        const host = hosts.of(info)
         if (!currentOwner && hasSession(info)) {
-          tmuxSync(['kill-session', '-t', tmuxName])
-          process.stderr.write(`daemon: deferred kill caught lingering tmux session "${tmuxName}"\n`)
+          const outcome = await host.stop(tmuxName)
+          process.stderr.write(outcome === 'stopped'
+            ? `daemon: deferred kill: lingering tmux session "${tmuxName}" is gone\n`
+            : `daemon: deferred kill of "${tmuxName}" ${outcome === 'unreachable' ? 'timed out: tmux not responding' : 'failed: tmux session is still running'}; the session may linger\n`)
         }
-      } catch (err) {
-        process.stderr.write(`daemon: deferred kill of "${tmuxName}" ${tmuxTimedOut(err) ? 'timed out: tmux not responding' : `failed: ${err instanceof Error ? err.message : err}`}; the session may linger\n`)
-      }
-      killsInProgress.delete(info.sessionId)
+      } finally { killsInProgress.delete(info.sessionId) }
     }, killTiming.deferredKillMs)
   } catch (err) {
     killsInProgress.delete(info.sessionId)

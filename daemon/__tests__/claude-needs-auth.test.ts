@@ -112,7 +112,7 @@ describe('bridge key derivation', () => {
 })
 
 describe('ClaudeEngine.launch', () => {
-  const input = { sessionId: 'na-s', tmuxName: 'na-t', cwd: '/tmp', originalCwd: '/tmp', model: 'claude-opus-4-1', prompt: 'hi' }
+  const input = { sessionId: 'na-s', tmuxName: 'na-t', host: 'local' as const, cwd: '/tmp', originalCwd: '/tmp', model: 'claude-opus-4-1', prompt: 'hi' }
 
   async function launchWith(cache: object | null): Promise<{ result: Awaited<ReturnType<ClaudeEngine['launch']>>; log: string; after: unknown }> {
     const fake = withFakeTmux() // also points CLAUDE_CONFIG_DIR at its own temp dir: never the real ~/.claude

@@ -20,7 +20,7 @@ import { hosts } from '../infra/host/pool.js'
 import { CLAUDE_WORKING_SILENCE_S, type ClaudeEngine } from './claude-engine.js'
 import { FRESH_START_MS, SOCK_PATH, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR } from '../infra/config.js'
 import { removeTokenFiles, removeSpawnPrompt, shq, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
-import { tmuxCreateSession, tmuxWindowActivity } from '../infra/tmux.js'
+import { tmuxWindowActivity } from '../infra/tmux.js'
 import { currentHydraConfig, decisionsEnabled, hydraConfigLoadedOk } from '../infra/hydra-config.js'
 import { AGY_API_KEY_NAME, claudeConfigDir, contextWindowOf, formatNotification } from '../shared/constants.js'
 import { buildSessionInstructions, initialToolsForBridgeEnv, parseChatPlatform } from '../shared/session-instructions.js'
@@ -102,7 +102,7 @@ export class AgyEngine implements EngineAdapter {
       `unset HYDRA_ROLE CLAUDE_CONFIG_DIR`,
       `${args.join(' ')} 2>>${shq(stderrLog)}`,
     ].join(' && ')
-    try { tmuxCreateSession(tmuxName, [withRaisedFdLimit(inner)]) } catch (err) { removeSpawnPrompt({ tmuxName, sessionId }); removeTokenFiles({ tmuxName, sessionId }); throw err }
+    try { await hosts.of(input).start({ tmuxName, command: withRaisedFdLimit(inner) }) } catch (err) { removeSpawnPrompt({ tmuxName, sessionId }); removeTokenFiles({ tmuxName, sessionId }); throw err }
     return { provider: 'agy', model, identity: {}, stderrLogPath: stderrLog }
   }
 

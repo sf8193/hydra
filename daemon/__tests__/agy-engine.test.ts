@@ -30,7 +30,7 @@ async function launchCommand(prompt: string, extra: object = {}, tmuxExit = 0): 
   process.env.PATH = `${dir}:${saved.PATH}`
   delete process.env.TMUX
   try {
-    await new AgyEngine({} as any, configDir).launch({ sessionId: 's1', tmuxName: 'agy-t', cwd: '/tmp/work', originalCwd: '/tmp/work', model: 'gemini-4-neon-high', prompt, ...extra })
+    await new AgyEngine({} as any, configDir).launch({ host: 'local', sessionId: 's1', tmuxName: 'agy-t', cwd: '/tmp/work', originalCwd: '/tmp/work', model: 'gemini-4-neon-high', prompt, ...extra })
     return existsSync(join(dir, 'args')) ? readFileSync(join(dir, 'args'), 'utf8') : ''
   } finally {
     process.env.PATH = saved.PATH

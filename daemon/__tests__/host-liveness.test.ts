@@ -49,13 +49,13 @@ test('the thread resume check: a hung tmux is not dead, so the pane is not re-su
 
 test('kill by name: the deferred kill of a hung tmux is attempted, not skipped as already gone', async () => {
   const info = seedHung()
-  const timers: Array<() => void> = []
+  const timers: Array<() => unknown> = []
   const set = globalThis.setTimeout
   ;(globalThis as any).setTimeout = (fn: () => void) => { timers.push(fn); return 0 }
   try {
     await killSession(info, 'session ended')
   } finally { globalThis.setTimeout = set; registry.delete(info.sessionId) }
-  for (const fn of timers) fn()
+  await Promise.all(timers.map(fn => fn()))
   expect(stderr.join('')).toContain(`deferred kill of "${info.tmuxName}" timed out: tmux not responding`)
 })
 

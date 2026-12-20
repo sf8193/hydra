@@ -99,7 +99,7 @@ const exitedWithStatus = (err: unknown): boolean => typeof (err as { status?: un
 
 // A session named exactly this: a bare `-t name` also matches a session whose name only starts with it.
 // display-message needs the trailing colon; `-t =name` there prints nothing, even for no such session.
-const exactSession = (name: string) => `=${name}`
+export const exactSession = (name: string) => `=${name}`
 const exactSessionPane = (name: string) => `=${name}:`
 
 /** A session as tmux reports it: `dead` only when tmux answered that it isn't there (see tmuxSync's `ignoreHold`). */
@@ -126,7 +126,7 @@ export function tmuxLiveness(name: string, opts: { ignoreHold?: boolean } = {}):
  * under the name is not ours. Anything else is killed, best effort, so no pane outlives its failed spawn, and
  * the timeout is thrown.
  */
-export function tmuxCreateSession(name: string, args: string[], opts?: Parameters<typeof tmuxNewSession>[1]): 'alive' | 'dead' | 'not responding' {
+export function tmuxCreateSession(name: string, args: string[], opts?: Parameters<typeof tmuxNewSession>[1]): SessionLiveness {
   const since = Math.floor(tmuxNow() / 1000)
   try {
     tmuxNewSession(['-d', '-s', name, ...args], opts, tmuxExec)
@@ -136,7 +136,7 @@ export function tmuxCreateSession(name: string, args: string[], opts?: Parameter
     try { tmuxSync(['kill-session', '-t', exactSession(name)]) } catch {}
     throw err
   }
-  return tmuxSessionState(name, { ignoreHold: true })
+  return tmuxLiveness(name, { ignoreHold: true })
 }
 
 /** tmux made a session of exactly this name at `epochSec` or later. False if tmux can't say. */
@@ -190,12 +190,12 @@ function windowActivitySync(name: string): number | null {
 /**
  * An async tmux read, outside the hold: the hold protects the loop from sync reads, and this never blocks it. A read refused
  * by the hold would also make a session look gone when tmux answers again. SIGKILLed at `timeoutMs`, so a child that ignores
- * SIGTERM cannot leave it pending. Rejects as execFile does.
+ * SIGTERM cannot leave it pending. Rejects as execFile does, a timeout as `code: 'ETIMEDOUT'` (see tmuxTimedOut).
  */
 export async function tmuxAsync(args: string[], timeoutMs: number): Promise<string> {
   if (tmuxExec !== execFileSync) return String(tmuxExec('tmux', args, { encoding: 'utf8', stdio: 'pipe', timeout: timeoutMs, killSignal: 'SIGKILL' }))
   return (await new Promise<{ stdout: string }>((resolve, reject) => {
-    execFile('tmux', args, { encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL' }, (err, stdout) => err ? reject(err) : resolve({ stdout }))
+    execFile('tmux', args, { encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL' }, (err, stdout) => err ? reject(err.killed ? Object.assign(err, { code: 'ETIMEDOUT' }) : err) : resolve({ stdout }))
   })).stdout
 }
 

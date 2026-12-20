@@ -2,8 +2,8 @@ import { mkdtemp, rm, writeFile } from 'fs/promises'
 import { randomUUID } from 'crypto'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import type { HostView, InteractAction, PaneTarget, ScreenOpts } from '../../shared/host-protocol.js'
-import { tmuxAsync, tmuxLiveness } from '../tmux.js'
+import type { HostView, InteractAction, PaneTarget, ScreenOpts, SessionLiveness, StartSpec, StopOutcome } from '../../shared/host-protocol.js'
+import { exactSession, tmuxAsync, tmuxCreateSession, tmuxLiveness, tmuxTimedOut } from '../tmux.js'
 import { vitalsSnapshot, type VitalsSnapshot } from '../vitals-snapshot.js'
 
 /** A pane's text may be large (a long `-J` tail on a loaded machine): it keeps the 5 s the pane probe always gave it. */
@@ -15,6 +15,8 @@ export const keyTiming = { settleMs: 250 }
 
 const paneName = (t: PaneTarget): string => (t.window ? `${t.tmuxName}:${t.window}` : t.tmuxName)
 const run = (args: string[]): Promise<string> => tmuxAsync(args, INTERACT_TIMEOUT_MS)
+/** The kill gets a read's patience: tmux answers a kill at once unless the server is hung. */
+const KILL_TIMEOUT_MS = 3_000
 
 /** This machine. Asks tmux directly on every call: local liveness must never be a cached answer. */
 export class LocalHost {
@@ -30,6 +32,29 @@ export class LocalHost {
   /** One async read of this machine's processes, panes and pressure: the vitals tick's reading, asked of the host. */
   snapshot(): Promise<VitalsSnapshot> {
     return vitalsSnapshot()
+  }
+
+  /**
+   * Creates the session and runs `command` as its first process; answers the state tmux reports just after ('unreachable' when it
+   * did not answer). Throws what tmuxCreateSession throws: a failed or timed-out create leaves no session behind.
+   * The create itself is tmuxCreateSession's own bounded sync call (its created-since check needs that order), as at every launch before it.
+   */
+  async start(spec: StartSpec): Promise<SessionLiveness> {
+    return tmuxCreateSession(spec.tmuxName, [spec.command])
+  }
+
+  /**
+   * Kills the session. 'stopped': it is gone (a kill that found no session counts). Otherwise it says why it cannot: tmux did not
+   * answer in 3 s, or the kill failed and tmux still lists the session. Never throws.
+   */
+  async stop(tmuxName: string): Promise<StopOutcome> {
+    try {
+      await tmuxAsync(['kill-session', '-t', exactSession(tmuxName)], KILL_TIMEOUT_MS)
+      return 'stopped'
+    } catch (err) {
+      if (tmuxTimedOut(err)) return 'unreachable'
+      return tmuxLiveness(tmuxName) === 'dead' ? 'stopped' : 'still running'
+    }
   }
 
   /** A pane's text as tmux prints it (callers trim); `lines` unset or 0 is the visible screen. Rejects when tmux fails or does not answer in time. */

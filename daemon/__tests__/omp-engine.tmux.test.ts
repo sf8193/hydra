@@ -64,7 +64,7 @@ test.skipIf(!run)('omp session: first turn, reply rules, one bridge, no second M
   pane = () => engine.peek(info, 60)
   try {
     // Production-shaped model id (with [1m]) and a non-empty spawn prompt: the FIRST turn must be able to call `reply`.
-    await engine.launch({ sessionId: info.sessionId, tmuxName: info.tmuxName, cwd, originalCwd: cwd, model: 'claude-sonnet-5-5[1m]', prompt: 'Call the reply tool with chat_id "1" and text "boot", then stop.' })
+    await engine.launch({ host: 'local', sessionId: info.sessionId, tmuxName: info.tmuxName, cwd, originalCwd: cwd, model: 'claude-sonnet-5-5[1m]', prompt: 'Call the reply tool with chat_id "1" and text "boot", then stop.' })
     await must(() => replies().includes('boot'), 90_000)
     expect(engine.isConnected(info)).toBe(true)
 
@@ -105,11 +105,11 @@ test.skipIf(!run)('a resumed omp session continues the dead session\'s conversat
   const base = { cwd, originalCwd: cwd, model: 'claude-sonnet-5-5[1m]' }
   pane = async () => `${await engine.peek(first, 40)}\n=====\n${await engine.peek(second, 40)}`
   try {
-    await engine.launch({ ...base, sessionId: first.sessionId, tmuxName: first.tmuxName, prompt: 'The secret word is MANGO. Call the reply tool with chat_id "1" and text "noted", then stop.' })
+    await engine.launch({ host: 'local', ...base, sessionId: first.sessionId, tmuxName: first.tmuxName, prompt: 'The secret word is MANGO. Call the reply tool with chat_id "1" and text "noted", then stop.' })
     await must(() => daemon.replies().includes('noted'), 90_000)
     await engine.stop(first)
 
-    await engine.launch({ ...base, sessionId: second.sessionId, tmuxName: second.tmuxName, continuation: { kind: 'resume-session', fromSessionId: first.sessionId },
+    await engine.launch({ host: 'local', ...base, sessionId: second.sessionId, tmuxName: second.tmuxName, continuation: { kind: 'resume-session', fromSessionId: first.sessionId },
       prompt: 'What was the secret word? Call the reply tool with chat_id "1" and just that word as the text.' })
     await must(() => daemon.replies().some(t => t.toUpperCase().includes('MANGO')), 90_000)
     // The resumed session reads its own (copied) file: its turn and context are visible under the new id.

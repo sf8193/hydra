@@ -179,6 +179,7 @@ function handleBridgeMessage(conn: BridgeConn, raw: string): void {
         if (action === 'kill') {
           if (info) {
             process.stderr.write(`daemon: circuit breaker: ${info.tmuxName} flapping (${FLAP_THRESHOLD}+ registrations in ${FLAP_WINDOW_MS / 1000}s) — killing session\n`)
+            // Raw on purpose: handleBridgeMessage is synchronous, and the death marks and socket end after this must happen in this pass.
             try { tmuxSync(['kill-session', '-t', info.tmuxName]) } catch {}
             const freshDeath = markDead(info, 'killed by hydra')
             void safeSend(info.threadId, `⚠️ **${info.tmuxName}** killed by circuit breaker — bridge was flapping (${FLAP_THRESHOLD}+ reconnects in ${FLAP_WINDOW_MS / 1000}s). Use \`respawn\` to start fresh.`)

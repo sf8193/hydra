@@ -1,5 +1,6 @@
 import { jest } from 'bun:test'
 import { readFileSync } from 'fs'
+import { hosts } from '../../infra/host/pool.js'
 import { onRunReply, onRunAdvance, onRunDisconnect, onRunReconnect, onRunExtend, protocolEvents, cancelRun, startProtocolRun, __test } from '../../app/protocol-runner.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { gateway } from '../../infra/config.js'
@@ -69,6 +70,7 @@ export class TestHarness {
   readonly attachedFiles: Array<{ name: string; content: string }> = []
   readonly completionEvents: CompletionEvent[] = []
   readonly killedSessions: string[] = []
+  private stopSpy?: { mockRestore(): void }
   private lifecycleOverridden = false
 
   /**
@@ -120,6 +122,8 @@ export class TestHarness {
     }
 
     jest.useFakeTimers()
+    // flush() settles microtasks only, and a real stop is a tmux child that outlasts it: no session exists here, so tmux would only say stopped.
+    this.stopSpy = jest.spyOn(hosts.local, 'stop').mockResolvedValue('stopped')
 
     this.sessionIds = new Map()
     this.completionListener = (e) => this.completionEvents.push(e)
@@ -469,6 +473,7 @@ export class TestHarness {
 
     jest.clearAllTimers()
     jest.useRealTimers()
+    this.stopSpy?.mockRestore()
 
     protocolEvents.offComplete(this.completionListener)
 

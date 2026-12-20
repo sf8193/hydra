@@ -52,7 +52,7 @@ function fakeProc() {
   }
 }
 
-const baseInput = { sessionId: 'new-sid', tmuxName: 'newname', cwd: '/tmp', originalCwd: '/tmp', model: 'gpt', prompt: 'P0' }
+const baseInput = { sessionId: 'new-sid', tmuxName: 'newname', host: 'local' as const, cwd: '/tmp', originalCwd: '/tmp', model: 'gpt', prompt: 'P0' }
 
 describe('CodexEngineAdapter.launch', () => {
   test('resumeCodex: resumes the original thread in the original home', async () => {

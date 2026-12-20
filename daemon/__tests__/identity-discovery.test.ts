@@ -293,7 +293,7 @@ describe('killSession keepRecord: ended the way a crash leaves it', () => {
     killTiming.deferredKillMs = 20
     try {
       await killSession(info, 'idle 7d, ended', { keepRecord: true })
-      const killCount = () => tmux.calls().filter(c => c === `kill-session -t ${info.tmuxName}`).length
+      const killCount = () => tmux.calls().filter(c => c === `kill-session -t =${info.tmuxName}`).length
       for (let i = 0; i < 100 && killCount() < 2; i++) await Bun.sleep(10)
       expect(killCount()).toBe(2)
     } finally { killTiming.deferredKillMs = saved }
