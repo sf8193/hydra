@@ -51,7 +51,7 @@ test('Discord: an edit given buttons sends them as components; without, it sends
 // A rolling note (app/rolling-notes.ts) is rewritten as subtext, as it was posted.
 test('Slack: an edit given subtext sends the lines as subtext blocks, not a body', async () => {
   const updates: any[] = []
-  await slack(updates).edit('C0OPS:1700.1', '1.2', '🔁 ⚡ vale · 2 msgs ✅ PR up\n🔁 ⚡ plume · 1 msg ✅ done', { subtext: true })
+  await slack(updates).edit('C0OPS:1700.1', '1.2', '⚡ vale · 2 msgs ✅ PR up\n⚡ plume · 1 msg ✅ done', { subtext: true })
   expect(updates[0].blocks.every((b: any) => b.type === 'context')).toBe(true)
   expect(JSON.stringify(updates[0].blocks)).toContain('plume')
   expect(updates[0].markdown_text).toBeUndefined()
@@ -71,7 +71,7 @@ test('Slack: a relative-time token in a subtext line is drawn live, and nothing 
   const at = new Date(1_700_000_000_000)
   const token = gatewayProfile('slack').relativeTime!(at)
   expect(token).toBe('<!date^1700000000^{ago}|22:13 UTC>')
-  await slack(updates).edit('C0OPS:1700.1', '1.2', `🔁 ⚡ vale · 2 msgs · ${token} ✅ <!channel> done`, { subtext: true })
+  await slack(updates).edit('C0OPS:1700.1', '1.2', `⚡ vale · 2 msgs · ${token} ✅ <!channel> done`, { subtext: true })
   const text = updates[0].blocks[0].elements[0].text
   expect(text).toContain(token)
   expect(text).toContain('&lt;!channel&gt;')

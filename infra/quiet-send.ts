@@ -61,7 +61,7 @@ export function noteLine(dir: 'from' | 'to', party: Party, type: SendType, text:
 export function rollingText(peers: readonly Peer[], time: (at: number) => string | undefined): string {
   return peers.map(p => {
     const when = time(p.at)
-    return `🔁 ${p.emoji} ${partyName(p)} · 📤${p.sent} 📨${p.received}${when ? ` · ${when}` : ''} · ${p.dir === 'sent' ? '→' : '←'} ${TYPE_MARK[p.type]}${p.headline}`
+    return `${p.emoji} ${partyName(p)} · 📤${p.sent} 📨${p.received}${when ? ` · ${when}` : ''} · ${p.dir === 'sent' ? '→' : '←'} ${TYPE_MARK[p.type]}${p.headline}`
   }).join('\n')
 }
 

@@ -491,9 +491,9 @@ describe('bridge-dispatch.ts: the line a session-to-session send posts in each t
       await send(a.sessionId, b.tmuxName)
       await _rollingSettled()
       const inB = sent.filter(s => s.to === b.threadId)
-      expect(inB.map(s => s.text)).toEqual([`🔁 ${emojiOf(a)} plume · 📤0 📨1 · ← ✅ PR up`])
-      expect(edited.filter(e => e.to === b.threadId).map(e => e.text)).toEqual([`🔁 ${emojiOf(a)} plume · 📤0 📨2 · ← ✅ PR up`])
-      expect(sent.filter(s => s.to === a.threadId).map(s => s.text)).toEqual([`🔁 ${emojiOf(b)} kid-x · 📤1 📨0 · → ✅ PR up`])
+      expect(inB.map(s => s.text)).toEqual([`${emojiOf(a)} plume · 📤0 📨1 · ← ✅ PR up`])
+      expect(edited.filter(e => e.to === b.threadId).map(e => e.text)).toEqual([`${emojiOf(a)} plume · 📤0 📨2 · ← ✅ PR up`])
+      expect(sent.filter(s => s.to === a.threadId).map(s => s.text)).toEqual([`${emojiOf(b)} kid-x · 📤1 📨0 · → ✅ PR up`])
     } finally { _resetRollingNotes(); noteDeps.gapMs = gap; noteDeps.time = time; noteDeps.path = path; rm(a); rm(b) }
   })
 
