@@ -34,6 +34,7 @@ export class LocalHost implements Host {
   readonly bridgeEndpoint = SOCK_PATH
   private readonly panes = new PaneQueue()
 
+  sshTarget(): undefined { return undefined }
   private freeRamMB: number | undefined
   reading(): { freeRamMB?: number } { return this.freeRamMB === undefined ? {} : { freeRamMB: this.freeRamMB } }
 

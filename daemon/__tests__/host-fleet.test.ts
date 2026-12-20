@@ -2,7 +2,7 @@
 // On its return the snapshot is taken first, and only what the host then says is dead gets the usual death handling.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { hostListenerSock, observeHosts, startHosts, stopHosts } from '../../app/host-fleet.js'
-import { gateway } from '../../infra/config.js'
+import { PLATFORM, gateway } from '../../infra/config.js'
 import { hosts, type DeclaredHost } from '../../infra/host/pool.js'
 import { FORWARD_RETRY_MS, HostUnreachableError, SshHost, forwardArgv, runnerArgv, startForward } from '../../infra/host/ssh-host.js'
 import { transport } from '../../sessions/bridge-transport.js'
@@ -109,7 +109,7 @@ test('the far command is the configured one, run under a PATH that has the Homeb
   const host = new SshHost({ name: MINI, target: 'm', command: '/usr/local/bin/hydra', run: async argv => { seen.push(argv); return { code: 255, signal: null, stdout: '' } } })
   await host.start({ tmuxName: 'secret-name', command: 'echo secret' })
   expect(seen[0]).toEqual(['/usr/local/bin/hydra', 'host', 'start'])
-  expect(runnerArgv(['-o', 'X=y'], 'user@m', seen[0]!)).toEqual(['-o', 'X=y', '--', 'user@m', 'env', 'PATH=/opt/homebrew/bin:/usr/local/bin:$PATH', '/usr/local/bin/hydra', 'host', 'start'])
+  expect(runnerArgv(['-o', 'X=y'], 'user@m', seen[0]!)).toEqual(['-o', 'X=y', '--', 'user@m', 'env', `CHAT_PLATFORM=${PLATFORM}`, 'PATH=/opt/homebrew/bin:/usr/local/bin:$PATH', '/usr/local/bin/hydra', 'host', 'start'])
 })
 
 test('shutdown stops every host\'s forward; a forward\'s end is logged with the host name and exit code', () => {

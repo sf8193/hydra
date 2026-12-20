@@ -13,6 +13,7 @@ class UnknownHost implements Host {
   constructor(private readonly name: string) {}
   view(): HostView { return { liveness: (): SessionLiveness => 'unreachable' } }
   reading(): undefined { return undefined }
+  sshTarget(): undefined { return undefined }
   private down(): Promise<never> { return Promise.reject(new HostUnreachableError(this.name, 'not declared in hydra.toml')) }
   snapshot(): Promise<VitalsSnapshot> { return this.down() }
   start(): Promise<SessionLiveness> { return Promise.resolve('unreachable') }

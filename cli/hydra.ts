@@ -23,6 +23,7 @@ import { configProposeCommand } from './config-propose.js'
 import { progressCommand } from './progress.js'
 import { configCheckCommand } from './config-check.js'
 import { slackCommand } from './slack.js'
+import { attachArgv } from '../infra/host/ssh-argv.js'
 import { eventsCommand } from './events.js'
 import { postCommand } from './post.js'
 import { deliverCommand } from './deliver.js'
@@ -728,12 +729,13 @@ async function main(): Promise<void> {
         console.error(`error: ${response.error}`)
         process.exit(typeof response.exitCode === 'number' ? response.exitCode : 1)
       }
-      const target = (response.data as { attachTarget?: string | null } | undefined)?.attachTarget
+      const { attachTarget: target, attachVia: via } = (response.data ?? {}) as { attachTarget?: string | null; attachVia?: string }
       if (!target) {
         console.error(`error: session "${name}" has no attachable surface — is it still running?`)
         process.exit(1)
       }
-      process.exit(spawnSync('tmux', ['attach', '-t', target], { stdio: 'inherit' }).status ?? 1)
+      const [bin, ...args] = via ? attachArgv(via, target) : ['tmux', 'attach', '-t', target]
+      process.exit(spawnSync(bin!, args, { stdio: 'inherit' }).status ?? 1)
     }
 
     default:

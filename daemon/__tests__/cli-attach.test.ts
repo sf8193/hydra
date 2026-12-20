@@ -11,6 +11,9 @@ import { registry } from '../../sessions/registry.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { fakeCodexAdapter } from './test-harness.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
+import { hosts } from '../../infra/host/pool.js'
+import { SshHost } from '../../infra/host/ssh-host.js'
+import type { HostName } from '../../shared/host-protocol.js'
 
 const CLI = join(import.meta.dir, '..', '..', 'cli', 'hydra.ts')
 
@@ -103,6 +106,30 @@ describe('hydra attach (Z1)', () => {
     const verbs = [...new Set(fake.calls().map(c => c.split(' ')[0]))].sort()
     expect(verbs.filter(v => v !== 'has-session' && v !== 'capture-pane')).toEqual([])
   })
+
+  // Regression: a session whose tmux is on another machine is attached over ssh to that machine; the local tmux is never asked for it.
+  test('a session on a declared remote host → ssh -t to that host runs tmux attach there', async () => {
+    const MINI = 'mini2' as HostName
+    hosts.configure([new SshHost({ name: MINI, target: 'u@mini2', run: async () => ({ code: 255, signal: null, stdout: '' }) })])
+    try {
+      const name = seed('claude', { host: MINI })
+      const bin = join(home, 'sshbin'), out = join(home, 'ssh-args.txt'); mkdirSync(bin)
+      writeFileSync(join(bin, 'ssh'), `#!/bin/sh\nprintf '%s\\n' "$@" > ${out}\n`); chmodSync(join(bin, 'ssh'), 0o755)
+      const r = await attach(name, `${bin}:${process.env.PATH}`)
+      expect(r.code).toBe(0)
+      expect(r.attached).toEqual([])
+      expect((await Bun.file(out).text()).trim().split('\n')).toEqual(['-t', '-o', 'StrictHostKeyChecking=yes', '--', 'u@mini2', 'env', 'PATH=/opt/homebrew/bin:/usr/local/bin:$PATH', 'tmux', 'attach', '-t', `'${name}'`])
+    } finally { hosts.configure([]) }
+  }, 15000)
+
+  // Regression: a record naming a host hydra.toml no longer declares must not fall back to the local tmux, which may hold an unrelated session of that name.
+  test('a session on an undeclared host → exit 1, local tmux is not asked', async () => {
+    const name = seed('claude', { host: 'gone' as HostName }); fake.alive(name)
+    const r = await attach(name)
+    expect(r.code).toBe(1)
+    expect(r.attached).toEqual([])
+    expect(r.stderr).toContain('does not declare')
+  }, 15000)
 
   // tmux killed by a signal leaves spawnSync's status null: attach must still fail.
   test('tmux attach killed by a signal → exit 1', async () => {
