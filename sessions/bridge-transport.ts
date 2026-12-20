@@ -7,6 +7,7 @@ import { atomicWriteFileSync } from '../infra/util.js'
 import { emit } from '../infra/event-bus.js'
 import { deliverable, occupancyOf, type BridgeState } from './occupancy.js'
 import { countDelivery } from './message-tally.js'
+import type { HostName } from '../shared/host-protocol.js'
 import { withoutIntents, type DeliveryResult, type Notification } from '../engines/engine-adapter.js'
 
 // ---------------------------------------------------------------------------
@@ -17,6 +18,12 @@ export type BridgeConn = {
   sessionId: string
   socket: Socket
   buf: string
+  /** The host whose listener accepted this connection: set once by that listener, never read from the wire. Every listener tags what it accepts (`serveConnection` is the only constructor). */
+  readonly sourceHost: HostName
+  /** Link heartbeat (app/bridge-heartbeat.ts): pings sent, pings since the last pong, and whether this bridge ever answered one. */
+  pingSeq?: number
+  unanswered?: number
+  answeredOnce?: boolean
   mainCloseRecorded?: boolean // guards double 'error'+'end' from recording twice
   connectionRole?: 'session' | 'control'
   lastToolsPushAt?: number // request_tools throttle; held on the conn so it dies with it

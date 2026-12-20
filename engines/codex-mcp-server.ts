@@ -17,7 +17,7 @@
 
 import { connect, type Socket } from 'net'
 import { createInterface } from 'readline'
-import { parseDaemonToBridgeMessage, type BridgeToDaemonMessage, type DaemonToolResultMessage } from '../shared/bridge-protocol.js'
+import { parseDaemonToBridgeMessage, pongFor, type BridgeToDaemonMessage, type DaemonToolResultMessage } from '../shared/bridge-protocol.js'
 import { SESSION_TOKEN_VAR } from '../shared/caller.js'
 
 const DAEMON_SOCK = process.env.DAEMON_SOCK
@@ -86,6 +86,7 @@ function handleDaemonMessage(line: string): void {
       process.stderr.write(`codex-mcp-server: ignoring malformed daemon message: ${parsed.error}\n`)
       return
     }
+    if (parsed.msg.type === 'ping' && daemonSocket) writeDaemon(daemonSocket, pongFor(parsed.msg))
     if (parsed.msg.type === 'tool_result') {
       const resolve = pendingToolCalls.get(parsed.msg.id)
       if (resolve) {

@@ -295,7 +295,7 @@ export class TestHarness {
   private bridgeUp(sid: string): void {
     const written: Array<Record<string, unknown>> = this.wire.get(sid) ?? []
     this.wire.set(sid, written)
-    transport.set(sid, { sessionId: sid, buf: '', socket: { write: (d: string) => { written.push(JSON.parse(d)); return true }, end() {}, destroyed: false } as any })
+    transport.set(sid, { sourceHost: 'local', sessionId: sid, buf: '', socket: { write: (d: string) => { written.push(JSON.parse(d)); return true }, end() {}, destroyed: false } as any })
   }
 
   disconnect(role: string): void {

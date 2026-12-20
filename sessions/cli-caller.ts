@@ -2,8 +2,10 @@
 // state files hold nothing a caller could present.
 
 import { createHash, randomBytes, timingSafeEqual } from 'crypto'
-import { registry } from './registry.js'
+import { registry, type SessionInfo } from './registry.js'
 import { occupancy } from './session-reachability.js'
+import type { HostName } from '../shared/host-protocol.js'
+import { hosts } from '../infra/host/pool.js'
 
 export function issueSessionToken(): { token: string; hash: string } {
   const token = randomBytes(32).toString('hex')
@@ -78,7 +80,7 @@ export function verifyBridgeRegistration(opts: {
  * to its own tools, not a process that sets out to look like the operator.
  */
 /** `main`: the shell main runs in, the operator's for every command, except that main is a session whose destroy waits on open decisions. */
-export type CLICaller = { kind: 'operator'; main?: true } | { kind: 'session'; sessionId: string } | { kind: 'unverified'; why: string }
+export type CLICaller = { kind: 'operator'; main?: true } | { kind: 'session'; sessionId: string; record: SessionInfo } | { kind: 'unverified'; why: string }
 
 export function cliCaller(req: { caller?: unknown; params: Record<string, unknown> }): CLICaller {
   const claim = req.caller as { token?: unknown; inSession?: unknown; main?: unknown } | undefined
@@ -89,7 +91,7 @@ export function cliCaller(req: { caller?: unknown; params: Record<string, unknow
       if (!s) return { kind: 'unverified', why: 'the session token it presented belongs to no session hydra knows' }
       // A process that outlived its session (a crash leaves the record behind) does not act as it.
       if (occupancy(s) === 'dead') return { kind: 'unverified', why: `the session token it presented is ${s.tmuxName}'s, which has ended` }
-      return { kind: 'session', sessionId: s.sessionId }
+      return { kind: 'session', sessionId: s.sessionId, record: s }
     }
     if (claim.inSession) return { kind: 'unverified', why: 'it runs in a hydra session\'s environment but presented no session token (a session launched before tokens, or one that dropped HYDRA_SESSION_TOKEN)' }
   }
@@ -97,4 +99,38 @@ export function cliCaller(req: { caller?: unknown; params: Record<string, unknow
   // An older CLI named its session itself, unchecked: not to be believed, nor read as the operator.
   if (req.params.callerSessionId !== undefined) return { kind: 'unverified', why: 'it named its session (callerSessionId) instead of presenting a session token; update the hydra CLI it runs' }
   return { kind: 'operator' }
+}
+
+export type RemoteGate = { ok: true } | { ok: false; reason: string }
+
+/**
+ * A `register` that came in on a host's own listener (not the local socket): that host's bridge for one of its own sessions, and nothing else.
+ * It needs the session's token (checked against the record, not leniently as `verifyBridgeRegistration` does for older local bridges), a record that names
+ * this host, and not `main`. No record (a stray bridge, or a session not yet recorded) refuses: it can retry, and no host may claim an id the daemon has not given it.
+ */
+export function remoteRegisterGate(msg: { sessionId: string; sessionToken?: string }, sourceHost: HostName, record: { host?: HostName; sessionTokenHash?: string } | undefined): RemoteGate {
+  if (msg.sessionId === 'main') return { ok: false, reason: `a remote host (${sourceHost}) cannot register as main` }
+  if (!record) return { ok: false, reason: `no session ${msg.sessionId} on record for host ${sourceHost}` }
+  if (hosts.nameOf(record) !== sourceHost) return { ok: false, reason: `session ${msg.sessionId} runs on ${hosts.nameOf(record)}, not ${sourceHost}` }
+  if (!record.sessionTokenHash || !verifySessionToken(msg.sessionToken, record.sessionTokenHash)) return { ok: false, reason: 'missing or wrong session token' }
+  return { ok: true }
+}
+
+/** Whether a connection came in on a host's own listener rather than the daemon's local socket. */
+export const isRemoteConn = (conn: { sourceHost: HostName }): boolean => conn.sourceHost !== hosts.localName
+
+/**
+ * A `cli` request that came in on a host's own listener: never the operator. It must present the token of a live session
+ * that runs on this host, and then has that session's own authority (the same `cliCaller` answer a local session gets). Only the token is read: no `inSession`
+ * claim or `callerSessionId` can stand in for it.
+ *
+ * It runs `cliCaller` -> `occupancy` -> `hosts.of(record)` outside handleCLIRequest's catch, so the SSH-host slice, which adds a second host, must make
+ * `hosts.of` answer for every host a record can name.
+ */
+export function remoteCliGate(req: { caller?: unknown }, sourceHost: HostName): RemoteGate {
+  const caller = cliCaller({ caller: req.caller, params: {} })
+  if (caller.kind !== 'session') return { ok: false, reason: caller.kind === 'unverified' ? caller.why : 'a remote host must present a session token' }
+  const host = hosts.nameOf(caller.record)
+  if (host !== sourceHost) return { ok: false, reason: `session ${caller.sessionId} runs on ${host}, not ${sourceHost}` }
+  return { ok: true }
 }

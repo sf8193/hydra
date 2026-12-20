@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, unlinkSync, mkdirSync, chmodSync } from 'fs'
-import { createServer, type Socket } from 'net'
+import { createServer, type Server, type Socket } from 'net'
 import { dirname } from 'path'
 import { gateway, SOCK_PATH, STATE_DIR, PLATFORM } from '../infra/config.js'
 import { markDead, registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
@@ -18,6 +18,8 @@ import { maybeNudgeMissingAdvance } from './advance-nudge.js'
 import { clearPendingReply, settlePendingOnReact, notePendingFromQueue } from './reply-guard.js'
 import { refreshSessionVisual } from '../sessions/anchor-state.js'
 import { handleCLIRequest } from './cli-handler.js'
+import { notePong, startBridgeHeartbeat } from './bridge-heartbeat.js'
+import type { HostName } from '../shared/host-protocol.js'
 import { autoWatch } from '../connectors/github/pr-watch.js'
 import { sessionFlapAction, shouldHoldIncumbentMain } from './main-guard.js'
 import { buildAutopsy, logCorrelation, tailSpawnLog, buildCrashNotice, getVitalsSample } from '../sessions/observability.js'
@@ -34,7 +36,7 @@ import { pidAlive, pruneBridgeLife, readBridgeLife } from '../infra/bridge-life-
 import type { ButtonDef } from '../gateways/gateway.js'
 import { engineProfile } from '../shared/engines/index.js'
 import { parseBridgeToDaemonMessage } from '../shared/bridge-protocol.js'
-import { bridgeRegistrationPolicy, verifyBridgeRegistration } from '../sessions/cli-caller.js'
+import { bridgeRegistrationPolicy, isRemoteConn, remoteCliGate, remoteRegisterGate, verifyBridgeRegistration } from '../sessions/cli-caller.js'
 import { dropsNotificationsNow, landsAsTurn } from './delivery-expectation.js'
 import { endOnDone } from './ephemeral-done.js'
 
@@ -136,6 +138,13 @@ function handleBridgeMessage(conn: BridgeConn, raw: string): void {
   switch (msg.type) {
     case 'register': {
       const sessionId = msg.sessionId
+      // A host's own listener admits only that host's bridges for that host's sessions, with their tokens; decided before the local policy below, which is lenient for older local bridges.
+      const remote = isRemoteConn(conn) ? remoteRegisterGate(msg, conn.sourceHost, registry.get(sessionId)) : undefined
+      if (remote && !remote.ok) {
+        process.stderr.write(`daemon: bridge for ${sessionId} on ${conn.sourceHost} refused (${remote.reason})\n`)
+        try { conn.socket.destroy() } catch {}
+        break
+      }
       // Authenticate BEFORE setting conn.sessionId, tracking flaps, or mutating the record:
       // a refused connection must never touch the live session or run pipelined tool calls as it.
       const auth = verifyBridgeRegistration({
@@ -449,7 +458,19 @@ function handleBridgeMessage(conn: BridgeConn, raw: string): void {
       break
     }
 
+    case 'pong': {
+      notePong(conn)
+      break
+    }
+
     case 'cli': {
+      // A host's own listener never speaks as the operator: only a session of that host, by its token.
+      const gate = isRemoteConn(conn) ? remoteCliGate({ caller: msg.caller }, conn.sourceHost) : undefined
+      if (gate && !gate.ok) {
+        process.stderr.write(`daemon: cli from ${conn.sourceHost} refused (${gate.reason})\n`)
+        conn.socket.write(JSON.stringify({ type: 'cli-response', id: typeof msg.id === 'string' ? msg.id : '', ok: false, error: `refused: ${gate.reason}` }) + '\n')
+        break
+      }
       void handleCLIRequest(msg).then(response => {
         conn.socket.write(JSON.stringify(response) + '\n')
       }).catch(err => {
@@ -562,11 +583,17 @@ export async function checkSessionDeath(sessionId: string): Promise<void> {
 // Socket server
 // ---------------------------------------------------------------------------
 
-export const socketServer = createServer((socket: Socket) => {
+/** A bridge server whose every connection is tagged `sourceHost` here, by the listener, never by anything a connection sends. */
+export function makeBridgeServer(sourceHost: HostName): Server {
+  return createServer((socket: Socket) => serveConnection(socket, sourceHost))
+}
+
+function serveConnection(socket: Socket, sourceHost: HostName): void {
   const conn: BridgeConn = {
     sessionId: '',
     socket,
     buf: '',
+    sourceHost,
   }
 
   socket.on('data', (data: Buffer) => {
@@ -617,7 +644,32 @@ export const socketServer = createServer((socket: Socket) => {
     process.stderr.write(`daemon: bridge socket error: ${err}\n`)
     handleSocketClose(`error: ${err instanceof Error ? err.message : String(err)}`)
   })
-})
+}
+
+/** The daemon's own socket: every connection on it is the local machine's. */
+export const socketServer = makeBridgeServer(hosts.localName)
+
+/**
+ * The socket one host's bridges reach the daemon through (forwarded over that host's SSH link): `sockPath`, in a 0700 directory made here.
+ * Connections on it are tagged with `host` and held to the remote gates (sessions/cli-caller.ts). A host's start-up (the SSH-host slice) is to call it once per host; nothing does yet, since
+ * no second host exists.
+ */
+export function startHostBridgeListener(host: HostName, sockPath: string): Server {
+  const dir = dirname(sockPath)
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  chmodSync(dir, 0o700)
+  try { unlinkSync(sockPath) } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+  }
+  const server = makeBridgeServer(host)
+  server.listen(sockPath, () => {
+    try { chmodSync(sockPath, 0o700) } catch (err) {
+      process.stderr.write(`daemon: host listener ${host}: failed to chmod socket: ${err}\n`)
+    }
+    process.stderr.write(`daemon: listening for host ${host} on ${sockPath}\n`)
+  })
+  return server
+}
 
 export function startBridgeServer(): void {
   // Clean up stale socket and ensure state dir exists — must happen here
@@ -635,6 +687,7 @@ export function startBridgeServer(): void {
   mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 })
   pruneBridgeLife(dirname(SOCK_PATH), BRIDGE_LIFE_MAX_AGE_MS, Date.now())
 
+  startBridgeHeartbeat()
   socketServer.listen(SOCK_PATH, () => {
     try { chmodSync(SOCK_PATH, 0o700) } catch (err) {
       process.stderr.write(`daemon: startBridgeServer: failed to chmod socket: ${err}\n`)

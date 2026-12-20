@@ -25,7 +25,7 @@ import { fileURLToPath } from 'url'
 
 import { GATEWAY_PLATFORMS } from './shared/gateways/index.js'
 import { ToolsWaiterSet, type ToolsWaiter } from './shared/tools-waiters.js'
-import { parseDaemonToBridgeMessage, type BridgeToDaemonMessage, type BridgeToolDef } from './shared/bridge-protocol.js'
+import { BRIDGE_PING_INTERVAL_MS, daemonLinkHeard, daemonLinkOpened, daemonLinkPinged, daemonSilent, parseDaemonToBridgeMessage, type BridgeToDaemonMessage, type BridgeToolDef } from './shared/bridge-protocol.js'
 import { SESSION_TOKEN_VAR } from './shared/caller.js'
 import { bridgeLifePath, type BridgeLifeEvent } from './shared/bridge-life.js'
 import { appendBridgeLife } from './infra/bridge-life-file.js'
@@ -166,6 +166,8 @@ const TOOL_REFRESH_DEBOUNCE_MS = 2_000
 let sock: Socket | null = null
 let lineBuf = ''
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+// Link heartbeat: a daemon from before it never pings, so silence means nothing until the first ping has arrived on this connection.
+let daemonLink = daemonLinkOpened(Date.now())
 
 function sendToSocket(obj: BridgeToDaemonMessage): void {
   if (!sock || sock.destroyed) {
@@ -184,6 +186,12 @@ function handleDaemonMessage(raw: unknown): void {
     return
   }
   const msg = parsed.msg
+  if (msg.type === 'ping') {
+    const answered = daemonLinkPinged(daemonLink, msg)
+    daemonLink = answered.link
+    sendToSocket(answered.reply)
+    return
+  }
   const size = msg.type === 'notification' ? msg.content.length : undefined
   process.stderr.write(`bridge: ← daemon msg type=${msg.type}${size !== undefined ? ` size=${size}b` : ''} ts=${new Date().toISOString()}\n`)
 
@@ -306,15 +314,18 @@ function connectSocket(): void {
   if (sock && !sock.destroyed) return
 
   sock = connect(SOCKET_PATH)
+  daemonLink = daemonLinkOpened(Date.now())   // a slow connect is not judged against the last socket's silence
 
   sock.on('connect', () => {
     process.stderr.write(`bridge: connected to daemon\n`)
     lineBuf = ''
+    daemonLink = daemonLinkOpened(Date.now())
     const claudeId = resolveClaudeSessionId()
     sendToSocket({ type: 'register', sessionId: SESSION_ID, ...(SESSION_TOKEN ? { sessionToken: SESSION_TOKEN } : {}), claudeSessionId: claudeId, pid: IS_STRAY ? undefined : process.pid, sessionType: process.env.HYDRA_SESSION_TYPE || undefined, restricted: process.env.HYDRA_RESTRICTED === '1' || undefined, writeConfined: process.env.HYDRA_WRITE_CONFINED === '1' || undefined })
   })
 
   sock.on('data', (data: Buffer) => {
+    daemonLink = daemonLinkHeard(daemonLink, Date.now())
     lineBuf += data.toString()
     let newlineIdx: number
     while ((newlineIdx = lineBuf.indexOf('\n')) !== -1) {
@@ -355,6 +366,14 @@ function connectSocket(): void {
     }
   })
 }
+
+// A daemon that pinged and then went quiet is gone or wedged: drop the socket, and its close handler reconnects.
+setInterval(() => {
+  if (sock && !sock.destroyed && daemonSilent(daemonLink, Date.now())) {
+    process.stderr.write('bridge: nothing from the daemon for the silence limit — dropping the socket to reconnect\n')
+    sock.destroy()
+  }
+}, BRIDGE_PING_INTERVAL_MS / 3).unref()
 
 function scheduleReconnect(): void {
   if (reconnectTimer) return

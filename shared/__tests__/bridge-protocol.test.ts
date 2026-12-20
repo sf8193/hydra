@@ -168,6 +168,11 @@ describe('parseDaemonToBridgeMessage', () => {
         { type: 'permission_response', request_id: 'r1', behavior: 'allow' },
         { ok: true, msg: { type: 'permission_response', request_id: 'r1', behavior: 'allow' } },
       ],
+      [
+        'ping',
+        { type: 'ping', seq: 1 },
+        { ok: true, msg: { type: 'ping', seq: 1 } },
+      ],
     ]
 
     for (const [label, input, expected] of cases) {

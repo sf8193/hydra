@@ -34,7 +34,7 @@ const make = (id: string, over: Record<string, unknown> = {}): SessionInfo => {
   registry.set(id, info)
   registry.setThread(info.threadId, id)
   threadRegistry.set(info.threadId, { threadId: info.threadId, sessionHistory: [], totalMessages: 0, lastHeard: 1 } as any)
-  transport.set(id, { sessionId: id, buf: '', socket: { write: () => true, end() {}, destroyed: false } as any })
+  transport.set(id, { sourceHost: 'local', sessionId: id, buf: '', socket: { write: () => true, end() {}, destroyed: false } as any })
   return info
 }
 const child = (id: string, parent: SessionInfo, over: Record<string, unknown> = {}) => make(id, { parentId: parent.sessionId, ...launchCounts(parent.sessionId, 'handoff', false), ...over })

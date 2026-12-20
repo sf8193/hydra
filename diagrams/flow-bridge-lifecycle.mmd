@@ -39,6 +39,12 @@ sequenceDiagram
     server->>bridge: {type: notification, content, meta}
     bridge->>cc: notifications/claude/channel
 
+    Note over bridge: Link heartbeat (shared/bridge-protocol.ts)
+    server->>bridge: {type: ping, seq} every 15s
+    bridge->>server: {type: pong, seq}
+    Note over server: 3 pings unanswered → drop the socket<br/>(only a bridge that has answered once)
+    Note over bridge: pinged, then silent for 45s →<br/>drop the socket, reconnect (5s)
+
     Note over bridge: Disconnect
     bridge->>server: socket close / error
     server->>server: DEATH_DETECT_DELAY_MS (3s)<br/>then checkSessionDeath

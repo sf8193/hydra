@@ -33,7 +33,7 @@ describe('BridgeTransport', () => {
 
   test('sendToBridge writes JSON + newline', () => {
     const { written, socket } = mockSocket()
-    const conn = { sessionId: 'test', socket, buf: '' }
+    const conn = { sourceHost: 'local' as const, sessionId: 'test', socket, buf: '' }
     bt.sendToBridge(conn, { type: 'hello', data: 42 })
     expect(written).toHaveLength(1)
     expect(written[0]).toEndWith('\n')
@@ -42,7 +42,7 @@ describe('BridgeTransport', () => {
 
   test('sendOrQueue delivers to connected bridge', () => {
     const { written, socket } = mockSocket()
-    const conn = { sessionId: 's1', socket, buf: '' }
+    const conn = { sourceHost: 'local' as const, sessionId: 's1', socket, buf: '' }
     bt.set('s1', conn)
     bt.sendOrQueue('s1', { type: 'notification', content: 'hello' })
     expect(written).toHaveLength(1)
@@ -75,7 +75,7 @@ describe('BridgeTransport', () => {
     expect(bt.messageQueues.get('s4')).toHaveLength(3)
 
     const { written, socket } = mockSocket()
-    const conn = { sessionId: 's4', socket, buf: '' }
+    const conn = { sourceHost: 'local' as const, sessionId: 's4', socket, buf: '' }
     bt.set('s4', conn)
     bt.flushQueue('s4')
 
@@ -92,7 +92,7 @@ describe('BridgeTransport', () => {
   test('disconnect closes socket and removes bridge', () => {
     let ended = false
     const socket = { write() {}, end() { ended = true }, destroyed: false }
-    const conn = { sessionId: 's6', socket: socket as any, buf: '' }
+    const conn = { sourceHost: 'local' as const, sessionId: 's6', socket: socket as any, buf: '' }
     bt.set('s6', conn)
     expect(bt.has('s6')).toBe(true)
 
@@ -107,8 +107,8 @@ describe('BridgeTransport', () => {
 
   test('clear removes all bridges', () => {
     const { socket } = mockSocket()
-    bt.set('a', { sessionId: 'a', socket, buf: '' })
-    bt.set('b', { sessionId: 'b', socket, buf: '' })
+    bt.set('a', { sourceHost: 'local' as const, sessionId: 'a', socket, buf: '' })
+    bt.set('b', { sourceHost: 'local' as const, sessionId: 'b', socket, buf: '' })
     expect(bt.bridges.size).toBe(2)
     bt.clear()
     expect(bt.bridges.size).toBe(0)
@@ -133,7 +133,7 @@ describe('BridgeTransport backpressure reporting', () => {
   }
 
   test('reports the first stall on a connection and stays quiet after', () => {
-    const conn = { sessionId: 'stalled', socket: stallingSocket(), buf: '' }
+    const conn = { sourceHost: 'local' as const, sessionId: 'stalled', socket: stallingSocket(), buf: '' }
     for (let i = 0; i < 100; i++) {
       bt.sendToBridge(conn, { type: 'tools_update', tools: [] })
     }
@@ -144,7 +144,7 @@ describe('BridgeTransport backpressure reporting', () => {
   })
 
   test('a stalled write still counts as sent, so callers do not queue behind it', () => {
-    const conn = { sessionId: 'stalled', socket: stallingSocket(), buf: '' }
+    const conn = { sourceHost: 'local' as const, sessionId: 'stalled', socket: stallingSocket(), buf: '' }
     expect(bt.sendToBridge(conn, { type: 'tools_update', tools: [] })).toBe(true)
     expect(bt.messageQueues.has('stalled')).toBe(false)
   })
@@ -153,7 +153,7 @@ describe('BridgeTransport backpressure reporting', () => {
     let draining = false
     // Typed loose like stallingSocket() above — a real Socket is 80+ members.
     const socket: any = { write: () => draining, end() {}, destroyed: false }
-    const conn = { sessionId: 'flappy', socket, buf: '' }
+    const conn = { sourceHost: 'local' as const, sessionId: 'flappy', socket, buf: '' }
 
     bt.sendToBridge(conn, { type: 'tools_update' })
     bt.sendToBridge(conn, { type: 'tools_update' })
@@ -168,8 +168,8 @@ describe('BridgeTransport backpressure reporting', () => {
   })
 
   test('each connection reports its own first stall', () => {
-    const a = { sessionId: 'a', socket: stallingSocket(), buf: '' }
-    const b = { sessionId: 'b', socket: stallingSocket(), buf: '' }
+    const a = { sourceHost: 'local' as const, sessionId: 'a', socket: stallingSocket(), buf: '' }
+    const b = { sourceHost: 'local' as const, sessionId: 'b', socket: stallingSocket(), buf: '' }
     bt.sendToBridge(a, { type: 'tools_update' })
     bt.sendToBridge(a, { type: 'tools_update' })
     bt.sendToBridge(b, { type: 'tools_update' })
@@ -299,7 +299,7 @@ describe('has() matrix (adapter-policy T2)', () => {
   const codex = (connected: boolean) => fakeCodexAdapter({ isConnected: () => connected })
   const put = (sessionId: string, extra: Record<string, unknown>) =>
     registry.set(sessionId, { sessionId, threadId: 'chat1', ...extra } as any)
-  const bridge = (sessionId: string) => bt.set(sessionId, { sessionId, socket: mockSocket().socket, buf: '' })
+  const bridge = (sessionId: string) => bt.set(sessionId, { sourceHost: 'local' as const, sessionId, socket: mockSocket().socket, buf: '' })
 
   beforeEach(() => { bt = new BridgeTransport() })
   afterEach(() => {
@@ -411,7 +411,7 @@ describe('delivery paths (adapter-policy T7)', () => {
   const socketOn = (owner: BridgeTransport, sessionId: string, write: (d: string) => boolean = () => true) => {
     const written: string[] = []
     const socket: any = { write: (d: string) => { written.push(d); return write(d) }, end() {}, destroyed: false }
-    owner.set(sessionId, { sessionId, socket, buf: '' })
+    owner.set(sessionId, { sourceHost: 'local' as const, sessionId, socket, buf: '' })
     return { written, socket }
   }
   const envelope = {
