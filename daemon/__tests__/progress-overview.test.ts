@@ -291,7 +291,7 @@ test('On you on a scoped board: its own lines do not name it; with an overview o
   const scoped = onYouOf([own, kid], () => true, { own: 'own' })
   expect(scoped.onYou.needs.map(n => [n.session?.name, n.text])).toEqual([[undefined, 'pick one'], ['kid', 'sign it']])
   const ov = { at: 40, items: [{ key: 'K-1', move: 'nod', holder: 'you' as const, since: 10, seen: 10 }] }
-  expect(onYouAt([rowOf('own', { overview: ov }), kid], () => true, 1000, { own: 'own' })).toEqual({ onYou: null, shown: new Set(), listed: new Set(), ids: new Map() })
+  expect(onYouAt([rowOf('own', { overview: ov }), kid], () => true, 1000, { own: 'own' })).toEqual({ onYou: null, shown: new Set(), listed: new Set() })
   // A line it sent after its overview is not in that overview: the block is drawn, and has it.
   const newer = onYouAt([rowOf('own', { overview: ov, needsYou: ['pick a vendor'], at: 90 })], () => true, 1000, { own: 'own' }).onYou
   expect(newer?.needs.map(n => [n.session, n.key ?? n.text])).toEqual([[undefined, 'K-1'], [undefined, 'pick a vendor']])

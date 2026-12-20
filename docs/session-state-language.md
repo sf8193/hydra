@@ -285,45 +285,13 @@ flowchart TD
 
 **Therefore.** What waits on you comes first and alone, ahead of every other group, ordered oldest first. It carries each need's age past a day. It is the first module of every layout, a specialist's `home_layout` included.
 
-**Links.** ↓ 2, 4, 5, 9. ↑ 15, 20, 24, 26.
+**Links.** ↓ 2, 4, 5, 9. ↑ 15, 20, 24.
 
 **Shows as.** *Schema:* holder `you`. *Code:* `overviewGroups` (`shared/home-board.ts:395`). *Drawn:* **🫵 On you**. *Toml:* a layout that drops `on_you` or puts it later is refused. *Glossary:* Holder.
 
 **Built.** Built (`shared/home-board.ts:389-403`, `shared/home-layout.ts`): `layoutProblem` refuses `on_you` anywhere but first, a specialist's `home_layout` included, and two sessions with the same key are two items in On you, keyed by session plus key as `heldOf` does (a parent's item that names a builder is the one for that builder's own).
 
 **Not yet true.** A status need's age under-reports after a restart (`heldSince`, see 12).
-
-### 26. A need has a handle
-
-**Problem.** The operator answers an item by finding its session's thread, opening it and writing there. With five items that is five searches, and a phone shows none of the threads.
-
-**Forces.** An item is short-lived and has no name the operator would type. A number that moved would answer the wrong item, and a number given again after an item closed would answer a new item with an old reply. A session's own thread already belongs to that session, live or dead: a handle must not take a message from it.
-
-**Therefore.** Every item on On you has a handle, `Y3`, given the first time hydra draws it and kept until the item leaves. It is stored, never renumbered and never given to another item, so a closed item keeps its number (for a week, then it is dropped and its number still is not given again) and the same item raised again has it back. A ledger that cannot be read, or cannot be written, gives no handle at all and is left as it is; it never restarts at 1, and a number is never given that was not stored. The board draws the handle before the line. `Y3 <words>` (a capital Y, a space, then words), written by the operator where no session owns the conversation (their main thread, the top level of a channel, a DM), reaches that item's session as the operator's words, by the route a message written in that session's thread takes (in that thread's own parent channel), naming the item it answers; the words follow the `[Y3: act]` line on their own line. In a thread a session has ever held (live, dead or killed), a specialist's, or a chat a session hears, the message goes where it always went, whatever it says. A guest's need and a message with an attachment take nothing either (a guest shares its host's thread, so a reply there would reach the host). A handle that is unknown, closed, muted, whose session is gone or whose thread is in a place the daemon does not act in takes nothing: the message goes where it would have gone, with a one-line note. From five items on, On you groups them by what the operator does with each (Decide, Merge, Do, Answer), oldest first inside each group.
-
-**Links.** ↓ 5, 14, 25. ↑ 27.
-
-**Shows as.** *Code:* `needRecord` (`infra/need-state.ts`), `stampNeeds` and `takeNeedReply` (`app/need-handles.ts`, called from the router's last step), `needKind` and `needGroups` (`shared/home-board.ts`). *Drawn:* **Y3** before the line, and a heading per group.
-
-**Built.** Built on Discord, where the gateway draws needs (`HomeDrawing.needs`). The Slack tab draws none and so is never given one; it follows in its own change. An item is the one its board identity names (a keyed item by its session and key, a card by its id, a line by its session and words), so a line whose words change is a new item with a new handle.
-
-**Not yet true.** An item whose session ends keeps its handle but nothing can be delivered to it (a note says to resume the thread).
-
-### 27. Every need has one post
-
-**Problem.** The board says the act in a line. The reason, what the session has ready and what it will do if told nothing more are in the session's last reply, and a reply is not where the operator looks.
-
-**Forces.** One more message per change of mind buries the thread, and a post that is not closed leaves a request that was answered looking open. A status that flickers must neither post nor strike. A post the operator deletes must not be remade for ever.
-
-**Therefore.** Each item on On you has one canonical post in its session's thread, drawn by hydra from the item's fields: the act as a link first, then `context` (up to 3 short facts), then `have`, `default` and links. It is made once the item has been seen on two checks running, edited in place when the words change, struck through and ticked once the item has been off On you for two checks running, and the board's act links to it. A post is fitted to the platform's message limit (the context is cut first, then `have`, then the links, and the post says so). A post that was deleted is made again once; a post that is deleted again, cannot be remade or cannot be edited is given up, and the board's act then links the item's own link. A choice between options is a decision card, and the item links the card, with no second post.
-
-**Links.** ↓ 26, 25, 5. ↑ none.
-
-**Shows as.** *Schema:* optional item fields `context`, `have` and `default` (cut to their bounds, and the result says so). `default` is what the session does if the operator says nothing more; it is not a decision's `pick`, which names the recommended option. *Code:* `syncNeeds` and `startNeedSync` (`app/need-handles.ts`), `NeedDrawing` (`gateways/gateway.ts`). *Drawn:* the post, and the act as its link.
-
-**Built.** Built on Discord. A session that ended, or a board's own line (a host that went down), has no thread and gets no post; its item has a handle and its link.
-
-**Not yet true.** A session that ended has its thread archived, and Discord refuses an edit there, so its need post is left as it was when the need closes. A live session's thread that archived while its need stood gets the post made again once if the words change. A guest's need post says no way to answer (a guest shares its host's thread: "here" would reach the host, and a handle is not taken). The check runs once a minute, so a need that appears and is answered within two minutes gets no post, and a post is struck up to two minutes after its item leaves.
 
 ### 15. One glance
 
@@ -508,7 +476,7 @@ It is checked on every load, not once. A template that says otherwise does not l
 
 Each is its own change, smallest first, citing its patterns. The numbers are the order.
 
-Done on Discord: one card, a status word only in trouble, no repeated count, labelled marks, On me naming the agent (15, 16, 17, 4). Needs named by a handle, grouped by what the operator does and said whole in one post each (26, 27).
+Done on Discord: one card, a status word only in trouble, no repeated count, labelled marks, On me naming the agent (15, 16, 17, 4).
 
 1. No need hidden: On you never cut on Discord (#1239, built), `on_you` first in a layout, trouble that is known without a probe ranked before the row cap, the same key from two sessions kept as two items, and `fitOverview` cut until it fits, except where only the builders' line is left, which can still be over (14, 20, 11); the row cap limits the rows read and drawn, never which needs exist: every session whose turn is the operator's (its progress waits on them, or a confirmed dialog holds it) is read past it. Built; Slack's own cap on On you is step 4. `/sessions` also drops Recent (11).
 2. "Needs you" only from the turn: hydra's own call for attention becomes a fact of the turn, `disconnected` gets a turn, an unread status is never "no need", and when `needs_you[]` and `holder` disagree one wins (the lines, as today); an `external` holder naming the operator is refused (9, 10, 11, 4).
