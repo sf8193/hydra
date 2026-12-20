@@ -3,7 +3,9 @@ import { accessSync, constants as fsConstants, existsSync, statSync } from 'fs'
 import { tmpdir } from 'os'
 import { isAbsolute, join, resolve as resolvePath } from 'path'
 import { STATE_DIR } from './config.js'
-import type { SessionInfo, SessionMetadata } from '../sessions/registry.js'
+import type { SessionInfo } from '../sessions/registry.js'
+import type { HookSubject, PreHandoffAnswer } from '../shared/host-protocol.js'
+export type { HookSubject, PreHandoffAnswer }
 import { isRestricted } from '../shared/policy-record.js'
 
 // Under STATE_DIR so the test preload's temp state dir keeps `bun test` from ever running the real hooks
@@ -48,23 +50,12 @@ const PRE_HANDOFF_OUTPUT_MAX = 1500
 /** The pre-handoff hook's answer: go, or refuse with the hook's output. */
 export type PreHandoffVerdict = { ok: true } | { ok: false; output: string }
 
-/**
- * The pre-handoff check as the host runs it: the letter must exist and be non-empty (a relative path means the session's dir), then
- * the hook judges it. `letter` absent is a missing letter. `path` is the letter's absolute path.
- */
-export type PreHandoffAnswer =
-  | { ok: true; path: string }
-  | { ok: false; kind: 'letter'; path: string | undefined }
-  | { ok: false; kind: 'hook'; output: string }
-
 /** What a refused pre-handoff check says to the session that asked. */
 export const preHandoffRefusal = (a: Exclude<PreHandoffAnswer, { ok: true }>): string =>
   a.kind === 'letter' ? `handoff file missing or empty: ${a.path ?? '(no path)'} — write it first` : `handoff refused by hooks/pre-handoff:\n${a.output}`
 
-/** What the hooks read about a session. Main has no SessionInfo, so hooks take only this (it has no thread and no worktree). */
-export type HookSubject = Pick<SessionInfo, 'tmuxName' | 'sessionId'>
-  & Partial<Pick<SessionInfo, 'threadId' | 'engine' | 'claudeSessionId' | 'codexHomeName' | 'sessionType' | 'policy' | 'worktree'>>
-  & { sessionMetadata?: Pick<SessionMetadata, 'cwd'> }
+/** Compile-time: every HookSubject field exists in SessionInfo and a SessionInfo value is assignable to it, so a rename or retype there breaks the build here. */
+export const hookSubjectMatchesSessionInfo: Pick<Required<SessionInfo>, keyof HookSubject> extends Required<HookSubject> ? true : never = true
 
 /** The fields the hooks read from a session record (`hookEnv`, `sessionDir`), and nothing else: this is what crosses to a host. */
 export function hookSubjectOf(info: SessionInfo): HookSubject {

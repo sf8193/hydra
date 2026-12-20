@@ -162,6 +162,16 @@ export const RULES: Rule[] = [
     why: 'run tmux through tmuxSync in infra/tmux.ts (bounded, SIGKILL), not a raw sync exec',
   },
   {
+    name: 'raw ssh spawn outside SshHost',
+    // Normalized text drops quotes and brackets, so spawn('ssh', [...]), exec('ssh host ...'), Bun.spawn(['ssh', ...]), execa('ssh'), spawn('/usr/bin/ssh') and
+    // the `$` template form ($`ssh host ls`, read `$ ssh`) all match. What it cannot see: ssh named through a variable (const bin = 'ssh'; spawn(bin, ...)) and a
+    // command computed at run time. The ssh flags (control master, batch mode, keepalive) and the exit codes mean what SshHost says they mean; another caller would have to know both.
+    pattern: /(?:\b(?:spawn|spawnSync|execFile|execFileSync|exec|execSync|execa|execaSync)|\$)\s+(?:\/\S*\/)?ssh\b/g,
+    allowed: ['infra/host/ssh-host.ts'],
+    tests: false, ts: true,
+    why: 'drive another machine through SshHost (infra/host/ssh-host.ts), not a second ssh spawn',
+  },
+  {
     name: 'raw gateway.send() outside safeSend',
     pattern: /\bgateway(?:\s*[!?]?\s*\.send|\s+as\s+\w+\s*\.send)\b/g,
     // infra/util.ts owns safeSend. Every other file below is pinned to its exact sanctioned count so no new raw send can enter

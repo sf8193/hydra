@@ -16,6 +16,8 @@ import type { EngineAdapter, ProviderId, SignInVia } from '../engines/engine-ada
 import type { MessageTally } from './message-tally.js'
 import type { OverviewHolder, ProgressOverview } from '../shared/home-board.js'
 import type { ReplyMarks } from '../infra/home-status.js'
+import type { AdoptedWorktree, SessionWorktree } from '../shared/host-protocol.js'
+export type { AdoptedWorktree, SessionWorktree }
 
 // ---------------------------------------------------------------------------
 // Types
@@ -127,14 +129,6 @@ export type SessionInfo = ReplyMarks & {
   toolDescriptions?: Partial<Record<ToolName, string>>
   toolInputSchemas?: Partial<Record<ToolName, object>>
 }
-
-/**
- * A session's own git worktree: the repository it was cut from, the folder, and the branch checked out there. The three are
- * known together or not at all: the branch is the one the worktree was created on, never derived from a session's name
- * (a revived session keeps its predecessor's branch under a new name).
- */
-export type SessionWorktree = { repo: string; path: string; branch: string }
-export type AdoptedWorktree = SessionWorktree & { birthtimeMs: number /* the folder's own, to tell it from one created again at the same path; `branch` is for display */ }
 
 /** The fields a build before SessionWorktree stored. Read on load only (`migrateWorktree`); never written. */
 type LegacyWorktreeFields = { worktreeRepo?: string; worktreePath?: string; worktreeBranch?: string }

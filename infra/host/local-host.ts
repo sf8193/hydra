@@ -4,7 +4,7 @@ import { randomUUID } from 'crypto'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { basename } from 'path'
-import type { HostTask, HostTaskAnswer, HostView, InteractAction, PaneTarget, PullAnswer, PullRequest, PutAnswer, PutRequest, ScreenOpts, SessionLiveness, StartSpec, StopOutcome, WorktreeAnswer, WorktreeOp } from '../../shared/host-protocol.js'
+import type { Host, HostTask, HostTaskAnswer, HostView, LocalInteractAction, PaneTarget, PullAnswer, PullRequest, PutAnswer, PutRequest, ScreenOpts, SessionLiveness, StartSpec, StopOutcome, WorktreeAnswer, WorktreeOp } from '../../shared/host-protocol.js'
 import { snapshotConfinedFiles } from '../../engines/write-confinement.js'
 import { askForkArgv, runFork } from '../claude-fork.js'
 import { detectPrUrl } from '../detect-pr.js'
@@ -14,26 +14,24 @@ import { discardInboxFiles, prepareConfinedInbox, writeInboxFile } from '../conf
 import { spillIfLong } from '../quiet-send.js'
 import { exactSession, tmuxAsync, tmuxCreateSession, tmuxLiveness, tmuxTimedOut } from '../tmux.js'
 import { adoptedKeepReason, checkUnpushedCommits, linkedWorktreeAt, processCwds, reattachWorktree, workAtRisk } from '../worktree-manager.js'
-import { vitalsSnapshot, type VitalsSnapshot } from '../vitals-snapshot.js'
+import { vitalsSnapshot } from '../vitals-snapshot.js'
+import type { VitalsSnapshot } from '../../shared/vitals-types.js'
+import { PaneQueue, paneName } from './pane-queue.js'
 
 /** A pane's text may be large (a long `-J` tail on a loaded machine): it keeps the 5 s the pane probe always gave it. */
-const SCREEN_TIMEOUT_MS = 5_000
+export const SCREEN_TIMEOUT_MS = 5_000
 /** Every write into a pane. Longer than a read's TMUX_TIMEOUT_MS: typing a long message into a busy pane can outlast a read. */
-const INTERACT_TIMEOUT_MS = 3_000
+export const INTERACT_TIMEOUT_MS = 3_000
 /** Tests shorten this. In the installed Codex TUI an immediate Enter can leave text in the composer; a settling interval submitted reliably. */
 export const keyTiming = { settleMs: 250 }
 
-const paneName = (t: PaneTarget): string => (t.window ? `${t.tmuxName}:${t.window}` : t.tmuxName)
 const run = (args: string[]): Promise<string> => tmuxAsync(args, INTERACT_TIMEOUT_MS)
 /** The kill gets a read's patience: tmux answers a kill at once unless the server is hung. */
-const KILL_TIMEOUT_MS = 3_000
+export const KILL_TIMEOUT_MS = 3_000
 
 /** This machine. Asks tmux directly on every call: local liveness must never be a cached answer. */
-export class LocalHost {
-  /** Per pane, the tail of its queued actions: one action's keys never land between another's. */
-  private readonly queues = new Map<string, Promise<void>>()
-  /** Per pane, an unpinned typed message in the middle of its text-then-key pair: an `interrupt` waits for it, so Escape never lands between the two. */
-  private readonly pairs = new Map<string, Promise<void>>()
+export class LocalHost implements Host {
+  private readonly panes = new PaneQueue()
 
   view(): HostView {
     return { liveness: tmuxName => tmuxLiveness(tmuxName) }
@@ -103,23 +101,10 @@ export class LocalHost {
    * Writes into a pane. Actions on one pane run one after another, each complete, and a failed one does not poison the next;
    * `interrupt` goes at once. Rejects when tmux fails or does not answer in 3 s, or when a pinned pane was replaced.
    */
-  interact(target: PaneTarget, action: InteractAction): Promise<void> {
+  interact(target: PaneTarget, action: LocalInteractAction): Promise<void> {
     const pane = paneName(target)
-    if (action.kind === 'interrupt') return (this.pairs.get(pane) ?? Promise.resolve()).then(() => run(['send-keys', '-t', pane, 'Escape'])).then(() => {})
-    const previous = this.queues.get(pane) ?? Promise.resolve()
-    const done = previous.then(() => {
-      const performed = perform(pane, action)
-      if (action.kind === 'literal' && !action.pinned) {
-        const settled = performed.then(() => {}, () => {})
-        this.pairs.set(pane, settled)
-        void settled.then(() => { if (this.pairs.get(pane) === settled) this.pairs.delete(pane) })
-      }
-      return performed
-    })
-    const tail = done.catch(() => {})
-    this.queues.set(pane, tail)
-    void tail.then(() => { if (this.queues.get(pane) === tail) this.queues.delete(pane) })
-    return done
+    if (action.kind === 'interrupt') return this.panes.submit(pane, 'interrupt', () => run(['send-keys', '-t', pane, 'Escape']).then(() => {}))
+    return this.panes.submit(pane, action.kind === 'literal' && !action.pinned ? 'pair' : 'queued', () => perform(pane, action))
   }
 }
 
@@ -180,7 +165,7 @@ const taskAnswers: { [K in HostTask['kind']]: (task: Extract<HostTask, { kind: K
   pre_handoff: task => preHandoffTask(task.subject, task.letter),
 }
 
-async function perform(pane: string, action: Exclude<InteractAction, { kind: 'interrupt' }>): Promise<void> {
+async function perform(pane: string, action: Exclude<LocalInteractAction, { kind: 'interrupt' }>): Promise<void> {
   switch (action.kind) {
     case 'keys':
       await run(['send-keys', '-t', pane, ...action.keys])

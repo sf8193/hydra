@@ -11,8 +11,10 @@ import { cpus, loadavg } from 'os'
 import { promisify } from 'util'
 import {
   createHostIdleMeter, parseMeminfoSwap, parseMemoryPressure, parsePs, parseSwapUsage,
-  type MemoryPressure, type ProcStat, type SwapUsage, type SystemPressure,
+  type SwapUsage,
 } from './cpu-spin.js'
+import type { MemoryPressure, PaneVitals, ProcStat, SystemPressure, VitalsSnapshot } from '../shared/vitals-types.js'
+export type { PaneVitals, VitalsSnapshot }
 
 const execFileP = promisify(execFile)
 
@@ -72,7 +74,6 @@ export function childrenIndex(procs: Map<number, ProcStat>): Map<number, number[
   return kids
 }
 
-export type PaneVitals = { pid?: number; rssMB?: number; panePid?: number }
 
 /**
  * pid (the root's first child) + summed RSS (MB) of a pane's whole process subtree, breadth-first.
@@ -121,17 +122,6 @@ export async function systemPressure(): Promise<SystemPressure> {
     load1, load15, cores: cores.length, idlePct: hostIdle(cores.map(c => c.times)),
     memoryPressure: level, swapUsedMB: swap?.usedMB, swapTotalMB: swap?.totalMB, platform: process.platform,
   }
-}
-
-export type VitalsSnapshot = {
-  /** Undefined when `ps` failed: every pane then reads `?`, since a 0 would overwrite the last real RSS sample. */
-  procs?: Map<number, ProcStat>
-  /** The session's pane root pid, as tmux reported it. */
-  root: (tmuxName: string) => number | undefined
-  pane: (tmuxName: string) => PaneVitals
-  /** Each session's pane root pid by tmux name; undefined when `tmux` failed. Host health names a process's session from it. */
-  roots?: Map<string, number>
-  pressure: SystemPressure
 }
 
 /** A snapshot from the tick's reads; a read that failed is undefined. */

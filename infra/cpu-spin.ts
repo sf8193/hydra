@@ -3,8 +3,8 @@
 // The `ps` itself is read in vitals-snapshot.ts; bridge pids come from bridge-life in cpu-watch.ts.
 
 import { SPIN_CPU_PERCENT, SPIN_CONSECUTIVE_SAMPLES, parseCpuTime } from '../shared/constants.js'
-
-export type ProcStat = { ppid: number; rssKb?: number; cpuSec: number; elapsedSec: number; comm?: string }
+import type { MemoryPressure, ProcStat, SystemPressure } from '../shared/vitals-types.js'
+export type { MemoryPressure, ProcStat, SystemPressure }
 
 /** Lines of `ps -o pid=,ppid=,rss=,etime=,time=,comm=` (comm last: it can hold spaces). Unparseable lines are skipped. */
 export function parsePs(out: string): Map<number, ProcStat> {
@@ -122,22 +122,6 @@ export function createSpinTracker(threshold = SPIN_CPU_PERCENT, needed = SPIN_CO
       return [...streak.keys()]
     },
   }
-}
-
-/** macOS's own memory pressure level (`kern.memorystatus_vm_pressure_level`). */
-export type MemoryPressure = 'normal' | 'warn' | 'critical'
-
-/**
- * The machine as the vitals tick reads it. `load15` and `idlePct` are what host health judges overload by: macOS load
- * counts waiting threads, not busy cores, so load alone overstates. `idlePct` is unrounded, and undefined on the first tick
- * (no baseline), after a change in core count, or when the CPU clock did not move. `memoryPressure` is macOS only, and
- * undefined there when the read failed or the OS lacks it.
- */
-export type SystemPressure = {
-  load1: number; load15?: number; cores: number; idlePct?: number
-  memoryPressure?: MemoryPressure; swapUsedMB?: number; swapTotalMB?: number
-  /** Where it was read: on darwin memory is judged by `memoryPressure` alone. Absent is not darwin. */
-  platform?: NodeJS.Platform
 }
 
 const PRESSURE_LEVELS: Record<string, MemoryPressure> = { '1': 'normal', '2': 'warn', '4': 'critical' }
