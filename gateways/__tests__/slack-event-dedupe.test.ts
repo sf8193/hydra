@@ -158,6 +158,18 @@ describe('what the gateway reports as seen in a thread', () => {
     } finally { await gw.stop() }
   })
 
+  test('a mention delivered alone is a new message too, with its author, reported once', async () => {
+    const { gw, got, mention } = await started()
+    const seen: Array<Array<string | undefined>> = []
+    gw.onMessageSeen((t, id, who) => seen.push([t, id, who]))
+    try {
+      await mention(mentionEvent({ thread_ts: '1794969900.000001' }))
+      await sleep(150)
+      expect(got).toHaveLength(1)
+      expect(seen).toEqual([['C1:1794969900.000001', '1794969983.366379', 'UANN']])
+    } finally { await gw.stop() }
+  })
+
   test('an edit, a delete or any other event that is not a new message is not one', async () => {
     const { gw, msg } = await started()
     const seen: string[][] = []

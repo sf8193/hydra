@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn, test } from 
 import { gateway } from '../../infra/config.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
-import { noteDeps, postNote, _resetRollingNotes, _rollingSettled } from '../../app/rolling-notes.js'
+import { noteDeps, noteOperatorPost, postNote, _resetRollingNotes, _rollingSettled } from '../../app/rolling-notes.js'
 import type { Note } from '../../infra/quiet-send.js'
 import type { HydraConfig } from '../../config/types.js'
 
@@ -44,19 +44,14 @@ const say = (authorId: string, thread = 'T1', channelId = thread) => onMessage({
 }).catch(() => {})
 const fold = (): Note => ({ where: 'fold', line: 'x', entry: { peer: { key: 'vale', name: 'vale', emoji: '⚡' }, dir: 'received', type: 'result', headline: 'done', at: 1 } })
 
-// Guards: the router no longer telling the notes the operator wrote, or telling them for anyone who writes in the thread.
-test('the operator writing in the thread ends its rolling message: the next note is a new message', async () => {
+// The gateway tells the notes the moment it hears the operator (app/rolling-notes.ts `bindRollingNotes`); the router does not tell them again.
+// Were it to, a note that landed while the router awaited (Slack's user lookup) would start the new stretch and the router's call would close that one too.
+test('the router does not end a stretch the gateway already ended: a note that landed meanwhile is the new stretch\'s, edited', async () => {
   await postNote('T1', fold()); await _rollingSettled()
+  noteOperatorPost('T1')   // the gateway heard the operator
+  await postNote('T1', fold()); await _rollingSettled()   // a note lands before the router has the message: the new stretch
   await say('op')
   await postNote('T1', fold()); await _rollingSettled()
-  expect(sends).toHaveLength(2)
-})
-
-// A Slack thread is a channel and a thread timestamp; the rolling message is keyed by that thread id, which is not the message's channel.
-test('on Slack the operator writing in a thread (its channel is not its thread id) ends that thread\'s rolling message', async () => {
-  await postNote('C0OPS:1700.1', fold()); await _rollingSettled()
-  await say('op', 'C0OPS:1700.1', 'C0OPS')
-  await postNote('C0OPS:1700.1', fold()); await _rollingSettled()
   expect(sends).toHaveLength(2)
 })
 

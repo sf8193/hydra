@@ -20,6 +20,7 @@ let logs: string[]
 let tail: string | undefined
 let removeFails: false | string
 let sendFails: number
+let removeGate: Promise<void> | undefined
 const real = { ...noteDeps }
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 /** Posts a note and waits for what it queued. */
@@ -28,7 +29,7 @@ const post = async (threadId: string, n: Note) => { await postNote(threadId, n);
 beforeEach(() => {
   noteDeps.path = join(tmpdir(), `rolling-notes-test-${process.pid}.json`)
   _resetRollingNotes(); _resetTails()   // and the file
-  calls = []; logs = []; clock = 1_000_000; editFails = false; removeFails = false; sendFails = 0; tail = undefined
+  calls = []; logs = []; clock = 1_000_000; editFails = false; removeFails = false; removeGate = undefined; sendFails = 0; tail = undefined
   noteDeps.now = () => clock
   noteDeps.gapMs = 30
   noteDeps.time = at => `t${(at - 1_000_000) / 1000}`
@@ -36,7 +37,7 @@ beforeEach(() => {
   noteDeps.lost = err => ['Unknown Message', 'Thread is archived'].includes((err as Error).message)
   noteDeps.send = async (threadId, text, _silent) => { if (sendFails > 0) { sendFails--; throw new Error('down') }; calls.push({ op: 'send', threadId, text }); tail = `100${calls.filter(c => c.op === 'send').length}`; return tail }   // like the gateway, a post is the thread's newest message
   noteDeps.newest = () => tail
-  noteDeps.remove = async (threadId, id) => { if (removeFails) throw new Error(removeFails); calls.push({ op: 'delete', threadId, id, text: '' }) }
+  noteDeps.remove = async (threadId, id) => { await removeGate; if (removeFails) throw new Error(removeFails); calls.push({ op: 'delete', threadId, id, text: '' }) }
   noteDeps.edit = async (threadId, id, text) => { if (editFails) throw new Error(editFails); calls.push({ op: 'edit', threadId, id, text }) }
 })
 afterEach(() => { _resetRollingNotes(); Object.assign(noteDeps, real) })
@@ -174,6 +175,123 @@ test('a write already queued when the operator writes does not move the message 
   seen('T1', '1900', 'U-op')
   await _rollingSettled()
   expect(calls.map(c => c.op)).toEqual(['send', 'edit'])
+})
+
+test('a delete already in flight when the operator writes: the old message is posted again before the new stretch\'s message, so it is not left below it', async () => {
+  const seen = seenHandler()
+  await post('T1', note('vale', 'result', 'a'))
+  clock += 1000
+  tail = '1500'
+  let release!: () => void
+  removeGate = new Promise<void>(r => { release = r })
+  void postNote('T1', note('vale', 'result', 'b'))
+  await sleep(5)                                    // the delete is out, waiting on the platform
+  tail = '1900'; seen('T1', '1900', 'U-op')
+  void postNote('T1', note('vale', 'result', 'c'))  // the new stretch
+  release()
+  await _rollingSettled()
+  expect(calls.map(c => c.op)).toEqual(['send', 'delete', 'send', 'send'])
+  expect(calls[2]!.text).toContain('📨2')
+  expect(calls[3]!.text).toContain('📨1')
+})
+
+test('the same operator message heard twice closes the stretch once: a repeat does not close the next one', async () => {
+  const seen = seenHandler()
+  await post('T1', note('vale', 'result', 'a'))
+  tail = '1900'; seen('T1', '1900', 'U-op')
+  await post('T1', note('vale', 'result', 'b'))      // the new stretch
+  seen('T1', '1900', 'U-op')                          // a replay, or a retried event
+  clock += 1000
+  await post('T1', note('vale', 'result', 'c'))
+  expect(calls.map(c => c.op)).toEqual(['send', 'send', 'edit'])
+})
+
+test('an operator message heard after a later message still closes the stretch: events arrive late', async () => {
+  const seen = seenHandler()
+  await post('T1', note('vale', 'result', 'a'))
+  await post('T1', note('vale', 'result', 'b'))      // waits for the gap
+  tail = '2000'; seen('T1', '2000')                  // a session's post, heard first
+  seen('T1', '1900', 'U-op')                          // the operator's older message, heard second
+  await sleep(60)
+  expect(calls.map(c => `${c.op}:${c.id ?? ''}`)).toEqual(['send:', 'edit:1001'])
+  clock += 1000
+  await post('T1', note('vale', 'result', 'c'))
+  expect(calls.map(c => c.op)).toEqual(['send', 'edit', 'send'])
+})
+
+test('the last operator message that closed a stretch is saved: after a restart a replay of it closes nothing', async () => {
+  const seen = seenHandler()
+  await post('T1', note('vale', 'result', 'a'))
+  seen('T1', '1900', 'U-op')
+  await post('T1', note('vale', 'result', 'b'))      // the new stretch
+  restart(); tail = '1002'
+  seen('T1', '1900', 'U-op')                          // replayed after the restart
+  clock += 1000
+  await post('T1', note('vale', 'result', 'c'))
+  expect(calls.map(c => c.op)).toEqual(['send', 'send', 'edit'])
+  seen('T1', '2100', 'U-op')                          // a newer one still closes
+  await post('T1', note('vale', 'result', 'd'))
+  expect(calls.map(c => c.op)).toEqual(['send', 'send', 'edit', 'send'])
+})
+
+test('an operator message heard when the thread has no stretch is saved too', async () => {
+  const seen = seenHandler()
+  seen('T1', '1900', 'U-op')
+  restart()                                           // nothing else was written since
+  await post('T1', note('vale', 'result', 'a'))
+  tail = '1001'
+  seen('T1', '1900', 'U-op')
+  clock += 1000
+  await post('T1', note('vale', 'result', 'b'))
+  expect(calls.map(c => c.op)).toEqual(['send', 'edit'])
+})
+
+test('a saved close that does not read right, or is old, blocks nothing; a good one blocks an older message', async () => {
+  const peers = [{ key: 'vale', name: 'vale', emoji: '⚡', sent: 0, received: 1, at: clock, dir: 'received', type: 'result', headline: 'x' }]
+  for (const [close, blocks] of [[{ id: 'x', at: clock }, false], [{ id: '9999', at: clock - SAVED_TTL_MS - 1 }, false], [{ id: '9999', at: clock }, true]] as const) {
+    _resetRollingNotes(); calls = []; tail = undefined
+    writeFileSync(noteDeps.path, JSON.stringify({ threads: { T1: { messageId: '1001', at: clock, peers } }, closes: { T1: close } }))
+    const seen = seenHandler()
+    seen('T1', '1900', 'U-op')
+    clock += 1000
+    await post('T1', note('vale', 'result', 'a'))
+    expect(calls.map(c => c.op)).toEqual(blocks ? ['delete', 'send'] : ['send'])
+  }
+})
+
+test('a delete that never returns holds the next stretch only for the wait: then it goes ahead', async () => {
+  const seen = seenHandler()
+  noteDeps.closedWaitMs = 30
+  await post('T1', note('vale', 'result', 'a'))
+  clock += 1000
+  tail = '1500'
+  removeGate = new Promise<void>(() => {})
+  void postNote('T1', note('vale', 'result', 'b'))
+  await sleep(5)
+  tail = '1900'; seen('T1', '1900', 'U-op')
+  void postNote('T1', note('vale', 'result', 'c'))
+  await sleep(10)
+  expect(calls.map(c => c.op)).toEqual(['send'])     // still waiting for the move
+  await sleep(60)
+  expect(calls.map(c => c.op)).toEqual(['send', 'send'])
+})
+
+test('an edit still in progress does not hold the next stretch', async () => {
+  const seen = seenHandler()
+  noteDeps.closedWaitMs = 10_000
+  await post('T1', note('vale', 'result', 'a'))
+  clock += 1000
+  let release!: () => void
+  const edit = noteDeps.edit
+  noteDeps.edit = async (t, id, text) => { await new Promise<void>(r => { release = r }); return edit(t, id, text) }
+  tail = '1001'
+  void postNote('T1', note('vale', 'result', 'b'))   // an edit in place, hanging
+  await sleep(5)
+  tail = '1900'; seen('T1', '1900', 'U-op')
+  void postNote('T1', note('vale', 'result', 'c'))
+  await sleep(20)
+  expect(calls.map(c => c.op)).toEqual(['send', 'send'])
+  release()
 })
 
 test('someone who is not the operator writing below the note does not close it: the note moves', async () => {
