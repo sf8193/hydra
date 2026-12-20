@@ -33,7 +33,8 @@ import { announceRestartComplete } from './app/commands/global.js'
 import { deliverWatchdogAlert } from './app/watchdog-alert.js'
 import { autoRecoverAfterBoot, bootRecoveryCandidate } from './app/recovery.js'
 import { startHosts, stopHosts } from './app/host-fleet.js'
-import { sendRecoveryReport } from './app/recovery-report.js'
+import { sendRecoveryReport, sendLateNote } from './app/recovery-report.js'
+import { backfillTargets } from './app/backfill-targets.js'
 import { backfillLastReplyIds, backfillArtifacts, startBackgroundBackfills } from './app/startup-backfills.js'
 import { startJobsClock, stopJobsClock, realDeps } from './connectors/clock/jobs-clock.js'
 import { deliverToTarget, conversationSessionRunning, placesFree } from './app/targets.js'
@@ -92,9 +93,11 @@ async function startGateway(startupGapMs: number | null, attempt = 0): Promise<v
     // (~30s later), and this report would mislead with "N disconnected" right before recovery fixes them. Recovery posts when
     // it has a candidate (bootRecoveryCandidate: the one test both read; a record already left dead as idle is none).
     if (startupGapMs !== null) {
-      if (![...registry.values()].some(bootRecoveryCandidate) || (process.env.HYDRA_AUTO_RECOVER || '') !== '1') {
-        sendRecoveryReport(startupGapMs)
-      }
+      const standalone = ![...registry.values()].some(bootRecoveryCandidate) || (process.env.HYDRA_AUTO_RECOVER || '') !== '1'
+      void (gateway.bootBackfill?.done ?? Promise.resolve(null)).then(late => {
+        if (standalone) sendRecoveryReport(startupGapMs, late ?? undefined)
+        else if (late) sendLateNote(late)
+      })
     }
   } catch (err) {
     if (attempt >= GATEWAY_MAX_RETRIES) {
@@ -259,6 +262,7 @@ export async function boot(): Promise<void> {
   }
 
   gateway.onReconnectAfterOutage = sendRecoveryReport
+  gateway.backfillTargets = backfillTargets
 
   // ---------------------------------------------------------------------------
   // Permission UI
@@ -320,6 +324,7 @@ export async function boot(): Promise<void> {
     resumeRuns,
     drainRestored,
     startDecisions: bootDecisions,
+    releaseBootBackfill: () => gateway.bootBackfill?.release(),
     log: line => process.stderr.write(line),
   })).then(() => { startGoneCrashSweep({ exists: id => gateway.threadExists(id), isThreadId: id => gateway.isThreadId(id), log: line => process.stderr.write(line), every: intervalClock }); step('running') })
 

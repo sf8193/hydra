@@ -162,3 +162,22 @@ export function isHandoffNearMiss(content: string): boolean {
   if (parseHandoffCommand(content)) return false
   return /^\/?handoff(?:\s+[a-z][\w.-]*)?(?:\s+(?:--?|[–—:])|\s*(?:--?|[–—:])\s)/i.test(content)
 }
+
+// Typed commands the router matches inline, owned here so the router and the late-command check read one pattern.
+export const SPAWN_MOD_RE = /^(?:new session|spawn)\s+((?:\+\w+\s*)+):\s*([\s\S]+)/i
+export const TEMPLATES_RE = /^(?:\/templates|templates)\s*$/i
+export const PROTOCOLS_RE = /^(?:\/protocols|protocols)\s*$/i
+export const HISTORY_RE = /^(?:\/history|history)\s*$/i
+export const RECOVER_RE = /^(?:recover|\/recover)(?:\s+(.+))?$/i
+export const RESUME_RE = /^(?:resume|\/resume)(?:\s+([\w-]+))?\s*$/i
+export const PEEK_RE = /^(?:peek|\/peek|screenshot|\/screenshot)(?:\s+(\S+))?\s*$/i
+export const FORK_EPH_RE = /^(?:fork-e|\/fork-e)(?::\s*([\s\S]+))?$/i
+export const DELEGATE_QUICK_RE = /^(?:\/delegate!|delegate!)\s*(?:(\S+?):\s+)?(\d+)?\s*(?:(\S+?):\s+)?([\s\S]+)?$/i
+export const DELEGATE_RE = /^(?:\/delegate|delegate)\s*(?:(\S+?):\s+)?(\d+)?\s*(?:(\S+?):\s+)?([\s\S]+)?$/i
+export const KILL_DELEGATE_RE = /^(?:kill delegate|kill delegated-build)\s*$/i
+export const KILL_BUILD_RE = /^(?:kill build|kill build_v2)\s*$/i
+export const SPIKE_RE = /^(?:\/spike_v2|spike_v2|\/spike|spike)\s*(?:(\S+?):\s+)?([\s\S]+)?$/i
+export const KILL_SPIKE_RE = /^(?:kill spike|kill spike_v2)\s*$/i
+export const UNWATCH_RE = /^(?:\/unwatch|unwatch)\s+<?(?:(https:\/\/[^\s|>]+)(?:\|[^>]*)?)>?\s*$/i
+export const WATCHES_RE = /^(?:\/watches|watches)\s*$/i
+export const PERM_REPLY_RE = /^(allow|deny)\s*$/i

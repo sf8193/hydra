@@ -104,3 +104,24 @@ describe('GatewayHealth recovery reporting', () => {
     expect(h.health.isDisconnected).toBe(false)
   })
 })
+
+describe('GatewayHealth gap start', () => {
+  test('a disconnect recorded with the time the connection was last known good measures the gap from then', () => {
+    const h = harness()
+    const lastGood = h.nowValue()
+    h.advance(25 * 60_000)
+    h.health.markDisconnected(lastGood)
+    h.health.markReconnected({ resumed: false })
+    expect(h.reports).toEqual([25 * 60_000])
+  })
+
+  test('the first record of a disconnect stands', () => {
+    const h = harness()
+    const lastGood = h.nowValue()
+    h.advance(25 * 60_000)
+    h.health.markDisconnected(lastGood)
+    h.health.markDisconnected()
+    h.health.markReconnected({ resumed: false })
+    expect(h.reports).toEqual([25 * 60_000])
+  })
+})

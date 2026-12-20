@@ -1,0 +1,27 @@
+sequenceDiagram
+    participant D as Discord
+    participant G as gateways/discord.ts
+    participant L as discord-backfill.ts
+    participant R as app/router.ts
+    participant S as Session
+    participant O as Operator
+
+    Note over G,D: Sleep, network drop or daemon restart: the socket cannot resume
+    G->>L: ShardReconnecting: gap began at last proof of life
+    D-->>G: ShardReady, a fresh identify (messages in the gap are not replayed)
+    Note over G: At boot the fill waits until auto-recovery has revived the sessions
+    Note over L: A gap over 24h replays nothing, and the DM says so
+    G->>L: backfillGap for each conversation hydra listens in
+    L->>D: messages after the last saved id
+    D-->>L: messages, any order
+    L->>L: sort oldest first, keep the newest 50, skip bots
+    L->>L: save the id as passed (on disk), then deliver
+    L->>G: replay(message), marked late
+    G->>R: onMessage: same gate, same routing
+    alt typed command (restart, kill, spawn: ...)
+        R-->>O: Not run: typed at T during an outage. Send it again to run it.
+    else plain message
+        R->>S: message with a late attribute
+    end
+    G-->>O: recovery DM: N replayed, M older not replayed
+    Note over G,L: A live message claims its id the same way: whichever comes second is dropped

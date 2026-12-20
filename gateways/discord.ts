@@ -21,6 +21,8 @@ import {
 import { statSync } from 'fs'
 import { COUNT_EMOJI } from './gateway.js'
 import { GatewayHealth } from '../infra/gateway-health.js'
+import { GapFill } from './discord-gap.js'
+import { normalizeDiscordMessage, placesOf } from './discord-inbound.js'
 import { planReactionReconciliation } from '../shared/reaction-reconcile.js'
 import { linkPreviewsOff } from '../shared/link-previews.js'
 import { DISCORD_DM_ID } from '../shared/gateways/discord.js'
@@ -30,6 +32,8 @@ import type {
   ChatGateway, EditOptions,
   InboundMessage,
   SentMessage,
+  LateReport,
+  BootBackfill,
   ChannelInfo,
   FetchedMessage,
   MessagePage,
@@ -45,6 +49,7 @@ import type {
   ReplyContext,
   SendOptions,
   HomeRequest,
+  InboundOutcome,
 } from './gateway.js'
 import { shapeDiscordOutbound } from './discord-format.js'
 import { buttonRow } from './discord-buttons.js'
@@ -103,7 +108,7 @@ export class DiscordGateway implements ChatGateway {
     return shapeDiscordOutbound(text, maxFiles, post)
   }
   private client: Client
-  private messageHandler: ((msg: InboundMessage) => Promise<void>) | null = null
+  private messageHandler: ((msg: InboundMessage) => Promise<InboundOutcome>) | null = null
   private threadDeleteHandler: ((threadId: string) => void) | null = null
   private messageDeleteHandler: ((messageId: string, threadId: string | null) => void) | null = null
   private buttonClickHandler: ((click: ButtonClick) => void) | null = null
@@ -115,9 +120,19 @@ export class DiscordGateway implements ChatGateway {
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null
 
   /** Fired after connectivity returns following an outage longer than the threshold. */
-  onReconnectAfterOutage?: (gapMs: number) => void
+  onReconnectAfterOutage?: (gapMs: number, late?: LateReport) => void
+  /** The conversations to fetch again after a gap the socket could not resume. */
+  backfillTargets?: () => string[]
+  private readonly gap: GapFill<Message>
+  get bootBackfill(): BootBackfill { return this.gap }
 
-  constructor(opts?: { heartbeatPath?: string | null }) {
+  constructor(opts?: { heartbeatPath?: string | null; ledgerPath?: string | null }) {
+    this.gap = new GapFill(opts?.ledgerPath ?? null, opts?.heartbeatPath ?? null, () => ({
+      targets: () => this.backfillTargets?.() ?? [],
+      fetchAfter: async (id, after, limit) => [...(await (await this.fetchTextChannel(id)).messages.fetch({ after, limit })).values()],
+      replay: this.messageHandler ? msg => this.messageHandler!(normalizeDiscordMessage(msg, true)) : null,
+      report: (gapMs, late) => this.onReconnectAfterOutage?.(gapMs, late),
+    }))
     this.client = new Client({
       intents: [
         GatewayIntentBits.DirectMessages,
@@ -133,7 +148,7 @@ export class DiscordGateway implements ChatGateway {
     })
     this.health = new GatewayHealth({
       heartbeatPath: opts?.heartbeatPath ?? null,
-      onOutageRecovered: gapMs => this.onReconnectAfterOutage?.(gapMs),
+      onOutageRecovered: gapMs => this.gap.noteOutage(gapMs),
     })
   }
 
@@ -141,13 +156,21 @@ export class DiscordGateway implements ChatGateway {
 
   get botId(): string | null { return this.client.user?.id ?? null }
 
+  /** Proof the connection is alive: the watchdog's heartbeat, and the ledger's record of when it was last good. */
+  private alive(): void {
+    this.health.markAlive()
+    this.gap.ledger.alive()
+  }
+
   async start(token: string): Promise<void> {
     this.token = token
 
     this.client.on('messageCreate', msg => {
-      this.health.markAlive()
+      this.alive()
+      // One claim per message: a replay that fetched it first, or a repeat, finds it taken.
+      if (!this.gap.claimLive(msg.channelId, msg.id, placesOf(msg))) return
       if (!this.messageHandler) return
-      this.messageHandler(this.normalizeMessage(msg)).catch(e =>
+      this.messageHandler(normalizeDiscordMessage(msg)).catch(e =>
         process.stderr.write(`discord gateway: messageCreate handler error: ${e}\n`),
       )
     })
@@ -190,25 +213,29 @@ export class DiscordGateway implements ChatGateway {
 
     // Connection lifecycle. discord.js owns reconnect/RESUME internally; we translate the shard events it emits onto the gateway health contract.
     this.client.on(Events.ShardDisconnect, (event, shardId) => {
-      this.health.markDisconnected()
+      this.health.markDisconnected(this.gap.ledger.gapFrom())
       process.stderr.write(`discord gateway: shard ${shardId} disconnected (code ${event?.code ?? '?'})\n`)
     })
 
     this.client.on(Events.ShardReconnecting, shardId => {
+      // The gap began when the connection was last known good: after a sleep, that is long before this event.
+      this.health.markDisconnected(this.gap.ledger.gapFrom())
       process.stderr.write(`discord gateway: shard ${shardId} reconnecting\n`)
     })
 
     // Resume replays the events missed during the gap — nothing was lost, so no recovery report.
     this.client.on(Events.ShardResume, (shardId, replayedEvents) => {
       this.health.markReconnected({ resumed: true })
+      this.gap.resumed()
       process.stderr.write(`discord gateway: shard ${shardId} resumed (${replayedEvents} events replayed)\n`)
     })
 
-    // A fresh identify means the session could not be resumed; events in the gap
-    // were lost. The initial connect has no recorded disconnect, so it reports nothing.
+    // A fresh identify means the session could not be resumed; events in the gap were lost, so they are fetched again.
+    // The first ready of a daemon that has no record of an earlier run has no gap; a restored ledger means a restart, whose downtime is one.
     this.client.on(Events.ShardReady, shardId => {
       this.health.markReconnected({ resumed: false })
       process.stderr.write(`discord gateway: shard ${shardId} ready\n`)
+      this.gap.identified()
     })
 
     // The session is dead and discord.js has stopped trying — the real give-up
@@ -230,7 +257,7 @@ export class DiscordGateway implements ChatGateway {
       })
     })
 
-    this.health.markAlive()
+    this.alive()
     this.startHeartbeatTicker()
     void logPermissionGaps(this.client.guilds.cache.values(), line => process.stderr.write(`discord gateway: ${line}\n`))
     if (this.home) void registerHomeCommand(this.client, this.home.operators()).then(g => process.stderr.write(`discord gateway: /action_items offered in ${g.join(', ') || 'no guild'}\n`))
@@ -253,7 +280,7 @@ export class DiscordGateway implements ChatGateway {
   private startHeartbeatTicker(): void {
     if (this.heartbeatTimer) return
     this.heartbeatTimer = setInterval(() => {
-      if (this.client.ws.status === Status.Ready) this.health.markAlive()
+      if (this.client.ws.status === Status.Ready) this.alive()
     }, HEARTBEAT_TICK_MS)
   }
 
@@ -264,7 +291,7 @@ export class DiscordGateway implements ChatGateway {
   async forceReconnect(): Promise<{ ok: boolean; message: string }> {
     if (!this.token) return { ok: false, message: 'gateway not started' }
     try {
-      this.health.markDisconnected()
+      this.health.markDisconnected(this.gap.ledger.gapFrom())
       await Promise.resolve(this.client.destroy())
       await this.client.login(this.token)
       return { ok: true, message: 'discord gateway reconnecting' }
@@ -281,7 +308,7 @@ export class DiscordGateway implements ChatGateway {
     await Promise.resolve(this.client.destroy())
   }
 
-  onMessage(handler: (msg: InboundMessage) => Promise<void>): void {
+  onMessage(handler: (msg: InboundMessage) => Promise<InboundOutcome>): void {
     this.messageHandler = handler
   }
 
@@ -788,33 +815,5 @@ export class DiscordGateway implements ChatGateway {
 
   private async fetchMessage(channelId: string, messageId: string) {
     return (await this.fetchTextChannel(channelId)).messages.fetch(messageId)
-  }
-
-  private normalizeMessage(msg: Message): InboundMessage {
-    const atts: AttachmentInfo[] = [...msg.attachments.values()].map(att => ({
-      id: att.id,
-      name: (att.name ?? att.id).replace(/[\[\]\r\n;]/g, '_'),
-      contentType: att.contentType ?? null,
-      size: att.size,
-      url: att.url,
-    }))
-
-    return {
-      id: msg.id,
-      channelId: msg.channelId,
-      authorId: msg.author.id,
-      authorUsername: msg.author.username,
-      content: msg.content,
-      isDM: msg.channel.type === ChannelType.DM || msg.channel.isDMBased(),
-      isThread: msg.channel.isThread(),
-      isBot: msg.author.bot,
-      parentChannelId: msg.channel.isThread() ? (msg.channel.parentId ?? null) : null,
-      hasExistingThread: msg.hasThread,
-      existingThreadId: msg.thread?.id ?? null,
-      referenceMessageId: msg.reference?.messageId ?? null,
-      effectiveThreadId: msg.channel.isThread() ? msg.channelId : (msg.thread?.id ?? null),
-      attachments: atts,
-      createdAt: msg.createdAt,
-    }
   }
 }

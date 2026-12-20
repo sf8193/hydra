@@ -1,6 +1,6 @@
 import { readFileSync, existsSync, statSync } from 'fs'
 import { join } from 'path'
-import { engineOfModel, isSessionLabel, DEFAULT_REVIEW_ROUNDS, type SessionLabel } from '../shared/constants.js'
+import { engineOfModel, isSessionLabel, resolveModelAlias, DEFAULT_REVIEW_ROUNDS, type SessionLabel } from '../shared/constants.js'
 import reviewProto from '../protocols/review.js'
 import { startProtocolRun } from './protocol-runner.js'
 
@@ -116,6 +116,21 @@ export function parseTemplateTopic(raw: string): { templateName: string; templat
   const t = getTemplate(candidate)
   if (!t) return null
   return { templateName: candidate, template: t, topic: raw.slice(colonIdx + 1).trim() }
+}
+
+/** "review: topic" or "review sonnet: topic": a template's name, alone or with a model alias, before the first colon. The one reading of it, for the router and for the late-command check. */
+export function parseTemplateCommand(content: string): { templateName: string; template: SpawnTemplate; topic: string; model?: string } | null {
+  const colonIdx = content.indexOf(':')
+  if (colonIdx <= 0) return null
+  const before = content.slice(0, colonIdx).trim().toLowerCase()
+  const topic = content.slice(colonIdx + 1).trim()
+  const whole = getTemplate(before)
+  if (whole) return { templateName: before, template: whole, topic }
+  const spaceIdx = before.indexOf(' ')
+  if (spaceIdx <= 0) return null
+  const templateName = before.slice(0, spaceIdx), model = before.slice(spaceIdx + 1)
+  const template = getTemplate(templateName)
+  return template && resolveModelAlias(model) ? { templateName, template, topic, model } : null
 }
 
 export function buildTemplateSpawnOpts(templateName: string, template: SpawnTemplate, modelOverride?: string): Record<string, unknown> {

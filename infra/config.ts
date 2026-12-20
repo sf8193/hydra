@@ -195,5 +195,5 @@ if (PLATFORM === 'slack') {
   const { DiscordGateway } = await import('../gateways/discord.js')
   // DiscordGateway owns its heartbeat via GatewayHealth — written only while the
   // socket is actually connected, so a wedged transport goes stale for the watchdog.
-  gateway = new DiscordGateway({ heartbeatPath })
+  gateway = new DiscordGateway({ heartbeatPath, ledgerPath: STATE_WRITABLE ? join(STATE_DIR, 'discord-seen.json') : null })
 }

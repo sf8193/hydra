@@ -59,6 +59,12 @@ describe('buildSessionInstructions (#908)', () => {
 
   // Claude Code shows a server's instructions up to 4096 characters and cuts the rest (seen in a live session: the text stopped at character 4098 with a "[truncated]" marker).
   // The formatting paragraph carries the lead-with-the-answer rule, so every Claude session kind must receive its last word before the cut.
+  test('every engine is told what the late attribute on a message means', () => {
+    for (const engine of ENGINES) {
+      expect(buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'discord', engine })).toContain('A message with a late attribute was sent while hydra was offline')
+    }
+  })
+
   test('the lead-with-the-answer sentence reaches every session kind in full, before the 4096-character cut', () => {
     const sentence = "How much structure to use is your judgment; whatever you choose, lead with the answer to what was asked, in the reader's words, and use this syntax so it renders."
     for (const [name, tools] of SESSION_TOOL_SETS) {

@@ -8,8 +8,8 @@ import { flagStranger, notePrompt, decide } from './stranger.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { operatorIds, fromOperator, gate, channelAllowed, channelPolicy, admitTaggedChannel, ackReactionOf, mentionsUs, droppedApp } from '../sessions/access.js'
 import type { DownloadedFile } from '../gateways/gateway.js'
-import type { InboundMessage } from '../gateways/gateway.js'
-import { COMMAND_RE, withoutLeadingTag, SPAWN_MODEL_RE, SPAWN_CODEX_RE, ENGINE_ALIAS_FORMS, SPAWN_WT_MODEL_RE, FORK_MODEL_RE, BARE_ALIAS_RE, BARE_CODEX_RE, SPAWN_RE, SPAWN_WT_RE, KILL_RE, LIST_RE, RESTART_RE, HEALTH_RE, RECONNECT_RE, COMMANDS_RE, THREAD_KILL_RE, DESTROY_RE, KILL_REVIEW_RE, isProtocolProse, USAGE_RE, FORK_RE, FORKS_RE, REVIEW_RE, BUILD_RE, misplacedModelHint, LISTEN_RE, PAUSE_RE, KEYS_RE, TMUX_KEY_MAP, resolveTmuxKey, parseHandoffCommand, isHandoffNearMiss } from './command-patterns.js'
+import type { InboundMessage, InboundOutcome } from '../gateways/gateway.js'
+import { COMMAND_RE, SPAWN_MOD_RE, TEMPLATES_RE, PROTOCOLS_RE, HISTORY_RE, RECOVER_RE, RESUME_RE, PEEK_RE, FORK_EPH_RE, DELEGATE_QUICK_RE, DELEGATE_RE, KILL_DELEGATE_RE, KILL_BUILD_RE, SPIKE_RE, KILL_SPIKE_RE, UNWATCH_RE, WATCHES_RE, PERM_REPLY_RE, withoutLeadingTag, SPAWN_MODEL_RE, SPAWN_CODEX_RE, ENGINE_ALIAS_FORMS, SPAWN_WT_MODEL_RE, FORK_MODEL_RE, BARE_ALIAS_RE, BARE_CODEX_RE, SPAWN_RE, SPAWN_WT_RE, KILL_RE, LIST_RE, RESTART_RE, HEALTH_RE, RECONNECT_RE, COMMANDS_RE, THREAD_KILL_RE, DESTROY_RE, KILL_REVIEW_RE, isProtocolProse, USAGE_RE, FORK_RE, FORKS_RE, REVIEW_RE, BUILD_RE, misplacedModelHint, LISTEN_RE, PAUSE_RE, KEYS_RE, TMUX_KEY_MAP, resolveTmuxKey, parseHandoffCommand, isHandoffNearMiss } from './command-patterns.js'
 import { transcribeDownloads, mergeTranscripts } from '../infra/transcription.js'
 
 import { handleSpawnIntercept, handleTemplateSpawn, handleKillIntercept, handleRestartIntercept, handleReconnectIntercept, handleCommandsIntercept } from './commands/global.js'
@@ -38,12 +38,13 @@ import { deliverUserMessage } from './typed-delivery.js'
 import { replyContextMeta, resolveReplyContext } from '../shared/reply-context.js'
 import { getThreadIntercept } from './pane-probe.js'
 import { takeLoginWord } from './login-outage.js'
+import { isTypedCommand, refuseLateCommand } from './typed-commands.js'
 import { reportError, safeSend } from '../infra/util.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
 import type { ProviderId, TmuxKeyAction } from '../engines/engine-adapter.js'
 import { RESPAWN_RE } from '../infra/recovery-selection.js'
-import { listTemplates, getTemplate } from './templates.js'
+import { listTemplates, getTemplate, parseTemplateCommand } from './templates.js'
 import { markUserMessaged } from '../infra/home-status.js'
 import { noteHeard } from './recover-idle.js'
 import { noteOperatorPost } from './rolling-notes.js'
@@ -130,6 +131,7 @@ export async function buildNotificationPayload(
     user_id: msg.authorId,
     ...(fromOperator(msg) && { operator: 'true' }),
     ts: msg.createdAt.toISOString(),
+    ...(msg.late && { late: `arrived late, sent at ${msg.createdAt.toISOString()}` }),
     ...(atts.length > 0 ? { attachment_count: String(atts.length), attachments: atts.join('; ') } : {}),
     ...(downloadedFiles.length > 0 ? { downloaded_files: downloadedFiles.map(f => f.path).join('; ') } : {}),
     ...(transcripts.length > 0 ? { voice_transcript_count: String(transcripts.length) } : {}),
@@ -256,7 +258,7 @@ export function bindRouter(): void {
   }
 
   gateway.onMessage(onInbound)   // inbound message routing
-  async function onInbound(inbound: InboundMessage): Promise<void> {
+  async function onInbound(inbound: InboundMessage): Promise<InboundOutcome> {
     if (inbound.isBot && await droppedApp(inbound)) return   // another app is heard only when hydra.toml declares it as a person
 
     // The one chokepoint: nothing below, operator command or not, acts in a place this daemon is not allowed in.
@@ -266,6 +268,7 @@ export function bindRouter(): void {
     // The operator's tagged command is the command: the command handlers see it without the tag. Everything after them
     // (thread delivery, the gate) reads the message as it came, tag included: Slack finds the tag in the text.
     const bare = withoutLeadingTag(inbound.content, gateway.botId)
+    if (inbound.late && isAllowed && isTypedCommand(bare)) return refuseLateCommand(inbound, bare)   // a command typed during an outage is not run late
     let msg = isAllowed && COMMAND_RE.test(bare) ? { ...inbound, content: bare } : inbound
 
     if (!isAllowed && COMMAND_RE.test(msg.content)) {
@@ -317,7 +320,7 @@ export function bindRouter(): void {
       }
 
       // "spawn +mod: topic" — spawn applying a template modifier.
-      const spawnModMatch = msg.content.match(/^(?:new session|spawn)\s+((?:\+\w+\s*)+):\s*([\s\S]+)/i)
+      const spawnModMatch = msg.content.match(SPAWN_MOD_RE)
       if (spawnModMatch) {
         const modNames = [...spawnModMatch[1].matchAll(/\+(\w+)/g)].map(m => m[1].toLowerCase())
         const { template: templateMod, ignored } = partitionSpawnModifiers(modNames)
@@ -400,7 +403,7 @@ export function bindRouter(): void {
         return
       }
 
-      const templatesMatch = msg.content.match(/^(?:\/templates|templates)\s*$/i)
+      const templatesMatch = msg.content.match(TEMPLATES_RE)
       if (templatesMatch) {
         const templates = listTemplates()
         if (templates.length === 0) {
@@ -428,13 +431,13 @@ export function bindRouter(): void {
         return
       }
 
-      const protocolsMatch = msg.content.match(/^(?:\/protocols|protocols)\s*$/i)
+      const protocolsMatch = msg.content.match(PROTOCOLS_RE)
       if (protocolsMatch) {
         void handleProtocolsIntercept(msg)
         return
       }
 
-      const historyMatch = msg.content.match(/^(?:\/history|history)\s*$/i)
+      const historyMatch = msg.content.match(HISTORY_RE)
       if (historyMatch) {
         void handleHistoryIntercept(msg)
         return
@@ -446,7 +449,7 @@ export function bindRouter(): void {
         return
       }
 
-      const recoverMatch = msg.content.match(/^(?:recover|\/recover)(?:\s+(.+))?$/i)
+      const recoverMatch = msg.content.match(RECOVER_RE)
       if (recoverMatch) {
         void handleRecoverIntercept(msg, recoverMatch[1]?.trim() || undefined)
         return
@@ -513,7 +516,7 @@ export function bindRouter(): void {
         void safeSend(msg.channelId, `_Not run as a handoff. To hand off with a note: \`handoff: <note>\` (or \`handoff <model>: <note>\`)._`, { replyTo: msg.id })
       }
 
-      const resumeMatch = msg.content.match(/^(?:resume|\/resume)(?:\s+([\w-]+))?\s*$/i)
+      const resumeMatch = msg.content.match(RESUME_RE)
       if (resumeMatch) {
         void handleResumeIntercept(msg, resumeMatch[1])
         return
@@ -525,7 +528,7 @@ export function bindRouter(): void {
         return
       }
 
-      const peekMatch = msg.content.match(/^(?:peek|\/peek|screenshot|\/screenshot)(?:\s+(\S+))?\s*$/i)
+      const peekMatch = msg.content.match(PEEK_RE)
       if (peekMatch) {
         void handlePeekIntercept(msg, peekMatch[1])
         return
@@ -542,29 +545,10 @@ export function bindRouter(): void {
         const activeInfo = activeSession ? registry.get(activeSession) : undefined
         const liveInThread = activeInfo ? occupied(occupancy(activeInfo)) : false
 
-        if (!liveInThread) {
-          const colonIdx = msg.content.indexOf(':')
-          if (colonIdx > 0) {
-            const candidateName = msg.content.slice(0, colonIdx).trim().toLowerCase()
-            const template = getTemplate(candidateName)
-            if (template) {
-              const candidateTopic = msg.content.slice(colonIdx + 1).trim()
-              void handleTemplateSpawn(msg, candidateName, candidateTopic, template)
-              return
-            }
-            // "review sonnet: topic" — template name + model alias before colon
-            const spaceIdx = candidateName.indexOf(' ')
-            if (spaceIdx > 0) {
-              const tplName = candidateName.slice(0, spaceIdx)
-              const modelAlias = candidateName.slice(spaceIdx + 1)
-              const tpl = getTemplate(tplName)
-              if (tpl && resolveModelAlias(modelAlias)) {
-                const candidateTopic = msg.content.slice(colonIdx + 1).trim()
-                void handleTemplateSpawn(msg, tplName, candidateTopic, tpl, modelAlias)
-                return
-              }
-            }
-          }
+        const templated = liveInThread ? null : parseTemplateCommand(msg.content)
+        if (templated) {
+          void handleTemplateSpawn(msg, templated.templateName, templated.topic, templated.template, templated.model)
+          return
         }
       }
 
@@ -577,7 +561,7 @@ export function bindRouter(): void {
           return
         }
 
-        const forkEphMatch = msg.content.match(/^(?:fork-e|\/fork-e)(?::\s*([\s\S]+))?$/i)
+        const forkEphMatch = msg.content.match(FORK_EPH_RE)
         if (forkEphMatch) {
           void handleForkIntercept(msg, forkEphMatch[1]?.trim(), undefined, { ephemeral: true })
           return
@@ -649,7 +633,7 @@ export function bindRouter(): void {
           return
         }
 
-        const delegateQuickMatch = msg.content.match(/^(?:\/delegate!|delegate!)\s*(?:(\S+?):\s+)?(\d+)?\s*(?:(\S+?):\s+)?([\s\S]+)?$/i)
+        const delegateQuickMatch = msg.content.match(DELEGATE_QUICK_RE)
         if (delegateQuickMatch) {
           const preModel = resolveProtocolModel(delegateQuickMatch[1]?.toLowerCase(), msg.channelId, msg.id)
           if (preModel === false) return
@@ -662,7 +646,7 @@ export function bindRouter(): void {
           return
         }
 
-        const delegateMatch = msg.content.match(/^(?:\/delegate|delegate)\s*(?:(\S+?):\s+)?(\d+)?\s*(?:(\S+?):\s+)?([\s\S]+)?$/i)
+        const delegateMatch = msg.content.match(DELEGATE_RE)
         if (delegateMatch) {
           const preModel = resolveProtocolModel(delegateMatch[1]?.toLowerCase(), msg.channelId, msg.id)
           if (preModel === false) return
@@ -675,7 +659,7 @@ export function bindRouter(): void {
           return
         }
 
-        const cancelDelegateMatch = msg.content.match(/^(?:kill delegate|kill delegated-build)\s*$/i)
+        const cancelDelegateMatch = msg.content.match(KILL_DELEGATE_RE)
         if (cancelDelegateMatch) {
           void gateway.react(msg.channelId, msg.id, '🛑').catch(() => {})
           const threadId = registry.resolveThreadId(msg)
@@ -685,13 +669,13 @@ export function bindRouter(): void {
           return
         }
 
-        const cancelBuildMatch = msg.content.match(/^(?:kill build|kill build_v2)\s*$/i)
+        const cancelBuildMatch = msg.content.match(KILL_BUILD_RE)
         if (cancelBuildMatch) {
           void handleCancelBuildIntercept(msg)
           return
         }
 
-        const spikeMatch = msg.content.match(/^(?:\/spike_v2|spike_v2|\/spike|spike)\s*(?:(\S+?):\s+)?([\s\S]+)?$/i)
+        const spikeMatch = msg.content.match(SPIKE_RE)
         if (spikeMatch) {
           const spikeModel = resolveProtocolModel(spikeMatch[1]?.toLowerCase(), msg.channelId, msg.id)
           if (spikeModel === false) return
@@ -700,7 +684,7 @@ export function bindRouter(): void {
           return
         }
 
-        const cancelSpikeMatch = msg.content.match(/^(?:kill spike|kill spike_v2)\s*$/i)
+        const cancelSpikeMatch = msg.content.match(KILL_SPIKE_RE)
         if (cancelSpikeMatch) {
           const threadId = registry.resolveThreadId(msg)
           const occupied = isThreadOccupied(threadId)
@@ -720,13 +704,13 @@ export function bindRouter(): void {
           return
         }
 
-        const unwatchMatch = msg.content.match(/^(?:\/unwatch|unwatch)\s+<?(?:(https:\/\/[^\s|>]+)(?:\|[^>]*)?)>?\s*$/i)
+        const unwatchMatch = msg.content.match(UNWATCH_RE)
         if (unwatchMatch) {
           void handleUnwatchIntercept(msg, unwatchMatch[1].trim())
           return
         }
 
-        if (/^(?:\/watches|watches)\s*$/i.test(msg.content)) { void handleWatchesIntercept(msg); return }
+        if (WATCHES_RE.test(msg.content)) { void handleWatchesIntercept(msg); return }
       }
 
       msg = inbound
@@ -773,7 +757,7 @@ export function bindRouter(): void {
               return
             }
 
-            const permReplyMatch = msg.content.match(/^(allow|deny)\s*$/i)
+            const permReplyMatch = msg.content.match(PERM_REPLY_RE)
             if (permReplyMatch) {
               const behavior = permReplyMatch[1].toLowerCase() === 'allow' ? 'allow' : 'deny'
               // Find the most recent pending permission for this session
