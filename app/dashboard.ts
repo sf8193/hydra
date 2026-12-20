@@ -3,7 +3,7 @@
  */
 
 import { STATE_DIR, gateway, PLATFORM } from '../infra/config.js'
-import { boardOverview, type BuilderTurn, carriedText, itemMark, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, onYouOf, inTrouble, QUIET_STATUSES, rollUp, waitMark, type BoardDecision, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type TurnFact, type OnYouFits, type OverviewContext, type OverviewDraw } from '../shared/home-board.js'
+import { boardOverview, type BuilderTurn, carriedText, itemMark, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, onYouOf, inTrouble, QUIET_STATUSES, rollUp, waitMark, type NeedId, type BoardDecision, type BoardKid, type BoardNeed, type BoardOnYou, type BoardSession, type HomeBoard, type HomeStatus, type TurnFact, type OnYouFits, type OverviewContext, type OverviewDraw } from '../shared/home-board.js'
 import { authorityId, registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { actsFor } from '../sessions/specialists.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
@@ -26,6 +26,7 @@ import { ago } from './progress.js'
 import { cutAtWord } from '../shared/text.js'
 import { homeScope } from './home-scope.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
+import { stampNeeds, type NeedNow } from './need-handles.js'
 import { DEFAULT_LAYOUT, type HolderGroup, type HomeLayout, type HomeModule } from '../shared/home-layout.js'
 import { nest, rowCount } from '../shared/home-tree.js'
 import { classicTab } from './home-classic.js'
@@ -184,7 +185,7 @@ async function rowsOf(live: SessionInfo[], limit: number, cards: CardsByThread, 
       ...(turns[i]!.fact === 'status' ? { statusNeed: { move: turns[i]!.next!, moveUrl: turns[i]!.nextUrl, since: turns[i]!.since! } } : {}),
       ...(s.reportOwedSince !== undefined ? { owesReport: true as const } : {}),
       openLines: openLines(s),
-      decisions: read[i]!.own.map(a => ({ id: a.id, question: a.question, since: Date.parse(a.at) })),
+      decisions: read[i]!.own.map(boardDecisionOf),
       now,
       parent: parentInfo ? { name: parentInfo.tmuxName, url: sessionUrl(parentInfo) } : undefined,
       ...(authorityId(s) ? { parentId: authorityId(s)! } : {}),
@@ -244,6 +245,12 @@ function unseenCrashes(include: (sessionId: string) => boolean = () => true, exc
     ...(host.length > 1 ? [row('host-down', `${host.length} sessions`, oldest.url, 'resume each from its thread (the host went down)', oldest.last.endedAt!)] : []),
   ]
 }
+
+/** Where a decision card is, on a gateway that draws needs (the item links the card, where an item with no card links its post): the card's own message. */
+const cardLink = (a: Asked): string | undefined => gateway.homeDrawing?.needs ? gateway.getMessageUrl(a.thread, a.messageId) || undefined : undefined
+
+/** A decision card as the board holds it: its question, when it was asked, and its link. */
+const boardDecisionOf = (a: Asked): BoardDecision => ({ id: a.id, question: a.question, since: Date.parse(a.at), ...(cardLink(a) ? { url: cardLink(a) } : {}) })
 
 const waitOf = (since: number, now: number) => { const wait = waitMark(since, now); return wait ? { wait } : {} }
 
@@ -371,7 +378,7 @@ function foldRows(rows: SessionRow[], own?: string, tree?: { root: string; insid
  */
 type DrawOpts = { fits: OnYouFits; layout?: HomeLayout; /** The gateway nests a session's children under it (a tree module) instead of rolling them into its row. */ nests?: boolean; /** The agent the board belongs to, named in its On me group. */ agent?: string; /** Every item of On you, On me and On others is listed, none counted in `more` (HomeDrawing.uncut). */ uncut?: true }
 type OnYouEnded = Parameters<typeof onYouOf>[0][number]
-type BoardOpts = DrawOpts & { title?: string; at?: number; scope?: { own?: string }; /** Ended sessions whose crash is unseen (unseenCrashes): needs on the operator with no row. */ ended?: OnYouEnded[] }
+type BoardOpts = DrawOpts & { /** Gives each On you need its handle (app/need-handles.ts stampNeeds), where the gateway draws them. */ handles?: (o: BoardOnYou, ids: ReadonlyMap<BoardNeed, NeedId>) => BoardOnYou; title?: string; at?: number; scope?: { own?: string }; /** Ended sessions whose crash is unseen (unseenCrashes): needs on the operator with no row. */ ended?: OnYouEnded[] }
 
 /** The session a row hangs under: the one that spawned it, else the host whose thread it is a guest in. */
 const upOf = (r: SessionRow): string | undefined => r.parentId ?? r.hostId
@@ -405,7 +412,8 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   const names = nested ? new Map(rows.map(r => [r.name.toLowerCase(), r.url] as const)) : undefined
   const gather = rows.map(r => ({ ...r, ...(names ? { names } : {}), ...(folded.has(r.sessionId) ? { kids: folded.get(r.sessionId)!.map(boardKid) } : {}), ...(foldedIds.has(r.sessionId) && r.status === 'needs_you' && !holdsNeed(r) ? { silentSince: r.lastActive } : {}) }))
   // Where the layout draws no On you, no module lists a need: each row draws its own.
-  const { onYou, shown, listed: youListed } = has('on_you') ? onYouOf([...gather, ...(opts.ended ?? [])], opts.fits, at, opts.scope, opts.uncut) : { onYou: null, shown: new Set<string>(), listed: new Set<string>() }
+  const { onYou: bare, shown, listed: youListed, ids } = has('on_you') ? onYouOf([...gather, ...(opts.ended ?? [])], opts.fits, at, opts.scope, opts.uncut) : { onYou: null, shown: new Set<string>(), listed: new Set<string>(), ids: new Map<BoardNeed, NeedId>() }
+  const onYou = bare && opts.handles ? opts.handles(bare, ids) : bare
   const me = has('on_me') ? heldOf(gather, 'me', opts.fits, at, opts.scope, opts.uncut) : { held: null, listed: new Set<string>() }
   const others = has('on_others') ? heldOf(gather, 'others', opts.fits, at, opts.scope, opts.uncut) : { held: null, listed: new Set<string>() }
   const listed = new Set([...youListed, ...me.listed, ...others.listed])
@@ -479,11 +487,11 @@ function homeBoards(probe: Probe = sessionStatus): (channelId: string, all: bool
     const cards = readCards(Date.now())
     if (!scope) {
       const { rows: shown, more } = await rowsOf(liveSessions(cards), rows, cards, probe)
-      return buildBoard(shown, more, getRecentCompleted(), { ended: unseenCrashes(), ...homeDrawn(layout) })
+      return buildBoard(shown, more, getRecentCompleted(), { ended: unseenCrashes(), ...homeDrawn(layout), ...handlesOpt() })
     }
     const own = registry.getByThread(channelId)
     const { rows: shown, more } = await rowsOf(liveSessions(cards, s => scope.has(s.sessionId), own), rows, cards, probe)
-    return buildBoard(shown, more, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has, channelId), { title: `${scope.rootName}'s board`, scope: { own }, ended: unseenCrashes(scope.has, channelId), ...homeDrawn(layout) })
+    return buildBoard(shown, more, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has, channelId), { title: `${scope.rootName}'s board`, scope: { own }, ended: unseenCrashes(scope.has, channelId), ...homeDrawn(layout), ...handlesOpt() })
   }
   return (channelId, all, rows, layout) => {
     const scope = all ? null : homeScope(channelId)
@@ -498,6 +506,20 @@ function homeBoards(probe: Probe = sessionStatus): (channelId: string, all: bool
 }
 
 export const homeBoardFor = homeBoards()
+
+/** The board gives each On you need a handle where the gateway draws them. */
+const handlesOpt = (): Pick<BoardOpts, 'handles'> => gateway.homeDrawing?.needs ? { handles: (o, ids) => stampNeeds(o, ids) } : {}
+
+/** The most sessions the need sync reads: sessions past it that hold an operator turn are read all the same (rowsOf). */
+const NEED_SYNC_ROWS = 60
+/** Every need on the board now, whole (no layout or row cap can leave one out): what the need sync (app/need-handles.ts) posts and closes by. */
+export async function currentNeeds(probe: Probe = sessionStatus): Promise<NeedNow[]> {
+  const out: NeedNow[] = []
+  const cards = readCards(Date.now())
+  const { rows: shown, more } = await rowsOf(liveSessions(cards), NEED_SYNC_ROWS, cards, probe)
+  buildBoard(shown, more, [], { ended: unseenCrashes(), ...homeDrawn(DEFAULT_LAYOUT), uncut: true, handles: (o, ids) => { for (const [need, a] of ids) out.push({ ...a, need }); return stampNeeds(o, ids) } })
+  return out
+}
 
 function homeTabUser(): string | null {
   if (!gateway.publishHomeTab) return null
@@ -578,4 +600,4 @@ export function startDashboardTimers(): void {
   setInterval(() => timed('dashboard-status', () => void doUpdate(true)), STATUS_CHECK_MS)
 }
 
-export const __test = process.env.NODE_ENV === 'test' ? { boardKey, publish, tabBoard, coalesced, buttonTarget, buildBoard, rowsOf, liveSessions, homeBoards, withBuilderTurns } : undefined
+export const __test = process.env.NODE_ENV === 'test' ? { cardLink, boardDecisionOf, boardKey, publish, tabBoard, coalesced, buttonTarget, buildBoard, rowsOf, liveSessions, homeBoards, withBuilderTurns } : undefined
