@@ -62,6 +62,14 @@ export const RULES: Rule[] = [
     why: 'liveness is occupancy() (sessions/occupancy.ts; the adapter decides) or hosts.of(info).view().liveness()',
   },
   {
+    name: 'raw vitalsSnapshot outside the host',
+    pattern: /\bvitalsSnapshot\b/g,
+    skipLine: l => /^import\b/.test(l) || /\bfunction vitalsSnapshot\b/.test(l),
+    allowed: ['infra/vitals-snapshot.ts', 'infra/host/local-host.ts'],
+    tests: false, ts: true,
+    why: 'read the machine through hosts.local.snapshot() (or the session\'s host): the reading belongs to the host; it is not yet on a shared host interface',
+  },
+  {
     name: 'tmux has-session outside infra/tmux.ts',
     pattern: /\bhas-session\b/g,
     // The daemon asks whether a session exists only through infra/tmux.ts (tmuxSessionState and its readers),
