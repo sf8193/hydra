@@ -143,7 +143,7 @@ describe('a decision card on the Slack tab', () => {
   test('with [home.slack] set, a card on a session past the tab\'s row cap (60 sessions with no bridge rank first) is in On you; off, it is nowhere', async () => {
     for (const [i, id] of ids.entries()) {
       registry.set(id, { sessionId: id, tmuxName: `htc${i}`, threadId: `${id}-thread`, topic: 't', createdAt: Date.now(), lastActive: Date.now() - i, listening: false, engine: 'claude', sessionType: 'thread_owner',
-        adapter: fakeAdapter({ isAlive: () => true, usage: () => null }) } as never)
+        adapter: fakeAdapter({ liveness: () => 'alive', usage: () => null }) } as never)
       if (id === 'htc-69') wire(id)
     }
     const carded = registry.get('htc-69')!
