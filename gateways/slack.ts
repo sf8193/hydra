@@ -904,13 +904,14 @@ export class SlackGateway implements ChatGateway {
     const handler = this.messageHandler
     if (!handler) return
     const user = event.user ?? ''
+    const isThread = !!event.thread_ts && event.thread_ts !== event.ts
+    const threadId = isThread ? `${event.channel}:${event.thread_ts}` : null
+    this.saw(threadId ?? event.channel, event.ts, user)   // a mention delivered alone is a new message too, reported before the user lookup
     let username = user
     try {
       const userInfo = await client.users.info({ user })
       username = userInfo.user?.profile?.display_name || userInfo.user?.real_name || userInfo.user?.name || user
     } catch {}
-    const isThread = !!event.thread_ts && event.thread_ts !== event.ts
-    const threadId = isThread ? `${event.channel}:${event.thread_ts}` : null
     const normalized: InboundMessage = {
       id: event.ts,
       channelId: event.channel,
