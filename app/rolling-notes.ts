@@ -8,24 +8,25 @@ import { retrySend } from '../infra/util.js'
 import { randomUUID } from 'crypto'
 import type { MessageLoss } from '../gateways/gateway.js'
 import { gatewayProfile } from '../shared/gateways/index.js'
-import { noteTail, tailOf } from '../infra/thread-tail.js'
+import { newerMessage } from '../shared/rolling-notes.js'
+import { fromOperator } from '../sessions/access.js'
 import { on } from '../infra/event-bus.js'
 
 // A thread's rolling message (`[threads] session_notes = "rolling"`): the one message the thread has for the sends between sessions, a line per session.
-// There is one per thread, ever: anything posted below it (the operator's messages included) is just another message below it, and the next write moves it to the bottom.
+// There is one per thread, ever. Messages posted below it (replies, other sessions' posts) leave it where it is, edited in place; only the operator writing moves it:
 // A line is dropped after a day without a note (shared/rolling-notes.ts), so the message stays current.
 // An edit is at most one per EDIT_GAP_MS per message; sends in between wait for the next one, so a burst is one write, not a rate limit.
 // A fold is queued and never awaited: the send that made it is delivered whether or not the platform answers.
 // Each thread's message and lines are saved to a file after every write and read back at the first use after a start, so a restart goes on with the same message.
-// The message stays where the operator is looking: when anything has been posted below it, a write deletes it and posts the text again at the bottom.
-// What the thread holds after a restart is unknown until a message in it is seen or sent, so the first write of a restored message moves it.
+// the first write after an operator post deletes it and posts the text again at the bottom, just under what they wrote; every later write edits that one.
+// The newest operator message seen in each thread is kept and saved with the message, so a restart does not forget that they wrote (the Discord gateway fetches what a gap lost).
 
 export const EDIT_GAP_MS = 5_000
 
 type Rolling = {
   messageId?: string
-  /** Read from the file: the thread's newest message is not known until one is seen or sent. */
-  restored?: boolean
+  /** The newest message the operator wrote in the thread (it only moves forward). The message is moved when this is newer than it. */
+  operatorAt?: string
   peers: Peer[]
   /** Older messages of the thread that could not be deleted when they were replaced; each write tries them again. */
   leftover: string[]
@@ -55,13 +56,13 @@ export const noteDeps = {
     return (await retrySend(() => gateway.send(threadId, text, { subtext: true, nonce, ...(silent && { silent }) }))).id
   },
   edit: async (threadId: string, messageId: string, text: string): Promise<unknown> => retrySend(() => gateway.edit(threadId, messageId, text, { subtext: true })),
-  /** The newest message the thread is known to hold (infra/thread-tail.ts); none known reads as the note's own. */
-  newest: (threadId: string): string | undefined => tailOf(threadId),
+  /** Whether a person who wrote in a thread is the operator. */
+  isOperator: (authorId: string): boolean => fromOperator({ authorId }),
   /** Deletes a message the note moves away from. */
   remove: async (threadId: string, messageId: string): Promise<unknown> => retrySend(() => gateway.delete(threadId, messageId)),
   /** Whether an edit or delete failed because the message can no longer be touched where it is: `gone` (deleted) or `closed` (its thread is archived). The only failures answered with a new post. */
   lost: (err: unknown): MessageLoss | undefined => gateway.messageLost?.(err),
-  time: (at: number): string | undefined => gatewayProfile(gateway.platform).relativeTime?.(new Date(at)),
+  time: (at: number): string | undefined => gatewayProfile(gateway.platform).clockTime?.(new Date(at)),
   log: (msg: string): void => { process.stderr.write(`daemon: ${msg}\n`) },
 }
 
@@ -78,14 +79,14 @@ function ensureLoaded(): void {
   if (loaded) return
   loaded = true
   for (const [threadId, s] of Object.entries(loadRolling(noteDeps.path))) {
-    threads.set(threadId, { messageId: s.messageId, restored: true, peers: s.peers, leftover: s.leftover ?? [], shownAt: 0, dirty: false, version: 0, chain: Promise.resolve() })
+    threads.set(threadId, { messageId: s.messageId, ...(s.operatorAt && { operatorAt: s.operatorAt }), peers: s.peers, leftover: s.leftover ?? [], shownAt: 0, dirty: false, version: 0, chain: Promise.resolve() })
   }
 }
 
 /** Writes every thread's message and lines; a file that cannot be written is logged, and the notes go on in memory. */
 function persist(): void {
   const all: [string, SavedRolling][] = []
-  for (const [threadId, t] of threads) if (t.messageId) all.push([threadId, { messageId: t.messageId, peers: t.peers, at: t.peers.at(-1)?.at ?? noteDeps.now(), ...(t.leftover.length > 0 && { leftover: t.leftover }) }])
+  for (const [threadId, t] of threads) if (t.messageId) all.push([threadId, { messageId: t.messageId, peers: t.peers, at: t.peers.at(-1)?.at ?? noteDeps.now(), ...(t.operatorAt && { operatorAt: t.operatorAt }), ...(t.leftover.length > 0 && { leftover: t.leftover }) }])
   const out: Record<string, SavedRolling> = Object.fromEntries(all.sort((a, b) => b[1].at - a[1].at).slice(0, ROLLING_MAX_THREADS))
   try { saveRolling(noteDeps.path, out) } catch (err) { noteDeps.log(`rolling notes: could not save ${noteDeps.path}: ${err instanceof Error ? err.message : err}`) }
 }
@@ -110,8 +111,8 @@ async function dropped(threadId: string, id: string): Promise<boolean> {
 }
 
 /**
- * Writes what the thread's message should now say. Where the message is no longer the newest in the thread it moves: deleted and posted again
- * at the bottom (one write, however many sends it carries). Where it is, it is edited. A message that is gone (deleted) is posted again. A
+ * Writes what the thread's message should now say. Where the operator has written below the message it moves: deleted and posted again
+ * at the bottom (one write, however many sends it carries). Otherwise it is edited, whatever else was posted below it. A message that is gone (deleted) is posted again. A
  * message in an archived thread can be neither edited nor deleted, but it still exists: the new one is posted first (a post reopens the thread)
  * and the old one deleted after, so the thread never holds two. Any other failed delete or edit leaves the message where it is, and a failed
  * delete is followed by an edit in place; the peers stay unshown after a failed edit, so the next send tries again, and no second copy is
@@ -127,8 +128,7 @@ async function show(threadId: string, t: Rolling): Promise<void> {
   let removed = false          // the old message no longer exists
   let closed = false           // it exists in an archived thread: it goes once the new one is up
   if (t.messageId) {
-    const newest = noteDeps.newest(threadId)
-    const buried = newest === undefined ? t.restored === true : newest !== t.messageId
+    const buried = t.operatorAt !== undefined && newerMessage(t.operatorAt, t.messageId)
     if (buried) {
       try { await noteDeps.remove(threadId, t.messageId); removed = true } catch (err) {
         const loss = noteDeps.lost(err)
@@ -154,7 +154,6 @@ async function show(threadId: string, t: Rolling): Promise<void> {
     noteDeps.log(`rolling note in ${threadId}: could not post it again after deleting it, trying once more: ${err instanceof Error ? err.message : err}`)
     t.messageId = await noteDeps.send(threadId, text, true)
   }
-  t.restored = false
   if (old && !await dropped(threadId, old)) t.leftover.push(old)
   shown()
 }
@@ -192,8 +191,16 @@ export function forgetNote(threadId: string): void {
   persist()
 }
 
-/** Boot: what the gateway sees in a thread keeps the newest message known, and a deleted thread's message is dropped. */
+/** The operator wrote `messageId` in the thread: its message moves at the next write. Idempotent: a repeat changes nothing, and an older one never overwrites a newer (one from before the message does not make it buried). */
+export function noteOperatorPost(threadId: string, messageId: string): void {
+  ensureLoaded()
+  const t = threads.get(threadId)
+  if (!t?.messageId) return
+  if (t.operatorAt === undefined || newerMessage(messageId, t.operatorAt)) { t.operatorAt = messageId; persist() }
+}
+
+/** Boot: the operator's posts the gateway hears mark their thread's message for a move, and a deleted thread's message is dropped. */
 export function bindRollingNotes(): void {
-  gateway.onMessageSeen?.(noteTail)
+  gateway.onMessageSeen?.((threadId, messageId, authorId) => { if (authorId && noteDeps.isOperator(authorId)) noteOperatorPost(threadId, messageId) })
   on('thread:destroyed', ({ threadId }) => forgetNote(threadId), 'rolling-notes: drop the saved message of a deleted thread')
 }

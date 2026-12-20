@@ -77,6 +77,14 @@ test('Slack: a relative-time token in a subtext line is drawn live, and nothing 
   expect(text).toContain('&lt;!channel&gt;')
 })
 
+test('Slack: a clock time token in a note is drawn by the client, in the reader\'s zone, and does not tick', async () => {
+  const updates: any[] = []
+  const token = gatewayProfile('slack').clockTime!(new Date(1_700_000_000_000))
+  expect(token).toBe('<!date^1700000000^{time}|22:13 UTC>')
+  await slack(updates).edit('C0OPS:1700.1', '1.2', `⚡ vale · 📤0 📨1 · ${token} · ← ✅ done`, { subtext: true })
+  expect(updates[0].blocks[0].elements[0].text).toContain(token)
+})
+
 test('Discord and Slack each write a relative time the platform keeps current', () => {
   expect(gatewayProfile('discord').relativeTime!(new Date(1_700_000_000_000))).toBe('<t:1700000000:R>')
 })
