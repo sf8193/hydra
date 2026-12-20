@@ -49,7 +49,7 @@ const note = (peer: string, type: SendType = 'result', headline = `${peer} done`
 
 test('the first result posts the rolling message: the name linking the peer\'s thread, a count, the time, the kind and the headline', async () => {
   await post('T1', note('vale', 'result', 'PR up', clock, 'https://chat.example/vale'))
-  expect(calls).toEqual([{ op: 'send', threadId: 'T1', text: '🔁 ⚡ [vale](<https://chat.example/vale>) · 📤0 📨1 · t0 · ← ✅ PR up' }])
+  expect(calls).toEqual([{ op: 'send', threadId: 'T1', text: '⚡ [vale](<https://chat.example/vale>) · 📤0 📨1 · t0 · ← ✅ PR up' }])
 })
 
 test('a later send edits that message in place instead of posting another', async () => {
@@ -57,7 +57,7 @@ test('a later send edits that message in place instead of posting another', asyn
   clock += 60_000
   await post('T1', note('vale', 'result', 'second', clock))
   expect(calls.map(c => c.op)).toEqual(['send', 'edit'])
-  expect(calls[1]).toMatchObject({ id: '1001', text: '🔁 ⚡ vale · 📤0 📨2 · t60 · ← ✅ second' })
+  expect(calls[1]).toMatchObject({ id: '1001', text: '⚡ vale · 📤0 📨2 · t60 · ← ✅ second' })
 })
 
 test('a burst inside the edit gap is one edit, made when the gap is over, showing all of it', async () => {
@@ -75,7 +75,7 @@ test('each session the thread talks with has its own line in the same message', 
   await post('T1', note('vale', 'result', 'one'))
   clock += 100
   await post('T1', note('plume', 'result', 'two'))
-  expect(calls[1]!.text.split('\n')).toEqual(['🔁 ⚡ vale · 📤0 📨1 · t0 · ← ✅ one', '🔁 ⚡ plume · 📤0 📨1 · t0.1 · ← ✅ two'])
+  expect(calls[1]!.text.split('\n')).toEqual(['⚡ vale · 📤0 📨1 · t0 · ← ✅ one', '⚡ plume · 📤0 📨1 · t0.1 · ← ✅ two'])
 })
 
 test('threads do not share a message', async () => {
@@ -210,11 +210,11 @@ test('a note that fails to post is logged, and the send is not told', async () =
 
 test('a question is its peer\'s rolling line, ❓ while it is the latest exchange, and the answer replaces it', async () => {
   await post('T1', note('vale', 'question', 'which branch?'))
-  expect(calls).toEqual([{ op: 'send', threadId: 'T1', text: '🔁 ⚡ vale · 📤0 📨1 · t0 · ← ❓ which branch?' }])
+  expect(calls).toEqual([{ op: 'send', threadId: 'T1', text: '⚡ vale · 📤0 📨1 · t0 · ← ❓ which branch?' }])
   clock += 100
   await post('T1', note('vale', 'result', 'main'))
   expect(calls).toHaveLength(2)
-  expect(calls[1]).toMatchObject({ op: 'edit', id: '1001', text: '🔁 ⚡ vale · 📤0 📨2 · t0.1 · ← ✅ main' })
+  expect(calls[1]).toMatchObject({ op: 'edit', id: '1001', text: '⚡ vale · 📤0 📨2 · t0.1 · ← ✅ main' })
 })
 
 test('"lines" posts every line, as before', async () => {
@@ -234,7 +234,7 @@ test('a line shows both counts, the time, and the direction of the latest note b
   await post('T1', note('vale', 'result', 'PR up', clock, 'https://chat.example/vale', 'received'))
   clock += 60_000
   await post('T1', note('vale', 'question', 'rebase?', clock, 'https://chat.example/vale', 'sent'))
-  expect(calls[1]!.text).toBe('🔁 ⚡ [vale](<https://chat.example/vale>) · 📤1 📨1 · t60 · → ❓ rebase?')
+  expect(calls[1]!.text).toBe('⚡ [vale](<https://chat.example/vale>) · 📤1 📨1 · t60 · → ❓ rebase?')
 })
 
 test('the most recently active session is the last line, and the least recent is dropped from the top past the cap', async () => {
@@ -243,7 +243,7 @@ test('the most recently active session is the last line, and the least recent is
   await post('T1', note('plume', 'result', 'x'))
   clock += 100
   await post('T1', note('vale', 'result', 'x'))
-  expect(calls[2]!.text.split('\n').map(l => l.split(' ')[2])).toEqual(['plume', 'vale'])
+  expect(calls[2]!.text.split('\n').map(l => l.split(' ')[1])).toEqual(['plume', 'vale'])
   for (let i = 0; i < ROLLING_MAX_PEERS; i++) { clock += 100; await post('T1', note(`s${i}`, 'result', 'x')) }
   const lines = calls.at(-1)!.text.split('\n')
   expect(lines).toHaveLength(ROLLING_MAX_PEERS)
@@ -380,7 +380,7 @@ test('a send that lands while a post waits on the platform is shown by the next 
   clock += 1000
   await sleep(80)
   await _rollingSettled()
-  expect(calls.at(-1)!.text).toBe('🔁 ⚡ vale · 📤0 📨2 · t0 · ← ✅ main')
+  expect(calls.at(-1)!.text).toBe('⚡ vale · 📤0 📨2 · t0 · ← ✅ main')
 })
 
 test('an edit refused because the thread was archived is posted again as a new message', async () => {
@@ -528,21 +528,21 @@ test('an operator post is just a message below the note: the next note moves it,
   expect(calls[2]!.text).toContain('📨2')
 })
 
-test('ten alternating operator posts and notes leave exactly one 🔁 message in the thread, the last one', async () => {
-  type M = { id: string; text: string }
+test('ten alternating operator posts and notes leave exactly one notes message in the thread, the last one', async () => {
+  type M = { id: string; text: string; notes: boolean }   // a notes message is one the notes posted
   const thread: M[] = []
   let next = 5000
-  noteDeps.send = async (_t, text) => { const id = String(next++); thread.push({ id, text }); return id }
+  noteDeps.send = async (_t, text) => { const id = String(next++); thread.push({ id, text, notes: true }); return id }
   noteDeps.edit = async (_t, id, text) => { thread.find(m => m.id === id)!.text = text }
   noteDeps.remove = async (_t, id) => { thread.splice(thread.findIndex(m => m.id === id), 1) }
   noteDeps.newest = () => thread.at(-1)?.id
   const peers = ['vale', 'wren', 'bear']
   for (let i = 0; i < 10; i++) {
-    thread.push({ id: String(next++), text: `operator ${i}` })
+    thread.push({ id: String(next++), text: `operator ${i}`, notes: false })
     clock += 6000
     await post('T1', note(peers[i % 3]!, 'result', `note ${i}`, clock))
-    expect(thread.filter(m => m.text.startsWith('🔁'))).toHaveLength(1)
-    expect(thread.at(-1)!.text.startsWith('🔁')).toBe(true)
+    expect(thread.filter(m => m.notes)).toHaveLength(1)
+    expect(thread.at(-1)!.notes).toBe(true)
   }
   expect(thread.filter(m => m.text.startsWith('operator'))).toHaveLength(10)
   expect(thread.at(-1)!.text.split('\n')).toHaveLength(3)
