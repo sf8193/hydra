@@ -14,7 +14,6 @@ import { sampleCpu, type CpuSample, type CpuVitals } from './cpu-watch.js'
 import { formatPct, formatPressure, type SystemPressure } from '../infra/cpu-spin.js'
 import { vitalsPruners, type PaneVitals } from '../infra/vitals-snapshot.js'
 import { hosts } from '../infra/host/pool.js'
-import { record } from '../infra/host/readings.js'
 import { readConversationForensics } from '../engines/conversation-forensics.js'
 import type { ConversationForensics } from '../engines/conversation-forensics.js'
 import { createHostHealth, type HostHealth } from '../infra/host-health.js'
@@ -162,7 +161,6 @@ async function vitalsTick(isConnected: (id: string) => boolean, host: HostHealth
   trimDaemonLog()
   const snap = await hosts.local.snapshot()
   const { pressure } = snap
-  record(hosts.localName, { reachable: true, ...(pressure.freeRamMB !== undefined && { freeRamMB: pressure.freeRamMB }) })   // what placement ranks this machine by
   // Ahead of the empty-fleet return: the host can be in trouble with no session running.
   // Like CPU sampling: a failure here must not cost the RSS line.
   try { host.tick(snap, now) } catch (err) { process.stderr.write(`daemon: host health failed: ${err}\n`) }

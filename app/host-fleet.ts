@@ -3,7 +3,6 @@ import type { HostName } from '../shared/host-protocol.js'
 import type { HostConfig } from '../config/types.js'
 import { STATE_DIR } from '../infra/config.js'
 import { hosts } from '../infra/host/pool.js'
-import { record, type HostReading } from '../infra/host/readings.js'
 import { SshHost, FORWARD_RETRY_MS, startForward } from '../infra/host/ssh-host.js'
 import { registry } from '../sessions/registry.js'
 import { occupancy } from '../sessions/session-reachability.js'
@@ -24,22 +23,24 @@ export function reconcileReturned(name: HostName): void {
   const waiting = [...registry.values()].filter(s => hosts.nameOf(s) === name && occupancy(s) !== 'connected')
   if (waiting.length === 0) return
   process.stderr.write(`daemon: host ${name} is answering: checking ${waiting.length} session(s) with no bridge against its snapshot\n`)
-  for (const s of waiting) void checkSessionDeath(s.sessionId)
+  for (const s of waiting) checkSessionDeath(s.sessionId).catch(err => process.stderr.write(`daemon: death check of ${s.sessionId} failed: ${err}\n`))
 }
 
 /** One snapshot of every declared host: the reading placement ranks by, and, for a host that came back, the reconcile. */
 export async function observeHosts(): Promise<void> {
   await Promise.all(hosts.all().filter(h => h.name !== hosts.localName).map(async ({ name, host }) => {
-    let reading: HostReading
     try {
-      reading = { reachable: true, freeRamMB: (await host.snapshot()).pressure.freeRamMB }
+      await host.snapshot()
     } catch (err) {
       process.stderr.write(`daemon: host ${name} snapshot failed: ${err instanceof Error ? err.message : String(err)}\n`)
-      reading = { reachable: false }
+      answering.delete(name)
+      return
     }
-    if (record(name, reading).returned) reconcileReturned(name)
+    if (!answering.has(name)) { answering.add(name); reconcileReturned(name) }
   }))
 }
+/** Hosts whose last snapshot answered: the edge from absent to present is a return. Placement and liveness read the host itself, never this. */
+const answering = new Set<HostName>()
 
 /**
  * Boot, once, after hydra.toml loads: the pool is `local` plus each declared host, each with its bridge listener and its SSH forward, and each asked for a snapshot
@@ -52,12 +53,20 @@ export function startHosts(
   const remote = Object.values(declared).map(config => ({ config, host: new SshHost({ name: config.name, target: config.ssh, ...(config.command && { command: config.command }), ...(config.maxSessions !== undefined && { maxSessions: config.maxSessions }) }) }))
   hosts.configure(remote.map(r => r.host))
   for (const { config, host } of remote) {
-    deps.listen(config.name, hostListenerSock(config.name))
+    try { deps.listen(config.name, hostListenerSock(config.name)) } catch (err) {
+      process.stderr.write(`daemon: host ${config.name}: no bridge listener, not forwarding to it: ${err}\n`)
+      continue
+    }
     stops.push(deps.forward(config.ssh, host.bridgeEndpoint, hostListenerSock(config.name),
       code => process.stderr.write(`daemon: host ${config.name}: ssh forward exited (code ${code}), restarting in ${FORWARD_RETRY_MS / 1000} s\n`)))
   }
   if (remote.length === 0) return
-  const tick = () => { void deps.observe().catch(err => process.stderr.write(`daemon: host observe failed: ${err}\n`)) }
+  let observing = false
+  const tick = () => {
+    if (observing) return
+    observing = true
+    deps.observe().catch(err => process.stderr.write(`daemon: host observe failed: ${err}\n`)).finally(() => { observing = false })
+  }
   tick()
   const interval = setInterval(tick, HOST_POLL_MS)
   interval.unref()
@@ -68,4 +77,5 @@ const stops: Array<() => void> = []
 /** At shutdown: ends each host's ssh forward and its snapshot interval, so no ssh child outlives the daemon. */
 export function stopHosts(): void {
   for (const stop of stops.splice(0)) stop()
+  answering.clear()
 }

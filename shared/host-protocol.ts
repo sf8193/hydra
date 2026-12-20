@@ -196,6 +196,8 @@ export interface Host {
   /** Where a session on this host reaches the daemon (its `DAEMON_SOCK`): a path on that host's own disk. */
   readonly bridgeEndpoint: string
   view(): HostView
+  /** What the host's last good snapshot said about its free RAM, while that snapshot is fresh; undefined when the host is not known to be answering (`local` always answers). */
+  reading(): { freeRamMB?: number } | undefined
   snapshot(): Promise<VitalsSnapshot>
   start(spec: StartSpec): Promise<SessionLiveness>
   stop(tmuxName: string): Promise<StopOutcome>

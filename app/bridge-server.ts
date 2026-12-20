@@ -662,6 +662,7 @@ export function startHostBridgeListener(host: HostName, sockPath: string): Serve
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
   }
   const server = makeBridgeServer(host)
+  server.on('error', err => process.stderr.write(`daemon: host listener ${host}: ${err}\n`))
   server.listen(sockPath, () => {
     try { chmodSync(sockPath, 0o700) } catch (err) {
       process.stderr.write(`daemon: host listener ${host}: failed to chmod socket: ${err}\n`)

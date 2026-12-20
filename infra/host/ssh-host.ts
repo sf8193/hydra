@@ -228,7 +228,7 @@ export class SshHost implements Host {
   /** Who answered the first good snapshot: a later one from another machine or state dir is a different place, not a session gone. */
   private identity: { hostname: string; stateDir: string } | undefined
   /** The last good snapshot's tmux sessions and when it was asked; undefined when none, or the last one failed. */
-  private cached: { at: number; roots: ReadonlyMap<string, number> | undefined } | undefined
+  private cached: { at: number; roots: ReadonlyMap<string, number> | undefined; freeRamMB?: number } | undefined
   /** When a start or stop last completed: a snapshot asked before it does not know its effect, and is not kept. */
   private changedAt = 0
 
@@ -252,6 +252,11 @@ export class SshHost implements Host {
     return c.roots.has(tmuxName) ? 'alive' : 'dead'
   }
 
+  reading(): { freeRamMB?: number } | undefined {
+    const c = this.cached
+    return c && this.now() - c.at <= SNAPSHOT_FRESH_MS ? (c.freeRamMB === undefined ? {} : { freeRamMB: c.freeRamMB }) : undefined
+  }
+
   /** Rejects with `HostUnreachableError` when the far side does not answer: there is no reading to give. */
   async snapshot(): Promise<VitalsSnapshot> {
     const at = this.now()
@@ -262,7 +267,7 @@ export class SshHost implements Host {
         throw new HostProtocolError(this.name, 'snapshot', `answered by ${wire.hostname}:${wire.stateDir}, not ${this.identity.hostname}:${this.identity.stateDir}`)
       }
       const roots = wire.roots && new Map(wire.roots)
-      if (at >= this.changedAt) this.cached = { at, roots }
+      if (at >= this.changedAt) this.cached = { at, roots, freeRamMB: wire.pressure.freeRamMB }
       return snapshotFrom(wire.procs && new Map(wire.procs), roots, wire.pressure)
     } catch (err) {
       this.cached = undefined

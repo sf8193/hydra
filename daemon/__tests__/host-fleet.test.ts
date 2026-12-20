@@ -4,7 +4,6 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { hostListenerSock, observeHosts, startHosts, stopHosts } from '../../app/host-fleet.js'
 import { gateway } from '../../infra/config.js'
 import { hosts, type DeclaredHost } from '../../infra/host/pool.js'
-import { readingOf, _resetReadingsForTesting } from '../../infra/host/readings.js'
 import { FORWARD_RETRY_MS, HostUnreachableError, SshHost, forwardArgv, runnerArgv, startForward } from '../../infra/host/ssh-host.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { registry, type SessionInfo } from '../../sessions/registry.js'
@@ -41,7 +40,7 @@ function seed(id: string) {
 
 beforeEach(() => { ;(gateway as any).send = async () => ({ id: 'm' }); (gateway as any).react = async () => {} })
 afterEach(() => {
-  hosts.configure([]); _resetReadingsForTesting()
+  hosts.configure([]); stopHosts()
   for (const id of ids.splice(0)) { registry.delete(id); transport.bridges.delete(id) }
   ;(gateway as any).send = send; (gateway as any).react = react
 })
@@ -53,13 +52,11 @@ test('down: nothing is stamped dead. Back: the snapshot comes first, the dead on
   transport.set('conn', { sessionId: 'conn', socket: { destroyed: false, write: () => true } } as never)
 
   await observeHosts()
-  expect(readingOf(MINI)).toEqual({ reachable: false })
   await Bun.sleep(30)
   expect([alive, gone, conn].map(s => s.deadAt)).toEqual([undefined, undefined, undefined])
 
   host.up = true; host.log.length = 0
   await observeHosts()
-  expect(readingOf(MINI)).toEqual({ reachable: true, freeRamMB: 9000 })
   await Bun.sleep(50)
   expect(host.log[0]).toBe('snapshot')   // liveness is only ever read from an answer
   expect(gone.deadAt).toBeDefined()

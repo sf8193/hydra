@@ -136,6 +136,7 @@ describe('view reads the last good snapshot and never says dead without one', ()
     await host.snapshot()
     clock.t += SNAPSHOT_FRESH_MS + 1
     expect(host.view().liveness('a')).toBe('unreachable')
+    expect(host.reading()).toBeUndefined()   // placement reads this: a host that stopped answering is never chosen on an old reading
   })
 
   // Regression: marking a session dead is irreversible, so a reading taken before a stop must not outlive it: not while the next one is awaited, not when it arrives late.

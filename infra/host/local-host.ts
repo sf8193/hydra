@@ -34,13 +34,18 @@ export class LocalHost implements Host {
   readonly bridgeEndpoint = SOCK_PATH
   private readonly panes = new PaneQueue()
 
+  private freeRamMB: number | undefined
+  reading(): { freeRamMB?: number } { return this.freeRamMB === undefined ? {} : { freeRamMB: this.freeRamMB } }
+
   view(): HostView {
     return { liveness: tmuxName => tmuxLiveness(tmuxName) }
   }
 
   /** One async read of this machine's processes, panes and pressure: the vitals tick's reading, asked of the host. */
-  snapshot(): Promise<VitalsSnapshot> {
-    return vitalsSnapshot()
+  async snapshot(): Promise<VitalsSnapshot> {
+    const snap = await vitalsSnapshot()
+    this.freeRamMB = snap.pressure.freeRamMB
+    return snap
   }
 
   /**
