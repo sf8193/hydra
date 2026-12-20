@@ -1,6 +1,6 @@
 import { existsSync } from 'fs'
 import { safeSend } from '../../infra/util.js'
-import { tmuxHasSession } from '../../infra/tmux.js'
+import { hasSession } from '../../infra/host/session-presence.js'
 import { occupancy } from '../../sessions/session-reachability.js'
 import { markDead, registry } from '../../sessions/registry.js'
 import { notifyParentOfEnd } from '../parent-notice.js'
@@ -94,7 +94,7 @@ export async function tryResume(dead: {
       if (!info) return null
 
       const verdict = classifyResumeFailure({
-        tmuxAlive: tmuxHasSession(info.tmuxName),
+        tmuxAlive: hasSession(info),
         hasExitMarker: !!(info.exitFilePath && existsSync(info.exitFilePath)),
         hasExitFilePath: !!info.exitFilePath,
       })

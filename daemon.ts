@@ -33,7 +33,6 @@ import { announceRestartComplete } from './app/commands/global.js'
 import { deliverWatchdogAlert } from './app/watchdog-alert.js'
 import { autoRecoverAfterBoot, bootRecoveryCandidate } from './app/recovery.js'
 import { sendRecoveryReport } from './app/recovery-report.js'
-import { tmuxHasSession } from './infra/tmux.js'
 import { backfillLastReplyIds, backfillArtifacts, startBackgroundBackfills } from './app/startup-backfills.js'
 import { startJobsClock, stopJobsClock, realDeps } from './connectors/clock/jobs-clock.js'
 import { deliverToTarget, conversationSessionRunning, placesFree } from './app/targets.js'
@@ -314,7 +313,7 @@ export async function boot(): Promise<void> {
     startSlack: startSlackListener,
     backfills: async () => {
       await backfillLastReplyIds()
-      await backfillArtifacts(tmuxHasSession)
+      await backfillArtifacts()
     },
     recover: () => { step('auto-recovering sessions'); return autoRecoverAfterBoot(startupGapMs ?? undefined, undefined, lastHeartbeat) },
     resumeRuns,

@@ -1,6 +1,7 @@
 import { gateway } from '../../infra/config.js'
 import { formatSpawnLine, safeSend } from '../../infra/util.js'
-import { tmuxHasSession, tmuxSync, tmuxTimedOut } from '../../infra/tmux.js'
+import { tmuxSync, tmuxTimedOut } from '../../infra/tmux.js'
+import { hasSession } from '../../infra/host/session-presence.js'
 import { removeLaunchFiles } from '../../infra/launch-files.js'
 import { occupancy } from '../../sessions/session-reachability.js'
 import { nameHeldByAnother } from '../../sessions/occupancy.js'
@@ -290,7 +291,7 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
       try {
         // Only kill if the tmux session isn't owned by a new session (name recycling)
         const currentOwner = [...registry.values()].find(s => s !== info && s.tmuxName === tmuxName)
-        if (!currentOwner && tmuxHasSession(tmuxName)) {
+        if (!currentOwner && hasSession(info)) {
           tmuxSync(['kill-session', '-t', tmuxName])
           process.stderr.write(`daemon: deferred kill caught lingering tmux session "${tmuxName}"\n`)
         }

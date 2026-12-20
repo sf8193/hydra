@@ -11,7 +11,8 @@ import type { SessionInfo } from '../../sessions/registry.js'
 import { COUNT_EMOJI, emojiOf, emojiOfName } from '../../sessions/anchor-state.js'
 import { debouncedRefreshListDisplay } from './status.js'
 import { fallbackDescription, formatDuration, reportError, safeSend } from '../../infra/util.js'
-import { hasFreeze, paneScreenshot, tmuxHasSession, tmuxSync } from '../../infra/tmux.js'
+import { hasFreeze, paneScreenshot, tmuxSync } from '../../infra/tmux.js'
+import { hasSession } from '../../infra/host/session-presence.js'
 import { destroyThread } from '../destroy.js'
 import { emit } from "../../infra/event-bus.js"
 import { getTemplate, buildTemplateSpawnOpts } from '../templates.js'
@@ -85,8 +86,9 @@ export async function handleForkIntercept(msg: InboundMessage, description?: str
   if (adapterFor(info).recoveryPlan(info, { discover: sourceEngine === targetEngine }).learnedId) registry.persist()
 
   const provider = adapterFor(info)
-  if (!tmuxHasSession(info.tmuxName)) provider.surface(info)
-  if (!tmuxHasSession(info.tmuxName) && occupancy(info) === 'dead') {
+  const tmuxUp = () => hasSession(info)
+  if (!tmuxUp()) provider.surface(info)
+  if (!tmuxUp() && occupancy(info) === 'dead') {
     void gateway.react(msg.channelId, msg.id, '❌').catch(() => {})
     void safeSend(msg.channelId, `Cannot fork — **${info.tmuxName}** is no longer running.`, { replyTo: msg.id })
     return

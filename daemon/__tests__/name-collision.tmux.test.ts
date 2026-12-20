@@ -16,7 +16,7 @@ import { tmuxNewSession } from '../../infra/tmux-session.js'
 import { killSession } from '../../app/session-lifecycle.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { gateway, STATE_DIR } from '../../infra/config.js'
-import { tmuxHasSession } from '../../infra/tmux.js'
+import { tmuxSessionState } from '../../infra/tmux.js'
 
 const available = Bun.spawnSync(['tmux', '-V']).exitCode === 0
 const NAME = 'collide'
@@ -139,7 +139,7 @@ describe.skipIf(!available)('a name taken by a successor', () => {
       const old = record('old', { adapter: engines.claude, engine: 'claude' } as Partial<SessionInfo>)
       succeed(old)
       await killSession(old, 'test', { keepRecord: true })
-      expect(tmuxHasSession(NAME)).toBe(true)
+      expect(tmuxSessionState(NAME)).toBe('alive')
     } finally { (gateway as any).send = send }
   })
 })

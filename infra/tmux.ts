@@ -156,14 +156,6 @@ export function tmuxServerState(): 'running' | 'not running' | 'not responding' 
   }
 }
 
-/**
- * Whether tmux has this session. Not responding reads as alive: a slow tmux is not a dead session, and
- * callers act on false for good (mark dead, recover over, report stopped), while true at worst waits for the next look.
- */
-export function tmuxHasSession(name: string): boolean {
-  return tmuxSessionState(name) !== 'dead'
-}
-
 // Looked up once, found or not, with no spawn: a freeze installed later is seen after a daemon restart.
 let freezeFound: boolean | undefined
 /** Whether `freeze` (the pane-to-PNG renderer paneScreenshot needs) is on PATH. */
