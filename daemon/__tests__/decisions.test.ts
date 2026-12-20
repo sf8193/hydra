@@ -1,10 +1,11 @@
 // A decision is answered once, only by the operator's click or typed reply, and the log alone says whether it is closed (it survives a restart).
-import { afterEach, expect, spyOn, test } from 'bun:test'
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { afterEach, expect, mock, spyOn, test } from 'bun:test'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { answerDecision, askDecision, decideDecisionClick, decisionClick, decisionMessage, expireDue, startDecisionExpiry, voidDecision } from '../../app/decisions.js'
 import * as targets from '../../app/targets.js'
+import * as dashboard from '../../app/dashboard.js'
 import { DECISIONS_LOG, closedLine, guessHeld, openDecisions, readLog, unreviewedMisses, type Closed } from '../../infra/decision-log.js'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { safeSend } from '../../infra/util.js'
@@ -16,7 +17,8 @@ import type { ButtonClick } from '../../gateways/gateway.js'
 import { NOW, asked, closed, logOf, opMessage, operatorConfig } from './decision-fixtures.js'
 
 const orig = { send: gateway.send, edit: gateway.edit, isThreadId: gateway.isThreadId, maxMessageLength: gateway.maxMessageLength, fetchMessageById: gateway.fetchMessageById, isConnected: gateway.isConnected }
-afterEach(() => { Object.assign(gateway, orig); for (const s of ['s1', 's2', 's3']) registry.delete(s); for (const t of ['t1', 't2', 't3']) registry.deleteThread(t); _setHydraConfigForTesting(undefined) })
+// A spy a failed spec left in place (its own restore never ran) is undone here, so later specs do not fail for the wrong reason.
+afterEach(() => { mock.restore(); Object.assign(gateway, orig); for (const s of ['s1', 's2', 's3']) registry.delete(s); for (const t of ['t1', 't2', 't3']) registry.deleteThread(t); _setHydraConfigForTesting(undefined) })
 
 test('the operator answers an open decision; anyone else, a second click, an unknown id or another feature\'s button does not', () => {
   expect(decideDecisionClick('decision:0123456789:b', '100', ['100'], [asked], false, NOW)).toEqual({ kind: 'answer', asked, choice: 'b' })
@@ -74,8 +76,9 @@ test('a tap\'s notice is held on disk before its card is edited', async () => {
   ;(gateway as any).isThreadId = () => true
   ;(gateway as any).send = async (c: string) => ({ id: 'x', channelId: c })
   let heldDuringEdit = ''
-  const click = { userId: '100', customId: 'decision:0123456789:b', messageContent: 'card', edited: async () => false, respond: async () => {},
-    clearButtons: async () => { heldDuringEdit = readFileSync(join(dir, 'decision-notices.json'), 'utf8') } } as unknown as ButtonClick
+  const read = async () => { heldDuringEdit = readFileSync(join(dir, 'decision-notices.json'), 'utf8') }
+  // Either card update: a miss keeps a row of whys (a respond), a hit takes the buttons off.
+  const click = { userId: '100', customId: 'decision:0123456789:b', messageContent: 'card', edited: async () => false, respond: read, clearButtons: read } as unknown as ButtonClick
   await decisionClick(click, dir)
   expect(heldDuringEdit).toContain('The operator chose (b)')
 })
@@ -89,7 +92,9 @@ test('two clicks record one answer and refuse the second, after a cut-short line
   ;(gateway as any).send = async (c: string) => ({ id: 'x', channelId: c })
   const seen: string[] = []
   const click = { userId: '100', customId: 'decision:0123456789:b', messageContent: 'card', edited: async () => false,
-    respond: async (t: string) => { seen.push(`respond:${t}`) }, clearButtons: async (t: string) => { await new Promise(r => setTimeout(r, 0)); seen.push(`clear:${t}`) } } as ButtonClick
+    // A card update (a refusal carries no buttons): a miss keeps a row of whys, so its update is a respond with buttons.
+    respond: async (t: string, buttons?: unknown) => { if (buttons) await new Promise(r => setTimeout(r, 0)); seen.push(`${buttons ? 'clear' : 'respond'}:${t}`) },
+    clearButtons: async (t: string) => { await new Promise(r => setTimeout(r, 0)); seen.push(`clear:${t}`) } } as ButtonClick
   // Both clicks arrive before either one's card update lands: the answer is recorded before that first await, so the second reads it.
   await Promise.all([decisionClick(click, dir), decisionClick(click, dir)])
   const lines = readFileSync(join(dir, DECISIONS_LOG), 'utf8').split('\n').filter(l => l.includes('"closed"'))
@@ -419,4 +424,33 @@ test('an ask card: the question in bold, its context as bullets (a single line s
     .toBe('🧭 **Start where?**\n- Alert cleared 05:40Z\n- Errors at baseline for 10 min\n- No customer impact')
   expect(decisionMessage({ ...asked, context: 'Errors at baseline' }, PLAIN)).toBe('🧭 **Start where?**\nErrors at baseline')
   expect(decisionMessage(asked, PLAIN)).toBe('🧭 **Start where?**')
+})
+
+// The why row's id is matched once, in decideWhyClick, and before the log is read: every other feature's tap passes through it, and none of
+// them may pay for, or fail on, a parse of the whole decision log.
+test('a tap on another feature\'s button is not answered, refused or recorded by the decision click path, and does not read the log', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  mkdirSync(join(dir, DECISIONS_LOG))   // a log that cannot be read: a read of it is an error on stderr
+  const said: string[] = [], err: string[] = []
+  const write = spyOn(process.stderr, 'write').mockImplementation(((t: string) => { err.push(String(t)); return true }) as any)
+  const click = { userId: '100', customId: 'cfgprop:approve:0123456789', messageContent: 'card', edited: async () => false, respond: async (t: string) => { said.push(t) }, clearButtons: async () => { said.push('cleared') } } as unknown as ButtonClick
+  try { await decisionClick(click, dir, NOW) } finally { write.mockRestore() }
+  expect(said).toEqual([])
+  expect(err).toEqual([])
+})
+
+// A board skips a refresh while a session's status key is unchanged, and a session already waiting on the operator keeps the same key:
+// without its own refresh, a second card would show only at the periodic one.
+test('a card opening or closing refreshes the published boards', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  const refresh = spyOn(dashboard, 'refreshDashboard').mockImplementation(() => {})
+  registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
+  registry.setThread('t1', 's1')
+  ;(gateway as any).isThreadId = () => true
+  ;(gateway as any).send = async (c: string) => ({ id: 'm1', channelId: c })
+  await askDecision('s1', { question: 'Q?', options: ['x', 'y'], pick: 'a' }, dir)
+  expect(refresh).toHaveBeenCalledTimes(1)
+  const id = (readLog(dir).at(-1) as { id: string }).id
+  voidDecision('s1', { id, reason: 'no longer needed' }, dir)
+  expect(refresh).toHaveBeenCalledTimes(2)
 })
