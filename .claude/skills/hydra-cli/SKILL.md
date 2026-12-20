@@ -196,7 +196,7 @@ hydra deliver --session bloom --message "check your PR watches" --queue
 | `hydra list` | Active sessions (name, status, context %) |
 | `hydra status <name>` | Session detail |
 | `hydra peek [name]` | Read-only view of session terminal |
-| `hydra kill <name>` | Kill session (sets idempotency to `failed` — allows retry) |
+| `hydra kill <name>` | Kill session (sets idempotency to `failed` — allows retry). From a session's shell, only what that session spawned (never itself); with `--destroy`, its thread's open decisions must be answered first, or pass `--drop-decisions`; main's shell kills any, but its `--destroy` waits the same way. Only a shell with no session identity (the operator at a terminal) destroys without waiting |
 | `hydra health` | Daemon diagnostics |
 
 ## Managing Idempotency

@@ -1,11 +1,13 @@
 // The kill rule: a destroy is authority over a session and its thread, not over the operator's questions in it. A session's destroy
 // (`kill_session` with `destroy`, any caller, main's too, or `hydra kill --destroy` from a session's shell with its token) is refused while
 // the thread has decisions waiting on the operator, listing them, unless it drops them; the operator's own kill is not held, nor a
-// session's plain kill. Every deliberate kill that goes ahead withdraws them and names every one, in the thread and to the killer (a destroy
-// deletes the thread, and the notice with it).
+// session's plain kill. A destroy that goes ahead withdraws them and names every one, to the killer and in the parent channel (it deletes the
+// thread, and the notice with it); a kill leaves them open for the session that takes the thread next.
 
 import { afterEach, beforeAll, afterAll, beforeEach, expect, spyOn, test } from 'bun:test'
 import * as lifecycle from '../../app/session-lifecycle.js'
+import * as destroyMod from '../../app/destroy.js'
+import { killSessionTool } from '../../app/kill-session-tool.js'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { engines } from '../../sessions/engine-instances.js'
@@ -236,7 +238,7 @@ test('a destroy deletes the thread and its notice, so the reply names what was w
   expect(posts).toContain('ch-parent: Withdrawn from thread th-kid, now deleted: decision a000000001 "Q a000000001?".')
 })
 
-test('hydra kill --destroy from a session waits on the decisions unless --drop-decisions; from the operator\'s shell it never waits', async () => {
+test('hydra kill --destroy from a session waits on the decisions unless --drop-decisions; its plain kill never waits; from the operator\'s shell nothing waits', async () => {
   const req = (params: Record<string, unknown>, caller?: unknown) => ({ type: 'cli' as const, command: 'kill', id: `kd-${++seq}`, params, ...(caller !== undefined && { caller }) })
   const pm = seed('pm', 'th-pm')
   const kid = seed('kid', 'th-kid', { parentId: pm.sessionId })
@@ -246,6 +248,13 @@ test('hydra kill --destroy from a session waits on the decisions unless --drop-d
   expect(registry.get(kid.sessionId)).toBeDefined()
   const dropped = await handleCLIRequest(req({ name: 'kid', destroy: true, dropDecisions: true }, { token: `tok-${pm.sessionId}` }))
   expect(dropped).toMatchObject({ ok: true, data: { killed: 'kid', withdrew: 'Withdrawn with the destroy: decision a000000001 "Q a000000001?".' } })
+  // A session's plain kill is not held: it goes ahead, and withdraws nothing.
+  seed('kid', 'th-kid', { parentId: pm.sessionId })
+  writeLog([ask('a000000004', 'th-kid')])
+  const plainKill = await handleCLIRequest(req({ name: 'kid' }, { token: `tok-${pm.sessionId}` }))
+  expect(plainKill).toMatchObject({ ok: true, data: { killed: 'kid' } })
+  expect((plainKill as { data: Record<string, unknown> }).data.withdrew).toBeUndefined()
+  expect(closedLine(readLog(STATE_DIR), 'a000000004')).toBeUndefined()
   // The operator's own shell (no token) destroys with an ask waiting: never held, and the ask is withdrawn.
   const kid2 = seed('kid', 'th-kid', { parentId: pm.sessionId })
   writeLog([ask('a000000002', 'th-kid')])
@@ -298,18 +307,18 @@ test('a decision or act posted while its session is being killed stays open for 
   expect(edits).toEqual([])
 })
 
-test('hydra kill --destroy from a session answers to its authority before the thread\'s decisions; an unverified caller is refused', async () => {
+test('hydra kill from a session answers to its authority before the thread\'s decisions; an unverified caller is refused', async () => {
   const req = (params: Record<string, unknown>, caller?: unknown) => ({ type: 'cli' as const, command: 'kill', id: `kd-${++seq}`, params, ...(caller !== undefined && { caller }) })
   const other = seed('other', 'th-other')
   const kid = seed('kid', 'th-kid')
   writeLog([ask('a000000001', 'th-kid')])
-  const refused = await handleCLIRequest(req({ name: 'kid', destroy: true }, { token: `tok-${other.sessionId}` }))
+  const refused = await handleCLIRequest(req({ name: 'kid' }, { token: `tok-${other.sessionId}` }))
   expect(refused.ok).toBe(false)
   expect(JSON.stringify(refused)).not.toContain('a000000001')
   expect(registry.get(kid.sessionId)).toBeDefined()
   // A session's environment with no token cannot show which session it is: refused, never read as the operator, and shown no questions.
-  const unverified = await handleCLIRequest(req({ name: 'kid', destroy: true }, { inSession: true }))
-  expect(unverified).toMatchObject({ ok: false, error: expect.stringContaining('cannot destroy kid — it runs in a hydra session') })
+  const unverified = await handleCLIRequest(req({ name: 'kid' }, { inSession: true }))
+  expect(unverified).toMatchObject({ ok: false, error: expect.stringContaining('cannot kill kid — it runs in a hydra session') })
   expect(JSON.stringify(unverified)).not.toContain('a000000001')
   expect(registry.get(kid.sessionId)).toBeDefined()
 })
@@ -323,6 +332,23 @@ test('the operator\'s kill +d in chat names what it withdrew in the parent chann
   expect(deleted).toEqual(['th-kid'])
   expect(registry.get(kid.sessionId)).toBeUndefined()
   expect(posts).toContain('ch-parent: Withdrawn from thread th-kid, now deleted: decision a000000001 "Q a000000001?".')
+})
+
+// A session's `hydra spawn` is its child, as by spawn_session, so it may `hydra kill` (or kill_session) what it spawned.
+test('a session may hydra kill what it hydra spawned', async () => {
+  const req = (command: string, params: Record<string, unknown>, caller?: unknown) => ({ type: 'cli' as const, command, id: `kd-${++seq}`, params, ...(caller !== undefined && { caller }) })
+  const pm = seed('pm', 'th-pm')
+  const spawned: Record<string, unknown>[] = []
+  const spy = spyOn(lifecycle, 'doSpawnSession').mockImplementation((async (_p: string, _c: unknown, _m: unknown, opts: Record<string, unknown>) => {
+    spawned.push(opts)
+    const kid = seed('kid', 'th-kid', { parentId: opts.parentId as string })
+    return { name: kid.tmuxName, sessionId: kid.sessionId, threadId: kid.threadId, url: '' }
+  }) as any)
+  try {
+    expect(await handleCLIRequest(req('spawn', { prompt: 'go', initiator: 'pm', idempotencyKey: `kd-spawn-${seq}` }, { token: `tok-${pm.sessionId}` }))).toMatchObject({ ok: true })
+  } finally { spy.mockRestore() }
+  expect(spawned[0]).toMatchObject({ parentId: pm.sessionId, askedBy: pm.sessionId })
+  expect(await handleCLIRequest(req('kill', { name: 'kid' }, { token: `tok-${pm.sessionId}` }))).toMatchObject({ ok: true, data: { killed: 'kid' } })
 })
 
 test('a kill that keeps the thread\'s session (a handoff, a respawn) leaves its decisions open', async () => {
@@ -576,4 +602,43 @@ test('after a plain kill the cards stay open, a tap on one is held, and the next
   const spy = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => { told.push(text); return { ok: true } as any })
   try { await deliverHeld('th-kid', STATE_DIR) } finally { spy.mockRestore() }
   expect(told).toEqual([expect.stringContaining('The operator chose (a) on decision a000000001')])
+})
+
+// What a session's `hydra kill` no longer does as the operator: a kill answers for who sent it, as the kill_session tool's does.
+test('a session\'s hydra kill is refused for a sibling, itself, a specialist and no token, and names its caller when it goes ahead', async () => {
+  const req = (params: Record<string, unknown>, caller?: unknown) => ({ type: 'cli' as const, command: 'kill', id: `kd-${++seq}`, params, ...(caller !== undefined && { caller }) })
+  const pm = seed('pm', 'th-pm')
+  const sibling = seed('sibling', 'th-sibling', { parentId: pm.sessionId })
+  const kid = seed('kid', 'th-kid', { parentId: pm.sessionId })
+  const specialist = seed('spec', 'th-spec', { parentId: null })
+  const as = (s: SessionInfo) => ({ token: `tok-${s.sessionId}` })
+  for (const [who, target] of [[sibling, kid], [kid, kid], [pm, specialist]] as const) {
+    expect(await handleCLIRequest(req({ name: target.tmuxName }, as(who)))).toMatchObject({ ok: false, error: expect.stringContaining(`cannot kill ${target.tmuxName} — you can only kill sessions you spawned`) })
+    expect(registry.get(target.sessionId)).toBeDefined()
+  }
+  expect(await handleCLIRequest(req({ name: 'kid' }, { inSession: true }))).toMatchObject({ ok: false })
+  const reasons: unknown[] = []
+  const spy = spyOn(lifecycle, 'killSession').mockImplementation((async (_i: unknown, reason: unknown) => { reasons.push(reason) }) as any)
+  try {
+    await handleCLIRequest(req({ name: 'kid' }, as(pm)))
+    await handleCLIRequest(req({ name: 'kid' }))
+  } finally { spy.mockRestore() }
+  expect(reasons).toEqual(['session ended by pm', 'killed via CLI'])
+})
+
+// The ended-thread destroy logs who did it: a session by its name (never `main`, as before), the operator's shell as the CLI, main as main.
+test('an ended thread\'s destroy names its caller: the tool\'s main, a session (even one gone from the registry) and the CLI\'s session and shell', async () => {
+  const req = (params: Record<string, unknown>, caller?: unknown) => ({ type: 'cli' as const, command: 'kill', id: `kd-${++seq}`, params, ...(caller !== undefined && { caller }) })
+  const pm = seed('pm', 'th-pm')
+  const bys: string[] = []
+  const guard = spyOn(destroyMod, 'endedDestroyRefusal').mockImplementation((() => undefined) as any)
+  const spy = spyOn(destroyMod, 'destroyThreadById').mockImplementation((async (_t: string, by: string) => { bys.push(by); return { ok: true } }) as any)
+  try {
+    await killSessionTool('main', { thread_id: '9001', destroy: true } as any)
+    await killSessionTool('ghost-session', { thread_id: '9002', destroy: true } as any)
+    await killSessionTool(pm.sessionId, { thread_id: '9003', destroy: true } as any)
+    await handleCLIRequest(req({ name: '9004', destroy: true }, { token: `tok-${pm.sessionId}` }))
+    await handleCLIRequest(req({ name: '9005', destroy: true }))
+  } finally { spy.mockRestore(); guard.mockRestore() }
+  expect(bys).toEqual(['main', 'agent', 'pm', 'pm', 'CLI'])
 })

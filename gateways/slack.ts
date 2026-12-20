@@ -24,6 +24,7 @@ import { readSlackLink } from './slack-link.js'
 import { fetchedFromSlack, readSlackMessage, slackMessagePage } from './slack-history.js'
 import type {
   ChatGateway,
+  EditOptions,
   InboundMessage,
   SentMessage,
   ChannelInfo,
@@ -456,12 +457,13 @@ export class SlackGateway implements ChatGateway {
     return { id: sentId, channelId }
   }
 
-  async edit(channelId: string, messageId: string, text: string, opts?: Pick<SendOptions, 'byline' | 'card'> & { clearButtons?: boolean }): Promise<string> {
+  async edit(channelId: string, messageId: string, text: string, opts?: EditOptions): Promise<string> {
     if (!this.app) throw new Error('not connected')
     const { channel } = this.parseChannelId(channelId)
     const payload: Record<string, unknown> = { channel, ts: messageId }
-    // A button message's buttons are an `actions` block; blocks without one replace them, where a text-only update would keep them.
-    if (opts?.clearButtons) Object.assign(payload, slackButtonMessage(text, undefined, opts.card))
+    // A button message's buttons are an `actions` block, and an update replaces the blocks: blocks without one take the buttons off
+    // (`clearButtons`), and a text edit that is to keep them gives them again (`buttons`).
+    if (opts?.clearButtons || opts?.buttons?.length) Object.assign(payload, slackButtonMessage(text, opts.clearButtons ? undefined : opts.buttons, opts.card))
     else applyMessageBody(payload, text, false)
     if (opts?.byline) addSlackByline(payload, opts.byline, text)
     const result = await this.throttledSend(() => this.app!.client.chat.update(payload as unknown as webApi.ChatUpdateArguments))
