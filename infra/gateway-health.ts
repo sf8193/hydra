@@ -79,9 +79,12 @@ export class GatewayHealth {
     }
   }
 
-  /** Transport dropped. Records when, for gap computation on the next reconnect. */
-  markDisconnected(): void {
-    if (this.disconnectedAt === null) this.disconnectedAt = this.now()
+  /**
+   * Transport dropped. Records when, for gap computation on the next reconnect. `at`: when the connection was last known
+   * good, for a caller that learns of the drop late (a machine that slept hears of it on waking). The first record stands.
+   */
+  markDisconnected(at?: number): void {
+    if (this.disconnectedAt === null) this.disconnectedAt = at ?? this.now()
   }
 
   /**

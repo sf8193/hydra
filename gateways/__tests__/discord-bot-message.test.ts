@@ -10,7 +10,8 @@ test('a message by a bot is handed on, marked isBot', async () => {
   const got: InboundMessage[] = []
   g.onMessage(async m => { got.push(m) })
   void g.start('test-token')
-  const fake = (bot: boolean) => ({ id: bot ? 'b1' : 'p1', channelId: 'C1', author: { id: bot ? 'U-BOT' : 'U-PERSON', username: 'x', bot }, content: 'hi', attachments: new Map(), channel: { type: ChannelType.GuildText, isDMBased: () => false, isThread: () => false }, reference: null, createdTimestamp: Date.now(), createdAt: new Date() })
+  // A Discord id is a number: the gateway orders them.
+  const fake = (bot: boolean) => ({ id: bot ? '1001' : '1002', channelId: 'C1', author: { id: bot ? 'U-BOT' : 'U-PERSON', username: 'x', bot }, content: 'hi', attachments: new Map(), channel: { type: ChannelType.GuildText, isDMBased: () => false, isThread: () => false }, reference: null, createdTimestamp: Date.now(), createdAt: new Date() })
   const client = (g as any).client as Client
   client.emit('messageCreate', fake(true) as any)
   client.emit('messageCreate', fake(false) as any)

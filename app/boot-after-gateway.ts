@@ -18,6 +18,8 @@ export type AfterGatewayDeps = {
   drainRestored(): void
   /** Starts the decisions' expiry sweep, if they are on (app/decisions.ts): it closes the decisions past their expiry. An expiry edits its card, which needs the gateway, and tells the thread's session, which recovery may have just revived. */
   startDecisions(): void
+  /** The gateway may now fetch what the daemon's downtime lost: the sessions recovery revives are there to take their threads' messages. */
+  releaseBootBackfill(): void
   log(line: string): void
 }
 
@@ -37,5 +39,6 @@ export async function afterGatewayUp(d: AfterGatewayDeps): Promise<void> {
     // After recovery: an expiry is told to the thread's session, held for the next one if none can hear it, so a decision that ran out during the downtime, in a thread recovery
     // just revived, reaches the session that must apply its default.
     d.startDecisions()
+    d.releaseBootBackfill()
   }
 }

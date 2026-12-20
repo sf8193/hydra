@@ -13,6 +13,7 @@ function steps(over: Partial<AfterGatewayDeps> = {}) {
     resumeRuns: async () => { order.push('runs') },
     drainRestored: () => { order.push('held') },
     startDecisions: () => { order.push('expiry') },
+    releaseBootBackfill: () => { order.push('boot-fill') },
     log: line => { order.push(`log: ${line.trim()}`) },
     ...over,
   }
@@ -28,7 +29,7 @@ test('the answers held at the last stop are read back before Slack connects, and
   expect(order).toEqual(['held', 'runs', 'slack', 'backfills', 'recover started'])
   finishRecovery()
   await done
-  expect(order).toEqual(['held', 'runs', 'slack', 'backfills', 'recover started', 'recover done', 'expiry'])
+  expect(order).toEqual(['held', 'runs', 'slack', 'backfills', 'recover started', 'recover done', 'expiry', 'boot-fill'])
 })
 
 test('a run that cannot be taken up is logged and blocks nothing', async () => {
@@ -62,7 +63,23 @@ test('the decision expiry sweeps after recovery has revived the sessions, and st
   const failed = steps({ recover: async () => { throw new Error('tmux gone') } })
   failed.finishRecovery()
   await afterGatewayUp(failed.deps)
-  expect(failed.order.at(-1)).toBe('expiry')
+  expect(failed.order.slice(-2)).toEqual(['expiry', 'boot-fill'])
+})
+
+// Guards: a message fetched again after the daemon's downtime goes to the session in its thread; before recovery that session is not there, and main takes it.
+test('the boot fill is released after recovery has revived the sessions, and still when recovery or a backfill fails', async () => {
+  const ok = steps()
+  ok.finishRecovery()
+  await afterGatewayUp(ok.deps)
+  expect(ok.order.indexOf('boot-fill')).toBeGreaterThan(ok.order.indexOf('recover done'))
+  const failed = steps({ recover: async () => { throw new Error('tmux gone') } })
+  failed.finishRecovery()
+  await afterGatewayUp(failed.deps)
+  expect(failed.order).toContain('boot-fill')
+  const broken = steps({ backfills: async () => { throw new Error('bad backfill') } })
+  broken.finishRecovery()
+  await expect(afterGatewayUp(broken.deps)).rejects.toThrow('bad backfill')
+  expect(broken.order).toContain('boot-fill')
 })
 
 test('the decision expiry sweep starts even when a backfill throws', async () => {

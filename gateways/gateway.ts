@@ -37,7 +37,19 @@ export type InboundMessage = {
   effectiveThreadId: string | null  // normalized thread ID: in Discord = channelId when isThread; in Slack = channel:thread_ts
   attachments: AttachmentInfo[]
   createdAt: Date
+  /** True when the gateway fetched this message after a gap in its connection: it was sent at `createdAt`, and arrives now. */
+  late?: true
 }
+
+/** What a gateway fetched again after an outage: messages handed on late, the older ones left past its per-conversation cap, and whether the gap was too long to fill. */
+/** What the inbound path did with a message: nothing to say, or it was a typed command that arrived late and was not run. */
+export type InboundOutcome = void | 'not-run'
+
+/** `replayed`: delivered. `notRun`: typed commands that arrived late and were refused. `overCap`: older messages left behind. `tooLong`: the gap was over the age bound. */
+export type LateReport = { replayed: number; notRun: number; overCap: number; tooLong: boolean }
+
+/** The gateway's fill of its own downtime at boot: what it fetched (null: nothing), and the daemon's word that sessions are back to take it. */
+export type BootBackfill = { done: Promise<LateReport | null>; release(): void }
 
 export type SentMessage = {
   id: string
@@ -216,10 +228,14 @@ export interface ChatGateway {
 
   // Resilience (optional — gateways implement if their transport needs it)
   forceReconnect?(): Promise<{ ok: boolean; message: string }>
-  onReconnectAfterOutage?: (gapMs: number) => void
+  onReconnectAfterOutage?: (gapMs: number, late?: LateReport) => void
+  /** Optional: the conversations this daemon listens in, which the gateway fetches again after a gap it could not resume. */
+  backfillTargets?: () => string[]
+  /** Optional: the fill of the daemon's own downtime at boot. It runs only after `release()`, once boot recovery has revived the sessions, and `done` settles with what it fetched (null: nothing). */
+  readonly bootBackfill?: BootBackfill
 
   // Event registration
-  onMessage(handler: (msg: InboundMessage) => Promise<void>): void
+  onMessage(handler: (msg: InboundMessage) => Promise<InboundOutcome>): void
   onThreadDelete(handler: (threadId: string) => void): void
   onMessageDelete(handler: (messageId: string, threadId: string | null) => void): void
   onButtonClick(handler: (click: ButtonClick) => void): void
