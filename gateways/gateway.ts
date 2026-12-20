@@ -188,6 +188,9 @@ export type SendOptions = {
   card?: boolean
 }
 
+/** What an edit may ask beyond the new text: a byline, the card drawing, and what becomes of the message's buttons (`edit`). */
+export type EditOptions = Pick<SendOptions, 'byline' | 'card'> & { clearButtons?: boolean; buttons?: ButtonDef[] }
+
 export interface ChatGateway {
   readonly platform: 'discord' | 'slack'
   readonly botId: string | null
@@ -230,8 +233,9 @@ export interface ChatGateway {
   shapeOutbound?<R>(text: string, maxFiles: number, post: (out: Outbound) => Promise<R>): Promise<R>
   send(channelId: string, text: string, opts?: SendOptions): Promise<SentMessage>
   /** Rewrites a message's text. An edit replaces the whole message, so a byline it carries is given again. `clearButtons`: the
-   *  message's buttons go too (otherwise an edit keeps them). */
-  edit(channelId: string, messageId: string, text: string, opts?: Pick<SendOptions, 'byline' | 'card'> & { clearButtons?: boolean }): Promise<string>
+   *  message's buttons go too. `buttons`: the message shows these buttons after the edit, given again (an edit that gives none
+   *  leaves the buttons to the platform, and a Slack text edit rewrites the blocks they are in). */
+  edit(channelId: string, messageId: string, text: string, opts?: EditOptions): Promise<string>
   delete(channelId: string, messageId: string): Promise<void>
   pin?(channelId: string, messageId: string): Promise<void>
   unpin?(channelId: string, messageId: string): Promise<void>

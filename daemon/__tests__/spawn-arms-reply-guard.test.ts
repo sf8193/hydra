@@ -131,15 +131,15 @@ test('a resumed record keeps attentionAt and needsOperator stays true until the 
   for (const [o, kept] of runs) {
     const r = registry.get((await doSpawnSession('t', undefined, undefined, o as any)).sessionId)!
     expect(r.attentionAt).toBe(kept ? 50 : undefined)
-    expect(needsOperator(r)).toBe(kept)
+    expect(needsOperator(r, [])).toBe(kept)
     registry.delete(r.sessionId); registry.deleteThread(o.existingThreadId)
   }
   registry.setThread('thread-a', 'old-3')
   const inPlace = registry.get((await doSpawnSession('t', undefined, undefined, { resumeFrom: 'C-old', existingThreadId: 'thread-a' })).sessionId)!
   expect(inPlace.attentionAt).toBe(50)
-  expect(needsOperator(inPlace)).toBe(true)
+  expect(needsOperator(inPlace, [])).toBe(true)
   markOperatorWrote(inPlace, 60)
-  expect(needsOperator(inPlace)).toBe(false)
+  expect(needsOperator(inPlace, [])).toBe(false)
   registry.delete(inPlace.sessionId); registry.deleteThread('thread-a'); registry.delete('old-3')
 })
 
