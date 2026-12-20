@@ -7,9 +7,10 @@ import { ClaudeEngine } from '../../engines/claude-engine.js'
 import { bridgePluginCache, bridgeReadiness, isLinkedTo } from '../../infra/plugin-manifest.js'
 import { claudeConfigDir } from '../../shared/constants.js'
 import { withFakeTmux } from './fake-tmux.js'
+import { LOCAL_HOST } from '../../shared/host-protocol.js'
 
 const BRIDGE = join(import.meta.dir, '..', '..', 'bridge.ts')
-const input = { sessionId: 'bs-s', tmuxName: 'bs-t', host: 'local' as const, cwd: '/tmp', originalCwd: '/tmp', model: 'claude-opus-4-1', prompt: 'hi' }
+const input = { sessionId: 'bs-s', tmuxName: 'bs-t', host: LOCAL_HOST, cwd: '/tmp', originalCwd: '/tmp', model: 'claude-opus-4-1', prompt: 'hi' }
 const realReadiness = bridgeReadiness.run
 afterEach(() => { bridgeReadiness.run = realReadiness })
 

@@ -26,7 +26,7 @@ import { projectDirName, projectsRoot, readTail, transcriptContext, transcriptPa
 import { answeredSince, claudeTurnOutcome, readLoginFailedTurn, type LoginFailedTurn } from './claude-transcript.js'
 import { readClaudeStatus } from './claude-status.js'
 import { defaultTurnSources } from './codex-observation.js'
-import { CLAUDE_CONFIG, SOCK_PATH, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR } from '../infra/config.js'
+import { CLAUDE_CONFIG, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR } from '../infra/config.js'
 import { capturedSpawnVars, stateEnvUnsets, withRaisedFdLimit } from '../shared/spawn-env.js'
 import { modsExport } from '../infra/mods.js'
 import { BRIDGE_CHANNEL_FLAG, BRIDGE_MCP_SERVER_KEY, BRIDGE_PLUGIN_ID, BRIDGE_TOOLS_PERMISSION, builtinPluginsOff, ownServersOffExports, ownServersOffSettings } from '../infra/plugin-manifest.js'
@@ -168,7 +168,7 @@ function buildSpawnEnv(input: LaunchInput): string[] {
     // The bridge cannot read hydra.toml: the daemon says at launch whether decisions are on, and the bridge's instructions follow it.
     ...(decisionsEnabled() ? ['export HYDRA_DECISIONS=1'] : []),
     ...(forkedFromClaudeSessionId ? [`export HYDRA_FORKED_FROM_CLAUDE_SESSION_ID=${shq(forkedFromClaudeSessionId)}`] : []),
-    `export DAEMON_SOCK=${shq(SOCK_PATH)}`,
+    `export DAEMON_SOCK=${shq(hosts.of(input).bridgeEndpoint)}`,   // the machine's own endpoint: on a mini, the end of the SSH forward
     `export CLAUDE_CONFIG_DIR=${shq(CLAUDE_CONFIG)}`,
     `export CHAT_PLATFORM=${shq(PLATFORM)}`,
     modsExport(STATE_DIR, isRestricted(input) ? RESTRICTED_MODS : undefined),

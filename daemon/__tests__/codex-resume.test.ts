@@ -22,6 +22,7 @@ import type { InboundMessage } from '../../gateways/gateway.js'
 import { codexAdapter } from './codex-adapter.js'
 import { reconnecting } from './reconnecting.js'
 import { reconnectSession, resumeRetry } from '../../app/codex-runtime.js'
+import { LOCAL_HOST } from '../../shared/host-protocol.js'
 
 
 // ---------------------------------------------------------------------------
@@ -52,7 +53,7 @@ function fakeProc() {
   }
 }
 
-const baseInput = { sessionId: 'new-sid', tmuxName: 'newname', host: 'local' as const, cwd: '/tmp', originalCwd: '/tmp', model: 'gpt', prompt: 'P0' }
+const baseInput = { sessionId: 'new-sid', tmuxName: 'newname', host: LOCAL_HOST, cwd: '/tmp', originalCwd: '/tmp', model: 'gpt', prompt: 'P0' }
 
 describe('CodexEngineAdapter.launch', () => {
   test('resumeCodex: resumes the original thread in the original home', async () => {

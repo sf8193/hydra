@@ -2,6 +2,7 @@ import { preApproveClaudeTrust as trustFolders } from '../../infra/claude-trust.
 import { existsSync, openSync, readSync, closeSync } from 'fs'
 import { basename, dirname, resolve } from 'path'
 import { CLAUDE_CONFIG, gateway } from '../../infra/config.js'
+import { hosts } from '../../infra/host/pool.js'
 import { authorityId, registry, threadRegistry } from '../../sessions/registry.js'
 import type { Predecessor, SessionInfo, SpawnOpts } from '../../sessions/registry.js'
 import { reportUnaddressableThreads } from '../../sessions/thread-route.js'
@@ -237,6 +238,8 @@ export function carryOver(dead: SessionInfo): NonNullable<SpawnOpts['carryOver']
     kickoffHash: dead.kickoffHash,
     conversation: dead.conversation,
     adoptedWorktrees: dead.adoptedWorktrees,
+    // The machine it ran on: a successor continues there (its conversation, worktree and files are on that disk), whether or not that machine answers now.
+    host: hosts.nameOf(dead),
   }
 }
 

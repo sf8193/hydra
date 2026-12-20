@@ -6,6 +6,7 @@ import { OmpEngine } from '../../engines/omp-engine.js'
 import { ompSessionDir } from '../../engines/omp-session.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import { operatorConfig } from './decision-fixtures.js'
+import { LOCAL_HOST } from '../../shared/host-protocol.js'
 
 // The omp launch command, with tmux faked (the real-omp proof needs HYDRA_OMP_E2E=1 and a model; this runs in CI).
 async function launchCommand(prompt: string, extra: object = {}): Promise<string> {
@@ -16,7 +17,7 @@ async function launchCommand(prompt: string, extra: object = {}): Promise<string
   process.env.PATH = `${dir}:${saved.PATH}`
   delete process.env.TMUX
   try {
-    await new OmpEngine({} as any).launch({ host: 'local', sessionId: 's1', tmuxName: 'omp-t', cwd: '/tmp', originalCwd: '/tmp', model: 'claude-sonnet-5-5[1m]', prompt, ...extra })
+    await new OmpEngine({} as any).launch({ host: LOCAL_HOST, sessionId: 's1', tmuxName: 'omp-t', cwd: '/tmp', originalCwd: '/tmp', model: 'claude-sonnet-5-5[1m]', prompt, ...extra })
     return existsSync(join(dir, 'args')) ? readFileSync(join(dir, 'args'), 'utf8') : ''
   } finally {
     process.env.PATH = saved.PATH

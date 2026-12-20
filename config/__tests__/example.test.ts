@@ -4,6 +4,7 @@ import { join } from 'path'
 import { loadHydraConfig, formatIssues } from '../load.js'
 import { testLoadEnv, answeredKeys, ruleKeys } from './load-env.js'
 import { mustParsePlace } from '../types.js'
+import type { HostName } from '../../shared/host-protocol.js'
 import { route } from '../../routing/route.js'
 import type { Inbound } from '../../routing/route.js'
 
@@ -18,6 +19,7 @@ describe('hydra.example.toml', () => {
     expect(Object.keys(r.config.gateways)).toEqual(['discord'])
     expect(Object.keys(r.config.connectors)).toEqual(['github'])
     expect(Object.keys(r.config.slackApps)).toEqual(['default', 'sales'])
+    expect(r.config.hosts).toEqual({ mini2: { name: 'mini2' as HostName, ssh: 'mini2.local', maxSessions: 12, command: '/usr/local/bin/hydra' } } as typeof r.config.hosts)
     expect(r.config.specialists.crm.sessions).toBe('per-conversation')
     expect(r.config.schedules['disk-watch'].check).toBeDefined()
     expect(r.config.schedules['backup-watch']).toMatchObject({ runner: 'daemon', needs: ['internet'] })

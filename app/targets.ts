@@ -10,6 +10,7 @@
 import { registry, threadRegistry, type SessionConversation, type SessionInfo } from '../sessions/registry.js'
 import { transport, deliverToAdapter } from '../sessions/bridge-transport.js'
 import { gateway } from '../infra/config.js'
+import { hosts } from '../infra/host/pool.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { occupied, ORPHAN_GRACE_MS, bridgeWaitMs, paneProbe, senderRefusal } from '../sessions/occupancy.js'
 import type { DeliveryResult } from '../engines/engine-adapter.js'
@@ -134,7 +135,12 @@ export async function deliverToSession(info: SessionInfo, text: string, opts: { 
   const refused = senderRefusal(info, occ)
   if (refused) return { ok: false, ...refused }
   // Like a booting one, an unreachable session (its host cannot answer) takes a `queue` send: its bridge flushes the queue on connect.
-  if (occ === 'unreachable' && !opts.queue) return { ok: false, exit: 5, reason: `${info.tmuxName} is unreachable (its host cannot be reached): retry later; do not kill or revive it` }
+  if (occ === 'unreachable' && !opts.queue) {
+    const host = hosts.nameOf(info)
+    return { ok: false, exit: 5, reason: host === hosts.localName
+      ? `${info.tmuxName} is unreachable (its host cannot be reached): retry later; do not kill or revive it`
+      : `session ${info.tmuxName} waits for ${host}: that host is not answering, so nothing is known of the session; retry later; do not kill or revive it` }
+  }
   if (occ === 'starting' && !opts.queue) return { ok: false, exit: 5, reason: `${info.tmuxName} is still booting — retry in ~${Math.max(1, Math.ceil((ORPHAN_GRACE_MS - bridgeWaitMs(info.createdAt)) / 1000))}s` }
   if (occ === 'connected') {
     const stuck = paneProbe.stuckState(info.tmuxName)

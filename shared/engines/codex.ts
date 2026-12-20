@@ -4,7 +4,7 @@ import type { EngineProfile } from './profile.js'
 export const codex: EngineProfile = {
   label: 'Codex', limitsAccess: false, forkable: false, enforcesReadOnly: false, takesTemplates: true,
   defaultModel: 'own', recordsClaudeSessionId: false, dropsNotificationsAtStart: false, reportsTurnEnd: false, judgesOwnDeath: true,
-  hasHourPromptCache: false, losesFirstTurnToExpiredLogin: false, waitsOutLongTools: false, distrustsMidTurnChannel: false,
+  hasHourPromptCache: false, losesFirstTurnToExpiredLogin: false, waitsOutLongTools: false, runsOnOtherHost: false, distrustsMidTurnChannel: false,
   program: { bin: 'codex', envVar: 'HYDRA_CODEX_BIN', install: 'npm install -g @openai/codex', runsIn: 'daemon' },
   aliases: {
     'astra': 'gpt-6-astra',

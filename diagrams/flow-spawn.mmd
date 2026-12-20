@@ -16,6 +16,7 @@ sequenceDiagram
     router->>global: handleSpawnIntercept(msg, topic)
     global-->>User: react(🚀)
     global->>lifecycle: doSpawnSession(topic, chatId, msgId)
+    lifecycle->>lifecycle: hostForSpawn: the carried host, else placement (most free RAM)
     lifecycle->>sessions: pickSessionName
     lifecycle->>gateway: createThread (Chat API)
     lifecycle->>lifecycle: spawn tmux with claude --channels

@@ -2,8 +2,9 @@
 import { expect, test } from 'bun:test'
 import { ClaudeEngine } from '../../engines/claude-engine.js'
 import { withFakeTmux } from './fake-tmux.js'
+import { LOCAL_HOST } from '../../shared/host-protocol.js'
 
-const input = { sessionId: 'li-s', tmuxName: 'li-t', host: 'local' as const, cwd: '/tmp', originalCwd: '/tmp', model: 'claude-opus-4-1', prompt: 'hi' }
+const input = { sessionId: 'li-s', tmuxName: 'li-t', host: LOCAL_HOST, cwd: '/tmp', originalCwd: '/tmp', model: 'claude-opus-4-1', prompt: 'hi' }
 
 test('Claude: a fresh launch assigns claudeSessionId; resume and fork learn none and omit the key', async () => {
   const fake = withFakeTmux()

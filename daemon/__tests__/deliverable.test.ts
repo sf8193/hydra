@@ -10,6 +10,7 @@ import { registry } from '../../sessions/registry.js'
 import { engines } from '../../sessions/engine-instances.js'
 import './arm-gate.js'
 import { bindDeliveryNotice } from '../../sessions/delivery-notice.js'
+import { LOCAL_HOST } from '../../shared/host-protocol.js'
 bindDeliveryNotice()
 
 process.stderr.write = (() => true) as any
@@ -65,14 +66,14 @@ describe('a bridge that dropped is booting for the grace window, not an orphan',
     _setDaemonStartedAtForTesting(Date.now() - 3600_000)
     try {
       session('bl1', { alive: true, ageMs: 600_000 })
-      transport.set('bl1', { sourceHost: 'local', ...socket(), sessionId: 'bl1' })
+      transport.set('bl1', { sourceHost: LOCAL_HOST, ...socket(), sessionId: 'bl1' })
       expect((await transport.deliver('bl1', text('bl1'))).status).toBe('accepted')
       transport.delete('bl1')                                   // socket close
       expect(await transport.deliver('bl1', text('bl1'))).toMatchObject({ status: 'accepted', via: 'queued' })
       expect(transport.messageQueues.get('bl1')).toHaveLength(1)
       ;(transport as any).droppedAt.set('bl1', Date.now() - ORPHAN_GRACE_MS - 1)   // it never came back
       expect((await transport.deliver('bl1', text('bl1'))).status).toBe('rejected')
-      transport.set('bl1', { sourceHost: 'local', ...socket(), sessionId: 'bl1' })   // registering again clears the drop
+      transport.set('bl1', { sourceHost: LOCAL_HOST, ...socket(), sessionId: 'bl1' })   // registering again clears the drop
       expect((transport as any).droppedAt.has('bl1')).toBe(false)
     } finally { _setDaemonStartedAtForTesting(0) }
   })

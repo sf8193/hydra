@@ -9,7 +9,7 @@ import { snapshotConfinedFiles } from '../../engines/write-confinement.js'
 import { askForkArgv, runFork } from '../claude-fork.js'
 import { detectPrUrl } from '../detect-pr.js'
 import { preHandoffTask } from '../hooks.js'
-import { INBOX_DIR, STATE_DIR } from '../config.js'
+import { INBOX_DIR, SOCK_PATH, STATE_DIR } from '../config.js'
 import { discardInboxFiles, prepareConfinedInbox, writeInboxFile } from '../confined-inbox.js'
 import { spillIfLong } from '../quiet-send.js'
 import { exactSession, tmuxAsync, tmuxCreateSession, tmuxLiveness, tmuxTimedOut } from '../tmux.js'
@@ -31,15 +31,21 @@ export const KILL_TIMEOUT_MS = 3_000
 
 /** This machine. Asks tmux directly on every call: local liveness must never be a cached answer. */
 export class LocalHost implements Host {
+  readonly bridgeEndpoint = SOCK_PATH
   private readonly panes = new PaneQueue()
+
+  private freeRamMB: number | undefined
+  reading(): { freeRamMB?: number } { return this.freeRamMB === undefined ? {} : { freeRamMB: this.freeRamMB } }
 
   view(): HostView {
     return { liveness: tmuxName => tmuxLiveness(tmuxName) }
   }
 
   /** One async read of this machine's processes, panes and pressure: the vitals tick's reading, asked of the host. */
-  snapshot(): Promise<VitalsSnapshot> {
-    return vitalsSnapshot()
+  async snapshot(): Promise<VitalsSnapshot> {
+    const snap = await vitalsSnapshot()
+    this.freeRamMB = snap.pressure.freeRamMB
+    return snap
   }
 
   /**

@@ -6,6 +6,7 @@
 // specialist may use, and `sends_to` names the specialists it may send to.
 import type { EngineName } from '../shared/engines/index.js'
 import type { HolderGroup, HomeLayout } from '../shared/home-layout.js'
+import type { HostName } from '../shared/host-protocol.js'
 
 /** A platform hydra can connect to. A person's address and most places start with one. */
 export const PLATFORMS = ['discord', 'slack', 'github'] as const
@@ -542,6 +543,9 @@ export type Vitals = {
 /** `[main]`. `model` as written (an alias, or a full ID); whatever starts main resolves it as a specialist's `model` is. */
 export type MainOptions = { model: string }
 
+/** `[hosts.<name>]`: another machine that runs sessions, reached over SSH. `maxSessions`: how many sessions placement puts there; absent, no cap. `command`: the far side's `hydra` (a path, since ssh's PATH is short); absent, `hydra`. */
+export type HostConfig = { name: HostName; ssh: string; maxSessions?: number; command?: string }
+
 export type HydraConfig = {
   /** The one person whose DMs reach `main` and who may reach every specialist. Required once anything else is declared. */
   operator?: string
@@ -582,6 +586,8 @@ export type HydraConfig = {
   home?: Record<string, HomeLayout>
   /** `[agy] link_claude = true`: each agy launch links the operator's Claude skills and CLAUDE.md where agy reads them, in `~/.gemini`, and copies their Claude MCP servers into agy's `mcp_config.json`. Absent: it links and copies nothing. */
   agyLinkClaude?: boolean
+  /** `[hosts.<name>]`, by name (no prototype). Absent when none is declared: every session runs on `local`. */
+  hosts?: Record<HostName, HostConfig>
   guard?: Guard
   /** Absent: `VITALS_DEFAULTS`. */
   vitals?: Vitals

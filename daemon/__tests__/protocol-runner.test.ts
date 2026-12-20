@@ -488,6 +488,7 @@ describe('spike protocol structure', () => {
 
 import { protocolEvents, cancelRun } from '../../app/protocol-runner.js'
 import type { CompletionEvent } from '../../shared/protocol-types.js'
+import { LOCAL_HOST } from '../../shared/host-protocol.js'
 
 describe('completion event — cancelRun', () => {
   test('cancel during round 1 reports 0 completed rounds', async () => {
@@ -679,7 +680,7 @@ describe('health monitor — callback behavior', () => {
     const run = createTestRun()
     setupSession('test-critic', { lastActive: Date.now() - 6 * 60 * 1000, adapter: harnessFakeAdapter({ liveness: () => 'alive', usage: () => null, turn: () => ({ live: 'working', activityAt: null, confirmedComplete: false, answer: () => null }) }) })
     setupSession('test-owner')
-    transport.bridges.set('test-critic', { sourceHost: 'local', sessionId: 'test-critic', socket: {} as any, buf: '' })
+    transport.bridges.set('test-critic', { sourceHost: LOCAL_HOST, sessionId: 'test-critic', socket: {} as any, buf: '' })
 
     await __test!.runHealthCheck(run as any)
 
@@ -691,7 +692,7 @@ describe('health monitor — callback behavior', () => {
     const run = createTestRun()
     setupSession('test-critic', { lastActive: Date.now() - 6 * 60 * 1000, adapter: fakeAdapter(true) })
     setupSession('test-owner')
-    transport.bridges.set('test-critic', { sourceHost: 'local', sessionId: 'test-critic', socket: {} as any, buf: '' })
+    transport.bridges.set('test-critic', { sourceHost: LOCAL_HOST, sessionId: 'test-critic', socket: {} as any, buf: '' })
 
     await __test!.runHealthCheck(run as any)
 
@@ -702,7 +703,7 @@ describe('health monitor — callback behavior', () => {
     const run = createTestRun()
     setupSession('test-critic', { lastActive: Date.now() - 11 * 60 * 1000, adapter: fakeAdapter(true) })
     setupSession('test-owner')
-    transport.bridges.set('test-critic', { sourceHost: 'local', sessionId: 'test-critic', socket: {} as any, buf: '' })
+    transport.bridges.set('test-critic', { sourceHost: LOCAL_HOST, sessionId: 'test-critic', socket: {} as any, buf: '' })
 
     await __test!.runHealthCheck(run as any)
 
@@ -714,7 +715,7 @@ describe('health monitor — callback behavior', () => {
     run._bridgeEscalated = true
     setupSession('test-critic', { lastActive: Date.now() - 11 * 60 * 1000, adapter: fakeAdapter(true) })
     setupSession('test-owner')
-    transport.bridges.set('test-critic', { sourceHost: 'local', sessionId: 'test-critic', socket: {} as any, buf: '' })
+    transport.bridges.set('test-critic', { sourceHost: LOCAL_HOST, sessionId: 'test-critic', socket: {} as any, buf: '' })
 
     await __test!.runHealthCheck(run as any)
 

@@ -1,7 +1,7 @@
-import { spawn } from 'child_process'
+import { spawn as nodeSpawn, type ChildProcess } from 'child_process'
 import { chmodSync, lstatSync, mkdirSync } from 'fs'
 import { join } from 'path'
-import type { Host, HostTask, HostView, InteractAction, PaneTarget, PullAnswer, PullRequest, PutAnswer, PutRequest, ScreenOpts, SessionLiveness, StartSpec, StopOutcome, WorktreeAnswer, WorktreeOp, HostTaskAnswer } from '../../shared/host-protocol.js'
+import { isValidSshTarget, type Host, HostName, HostTask, HostView, InteractAction, PaneTarget, PullAnswer, PullRequest, PutAnswer, PutRequest, ScreenOpts, SessionLiveness, StartSpec, StopOutcome, WorktreeAnswer, WorktreeOp, HostTaskAnswer } from '../../shared/host-protocol.js'
 import { decodeResponse, encodeRequest, type WireArgs, type WireOp, type WireValue } from '../../shared/host-wire.js'
 import type { VitalsSnapshot } from '../../shared/vitals-types.js'
 import { MAX_ATTACHMENT_BYTES } from '../../shared/constants.js'
@@ -105,7 +105,6 @@ export const SSH_STDOUT_CAP = Math.ceil(10 * MAX_ATTACHMENT_BYTES * 4 / 3) + 102
 export class InvalidSshTargetError extends Error {
   constructor(readonly target: string) { super(`ssh target ${JSON.stringify(target)} is not a host name`) }
 }
-const VALID_TARGET = /^[^\s\x00-\x1f\x7f-][^\s\x00-\x1f\x7f]*$/
 
 /**
  * The control dir holds the master sockets, so anyone who can write there can ride our logins. It must stay under the state dir: write-confined
@@ -118,17 +117,73 @@ function secureControlDir(dir: string): void {
   chmodSync(dir, 0o700)
 }
 
+/**
+ * Where a session on host `name` reaches the daemon: a socket on that machine's own disk, which the forward below makes. Fixed per host so a session's `DAEMON_SOCK`
+ * never changes across reconnects. It sits in /tmp because ssh does not make the folder of a forwarded socket, and the daemon cannot know the far side's state dir.
+ */
+export const remoteBridgeSock = (name: HostName): string => `/tmp/hydra-bridge-${name}.sock`
+
+/** The ssh flags that keep a dead link from lingering: 3 missed probes 10 s apart end the connection. */
+const LINK_FLAGS = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3']
+/** How long after the forward's ssh ends before the next is started. */
+export const FORWARD_RETRY_MS = 5_000
+
+/** `ssh -N -R <far socket>:<daemon's socket for this host> <target>`: the far side's bridges reach `localSock`. A forward that cannot be made ends ssh at once (`ExitOnForwardFailure`). A socket left by an earlier forward is removed first (`removeStaleArgv`). */
+export function forwardArgv(target: string, remoteSock: string, localSock: string): string[] {
+  return [...LINK_FLAGS, '-o', 'ExitOnForwardFailure=yes', '-o', 'ControlMaster=no', '-o', 'ControlPath=none', '-N', '-R', `${remoteSock}:${localSock}`, '--', target]
+}
+
+/**
+ * `ssh <target> rm -f <remoteSock>`: a killed ssh client leaves the far socket behind, and the far sshd (StreamLocalBindUnlink is off by default, and we are not root)
+ * then refuses the next forward. The path is the one the daemon chose for this host, never request data.
+ */
+export function removeStaleArgv(target: string, remoteSock: string): string[] {
+  return [...LINK_FLAGS, '-o', 'ControlMaster=no', '-o', 'ControlPath=none', '--', target, 'rm', '-f', remoteSock]
+}
+
+/**
+ * Runs the forward for as long as the daemon lives: each time, the far socket is removed first, then ssh forwards; when that ssh ends (link down, far side restarted)
+ * it starts again after `FORWARD_RETRY_MS` and `onExit` is told its exit code. `spawn` is the test seam; the returned function stops it.
+ */
+export function startForward(
+  target: string, remoteSock: string, localSock: string,
+  onExit: (code: number | null) => void = () => {},
+  spawn: (argv: string[]) => ChildProcess = argv => nodeSpawn('ssh', argv, { stdio: 'ignore' }),
+): () => void {
+  let child: ChildProcess | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let stopped = false
+  const forward = () => {
+    if (stopped) return
+    child = spawn(forwardArgv(target, remoteSock, localSock))
+    child.on('error', () => {})
+    child.on('close', code => { if (!stopped) { onExit(code); timer = setTimeout(run, FORWARD_RETRY_MS); timer.unref() } })
+  }
+  const run = () => {
+    child = spawn(removeStaleArgv(target, remoteSock))
+    child.on('error', () => {})
+    // Whether or not the removal worked, the forward is tried: it fails and is retried if the link is down.
+    child.on('close', forward)
+  }
+  run()
+  return () => { stopped = true; clearTimeout(timer); child?.kill() }
+}
+
+/**
+ * What ssh is given: the flags, the target, then the far command. A non-interactive ssh shell has a short PATH (no Homebrew), so the command runs under `env PATH=...`
+ * with the two usual folders put first; the remote shell expands `$PATH`. Only fixed words and the configured command are in it: the request travels on stdin.
+ */
+export const runnerArgv = (flags: string[], target: string, argv: string[]): string[] =>
+  [...flags, '--', target, 'env', 'PATH=/opt/homebrew/bin:/usr/local/bin:$PATH', ...argv]
+
 /** The production runner: the only place ssh and its flags appear. One master connection per target, so a call costs a channel and not a login. `bin` and `maxStdout` are for specs. */
 export function sshRunner(target: string, controlDir: string = join(STATE_DIR, 'ssh'), bin = 'ssh', maxStdout = SSH_STDOUT_CAP): SshRun {
-  if (!VALID_TARGET.test(target)) throw new InvalidSshTargetError(target)
+  if (!isValidSshTarget(target)) throw new InvalidSshTargetError(target)
   secureControlDir(controlDir)
-  const flags = [
-    '-o', 'ControlMaster=auto', '-o', `ControlPath=${join(controlDir, '%C')}`, '-o', 'ControlPersist=10m',
-    '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3',
-  ]
+  const flags = ['-o', 'ControlMaster=auto', '-o', `ControlPath=${join(controlDir, '%C')}`, '-o', 'ControlPersist=10m', ...LINK_FLAGS]
   return (argv, stdin, timeoutMs) => new Promise(resolve => {
     let stdout = '', stdoutBytes = 0, stderr = '', done = false
-    const child = spawn(bin, [...flags, '--', target, ...argv], { stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = nodeSpawn(bin, runnerArgv(flags, target, argv), { stdio: ['pipe', 'pipe', 'pipe'] })
     const finish = (r: { code: number | null; signal: string | null; stderr?: string }) => {
       if (done) return
       done = true
@@ -160,9 +215,11 @@ export function sshRunner(target: string, controlDir: string = join(STATE_DIR, '
  * the last good snapshot, never from a guess, and a snapshot that is old or failed reads 'unreachable' for every name.
  */
 export class SshHost implements Host {
-  /** The host's name in messages. A plain string until the host config types it (`HostName`). */
-  readonly name: string
+  readonly name: HostName
+  readonly bridgeEndpoint: string
+  readonly maxSessions?: number
   private readonly sshRun: SshRun
+  private readonly command: string
   private readonly now: () => number
   private readonly channels: Channels
   private readonly panes = new PaneQueue()
@@ -170,13 +227,16 @@ export class SshHost implements Host {
   /** Who answered the first good snapshot: a later one from another machine or state dir is a different place, not a session gone. */
   private identity: { hostname: string; stateDir: string } | undefined
   /** The last good snapshot's tmux sessions and when it was asked; undefined when none, or the last one failed. */
-  private cached: { at: number; roots: ReadonlyMap<string, number> | undefined } | undefined
+  private cached: { at: number; roots: ReadonlyMap<string, number> | undefined; freeRamMB?: number } | undefined
   /** When a start or stop last completed: a snapshot asked before it does not know its effect, and is not kept. */
   private changedAt = 0
 
-  constructor(opts: { name: string; target: string; run?: SshRun; now?: () => number }) {
+  constructor(opts: { name: HostName; target: string; command?: string; maxSessions?: number; run?: SshRun; now?: () => number }) {
+    this.command = opts.command ?? 'hydra'
     this.name = opts.name
     this.channels = new Channels(opts.name)
+    if (opts.maxSessions !== undefined) this.maxSessions = opts.maxSessions
+    this.bridgeEndpoint = remoteBridgeSock(opts.name)
     this.sshRun = opts.run ?? sshRunner(opts.target)
     this.now = opts.now ?? Date.now
   }
@@ -191,6 +251,11 @@ export class SshHost implements Host {
     return c.roots.has(tmuxName) ? 'alive' : 'dead'
   }
 
+  reading(): { freeRamMB?: number } | undefined {
+    const c = this.cached
+    return c && this.now() - c.at <= SNAPSHOT_FRESH_MS ? (c.freeRamMB === undefined ? {} : { freeRamMB: c.freeRamMB }) : undefined
+  }
+
   /** Rejects with `HostUnreachableError` when the far side does not answer: there is no reading to give. */
   async snapshot(): Promise<VitalsSnapshot> {
     const at = this.now()
@@ -201,7 +266,7 @@ export class SshHost implements Host {
         throw new HostProtocolError(this.name, 'snapshot', `answered by ${wire.hostname}:${wire.stateDir}, not ${this.identity.hostname}:${this.identity.stateDir}`)
       }
       const roots = wire.roots && new Map(wire.roots)
-      if (at >= this.changedAt) this.cached = { at, roots }
+      if (at >= this.changedAt) this.cached = { at, roots, freeRamMB: wire.pressure.freeRamMB }
       return snapshotFrom(wire.procs && new Map(wire.procs), roots, wire.pressure)
     } catch (err) {
       this.cached = undefined
@@ -282,7 +347,7 @@ export class SshHost implements Host {
     let result: Awaited<ReturnType<SshRun>>
     try {
       this.failIfHeld()
-      result = await this.sshRun(['hydra', 'host', op], encodeRequest(op, args), timeoutMs)
+      result = await this.sshRun([this.command, 'host', op], encodeRequest(op, args), timeoutMs)
     } finally { release() }
     const stderrTail = (result.stderr ?? '').trim().slice(-STDERR_KEPT)
     if (result.code === null || UNREACHABLE_EXITS.has(result.code)) {

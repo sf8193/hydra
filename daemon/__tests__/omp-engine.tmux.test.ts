@@ -8,6 +8,7 @@ import { computeToolsForSession } from '../../engines/bridge-tools.js'
 import { ClaudeEngine } from '../../engines/claude-engine.js'
 import { OmpEngine } from '../../engines/omp-engine.js'
 import { SOCK_PATH } from '../../infra/config.js'
+import { LOCAL_HOST } from '../../shared/host-protocol.js'
 
 // Real omp in tmux against a stub daemon socket, on the suite's private tmux server.
 // It calls the real model (a handful of turns), so it runs only with HYDRA_OMP_E2E=1 (omp logged in, HYDRA_OMP_BIN set).
@@ -34,7 +35,7 @@ function stubDaemon(transport: BridgeTransport) {
         const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1)
         if (m.type === 'register') {
           registers.push(m.sessionId)
-          transport.set(m.sessionId, { sourceHost: 'local', sessionId: m.sessionId, socket: s, buf: '' })
+          transport.set(m.sessionId, { sourceHost: LOCAL_HOST, sessionId: m.sessionId, socket: s, buf: '' })
           // The real tool surface of a thread session: every schema must be accepted by omp and the API.
           const tools = computeToolsForSession('thread_owner', new Set(['protocol_context', 'protocol_spawn']))
           s.write(JSON.stringify({ type: 'registered', sessionId: m.sessionId, tools }) + '\n')
@@ -64,7 +65,7 @@ test.skipIf(!run)('omp session: first turn, reply rules, one bridge, no second M
   pane = () => engine.peek(info, 60)
   try {
     // Production-shaped model id (with [1m]) and a non-empty spawn prompt: the FIRST turn must be able to call `reply`.
-    await engine.launch({ host: 'local', sessionId: info.sessionId, tmuxName: info.tmuxName, cwd, originalCwd: cwd, model: 'claude-sonnet-5-5[1m]', prompt: 'Call the reply tool with chat_id "1" and text "boot", then stop.' })
+    await engine.launch({ host: LOCAL_HOST, sessionId: info.sessionId, tmuxName: info.tmuxName, cwd, originalCwd: cwd, model: 'claude-sonnet-5-5[1m]', prompt: 'Call the reply tool with chat_id "1" and text "boot", then stop.' })
     await must(() => replies().includes('boot'), 90_000)
     expect(engine.isConnected(info)).toBe(true)
 
@@ -105,11 +106,11 @@ test.skipIf(!run)('a resumed omp session continues the dead session\'s conversat
   const base = { cwd, originalCwd: cwd, model: 'claude-sonnet-5-5[1m]' }
   pane = async () => `${await engine.peek(first, 40)}\n=====\n${await engine.peek(second, 40)}`
   try {
-    await engine.launch({ host: 'local', ...base, sessionId: first.sessionId, tmuxName: first.tmuxName, prompt: 'The secret word is MANGO. Call the reply tool with chat_id "1" and text "noted", then stop.' })
+    await engine.launch({ host: LOCAL_HOST, ...base, sessionId: first.sessionId, tmuxName: first.tmuxName, prompt: 'The secret word is MANGO. Call the reply tool with chat_id "1" and text "noted", then stop.' })
     await must(() => daemon.replies().includes('noted'), 90_000)
     await engine.stop(first)
 
-    await engine.launch({ host: 'local', ...base, sessionId: second.sessionId, tmuxName: second.tmuxName, continuation: { kind: 'resume-session', fromSessionId: first.sessionId },
+    await engine.launch({ host: LOCAL_HOST, ...base, sessionId: second.sessionId, tmuxName: second.tmuxName, continuation: { kind: 'resume-session', fromSessionId: first.sessionId },
       prompt: 'What was the secret word? Call the reply tool with chat_id "1" and just that word as the text.' })
     await must(() => daemon.replies().some(t => t.toUpperCase().includes('MANGO')), 90_000)
     // The resumed session reads its own (copied) file: its turn and context are visible under the new id.
