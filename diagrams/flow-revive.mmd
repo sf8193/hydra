@@ -52,10 +52,10 @@ flowchart TD
     RT["reviveThread<br/>chat and recover pass the target's key, ignoring its wait"] --> BG{"backoffKey active and not ignored?"}
     RTN --> BG
     BG -- yes --> BO["fail: not retrying until …"]
-    BG -- no --> WTQ{"resolveWorktree: had a worktree<br/>whose folder is gone?"}
+    BG -- no --> WTQ{"resolveWorktree: had a worktree?"}
     WTQ -- "no" --> ORQ{"orphan to tear down?"}
-    WTQ -- yes --> REA{"reattachWorktree"}
-    REA -- attached --> ORQ
+    WTQ -- yes --> REA{"host worktree: reattach"}
+    REA -- "present or attached" --> ORQ
     REA -- "failed, branch still there" --> WD["fail: try again shortly · recordFailure<br/>nothing torn down or started"]
     REA -- "branch gone" --> FR{"a folder for a fresh start?<br/>(req.cwd: a specialist's workdir)"}
     FR -- "yes: tier 3 only, there, no worktree" --> ORQ

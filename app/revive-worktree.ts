@@ -1,6 +1,5 @@
-import { existsSync } from 'fs'
 import type { SessionInfo, SessionWorktree } from '../sessions/registry.js'
-import { reattachWorktree } from '../infra/worktree-manager.js'
+import { hosts } from '../infra/host/pool.js'
 
 /** Why a revive was refused for its worktree: `unavailable`, the folder could not be put back just now (its branch is still
  *  there); `gone`, the folder and its branch are both gone and the caller named no folder for a fresh start. */
@@ -22,9 +21,9 @@ export type RevivePlace =
  */
 export async function resolveWorktree(dead: SessionInfo | undefined, name: string, freshIn?: string): Promise<RevivePlace> {
   const wt = dead?.worktree
-  if (!wt || existsSync(wt.path)) return { kind: 'ready', worktree: wt }
-  const st = await reattachWorktree(wt.repo, wt.path, wt.branch)
-  if (st === 'attached') return { kind: 'ready', worktree: wt }
+  if (!dead || !wt) return { kind: 'ready', worktree: wt }
+  const st = await hosts.of(dead).worktree({ kind: 'reattach', repo: wt.repo, path: wt.path, branch: wt.branch })
+  if (st === 'present' || st === 'attached') return { kind: 'ready', worktree: wt }
   if (st === 'failed') {
     process.stderr.write(`daemon: revive ${name}: worktree ${wt.path} is missing and could not be put back on ${wt.branch} just now — not revived\n`)
     return { kind: 'refused', refusal: 'unavailable', reason: `the session's worktree ${wt.path} is missing and could not be put back just now (branch ${wt.branch} is still there), so it was not revived. It is never started in the main checkout instead: try again shortly` }

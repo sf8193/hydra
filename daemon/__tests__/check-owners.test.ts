@@ -89,6 +89,14 @@ describe('check-owners: raw tmux liveness and exec only in owners', () => {
     expect(made('app/zz.ts', "import { killSessionTool } from './kill-session-tool.js'")).toEqual([])
   })
 
+  test('a worktree question is asked only through the host: a stray call or an aliased import is caught; the manager and the host pass', () => {
+    const asked = (path: string, line: string) => hits(path, line).filter(v => v.includes('worktree-manager read/audit functions'))
+    expect(asked('app/zz.ts', 'await processCwds()')).toHaveLength(1)
+    expect(asked('app/zz.ts', "import { reattachWorktree as r } from '../infra/worktree-manager.js'")).toHaveLength(1)
+    expect(asked('infra/host/local-host.ts', 'reattachWorktree(a, b, c)')).toEqual([])
+    expect(asked('infra/worktree-manager.ts', 'processCwds()')).toEqual([])
+  })
+
   test('has-session is asked only in infra/tmux.ts: any form, anywhere else, is caught', () => {
     const asked = (path: string, line: string) => hits(path, line).filter(v => v.includes('tmux has-session outside infra/tmux.ts'))
     expect(asked('app/router.ts', "execFileSync('tmux', ['has-session', '-t', n])")).toHaveLength(1)

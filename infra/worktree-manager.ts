@@ -162,11 +162,11 @@ export async function createWorktree(config: WorktreeConfig): Promise<WorktreeRe
   })
 }
 
-// 'attached' = worktree now materialized at the path; 'branch-gone' = the branch no
+// 'present' = the folder is already there (nothing done); 'attached' = worktree now materialized at the path; 'branch-gone' = the branch no
 // longer exists (nothing to preserve); 'failed' = the branch DOES exist but `worktree
 // add` failed (stale registration, lock, FS hiccup) — transient/retryable, and the
 // caller must keep the worktree metadata so the branch isn't orphaned + later reaped.
-export type ReattachResult = 'attached' | 'branch-gone' | 'failed'
+export type ReattachResult = 'present' | 'attached' | 'branch-gone' | 'failed'
 
 /**
  * Recovery: re-materialize a worktree dir for an EXISTING branch when the dir was
@@ -175,6 +175,7 @@ export type ReattachResult = 'attached' | 'branch-gone' | 'failed'
  * branch, preserving its commits — never creates a fresh branch.
  */
 export async function reattachWorktree(repoDir: string, worktreePath: string, branch: string): Promise<ReattachResult> {
+  if (existsSync(worktreePath)) return 'present'
   // Do BOTH the branch-exists check and the `worktree add` under the same per-repo lock, so no
   // concurrent daemon worktree op (createWorktree / destroyWorktree — both lock-serialized) can
   // delete the branch between the check and the add. This closes the daemon-internal TOCTOU; an
