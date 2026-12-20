@@ -120,21 +120,14 @@ export function remoteRegisterGate(msg: { sessionId: string; sessionToken?: stri
 export const isRemoteConn = (conn: { sourceHost: HostName }): boolean => conn.sourceHost !== hosts.localName
 
 /**
- * The only `cli` commands a session's shell sends with its own token, so the only ones a remote host may issue: `hydra progress`, `hydra deliver --at/--held/--cancel`
- * (all `held`), and `hydra config propose`. Every other command acts as the operator or on other sessions, and is refused from a remote host by default.
- */
-export const REMOTE_CLI_COMMANDS: ReadonlySet<string> = new Set(['progress', 'held', 'config-propose'])
-
-/**
- * A `cli` request that came in on a host's own listener: never the operator. It must be one of REMOTE_CLI_COMMANDS and present the token of a live session
+ * A `cli` request that came in on a host's own listener: never the operator. It must present the token of a live session
  * that runs on this host, and then has that session's own authority (the same `cliCaller` answer a local session gets). Only the token is read: no `inSession`
  * claim or `callerSessionId` can stand in for it.
  *
  * It runs `cliCaller` -> `occupancy` -> `hosts.of(record)` outside handleCLIRequest's catch, so the SSH-host slice, which adds a second host, must make
  * `hosts.of` answer for every host a record can name.
  */
-export function remoteCliGate(req: { caller?: unknown; command?: unknown }, sourceHost: HostName): RemoteGate {
-  if (typeof req.command !== 'string' || !REMOTE_CLI_COMMANDS.has(req.command)) return { ok: false, reason: `the command ${String(req.command)} is not available from a remote host` }
+export function remoteCliGate(req: { caller?: unknown }, sourceHost: HostName): RemoteGate {
   const caller = cliCaller({ caller: req.caller, params: {} })
   if (caller.kind !== 'session') return { ok: false, reason: caller.kind === 'unverified' ? caller.why : 'a remote host must present a session token' }
   const host = hosts.nameOf(caller.record)
