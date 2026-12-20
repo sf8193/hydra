@@ -6,7 +6,9 @@ import { oweReport, reportSent } from './reply-guard.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { disownByTool } from './disown.js'
 import { maxChunkLimit } from '../sessions/access.js'
-import { linesNote, quietSend, shouldQuiet, threadHolds } from '../infra/quiet-send.js'
+import { linesNote, quietSend, shouldQuiet, threadHolds, type Note } from '../infra/quiet-send.js'
+import { postNote } from './rolling-notes.js'
+import { sessionNotesMode } from '../infra/hydra-config.js'
 import { bylineFor, bylineRoom, partyOf } from './party.js'
 import { routeThreadId } from '../sessions/thread-route.js'
 import { beginMainHandoff } from './main-handoff.js'
@@ -15,7 +17,7 @@ import { ensureSpecialist } from './specialist-deliver.js'
 import { envelopeFor, sendToThread, sendsToRefusal } from './sends-to.js'
 import { countsOf, noteReply, noteSent } from '../sessions/message-tally.js'
 import { READ_ONLY_DISALLOWED_TOOLS, claudeLaunchCwd, doSpawnSession, handOff, handoffNoteFate, reportHandoffFailure, killSession, predecessorOf, preHandoffRefusal, hookSubjectOf, type PreHandoffAnswer } from './session-lifecycle.js'
-import { fallbackDescription, formatDuration, chunk, checkSendable, parseDuration, safeSend, withOutbound } from '../infra/util.js'
+import { fallbackDescription, formatDuration, chunk, checkSendable, parseDuration, safeSend, withOutbound, retrySend } from '../infra/util.js'
 import { hosts } from '../infra/host/pool.js'
 import { hasSession } from '../infra/host/session-presence.js'
 import { occupancy, resolveSendTarget } from '../sessions/session-reachability.js'
@@ -62,9 +64,6 @@ import { pinOrUnpin } from './pin-message.js'
 import { decisionCardRefusal, isDecisionTool, runDecisionTool } from './decisions.js'
 import { killSessionTool } from './kill-session-tool.js'
 
-const SEND_RETRY_ATTEMPTS = 3
-const SEND_RETRY_BASE_MS = 1_000
-const RETRYABLE_PATTERNS = /ECONNREFUSED|ECONNRESET|ENOTFOUND|EPIPE|socket hang up|not connected|network/i
 const PRIVATE_HELPER_ALLOWED_TOOLS = new Set([
   'fetch_messages', 'list_sessions', 'peek_session', 'download_attachment',
   'set_description', 'set_progress', 'send_to_thread',
@@ -191,24 +190,6 @@ function str(v: unknown): string | undefined {
   return typeof v === 'string' && v.trim() ? v.trim() : undefined
 }
 
-function isRetryable(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err)
-  return RETRYABLE_PATTERNS.test(msg)
-}
-
-async function retrySend<T>(fn: () => Promise<T>): Promise<T> {
-  for (let i = 0; i < SEND_RETRY_ATTEMPTS; i++) {
-    try {
-      return await fn()
-    } catch (err) {
-      if (i === SEND_RETRY_ATTEMPTS - 1 || !isRetryable(err)) throw err
-      const delay = SEND_RETRY_BASE_MS * Math.pow(2, i)
-      process.stderr.write(`daemon: send failed (attempt ${i + 1}/${SEND_RETRY_ATTEMPTS}), retrying in ${delay}ms: ${err instanceof Error ? err.message : err}\n`)
-      await new Promise(r => setTimeout(r, delay))
-    }
-  }
-  throw new Error('unreachable')
-}
 
 // ---------------------------------------------------------------------------
 // Tool execution
@@ -785,19 +766,18 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
 
         const sendLimit = maxChunkLimit()
         const senderName = callerSessionId ? registry.get(callerSessionId)?.tmuxName ?? callerSessionId : 'unknown'
-        // The recipient session gets the text in full; what each thread shows is quiet-send.ts's (`showsLine`). A protocol
+        // The recipient session gets the text in full; what each thread shows is quiet-send.ts's (`noteWhere`). A protocol
         // child's result must be posted in full to count as complete, and attachments need a real post, so both stay loud.
         const wantsQuiet = shouldQuiet({ protocolParticipant: !!callerSessionId && isProtocolParticipant(callerSessionId), hasFiles: files.length > 0 })
         const echoThread = caller?.threadId && caller.threadId !== threadId ? caller.threadId : undefined
-        const postSubtext = (t: string, line: string) => retrySend(() => gateway.send(t, line, { subtext: true }))
         const quietOutcome = wantsQuiet
           ? await Promise.all([caller ? partyOf(caller, id => gateway.getThreadUrl(id)) : { name: senderName, emoji: emojiOfName(senderName) }, partyOf(targetSession, id => gateway.getThreadUrl(id))])
             .then(([from, to]) => quietSend(
-              { from, to, type: msgType as SendType, text, summary },
+              { from, to, type: msgType as SendType, text, summary, notes: sessionNotesMode() },
               {
                 spill: (t, f, r) => hosts.of(targetSession).put({ kind: 'text_file', text: t, from: f, to: r }),
-                postLine: line => postThread ? postSubtext(postThread, line) : Promise.reject(new Error(`${targetSession.tmuxName} has no thread the gateway can address`)),
-                ...(echoThread ? { postEcho: (line: string) => postSubtext(echoThread, line) } : {}),
+                postLine: note => postThread ? postNote(postThread, note) : Promise.reject(new Error(`${targetSession.tmuxName} has no thread the gateway can address`)),
+                ...(echoThread ? { postEcho: (note: Note) => postNote(echoThread, note) } : {}),
                 log: m => process.stderr.write(`daemon: ${m}\n`),
               },
             ))
@@ -848,7 +828,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           // Only a message the session took moves its idle clock (app/recover-idle.ts).
           () => { noteHeard(targetSession.threadId); oweReport(caller, targetSession, msgType); if (callerSessionId) noteSend(callerSessionId, targetSession.sessionId, msgType); if (msgType === 'result' && callerSessionId) registerProtocolChildResult(callerSessionId, targetSession.sessionId, text) }))
 
-        if (quietOutcome) return { content: [{ type: 'text', text: `delivered to ${target}${linesNote(quietOutcome.lines)}${redirectNote}${lateNote}` }], sentIds }
+        if (quietOutcome) return { content: [{ type: 'text', text: `delivered to ${target}${linesNote(quietOutcome.lines, sessionNotesMode())}${redirectNote}${lateNote}` }], sentIds }
         const result = sentIds.length === 1
           ? `sent to ${target} (id: ${sentIds[0]})${redirectNote}${lateNote}`
           : `sent ${sentIds.length} parts to ${target} (ids: ${sentIds.join(', ')})${redirectNote}${lateNote}`

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { gateway } from '../../infra/config.js'
+import { _setHydraConfigForTesting, currentHydraConfig } from '../../infra/hydra-config.js'
 import { registry } from '../../sessions/registry.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
@@ -23,11 +24,13 @@ const delivered: { to: string; content: string }[] = []
 const saved = { send: gateway.send, deliver: transport.deliver }
 
 beforeEach(() => {
+  _setHydraConfigForTesting({ ...currentHydraConfig(), sessionNotes: 'lines' })   // these tests read the line each send posts
   posts.length = 0; delivered.length = 0
   ;(gateway as any).send = async (channel: string, text: string, opts?: { subtext?: boolean }) => { posts.push({ channel, text, opts }); return { id: 'm', channelId: channel } }
   ;(transport as any).deliver = async (to: string, msg: { content: string }) => { delivered.push({ to, content: msg.content }); return { status: 'accepted' } }
 })
 afterEach(() => {
+  _setHydraConfigForTesting(undefined)
   ;(gateway as any).send = saved.send
   ;(transport as any).deliver = saved.deliver
   for (const s of [...registry.values()]) if (s.sessionId.startsWith('sn-')) registry.delete(s.sessionId)

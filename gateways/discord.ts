@@ -343,11 +343,17 @@ export class DiscordGateway implements ChatGateway {
     return { id: sent.id, channelId: sent.channelId }
   }
 
+  /** Discord's "Unknown Message" (10008) and "Thread is archived" (50083). */
+  messageLost(err: unknown): boolean {
+    const code = (err as { code?: unknown } | null)?.code
+    return code === 10008 || code === 50083
+  }
+
   async edit(channelId: string, messageId: string, text: string, opts?: EditOptions): Promise<string> {
     const ch = await this.fetchTextChannel(channelId)
     const msg = await ch.messages.fetch(messageId)
     // An edit replaces the whole content, so a byline is written again; and it re-embeds links unless it says again that the place wants none.
-    const content = withByline(text, opts?.byline)
+    const content = withByline(opts?.subtext ? discordSubtext(text) : text, opts?.byline)
     const components = opts?.clearButtons ? [] : opts?.buttons?.length ? [buttonRow(opts.buttons)] : undefined, noEmbeds = linkPreviewsOff('discord', this.previewIds(ch), {}, content)
     return (await (noEmbeds || components ? msg.edit({ content, ...(noEmbeds && { flags: MessageFlags.SuppressEmbeds }), ...(components && { components }) }) : msg.edit(content))).id
   }

@@ -6,6 +6,7 @@
 // specialist may use, and `sends_to` names the specialists it may send to.
 import type { EngineName } from '../shared/engines/index.js'
 import type { HolderGroup, HomeLayout } from '../shared/home-layout.js'
+import type { SessionNotes } from '../shared/rolling-notes.js'
 import type { HostName } from '../shared/host-protocol.js'
 
 /** A platform hydra can connect to. A person's address and most places start with one. */
@@ -580,6 +581,8 @@ export type HydraConfig = {
   allowUnprovenMacos?: boolean
   /** `[threads] allow_destroy = true`: `hydra kill <name or thread id> --destroy` and main's `kill_session` may delete a thread whose session record is gone (a killed session, or none ever). Absent: they refuse and name the key. */
   allowThreadDestroy?: boolean
+  /** `[threads] session_notes`: what a thread shows of the sends between sessions. Absent is "rolling" (`DEFAULT_SESSION_NOTES`). */
+  sessionNotes?: SessionNotes
   /** `[decisions] enabled = true`: sessions may put a choice to the operator as a card (`decision`), and everything that serves one is on. Absent: off, and hydra is as it was without decisions. */
   decisions?: { enabled: boolean }
   /** `[home.<surface>]`: the layout a surface draws Home in, by surface (`discord`, `slack`). Absent: each surface draws its default (shared/home-layout.ts). */

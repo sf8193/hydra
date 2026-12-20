@@ -11,10 +11,11 @@ import { transport, setDeliveryGate } from '../../sessions/bridge-transport.js'
 import { asksOf } from '../../sessions/asks.js'
 import { executeTool, restrictedRefusal } from '../../app/bridge-dispatch.js'
 import { deliveryRefusal } from '../../app/restricted.js'
+import { _resetRollingNotes, _rollingSettled } from '../../app/rolling-notes.js'
 import { renderSend, sendToThread, sendDeps, sendsToRefusal, _resetSends, SEND_MAX_PER_WINDOW, SEND_WINDOW_MS, SEND_NOTICE } from '../../app/sends-to.js'
 import { getToolsForSession, isToolAllowed, noteDeclaredRestrictions } from '../../sessions/tool-surface.js'
 import { RESTRICTED_SEND_TYPES, UNIVERSAL_TOOLS } from '../../shared/tool-definitions.js'
-import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
+import { _setHydraConfigForTesting, currentHydraConfig } from '../../infra/hydra-config.js'
 import { setSpecialistThread, _reloadSpecialists } from '../../sessions/specialists.js'
 import { loadHydraConfig } from '../../config/load.js'
 import { testLoadEnv } from '../../config/__tests__/load-env.js'
@@ -462,7 +463,7 @@ describe('the receiver\'s thread shows a one-line note that a hand-off arrived',
   beforeEach(() => {
     notes.length = 0
     sendDeps.land = async (from, target, envelope) => { landed.push({ from, target, envelope }); return { threadId: 'deep-thread' } }
-    sendDeps.note = async (threadId, line) => { notes.push({ threadId, line }) }
+    sendDeps.note = async (threadId, note) => { notes.push({ threadId, line: note.line }) }
   })
   afterEach(() => { sendDeps.noteTimeoutMs = real.noteTimeoutMs })
   test('one line, in the thread it landed in, naming the sender and the type, from the existing quiet-send line', async () => {
@@ -470,6 +471,22 @@ describe('the receiver\'s thread shows a one-line note that a hand-off arrived',
     expect(notes).toEqual([{ threadId: 'deep-thread', line: expect.stringMatching(/^📨 from .* ops → ❓ what is the ledger window\?$/) }])
     await send('ops-s', ask({ type: 'result', text: 'the answer to the window question' }))
     expect(notes[1].line).toContain('→ ✅ the answer')
+  })
+  test('by default a question and a result both fold into the rolling message; under "lines" each is a line, under "off" neither shows', async () => {
+    const where: string[] = []
+    sendDeps.note = async (_t, n) => { where.push(n.where) }
+    await send('ops-s', ask())
+    await send('ops-s', ask({ type: 'result', text: 'the answer' }))
+    expect(where).toEqual(['fold', 'fold'])
+    where.length = 0
+    _setHydraConfigForTesting({ ...currentHydraConfig(), sessionNotes: 'lines' })
+    await send('ops-s', ask({ type: 'result', text: 'the answer' }))
+    expect(where).toEqual(['line'])
+    where.length = 0
+    _setHydraConfigForTesting({ ...currentHydraConfig(), sessionNotes: 'off' })
+    await send('ops-s', ask())
+    expect(where).toEqual([])
+    expect(landed).toHaveLength(4)
   })
   test('the line is the sender\'s first line, flattened and escaped as for any send: a mention or a link cannot ping or render', async () => {
     await send('ops-s', ask({ text: '@here <@U0OP> [x](http://evil)' }))
@@ -506,6 +523,7 @@ describe('the receiver\'s thread shows a one-line note that a hand-off arrived',
   })
   test('through the real landing: gateway.send is called once for the receiver\'s own thread, as subtext', async () => {
     Object.assign(sendDeps, real)
+    _resetRollingNotes()
     setDeliveryGate(() => undefined)   // as above: the landing, not the drift gate
     sendDeps.linkOf = async () => undefined
     const sentTo: { id: string; opts: unknown }[] = []
@@ -516,6 +534,7 @@ describe('the receiver\'s thread shows a one-line note that a hand-off arrived',
       transport.bridges.set(deep.sessionId, { sessionId: deep.sessionId, socket: { destroyed: false, write: () => true } } as any)
       registry.setThread('deep-thread', deep.sessionId)
       await send('ops-s', ask())
+      await _rollingSettled()
       expect(sentTo).toEqual([{ id: 'deep-thread', opts: { subtext: true } }])
       registry.deleteThread('deep-thread')
     } finally { (gateway as any).send = realSend }

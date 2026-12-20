@@ -15,7 +15,10 @@ import { registry } from '../sessions/registry.js'
 import { liveOccupant } from '../sessions/session-reachability.js'
 import { noteSend } from '../sessions/asks.js'
 import { emojiOf } from '../sessions/anchor-state.js'
-import { noteLine } from '../infra/quiet-send.js'
+import { noteLine, oneLine, type Note } from '../infra/quiet-send.js'
+import { noteWhere } from '../shared/rolling-notes.js'
+import { sessionNotesMode } from '../infra/hydra-config.js'
+import { postNote } from './rolling-notes.js'
 import { RESTRICTED_SEND_TYPES, type SendType } from '../shared/tool-definitions.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { gateway } from '../infra/config.js'
@@ -47,10 +50,10 @@ export const sendDeps = {
     if (!r.ok) throw new Error(r.reason)
     return { threadId: info.threadId }
   },
-  /** One subtext line in the receiving specialist's thread (quiet-send's line, the same one send_to_thread posts there). */
+  /** What the receiving specialist's thread shows of the send: the same note send_to_thread posts there. */
   /** How long the note may take before the send is reported without waiting for it. */
   noteTimeoutMs: 3000,
-  note: async (threadId: string, line: string): Promise<unknown> => safeSend(threadId, line, { subtext: true }),
+  note: postNote,
 }
 
 /** The sentence every envelope carries, the same each time: it is hydra's, not the sender's, and it sits outside the quoted body. */
@@ -159,9 +162,16 @@ export async function sendToThread(callerSessionId: string, args: Record<string,
   if (receiver) noteSend(callerSessionId, receiver.sessionId, type)
   // The people watching the receiver's thread see that a hand-off arrived, as they do for any session-to-session send. Never stops the send.
   if (landedIn?.threadId) {
-    const line = noteLine('from', { name: me, emoji: emojiOf({ tmuxName: me }, me) }, type as SendType, text, undefined, undefined, me)
-    const hung = new Promise<void>(r => { const t = setTimeout(r, sendDeps.noteTimeoutMs); t.unref?.() })
-    await Promise.race([sendDeps.note(landedIn.threadId, line), hung]).catch(err => log(`note in ${landedIn!.threadId} failed: ${err instanceof Error ? err.message : String(err)}`))
+    const where = noteWhere(sessionNotesMode(), type as SendType)
+    if (where !== 'none') {
+      const party = { name: me, emoji: emojiOf({ tmuxName: me }, me) }
+      const note: Note = {
+        where, line: noteLine('from', party, type as SendType, text, undefined, undefined, me),
+        entry: { peer: { key: me, ...party }, type: type as SendType, headline: oneLine(text, undefined, me), at: Date.now() },
+      }
+      const hung = new Promise<void>(r => { const t = setTimeout(r, sendDeps.noteTimeoutMs); t.unref?.() })
+      await Promise.race([sendDeps.note(landedIn.threadId, note), hung]).catch(err => log(`note in ${landedIn!.threadId} failed: ${err instanceof Error ? err.message : String(err)}`))
+    }
   }
   return type === 'question'
     ? `delivered to ${target}. It answers on its own time, in a message to you: tell the people in this conversation you asked, and that you do not know what comes back.`

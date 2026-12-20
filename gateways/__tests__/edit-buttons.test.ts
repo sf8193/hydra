@@ -4,6 +4,7 @@ import { expect, test } from 'bun:test'
 import { DiscordGateway } from '../discord.js'
 import { SlackGateway } from '../slack.js'
 import type { ButtonDef } from '../gateway.js'
+import { gatewayProfile } from '../../shared/gateways/index.js'
 
 const WHY: ButtonDef[] = [{ id: 'decision:0123456789:why:once', label: 'Not this time', style: 'secondary' }, { id: 'decision:0123456789:why:other', label: 'Other reason…', style: 'secondary' }]
 
@@ -44,4 +45,47 @@ test('Discord: an edit given buttons sends them as components; without, it sends
   expect(JSON.stringify(edits[0].components)).toContain('decision:0123456789:why:once')
   await d.edit('100', 'm1', 'plain')
   expect(edits[1]).toBe('plain')
+})
+
+// A rolling note (app/rolling-notes.ts) is rewritten as subtext, as it was posted.
+test('Slack: an edit given subtext sends the lines as subtext blocks, not a body', async () => {
+  const updates: any[] = []
+  await slack(updates).edit('C0OPS:1700.1', '1.2', '🔁 ⚡ vale · 2 msgs ✅ PR up\n🔁 ⚡ plume · 1 msg ✅ done', { subtext: true })
+  expect(updates[0].blocks.every((b: any) => b.type === 'context')).toBe(true)
+  expect(JSON.stringify(updates[0].blocks)).toContain('plume')
+  expect(updates[0].markdown_text).toBeUndefined()
+})
+
+test('Discord: an edit given subtext marks every line as subtext', async () => {
+  const d = Object.create(DiscordGateway.prototype) as DiscordGateway
+  const edits: any[] = []
+  const ch = { id: '100', isTextBased: () => true, isThread: () => false, parentId: null, messages: { fetch: async () => ({ edit: async (p: any) => { edits.push(p); return { id: 'm1' } } }) } }
+  ;(d as any).client = { channels: { fetch: async () => ch } }
+  await d.edit('100', 'm1', 'one\ntwo', { subtext: true })
+  expect(edits[0]).toBe('-# one\n-# two')
+})
+
+test('Slack: a relative-time token in a subtext line is drawn live, and nothing else in angle brackets is', async () => {
+  const updates: any[] = []
+  const at = new Date(1_700_000_000_000)
+  const token = gatewayProfile('slack').relativeTime!(at)
+  expect(token).toBe('<!date^1700000000^{ago}|22:13 UTC>')
+  await slack(updates).edit('C0OPS:1700.1', '1.2', `🔁 ⚡ vale · 2 msgs · ${token} ✅ <!channel> done`, { subtext: true })
+  const text = updates[0].blocks[0].elements[0].text
+  expect(text).toContain(token)
+  expect(text).toContain('&lt;!channel&gt;')
+})
+
+test('Discord and Slack each write a relative time the platform keeps current', () => {
+  expect(gatewayProfile('discord').relativeTime!(new Date(1_700_000_000_000))).toBe('<t:1700000000:R>')
+})
+
+test('a deleted message or an archived thread is told apart from any other edit failure', () => {
+  const d = Object.create(DiscordGateway.prototype) as DiscordGateway
+  expect(d.messageLost!({ code: 10008 })).toBe(true)
+  expect(d.messageLost!({ code: 50083 })).toBe(true)
+  expect(d.messageLost!({ code: 50013 })).toBe(false)
+  const s = Object.create(SlackGateway.prototype) as SlackGateway
+  expect(s.messageLost!({ data: { error: 'message_not_found' } })).toBe(true)
+  expect(s.messageLost!({ data: { error: 'ratelimited' } })).toBe(false)
 })

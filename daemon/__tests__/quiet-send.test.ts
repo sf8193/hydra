@@ -2,7 +2,7 @@ import { test, expect } from 'bun:test'
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync, utimesSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { oneLine, partyLink, quietSend, shouldQuiet, spillIfLong, noteLine, showsLine, SPILL_THRESHOLD } from '../../infra/quiet-send.js'
+import { oneLine, partyLink, quietSend, shouldQuiet, spillIfLong, noteLine, SPILL_THRESHOLD, type Note } from '../../infra/quiet-send.js'
 
 /** What the recipient's host does for `put` `text_file` (hosts.local.put, tested in host-put-pull.test.ts), over a folder of the test's own. */
 const spillTo = (dir: string) => async (text: string, from: string, to: string) => {
@@ -103,7 +103,7 @@ const b = { name: 'b', emoji: '🟦' }
 test('quietSend posts a question\'s line to each side and returns what the session is shown', async () => {
   const lines: string[] = []
   const echoes: string[] = []
-  const out = await quietSend({ from: a, to: b, type: 'question', text: 'hello'}, { spill: spillTo(tmp()), postLine: async l => { lines.push(l) }, postEcho: async l => { echoes.push(l) }, log: () => {} })
+  const out = await quietSend({ from: a, to: b, type: 'question', text: 'hello', notes: 'lines' }, { spill: spillTo(tmp()), postLine: async n => { lines.push(n.line) }, postEcho: async n => { echoes.push(n.line) }, log: () => {} })
   expect(out).toEqual({ delivered: 'hello', lines: { posted: true, echoed: true, headline: 'hello' } })
   expect(lines).toEqual(['📨 from ⚡ a → ❓ hello'])
   expect(echoes).toEqual(['📤 to 🟦 b → ❓ hello'])
@@ -111,23 +111,17 @@ test('quietSend posts a question\'s line to each side and returns what the sessi
 
 test('a progress send posts no line on either side, and the session is still shown its text (spilled when long)', async () => {
   const posts: string[] = []
-  const io = { spill: spillTo(tmp()), postLine: async (l: string) => { posts.push(l) }, postEcho: async (l: string) => { posts.push(l) }, log: () => {} }
-  expect(await quietSend({ from: a, to: b, type: 'progress', text: 'hello'}, io)).toEqual({ delivered: 'hello' })
-  const long = await quietSend({ from: a, to: b, type: 'progress', text: big()}, io)
+  const io = { spill: spillTo(tmp()), postLine: async (n: Note) => { posts.push(n.line) }, postEcho: async (n: Note) => { posts.push(n.line) }, log: () => {} }
+  expect(await quietSend({ from: a, to: b, type: 'progress', text: 'hello', notes: 'lines' }, io)).toEqual({ delivered: 'hello' })
+  const long = await quietSend({ from: a, to: b, type: 'progress', text: big(), notes: 'lines' }, io)
   expect(long.delivered).toContain('[full text: ')
   expect(long.lines).toBeUndefined()
   expect(posts).toEqual([])
 })
 
-test('showsLine: a question and a result show a line, progress does not', () => {
-  expect(showsLine('question')).toBe(true)
-  expect(showsLine('result')).toBe(true)
-  expect(showsLine('progress')).toBe(false)
-})
-
 test('an echo failure is logged and changes nothing else', async () => {
   const logs: string[] = []
-  const out = await quietSend({ from: a, to: b, type: 'result', text: 'hello'}, { spill: spillTo(tmp()), postLine: async () => {}, postEcho: async () => { throw new Error('Missing Access') }, log: m => logs.push(m) })
+  const out = await quietSend({ from: a, to: b, type: 'result', text: 'hello', notes: 'lines' }, { spill: spillTo(tmp()), postLine: async () => {}, postEcho: async () => { throw new Error('Missing Access') }, log: m => logs.push(m) })
   expect(out.lines?.posted).toBe(true)
   expect(out.lines?.echoed).toBe(false)
   expect(logs[0]).toContain('Missing Access')
@@ -135,7 +129,7 @@ test('an echo failure is logged and changes nothing else', async () => {
 
 test('a note failure never stops delivery: posted is false and the session still gets its text', async () => {
   const logs: string[] = []
-  const out = await quietSend({ from: a, to: b, type: 'result', text: big()}, { spill: spillTo(tmp()), postLine: async () => { throw new Error('Unknown Channel') }, log: m => logs.push(m) })
+  const out = await quietSend({ from: a, to: b, type: 'result', text: big(), notes: 'lines' }, { spill: spillTo(tmp()), postLine: async () => { throw new Error('Unknown Channel') }, log: m => logs.push(m) })
   expect(out.lines?.posted).toBe(false)
   expect(out.delivered).toContain('[full text: ')
   expect(logs[0]).toContain('Unknown Channel')
@@ -146,7 +140,7 @@ test('a spill failure delivers the full text and still posts the note', async ()
   writeFileSync(blocker, 'x')
   const lines: string[] = []
   const logs: string[] = []
-  const out = await quietSend({ from: a, to: b, type: 'result', text: big()}, { spill: spillTo(join(blocker, 'sub')), postLine: async l => { lines.push(l) }, log: m => logs.push(m) })
+  const out = await quietSend({ from: a, to: b, type: 'result', text: big(), notes: 'lines' }, { spill: spillTo(join(blocker, 'sub')), postLine: async n => { lines.push(n.line) }, log: m => logs.push(m) })
   expect(out).toEqual({ delivered: big(), lines: { posted: true, echoed: false, headline: 'line 0' } })
   expect(lines).toEqual(['📨 from ⚡ a → ✅ line 0'])
   expect(logs[0]).toContain('spill failed')
@@ -154,7 +148,7 @@ test('a spill failure delivers the full text and still posts the note', async ()
 
 test('a spilled message puts its path on the one-line note', async () => {
   const lines: string[] = []
-  const out = await quietSend({ from: a, to: b, type: 'result', text: big()}, { spill: spillTo(tmp()), postLine: async l => { lines.push(l) }, log: () => {} })
+  const out = await quietSend({ from: a, to: b, type: 'result', text: big(), notes: 'lines' }, { spill: spillTo(tmp()), postLine: async n => { lines.push(n.line) }, log: () => {} })
   expect(lines[0]).toMatch(/^📨 from ⚡ a → ✅ line 0 · `.+\.md`$/)
   expect(out.delivered).toContain('[full text: ')
 })

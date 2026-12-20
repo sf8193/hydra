@@ -6,11 +6,12 @@
  */
 export function slackSubtextBlocks(text: string): Array<Record<string, unknown>> {
   const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  const link = /\[([^\]]+)\]\(<?(https?:\/\/[^)\s>|]+)>?\)/g
+  // A date token (`<!date^1700000000^{ago}|14:05 UTC>`, the form `GatewayProfile.relativeTime` writes) is drawn live; its fallback holds no markup.
+  const link = /\[([^\]]+)\]\(<?(https?:\/\/[^)\s>|]+)>?\)|<!date\^\d+\^\{(?:ago|time)\}\|[0-9A-Za-z :]*>/g
   let out = ''
   let last = 0
   for (const m of text.matchAll(link)) {
-    out += escape(text.slice(last, m.index)) + `<${m[2]}|${escape(m[1])}>`
+    out += escape(text.slice(last, m.index)) + (m[2] ? `<${m[2]}|${escape(m[1]!)}>` : m[0])
     last = m.index! + m[0].length
   }
   out += escape(text.slice(last))

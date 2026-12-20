@@ -10,6 +10,7 @@ import { systemEnv } from './load-env.js'
 import { scrubTokenVarsNamedIn, tokenEnvNames } from '../config/token-vars.js'
 import { registerSpawnVars, type SpawnVarRefusal } from '../shared/spawn-env.js'
 import { registerPreviewConfig } from '../shared/link-previews.js'
+import { DEFAULT_SESSION_NOTES, type SessionNotes } from '../shared/rolling-notes.js'
 import { watchHydraConfig, type HydraConfigWatch } from './hydra-config-watch.js'
 import type { HydraConfig, LoadEnv, LoadResult } from '../config/types.js'
 
@@ -147,6 +148,9 @@ export function reloadHydraConfig(): void {
 
 /** `[decisions] enabled`: whether the decision cards are on. Read at each use, so an edit applies at once; off when absent. */
 export const decisionsEnabled = (): boolean => currentHydraConfig().decisions?.enabled === true
+
+/** `[threads] session_notes`: what a thread shows of the sends between sessions. Read at each use, so an edit applies at once. */
+export const sessionNotesMode = (): SessionNotes => currentHydraConfig().sessionNotes ?? DEFAULT_SESSION_NOTES
 
 /** The last config that loaded; the empty config before the first. */
 export function currentHydraConfig(): HydraConfig {

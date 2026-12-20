@@ -12,7 +12,7 @@ import { gateway, STATE_DIR } from '../../infra/config.js'
 import { registry, threadRegistry, sessionEmoji, type SessionInfo } from '../../sessions/registry.js'
 import { emojiOf, emojiOfName } from '../../sessions/anchor-state.js'
 import { transport } from '../../sessions/bridge-transport.js'
-import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
+import { _setHydraConfigForTesting, currentHydraConfig } from '../../infra/hydra-config.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { handleListIntercept, handleUsageIntercept, __test as statusTest } from '../../app/commands/status.js'
 import { handleForkIntercept, handleForksIntercept, handleResumeIntercept, handleRespawnIntercept, _setRecoveryDeps, _resetRecoveryDeps } from '../../app/commands/thread.js'
@@ -21,6 +21,7 @@ import * as lifecycle from '../../app/session-lifecycle.js'
 import { killSession } from '../../app/session-lifecycle.js'
 import { handleRecoverIntercept } from '../../app/recovery.js'
 import { executeTool } from '../../app/bridge-dispatch.js'
+import { noteDeps, _resetRollingNotes, _rollingSettled } from '../../app/rolling-notes.js'
 import { sendToThread, sendDeps, _resetSends } from '../../app/sends-to.js'
 import { mainTmux } from '../../sessions/main.js'
 import { protocol } from '../../protocols/dsl.js'
@@ -457,8 +458,10 @@ describe('protocol-runner.ts', () => {
 
 describe('bridge-dispatch.ts: the line a session-to-session send posts in each thread', () => {
   const real = { deliver: transport.deliver }
-  beforeEach(() => { ;(transport as any).deliver = async () => ({ status: 'accepted' }) })
-  afterEach(() => { Object.assign(transport, real) })
+  let before: ReturnType<typeof currentHydraConfig>
+  // The line each send posts in a thread (`session_notes = "lines"`); the rolling message names its sessions the same way (rolling-notes.test.ts).
+  beforeEach(() => { ;(transport as any).deliver = async () => ({ status: 'accepted' }); before = currentHydraConfig(); _setHydraConfigForTesting({ ...before, sessionNotes: 'lines' }) })
+  afterEach(() => { Object.assign(transport, real); _setHydraConfigForTesting(before) })
   const send = (from: string, target: string) => executeTool('send_to_thread', { target, type: 'result', text: 'body', summary: 'PR up' }, from)
 
   test('both parties: the sender in the recipient\'s thread, the recipient in the sender\'s', async () => {
@@ -476,6 +479,22 @@ describe('bridge-dispatch.ts: the line a session-to-session send posts in each t
         expect(sent.find(s => s.to === b.threadId)!.text).toMatch(new RegExp(`^📤 to ${k.prism} ${k.name} →`))
       } finally { rm(a); rm(b) }
     }
+  })
+
+  test('by default one rolling message per thread: the first result posts it, the next edits it in place', async () => {
+    const a = mk('plume'); const b = mk('kid-x')
+    const gap = noteDeps.gapMs, time = noteDeps.time; noteDeps.gapMs = 0; noteDeps.time = () => undefined
+    _setHydraConfigForTesting(before)
+    try {
+      await send(a.sessionId, b.tmuxName)
+      await _rollingSettled()
+      await send(a.sessionId, b.tmuxName)
+      await _rollingSettled()
+      const inB = sent.filter(s => s.to === b.threadId)
+      expect(inB.map(s => s.text)).toEqual([`🔁 ${emojiOf(a)} plume · 1 msg ✅ PR up`])
+      expect(edited.filter(e => e.to === b.threadId).map(e => e.text)).toEqual([`🔁 ${emojiOf(a)} plume · 2 msgs ✅ PR up`])
+      expect(sent.filter(s => s.to === a.threadId).map(s => s.text)).toEqual([`🔁 ${emojiOf(b)} kid-x · 1 msg ✅ PR up`])
+    } finally { noteDeps.gapMs = gap; noteDeps.time = time; _resetRollingNotes(); rm(a); rm(b) }
   })
 
   test('a sender with no record (main) is named with its default prism', async () => {
@@ -498,7 +517,7 @@ describe('sends-to.ts: the note a restricted specialist\'s hand-off leaves in th
     notes.length = 0; _resetSends()
     sendDeps.land = async () => ({ threadId: 'eve-deep-thread' })
     sendDeps.linkOf = async () => undefined
-    sendDeps.note = async (threadId, line) => { notes.push({ threadId, line }) }
+    sendDeps.note = async (threadId, note) => { notes.push({ threadId, line: note.line }) }
   })
   afterEach(() => { Object.assign(sendDeps, real); rmSync(join(STATE_DIR, 'specialist-threads.json'), { force: true }); _reloadSpecialists() })
 

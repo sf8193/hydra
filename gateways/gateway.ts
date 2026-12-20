@@ -191,7 +191,7 @@ export type SendOptions = {
 }
 
 /** What an edit may ask beyond the new text: a byline, the card drawing, and what becomes of the message's buttons (`edit`). */
-export type EditOptions = Pick<SendOptions, 'byline' | 'card'> & { clearButtons?: boolean; buttons?: ButtonDef[] }
+export type EditOptions = Pick<SendOptions, 'byline' | 'card' | 'subtext'> & { clearButtons?: boolean; buttons?: ButtonDef[] }
 
 export interface ChatGateway {
   readonly platform: 'discord' | 'slack'
@@ -304,6 +304,9 @@ export interface ChatGateway {
    * caller to write the time out.
    */
   relativeTime?(at: Date): string
+
+  /** Whether an `edit` failed because the message can no longer be edited where it is (deleted, or its thread archived): the one failure a caller answers by posting it again. Any other is the platform being unwell, and the message is still there. */
+  messageLost?(err: unknown): boolean
 
   // Sent message tracking (for mention-by-reply detection)
   noteSent(id: string): void

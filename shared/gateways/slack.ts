@@ -8,4 +8,6 @@ export const slack: GatewayProfile = {
   isDmId: id => id.startsWith('D'),
   // Slack draws `<!date^…^{time}|…>` as a clock time; the text after `|` is its fallback.
   clockTime: at => `<!date^${Math.floor(at.getTime() / 1000)}^{time}|${utcClock(at)}>`,
+  // `{ago}` is drawn as "2 minutes ago" and kept current.
+  relativeTime: at => `<!date^${Math.floor(at.getTime() / 1000)}^{ago}|${utcClock(at)}>`,
 }

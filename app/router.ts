@@ -46,6 +46,7 @@ import { RESPAWN_RE } from '../infra/recovery-selection.js'
 import { listTemplates, getTemplate } from './templates.js'
 import { markUserMessaged } from '../infra/home-status.js'
 import { noteHeard } from './recover-idle.js'
+import { noteOperatorPost } from './rolling-notes.js'
 import { specialistForThread } from '../sessions/specialists.js'
 import { holdForSpecialist, holdingFor, setHeldDelivery } from './specialist-thread.js'
 
@@ -272,6 +273,7 @@ export function bindRouter(): void {
     }
 
     if (isAllowed) {
+      noteOperatorPost(registry.resolveThreadId(msg))   // the next note between sessions starts a new rolling message below this one
       if (msg.isThread) threadRegistry.markEndSeen(registry.resolveThreadId(msg))   // the operator wrote here: a crash that ended the thread's last session is seen, no longer trouble (endIsTrouble)
       // A run in its prelude (`review +owner-prompted`) takes the operator's prose; every command still goes to its handler.
       const takenByRun = async () => !!(await takeOperatorAnswer(registry.resolveThreadId(msg), bare, emoji => { void gateway.react(msg.channelId, msg.id, emoji).catch(() => {}) }))

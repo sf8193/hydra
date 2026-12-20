@@ -21,6 +21,8 @@ export type GatewayProfile = {
   maxButtonLabel: number
   /** `at` as a clock time the platform draws in the reader's own timezone; without it a caller writes `utcClock(at)`. Stays true once the moment has passed. */
   clockTime?: (at: Date) => string
+  /** `at` as text the platform keeps drawing as time passes ("2 minutes ago"), in a message edited later; without it a caller leaves the time out. */
+  relativeTime?: (at: Date) => string
 }
 
 /** `at` written out as a clock time in UTC, `14:05 UTC`: where the platform cannot draw it in the reader's timezone, and in records. */
