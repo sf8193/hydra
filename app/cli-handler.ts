@@ -1,11 +1,11 @@
 import { registry, threadRegistry } from '../sessions/registry.js'
 import { lendersOf, overviewOf, turnOf } from './turn.js'
-import { listedStatus } from './dashboard.js'
+import { listedStatuses } from './dashboard.js'
 import { isToolAllowed, pushChangedToolSurfaces, refusalText } from '../sessions/tool-surface.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { doSpawnSession, killSession, refusedLaunches } from './session-lifecycle.js'
 import { macosGateHealth } from './restricted.js'
-import { callerRefusal, endedDestroyRefusal, destroyDeclinedText, destroyThreadById, killThenDestroy } from './destroy.js'
+import { callerRefusal, endedDestroyRefusal, destroyDeclinedText, destroyThreadById, killedBy, killThenDestroy } from './destroy.js'
 import { cliCaller, type CLICaller } from '../sessions/cli-caller.js'
 import { destroyEndedWithDecisions, killWithDecisions } from './decisions.js'
 import { cancelHeldPost, heldPosts, holdInConversation, namesConversation, operatorPost } from '../connectors/slack/operator-post.js'
@@ -132,7 +132,9 @@ async function handleSpawn(req: CLIRequestFor<'spawn'>): Promise<CLIResponse> {
     } else {
       // From inside a session, a spawn into a thread whose session has ended answers to that thread's lineage, as spawn_session does.
       const caller = cliCaller(req)
-      const askedBy = caller.kind === 'session' ? { askedBy: caller.sessionId } : caller.kind === 'unverified' ? { askedBy: UNVERIFIED_SESSION } : {}
+      // A session's spawn is its child: it may kill what it spawned, by either path. Unlike spawn_session's (bridge-dispatch passes `owesReport`), this one
+      // owes its spawner no report, and the child's first message is not counted as the owner's: a script's spawn is not a delegation.
+      const askedBy = caller.kind === 'session' ? { askedBy: caller.sessionId, parentId: caller.sessionId } : caller.kind === 'unverified' ? { askedBy: UNVERIFIED_SESSION } : {}
       result = await doSpawnSession(prompt!, channel ?? undefined, message ?? undefined, { initiator, model, ephemeral, idleTtlMs, forceWorktreeCleanup: forceWorktreeCleanup === true, trigger: 'CLI', ...askedBy })
     }
   } catch (err) {
@@ -173,7 +175,7 @@ async function handleList(req: CLIRequestFor<'list'>): Promise<CLIResponse> {
     try { ended = endedSessions(endedWithinDays(withinDays)) } catch (err) { return respond(req, false, err instanceof Error ? err.message : String(err)) }
   }
   const sorted = [...registry.values()].sort((a, b) => b.lastActive - a.lastActive)
-  const statuses = await Promise.all(sorted.map(listedStatus))
+  const statuses = await listedStatuses(sorted)
   const lenders = lendersOf(sorted, statuses)
   const list = sorted.map((s, i) => ({
     name: s.tmuxName,
@@ -230,11 +232,14 @@ const waitsOnDecisions = (caller: CLICaller): boolean => caller.kind !== 'operat
 async function handleKill(req: CLIRequestFor<'kill'>): Promise<CLIResponse> {
   const { name, destroy, dropDecisions } = req.params
   if (!name) return respond(req, false, 'name is required')
-  // A destroy acts on the caller's authority: the operator's shell may destroy any, a session as the kill_session tool allows, and a
-  // caller that cannot show which session it is, none.
-  const caller = destroy === true ? cliCaller(req) : { kind: 'operator' as const }
-  if (caller.kind === 'unverified') return respond(req, false, `cannot destroy ${name} — ${caller.why}. Nothing was killed. Run it from the operator's shell, or ask the session that spawned it.`)
+  // A kill or a destroy acts on the caller's authority: the operator's shell may end any, a session what the kill_session tool allows,
+  // and a caller that cannot show which session it is, none (it could otherwise read a thread's questions and drop them).
+  const caller = cliCaller(req)
+  if (caller.kind === 'unverified') return respond(req, false, `cannot ${destroy === true ? 'destroy' : 'kill'} ${name} — ${caller.why}. Nothing was killed. Run it from the operator's shell, or ask the session that spawned it.`)
   const callerSessionId = caller.kind === 'session' ? caller.sessionId : undefined
+  const killer = callerSessionId ? registry.get(callerSessionId) : undefined
+  // A session's kill names it, as the kill_session tool's does; the operator's shell is "CLI".
+  const { reason, by } = killedBy(killer, { reason: 'killed via CLI', by: 'CLI' })
 
   const info = sessionByName(name)
   if (!info) {
@@ -246,7 +251,7 @@ async function handleKill(req: CLIRequestFor<'kill'>): Promise<CLIResponse> {
     const refusal = endedDestroyRefusal(callerSessionId, thread, name)
     if (refusal) return respond(req, false, refusal)
     // A session's destroy waits on the thread's open asks here too, so a plain kill then this destroy is no way round the wait.
-    const ended = await destroyEndedWithDecisions(thread, name, waitsOnDecisions(caller), dropDecisions === true, () => destroyThreadById(thread, 'CLI'))
+    const ended = await destroyEndedWithDecisions(thread, name, waitsOnDecisions(caller), dropDecisions === true, () => destroyThreadById(thread, by))
     if ('refusal' in ended) return respond(req, false, ended.refusal)
     return ended.result.ok ? respond(req, true, { destroyed: thread, ...(ended.withdrew && { withdrew: ended.withdrew }) }) : respond(req, false, ended.result.text)
   }
@@ -255,14 +260,14 @@ async function handleKill(req: CLIRequestFor<'kill'>): Promise<CLIResponse> {
   // and the death handler will set it to completed during killSession
   const idemKey = getBySessionId(info.sessionId)?.key
 
-  // The operator's shell may destroy any session, as it may kill any. Run from inside a session (its token)
-  // a destroy answers to the same rules as the kill_session tool.
-  if (destroy === true && callerSessionId) {
-    const refusal = callerRefusal(registry.get(callerSessionId), info, 'destroy')
+  // The operator's shell may kill or destroy any session. Run from inside a session (its token), a kill or a destroy answers to the
+  // same rules as the kill_session tool: the session's authority first, then the thread's decisions.
+  if (callerSessionId) {
+    const refusal = callerRefusal(killer, info, destroy === true ? 'destroy' : 'kill')
     if (refusal) return respond(req, false, refusal)
   }
-  // A session's destroy then waits on the thread's open decisions, unless it drops them; its plain kill leaves them open, and the operator's shell never waits.
-  const kill = await killWithDecisions(info, destroy === true && waitsOnDecisions(caller), dropDecisions === true, () => destroy === true ? killThenDestroy(info, 'killed via CLI', 'CLI') : killSession(info, 'killed via CLI', { ended: 'killed' }).then(() => undefined))
+  // A session's destroy then waits on the thread's open decisions, unless it drops them; its plain kill leaves them open, and only a shell with no session identity (main's has one) never waits.
+  const kill = await killWithDecisions(info, destroy === true && waitsOnDecisions(caller), dropDecisions === true, () => destroy === true ? killThenDestroy(info, reason, by) : killSession(info, reason, { ended: 'killed' }).then(() => undefined))
   if ('refusal' in kill) return respond(req, false, kill.refusal)
   const res = kill.result
 
