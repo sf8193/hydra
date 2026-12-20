@@ -8,16 +8,13 @@
  */
 import type { SentItem } from './home-board.js'
 
-/** A move that starts with a word that plainly is not an act: a wait, a possessive, an article, a conjunction. The word ends at a space or punctuation, never at a hyphen, slash or apostrophe: "a/b test" and "a-list" start with an act, not an article. */
-const NOT_AN_ACT = /^(?:waiting|wait\s+(?:for|on)|pending|your|my|the|a|an|if|when|once|after|still|and|or)(?![\w'’/.-])/i
+/** A move that starts with a word that plainly is not an act: a wait, a possessive, an article, a conjunction. */
+const NOT_AN_ACT = /^(?:waiting|wait\s+(?:for|on)|pending|your|my|the|a|an|if|when|once|after|still|then|and|or)\b/i
 /** Two asks in one move: a `;`, or a sequence joined by "then". A bare "and" is not one: "approve the names and picks" is one ask. */
-/** Said in brackets or quotes is a remark on the ask, not a second one: "approve the refund (the job then ships it)". */
-const unsaid = (move: string): string => move.replace(/\([^)]*\)|"[^"]*"|“[^”]*”/g, ' ')
-const twoAsks = (move: string): boolean => /;\s*\S/.test(unsaid(move)) || /\s(?:and\s+)?then\s/i.test(unsaid(move))
+const twoAsks = (move: string): boolean => /;\s*\S/.test(move) || /\s(?:and\s+)?then\s/i.test(move)
 /** Words only the agent can read: its own "I'm", "I'll" or "my", and a condition on what someone else says. */
 const AGENT_ONLY = /\b(?:I'm|I'll|I've|my|mine)\b|\bif\s+\S+(?:\s+\S+){0,2}\s+(?:says|said|agrees|confirms|approves|replies)\b/
-/** A PR named as "PR 12" or "PR #12", or a bare #123: not one that says what else it is ("issue #123", "ticket #123"). */
-const PR = /\bPR\s*#?(\d+)\b|(?<![\w&])(?<!\b(?:[Ii]ssue|[Tt]icket|[Bb]ug|[Tt]ask|[Cc]ase|[Ii]ncident|[Ss]tory)\s)#(\d{3,})\b/g
+const PR = /\bPR\s*#?(\d+)\b|(?<![\w&])#(\d{3,})\b/g
 const TICKET = /\b([A-Z][A-Z0-9]+)-(\d+)\b/g
 
 /** What reads badly in one item, each with how to fix it. */

@@ -1,6 +1,6 @@
 import { registry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import type { ReplyProgress } from '../shared/tool-args.js'
-import { NEED_FIELD_MAX, NEED_CONTEXT_LINES, NEED_CONTEXT_MAX, ITEM_LABEL_MAX, ITEM_NAME_MAX, linkKey, type OverviewHolder, type ProgressOverview, type SentItem } from '../shared/home-board.js'
+import { ITEM_LABEL_MAX, ITEM_NAME_MAX, linkKey, type OverviewHolder, type ProgressOverview, type SentItem } from '../shared/home-board.js'
 import { readNotes } from '../shared/overview-reads.js'
 import { turnSeenOf } from '../infra/home-status.js'
 import { formatDuration } from '../infra/util.js'
@@ -22,16 +22,6 @@ const MAX_URL = 500
 const URL_RULE = `http(s) URLs of at most ${MAX_URL} characters once encoded`
 
 // One line each, so the session's words cannot fake hydra's own lines (State:, PR watches:) beneath them.
-/** A field of a need post: its first `lines` non-empty lines, cut at `max` characters; `cut` when anything was left out. Undefined when there is nothing. */
-function text(v: unknown, max: number, lines: number): { text: string; cut: boolean } | undefined {
-  if (typeof v !== 'string') return undefined
-  const all = v.split(/[\r\n\u2028\u2029]+/).map(l => l.trim()).filter(Boolean)
-  if (!all.length) return undefined
-  const kept = lines === 1 ? [all.join(' ')] : all.slice(0, lines)
-  const joined = kept.join('\n')
-  const out = firstChars(joined, max).trimEnd()
-  return { text: out, cut: out.length < joined.length || (lines > 1 && all.length > lines) }
-}
 const clean = (v: unknown): string | undefined => typeof v === 'string' ? firstChars(v.replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, ' ').trim(), MAX_FIELD).trimEnd() : undefined
 
 /** A link as the URL it names, or undefined for anything but a short http(s) one. Counted in `dropped` when given and refused. */
@@ -59,7 +49,7 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { ov
   const o = record(raw)
   if (!o || !Array.isArray(o.items)) return { why: 'overview needs { lead?, items: [{ key, name?, label?, builder?, url?, move, move_url?, holder, since?, links? }] }; holder may be left out only on an item that names a builder (it then follows that session\'s turn)' }
   const dropped = { n: 0 }, badMoveUrls = { n: 0 }
-  let badTimes = 0, cutLinks = 0, badLists = 0, cutNeed = 0
+  let badTimes = 0, cutLinks = 0, badLists = 0
   const items: SentItem[] = []
   for (const raw of o.items.slice(0, OVERVIEW_ITEMS)) {
     const it = record(raw)
@@ -84,12 +74,9 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { ov
     if (short && [...short].length > ITEM_NAME_MAX) return { why: `item ${itemKey} has a name of more than ${ITEM_NAME_MAX} characters: a name is 2 to 4 words` }
     const label = clean(it.label)
     if (label && [...label].length > ITEM_LABEL_MAX) return { why: `item ${itemKey} has a label of more than ${ITEM_LABEL_MAX} characters: a label is a few words` }
-    // context, have and default are the need post's body: cut to their bounds (the result says so), never refused.
-    const context = text(it.context, NEED_CONTEXT_MAX, NEED_CONTEXT_LINES), have = text(it.have, NEED_FIELD_MAX, 1), dflt = text(it.default, NEED_FIELD_MAX, 1)
-    cutNeed += [context, have, dflt].filter(t => t?.cut).length
     // The same key with the same holder, sent again, is the same item: it keeps the time hydra first saw it.
     const before = prior?.items.find(p => p.key.toLowerCase() === itemKey.toLowerCase() && JSON.stringify(p.holder) === JSON.stringify(holder))
-    items.push({ key: itemKey, seen: before?.seen ?? at, ...(short ? { name: short } : {}), ...(label ? { label } : {}), ...(builder ? { builder } : {}), ...(url ? { url } : {}), move, ...(moveUrl ? { moveUrl } : {}), ...(holder ? { holder } : {}), ...(Number.isNaN(since) ? {} : { since }), ...(links.length ? { links } : {}), ...(context ? { context: context.text } : {}), ...(have ? { have: have.text } : {}), ...(dflt ? { default: dflt.text } : {}) })
+    items.push({ key: itemKey, seen: before?.seen ?? at, ...(short ? { name: short } : {}), ...(label ? { label } : {}), ...(builder ? { builder } : {}), ...(url ? { url } : {}), move, ...(moveUrl ? { moveUrl } : {}), ...(holder ? { holder } : {}), ...(Number.isNaN(since) ? {} : { since }), ...(links.length ? { links } : {}) })
   }
   const lead = clean(o.lead)
   const notes = [
@@ -98,7 +85,6 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { ov
     ...(badLists ? [`overview dropped the links of ${badLists} items: links must be a list`] : []),
     ...(dropped.n ? [`overview dropped ${dropped.n} links that are not ${URL_RULE}`] : []),
     ...(badMoveUrls.n ? [`overview dropped ${badMoveUrls.n} move_urls that are not ${URL_RULE}`] : []),
-    ...(cutNeed ? [`overview cut: ${cutNeed} context, have or default fields were past their limit (context ${NEED_CONTEXT_LINES} lines and ${NEED_CONTEXT_MAX} characters, have and default ${NEED_FIELD_MAX}): the first lines were kept`] : []),
     ...(badTimes ? [`overview dropped ${badTimes} times that are not ISO 8601`] : []),
     ...readNotes(items),
   ]
