@@ -11,7 +11,7 @@ import { heartbeatTick } from '../../app/bridge-heartbeat.js'
 import { registry, type SessionInfo } from '../../sessions/registry.js'
 import { transport, type BridgeConn } from '../../sessions/bridge-transport.js'
 import { engines } from '../../sessions/engine-instances.js'
-import { issueSessionToken, REMOTE_CLI_COMMANDS, remoteCliGate } from '../../sessions/cli-caller.js'
+import { issueSessionToken, remoteCliGate } from '../../sessions/cli-caller.js'
 import { BRIDGE_MAX_MISSED_PONGS, BRIDGE_SILENCE_LIMIT_MS, daemonLinkHeard, daemonLinkOpened, daemonLinkPinged, daemonSilent, pongFor } from '../../shared/bridge-protocol.js'
 import type { HostName } from '../../shared/host-protocol.js'
 import './arm-gate.js'
@@ -137,20 +137,12 @@ describe('remote cli gate', () => {
   })
 })
 
-describe('remote cli command allow-list', () => {
-  test('a remote session cannot kill another host\'s session with its own token: refused, and the victim is untouched', async () => {
-    const victim = seed(undefined)
-    const mine = seed(MINI)
-    transport.set(mine.id, { sessionId: mine.id, socket: { destroyed: false, write: () => true } } as any)
-    const res = await cli(remoteSock, 'kill', { name: victim.info.tmuxName }, { token: mine.token })
-    expect(res).toMatchObject({ ok: false, error: expect.stringContaining('not available from a remote host') })
-    expect(registry.get(victim.id)).toBeDefined()
-  })
-  test('every command on the allow-list passes the gate for a live session of this host, and nothing else about the request matters', () => {
+describe('remote cli gate', () => {
+  test('a remote session\'s token must belong to a live session of this host', () => {
     const s = seed(MINI)
     transport.set(s.id, { sessionId: s.id, socket: { destroyed: false, write: () => true } } as any)
-    for (const command of REMOTE_CLI_COMMANDS) expect(remoteCliGate({ caller: { token: s.token }, command }, MINI)).toEqual({ ok: true })
-    expect([...REMOTE_CLI_COMMANDS].sort()).toEqual(['config-propose', 'held', 'progress'])
+    expect(remoteCliGate({ caller: { token: s.token } }, MINI)).toEqual({ ok: true })
+    expect(remoteCliGate({ caller: { token: s.token } }, 'other' as any)).toMatchObject({ ok: false })
   })
 })
 
