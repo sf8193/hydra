@@ -46,7 +46,7 @@ import { startLoopWatch, timed, pendingGap, heldNotAsleep } from './shared/loop-
 import { createResumeDetector, installResumeDetector } from './shared/resume.js'
 import { sysctlLastSleep } from './infra/last-sleep.js'
 import { startVitalsSnapshots } from './sessions/observability.js'
-import { refreshDashboard, refreshDashboardNow, startDashboardTimers } from './app/dashboard.js'
+import { refreshDashboard, refreshDashboardNow, startDashboardTimers, currentNeeds } from './app/dashboard.js'
 import { drainRestored, loadHeld } from './app/specialist-thread.js'
 import { startPrWatcher, watchedThread } from './connectors/github/pr-watch.js'
 import { boundThreads, startConversationTable, stopConversationTable, startSlackListener, bindSlackDelivery } from './connectors/slack/runtime.js'
@@ -68,6 +68,7 @@ import { startSessionHealthPoll } from './app/session-health.js'
 import { markBootStep } from './infra/boot-step.js'
 import { afterGatewayUp } from './app/boot-after-gateway.js'
 import { startGoneCrashSweep, intervalClock } from './app/gone-crashes.js'
+import { startNeedSync } from './app/need-handles.js'
 import { resumeRuns } from './app/protocol/resume.js'
 import { bootDecisions } from './app/decisions.js'
 
@@ -319,7 +320,7 @@ export async function boot(): Promise<void> {
     drainRestored,
     startDecisions: bootDecisions,
     log: line => process.stderr.write(line),
-  })).then(() => { startGoneCrashSweep({ exists: id => gateway.threadExists(id), isThreadId: id => gateway.isThreadId(id), log: line => process.stderr.write(line), every: intervalClock }); step('running') })
+  })).then(() => { startGoneCrashSweep({ exists: id => gateway.threadExists(id), isThreadId: id => gateway.isThreadId(id), log: line => process.stderr.write(line), every: intervalClock }); if (gateway.homeDrawing?.needs) startNeedSync({ needs: () => currentNeeds(), log: line => process.stderr.write(line), every: intervalClock }); step('running') })
 
   // ---------------------------------------------------------------------------
   // Background watchers, timers, and schedules
