@@ -1,10 +1,11 @@
 import { registry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import type { ReplyProgress } from '../shared/tool-args.js'
-import { ITEM_LABEL_MAX, ITEM_NAME_MAX, linkKey, type OverviewHolder, type ProgressOverview, type SentItem } from '../shared/home-board.js'
+import { ITEM_LABEL_MAX, ITEM_NAME_MAX, itemAskKey, lineAskKey, linkKey, type OverviewHolder, type ProgressOverview, type SentItem } from '../shared/home-board.js'
 import { readNotes } from '../shared/overview-reads.js'
 import { turnSeenOf } from '../infra/home-status.js'
 import { formatDuration } from '../infra/util.js'
 import { firstChars } from '../shared/text.js'
+import { decisionsEnabled } from '../infra/hydra-config.js'
 
 /**
  * What a reply's `progress` does to the session's: replaces it (`note`: what of its overview was dropped or cut, which the overview survives; `refused`: the
@@ -95,7 +96,13 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { ov
  * The progress a reply carries, stamped `at`. Its overview: absent keeps `prior` (the session's last), null clears, an object replaces;
  * one that cannot be read leaves `prior` and the note says why. The schema asks for this shape; the model may still send another, so it is checked here.
  */
-export function parseProgress(progress: ReplyProgress | null | undefined, at: number, prior?: SessionProgress): ProgressResult {
+/** What a progress arrives with besides its words: `askUrl`, the link of the reply message that carries it (a reply that posts has one; `set_progress` has none); `decisions`, whether the decision tool is on (a session is only pointed to a tool that is). */
+export type ProgressFrom = { askUrl?: string; decisions?: boolean }
+
+/** Whether a line to the operator reads as a choice put to them (its links apart: a "?" in a query string is no question): a question, a "whether", a "default:" or an "or". A choice belongs on a decision card, where the operator taps the answer. */
+export const readsAsChoice = (text: string): boolean => /\?|\bwhether\b|\bdefault:|\bor\b/i.test(text.replace(/https?:\/\/\S+/gi, ''))
+
+export function parseProgress(progress: ReplyProgress | null | undefined, at: number, prior?: SessionProgress, from: ProgressFrom = {}): ProgressResult {
   if (progress === null) return { kind: 'keep' }
   if (typeof progress !== 'object') return { kind: 'invalid', why: 'progress is required: { in_flight, next, needs_you, holder }' }
   const [inFlight, next] = [clean(progress.in_flight), clean(progress.next)]
@@ -122,9 +129,17 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
   const asked = (x: { holder?: OverviewHolder; next: string; needsYou: string[] }) => x.holder === 'you' && !x.needsYou.length && x.next ? [x.next] : []
   const [lines, priorLines] = [[...needsYou, ...asked({ holder, next, needsYou })], prior ? [...prior.needsYou, ...asked(prior)] : []]
   const needsSeen = Object.fromEntries(lines.map(t => [t.toLowerCase(), prior?.needsSeen?.[t.toLowerCase()] ?? (priorLines.some(p => p.toLowerCase() === t.toLowerCase()) ? prior!.at : at)]))
+  // The reply that first asks a line or an item held by "you" is where the board links it; one asked before keeps its link, and one set without a message (set_progress) has none.
+  const heldBy = (ov: ProgressOverview | undefined) => (ov?.items ?? []).filter(i => i.holder === 'you')
+  const asks = (lines: string[], ov: ProgressOverview | undefined) => [...lines.map(t => ({ k: lineAskKey(t), text: t })), ...heldBy(ov).map(i => ({ k: itemAskKey(i.key, i.move), text: i.move }))]
+  const [now, before] = [asks(lines, overview), new Set(asks(priorLines, prior?.overview).map(a => a.k))]
+  const fresh = now.filter(a => !before.has(a.k))
+  const askUrls = Object.fromEntries(now.flatMap(a => { const url = prior?.askUrls?.[a.k] ?? (before.has(a.k) ? undefined : from.askUrl); return url ? [[a.k, url]] : [] }))
+  const choices = from.decisions ? fresh.filter(a => readsAsChoice(a.text)) : []
+  if (choices.length) note = [note, `${choices.map(c => `"${firstChars(c.text, 40).trimEnd()}"`).slice(0, 2).join(', ')}${choices.length > 2 ? ` and ${choices.length - 2} more` : ''} read${choices.length === 1 ? 's' : ''} as a choice: put a choice to the operator with the decision tool (one call per question), not as a line`].filter(Boolean).join('; ')
   // The same holder with the same next step (wording and case apart: for someone else's turn the holder alone), sent again, is the same turn: it keeps the time hydra first saw it (an item that follows this session counts its wait from it).
   const turnSeen = prior && sameTurn(prior, { holder, next }) ? turnSeenOf(prior) : at
-  return { kind: 'set', progress: { inFlight, next, needsYou, at, needsSeen, turnSeen, ...(holder ? { holder } : {}), ...(nextUrl ? { nextUrl } : {}), ...(overview ? { overview } : {}) }, ...(note ? { note } : {}), ...(refused ? { refused } : {}) }
+  return { kind: 'set', progress: { inFlight, next, needsYou, at, needsSeen, turnSeen, ...(Object.keys(askUrls).length ? { askUrls } : {}), ...(holder ? { holder } : {}), ...(nextUrl ? { nextUrl } : {}), ...(overview ? { overview } : {}) }, ...(note ? { note } : {}), ...(refused ? { refused } : {}) }
 }
 
 /** What of a progress was stored, by the names the session sent it under (a refused overview is not among them): the second half of a refusal's answer. */
@@ -138,8 +153,8 @@ const sameTurn = (a: { holder?: OverviewHolder; next: string }, b: { holder?: Ov
   JSON.stringify(a.holder) === JSON.stringify(b.holder) && (typeof a.holder === 'object' || a.next.toLowerCase() === b.next.toLowerCase())
 
 /** Store a progress on the session when it replaces the last one, from a posted reply or from set_progress: the one place a session's progress is written. The caller refreshes what shows it. */
-export function applyProgress(info: SessionInfo, progress: ReplyProgress | null | undefined): ProgressResult {
-  const r = parseProgress(progress, Date.now(), info.progress)
+export function applyProgress(info: SessionInfo, progress: ReplyProgress | null | undefined, from?: ProgressFrom): ProgressResult {
+  const r = parseProgress(progress, Date.now(), info.progress, { decisions: decisionsEnabled(), ...from })
   if (r.kind === 'set') { info.progress = r.progress; registry.debouncedPersist() }
   return r
 }
@@ -148,8 +163,8 @@ export function applyProgress(info: SessionInfo, progress: ReplyProgress | null 
  * Apply a posted reply's progress to the session. `changed`: it was replaced (the caller refreshes what shows it). `note`: a line for the reply's result
  * when it was ignored or cut. `lead`: a refused overview, which the result puts first, before the post's own line, so it is read.
  */
-export function recordProgress(info: SessionInfo, progress: ReplyProgress | null | undefined): { changed: boolean; note: string; lead: string } {
-  const r = applyProgress(info, progress)
+export function recordProgress(info: SessionInfo, progress: ReplyProgress | null | undefined, from?: ProgressFrom): { changed: boolean; note: string; lead: string } {
+  const r = applyProgress(info, progress, from)
   return {
     changed: r.kind === 'set',
     lead: r.kind === 'set' && r.refused ? `${refusalLead(r)}\n` : '',

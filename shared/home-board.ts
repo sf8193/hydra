@@ -121,7 +121,11 @@ export function turnsUnder(root: string, all: readonly TurnLender[]): ReadonlyMa
   return new Map(all.flatMap(l => l.sessionId !== root && under(l.sessionId) ? [[l.name.toLowerCase(), { ...l.turn, ...(l.lastNext ? { lastNext: l.lastNext } : {}), sessionId: l.sessionId }] as const] : []))
 }
 
-type OnYouRow = { sessionId: string; name: string; url: string; openLines: boolean; /** The turn of every live session by lowercase name: an item that names one as its `builder` takes its holder, next and next_url from it (itemsOf). */ turns?: ReadonlyMap<string, BuilderTurn>; /** An item takes this session's turn (itemsOf of some row): its own status and declared turn then count once, as that item (onYouOf), and not in its own row's headline. */ turnCarried?: true; /** The sessions folded into this row's overview, which its items' `builder` names. */ kids?: readonly BoardKid[]; /** Where each live session's thread is, by lowercase name, on a board that nests: an item's `builder` is then a link to it, never a chip. */ names?: ReadonlyMap<string, string>; /** Set (ms: its last activity) for a folded session whose status is Needs you with no line to say it: the top On you gives it one, so it counts there as in the headline. */ silentSince?: number; /** What its status holds it on the operator for (a dialog, a login, ...), when it does, and since when hydra first read it (ms): a need of its own, whatever its progress says or lacks. */ statusNeed?: { move: string; moveUrl?: string; since: number }; progress?: { inFlight?: string; next?: string; needsYou: string[]; at: number; needsSeen?: Record<string, number>; holder?: OverviewHolder; nextUrl?: string; /** Set when the turn is hydra's reading of a fact, not the session's word (effectiveTurn): the holder, next and nextUrl are then that fact's. */ by?: TurnFact; overview?: ProgressOverview }; /** Its thread's decision cards waiting on the operator, oldest first. */ decisions?: BoardDecision[] }
+type OnYouRow = { sessionId: string; name: string; url: string; openLines: boolean; /** The turn of every live session by lowercase name: an item that names one as its `builder` takes its holder, next and next_url from it (itemsOf). */ turns?: ReadonlyMap<string, BuilderTurn>; /** An item takes this session's turn (itemsOf of some row): its own status and declared turn then count once, as that item (onYouOf), and not in its own row's headline. */ turnCarried?: true; /** The sessions folded into this row's overview, which its items' `builder` names. */ kids?: readonly BoardKid[]; /** Where each live session's thread is, by lowercase name, on a board that nests: an item's `builder` is then a link to it, never a chip. */ names?: ReadonlyMap<string, string>; /** Set (ms: its last activity) for a folded session whose status is Needs you with no line to say it: the top On you gives it one, so it counts there as in the headline. */ silentSince?: number; /** What its status holds it on the operator for (a dialog, a login, ...), when it does, and since when hydra first read it (ms): a need of its own, whatever its progress says or lacks. */ statusNeed?: { move: string; moveUrl?: string; since: number }; progress?: { inFlight?: string; next?: string; needsYou: string[]; at: number; needsSeen?: Record<string, number>; holder?: OverviewHolder; nextUrl?: string; /** The reply that asked each line or item held by "you" (SessionProgress.askUrls). */ askUrls?: Record<string, string>; /** Set when the turn is hydra's reading of a fact, not the session's word (effectiveTurn): the holder, next and nextUrl are then that fact's. */ by?: TurnFact; overview?: ProgressOverview }; /** Its thread's decision cards waiting on the operator, oldest first. */ decisions?: BoardDecision[] }
+
+/** How a progress names the reply that asked a `needs_you` line (or the next step of a turn of "you"), and one that asked an overview item held by "you" (SessionProgress.askUrls): the one spelling both the store (app/progress.ts) and the board read by. */
+export const lineAskKey = (text: string): string => text.toLowerCase()
+export const itemAskKey = (key: string, move: string): string => `item\n${key}\n${move.toLowerCase()}`
 
 /** The longest a session's own item says of its work, each of in flight and next, at a word. */
 const OWN_FIELD_MAX = 140
@@ -139,10 +143,10 @@ export function itemsOf(r: Pick<OnYouRow, 'name' | 'url' | 'openLines' | 'progre
   const cards = (r.decisions ?? []).map((d): OverviewItem => ({ key: `${r.name}\n${d.question}`, move: d.question, holder: 'you', since: d.since, seen: d.since, derived: true, decision: d.id }))
   const p = r.progress
   if (!p) return { items: cards }
-  const needs = linesAreNeeds(p) && r.openLines ? p.needsYou.map((text): OverviewItem => { const since = p.needsSeen?.[text.toLowerCase()] ?? p.at; return { key: `${r.name}\n${text}`, move: text, holder: 'you', since, seen: since, derived: true } }) : []
+  const needs = linesAreNeeds(p) && r.openLines ? p.needsYou.map((text): OverviewItem => { const since = p.needsSeen?.[text.toLowerCase()] ?? p.at; return { key: `${r.name}\n${text}`, move: text, holder: 'you', since, seen: since, derived: true, ...(p.askUrls?.[lineAskKey(text)] ? { moveUrl: p.askUrls[lineAskKey(text)] } : {}) } }) : []
   const work = [p.inFlight, p.next && `next: ${p.next}`].filter((x): x is string => !!x).map(t => cutAtWord(t, OWN_FIELD_MAX)).join(' · ')
   const named = p.overview?.items.some(i => i.key.toLowerCase() === r.name.toLowerCase())
-  return { ...(p.overview ? { stated: p.overview } : {}), items: [...itemsFollowing(p.overview?.items ?? [], r).map(f => f.item), ...needs, ...cards], ...(work && !named ? { self: ownItem(r, p, work) } : {}) }
+  return { ...(p.overview ? { stated: p.overview } : {}), items: [...itemsFollowing(p.overview?.items ?? [], r).map(f => askedIn(p, f)), ...needs, ...cards], ...(work && !named ? { self: ownItem(r, p, work) } : {}) }
 }
 
 /**
@@ -173,12 +177,18 @@ export function itemsFollowing(items: readonly SentItem[], r: Partial<Pick<OnYou
 /** What an item that follows a builder says when it has no turn to follow and no next step known. */
 export const NO_TURN_YET = 'no turn yet'
 
+/** An overview item the session sent as held by "you" and gave no `move_url`, linked to the reply that asked it, when hydra has it. */
+const askedIn = (p: NonNullable<OnYouRow['progress']>, f: { item: OverviewItem; took?: BuilderTurn }): OverviewItem => {
+  const url = f.took || f.item.holder !== 'you' || f.item.moveUrl ? undefined : p.askUrls?.[itemAskKey(f.item.key, f.item.move)]
+  return url ? { ...f.item, moveUrl: url } : f.item
+}
+
 /** The session's own item (itemsOf's `self`). */
 function ownItem(r: Pick<OnYouRow, 'name' | 'url'>, p: NonNullable<OnYouRow['progress']>, work: string): OwnItem {
   const base = { key: r.name, seen: p.at, derived: true as const }
   // A turn is of a next step: with none to name, the row says the work as it did, not that work as the holder's turn.
   if (!p.holder || !p.next) return { ...base, move: work, holder: 'me' }
-  const moveUrl = p.nextUrl ?? (p.holder === 'you' ? r.url : undefined)
+  const moveUrl = p.nextUrl ?? (p.holder === 'you' ? p.askUrls?.[lineAskKey(p.next)] ?? r.url : undefined)
   return { ...base, move: cutAtWord(p.next, OWN_FIELD_MAX), holder: p.holder, ...(moveUrl ? { moveUrl } : {}), declared: true }
 }
 
@@ -200,11 +210,11 @@ function keyedNeed(r: Pick<OnYouRow, 'kids' | 'names'>, i: OverviewItem): Omit<B
 export function needsOf(r: OnYouRow): Omit<BoardNeed, 'session'>[] {
   const status: Omit<BoardNeed, 'session'>[] = r.statusNeed ? [{ text: r.statusNeed.move, moveUrl: r.statusNeed.moveUrl ?? r.url, since: r.statusNeed.since }] : []
   const items = itemsOf(r).items.filter(i => i.holder === 'you').map(i => {
-    if (i.derived) return { text: i.move, ...(i.decision ? { decision: i.decision } : {}), since: i.since ?? i.seen }
+    if (i.derived) return { text: i.move, ...(i.decision ? { decision: i.decision } : {}), ...(i.moveUrl ? { moveUrl: i.moveUrl } : {}), since: i.since ?? i.seen }
     return keyedNeed(r, i)
   })
   const turn = holderNeed(r.progress)
-  const asked: Omit<BoardNeed, 'session'>[] = turn ? [{ text: turn, moveUrl: r.progress!.nextUrl ?? r.url, since: r.progress!.needsSeen?.[turn.toLowerCase()] ?? r.progress!.at }] : []
+  const asked: Omit<BoardNeed, 'session'>[] = turn ? [{ text: turn, moveUrl: r.progress!.nextUrl ?? r.progress!.askUrls?.[lineAskKey(turn)] ?? r.url, since: r.progress!.needsSeen?.[turn.toLowerCase()] ?? r.progress!.at }] : []
   return [...items, ...asked, ...status, ...(r.silentSince !== undefined && !items.length && !asked.length && !status.length ? [{ text: 'needs you', since: r.silentSince }] : [])]
 }
 

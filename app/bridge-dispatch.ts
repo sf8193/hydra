@@ -38,6 +38,7 @@ import { parseArchiveUrl, conversationId, TOP_LEVEL } from '../shared/slack-conv
 import { emojiOf, emojiOfName, sessionUrl } from '../sessions/anchor-state.js'
 import { listedStatuses, refreshDashboard } from './dashboard.js'
 import { recordProgress } from './progress.js'
+import { hearerThread } from '../sessions/hears.js'
 import { turnOf } from './turn.js'
 import { noteSend } from '../sessions/asks.js'
 import { setDescription, setProgress } from './own-record.js'
@@ -68,6 +69,9 @@ const PRIVATE_HELPER_ALLOWED_TOOLS = new Set([
   'fetch_messages', 'list_sessions', 'peek_session', 'download_attachment',
   'set_description', 'set_progress', 'send_to_thread',
 ])
+
+/** Whether a reply into `chatId` is in the session's own conversation: its thread, or a chat it is bound to (bind_session). A reply into another session's thread is that session's, and no ask of this one is made there. */
+const ownConversation = (info: SessionInfo, chatId: string): boolean => chatId === info.threadId || hearerThread([chatId])?.threadId === info.threadId
 
 function resolveProtocolSpawnMode(callerSessionId: string | undefined) {
   const privateSpawn = !!(callerSessionId && protocolSpawnRequiresPrivate(callerSessionId))
@@ -364,7 +368,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           const info = registry.get(callerSessionId)
           if (info) {
             noteReply(info, chat_id)
-            { const r = recordProgress(info, progress); said.note = r.note; said.lead = r.lead }   // the refresh below shows new progress
+            { const r = recordProgress(info, progress, { askUrl: ownConversation(info, chat_id) ? gateway.getMessageUrl(chat_id, sentIds[0]!) || undefined : undefined }); said.note = r.note; said.lead = r.lead }   // the refresh below shows new progress; a line it asks is linked to this reply's first message, when the reply is in the session's own conversation
             info.lastReplyId = sentIds[sentIds.length - 1]
             if (markReplied(info, chat_id)) registry.debouncedPersist()
             // lastReplyId drives the session's dashboard/list link — refresh (debounced) so it tracks the latest reply.
