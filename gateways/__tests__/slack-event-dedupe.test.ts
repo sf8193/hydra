@@ -147,26 +147,26 @@ describe('SlackEventDedupe', () => {
 describe('what the gateway reports as seen in a thread', () => {
   test('every message, another app\'s and a thread reply included, before the filters drop it', async () => {
     const { gw, got, msg } = await started()
-    const seen: string[][] = []
-    gw.onMessageSeen((t, id) => { seen.push([t, id]) })
+    const seen: Array<Array<string | undefined>> = []
+    gw.onMessageSeen((t, id, who) => seen.push([t, id, who]))
     try {
       await msg({ type: 'message', subtype: 'bot_message', bot_id: 'B9', channel: 'C1', ts: '1794969983.100000', text: 'hi' })
       await msg({ ...messageEvent(), ts: '1794969983.200000', thread_ts: '1794969983.000001', files: [] })
       await sleep(50)
-      expect(seen).toEqual([['C1', '1794969983.100000'], ['C1:1794969983.000001', '1794969983.200000']])
+      expect(seen).toEqual([['C1', '1794969983.100000', undefined], ['C1:1794969983.000001', '1794969983.200000', 'UANN']])
       expect(got).toHaveLength(1)
     } finally { await gw.stop() }
   })
 
-  test('a mention delivered alone is a new message too, reported once', async () => {
+  test('a mention delivered alone is a new message too, with its author, reported once', async () => {
     const { gw, got, mention } = await started()
-    const seen: string[][] = []
-    gw.onMessageSeen((t, id) => { seen.push([t, id]) })
+    const seen: Array<Array<string | undefined>> = []
+    gw.onMessageSeen((t, id, who) => seen.push([t, id, who]))
     try {
       await mention(mentionEvent({ thread_ts: '1794969900.000001' }))
       await sleep(150)
       expect(got).toHaveLength(1)
-      expect(seen).toEqual([['C1:1794969900.000001', '1794969983.366379']])
+      expect(seen).toEqual([['C1:1794969900.000001', '1794969983.366379', 'UANN']])
     } finally { await gw.stop() }
   })
 

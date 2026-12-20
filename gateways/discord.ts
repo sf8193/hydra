@@ -130,7 +130,7 @@ export class DiscordGateway implements ChatGateway {
     this.gap = new GapFill(opts?.ledgerPath ?? null, opts?.heartbeatPath ?? null, () => ({
       targets: () => this.backfillTargets?.() ?? [],
       fetchAfter: async (id, after, limit) => [...(await (await this.fetchTextChannel(id)).messages.fetch({ after, limit })).values()],
-      replay: this.messageHandler ? msg => { this.saw(msg.channelId, msg.id); return this.messageHandler!(normalizeDiscordMessage(msg, true)) } : null,
+      replay: this.messageHandler ? msg => { this.saw(msg.channelId, msg.id, msg.author.id); return this.messageHandler!(normalizeDiscordMessage(msg, true)) } : null,
       report: (gapMs, late) => this.onReconnectAfterOutage?.(gapMs, late),
     }))
     this.client = new Client({
@@ -167,7 +167,7 @@ export class DiscordGateway implements ChatGateway {
 
     this.client.on('messageCreate', msg => {
       this.alive()
-      this.saw(msg.channelId, msg.id)
+      this.saw(msg.channelId, msg.id, msg.author.id)
       // One claim per message: a replay that fetched it first, or a repeat, finds it taken.
       if (!this.gap.claimLive(msg.channelId, msg.id, placesOf(msg))) return
       if (!this.messageHandler) return
@@ -313,9 +313,9 @@ export class DiscordGateway implements ChatGateway {
     this.messageHandler = handler
   }
 
-  private seenHandlers?: Array<(threadId: string, messageId: string) => void>   // unset until something listens: tests build gateways without a constructor
-  onMessageSeen(handler: (threadId: string, messageId: string) => void): void { (this.seenHandlers ??= []).push(handler) }
-  private saw(threadId: string, messageId: string): void { this.seenHandlers?.forEach(h => h(threadId, messageId)) }
+  private seenHandlers?: Array<(threadId: string, messageId: string, authorId?: string) => void>   // unset until something listens: tests build gateways without a constructor
+  onMessageSeen(handler: (threadId: string, messageId: string, authorId?: string) => void): void { (this.seenHandlers ??= []).push(handler) }
+  private saw(threadId: string, messageId: string, authorId?: string): void { this.seenHandlers?.forEach(h => h(threadId, messageId, authorId)) }
   onThreadDelete(handler: (threadId: string) => void): void {
     this.threadDeleteHandler = handler
   }

@@ -214,8 +214,8 @@ export class SlackGateway implements ChatGateway {
     this.app.message(async ({ message, client }) => {
       this.touchHeartbeat()
       // Any new message in a thread moves its tail, another app's too, before the filters below; an edit or a delete is not one.
-      const ev = message as { channel?: string; ts?: string; thread_ts?: string; subtype?: string }
-      if (ev.channel && ev.ts && NEW_MESSAGE_SUBTYPES.includes(ev.subtype)) this.saw(ev.thread_ts ? `${ev.channel}:${ev.thread_ts}` : ev.channel, ev.ts)
+      const ev = message as { channel?: string; ts?: string; thread_ts?: string; subtype?: string; user?: string }
+      if (ev.channel && ev.ts && NEW_MESSAGE_SUBTYPES.includes(ev.subtype)) this.saw(ev.thread_ts ? `${ev.channel}:${ev.thread_ts}` : ev.channel, ev.ts, ev.user)
       if (!this.messageHandler) return
       // Skip bot messages
       if (message.subtype === 'bot_message') return
@@ -379,9 +379,9 @@ export class SlackGateway implements ChatGateway {
     this.messageHandler = handler
   }
 
-  private seenHandlers?: Array<(threadId: string, messageId: string) => void>   // unset until something listens: tests build gateways without a constructor
-  onMessageSeen(handler: (threadId: string, messageId: string) => void): void { (this.seenHandlers ??= []).push(handler) }
-  private saw(threadId: string, messageId: string): void { this.seenHandlers?.forEach(h => h(threadId, messageId)) }
+  private seenHandlers?: Array<(threadId: string, messageId: string, authorId?: string) => void>   // unset until something listens: tests build gateways without a constructor
+  onMessageSeen(handler: (threadId: string, messageId: string, authorId?: string) => void): void { (this.seenHandlers ??= []).push(handler) }
+  private saw(threadId: string, messageId: string, authorId?: string): void { this.seenHandlers?.forEach(h => h(threadId, messageId, authorId)) }
 
   onThreadDelete(handler: (threadId: string) => void): void {
     this.threadDeleteHandler = handler
@@ -906,7 +906,7 @@ export class SlackGateway implements ChatGateway {
     const user = event.user ?? ''
     const isThread = !!event.thread_ts && event.thread_ts !== event.ts
     const threadId = isThread ? `${event.channel}:${event.thread_ts}` : null
-    this.saw(threadId ?? event.channel, event.ts)   // a mention delivered alone is a new message too, reported before the user lookup
+    this.saw(threadId ?? event.channel, event.ts, user)   // a mention delivered alone is a new message too, reported before the user lookup
     let username = user
     try {
       const userInfo = await client.users.info({ user })

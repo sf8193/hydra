@@ -243,8 +243,8 @@ export interface ChatGateway {
   // Event registration
   onMessage(handler: (msg: InboundMessage) => Promise<InboundOutcome>): void
   onThreadDelete(handler: (threadId: string) => void): void
-  /** Optional: told of every new message that appears in a thread, one the gateway sends, one it hears (live, or fetched again after a gap), by anyone: the daemon keeps which is the newest. Never an edit or a delete. */
-  onMessageSeen?(handler: (threadId: string, messageId: string) => void): void
+  /** Optional: told of every new message that appears in a thread, one the gateway sends, one it hears (live, or fetched again after a gap), by anyone (`authorId` when a person wrote it): the daemon keeps which is the newest, and whether the operator wrote after the note. Never an edit or a delete. */
+  onMessageSeen?(handler: (threadId: string, messageId: string, authorId?: string) => void): void
   onMessageDelete(handler: (messageId: string, threadId: string | null) => void): void
   onButtonClick(handler: (click: ButtonClick) => void): void
   onReaction?(handler: (event: ReactionEvent) => Promise<void>): void

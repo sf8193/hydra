@@ -4,12 +4,11 @@
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { forgetNote, noteDeps, postNote, _resetRollingNotes, _rollingSettled } from '../../app/rolling-notes.js'
-import { _resetTails, noteTail, tailOf } from '../../infra/thread-tail.js'
+import { forgetNote, noteDeps, noteOperatorPost, postNote, _resetRollingNotes, _rollingSettled } from '../../app/rolling-notes.js'
 import { noteWhere, ROLLING_IDLE_MS } from '../../shared/rolling-notes.js'
 import type { Note } from '../../infra/quiet-send.js'
 
-type Msg = { id: string; kind: 'notes' | 'other'; text: string }
+type Msg = { id: string; kind: 'notes' | 'operator' | 'other'; text: string }
 let thread: Msg[]
 let seq: bigint
 let archived: boolean
@@ -24,7 +23,7 @@ const count = () => thread.filter(m => m.kind === 'notes').length
 const err = (m: string) => new Error(m)
 
 beforeEach(() => {
-  _resetRollingNotes(); _resetTails()
+  _resetRollingNotes()
   thread = []; seq = 1_000_000_000_000_000_000n; archived = false; removeFailNext = 0; sendFailNext = 0; clock = 1_000_000; unseen = []
   noteDeps.path = join(tmpdir(), `rolling-notes-one-${process.pid}.json`)
   _resetRollingNotes()
@@ -32,13 +31,12 @@ beforeEach(() => {
   noteDeps.gapMs = 0
   noteDeps.time = at => `t${at}`
   noteDeps.log = () => {}
-  noteDeps.newest = tid => tailOf(tid)
   noteDeps.lost = e => (e as Error).message === 'Unknown Message' ? 'gone' : (e as Error).message === 'Thread is archived' ? 'closed' : undefined
   // Like the gateways: a post reopens an archived thread and is reported as seen.
   noteDeps.send = async (tid, text) => {
     if (sendFailNext > 0) { sendFailNext--; throw err('down') }
     archived = false
-    const id = nextId(); thread.push({ id, kind: 'notes', text }); noteTail(tid, id); return id
+    const id = nextId(); thread.push({ id, kind: 'notes', text }); return id
   }
   noteDeps.edit = async (_tid, id, text) => {
     const m = thread.find(x => x.id === id)
@@ -69,13 +67,13 @@ const PEERS = ['a', 'b', 'c', 'd']
 async function step(ev: Ev, rnd: () => number): Promise<void> {
   const peer = () => PEERS[Math.floor(rnd() * PEERS.length)]!
   switch (ev) {
-    case 'operator': { archived = false; const id = nextId(); thread.push({ id, kind: 'other', text: 'operator' }); noteTail(T, id); break }
-    case 'operatorUnseen': { const id = nextId(); thread.push({ id, kind: 'other', text: 'operator' }); unseen.push(id); break }   // lost to a gap in the connection
-    case 'replay': for (const id of unseen) noteTail(T, id); unseen = []; break
-    case 'reply': { archived = false; const id = nextId(); thread.push({ id, kind: 'other', text: 'reply' }); noteTail(T, id); break }
+    case 'operator': { archived = false; const id = nextId(); thread.push({ id, kind: 'operator', text: 'operator' }); noteOperatorPost(T, id); break }
+    case 'operatorUnseen': { const id = nextId(); thread.push({ id, kind: 'operator', text: 'operator' }); unseen.push(id); break }   // lost to a gap in the connection
+    case 'replay': for (const id of unseen) noteOperatorPost(T, id); unseen = []; break
+    case 'reply': { archived = false; const id = nextId(); thread.push({ id, kind: 'other', text: 'reply' }); break }
     case 'note': clock += 10; await postNote(T, mk(peer())); break
     case 'burst': for (let i = 0; i < 5; i++) { clock += 1; void postNote(T, mk(peer())) } break
-    case 'restart': _resetRollingNotes(true); _resetTails(); break   // memory and tails gone, the file stays
+    case 'restart': _resetRollingNotes(true); break   // memory gone, the file stays
     case 'lost': thread = thread.filter(m => m.kind !== 'notes'); break
     case 'deleteFails': removeFailNext = 1; break
     case 'postFails': sendFailNext = 1 + Math.floor(rnd() * 2); break
@@ -83,7 +81,7 @@ async function step(ev: Ev, rnd: () => number): Promise<void> {
     case 'idle': clock += ROLLING_IDLE_MS + 1; break
     case 'quiet60': clock += 60 * 86_400_000; break   // two months with nothing, then whatever comes next
     case 'kill': break   // a session killed on purpose, then respawned or resumed in the thread: the notes belong to the thread, and nothing is forgotten
-    case 'threadDeleted': thread = []; unseen = []; archived = false; forgetNote(T); _resetTails(); break
+    case 'threadDeleted': thread = []; unseen = []; archived = false; forgetNote(T); break
   }
   await _rollingSettled()
 }
@@ -92,7 +90,7 @@ function mulberry(seed: number) { return () => { seed |= 0; seed = (seed + 0x6d2
 
 test('whatever happens to a thread, it never holds more than one notes message: 400 fixed seeds of 40 random events', async () => {
   for (let seed = 1; seed <= 400; seed++) {
-    _resetRollingNotes(); _resetTails()
+    _resetRollingNotes()
     thread = []; archived = false; removeFailNext = 0; sendFailNext = 0; clock = 1_000_000; unseen = []
     const rnd = mulberry(seed), trace: string[] = []
     for (let i = 0; i < 40; i++) {
@@ -104,10 +102,10 @@ test('whatever happens to a thread, it never holds more than one notes message: 
   }
 }, 120_000)
 
-test('without a failure in the way, a note leaves exactly one message, at the bottom, after any mix of operator posts, replies, restarts, kills and a day of quiet', async () => {
+test('without a failure in the way, a note leaves exactly one message, below every operator post, after any mix of operator posts, replies, restarts, kills and quiet', async () => {
   const calm: Ev[] = ['operator', 'reply', 'note', 'burst', 'restart', 'kill', 'idle', 'quiet60', 'lost', 'archive']
   for (let seed = 1; seed <= 200; seed++) {
-    _resetRollingNotes(); _resetTails()
+    _resetRollingNotes()
     thread = []; archived = false; clock = 1_000_000
     const rnd = mulberry(seed + 5000)
     for (let i = 0; i < 30; i++) {
@@ -115,7 +113,8 @@ test('without a failure in the way, a note leaves exactly one message, at the bo
       await step(ev, rnd)
       if (ev === 'note' || ev === 'burst') {
         expect(count()).toBe(1)
-        expect(thread.at(-1)!.kind).toBe('notes')
+        const at = thread.findIndex(m => m.kind === 'notes')
+        expect(thread.findLastIndex(m => m.kind === 'operator')).toBeLessThan(at)
       }
     }
   }
