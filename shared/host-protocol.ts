@@ -199,6 +199,8 @@ export interface Host {
   /** Where a session on this host reaches the daemon (its `DAEMON_SOCK`): a path on that host's own disk. */
   readonly bridgeEndpoint: string
   view(): HostView
+  /** What the ssh destination is for attaching a terminal to a session on this host (`hydra attach`); undefined for `local`, and for a host nothing can attach to. */
+  sshTarget(): string | undefined
   /** What the host's last good snapshot said about its free RAM, while that snapshot is fresh; undefined when the host is not known to be answering (`local` always answers). */
   reading(): { freeRamMB?: number } | undefined
   snapshot(): Promise<VitalsSnapshot>

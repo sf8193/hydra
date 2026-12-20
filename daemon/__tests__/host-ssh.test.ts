@@ -6,6 +6,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { INBOX_LIMITS } from '../../config/write-confinement.js'
 import { HostProtocolError, HostUnreachableError, InvalidSshTargetError, SNAPSHOT_FRESH_MS, SSH_DRAIN_MS, sshRunner, SSH_CHANNELS, SSH_RESERVED, SshHost, TRANSPORT_MARGIN_MS, UNREACHABLE_HOLD_MS, type SshRun } from '../../infra/host/ssh-host.js'
+import { PLATFORM } from '../../infra/config.js'
 import { INTERACT_TIMEOUT_MS, KILL_TIMEOUT_MS, SCREEN_TIMEOUT_MS } from '../../infra/host/local-host.js'
 import { NEW_SESSION_TIMEOUT_MS } from '../../infra/tmux-session.js'
 import { TMUX_TIMEOUT_MS } from '../../infra/tmux.js'
@@ -342,7 +343,7 @@ describe('the ssh runner always returns', () => {
     await runner(script(`printf '%s\\n' "$@" > ${out}`))(['hydra', 'host', 'stop'], '', 5_000)
     const argv = readFileSync(out, 'utf8').trim().split('\n')
     for (const o of ['ControlMaster=auto', 'ControlPersist=10m', 'BatchMode=yes', 'StrictHostKeyChecking=yes', 'ServerAliveInterval=10', 'ServerAliveCountMax=3']) expect(argv).toContain(o)
-    expect(argv.slice(-7)).toEqual(['--', 'mini', 'env', 'PATH=/opt/homebrew/bin:/usr/local/bin:$PATH', 'hydra', 'host', 'stop'])
+    expect(argv.slice(-8)).toEqual(['--', 'mini', 'env', `CHAT_PLATFORM=${PLATFORM}`, 'PATH=/opt/homebrew/bin:/usr/local/bin:$PATH', 'hydra', 'host', 'stop'])
   })
 
   // Regression: a target that starts with `-` is an ssh option (-oProxyCommand=...), and whitespace or control characters split or corrupt it.

@@ -5,7 +5,8 @@ import { isValidSshTarget, type Host, HostName, HostTask, HostView, InteractActi
 import { decodeResponse, encodeRequest, type WireArgs, type WireOp, type WireValue } from '../../shared/host-wire.js'
 import type { VitalsSnapshot } from '../../shared/vitals-types.js'
 import { MAX_ATTACHMENT_BYTES } from '../../shared/constants.js'
-import { STATE_DIR } from '../config.js'
+import { PLATFORM, STATE_DIR } from '../config.js'
+import { FAR_PATH } from './ssh-argv.js'
 import { snapshotFrom } from '../vitals-snapshot.js'
 import { NEW_SESSION_TIMEOUT_MS } from '../tmux-session.js'
 import { TMUX_TIMEOUT_MS } from '../tmux.js'
@@ -171,10 +172,11 @@ export function startForward(
 
 /**
  * What ssh is given: the flags, the target, then the far command. A non-interactive ssh shell has a short PATH (no Homebrew), so the command runs under `env PATH=...`
- * with the two usual folders put first; the remote shell expands `$PATH`. Only fixed words and the configured command are in it: the request travels on stdin.
+ * with the two usual folders put first; the remote shell expands `$PATH`. `CHAT_PLATFORM` is this daemon's own, so the far `hydra host` reads the same platform's state folder
+ * (with two platforms' folders on the machine it refuses to guess). Only fixed words and the configured command are in it: the request travels on stdin.
  */
 export const runnerArgv = (flags: string[], target: string, argv: string[]): string[] =>
-  [...flags, '--', target, 'env', 'PATH=/opt/homebrew/bin:/usr/local/bin:$PATH', ...argv]
+  [...flags, '--', target, 'env', `CHAT_PLATFORM=${PLATFORM}`, FAR_PATH, ...argv]
 
 /** The production runner: the only place ssh and its flags appear. One master connection per target, so a call costs a channel and not a login. `bin` and `maxStdout` are for specs. */
 export function sshRunner(target: string, controlDir: string = join(STATE_DIR, 'ssh'), bin = 'ssh', maxStdout = SSH_STDOUT_CAP): SshRun {
@@ -219,6 +221,7 @@ export class SshHost implements Host {
   readonly bridgeEndpoint: string
   readonly maxSessions?: number
   private readonly sshRun: SshRun
+  private readonly target: string
   private readonly command: string
   private readonly now: () => number
   private readonly channels: Channels
@@ -237,6 +240,7 @@ export class SshHost implements Host {
     this.channels = new Channels(opts.name)
     if (opts.maxSessions !== undefined) this.maxSessions = opts.maxSessions
     this.bridgeEndpoint = remoteBridgeSock(opts.name)
+    this.target = opts.target
     this.sshRun = opts.run ?? sshRunner(opts.target)
     this.now = opts.now ?? Date.now
   }
@@ -250,6 +254,8 @@ export class SshHost implements Host {
     if (!c?.roots || this.now() - c.at > SNAPSHOT_FRESH_MS) return 'unreachable'
     return c.roots.has(tmuxName) ? 'alive' : 'dead'
   }
+
+  sshTarget(): string { return this.target }
 
   reading(): { freeRamMB?: number } | undefined {
     const c = this.cached
