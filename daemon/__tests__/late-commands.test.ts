@@ -1,10 +1,13 @@
 // A typed command fetched again after an outage is not run: the operator is told, once, and sends it again if it still stands.
 import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test'
 import { gateway } from '../../infra/config.js'
+import * as hydraConfig from '../../infra/hydra-config.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { handleCommandsIntercept } from '../../app/commands/global.js'
 import { listTemplates } from '../../app/templates.js'
-import { isTypedCommand } from '../../app/typed-commands.js'
+import { isTypedCommand as isTyped } from '../../app/typed-commands.js'
+
+const isTypedCommand = (text: string, liveThread = false): boolean => isTyped(text, { liveThread })
 import { setHydra } from './test-hydra.js'
 
 const OP = '100000000000000001', OPEN = '300000000000000001'
@@ -39,13 +42,13 @@ const COMMANDS = [
   'spawn: fix the build', 'spawn sonnet: x', 'spawn-wt: repo topic', 'spawn +mod: topic', 'new session: x', 'kill session: x', 'kill: x',
   'list sessions', 'templates', 'restart', 'restart daemon', 'health', 'protocols', 'history', 'reconnect', 'recover', 'commands', 'help', 'usage',
   'kill', 'kill!', 'kill --cascade', 'kill +d', 'destroy', 'fork', 'fork: a focus', 'forks', 'fork-e', 'review: the diff', 'build: a thing', 'listen',
-  'unlisten', 'pause', 'unpause', 'keys /clear', '! stop', 'respawn', 'resume', 'peek', 'handoff', 'handoff: a note', 'approve', 'reject', 'unwatch https://github.com/o/r/pull/1', 'yes abcde', 'no abcde', 'fix: the login page', 'investigate: the outage', 'review sonnet: the diff', 'decisions', '/decisions', 'allow', 'deny', 'login', 'status', 'watch', 'watches',
+  'unlisten', 'pause', 'unpause', 'keys /clear', '! stop', 'respawn', 'resume', 'peek', 'handoff', 'handoff: a note', 'approve', 'reject', 'unwatch https://github.com/o/r/pull/1', 'yes abcde', 'no abcde', 'fix: the login page', 'investigate: the outage', 'review sonnet: the diff', 'approve!', 'Approve.', 'cancel', 'cancel.', 'allow', 'deny', 'login', 'status', 'watch', 'watches',
 ]
 const PROSE = ['fix the login page', 'notatemplate: something', 'status on the PR?', 'restart the build when CI is green', 'help me with this', 'kill the process if it hangs', 'health check results look fine', 'yes please', 'login page is broken', 'hello', 'can you restart the thing later?', 'the health of the project looks fine', 'ship it', 'what is the status of the build?', 'killing time']
 
 test('each typed command is one, and ordinary prose is not', () => {
   expect(COMMANDS.filter(c => !isTypedCommand(c))).toEqual([])
-  expect(PROSE.filter(isTypedCommand)).toEqual([])
+  expect(PROSE.filter(p => isTypedCommand(p))).toEqual([])
 })
 
 test('every command the help text lists is one', async () => {
@@ -54,7 +57,7 @@ test('every command the help text lists is one', async () => {
   const listed = [...help.matchAll(/`([^`]+)`/g)].map(m => m[1]!).flatMap(c => c.split(' / ')).map(c => c.replace(/<model>/g, 'sonnet').replace(/<template>/g, 'review').replace(/<pr-url>/g, 'https://github.com/o/r/pull/1').replace(/<[^>]+>/g, 'x').replace(/\[[^\]]+\]/g, '').trim())
   // `x` alone, `+d` and the like are arguments, not commands; every listed phrase that starts a command is checked.
   // Not commands: a template name (any `<name>:`), `keys` and `cancel` which need or answer something, a lens a review takes.
-  const notCommands = new Set(['keys', 'cancel', '/ponytail review'])
+  const notCommands = new Set(['keys', '/ponytail review'])
   const commands = listed.filter(c => /^[a-z!/]/.test(c) && !notCommands.has(c))
   expect(commands.length).toBeGreaterThan(15)
   expect(commands.filter(c => !isTypedCommand(c))).toEqual([])
@@ -105,4 +108,41 @@ test('a late template command is not run, and is reported as not run to the gate
   }).then(r => { out = r })
   expect(out).toBe('not-run')
   expect(sent.filter(s => s.startsWith('Not run'))).toHaveLength(1)
+})
+
+test('`decisions` is a command only while decisions are on; off, it is an ordinary message, as it is live', () => {
+  expect(isTypedCommand('decisions')).toBe(false)
+  const on = spyOn(hydraConfig, 'decisionsEnabled').mockReturnValue(true)
+  try {
+    expect(isTypedCommand('decisions')).toBe(true)
+    expect(isTypedCommand('/decisions')).toBe(true)
+  } finally { on.mockRestore() }
+})
+
+test('a template word typed in a thread with a live session is a message to it, not a spawn', () => {
+  expect(isTypedCommand('fix: also handle the null case', true)).toBe(false)
+  expect(isTypedCommand('fix: also handle the null case', false)).toBe(true)
+  expect(isTypedCommand('restart', true)).toBe(true)
+})
+
+test('a tagged command is read as the router reads it: tag stripped for the commands it strips it for, not for the rest', async () => {
+  Object.defineProperty(gateway, 'botId', { get: () => '999', configurable: true })
+  try {
+    await fromOperator('<@999> restart', { late: true })
+    expect(sent.filter(s => s.startsWith('Not run'))).toHaveLength(1)
+    sent.length = 0
+    await fromOperator('<@999> fix: the login page', { late: true })
+    expect(sent.filter(s => s.startsWith('Not run'))).toEqual([])
+  } finally { delete (gateway as any).botId }
+})
+
+test('a tagged approve, reject or cancel in a thread is not run late: the prelude reads it with the tag stripped', async () => {
+  Object.defineProperty(gateway, 'botId', { get: () => '999', configurable: true })
+  try {
+    for (const word of ['<@999> approve', '<@!999> Cancel.', '<@999>approve!', '<@999> reject', 'approve!']) {
+      sent.length = 0
+      await fromOperator(word, { late: true, isThread: true, parentChannelId: OPEN, effectiveThreadId: 'T1', channelId: 'T1' })
+      expect(sent.filter(s => s.startsWith('Not run'))).toHaveLength(1)
+    }
+  } finally { delete (gateway as any).botId }
 })

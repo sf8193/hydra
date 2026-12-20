@@ -38,7 +38,7 @@ import { deliverUserMessage } from './typed-delivery.js'
 import { replyContextMeta, resolveReplyContext } from '../shared/reply-context.js'
 import { getThreadIntercept } from './pane-probe.js'
 import { takeLoginWord } from './login-outage.js'
-import { isTypedCommand, refuseLateCommand } from './typed-commands.js'
+import { isPreludeWord, isTypedCommand, refuseLateCommand } from './typed-commands.js'
 import { reportError, safeSend } from '../infra/util.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
@@ -258,6 +258,13 @@ export function bindRouter(): void {
   }
 
   gateway.onMessage(onInbound)   // inbound message routing
+  /** Whether the thread this message is in has a live session: a template word typed there is a message to it, not a spawn. */
+  function sessionLiveIn(m: InboundMessage): boolean {
+    const session = registry.getByThread(registry.resolveThreadId(m))
+    const info = session ? registry.get(session) : undefined
+    return info ? occupied(occupancy(info)) : false
+  }
+
   async function onInbound(inbound: InboundMessage): Promise<InboundOutcome> {
     if (inbound.isBot && await droppedApp(inbound)) return   // another app is heard only when hydra.toml declares it as a person
 
@@ -268,8 +275,9 @@ export function bindRouter(): void {
     // The operator's tagged command is the command: the command handlers see it without the tag. Everything after them
     // (thread delivery, the gate) reads the message as it came, tag included: Slack finds the tag in the text.
     const bare = withoutLeadingTag(inbound.content, gateway.botId)
-    if (inbound.late && isAllowed && isTypedCommand(bare)) return refuseLateCommand(inbound, bare)   // a command typed during an outage is not run late
     let msg = isAllowed && COMMAND_RE.test(bare) ? { ...inbound, content: bare } : inbound
+    // A command typed during an outage is not run late. It is read as the router below reads it: tag and all, where the router leaves the tag on.
+    if (inbound.late && isAllowed && (isTypedCommand(msg.content, { liveThread: sessionLiveIn(msg) }) || (msg.isThread && isPreludeWord(bare)))) return refuseLateCommand(inbound, msg.content)
 
     if (!isAllowed && COMMAND_RE.test(msg.content)) {
       process.stderr.write(`daemon: command-shaped message from non-allowlisted sender ${senderId} ignored — only the operator may use commands\n`)
@@ -540,12 +548,7 @@ export function bindRouter(): void {
       // Placed AFTER all hardcoded commands so new commands naturally take priority.
       // Skip in active session threads — let thread-scoped commands (design, review, build) handle it.
       {
-        const resolvedThread = registry.resolveThreadId(msg)
-        const activeSession = registry.getByThread(resolvedThread)
-        const activeInfo = activeSession ? registry.get(activeSession) : undefined
-        const liveInThread = activeInfo ? occupied(occupancy(activeInfo)) : false
-
-        const templated = liveInThread ? null : parseTemplateCommand(msg.content)
+        const templated = sessionLiveIn(msg) ? null : parseTemplateCommand(msg.content)
         if (templated) {
           void handleTemplateSpawn(msg, templated.templateName, templated.topic, templated.template, templated.model)
           return

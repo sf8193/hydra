@@ -72,8 +72,8 @@ export class GapFill<M extends { id: string; author: { bot: boolean } }> impleme
       const found = await backfillGap({
         ledger: this.ledger, gapFrom, channels: [...io.targets(), ...this.ledger.channels()], fetchAfter: io.fetchAfter, replay: io.replay,
       })
-      late = { replayed: found.replayed, notRun: found.notRun, overCap: found.overCap, tooLong: found.tooLong }
-      process.stderr.write(`discord gateway: backfill: ${found.replayed} replayed, ${found.notRun} typed commands not run, ${found.overCap} over the cap, ${found.failed} conversation(s) failed${found.tooLong ? ', gap over the age bound: none replayed' : ''}\n`)
+      late = { replayed: found.replayed, notRun: found.notRun, lost: found.lost, overCap: found.overCap, tooLong: found.tooLong }
+      process.stderr.write(`discord gateway: backfill: ${found.replayed} replayed, ${found.notRun} typed commands not run, ${found.lost} lost, ${found.overCap} over the cap, ${found.failed} conversation(s) failed${found.tooLong ? ', gap over the age bound: none replayed' : ''}\n`)
     }
     this.ledger.settled()
     this.ledger.alive()
@@ -82,6 +82,6 @@ export class GapFill<M extends { id: string; author: { bot: boolean } }> impleme
     this.outageGapMs = null
     // A short gap is not an outage, but messages left behind are always said.
     if (outage !== null) io.report(outage, late ?? undefined)
-    else if (late && gapFrom !== null && (late.overCap > 0 || late.tooLong)) io.report(Date.now() - gapFrom, late)
+    else if (late && gapFrom !== null && (late.overCap > 0 || late.tooLong || late.lost > 0)) io.report(Date.now() - gapFrom, late)
   }
 }

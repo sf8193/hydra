@@ -120,7 +120,11 @@ export class SeenLedger {
   gapFrom(): number { return this.stallFrom ?? this.aliveAt }
 
   /** A fresh identify: the gap is open until `settled`. */
-  open(): void { this.holding = true }
+  open(): void {
+    this.holding = true
+    // Written now: the heartbeat was written at the reconnect, and a file that lags it reads as another build's after an exit.
+    this.persist(true)
+  }
 
   /** The gap is filled (or given up): what the live stream saw meanwhile is saved, and the next gap is measured from here. */
   settled(): void {
@@ -212,7 +216,7 @@ function lastBeat(path: string | null): number {
 }
 
 /** `overCap`: the older messages left behind. `tooLong`: the gap was longer than the age bound, so nothing was fetched. */
-export type BackfillResult = { replayed: number; notRun: number; overCap: number; failed: number; tooLong: boolean }
+export type BackfillResult = { replayed: number; notRun: number; lost: number; overCap: number; failed: number; tooLong: boolean }
 
 export type BackfillDeps<M extends { id: string; author: { bot: boolean } }> = {
   ledger: SeenLedger
@@ -234,7 +238,7 @@ export type BackfillDeps<M extends { id: string; author: { bot: boolean } }> = {
  * so a daemon that dies mid-fill delivers it no second time.
  */
 export async function backfillGap<M extends { id: string; author: { bot: boolean } }>(deps: BackfillDeps<M>): Promise<BackfillResult> {
-  const out: BackfillResult = { replayed: 0, notRun: 0, overCap: 0, failed: 0, tooLong: false }
+  const out: BackfillResult = { replayed: 0, notRun: 0, lost: 0, overCap: 0, failed: 0, tooLong: false }
   const now = deps.now ?? Date.now
   const conversations = [...new Set(deps.channels)]
   if (now() - deps.gapFrom > BACKFILL_MAX_AGE_MS) {
@@ -266,8 +270,12 @@ export async function backfillGap<M extends { id: string; author: { bot: boolean
       deps.ledger.passed(channelId, msg.id)
       if (msg.author.bot || !fresh) continue
       if (older.has(msg.id)) { out.overCap++; continue }
-      const outcome = await withTimeout(deps.replay(msg), deps.replayTimeoutMs ?? REPLAY_TIMEOUT_MS).catch(err => process.stderr.write(`discord gateway: replayed message ${msg.id} failed: ${err}\n`))
+      const outcome = await withTimeout(deps.replay(msg), deps.replayTimeoutMs ?? REPLAY_TIMEOUT_MS).catch(err => {
+        process.stderr.write(`discord gateway: replayed message ${msg.id} failed: ${err}\n`)
+        return 'lost' as const
+      })
       if (outcome === 'not-run') out.notRun++
+      else if (outcome === 'lost') out.lost++
       else out.replayed++
     }
   }

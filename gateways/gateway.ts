@@ -45,8 +45,8 @@ export type InboundMessage = {
 /** What the inbound path did with a message: nothing to say, or it was a typed command that arrived late and was not run. */
 export type InboundOutcome = void | 'not-run'
 
-/** `replayed`: delivered. `notRun`: typed commands that arrived late and were refused. `overCap`: older messages left behind. `tooLong`: the gap was over the age bound. */
-export type LateReport = { replayed: number; notRun: number; overCap: number; tooLong: boolean }
+/** `replayed`: delivered. `notRun`: typed commands that arrived late and were refused. `lost`: a replay that threw or timed out, its id already saved, so it is not retried. `overCap`: older messages left behind. `tooLong`: the gap was over the age bound. */
+export type LateReport = { replayed: number; notRun: number; lost: number; overCap: number; tooLong: boolean }
 
 /** The gateway's fill of its own downtime at boot: what it fetched (null: nothing), and the daemon's word that sessions are back to take it. */
 export type BootBackfill = { done: Promise<LateReport | null>; release(): void }
