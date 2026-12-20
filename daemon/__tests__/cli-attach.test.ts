@@ -11,7 +11,8 @@ import { registry } from '../../sessions/registry.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { fakeCodexAdapter } from './test-harness.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
-import { hosts, type DeclaredHost } from '../../infra/host/pool.js'
+import { hosts } from '../../infra/host/pool.js'
+import { SshHost } from '../../infra/host/ssh-host.js'
 import type { HostName } from '../../shared/host-protocol.js'
 
 const CLI = join(import.meta.dir, '..', '..', 'cli', 'hydra.ts')
@@ -109,7 +110,7 @@ describe('hydra attach (Z1)', () => {
   // Regression: a session whose tmux is on another machine is attached over ssh to that machine; the local tmux is never asked for it.
   test('a session on a declared remote host → ssh -t to that host runs tmux attach there', async () => {
     const MINI = 'mini2' as HostName
-    hosts.configure([{ name: MINI, bridgeEndpoint: '/x', view: () => ({ liveness: () => 'alive' }), sshTarget: () => 'u@mini2' } as unknown as DeclaredHost])
+    hosts.configure([new SshHost({ name: MINI, target: 'u@mini2', run: async () => ({ code: 255, signal: null, stdout: '' }) })])
     try {
       const name = seed('claude', { host: MINI })
       const bin = join(home, 'sshbin'), out = join(home, 'ssh-args.txt'); mkdirSync(bin)

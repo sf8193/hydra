@@ -6,7 +6,7 @@ import { decodeResponse, encodeRequest, type WireArgs, type WireOp, type WireVal
 import type { VitalsSnapshot } from '../../shared/vitals-types.js'
 import { MAX_ATTACHMENT_BYTES } from '../../shared/constants.js'
 import { PLATFORM, STATE_DIR } from '../config.js'
-import { FAR_PATH, HOST_KEY_FLAGS } from './ssh-argv.js'
+import { FAR_PATH, HOST_KEY_FLAGS, SSH_BIN } from './ssh-argv.js'
 import { snapshotFrom } from '../vitals-snapshot.js'
 import { NEW_SESSION_TIMEOUT_MS } from '../tmux-session.js'
 import { TMUX_TIMEOUT_MS } from '../tmux.js'
@@ -149,7 +149,7 @@ export function removeStaleArgv(target: string, remoteSock: string): string[] {
 export function startForward(
   target: string, remoteSock: string, localSock: string,
   onExit: (code: number | null) => void = () => {},
-  spawn: (argv: string[]) => ChildProcess = argv => nodeSpawn('ssh', argv, { stdio: 'ignore' }),
+  spawn: (argv: string[]) => ChildProcess = argv => nodeSpawn(SSH_BIN, argv, { stdio: 'ignore' }),
 ): () => void {
   let child: ChildProcess | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -179,7 +179,7 @@ export const runnerArgv = (flags: string[], target: string, argv: string[]): str
   [...flags, '--', target, 'env', `CHAT_PLATFORM=${PLATFORM}`, FAR_PATH, ...argv]
 
 /** The production runner: the only place ssh and its flags appear. One master connection per target, so a call costs a channel and not a login. `bin` and `maxStdout` are for specs. */
-export function sshRunner(target: string, controlDir: string = join(STATE_DIR, 'ssh'), bin = 'ssh', maxStdout = SSH_STDOUT_CAP): SshRun {
+export function sshRunner(target: string, controlDir: string = join(STATE_DIR, 'ssh'), bin = SSH_BIN, maxStdout = SSH_STDOUT_CAP): SshRun {
   if (!isValidSshTarget(target)) throw new InvalidSshTargetError(target)
   secureControlDir(controlDir)
   const flags = ['-o', 'ControlMaster=auto', '-o', `ControlPath=${join(controlDir, '%C')}`, '-o', 'ControlPersist=10m', ...LINK_FLAGS]
