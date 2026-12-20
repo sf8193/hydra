@@ -71,7 +71,7 @@ export const RULES: Rule[] = [
     // so a slow tmux reads the same everywhere. The CLI files and the recovery script are their own processes.
     allowed: ['infra/tmux.ts', 'cli/helpers.ts', 'scripts/check-codex-recovery.ts'],
     tests: false, ts: true,
-    why: 'ask tmuxSessionState / tmuxHasSession (infra/tmux.ts) or occupancy, not has-session',
+    why: 'ask tmuxSessionState / tmuxHasSession / tmuxLiveness (infra/tmux.ts) or occupancy, not has-session',
   },
   {
     name: 'raw tmux kill-session|window|pane exec',

@@ -247,6 +247,8 @@ describe('bridgeWaitMs', () => {
 })
 
 describe('an unreachable session', () => {
+  afterEach(() => setDeliveryGate(undefined))
+
   it('a queue send lands on it, a send without queue is told to wait (exit 5), and send_to_thread is let through', async () => {
     setDeliveryGate(() => undefined)
     const info = { sessionId: 'u-2', tmuxName: 'u-2', createdAt: 0, adapter: { liveness: () => 'unreachable', deliver: async () => ({ status: 'accepted' }) } } as any
