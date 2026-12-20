@@ -83,12 +83,12 @@ test('Discord and Slack each write a relative time the platform keeps current', 
 
 test('a deleted message or an archived thread is told apart from any other edit failure', () => {
   const d = Object.create(DiscordGateway.prototype) as DiscordGateway
-  expect(d.messageLost!({ code: 10008 })).toBe(true)
-  expect(d.messageLost!({ code: 50083 })).toBe(true)
-  expect(d.messageLost!({ code: 50013 })).toBe(false)
+  expect(d.messageLost!({ code: 10008 })).toBe('gone')
+  expect(d.messageLost!({ code: 50083 })).toBe('closed')
+  expect(d.messageLost!({ code: 50013 })).toBeUndefined()
   const s = Object.create(SlackGateway.prototype) as SlackGateway
-  expect(s.messageLost!({ data: { error: 'message_not_found' } })).toBe(true)
-  expect(s.messageLost!({ data: { error: 'ratelimited' } })).toBe(false)
+  expect(s.messageLost!({ data: { error: 'message_not_found' } })).toBe('gone')
+  expect(s.messageLost!({ data: { error: 'ratelimited' } })).toBeUndefined()
 })
 
 // What the notes ask (infra/thread-tail.ts): the newest message in a thread is the last the daemon posted or heard.
@@ -124,4 +124,15 @@ test('Discord: a silent post carries SUPPRESS_NOTIFICATIONS (4096), beside suppr
   await d.send('100', 'note', { subtext: true, silent: true, unfurl: false })
   await d.send('100', 'note', { subtext: true })
   expect(bodies.map(b => b.flags)).toEqual([4096, 4 | 4096, undefined])
+})
+
+test('Discord: a post with a key carries it as an enforced nonce, so a retry of the same post yields the same message; one without carries none', async () => {
+  const d = Object.create(DiscordGateway.prototype) as DiscordGateway
+  const bodies: any[] = []
+  const ch = { id: '100', isTextBased: () => true, isThread: () => false, parentId: null, send: async (b: any) => { bodies.push(b); return { id: 'm1', channelId: '100' } } }
+  ;(d as any).client = { channels: { fetch: async () => ch } }
+  ;(d as any).noteSent = () => {}
+  await d.send('100', 'note', { subtext: true, nonce: 'k1' })
+  await d.send('100', 'note', { subtext: true })
+  expect(bodies.map(b => [b.nonce, b.enforceNonce])).toEqual([['k1', true], [undefined, undefined]])
 })

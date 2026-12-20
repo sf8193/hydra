@@ -535,7 +535,7 @@ describe('the receiver\'s thread shows a one-line note that a hand-off arrived',
       registry.setThread('deep-thread', deep.sessionId)
       await send('ops-s', ask())
       await _rollingSettled()
-      expect(sentTo).toEqual([{ id: 'deep-thread', opts: { subtext: true, silent: true } }])   // by default a rolling note, posted silent
+      expect(sentTo).toEqual([{ id: 'deep-thread', opts: { subtext: true, silent: true, nonce: expect.any(String) } }])   // by default a rolling note, posted silent
       registry.deleteThread('deep-thread')
     } finally { (gateway as any).send = realSend }
   })

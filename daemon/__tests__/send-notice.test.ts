@@ -19,14 +19,14 @@ const mk = (id: string, name: string, over: Partial<SessionInfo> = {}): SessionI
   return info
 }
 
-const posts: { channel: string; text: string; opts?: { subtext?: boolean } }[] = []
+const posts: { channel: string; text: string; opts?: { subtext?: boolean; nonce?: string } }[] = []
 const delivered: { to: string; content: string }[] = []
 const saved = { send: gateway.send, deliver: transport.deliver }
 
 beforeEach(() => {
   _setHydraConfigForTesting({ ...currentHydraConfig(), sessionNotes: 'lines' })   // these tests read the line each send posts
   posts.length = 0; delivered.length = 0
-  ;(gateway as any).send = async (channel: string, text: string, opts?: { subtext?: boolean }) => { posts.push({ channel, text, opts }); return { id: 'm', channelId: channel } }
+  ;(gateway as any).send = async (channel: string, text: string, opts?: { subtext?: boolean; nonce?: string }) => { posts.push({ channel, text, opts }); return { id: 'm', channelId: channel } }
   ;(transport as any).deliver = async (to: string, msg: { content: string }) => { delivered.push({ to, content: msg.content }); return { status: 'accepted' } }
 })
 afterEach(() => {
@@ -41,8 +41,8 @@ test('a send posts a subtext line in each thread: from the sender in the recipie
   mk('sn-b', 'snbeta')
   await executeTool('send_to_thread', { target: 'snbeta', type: 'result', text: 'body', summary: 'PR up' }, 'sn-a')
   expect(posts).toEqual([
-    { channel: 'sn-b-thread', text: expect.stringMatching(/^📨 from \S+ \[snalpha\]\(<https:\/\/x\/sn-a>\) → ✅ PR up$/), opts: { subtext: true } },
-    { channel: 'sn-a-thread', text: expect.stringMatching(/^📤 to \S+ \[snbeta\]\(<https:\/\/x\/sn-b>\) → ✅ PR up$/), opts: { subtext: true } },
+    { channel: 'sn-b-thread', text: expect.stringMatching(/^📨 from \S+ \[snalpha\]\(<https:\/\/x\/sn-a>\) → ✅ PR up$/), opts: { subtext: true, nonce: expect.any(String) } },
+    { channel: 'sn-a-thread', text: expect.stringMatching(/^📤 to \S+ \[snbeta\]\(<https:\/\/x\/sn-b>\) → ✅ PR up$/), opts: { subtext: true, nonce: expect.any(String) } },
   ])
 })
 
@@ -51,8 +51,8 @@ test('a question posts its line in each thread, marked ❓', async () => {
   mk('sn-b', 'snbeta')
   const res = await executeTool('send_to_thread', { target: 'snbeta', type: 'question', text: 'main or a branch?' }, 'sn-a')
   expect(posts).toEqual([
-    { channel: 'sn-b-thread', text: expect.stringMatching(/^📨 from \S+ \[snalpha\]\(<https:\/\/x\/sn-a>\) → ❓ main or a branch\?$/), opts: { subtext: true } },
-    { channel: 'sn-a-thread', text: expect.stringMatching(/^📤 to \S+ \[snbeta\]\(<https:\/\/x\/sn-b>\) → ❓ main or a branch\?$/), opts: { subtext: true } },
+    { channel: 'sn-b-thread', text: expect.stringMatching(/^📨 from \S+ \[snalpha\]\(<https:\/\/x\/sn-a>\) → ❓ main or a branch\?$/), opts: { subtext: true, nonce: expect.any(String) } },
+    { channel: 'sn-a-thread', text: expect.stringMatching(/^📤 to \S+ \[snbeta\]\(<https:\/\/x\/sn-b>\) → ❓ main or a branch\?$/), opts: { subtext: true, nonce: expect.any(String) } },
   ])
   expect((res.content[0] as { text: string }).text).toBe('delivered to snbeta; one-line note in their thread and yours')
 })

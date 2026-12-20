@@ -3,12 +3,11 @@ import { readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { bindRollingNotes, forgetNote, noteDeps, noteOperatorPost, postNote, _resetRollingNotes, _rollingSettled } from '../../app/rolling-notes.js'
+import { bindRollingNotes, forgetNote, noteDeps, postNote, _resetRollingNotes, _rollingSettled } from '../../app/rolling-notes.js'
 import { emit } from '../../infra/event-bus.js'
 import { gateway } from '../../infra/config.js'
 import { linesNote, quietSend, type Note } from '../../infra/quiet-send.js'
 import { _resetTails, noteTail, tailOf } from '../../infra/thread-tail.js'
-import { SAVED_TTL_MS } from '../../infra/rolling-notes-store.js'
 import { foldPeer, noteWhere, ROLLING_MAX_PEERS, SESSION_NOTES, type Peer } from '../../shared/rolling-notes.js'
 import type { SendType } from '../../shared/tool-definitions.js'
 
@@ -34,7 +33,7 @@ beforeEach(() => {
   noteDeps.gapMs = 30
   noteDeps.time = at => `t${(at - 1_000_000) / 1000}`
   noteDeps.log = m => logs.push(m)
-  noteDeps.lost = err => ['Unknown Message', 'Thread is archived'].includes((err as Error).message)
+  noteDeps.lost = err => (err as Error).message === 'Unknown Message' ? 'gone' : (err as Error).message === 'Thread is archived' ? 'closed' : undefined
   noteDeps.send = async (threadId, text, _silent) => { if (sendFails > 0) { sendFails--; throw new Error('down') }; calls.push({ op: 'send', threadId, text }); tail = `100${calls.filter(c => c.op === 'send').length}`; return tail }   // like the gateway, a post is the thread's newest message
   noteDeps.newest = () => tail
   noteDeps.remove = async (threadId, id) => { await removeGate; if (removeFails) throw new Error(removeFails); calls.push({ op: 'delete', threadId, id, text: '' }) }
@@ -85,37 +84,6 @@ test('threads do not share a message', async () => {
   expect(calls.map(c => `${c.op}:${c.threadId}`)).toEqual(['send:T1', 'send:T2'])
 })
 
-test('after the operator writes in the thread, the next send starts a new message with fresh counts', async () => {
-  await post('T1', note('vale', 'result', 'before'))
-  noteOperatorPost('T1')
-  clock += 60_000
-  await post('T1', note('vale', 'result', 'after', clock))
-  expect(calls.map(c => c.op)).toEqual(['send', 'send'])
-  expect(calls[1]!.text).toBe('🔁 ⚡ vale · 📤0 📨1 · t60 · ← ✅ after')
-})
-
-test('what waited for its edit is shown when the operator writes, and no later timer edits the old message', async () => {
-  await post('T1', note('vale', 'result', 'a'))
-  await post('T1', note('vale', 'result', 'b'))
-  noteOperatorPost('T1')
-  await sleep(20)
-  expect(calls.map(c => `${c.op}:${c.id ?? ''}`)).toEqual(['send:', 'edit:1001'])
-  expect(calls[1]!.text).toContain('📨2')
-  clock += 1000
-  await sleep(60)
-  expect(calls).toHaveLength(2)
-})
-
-test('the operator writing with a note waiting: the flush edits the old message in place, never below the operator, and the next note starts the new one', async () => {
-  await post('T1', note('vale', 'result', 'a'))
-  await post('T1', note('vale', 'result', 'b'))
-  tail = 'operator-1'   // the gateway has heard the post before the router reaches noteOperatorPost
-  noteOperatorPost('T1')
-  await _rollingSettled()
-  await post('T1', note('vale', 'result', 'c'))
-  expect(calls.map(c => `${c.op}:${c.id ?? ''}`)).toEqual(['send:', 'edit:1001', 'send:'])
-})
-
 test('a post that fails after the delete is tried once more; if that fails too the next note posts', async () => {
   await post('T1', note('vale', 'result', 'a'))
   tail = 'reply-1'
@@ -144,180 +112,61 @@ test('the gateway\'s messages seen keep the thread\'s newest message', () => {
   expect(tailOf('T1')).toBe('1005')
 })
 
-/** The handler the gateway is given, with the operator being 'U-op'. */
-function seenHandler(): (t: string, id: string, author?: string) => void {
-  const real = gateway.onMessageSeen
-  let handler: ((t: string, id: string, author?: string) => void) | undefined
-  ;(gateway as any).onMessageSeen = (h: typeof handler) => { handler = h }
-  try { bindRollingNotes() } finally { (gateway as any).onMessageSeen = real }
-  noteDeps.isOperator = id => id === 'U-op'
-  return handler!
-}
-
-test('the operator heard by the gateway closes the stretch at once: a write waiting, or queued, edits in place and never moves below them', async () => {
-  const seen = seenHandler()
+test('a session killed on purpose keeps its thread\'s message: a respawn or resume in the thread goes on with it, and no second one is posted', async () => {
+  bindRollingNotes()
   await post('T1', note('vale', 'result', 'a'))
-  await post('T1', note('vale', 'result', 'b'))   // waits for the edit gap
-  tail = '1900'; seen('T1', '1900', 'U-op')        // the router has not reached noteOperatorPost yet
-  await sleep(60)                                    // the timer fires
-  expect(calls.map(c => `${c.op}:${c.id ?? ''}`)).toEqual(['send:', 'edit:1001'])
-  clock += 1000
-  await post('T1', note('vale', 'result', 'c'))      // the next note is the new stretch's message
-  expect(calls.map(c => c.op)).toEqual(['send', 'edit', 'send'])
-})
-
-test('a write already queued when the operator writes does not move the message either', async () => {
-  const seen = seenHandler()
-  await post('T1', note('vale', 'result', 'a'))
-  clock += 1000
-  tail = '1900'
-  void postNote('T1', note('vale', 'result', 'b'))
-  seen('T1', '1900', 'U-op')
-  await _rollingSettled()
-  expect(calls.map(c => c.op)).toEqual(['send', 'edit'])
-})
-
-test('a delete already in flight when the operator writes: the old message is posted again before the new stretch\'s message, so it is not left below it', async () => {
-  const seen = seenHandler()
-  await post('T1', note('vale', 'result', 'a'))
-  clock += 1000
-  tail = '1500'
-  let release!: () => void
-  removeGate = new Promise<void>(r => { release = r })
-  void postNote('T1', note('vale', 'result', 'b'))
-  await sleep(5)                                    // the delete is out, waiting on the platform
-  tail = '1900'; seen('T1', '1900', 'U-op')
-  void postNote('T1', note('vale', 'result', 'c'))  // the new stretch
-  release()
-  await _rollingSettled()
-  expect(calls.map(c => c.op)).toEqual(['send', 'delete', 'send', 'send'])
-  expect(calls[2]!.text).toContain('📨2')
-  expect(calls[3]!.text).toContain('📨1')
-})
-
-test('the same operator message heard twice closes the stretch once: a repeat does not close the next one', async () => {
-  const seen = seenHandler()
-  await post('T1', note('vale', 'result', 'a'))
-  tail = '1900'; seen('T1', '1900', 'U-op')
-  await post('T1', note('vale', 'result', 'b'))      // the new stretch
-  seen('T1', '1900', 'U-op')                          // a replay, or a retried event
-  clock += 1000
-  await post('T1', note('vale', 'result', 'c'))
-  expect(calls.map(c => c.op)).toEqual(['send', 'send', 'edit'])
-})
-
-test('an operator message heard after a later message still closes the stretch: events arrive late', async () => {
-  const seen = seenHandler()
-  await post('T1', note('vale', 'result', 'a'))
-  await post('T1', note('vale', 'result', 'b'))      // waits for the gap
-  tail = '2000'; seen('T1', '2000')                  // a session's post, heard first
-  seen('T1', '1900', 'U-op')                          // the operator's older message, heard second
-  await sleep(60)
-  expect(calls.map(c => `${c.op}:${c.id ?? ''}`)).toEqual(['send:', 'edit:1001'])
-  clock += 1000
-  await post('T1', note('vale', 'result', 'c'))
-  expect(calls.map(c => c.op)).toEqual(['send', 'edit', 'send'])
-})
-
-test('the last operator message that closed a stretch is saved: after a restart a replay of it closes nothing', async () => {
-  const seen = seenHandler()
-  await post('T1', note('vale', 'result', 'a'))
-  seen('T1', '1900', 'U-op')
-  await post('T1', note('vale', 'result', 'b'))      // the new stretch
-  restart(); tail = '1002'
-  seen('T1', '1900', 'U-op')                          // replayed after the restart
-  clock += 1000
-  await post('T1', note('vale', 'result', 'c'))
-  expect(calls.map(c => c.op)).toEqual(['send', 'send', 'edit'])
-  seen('T1', '2100', 'U-op')                          // a newer one still closes
-  await post('T1', note('vale', 'result', 'd'))
-  expect(calls.map(c => c.op)).toEqual(['send', 'send', 'edit', 'send'])
-})
-
-test('an operator message heard when the thread has no stretch is saved too', async () => {
-  const seen = seenHandler()
-  seen('T1', '1900', 'U-op')
-  restart()                                           // nothing else was written since
-  await post('T1', note('vale', 'result', 'a'))
-  tail = '1001'
-  seen('T1', '1900', 'U-op')
-  clock += 1000
+  emit('session:death', { sessionId: 's', threadId: 'T1', wasOwner: true, tmuxName: 't', deliberate: true })
+  expect(Object.keys(JSON.parse(readFileSync(noteDeps.path, 'utf8')).threads)).toEqual(['T1'])
+  tail = 'reply-1'
+  clock += 100
   await post('T1', note('vale', 'result', 'b'))
-  expect(calls.map(c => c.op)).toEqual(['send', 'edit'])
+  expect(calls.map(c => `${c.op}:${c.id ?? ''}`)).toEqual(['send:', 'delete:1001', 'send:'])
+  expect(calls.at(-1)!.text).toContain('📨2')
 })
 
-test('a saved close that does not read right, or is old, blocks nothing; a good one blocks an older message', async () => {
-  const peers = [{ key: 'vale', name: 'vale', emoji: '⚡', sent: 0, received: 1, at: clock, dir: 'received', type: 'result', headline: 'x' }]
-  for (const [close, blocks] of [[{ id: 'x', at: clock }, false], [{ id: '9999', at: clock - SAVED_TTL_MS - 1 }, false], [{ id: '9999', at: clock }, true]] as const) {
-    _resetRollingNotes(); calls = []; tail = undefined
-    writeFileSync(noteDeps.path, JSON.stringify({ threads: { T1: { messageId: '1001', at: clock, peers } }, closes: { T1: close } }))
-    const seen = seenHandler()
-    seen('T1', '1900', 'U-op')
-    clock += 1000
-    await post('T1', note('vale', 'result', 'a'))
-    expect(calls.map(c => c.op)).toEqual(blocks ? ['delete', 'send'] : ['send'])
-  }
-})
-
-test('a delete that never returns holds the next stretch only for the wait: then it goes ahead', async () => {
-  const seen = seenHandler()
-  noteDeps.closedWaitMs = 30
-  await post('T1', note('vale', 'result', 'a'))
-  clock += 1000
-  tail = '1500'
-  removeGate = new Promise<void>(() => {})
-  void postNote('T1', note('vale', 'result', 'b'))
-  await sleep(5)
-  tail = '1900'; seen('T1', '1900', 'U-op')
-  void postNote('T1', note('vale', 'result', 'c'))
-  await sleep(10)
-  expect(calls.map(c => c.op)).toEqual(['send'])     // still waiting for the move
-  await sleep(60)
-  expect(calls.map(c => c.op)).toEqual(['send', 'send'])
-})
-
-test('an edit still in progress does not hold the next stretch', async () => {
-  const seen = seenHandler()
-  noteDeps.closedWaitMs = 10_000
-  await post('T1', note('vale', 'result', 'a'))
-  clock += 1000
-  let release!: () => void
-  const edit = noteDeps.edit
-  noteDeps.edit = async (t, id, text) => { await new Promise<void>(r => { release = r }); return edit(t, id, text) }
-  tail = '1001'
-  void postNote('T1', note('vale', 'result', 'b'))   // an edit in place, hanging
-  await sleep(5)
-  tail = '1900'; seen('T1', '1900', 'U-op')
-  void postNote('T1', note('vale', 'result', 'c'))
-  await sleep(20)
-  expect(calls.map(c => c.op)).toEqual(['send', 'send'])
-  release()
-})
-
-test('someone who is not the operator writing below the note does not close it: the note moves', async () => {
-  const seen = seenHandler()
-  await post('T1', note('vale', 'result', 'a'))
-  clock += 1000
-  tail = '1900'; seen('T1', '1900', 'U-other')
-  await post('T1', note('vale', 'result', 'b'))
-  expect(calls.map(c => c.op)).toEqual(['send', 'delete', 'send'])
-})
-
-test('a session ended on purpose drops its thread\'s saved stretch; one that is not ended on purpose keeps it', async () => {
+test('a deleted thread drops its saved message and lines', async () => {
   bindRollingNotes()
   await post('T1', note('vale', 'result', 'a'))
   await post('T2', note('vale', 'result', 'a'))
-  emit('session:death', { sessionId: 's', threadId: 'T1', wasOwner: true, tmuxName: 't' })
-  emit('session:death', { sessionId: 's', threadId: 'T2', wasOwner: true, tmuxName: 't', deliberate: true })
-  expect(Object.keys(JSON.parse(readFileSync(noteDeps.path, 'utf8')).threads)).toEqual(['T1'])
-  forgetNote('T1')
+  emit('thread:destroyed', { threadId: 'T1' })
+  expect(Object.keys(JSON.parse(readFileSync(noteDeps.path, 'utf8')).threads)).toEqual(['T2'])
+  forgetNote('T2')
   expect(JSON.parse(readFileSync(noteDeps.path, 'utf8')).threads).toEqual({})
 })
 
-test('the operator writing in a thread with no rolling message changes nothing', () => {
-  noteOperatorPost('T9')
-  expect(calls).toEqual([])
+test('a thread quiet for 60 days keeps its message: the next note moves it, and no second one is posted', async () => {
+  await post('T1', note('vale', 'result', 'a'))
+  restart()
+  clock += 60 * 86_400_000
+  tail = undefined
+  await post('T1', note('plume', 'result', 'b'))
+  expect(calls.map(c => `${c.op}:${c.id ?? ''}`)).toEqual(['send:', 'delete:1001', 'send:'])
 })
+
+test('the file keeps the 2000 most recently noted threads', async () => {
+  const peers = [{ key: 'vale', name: 'vale', emoji: '⚡', sent: 0, received: 1, at: 0, dir: 'received', type: 'result', headline: 'x' }]
+  const threads: Record<string, unknown> = {}
+  for (let i = 0; i < 2_001; i++) threads[`T${i}`] = { messageId: String(2000 + i), at: i, peers: [{ ...peers[0], at: i }] }
+  writeFileSync(noteDeps.path, JSON.stringify({ threads }))
+  _resetRollingNotes(true)
+  await post('T5000', note('vale', 'result', 'a'))
+  const saved = Object.keys(JSON.parse(readFileSync(noteDeps.path, 'utf8')).threads)
+  expect(saved).toHaveLength(2_000)
+  expect(saved).toContain('T5000')
+  expect(saved).not.toContain('T0')
+  expect(saved).not.toContain('T1')
+})
+
+test('the post carries one key for every try, so a try whose answer was lost does not leave a copy', async () => {
+  const keys: (string | undefined)[] = []
+  const realSend = (gateway as any).send
+  ;(gateway as any).send = async (_t: string, _text: string, opts: { nonce?: string }) => { keys.push(opts.nonce); if (keys.length === 1) throw new Error('ECONNRESET'); return { id: '9', channelId: 'T1' } }
+  try { expect(await real.send('T1', 'x', true)).toBe('9') } finally { (gateway as any).send = realSend }
+  expect(keys).toHaveLength(2)
+  expect(keys[0]).toBeTruthy()
+  expect(keys[0]).toBe(keys[1])
+  expect(keys[0]!.length).toBeLessThanOrEqual(25)
+}, 10_000)
 
 test('an edit refused because the message was deleted is posted again as a new message, which later sends edit', async () => {
   await post('T1', note('vale', 'result', 'a'))
@@ -407,7 +256,7 @@ test('a rolling post is silent, a line of its own is not', async () => {
   const realSend = gateway.send
   ;(gateway as any).send = async (_t: string, _x: string, opts: unknown) => { seen.push(opts); return { id: 'x', channelId: 'T1' } }
   try { await real.send('T1', 'hello', true); await real.send('T1', 'a line of its own', false) } finally { (gateway as any).send = realSend }
-  expect(seen).toEqual([{ subtext: true, silent: true }, { subtext: true }])
+  expect(seen).toMatchObject([{ subtext: true, silent: true }, { subtext: true }])
 })
 
 // A restart (modelled by forgetting memory; the file stays) goes on with the same message.
@@ -444,28 +293,7 @@ test('after a restart a message that is gone, or whose thread is closed, is post
   }
 })
 
-test('the operator writing clears the thread\'s saved stretch: after a restart the next note is a new message', async () => {
-  await post('T1', note('vale', 'result', 'a'))
-  noteOperatorPost('T1')
-  restart()
-  clock += 100
-  await post('T1', note('vale', 'result', 'b'))
-  expect(calls.map(c => c.op)).toEqual(['send', 'send'])
-  expect(Object.keys(JSON.parse(readFileSync(noteDeps.path, 'utf8')).threads)).toEqual(['T1'])
-  expect(JSON.parse(readFileSync(noteDeps.path, 'utf8')).threads.T1.peers[0].headline).toBe('b')
-})
-
-test('the operator writing as the first thing after a restart still clears the saved stretch', async () => {
-  await post('T1', note('vale', 'result', 'a'))
-  restart()
-  noteOperatorPost('T1')
-  restart()
-  clock += 100
-  await post('T1', note('vale', 'result', 'b'))
-  expect(calls.map(c => c.op)).toEqual(['send', 'send'])
-})
-
-test('a saved stretch whose lines do not read right is not taken up', async () => {
+test('a saved message whose lines do not read right is not taken up', async () => {
   writeFileSync(noteDeps.path, JSON.stringify({ threads: { T1: { messageId: '1001', at: clock, peers: [{ key: 'vale', name: 'vale' }] } } }))
   await post('T1', note('vale', 'result', 'a'))
   expect(calls.map(c => c.op)).toEqual(['send'])
@@ -493,10 +321,10 @@ test('with no file, or one that cannot be read, the notes start empty', async ()
   }
 })
 
-test('a saved stretch untouched for two weeks is not taken up', async () => {
-  writeFileSync(noteDeps.path, JSON.stringify({ threads: { T1: { messageId: 'old', at: clock - SAVED_TTL_MS - 1, peers: [{ key: 'vale', name: 'vale', emoji: '⚡', sent: 0, received: 1, at: 1, dir: 'received', type: 'result', headline: 'x' }] } } }))
+test('a saved message is kept however long ago it was noted: the thread has one message, and a new one would leave it behind', async () => {
+  writeFileSync(noteDeps.path, JSON.stringify({ threads: { T1: { messageId: '1001', at: 1, peers: [{ key: 'vale', name: 'vale', emoji: '⚡', sent: 0, received: 1, at: 1, dir: 'received', type: 'result', headline: 'x' }] } } }))
   await post('T1', note('vale', 'result', 'a'))
-  expect(calls.map(c => c.op)).toEqual(['send'])
+  expect(calls.map(c => c.op)).toEqual(['delete', 'send'])   // moved: what the thread holds is not known after a start
 })
 
 test('a file that cannot be written is logged and the notes go on', async () => {
@@ -560,7 +388,44 @@ test('an edit refused because the thread was archived is posted again as a new m
   clock += 100
   editFails = 'Thread is archived'
   await post('T1', note('vale', 'result', 'b'))
+  // the old message still exists in an archived thread: the new one is posted first (it reopens the thread), then the old one goes
+  expect(calls.map(c => `${c.op}:${c.id ?? ''}`)).toEqual(['send:', 'send:', 'delete:1001'])
+})
+
+test('a move refused because the thread is archived also posts first and deletes the old message after, and keeps the old one if the post fails', async () => {
+  await post('T1', note('vale', 'result', 'a'))
+  tail = 'reply-1'
+  removeFails = 'Thread is archived'
+  clock += 100
+  sendFails = 1
+  await post('T1', note('vale', 'result', 'b'))
+  expect(calls.map(c => c.op)).toEqual(['send'])
+  removeFails = false
+  clock += 100
+  await post('T1', note('vale', 'result', 'c'))
+  expect(calls.map(c => `${c.op}:${c.id ?? ''}`)).toEqual(['send:', 'delete:1001', 'send:'])   // the first post failed, so the old message was kept; the thread is open again now
+  expect(calls[2]!.text).toContain('📨3')
+})
+
+test('an old message that cannot be deleted after the new one is up is kept, saved across a restart, and deleted by a later write', async () => {
+  await post('T1', note('vale', 'result', 'a'))
+  clock += 100
+  editFails = 'Thread is archived'
+  removeFails = 'Internal Server Error'
+  await post('T1', note('vale', 'result', 'b'))
   expect(calls.map(c => c.op)).toEqual(['send', 'send'])
+  expect(JSON.parse(readFileSync(noteDeps.path, 'utf8')).threads.T1).toMatchObject({ messageId: '1002', leftover: ['1001'] })
+  restart()
+  editFails = false
+  tail = '1002'
+  clock += 100
+  await post('T1', note('vale', 'result', 'c'))   // the platform still refuses the delete: it stays on the list
+  expect(JSON.parse(readFileSync(noteDeps.path, 'utf8')).threads.T1.leftover).toEqual(['1001'])
+  removeFails = false
+  clock += 100
+  await post('T1', note('vale', 'result', 'd'))
+  expect(calls.map(c => `${c.op}:${c.id ?? ''}`)).toEqual(['send:', 'send:', 'edit:1002', 'delete:1001', 'edit:1002'])
+  expect(JSON.parse(readFileSync(noteDeps.path, 'utf8')).threads.T1.leftover).toBeUndefined()
 })
 
 test('a post that fails on the network is tried again', async () => {
@@ -619,15 +484,6 @@ test('a thread whose newest message is not known reads as the note being newest'
   expect(calls.map(c => c.op)).toEqual(['send', 'edit'])
 })
 
-test('after the operator writes, the old note stays as the record and the next note is a new message, with no delete', async () => {
-  await post('T1', note('vale', 'result', 'a'))
-  noteOperatorPost('T1')
-  tail = 'operator-1'
-  clock += 100
-  await post('T1', note('vale', 'result', 'b'))
-  expect(calls.map(c => c.op)).toEqual(['send', 'send'])
-})
-
 test('a delete that finds the message gone posts the new message once, and does not edit', async () => {
   await post('T1', note('vale', 'result', 'a'))
   tail = 'reply-1'
@@ -660,4 +516,65 @@ test('a move is one write: it waits out the edit gap like an edit', async () => 
   clock += 30
   await sleep(80)
   expect(calls.map(c => c.op)).toEqual(['send', 'delete', 'send'])
+})
+
+// One message per thread, ever: what the operator (or anyone) posts is just another message below it.
+test('an operator post is just a message below the note: the next note moves it, with no new message', async () => {
+  await post('T1', note('vale', 'result', 'a'))
+  tail = '1900'; noteTail('T1', '1900')   // the operator wrote
+  clock += 1000
+  await post('T1', note('vale', 'result', 'b'))
+  expect(calls.map(c => `${c.op}:${c.id ?? ''}`)).toEqual(['send:', 'delete:1001', 'send:'])
+  expect(calls[2]!.text).toContain('📨2')
+})
+
+test('ten alternating operator posts and notes leave exactly one 🔁 message in the thread, the last one', async () => {
+  type M = { id: string; text: string }
+  const thread: M[] = []
+  let next = 5000
+  noteDeps.send = async (_t, text) => { const id = String(next++); thread.push({ id, text }); return id }
+  noteDeps.edit = async (_t, id, text) => { thread.find(m => m.id === id)!.text = text }
+  noteDeps.remove = async (_t, id) => { thread.splice(thread.findIndex(m => m.id === id), 1) }
+  noteDeps.newest = () => thread.at(-1)?.id
+  const peers = ['vale', 'wren', 'bear']
+  for (let i = 0; i < 10; i++) {
+    thread.push({ id: String(next++), text: `operator ${i}` })
+    clock += 6000
+    await post('T1', note(peers[i % 3]!, 'result', `note ${i}`, clock))
+    expect(thread.filter(m => m.text.startsWith('🔁'))).toHaveLength(1)
+    expect(thread.at(-1)!.text.startsWith('🔁')).toBe(true)
+  }
+  expect(thread.filter(m => m.text.startsWith('operator'))).toHaveLength(10)
+  expect(thread.at(-1)!.text.split('\n')).toHaveLength(3)
+})
+
+test('a session\'s line is dropped after a day without a note; its counts start again when it comes back', async () => {
+  await post('T1', note('vale', 'result', 'a', clock))
+  clock += 60_000
+  await post('T1', note('wren', 'result', 'b', clock))
+  clock += 24 * 60 * 60 * 1000 - 30_000   // vale has been idle a day and a half minute; wren has not
+  await post('T1', note('bear', 'result', 'c', clock))
+  const lines = calls.at(-1)!.text.split('\n')
+  expect(lines.map(l => l.includes(' wren ') ? 'wren' : l.includes(' bear ') ? 'bear' : 'other')).toEqual(['wren', 'bear'])
+  clock += 24 * 60 * 60 * 1000 + 1000   // now everyone has been idle a day
+  await post('T1', note('vale', 'result', 'again', clock))
+  expect(calls.at(-1)!.text.split('\n')).toHaveLength(1)
+  expect(calls.at(-1)!.text).toContain('📤0 📨1')
+})
+
+test('the file of the build before this one (a close map, stretch fields) is read, and this build\'s file carries only what that build reads', async () => {
+  const peers = [{ key: 'vale', name: 'vale', emoji: '⚡', sent: 0, received: 1, at: clock, dir: 'received', type: 'result', headline: 'x' }]
+  writeFileSync(noteDeps.path, JSON.stringify({ threads: { T1: { messageId: '1001', at: clock, peers, closed: true } }, closes: { T1: { id: '1900', at: clock } } }))
+  await post('T1', note('vale', 'result', 'a'))
+  expect(calls.map(c => c.op)).toEqual(['delete', 'send'])   // taken up: it was the thread's message
+  const saved = JSON.parse(readFileSync(noteDeps.path, 'utf8'))
+  expect(Object.keys(saved)).toEqual(['threads'])
+  expect(Object.keys(saved.threads.T1).sort()).toEqual(['at', 'messageId', 'peers'])
+})
+
+test('a session that comes back after a day starts its counts again; one that comes back sooner goes on', () => {
+  const entry = (at: number) => ({ peer: { key: 'vale', name: 'vale', emoji: '⚡' }, dir: 'received' as const, type: 'result' as const, headline: 'x', at })
+  const first = foldPeer([], entry(1_000))
+  expect(foldPeer(first, entry(1_000 + 24 * 60 * 60 * 1000))[0]).toMatchObject({ sent: 0, received: 2 })
+  expect(foldPeer(first, entry(1_001 + 24 * 60 * 60 * 1000))[0]).toMatchObject({ sent: 0, received: 1 })
 })

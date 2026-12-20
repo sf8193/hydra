@@ -27,8 +27,7 @@ test('a message heard is reported as seen in its thread, by anyone', async () =>
   const login = spyOn(Client.prototype, 'login').mockImplementation((async () => 'x') as any)
   const g = new DiscordGateway()
   g.onMessage(async () => {})
-  const who: Array<string | undefined> = []
-  g.onMessageSeen((t, id, author) => { noteTail(t, id); who.push(author) })
+  g.onMessageSeen(noteTail)
   void g.start('test-token')
   const client = (g as any).client as Client
   client.emit('messageCreate', { id: '2001', channelId: 'T7', author: { id: 'U', username: 'x', bot: false }, content: 'hi', attachments: new Map(), channel: { type: ChannelType.GuildText, isDMBased: () => false, isThread: () => false }, reference: null, createdTimestamp: Date.now(), createdAt: new Date() } as any)
@@ -36,5 +35,4 @@ test('a message heard is reported as seen in its thread, by anyone', async () =>
   login.mockRestore()
   client.destroy()
   expect(tailOf('T7')).toBe('2001')
-  expect(who).toEqual(['U'])
 })
