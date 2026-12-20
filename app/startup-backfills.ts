@@ -1,6 +1,5 @@
 import { gateway } from '../infra/config.js'
-import { hosts } from '../infra/host/pool.js'
-import { notKnownDead } from '../shared/host-protocol.js'
+import { hasSession } from '../infra/host/session-presence.js'
 import { registry } from '../sessions/registry.js'
 import { extractArtifactLinks, mergeArtifacts, sanitizeArtifacts, cachePrTitle } from '../infra/artifacts.js'
 import { backfillTitles, fetchPrTitle, parsePrUrl } from '../connectors/github/pr-watch.js'
@@ -35,7 +34,7 @@ export async function backfillArtifacts(): Promise<void> {
   let changedCount = 0
   let dirty = false
   for (const s of registry.values()) {
-    if (!notKnownDead(hosts.of(s).view().liveness(s.tmuxName))) continue
+    if (!hasSession(s)) continue
     if (s.artifactsBackfilled) continue  // one-time scan — avoids a fetch-burst on every restart
     try {
       const msgs = await gateway.fetchMessages(s.threadId, 100)

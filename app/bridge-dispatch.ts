@@ -16,7 +16,7 @@ import { envelopeFor, sendToThread, sendsToRefusal } from './sends-to.js'
 import { countsOf, noteReply, noteSent } from '../sessions/message-tally.js'
 import { READ_ONLY_DISALLOWED_TOOLS, claudeLaunchCwd, doSpawnSession, handOff, handoffNoteFate, reportHandoffFailure, killSession, predecessorOf, runPreHandoffHook, sessionDir, type PreHandoffVerdict } from './session-lifecycle.js'
 import { fallbackDescription, formatDuration, chunk, checkSendable, parseDuration, safeSend, withOutbound } from '../infra/util.js'
-import { hosts } from '../infra/host/pool.js'
+import { hasSession } from '../infra/host/session-presence.js'
 import { occupancy, resolveSendTarget } from '../sessions/session-reachability.js'
 import { occupied, senderRefusal } from '../sessions/occupancy.js'
 import { endedSessions, endedWithinDays } from '../sessions/ended-sessions.js'
@@ -31,7 +31,6 @@ import { attachmentTarget } from './attachment-target.js'
 import { fileRefusal } from '../config/write-confinement.js'
 import { bindConversation, unbindConversation, formatConversationsFor, replyInConversation, editInConversation, deleteInConversation, fetchInConversation, ownConversationRefusal, type OwnUse } from '../connectors/slack/runtime.js'
 import { reactOrUnreact } from './react-message.js'
-import { notKnownDead } from '../shared/host-protocol.js'
 import { parseArchiveUrl, conversationId, TOP_LEVEL } from '../shared/slack-conversation.js'
 import { emojiOf, emojiOfName, sessionUrl } from '../sessions/anchor-state.js'
 import { listedStatus, refreshDashboard } from './dashboard.js'
@@ -869,7 +868,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         if (!found) throw new Error(`no session named "${name}"`)
 
         assertMayPeek(callerSessionId, found)
-        if (!notKnownDead(hosts.of(found).view().liveness(name))) throw new Error(`session "${name}" tmux not running`)
+        if (!hasSession(found)) throw new Error(`session "${name}" tmux not running`)
 
         const adapter = found.adapter
         const output = adapter.peek(found, lines)
