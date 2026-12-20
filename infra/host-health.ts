@@ -19,10 +19,13 @@ import { formatPressure } from './cpu-spin.js'
 import type { Vitals } from '../config/types.js'
 import { VITALS_DEFAULTS } from '../config/load.js'
 import { currentHydraConfig } from './hydra-config.js'
-import { suspendedSince } from '../shared/resume.js'
+import { awakeSince, suspendedSince } from '../shared/resume.js'
+import { tmuxProbeHang } from './tmux.js'
 
 /** How many processes the memory alert lists. */
 const TOP_PROCESSES = 5
+/** tmux not answering for longer than this is told to the operator: shorter hangs (the 30 s hold, a slow start) heal on their own. */
+export const TMUX_HANG_ALERT_MS = 120_000
 /** After an alert that was not delivered, the episode tries again at most this often. */
 export const RETRY_UNDELIVERED_MS = 15 * 60_000
 
@@ -164,6 +167,10 @@ export type HostHealthDeps = {
   limits?: () => Vitals
   /** Whether the machine woke from sleep in the `ms` before `now` (shared/resume.ts). */
   resumedWithin?: (ms: number, now: number) => boolean
+  /** When tmux began not answering, while it still does not: asks tmux once, see tmuxProbeHang (infra/tmux.ts). */
+  tmuxProbeHang?: () => number | undefined
+  /** How long the machine was awake between two times (shared/resume.ts): a hang across a sleep is not as long as the clock says. */
+  awakeMs?: (since: number, now: number) => number
 }
 
 export function createHostHealth({
@@ -173,10 +180,15 @@ export function createHostHealth({
   // A held loop is a suspension too, but not a wake: a stalling, saturated host must still be judged. A gap not yet
   // named ('asleep or stalled') counts as a wake until the OS says otherwise.
   resumedWithin = (ms, now) => { const s = suspendedSince(now - ms, now); return s !== null && s.cause !== 'stalled' },
+  tmuxProbeHang: hungSince = tmuxProbeHang,
+  awakeMs = (since, now) => awakeSince(since, now),
 }: HostHealthDeps) {
   const overload = createEpisode()
   const low = createEpisode()
   const critical = createEpisode()
+  const tmuxHang = createEpisode()
+  // The hang the operator was told about; the recovery line is said once it ends.
+  let toldHangSince: number | undefined
   const send = (what: string, text: string, retract: () => void) => {
     void alert(text).then(
       sent => { if (!sent) { retract(); log(`daemon: host ${what} alert not delivered to any operator\n`) } },
@@ -187,6 +199,22 @@ export function createHostHealth({
     tick({ pressure: p, procs, roots }: HostReading, now: number): void {
       const v = limits()
       const settling = resumedWithin(v.resumeSettleMs, now)
+      // Just after a wake the tmux hang read is a stale one: nothing has asked tmux since.
+      if (!settling) {
+        const since = hungSince()
+        const hungFor = since === undefined ? 0 : awakeMs(since, now)
+        const hungFired = tmuxHang.observe(hungFor > TMUX_HANG_ALERT_MS, now, 1)
+        if (hungFired !== undefined) {
+          toldHangSince = since
+          log(`daemon: tmux has not answered for ${Math.round(hungFor / 1000)}s\n`)
+          send('tmux hang', `🔌 **tmux is not answering**: no answer for ${Math.round(hungFor / 60_000)} min. Sessions with no bridge are left alone (not orphaned, not dead) until it answers.`, () => { tmuxHang.retract(hungFired); if (toldHangSince === since) toldHangSince = undefined })
+        } else if (toldHangSince !== undefined && since === undefined) {
+          toldHangSince = undefined
+          log('daemon: tmux is answering again\n')
+          // Best-effort by design: the hang alert retries; this recovery line is only a courtesy.
+          send('tmux recovery', '🔌 **tmux is answering again.**', () => {})
+        }
+      }
       const overloadFired = overload.observe(settling ? undefined : overloaded(p, v), now, v.ticks)
       if (overloadFired !== undefined) {
         log(`daemon: host overloaded (${formatPressure(p)})\n`)

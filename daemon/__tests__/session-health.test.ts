@@ -231,6 +231,33 @@ describe('orphan detection', () => {
     expect(to(info, '⚠️')).toHaveLength(1)
   })
 
+  test('a session with no bridge inside its grace reads starting, not orphaned: an alerted orphan whose grace restarted gets no second alert when it is an orphan again', () => {
+    const info = seed({ ageMs: OLD, claudeSessionId: 'known' })
+    tmux.alive(info.tmuxName)
+    pollSessionsOnce(NOW)
+    expect(to(info, '⚠️')).toHaveLength(1)
+    transport.bridges.delete(info.sessionId)
+    tmux.hang()
+    pollSessionsOnce(NOW + 1000)
+    tmux.unhang()
+    _setDaemonStartedAtForTesting(NOW + 2000)   // the restarted grace: the session reads starting
+    pollSessionsOnce(NOW + 3000)
+    pollSessionsOnce(NOW + 3000 + ORPHAN_GRACE_MS + 1)
+    expect(to(info, '⚠️')).toHaveLength(1)
+  })
+
+  test('an orphan whose bridge connected and dropped again between two checks is alerted again', () => {
+    const info = seed({ ageMs: OLD, claudeSessionId: 'known' })
+    tmux.alive(info.tmuxName)
+    pollSessionsOnce(NOW - 10_000)
+    expect(to(info, '⚠️')).toHaveLength(1)
+    transport.set(info.sessionId, {} as any)
+    transport.delete(info.sessionId)
+    pollSessionsOnce(Date.now() + 1000)   // the drop is new: starting
+    pollSessionsOnce(Date.now() + 1000 + ORPHAN_GRACE_MS + 1)
+    expect(to(info, '⚠️')).toHaveLength(2)
+  })
+
   test("the alert names a launch-time cause when the launch recorded one, and only then", () => {
     const noted = seed({ ageMs: OLD, claudeSessionId: 'known', channelNote: 'Claude Code had the bridge marked needs-auth (cleared at launch)' })
     tmux.alive(noted.tmuxName)

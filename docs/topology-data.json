@@ -1412,6 +1412,10 @@
     ],
     [
       "app_session-health",
+      "sessions_bridge-transport"
+    ],
+    [
+      "app_session-health",
       "sessions_access"
     ],
     [

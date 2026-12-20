@@ -2,7 +2,7 @@
 // seam, so no tmux is touched.
 import { describe, test, expect, afterEach, spyOn } from 'bun:test'
 import { execFileSync } from 'child_process'
-import { hasFreeze, tmuxCreateSession, tmuxHasSession, tmuxSessionState, tmuxServerState, tmuxSync, tmuxWindowActivity, _setTmuxForTesting, TMUX_TIMEOUT_MS, TMUX_HOLD_MS } from '../../infra/tmux.js'
+import { hasFreeze, tmuxCreateSession, tmuxHasSession, tmuxSessionState, tmuxServerState, tmuxProbeHang, tmuxSync, tmuxWindowActivity, _setTmuxForTesting, TMUX_TIMEOUT_MS, TMUX_HOLD_MS } from '../../infra/tmux.js'
 
 describe('tmuxSync and the hold', () => {
   afterEach(() => _setTmuxForTesting())
@@ -26,6 +26,42 @@ describe('tmuxSync and the hold', () => {
     expect(tmuxSessionState('hung')).toBe('not responding')
     expect(tmuxHasSession('hung')).toBe(true)
     expect(performance.now() - started).toBeLessThan(450)
+  })
+
+  test('a hang runs from its first timeout to the first answer, through probes a minute apart', () => {
+    let hung = true
+    const f = fake(() => { if (hung) timeout(); return 'main\n' })
+    try {
+      expect(tmuxProbeHang()).toBeUndefined()
+      tmuxSessionState('a')   // first timeout at 0
+      for (const t of [60_000, 120_000, 180_000]) {   // the host tick probes once a minute
+        f.clock.now = t
+        expect(tmuxProbeHang()).toBe(0)
+      }
+      hung = false
+      f.clock.now = 240_000
+      expect(tmuxProbeHang()).toBeUndefined()   // only an answer ends it
+      hung = true
+      f.clock.now = 300_000
+      tmuxSessionState('a')
+      expect(tmuxProbeHang()).toBe(300_000)   // a later hang is its own
+    } finally { f.done() }
+  })
+
+  test('one old timeout on a tmux that answers again is not a hang: reading it asks once and the answer ends it', () => {
+    let hung = true
+    const f = fake(() => { if (hung) timeout(); return 'main\n' })
+    try {
+      tmuxSessionState('a')   // one timeout at 0
+      hung = false
+      f.clock.now = 4 * TMUX_HOLD_MS
+      expect(tmuxProbeHang()).toBeUndefined()
+      expect(f.calls.at(-1)).toEqual(['list-sessions', '-F', '#{session_name}'].slice(0, f.calls.at(-1)!.length))
+      hung = true
+      tmuxSessionState('a')
+      f.clock.now = 5 * TMUX_HOLD_MS
+      expect(tmuxProbeHang()).toBe(4 * TMUX_HOLD_MS)   // still not answering: the probe times out and the hang stands
+    } finally { f.done() }
   })
 
   test('a session tmux says is missing is dead', () => {

@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 
 import { occupancy } from '../../sessions/session-reachability.js'
-import { ORPHAN_GRACE_MS, _setDaemonStartedAtForTesting, blocksRecovery, bridgeWaitMs, classifyOccupancy, daemonPastOrphanGrace, deliverable, occupied, paneProbe, senderRefusal } from '../../sessions/occupancy.js'
+import { ORPHAN_GRACE_MS, _setDaemonStartedAtForTesting, blocksRecovery, bridgeWaitMs, classifyOccupancy, occupancyOf, daemonPastOrphanGrace, deliverable, occupied, paneProbe, senderRefusal } from '../../sessions/occupancy.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { markDead, registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { deliverToAdapter, setDeliveryGate, transport } from '../../sessions/bridge-transport.js'
 import { withFakeTmux } from './fake-tmux.js'
+import { _setTmuxForTesting, tmuxSync } from '../../infra/tmux.js'
 import { deliverToSession } from '../../app/targets.js'
 
 const old = ORPHAN_GRACE_MS + 1
@@ -243,6 +244,53 @@ describe('bridgeWaitMs', () => {
   it('counts from the daemon start when the session is older than the daemon', () => {
     _setDaemonStartedAtForTesting(5_000)
     expect(bridgeWaitMs(1_000, 8_000)).toBe(3_000)
+  })
+})
+
+describe('bridgeWaitMs across a tmux hang', () => {
+  afterEach(() => { _setDaemonStartedAtForTesting(undefined); _setTmuxForTesting() })
+
+  it('does not count the time tmux did not answer: a session with no bridge gets a full grace window from the first answer', () => {
+    _setDaemonStartedAtForTesting(0)
+    let now = 1_000_000
+    let answering = false
+    _setTmuxForTesting({ now: () => now, exec: (() => { if (!answering) throw Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }); return '' }) as any })
+    const createdAt = now - 10_000
+    const rec = { sessionId: 'h-1', tmuxName: 'h-1', createdAt, adapter: engines.claude } as any
+    expect(occupancyOf(rec, { connected: false }, now, [rec])).toBe('unreachable')
+    now += 3 * 60_000
+    expect(occupancyOf(rec, { connected: false }, now, [rec])).toBe('unreachable')   // still not answering: a second timeout
+    now += 60_000; answering = true
+    expect(occupancyOf(rec, { connected: false }, now, [rec])).toBe('starting')
+    expect(occupancyOf(rec, { connected: false }, now + ORPHAN_GRACE_MS, [rec])).toBe('starting')
+    expect(occupancyOf(rec, { connected: false }, now + ORPHAN_GRACE_MS + 1, [rec])).toBe('orphaned')
+  })
+
+  it('a short blip does not restart the grace: a real orphan stays an orphan', () => {
+    _setDaemonStartedAtForTesting(0)
+    let now = 1_000_000
+    let answering = true
+    _setTmuxForTesting({ now: () => now, exec: (() => { if (!answering) throw Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }); return '' }) as any })
+    const rec = { sessionId: 'h-2', tmuxName: 'h-2', createdAt: now - 10 * 60_000, adapter: engines.claude } as any
+    expect(occupancyOf(rec, { connected: false }, now, [rec])).toBe('orphaned')
+    answering = false
+    occupancyOf(rec, { connected: false }, now, [rec])   // one timeout starts a hold
+    now += 30_000; answering = true
+    expect(occupancyOf(rec, { connected: false }, now, [rec])).toBe('orphaned')
+  })
+
+  it('a kill that times out inside the hold is the same stall, not a second timeout: the grace is not restarted', () => {
+    _setDaemonStartedAtForTesting(0)
+    let now = 1_000_000
+    let answering = true
+    _setTmuxForTesting({ now: () => now, exec: (() => { if (!answering) throw Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }); return '' }) as any })
+    const rec = { sessionId: 'h-3', tmuxName: 'h-3', createdAt: now - 10 * 60_000, adapter: engines.claude } as any
+    answering = false
+    occupancyOf(rec, { connected: false }, now, [rec])   // read timeout starts the hold
+    now += 2_000
+    expect(() => tmuxSync(['kill-session', '-t', 'h-3'])).toThrow()   // an act still runs in the hold, and times out
+    now += 30_000; answering = true
+    expect(occupancyOf(rec, { connected: false }, now, [rec])).toBe('orphaned')
   })
 })
 
