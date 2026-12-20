@@ -42,7 +42,8 @@ import type { ChatGateway } from '../gateways/gateway.js'
 import { on } from '../infra/event-bus.js'
 import type { LiveState, TurnOutcome } from '../engines/engine-adapter.js'
 import { safeSend } from '../infra/util.js'
-import { hasFreeze, paneScreenshot, tmuxSync, tmuxWindowActivity } from '../infra/tmux.js'
+import { hasFreeze, renderPaneScreenshot, tmuxWindowActivity } from '../infra/tmux.js'
+import { hosts } from '../infra/host/pool.js'
 import { probeByteTmuxName } from './pane-probe.js'
 import { blockedReason, readClaudeStatus } from '../engines/claude-status.js'
 import { markAttention } from '../infra/home-status.js'
@@ -64,8 +65,8 @@ export type ReplyGuardDeps = {
   // the whole send at 2000 chars (BASE_TYPE_MAX_LENGTH) — the relay/text-fallback
   // paths below carry unbounded session text and must not silently no-op on length.
   safeSend: typeof safeSend
-  capturePaneScreenshot: (tmuxName: string) => string | null
-  capturePaneText: (tmuxName: string, lines?: number) => string | null
+  capturePaneScreenshot: (tmuxName: string) => Promise<string | null>
+  capturePaneText: (tmuxName: string, lines?: number) => Promise<string | null>
   // The adapter's turn: `live` says, where the engine knows, that the session is at its prompt ('idle'), even after a turn with no text.
   // The report guard also reads activityAt (epoch seconds) and backgroundWork, where the engine gives them.
   turnOutcome: (info: SessionInfo, sinceMs: number) => TurnOutcome & { readonly live?: LiveState | null; readonly activityAt?: number | null; readonly backgroundWork?: boolean }
@@ -356,17 +357,17 @@ export function sessionsWithPendingReplies(): Set<string> {
 // Tries `freeze` for a styled screenshot, falls back to a text code block.
 // ---------------------------------------------------------------------------
 
-function capturePaneText(tmuxName: string, lines = 80): string | null {
+async function capturePaneText(tmuxName: string, lines = 80): Promise<string | null> {
   try {
-    return tmuxSync(['capture-pane', '-t', tmuxName, '-p', '-S', `-${lines}`]).trimEnd()
+    return (await hosts.of({ tmuxName }).screen({ tmuxName }, { lines })).trimEnd()
   } catch { return null }
 }
 
-function capturePaneScreenshot(tmuxName: string): string | null {
+async function capturePaneScreenshot(tmuxName: string): Promise<string | null> {
   if (!hasFreeze()) return null
   const outPath = join(tmpdir(), `hydra-pane-${tmuxName}-${Date.now()}.png`)
   try {
-    paneScreenshot(tmuxName, outPath)
+    renderPaneScreenshot(await hosts.of({ tmuxName }).screen({ tmuxName }, { ansi: true }), outPath)
     return outPath
   } catch {
     return null
@@ -402,7 +403,7 @@ async function escalateWithCapture(
     }
   }
 
-  const screenshot = deps.capturePaneScreenshot(tmuxName)
+  const screenshot = await deps.capturePaneScreenshot(tmuxName)
   if (screenshot) {
     try {
       await deps.gatewaySend(chatId, header, { files: [screenshot] })
@@ -415,7 +416,7 @@ async function escalateWithCapture(
   }
 
   // Fallback: send as text
-  const text = deps.capturePaneText(tmuxName, 50)
+  const text = await deps.capturePaneText(tmuxName, 50)
   if (text) {
     try {
       await deps.safeSend(chatId, `${header}\n\`\`\`\n${text.slice(-1800)}\n\`\`\``)

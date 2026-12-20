@@ -158,17 +158,16 @@ export function tmuxServerState(): 'running' | 'not running' | 'not responding' 
 
 // Looked up once, found or not, with no spawn: a freeze installed later is seen after a daemon restart.
 let freezeFound: boolean | undefined
-/** Whether `freeze` (the pane-to-PNG renderer paneScreenshot needs) is on PATH. */
+/** Whether `freeze` (the pane-to-PNG renderer renderPaneScreenshot needs) is on PATH. */
 export function hasFreeze(): boolean {
   return freezeFound ??= Bun.which('freeze') !== null
 }
 
 /**
- * A pane as a PNG at `outPath`: its colored text from tmux, rendered by `freeze` (which must be installed).
- * Throws if either fails. `freeze` keeps its own 10 s: it renders, it does not wait on tmux.
+ * A pane's colored text (a host's `screen` with `ansi`) as a PNG at `outPath`, rendered by `freeze` (which must be
+ * installed). Throws if it fails. `freeze` keeps its own 10 s: it renders, it does not wait on tmux.
  */
-export function paneScreenshot(target: string, outPath: string): void {
-  const ansi = tmuxSync(['capture-pane', '-t', target, '-e', '-p'])
+export function renderPaneScreenshot(ansi: string, outPath: string): void {
   execFileSync('freeze', ['-o', outPath, '--language', 'bash'], { input: ansi, stdio: 'pipe', timeout: 10_000, killSignal: 'SIGKILL' })
 }
 
@@ -188,17 +187,22 @@ function windowActivitySync(name: string): number | null {
   } catch { return null }
 }
 
+/**
+ * An async tmux read, outside the hold: the hold protects the loop from sync reads, and this never blocks it. A read refused
+ * by the hold would also make a session look gone when tmux answers again. SIGKILLed at `timeoutMs`, so a child that ignores
+ * SIGTERM cannot leave it pending. Rejects as execFile does.
+ */
+export async function tmuxAsync(args: string[], timeoutMs: number): Promise<string> {
+  if (tmuxExec !== execFileSync) return String(tmuxExec('tmux', args, { encoding: 'utf8', stdio: 'pipe', timeout: timeoutMs, killSignal: 'SIGKILL' }))
+  return (await new Promise<{ stdout: string }>((resolve, reject) => {
+    execFile('tmux', args, { encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL' }, (err, stdout) => err ? reject(err) : resolve({ stdout }))
+  })).stdout
+}
+
 // async: outside the hold, never blocks the loop.
 async function windowActivity(name: string): Promise<number | null> {
   try {
-    const stdout = tmuxExec !== execFileSync
-      ? String(tmuxExec('tmux', windowActivityArgs(name), { encoding: 'utf8', stdio: 'pipe', timeout: TMUX_TIMEOUT_MS, killSignal: 'SIGKILL' }))
-      : (await new Promise<{ stdout: string }>((resolve, reject) => {
-          // SIGKILL: a child that ignored the default SIGTERM would leave this pending past its timeout.
-          execFile('tmux', windowActivityArgs(name),
-            { encoding: 'utf8', timeout: TMUX_TIMEOUT_MS, killSignal: 'SIGKILL' }, (err, stdout) => err ? reject(err) : resolve({ stdout }))
-        })).stdout
-    const epoch = parseInt(stdout.trim(), 10)
+    const epoch = parseInt((await tmuxAsync(windowActivityArgs(name), TMUX_TIMEOUT_MS)).trim(), 10)
     return isNaN(epoch) ? null : epoch
   } catch { return null }
 }

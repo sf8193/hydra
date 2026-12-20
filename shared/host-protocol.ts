@@ -11,3 +11,9 @@ export const notKnownDead = (l: SessionLiveness): boolean => l !== 'dead'
 export interface HostView {
   liveness(tmuxName: string): SessionLiveness
 }
+
+/** A pane: a session's tmux name, and a window of it when the engine keeps its chat in one (Codex's `hydra-chat`). */
+export type PaneTarget = { tmuxName: string; window?: string }
+
+/** `lines`: that many lines of scrollback above the visible screen. `ansi`: keep colors. `joinWrapped`: rejoin wrapped lines. */
+export type ScreenOpts = { lines?: number; ansi?: boolean; joinWrapped?: boolean }

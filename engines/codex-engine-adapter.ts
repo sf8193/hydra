@@ -12,6 +12,7 @@ import { codexSpawnEnv } from '../shared/spawn-env.js'
 import type { SessionInfo, SessionRegistry } from '../sessions/registry.js'
 import type { BlockingState } from './engine-adapter.js'
 import { type SessionLiveness } from '../shared/host-protocol.js'
+import { hosts } from '../infra/host/pool.js'
 import { hasSession } from '../infra/host/session-presence.js'
 import type {
   EngineAdapter, LaunchInput, LaunchResult,
@@ -279,13 +280,14 @@ export class CodexEngineAdapter implements EngineAdapter {
     return this.engine.isConnected(info.sessionId) || codexReconnecting.has(info.sessionId) ? 'alive' : 'dead'
   }
 
-  peek(info: SessionInfo, lines: number = 50): string {
+  async peek(info: SessionInfo, lines: number = 50): Promise<string> {
+    const host = hosts.of(info)
     try {
-      return tmuxSync(['capture-pane', '-t', `${info.tmuxName}:hydra-chat`, '-p', '-S', `-${lines}`]).trimEnd()
+      return (await host.screen({ tmuxName: info.tmuxName, window: 'hydra-chat' }, { lines })).trimEnd()
     } catch {
       // Fall back to main pane if hydra-chat window doesn't exist
       try {
-        return tmuxSync(['capture-pane', '-t', info.tmuxName, '-p', '-S', `-${lines}`]).trimEnd()
+        return (await host.screen({ tmuxName: info.tmuxName }, { lines })).trimEnd()
       } catch { return '' }
     }
   }

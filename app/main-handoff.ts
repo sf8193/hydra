@@ -79,7 +79,7 @@ async function finish(path: string, asked?: Request): Promise<void> {
   try {
     const before = await waitIdle()
     const main = mainSubject()
-    const blocked = claudeEngine.detectBlockingState(main, claudeEngine.peek(main, 40))
+    const blocked = claudeEngine.detectBlockingState(main, await claudeEngine.peek(main, 40))
     if (blocked) throw new Error(`main is at a ${blocked.kind} prompt, so keys would go into it`)
     await claudeEngine.sendKeys(main, '/clear')
     await waitCleared(before)
