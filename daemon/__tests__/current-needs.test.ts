@@ -18,7 +18,7 @@ beforeAll(() => {
   )
   registry.set('cn-s', {
     sessionId: 'cn-s', tmuxName: 'cn', threadId: 'cn-thread', topic: 't', description: 't', createdAt: Date.now(), lastActive: Date.now(), listening: true, engine: 'claude', sessionType: 'thread_owner',
-    adapter: fakeAdapter({ isAlive: () => true, usage: () => null }),
+    adapter: fakeAdapter({ liveness: () => 'alive', usage: () => null }),
     progress: { inFlight: 'a', next: 'b', needsYou: ['approve the refund'], at: Date.now() - 1000 },
   } as any)
 })
