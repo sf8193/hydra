@@ -4,14 +4,15 @@ import { occupancy } from '../../sessions/session-reachability.js'
 import { ORPHAN_GRACE_MS, _setDaemonStartedAtForTesting, blocksRecovery, bridgeWaitMs, classifyOccupancy, daemonPastOrphanGrace, deliverable, occupied, paneProbe, senderRefusal } from '../../sessions/occupancy.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { markDead, registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
-import { transport } from '../../sessions/bridge-transport.js'
+import { deliverToAdapter, setDeliveryGate, transport } from '../../sessions/bridge-transport.js'
 import { withFakeTmux } from './fake-tmux.js'
+import { deliverToSession } from '../../app/targets.js'
 
 const old = ORPHAN_GRACE_MS + 1
 const fresh = ORPHAN_GRACE_MS - 1
 
 function classify(over: Partial<Parameters<typeof classifyOccupancy>[0]>) {
-  return classifyOccupancy({ running: true, connected: true, waitMs: old, ...over })
+  return classifyOccupancy({ liveness: 'alive', connected: true, waitMs: old, ...over })
 }
 
 describe('classifyOccupancy', () => {
@@ -32,11 +33,11 @@ describe('classifyOccupancy', () => {
   })
 
   it('calls a session that is not running and has no bridge dead', () => {
-    expect(classify({ running: false, connected: false })).toBe('dead')
+    expect(classify({ liveness: 'dead', connected: false })).toBe('dead')
   })
 
   it('a connected bridge is proof enough of a running session', () => {
-    expect(classify({ running: false, connected: true })).toBe('connected')
+    expect(classify({ liveness: 'dead', connected: true })).toBe('connected')
   })
 
   it('needs the wait to pass the grace window, not merely reach it', () => {
@@ -53,9 +54,16 @@ describe('classifyOccupancy', () => {
     expect(classify({ connected: false, waitMs: fresh, heldAtStart: true })).toBe('stuck')
   })
 
+  it('a host that cannot answer is unreachable, past the grace window or inside it, and a stamped-dead or held record changes nothing', () => {
+    expect(classify({ liveness: 'unreachable', connected: false })).toBe('unreachable')
+    expect(classify({ liveness: 'unreachable', connected: false, waitMs: fresh })).toBe('unreachable')
+    expect(classify({ liveness: 'unreachable', connected: false, givenUp: true, heldAtStart: true })).toBe('unreachable')
+    expect(classify({ liveness: 'unreachable', connected: true })).toBe('connected')
+  })
+
   it('a dialog never outranks a connected bridge, a gone process or a record given up on', () => {
     expect(classify({ connected: true, heldAtStart: true })).toBe('connected')
-    expect(classify({ running: false, connected: false, heldAtStart: true })).toBe('dead')
+    expect(classify({ liveness: 'dead', connected: false, heldAtStart: true })).toBe('dead')
     expect(classify({ connected: false, waitMs: 0, givenUp: true, heldAtStart: true })).toBe('orphaned')
   })
 })
@@ -151,6 +159,16 @@ describe('occupancy of a record', () => {
     } finally { tmux.restore(); paneProbe.stuckState = was; _setDaemonStartedAtForTesting(undefined) }
   })
 
+  it('a bridge that dropped past the grace window while tmux does not answer is unreachable, not orphaned: no alert, no teardown, name still held', () => {
+    const tmux = withFakeTmux()
+    try {
+      const info = rec()
+      tmux.hang()
+      expect(occupancy(info)).toBe('unreachable')
+      expect(occupied('unreachable')).toBe(true)
+    } finally { tmux.restore() }
+  })
+
   it('a connected bridge answers without asking tmux: occupancy sits on per-message paths', () => {
     const tmux = withFakeTmux()
     try {
@@ -186,7 +204,8 @@ describe('markDead', () => {
 })
 
 describe('blocksRecovery', () => {
-  it('refuses recovery for sessions that are fine, still booting, or waiting on a dialog', () => {
+  it('refuses recovery for sessions that are fine, still booting, waiting on a dialog, or on a host that cannot answer', () => {
+    expect(blocksRecovery('unreachable')).toBe(true)
     expect(blocksRecovery('connected')).toBe(true)
     expect(blocksRecovery('starting')).toBe(true)
     expect(blocksRecovery('stuck')).toBe(true)
@@ -224,5 +243,28 @@ describe('bridgeWaitMs', () => {
   it('counts from the daemon start when the session is older than the daemon', () => {
     _setDaemonStartedAtForTesting(5_000)
     expect(bridgeWaitMs(1_000, 8_000)).toBe(3_000)
+  })
+})
+
+describe('an unreachable session', () => {
+  afterEach(() => setDeliveryGate(undefined))
+
+  it('a queue send lands on it, a send without queue is told to wait (exit 5), and send_to_thread is let through', async () => {
+    setDeliveryGate(() => undefined)
+    const info = { sessionId: 'u-2', tmuxName: 'u-2', createdAt: 0, adapter: { liveness: () => 'unreachable', deliver: async () => ({ status: 'accepted' }) } } as any
+    expect(await deliverToSession(info, 'x', { queue: true })).toMatchObject({ ok: true })
+    const wait = await deliverToSession(info, 'x', {})
+    expect(wait).toMatchObject({ ok: false, exit: 5 })
+    expect(wait.ok === false && wait.reason).not.toContain('gone')
+    expect(senderRefusal({ tmuxName: 'u-2' }, 'unreachable')).toBeUndefined()
+  })
+
+  it('a message to it is handed to the engine to queue, as for a booting session (an operator message during a tmux hold must not be dropped)', async () => {
+    setDeliveryGate(() => undefined)
+    let delivered = false
+    const info = { sessionId: 'u-1', tmuxName: 'u-1', createdAt: 0, adapter: { liveness: () => 'unreachable', deliver: async () => { delivered = true; return { status: 'accepted' } } } } as any
+    const result = await deliverToAdapter(info, { type: 'notification', content: 'x' } as any, { connected: false })
+    expect(result).toMatchObject({ status: 'accepted' })
+    expect(delivered).toBe(true)
   })
 })

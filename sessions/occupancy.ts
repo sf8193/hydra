@@ -21,7 +21,8 @@
  * (`deliverable`). `occupancy` (session-reachability.ts) is the same question asked of the live registry and transport.
  */
 import { registry } from './registry.js'
-import { tmuxHasSession } from '../infra/tmux.js'
+import { tmuxLiveness } from '../infra/tmux.js'
+import type { SessionLiveness } from '../shared/host-protocol.js'
 import { awakeSince } from '../shared/resume.js'
 import { STUCK_PREFIX } from '../shared/exit-codes.js'
 import type { BlockingKind, BlockingState } from '../engines/engine-adapter.js'
@@ -69,6 +70,11 @@ export type Occupancy =
   | 'orphaned'
   /** Not running, or replaced: a successor holds its name (see nameHeldByAnother). Nothing of its own to tear down. */
   | 'dead'
+  /**
+   * Not connected, and the host cannot say whether it runs (a tmux that does not answer): nothing is concluded about the
+   * session. Not orphaned and not dead: the idle reaper, recovery and the orphan alert leave it alone, and its name and worktree stay held. A phase-budget or done-ephemeral kill still runs.
+   */
+  | 'unreachable'
 
 /** What the transport knows of a session's bridge: connected now, and when it last dropped (a drop restarts the grace window). */
 export type BridgeState = { connected: boolean; droppedAt?: number }
@@ -78,11 +84,11 @@ export type OccupancySubject = {
   tmuxName: string
   createdAt: number
   deadAt?: number
-  adapter?: { isAlive(info: never): boolean }
+  adapter?: { liveness(info: never): SessionLiveness }
 }
 
 export function classifyOccupancy(input: {
-  running: boolean
+  liveness: SessionLiveness
   connected: boolean
   waitMs: number
   givenUp?: boolean
@@ -90,7 +96,8 @@ export function classifyOccupancy(input: {
   heldAtStart?: boolean
 }): Exclude<Occupancy, 'none'> {
   if (input.connected) return 'connected'
-  if (!input.running) return 'dead'
+  if (input.liveness === 'unreachable') return 'unreachable'
+  if (input.liveness === 'dead') return 'dead'
   if (input.heldAtStart && !input.givenUp) return 'stuck'
   return input.givenUp || input.waitMs > ORPHAN_GRACE_MS ? 'orphaned' : 'starting'
 }
@@ -109,14 +116,14 @@ export function occupancyOf(
   if (!info) return 'none'
   if (bridge.connected) return 'connected'
   if (nameHeldByAnother(info, records)) return 'dead'
-  const running = info.adapter ? info.adapter.isAlive(info as never) : tmuxHasSession(info.tmuxName)
+  const liveness = info.adapter ? info.adapter.liveness(info as never) : tmuxLiveness(info.tmuxName)
   return classifyOccupancy({
-    running,
+    liveness,
     connected: false,
     waitMs: bridgeWaitMs(Math.max(info.createdAt, bridge.droppedAt ?? 0), now),
     givenUp: !!info.deadAt,
     // A drop is known for this daemon's run only: after a restart, a session that had connected reads as never having done so.
-    heldAtStart: running && bridge.droppedAt === undefined && !!paneProbe.stuckState(info.tmuxName),
+    heldAtStart: liveness === 'alive' && bridge.droppedAt === undefined && !!paneProbe.stuckState(info.tmuxName),
   })
 }
 
@@ -128,23 +135,24 @@ export function nameHeldByAnother(info: OccupancySubject, records: Iterable<Occu
   return false
 }
 
-/** Someone is home (booting, connected, stuck or orphaned): a new session here would race it. */
-export function occupied(o: Occupancy): o is 'starting' | 'connected' | 'stuck' | 'orphaned' {
-  return o === 'starting' || o === 'connected' || o === 'stuck' || o === 'orphaned'
+/** Someone may be home (booting, connected, stuck, orphaned, or on a host that cannot say): a new session here would race it. */
+export function occupied(o: Occupancy): o is 'starting' | 'connected' | 'stuck' | 'orphaned' | 'unreachable' {
+  return o === 'starting' || o === 'connected' || o === 'stuck' || o === 'orphaned' || o === 'unreachable'
 }
 
 export function daemonPastOrphanGrace(uptimeMs = awakeSince(daemonStartedAt())): boolean {
   return uptimeMs > ORPHAN_GRACE_MS
 }
 
-/** A recovery command refuses a session that is fine, still booting, or waiting on a dialog (tearing it down would race its own startup). */
+/** A recovery command refuses a session that is fine, still booting, waiting on a dialog (tearing it down would race its own startup), or on a host that cannot say (nothing is known to tear down). */
 export function blocksRecovery(o: Occupancy): boolean {
-  return o === 'connected' || o === 'starting' || o === 'stuck'
+  return o === 'connected' || o === 'starting' || o === 'stuck' || o === 'unreachable'
 }
 
 /**
  * Can this session take a message now? The one answer, asked by the transport before any engine's `deliver` and by `deliver`'s
- * own exits. A booting or stuck session takes it: its bridge flushes the queue on connect. An orphaned or dead one does not: nothing will
+ * own exits. A booting, stuck or unreachable session takes it: its bridge flushes the queue on connect (an unreachable host is a wait, and a booting
+ * session during a tmux hold reads unreachable, so its messages must queue as they did before). An orphaned or dead one does not: nothing will
  * ever read the queue, so the sender is told (`why`) instead. An engine reports whether it is alive; it never decides this.
  */
 export type Deliverability =
@@ -155,11 +163,12 @@ export function deliverable(o: Occupancy): Deliverability {
   switch (o) {
     case 'connected':
     case 'starting':
-    case 'stuck': return { ok: true }
+    case 'stuck':
+    case 'unreachable': return { ok: true }
     case 'orphaned': return { ok: false, why: 'orphaned', reason: 'orphaned (running, bridge not connected) — resume it in its thread; kill it only if that fails' }
     case 'dead': return { ok: false, why: 'dead', reason: 'gone — revive it (deliver --revive, or resume in its thread)' }
     case 'none': return { ok: false, why: 'none', reason: 'gone — revive it (deliver --revive, or resume in its thread)' }
-    default: { const unreachable: never = o; return unreachable }
+    default: { const _: never = o; return _ }
   }
 }
 

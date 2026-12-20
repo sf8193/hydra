@@ -21,7 +21,7 @@ function add(id: string, over: Partial<SessionInfo> = {}): SessionInfo {
   const info = {
     sessionId: id, topic: 't', threadId: `thread-${id}`, createdAt: Date.now(), lastActive: Date.now(),
     tmuxName: id, listening: false, sessionType: 'thread_owner', ephemeral: true,
-    adapter: { isAlive: (i: any) => !i.deadAt, isConnected: () => false } as any, ...over,  // running unless stamped dead
+    adapter: { liveness: (i: any) => i.deadAt ? 'dead' : 'alive', isConnected: () => false } as any, ...over,  // running unless stamped dead
   } as SessionInfo
   registry.set(id, info)
   return info
@@ -235,6 +235,61 @@ describe('idle reap (HYDRA_IDLE_REAP_DAYS)', () => {
     expect(sent.length).toBe(1)
     working = true
     jest.advanceTimersByTime(IDLE_GRACE_MS)
+    await settle()
+    expect(reapCalls).toEqual([])
+    expect(a.idleDeadline!).toBeGreaterThan(Date.now() + DAY)
+  })
+
+  test('a session whose host does not answer is not nudged, and one that stops answering after the nudge is not reaped', async () => {
+    process.env.HYDRA_IDLE_REAP_DAYS = '2'
+    jest.useFakeTimers()
+    let liveness: 'alive' | 'unreachable' = 'unreachable'
+    const adapter = { liveness: () => liveness, isConnected: () => false } as any
+    const a = owner('a', { idleDeadline: Date.now() - 1, lastActive: Date.now() - 3 * DAY, adapter })
+    resumeIdleLimit('a')
+    jest.advanceTimersByTime(1)
+    await settle()
+    expect(sent).toEqual([])
+    expect(a.idleDeadline!).toBeGreaterThan(Date.now())
+    expect(a.idleDeadline!).toBeLessThanOrEqual(Date.now() + 30_000)
+
+    a.idleDeadline = Date.now() - 1
+    liveness = 'alive'
+    clearIdleLimit('a')
+    resumeIdleLimit('a')
+    jest.advanceTimersByTime(1)
+    await settle()
+    expect(sent.length).toBe(1)
+    liveness = 'unreachable'
+    jest.advanceTimersByTime(IDLE_GRACE_MS)
+    await settle()
+    expect(reapCalls).toEqual([])
+    // The host answers again: the reap is retried and the session is not nudged a second time.
+    liveness = 'alive'
+    jest.advanceTimersByTime(30_000)
+    await settle()
+    expect(sent.length).toBe(1)
+    expect(reapCalls.length).toBe(1)
+  })
+
+  test('a host that goes unreachable while the reap\'s busy check runs: the session was busy, so the nudge cycle restarts', async () => {
+    process.env.HYDRA_IDLE_REAP_DAYS = '2'
+    jest.useFakeTimers()
+    let liveness: 'alive' | 'unreachable' = 'alive'
+    const adapter = { liveness: () => liveness, isConnected: () => false } as any
+    const releases: Array<(busy: boolean) => void> = []
+    _resetIdleLimitsForTesting(async (info, reason, opts) => { reapCalls.push({ id: info.sessionId, reason, opts }) }, () => new Promise(r => { releases.push(r) }))
+    const a = owner('a', { idleDeadline: Date.now() - 1, lastActive: Date.now() - 3 * DAY, adapter })
+    resumeIdleLimit('a')
+    jest.advanceTimersByTime(1)
+    await settle()
+    releases.shift()!(false)
+    await settle()
+    expect(sent.length).toBe(1)
+    jest.advanceTimersByTime(IDLE_GRACE_MS)
+    await settle()
+    liveness = 'unreachable'
+    releases.shift()!(true)  // busy answers after the host stopped answering
     await settle()
     expect(reapCalls).toEqual([])
     expect(a.idleDeadline!).toBeGreaterThan(Date.now() + DAY)

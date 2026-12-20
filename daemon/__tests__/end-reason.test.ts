@@ -20,7 +20,7 @@ function thread(threadId: string, entry: Record<string, unknown>): void {
 afterEach(() => { for (const t of made.splice(0)) { threadRegistry.threads.delete(t); registry.threadToSession.delete(t); registry.delete(`${t}-s`) } })
 afterAll(() => { for (const t of made) threadRegistry.threads.delete(t); registry.threadToSession.delete('er-live-thread'); registry.delete('er-live') })
 const probe = async () => ({ status: 'idle' as const, actionable: false, oauthUrl: null })
-const info = (id: string): SessionInfo => ({ sessionId: `${id}-s`, tmuxName: `${id}-name`, threadId: id, topic: 't', createdAt: T0, lastActive: T0, listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: { stop: async () => {}, isAlive: (i: any) => !i.deadAt, isConnected: () => false, usage: () => null } } as never)
+const info = (id: string): SessionInfo => ({ sessionId: `${id}-s`, tmuxName: `${id}-name`, threadId: id, topic: 't', createdAt: T0, lastActive: T0, listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: { stop: async () => {}, liveness: (i: any) => (i.deadAt ? 'dead' : 'alive'), isConnected: () => false, usage: () => null } } as never)
 
 test('endIsTrouble: only an unseen crash', () => {
   expect(endIsTrouble({ endedAt: T0, endedAs: 'died from crash' })).toBe(true)

@@ -29,7 +29,7 @@ const make = (id: string, over: Record<string, unknown> = {}): SessionInfo => {
   const info = {
     sessionId: id, tmuxName: `${id}-tmux`, topic: 't', threadId: String(++threadSeq), createdAt: Date.now(), lastActive: Date.now(), listening: false,
     engine: 'claude', sessionType: 'thread_owner', parentId: null, ...launchCounts(null, 'handoff', false),
-    adapter: Object.assign(new ClaudeEngine(transport), { isAlive: () => true }), ...over,
+    adapter: Object.assign(new ClaudeEngine(transport), { liveness: () => 'alive' }), ...over,
   } as unknown as SessionInfo
   registry.set(id, info)
   registry.setThread(info.threadId, id)

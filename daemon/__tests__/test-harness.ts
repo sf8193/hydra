@@ -12,7 +12,7 @@ import type { SessionInfo } from '../../sessions/registry.js'
 import { withoutIntents, type EngineAdapter } from '../../engines/engine-adapter.js'
 import type { SessionLabel } from '../../shared/constants.js'
 import { resolveSpawnLabel } from '../../infra/util.js'
-import { tmuxHasSession } from '../../infra/tmux.js'
+import { tmuxLiveness } from '../../infra/tmux.js'
 import { CodexEngineAdapter } from '../../engines/codex-engine-adapter.js'
 import { _setWatchForTesting, type WatchEntry } from '../../connectors/github/pr-watch.js'
 import type { CodexPiggyback } from '../../sessions/codex-piggyback.js'
@@ -331,7 +331,7 @@ export class TestHarness {
       info.deadAt = Date.now()
       transport.delete(info.sessionId)
       // Its execution is gone too: a stamp alone over a running session reads orphaned.
-      info.adapter = Object.assign(Object.create(info.adapter), { isAlive: () => false })
+      info.adapter = Object.assign(Object.create(info.adapter), { liveness: () => 'dead' })
       if (claudeSessionId) (info as any).claudeSessionId = claudeSessionId
     }
   }
@@ -505,7 +505,7 @@ export function createStartedHarness(proto: Protocol, opts?: HarnessOpts): Promi
 }
 
 /** The real Claude adapter reporting its pane alive; harness sessions connect a bridge (`bridgeUp`), as real ones do. */
-export const runningClaude = Object.assign(Object.create(engines.claude), { isAlive: () => true }) as typeof engines.claude
+export const runningClaude = Object.assign(Object.create(engines.claude), { liveness: () => 'alive' }) as typeof engines.claude
 
 /**
  * Shared fake EngineAdapter. Defaults are the members neutral code calls on
@@ -518,7 +518,7 @@ export function fakeAdapter(overrides: Record<string, unknown> = {}): EngineAdap
     provider: 'claude',
     channel: 'bridge',
     isConnected: (info: SessionInfo) => transport.bridges.has(info.sessionId),
-    isAlive: (info: SessionInfo) => tmuxHasSession(info.tmuxName),
+    liveness: (info: SessionInfo) => tmuxLiveness(info.tmuxName),
     deliver: async (info: SessionInfo, msg: Record<string, unknown>) => { transport.writeOrQueue(info.sessionId, withoutIntents(msg)); return { status: 'accepted' } },
     turn: () => ({ activityAt: null, confirmedComplete: false, answer: () => null }),
     recoveryPlan: () => ({ generic: true, resume: null, fork: null }),

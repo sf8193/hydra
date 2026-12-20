@@ -49,7 +49,7 @@ test('a near-miss model starts nothing and says what was meant', async () => {
 })
 
 test('a session named like the word is no near-miss', async () => {
-  registry.set('neom', { sessionId: 'neom', tmuxName: 'neom', topic: 't', threadId: 'x', createdAt: 1, lastActive: 1, listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => true, usage: () => null }) } as unknown as SessionInfo)
+  registry.set('neom', { sessionId: 'neom', tmuxName: 'neom', topic: 't', threadId: 'x', createdAt: 1, lastActive: 1, listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ liveness: () => 'alive', usage: () => null }) } as unknown as SessionInfo)
   await say('review neom - help critique the parser')
   expect(sent).toEqual([])
   expect(started).toEqual([{ topic: 'neom - help critique the parser', model: undefined, engine: undefined }])

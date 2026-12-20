@@ -34,7 +34,7 @@ function seedSession(o: { name: string; parentId?: string | null; alive?: boolea
   const info = {
     sessionId, tmuxName: o.name, topic: o.name, threadId, createdAt: Date.now() - 10 * 60_000, lastActive: Date.now(),
     listening: false, engine: 'claude', sessionType: 'thread_owner', ...(o.parentId !== undefined && { parentId: o.parentId }),
-    adapter: fakeAdapter({ isAlive: () => o.alive ?? true, stop: async () => ({}), usage: () => undefined }),
+    adapter: fakeAdapter({ liveness: () => (o.alive ?? true) ? 'alive' : 'dead', stop: async () => ({}), usage: () => undefined }),
   } as unknown as SessionInfo
   registry.set(sessionId, info)
   registry.setThread(threadId, sessionId)
@@ -50,7 +50,7 @@ function spawnOk() {
     const sessionId = `ff-new-${++n}`
     registry.set(sessionId, { sessionId, tmuxName: `ff-new-${n}`, topic: 't', threadId, createdAt: Date.now(), lastActive: 1, listening: false,
       engine: 'claude', sessionType: 'thread_owner', parentId: args[3].carryOver?.parentId ?? null,
-      adapter: fakeAdapter({ isAlive: () => true, stop: async () => ({}), usage: () => null }) } as unknown as SessionInfo)
+      adapter: fakeAdapter({ liveness: () => 'alive', stop: async () => ({}), usage: () => null }) } as unknown as SessionInfo)
     registry.setThread(threadId, sessionId)
     sessions.push(sessionId)
     return { name: `ff-new-${n}`, sessionId, threadId, url: '' }
@@ -209,7 +209,7 @@ describe('fox replay incidents', () => {
   test('D4: an ended session_id whose thread holds only a kept, ended record names that thread and kills nothing', async () => {
     const { exec, current } = await revivedOccupant('reaped')
     await killSession(registry.get(current)!, 'idle', { keepRecord: true })
-    registry.get(current)!.adapter = fakeAdapter({ isAlive: () => false })
+    registry.get(current)!.adapter = fakeAdapter({ liveness: () => 'dead' })
     const res = await executeTool('kill_session', { session_id: exec.sessionId }, 'main')
     expect(res.isError).toBe(true)
     expect(errText(res)).toContain(`no session is running in its thread ${exec.threadId}`)
@@ -259,7 +259,7 @@ describe('D2: a message written to a session as it starts is pushed again until 
     let shell = false
     const info = seedSession({ name: 'rain' })
     info.createdAt = Date.now()
-    info.adapter = fakeAdapter({ isAlive: () => true, turn: () => ({ activityAt: null, confirmedComplete: false, answer: () => null, live, backgroundWork: shell, liveSince }) })
+    info.adapter = fakeAdapter({ liveness: () => 'alive', turn: () => ({ activityAt: null, confirmedComplete: false, answer: () => null, live, backgroundWork: shell, liveSince }) })
     const pushed: Record<string, unknown>[] = []
     const repeats: unknown[] = []
     const message = { type: 'notification', content: 'resume b4\nsecond line', meta: { source: 'cli-deliver', initiator: 'fox' } }
@@ -402,6 +402,7 @@ describe('D2: a message written to a session as it starts is pushed again until 
     expect(at({ turnStarted: undefined })).toBe('clear')
     expect(at({ occupancy: 'dead' })).toBe('clear')
     expect(at({ occupancy: 'stuck' })).toBe('wait')
+    expect(at({ occupancy: 'unreachable' })).toBe('wait')
     expect(at({ idle: false })).toBe('wait')
     expect(at({ ageMs: EXPECT_WINDOW_MS - 1 })).toBe('wait')
   })

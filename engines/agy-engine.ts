@@ -15,6 +15,7 @@ import type {
 } from './engine-adapter.js'
 import { withoutIntents } from './engine-adapter.js'
 import type { BlockingState } from './engine-adapter.js'
+import type { SessionLiveness } from '../shared/host-protocol.js'
 import { CLAUDE_WORKING_SILENCE_S, type ClaudeEngine } from './claude-engine.js'
 import { FRESH_START_MS, SOCK_PATH, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR } from '../infra/config.js'
 import { removeTokenFiles, removeSpawnPrompt, shq, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
@@ -156,9 +157,9 @@ export class AgyEngine implements EngineAdapter {
     process.stderr.write(`daemon: agy ${info.tmuxName} paste not seen: agy=${this.turn(info, 0).live ?? 'no-event'} head=${hits(head, last)} tail=${hits(tail, last)} before=${before} chars=${text.length}\n`)
     return { status: 'rejected', retryable: false, reason: `the message was pasted into ${info.tmuxName} but the pane never showed it, so it may or may not have been sent` }
   }
-  isConnected(info: SessionInfo): boolean { return this.claude.isAlive(info) }
+  isConnected(info: SessionInfo): boolean { return this.claude.liveness(info) === 'alive' }
   stop(info: SessionInfo): Promise<StopResult> { return this.claude.stop(info) }
-  isAlive(info: SessionInfo): boolean { return this.claude.isAlive(info) }
+  liveness(info: SessionInfo): SessionLiveness { return this.claude.liveness(info) }
   peek(info: SessionInfo, lines?: number): string { return this.claude.peek(info, lines) }
   surface(info: SessionInfo): string | null { return this.claude.surface(info) }
   sendKeys(info: SessionInfo, keys: string, opts?: { raw?: boolean; trailingKey?: string }) { return this.claude.sendKeys(info, keys, opts) }

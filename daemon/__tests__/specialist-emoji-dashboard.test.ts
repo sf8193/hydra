@@ -54,7 +54,7 @@ describe('dashboard.ts rows', () => {
       registry.set(id, {
         sessionId: id, tmuxName: k.name, threadId: `${id}-thread`, topic: 'fixing auth middleware', description: 'fixing auth middleware', createdAt: Date.now(), lastActive: Date.now(),
         listening: false, engine: 'claude', sessionType: 'thread_owner', ...(k.specialist && { policy: { specialist: k.specialist, restricted: false } }),
-        adapter: fakeAdapter({ isAlive: () => true, usage: () => null }),
+        adapter: fakeAdapter({ liveness: () => 'alive', usage: () => null }),
       } as any)
       try {
         const tab = await published()
@@ -69,7 +69,7 @@ describe('dashboard.ts rows', () => {
     const id = `eve-dash-${++n}`
     const info = {
       sessionId: id, tmuxName: 'prism', threadId: `${id}-thread`, topic: 'x', description: 'x', createdAt: Date.now(), lastActive: Date.now(),
-      listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => true, usage: () => null }),
+      listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ liveness: () => 'alive', usage: () => null }),
     }
     registry.set(id, info as any)
     const boards: ClassicBoard[] = []
@@ -85,7 +85,7 @@ describe('dashboard.ts rows', () => {
       expect(users).toEqual(['U1', 'U1'])
       expect(boards[0]!.title).toBe('Active Sessions')
       expect(boards[0]!.sessions.find(s => s.sessionId === id)!.status.state).toBeDefined()
-      ;(info as any).adapter = fakeAdapter({ isAlive: () => true, isConnected: () => true, usage: () => null })   // it connects: the status changes
+      ;(info as any).adapter = fakeAdapter({ liveness: () => 'alive', isConnected: () => true, usage: () => null })   // it connects: the status changes
       await dashboardTest!.publish(true)
       expect(boards).toHaveLength(2)
     } finally { registry.delete(id) }

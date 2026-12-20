@@ -41,7 +41,7 @@ function session(id: string, over: Record<string, unknown> = {}) {
   ids.push(id)
   registry.set(id, {
     sessionId: id, tmuxName: `${id}-tmux`, topic: 't', threadId: `th-${id}`, createdAt: Date.now(), lastActive: Date.now(), listening: false,
-    engine: 'claude', policy: operatorPolicy, sessionType: 'thread_owner', adapter: Object.assign(Object.create(engines.claude), { isAlive: () => true }), ...over,
+    engine: 'claude', policy: operatorPolicy, sessionType: 'thread_owner', adapter: Object.assign(Object.create(engines.claude), { liveness: () => 'alive' }), ...over,
   } as any)
   return registry.get(id)!
 }
@@ -143,7 +143,7 @@ bindDeliveryNotice()
 bindCodexRuntime()
 
 const accepts = { status: 'accepted', via: 'bridge-socket' }
-const claudeWith = (deliver: (...a: any[]) => Promise<unknown>) => Object.assign(Object.create(engines.claude), { isAlive: () => true, deliver })
+const claudeWith = (deliver: (...a: any[]) => Promise<unknown>) => Object.assign(Object.create(engines.claude), { liveness: () => 'alive', deliver })
 const results: [string, string, string][] = []
 registerProtocol('send-refusal-test', {
   getByThread: () => false, isParticipant: id => id === 'pp-sender', onReply: () => {}, onDisconnect: () => {}, onReconnect: () => {},
@@ -272,7 +272,7 @@ describe('a message the gate let through but the session did not take', () => {
   })
   test('a Codex target the gate refuses is refused before anything is posted', async () => {
     configure(); watch()
-    const adapter = Object.assign(codexAdapter({ isConnected: () => true } as any), { isAlive: () => true })
+    const adapter = Object.assign(codexAdapter({ isConnected: () => true } as any), { liveness: () => 'alive' })
     const target = session('u6', { engine: 'codex', adapter })
     drift()
     const r = await send(target.tmuxName, sender('u6s'))

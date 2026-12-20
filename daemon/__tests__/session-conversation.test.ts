@@ -30,7 +30,7 @@ describe('every start writes it, and every continuation keeps it (real doSpawnSe
   const fakeClaude = {
     provider: 'claude', channel: 'bridge',
     launch: async () => ({ provider: 'claude', model: 'claude-x', identity: { claudeSessionId: 'c1' } }),
-    stop: async () => ({ status: 'stopped' }), isAlive: () => false, surface: () => null,
+    stop: async () => ({ status: 'stopped' }), liveness: () => 'dead', surface: () => null,
   }
   const orig: Record<string, any> = {}
   let fake: FakeTmux
@@ -78,7 +78,7 @@ describe('every start writes it, and every continuation keeps it (real doSpawnSe
 
   test('a spawn into the thread that continues nothing (no carry-over, none named) is no conversation\'s session', async () => {
     const dead = { sessionId: 'sc-dead', tmuxName: 'review-w49', threadId: THREAD, createdAt: 1, lastActive: 1, listening: false, engine: 'claude', sessionType: 'thread_owner',
-      deadAt: Date.now(), conversation: CONV, adapter: { stop: async () => ({ status: 'stopped' }), isAlive: () => false, isConnected: () => false } } as unknown as SessionInfo
+      deadAt: Date.now(), conversation: CONV, adapter: { stop: async () => ({ status: 'stopped' }), liveness: () => 'dead', isConnected: () => false } } as unknown as SessionInfo
     registry.set(dead.sessionId, dead)
     registry.threadToSession.set(THREAD, dead.sessionId)
     const r = await doSpawnSession('t', undefined, undefined, { existingThreadId: THREAD })
@@ -108,7 +108,7 @@ describe('a revive keeps it on every tier, from the record or, a kill having del
   test('the dead record: its conversation wins; a fill names it explicitly', async () => {
     _setHydraConfigForTesting(CFG); stub()
     registry.set('sc-gone', { sessionId: 'sc-gone', tmuxName: 'review-w49', threadId: 'sc-rev-thread', createdAt: 1, lastActive: 1, engine: 'claude', sessionType: 'thread_owner', conversation: CONV,
-      adapter: { stop: async () => ({ status: 'stopped' }), isAlive: () => false, isConnected: () => false } } as any)
+      adapter: { stop: async () => ({ status: 'stopped' }), liveness: () => 'dead', isConnected: () => false } } as any)
     await reviveThread({ thread: thread({}) })
     for (const a of asked) expect(a.opts.conversation).toEqual(CONV)
     asked = []

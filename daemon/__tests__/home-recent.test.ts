@@ -24,7 +24,7 @@ function ended(threadId: string, over: Partial<ThreadMetadata>, from?: string): 
 
 registry.set('rc-own', {
   sessionId: 'rc-own', tmuxName: 'rcown', threadId: 'rc-own-thread', topic: 't', createdAt: Date.now(), lastActive: Date.now(),
-  listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => true, usage: () => null }),
+  listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ liveness: () => 'alive', usage: () => null }),
 } as never)
 registry.threadToSession.set('rc-own-thread', 'rc-own')
 ended('rc-done', { description: 'Shipped the refund fix', lastActive: T0 + 5000 }, 'rc-own')
@@ -56,7 +56,7 @@ test('the all-sessions board lists every described thread, newest first, and no 
 // Guards: Recent blank on live data, where nothing wrote a session's description onto its thread. Through the real tool and the real end of a session.
 test('what a session says it did with set_description is what Recent lists once it ends', async () => {
   const sid = 'rc-live', tid = 'rc-live-thread'
-  const info = { sessionId: sid, tmuxName: 'rclive', threadId: tid, topic: 'You are a builder. Do the long task', createdAt: T0, lastActive: T0, listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => true }) } as never
+  const info = { sessionId: sid, tmuxName: 'rclive', threadId: tid, topic: 'You are a builder. Do the long task', createdAt: T0, lastActive: T0, listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ liveness: () => 'alive' }) } as never
   registry.set(sid, info)
   threads.push(tid)
   threadRegistry.set(tid, { threadId: tid, topic: 'x', respawnCount: 0, createdAt: T0, lastActive: Date.now(), totalMessages: 1, threadUrl: `https://x.test/${tid}`,

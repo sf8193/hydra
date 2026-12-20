@@ -51,7 +51,7 @@ describe('tmuxSync and the hold', () => {
       expect(tmuxServerState()).toBe('running')
     } finally { f.done() }
     expect(f.logged).toEqual([
-      `daemon: tmux has-session timed out at ${TMUX_TIMEOUT_MS}ms; tmux reads not asked for ${TMUX_HOLD_MS / 1000}s (sessions read as alive)\n`,
+      `daemon: tmux has-session timed out at ${TMUX_TIMEOUT_MS}ms; tmux reads not asked for ${TMUX_HOLD_MS / 1000}s (a session with no bridge reads as unreachable)\n`,
       'daemon: tmux is answering again\n',
     ])
   })

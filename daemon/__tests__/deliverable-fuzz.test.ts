@@ -28,7 +28,7 @@ const states: State[] = Array.from({ length: 6000 }, (_, i) => ({
 
 function seedState(s: State): void {
   const common = { sessionId: s.id, tmuxName: `${s.id}-tmux`, topic: 't', threadId: `th-${s.id}`, createdAt: Date.now() - s.ageMs, lastActive: Date.now(), listening: false, sessionType: s.kind, ...(s.deadAt && { deadAt: Date.now() - 5 }) }
-  if (s.engine === 'claude') registry.set(s.id, { ...common, engine: 'claude', adapter: Object.assign(Object.create(engines.claude), { isAlive: () => s.running }) } as any)
+  if (s.engine === 'claude') registry.set(s.id, { ...common, engine: 'claude', adapter: Object.assign(Object.create(engines.claude), { liveness: () => s.running ? 'alive' : 'dead' }) } as any)
   // Codex has no bridge: its app-server socket is both "connected" and "alive".
   else registry.set(s.id, { ...common, engine: 'codex', adapter: fakeCodexAdapter({ isConnected: () => s.running, isSocketLive: async () => s.running }) } as any)
   if (s.nameHeld) registry.set(`${s.id}-succ`, { ...common, sessionId: `${s.id}-succ`, deadAt: undefined, engine: 'claude', adapter: engines.claude } as any)

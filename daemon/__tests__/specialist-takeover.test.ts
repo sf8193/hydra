@@ -33,7 +33,7 @@ function configure(name: string) {
 function spawner(): SessionInfo {
   const sessionId = `tk-par-${++n}`
   ids.push(sessionId)
-  const info = { sessionId, tmuxName: `par${n}`, threadId: `tk-par-thread-${n}`, topic: 'pm', engine: 'claude', createdAt: Date.now(), lastActive: Date.now(), sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => true }) } as SessionInfo
+  const info = { sessionId, tmuxName: `par${n}`, threadId: `tk-par-thread-${n}`, topic: 'pm', engine: 'claude', createdAt: Date.now(), lastActive: Date.now(), sessionType: 'thread_owner', adapter: fakeAdapter({ liveness: () => 'alive' }) } as SessionInfo
   registry.set(sessionId, info)
   return info
 }
@@ -51,7 +51,7 @@ async function spawn(_topic: string, _chat: unknown, _msg: unknown, opts: Record
   spawns.push({ opts })
   const sessionId = `tk-new-${++n}`
   ids.push(sessionId)
-  const info = { sessionId, tmuxName: opts.name ?? 'unnamed', threadId: opts.existingThreadId, topic: 't', engine: 'claude', createdAt: Date.now(), lastActive: Date.now(), sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => true }) } as SessionInfo
+  const info = { sessionId, tmuxName: opts.name ?? 'unnamed', threadId: opts.existingThreadId, topic: 't', engine: 'claude', createdAt: Date.now(), lastActive: Date.now(), sessionType: 'thread_owner', adapter: fakeAdapter({ liveness: () => 'alive' }) } as SessionInfo
   registry.set(sessionId, info)
   registry.threadToSession.set(opts.existingThreadId, sessionId)
   return { name: info.tmuxName, sessionId, threadId: info.threadId, url: '' }

@@ -74,6 +74,8 @@ sequenceDiagram
         handler-->>cli: {exitCode: 3, "session gone"}
     else starting (within grace window)
         handler-->>cli: {exitCode: 5, "retry in ~30s"}
+    else unreachable (its host cannot answer)
+        handler-->>cli: {exitCode: 5, "waiting for its host"}<br/>(retryable: the session is neither orphaned nor dead)
     else orphaned (bridge disconnected)
         handler-->>cli: {exitCode: 4, "orphaned"}<br/>(queue flag or not: nothing would read a queue)
     end

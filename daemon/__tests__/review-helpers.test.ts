@@ -15,7 +15,7 @@ function sess(sessionId: string, extra: Record<string, unknown> = {}) {
   registry.set(sessionId, {
     sessionId, tmuxName: sessionId, topic: '', threadId: `thread-${sessionId}`,
     createdAt: Date.now(), lastActive: Date.now(), listening: false,
-    engine: 'claude', sessionType: 'thread_owner', adapter: { isAlive: (i: any) => !i.deadAt, isConnected: () => false }, ...extra,
+    engine: 'claude', sessionType: 'thread_owner', adapter: { liveness: (i: any) => i.deadAt ? 'dead' : 'alive', isConnected: () => false }, ...extra,
   } as any)
 }
 

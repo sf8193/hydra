@@ -58,7 +58,7 @@ function generate(seed: number, named: boolean, follow = false): Gen {
     } as SessionProgress : undefined
     const info = {
       sessionId: id, tmuxName: names[i], topic: 't', threadId: `${id}-thread`, threadUrl: `https://chat.test/${id}`, createdAt: NOW - 9 * HOUR, lastActive: NOW - 1000 * (i + 1),
-      listening: false, engine: 'claude', adapter: { stop: async () => {}, isAlive: () => true, isConnected: () => false, usage: () => null }, sessionType: 'thread_owner',
+      listening: false, engine: 'claude', adapter: { stop: async () => {}, liveness: () => 'alive', isConnected: () => false, usage: () => null }, sessionType: 'thread_owner',
       lastOperatorMessageAt: 0, ...(progress ? { progress } : {}), ...(i > 0 ? { parentId: `bt-${names[0]}` } : {}),
     } as unknown as SessionInfo
     registry.set(id, info)

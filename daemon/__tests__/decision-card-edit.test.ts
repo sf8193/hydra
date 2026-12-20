@@ -17,7 +17,7 @@ beforeEach(() => {
   calls.length = 0
   operatorConfig()
   registry.set('dce', { sessionId: 'dce', tmuxName: 'dce', topic: '', threadId: 'dce-thread', createdAt: Date.now(), lastActive: Date.now(), listening: false, engine: 'claude',
-    adapter: { stop: async () => {}, isAlive: () => true, isConnected: () => false }, sessionType: 'thread_owner' } as any)
+    adapter: { stop: async () => {}, liveness: () => 'alive' as const, isConnected: () => false }, sessionType: 'thread_owner' } as any)
   ;(gateway as any).edit = async (_c: string, m: string) => { calls.push(`edit ${m}`); return m }
   ;(gateway as any).delete = async (_c: string, m: string) => { calls.push(`delete ${m}`) }
   writeFileSync(join(STATE_DIR, DECISIONS_LOG), '\n' + JSON.stringify({ ...asked, thread: 'dce-thread', messageId: 'card-1' }))

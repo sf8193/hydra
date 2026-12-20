@@ -49,9 +49,9 @@ export const RULES: Rule[] = [
     why: 'deleting work goes through workAtRisk in worktree-manager',
   },
   {
-    name: 'raw tmux liveness (tmuxHasSession, tmuxSessionState)',
-    pattern: /\btmux(?:HasSession|SessionState)\b/g,
-    skipLine: l => /^import\b/.test(l) || /\bfunction tmux(?:HasSession|SessionState)\b/.test(l),
+    name: 'raw tmux liveness (tmuxHasSession, tmuxSessionState, tmuxLiveness)',
+    pattern: /\btmux(?:HasSession|SessionState|Liveness)\b/g,
+    skipLine: l => /^import\b/.test(l) || /\bfunction tmux(?:HasSession|SessionState|Liveness)\b/.test(l),
     // Existing owners. New code asks occupancy() (session-reachability.ts, rules in occupancy.ts): for Codex, tmux is only an anchor.
     // bridge-server, cli-handler and sessions ask tmux itself: a death check, `hydra status`'s tmux line, and
     // restoring records at load, before occupancy can be asked.
@@ -71,7 +71,7 @@ export const RULES: Rule[] = [
     // so a slow tmux reads the same everywhere. The CLI files and the recovery script are their own processes.
     allowed: ['infra/tmux.ts', 'cli/helpers.ts', 'scripts/check-codex-recovery.ts'],
     tests: false, ts: true,
-    why: 'ask tmuxSessionState / tmuxHasSession (infra/tmux.ts) or occupancy, not has-session',
+    why: 'ask tmuxSessionState / tmuxHasSession / tmuxLiveness (infra/tmux.ts) or occupancy, not has-session',
   },
   {
     name: 'raw tmux kill-session|window|pane exec',

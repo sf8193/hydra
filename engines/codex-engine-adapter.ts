@@ -11,6 +11,7 @@ import { join } from 'path'
 import { codexSpawnEnv } from '../shared/spawn-env.js'
 import type { SessionInfo, SessionRegistry } from '../sessions/registry.js'
 import type { BlockingState } from './engine-adapter.js'
+import type { SessionLiveness } from '../shared/host-protocol.js'
 import type {
   EngineAdapter, LaunchInput, LaunchResult,
   DeliveryMode, DeliveryResult, Notification,
@@ -98,7 +99,7 @@ export class CodexEngineAdapter implements EngineAdapter {
   // The live app-server socket, or the runtime reconnecting it (the grace), is the
   // truth. A queued turn waits out a reconnect, so deliverable == alive.
   isConnected(info: SessionInfo): boolean {
-    return this.isAlive(info)
+    return this.liveness(info) === 'alive'
   }
 
   // ⚠ F4s (pinned, fixed in S10): tmux window_activity of the session's current
@@ -273,8 +274,8 @@ export class CodexEngineAdapter implements EngineAdapter {
 
   // Not tmux: the hydra-anchor window outlives a dead app-server. Not deadAt: the
   // runtime writes that as the verdict when reconnecting gives up.
-  isAlive(info: SessionInfo): boolean {
-    return this.engine.isConnected(info.sessionId) || codexReconnecting.has(info.sessionId)
+  liveness(info: SessionInfo): SessionLiveness {
+    return this.engine.isConnected(info.sessionId) || codexReconnecting.has(info.sessionId) ? 'alive' : 'dead'
   }
 
   peek(info: SessionInfo, lines: number = 50): string {

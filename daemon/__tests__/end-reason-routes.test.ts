@@ -19,7 +19,7 @@ function thread(threadId: string, entry: Record<string, unknown> = {}): void {
 }
 const live = (id: string): SessionInfo => {
   thread(id)
-  const info = { sessionId: `${id}-s`, tmuxName: `${id}-name`, threadId: id, topic: 't', createdAt: T0, lastActive: T0, listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: { stop: async () => {}, isAlive: (i: any) => !i.deadAt, isConnected: () => false, usage: () => null } } as never as SessionInfo
+  const info = { sessionId: `${id}-s`, tmuxName: `${id}-name`, threadId: id, topic: 't', createdAt: T0, lastActive: T0, listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: { stop: async () => {}, liveness: (i: any) => (i.deadAt ? 'dead' : 'alive'), isConnected: () => false, usage: () => null } } as never as SessionInfo
   registry.set(info.sessionId, info); registry.threadToSession.set(id, info.sessionId)
   return info
 }
@@ -87,7 +87,7 @@ test('the sweep leaves the crash of an id the platform cannot address, though th
 
 // Guards: the health poll calling a session whose kill is mid-cleanup a crash (the kill has stopped tmux and not yet closed the entry).
 test('the health poll records nothing for a session being killed, and the kill closes the entry with its own reason', async () => {
-  const s = live('rt-race'); s.adapter = { ...s.adapter, isAlive: () => false } as never
+  const s = live('rt-race'); s.adapter = { ...s.adapter, liveness: () => 'dead' } as never
   const kill = killSession(s, 'operator kill', { ended: 'killed' })
   pollSessionsOnce(Date.now())                       // inside the kill: killsInProgress holds it
   expect(entryOf('rt-race').endedAs).toBeUndefined()

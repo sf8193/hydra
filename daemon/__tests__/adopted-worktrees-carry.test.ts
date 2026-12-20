@@ -17,7 +17,7 @@ process.stderr.write = (() => true) as any
 const fakeClaude = {
   provider: 'claude', channel: 'bridge',
   launch: async () => ({ provider: 'claude', model: 'claude-x', identity: { claudeSessionId: 'c1' } }),
-  stop: async () => ({ status: 'stopped' }), isAlive: () => false, surface: () => null,
+  stop: async () => ({ status: 'stopped' }), liveness: () => 'dead', surface: () => null,
 }
 const orig: Record<string, any> = {}
 let fake: FakeTmux
@@ -73,7 +73,7 @@ test('a resume of a session with a made worktree and no own worktree keeps the f
   const made = [{ repo, path, branch: 'sf/made', birthtimeMs: statSync(path).birthtimeMs }]
 
   const dead = { sessionId: 'aw-dead2', tmuxName: 'aw-dead2', threadId: THREAD, createdAt: 1, lastActive: 1, listening: false, engine: 'claude', sessionType: 'thread_owner',
-    deadAt: Date.now(), adoptedWorktrees: made, adapter: { stop: async () => ({ status: 'stopped' }), isAlive: () => false, isConnected: () => false } } as unknown as SessionInfo
+    deadAt: Date.now(), adoptedWorktrees: made, adapter: { stop: async () => ({ status: 'stopped' }), liveness: () => 'dead', isConnected: () => false } } as unknown as SessionInfo
   registry.set(dead.sessionId, dead)
   registry.threadToSession.set(THREAD, dead.sessionId)
   const real = worktreeManager.removeAdoptedWorktree

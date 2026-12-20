@@ -123,7 +123,7 @@ test('a destroyed thread drops its held notices', async () => {
 
 test('a thread still mapped to a dead session record refuses before anything is queued, and the notice is held', async () => {
   const dir = tmp()
-  registry.set('s-dead', { sessionId: 's-dead', tmuxName: 'gone', topic: 't', threadId: 't-mapped', createdAt: 1, lastActive: 1, listening: false, engine: 'claude', sessionType: 'thread_owner', deadAt: 2, adapter: { isAlive: () => false, isConnected: () => false } } as any)
+  registry.set('s-dead', { sessionId: 's-dead', tmuxName: 'gone', topic: 't', threadId: 't-mapped', createdAt: 1, lastActive: 1, listening: false, engine: 'claude', sessionType: 'thread_owner', deadAt: 2, adapter: { liveness: () => 'dead' as const, isConnected: () => false } } as any)
   registry.setThread('t-mapped', 's-dead')
   try {
     const r = await tellThread('t-mapped', 'for the next one', dir)

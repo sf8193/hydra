@@ -24,7 +24,7 @@ const STARTER = 'starter-sid'
 let h: TestHarness
 let aliveSpy: ReturnType<typeof spyOn>
 beforeEach(() => {
-  aliveSpy = spyOn(engines.claude, 'isAlive').mockReturnValue(true)
+  aliveSpy = spyOn(engines.claude, 'liveness').mockReturnValue('alive')
   registry.set(STARTER, { sessionId: STARTER, topic: 't', threadId: `thread-${STARTER}`, createdAt: Date.now(), lastActive: Date.now(), tmuxName: 'starter', listening: false, engine: 'claude', adapter: engines.claude, sessionType: 'thread_owner' } as any)
 })
 afterEach(() => {

@@ -17,7 +17,7 @@ const ids = Array.from({ length: 200 }, (_, i) => `board-${i}`)
 for (const [i, id] of ids.entries()) {
   registry.set(id, {
     sessionId: id, tmuxName: `board${i}`, threadId: `${id}-thread`, topic: 't', createdAt: Date.now(), lastActive: Date.now() - i,
-    listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ isAlive: () => true, usage: () => null }),
+    listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ liveness: () => 'alive', usage: () => null }),
   } as never)
 }
 beforeEach(() => { operatorConfig() })   // decisions on: the cards below are the feature's
@@ -55,7 +55,7 @@ test('a session whose Progress waits on the operator is read first, however long
 test('a board asked for in a thread lists the needs of that thread\'s tree only; /home all lists every session\'s', async () => {
   const mk = (id: string, threadId: string, needs: string[], parentId?: string) => { registry.setThread(threadId, id); registry.set(id, {
     sessionId: id, tmuxName: id, threadId, topic: 't', createdAt: Date.now(), lastActive: Date.now(), listening: false, engine: 'claude', sessionType: 'thread_owner',
-    ...(parentId ? { parentId } : {}), progress: { inFlight: 'x', next: 'y', needsYou: needs, at: Date.now() }, adapter: fakeAdapter({ isAlive: () => true, usage: () => null }),
+    ...(parentId ? { parentId } : {}), progress: { inFlight: 'x', next: 'y', needsYou: needs, at: Date.now() }, adapter: fakeAdapter({ liveness: () => 'alive', usage: () => null }),
   } as never) }
   mk('tree-root', 'tree-root-thread', ['root asks'])
   mk('tree-kid', 'tree-kid-thread', ['kid asks'], 'tree-root')
@@ -73,7 +73,7 @@ test('a board asked for in a thread lists the needs of that thread\'s tree only;
 test('the board a command asks for is the gateway\'s drawing: 14 sessions waiting on the operator are 14 needs in On you, none only counted', async () => {
   const mk = (i: number) => { const id = `uncut-${i}`; registry.setThread(`${id}-thread`, id); registry.set(id, {
     sessionId: id, tmuxName: id, threadId: `${id}-thread`, topic: 't', createdAt: Date.now(), lastActive: Date.now() - i, listening: false, engine: 'claude', sessionType: 'thread_owner',
-    progress: { inFlight: 'x', next: 'y', needsYou: [`ask ${i}`], at: Date.now() }, adapter: fakeAdapter({ isAlive: () => true, usage: () => null }),
+    progress: { inFlight: 'x', next: 'y', needsYou: [`ask ${i}`], at: Date.now() }, adapter: fakeAdapter({ liveness: () => 'alive', usage: () => null }),
   } as never) }
   const names = Array.from({ length: 14 }, (_, i) => `uncut-${i}`)
   names.forEach((_, i) => mk(i))
