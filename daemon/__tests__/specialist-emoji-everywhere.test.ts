@@ -483,7 +483,7 @@ describe('bridge-dispatch.ts: the line a session-to-session send posts in each t
 
   test('by default one rolling message per thread: the first result posts it, the next edits it in place', async () => {
     const a = mk('plume'); const b = mk('kid-x')
-    const gap = noteDeps.gapMs, time = noteDeps.time; noteDeps.gapMs = 0; noteDeps.time = () => undefined
+    const gap = noteDeps.gapMs, time = noteDeps.time, path = noteDeps.path; noteDeps.gapMs = 0; noteDeps.time = () => undefined; noteDeps.path = join(STATE_DIR, 'rolling-notes-emoji-test.json')
     _setHydraConfigForTesting(before)
     try {
       await send(a.sessionId, b.tmuxName)
@@ -491,10 +491,10 @@ describe('bridge-dispatch.ts: the line a session-to-session send posts in each t
       await send(a.sessionId, b.tmuxName)
       await _rollingSettled()
       const inB = sent.filter(s => s.to === b.threadId)
-      expect(inB.map(s => s.text)).toEqual([`🔁 ${emojiOf(a)} plume · 1 msg ✅ PR up`])
-      expect(edited.filter(e => e.to === b.threadId).map(e => e.text)).toEqual([`🔁 ${emojiOf(a)} plume · 2 msgs ✅ PR up`])
-      expect(sent.filter(s => s.to === a.threadId).map(s => s.text)).toEqual([`🔁 ${emojiOf(b)} kid-x · 1 msg ✅ PR up`])
-    } finally { noteDeps.gapMs = gap; noteDeps.time = time; _resetRollingNotes(); rm(a); rm(b) }
+      expect(inB.map(s => s.text)).toEqual([`🔁 ${emojiOf(a)} plume · 📤0 📨1 · ← ✅ PR up`])
+      expect(edited.filter(e => e.to === b.threadId).map(e => e.text)).toEqual([`🔁 ${emojiOf(a)} plume · 📤0 📨2 · ← ✅ PR up`])
+      expect(sent.filter(s => s.to === a.threadId).map(s => s.text)).toEqual([`🔁 ${emojiOf(b)} kid-x · 📤1 📨0 · → ✅ PR up`])
+    } finally { _resetRollingNotes(); noteDeps.gapMs = gap; noteDeps.time = time; noteDeps.path = path; rm(a); rm(b) }
   })
 
   test('a sender with no record (main) is named with its default prism', async () => {

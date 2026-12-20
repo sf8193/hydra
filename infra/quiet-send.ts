@@ -3,7 +3,7 @@ import { randomBytes } from 'crypto'
 import { join } from 'path'
 import { clean } from '../shared/untrusted-text.js'
 import type { SendType } from '../shared/tool-definitions.js'
-import { noteWhere, shownPeers, TYPE_MARK, type NoteEntry, type Peer, type SessionNotes } from '../shared/rolling-notes.js'
+import { noteWhere, TYPE_MARK, type NoteEntry, type Peer, type SessionNotes } from '../shared/rolling-notes.js'
 import type { PutAnswer } from '../shared/host-protocol.js'
 
 // Session-to-session sends reach the recipient's session in full. What each thread shows instead is `[threads] session_notes`
@@ -56,12 +56,12 @@ export function noteLine(dir: 'from' | 'to', party: Party, type: SendType, text:
 
 /**
  * A thread's rolling message: one line per session it talks with, the name linking that session's thread (where the sends are in full).
- * `time` words a moment (the gateway's own clock text); a gateway with none leaves the time out.
+ * The oldest line is first, the most recently active last. `time` words a moment (the gateway's own clock text); a gateway with none leaves the time out.
  */
 export function rollingText(peers: readonly Peer[], time: (at: number) => string | undefined): string {
-  return shownPeers(peers).map(p => {
+  return peers.map(p => {
     const when = time(p.at)
-    return `🔁 ${p.emoji} ${partyName(p)} · ${p.count} ${p.count === 1 ? 'msg' : 'msgs'}${when ? ` · ${when}` : ''} ${TYPE_MARK[p.type]}${p.headline}`
+    return `🔁 ${p.emoji} ${partyName(p)} · 📤${p.sent} 📨${p.received}${when ? ` · ${when}` : ''} · ${p.dir === 'sent' ? '→' : '←'} ${TYPE_MARK[p.type]}${p.headline}`
   }).join('\n')
 }
 
@@ -165,7 +165,7 @@ export async function quietSend(
   const noteFor = (dir: 'from' | 'to', peer: Party, spill?: string): Note => ({
     where,
     line: noteLine(dir, peer, o.type, o.text, o.summary, spill, o.from.name),
-    entry: { peer: { key: peer.name, name: peer.name, emoji: peer.emoji, ...(peer.url && { url: peer.url }) }, type: o.type, headline, at: Date.now() },
+    entry: { peer: { key: peer.name, name: peer.name, emoji: peer.emoji, ...(peer.url && { url: peer.url }) }, dir: dir === 'from' ? 'received' : 'sent', type: o.type, headline, at: Date.now() },
   })
   const [posted, echoed] = await Promise.all([
     post('note', () => io.postLine(noteFor('from', o.from, path))),

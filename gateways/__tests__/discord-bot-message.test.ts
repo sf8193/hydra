@@ -3,6 +3,7 @@ import { expect, spyOn, test } from 'bun:test'
 import { ChannelType, Client } from 'discord.js'
 import { DiscordGateway } from '../discord.js'
 import type { InboundMessage } from '../gateway.js'
+import { _resetTails, noteTail, tailOf } from '../../infra/thread-tail.js'
 
 test('a message by a bot is handed on, marked isBot', async () => {
   const login = spyOn(Client.prototype, 'login').mockImplementation((async () => 'x') as any)
@@ -19,4 +20,21 @@ test('a message by a bot is handed on, marked isBot', async () => {
   login.mockRestore()
   client.destroy()
   expect(got.map(m => [m.authorId, m.isBot])).toEqual([['U-BOT', true], ['U-PERSON', false]])
+})
+
+test('a message heard is reported as seen in its thread, by anyone', async () => {
+  _resetTails()
+  const login = spyOn(Client.prototype, 'login').mockImplementation((async () => 'x') as any)
+  const g = new DiscordGateway()
+  g.onMessage(async () => {})
+  const who: Array<string | undefined> = []
+  g.onMessageSeen((t, id, author) => { noteTail(t, id); who.push(author) })
+  void g.start('test-token')
+  const client = (g as any).client as Client
+  client.emit('messageCreate', { id: '2001', channelId: 'T7', author: { id: 'U', username: 'x', bot: false }, content: 'hi', attachments: new Map(), channel: { type: ChannelType.GuildText, isDMBased: () => false, isThread: () => false }, reference: null, createdTimestamp: Date.now(), createdAt: new Date() } as any)
+  await Bun.sleep(20)
+  login.mockRestore()
+  client.destroy()
+  expect(tailOf('T7')).toBe('2001')
+  expect(who).toEqual(['U'])
 })

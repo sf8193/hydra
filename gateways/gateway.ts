@@ -196,6 +196,8 @@ export type SendOptions = {
   unfurl?: boolean
   /** Small grey secondary text: Discord's `-#`, a Slack context block. */
   subtext?: boolean
+  /** Post without a notification (Discord's SUPPRESS_NOTIFICATIONS). A Slack thread reply is already no broadcast and pings no one extra, so it adds nothing there. */
+  silent?: boolean
   /** One line naming who wrote the message, shown above it as subtext in the same message, so the two cannot come apart. */
   byline?: string
   /** The text is a decision card, hydra's own markdown: Slack draws its `**bold**` and clock time. Any other text, a tool's input among it, is shown exactly as written. */
@@ -237,6 +239,8 @@ export interface ChatGateway {
   // Event registration
   onMessage(handler: (msg: InboundMessage) => Promise<InboundOutcome>): void
   onThreadDelete(handler: (threadId: string) => void): void
+  /** Optional: told of every new message that appears in a thread, one the gateway sends, one it hears (live, or fetched again after a gap), by anyone (`authorId` when a person wrote it): the daemon keeps which is the newest, and who wrote it. Never an edit or a delete. */
+  onMessageSeen?(handler: (threadId: string, messageId: string, authorId?: string) => void): void
   onMessageDelete(handler: (messageId: string, threadId: string | null) => void): void
   onButtonClick(handler: (click: ButtonClick) => void): void
   onReaction?(handler: (event: ReactionEvent) => Promise<void>): void

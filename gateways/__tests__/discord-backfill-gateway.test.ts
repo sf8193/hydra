@@ -61,6 +61,17 @@ describe('a ready that follows a gap', () => {
     expect(await h.g.bootBackfill.done).toBeNull()
   })
 
+  test('a message fetched again is reported as seen in its conversation, as a live one is', async () => {
+    const [a, b] = [idAt(T0 + 97000, 1), idAt(T0 + 98000, 2)]
+    const h = harness({ C1: [{ id: b, channelId: 'C1' }, { id: a, channelId: 'C1' }] })
+    const seen: string[][] = []
+    h.g.onMessageSeen((t, id) => seen.push([t, id]))
+    await h.ready()
+    h.client.emit(Events.ShardReconnecting, 0)
+    await h.ready()
+    expect(seen).toEqual([['C1', a], ['C1', b]])
+  })
+
   test('a second ready, a fresh identify, fetches the conversations and hands each missed message on as late, oldest first', async () => {
     const [a, b] = [idAt(T0 + 97000, 1), idAt(T0 + 98000, 2)]
     const h = harness({ C1: [{ id: b, channelId: 'C1' }, { id: a, channelId: 'C1' }] })
