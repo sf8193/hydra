@@ -2,7 +2,8 @@
 import { registry, type SessionInfo } from '../sessions/registry.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
-import { parsePrUrl, retargetWatches } from '../connectors/github/pr-watch.js'
+import { retargetWatches } from '../connectors/github/pr-watch.js'
+import { parsePrUrl } from '../shared/pr-url.js'
 import { hosts } from '../infra/host/pool.js'
 
 // A PR URL the session posted into its own thread. extractArtifactLinks matches ANY github

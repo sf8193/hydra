@@ -1,7 +1,8 @@
 import { gateway } from '../../infra/config.js'
 import { registry } from '../../sessions/registry.js'
 import { watchPr, unwatchPr, listWatches, formatWatchEntry, type WatchOpts } from '../../connectors/github/pr-watch.js'
-import { resolvePrUrl, WATCH_ERRORS } from '../../connectors/github/detect-pr.js'
+import { resolvePrUrl } from '../../connectors/github/detect-pr.js'
+import { WATCH_ERRORS } from '../../infra/detect-pr.js'
 import { reportError, safeSend } from '../../infra/util.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
 
@@ -29,7 +30,7 @@ export async function handleWatchIntercept(msg: InboundMessage, url?: string, op
     await reportError(msg.channelId, msg.id, 'watch', WATCH_ERRORS.NO_SESSION)
     return
   }
-  const found = await resolvePrUrl(url, info?.sessionMetadata?.cwd)
+  const found = await resolvePrUrl(url, info)
   if (!found.ok) {
     await reportError(msg.channelId, msg.id, 'watch', found.reason)
     return

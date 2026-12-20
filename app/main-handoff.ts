@@ -5,7 +5,8 @@ import { transport, DEPARTING_NOTICE } from '../sessions/bridge-transport.js'
 import { readHandoffTemplate } from './handoff-templates.js'
 import { claudeEngine } from '../sessions/engine-instances.js'
 import { readClaudeStatus } from '../engines/claude-status.js'
-import { handoffRequest, runPreHandoffHook, type HookSubject } from './session-lifecycle.js'
+import { handoffRequest, preHandoffRefusal, type HookSubject } from './session-lifecycle.js'
+import { hosts } from '../infra/host/pool.js'
 import { transcriptPathFor } from '../infra/usage.js'
 import { mainAlive, mainChannel, mainSubject, mainTmux } from '../sessions/main.js'
 import { reportError, safeSend } from '../infra/util.js'
@@ -63,8 +64,9 @@ export async function beginMainHandoff(path: string): Promise<void> {
   if (running) throw new Error('main is already handing off')
   running = true
   try {
-    const check = await runPreHandoffHook(hookSubject(), path)
-    if (!check.ok) throw new Error(`handoff refused by hooks/pre-handoff:\n${check.output}`)
+    // Main has no session record: its letter and hook run on this machine; the SSH-host slice needs the record.
+    const check = await hosts.local.runTask({ kind: 'pre_handoff', subject: hookSubject(), letter: path })
+    if (!check.ok) throw new Error(preHandoffRefusal(check))
   } catch (err) { running = false; throw err }
   const asked = requested
   requested = undefined

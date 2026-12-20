@@ -123,6 +123,16 @@ export const RULES: Rule[] = [
     why: 'save or read a session\'s files through hosts.of(...).put()/pull(), not the helper',
   },
   {
+    name: 'host tasks (askFork subprocess, detectPrUrl, runPreHandoffHook, preHandoffTask) outside the host',
+    pattern: /\b(?:runFork|detectPrUrl|runPreHandoffHook|preHandoffTask)\b/g,
+    // The fork, the PR lookup and the pre-handoff check are run with hosts.of(...).runTask({ kind }), so a session's own machine runs them.
+    // Each stays in its own file (infra/claude-fork.ts, infra/detect-pr.ts, infra/hooks.ts) and the host calls it; tests may use them directly.
+    // No skipLine: an import line counts, so an aliased import is caught.
+    allowed: ['infra/claude-fork.ts', 'infra/detect-pr.ts', 'infra/hooks.ts', 'infra/host/local-host.ts'],
+    tests: false, ts: true,
+    why: 'run the fork, the PR lookup and the pre-handoff check through hosts.of(...).runTask(), not the function',
+  },
+  {
     name: 'tmux has-session outside infra/tmux.ts',
     pattern: /\bhas-session\b/g,
     // The daemon asks whether a session exists only through infra/tmux.ts (tmuxSessionState and its readers),

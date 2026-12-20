@@ -60,7 +60,7 @@ const NODES: Record<string, string> = {
   'app/lifecycle/kill.ts':           'killSession, restoreIfNotStarted, scratchpad cleanup',
   'app/lifecycle/handoff.ts':        'handOff, requestHandoff, handoffSpawnOpts, endForFreshStart',
   'app/lifecycle/revive.ts':         'tryResume, tryRespawn, waitForBridge',
-  'app/lifecycle/hooks.ts':          'on-kill and pre-handoff user hooks',
+  'infra/hooks.ts':                  'on-kill and pre-handoff user hooks',
   'app/lifecycle/channel.ts':        'Channel resolution, backfill, carryOver, trust pre-approval',
   'app/recovery.ts':                 'Post-reboot/crash recovery: recoverOne cascade, work-key dedup, autoRecoverAfterBoot',
   'sessions/anchor-state.ts':        'Thread anchor visual state and session links',

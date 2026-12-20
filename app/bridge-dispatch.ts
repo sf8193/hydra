@@ -1,5 +1,5 @@
-import { existsSync, statSync } from 'fs'
-import { isAbsolute, join, resolve as resolvePath } from 'path'
+import { existsSync } from 'fs'
+import { isAbsolute, join } from 'path'
 import { gateway, STATE_DIR } from '../infra/config.js'
 import { isParentOf, parentSessionOf, registry, threadRegistry, type Predecessor, type SessionInfo, type ThreadSessionEntry } from '../sessions/registry.js'
 import { oweReport, reportSent } from './reply-guard.js'
@@ -14,7 +14,7 @@ import { getSpecialist } from '../sessions/specialists.js'
 import { ensureSpecialist } from './specialist-deliver.js'
 import { envelopeFor, sendToThread, sendsToRefusal } from './sends-to.js'
 import { countsOf, noteReply, noteSent } from '../sessions/message-tally.js'
-import { READ_ONLY_DISALLOWED_TOOLS, claudeLaunchCwd, doSpawnSession, handOff, handoffNoteFate, reportHandoffFailure, killSession, predecessorOf, runPreHandoffHook, sessionDir, type PreHandoffVerdict } from './session-lifecycle.js'
+import { READ_ONLY_DISALLOWED_TOOLS, claudeLaunchCwd, doSpawnSession, handOff, handoffNoteFate, reportHandoffFailure, killSession, predecessorOf, preHandoffRefusal, hookSubjectOf, type PreHandoffAnswer } from './session-lifecycle.js'
 import { fallbackDescription, formatDuration, chunk, checkSendable, parseDuration, safeSend, withOutbound } from '../infra/util.js'
 import { hosts } from '../infra/host/pool.js'
 import { hasSession } from '../infra/host/session-presence.js'
@@ -24,7 +24,8 @@ import { endedSessions, endedWithinDays } from '../sessions/ended-sessions.js'
 import { formatContextPercent, type DeliveryResult } from '../engines/engine-adapter.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import { dispatchAdvance, finishPrivateProtocolChildLaunch, isProtocolParticipant, markPrivateProtocolChildLaunching, protocolChildRequiresPrivate, protocolSpawnRequiresPrivate, registerProtocolChild, registerProtocolChildResult } from '../sessions/protocol-registry.js'
-import { watchPr, unwatchPr, reportGithubPost, listWatches, getWatchesBySession, formatWatchEntry, fetchPrTitle, parsePrUrl } from '../connectors/github/pr-watch.js'
+import { watchPr, unwatchPr, reportGithubPost, listWatches, getWatchesBySession, formatWatchEntry, fetchPrTitle } from '../connectors/github/pr-watch.js'
+import { parsePrUrl } from '../shared/pr-url.js'
 import { resolvePrUrl } from '../connectors/github/detect-pr.js'
 import { adoptWorktree } from './session-worktrees.js'
 import { fileArgTools } from '../engines/write-confinement.js'
@@ -615,29 +616,21 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         if (callerSessionId === 'main') {
           const raw = call.args.path
           if (!raw || !isAbsolute(raw)) throw new Error('handoff: path must be absolute')
-          let size = 0
-          try { size = statSync(raw).size } catch {}
-          if (size === 0) throw new Error(`handoff file missing or empty: ${raw} — write it first`)
-          // The hook may refuse; the clear itself waits for this turn to end, after the answer below.
+          // The letter and the hook may refuse; the clear itself waits for this turn to end, after the answer below.
           await beginMainHandoff(raw)
           return { content: [{ type: 'text', text: `handing off — your context clears after this turn, then read ${raw}` }] }
         }
         const info = callerSessionId ? registry.get(callerSessionId) : undefined
         if (!info) throw new Error('handoff: calling session not found')
-        // One absolute path for every reader: a relative one means the session's dir, not the daemon's.
-        const raw = call.args.path
-        const path = raw && (isAbsolute(raw) ? raw : resolvePath(sessionDir(info) ?? process.cwd(), raw))
-        let size = 0
-        try { size = path ? statSync(path).size : 0 } catch {}
-        if (!path || size === 0) throw new Error(`handoff file missing or empty: ${path ?? '(no path)'} — write it first`)
-        // Claimed before the hook's await: a second call must not run the hook again and then report a false failure.
+        // Claimed before the check's await: a second call must not run the hook again and then report a false failure.
         if (handoffChecksInFlight.has(info.sessionId)) throw new Error(`${info.tmuxName} is already handing off`)
         handoffChecksInFlight.add(info.sessionId)
         const release = () => handoffChecksInFlight.delete(info.sessionId)
-        let check: PreHandoffVerdict
-        // The hook resolves on every path it knows; this guards the claim against one it doesn't (a leaked claim blocks every later handoff).
-        try { check = await runPreHandoffHook(info, path) } catch (err) { release(); throw err }
-        if (!check.ok) { release(); throw new Error(`handoff refused by hooks/pre-handoff:\n${check.output}`) }
+        let check: PreHandoffAnswer
+        // The check resolves on every path it knows; this guards the claim against one it doesn't (a leaked claim blocks every later handoff).
+        try { check = await hosts.of(info).runTask({ kind: 'pre_handoff', subject: hookSubjectOf(info), letter: call.args.path }) } catch (err) { release(); throw err }
+        if (!check.ok) { release(); throw new Error(preHandoffRefusal(check)) }
+        const path = check.path
         if (registry.get(info.sessionId) !== info) { release(); throw new Error(`${info.tmuxName} ended during the pre-handoff check`) }
         // Read before handOff: the kill deletes the record. The notice echoed the note as "to pass
         // on", so the handed-off message reports whether it was.
@@ -685,7 +678,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
       case 'watch_pr': {
         const sessionId = callerSessionId ?? 'main'
         const info = registry.get(sessionId)
-        const found = await resolvePrUrl(call.args.pr_url, info?.sessionMetadata?.cwd)
+        const found = await resolvePrUrl(call.args.pr_url, info)
         if (!found.ok) throw new Error(found.reason)
         const prUrl = found.url
         const threadId = call.args.chat_id ?? info?.threadId ?? ''

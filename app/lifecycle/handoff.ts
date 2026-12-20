@@ -13,7 +13,7 @@ import type { ProviderId } from '../../engines/engine-adapter.js'
 import { engineProgramRefusal } from '../../engines/engine-program.js'
 import { readHandoffTemplate } from '../handoff-templates.js'
 import { carryOver, predecessorOf, READ_ONLY_DISALLOWED_TOOLS } from './channel.js'
-import { sessionDir } from './hooks.js'
+import { sessionDir } from '../../infra/hooks.js'
 import { killSession, restoreIfNotStarted } from './kill.js'
 import { doSpawnSession } from './spawn.js'
 

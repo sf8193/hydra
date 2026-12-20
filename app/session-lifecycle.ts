@@ -21,11 +21,12 @@ export {
   KILL_HOOK_PATH,
   PRE_HANDOFF_HOOK_PATH,
   runKillHook,
-  runPreHandoffHook,
   sessionDir,
   type HookSubject,
-  type PreHandoffVerdict,
-} from './lifecycle/hooks.js'
+  hookSubjectOf,
+  type PreHandoffAnswer,
+  preHandoffRefusal,
+} from '../infra/hooks.js'
 
 export {
   emitSessionDeath,

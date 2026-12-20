@@ -225,12 +225,6 @@
       "desc": "killSession, restoreIfNotStarted, scratchpad cleanup"
     },
     {
-      "id": "app_lifecycle_hooks",
-      "label": "app/lifecycle/hooks.ts",
-      "tier": 4,
-      "desc": "on-kill and pre-handoff user hooks"
-    },
-    {
       "id": "app_lifecycle_channel",
       "label": "app/lifecycle/channel.ts",
       "tier": 4,
@@ -331,6 +325,12 @@
       "label": "engines/bridge-tools.ts",
       "tier": 1,
       "desc": "UNIVERSAL_TOOLS, computeToolsForSession — zero daemon imports (cycle guard)"
+    },
+    {
+      "id": "infra_hooks",
+      "label": "infra/hooks.ts",
+      "tier": 1,
+      "desc": "on-kill and pre-handoff user hooks"
     },
     {
       "id": "infra_idempotency",
@@ -860,7 +860,7 @@
     ],
     [
       "app_session-lifecycle",
-      "app_lifecycle_hooks"
+      "infra_hooks"
     ],
     [
       "app_session-lifecycle",
@@ -1008,7 +1008,7 @@
     ],
     [
       "app_lifecycle_kill",
-      "app_lifecycle_hooks"
+      "infra_hooks"
     ],
     [
       "app_lifecycle_handoff",
@@ -1032,7 +1032,7 @@
     ],
     [
       "app_lifecycle_handoff",
-      "app_lifecycle_hooks"
+      "infra_hooks"
     ],
     [
       "app_lifecycle_handoff",
@@ -1067,7 +1067,7 @@
       "app_lifecycle_spawn"
     ],
     [
-      "app_lifecycle_hooks",
+      "infra_hooks",
       "infra_config"
     ],
     [
