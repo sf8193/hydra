@@ -18,9 +18,10 @@ import { transport } from '../../sessions/bridge-transport.js'
 import { issueSessionToken } from '../../sessions/cli-caller.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { blocksRecovery, occupancyOf } from '../../sessions/occupancy.js'
-import { registry, SessionRegistry, type SessionInfo } from '../../sessions/registry.js'
+import { registry, type SessionInfo } from '../../sessions/registry.js'
 import type { Host, HostName } from '../../shared/host-protocol.js'
 import { withFakeTmux } from './fake-tmux.js'
+import { loadedRegistry } from './loaded-registry.js'
 import './arm-gate.js'
 
 process.stderr.write = (() => true) as any
@@ -59,13 +60,13 @@ describe('a record naming a host no config declares', () => {
 })
 
 describe('a record on another machine at boot', () => {
-  test('keeps the state it was saved with: this machine\'s tmux says nothing about it', () => {
+  test('keeps the state it was saved with: this machine\'s tmux says nothing about it', async () => {
     const file = join(STATE_DIR, 'sessions.json')
     const before = (() => { try { return readFileSync(file, 'utf8') } catch { return undefined } })()
     const rec = (id: string, host?: HostName) => ({ sessionId: id, tmuxName: `${id}-tmux-none`, threadId: `${id}-th`, topic: '', engine: 'claude', sessionType: 'thread_owner', createdAt: 1, lastActive: 1, listening: false, ...(host && { host }) })
     writeFileSync(file, JSON.stringify([rec('boot-remote', MINI), rec('boot-local')]))
     try {
-      const reloaded = new SessionRegistry()
+      const reloaded = await loadedRegistry()
       expect(reloaded.get('boot-remote')?.deadAt).toBeUndefined()
       expect(reloaded.get('boot-local')?.deadAt).toBeDefined()
     } finally { if (before === undefined) writeFileSync(file, '[]'); else writeFileSync(file, before) }
