@@ -6,13 +6,16 @@
  * and platform-specific API calls.
  */
 import type { InboxLimits } from '../config/write-confinement.js'
-import type { HomeBoard, OnYouFits } from '../shared/home-board.js'
+import type { BoardNeed, HomeBoard, OnYouFits } from '../shared/home-board.js'
 import type { HomeLayout } from '../shared/home-layout.js'
 import type { PermissionGap } from '../shared/permission-gaps.js'
 import type { ClassicBoard } from '../shared/home-board-classic.js'
 
+/** How a platform draws a need post: the whole message for a need (`closed`: it left On you, so it is struck and ticked; `guest`: the need is a guest's, which shares its host's thread, so the post names no way to answer: "here" would reach the host and a handle is not taken). */
+export type NeedDrawing = { post(need: BoardNeed, handle: string, closed: boolean, guest?: boolean): string }
+
 /** How a platform draws the Home board (ChatGateway.homeDrawing). */
-export type HomeDrawing = { fits: OnYouFits; surface: string; /** The layout it draws when `[home.<surface>]` sets none; absent when the surface draws a board only when one is set (the Slack gateway's Home tab). */ layout?: HomeLayout; nests: boolean; /** The platform draws every item a group holds, however many (as many messages as it takes), not the first few and a count. */ uncut?: true }
+export type HomeDrawing = { fits: OnYouFits; surface: string; /** The layout it draws when `[home.<surface>]` sets none; absent when the surface draws a board only when one is set (the Slack gateway's Home tab). */ layout?: HomeLayout; nests: boolean; /** The platform draws every item a group holds, however many (as many messages as it takes), not the first few and a count. */ uncut?: true; /** The platform draws a need's handle (`Y3`) before its line, and can post one canonical message for each (app/need-handles.ts decides which and when; this draws it). Absent: the board shows no handle and nothing is posted. */ needs?: NeedDrawing }
 
 export type AttachmentInfo = {
   id: string
