@@ -21,7 +21,7 @@ function daemonListening(stateDir: string): Promise<boolean> {
   })
 }
 
-/** Whether the platform's launchd watchdog is the one that would start this state dir's daemon: no `--state-dir`, or the platform's own dir. */
+/** Does this watchdog cover the requested state dir? */
 export function watchdogCovers(stateDirOpt: string | undefined, platform: string): boolean {
   return stateDirOpt === undefined || resolve(stateDirOpt) === platformStateDir(platform)
 }

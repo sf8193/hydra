@@ -25,6 +25,7 @@ export function tmuxNewSession(
   args: string[],
   opts: TmuxOpts = {},
   exec: ExecFn = childProcess.execFileSync,
+  os = process.platform,
 ): void {
   const run = { stdio: 'pipe' as const, timeout: NEW_SESSION_TIMEOUT_MS, killSignal: 'SIGKILL' as const, ...opts, env: scrubbedSpawnEnv(opts.env) }
   try {
@@ -43,5 +44,7 @@ export function tmuxNewSession(
       )
     }
   }
-  exec('tmux', ['new-session', ...args], run)
+  // A running server's PATH may predate setup, or resolve bun through a directory-specific shim.
+  const path = os === 'linux' && run.env.PATH ? ['-e', `PATH=${run.env.PATH}`] : []
+  exec('tmux', ['new-session', ...path, ...args], run)
 }

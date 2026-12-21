@@ -1,0 +1,190 @@
+import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { dirname, join } from 'path'
+import type { HydraConfig } from '../helpers.js'
+import { linuxToolIssue } from '../launch-tools.js'
+import { watchdogPaths } from '../lifecycle.js'
+import { controlTimer, installTimer, lingerWarning, timerActive, unitPaths, userUnits } from '../systemd-watchdog.js'
+import { bridgePluginCache } from '../../infra/plugin-manifest.js'
+
+let home: string
+let xdg: string | undefined
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'hydra-linux-'))
+  xdg = process.env.XDG_CONFIG_HOME
+  process.env.XDG_CONFIG_HOME = join(home, 'config')
+})
+afterEach(() => {
+  if (xdg === undefined) delete process.env.XDG_CONFIG_HOME
+  else process.env.XDG_CONFIG_HOME = xdg
+  rmSync(home, { recursive: true, force: true })
+})
+
+const cfg = () => ({
+  platform: 'slack', hydraDir: join(home, 'repo $x %i'), stateDir: join(home, 'state'),
+  spawnCwd: join(home, 'a "quoted" path'), configDir: join(home, 'custom'),
+} as HydraConfig)
+
+test('init checks only the watchdog files for the current OS', () => {
+  expect(watchdogPaths('slack', 'linux')).toEqual(unitPaths(userUnits('slack')))
+  const mac = watchdogPaths('slack', 'darwin')
+  expect(mac).toHaveLength(1)
+  expect(mac[0]).toEndWith('/Library/LaunchAgents/com.hydra.watchdog.slack.plist')
+  expect(watchdogPaths('slack', 'freebsd')).toEqual([])
+})
+
+test('Linux preflight requires new-session -e and Claude channels', () => {
+  for (const v of ['2.9', '3.0a', '3.1c', 'unknown']) expect(linuxToolIssue('tmux', `tmux ${v}`)).toContain('tmux 3.2')
+  for (const v of ['3.2', '3.2a', 'next-3.6', '3.10', '4.0']) expect(linuxToolIssue('tmux', `tmux ${v}`)).toBeUndefined()
+  expect(linuxToolIssue('claude', '2.1.80 (Claude Code)')).toBeUndefined()
+  expect(linuxToolIssue('claude', '2.1.79 (Claude Code)')).toContain('first on PATH')
+})
+
+test('linger is opt-in and a missing loginctl does not fail installation', () => {
+  expect(lingerWarning(() => 'yes\n')).toBeUndefined()
+  expect(lingerWarning(() => 'no\n')).toContain('loginctl enable-linger')
+  expect(lingerWarning(() => { throw new Error('no loginctl') })).toContain('Could not check')
+})
+
+test('install, monitor, stop, restart and remove just the platform user timer', () => {
+  const commands: string[][] = []
+  const run = (...args: string[]) => { commands.push(args); return 'active\n\ninactive\n' }
+  const units = userUnits('slack')
+  const [timer, service] = unitPaths(units)
+  expect(timer).toBe(join(home, 'config/systemd/user/hydra-watchdog-slack.timer'))
+  expect(installTimer(cfg(), '/tools/bun', run)).toBe(true)
+  const text = readFileSync(service, 'utf8')
+  expect(text).toContain(`ExecStart=:systemd-run --user --scope --quiet -- "/tools/bun" "${home}/repo $x %%i/cli/hydra.ts" "watchdog" "slack"`)
+  expect(text).toContain(`Environment="SPAWN_CWD=${home}/a \\"quoted\\" path"`)
+  expect(text).toContain(`Environment="CLAUDE_CONFIG_DIR=${home}/custom"`)
+  expect(text).not.toMatch(/SLACK_.*TOKEN|ANTHROPIC_API_KEY/)
+  expect(readFileSync(timer, 'utf8')).toContain('OnUnitActiveSec=120s')
+  expect(timerActive(units, run)).toBe(true)
+  expect(timerActive(units, () => 'inactive\n\nactivating\n')).toBe(true)
+  expect(timerActive(units, () => 'inactive\n\nfailed\n')).toBe(false)
+  expect(timerActive(units, () => { throw new Error('no bus') })).toBe(true)
+  controlTimer(units, 'stop', run)
+  controlTimer(units, 'start', run)
+  controlTimer(userUnits('discord'), 'uninstall', run)
+  controlTimer(units, 'uninstall', run)
+  expect(commands).toEqual([
+    ['show', '--property=Version'], ['daemon-reload'], ['enable', '--now', units.timer],
+    ['show', '--property=ActiveState', '--value', units.timer, units.service],
+    ['disable', '--now', units.timer], ['stop', units.service], ['enable', '--now', units.timer],
+    ['disable', '--now', units.timer], ['stop', units.service], ['daemon-reload'],
+  ])
+  expect(existsSync(timer)).toBe(false)
+  expect(existsSync(service)).toBe(false)
+})
+
+test('an unavailable user bus leaves no units; an activation error is reported', () => {
+  const offline = () => { throw new Error('no bus') }
+  const units = userUnits('slack')
+  expect(installTimer(cfg(), '/bin/bun', offline)).toBe(false)
+  expect(timerActive(units, offline)).toBe(false)
+  expect(existsSync(units.dir)).toBe(false)
+  expect(() => installTimer(cfg(), '/bin/bun', cmd => {
+    if (cmd === 'enable') throw new Error('enable failed')
+    return ''
+  })).toThrow('enable failed')
+  expect(() => installTimer(cfg(), '/bin/bun', offline)).toThrow('no bus')
+})
+
+test('with installed units but no user bus, up and down warn; uninstall preserves both files for retry', () => {
+  const units = userUnits('slack')
+  installTimer(cfg(), '/bin/bun', () => '')
+  const offline = () => { throw new Error('no bus') }
+  const warnings: string[] = []
+  const warn = (message: string) => { warnings.push(message) }
+  controlTimer(units, 'start', offline, warn)
+  controlTimer(units, 'stop', offline, warn)
+  expect(warnings).toHaveLength(2)
+  expect(warnings[0]).toContain(`could not start ${units.timer}`)
+  expect(warnings[1]).toContain('may restart Hydra')
+  expect(() => controlTimer(units, 'uninstall', offline)).toThrow('retry uninstall')
+  expect(unitPaths(units).every(existsSync)).toBe(true)
+  expect(() => controlTimer(units, 'uninstall', cmd => cmd === 'stop' ? offline() : '')).toThrow('no bus')
+  expect(unitPaths(units).every(existsSync)).toBe(true)
+  controlTimer(units, 'uninstall', () => '')
+  expect(unitPaths(units).some(existsSync)).toBe(false)
+})
+
+test('macOS loads the plist before a failing preflight, even when the CLI wrapper cannot be written', () => {
+  const config = join(home, '.claude')
+  const plugin = join(bridgePluginCache(config), '0.0.6')
+  const bin = join(home, 'bin')
+  const plist = join(home, 'Library/LaunchAgents/com.hydra.watchdog.slack.plist')
+  for (const d of [plugin, bin]) mkdirSync(d, { recursive: true })
+  writeFileSync(join(plugin, 'server.ts'), 'original')
+  writeFileSync(join(home, '.local'), 'not a directory')
+  writeFileSync(join(bin, 'claude'), `#!/bin/sh\necho '{"loggedIn":false}'\n`, { mode: 0o755 })
+  // Preflight exits the process. Keep the whole install in a scratch HOME and replace launchctl.
+  const script = `
+    import { lifecycleInstall } from ${JSON.stringify(join(import.meta.dir, '../lifecycle.ts'))}
+    await lifecycleInstall('slack', {}, {
+      os: 'darwin',
+      launchctl(action, path) { console.log('stub launchctl', action, path) },
+    })`
+  const env = {
+    HOME: home, PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, CLAUDE_CONFIG_DIR: config,
+    HYDRA_NO_LAUNCHD: '1', TMUX_TMPDIR: home,
+  }
+  const run = () => Bun.spawnSync([process.execPath, '-e', script], { env, cwd: home })
+  const first = run()
+  const out = first.stdout.toString()
+  expect(first.exitCode, first.stderr.toString()).toBe(1)
+  expect(out).toContain(`stub launchctl load ${plist}`)
+  expect(out).toMatch(/stub launchctl load .*failed to install hydra CLI.*hydra preflight.*RESULT: NOT READY/s)
+  expect(readFileSync(plist, 'utf8')).toContain('<string>com.hydra.watchdog.slack</string>')
+  expect(readFileSync(join(plugin, 'server.ts'), 'utf8')).toBe('original')
+  writeFileSync(plist, 'old')
+  const rerun = run()
+  expect(rerun.stdout.toString()).toMatch(/stub launchctl unload .*stub launchctl load .*RESULT: NOT READY/s)
+  expect(readFileSync(plist, 'utf8')).toContain('<key>RunAtLoad</key>')
+}, 15_000)
+
+test.skipIf(process.platform !== 'linux')('install resumes saved Slack setup without a user manager or a macOS LaunchAgent', () => {
+  const cli = join(import.meta.dir, '..', 'hydra.ts')
+  const config = join(home, '.claude')
+  const state = join(config, 'channels/slack')
+  const plugin = join(bridgePluginCache(config), '0.0.6')
+  const bin = join(home, 'bin')
+  for (const d of [state, plugin, bin]) mkdirSync(d, { recursive: true })
+  const saved = `CHAT_PLATFORM=slack\nSLACK_BOT_TOKEN=xoxb-test\nSLACK_APP_TOKEN=xapp-test\nSPAWN_CWD='${home}'\n`
+  writeFileSync(join(state, '.env'), saved)
+  writeFileSync(join(state, 'hydra.toml'), 'operator = "me"\n[people.me]\naddresses = ["slack:U12345678"]\n')
+  writeFileSync(join(plugin, 'server.ts'), 'original')
+  writeFileSync(join(bin, 'tmux'), '#!/bin/sh\necho "tmux 3.2"\n', { mode: 0o755 })
+  writeFileSync(join(bin, 'claude'), `#!/bin/sh
+case "$1" in
+  --version) echo "2.1.331 (Claude Code)";;
+  auth) echo '{"loggedIn":true}';;
+  *) exit 1;;
+esac\n`, { mode: 0o755 })
+  const env = {
+    HOME: home, PATH: `${bin}:${process.env.PATH}`, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
+    HYDRA_NO_LAUNCHD: '1', TMUX_TMPDIR: home, CLAUDE_CONFIG_DIR: config,
+  }
+  const r = Bun.spawnSync([process.execPath, cli, 'install', 'slack'], { env, cwd: home })
+  expect(r.exitCode).toBe(0)
+  expect(r.stdout.toString()).toContain('Start manually: hydra up slack')
+  expect(r.stdout.toString()).not.toContain('watchdog installed')
+  expect(readFileSync(join(state, '.env'), 'utf8')).toBe(saved)
+  expect(readlinkSync(join(plugin, 'server.ts'))).toBe(join(import.meta.dir, '../..', 'bridge.ts'))
+  expect(existsSync(join(home, 'Library'))).toBe(false)
+  expect(existsSync(join(home, '.zshrc'))).toBe(false)
+  expect(existsSync(userUnits('slack').dir)).toBe(false)
+  const installed = join(home, '.local/bin/hydra')
+  expect(Bun.spawnSync([installed, '--help'], { env: { ...env, PATH: bin }, cwd: home }).exitCode).toBe(0)
+
+  writeFileSync(join(bin, 'tmux'), '#!/bin/sh\necho "tmux 3.1c"\n', { mode: 0o755 })
+  writeFileSync(join(bin, 'claude'), '#!/bin/sh\necho "2.1.71 (Claude Code)"\n')
+  const failed = Bun.spawnSync([installed, 'install', 'slack'], { env: { ...env, PATH: `${bin}:/bin` }, cwd: home })
+  expect(failed.exitCode).toBe(1)
+  expect(failed.stdout.toString()).toContain('requires tmux 3.2')
+  expect(failed.stdout.toString()).toContain(join(bin, 'claude'))
+  expect(failed.stdout.toString()).toContain('predates --channels')
+  expect(failed.stdout.toString()).not.toMatch(/watchdog installed|Start manually/)
+  expect(readFileSync(join(state, '.env'), 'utf8')).toBe(saved)
+}, 15_000)

@@ -9,11 +9,15 @@ bun install
 bun cli/hydra.ts init discord
 ```
 
-`hydra init discord` verifies your bot token live, prints a ready-made invite link (no manual OAuth checkboxes), pairs you as operator via a 6-digit DM code (or a pasted user ID), writes `.env` and `hydra.toml`, installs the bridge plugin and launchd watchdog, and runs `hydra preflight discord`. Init also signs Claude in for hydra's config dir (if you skipped it, run the command it printed). It also marks Claude's first-run screens done. Fix any preflight `✗`, then start:
+`hydra init discord` verifies your bot token live, prints a ready-made invite link, pairs you as operator via a 6-digit DM code (or a pasted user ID), and writes `.env` and `hydra.toml`. It offers to sign Claude in, marks Claude's first-run screens done, installs the bridge plugin and runs `hydra preflight discord`. If setup stopped after saving your settings, fix any preflight `✗` and retry with `bun cli/hydra.ts install discord`.
+
+The watchdog starts Hydra automatically via launchd on macOS or a [systemd user timer on Linux](../README.md#linux-startup). If setup reports manual startup, run:
 
 ```bash
 hydra up discord
 ```
+
+**Linux over SSH:** Without linger, the systemd watchdog and its sessions can stop at the last logout. To keep them running and start at boot, run `loginctl enable-linger "$(id -un)"` (may require administrator approval).
 
 Use steps 1–6 below if you are setting up manually or scripting a headless machine.
 
@@ -68,10 +72,9 @@ Then run `claude` once in a terminal. Accept the onboarding screens and log in, 
 Find your Discord user id (Settings → Advanced → Developer Mode, then right-click yourself → Copy User ID). In this order:
 
 ```bash
-bun cli/hydra.ts install discord --cwd ~/your/project   # launchd watchdog, `hydra` CLI, preflight
-hydra migrate discord --operator <your user id>          # writes hydra.toml with you as operator
-hydra preflight discord                                   # verify deployment is ready
-hydra up discord                                          # daemon + bot
+bun cli/hydra.ts migrate discord --operator <your-user-id>  # writes hydra.toml with you as operator
+bun cli/hydra.ts install discord --cwd ~/your/project       # CLI, preflight and watchdog
+hydra up discord                                           # only if setup reports manual startup
 ```
 
 Fix every ✗ that preflight reports before `hydra up`. Without the `migrate` step the bot is up but drops every DM (`hydra config check` says so); there is no pairing. See [ONBOARDING_TIPS.md](ONBOARDING_TIPS.md) for the gotcha behind each step.

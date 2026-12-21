@@ -62,9 +62,10 @@ test('startByte\'s launch command carries that model', () => {
   toml('[main]\nmodel = "opus"\n')
   mkdirSync(join(stateDir, 'mods'))
   const cfg = { ...at(), byteCwd: '/cwd', sockPath: join(stateDir, 'daemon.sock') } as HydraConfig
-  const { model, command } = byteLaunch(cfg, 'hello', '')
+  const { model, command } = byteLaunch(cfg, 'hello', '', 'darwin')
   expect(model.model).toBe('claude-opus-5-5[1m]')
-  expect(command).toContain("claude --model 'claude-opus-5-5[1m]' --channels")
+  expect(command).toContain("caffeinate -i claude --model 'claude-opus-5-5[1m]' --channels")
+  expect(byteLaunch(cfg, 'hello', '', 'linux').command).toBe(command.replace('caffeinate -i ', ''))
 })
 
 test('start-byte.sh holds no model of its own: it starts main through the CLI\'s startByte', () => {

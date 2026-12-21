@@ -23,7 +23,8 @@ describe('start', () => {
   test('creates a detached session named for it, running its command, and says it is alive', async () => {
     const calls = fake(() => '')
     expect(await host.start({ tmuxName: 's', command: 'sleep 60' })).toBe('alive')
-    expect(calls.find(c => c[0] === 'new-session')).toEqual(['new-session', '-d', '-s', 's', 'sleep 60'])
+    // The host supplies these arguments; spawn-env.test.ts pins the per-OS environment flags.
+    expect(calls.find(c => c[0] === 'new-session')?.slice(-4)).toEqual(['-d', '-s', 's', 'sleep 60'])
   })
 
   test('a tmux that does not answer after the create is unreachable, not dead', async () => {
