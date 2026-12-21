@@ -20,6 +20,7 @@ import { conversationOf, conversationSessionName, getSpecialist, isOwnSessionOf,
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { conversationRecipe, ensureSpecialist, SpecialistError } from './specialist-deliver.js'
 import { lastOwnSession } from './revive-identity.js'
+import { untilKilled } from './session-lifecycle.js'
 import { aboutToRevive, currentRecoveryDeps, reviveThreadForDelivery } from './recovery.js'
 import { noteHeard } from './recover-idle.js'
 import { readTarget, spelledTo, TARGET_FORMS, type TargetValue } from '../shared/target-kind.js'
@@ -266,11 +267,6 @@ const liveOwnSession = (to: string, conversation: string): SessionInfo | undefin
 /** Whether this conversation's own session is running now. */
 export const conversationSessionRunning = (to: string, conversation: string): boolean => !!liveOwnSession(to, conversation)
 
-/** A conversation's running session gets the message, as a specialist's would: queued, unless it is orphaned (exit 4). */
-function landRunning(info: SessionInfo, text: string, opts: DeliverOpts): Promise<DeliverOutcome> | DeliverOutcome {
-  return land(info, text, { ...opts, queue: true }, false, info.tmuxName)
-}
-
 /** How many more conversation sessions `to` may start now: `max_sessions` less those it counts. Infinity without a max_sessions. */
 export function placesFree(to: string): number {
   const s = currentHydraConfig().specialists[to]
@@ -327,14 +323,32 @@ function nameFor(to: string, conversation: string, wanted: string | undefined): 
  * `wantedName`: the name a new one opens under (nameFor).
  */
 async function toConversation(to: string, conversation: string, text: string, opts: DeliverOpts, wantedName?: string): Promise<DeliverOutcome> {
+  const r = await ensureConversation(to, conversation, opts.initiator, wantedName)
+  if ('ok' in r) return r
+  return land(r.info, text, { ...opts, queue: true }, r.spawned, r.name)
+}
+
+/**
+ * The conversation's own session, running now: the one that runs (`spawned: false`), else one started by the rule (toConversation's
+ * recipe, name, `max_sessions` and lock), in the thread it last ran in while the platform has it. A refusal is returned, not thrown:
+ * no such specialist (exit 8), or no place free (exit 5 with `wait`). A start that fails throws, as ensureSpecialist's does.
+ * `name`: the name it runs under, which a delivery reports as the specialist it reached.
+ */
+export async function ensureConversation(to: string, conversation: string, initiator: string, wantedName?: string): Promise<{ info: SessionInfo; spawned: boolean; name: string } | Extract<DeliverOutcome, { ok: false }>> {
   const recipe = await conversationRecipe(to)
   if (!recipe) return { ok: false, exit: 8, reason: `no such specialist: ${to}` }
   const s = currentHydraConfig().specialists[to]
-  // Running already: straight to that very session (a name lookup could find a dead predecessor's record first).
-  const live = liveOwnSession(to, conversation)
-  if (live) return landRunning(live, text, opts)
+  // Running already: straight to that very session (a name lookup could find a dead predecessor's record first). One being killed
+  // (a kill_and_respawn mid-swap) still reads as running, and a message written to it now is lost with it: wait for its end, as
+  // ensureSpecialist does, then look again (the fresh session, or none yet: the start below waits on the swap's thread lock).
+  let live = liveOwnSession(to, conversation)
+  if (live) {
+    if (!await untilKilled(live.sessionId)) return { ok: false, exit: 5, reason: `${live.tmuxName} is still ending` }
+    live = liveOwnSession(to, conversation)
+  }
+  if (live) return { info: live, spawned: false, name: live.tmuxName }
 
-  const decided = await withTargetLock(`max:${to}`, async (): Promise<{ name: string } | { live: SessionInfo } | DeliverOutcome> => {
+  const decided = await withTargetLock(`max:${to}`, async (): Promise<{ name: string } | { live: SessionInfo } | Extract<DeliverOutcome, { ok: false }>> => {
     const now = liveOwnSession(to, conversation)
     if (now) return { live: now }
     const name = nameFor(to, conversation, wantedName)
@@ -348,17 +362,18 @@ async function toConversation(to: string, conversation: string, text: string, op
     return { name }
   })
   if ('ok' in decided) return decided
-  if ('live' in decided) return landRunning(decided.live, text, opts)
+  if ('live' in decided) return { info: decided.live, spawned: false, name: decided.live.tmuxName }
   try {
-    return await toSpecialist(decided.name, text, opts, recipe, { specialist: to, id: conversation })
+    const { info, spawned } = await ensureSpecialist(decided.name, initiator, recipe, { specialist: to, id: conversation })
+    return { info, spawned, name: decided.name }
   } finally {
     reserve(to, decided.name, -1)
   }
 }
 
 /** A specialist always queues: whoever is home (or is filled now, by the rule) gets it once its bridge is up. */
-async function toSpecialist(name: string, text: string, opts: DeliverOpts, unstored?: Specialist, conversation?: SessionConversation): Promise<DeliverOutcome> {
-  const { info, spawned } = await ensureSpecialist(name, opts.initiator, unstored, conversation)
+async function toSpecialist(name: string, text: string, opts: DeliverOpts): Promise<DeliverOutcome> {
+  const { info, spawned } = await ensureSpecialist(name, opts.initiator)
   return land(info, text, { ...opts, queue: true }, spawned, name)
 }
 

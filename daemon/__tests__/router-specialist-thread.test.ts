@@ -1,7 +1,7 @@
 // The production router: an operator's message in a specialist's own thread while no session is home there.
 // It is held for the specialist, the specialist is started by the rule, and the message lands in its session: never main's.
-import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test'
-import { gateway } from '../../infra/config.js'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { gateway, STATE_DIR } from '../../infra/config.js'
 import * as access from '../../sessions/access.js'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
@@ -9,18 +9,22 @@ import { _setRecoveryDeps, _resetRecoveryDeps, reviveDeps } from '../../app/reco
 import { _resetBackoff } from '../../infra/recovery-backoff.js'
 import { _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
 import { setSpecialistThread } from '../../sessions/specialists.js'
-import { _forgetMemory, _resetHeld, drainRestored, heldCount, loadHeld, MAX_HOLD_MS, _restoreHeldForTesting, RETRY_MS, specialistThreadDeps } from '../../app/specialist-thread.js'
+import { _forThreadForTesting, bindSpecialistThreadDrop, _forgetMemory, _resetHeld, drainRestored, heldCount, loadHeld, MAX_HOLD_MS, _restoreHeldForTesting, RETRY_MS, specialistThreadDeps } from '../../app/specialist-thread.js'
 import { fakeAdapter } from './test-harness.js'
 import { setHydra } from './test-hydra.js'
 import { needsOperator } from '../../infra/home-status.js'
+import { killsInProgress } from '../../app/lifecycle/kill.js'
+import { emitSessionDeath } from '../../app/session-lifecycle.js'
+import { readFileSync } from 'fs'
+import { join } from 'path'
 
 process.stderr.write = (() => true) as any
 
 const CHAN = '300000000000000001'
 const OP = '100000000000000001'
 // The specialists this test has declared in hydra.toml so far: one table each, rebuilt whenever one is added.
-const declared: { name: string; homePlace: boolean }[] = []
-const hydra = () => setHydra({ operators: [OP], channels: { [CHAN]: { requireMention: false } }, specialists: declared.map(d => `[specialists.${d.name}]\nworkdir = "/tmp"\nkickoff = "be the specialist"\nreachable_by = ["role:anyone"]\n${d.homePlace ? `home_place = "discord:${CHAN}"\n` : ''}`).join('\n') || undefined })
+const declared: { name: string; homePlace: boolean; extra?: string }[] = []
+const hydra = () => setHydra({ operators: [OP], channels: { [CHAN]: { requireMention: false } }, specialists: declared.map(d => `[specialists.${d.name}]\nworkdir = "/tmp"\nkickoff = "be the specialist"\nreachable_by = ["role:anyone"]\n${d.homePlace ? `home_place = "discord:${CHAN}"\n` : ''}${d.extra ?? ''}`).join('\n') || undefined })
 
 let onMessage: (msg: any) => Promise<void>
 const spies: Array<{ mockRestore(): void }> = []
@@ -355,4 +359,264 @@ test('restart: expiry runs from the stored time, not from the restart', async ()
   expect(said.at(-1)!.text).toContain('1 message was not delivered')
   _forgetMemory()
   expect(_restoreHeldForTesting()).toBe(0)         // said once; not restored again
+})
+
+// A per-conversation specialist (a weekly review run by a schedule): each run's session lives in its own thread, and is ended when
+// quiet for its `idle`. The idle reap deletes the record; the thread's history entry keeps whose conversation it was.
+describe("a per-conversation specialist's ended conversation thread", () => {
+  const perConversation = (extra = '') => {
+    const name = `stconv${++n}`
+    names.push(name)
+    declared.push({ name, homePlace: true, extra: `sessions = "per-conversation"\nidle = "4d"\n${extra}` })
+    hydra()
+    return name
+  }
+  /** The thread a conversation's own session held, now ended as `endedAs` (its record gone, as a kill leaves it). */
+  const endedConversation = (threadId: string, specialist: string, endedAs: string, tmuxName = 'weekly-w1') => {
+    threadRegistry.set(threadId, {
+      threadId, topic: 'weekly review', respawnCount: 0,
+      sessionHistory: [{ sessionId: `old-${threadId}`, tmuxName, originType: 'spawn', startedAt: 1, endedAt: 2, endedAs, messageCount: 1, engine: 'claude', conversation: { specialist, id: 'clock:weekly-1' } }],
+    } as any)
+    threads.push(threadId)
+    made.push(threadId)
+  }
+  const made: string[] = []
+  afterEach(() => { for (const t of made.splice(0)) threadRegistry.delete(t) })
+  beforeAll(() => bindSpecialistThreadDrop())
+
+  test('ended by its idle limit: the reply revives the conversation in its own thread, under its name, and lands there; main gets nothing', async () => {
+    const name = perConversation()
+    endedConversation('st-conv-1', name, 'killed by hydra')
+    await say('st-conv-1', 'looks right, file it')
+    await settle()
+    expect(spawns).toHaveLength(1)
+    expect(spawns[0][3]).toMatchObject({ existingThreadId: 'st-conv-1', name: 'weekly-w1', specialist: name, conversation: { specialist: name, id: 'clock:weekly-1' } })
+    const revived = registry.get(registry.getByThread('st-conv-1')!)!
+    expect(revived.tmuxName).toBe('weekly-w1')
+    expect(landed.map(l => l.to)).toEqual([revived.sessionId])
+    expect(landed[0].content).toContain('looks right, file it')
+    expect(toMain()).toHaveLength(0)
+    expect(heldCount('st-conv-1')).toBe(0)
+  })
+
+  test('only the operator revives it: another sender starts nothing', async () => {
+    const name = perConversation()
+    endedConversation('st-conv-2', name, 'killed by hydra')
+    await say('st-conv-2', 'hello', 'someone-else')
+    await settle()
+    expect(spawns).toHaveLength(0)
+    expect(heldCount('st-conv-2')).toBe(0)
+    expect(landed.map(l => l.to)).toEqual(['main'])   // as in a declared specialist's thread: this sender's message still falls through to main
+  })
+
+  test('killed by a person or an agent: the conversation stays ended; nothing is started (resume by hand still can)', async () => {
+    const name = perConversation()
+    endedConversation('st-conv-3', name, 'killed')
+    await say('st-conv-3')
+    await settle()
+    expect(spawns).toHaveLength(0)
+    expect(heldCount('st-conv-3')).toBe(0)
+    expect(landed.map(l => l.to)).toEqual(['main'])
+  })
+
+  test('a thread the conversation has since left (its session later ran in another thread) is not revived', async () => {
+    const name = perConversation()
+    endedConversation('st-conv-4', name, 'killed by hydra')
+    endedConversation('st-conv-4b', name, 'killed by hydra')
+    threadRegistry.get('st-conv-4b')!.sessionHistory[0].startedAt = 3
+    threadRegistry.get('st-conv-4b')!.sessionHistory[0].endedAt = 4
+    await say('st-conv-4')
+    await settle()
+    expect(spawns).toHaveLength(0)
+    expect(landed.map(l => l.to)).toEqual(['main'])
+  })
+
+  test('at max_sessions: held and told once, retried, delivered to the revived conversation once a place frees', async () => {
+    const name = perConversation('max_sessions = 1\n')
+    endedConversation('st-conv-5', name, 'killed by hydra')
+    const other = occupy('st-conv-other', { tmuxName: 'weekly-w0' })   // another conversation's session holds the one place
+    Object.assign(other, { conversation: { specialist: name, id: 'clock:weekly-0' } })
+    transport.bridges.set(other.sessionId, { sessionId: other.sessionId, socket: { destroyed: false, write: () => true } } as any)
+    try {
+      await say('st-conv-5', 'answer')
+      await settle()
+      expect(spawns).toHaveLength(0)
+      expect(heldCount('st-conv-5')).toBe(1)
+      expect(said).toHaveLength(1)
+      expect(said[0].text).toContain(`${name}'s session for this conversation is not running`)
+      expect(said[0].text).toContain('max_sessions 1')
+      expect(said[0].text).toContain('this conversation waits for one to end')
+      expect(said[0].text).not.toContain('clock:weekly-1')
+    } finally { transport.bridges.delete(other.sessionId) }
+    registry.delete(other.sessionId); registry.deleteThread('st-conv-other')   // that conversation's session ends: the place is free
+    clock += RETRY_MS + 1
+    timers.shift()!()
+    await settle()
+    expect(spawns).toHaveLength(1)
+    expect(spawns[0][3]).toMatchObject({ existingThreadId: 'st-conv-5', name: 'weekly-w1' })
+    expect(landed.map(l => l.to)).toEqual([registry.getByThread('st-conv-5')!])
+    expect(said).toHaveLength(1)
+  })
+
+  test('restart: a message held for a conversation is restored as that conversation\'s, and lands in its revived session', async () => {
+    const name = perConversation()
+    endedConversation('st-conv-6', name, 'killed by hydra')
+    failSpawn = 'no seat'
+    await say('st-conv-6', 'kept')
+    await settle()
+    expect(heldCount('st-conv-6')).toBe(1)
+    const stored = JSON.parse(readFileSync(join(STATE_DIR, 'held-for-specialist.json'), 'utf8'))
+    const storedConversationIds = Object.fromEntries(Object.entries(stored).map(([t, h]: [string, any]) => [t, h.conversationId]))
+    _forgetMemory(); timers.length = 0
+    failSpawn = undefined
+    _resetBackoff()
+    expect(_restoreHeldForTesting()).toBe(1)
+    await settle()
+    expect(spawns.at(-1)![3]).toMatchObject({ existingThreadId: 'st-conv-6', name: 'weekly-w1', conversation: { specialist: name, id: 'clock:weekly-1' } })
+    expect(landed.map(l => l.to)).toEqual([registry.getByThread('st-conv-6')!])
+    expect(storedConversationIds).toEqual({ 'st-conv-6': 'clock:weekly-1' })   // the file named the conversation
+    expect(toMain()).toHaveLength(0)
+  })
+
+  test('the conversation\'s session is killed while its reply waits: the waiting reply is dropped, and the thread is told why and that `resume` continues a killed one', async () => {
+    const name = perConversation()
+    endedConversation('st-conv-7', name, 'killed by hydra')
+    failSpawn = 'no seat'
+    await say('st-conv-7', 'never mind')
+    await settle()
+    // The operator kills the conversation's session (its history entry now ends `killed`): the retry finds no owner and says so.
+    threadRegistry.get('st-conv-7')!.sessionHistory[0].endedAs = 'killed'
+    failSpawn = undefined
+    clock += RETRY_MS + 1
+    timers.shift()!()
+    await settle()
+    expect(spawns).toHaveLength(1)   // the failed try only
+    expect(heldCount('st-conv-7')).toBe(0)
+    expect(said.at(-1)!.text).toContain(`${name}'s session for this conversation was killed, so 1 message was not delivered`)
+    expect(said.at(-1)!.text).toContain('`resume` here')
+    expect(landed).toHaveLength(0)
+  })
+
+  test('while its reply waits, another session takes the thread: the thread is told that, and nothing else', async () => {
+    const name = perConversation()
+    endedConversation('st-conv-10', name, 'killed by hydra')
+    failSpawn = 'no seat'
+    await say('st-conv-10', 'later')
+    await settle()
+    threadRegistry.get('st-conv-10')!.sessionHistory.push({ sessionId: 'other', tmuxName: 'someone', originType: 'spawn', startedAt: 5, endedAt: 6, messageCount: 1, engine: 'claude' } as any)
+    failSpawn = undefined
+    clock += RETRY_MS + 1
+    timers.shift()!()
+    await settle()
+    expect(heldCount('st-conv-10')).toBe(0)
+    expect(said.at(-1)!.text).toBe(`⚠️ Another session has this thread now, so 1 message was not delivered to ${name}'s session for this conversation. Send it again to whoever answers here.`)
+  })
+
+  /** The notice said when a held reply's conversation went on in another thread, with the gateway pointing at threads as given. */
+  const movedNotice = async (tag: string, pointer: { mention?: (id: string) => string; url: (id: string) => Promise<string> }): Promise<string> => {
+    const g = gateway as any
+    const saved = { m: g.threadMention, u: g.getThreadUrl }
+    g.threadMention = pointer.mention; g.getThreadUrl = pointer.url
+    try {
+      const name = perConversation()
+      endedConversation(`st-${tag}`, name, 'killed by hydra')
+      failSpawn = 'no seat'
+      await say(`st-${tag}`, 'later')
+      await settle()
+      endedConversation(`st-${tag}b`, name, 'killed by hydra')
+      threadRegistry.get(`st-${tag}b`)!.sessionHistory[0].startedAt = 3
+      threadRegistry.get(`st-${tag}b`)!.sessionHistory[0].endedAt = 4
+      failSpawn = undefined
+      clock += RETRY_MS + 1
+      timers.shift()!()
+      await settle()
+      expect(heldCount(`st-${tag}`)).toBe(0)
+      return said.at(-1)!.text
+    } finally { g.threadMention = saved.m; g.getThreadUrl = saved.u }
+  }
+  const moved = (where: string) => `⚠️ This conversation went on in ${where}, so 1 message was not delivered here. Send it there.`
+
+  test('while its reply waits, the conversation goes on in another thread: the thread is told to send it there, by its link', async () => {
+    expect(await movedNotice('conv-11', { mention: id => `<#${id}>`, url: async () => 'unused' })).toBe(moved('<#st-conv-11b>'))
+  })
+
+  test('where the platform has no link form, the thread is named by its URL', async () => {
+    expect(await movedNotice('conv-13', { url: async id => `https://chat.example/${id}` })).toBe(moved('https://chat.example/st-conv-13b'))
+  })
+
+  test('where the gateway cannot build a URL (an empty one), the thread is named as another thread', async () => {
+    expect(await movedNotice('conv-14', { url: async () => '' })).toBe(moved('another thread'))
+  })
+
+  test('a refusal is worded for the thread: no specialist prefix, no raw id, no advice to kill a conversation\'s session', () => {
+    const hold = { specialist: 'weekly', conversationId: 'clock:weekly-1' }
+    expect(_forThreadForTesting('specialist "weekly-w1": a session named weekly-w1 is running in thread t9', hold)).toBe('a session named weekly-w1 is running in thread t9')
+    expect(_forThreadForTesting('specialist "weekly-w1" is already filled by weekly-w1 (thread t9); kill it first to replace it', hold)).toBe('"weekly-w1" is already filled by weekly-w1 (thread t9)')
+    expect(_forThreadForTesting('weekly already runs 1 conversation session (max_sessions 1); clock:weekly-1 waits for one to end', hold)).toBe('weekly already runs 1 conversation session (max_sessions 1); this conversation waits for one to end')
+    expect(_forThreadForTesting('specialist "weekly": no such thing', { specialist: 'weekly' })).toBe('specialist "weekly": no such thing')   // a declared specialist's: as it was
+  })
+
+  test('kill_and_respawn mid-swap: the dying session is not written to; the reply waits for the swap and lands in the fresh session', async () => {
+    const name = perConversation()
+    endedConversation('st-conv-8', name, 'killed by hydra')
+    threadRegistry.get('st-conv-8')!.sessionHistory[0].endedAt = undefined   // the dying session's entry is still open
+    // The session being replaced: still a record, still connected, but the swap has unmapped its thread and its kill is under way.
+    const dying = occupy('st-conv-8', { tmuxName: 'weekly-w1' })
+    Object.assign(dying, { conversation: { specialist: name, id: 'clock:weekly-1' } })
+    registry.deleteThread('st-conv-8')
+    transport.bridges.set(dying.sessionId, { sessionId: dying.sessionId, socket: { destroyed: false, write: () => true } } as any)
+    killsInProgress.add(dying.sessionId)
+    try {
+      await say('st-conv-8', 'are you there?')
+      await settle()
+      expect(landed.some(l => l.to === dying.sessionId)).toBe(false)
+      // The kill finishes: the record goes.
+      transport.bridges.delete(dying.sessionId)
+      registry.delete(dying.sessionId)
+      killsInProgress.delete(dying.sessionId)
+      for (const until = Date.now() + 5000; !landed.length && Date.now() < until;) { await new Promise(r => setTimeout(r, 25)); await settle() }   // untilKilled polls every 100 ms
+    } finally { killsInProgress.delete(dying.sessionId); transport.bridges.delete(dying.sessionId) }
+    expect(landed.some(l => l.to === dying.sessionId)).toBe(false)
+    expect(landed.map(l => l.to)).toEqual([registry.getByThread('st-conv-8')!])
+    expect(toMain()).toHaveLength(0)
+  })
+
+  test('a kill by the operator while a reply waits drops it once, and says `resume` continues the conversation', async () => {
+    const name = perConversation()
+    endedConversation('st-conv-9', name, 'killed by hydra')
+    failSpawn = 'no seat'
+    await say('st-conv-9', 'one')
+    await settle()
+    expect(heldCount('st-conv-9')).toBe(1)
+    const h = threadRegistry.get('st-conv-9')!.sessionHistory   // the session started for the held reply is then killed by the operator
+    h.push({ ...h[0], sessionId: 'st-conv-9-s', startedAt: 3, endedAt: 4, endedAs: 'killed' })
+    emitSessionDeath({ sessionId: 'st-conv-9-s', tmuxName: 'weekly-w1', threadId: 'st-conv-9' } as any, true)
+    await settle()
+    expect(heldCount('st-conv-9')).toBe(0)
+    const told = said.filter(t => t.text.includes('was killed'))
+    expect(told).toHaveLength(1)
+    expect(told[0].text).toContain(`${name}'s session for this conversation was killed`)
+    expect(told[0].text).toContain('`resume` here')
+    expect(landed).toHaveLength(0)
+  })
+
+  test('a kill hydra caused (`killed by hydra`) keeps the waiting reply: the thread stays the conversation\'s, so the drop, the notice and the router agree', async () => {
+    const name = perConversation()
+    endedConversation('st-conv-12', name, 'killed by hydra')
+    failSpawn = 'no seat'
+    await say('st-conv-12', 'one')
+    await settle()
+    expect(heldCount('st-conv-12')).toBe(1)
+    emitSessionDeath({ sessionId: 'st-conv-12-s', tmuxName: 'weekly-w1', threadId: 'st-conv-12' } as any, true)
+    await settle()
+    expect(heldCount('st-conv-12')).toBe(1)
+    expect(said.filter(t => t.text.includes('not delivered'))).toHaveLength(0)
+    failSpawn = undefined   // the next start can run: the kept reply is delivered to it
+    clock += RETRY_MS + 1
+    _resetBackoff()
+    timers.shift()!()
+    await settle()
+    expect(heldCount('st-conv-12')).toBe(0)
+    expect(landed).toHaveLength(1)
+  })
 })
