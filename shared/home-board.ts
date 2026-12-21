@@ -243,8 +243,10 @@ export const carriedText = (r: Pick<OnYouRow, 'turnCarried' | 'statusNeed' | 'pr
   return p && p.holder === 'you' && !p.by && p.next && p.next.toLowerCase() === n.text.toLowerCase() ? p.next : undefined
 }
 
-/** Whether the board is of one session (`scope.own`) and that session states an overview: its row draws every item of it, in full. */
-const ownStates = (rows: OnYouRow[], scope?: { own?: string }): boolean => !!scope?.own && rows.some(r => r.sessionId === scope.own && itemsOf(r).stated)
+/** A board scoped to one session: `own`, and whether the layout draws that session's row (`ownRow`; absent: it does). */
+export type GroupScope = { own?: string; ownRow?: boolean }
+/** Whether the board is of one session (`scope.own`), that session states an overview and the layout draws its row: the row then draws every item of it, in full, and the groups leave them to it. */
+const ownStates = (rows: OnYouRow[], scope?: GroupScope): boolean => !!scope?.own && scope.ownRow !== false && rows.some(r => r.sessionId === scope.own && itemsOf(r).stated)
 
 /**
  * The On you at the top of the board: what `rows` put on the operator (needsOf), one entry per item (its session and key: two sessions with the same key are two
@@ -254,7 +256,7 @@ const ownStates = (rows: OnYouRow[], scope?: { own?: string }): boolean => !!sco
  * ON_YOU_LINES that `fits` the gateway's room are listed, oldest first, the rest counted in `more` and `pastDay` (listOldest: the rule of all three groups); `shown` and `listed` tell a row which of its
  * own lines and items are there, so it does not repeat them. The gateway draws exactly the lines returned, and cuts none.
  */
-export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: { own?: string }, uncut?: true): { onYou: BoardOnYou | null; shown: Set<string>; listed: Set<string> } {
+export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: GroupScope, uncut?: true): { onYou: BoardOnYou | null; shown: Set<string>; listed: Set<string> } {
   if (ownStates(rows, scope) && !needsOf(rows.find(r => r.sessionId === scope!.own)!).some(n => !n.key)) return { onYou: null, shown: new Set(), listed: new Set() }
   const all = new Map<string, BoardNeed>()
   const wait = (since: number) => { const w = waitMark(since, now); return w ? { wait: w } : {} }
@@ -312,7 +314,7 @@ export const selfListedKey = (sessionId: string): string => `${sessionId}\n\0sel
  * every working session would be there. `listed` tells a row which of its items are listed (`sessionId\nkey`, `selfListedKey`), so it does not
  * draw them again. Null on the board the board's own overview draws in full (as onYouOf).
  */
-export function heldOf(rows: OnYouRow[], kind: 'me' | 'others', fits: OnYouFits, now: number, scope?: { own?: string }, uncut?: true): { held: BoardHeld | null; listed: Set<string> } {
+export function heldOf(rows: OnYouRow[], kind: 'me' | 'others', fits: OnYouFits, now: number, scope?: GroupScope, uncut?: true): { held: BoardHeld | null; listed: Set<string> } {
   if (ownStates(rows, scope)) return { held: null, listed: new Set() }
   const heldBy = (i: OverviewItem) => !i.derived && (kind === 'me' ? i.holder === 'me' : typeof i.holder === 'object')
   const id = (r: Pick<OnYouRow, 'sessionId'>, key: string) => `${r.sessionId}\n${key.toLowerCase()}`
