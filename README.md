@@ -70,7 +70,7 @@ bun install --frozen-lockfile
 bun cli/hydra.ts init discord   # or: bun cli/hydra.ts init slack
 
 # 3. If preflight flags Claude login or onboarding, run `claude` once in a terminal.
-#    On Linux, fix any ✗ and rerun `bun cli/hydra.ts install discord` (or `install slack`).
+#    Fix any ✗ and rerun the same init command to use your saved settings.
 #    (optional: a fallback token for when that login lapses, docs/claude-token.md)
 
 # 4. If setup reports manual startup or you previously stopped Hydra:
@@ -78,6 +78,12 @@ hydra up discord                # or: hydra up slack
 ```
 
 Manual setup without the wizard: see [Discord](docs/discord.md) or [Slack](docs/slack.md). Set the operator before installing the watchdog.
+
+### Resume setup
+
+Rerun `make init` or `hydra init` and choose the same platform. When both `.env` and `hydra.toml` are present, type `y` to reuse them. Hydra skips token entry and pairing, installs the bridge and CLI, runs preflight and sets up the watchdog where available. The watchdog can start Hydra. Press Enter to cancel.
+
+The saved settings take precedence over first-time setup flags. If only one file exists, restore the missing file before retrying. For unattended installation with saved settings, use `hydra install <platform>`.
 
 ### Linux startup
 
@@ -89,7 +95,7 @@ Use the same `init` command on Linux. With a working systemd user manager, Hydra
 
 Without a user manager, start Hydra manually with `hydra up slack`. The CLI lives in `~/.local/bin`; add that directory to your shell's `PATH` if needed. On macOS the watchdog uses launchd.
 
-If setup already wrote `.env` and `hydra.toml`, run `bun cli/hydra.ts install slack` from the checkout to finish with your saved credentials. This also works after an older installer stopped at `launchctl`. If `hydra preflight slack` finds an old `claude`, update it or put a compatible version first on `PATH`, then rerun `install`.
+If an older installer stopped at `launchctl`, [resume setup](#resume-setup). If preflight finds an old `claude`, update it or put a compatible version first on `PATH`, then rerun `init`.
 
 The systemd timer runs only the watchdog. For [schedules](docs/schedules.md) while Hydra is running, use `runner = "daemon"` on Linux. The default `launchd` runner requires macOS.
 
@@ -105,6 +111,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | Feature | Add it when | Until then |
 |---|---|---|
 | Gateway, operator and places (what `hydra init` writes) | always | — |
+| [Resume setup](#resume-setup) | setup stopped after saving your settings | use `hydra init` for the first install |
 | [Linux watchdog](#linux-startup) (automatic with user systemd) | you want Hydra to recover after a crash | start it with `hydra up <platform>` |
 | A teammate in a place's `allow` ([ACCESS.md](ACCESS.md)) | they should drive sessions in that channel | 👍 the bot's "Stranger danger" prompt: that one person, in that one thread (they may still need to tag the bot) |
 | A session bound to a thread ([ACCESS.md](ACCESS.md#binding-a-session-to-a-thread)) | a session started elsewhere should follow a channel thread | — |

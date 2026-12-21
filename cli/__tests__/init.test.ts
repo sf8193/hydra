@@ -230,6 +230,7 @@ describe('initPlatform end-to-end flow', () => {
     const installed: Array<{ platform: string; cwd?: string; configDir?: string }> = []
     const askCalls: Array<{ prompt: string; secret?: boolean }> = []
     const io: InitIO = {
+      isTTY: true,
       ask: async (prompt, opts) => {
         askCalls.push({ prompt, secret: opts?.secret })
         return answers[idx++] ?? ''
@@ -262,7 +263,57 @@ describe('initPlatform end-to-end flow', () => {
     return { io, logs, errors, installed, askCalls }
   }
 
-  test('refuses to overwrite an existing .env, hydra.toml, dangling symlink, launchd plist, or running daemon before asking anything', async () => {
+  function saveSettings(home: string, platform: 'slack' | 'discord') {
+    const dir = join(home, '.claude', 'channels', platform)
+    mkdirSync(dir, { recursive: true })
+    const env = envFile(platform, { bot: 'xoxb-saved', app: 'xapp-saved' }, join(home, 'work'))
+    const toml = hydraToml(platform, platform === 'slack' ? 'U0123456789' : '123456789012345678')
+    writeFileSync(join(dir, '.env'), env)
+    writeFileSync(join(dir, 'hydra.toml'), toml)
+    return { env, toml }
+  }
+
+  test('init offers to install from saved settings without repeating pairing or rewriting files', async () => {
+    for (const platform of ['slack', 'discord'] as const) await withTempHome(async home => {
+      const { env, toml } = saveSettings(home, platform)
+      const running = platform === 'slack'
+      const { io, logs, errors, installed, askCalls } = makeIO(home, platform, [running ? 'Yes' : 'y'], {
+        daemonRunning: () => running,
+        watchdogPaths: [join(home, 'watchdog')],
+        fetch: async () => { throw new Error('unexpected network call') },
+      })
+      if (running) writeFileSync(io.watchdogPaths[0]!, 'already installed')
+
+      expect(await initPlatform(platform, running ? { cwd: home, operator: 'other' } : {}, io)).toBe(0)
+      expect(askCalls).toHaveLength(1)
+      expect(askCalls[0]!.prompt).toContain(platform)
+      expect(askCalls[0]!.prompt).toContain('[y/N]')
+      expect(logs.join('\n').includes('flags will be ignored')).toBe(running)
+      expect(installed).toEqual([{ platform, cwd: undefined }])
+      expect(readFileSync(join(io.stateDir, '.env'), 'utf8')).toBe(env)
+      expect(readFileSync(join(io.stateDir, 'hydra.toml'), 'utf8')).toBe(toml)
+      expect(existsSync(join(io.stateDir, 'welcome-pending'))).toBe(false)
+      expect(existsSync(join(io.configDir, 'settings.json'))).toBe(false)
+      expect([...logs, ...errors, askCalls[0]!.prompt].join('\n')).not.toContain('-saved')
+    })
+  })
+
+  test('only explicit consent installs saved settings; declining or closing the prompt leaves them alone', async () => {
+    await withTempHome(async home => {
+      const { env, toml } = saveSettings(home, 'slack')
+      for (const answer of ['n', '', 'yesterday', null]) {
+        const { io, installed } = makeIO(home, 'slack', [], {
+          ask: async () => { if (answer === null) throw new InputClosedError(); return answer },
+        })
+        expect(await initPlatform('slack', {}, io)).toBe(1)
+        expect(installed).toHaveLength(0)
+        expect(readFileSync(join(io.stateDir, '.env'), 'utf8')).toBe(env)
+        expect(readFileSync(join(io.stateDir, 'hydra.toml'), 'utf8')).toBe(toml)
+      }
+    })
+  })
+
+  test('refuses partial settings, symlinks, or an existing watchdog or daemon without settings before asking anything', async () => {
     for (const file of ['.env', 'hydra.toml']) {
       await withTempHome(async home => {
         const dir = join(home, '.claude', 'channels', 'discord')
@@ -273,7 +324,7 @@ describe('initPlatform end-to-end flow', () => {
         expect(await initPlatform('discord', {}, io)).toBe(1)
         expect(asked).toBe(false)
         expect(errors.join('\n')).toContain(`${file} already exists`)
-        expect(errors.join('\n')).toContain('bun cli/hydra.ts install discord')
+        expect(errors.join('\n')).toContain('init discord')
         expect(readFileSync(join(dir, file), 'utf8')).toBe('keep-me\n')
       })
     }
@@ -281,8 +332,10 @@ describe('initPlatform end-to-end flow', () => {
       const dir = join(home, '.claude', 'channels', 'discord')
       mkdirSync(dir, { recursive: true })
       symlinkSync(join(home, 'no-such-target'), join(dir, '.env'))
-      const { io, errors } = makeIO(home, 'discord', [])
+      writeFileSync(join(dir, 'hydra.toml'), 'keep-me')
+      const { io, errors, askCalls } = makeIO(home, 'discord', [])
       expect(await initPlatform('discord', {}, io)).toBe(1)
+      expect(askCalls).toHaveLength(0)
       expect(errors.join('\n')).toContain('.env already exists')
     })
     await withTempHome(async home => {
@@ -854,7 +907,7 @@ describe('initPlatform end-to-end flow', () => {
             term.write(answer)
             answer = ''
           }
-          if (!stopped && (output.includes('App configuration token') || output.includes('Discord bot token'))) {
+          if (!stopped && (output.includes('App configuration token') || output.includes('Discord bot token') || output.includes('[y/N]'))) {
             term.write('\x04')
             stopped = true
           }
@@ -888,6 +941,25 @@ describe('initPlatform end-to-end flow', () => {
         expect(output).toContain('Chat platform')
         expect(output).toContain('platform must be discord or slack')
       }
+    })
+  })
+
+  test('saved settings prompt follows platform selection and never treats piped input as consent', async () => {
+    await withTempHome(async home => {
+      saveSettings(home, 'slack')
+      const output = await initOnTerminal(home, [], 'slack\r')
+      expect(output).toContain('[y/N]')
+      expect(output).not.toContain('Bot name')
+      expect(output).not.toContain('xoxb-saved')
+
+      const piped = Bun.spawnSync([process.execPath, join(import.meta.dir, '..', 'hydra.ts'), 'init', 'slack'], {
+        stdin: new TextEncoder().encode('yes\n'),
+        env: { ...process.env, HOME: home, TMUX_TMPDIR: home },
+        timeout: 10_000,
+      })
+      expect(piped.exitCode).toBe(1)
+      expect(piped.stdout.toString()).not.toContain('[y/N]')
+      expect(piped.stderr.toString()).toContain('install slack')
     })
   })
 

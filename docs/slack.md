@@ -59,7 +59,9 @@ hydra up slack
 
 Without a configuration token, init prints a pre-filled manifest link and the manifest itself: follow its steps by hand (create the app from the manifest, generate an app-level token with `connections:write`, install, copy the `xapp-` and `xoxb-` tokens). Slack apps are named uniquely per workspace.
 
-**Interrupted setup:** If you've already saved `.env` and `hydra.toml`, run `bun cli/hydra.ts install slack` to retry installation. If you exited while waiting for admin approval, open the existing app at [Your Apps](https://api.slack.com/apps), finish **Install to Workspace** if needed, and run `init slack` again. Leave the configuration token blank, skip the creation link and supply the existing app's `xapp-` and `xoxb-` tokens. You can generate a new `connections:write` token under **Basic Information → App-Level Tokens**.
+**Interrupted setup:** If you've already saved `.env` and `hydra.toml`, rerun `bun cli/hydra.ts init slack` and answer `y` to [reuse your settings](../README.md#resume-setup).
+
+If you exited while waiting for admin approval, open the existing app at [Your Apps](https://api.slack.com/apps), finish **Install to Workspace** if needed, and run `init slack` again. Leave the configuration token blank, skip the creation link and supply the existing app's `xapp-` and `xoxb-` tokens. You can generate a new `connections:write` token under **Basic Information → App-Level Tokens**.
 
 > **Use your own app: don't share one.** A Slack app is a single event stream: pointing a second daemon at the same app token splits messages unpredictably across both. One daemon per app token.
 
