@@ -1,6 +1,7 @@
 // Who a revived session is: the specialist it acts for and the name it takes. reviveThread asks this once, for every tier and
 // every caller (a fill, resume, respawn, recover, boot recovery), so a specialist's session comes back as itself and one
-// specialist's session is never revived into another's thread.
+// specialist's session is never revived into another's thread. Also whose conversation an empty thread still is (conversationInThread),
+// read from the same history.
 import { registry, threadRegistry } from '../sessions/registry.js'
 import type { SessionConversation, SessionInfo } from '../sessions/registry.js'
 import { conversationOf, conversationSessionName, isOwnSessionOf, isSpecialistName, specialistForThread } from '../sessions/specialists.js'
@@ -80,6 +81,37 @@ export function lastOwnSession(c: SessionConversation): { name: string; threadId
     if (ours(h) && (!last || at > last.at)) last = { name: h.tmuxName, threadId: t.threadId, at }
   }
   return last && { name: last.name, threadId: last.threadId }
+}
+
+/**
+ * The conversation whose own session the thread last held, while the thread is still where that conversation lives (no later own
+ * session of it ran elsewhere) and that session was not killed by a person or an agent (`killed`, `killed & destroyed`). Every other
+ * end (an idle end, a crash, a [done], a handoff, any of hydra's own kills, one nobody classified) leaves it the conversation's: the
+ * next message there continues it. Read from the thread's latest history entry, which outlives the record a kill deletes. Undefined
+ * for a thread no conversation's session held last, for one whose specialist is no longer declared per-conversation, and for an
+ * entry from before a session's conversation was kept (its id cannot be read back from the name).
+ */
+export function conversationInThread(threadId: string): SessionConversation | undefined {
+  const r = threadConversation(threadId)
+  return 'c' in r ? r.c : undefined
+}
+
+/** Why a thread is not a conversation's: its session here was killed, another session's history is latest, the conversation went on
+ *  in another thread, or (asked for a held conversation) its specialist no longer keeps one per conversation. */
+export type NotInThread = 'killed' | 'taken' | 'moved' | 'not per-conversation'
+
+/**
+ * The one reading behind both the router's revival and the thread's notice when a held reply is dropped: the conversation whose own
+ * session last held this thread, or why there is none. With `held`, the reason is the one that applies to that conversation.
+ */
+export function threadConversation(threadId: string, held?: SessionConversation): { c: SessionConversation } | { why: NotInThread } {
+  const last = threadRegistry.get(threadId)?.sessionHistory.at(-1)
+  if (last?.endedAs === 'killed' || last?.endedAs === 'killed & destroyed') return { why: 'killed' }
+  if (held && !conversationOf({ conversation: held })) return { why: 'not per-conversation' }
+  const own = conversationOf(last)
+  if (own?.id === undefined || (held && own.id !== held.id)) return { why: 'taken' }
+  const c = { specialist: own.specialist, id: own.id }
+  return lastOwnSession(c)?.threadId === threadId ? { c } : { why: 'moved' }
 }
 
 /** The thread a session of this name lives in, or last lived in (its record is gone once it is killed or reaped). */

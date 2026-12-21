@@ -47,8 +47,7 @@ import { RESPAWN_RE } from '../infra/recovery-selection.js'
 import { listTemplates, getTemplate, parseTemplateCommand } from './templates.js'
 import { markUserMessaged } from '../infra/home-status.js'
 import { noteHeard } from './recover-idle.js'
-import { specialistForThread } from '../sessions/specialists.js'
-import { holdForSpecialist, holdingFor, setHeldDelivery } from './specialist-thread.js'
+import { holdForSpecialist, holdingFor, whoseThread, setHeldDelivery } from './specialist-thread.js'
 import { nowMs } from '../shared/clock.js'
 
 type ProtocolModelSelection = { model: string; engine: ProviderId }
@@ -724,7 +723,7 @@ export function bindRouter(): void {
         // this one still goes after the held one.
         const holding = holdingFor(resolvedThreadId)
         if (holding) {
-          holdForSpecialist(resolvedThreadId, holding, msg)
+          holdForSpecialist(resolvedThreadId, holding.specialist, msg, holding.conversationId)
           return
         }
 
@@ -971,11 +970,12 @@ export function bindRouter(): void {
           effectiveChatId = info.threadId
         }
       }
-      // A specialist's own thread with nobody home: the operator's answer is the specialist's, never main's. It is held
-      // and the specialist is started by the rule; the message then lands in its thread like any other.
-      const owner = targetSessionId === 'main' && isAllowed ? specialistForThread(rtid) : undefined
+      // A specialist's own thread with nobody home (its declared thread, or a thread its conversation's session last held): the
+      // operator's answer is the specialist's, never main's. It is held and the session is started by the rule; the message then
+      // lands in its thread like any other.
+      const owner = targetSessionId === 'main' && isAllowed ? whoseThread(rtid) : undefined
       if (owner) {
-        holdForSpecialist(rtid, owner, msg)
+        holdForSpecialist(rtid, owner.specialist, msg, owner.conversationId)
         return
       }
     }

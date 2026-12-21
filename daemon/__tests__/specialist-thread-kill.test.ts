@@ -58,7 +58,7 @@ test('an explicit kill drops the waiting messages, tells the thread once, emptie
   expect(heldCount('kt1')).toBe(0)
   const told = said.filter(t => t.includes('ended on purpose'))
   expect(told).toHaveLength(1)
-  expect(told[0]).toContain('2 messages were waiting for it not delivered')
+  expect(told[0]).toContain('so 2 messages were not delivered')
   expect(told[0]).toContain(`hydra spawn --specialist ${name}`)
   expect(existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).kt1 : undefined).toBeUndefined()
   for (const t of timers.splice(0)) t()               // the retry that was scheduled
