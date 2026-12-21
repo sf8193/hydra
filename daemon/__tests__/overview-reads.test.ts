@@ -47,3 +47,24 @@ describe('the result of a report says so, and the overview is stored as sent', (
     expect(r.refused).toBeUndefined()
   })
 })
+
+describe('two items of one overview that share a key and a holder', () => {
+  // Guards: a session that sent three steps under one case key, two held by "you": the board kept one, and the other ask never showed, with nothing said to the session.
+  const sent = (items: unknown[]) => parseProgress({ in_flight: 'x', next: 'y', needs_you: [], holder: 'me', overview: { items } } as never, 1_000)
+  const step = (key: string, move: string, holder: unknown) => ({ key, move, holder, move_url: 'https://x.test/a' })
+  test('the reply names the key and says only the first is drawn, and the overview is kept as sent', () => {
+    const r = sent([step('NOCF-108', 'send the draft', 'you'), step('NOCF-108', 'run the cancel task', 'you'), step('NOCF-109', 'merge the fix', 'you')])
+    expect(r.kind).toBe('set')
+    if (r.kind !== 'set') return
+    expect(r.note).toContain('same key and holder (NOCF-108)')
+    expect(r.note).toContain('only the first of each is drawn')
+    expect(r.progress.overview!.items.map(i => i.move)).toEqual(['send the draft', 'run the cancel task', 'merge the fix'])
+  })
+  test('the same key with another holder, or in another case, is not a duplicate', () => {
+    const r = sent([step('NOCF-108', 'send the draft', 'you'), step('nocf-108', 'terminate the workflows', { external: 'Harsohail' })])
+    expect(r.kind === 'set' && r.note).not.toContain('same key and holder')
+    const same = sent([step('NOCF-108', 'a', 'you'), step('nocf-108', 'b', 'you')])
+    expect(same.kind === 'set' && same.note).toContain('same key and holder (nocf-108)')
+  })
+})
+

@@ -27,7 +27,7 @@ One thing a session carries. A line on the board.
 
 | Field | Meaning | Type | Bound | Example |
 |---|---|---|---|---|
-| `key` | What names it: the case or ticket. Its identity: the same key with the same holder, sent again, is the same item. Drawn first on the line, as a link to `url` when the item has one, then the `name` in bold; with no `name` it is drawn alone, in bold. An item with no `url` whose key is a ticket key (`[tickets]`, below) links to its ticket. | string | required, 40 chars | `INC-2041` |
+| `key` | What names it: the case or ticket. Its identity: the same key with the same holder, sent again, is the same item, so two items of one overview that share both are one and only the first is drawn; the reply that sends them says so (`overview has two items with the same key and holder`), and the overview is kept as sent. Give each step or case its own key. Drawn first on the line, as a link to `url` when the item has one, then the `name` in bold; with no `name` it is drawn alone, in bold. An item with no `url` whose key is a ticket key (`[tickets]`, below) links to its ticket. | string | required, 40 chars | `INC-2041` |
 | `name` | What the operator reads it as: 2 to 4 words, drawn after the key, in bold. With none, the key is drawn in its place. | string | optional, 28 chars | `Stuck wire` |
 | `label` | Where it stands, in a few words, drawn as a code tag after the name; the name says what it is, the label how it is going. | string | optional, 40 chars | `cause fixed · impact restoring` |
 | `move` | The next act, verb first, in plain words. | string | required, 200 chars | `Call the bank to release it` |
