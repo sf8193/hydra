@@ -86,6 +86,7 @@ export function startHydraConfig(opts: { alert?: Send; env?: LoadEnv; intervalMs
     onLoad: (config, warnings) => {
       undelivered = undefined
       lastLoadOk = true
+      const before = live
       live = config
       // Before any consumer hears the config: the token variables it names (apps', gateway's, servers') are kept from every session (a backstop to onText).
       reportRefused(registerSpawnVars(tokenEnvNames(config)).refused)
@@ -102,12 +103,21 @@ export function startHydraConfig(opts: { alert?: Send; env?: LoadEnv; intervalMs
       process.stderr.write(`daemon: hydra.toml loaded: ${config.operator ? `operator ${config.operator}` : 'no operator'}, ${count(Object.keys(config.people).length, 'person', 'people')}, ${count(Object.keys(config.specialists).length, 'specialist', 'specialists')}, ${count(Object.keys(config.schedules).length, 'schedule', 'schedules')}\n`)
       // What each specialist's session runs under, so the operator reads it in the log without opening the file.
       for (const s of Object.values(config.specialists)) process.stderr.write(`daemon: hydra.toml: specialist ${s.id} restricted = ${s.restricted}${s.restricted ? ` (tools ${s.tools.join(',') || 'none'}; mcp_servers ${s.mcpServerNames.join(',') || 'none'})` : ''}\n`)
+      // A model edit starts no session over: a running one keeps its model and each moves at its next handoff or revive.
+      for (const c of specialistModelChanges(before, config)) process.stderr.write(`daemon: hydra.toml: specialist ${c.id} model ${c.from ?? '(none)'} -> ${c.to ?? '(none)'}: its running sessions keep theirs; each moves at its next handoff or revive\n`)
       if (warnings.length) process.stderr.write(`daemon: hydra.toml loaded with warnings:\n${formatIssues(warnings)}\n`)
       notify(config)
     },
   })
   if (!watch.initial.ok) { inUse = true; lastLoadOk = false }
   return watch.initial
+}
+
+/** The specialists in both configs whose `model` differs (a new or removed specialist is not a change of model). */
+export function specialistModelChanges(before: HydraConfig | undefined, after: HydraConfig): Array<{ id: string; from?: string; to?: string }> {
+  return Object.values(after.specialists)
+    .filter(s => before?.specialists[s.id] !== undefined && before.specialists[s.id].model !== s.model)
+    .map(s => ({ id: s.id, from: before!.specialists[s.id].model, to: s.model }))
 }
 
 /** The probes the daemon loads hydra.toml with: what a restricted launch checks the workdir with again. */

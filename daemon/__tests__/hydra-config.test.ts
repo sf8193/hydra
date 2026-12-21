@@ -126,6 +126,26 @@ describe('the daemon\'s live hydra.toml', () => {
     }
   })
 
+  test('a reload that changes a specialist\'s model says each of its sessions moves at its next handoff or revive; a first load and an unchanged model say nothing', async () => {
+    const lines: string[] = []
+    const write = process.stderr.write
+    process.stderr.write = ((t: string) => { lines.push(String(t)); return true }) as typeof process.stderr.write
+    const spec = (model: string) => config('op') + `[specialists.ops]\nworkdir = "/tmp"\nreachable_by = []\nmodel = "${model}"\n`
+    try {
+      writeFileSync(hydraConfigPath(), spec('sonnet'))
+      startHydraConfig({ env, intervalMs: 20 })
+      expect(lines.filter(l => l.includes('model'))).toEqual([])
+      writeFileSync(hydraConfigPath(), spec('opus'))
+      await until(() => currentHydraConfig().specialists.ops?.model === 'opus')
+      expect(lines.filter(l => l.includes(' model '))).toEqual(['daemon: hydra.toml: specialist ops model sonnet -> opus: its running sessions keep theirs; each moves at its next handoff or revive\n'])
+      writeFileSync(hydraConfigPath(), spec('opus') + '\n')
+      await Bun.sleep(100)
+      expect(lines.filter(l => l.includes(' model '))).toHaveLength(1)
+    } finally {
+      process.stderr.write = write
+    }
+  })
+
   test('a specialist that lists servers gets one load-log line with the trust statement; one that lists none gets none', () => {
     const lines: string[] = []
     const write = process.stderr.write
