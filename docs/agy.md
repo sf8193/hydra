@@ -1,6 +1,6 @@
 # agy: Google's models in a hydra session
 
-`spawn neon: topic` starts a session on Google's Antigravity CLI (`agy`) and Gemini 4 Neon. The aliases are `neon`, `carbon`, `hydrogen`, `argon` and `flash` (Gemini 3.8 Flash), and a session that names no model runs on Hydrogen ([which model](#which-model)); any `gemini-*` id agy accepts also selects it. `spawn-wt neon: repo topic` starts one in a worktree. A specialist may run on it (`engine = "agy"` or `model = "neon"`) unrestricted; `restricted` and `can_only_write_to` are refused, because agy cannot limit what a session reaches.
+`spawn neon: topic` starts a session on Google's Antigravity CLI (`agy`) and Gemini 4 Neon. The aliases are `neon`, `carbon`, `hydrogen`, `argon`, `helium` and `flash` (Gemini 3.8 Flash), and a session that names no model runs on Hydrogen ([which model](#which-model)); any `gemini-*` id agy accepts also selects it. `spawn-wt neon: repo topic` starts one in a worktree. A specialist may run on it (`engine = "agy"` or `model = "neon"`) unrestricted; `restricted` and `can_only_write_to` are refused, because agy cannot limit what a session reaches.
 
 It runs in tmux like a Claude session, so `tmux attach -t <name>` shows it and you can type in it.
 
@@ -14,6 +14,8 @@ Strongest first:
 | `neon` | `gemini-4-neon-high` | Precise multi-file edits, or reading documents and spreadsheets closely. Needs AI Pro or Ultra on Antigravity. |
 | `hydrogen` (default) | `gemini-4-hydrogen-high` | Everyday coding, parallel workers and verifiers, quick data or SQL chores: fast and cheap. Needs AI Pro or Ultra on Antigravity. |
 | `flash` | `gemini-3.8-flash-high` | Only to rerun the previous default: it is the older generation. |
+
+`helium` (`gemini-helium-high`) also works and `agy models` lists it, but hydra has not checked Google's positioning, so it is not ranked in the table.
 
 Start on hydrogen (the default) for most work; move up to neon for careful edits, naming and documents, and to carbon for the hardest, longest work.
 
