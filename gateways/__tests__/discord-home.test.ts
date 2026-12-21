@@ -154,7 +154,7 @@ describe('no count line over a row: the modules already say what is on whom', ()
     for (const rows of [[withOverview], [withOverview, { ...row(2), progress: undefined, watches: [] }]]) {
       const text = discordHomePages(boardOf(rows)).flat().map(e => e.description).join('\n')
       expect(text).not.toMatch(/\*\*\d+ on you|in the blocks above/)
-      expect(text).not.toContain('- Writing the renderer tests')   // the session sent items: the row draws those, not a turn line beside them
+      expect(text).toContain('- Writing the renderer tests')   // every item is listed in the holder groups, so the row draws none: it keeps its turn line, and is never left with nothing to say
     }
   })
 })
@@ -453,7 +453,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
   test('in a list of sessions the row says what it is on and no count line: its On you items are listed at the top and not drawn again', () => {
     const rows = [own(overview), { ...own(undefined), sessionId: 's9', name: 'other' }]
     const text = sessionsEmbed(discordHomePages(dashboardTest!.buildBoard(rows, 0, [], { at: 600_000, fits: onYouFits }))).description!.split('\n\n')[0]!
-    expect(text).not.toContain('Writing the renderer tests')   // the session sent items: a row draws those and no turn line of its own (the top On you lists them)
+    expect(text).toContain('Writing the renderer tests')   // the top On you lists every item, so the row draws none and keeps its turn line
     expect(text).not.toMatch(/on you ·|blocks above/)
     expect(text).not.toContain('On you')
     for (const absent of ['BANK-1', 'BANK-2', 'BANK-3', 'On me', 'On others', 'as of', 'urgent']) expect(text).not.toContain(absent)

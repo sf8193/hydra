@@ -100,7 +100,7 @@ describe('[tickets]: where a ticket key opens', () => {
     expect(ok('[tickets]\nurl = "https://x.test/t/{key}"\nkey = "ENG-\\\\d+"\n').tickets).toEqual({ url: 'https://x.test/t/{key}', key: 'ENG-\\d+' })
   })
   test('a bad value is refused by its key, with the reason', () => {
-    expect(errorsOf('[tickets]\nurl = "linear.app/{key}"\n')[0]).toBe('tickets.url: must be an http(s) URL')
+    expect(errorsOf('[tickets]\nurl = "linear.app/{key}"\n')[0]).toBe('tickets.url: must be an http(s) URL with no space, "<" or ">"')
     expect(errorsOf('[tickets]\nurl = "https://x.test/t"\n')[0]).toContain('tickets.url: must hold {key} exactly once')
     expect(errorsOf('[tickets]\nurl = "https://x.test/{key}/{key}"\n')[0]).toContain('tickets.url')
     expect(errorsOf('[tickets]\nurl = "https://x.test/{key}"\nkey = "(["\n')[0]).toContain('tickets.key: is not a regular expression')

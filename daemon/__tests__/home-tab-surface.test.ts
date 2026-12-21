@@ -80,7 +80,7 @@ describe('the Home tab is the classic board unless hydra.toml sets a layout for 
       expect('layout' in await tab()).toBe(false)
       config({ discord: { modules: ['on_you', 'on_me', 'on_others'] } })
       const b = await tab()
-      expect(b.layout).toEqual(['on_you', 'on_me', 'on_others', 'tree'])   // the sessions in trouble are always drawn
+      expect(b.layout).toEqual(['on_you', 'on_me', 'on_others'])   // a session in trouble is an item in a holder group, so no tree is added
       expect(b.nested).toBe(false)
     } finally { ;(gateway as any).homeDrawing = slackDrawing }
   })
