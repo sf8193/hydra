@@ -33,7 +33,7 @@ describe('hydra config check', () => {
     const base = 'operator = "op"\n[people.op]\naddresses = ["discord:100000000000000001"]\n'
     expect(check(`${base}[main]\nmodel = "opus"\n`)).toEqual({
       code: 0,
-      out: '$d/hydra.toml: loads clean\nmain model: claude-opus-5-5[1m] ([main] model = "opus"), applies at main\'s next start\n',
+      out: '$d/hydra.toml: loads clean\nmain model: claude-opus-5-6[1m] ([main] model = "opus"), applies at main\'s next start\n',
     })
     expect(check(`${base}[main]\nmodel = "claude-opsu"\n`).out).toContain('main model: claude-opsu ([main] model = "claude-opsu"), applies at main\'s next start; not a model hydra knows')
   })

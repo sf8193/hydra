@@ -95,15 +95,15 @@ describe('resolveLaunchSelection', () => {
   test('the Codex and omp tables are checked before the Claude one; any other string is Claude\'s', () => {
     expect(resolveLaunchSelection('astra')).toEqual({ model: 'gpt-6-astra', engine: 'codex' })
     expect(resolveLaunchSelection('Luna')).toEqual({ model: 'gpt-5.6-luna', engine: 'codex' })
-    expect(resolveLaunchSelection('omp-sonnet')).toEqual({ model: 'claude-sonnet-5-5[1m]', engine: 'omp' })
+    expect(resolveLaunchSelection('omp-sonnet')).toEqual({ model: 'claude-sonnet-5-6[1m]', engine: 'omp' })
     expect(resolveLaunchSelection('omp-astra')).toEqual({ model: 'gpt-6-astra', engine: 'omp' })
-    expect(resolveLaunchSelection('opus')).toEqual({ model: 'claude-opus-5-5[1m]', engine: 'claude' })
+    expect(resolveLaunchSelection('opus')).toEqual({ model: 'claude-opus-5-6[1m]', engine: 'claude' })
     expect(resolveLaunchSelection('some-unknown-id')).toEqual({ model: 'some-unknown-id', engine: 'claude' })
     expect(engineOfModel('some-unknown-id')).toBeUndefined()
   })
   test('engineOfModel places a full id by its engine prefix, and leaves any other name alone', () => {
     expect(engineOfModel('claude-opus-5-5')).toBe('claude')
-    expect(engineOfModel('claude-opus-5-5[1m]')).toBe('claude')
+    expect(engineOfModel('claude-opus-5-6[1m]')).toBe('claude')
     expect(engineOfModel('gpt-6-astra')).toBe('codex')
     expect(engineOfModel('gpt-9-future')).toBe('codex')
     expect(engineOfModel('omp-luna')).toBe('omp')
@@ -113,7 +113,7 @@ describe('resolveLaunchSelection', () => {
   test('an engine given reads the alias in its own table and passes a full id through', () => {
     expect(resolveLaunchSelection('astra', 'codex')).toEqual({ model: 'gpt-6-astra', engine: 'codex' })
     expect(resolveLaunchSelection('gpt-6-astra', 'codex')).toEqual({ model: 'gpt-6-astra', engine: 'codex' })
-    expect(resolveLaunchSelection('claude-sonnet-5-5[1m]', 'omp')).toEqual({ model: 'claude-sonnet-5-5[1m]', engine: 'omp' })
+    expect(resolveLaunchSelection('claude-sonnet-5-6[1m]', 'omp')).toEqual({ model: 'claude-sonnet-5-6[1m]', engine: 'omp' })
   })
 })
 
@@ -158,7 +158,7 @@ describe('a specialist declared in hydra.toml', () => {
   test('a Claude alias keeps Claude and its resolved id', async () => {
     expect(install(specialistToml('model = "opus"'))).toEqual([])
     await ensureSpecialist('helper')
-    expect(lastLaunch()).toMatchObject({ provider: 'claude', model: 'claude-opus-5-5[1m]' })
+    expect(lastLaunch()).toMatchObject({ provider: 'claude', model: 'claude-opus-5-6[1m]' })
   })
 
   test('engine = "codex" with a Codex alias agrees; with a Claude alias it is a load error naming both', () => {
@@ -173,13 +173,13 @@ describe('a specialist declared in hydra.toml', () => {
   })
 
   test('a full id of another engine disagrees with engine the same way as an alias', () => {
-    for (const [engine, model] of [['claude', 'gpt-6-astra'], ['codex', 'claude-opus-5-5[1m]']]) {
+    for (const [engine, model] of [['claude', 'gpt-6-astra'], ['codex', 'claude-opus-5-6[1m]']]) {
       const errs = install(specialistToml(`engine = "${engine}"\nmodel = "${model}"`))
       expect(errs).toHaveLength(1)
       expect(errs[0]).toContain(`"${model}"`)
       expect(errs[0]).toContain(`engine = "${engine}"`)
     }
-    expect(install(specialistToml('engine = "claude"\nmodel = "claude-opus-5-5[1m]"'))).toEqual([])
+    expect(install(specialistToml('engine = "claude"\nmodel = "claude-opus-5-6[1m]"'))).toEqual([])
     expect(install(specialistToml('engine = "codex"\nmodel = "some-new-codex-id"'))).toEqual([])
   })
 
@@ -301,15 +301,15 @@ describe('every other launch path', () => {
   })
   test('hydra spawn --model sonnet stays Claude', async () => {
     await doSpawnSession('topic', undefined, undefined, { model: 'sonnet' })
-    expect(lastLaunch()).toMatchObject({ provider: 'claude', model: 'claude-sonnet-5-5[1m]' })
+    expect(lastLaunch()).toMatchObject({ provider: 'claude', model: 'claude-sonnet-5-6[1m]' })
   })
   test('a chat spawn, which names the engine and the resolved id itself, is unchanged', async () => {
     await doSpawnSession('topic', undefined, undefined, { model: 'gpt-6-astra', engine: 'codex' })
     expect(lastLaunch()).toMatchObject({ provider: 'codex', model: 'gpt-6-astra' })
     await doSpawnSession('topic', undefined, undefined, { engine: 'codex' })
     expect(lastLaunch()).toMatchObject({ provider: 'codex', model: undefined })
-    await doSpawnSession('topic', undefined, undefined, { model: 'claude-sonnet-5-5[1m]', engine: 'omp' })
-    expect(lastLaunch()).toMatchObject({ provider: 'omp', model: 'claude-sonnet-5-5[1m]' })
+    await doSpawnSession('topic', undefined, undefined, { model: 'claude-sonnet-5-6[1m]', engine: 'omp' })
+    expect(lastLaunch()).toMatchObject({ provider: 'omp', model: 'claude-sonnet-5-6[1m]' })
   })
 })
 
@@ -334,6 +334,6 @@ describe('omp and main', () => {
     expect(main('omp-sonnet')[0]).toContain('omp model')
     expect(main('gpt-6-astra')[0]).toContain('codex model')
     expect(main('opus')).toEqual([])
-    expect(main('claude-opus-5-5[1m]')).toEqual([])
+    expect(main('claude-opus-5-6[1m]')).toEqual([])
   })
 })

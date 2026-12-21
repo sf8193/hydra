@@ -773,7 +773,7 @@ describe('spawn_session fork_from and read_only', () => {
     expect((await spawn({ model: 'omp-sonnet' })).isError).toBeFalsy()
     expect(launches).toHaveLength(0)
     expect(ompLaunches).toHaveLength(1)
-    expect(ompLaunches[0].model).toBe('claude-sonnet-5-5[1m]')
+    expect(ompLaunches[0].model).toBe('claude-sonnet-5-6[1m]')
     expect(registry.get(ompLaunches[0].sessionId)?.engine).toBe('omp')
     expect(await errorOf({ model: 'omp-sonnet', fork_from: 'fssrc' })).toContain('omp sessions cannot be forked')
     expect(await errorOf({ model: 'omp-sonnet', read_only: true })).toContain('read_only is not enforced on omp sessions')
