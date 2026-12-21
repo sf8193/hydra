@@ -1,4 +1,4 @@
-export const DEFAULT_MODEL = 'claude-sonnet-5-5[1m]'
+export const DEFAULT_MODEL = 'claude-sonnet-5-6[1m]'
 export const DEFAULT_REVIEW_ROUNDS = 20
 export const MAX_REVIEW_ROUNDS = 20
 
@@ -69,8 +69,10 @@ export function parseCpuTime(raw: string): number | undefined {
 }
 
 export const KNOWN_MODELS = new Set([
+  'claude-opus-5-6',
   'claude-opus-5-5',
   'claude-opus-5',
+  'claude-sonnet-5-6',
   'claude-sonnet-5-5',
   'claude-sonnet-5',
   'claude-fable-5-2',

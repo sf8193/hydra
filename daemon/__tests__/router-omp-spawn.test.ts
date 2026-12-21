@@ -29,14 +29,14 @@ test('spawn omp-sonnet: topic starts an omp session on the aliased model', async
   await say('spawn omp-sonnet: fix the bug')
   expect(spawns).toHaveLength(1)
   expect(spawns[0].slice(1, 2)).toEqual(['fix the bug'])
-  expect(spawns[0].slice(2)).toEqual(['claude-sonnet-5-5[1m]', 'omp'])
+  expect(spawns[0].slice(2)).toEqual(['claude-sonnet-5-6[1m]', 'omp'])
 })
 
 test('spawn-wt omp-sonnet: repo topic starts an omp session in a worktree', async () => {
   await say('spawn-wt omp-sonnet: options_bot fix the tests')
   expect(spawns).toHaveLength(1)
   expect(spawns[0].slice(1, 2)).toEqual(['wt:options_bot fix the tests'])
-  expect(spawns[0].slice(2)).toEqual(['claude-sonnet-5-5[1m]', 'omp'])
+  expect(spawns[0].slice(2)).toEqual(['claude-sonnet-5-6[1m]', 'omp'])
 })
 
 test('a bare alias is told it needs a topic, and spawns nothing', async () => {

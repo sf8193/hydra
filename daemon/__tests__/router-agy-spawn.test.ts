@@ -74,7 +74,7 @@ test('handoff neon without a note routes with the agy model and engine', async (
 test('handoff omp-sonnet: note routes with the omp model and engine', async () => {
   await say('handoff omp-sonnet: finish the docs', { isThread: true })
   expect(handoffs).toHaveLength(1)
-  expect(handoffs[0].slice(1)).toEqual([{ model: 'claude-sonnet-5-5[1m]', engine: 'omp' }, 'finish the docs'])
+  expect(handoffs[0].slice(1)).toEqual([{ model: 'claude-sonnet-5-6[1m]', engine: 'omp' }, 'finish the docs'])
   expect(sent).toEqual([])
 })
 
@@ -108,5 +108,5 @@ test('fork neon: and fork omp-sonnet: route with the alias model and engine', as
   await say('fork omp-sonnet: continue docs', { isThread: true })
   expect(forks).toHaveLength(2)
   expect(forks[0].slice(1)).toEqual(['continue docs', 'gemini-4-neon-high', { engine: 'agy' }])
-  expect(forks[1].slice(1)).toEqual(['continue docs', 'claude-sonnet-5-5[1m]', { engine: 'omp' }])
+  expect(forks[1].slice(1)).toEqual(['continue docs', 'claude-sonnet-5-6[1m]', { engine: 'omp' }])
 })

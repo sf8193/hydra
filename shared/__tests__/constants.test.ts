@@ -15,9 +15,9 @@ test('review rounds have a twenty-round default and hard cap', () => {
 
 describe('resolveModelAlias', () => {
   test('resolves short aliases', () => {
-    expect(resolveModelAlias('sonnet')).toBe('claude-sonnet-5-5[1m]')
+    expect(resolveModelAlias('sonnet')).toBe('claude-sonnet-5-6[1m]')
     expect(resolveModelAlias('haiku')).toBe('claude-haiku-4-5-20251001')
-    expect(resolveModelAlias('opus')).toBe('claude-opus-5-5[1m]')
+    expect(resolveModelAlias('opus')).toBe('claude-opus-5-6[1m]')
     expect(resolveModelAlias('fable')).toBe('claude-fable-5-2[1m]')
     expect(resolveModelAlias('fable-5-2')).toBe('claude-fable-5-2[1m]')
     expect(resolveModelAlias('fable-5-1')).toBe('claude-fable-5-1[1m]')
@@ -30,7 +30,7 @@ describe('resolveModelAlias', () => {
   })
 
   test('is case-insensitive', () => {
-    expect(resolveModelAlias('Sonnet')).toBe('claude-sonnet-5-5[1m]')
+    expect(resolveModelAlias('Sonnet')).toBe('claude-sonnet-5-6[1m]')
     expect(resolveModelAlias('HAIKU')).toBe('claude-haiku-4-5-20251001')
   })
 
@@ -176,8 +176,8 @@ describe('Codex spawn command regex integration', () => {
 
 describe('omp model aliases', () => {
   test('omp-sonnet names a known Claude model with the 1M window, case-insensitively', () => {
-    expect(resolveOmpModelAlias('omp-sonnet')).toBe('claude-sonnet-5-5[1m]')
-    expect(resolveOmpModelAlias('OMP-Sonnet')).toBe('claude-sonnet-5-5[1m]')
+    expect(resolveOmpModelAlias('omp-sonnet')).toBe('claude-sonnet-5-6[1m]')
+    expect(resolveOmpModelAlias('OMP-Sonnet')).toBe('claude-sonnet-5-6[1m]')
     expect(isKnownModel(resolveOmpModelAlias('omp-sonnet')!)).toBe(true)
   })
 
