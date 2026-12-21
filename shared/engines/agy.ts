@@ -11,6 +11,7 @@ export const agy: EngineProfile = {
     'carbon': 'gemini-4-carbon-high',
     'hydrogen': 'gemini-4-hydrogen-high',
     'argon': 'gemini-4-argon-high',
+    'helium': 'gemini-helium-high',
     'flash': 'gemini-3.8-flash-high',
   },
   idPrefix: 'gemini-',
