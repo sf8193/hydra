@@ -111,3 +111,24 @@ describe('[tickets]: where a ticket key opens', () => {
     expect(errorsOf('[tickets]\nurls = "https://x.test/{key}"\n')[0]).toContain('tickets.urls')
   })
 })
+
+describe('[home.<surface>] line and the module tables', () => {
+  const FIELDS = '["move", "since", "key", "name", "label", "holder", "builder", "links"]'
+  test('a surface line and a module line are read', () => {
+    const h = ok(`[home.discord]\nlayout = ["on_you", "on_me", "on_others", "tree"]\nline = ${FIELDS}\n[home.discord.on_you]\nline = ["key", "name", "label", "holder", "move", "since", "builder", "links"]\n`).home!.discord!
+    expect(h.line![0]).toBe('move')
+    expect(h.lines!.on_you![0]).toBe('key')
+  })
+  test('a line naming a field no item has is refused by key', () => {
+    const e = errorsOf('[home.discord]\nline = ["key", "colour"]\n').join('\n')
+    expect(e).toContain('home.discord.line')
+    expect(e).toContain('"colour"')
+  })
+  test('a module table refuses any key but line, and a module that draws no item lines', () => {
+    expect(errorsOf('[home.slack.on_you]\nlayout = []\n').join('\n')).toContain('home.slack.on_you')
+    expect(errorsOf(`[home.slack.recent]\nline = ${FIELDS}\n`).join('\n')).toContain('home.slack.recent')
+  })
+  test('a line that leaves out a field the board never hides is refused', () => {
+    expect(errorsOf('[home.slack.tree]\nline = ["key", "name"]\n').join('\n')).toContain('home.slack.tree.line')
+  })
+})

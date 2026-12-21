@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { DEFAULT_TICKET_KEY, ticketRuns, ticketUrl, type TicketLinks } from '../tickets.js'
+import { DEFAULT_TICKET_KEY, ticketKeyProblem, ticketRuns, ticketUrl, ticketUrlProblem, type TicketLinks } from '../tickets.js'
 
 const t: TicketLinks = { url: 'https://linear.app/acme/issue/{key}', key: DEFAULT_TICKET_KEY }
 
@@ -22,5 +22,19 @@ describe('ticket links', () => {
     expect(ticketUrl('CASE-1\nrefund', t)).toBeUndefined()
     expect(ticketUrl('NOCF-123', undefined)).toBeUndefined()
     expect(ticketUrl('A/B', { url: 'https://x.test/{key}', key: '[A-Z]/[A-Z]' })).toBe('https://x.test/A%2FB')
+  })
+})
+
+describe('what the loader accepts is what the matchers can use', () => {
+  test('a url with a space, "<" or ">" after the key is refused', () => {
+    expect(ticketUrlProblem('https://x.test/ a b/{key}')).toBeDefined()
+    expect(ticketUrlProblem('https://x.test/{key}/a>b')).toBeDefined()
+    expect(ticketUrlProblem('https://x.test/issue/{key}')).toBeUndefined()
+  })
+  test('a key pattern that is only balanced once wrapped is refused', () => {
+    expect(ticketKeyProblem('a)|(b')).toBeDefined()
+  })
+  test('a key may begin or end with a non-word character', () => {
+    expect(ticketRuns('see #123 now', { url: 'https://x.test/{key}', key: '#\\d+' }).map(r => r.url)).toEqual([undefined, 'https://x.test/%23123', undefined])
   })
 })

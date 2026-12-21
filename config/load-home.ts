@@ -1,4 +1,4 @@
-import { HOLDER_GROUPS, HOME_MODULES, REFUSED_LAYOUT_KEYS, layoutProblem, type HolderGroup, type HomeLayout, type HomeModule } from '../shared/home-layout.js'
+import { HOLDER_GROUPS, HOME_MODULES, LINE_MODULES, REFUSED_LAYOUT_KEYS, layoutProblem, lineProblem, type HolderGroup, type HomeModule, type HomeSetting, type ItemField, type LineModule } from '../shared/home-layout.js'
 import { has, join2, type Readers, type Table } from './readers.js'
 import { DEFAULT_TICKET_KEY, ticketKeyProblem, ticketUrlProblem, type TicketLinks } from '../shared/tickets.js'
 
@@ -7,7 +7,7 @@ import { DEFAULT_TICKET_KEY, ticketKeyProblem, ticketUrlProblem, type TicketLink
 
 /** The surfaces that draw Home: Discord's `/action_items` and Slack's Home tab. Each gateway names its own (`homeDrawing.surface`). Slack's tab is the classic board unless its table is set here. */
 export const HOME_SURFACES = ['discord', 'slack'] as const
-const SURFACE_KEYS = ['layout', 'tree_root']
+const SURFACE_KEYS = ['layout', 'tree_root', 'line']
 /** The keys of `[tickets]`: where a ticket key opens, and what a key looks like. */
 const TICKET_KEYS = ['url', 'key']
 
@@ -24,9 +24,20 @@ export function refuseLayoutKeys(t: Table, path: string, r: Readers): void {
   for (const k of Object.keys(t)) if (Object.hasOwn(REFUSED_LAYOUT_KEYS, k)) r.error(join2(path, k), `${REFUSED_LAYOUT_KEYS[k]}`)
 }
 
-/** `[home.discord]`, `[home.slack]`: each an optional `layout` (modules, in order) and `tree_root` (the one session the tree is rooted at). Absent: the surface draws its default. */
-export function readHome(doc: Table, r: Readers): Record<string, HomeLayout> {
-  const out: Record<string, HomeLayout> = {}
+/** A `line` (the order of an item's fields), read at `path`; undefined when absent or refused (the refusal is reported). */
+function readLine(t: Table, path: string, r: Readers): ItemField[] | undefined {
+  if (!has(t, 'line')) return undefined
+  const problem = lineProblem(t.line)
+  if (problem) { r.error(join2(path, 'line'), problem); return undefined }
+  return t.line as ItemField[]
+}
+
+/**
+ * `[home.discord]`, `[home.slack]`: each an optional `layout` (modules, in order), `tree_root` (the one session the tree is rooted at) and `line` (the order of an item's fields),
+ * and a table per module whose items are lines (`[home.discord.on_you]`, `.on_me`, `.on_others`, `.tree`) with its own `line`. Absent: the surface draws its default.
+ */
+export function readHome(doc: Table, r: Readers): Record<string, HomeSetting> {
+  const out: Record<string, HomeSetting> = {}
   const home = r.table(doc.home, 'home')
   if (!home) return out
   r.unknownKeys(home, HOME_SURFACES, 'home')
@@ -35,12 +46,22 @@ export function readHome(doc: Table, r: Readers): Record<string, HomeLayout> {
     if (!t) continue
     const path = `home.${surface}`
     refuseLayoutKeys(t, path, r)
-    r.unknownKeys(t, [...SURFACE_KEYS, ...Object.keys(REFUSED_LAYOUT_KEYS)], path)
+    r.unknownKeys(t, [...SURFACE_KEYS, ...LINE_MODULES, ...Object.keys(REFUSED_LAYOUT_KEYS)], path)
     const modules = readModules<HomeModule>(t, 'layout', path, HOME_MODULES, r)
     const treeRoot = r.str(t, 'tree_root', path)
     if (treeRoot !== undefined && modules && !modules.includes('tree')) r.error(join2(path, 'tree_root'), 'roots the tree, and this layout draws no "tree"')
-    if (modules) out[surface] = { modules, ...(treeRoot !== undefined ? { treeRoot } : {}) }
     else if (treeRoot !== undefined && !has(t, 'layout')) r.error(join2(path, 'tree_root'), 'needs a "layout" that draws the "tree"')
+    const line = readLine(t, path, r)
+    const lines: Partial<Record<LineModule, ItemField[]>> = {}
+    for (const m of LINE_MODULES) {
+      const mt = r.table(t[m], join2(path, m))
+      if (!mt) continue
+      r.unknownKeys(mt, ['line'], join2(path, m))
+      const l = readLine(mt, join2(path, m), r)
+      if (l) lines[m] = l
+    }
+    const setting: HomeSetting = { ...(modules ? { modules } : {}), ...(modules && treeRoot !== undefined ? { treeRoot } : {}), ...(line ? { line } : {}), ...(Object.keys(lines).length ? { lines } : {}) }
+    if (Object.keys(setting).length) out[surface] = setting
   }
   return out
 }

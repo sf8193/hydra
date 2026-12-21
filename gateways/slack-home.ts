@@ -7,7 +7,7 @@ import { cutAtWord, firstChars } from '../shared/text.js'
 import { homeStatusAction, homeStatusLabel, homeStatusName, homeStatusTone } from '../infra/home-status.js'
 import { esc, link, statusButton, type HomeTabBlock, type HomeTabButton } from './slack-blocks.js'
 import { foldDeepest, rowCount } from '../shared/home-tree.js'
-import { DEFAULT_LAYOUT, type HomeModule } from '../shared/home-layout.js'
+import { DEFAULT_LAYOUT, DEFAULT_LINE, fieldLine, type HomeModule, type ItemField, type LineModule } from '../shared/home-layout.js'
 import type { HomeDrawing } from './gateway.js'
 
 /** A row's status as its button: pressing it confirms then acts (`actionable` and a status that acts), or else opens `url`. */
@@ -37,28 +37,32 @@ const needLines = (c: BoardChip): string[] => (c.lines ?? []).map(t => `   ↳ $
 /** A move as the line shows it: escaped text, linked to its `move_url` when the item has one. */
 const moveText = (move: string, moveUrl?: string, mark?: string): string => moveUrl ? `<${url(moveUrl)}|${esc(move)}>${mark ? ` ${mark}` : ''}` : esc(move)
 
-/** An item on one line: "• KEY Name · the move · ⚠ 2d · PR #12 ✓ · 🐸 frog", then under it what its builder holds open. */
-function itemLine(i: BoardItem, kind: OverviewGroup['kind']): string {
-  const key = i.url ? `<${url(i.url)}|${esc(i.key)}>` : `*${esc(i.key)}*`
-  const parts = [...(i.derived ? [] : [`${key}${i.name ? ` ${esc(i.name)}` : ''}${i.label ? ` \`${esc(i.label)}\`` : ''}`]), ...(kind === 'others' && typeof i.holder === 'object' ? [`*${esc(i.holder.external)}*`] : []), moveText(i.move, i.moveUrl, i.moveMark),
-    ...(i.wait ? [i.wait] : []), ...(i.chip ? [chipText(i.chip)] : []), ...(i.links ?? []).map(l => `<${url(l.url)}|${esc(l.label)}>${l.mark ? ` ${l.mark}` : ''}`)]
-  return [`• ${parts.join(' · ')}`, ...(i.chip ? needLines(i.chip) : [])].join('\n')
+/** An item on one line, its fields in the order of the module's `line` (the default: "• KEY Name `phase` · the move · ⚠ 2d · PR #12 ✓ · 🐸 frog"), then under it what its builder holds open. */
+function itemLine(i: BoardItem, kind: OverviewGroup['kind'], line: readonly ItemField[]): string {
+  const links = (i.links ?? []).map(l => `<${url(l.url)}|${esc(l.label)}>${l.mark ? ` ${l.mark}` : ''}`).join(' · ')
+  const text = fieldLine(line, {
+    ...(i.derived ? {} : { key: i.url ? `<${url(i.url)}|${esc(i.key)}>` : `*${esc(i.key)}*`, ...(i.name ? { name: esc(i.name) } : {}), ...(i.label ? { label: `\`${esc(i.label)}\`` } : {}) }),
+    ...(kind === 'others' && typeof i.holder === 'object' ? { holder: `*${esc(i.holder.external)}*` } : {}),
+    move: moveText(i.move, i.moveUrl, i.moveMark),
+    ...(i.wait ? { since: i.wait } : {}), ...(i.chip ? { builder: chipText(i.chip) } : {}), ...(links ? { links } : {}),
+  })
+  return [`• ${text}`, ...(i.chip ? needLines(i.chip) : [])].join('\n')
 }
 
 /** A group's title over its items, then how many are listed in the top On you (a row, `compact`, draws only its items). */
-function groupLines(g: OverviewGroup, compact: boolean): string[] {
-  const items = g.items.map(i => itemLine(i, g.kind))
+function groupLines(g: OverviewGroup, compact: boolean, line: Readonly<Record<LineModule, readonly ItemField[]>>): string[] {
+  const items = g.items.map(i => itemLine(i, g.kind, compact ? line.tree : line[`on_${g.kind}` as LineModule]))
   // In a session's row the holder groups are the board's outer level, not the row's: the row draws its items, one line each, under its headline, and no group title.
   if (compact) return items
   return [`*${g.title}*`, ...(items.length ? items : g.empty ? [`_${g.empty}_`] : []), ...(g.above ? [`_+${g.above} listed above_`] : [])]
 }
 
 /** An overview as lines: the headline, the lead, then each group's title over its items, then what was cut. */
-function overviewLines(o: BoardOverview, hidden: number): string[] {
+function overviewLines(o: BoardOverview, hidden: number, line: Readonly<Record<LineModule, readonly ItemField[]>>): string[] {
   return [
     ...(o.headline ? [`*${esc(o.headline)}*`] : []),
     ...(o.lead ? [esc(o.lead)] : []),
-    ...o.groups.flatMap(g => groupLines(g, o.compact)),
+    ...o.groups.flatMap(g => groupLines(g, o.compact, line)),
     ...(hidden ? [`_+${hidden} more_`] : []),
     ...(o.others ? [`+${o.others.length} other builder${o.others.length === 1 ? '' : 's'}: ${o.others.map(chipText).join(' · ')}`, ...o.others.flatMap(needLines)] : []),
   ]
@@ -68,7 +72,7 @@ function overviewLines(o: BoardOverview, hidden: number): string[] {
  * A row's progress: what it is on (escaped, then the PRs it names linked), then its overview, one line of CI marks, then the
  * flag when its progress is stale, which stays last. Lines are dropped to fit one context element, the fixed lines first kept: the overview takes what they leave, its items cut from the end.
  */
-function progressLines(p: BoardProgress): string[] {
+function progressLines(p: BoardProgress, line: Readonly<Record<LineModule, readonly ItemField[]>>): string[] {
   const linked = (text: string) => prMentions(esc(text), p.prs).map(r => r.url ? `<${r.url}|${r.text}>` : r.text).join('')
   // What the session itself is on, one item line, with the PRs it names linked.
   const selfLines = (limit: number) => {
@@ -87,9 +91,9 @@ function progressLines(p: BoardProgress): string[] {
   const stale = p.stale ? [`_⚠ progress last updated ${p.stale}_`] : []
   const size = (lines: string[]) => [...lines, ...stale].join('\n').length
   // The overview takes what the fixed lines leave: unpinned items cut from the end, then what a folded session said cut at a word (fitOverview).
-  const fitted = p.overview ? fitOverview(p.overview, (o, hidden, sl) => size([...selfLines(sl), ...overviewLines(o, hidden), ...restOf(o, sl)]) <= CONTEXT_TEXT_MAX) : undefined
+  const fitted = p.overview ? fitOverview(p.overview, (o, hidden, sl) => size([...selfLines(sl), ...overviewLines(o, hidden, line), ...restOf(o, sl)]) <= CONTEXT_TEXT_MAX) : undefined
   const sl = fitted?.selfLimit ?? Infinity
-  return [...selfLines(sl), ...(fitted ? overviewLines(fitted.overview, fitted.hidden) : []), ...restOf(fitted?.overview, sl), ...stale]
+  return [...selfLines(sl), ...(fitted ? overviewLines(fitted.overview, fitted.hidden, line) : []), ...restOf(fitted?.overview, sl), ...stale]
 }
 
 /** One of a row's links as its context line. */
@@ -118,17 +122,21 @@ function longIdleLine(sessions: HomeBoard['longIdle']): string {
   return head + names.join(', ')
 }
 
-const onYouLine = (n: BoardNeed): string => `• ${n.key ? `${n.url ? `<${url(n.url)}|${esc(n.key)}>` : esc(n.key)}${n.name ? ` ${esc(n.name)}` : ''}${n.label ? ` \`${esc(n.label)}\`` : ''}${n.holder ? ` · *${esc(n.holder)}*` : ''} · ${moveText(n.text, n.moveUrl)}` : `${n.holder ? `*${esc(n.holder)}* · ` : ''}${moveText(n.text, n.moveUrl)}`}${n.wait ? ` · ${n.wait}` : ''}${n.chip ? ` · ${chipText(n.chip)}` : ''}`
+const onYouLine = (n: BoardNeed, line: readonly ItemField[]): string => `• ${fieldLine(line, {
+  ...(n.key ? { key: n.url ? `<${url(n.url)}|${esc(n.key)}>` : esc(n.key), ...(n.name ? { name: esc(n.name) } : {}) } : {}), ...(n.label ? { label: `\`${esc(n.label)}\`` } : {}),
+  ...(n.holder ? { holder: `*${esc(n.holder)}*` } : {}), move: moveText(n.text, n.moveUrl),
+  ...(n.wait ? { since: n.wait } : {}), ...(n.chip ? { builder: chipText(n.chip) } : {}),
+})}`
 /** One line per need, a session's run under its name once. */
-const onYouBody = (needs: BoardNeed[], more: number, pastDay: number): string[] => [...runsOf(needs).flatMap(r => [...(r.session ? [`*${link(r.session.url, r.session.name)}*`] : []), ...r.needs.map(onYouLine)]), ...(more ? [`_${moreText(more, pastDay)}_`] : [])]
+const onYouBody = (needs: BoardNeed[], more: number, pastDay: number, line: readonly ItemField[] = DEFAULT_LINE): string[] => [...runsOf(needs).flatMap(r => [...(r.session ? [`*${link(r.session.url, r.session.name)}*`] : []), ...r.needs.map(n => onYouLine(n, line))]), ...(more ? [`_${moreText(more, pastDay)}_`] : [])]
 
 /** Whether the On you section has room for the On you with these `needs` listed, `more` counted past them (`pastDay` of those past a day) (its head line is the longest, 'nothing on you'). */
 export const onYouFits: OnYouFits = (needs, more, pastDay) => ['*🫵 nothing on you*', ...onYouBody(needs, more, pastDay)].join('\n').length <= SECTION_TEXT_MAX
 
 /** The On you as one section's text: how many, then one line per thing waiting, oldest first, then the counts of the rest. */
-function onYouText(o: BoardOnYou): string {
+function onYouText(o: BoardOnYou, line: readonly ItemField[]): string {
   const total = o.needs.length + o.more
-  return [`*🫵 ${total ? `${total} on you` : 'nothing on you'}*`, ...onYouBody(o.needs, o.more, o.pastDay)].join('\n')
+  return [`*🫵 ${total ? `${total} on you` : 'nothing on you'}*`, ...onYouBody(o.needs, o.more, o.pastDay, line)].join('\n')
 }
 
 /** How the Slack gateway draws the board when `[home.slack]` sets a layout: sessions nested under their parent, each drawn once. It has no default layout: the tab is the classic board until `[home.slack]` sets one. */
@@ -138,13 +146,13 @@ export const SLACK_HOME_DRAWING: HomeDrawing = { fits: onYouFits, surface: 'slac
 const BLOCK_BUDGET = 99
 
 /** On me or On others as one section's text, or nothing when nothing is held. */
-function heldBlocks(emoji: string, what: string, h: BoardHeld | null): HomeTabBlock[] {
+function heldBlocks(emoji: string, what: string, h: BoardHeld | null, line: readonly ItemField[]): HomeTabBlock[] {
   if (!h || !(h.items.length + h.more)) return []
-  return [{ type: 'section', text: { type: 'mrkdwn', text: [`*${emoji} ${h.items.length + h.more} ${what}*`, ...onYouBody(h.items, h.more, h.pastDay)].join('\n') } }, { type: 'divider' }]
+  return [{ type: 'section', text: { type: 'mrkdwn', text: [`*${emoji} ${h.items.length + h.more} ${what}*`, ...onYouBody(h.items, h.more, h.pastDay, line)].join('\n') } }, { type: 'divider' }]
 }
 
 /** A row's blocks: its line with its status button, then its progress or links. `depth` indents a child under the session that spawned it. */
-function rowBlocks(s: BoardSession, depth: number): HomeTabBlock[] {
+function rowBlocks(s: BoardSession, depth: number, line: Readonly<Record<LineModule, readonly ItemField[]>>): HomeTabBlock[] {
   const indent = depth ? `${'\u2003'.repeat(depth)}↳ ` : ''
   const blocks: HomeTabBlock[] = []
   if (!ownOverview(s) || ownStatusShown(s)) blocks.push({
@@ -152,7 +160,7 @@ function rowBlocks(s: BoardSession, depth: number): HomeTabBlock[] {
     text: { type: 'mrkdwn', text: ownOverview(s) ? `${indent}*${homeStatusName(s.status.state)}*` : `${indent}${rowText(s)}` },
     accessory: homeStatusAccessory(s.status.state, s.sessionId, s.status.url, s.status.actionable),
   })
-  const lines = s.progress ? progressLines(s.progress) : s.links.map(slackLinkLine)
+  const lines = s.progress ? progressLines(s.progress, line) : s.links.map(slackLinkLine)
   if (lines.length > 0) blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: lines.join('\n') }] })
   return blocks
 }
@@ -160,7 +168,7 @@ function rowBlocks(s: BoardSession, depth: number): HomeTabBlock[] {
 /** The sessions a collapsed row stands for, by that row's id: its whole subtree, named on one line. */
 type Collapsed = ReadonlyMap<string, readonly BoardSession[]>
 
-const treeBlocks = (rows: readonly BoardSession[], depth: number, collapsed: Collapsed): HomeTabBlock[] => rows.flatMap(s => [...rowBlocks(s, depth), ...(collapsed.has(s.sessionId) ? namesBlock(`${'\u2003'.repeat(depth + 1)}↳ ${collapsed.get(s.sessionId)!.length} under ${esc(firstChars(s.name, NAME_MAX))}, folded to fit Slack's block limit:`, collapsed.get(s.sessionId)!) : treeBlocks(s.children ?? [], depth + 1, collapsed))])
+const treeBlocks = (rows: readonly BoardSession[], depth: number, collapsed: Collapsed, line: Readonly<Record<LineModule, readonly ItemField[]>>): HomeTabBlock[] => rows.flatMap(s => [...rowBlocks(s, depth, line), ...(collapsed.has(s.sessionId) ? namesBlock(`${'\u2003'.repeat(depth + 1)}↳ ${collapsed.get(s.sessionId)!.length} under ${esc(firstChars(s.name, NAME_MAX))}, folded to fit Slack's block limit:`, collapsed.get(s.sessionId)!) : treeBlocks(s.children ?? [], depth + 1, collapsed, line))])
 
 /** Every row of the trees, parents before the sessions under them. */
 const flatRows = (rows: readonly BoardSession[]): BoardSession[] => rows.flatMap(s => [s, ...flatRows(s.children ?? [])])
@@ -190,8 +198,8 @@ function namesBlock(lead: string, sessions: readonly BoardSession[]): HomeTabBlo
 }
 
 /** The tree as blocks: roots divided, each with its children under it. `folded` Working or Idle rows past the room are one line of count; `left` roots (with all under them) are named on one line. */
-function sessionBlocks(roots: readonly BoardSession[], folded: number, more: number, left: readonly BoardSession[], collapsed: Collapsed): HomeTabBlock[] {
-  const out = roots.flatMap((s, i): HomeTabBlock[] => [...treeBlocks([s], 0, collapsed), ...(i < roots.length - 1 ? [{ type: 'divider' as const }] : [])])
+function sessionBlocks(roots: readonly BoardSession[], folded: number, more: number, left: readonly BoardSession[], collapsed: Collapsed, line: Readonly<Record<LineModule, readonly ItemField[]>>): HomeTabBlock[] {
+  const out = roots.flatMap((s, i): HomeTabBlock[] => [...treeBlocks([s], 0, collapsed, line), ...(i < roots.length - 1 ? [{ type: 'divider' as const }] : [])])
   if (folded) out.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `_+${folded} working or idle session${folded === 1 ? '' : 's'} folded to fit Slack's block limit_` }] })
   if (left.length) out.push(...namesBlock(`${left.length} more session${left.length === 1 ? '' : 's'} past Slack's block limit:`, left))
   if (more) out.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `_+${more} more not shown_` }] })
@@ -200,7 +208,7 @@ function sessionBlocks(roots: readonly BoardSession[], folded: number, more: num
 
 /** The board as the layout says: its modules in order, then the spawn input and the time. */
 export function slackHomeBlocks(board: HomeBoard): HomeTabBlock[] {
-  const heading = (roots: readonly BoardSession[], folded: number): HomeTabBlock[] => roots.length || board.more ? [{ type: 'header', text: { type: 'plain_text', text: firstChars(board.troubleOnly ? '⚠ In trouble' : roots.length && !board.scoped ? `${board.title} (${rowCount(roots) + folded})` : board.title, HEADER_MAX) } }] : []
+  const heading = (roots: readonly BoardSession[], folded: number): HomeTabBlock[] => roots.length || board.more ? [{ type: 'header', text: { type: 'plain_text', text: firstChars(roots.length && !board.scoped ? `${board.title} (${rowCount(roots) + folded})` : board.title, HEADER_MAX) } }] : []
   const outside: HomeTabBlock[] = board.outside ? [{ type: 'context', elements: [{ type: 'mrkdwn', text: `_+${board.outside.count} more outside ${esc(board.outside.root)}_` }] }] : []
   const count = board.sessions.length + board.more + board.longIdle.length
   const tail: HomeTabBlock[] = [
@@ -226,10 +234,10 @@ export function slackHomeBlocks(board: HomeBoard): HomeTabBlock[] {
   type Shape = { roots: readonly BoardSession[]; folded: number; withRecent: boolean; divided: boolean; left: readonly BoardSession[]; collapsed: Collapsed }
   const build = ({ roots, folded, withRecent, divided, left, collapsed }: Shape): HomeTabBlock[] => {
     const of: Record<HomeModule, () => HomeTabBlock[]> = {
-      on_you: () => board.onYou ? [{ type: 'section', text: { type: 'mrkdwn', text: onYouText(board.onYou) } }, { type: 'divider' }] : [],
-      on_me: () => heldBlocks('🤖', 'on me', board.onMe),
-      on_others: () => heldBlocks('🤼', 'on others', board.onOthers),
-      tree: () => [...heading(roots, folded + rowCount(left)), ...(count === 0 && !board.troubleOnly ? [{ type: 'section' as const, text: { type: 'mrkdwn' as const, text: board.outside ? '_Nothing in this tree is running._' : '_No sessions running._' } }] : sessionBlocks(roots, folded, board.more, left, collapsed)), ...outside],
+      on_you: () => board.onYou ? [{ type: 'section', text: { type: 'mrkdwn', text: onYouText(board.onYou, board.line.on_you) } }, { type: 'divider' }] : [],
+      on_me: () => heldBlocks('🤖', 'on me', board.onMe, board.line.on_me),
+      on_others: () => heldBlocks('🤼', 'on others', board.onOthers, board.line.on_others),
+      tree: () => [...heading(roots, folded + rowCount(left)), ...(count === 0 ? [{ type: 'section' as const, text: { type: 'mrkdwn' as const, text: board.outside ? '_Nothing in this tree is running._' : '_No sessions running._' } }] : sessionBlocks(roots, folded, board.more, left, collapsed, board.line)), ...outside],
       idle: () => idle,
       recent: () => withRecent ? recent : board.recent.length ? [{ type: 'context', elements: [{ type: 'mrkdwn', text: `_+${board.recent.length} recent not shown to fit Slack's block limit_` }] }] : [],
     }

@@ -4,7 +4,7 @@
  */
 
 import { cutAtWord } from './text.js'
-import type { HolderGroup, HomeModule } from './home-layout.js'
+import type { HolderGroup, HomeModule, ItemField, LineModule } from './home-layout.js'
 import { ticketUrl, type TicketLinks } from './tickets.js'
 
 /**
@@ -41,10 +41,10 @@ export type HomeBoard = {
   recent: BoardRecent[]
   /** Everything on the board waiting on the operator, oldest first; null when the board's own row draws it all (onYouOf). */
   onYou: BoardOnYou | null
-  /** The modules the board draws, in order: the surface's layout (shared/home-layout.ts), with `tree` after the holder groups when the layout has none (the sessions in trouble are always drawn). A gateway draws these and no others. */
+  /** The modules the board draws, in order: the surface's layout (shared/home-layout.ts), A gateway draws these and no others. */
   layout: readonly HomeModule[]
-  /** `sessions` are only the sessions in trouble, because the layout has no tree: titled so, never counted as the whole list. */
-  troubleOnly: boolean
+  /** The order of the fields of an item's line, for each module whose items are lines (the layout's `line`, else the default): what a gateway draws them in. */
+  line: Readonly<Record<LineModule, readonly ItemField[]>>
   /** The tree is rooted at one session (`tree_root`): how many live sessions are outside it and not drawn (those in trouble or holding a need are drawn anyway). */
   outside?: { root: string; count: number }
   /** `tree_root` names no live session (ended, renamed or past the rows read): the whole tree is drawn, and the board says so. */
@@ -124,7 +124,7 @@ export function turnsUnder(root: string, all: readonly TurnLender[]): ReadonlyMa
   return new Map(all.flatMap(l => l.sessionId !== root && under(l.sessionId) ? [[l.name.toLowerCase(), { ...l.turn, ...(l.lastNext ? { lastNext: l.lastNext } : {}), sessionId: l.sessionId }] as const] : []))
 }
 
-type OnYouRow = { sessionId: string; name: string; url: string; openLines: boolean; /** Where a ticket key opens (`[tickets] url`): an item whose key is one and that has no page of its own takes it. */ tickets?: TicketLinks; /** The turn of every live session by lowercase name: an item that names one as its `builder` takes its holder, next and next_url from it (itemsOf). */ turns?: ReadonlyMap<string, BuilderTurn>; /** An item takes this session's turn (itemsOf of some row): its own status and declared turn then count once, as that item (onYouOf), and not in its own row's headline. */ turnCarried?: true; /** The sessions folded into this row's overview, which its items' `builder` names. */ kids?: readonly BoardKid[]; /** Where each live session's thread is, by lowercase name, on a board that nests: an item's `builder` is then a link to it, never a chip. */ names?: ReadonlyMap<string, string>; /** Set (ms: its last activity) for a folded session whose status is Needs you with no line to say it: the top On you gives it one, so it counts there as in the headline. */ silentSince?: number; /** What its status holds it on the operator for (a dialog, a login, ...), when it does, and since when hydra first read it (ms): a need of its own, whatever its progress says or lacks. */ statusNeed?: { move: string; moveUrl?: string; since: number }; progress?: { inFlight?: string; next?: string; needsYou: string[]; at: number; needsSeen?: Record<string, number>; holder?: OverviewHolder; nextUrl?: string; /** The reply that asked each line or item held by "you" (SessionProgress.askUrls). */ askUrls?: Record<string, string>; /** Set when the turn is hydra's reading of a fact, not the session's word (effectiveTurn): the holder, next and nextUrl are then that fact's. */ by?: TurnFact; overview?: ProgressOverview }; /** Its thread's decision cards waiting on the operator, oldest first. */ decisions?: BoardDecision[] }
+type OnYouRow = { sessionId: string; name: string; url: string; openLines: boolean; /** Where a ticket key opens (`[tickets] url`): an item whose key is one and that has no page of its own takes it. */ tickets?: TicketLinks; /** The turn of every live session by lowercase name: an item that names one as its `builder` takes its holder, next and next_url from it (itemsOf). */ turns?: ReadonlyMap<string, BuilderTurn>; /** An item takes this session's turn (itemsOf of some row): its own status and declared turn then count once, as that item (onYouOf), and not in its own row's headline. */ turnCarried?: true; /** The sessions folded into this row's overview, which its items' `builder` names. */ kids?: readonly BoardKid[]; /** Where each live session's thread is, by lowercase name, on a board that nests: an item's `builder` is then a link to it, never a chip. */ names?: ReadonlyMap<string, string>; /** Set (ms: its last activity) for a folded session whose status is Needs you with no line to say it: the top On you gives it one, so it counts there as in the headline. */ silentSince?: number; /** What its status holds it on the operator for (a dialog, a login, ...), when it does, and since when hydra first read it (ms): a need of its own, whatever its progress says or lacks. */ statusNeed?: { move: string; moveUrl?: string; since: number; label?: string }; progress?: { inFlight?: string; next?: string; needsYou: string[]; at: number; needsSeen?: Record<string, number>; holder?: OverviewHolder; nextUrl?: string; /** The reply that asked each line or item held by "you" (SessionProgress.askUrls). */ askUrls?: Record<string, string>; /** Set when the turn is hydra's reading of a fact, not the session's word (effectiveTurn): the holder, next and nextUrl are then that fact's. */ by?: TurnFact; overview?: ProgressOverview }; /** Its thread's decision cards waiting on the operator, oldest first. */ decisions?: BoardDecision[] }
 
 /** How a progress names the reply that asked a `needs_you` line (or the next step of a turn of "you"), and one that asked an overview item held by "you" (SessionProgress.askUrls): the one spelling both the store (app/progress.ts) and the board read by. */
 export const lineAskKey = (text: string): string => text.toLowerCase()
@@ -214,7 +214,7 @@ function keyedNeed(r: Pick<OnYouRow, 'kids' | 'names'>, i: OverviewItem): Omit<B
 
 /** What one session puts on the operator: its items held by "you" (itemsOf), a derived one keyless (it is the session's line or card, not a keyed case). */
 export function needsOf(r: OnYouRow): Omit<BoardNeed, 'session'>[] {
-  const status: Omit<BoardNeed, 'session'>[] = r.statusNeed ? [{ text: r.statusNeed.move, moveUrl: r.statusNeed.moveUrl ?? r.url, since: r.statusNeed.since }] : []
+  const status: Omit<BoardNeed, 'session'>[] = r.statusNeed ? [{ text: r.statusNeed.move, moveUrl: r.statusNeed.moveUrl ?? r.url, since: r.statusNeed.since, ...(r.statusNeed.label ? { label: r.statusNeed.label } : {}) }] : []
   const items = itemsOf(r).items.filter(i => i.holder === 'you').map(i => {
     if (i.derived) return { text: i.move, ...(i.decision ? { decision: i.decision } : {}), ...(i.moveUrl ? { moveUrl: i.moveUrl } : {}), since: i.since ?? i.seen }
     return keyedNeed(r, i)

@@ -14,8 +14,53 @@ export type HolderGroup = (typeof HOLDER_GROUPS)[number]
 export const HOME_MODULES = [...HOLDER_GROUPS, 'tree', 'idle', 'recent'] as const
 export type HomeModule = (typeof HOME_MODULES)[number]
 
-/** A surface's layout: its modules in the order they are drawn, and the one session its tree is rooted at, when it is not every session. */
-export type HomeLayout = { modules: readonly HomeModule[]; treeRoot?: string }
+/**
+ * The fields of an item's line, by the item's own names. A `line` orders them: it names no text, so what it draws is the item's, in the order it says. (`url` is no field of its own: it is the link of `key`.)
+ * The required ones are what the board never hides: the key that names the item, who holds it, the move, how long it has waited and the builder that holds a need open for the operator.
+ */
+export const ITEM_FIELDS = ['key', 'name', 'label', 'holder', 'move', 'since', 'builder', 'links'] as const
+export type ItemField = (typeof ITEM_FIELDS)[number]
+export const REQUIRED_ITEM_FIELDS: readonly ItemField[] = ['key', 'holder', 'move', 'since', 'builder']
+/** Every item's line unless a layout says another: the one order both surfaces drew once Discord put the key first. */
+export const DEFAULT_LINE: readonly ItemField[] = ITEM_FIELDS
+
+/** The modules whose items are lines: the holder groups, and the tree (the items in a session's row). A `line` can be set for each. */
+export const LINE_MODULES = [...HOLDER_GROUPS, 'tree'] as const
+export type LineModule = (typeof LINE_MODULES)[number]
+
+/** A surface's layout: its modules in the order they are drawn, the one session its tree is rooted at when it is not every session, and the order of an item's fields (`line`: for every module, `lines`: for one module, which wins). */
+export type HomeLayout = { modules: readonly HomeModule[]; treeRoot?: string; line?: readonly ItemField[]; lines?: Readonly<Partial<Record<LineModule, readonly ItemField[]>>> }
+
+/** What `[home.<surface>]` sets: a layout whose modules may be left to the surface's default, with the `line` of its items. */
+export type HomeSetting = Omit<HomeLayout, 'modules'> & { modules?: readonly HomeModule[] }
+
+/** The order of the fields of an item's line in `module`: the module's own `line`, else the layout's, else the default. */
+export const lineOf = (layout: Pick<HomeLayout, 'line' | 'lines'> | undefined, module: LineModule): readonly ItemField[] => layout?.lines?.[module] ?? layout?.line ?? DEFAULT_LINE
+
+/** Why `fields` is no item line, or undefined when it is one: a list of the item's own field names, each once, with every field the board never hides among them. */
+export function lineProblem(fields: unknown): string | undefined {
+  if (!Array.isArray(fields) || !fields.every(f => typeof f === 'string')) return `must be a list of item fields, from: ${ITEM_FIELDS.join(', ')}`
+  const unknown = fields.filter(f => !(ITEM_FIELDS as readonly string[]).includes(f))
+  if (unknown.length) return `${unknown.map(f => `"${f}"`).join(', ')} ${unknown.length === 1 ? 'is' : 'are'} not a field of an item: ${ITEM_FIELDS.join(', ')}`
+  const twice = fields.find((f, i) => fields.indexOf(f) !== i)
+  if (twice !== undefined) return `"${twice}" is listed twice: a field is drawn once`
+  const missing = REQUIRED_ITEM_FIELDS.filter(f => !fields.includes(f))
+  if (missing.length) return `must include ${missing.map(f => `"${f}"`).join(', ')}: a line orders its fields, and leaving ${missing.length === 1 ? 'it' : 'them'} out would hide what the board never hides (what names the item, who holds it, its move, its wait, the builder holding a need open)`
+  return undefined
+}
+
+/** The text of an item's line: its drawn fields, in the order `line` gives, joined by " · ", except that a key and a name beside each other read as one ("INC-2041 Stuck wire"). */
+export function fieldLine(line: readonly ItemField[], parts: Readonly<Partial<Record<ItemField, string>>>): string {
+  let out = ''
+  let prev: ItemField | undefined
+  for (const f of line) {
+    const text = parts[f]
+    if (!text) continue
+    out += prev === undefined ? text : (prev === 'key' && f === 'name') || (prev === 'name' && f === 'key') ? ` ${text}` : ` · ${text}`
+    prev = f
+  }
+  return out
+}
 
 /** Every surface's default: the three holder groups board-wide, then every session, those idle over a day, and the finished ones. (A surface that has an older board of its own keeps it until its config opts in.) */
 export const DEFAULT_LAYOUT: HomeLayout = { modules: ['on_you', 'on_me', 'on_others', 'tree', 'idle', 'recent'] }

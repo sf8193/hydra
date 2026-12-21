@@ -38,10 +38,11 @@ describe.each(SURFACES)('on %s, a session that only waits on the operator is dra
     expect(count(t, MOVE)).toBe(4)
   })
 
-  test('a session in trouble of its own still has its row under "In trouble", beside the ones that only wait', () => {
+  test('a session in trouble of its own is one item under On you, beside the ones that only wait, and no "In trouble" section', () => {
     const t = draw([...four(), row('stuck', '🐾', { status: 'login_required' })], NEEDS_LAYOUT)
-    expect(t).toContain('In trouble')
-    expect(count(t, 'stuck')).toBeGreaterThanOrEqual(1)
+    expect(t).not.toContain('In trouble')
+    expect(named(t, 'stuck')).toBe(1)
+    expect(t).toContain('⚠ Login')
     for (const n of ['a', 'b', 'c', 'd']) expect(named(t, `inv-${n}`)).toBe(1)
   })
 

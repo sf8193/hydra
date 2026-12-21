@@ -63,9 +63,9 @@ test('a board asked for in a thread lists the needs of that thread\'s tree only;
   try {
     const boardFor = dashboardTest!.homeBoards(async () => ({ status: 'needs_you', actionable: false, oauthUrl: null }))
     const scoped = await boardFor('tree-root-thread', false, 40)
-    expect(scoped.onYou!.needs.map(n => [n.session?.name, n.text])).toEqual([[undefined, 'root asks'], ['tree-kid', 'kid asks']])
+    expect(scoped.onYou!.needs.filter(n => n.text !== 'needs you').map(n => [n.session?.name, n.text])).toEqual([[undefined, 'root asks'], ['tree-kid', 'kid asks']])
     const all = await boardFor('tree-root-thread', true, 40)
-    expect(all.onYou!.needs.map(n => n.text).sort()).toEqual(['kid asks', 'outsider asks', 'root asks'])
+    expect(all.onYou!.needs.map(n => n.text).filter(t => t !== 'needs you').sort()).toEqual(['kid asks', 'outsider asks', 'root asks'])
   } finally { for (const id of ['tree-root', 'tree-kid', 'tree-outsider']) { registry.delete(id); registry.deleteThread(`${id}-thread`) } }
 })
 

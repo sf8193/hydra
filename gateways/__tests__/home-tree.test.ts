@@ -144,14 +144,13 @@ describe('the layout picks the modules; some guarantees are not the layout\'s to
     expect(b.onOthers!.items.map(n => n.key)).toEqual(['CASE-18', 'CASE-19'])
   })
 
-  test('a layout with no tree still names every session in trouble, and counts what it cuts', () => {
+  test('a layout with no tree still draws every session in trouble, as an item under the holder that must act', () => {
     const rows = [...pmRows(), kid('stuck', 'pm', { status: 'login_required' })]
     const b = command(rows, HOLDERS)
-    expect(b.troubleOnly).toBe(true)
-    expect(b.sessions.map(s => s.name)).toContain('stuck')
-    expect(b.sessions.every(s => s.status.state !== 'working' && s.status.state !== 'idle')).toBe(true)
+    expect(b.sessions).toEqual([])
+    expect(b.onYou!.needs.some(n => n.name === 'stuck' || n.text.length && n.chip?.name === 'stuck' || (n.label ?? '').startsWith('⚠'))).toBe(true)
     expect(discordText(b)).toContain('stuck')
-    expect(checked(tab(rows, HOLDERS)).some(x => x.type === 'header' && x.text.text.startsWith('⚠ In trouble'))).toBe(true)
+    expect(checked(tab(rows, HOLDERS)).some(x => x.type === 'header' && x.text.text.startsWith('⚠ In trouble'))).toBe(false)
   })
 
   test('tree_root draws one session\'s subtree, the others counted; a session in trouble outside it is still drawn', () => {
@@ -528,11 +527,14 @@ describe('fuzz: every layout the loader accepts loses no session, no held item a
         for (const surface of ['slack', 'discord'] as const) {
           const b = dashboardTest!.buildBoard(rows, 0, recent, { at: NOW, fits: surface === 'slack' ? slackFits : discordFits, layout, nests: surface === 'slack' })
           const blocks = checked(b)
-          // With no tree, a session that waits on the operator only is in On you, drawn there once and not as a row (counted in no other line), when every need it holds is listed there.
-          const waitsOnly = layout.modules.includes('tree') ? 0 : rows.filter(r => r.status === 'needs_you' && needsOf(r as never).length > 0 && (b.onYou?.needs.filter(x => x.session?.name === r.name).length ?? 0) >= needsOf(r as never).length).length
+          // With no tree, a session in trouble is an item in the group of whoever must act, drawn there and not as a row (counted in no other line).
+          const waitsOnly = layout.modules.includes('tree') ? 0 : rows.filter(r => inTrouble(r.status)).length
           const text = surface === 'slack' ? slackText(b) : discordText(b)
           // Every session in trouble is named, whatever the layout.
-          for (const r of rows.filter(r => r.status !== 'working' && r.status !== 'idle')) expect(text, `${where} ${surface} ${r.name}`).toContain(surface === 'slack' ? `|${r.name}>` : `[${r.name}](`)
+          // Where a group is cut to its room (these boards are: production Discord pages On you instead and cuts nothing) the rest is counted, so with no tree a trouble item may be counted in `+N more` and not named; every one unnamed is in such a count.
+          const unnamed = rows.filter(r => r.status !== 'working' && r.status !== 'idle').filter(r => !text.includes(surface === 'slack' ? `|${r.name}>` : `[${r.name}](`))
+          if (!layout.modules.includes('tree')) expect(unnamed.length, `${where} trouble items unnamed but counted`).toBeLessThanOrEqual((b.onYou?.more ?? 0) + (b.onMe?.more ?? 0) + (b.onOthers?.more ?? 0))
+          else expect(unnamed.map(r => r.name), `${where} ${surface} unnamed`).toEqual([])
           // Every session: a row, folded into a count, named, on the idle line, or counted in the layout's own line.
           if (surface === 'slack') {
             const { folded, named } = aside(blocks)
