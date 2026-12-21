@@ -9,6 +9,7 @@ import type { Protocol } from '../../protocols/dsl.js'
 import { resolveSpawnTarget } from '../../shared/constants.js'
 import type { EngineName } from '../../shared/engines/index.js'
 import { formatAdvanceUsagePattern, getRunByThread, whereRunStood, halfForPhase, isTerminal, shownRound, WARNING_BEFORE_TIMEOUT_MS, type ProtocolRun } from './state.js'
+import { nowDate, nowMs } from '../../shared/clock.js'
 
 /** The run's position as a badge, `emoji` in front (the thread name) or not (the status line). One derivation for both. */
 export function roundBadge(run: ProtocolRun, emoji = ''): string {
@@ -110,7 +111,7 @@ function actorAction(run: ProtocolRun): string {
  */
 function operatorTurn(run: ProtocolRun, clock: (at: Date) => string): string {
   const ms = run.protocol.windowMs(run.phase) ?? 0
-  return `your turn · \`approve\` · reply to change it · \`cancel\` · starts on its own at ${clock(new Date(Date.now() + ms))}`
+  return `your turn · \`approve\` · reply to change it · \`cancel\` · starts on its own at ${clock(new Date(nowMs() + ms))}`
 }
 
 /** `from`: the session whose words `prevContent` is, when one advanced the run (its receipt is counted: sessions/message-tally.ts). */
@@ -148,7 +149,7 @@ export function notifyNextActor(run: ProtocolRun, prevContent: string, from?: st
     content: notification,
     handoff: true,
     ...(from && { heardFrom: from }),
-    meta: { chat_id: run.threadId, message_id: '', user: 'system', user_id: 'system', ts: new Date().toISOString() },
+    meta: { chat_id: run.threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() },
   })
 }
 
@@ -166,7 +167,7 @@ export function notifyActorOfTimeout(run: ProtocolRun, actorSessionId: string | 
     type: 'notification',
     content: `[system] ⏰ ${namePrefix} "${phase}" timed out. The protocol is advancing.`,
     handoff: true,
-    meta: { chat_id: run.threadId, message_id: '', user: 'system', user_id: 'system', ts: new Date().toISOString() },
+    meta: { chat_id: run.threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() },
   })
 }
 
@@ -177,7 +178,7 @@ export function notifyParticipant(run: ProtocolRun, sessionId: string, content: 
     type: 'notification',
     content,
     handoff: true,
-    meta: { chat_id: run.threadId, message_id: '', user: 'system', user_id: 'system', ts: new Date().toISOString() },
+    meta: { chat_id: run.threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() },
   })
 }
 

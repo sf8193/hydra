@@ -3,6 +3,7 @@
 
 import { SeenLedger, backfillGap } from './discord-backfill.js'
 import type { BootBackfill, InboundOutcome, LateReport } from './gateway.js'
+import { nowMs } from '../shared/clock.js'
 
 export type GapIO<M extends { id: string; author: { bot: boolean } }> = {
   /** Every conversation hydra listens in. */
@@ -27,7 +28,7 @@ export class GapFill<M extends { id: string; author: { bot: boolean } }> impleme
   readonly done: Promise<LateReport | null> = new Promise(resolve => { this.resolveBoot = late => { resolve(late); this.resolveBoot = () => {} } })
 
   constructor(ledgerPath: string | null, heartbeatPath: string | null, private readonly io: () => GapIO<M>) {
-    this.ledger = new SeenLedger(ledgerPath, Date.now, heartbeatPath)
+    this.ledger = new SeenLedger(ledgerPath, nowMs, heartbeatPath)
   }
 
   /** The boot's fill waits for this: sessions revived by auto-recovery are there to take their threads' messages. */
@@ -82,6 +83,6 @@ export class GapFill<M extends { id: string; author: { bot: boolean } }> impleme
     this.outageGapMs = null
     // A short gap is not an outage, but messages left behind are always said.
     if (outage !== null) io.report(outage, late ?? undefined)
-    else if (late && gapFrom !== null && (late.overCap > 0 || late.tooLong || late.lost > 0)) io.report(Date.now() - gapFrom, late)
+    else if (late && gapFrom !== null && (late.overCap > 0 || late.tooLong || late.lost > 0)) io.report(nowMs() - gapFrom, late)
   }
 }

@@ -12,6 +12,7 @@ import { NEW_SESSION_TIMEOUT_MS } from '../tmux-session.js'
 import { TMUX_TIMEOUT_MS } from '../tmux.js'
 import { INTERACT_TIMEOUT_MS, KILL_TIMEOUT_MS, SCREEN_TIMEOUT_MS } from './local-host.js'
 import { PaneQueue, paneName } from './pane-queue.js'
+import { nowMs } from '../../shared/clock.js'
 
 /** The far side did not answer: the link is down, `hydra` is not there, or the call outlived its time. A caller's own failure path runs; nothing is queued. */
 export class HostUnreachableError extends Error {
@@ -242,7 +243,7 @@ export class SshHost implements Host {
     this.bridgeEndpoint = remoteBridgeSock(opts.name)
     this.target = opts.target
     this.sshRun = opts.run ?? sshRunner(opts.target)
-    this.now = opts.now ?? Date.now
+    this.now = opts.now ?? nowMs
   }
 
   view(): HostView {

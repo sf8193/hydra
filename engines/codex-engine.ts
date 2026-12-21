@@ -15,7 +15,7 @@ import { EventEmitter } from 'events'
 import { join } from 'path'
 import { codexHomeDir } from './codex-process.js'
 import type { DeliveryResult } from './engine-adapter.js'
-
+import { nowMs } from '../shared/clock.js'
 class CodexRpcError extends Error {
   constructor(message: string, readonly code: number) { super(`${message} (code ${code})`) }
 }
@@ -619,9 +619,9 @@ export class CodexEngine extends EventEmitter {
 
   private async interruptAfterStart(sessionId: string): Promise<boolean> {
     const seq = this.startSeq.get(sessionId)
-    const deadline = Date.now() + this.interruptStartWaitMs
+    const deadline = nowMs() + this.interruptStartWaitMs
     const starting = () => !!this.connections.get(sessionId)?.turnPending || this.scheduling.get(sessionId)?.startState === 'starting'
-    while (starting() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50))
+    while (starting() && nowMs() < deadline) await new Promise(resolve => setTimeout(resolve, 50))
     // A later start (next queued turn, steer, retry) means the targeted turn is gone.
     if (this.startSeq.get(sessionId) !== seq) return false
     const conn = this.connections.get(sessionId)
@@ -717,10 +717,10 @@ export class CodexEngine extends EventEmitter {
   private static HEARTBEAT_TIMEOUT_MS = 10_000
 
   private startHeartbeat(conn: CodexConn): void {
-    conn.lastFrameAt = Date.now()
+    conn.lastFrameAt = nowMs()
     conn.heartbeat = setInterval(() => {
       if (this.connections.get(conn.sessionId) !== conn) { clearInterval(conn.heartbeat); return }
-      const probeAt = Date.now()
+      const probeAt = nowMs()
       if (probeAt - conn.lastFrameAt! < CodexEngine.HEARTBEAT_MS) return
       this.request(conn, 'model/list', {}).catch(() => {})
       setTimeout(() => {
@@ -733,7 +733,7 @@ export class CodexEngine extends EventEmitter {
 
   private attachWsHandlers(ws: WebSocket, conn: CodexConn, sessionId: string, managed = true): void {
     ws.on('message', (data: WebSocket.Data) => {
-      conn.lastFrameAt = Date.now()
+      conn.lastFrameAt = nowMs()
       if (managed && this.connections.get(sessionId) !== conn) return
       this.handleMessage(conn, data.toString())
     })

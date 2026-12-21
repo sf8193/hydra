@@ -48,6 +48,7 @@ import { formatWorktrees, worktreeRows } from './session-worktrees.js'
 import { proposeConfigChange } from './config-proposals.js'
 import { runsInProgress } from './protocol/state.js'
 import { setProgress } from './own-record.js'
+import { nowMs } from '../shared/clock.js'
 
 // ---------------------------------------------------------------------------
 // Idempotency completion on session death
@@ -185,7 +186,7 @@ async function handleList(req: CLIRequestFor<'list'>): Promise<CLIResponse> {
     description: s.description ?? (s.topic ? fallbackDescription(s.topic) : ''),
     url: sessionUrl(s),
     context: formatContextPercent(s.adapter, s),
-    running_for: formatDuration(Date.now() - s.createdAt),
+    running_for: formatDuration(nowMs() - s.createdAt),
     status: statuses[i],
     ...cpuField(s.sessionId),
     ...(s.initiator && { initiator: s.initiator }),
@@ -213,7 +214,7 @@ function handleStatus(req: CLIRequestFor<'status'>): CLIResponse {
     threadId: info.threadId,
     url: info.threadUrl,
     context: formatContextPercent(info.adapter, info),
-    running_for: formatDuration(Date.now() - info.createdAt),
+    running_for: formatDuration(nowMs() - info.createdAt),
     bridge: transport.has(info.sessionId) ? 'connected' : 'disconnected',
     tmux: hosts.of(info).view().liveness(info.tmuxName),
     ...cpuField(info.sessionId),
@@ -548,7 +549,7 @@ async function handleHeld(req: CLIRequestFor<'held'>): Promise<CLIResponse> {
   if (caller.kind === 'session') { const no = ownConversationRefusal(caller.sessionId, to, 'a reply'); if (no) return nothing(no) }
   // Judged in the key's turn (held.ts), against the held posts as they are then.
   const terms = (all: readonly HeldPost[]) => {
-    const t = heldTerms({ key, text: message, at, ...(notAfter !== undefined && { notAfter }) }, who, all, Date.now())
+    const t = heldTerms({ key, text: message, at, ...(notAfter !== undefined && { notAfter }) }, who, all, nowMs())
     if (!t.ok) throw new Error(t.error)
     return t.request
   }

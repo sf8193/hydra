@@ -7,6 +7,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import type { Outbound } from './gateway.js'
 import { codeLines, drawTablePng, findTables, SIPS, tableCodeBlock, tableLinks, type Table } from './tables.js'
+import { nowMs } from '../shared/clock.js'
 
 const art = (l: string) => /^\s*\+[-=+]+\+\s*$/.test(l) || /^\s*\|.*\|\s*$/.test(l) || /[─-╿▀-▟]/.test(l)
 
@@ -62,13 +63,13 @@ export async function shapeDiscordOutbound<R>(
   }
 
   const dir = mkdtempSync(join(tmpdir(), 'hydra-tables-'))
-  const deadline = Date.now() + DRAW_BUDGET_MS
+  const deadline = nowMs() + DRAW_BUDGET_MS
   try {
     const files: string[] = []
     const shown: string[][] = []
     for (const [i, t] of tables.entries()) {
       const png = join(dir, `table-${i + 1}.png`)
-      const why = files.length >= maxFiles ? undefined : Date.now() > deadline ? 'drawing ran past its 30 s budget' : await renderer.draw(t, png).then(
+      const why = files.length >= maxFiles ? undefined : nowMs() > deadline ? 'drawing ran past its 30 s budget' : await renderer.draw(t, png).then(
         () => { files.push(png); shown.push(tableLinks(t)); return null },
         (err: unknown) => (err instanceof Error && err.message) || String(err),
       )

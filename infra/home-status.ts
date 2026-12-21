@@ -4,6 +4,7 @@ import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
 import { holderNeed, linesAreNeeds, youKeys, type HomeStatus, type OverviewHolder, type ProgressOverview, type TurnFact } from '../shared/home-board.js'
 import { openDecisions, type Asked, type Entry } from './decision-log.js'
 import type { SessionInfo } from '../sessions/registry.js'
+import { nowMs } from '../shared/clock.js'
 
 export type HomeStatusInputs = {
   connected: boolean
@@ -45,7 +46,7 @@ type ReplyFields = ReplyMarks & { threadId: string }
  * A reply posted in `chatId`: in the session's own thread it is the session's latest reply (`awaitingReply` reads it), and one after
  * hydra's call for attention ends that call for good: deleting the reply (which clears lastReplyAt) does not bring it back.
  */
-export function markReplied(info: ReplyFields, chatId: string, now = Date.now()): boolean {
+export function markReplied(info: ReplyFields, chatId: string, now = nowMs()): boolean {
   if (chatId !== info.threadId) return false
   info.lastReplyAt = now
   if (info.attentionAt !== undefined && now > info.attentionAt) delete info.attentionAt
@@ -53,13 +54,13 @@ export function markReplied(info: ReplyFields, chatId: string, now = Date.now())
 }
 
 /** A message delivered to the session; `fromOperator` when the operator wrote it, which answers what waits on them (needsOperator). */
-export function markUserMessaged(info: ReplyFields, fromOperator: boolean, now = Date.now()): void {
+export function markUserMessaged(info: ReplyFields, fromOperator: boolean, now = nowMs()): void {
   info.lastUserMessageAt = now
   if (fromOperator) markOperatorWrote(info, now)
 }
 
 /** The operator's message reached the session, by any path: it answers what waits on them (needsOperator). */
-export function markOperatorWrote(info: ReplyMarks, now = Date.now()): void {
+export function markOperatorWrote(info: ReplyMarks, now = nowMs()): void {
   info.lastOperatorMessageAt = now
 }
 
@@ -67,7 +68,7 @@ export function markOperatorWrote(info: ReplyMarks, now = Date.now()): void {
  * Hydra told the operator, in `chatId`, that the session needs them (a stalled turn, a silent session). In the session's own thread
  * it counts as the session's latest reply (markReplied) and waits on the operator from then; anywhere else it marks nothing.
  */
-export function markAttention(info: ReplyFields, chatId: string, now = Date.now()): boolean {
+export function markAttention(info: ReplyFields, chatId: string, now = nowMs()): boolean {
   if (!markReplied(info, chatId, now)) return false
   info.attentionAt = now
   return true

@@ -27,6 +27,7 @@ import type { ParsedToolCall, ToolArgsMap } from '../shared/tool-args.js'
 import { gatewayProfile, utcClock } from '../shared/gateways/index.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { deliberateEnd } from './lifecycle/kill.js'
+import { nowMs } from '../shared/clock.js'
 
 /** Every line the log takes goes through here. A card opening or closing changes what a board shows, and a board whose session already
  *  needs the operator is skipped by its status key, so the card says so itself rather than wait for the periodic refresh. */
@@ -207,7 +208,7 @@ function withdrawIfDestroyed(threadId: string, stateDir: string, now: number): v
 }
 
 /** Posts the decision in the caller's own thread, then records it. Returns the tool's answer text; throws what the session got wrong. */
-export async function askDecision(callerSessionId: string | undefined, args: { kind?: string; question: string; options: string[]; pick: string; case?: string; topic?: string; rule?: string; context?: string; token?: string; expires_in?: string }, stateDir = STATE_DIR, now = Date.now()): Promise<string> {
+export async function askDecision(callerSessionId: string | undefined, args: { kind?: string; question: string; options: string[]; pick: string; case?: string; topic?: string; rule?: string; context?: string; token?: string; expires_in?: string }, stateDir = STATE_DIR, now = nowMs()): Promise<string> {
   const caller = callerOf(callerSessionId, 'decision', 'ask one')
   const question = sessionText(args.question), context = sessionText(args.context ?? '')
   if (!question) throw new Error('decision: say the question; it is the first line of the card')
@@ -265,7 +266,7 @@ export async function askDecision(callerSessionId: string | undefined, args: { k
 /** `act_and_report`: the session already acted on one of the operator's rules and reports it in its own thread, with one Override
  *  button. Hydra does not gate the act, which is done: one whose rule is in no listed file, or in a file whose ceiling is below an act,
  *  is still posted and recorded, with why (`breach`), and is a miss. An Override tells the session to reverse what it did, and is a miss. */
-export async function actAndReport(callerSessionId: string | undefined, args: { did: string; rule?: string; context?: string; token?: string }, stateDir = STATE_DIR, now = Date.now()): Promise<string> {
+export async function actAndReport(callerSessionId: string | undefined, args: { did: string; rule?: string; context?: string; token?: string }, stateDir = STATE_DIR, now = nowMs()): Promise<string> {
   const caller = callerOf(callerSessionId, 'act_and_report', 'report one')
   const did = sessionText(args.did), context = sessionText(args.context ?? ''), cited = clean(args.rule ?? '').trim() || undefined, rule = cited && oneCleanLine(cited)
   if (!did) throw new Error('act_and_report: say what you did (did)')
@@ -283,7 +284,7 @@ export async function actAndReport(callerSessionId: string | undefined, args: { 
 
 /** `answer_decision`: the thread's session records the operator's typed reply to a decision asked in its thread (a successor may record
  *  one its predecessor asked). Hydra reads the message by id from the thread and stores the platform's text, never the session's. */
-export async function answerDecision(callerSessionId: string | undefined, args: { id: string; choice: string; message_id: string }, stateDir = STATE_DIR, now = Date.now()): Promise<string> {
+export async function answerDecision(callerSessionId: string | undefined, args: { id: string; choice: string; message_id: string }, stateDir = STATE_DIR, now = nowMs()): Promise<string> {
   const caller = callerOf(callerSessionId, 'answer_decision', 'use it')
   const log = readLog(stateDir)
   const found = decisionOf(log, args.id)
@@ -324,7 +325,7 @@ const tokenNote = (a: Decision) => a.token ? ` (your token: ${a.token})` : ''
 
 /** Closes every decision past its `expiresAt` with no close yet: an `expired` line (never an answer, in no rate), the card's buttons
  *  off, and the asking thread's session told, which then applies its own default. Hydra does nothing else. */
-export function expireDue(stateDir = STATE_DIR, now = Date.now()): Asked[] {
+export function expireDue(stateDir = STATE_DIR, now = nowMs()): Asked[] {
   const log = readLog(stateDir)
   const at = new Date(now).toISOString()
   const due = log.filter((e): e is Asked => e.event === 'asked' && expiredBy(e, now) && !closedLine(log, e.id))
@@ -348,7 +349,7 @@ export function startDecisionExpiry(stateDir = STATE_DIR): () => void {
   const sweep = () => {
     if (!gateway.isConnected()) return
     try { expireDue(stateDir) } catch (e) { process.stderr.write(`daemon: decision expiry: ${(e as Error).message}\n`) }
-    forgetOldDestroyed(Date.now())
+    forgetOldDestroyed(nowMs())
     // What a registration could not deliver (a session already registered, stuck on a dialog) is tried again each sweep.
     void deliverAllHeld(stateDir).catch(e => process.stderr.write(`daemon: decision notices: ${(e as Error).message}\n`))
   }
@@ -377,7 +378,7 @@ function syncDecisions(stateDir = STATE_DIR): void {
 
 /** Every open ask and standing act, withdrawn because decisions were turned off. A session in the thread is told, so it asks in prose
  *  now; one that cannot be told hears nothing (the thread says it). */
-function withdrawAll(stateDir: string, now = Date.now()): void {
+function withdrawAll(stateDir: string, now = nowMs()): void {
   const log = readLog(stateDir)
   for (const thread of new Set(log.flatMap(e => e.event === 'asked' || e.event === 'acted' ? [e.thread] : []))) {
     const out = withdrawThread(thread, stateDir, now, 'off')
@@ -421,7 +422,7 @@ function cardOutcome(d: Decision, log: Entry[]): { outcome: string; row: readonl
 
 /** `void_decision`: the session in a decision's thread says the decision, or the operator's answer to it, no longer stands (its case
  *  moved on). Final: nothing after a void counts; an answer the operator gave before it still counts, with its why. */
-export function voidDecision(callerSessionId: string | undefined, args: { id: string; reason: string }, stateDir = STATE_DIR, now = Date.now()): string {
+export function voidDecision(callerSessionId: string | undefined, args: { id: string; reason: string }, stateDir = STATE_DIR, now = nowMs()): string {
   const caller = callerOf(callerSessionId, 'void_decision', 'use it')
   const reason = oneCleanLine(args.reason)   // shown on the card: one clean line
   if (!reason) throw new Error('void_decision: say why it no longer stands (reason)')
@@ -479,7 +480,7 @@ export function withdrawnFrom(log: Entry[], threadId: string, from = 0): Decisio
  *  pass drop_decisions; a plain kill withdraws nothing (the cards stay open for the session that next takes the thread) and is never held. Only a
  *  question holds a destroy: nothing waits on an act. A kill that is not deliberate (a guest's) ends nothing, so nothing holds it. The operator's own kill is never held. The killer is told what was
  *  withdrawn as well as the thread: a destroy deletes the thread, and the notice with it. */
-export function killDecisions(info: SessionInfo, held: boolean, stateDir = STATE_DIR, now = Date.now()): { refusal: string } | { withdrew: () => string | undefined } {
+export function killDecisions(info: SessionInfo, held: boolean, stateDir = STATE_DIR, now = nowMs()): { refusal: string } | { withdrew: () => string | undefined } {
   return destroyDecisions(info, held && deliberateEnd(info), stateDir, now)
 }
 
@@ -496,7 +497,7 @@ function destroyDecisions(subject: { threadId: string; tmuxName: string }, held:
  *  withdrew is read. `bySession`: a session is destroying (the tool with destroy, or `hydra kill --destroy` with a session's token, or from main's shell), so asks waiting hold it
  *  unless `drop`; a kill from a shell with no session identity never waits. `reply(text)`: the kill's reply with what it withdrew on the end, as every
  *  caller says it, including where a destroy was declined after the kill. */
-export async function killWithDecisions<R>(info: SessionInfo, bySession: boolean, drop: boolean, run: () => Promise<R>, stateDir = STATE_DIR, now = Date.now()):
+export async function killWithDecisions<R>(info: SessionInfo, bySession: boolean, drop: boolean, run: () => Promise<R>, stateDir = STATE_DIR, now = nowMs()):
   Promise<{ refusal: string } | { result: R; withdrew: string | undefined; reply: (text: string) => string }> {
   // Off: the kill is as it always was; no log is read, nothing is withdrawn, the reply is the kill's own.
   if (!decisionsEnabled()) return { result: await run(), withdrew: undefined, reply: text => text }
@@ -510,7 +511,7 @@ export async function killWithDecisions<R>(info: SessionInfo, bySession: boolean
 /** A destroy of a thread whose session has ended (by thread id), under the same hold as a live session's: a session's destroy waits on the thread's open asks
  *  unless it drops them, whether or not it killed the session first (a plain kill is never held, so this is the destroy that would otherwise get past the wait).
  *  A destroy from a shell with no session identity never waits. `name`: what the refusal calls the thread's last session. */
-export async function destroyEndedWithDecisions<R>(threadId: string, name: string, bySession: boolean, drop: boolean, run: () => Promise<R>, stateDir = STATE_DIR, now = Date.now()):
+export async function destroyEndedWithDecisions<R>(threadId: string, name: string, bySession: boolean, drop: boolean, run: () => Promise<R>, stateDir = STATE_DIR, now = nowMs()):
   Promise<{ refusal: string } | { result: R; withdrew: string | undefined; reply: (text: string) => string }> {
   if (!decisionsEnabled()) return { result: await run(), withdrew: undefined, reply: text => text }
   const decisions = destroyDecisions({ threadId, tmuxName: name }, bySession && !drop, stateDir, now)
@@ -530,7 +531,7 @@ const WITHDRAWN: Record<End, { evidence: string; ask: string; act: string; lead:
   destroyed: { evidence: 'its thread was destroyed', ask: '', act: '', lead: 'Withdrawn from a destroyed thread' },
   off: { evidence: 'decisions were turned off', ask: 'Withdrawn: decisions were turned off in hydra.toml.', act: 'Decisions were turned off in hydra.toml: Override is off.', lead: 'Withdrawn, decisions are turned off' },
 }
-export function withdrawThread(threadId: string, stateDir = STATE_DIR, now = Date.now(), end: End): Decision[] {
+export function withdrawThread(threadId: string, stateDir = STATE_DIR, now = nowMs(), end: End): Decision[] {
   const at = new Date(now).toISOString()
   const out = withdrawableDecisions(readLog(stateDir), threadId, now)
   for (const a of out) {
@@ -547,8 +548,8 @@ export function bindDecisionWithdrawals(stateDir = STATE_DIR): () => void {
   // Destroying a thread is deliberate whether or not a session ended it first: its cards are gone with it, so what is still open in it is withdrawn here too.
   const offDestroyed = on('thread:destroyed', ({ threadId, parentChannelId }) => {
     if (!decisionsEnabled()) return
-    withdrawThread(threadId, stateDir, Date.now(), 'destroyed')
-    destroyedAt.set(threadId, { at: Date.now(), ...(parentChannelId && { parentChannelId }) })   // a card still being posted into it is withdrawn when it lands (withdrawIfDestroyed), and named to the same parent
+    withdrawThread(threadId, stateDir, nowMs(), 'destroyed')
+    destroyedAt.set(threadId, { at: nowMs(), ...(parentChannelId && { parentChannelId }) })   // a card still being posted into it is withdrawn when it lands (withdrawIfDestroyed), and named to the same parent
     nameToParent(parentChannelId, threadId, withdrawnFrom(readLog(stateDir), threadId))
   }, 'decisions: withdraw what is still open in a destroyed thread, and name in the parent channel what was withdrawn from it')
   return () => offDestroyed()
@@ -625,7 +626,7 @@ async function whyClick(click: ButtonClick, stateDir: string, now: number): Prom
   return true
 }
 
-export async function decisionClick(click: ButtonClick, stateDir = STATE_DIR, now = Date.now()): Promise<void> {
+export async function decisionClick(click: ButtonClick, stateDir = STATE_DIR, now = nowMs()): Promise<void> {
   try {
     if (await whyClick(click, stateDir, now)) return
     if (!CLICK_RE.test(click.customId)) return

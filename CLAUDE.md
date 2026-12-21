@@ -22,6 +22,7 @@ bun build cli/hydra.ts --target bun --outdir /tmp/hb  # CLI
 bun build bridge.ts --target bun --outdir /tmp/hb     # bridge
 bun scripts/check-owners.ts                           # destructive tmux/git + raw liveness only in owner files (CI gate)
 bun scripts/check-rules.ts                            # the rule table: no new branch on a platform or engine name, no I/O in tier 0 (CI gate)
+bun scripts/check-clock.ts                            # wall-clock reads only through shared/clock.ts (CI gate)
 bun run test                                          # all tests as CI runs them: the pinned bun (.tool-versions), which the daemon runs too, each file isolated, a private tmux server (plain `bun test` refuses: it would reach live sessions)
 claude plugin validate mod && claude plugin test mod   # the Claude Code mod (needs claude >= 2.1.287; bun test skips mod/)
 ```
@@ -51,4 +52,5 @@ What the code must stay true to that no check catches: it holds only if you hold
 - **Split deciding from acting.** What to do (who may start, what is allowed, what a refusal says, whether to resume) is a value one function returns; another carries it out. In functions: `decideResume` in `app/auto-resume.ts` returns the choice and its caller acts. In layers: the app decides and an engine or gateway turns the decision into its own format and runs it. If an engine file names a policy, a role or a refusal of its own, or a function both chooses and does, split it.
 - **Fail closed.** A missing gate, token or config refuses; it never allows.
 - **No work at import.** A module defines; the daemon's boot starts. A listener, timer or gateway handler lives in a bind or start function, and `bindDaemon()` (`app/bind.ts`) or `daemon.ts` calls it; never register one at module level. Still at import, on purpose: reads of persisted state (idempotency, revive back-off, specialists, list messages), fills of in-process tables (protocol hooks, modifiers, vitals pruners, the Slack channel-name source), `infra/config.ts`'s gateway and error handlers, and `infra/boot-first.ts`'s first boot step (it must run before the rest of the daemon's modules load). Do not add another without a reason in the PR.
+- **Read the clock in one place.** Production code gets the time from `nowMs()` / `nowDate()` in `shared/clock.ts`; a test sets it with bun's `setSystemTime`. `scripts/check-clock.ts` refuses a raw `Date.now` or `new Date()` anywhere else.
 - **An exception list only shrinks.** Do not add an entry to a check's list to make it pass without saying why in the PR.

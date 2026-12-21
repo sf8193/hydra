@@ -27,6 +27,7 @@ import { isProtocolParticipant } from './protocol-registry.js'
 import { sessionLiveAsync } from './session-activity.js'
 import { DEFAULT_IDLE_TTL_MS } from '../shared/constants.js'
 import { TMUX_HOLD_MS } from '../infra/tmux.js'
+import { nowDate, nowMs } from '../shared/clock.js'
 
 export const IDLE_GRACE_MS = 5 * 60 * 1000
 // setTimeout fires at once past ~24.8 days; a longer wait is taken in steps.
@@ -72,7 +73,7 @@ export function awaitingReply(info: Pick<SessionInfo, 'lastUserMessageAt' | 'las
 export function touchIdleLimit(sessionId: string): void {
   const info = registry.get(sessionId)
   if (!applies(info)) return
-  info.idleDeadline = Date.now() + idleTtlMs(info)
+  info.idleDeadline = nowMs() + idleTtlMs(info)
   registry.persist()
   schedule(sessionId)
 }
@@ -123,7 +124,7 @@ function schedule(sessionId: string): void {
   const info = registry.get(sessionId)
   if (!applies(info) || info.idleDeadline === undefined) return
   const entry: Timers = {}
-  const wait = Math.max(0, info.idleDeadline - Date.now())
+  const wait = Math.max(0, info.idleDeadline - nowMs())
 
   if (wait > MAX_TIMER_MS) {
     entry.nudge = setTimeout(() => schedule(sessionId), MAX_TIMER_MS)
@@ -134,7 +135,7 @@ function schedule(sessionId: string): void {
   entry.nudge = setTimeout(async () => {
     const live = registry.get(sessionId)
     if (!applies(live)) { timers.delete(sessionId); return }
-    const later = await stillInUse(live, Date.now())
+    const later = await stillInUse(live, nowMs())
     // A person's message while the check ran has already re-armed the clock.
     if (timers.get(sessionId) !== entry) return
     if (later) return rearm(sessionId, later.until)
@@ -149,7 +150,7 @@ function schedule(sessionId: string): void {
         `Record your result or where things stand now, wherever your task says results go, including the path of any artifact you produced.`,
         ...(kind === 'idle-reap' ? [`Your conversation is kept: typing resume in the thread continues it.`] : []),
       ].join('\n'),
-      meta: { chat_id: live.threadId, message_id: '', user: 'system', user_id: 'system', ts: new Date().toISOString() },
+      meta: { chat_id: live.threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() },
     })
     const back = kind === 'idle-reap' ? ' `resume` here brings it back.' : ''
     void safeSend(live.threadId, `_⏳ ${live.tmuxName}: no message here for ${idle} — ending in ${grace}m unless someone replies._${back}`)
@@ -159,10 +160,10 @@ function schedule(sessionId: string): void {
       // A session that died meanwhile is already ended; reaping it would run killSession
       // without skipWorktreeDestroy and delete a branch recovery is preserving.
       if (!applies(target)) { timers.delete(sessionId); return }
-      const later = await stillInUse(target, Date.now(), true)
+      const later = await stillInUse(target, nowMs(), true)
       if (timers.get(sessionId) !== entry) return
       // The nudge was sent: an unreachable host waits out its hold and the reap is tried again, not the whole cycle.
-      if (later?.why === 'unreachable') { entry.reap = setTimeout(reapNow, later.until - Date.now()); return }
+      if (later?.why === 'unreachable') { entry.reap = setTimeout(reapNow, later.until - nowMs()); return }
       if (later) return rearm(sessionId, later.until)
       timers.delete(sessionId)
       if (!reaper) {

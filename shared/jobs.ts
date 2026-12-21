@@ -10,6 +10,7 @@ import { parseDuration, parseIdleTtl } from './constants.js'
 import { launchdCalendar } from './jobs-launchd.js'
 import { DEFAULT_ALERT_AFTER_MS, MAX_ALERT_AFTER_DAYS, MAX_ALERT_AFTER_MS, NEEDS, RUNNERS, type Need, type Runner } from '../config/types.js'
 import type { LoopClock } from './loop-watch.js'
+import { nowMs } from './clock.js'
 
 // ---------------------------------------------------------------------------
 // jobs.toml
@@ -440,7 +441,7 @@ export const STALE_TICK_MS = 5 * 60_000
  * and counts as one beat. Returns a cancel.
  */
 export function awakeTimeout(fn: () => void, ms: number, clock: LoopClock = {
-  now: Date.now,
+  now: nowMs,
   every: (f, beat) => { const t = setInterval(f, beat); return () => clearInterval(t) },
 }): () => void {
   const beat = Math.min(30_000, Math.max(10, ms / 4))

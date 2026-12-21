@@ -5,6 +5,7 @@ import { appendFileSync, mkdirSync, readdirSync, rmSync } from 'fs'
 import { STATE_DIR, STATE_WRITABLE } from './config.js'
 import { currentHydraConfig, hydraConfigLoadedOk } from './hydra-config.js'
 import { dayFile, dayOf, dayOfFile, eventLine, eventsDir, EVENTS_KEEP_DAYS_DEFAULT, type EventBody } from '../shared/events.js'
+import { nowMs } from '../shared/clock.js'
 
 const DAY_MS = 86_400_000
 let lastDay: string | undefined
@@ -13,7 +14,7 @@ let warned = false
 const keepDays = (): number => currentHydraConfig().events?.keepDays ?? EVENTS_KEEP_DAYS_DEFAULT
 
 /** Deletes the day files older than `[events] keep_days`; a file that is not a day file is left alone. Run at boot and when the UTC day turns. */
-export function pruneEvents(now = Date.now()): void {
+export function pruneEvents(now = nowMs()): void {
   // While hydra.toml has not loaded, `keep_days` is unknown, and a delete cannot be undone: wait for the next sweep.
   if (!STATE_WRITABLE || !hydraConfigLoadedOk()) return
   try {
@@ -32,7 +33,7 @@ function failed(err: unknown): void {
 }
 
 /** Appends one event. Never throws. */
-export function recordEvent(e: EventBody, now = Date.now()): void {
+export function recordEvent(e: EventBody, now = nowMs()): void {
   if (!STATE_WRITABLE) return
   try {
     mkdirSync(eventsDir(STATE_DIR), { recursive: true })

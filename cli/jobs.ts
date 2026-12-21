@@ -25,12 +25,13 @@ import { renderSessionName } from '../shared/session-name.js'
 import { ACTION_TIMEOUT_MS, ATTEMPT_DEADLINE_MS, runWaitMs, CHECK_TIMEOUT_MS, STALE_TICK_MS, backoffUntil, jobInitiator, jobsDir, jobsToml, owedSlot, parseJobsConfig, attemptEnv, awakeTimeout, isSpawn, jobFromWire, targetLabel, parseEnvFile, tccFolder, externalFile, logFile, runnerLabel, resultFile, resultsDir, type AttemptArgs, type AttemptResult, type ExternalResult, type Job, type Outcome, type Recipe } from '../shared/jobs.js'
 import { externalResults, readDaemonState, readJobState, writeAtomic } from '../infra/job-files.js'
 import { lstartOf } from '../infra/processes.js'
+import { nowDate, nowMs } from '../shared/clock.js'
 
 export { parseJobs, parseJobsConfig, isPlatform, type Job, type JobTarget } from '../shared/jobs.js'
 
 // Everything a run does to the outside world goes through here, so tests swap it.
 export const jobsIO = {
-  now: () => new Date(),
+  now: () => nowDate(),
   // stdout is the contract: findings go there. The deadline covers a child that outlives `sh` and holds the pipe open.
   async check(cmd: string, timeoutMs = CHECK_TIMEOUT_MS, o: { cwd?: string; env?: Record<string, string | undefined> } = {}): Promise<{ code: number; out: string; err: string }> {
     // env is passed explicitly: Bun.spawn does not see later edits to process.env.PATH, and resolveConfig adds Homebrew to it.
@@ -333,7 +334,7 @@ export async function jobsLaunchdRun(platform: string, name: string, stateDir: s
 
 export const runIO = {
   send: (sock: string, req: CLIRequest): Promise<CLIResponseView> => sendRequest(sock, req, 15_000),
-  now: () => Date.now(),
+  now: () => nowMs(),
   sleep: (ms: number) => new Promise<void>(r => setTimeout(r, ms)),
   onSigint: (fn: () => void) => { process.on('SIGINT', fn) },
   lstartOf,

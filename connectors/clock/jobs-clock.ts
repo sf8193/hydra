@@ -17,7 +17,7 @@ import { migratedJobsToml } from '../../shared/schedules.js'
 import { schedulesAreSource } from '../../infra/schedule-source.js'
 import { timed } from '../../shared/loop-watch.js'
 import { awakeSince, suspendedSince } from '../../shared/resume.js'
-
+import { nowDate } from '../../shared/clock.js'
 const noSuch = (cfg: JobsConfig, name: string) => cfg.fromSchedules ? `no schedule named ${name} in hydra.toml` : `no job named ${name} in jobs.toml`
 
 /** A reservation with no pid this old means the daemon died between spawning and recording: look for the orphan. */
@@ -892,7 +892,7 @@ export function systemZone(): string | null {
 export function realDeps(o: Pick<ClockDeps, 'stateDir' | 'platform' | 'hydraEntry' | 'toMain' | 'mainStuck' | 'toTarget' | 'schedules' | 'reloadSchedules' | 'schedulesLoadedOk' | 'direct' | 'homeChannel' | 'gatewayConnected'> & { log?: (m: string) => void }): ClockDeps {
   return {
     ...o,
-    now: () => new Date(),
+    now: () => nowDate(),
     schedule: (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t) },
     sleep: ms => new Promise(r => setTimeout(r, ms)),
     openLock: openClockLock,

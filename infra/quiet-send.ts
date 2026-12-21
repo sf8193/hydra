@@ -5,6 +5,7 @@ import { clean } from '../shared/untrusted-text.js'
 import type { SendType } from '../shared/tool-definitions.js'
 import { noteWhere, TYPE_MARK, type NoteEntry, type Peer, type SessionNotes } from '../shared/rolling-notes.js'
 import type { PutAnswer } from '../shared/host-protocol.js'
+import { nowMs } from '../shared/clock.js'
 
 // Session-to-session sends reach the recipient's session in full. What each thread shows instead is `[threads] session_notes`
 // (shared/rolling-notes.ts): by default one message per thread, rewritten in place, a line per session it talks with (a question is
@@ -88,7 +89,7 @@ function sweep(dir: string, now: number): void {
 }
 
 /** Long text is saved under <dir>; the returned text is what the recipient session is shown. */
-export function spillIfLong(text: string, dir: string, from: string, to: string, now = Date.now()): { text: string; path?: string } {
+export function spillIfLong(text: string, dir: string, from: string, to: string, now = nowMs()): { text: string; path?: string } {
   if (text.length <= SPILL_THRESHOLD) return { text }
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   sweep(dir, now)
@@ -165,7 +166,7 @@ export async function quietSend(
   const noteFor = (dir: 'from' | 'to', peer: Party, spill?: string): Note => ({
     where,
     line: noteLine(dir, peer, o.type, o.text, o.summary, spill, o.from.name),
-    entry: { peer: { key: peer.name, name: peer.name, emoji: peer.emoji, ...(peer.url && { url: peer.url }) }, dir: dir === 'from' ? 'received' : 'sent', type: o.type, headline, at: Date.now() },
+    entry: { peer: { key: peer.name, name: peer.name, emoji: peer.emoji, ...(peer.url && { url: peer.url }) }, dir: dir === 'from' ? 'received' : 'sent', type: o.type, headline, at: nowMs() },
   })
   const [posted, echoed] = await Promise.all([
     post('note', () => io.postLine(noteFor('from', o.from, path))),

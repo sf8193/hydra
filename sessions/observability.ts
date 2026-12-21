@@ -19,6 +19,7 @@ import type { ConversationForensics } from '../engines/conversation-forensics.js
 import { createHostHealth, type HostHealth } from '../infra/host-health.js'
 import { byteTmuxName } from '../shared/constants.js'
 import { takeWorstLagMs, timed } from '../shared/loop-watch.js'
+import { nowMs } from '../shared/clock.js'
 
 const VITALS_INTERVAL_MS = 60_000
 
@@ -143,7 +144,7 @@ export function startVitalsSnapshots(isConnected: (id: string) => boolean, { ale
 }
 
 async function vitalsTick(isConnected: (id: string) => boolean, host: HostHealth): Promise<void> {
-  const now = Date.now()
+  const now = nowMs()
   // Prune diagnostic state for gone-or-dead sessions. Each map/set is pruned by
   // liveness independently: a session that registered (→ correlatedSessions) but
   // never yielded an RSS sample (→ absent from vitalsSamples) must still be
@@ -299,7 +300,7 @@ export function recordSessionDeath(info: SessionInfo, reason: string, protocolCo
   if (info.debugLogPath) {
     try { const d = tailSpawnLog(info.debugLogPath, 10); if (d.length > 0) debugTail = d } catch {}
   }
-  process.stderr.write(buildAutopsy(info, reason, tail, Date.now(), getVitalsSample(info.sessionId), { exitFileLines, stderrTail, debugTail, protocolContext, resumeCount: info.resumeCount }) + '\n')
+  process.stderr.write(buildAutopsy(info, reason, tail, nowMs(), getVitalsSample(info.sessionId), { exitFileLines, stderrTail, debugTail, protocolContext, resumeCount: info.resumeCount }) + '\n')
   markDead(info, 'died from crash')
 }
 

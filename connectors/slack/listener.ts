@@ -18,6 +18,7 @@ import { ConnectedApps } from './apps.js'
 import { timed } from '../../shared/loop-watch.js'
 import { awakeSince, suspendedSince, describeCause, type ResumeDetector } from '../../shared/resume.js'
 import { buildSocketApp, explainSlackError, messageBody, parseAuth, setReaction, unfurlFields } from '../../shared/slack-client.js'
+import { nowMs } from '../../shared/clock.js'
 
 /**
  * The Slack connector for one app: one Socket Mode connection that feeds `message` events to the watcher, and the catch-up pass
@@ -339,7 +340,7 @@ export class SlackListener {
   private readonly groupDms = new Set<string>()
 
   constructor(private readonly d: ListenerDeps) {
-    this.now = d.now ?? Date.now
+    this.now = d.now ?? nowMs
     this.resumes = d.resumes ?? { awakeSince, suspendedSince }
     this.id = d.app ?? DEFAULT_SLACK_APP
     this.apps = d.apps ?? new ConnectedApps({ now: this.now, log: d.log, alert: t => d.alert(t) })

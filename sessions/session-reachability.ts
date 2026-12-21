@@ -5,10 +5,11 @@
 import { transport } from './bridge-transport.js'
 import { registry, threadRegistry, type SessionInfo, type SessionRegistry, type ThreadRegistry } from './registry.js'
 import { occupancyOf, occupied, type Occupancy, type OccupancySubject } from './occupancy.js'
+import { nowMs } from '../shared/clock.js'
 
 export function occupancy(
   info: OccupancySubject | undefined,
-  now = Date.now(),
+  now = nowMs(),
   records: Iterable<OccupancySubject> = registry.values(),
 ): Occupancy {
   return occupancyOf(info, info ? transport.bridgeState(info.sessionId) : { connected: false }, now, records)

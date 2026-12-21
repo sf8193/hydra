@@ -220,6 +220,7 @@ function startsRegex(out: string): boolean {
   while (j >= 0 && /\s/.test(out[j])) j--
   if (j < 0) return true
   const ch = out[j]
+  if (ch === '!' && /[\w$)\]]/.test(out[j - 1] ?? '')) return false  // `x! / 2`: a non-null assertion, then a division
   if (REGEX_PREV_CHAR.has(ch)) return true
   if (/[A-Za-z0-9_$]/.test(ch)) {
     let k = j

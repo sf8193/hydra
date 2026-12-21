@@ -24,6 +24,7 @@ import { persistRun } from './persist.js'
 import { cleanupRun, setRunTools } from './tools.js'
 import { armDeferredFallback, canDeferFallback, canFallbackOnDeath } from './fallback-rules.js'
 import { beginRun, cancelRun, capLeftMs, enterFallbackPhase, onRunDisconnect, resetTimeout, resumeParticipant, startHealthMonitor } from './transitions.js'
+import { nowDate, nowMs } from '../../shared/clock.js'
 
 /** How long after boot a participant's bridge has to be back before its absence is handled as a disconnect (the 3 s auto-resume, then the grace timer). */
 const RECONNECT_WINDOW_MS = 30_000
@@ -43,7 +44,7 @@ export type ResumePlan =
  */
 export const STALE_RUN_MS = 3 * 60 * 60 * 1000
 
-export function planResume(rec: RunRecord, protocols: Record<string, Protocol> = PROTOCOLS, now = Date.now()): ResumePlan {
+export function planResume(rec: RunRecord, protocols: Record<string, Protocol> = PROTOCOLS, now = nowMs()): ResumePlan {
   if (now - rec.savedAt > STALE_RUN_MS) return { kind: 'end', why: `it was last saved ${Math.round((now - rec.savedAt) / 3_600_000)}h ago, longer than a run lasts` }
   const proto = protocols[rec.protocol]
   if (!proto) return { kind: 'end', why: `this hydra does not know the "${rec.protocol}" protocol` }
@@ -90,7 +91,7 @@ async function endGuestsOfUnreadableRuns(): Promise<void> {
     if (info.threadId) await safeSend(info.threadId, text).catch(() => {})
     const ownerId = info.threadId ? registry.getByThread(info.threadId) : undefined
     const owner = ownerId ? registry.get(ownerId) : undefined
-    if (owner && occupied(occupancy(owner))) transport.sendOrQueue(owner.sessionId, { type: 'notification', content: `[system] ${text}`, meta: { chat_id: info.threadId!, message_id: '', user: 'system', user_id: 'system', ts: new Date().toISOString() } })
+    if (owner && occupied(occupancy(owner))) transport.sendOrQueue(owner.sessionId, { type: 'notification', content: `[system] ${text}`, meta: { chat_id: info.threadId!, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() } })
     process.stderr.write(`daemon: guest ${info.sessionId} ended at boot: a run file could not be read\n`)
   }
 }
@@ -206,7 +207,7 @@ async function endRun(rec: RunRecord, why: string): Promise<void> {
     : `⚠️ **A ${rec.protocol} run was lost:** ${why}. Start it again the way you started it.`
   await safeSend(rec.threadId, text).catch(() => {})
   const owner = registry.get(rec.ownerSessionId)
-  if (owner && occupied(occupancy(owner))) transport.sendOrQueue(owner.sessionId, { type: 'notification', content: `[system] ${text}`, meta: { chat_id: rec.threadId, message_id: '', user: 'system', user_id: 'system', ts: new Date().toISOString() } })
+  if (owner && occupied(occupancy(owner))) transport.sendOrQueue(owner.sessionId, { type: 'notification', content: `[system] ${text}`, meta: { chat_id: rec.threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() } })
   removeRunRecord(rec.id)
   process.stderr.write(`daemon: ${rec.protocol} run ${rec.id} ended at boot: ${why}\n`)
 }

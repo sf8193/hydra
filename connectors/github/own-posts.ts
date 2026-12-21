@@ -11,6 +11,7 @@
 // Kept by the target the watches deliver to, so a successor in the same thread or specialist keeps them; in memory only,
 // so after a restart an own post the next poll reads is delivered, as before.
 import type { PrRef } from './gh-api.js'
+import { nowMs } from '../../shared/clock.js'
 
 type OwnPost = {
   since: number
@@ -46,7 +47,7 @@ const live = (p: OwnPost, now: number) => p.until === undefined ? p.since > now 
 
 /** One report of `target`'s call that started at `since`: its start, or (`done`) its end. */
 export function recordOwnPost(target: string, since: number, report: PostReport): void {
-  const now = Date.now()
+  const now = nowMs()
   const kept = (posts.get(target) ?? []).filter(p => live(p, now))
   let post = kept.find(p => p.since === since)
   if (!post) kept.push(post = { since: Math.min(since, now), prs: [], numbers: [], anchors: new Set(), unlinked: false })
@@ -74,7 +75,7 @@ export const forgetOwnPosts = (target: string): void => { posts.delete(target) }
  * account, every item is another's: delivered, as before.
  */
 export async function ownPostsOn(target: string, pr: PrRef, login: () => Promise<string | undefined>): Promise<(item: PostedItem) => Whose> {
-  const now = Date.now()
+  const now = nowMs()
   const mine = (posts.get(target) ?? []).filter(p => live(p, now) &&
     (p.until === undefined ? namesNone(p) || names(p, pr) : p.anchors.size > 0 || (p.unlinked && names(p, pr))))
   if (mine.length === 0) return () => 'other'

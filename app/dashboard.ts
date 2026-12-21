@@ -30,6 +30,7 @@ import { DEFAULT_LAYOUT, type HolderGroup, type HomeLayout, type HomeModule } fr
 import { nest, rowCount } from '../shared/home-tree.js'
 import { classicTab } from './home-classic.js'
 import type { ClassicBoard } from '../shared/home-board-classic.js'
+import { nowMs } from '../shared/clock.js'
 const DEBOUNCE_MS = 2000
 const PERIODIC_REFRESH_MS = 5 * 60 * 1000
 const STATUS_CHECK_MS = 20_000
@@ -135,7 +136,7 @@ const listedStatus = async (s: SessionInfo, cards: CardsByThread): Promise<HomeS
 
 /** `listedStatus` of each session, the decision log read once for all of them. */
 export const listedStatuses = (sessions: SessionInfo[]): Promise<HomeStatus[]> => {
-  const cards = readCards(Date.now())
+  const cards = readCards(nowMs())
   return Promise.all(sessions.map(s => listedStatus(s, cards)))
 }
 
@@ -156,7 +157,7 @@ function readCards(now: number): CardsByThread {
 }
 
 /** Rows for the first `limit` of `live`, each with its status read by `probe` and its thread's decision cards (`cards`, read by the caller that ordered `live` by them); and every session past `limit` whose turn is the operator's (holdsOperatorTurn, its decision cards read); the rest are counted, not read. `now` is the clock every row's ages are drawn against (a test fixes it). */
-async function rowsOf(live: SessionInfo[], limit: number, cards: CardsByThread, probe: Probe = sessionStatus, now: number = Date.now()): Promise<{ rows: SessionRow[]; more: number }> {
+async function rowsOf(live: SessionInfo[], limit: number, cards: CardsByThread, probe: Probe = sessionStatus, now: number = nowMs()): Promise<{ rows: SessionRow[]; more: number }> {
   // The cap limits the rows read and drawn, never which needs exist: a session whose turn is the operator's past it is read all the same, so its items and its count reach On you.
   const shown = [...live.slice(0, limit), ...live.slice(limit).filter(s => holdsOperatorTurn(cards, s))]
   const read = shown.map(s => cardsAndWaits(cards, s))
@@ -208,7 +209,7 @@ type RecentRow = {
  * session was spawned with is what it was asked, never what was done, so it is not a stand-in. `except`: the thread of the board's own session.
  */
 function getRecentCompleted(limit: number = MAX_RECENT_BLOCKS, include: (sessionId: string) => boolean = () => true, except?: string): RecentRow[] {
-  const now = Date.now()
+  const now = nowMs()
   const threads = [...threadRegistry.values()]
     .filter(t => t.description && t.threadId !== except && t.sessionHistory.at(-1)?.endedAt != null && include(t.sessionHistory.at(-1)!.sessionId))
     .sort((a, b) => b.lastActive - a.lastActive)
@@ -382,7 +383,7 @@ const namesOf = (rows: readonly BoardSession[]): { name: string; url: string }[]
 function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], opts: BoardOpts): HomeBoard {
   const rows = withBuilderTurns(listed0)
   const first = opts.scope?.own
-  const at = opts.at ?? Date.now()
+  const at = opts.at ?? nowMs()
   const layout = opts.layout ?? DEFAULT_LAYOUT
   const has = (m: HomeModule) => layout.modules.includes(m)
   const tree = has('tree')
@@ -476,7 +477,7 @@ function descendants(rows: readonly SessionRow[], root: SessionRow): Set<string>
 function homeBoards(probe: Probe = sessionStatus): (channelId: string, all: boolean, rows: number, layout?: HomeLayout) => Promise<HomeBoard> {
   const building = new Map<string, Promise<HomeBoard>>()
   const build = async (scope: ReturnType<typeof homeScope>, channelId: string, rows: number, layout?: HomeLayout): Promise<HomeBoard> => {
-    const cards = readCards(Date.now())
+    const cards = readCards(nowMs())
     if (!scope) {
       const { rows: shown, more } = await rowsOf(liveSessions(cards), rows, cards, probe)
       return buildBoard(shown, more, getRecentCompleted(), { ended: unseenCrashes(), ...homeDrawn(layout) })

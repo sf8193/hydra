@@ -10,6 +10,7 @@
 import { execFile } from 'child_process'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
+import { nowDate } from '../shared/clock.js'
 
 const PLUGIN_VERSION = '0.0.4'
 
@@ -180,7 +181,7 @@ export async function ensureBridgeReady(targetDir: string, install: InstallRunne
   let installed = false
   if (!existsSync(marker)) {
     await install(targetDir)
-    writeFileSync(marker, `${new Date().toISOString()}\n`)
+    writeFileSync(marker, `${nowDate().toISOString()}\n`)
     installed = true
   }
   const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))

@@ -18,6 +18,7 @@ import { daemonPastOrphanGrace, occupied } from '../sessions/occupancy.js'
 import { firstChars } from '../shared/text.js'
 import { classicLinks } from './home-classic-links.js'
 import { classicStatus, type ClassicBoard, type ClassicSession, type ClassicStatus } from '../shared/home-board-classic.js'
+import { nowMs } from '../shared/clock.js'
 
 /** The tab's rows. Each session is up to 3 blocks and Slack caps a view at 100: 25 sessions (75), 5 recent (10), the fixed blocks (~10). */
 export const CLASSIC_MAX_SESSIONS = 25
@@ -71,7 +72,7 @@ const liveSessions = (): SessionInfo[] =>
   [...registry.values()].sort((a, b) => b.lastActive - a.lastActive).filter(s => occupied(occupancy(s)))
 
 async function rowsOf(live: SessionInfo[], limit: number, probe: Probe): Promise<{ rows: Row[]; more: number }> {
-  const now = Date.now()
+  const now = nowMs()
   const shown = live.slice(0, limit)
   const statuses = await Promise.all(shown.map(probe))
   const rows = shown.map((s, i): Row => {
@@ -97,7 +98,7 @@ async function rowsOf(live: SessionInfo[], limit: number, probe: Probe): Promise
 }
 
 function recentCompleted(): ClassicBoard['recent'] {
-  const now = Date.now()
+  const now = nowMs()
   return [...threadRegistry.values()]
     .filter(t => t.sessionHistory.some(h => h.endedAt != null))
     .sort((a, b) => b.lastActive - a.lastActive)
@@ -143,7 +144,7 @@ function classicSession(r: Row): ClassicSession {
   }
 }
 
-function buildBoard(rows: Row[], more: number, recent: ClassicBoard['recent'], at = Date.now()): ClassicBoard {
+function buildBoard(rows: Row[], more: number, recent: ClassicBoard['recent'], at = nowMs()): ClassicBoard {
   return { title: 'Active Sessions', sessions: rows.map(classicSession), more, recent, at }
 }
 

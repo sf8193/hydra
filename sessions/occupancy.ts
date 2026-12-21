@@ -27,6 +27,7 @@ import type { HostName, SessionLiveness } from '../shared/host-protocol.js'
 import { awakeSince } from '../shared/resume.js'
 import { STUCK_PREFIX } from '../shared/exit-codes.js'
 import type { BlockingKind, BlockingState } from '../engines/engine-adapter.js'
+import { nowMs } from '../shared/clock.js'
 
 /** The one grace window: how long a running session may go without a bridge before it counts as orphaned. */
 export const ORPHAN_GRACE_MS = 90_000
@@ -43,7 +44,7 @@ let daemonStartedAtOverride: number | undefined
 export function _setDaemonStartedAtForTesting(at: number | undefined): void { daemonStartedAtOverride = at }
 
 function daemonStartedAt(): number {
-  return daemonStartedAtOverride ?? Date.now() - process.uptime() * 1000
+  return daemonStartedAtOverride ?? nowMs() - process.uptime() * 1000
 }
 
 /**
@@ -52,7 +53,7 @@ function daemonStartedAt(): number {
  * restarts it: a session with no bridge gets its window from the first answer after that hang. One timeout does not, or a blip
  * would hide a real orphan.
  */
-export function bridgeWaitMs(createdAt: number, now = Date.now()): number {
+export function bridgeWaitMs(createdAt: number, now = nowMs()): number {
   return awakeSince(Math.max(createdAt, daemonStartedAt(), tmuxGraceFrom()), now)
 }
 
@@ -114,7 +115,7 @@ export function classifyOccupancy(input: {
 export function occupancyOf(
   info: OccupancySubject | undefined,
   bridge: BridgeState,
-  now = Date.now(),
+  now = nowMs(),
   records: Iterable<OccupancySubject> = registry.values(),
 ): Occupancy {
   if (!info) return 'none'

@@ -13,6 +13,7 @@ import { handleResumeIntercept } from './commands/thread.js'
 import { refreshDashboardNow } from './dashboard.js'
 import { daemonPastOrphanGrace } from '../sessions/occupancy.js'
 import { homeRecoverable } from '../infra/home-status.js'
+import { nowDate } from '../shared/clock.js'
 
 const liveDeps = {
   session: (sessionId: string) => registry.get(sessionId),
@@ -116,7 +117,7 @@ export async function runHomeSpawnAction(topic: string, userId: string): Promise
       transport.sendToBridge(mainBridge, {
         type: 'notification',
         content: `[system] Spawned ${emojiOfName(result.name)} \`${result.name}\`${labelSuffix}${modelSuffix} for: ${cleanTopic}${result.url ? ` — ${result.url}` : ''}`,
-        meta: { chat_id: 'home', message_id: '', user: 'system', user_id: userId, ts: new Date().toISOString() },
+        meta: { chat_id: 'home', message_id: '', user: 'system', user_id: userId, ts: nowDate().toISOString() },
       })
     }
 

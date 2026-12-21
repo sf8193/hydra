@@ -27,6 +27,7 @@ import { buildSessionInstructions, initialToolsForBridgeEnv, parseChatPlatform }
 import { withRaisedFdLimit } from '../shared/spawn-env.js'
 import { AGY_CONFIG, copyClaudeMcpServers, hooksConfigIn, linkClaudeCustomizations, mcpConfigIn, registerHydraHooks, registerHydraTools } from './agy-config.js'
 import { agyContextTokens, agyState, agyStateDir, agyStateFile, agyTurn } from './agy-session.js'
+import { nowMs } from '../shared/clock.js'
 
 /** A Gemini API key, if the operator keeps one: agy then runs in its API-key mode, else on its own login. Only this file's path is on a command line. */
 export const AGY_API_KEY_FILE = join(STATE_DIR, AGY_API_KEY_NAME)
@@ -123,9 +124,9 @@ export class AgyEngine implements EngineAdapter {
     const text = formatNotification(content, meta as Record<string, string> | undefined)
     const pollMs = this.timing.pollMs ?? 250
     const landedWaitMs = this.timing.landedWaitMs ?? LANDED_WAIT_MS
-    if (Date.now() - info.createdAt < FRESH_START_MS) {
-      for (const start = Date.now(); this.turn(info, 0).live === null; await Bun.sleep(pollMs)) {
-        if (Date.now() - start > READY_WAIT_MS) return { status: 'rejected', retryable: true, reason: `${info.tmuxName} has not finished starting: agy has sent no first event` }
+    if (nowMs() - info.createdAt < FRESH_START_MS) {
+      for (const start = nowMs(); this.turn(info, 0).live === null; await Bun.sleep(pollMs)) {
+        if (nowMs() - start > READY_WAIT_MS) return { status: 'rejected', retryable: true, reason: `${info.tmuxName} has not finished starting: agy has sent no first event` }
       }
     }
     // A busy agy queues the message and draws only its first line, so the head counts as landed too.
@@ -146,7 +147,7 @@ export class AgyEngine implements EngineAdapter {
     } catch (err) {
       return { status: 'rejected', retryable: false, reason: `the message was pasted into ${info.tmuxName} but Enter failed: ${err instanceof Error ? err.message : err}` }
     }
-    for (const start = Date.now(); Date.now() - start < landedWaitMs; await Bun.sleep(pollMs)) {
+    for (const start = nowMs(); nowMs() - start < landedWaitMs; await Bun.sleep(pollMs)) {
       if (await seen() > before) return { status: 'accepted', via: 'tmux-paste' }
     }
     const last = await pane()

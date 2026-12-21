@@ -17,6 +17,7 @@ import { systemEnv } from '../infra/load-env.js'
 import { RESERVED_SESSION_NAMES } from '../shared/session-catalog.js'
 import { permissionGapLine, type PermissionGap } from '../shared/permission-gaps.js'
 import { macosGateIssue } from '../config/server-sandbox.js'
+import { nowDate, nowMs } from '../shared/clock.js'
 
 // ---------------------------------------------------------------------------
 // Config resolution (replaces env-setup.sh)
@@ -225,7 +226,7 @@ export function tmuxPanePid(name: string): number | undefined {
 export function tmuxSessionAge(name: string): number | null {
   try {
     const created = execFileSync('tmux', ['display-message', '-t', name, '-p', '#{session_created}'], { stdio: ['pipe', 'pipe', 'pipe'], encoding: 'utf-8', env: execEnv() }).trim()
-    return Math.floor(Date.now() / 1000) - parseInt(created)
+    return Math.floor(nowMs() / 1000) - parseInt(created)
   } catch { return null }
 }
 
@@ -302,7 +303,7 @@ export function hasOrphanBytes(sockPath: string): boolean {
 
 export function appendLog(logPath: string, msg: string): void {
   try {
-    const line = `${new Date().toLocaleString()}: ${msg}\n`
+    const line = `${nowDate().toLocaleString()}: ${msg}\n`
     writeFileSync(logPath, line, { flag: 'a' })
   } catch {}
 }
@@ -320,9 +321,9 @@ export function shq(s: string): string {
 // ---------------------------------------------------------------------------
 
 export async function waitForSocket(sockPath: string, timeoutMs: number, quiet = false): Promise<boolean> {
-  const start = Date.now()
+  const start = nowMs()
   if (!quiet) process.stdout.write('waiting for socket')
-  while (Date.now() - start < timeoutMs) {
+  while (nowMs() - start < timeoutMs) {
     if (existsSync(sockPath)) {
       try {
         if (statSync(sockPath).isSocket()) {

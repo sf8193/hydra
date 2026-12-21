@@ -28,6 +28,7 @@ import { transport } from '../sessions/bridge-transport.js'
 import { registry, type SessionInfo } from '../sessions/registry.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import type { LoginFailedTurn, LoginFallback, LoginRenewal, SignInVia } from '../engines/engine-adapter.js'
+import { nowDate, nowMs } from '../shared/clock.js'
 
 // ---------------------------------------------------------------------------
 // Seams
@@ -104,7 +105,7 @@ const defaultIO: LoginOutageIO = {
   loginFailedTurn: (p) => p.lostTurn(),
   notify: (sessionId, chatId, text) => transport.sendOrQueue(sessionId, {
     type: 'notification', content: text, deferUntilTurnComplete: true,
-    meta: { chat_id: chatId, message_id: '', user: 'system', user_id: 'system', ts: new Date().toISOString() },
+    meta: { chat_id: chatId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() },
   }),
   redeliver: (sessionId, d) => {
     transport.sendOrQueue(sessionId, { type: 'notification', again: true, content: d.content, allowPiggyback: true, deferUntilTurnComplete: true, meta: d.meta })
@@ -114,7 +115,7 @@ const defaultIO: LoginOutageIO = {
   operator: () => operatorIds()[0],
   defaultChannel: () => probe ? probe.defaultChannel() : DEFAULT_SESSION_CHANNEL,
   sleep: (ms) => new Promise(r => setTimeout(r, ms)),
-  now: () => probe ? probe.now() : Date.now(),
+  now: () => probe ? probe.now() : nowMs(),
   relaunch: (s, onto) => relauncher ? relauncher(s, onto) : Promise.resolve({ ok: false, reason: 'no relaunch is bound' }),
   onFallback: () => [...registry.values()].flatMap(info => {
     const fallback = info.signInVia === 'fallback' && live(info) ? info.adapter.loginFallback?.(info) : null

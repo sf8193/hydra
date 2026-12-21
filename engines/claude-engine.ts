@@ -43,6 +43,7 @@ import { bridgeServerCommands, claudeBuiltins, claudeSettingsProblems, claudeVer
 import { syncDaemonBridge } from './bridge-sync.js'
 import { clearNeedsAuthEntry, describeSetAt, NEEDS_AUTH_CLEARED_NOTE } from './claude-needs-auth.js'
 import { isRestricted, isRestrictedPolicy } from '../shared/policy-record.js'
+import { nowMs } from '../shared/clock.js'
 
 /** What a restricted launch builds the listed servers' sandbox from, as the daemon has it now: the probes and the places to keep servers out of. */
 type SandboxInputs = { env: LoadEnv; roots: PrivateRoot[] }
@@ -241,7 +242,7 @@ const CLAUDE_FALLBACK: LoginFallback = {
 const loginBackAfter = new Set<string>()
 const stillLapsedCheckedAt = new Map<string, number>()
 const STILL_LAPSED_REUSE_MS = 15_000
-export function stillFailedOnLogin(turn: LoginFailedTurn | null, now = Date.now()): boolean {
+export function stillFailedOnLogin(turn: LoginFailedTurn | null, now = nowMs()): boolean {
   if (!turn) return false
   if (!turn.at) return true
   if (loginBackAfter.has(turn.at)) return false
@@ -471,7 +472,7 @@ export class ClaudeEngine implements EngineAdapter {
 
     // A needs-auth entry for the bridge would make this process skip it silently (claude-needs-auth.ts).
     const cleared = await clearNeedsAuthEntry(BRIDGE_MCP_SERVER_KEY)
-    if (cleared) process.stderr.write(`daemon: cleared Claude Code needs-auth cache entry for ${cleared.key} (set ${describeSetAt(cleared.setAt, Date.now())}) before launching ${tmuxName}\n`)
+    if (cleared) process.stderr.write(`daemon: cleared Claude Code needs-auth cache entry for ${cleared.key} (set ${describeSetAt(cleared.setAt, nowMs())}) before launching ${tmuxName}\n`)
 
     process.stderr.write(`daemon: spawn ${tmuxName}: creating the tmux session\n`)
     process.stderr.write(`daemon: spawn ${tmuxName}: inner cmd = ${inner.slice(0, 300)}...\n`)
@@ -562,7 +563,7 @@ export class ClaudeEngine implements EngineAdapter {
       const pane = this.paneFooter(info)
       return pane === null ? null : { usedTokens: 0, contextWindow: 0, percent: pane.percent }
     }
-    const now = Date.now()
+    const now = nowMs()
     const due = now - (lastContextCheckAt.get(info.tmuxName) ?? 0) >= CONTEXT_CHECK_EVERY_MS
     // After a `/model` switch the transcript cannot name the window; Claude Code's own `ctx: N%` can, so it is the reading.
     const pane = t.switched || due ? this.paneFooter(info) : null

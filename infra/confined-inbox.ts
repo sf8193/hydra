@@ -13,9 +13,10 @@ import { randomBytes } from 'crypto'
 import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, unlinkSync, writeSync } from 'fs'
 import { join } from 'path'
 import { INBOX_DIR_NAME, INBOX_LIMITS, type InboxLimits } from '../config/write-confinement.js'
+import { nowMs } from '../shared/clock.js'
 
 /** Test seams: the random part and stamp of a name, the write of the bytes, and the points where a session's background shell would swap the folder: before the folder is opened, before the file is created, after it is created, after the check. */
-export const inboxHooks = { rand: (): string => randomBytes(4).toString('hex'), stamp: (): string => String(Date.now()), beforeOpenDir: (): void => {}, beforeCreate: (): void => {}, afterCreate: (): void => {}, afterCheck: (): void => {}, write: (fd: number, data: Uint8Array, at: number): number => writeSync(fd, data, at, data.length - at) }
+export const inboxHooks = { rand: (): string => randomBytes(4).toString('hex'), stamp: (): string => String(nowMs()), beforeOpenDir: (): void => {}, beforeCreate: (): void => {}, afterCreate: (): void => {}, afterCheck: (): void => {}, write: (fd: number, data: Uint8Array, at: number): number => writeSync(fd, data, at, data.length - at) }
 
 /** The inbox folder of a workdir, made (0700) if absent, or brought to 0700 if it is the daemon's to: refused (thrown) when it is a link or anything but a folder. Returns its resolved path. */
 export function prepareConfinedInbox(workdir: string): string {

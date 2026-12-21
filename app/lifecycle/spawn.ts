@@ -28,6 +28,7 @@ import {
   resolveOrCreateThread, resolveSpawnPolicy, tellThread, verifyPolicyLaunch,
   type SpawnCarry, type SpawnOriginType,
 } from './spawn-stages.js'
+import { nowMs } from '../../shared/clock.js'
 
 /** Unified session creation -- spawn, fork, and handoff all flow through here via SpawnOpts. */
 export async function doSpawnSession(topic: string, chatId?: string, messageId?: string, opts?: SpawnOpts): Promise<SpawnResult> {
@@ -201,7 +202,7 @@ async function spawnOnHost(host: HostName, args: { topic: string; chatId?: strin
       throw err
     })
 
-    now = Date.now()
+    now = nowMs()
     sessionMetadata = {
       role: 'worker' as const,
       tools: spawnToolNames(adapter, restrictedPolicy ? 'restricted' : spawnType),

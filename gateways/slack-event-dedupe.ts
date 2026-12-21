@@ -1,3 +1,4 @@
+import { nowMs } from '../shared/clock.js'
 // A tag in a channel the bot is in reaches the gateway twice: as a `message` event (with the message's files) and as an
 // `app_mention` event (without them), both under the same channel and ts. One of the two is delivered, and it is the `message` one.
 // A leaf: no Bolt, no daemon.
@@ -13,7 +14,7 @@ type Seen = { state: 'message' | 'mention' | 'waiting'; expires: number; timer?:
 export class SlackEventDedupe {
   private seen = new Map<string, Seen>()
 
-  constructor(private graceMs: number = MENTION_GRACE_MS, private now: () => number = Date.now) {}
+  constructor(private graceMs: number = MENTION_GRACE_MS, private now: () => number = nowMs) {}
 
   /** The key of a message event: its channel and ts. */
   static key(channel: string, ts: string): string { return `${channel}:${ts}` }

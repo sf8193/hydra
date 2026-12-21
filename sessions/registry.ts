@@ -18,6 +18,7 @@ import type { OverviewHolder, ProgressOverview } from '../shared/home-board.js'
 import type { ReplyMarks } from '../infra/home-status.js'
 import type { AdoptedWorktree, HostName, SessionWorktree } from '../shared/host-protocol.js'
 import { hosts } from '../infra/host/pool.js'
+import { nowMs } from '../shared/clock.js'
 export type { AdoptedWorktree, SessionWorktree }
 
 // ---------------------------------------------------------------------------
@@ -375,7 +376,7 @@ export class SessionRegistry {
 
   addMember(threadId: string, sessionId: string, label?: string): ThreadMember {
     const members = this.threadMembers.get(threadId) ?? []
-    const member: ThreadMember = { sessionId, role: 'member', label, joinedAt: Date.now() }
+    const member: ThreadMember = { sessionId, role: 'member', label, joinedAt: nowMs() }
     members.push(member)
     this.threadMembers.set(threadId, members)
     return member
@@ -385,7 +386,7 @@ export class SessionRegistry {
     const members = this.threadMembers.get(threadId)
     if (!members) return
     const member = members.find(m => m.sessionId === sessionId && !m.leftAt)
-    if (member) member.leftAt = Date.now()
+    if (member) member.leftAt = nowMs()
   }
 
   getMembers(threadId: string): ThreadMember[] {
@@ -593,7 +594,7 @@ export class SessionRegistry {
           delete info.deadAt
           restored++
         } else {
-          info.deadAt = info.deadAt ?? Date.now()
+          info.deadAt = info.deadAt ?? nowMs()
           dead++
         }
         this.sessions.set(info.sessionId, info)
@@ -694,7 +695,7 @@ export class ThreadRegistry {
     /** The start continues the thread's own session (resume, respawn, revive, handoff, or its lineage's owner spawning into it): it keeps that session's `hydraMade`. */
     continuesThread?: boolean,
   }): void {
-    const now = Date.now()
+    const now = nowMs()
     let thread = this.threads.get(threadId)
     // Read before this start's entry is pushed: the entry it continues is the thread's last.
     const madeForThis = !!opts.hydraMade || (!!opts.continuesThread && this.madeFor(threadId))
@@ -764,7 +765,7 @@ export class ThreadRegistry {
   closeHistoryEntry(threadId: string, info: SessionInfo, ended?: SessionEnd): void {
     const thread = this.threads.get(threadId); if (!thread) return
     const entry = thread.sessionHistory.find(h => h.sessionId === info.sessionId && !h.endedAt)
-    if (entry) this.closeEntry(entry, info, Date.now(), ended); else if (ended !== 'died from crash') seeEnd(thread.sessionHistory.findLast(h => h.sessionId === info.sessionId))   // any close that is not a crash of a record whose crash is already on the board: the operator has dealt with it
+    if (entry) this.closeEntry(entry, info, nowMs(), ended); else if (ended !== 'died from crash') seeEnd(thread.sessionHistory.findLast(h => h.sessionId === info.sessionId))   // any close that is not a crash of a record whose crash is already on the board: the operator has dealt with it
     this.persist()
   }
 
@@ -895,7 +896,7 @@ export class ThreadRegistry {
 export const threadRegistry = new ThreadRegistry()
 
 /** The one writer of a death (markRevived is its undoing): `deadAt` on the record and `endedAt` on its history entry, together, with how it ended (`ended`, said at every call; null for a kept-record end nobody classified, which records none). Keeps the first stamp. Returns true on the alive -> dead transition. */
-export function markDead(info: SessionInfo, ended: SessionEnd | null, at = Date.now()): boolean {
+export function markDead(info: SessionInfo, ended: SessionEnd | null, at = nowMs()): boolean {
   const fresh = info.deadAt === undefined
   info.deadAt ??= at
   // What a launch wrote for the session goes with it: a restricted session's generated config (it holds token values) and the

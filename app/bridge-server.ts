@@ -39,6 +39,7 @@ import { parseBridgeToDaemonMessage } from '../shared/bridge-protocol.js'
 import { bridgeRegistrationPolicy, isRemoteConn, remoteCliGate, remoteRegisterGate, verifyBridgeRegistration } from '../sessions/cli-caller.js'
 import { dropsNotificationsNow, landsAsTurn } from './delivery-expectation.js'
 import { endOnDone } from './ephemeral-done.js'
+import { nowMs } from '../shared/clock.js'
 
 const DEATH_DETECT_DELAY_MS = 3_000
 const BRIDGE_LIFE_READ_DELAY_MS = BRIDGE_SHUTDOWN_GRACE_MS + 1_000
@@ -72,7 +73,7 @@ const flapTracker = new Map<string, number[]>()
 const mainBridge = createMainBridgeCycle()
 
 function trackRegistration(sessionId: string): boolean {
-  const now = Date.now()
+  const now = nowMs()
   const timestamps = flapTracker.get(sessionId) ?? []
   timestamps.push(now)
   const recent = timestamps.filter(t => now - t < FLAP_WINDOW_MS)
@@ -173,12 +174,12 @@ function handleBridgeMessage(conn: BridgeConn, raw: string): void {
         const incumbent = transport.get(sessionId)
         const hasOtherIncumbent = !!incumbent && incumbent.socket !== conn.socket
         const hold = incumbentHolds.get(sessionId)
-        const held = hasOtherIncumbent && !!hold && Date.now() < hold.until && hold.socket === incumbent!.socket
+        const held = hasOtherIncumbent && !!hold && nowMs() < hold.until && hold.socket === incumbent!.socket
         if (hold && !held) incumbentHolds.delete(sessionId) // expired, or its incumbent is gone
         // A refused registration must not feed the flap detector (same rule as 'main').
         const action = sessionFlapAction({ hasOtherIncumbent, held, flapping: !held && trackRegistration(sessionId) })
         if (action === 'refuse' || action === 'hold') {
-          if (action === 'hold') incumbentHolds.set(sessionId, { until: Date.now() + MAIN_COOLDOWN_MS, socket: incumbent!.socket })
+          if (action === 'hold') incumbentHolds.set(sessionId, { until: nowMs() + MAIN_COOLDOWN_MS, socket: incumbent!.socket })
           process.stderr.write(action === 'hold'
             ? `daemon: bridge for ${sessionId} flapping with another live bridge on the same id — holding the incumbent, refusing newcomer. A second process is using this session's HYDRA_SESSION_ID (a probe or child claude run from its shell?); stop it. Session NOT killed.\n`
             : `daemon: bridge for ${sessionId}: another live bridge holds this id — refusing newcomer\n`)
@@ -249,7 +250,7 @@ function handleBridgeMessage(conn: BridgeConn, raw: string): void {
         const incumbent = transport.get('main')
         const hasOtherIncumbent = !!incumbent && incumbent.socket !== conn.socket
         mainHadOtherIncumbent = hasOtherIncumbent
-        const now = Date.now()
+        const now = nowMs()
 
         // Cooldown refusal — do NOT track this registration. Refused
         // registrations must not feed the flap detector, or the guard's own
@@ -286,7 +287,7 @@ function handleBridgeMessage(conn: BridgeConn, raw: string): void {
         // must run in the same synchronous pass as this notifyReplaced (before the
         // evicted socket's async 'end' arrives) — do not insert an await between
         // them, or the 'replaced' reason will be lost. See main-bridge-cycle.ts.
-        if (sessionId === 'main') mainBridge.notifyReplaced(Date.now())
+        if (sessionId === 'main') mainBridge.notifyReplaced(nowMs())
         try { existing.socket.end() } catch {}
       }
 
@@ -317,7 +318,7 @@ function handleBridgeMessage(conn: BridgeConn, raw: string): void {
       dispatchReconnect(sessionId)
       if (info && info.sessionType !== 'thread_guest') refreshSessionVisual(info.threadId)
       if (sessionId === 'main') {
-        const r = mainBridge.connect(mainHadOtherIncumbent, Date.now())
+        const r = mainBridge.connect(mainHadOtherIncumbent, nowMs())
         if (r.kind === 'first') process.stderr.write('daemon: main bridge connected\n')
         else if (!r.throttled) process.stderr.write(formatReconnectLine(r) + '\n')
         emit('main:bridge-registered', {})
@@ -349,7 +350,7 @@ function handleBridgeMessage(conn: BridgeConn, raw: string): void {
       if (conn.sessionId !== 'main') {
         const info = registry.get(conn.sessionId)
         if (info) {
-          info.lastActive = Date.now()
+          info.lastActive = nowMs()
         }
       }
 
@@ -444,7 +445,7 @@ function handleBridgeMessage(conn: BridgeConn, raw: string): void {
       // a tools_update was lost (e.g., after receiving a notification that
       // may indicate a phase transition). Responds with a tools_update.
       if (conn.sessionId) {
-        const now = Date.now()
+        const now = nowMs()
         if (conn.lastToolsPushAt && now - conn.lastToolsPushAt < TOOLS_PUSH_FLOOR_MS) {
           // Bridges older than this guard emit `list_changed` on every answer,
           // including this one, and ask again the moment they get it. Staying
@@ -499,7 +500,7 @@ function reportBridgeExit(sessionId: string, pid: number): void {
     const path = bridgeLifePath(dirname(SOCK_PATH), sessionId, pid)
     const events = readBridgeLife(path)
     const alive = pidAlive(pid)
-    process.stderr.write(`daemon: bridge exit check for session ${sessionId} pid ${pid}: ${describeBridgeExit(events, alive, Date.now())}${alive ? ` [record kept: ${path}]` : ''}\n`)
+    process.stderr.write(`daemon: bridge exit check for session ${sessionId} pid ${pid}: ${describeBridgeExit(events, alive, nowMs())}${alive ? ` [record kept: ${path}]` : ''}\n`)
     if (!alive) {
       try { unlinkSync(path) } catch {}
     }
@@ -564,7 +565,7 @@ export async function checkSessionDeath(sessionId: string): Promise<void> {
     if (info.debugLogPath) {
       try { const d = tailSpawnLog(info.debugLogPath, 10); if (d.length > 0) debugTail = d } catch {}
     }
-    process.stderr.write(buildAutopsy(info, 'crashed (tmux dead, bridge disconnected)', tail, Date.now(), getVitalsSample(info.sessionId), { exitFileLines, stderrTail, debugTail, protocolContext: getProtocolContext(info.sessionId), resumeCount: info.resumeCount }) + '\n')
+    process.stderr.write(buildAutopsy(info, 'crashed (tmux dead, bridge disconnected)', tail, nowMs(), getVitalsSample(info.sessionId), { exitFileLines, stderrTail, debugTail, protocolContext: getProtocolContext(info.sessionId), resumeCount: info.resumeCount }) + '\n')
 
     markDead(info, 'died from crash')
     clearInterceptsForSession(info.tmuxName)
@@ -620,7 +621,7 @@ function serveConnection(socket: Socket, sourceHost: HostName): void {
     // real cause even if that ordering ever changes.
     if (mainCloseRecordsReason(conn.sessionId, isOwner) && !conn.mainCloseRecorded) {
       conn.mainCloseRecorded = true
-      mainBridge.disconnect(reason, Date.now())
+      mainBridge.disconnect(reason, nowMs())
     }
     if (isOwner && conn.bridgePid) reportBridgeExit(conn.sessionId, conn.bridgePid)
     if (isOwner) {
@@ -686,7 +687,7 @@ export function startBridgeServer(): void {
     }
   }
   mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 })
-  pruneBridgeLife(dirname(SOCK_PATH), BRIDGE_LIFE_MAX_AGE_MS, Date.now())
+  pruneBridgeLife(dirname(SOCK_PATH), BRIDGE_LIFE_MAX_AGE_MS, nowMs())
 
   startBridgeHeartbeat()
   socketServer.listen(SOCK_PATH, () => {

@@ -63,6 +63,7 @@ import { assertMayPeek } from './child-access.js'
 import { pinOrUnpin } from './pin-message.js'
 import { decisionCardRefusal, isDecisionTool, runDecisionTool } from './decisions.js'
 import { killSessionTool } from './kill-session-tool.js'
+import { nowDate, nowMs } from '../shared/clock.js'
 
 const PRIVATE_HELPER_ALLOWED_TOOLS = new Set([
   'fetch_messages', 'list_sessions', 'peek_session', 'download_attachment',
@@ -189,7 +190,6 @@ async function landed(target: string, delivery: Promise<DeliveryResult>, shown: 
 function str(v: unknown): string | undefined {
   return typeof v === 'string' && v.trim() ? v.trim() : undefined
 }
-
 
 // ---------------------------------------------------------------------------
 // Tool execution
@@ -585,7 +585,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
             url: sessionUrl(s),
             context: formatContextPercent(s.adapter, s),
             messages: s.messageCount ?? 0, message_counts: countsOf(s),
-            running_for: formatDuration(Date.now() - s.createdAt),
+            running_for: formatDuration(nowMs() - s.createdAt),
             status: statuses[i],
             origin_type: s.originType ?? 'spawn',
             origin_from: s.originFrom ?? null,
@@ -749,7 +749,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           const lateNote = await reportSent(sender, targetSession, msgType, () => landed(target, transport.deliver(targetSession.sessionId, {
             type: 'notification', sender: sender.sessionId,
             content: `[private ${msgType} from ${sender.tmuxName}] ${privateText}`,
-            meta: { chat_id: threadId, message_id: '', user: sender.tmuxName, user_id: 'session', ts: new Date().toISOString() },
+            meta: { chat_id: threadId, message_id: '', user: sender.tmuxName, user_id: 'session', ts: nowDate().toISOString() },
           }), 'nothing',
             // Recorded as the child's result only once the parent's session took it: a refused or rejected one never reached the parent.
             () => { noteHeard(targetSession.threadId); noteSend(sender.sessionId, targetSession.sessionId, msgType); if (msgType === 'result') registerProtocolChildResult(callerSessionId!, targetSession.sessionId, privateText) }))
@@ -820,7 +820,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
             user: senderName,
             user_id: 'session',
             ...await operatorQuoteMeta(text, caller, targetSession),
-            ts: new Date().toISOString(),
+            ts: nowDate().toISOString(),
           },
         }), quietOutcome ? threadHolds(quietOutcome.lines) : 'text',
           // A reviewer result counts as complete only once it was posted to the parent thread and the parent's session took it:
@@ -852,7 +852,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         const output = await adapter.peek(found, lines)
 
         const ctx = formatContextPercent(adapter, found)
-        const header = `Session: ${name} | ${ctx} | ${countsOf(found)} | ${formatDuration(Date.now() - found.createdAt)}`
+        const header = `Session: ${name} | ${ctx} | ${countsOf(found)} | ${formatDuration(nowMs() - found.createdAt)}`
 
         return { content: [{ type: 'text', text: `${header}\n${'─'.repeat(60)}\n${output || '(empty)'}` }] }
       }

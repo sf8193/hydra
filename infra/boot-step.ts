@@ -3,10 +3,11 @@
 import { join } from 'path'
 import { BOOT_STEP_FILE } from '../shared/constants.js'
 import { atomicWriteFileSync } from './atomic-write.js'
+import { nowMs } from '../shared/clock.js'
 
 export type BootStep = { step: string; at: number; pid: number }
 
 /** Records `step` as the one this daemon is in. A write that fails is skipped: the record is evidence, never a reason to stop a boot. */
-export function markBootStep(stateDir: string, step: string, now = Date.now()): void {
+export function markBootStep(stateDir: string, step: string, now = nowMs()): void {
   try { atomicWriteFileSync(join(stateDir, BOOT_STEP_FILE), JSON.stringify({ step, at: now, pid: process.pid } satisfies BootStep) + '\n') } catch {}
 }

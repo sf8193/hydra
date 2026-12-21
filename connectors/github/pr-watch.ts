@@ -12,6 +12,7 @@ import { ghApiFetch, ghLogin, loadGhToken, type PrRef } from './gh-api.js'
 import { carryOwnPosts, forgetOwnPosts, ownPostsOn, recordOwnPost, type PostReport } from './own-posts.js'
 import { spelledBare, spelledTo } from '../../shared/target-kind.js'
 import { parsePrUrl } from '../../shared/pr-url.js'
+import { nowDate, nowMs } from '../../shared/clock.js'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -495,7 +496,7 @@ export async function applyCheckResult(entry: WatchEntry, check: CheckResult | n
 // ---------------------------------------------------------------------------
 
 async function pollPr(entry: WatchEntry): Promise<void> {
-  const pollTime = new Date().toISOString()
+  const pollTime = nowDate().toISOString()
 
   // Nothing counts as seen until the update lands: an update that does not land is owed, and the next poll
   // fetches it again from the same read position.
@@ -744,13 +745,13 @@ async function startWatch(prUrl: string, sessionId: string, threadId: string, op
     prNumber: parsed.prNumber,
     ...targetOf(sessionId, threadId),
     threadId,
-    lastCheckedAt: new Date().toISOString(),
+    lastCheckedAt: nowDate().toISOString(),
     lastReviewCommentId: 0,
     lastIssueCommentId: 0,
     lastReviewId: 0,
     lastHeadSha: '',
     lastCheckStatus: 'unknown',
-    createdAt: Date.now(),
+    createdAt: nowMs(),
     ...(opts.notifyGreen ? { notifyGreen: true } : {}),
     ...(opts.auto ? { auto: true as const } : {}),
   }
@@ -900,7 +901,7 @@ function targetName(e: WatchEntry): string {
 }
 
 export function formatWatchEntry(e: WatchEntry): string {
-  const age = formatDuration(Date.now() - e.createdAt)
+  const age = formatDuration(nowMs() - e.createdAt)
   return `[#${e.prNumber}](${e.prUrl})${e.notifyGreen ? ' 🟢' : ''} → **${targetName(e)}** (${age})`
 }
 

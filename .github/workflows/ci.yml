@@ -59,6 +59,10 @@ jobs:
       - name: File sizes
         run: bun scripts/check-file-size.ts
 
+      # Wall-clock reads only through shared/clock.ts (scripts/check-clock.ts).
+      - name: Clock
+        run: bun scripts/check-clock.ts
+
       - name: Install tmux
         run: sudo apt-get install -y tmux
 

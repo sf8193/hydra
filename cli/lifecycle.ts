@@ -26,6 +26,7 @@ import { BYPASS_ACCEPTED_SETTING, ONBOARDED_FLAG, bypassScreenAccepted } from '.
 import { byteRevivalAllowed, heartbeatAt, networkUp, paneDaemon, reasonLine, runTick, systemProbes, tickVerdict, type RestartReason } from './watchdog-tick.js'
 import { clearMainRecord, writeMainRecord } from '../infra/main-record.js'
 import { bridgeInstallHint, bridgePluginCache, bridgePluginVersions, isLinkedTo, syncHydraBridge, type BridgeSyncResult } from '../infra/plugin-manifest.js'
+import { nowMs } from '../shared/clock.js'
 
 // ---------------------------------------------------------------------------
 // Start byte (replaces start-byte.sh)
@@ -375,7 +376,7 @@ async function validateModuleGraph(cfg: HydraConfig): Promise<{ ok: boolean; err
 export async function lifecycleWatchdog(platform: string): Promise<void> {
   const cfg = resolveConfig(platform)
   const staleSeconds = 300
-  const now = Math.floor(Date.now() / 1000)
+  const now = Math.floor(nowMs() / 1000)
 
   try {
     execFileSync('tmux', ['-V'], { stdio: 'pipe', env: process.env as Record<string, string> })
@@ -586,7 +587,7 @@ export async function lifecyclePreflight(platform: string, stateDirOpt?: string)
   if (mainSignIn === 'signed-in') ok('main will be signed in (a token its launch is handed, or the login in its config dir)')
   else if (mainSignIn === 'unknown') wrn(`main's sign-in could not be read (claude auth status): main takes the login in ${cfg.configDir}, and stops at "Not logged in" if there is none`)
   else bad(`main is not signed in and will stop at "Not logged in": run CLAUDE_CONFIG_DIR=${shq(cfg.configDir)} claude auth login, or add ${FALLBACK_TOKEN_VAR} to ${join(cfg.stateDir, '.env')} (docs/claude-token.md)`)
-  for (const [level, line] of signInReport(signIn, Date.now(), !!process.env[CLAUDE_OAUTH_TOKEN_VAR], cfg.configDir)) (level === 'ok' ? ok : wrn)(line)
+  for (const [level, line] of signInReport(signIn, nowMs(), !!process.env[CLAUDE_OAUTH_TOKEN_VAR], cfg.configDir)) (level === 'ok' ? ok : wrn)(line)
 
   console.log()
   if (fail) {

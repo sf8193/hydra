@@ -6,6 +6,7 @@ import { occupancy } from './session-reachability.js'
 import { occupied } from './occupancy.js'
 import { formatMessageCounts } from './message-tally.js'
 import { fallbackDescription, formatDuration } from '../infra/util.js'
+import { nowMs } from '../shared/clock.js'
 
 export const ENDED_WITHIN_DAYS_DEFAULT = 14
 export const ENDED_WITHIN_DAYS_MAX = 90
@@ -37,7 +38,7 @@ export function endedWithinDays(days: unknown): number {
  * The ended sessions whose latest end is within `withinDays`, newest first, at most ENDED_LIMIT: one per thread, the session that last
  * sat there. A thread with a live occupant, or whose latest session has not ended, is not here; a destroyed thread is gone from the history.
  */
-export function endedSessions(withinDays: number = ENDED_WITHIN_DAYS_DEFAULT, now: number = Date.now(), threads: Iterable<ThreadMetadata> = threadRegistry.values()): EndedSession[] {
+export function endedSessions(withinDays: number = ENDED_WITHIN_DAYS_DEFAULT, now: number = nowMs(), threads: Iterable<ThreadMetadata> = threadRegistry.values()): EndedSession[] {
   const live = new Set([...registry.values()].filter(s => occupied(occupancy(s))).map(s => s.threadId))
   const floor = now - withinDays * 86_400_000
   const out: { at: number; item: EndedSession }[] = []

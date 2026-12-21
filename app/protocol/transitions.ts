@@ -30,6 +30,7 @@ import {
   notifyActorOfTimeout, notifyDisconnect, notifyExit, notifyKickoff, notifyNextActor, notifyParticipant,
   notifyPhaseChange, notifyStarter, postClosingTimeout, postConcluded, postStatusLine, lostRunText,
 } from './notify.js'
+import { nowDate, nowMs } from '../../shared/clock.js'
 
 export function onRunDisconnect(sessionId: string): void {
   const runId = sessionToRun.get(sessionId)
@@ -247,7 +248,7 @@ export async function resumeParticipant(run: ProtocolRun, role: string, deadSess
   transport.sendOrQueue(result.sessionId, {
     type: 'notification',
     content: resumeLines.join('\n'),
-    meta: { chat_id: run.threadId, message_id: '', user: 'system', user_id: 'system', ts: new Date().toISOString() },
+    meta: { chat_id: run.threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() },
   })
 
   const ok = await runnerLifecycle.waitForBridge(result.sessionId, 30_000)
@@ -331,7 +332,7 @@ export async function cancelRun(run: ProtocolRun, reason: string, opts: { lost?:
       terminalPhase: run.phase,
       reason,
       decisions: run.decisions.map(d => ({ phase: d.phase, role: d.role, value: d.value, because: d.because })),
-      durationMs: Date.now() - run.startedAt,
+      durationMs: nowMs() - run.startedAt,
       // No `via`/`degradation`: those describe how a run reached its summary,
       // and a cancelled run never reached one. `reason` is what a consumer wants
       // here, and it already says what went wrong.
@@ -360,7 +361,7 @@ export async function runHealthCheck(run: ProtocolRun): Promise<void> {
     const connected = occ === 'connected'
 
     // Hard cap check first — unconditional, never skipped for a working session
-    const phaseElapsed = Date.now() - run._phaseStartedAt
+    const phaseElapsed = nowMs() - run._phaseStartedAt
     const hardCapMs = (run.protocol.windowMs(run.phase) ?? 30 * 60 * 1000) * TOTAL_PHASE_CAP_FACTOR
     if (phaseElapsed > hardCapMs) {
       process.stderr.write(`daemon: health: ${info.tmuxName} hit hard cap (${Math.round(phaseElapsed / 60_000)}m)\n`)
@@ -394,7 +395,7 @@ export async function runHealthCheck(run: ProtocolRun): Promise<void> {
 
     if (await isSessionWorkingAsync(info)) return
 
-    const idleMs = Date.now() - info.lastActive
+    const idleMs = nowMs() - info.lastActive
 
     if (idleMs > IDLE_ESCALATE_MS && !run._escalated) {
       run._escalated = true
@@ -464,7 +465,7 @@ const BEHAVIORS: Record<string, BehaviorHandler> = {
         ``,
         ...formatLines,
       ].join('\n'),
-      meta: { chat_id: run.threadId, message_id: '', user: 'system', user_id: 'system', ts: new Date().toISOString() },
+      meta: { chat_id: run.threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() },
     })
     return true
   },
@@ -484,7 +485,7 @@ function makeBehaviorCtx(run: ProtocolRun): BehaviorContext {
       transport.sendOrQueue(actorSid, {
         type: 'notification',
         content,
-        meta: { chat_id: r.threadId, message_id: '', user: 'system', user_id: 'system', ts: new Date().toISOString() },
+        meta: { chat_id: r.threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() },
       })
     },
     fireTransition: (r, event, content, reason) => fireTransition(r as ProtocolRun, event, content, reason),
@@ -643,7 +644,7 @@ export async function fireTransition(run: ProtocolRun, event: string, content: s
 /** What is left of the phase's hard cap, counted from the phase's first start (a run taken up after a restart has spent the time it was down). Undefined where no window caps the phase. */
 export function capLeftMs(run: ProtocolRun): number | undefined {
   const ms = run.protocol.windowMs(run.phase)
-  return !ms || run.protocol.phases[run.phase]?.awaitsOperator ? undefined : run._phaseStartedAt + ms * TOTAL_PHASE_CAP_FACTOR - Date.now()
+  return !ms || run.protocol.phases[run.phase]?.awaitsOperator ? undefined : run._phaseStartedAt + ms * TOTAL_PHASE_CAP_FACTOR - nowMs()
 }
 
 export function resetTimeout(run: ProtocolRun): void {
@@ -684,14 +685,14 @@ export function resetTimeout(run: ProtocolRun): void {
         if (run.phase !== phase) return
         const ctx = info ? formatContextPercent(info.adapter, info) : '?'
         const advanceCall = `Call \`${formatAdvanceUsagePattern(run.protocol, phase)}\``
-        const elapsed = Math.round((Date.now() - run._phaseStartedAt) / 60_000)
+        const elapsed = Math.round((nowMs() - run._phaseStartedAt) / 60_000)
         const totalMs = windowMs * TOTAL_PHASE_CAP_FACTOR
-        const totalRemaining = Math.max(0, Math.round((run._phaseStartedAt + totalMs - Date.now()) / 60_000))
+        const totalRemaining = Math.max(0, Math.round((run._phaseStartedAt + totalMs - nowMs()) / 60_000))
         const urgency = elapsed > windowMs / 60_000 ? ` Phase has been running ${elapsed}m — ${totalRemaining}m until hard limit.` : ''
         transport.sendOrQueue(actorSessionId!, {
           type: 'notification',
           content: `[system] ⏰ Phase timeout in 2 minutes. ${advanceCall} or call extend_phase(reason: "...", minutes: N) if you need more time.${urgency} (context: ${ctx})`,
-          meta: { chat_id: run.threadId, message_id: '', user: 'system', user_id: 'system', ts: new Date().toISOString() },
+          meta: { chat_id: run.threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() },
         })
         void safeSend(run.threadId, `_⏰ ${info?.tmuxName ?? 'actor'} warned: 2m remaining (${ctx} context)_`)
         process.stderr.write(`daemon: ${run.protocol.name} run: warning sent to ${info?.tmuxName ?? actorSessionId} (${ctx} context, ${elapsed}m elapsed)\n`)
@@ -766,7 +767,7 @@ export async function completeRun(run: ProtocolRun): Promise<void> {
     outcome: 'complete',
     terminalPhase: run.phase,
     decisions: run.decisions.map(d => ({ phase: d.phase, role: d.role, value: d.value, because: d.because })),
-    durationMs: Date.now() - run.startedAt,
+    durationMs: nowMs() - run.startedAt,
     summary: run.summary,
     via,
     // Only a degraded path has something to name, and only the protocol can name

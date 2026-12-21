@@ -9,6 +9,7 @@ import { promisify } from 'util'
 import { CLAUDE_OAUTH_TOKEN_VAR } from '../shared/constants.js'
 import { decideSignIn, FALLBACK_TOKEN_VAR, parseLoginStatus, type ClaudeLoginStatus, type ClaudeSignIn } from '../shared/claude-signin.js'
 import { capturedSpawnVars, scrubbedSpawnEnv } from '../shared/spawn-env.js'
+import { nowMs } from '../shared/clock.js'
 
 const execFileAsync = promisify(execFile)
 const STATUS_TIMEOUT_MS = 5_000
@@ -70,19 +71,19 @@ async function readStatus(configDir: string, now: number): Promise<ClaudeLoginSt
 }
 
 /** A session was seen stopped on the login: the login is read now, and launches take the fallback while the status still shows it. */
-export async function noteLoginLapsed(configDir: string, now: number = Date.now()): Promise<void> {
+export async function noteLoginLapsed(configDir: string, now: number = nowMs()): Promise<void> {
   lapsedLogin = (await readStatus(configDir, now))?.loginExpiresAt ?? null
 }
 
 /** This launch's sign-in, or null when no fallback token is set (the launch is unchanged). */
-export async function claudeSignIn(configDir: string, now: number = Date.now()): Promise<ClaudeSignIn | null> {
+export async function claudeSignIn(configDir: string, now: number = nowMs()): Promise<ClaudeSignIn | null> {
   if (!fallbackToken()) return null
   const fresh = cached && cached.configDir === configDir && now - cached.at < STATUS_TTL_MS
   return decideSignIn(fresh ? cached!.status : await readStatus(configDir, now), now, lapsedLogin)
 }
 
 /** The same, read now, for a one-shot process (the CLI starting main, preflight). */
-export function claudeSignInSync(configDir: string, now: number = Date.now()): ClaudeSignIn | null {
+export function claudeSignInSync(configDir: string, now: number = nowMs()): ClaudeSignIn | null {
   if (!fallbackToken()) return null
   return decideSignIn(loginStatusIO.readSync(configDir), now)
 }

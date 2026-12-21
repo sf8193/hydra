@@ -11,6 +11,7 @@ import { currentHydraConfig, hydraConfigInUse, onHydraConfigLoad } from '../infr
 import { declaredSpecialist, isChannelName, parsePlace, type HydraConfig, type Specialist as DeclaredSpecialist } from '../config/types.js'
 import type { EngineName } from '../shared/engines/index.js'
 import { engineOfModel, SPECIALIST_THREADS } from '../shared/constants.js'
+import { nowMs } from '../shared/clock.js'
 
 /**
  * A specialist is a named pointer to a thread (or the channel to open one in) plus the recipe for filling it.
@@ -185,7 +186,7 @@ export function setSpecialist(name: string, specialist: Omit<Specialist, 'update
   if (declaredInToml()) throw new Error(`specialists are declared in hydra.toml: add or edit [specialists.${name}] there (only --thread is set here)`)
   const invalid = invalidSpecialistName(name)
   if (invalid) throw new Error(invalid)
-  const next = { ...specialist, updatedAt: Date.now() }
+  const next = { ...specialist, updatedAt: nowMs() }
   specialists.set(name, next)
   persist()
   return next
@@ -196,7 +197,7 @@ export function setSpecialistThread(name: string, threadId: string): Specialist 
   if (declaredInToml()) {
     const declared = currentHydraConfig().specialists[name]
     if (!declared || !Object.hasOwn(currentHydraConfig().specialists, name)) throw new Error(`no such specialist: ${name}`)
-    pointers.set(name, { threadId, updatedAt: Date.now() })
+    pointers.set(name, { threadId, updatedAt: nowMs() })
     for (const old of declared.renamedFrom) pointers.delete(old)
     persistPointers()
     return fromToml(declared)

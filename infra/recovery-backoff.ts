@@ -2,6 +2,7 @@ import { readFileSync, existsSync } from 'fs'
 import { join } from 'path'
 import { STATE_DIR } from './config.js'
 import { atomicWriteFileSync } from './util.js'
+import { nowMs } from '../shared/clock.js'
 
 /**
  * Back-off for reviving a target (a specialist name, or the thread id of an unnamed thread) after its
@@ -18,7 +19,7 @@ export const BACKOFF_STALE_MS = 7 * 24 * 60 * 60_000
 const path = () => join(STATE_DIR, 'revive-backoff.json')
 
 /** Test seam: the clock every back-off decision reads. */
-export const backoffClock = { now: () => Date.now() }
+export const backoffClock = { now: () => nowMs() }
 
 let entries = new Map<string, Backoff>()
 

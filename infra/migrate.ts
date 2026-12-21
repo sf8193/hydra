@@ -17,6 +17,7 @@ import { migrateJobs, type ScheduleTable, type SpecialistTable } from '../config
 import { daemonFile, jobInitiator, owedSlot } from '../shared/jobs.js'
 import { readDaemonState, readJobState } from './job-files.js'
 import { nextSlot } from '../shared/cron-local.js'
+import { nowDate, nowMs } from '../shared/clock.js'
 
 export type MigrateInput = {
   stateDir: string
@@ -187,7 +188,7 @@ export const specialistsStep: MigrateStep = {
         else notes.push(`specialist "${name}": channel ${s.channel} isn't a channel hydra.toml can name; left out, so its new threads open in the operator's channel`)
       }
       specialists[name] = spec
-      if (s.threadId) pointers[name] = { threadId: s.threadId, updatedAt: s.updatedAt ?? Date.now() }
+      if (s.threadId) pointers[name] = { threadId: s.threadId, updatedAt: s.updatedAt ?? nowMs() }
     }
     if (Object.keys(specialists).length) {
       notes.push(`each specialist's workdir is ${spawnCwd}, where sessions start today; point it at the specialist's own folder when it has one.`)
@@ -241,7 +242,7 @@ export const jobsStep: MigrateStep = {
     if (!existsSync(path)) return undefined
     const m = migrateJobs(readFileSync(path, 'utf8'), { sessionNames: env.sessionNames, defaultWorkdir: spawnCwd })
     if (m.refusals.length) throw new Error(m.refusals.join('; '))
-    const now = new Date()
+    const now = nowDate()
     return {
       doc: {
         ...(Object.keys(m.schedules).length > 0 && { schedules: m.schedules }),

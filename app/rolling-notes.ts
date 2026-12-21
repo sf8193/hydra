@@ -11,6 +11,7 @@ import { gatewayProfile } from '../shared/gateways/index.js'
 import { newerMessage } from '../shared/rolling-notes.js'
 import { fromOperator } from '../sessions/access.js'
 import { on } from '../infra/event-bus.js'
+import { nowMs } from '../shared/clock.js'
 
 // A thread's rolling message (`[threads] session_notes = "rolling"`): the one message the thread has for the sends between sessions, a line per session.
 // There is one per thread, ever. Messages posted below it (replies, other sessions' posts) leave it where it is, edited in place; only the operator writing moves it:
@@ -45,7 +46,7 @@ let loaded = false
 
 /** What the notes touch outside this file; a test swaps them. */
 export const noteDeps = {
-  now: (): number => Date.now(),
+  now: (): number => nowMs(),
   path: join(STATE_DIR, 'rolling-notes.json'),
   gapMs: EDIT_GAP_MS,
   // One message holds a note (at most ROLLING_MAX_PEERS lines of a bounded length), so it is sent whole, as the one post of its kind that is not chunked.

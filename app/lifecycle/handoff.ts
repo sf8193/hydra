@@ -16,6 +16,7 @@ import { carryOver, predecessorOf, READ_ONLY_DISALLOWED_TOOLS } from './channel.
 import { sessionDir } from '../../infra/hooks.js'
 import { killSession, restoreIfNotStarted } from './kill.js'
 import { doSpawnSession } from './spawn.js'
+import { nowDate, nowMs } from '../../shared/clock.js'
 
 /** Same file, however each side spelled it (/var vs /private/var). */
 function sameLetter(a: string, b: string): boolean {
@@ -111,7 +112,7 @@ export function reportHandoffFailure(info: SessionInfo, letter: string, err: unk
   }
   info.handoffSelection = undefined
   info.handoffNote = undefined
-  transport.sendOrQueue(info.sessionId, { type: 'notification', content: `[system] The handoff did not happen, and you are still running: ${err.message} Carry on with your work.`, meta: { chat_id: info.threadId, message_id: '', user: 'system', user_id: 'system', ts: new Date().toISOString() } })
+  transport.sendOrQueue(info.sessionId, { type: 'notification', content: `[system] The handoff did not happen, and you are still running: ${err.message} Carry on with your work.`, meta: { chat_id: info.threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() } })
   return safeSend(info.threadId, `⚠️ handoff from \`${info.tmuxName}\` was refused, and nothing was ended: ${err.message}\n\`${info.tmuxName}\` is still running. Type \`handoff <another model>\`, or let it carry on.`)
 }
 
@@ -155,7 +156,7 @@ export function handoffRequest(artifact: string, requester: string | undefined, 
  */
 export function requestHandoff(info: SessionInfo, { channelId, msgId, threadId, requester, options }: { channelId: string; msgId?: string; threadId: string; requester?: string; options?: { selection?: { model: string; engine: ProviderId }; note?: string } }): string {
   const { selection, note } = options ?? {}
-  const artifact = join(STATE_DIR, 'handoffs', `${info.tmuxName}-${Date.now()}.md`)
+  const artifact = join(STATE_DIR, 'handoffs', `${info.tmuxName}-${nowMs()}.md`)
   mkdirSync(join(STATE_DIR, 'handoffs'), { recursive: true })
   info.handoffArtifact = artifact
   if (options) {
@@ -169,7 +170,7 @@ export function requestHandoff(info: SessionInfo, { channelId, msgId, threadId, 
   transport.sendOrQueue(info.sessionId, {
     type: 'notification',
     content: readHandoffTemplate('departing', vars) ?? handoffRequest(artifact, requester, note),
-    meta: { chat_id: threadId, message_id: msgId ?? '', user: 'system', user_id: 'system', ts: new Date().toISOString() },
+    meta: { chat_id: threadId, message_id: msgId ?? '', user: 'system', user_id: 'system', ts: nowDate().toISOString() },
   })
   if (msgId) void gateway.react(channelId, msgId, '🤝').catch(() => {})
   // A kill mid-handoff loses whatever the session has not yet written down, so look before killing.

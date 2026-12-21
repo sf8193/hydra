@@ -16,11 +16,12 @@ import { isForMain, mainAlive, mainContext, mainStartedAt, mainTmux } from '../.
 import type { InboundMessage } from '../../gateways/gateway.js'
 import { homeBoardFor } from '../dashboard.js'
 import { SESSIONS_LAYOUT } from '../../shared/home-layout.js'
+import { nowMs } from '../../shared/clock.js'
 
 /** The most sessions a typed `sessions` reads, as the slash command does. */
 const HOME_LIST_ROWS = 40
 
-export const daemonStartedAt = Date.now()
+export const daemonStartedAt = nowMs()
 
 // ---------------------------------------------------------------------------
 // List display helpers (shared by handleListIntercept and refreshListDisplay)
@@ -46,7 +47,7 @@ function formatSessionEntry(e: SessionEntry, indent?: string): string {
   const s = e.session
   const thread = threadRegistry.get(s.threadId)
   const desc = s.description ?? fallbackDescription(thread?.topic ?? '')
-  const duration = formatDuration(Date.now() - s.createdAt)
+  const duration = formatDuration(nowMs() - s.createdAt)
   const ctx = formatContextPercent(s.adapter, s)
   const badge = transport.has(s.sessionId) ? '' : ' ⚠️'
   const emoji = emojiOf(s)
@@ -220,7 +221,7 @@ async function renderLiveList(): Promise<string> {
       return msgUrl ? `[📩 latest](${msgUrl}) — by ${who}` : `📩 latest — by ${who}`
     } catch { return undefined }
   }))
-  return buildListOutput(all.map((session, i) => ({ session, latestLine: latestInfos[i] })), Date.now())
+  return buildListOutput(all.map((session, i) => ({ session, latestLine: latestInfos[i] })), nowMs())
 }
 
 async function refreshListDisplay(): Promise<void> {
@@ -279,7 +280,7 @@ export async function handleUsageIntercept(msg: InboundMessage): Promise<void> {
 
   void gateway.react(msg.channelId, msg.id, '📈').catch(() => {})
   const ctx = formatContextPercent(info.adapter, info)
-  const duration = formatDuration(Date.now() - info.createdAt)
+  const duration = formatDuration(nowMs() - info.createdAt)
   const status = transport.has(info.sessionId) ? 'connected' : 'disconnected'
   const thread = threadRegistry.get(info.threadId)
   const desc = info.description ?? fallbackDescription(thread?.topic ?? '')
@@ -314,13 +315,13 @@ async function handleMainUsage(msg: InboundMessage): Promise<void> {
   const name = mainTmux()
   await safeSend(msg.channelId, [
     `${emojiOfName(name)} \`${name}\` — main hydra session`,
-    `    ◦ ${ctx} · ${formatDuration(Date.now() - mainStartedAt())} · ${transport.has('main') ? 'connected' : 'disconnected'}`,
+    `    ◦ ${ctx} · ${formatDuration(nowMs() - mainStartedAt())} · ${transport.has('main') ? 'connected' : 'disconnected'}`,
   ].join('\n'), { replyTo: msg.id })
 }
 
 export async function handleHealthIntercept(msg: InboundMessage): Promise<void> {
   void gateway.react(msg.channelId, msg.id, '💚').catch(() => {})
-  const uptimeMin = Math.round((Date.now() - daemonStartedAt) / 60000)
+  const uptimeMin = Math.round((nowMs() - daemonStartedAt) / 60000)
   const allSessions = [...registry.values()]
   const deadSessions = allSessions.filter(s => !occupied(occupancy(s)))
   const liveSessions = allSessions.filter(s => occupied(occupancy(s)))
@@ -331,7 +332,7 @@ export async function handleHealthIntercept(msg: InboundMessage): Promise<void> 
   let heartbeatAge = 'n/a'
   try {
     const hb = statSync(join(STATE_DIR, 'daemon.alive'))
-    heartbeatAge = `${Math.round((Date.now() - hb.mtimeMs) / 1000)}s ago`
+    heartbeatAge = `${Math.round((nowMs() - hb.mtimeMs) / 1000)}s ago`
   } catch {}
 
   const lines = [
@@ -360,7 +361,7 @@ export async function handleHealthIntercept(msg: InboundMessage): Promise<void> 
 export async function handleHistoryIntercept(msg: InboundMessage): Promise<void> {
   void gateway.react(msg.channelId, msg.id, '📜').catch(() => {})
 
-  const now = Date.now()
+  const now = nowMs()
   // Collect threads that have at least one completed session
   const threads = [...threadRegistry.values()]
     .filter(t => t.sessionHistory.some(h => h.endedAt))
@@ -405,7 +406,7 @@ export async function handleProtocolsIntercept(msg: InboundMessage): Promise<voi
   const lines: string[] = ['**Active Protocols**']
 
   for (const r of runs) {
-    const elapsed = formatDuration(Date.now() - r.startedAt)
+    const elapsed = formatDuration(nowMs() - r.startedAt)
     const topic = r.params.topic as string | undefined
     const topicLine = topic ? ` — ${topic}` : ''
     lines.push(`• ${r.protocol.emoji} **${r.protocol.display}** (${r.currentRound}/${r.rounds}) ${r.phase}${topicLine}`)

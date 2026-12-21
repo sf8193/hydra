@@ -27,6 +27,7 @@ import {
   claudeAncestor, createCpuMeter, createSpinTracker, formatSpinAlert, hotProcess, startedAt,
   type ProcStat, type SpinEntry, type SpinWho, type SystemPressure,
 } from '../infra/cpu-spin.js'
+import { nowMs } from '../shared/clock.js'
 
 export type CpuVitals = {
   claudePid?: number
@@ -143,7 +144,7 @@ function mainSubject(m: MainSubject): Subject {
 export async function sampleCpu(all: Map<number, ProcStat> | undefined, live: SessionInfo[], pane: (sessionId: string) => PaneProcs | undefined, pressure: SystemPressure, main?: MainSubject): Promise<CpuSample> {
   if (!all) return { sessions: new Map(), orphans: [] }
   const records = bridgeRecords(STATE_DIR)
-  const now = Date.now()
+  const now = nowMs()
   // A record is live when its pid still runs and started when the record says (not a recycled pid).
   const liveRecords = records.filter(r => startedAt(all.get(r.pid), r.ts, now))
   const subjects = [...live.map(s => sessionSubject(s, pane(s.sessionId) ?? {})), ...(main ? [mainSubject(main)] : [])]

@@ -53,6 +53,7 @@ import { confinedToWorkdir } from '../sessions/tool-surface.js'
 import { routeThreadId } from '../sessions/thread-route.js'
 import { BOT_TAGGED, boundReport } from '../shared/constants.js'
 import { isSessionWorking } from '../sessions/session-activity.js'
+import { nowMs } from '../shared/clock.js'
 
 export type ReplyGuardDeps = {
   registryGet: (sessionId: string) => SessionInfo | undefined
@@ -135,7 +136,7 @@ const ACTIVITY_BACKSTOP_MS = 5 * 60_000
 const ESCALATION_GRACE_MS = 2 * 60_000
 
 /** Arm the guard for a user-authored channel message delivered to a session. */
-export function notePendingReply(sessionId: string, meta: Record<string, string>, now: number = Date.now()): void {
+export function notePendingReply(sessionId: string, meta: Record<string, string>, now: number = nowMs()): void {
   const chatId = meta.chat_id
   const messageId = meta.message_id
   if (!chatId || !messageId) return
@@ -178,7 +179,7 @@ export function settlePendingOnReact(sessionId: string, chatId: string, messageI
 
 /** Re-arm from queued notifications at flush time (bridge register).
  *  Queues persist across daemon restarts; this map does not. */
-export function notePendingFromQueue(sessionId: string, queued: Array<Record<string, unknown>> | undefined, now: number = Date.now()): void {
+export function notePendingFromQueue(sessionId: string, queued: Array<Record<string, unknown>> | undefined, now: number = nowMs()): void {
   if (!queued) return
   for (const m of queued) {
     if (m.type === 'notification' && m.meta) notePendingReply(sessionId, m.meta as Record<string, string>, now)
@@ -195,7 +196,7 @@ export function notePendingFromQueue(sessionId: string, queued: Array<Record<str
  * Returns the number of escalations sent (0 or 1+ across all pending chats
  * for this session).
  */
-export function handleSilenceEvent(tmuxName: string, now: number = Date.now(), onlyConfirmed = false): number {
+export function handleSilenceEvent(tmuxName: string, now: number = nowMs(), onlyConfirmed = false): number {
   // Resolve tmuxName → sessionId. 'main' is the control session and never
   // appears in the registry, but it can have pending replies.
   let sessionId: string | undefined
@@ -288,7 +289,7 @@ export function handleSilenceEvent(tmuxName: string, now: number = Date.now(), o
  * on any pending entries for that session WHERE the activity timestamp is after
  * `deliveredAt`. Called from handleActivityEvent below.
  */
-export function noteActivityForSession(tmuxName: string, now: number = Date.now(), activityAt: number = now): void {
+export function noteActivityForSession(tmuxName: string, now: number = nowMs(), activityAt: number = now): void {
   let sessionId: string | undefined
   if (tmuxName === 'main') {
     sessionId = 'main'
@@ -365,7 +366,7 @@ async function capturePaneText(tmuxName: string, lines = 80): Promise<string | n
 
 async function capturePaneScreenshot(tmuxName: string): Promise<string | null> {
   if (!hasFreeze()) return null
-  const outPath = join(tmpdir(), `hydra-pane-${tmuxName}-${Date.now()}.png`)
+  const outPath = join(tmpdir(), `hydra-pane-${tmuxName}-${nowMs()}.png`)
   try {
     renderPaneScreenshot(await hosts.local.screen({ tmuxName }, { ansi: true }), outPath)
     return outPath
@@ -473,7 +474,7 @@ const mayOweReport = (info: SessionInfo): boolean =>
  * comes through here, so a session that may not owe one (mayOweReport) never does, and a carried debt is dropped.
  * Returns whether a report is now owed: a spawn that owes none keeps the first-reply guard instead.
  */
-export function noteReportOwed(info: SessionInfo, since: number = Date.now(), how: 'asked' | 'carried' = 'asked'): boolean {
+export function noteReportOwed(info: SessionInfo, since: number = nowMs(), how: 'asked' | 'carried' = 'asked'): boolean {
   if (!mayOweReport(info)) { clearReportOwed(info); return false }
   info.reportOwedSince = since
   reports.set(info.sessionId, { sessionId: info.sessionId, owedSince: since, activitySeenAfterDelivery: false, idleTrusted: how === 'asked' })
@@ -752,11 +753,11 @@ export function pollActivityOnce(nowSec: number, pollDeps: PollActivityDeps = de
     const secSinceActivity = nowSec - lastActivitySec
     if (secSinceActivity < MIN_IDLE_BEFORE_SILENCE_S) {
       // Rounded up to the second: activity in the second the ask arrived counts as after it.
-      noteActivityForSession(tmuxName, Date.now(), (lastActivitySec + 1) * 1000)
+      noteActivityForSession(tmuxName, nowMs(), (lastActivitySec + 1) * 1000)
       // Claude's own status says the turn is over: relay now instead of waiting for pane silence.
       // Only an engine that reportsTurnEnd: Codex's confirmedComplete is a flag that can be stale between turns
       // (PINNED R15 in observability.test.ts), so it must not act while the pane is active.
-      if (info && engineProfile(info.engine).reportsTurnEnd) handleSilenceEvent(tmuxName, Date.now(), true)
+      if (info && engineProfile(info.engine).reportsTurnEnd) handleSilenceEvent(tmuxName, nowMs(), true)
     } else {
       handleSilenceEvent(tmuxName)
     }

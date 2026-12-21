@@ -32,6 +32,7 @@ import { appendBridgeLife } from './infra/bridge-life-file.js'
 import { BRIDGE_SHUTDOWN_GRACE_MS, LONG_TOOL_TIMEOUTS_MS } from './shared/constants.js'
 import { buildSessionInstructions, initialToolsForBridgeEnv, parseChatPlatform } from './shared/session-instructions.js'
 import { RESUME_GAP_MS } from './shared/loop-watch.js'
+import { nowDate, nowMs } from './shared/clock.js'
 
 // Resolve daemon socket path. Priority:
 // 1. DAEMON_SOCK env var (explicit override — needed when multiple daemons share a plugin cache)
@@ -117,7 +118,7 @@ function recordLife(event: BridgeLifeEvent): void {
 function recordError(kind: string, err: unknown): void {
   if (errorRecords >= MAX_ERROR_RECORDS) return
   errorRecords++
-  recordLife({ ev: 'error', ts: Date.now(), detail: `${kind}: ${err instanceof Error ? err.stack ?? err.message : String(err)}` })
+  recordLife({ ev: 'error', ts: nowMs(), detail: `${kind}: ${err instanceof Error ? err.stack ?? err.message : String(err)}` })
 }
 
 const CLAUDE_SESSION_ID_ENV_NAMES = ['CLAUDE_CODE_SESSION_ID', 'SESSION_ID']
@@ -167,7 +168,7 @@ let sock: Socket | null = null
 let lineBuf = ''
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 // Link heartbeat: a daemon from before it never pings, so silence means nothing until the first ping has arrived on this connection.
-let daemonLink = daemonLinkOpened(Date.now())
+let daemonLink = daemonLinkOpened(nowMs())
 
 function sendToSocket(obj: BridgeToDaemonMessage): void {
   if (!sock || sock.destroyed) {
@@ -193,7 +194,7 @@ function handleDaemonMessage(raw: unknown): void {
     return
   }
   const size = msg.type === 'notification' ? msg.content.length : undefined
-  process.stderr.write(`bridge: ← daemon msg type=${msg.type}${size !== undefined ? ` size=${size}b` : ''} ts=${new Date().toISOString()}\n`)
+  process.stderr.write(`bridge: ← daemon msg type=${msg.type}${size !== undefined ? ` size=${size}b` : ''} ts=${nowDate().toISOString()}\n`)
 
   switch (msg.type) {
     case 'registered': {
@@ -247,16 +248,16 @@ function handleDaemonMessage(raw: unknown): void {
         method: 'notifications/claude/channel',
         params: { content, meta },
       }).then(() => {
-        process.stderr.write(`bridge: → CC notifications/claude/channel delivered ts=${new Date().toISOString()} size=${content.length}b\n`)
+        process.stderr.write(`bridge: → CC notifications/claude/channel delivered ts=${nowDate().toISOString()} size=${content.length}b\n`)
       }).catch(err => {
-        process.stderr.write(`bridge: → CC notifications/claude/channel FAILED: ${err} ts=${new Date().toISOString()}\n`)
+        process.stderr.write(`bridge: → CC notifications/claude/channel FAILED: ${err} ts=${nowDate().toISOString()}\n`)
       })
 
       // Pull-based tool refresh fallback: notifications from the daemon often
       // coincide with protocol phase transitions that change the tool surface.
       // If the push-path tools_update was lost (socket race, backpressure, etc.),
       // requesting a refresh here provides a second chance at delivery.
-      const now = Date.now()
+      const now = nowMs()
       if (socketReady && now - lastToolRefreshRequestAt > TOOL_REFRESH_DEBOUNCE_MS) {
         lastToolRefreshRequestAt = now
         sendToSocket({ type: 'request_tools' })
@@ -282,7 +283,7 @@ function handleDaemonMessage(raw: unknown): void {
     case 'tools_update': {
       const tools: BridgeToolDef[] = msg.tools
       const prevCount = dynamicTools?.length ?? 0
-      process.stderr.write(`bridge: ← daemon tools_update received: ${tools.length} tools (was ${prevCount}) ts=${new Date().toISOString()}\n`)
+      process.stderr.write(`bridge: ← daemon tools_update received: ${tools.length} tools (was ${prevCount}) ts=${nowDate().toISOString()}\n`)
       dynamicTools = tools
       // This update answers a `request_tools` we sent — almost always on behalf
       // of a `tools/list` the client just made. Settling the waiters IS the
@@ -296,9 +297,9 @@ function handleDaemonMessage(raw: unknown): void {
       pendingToolsWaiters.settleAll(tools)
       if (answeredPull) break
       mcp.notification({ method: 'notifications/tools/list_changed' }).then(() => {
-        process.stderr.write(`bridge: → CC notifications/tools/list_changed delivered ts=${new Date().toISOString()} tools=${tools.length}\n`)
+        process.stderr.write(`bridge: → CC notifications/tools/list_changed delivered ts=${nowDate().toISOString()} tools=${tools.length}\n`)
       }).catch(err => {
-        process.stderr.write(`bridge: → CC notifications/tools/list_changed FAILED: ${err} ts=${new Date().toISOString()}\n`)
+        process.stderr.write(`bridge: → CC notifications/tools/list_changed FAILED: ${err} ts=${nowDate().toISOString()}\n`)
       })
       break
     }
@@ -314,18 +315,18 @@ function connectSocket(): void {
   if (sock && !sock.destroyed) return
 
   sock = connect(SOCKET_PATH)
-  daemonLink = daemonLinkOpened(Date.now())   // a slow connect is not judged against the last socket's silence
+  daemonLink = daemonLinkOpened(nowMs())   // a slow connect is not judged against the last socket's silence
 
   sock.on('connect', () => {
     process.stderr.write(`bridge: connected to daemon\n`)
     lineBuf = ''
-    daemonLink = daemonLinkOpened(Date.now())
+    daemonLink = daemonLinkOpened(nowMs())
     const claudeId = resolveClaudeSessionId()
     sendToSocket({ type: 'register', sessionId: SESSION_ID, ...(SESSION_TOKEN ? { sessionToken: SESSION_TOKEN } : {}), claudeSessionId: claudeId, pid: IS_STRAY ? undefined : process.pid, sessionType: process.env.HYDRA_SESSION_TYPE || undefined, restricted: process.env.HYDRA_RESTRICTED === '1' || undefined, writeConfined: process.env.HYDRA_WRITE_CONFINED === '1' || undefined })
   })
 
   sock.on('data', (data: Buffer) => {
-    daemonLink = daemonLinkHeard(daemonLink, Date.now())
+    daemonLink = daemonLinkHeard(daemonLink, nowMs())
     lineBuf += data.toString()
     let newlineIdx: number
     while ((newlineIdx = lineBuf.indexOf('\n')) !== -1) {
@@ -341,15 +342,15 @@ function connectSocket(): void {
   })
 
   sock.on('error', (err: Error) => {
-    process.stderr.write(`bridge: socket error: ${err.message} ts=${new Date().toISOString()} pendingCalls=${pendingCalls.size}\n`)
+    process.stderr.write(`bridge: socket error: ${err.message} ts=${nowDate().toISOString()} pendingCalls=${pendingCalls.size}\n`)
   })
 
   sock.on('end', () => {
-    process.stderr.write(`bridge: socket end (daemon closed its side) ts=${new Date().toISOString()} pendingCalls=${pendingCalls.size}\n`)
+    process.stderr.write(`bridge: socket end (daemon closed its side) ts=${nowDate().toISOString()} pendingCalls=${pendingCalls.size}\n`)
   })
 
   sock.on('close', () => {
-    process.stderr.write(`bridge: socket closed ts=${new Date().toISOString()} pendingCalls=${pendingCalls.size}\n`)
+    process.stderr.write(`bridge: socket closed ts=${nowDate().toISOString()} pendingCalls=${pendingCalls.size}\n`)
     socketReady = false
     sock = null
 
@@ -369,7 +370,7 @@ function connectSocket(): void {
 
 // A daemon that pinged and then went quiet is gone or wedged: drop the socket, and its close handler reconnects.
 setInterval(() => {
-  if (sock && !sock.destroyed && daemonSilent(daemonLink, Date.now())) {
+  if (sock && !sock.destroyed && daemonSilent(daemonLink, nowMs())) {
     process.stderr.write('bridge: nothing from the daemon for the silence limit — dropping the socket to reconnect\n')
     sock.destroy()
   }
@@ -460,7 +461,7 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => {
         return { tools: [SESSION_INFO_TOOL, ...dynamicTools] }
       }
     } catch {
-      process.stderr.write(`bridge: request_tools failed, using cache ts=${new Date().toISOString()}\n`)
+      process.stderr.write(`bridge: request_tools failed, using cache ts=${nowDate().toISOString()}\n`)
     }
   }
   // Fallback: wait for initial registration or use cache
@@ -547,9 +548,9 @@ process.on('uncaughtException', err => {
 
 // ── Shutdown ───────────────────────────────────────────────────────────
 
-let lastTick = Date.now()
+let lastTick = nowMs()
 function noteWake(): void {
-  const now = Date.now()
+  const now = nowMs()
   if (now - lastTick > RESUME_GAP_MS) recordLife({ ev: 'wake', ts: now, gapMs: now - lastTick })
   lastTick = now
 }
@@ -559,7 +560,7 @@ function shutdown(ev: 'stdin' | 'signal', detail: string): void {
   if (shuttingDown) return
   shuttingDown = true
   noteWake()
-  const cause: BridgeLifeEvent = { ev, ts: Date.now(), ppid: process.ppid, detail }
+  const cause: BridgeLifeEvent = { ev, ts: nowMs(), ppid: process.ppid, detail }
   recordLife(cause)
   process.stderr.write(`bridge: shutting down: ${JSON.stringify(cause)}\n`)
   if (reconnectTimer) {
@@ -584,9 +585,9 @@ process.stdin.on('close', () => shutdown('stdin', 'close'))
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
   process.on(signal, () => shutdown('signal', signal))
 }
-process.on('exit', code => recordLife({ ev: 'exit', ts: Date.now(), code }))
+process.on('exit', code => recordLife({ ev: 'exit', ts: nowMs(), code }))
 
-recordLife({ ev: 'start', ts: Date.now(), pid: process.pid, ppid: process.ppid, sessionId: SESSION_ID })
+recordLife({ ev: 'start', ts: nowMs(), pid: process.pid, ppid: process.ppid, sessionId: SESSION_ID })
 setInterval(noteWake, WAKE_TICK_MS).unref()
 
 // ── Start ──────────────────────────────────────────────────────────────

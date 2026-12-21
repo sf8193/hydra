@@ -6,6 +6,7 @@ import { atomicWriteFileSync } from '../infra/util.js'
 import { on } from '../infra/event-bus.js'
 import { deliverToAdapter, reportDeliveryFailure, transport } from './bridge-transport.js'
 import type { DeliveryResult } from '../engines/engine-adapter.js'
+import { nowDate, nowMs } from '../shared/clock.js'
 
 type PiggybackState = {
   items: string[]
@@ -50,7 +51,7 @@ export class CodexPiggyback {
   buffer(sessionId: string, text: string): void {
     let state = this.state.get(sessionId)
     if (!state) {
-      state = { items: [], bufferedAt: Date.now(), attempts: 0 }
+      state = { items: [], bufferedAt: nowMs(), attempts: 0 }
       this.state.set(sessionId, state)
     }
     state.items.push(text)
@@ -109,13 +110,13 @@ export class CodexPiggyback {
       if (!state.items.length) this.clear(sessionId)
       else {
         this.persist()
-        this.arm(sessionId, CodexPiggyback.BACKSTOP_MS - (Date.now() - state.bufferedAt))
+        this.arm(sessionId, CodexPiggyback.BACKSTOP_MS - (nowMs() - state.bufferedAt))
       }
       return result
     }
     const retry = result.status === 'rejected' && result.retryable && state.attempts < 3
     if (retry) {
-      state.bufferedAt = Date.now()
+      state.bufferedAt = nowMs()
       this.arm(sessionId, CodexPiggyback.BACKSTOP_MS)
     } else state.heldReason = result.reason
     this.persist()
@@ -135,7 +136,7 @@ export class CodexPiggyback {
     if (!info || info.deadAt || !info.adapter) { this.clear(sessionId); return }
     const prefix = this.begin(sessionId)
     if (!prefix) return
-    const meta = { chat_id: info.threadId, message_id: '', user: 'system', user_id: 'system', ts: new Date().toISOString() }
+    const meta = { chat_id: info.threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() }
     const complete = (result: DeliveryResult) => {
       const outcome = this.finish(sessionId, prefix, result)
       if (outcome.status !== 'accepted') reportDeliveryFailure(sessionId, outcome)
@@ -171,7 +172,7 @@ export class CodexPiggyback {
       const data = JSON.parse(raw) as Record<string, { items: string[]; bufferedAt: number; heldReason?: string; attempts?: number }>
       let total = 0
       let sessions = 0
-      const now = Date.now()
+      const now = nowMs()
       for (const [sid, entry] of Object.entries(data)) {
         if (!registry.has(sid) || registry.get(sid)?.deadAt || entry.items.length === 0) continue
         this.state.set(sid, { items: entry.items, bufferedAt: entry.bufferedAt, heldReason: entry.heldReason, attempts: entry.attempts ?? 0 })

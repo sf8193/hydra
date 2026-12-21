@@ -31,6 +31,7 @@ import { OUTCOME_ROOM } from '../shared/constants.js'
 import { lineDiff } from '../shared/line-diff.js'
 import { ENV_FILE_MAX, summarizeChange, type ChangeSummary, type SummaryFiles } from '../config/change-summary.js'
 import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
+import { nowMs } from '../shared/clock.js'
 
 export const PROPOSAL_TTL_MS = 24 * 3_600_000
 /** Proposals waiting at once; one more is refused until one is decided or expires. */
@@ -128,7 +129,7 @@ function envFileLines(path: string): number | { refused: string } | undefined {
 }
 
 export type ProposeDeps = { notify(text: string, buttons: ButtonDef[]): Promise<boolean>; now: number; maxMessage: number; stateDir: string }
-const liveDeps = (): ProposeDeps => ({ notify: notifyOperator, now: Date.now(), maxMessage: gateway.maxMessageLength, stateDir: STATE_DIR })
+const liveDeps = (): ProposeDeps => ({ notify: notifyOperator, now: nowMs(), maxMessage: gateway.maxMessageLength, stateDir: STATE_DIR })
 
 /** Checks a proposal, posts it to the operator with Approve and Reject, and keeps it until one is clicked or it expires. */
 export async function proposeConfigChange(input: { by: string; thread?: string; why: string; text: string; file?: string; cites?: string[] }, d: ProposeDeps = liveDeps()): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
