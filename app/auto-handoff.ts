@@ -15,6 +15,7 @@ import { killAndRespawn, NotReplaced } from './specialist-deliver.js'
 import { safeSend } from '../infra/util.js'
 import { CACHE_HANDOFF_LINE, FULL_HANDOFF_DEFAULT_LINE } from '../shared/context-lines.js'
 import { engineProfile } from '../shared/engines/index.js'
+import { nowMs } from '../shared/clock.js'
 
 // Cache handoff, opt-in with AUTO_HANDOFF_CACHE=1: a Claude session at 50%+ context that nobody has touched for 50 minutes
 // hands off while its 1-hour prompt cache is still warm (the 5-minute poll lands the request 50-55 minutes after the last touch).
@@ -94,7 +95,7 @@ function restartFresh(info: SessionInfo, pct: number, line: 'full' | 'cache'): v
 
 function askHandoff(info: SessionInfo): void {
   const ask = () => requestHandoff(info, { channelId: info.threadId, threadId: info.threadId })
-  const askedAt = Date.now()
+  const askedAt = nowMs()
   const letter = ask()
   if (envPercent('AUTO_CONVERGE_PCT') !== undefined) askedThisClimb.add(info.sessionId)  // only the nudge reads or clears it
   setTimeout(() => {

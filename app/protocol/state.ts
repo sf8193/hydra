@@ -6,6 +6,7 @@ import { registry } from '../../sessions/registry.js'
 import type { RunInProgress } from '../../shared/run-in-progress.js'
 import { verdicts, type CompletionEvent, type PhaseChangeEvent } from '../../shared/protocol-types.js'
 import { doSpawnSession as _doSpawnSession, killSession as _killSession, waitForBridge as _waitForBridge } from '../session-lifecycle.js'
+import { nowMs } from '../../shared/clock.js'
 
 export const runnerLifecycle = {
   doSpawnSession: _doSpawnSession,
@@ -267,7 +268,7 @@ export function whereRunStood(run: Pick<ProtocolRun, 'protocol' | 'phase' | 'cur
 }
 
 /** The runs still going, as `hydra health` lists them and `hydra restart` names them. */
-export function runsInProgress(now = Date.now()): RunInProgress[] {
+export function runsInProgress(now = nowMs()): RunInProgress[] {
   return getActiveRuns().map(run => {
     const phase = run.protocol.phases[run.phase]
     const actor = phase?.awaitsOperator ? undefined : phase?.actor ? run.participants.get(phase.actor) : undefined

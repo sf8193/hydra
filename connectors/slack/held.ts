@@ -22,6 +22,7 @@ import { conversationId } from '../../shared/slack-conversation.js'
 import type { RawMessage } from './catchup.js'
 import type { WebClient } from '@slack/web-api'
 import { explainSlackError } from '../../shared/slack-client.js'
+import { nowMs } from '../../shared/clock.js'
 
 /**
  * Where a held post is. `scheduling`: recorded, and Slack was asked with no clear answer yet; `scheduled`: Slack holds it (`scheduledId`);
@@ -81,7 +82,7 @@ const LIST_PAGES = 5
 /** The held posts, one per key, in one file: read once, written whole after each change. A file that cannot be read refuses every use: a key it held could be scheduled twice. */
 export class HeldStore {
   private records: Map<string, HeldPost> | undefined
-  constructor(private readonly file: string, private readonly now: () => number = Date.now) {}
+  constructor(private readonly file: string, private readonly now: () => number = nowMs) {}
 
   private load(): Map<string, HeldPost> {
     if (this.records) return this.records
@@ -265,7 +266,7 @@ const WAITING: ReadonlySet<HeldState> = new Set(['scheduling', 'scheduled', 'can
  * a refusal. Throws "nothing was scheduled" for a refusal (the key is free again), and NotConfirmed when Slack gave no clear answer: the key
  * stays taken, and the next call with it, or the check after its time, finds what Slack did.
  */
-export function holdPost(store: HeldStore, slack: (app: string) => HeldSlack, key: string, terms: (all: readonly HeldPost[]) => HeldRequest, now: () => number = Date.now): Promise<{ held: HeldPost; already: boolean }> {
+export function holdPost(store: HeldStore, slack: (app: string) => HeldSlack, key: string, terms: (all: readonly HeldPost[]) => HeldRequest, now: () => number = nowMs): Promise<{ held: HeldPost; already: boolean }> {
   try { checkKey(key) } catch (err) { throw nothing(why(err).replace(/^nothing was posted: /, '')) }
   return inTurn(key, async () => {
     const all = store.all()
@@ -314,7 +315,7 @@ export function holdPost(store: HeldStore, slack: (app: string) => HeldSlack, ke
  * posted or posts within a minute: then the check after its time records Slack's post, or cancels it. `may` says whether the caller may, judged
  * in the key's turn.
  */
-export function cancelHeld(store: HeldStore, slack: (app: string) => HeldSlack, key: string, may: (h: HeldPost) => boolean, now: () => number = Date.now): Promise<{ cancelled: HeldPost }> {
+export function cancelHeld(store: HeldStore, slack: (app: string) => HeldSlack, key: string, may: (h: HeldPost) => boolean, now: () => number = nowMs): Promise<{ cancelled: HeldPost }> {
   return inTurn(key, async () => {
     const h = store.get(key)
     if (!h || !may(h)) throw new Error(`nothing was cancelled: you hold no post with the key ${key}`)
@@ -362,7 +363,7 @@ let unreadableTold = false
  * A read that fails leaves the held post for the next pass, until its checks have failed to read for GIVE_UP_AFTER_MS: then it is settled,
  * with an alert. Run by each catch-up pass of the app.
  */
-export async function checkHeld(store: HeldStore, slack: (app: string) => HeldSlack, app: string, fx: HeldEffects, now: () => number = Date.now): Promise<void> {
+export async function checkHeld(store: HeldStore, slack: (app: string) => HeldSlack, app: string, fx: HeldEffects, now: () => number = nowMs): Promise<void> {
   let all: HeldPost[]
   try { all = store.all() } catch (err) {
     fx.log(`daemon: slack connector: the held-post check cannot run: ${why(err)}\n`)

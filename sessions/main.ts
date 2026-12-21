@@ -4,6 +4,7 @@ import { readMainRecord } from '../infra/main-record.js'
 import { tmuxSync } from '../infra/tmux.js'
 import { claudeEngine } from './engine-instances.js'
 import type { InboundMessage } from '../gateways/gateway.js'
+import { nowMs } from '../shared/clock.js'
 
 // Main (the byte) is launched by `hydra up`, not spawned by the daemon, so it has no registry record,
 // and a registered one would run every registry loop's thread/lifecycle logic on it. These are the few
@@ -32,7 +33,7 @@ export function mainStartedAt(): number {
     const sec = Number(tmuxSync(['display-message', '-p', '-t', mainTmux(), '#{session_created}']))
     if (sec > 0) return sec * 1000
   } catch {}
-  return Date.now()
+  return nowMs()
 }
 
 /**

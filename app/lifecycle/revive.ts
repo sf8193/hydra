@@ -12,6 +12,7 @@ import { classifyResumeFailure } from '../../sessions/resume-health.js'
 import { killSession } from './kill.js'
 import { doSpawnSession } from './spawn.js'
 import { buildResumedNotice, withDoneNotice } from '../../shared/prompts/session.js'
+import { nowDate } from '../../shared/clock.js'
 export { RECOVERY_REVERIFY_GUARD } from '../../shared/prompts/session.js'
 
 // ---------------------------------------------------------------------------
@@ -85,7 +86,7 @@ export async function tryResume(dead: {
     transport.sendOrQueue(result.sessionId, {
       type: 'notification',
       content: withDoneNotice(buildResumedNotice({ sessionId: result.sessionId, threadId: dead.threadId }), dead.ephemeral),
-      meta: { chat_id: dead.threadId, message_id: '', user: 'system', user_id: 'system', ts: new Date().toISOString() },
+      meta: { chat_id: dead.threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() },
     })
 
     const ok = await waitForBridge(result.sessionId, HEALTH_TIMEOUT_MS)

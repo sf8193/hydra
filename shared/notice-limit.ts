@@ -1,3 +1,4 @@
+import { nowMs } from './clock.js'
 // One rate limit for every notice hydra posts into a thread about a start or a delivery it refused: the same cause is said at
 // most once a minute. A revive tries three tiers and each is refused for the same cause; a sender may message a drifted
 // session every second. The map is bounded, so a long-running daemon does not keep every cause it ever heard.
@@ -14,7 +15,7 @@ export class NoticeLimiter {
   constructor(opts: { windowMs?: number; max?: number; now?: () => number } = {}) {
     this.windowMs = opts.windowMs ?? NOTICE_REPEAT_MS
     this.max = opts.max ?? MAX_CAUSES
-    this.now = opts.now ?? Date.now
+    this.now = opts.now ?? nowMs
   }
 
   get size(): number { return this.said.size }

@@ -83,7 +83,7 @@ const ALLOWED: Record<string, { why: string; lines: string[] }> = {
   'app/lifecycle/kill.ts': {
     why: 'restoring a replaced record (keeps its first stamp), and skipping a second parent notice for an already-dead record',
     lines: [
-      "old.deadAt ??= Date.now()",
+      "old.deadAt ??= nowMs()",
       "if (!info.deadAt) notifyParentOfEnd(info, opts?.ended, reason)",
     ],
   },
@@ -114,7 +114,7 @@ const ALLOWED: Record<string, { why: string; lines: string[] }> = {
       "deadAt?: number",
       "const tmuxAlive = state === 'alive' || (state === 'not responding' && !info.deadAt)",
       "delete info.deadAt",
-      "info.deadAt = info.deadAt ?? Date.now()",
+      "info.deadAt = info.deadAt ?? nowMs()",
       "if (!session.deadAt) { if (this.reopenHistoryEntry(session.threadId, session.sessionId)) reopened++; continue }",
       "if (entry) { this.closeEntry(entry, session, session.deadAt, 'died from crash'); entry.hostDown = true; entry.engine = session.engine; closed++ }",
       "const fresh = info.deadAt === undefined",

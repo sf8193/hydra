@@ -28,6 +28,7 @@ import { engineProfile } from '../shared/engines/index.js'
 import { gatewayProfile } from '../shared/gateways/index.js'
 import type { ChatPlatform } from '../config/types.js'
 import { countDelivery } from '../sessions/message-tally.js'
+import { nowMs } from '../shared/clock.js'
 
 // ---------------------------------------------------------------------------
 // The rule: one place that knows when each path applies
@@ -120,7 +121,7 @@ export type DeliveryDeps = {
 const defaultDeps: DeliveryDeps = {
   isWorking: isSessionWorkingAsync,
   paste: tryTypedDelivery,
-  now: () => Date.now(),
+  now: () => nowMs(),
   getSession: id => registry.get(id),
   occupancy: info => occupancy(info),
   onOutcome: (sessionId, meta, o) => {

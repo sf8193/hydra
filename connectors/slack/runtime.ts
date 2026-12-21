@@ -47,6 +47,7 @@ import { toldScopesIn } from './told-scopes.js'
 import { checkBind, declaredApp } from './bind-check.js'
 import type { SlackApi } from './catchup.js'
 import { outcomeUnknown, deadline, POST_BACKSTOP_MS } from './outcome.js'
+import { nowMs } from '../../shared/clock.js'
 
 const log = (line: string) => { process.stderr.write(line) }
 
@@ -191,7 +192,7 @@ export async function placeFileFor(specialist: { canOnlyWriteTo?: unknown; workd
  */
 export function getConversationTable(): ConversationTable {
   return watcher ??= new ConversationTable({
-    now: Date.now,
+    now: nowMs,
     file: slackWatchesPath(),
     filesDir: join(STATE_DIR, 'slack-files'),
     // A write-confined specialist cannot read the state folder: its files are copied into its own inbox (<workdir>/.inbox). Any other specialist reads the download where it is.
@@ -941,17 +942,17 @@ const line = (r: ConversationRow, e: ConversationEntry, now: number): string => 
 }
 
 /** The operator's view: every conversation. */
-export function formatConversations(now = Date.now(), only?: (e: ConversationEntry) => boolean): string[] {
+export function formatConversations(now = nowMs(), only?: (e: ConversationEntry) => boolean): string[] {
   return getConversationTable().list().filter(e => !only || only(e)).map(e => line(row(e, now), e, now))
 }
 
 /** The operator's view as fields, in formatConversations' order. */
-export function conversationRows(now = Date.now()): ConversationRow[] {
+export function conversationRows(now = nowMs()): ConversationRow[] {
   return getConversationTable().list().map(e => row(e, now))
 }
 
 /** The conversations a session may see: those bound to it (boundAs). One session never reads another's. */
-export function formatConversationsFor(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'conversation' | 'sessionType'>>, now = Date.now()): string[] {
+export function formatConversationsFor(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'conversation' | 'sessionType'>>, now = nowMs()): string[] {
   const me = boundAs(caller)
   const h = hydraConfig()
   return me ? formatConversations(now, e => !!e.specialist && currentId(h, e.specialist) === me) : []
@@ -962,7 +963,7 @@ export function formatConversationsFor(caller: Partial<Pick<SessionInfo, 'thread
  * `apps` is every declared app's health by id (its listener's, `off` when it has none, with its tokens and connection);
  * `listener` is the same fact for the app `default` (else the first connected), kept as an alias.
  */
-export function slackConversationHealth(now = Date.now()): ({ places: { place: string; to: string; note?: string }[]; conversations: number; readAsOperator: number; owed: number; oldestOwedAgeMin: number | null; owedLate: LateOwed[]; owedLateAfterMin: number; listener?: AppHealth; apps: Record<string, AppHealth> } & ConversationStats) | null {
+export function slackConversationHealth(now = nowMs()): ({ places: { place: string; to: string; note?: string }[]; conversations: number; readAsOperator: number; owed: number; oldestOwedAgeMin: number | null; owedLate: LateOwed[]; owedLateAfterMin: number; listener?: AppHealth; apps: Record<string, AppHealth> } & ConversationStats) | null {
   const h = hydraConfig()
   if (!slackConfigured(h)) return null
   const entries = getConversationTable().list()

@@ -8,6 +8,7 @@ import { on } from '../infra/event-bus.js'
 import { FRESH_START_MS } from '../infra/config.js'
 import { engineProfile } from '../shared/engines/index.js'
 import type { Turn } from '../engines/engine-adapter.js'
+import { nowMs } from '../shared/clock.js'
 
 export const EXPECT_WINDOW_MS = 60_000
 
@@ -23,7 +24,7 @@ type Expectation = { pending: { msg: Record<string, unknown>; at: number }[]; at
 const expected = new Map<string, Expectation>()
 
 export function dropsNotificationsNow(info: SessionInfo | undefined): boolean {
-  return !!info && engineProfile(info.engine).dropsNotificationsAtStart && Date.now() - info.createdAt < FRESH_START_MS
+  return !!info && engineProfile(info.engine).dropsNotificationsAtStart && nowMs() - info.createdAt < FRESH_START_MS
 }
 
 export function landsAsTurn(turn: Pick<Turn, 'live' | 'backgroundWork'> | undefined): boolean {
@@ -39,7 +40,7 @@ export function bindDeliveryExpectations(): void {
 
 export function _expectationsForTesting(): ReadonlyMap<string, Expectation> { return expected }
 
-export function expectTurn(sessionId: string, msg: Record<string, unknown>, now = Date.now()): void {
+export function expectTurn(sessionId: string, msg: Record<string, unknown>, now = nowMs()): void {
   const e = expected.get(sessionId)
   if (!e) expected.set(sessionId, { pending: [{ msg, at: now }], attempts: 0 })
   else if (e.attempts === 0) e.pending.push({ msg, at: now })
@@ -51,7 +52,7 @@ export function unconfirmedText(msgs: Record<string, unknown>[]): string {
   return `delivery unconfirmed: ${msgs.length === 1 ? 'a message' : `${msgs.length} messages`}${from ? ` from ${from}` : ''}`
 }
 
-export function checkExpectations(now = Date.now()): void {
+export function checkExpectations(now = nowMs()): void {
   for (const [sessionId, e] of expected) {
     const info = registry.get(sessionId)
     const turn = info?.adapter?.turn(info, 0)

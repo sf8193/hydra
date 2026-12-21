@@ -11,6 +11,7 @@
  */
 
 import { writeFileSync } from 'fs'
+import { nowMs } from '../shared/clock.js'
 
 const DEFAULT_OUTAGE_THRESHOLD_MS = 10 * 60_000
 const DEFAULT_HEARTBEAT_THROTTLE_MS = 10_000
@@ -24,7 +25,7 @@ export type GatewayHealthOpts = {
   heartbeatThrottleMs?: number
   /** Fired when connectivity returns after a gap larger than the outage threshold. */
   onOutageRecovered?: (gapMs: number) => void
-  /** Injectable clock (tests). Defaults to Date.now. */
+  /** Injectable clock (tests). Defaults to nowMs. */
   now?: () => number
   /** Injectable writer (tests). Defaults to fs.writeFileSync. */
   writeFile?: (path: string, data: string) => void
@@ -51,7 +52,7 @@ export class GatewayHealth {
     this.heartbeatPath = opts.heartbeatPath
     this.outageThresholdMs = opts.outageThresholdMs ?? DEFAULT_OUTAGE_THRESHOLD_MS
     this.heartbeatThrottleMs = opts.heartbeatThrottleMs ?? DEFAULT_HEARTBEAT_THROTTLE_MS
-    this.now = opts.now ?? Date.now
+    this.now = opts.now ?? nowMs
     this.writeFileImpl = opts.writeFile ?? ((path, data) => writeFileSync(path, data))
     this.log = opts.log ?? (msg => { process.stderr.write(msg) })
     this.onOutageRecovered = opts.onOutageRecovered

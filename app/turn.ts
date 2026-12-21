@@ -8,6 +8,7 @@ import { itemsFollowing, turnsUnder, type HomeStatus, type OverviewItem, type Tu
 import { occupied } from '../sessions/occupancy.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { owesReply } from './reply-guard.js'
+import { nowMs } from '../shared/clock.js'
 
 /** The operator-holding status each session was last read at, and when hydra first read it: how long its need has waited, as far as hydra saw. In memory; a restart starts the wait again. */
 const heldSince = new Map<string, { status: HomeStatus; since: number }>()
@@ -26,7 +27,7 @@ function statusSince(sessionId: string, status: HomeStatus, now: number): number
  * The turn of `info`. `status`: its Home status, when the caller has read it: without it a status that holds the session on the
  * operator cannot decide the turn, so a caller that has not read the status gets every other fact.
  */
-export function effectiveTurnOf(info: SessionInfo, status?: HomeStatus, now: number = Date.now()): EffectiveTurn {
+export function effectiveTurnOf(info: SessionInfo, status?: HomeStatus, now: number = nowMs()): EffectiveTurn {
   const p = standingProgress(info)
   const since = status ? statusSince(info.sessionId, status, now) : undefined
   return effectiveTurn({
@@ -49,7 +50,7 @@ export const lenderOf = (info: SessionInfo, t: EffectiveTurn): TurnLender => ({
 })
 
 /** The sessions as lenders of their turns, each read as a board reads it (its effective turn at its `status`). */
-export const lendersOf = (ss: readonly SessionInfo[], statuses: readonly (HomeStatus | undefined)[], now: number = Date.now()): TurnLender[] =>
+export const lendersOf = (ss: readonly SessionInfo[], statuses: readonly (HomeStatus | undefined)[], now: number = nowMs()): TurnLender[] =>
   ss.map((s, i) => lenderOf(s, effectiveTurnOf(s, statuses[i], now)))
 
 /** What a session says it carries, as `hydra list --json` reads it: its last overview, `at` when it was sent, with each item as the board draws it: one that follows its builder (it sent no holder) has that session's effective turn. Absent for a session that has sent none. */

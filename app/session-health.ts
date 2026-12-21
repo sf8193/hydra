@@ -14,6 +14,7 @@ import { automaticHandoffSentence, autoHandoff } from './auto-handoff.js'
 import { CONTEXT_ALERT_LINES } from '../shared/context-lines.js'
 import { timed } from '../shared/loop-watch.js'
 import { engineProfile } from '../shared/engines/index.js'
+import { nowMs } from '../shared/clock.js'
 
 const SESSION_CHECK_INTERVAL_MS = 5 * 60 * 1000
 
@@ -22,7 +23,7 @@ const crashAlerted = new Set<string>()
 const orphanAlerted = new Map<string, number>()
 
 export function startSessionHealthPoll(): void {
-  setInterval(() => timed('session-health', () => pollSessionsOnce(Date.now())), SESSION_CHECK_INTERVAL_MS)
+  setInterval(() => timed('session-health', () => pollSessionsOnce(nowMs())), SESSION_CHECK_INTERVAL_MS)
 }
 
 // A session read as `starting` after an alert is the same episode when a tmux hang restarted its grace, and a new one when its

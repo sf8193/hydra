@@ -49,6 +49,7 @@ import { markUserMessaged } from '../infra/home-status.js'
 import { noteHeard } from './recover-idle.js'
 import { specialistForThread } from '../sessions/specialists.js'
 import { holdForSpecialist, holdingFor, setHeldDelivery } from './specialist-thread.js'
+import { nowMs } from '../shared/clock.js'
 
 type ProtocolModelSelection = { model: string; engine: ProviderId }
 
@@ -209,7 +210,7 @@ function enqueueUserMessage(msg: InboundMessage, targetSessionId: string, chatId
 export function bindRouter(): void {
   // A held message lands in the started session as any message in its thread does; one restored at boot lands the same way.
   setHeldDelivery(async (msg, info) => {
-    info.lastActive = Date.now()
+    info.lastActive = nowMs()
     registry.debouncedPersist()
     await enqueueUserMessage(msg, info.sessionId, info.threadId)
   })
@@ -866,7 +867,7 @@ export function bindRouter(): void {
                   interrupted = Promise.reject(err)
                 }
                 msg.content = stripped
-                info.lastActive = Date.now()
+                info.lastActive = nowMs()
                 registry.debouncedPersist()
                 void deliverToSession(msg, mappedSession, interrupted)
                 return
@@ -875,7 +876,7 @@ export function bindRouter(): void {
 
             if (await takenByRun()) return
             if (heardWithoutAsking(info, msg) || await mentionsUs(msg)) {
-              info.lastActive = Date.now()
+              info.lastActive = nowMs()
               registry.debouncedPersist()
               void deliverToSession(msg, mappedSession)
               return
@@ -965,7 +966,7 @@ export function bindRouter(): void {
         const info = registry.get(mappedSession)!
         if (occupied(occupancy(info))) {
           targetSessionId = mappedSession
-          info.lastActive = Date.now()
+          info.lastActive = nowMs()
           registry.debouncedPersist()
           effectiveChatId = info.threadId
         }

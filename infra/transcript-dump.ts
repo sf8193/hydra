@@ -8,6 +8,7 @@ import { join } from 'path'
 import { gateway, STATE_DIR } from './config.js'
 import { atomicWriteFileSync } from './util.js'
 import type { FetchedMessage, MessagePage } from '../gateways/gateway.js'
+import { nowMs } from '../shared/clock.js'
 
 const TRANSCRIPTS_DIR = join(STATE_DIR, 'transcripts')
 
@@ -159,7 +160,7 @@ export async function dumpTranscript(
     .sort((a, b) => a.ts.localeCompare(b.ts))
   try {
     mkdirSync(TRANSCRIPTS_DIR, { recursive: true })
-    const path = join(TRANSCRIPTS_DIR, `${protocol}-${Date.now()}-${threadId.slice(-4)}.md`)
+    const path = join(TRANSCRIPTS_DIR, `${protocol}-${nowMs()}-${threadId.slice(-4)}.md`)
     atomicWriteFileSync(path, formatTranscript(protocol, threadId, entries, messageIds.length, meta, statusHistory, alreadyGone, unread))
     if (!existsSync(path)) return { failed: 'this process is not the daemon, so it may not write there' }
     return { saved: path, kept: messageIds.filter(id => found.has(id)), alreadyGone, unread }

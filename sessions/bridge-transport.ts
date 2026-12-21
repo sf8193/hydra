@@ -9,6 +9,7 @@ import { deliverable, occupancyOf, type BridgeState } from './occupancy.js'
 import { countDelivery } from './message-tally.js'
 import type { HostName } from '../shared/host-protocol.js'
 import { withoutIntents, type DeliveryResult, type Notification } from '../engines/engine-adapter.js'
+import { nowMs } from '../shared/clock.js'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -119,7 +120,7 @@ export class BridgeTransport {
   delete(sessionId: string): void {
     const t = this.settling.get(sessionId)
     if (t !== undefined) { clearInterval(t); this.settling.delete(sessionId) }
-    if (this.bridges.delete(sessionId)) this.droppedAt.set(sessionId, Date.now())
+    if (this.bridges.delete(sessionId)) this.droppedAt.set(sessionId, nowMs())
     this.queueFullLogged.delete(sessionId)
   }
 
@@ -243,11 +244,11 @@ export class BridgeTransport {
     let idle = false
     try { idle = ready() } catch {}
     if (idle) { this.flushQueue(sessionId); return }
-    const startedAt = Date.now()
+    const startedAt = nowMs()
     this.settling.set(sessionId, setInterval(() => {
       let nowIdle = false
       try { nowIdle = ready() } catch {}
-      if (nowIdle || Date.now() - startedAt >= capMs || !this.bridges.has(sessionId)) done()
+      if (nowIdle || nowMs() - startedAt >= capMs || !this.bridges.has(sessionId)) done()
     }, pollMs))
   }
 
@@ -292,7 +293,7 @@ export class BridgeTransport {
     if (bridge) {
       try { bridge.socket.end() } catch {}
       this.bridges.delete(sessionId)
-      this.droppedAt.set(sessionId, Date.now())
+      this.droppedAt.set(sessionId, nowMs())
     }
   }
 

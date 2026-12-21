@@ -16,6 +16,7 @@ import { readFileSync } from 'fs'
 import { join } from 'path'
 import { STATE_DIR, gateway, DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { atomicWriteFileSync, formatDuration, safeSend } from '../infra/util.js'
+import { nowMs } from '../shared/clock.js'
 
 export type UsageKind = 'five_hour' | 'seven_day'
 export type UsageSource = 'claude' | 'pane'
@@ -60,7 +61,7 @@ const defaultIO: UsageAlertsIO = {
   // Late-bound: DEFAULT_SESSION_CHANNEL may be auto-resolved after boot.
   send: text => { if (DEFAULT_SESSION_CHANNEL) void safeSend(DEFAULT_SESSION_CHANNEL, text) },
   log: line => { process.stderr.write(`daemon: usage-alerts: ${line}\n`) },
-  now: () => Date.now(),
+  now: () => nowMs(),
   relativeTime: at => gateway.relativeTime?.(at),
   load: () => {
     try { return JSON.parse(readFileSync(PERSIST_FILE, 'utf8')) as State } catch { return {} }

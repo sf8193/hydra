@@ -6,6 +6,7 @@
 // others (`decideOwningApp`), so "exactly one" holds by construction, not by the facts staying still between two copies.
 
 import { appKey, appName, type Apps } from './app.js'
+import { nowMs } from '../../shared/clock.js'
 
 export type AppIdentity = { botUserId: string; botId?: string }
 
@@ -72,7 +73,7 @@ export class ConnectedApps {
 
   /** What a message calls an app. */
   private name(app: string): string { return appName(this.deps.apps?.() ?? {}, app) }
-  private now(): number { return this.deps.now?.() ?? Date.now() }
+  private now(): number { return this.deps.now?.() ?? nowMs() }
 
   // -- who has joined ------------------------------------------------------------------------------------------------
 

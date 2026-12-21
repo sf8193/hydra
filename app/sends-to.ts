@@ -29,6 +29,7 @@ import { deliverToSession } from './targets.js'
 import { slackConversationLink } from '../connectors/slack/runtime.js'
 import { parseConversation, conversationId } from '../shared/slack-conversation.js'
 import { attr, fence, quoteBody, UNTRUSTED_TEXT_MAX_CHARS } from '../shared/untrusted-text.js'
+import { nowMs } from '../shared/clock.js'
 
 /** At most this many questions, and this many results, per conversation in the window: one conversation, a hijacked specialist or two specialists answering each other cannot send without end. */
 export const SEND_MAX_PER_WINDOW = 3
@@ -36,7 +37,7 @@ export const SEND_WINDOW_MS = 10 * 60_000
 
 /** Where the clock, the link and the landing come from; replaced in tests, which have no Slack or live session. */
 export const sendDeps = {
-  now: (): number => Date.now(),
+  now: (): number => nowMs(),
   /** A link a person can open for the conversation, or undefined (then the id alone stands for it). */
   linkOf: async (conversation: string): Promise<string | undefined> => {
     if (conversation.startsWith('slack:')) return slackConversationLink(conversation)
@@ -167,7 +168,7 @@ export async function sendToThread(callerSessionId: string, args: Record<string,
       const party = { name: me, emoji: emojiOf({ tmuxName: me }, me) }
       const note: Note = {
         where, line: noteLine('from', party, type as SendType, text, undefined, undefined, me),
-        entry: { peer: { key: me, ...party }, dir: 'received', type: type as SendType, headline: oneLine(text, undefined, me), at: Date.now() },
+        entry: { peer: { key: me, ...party }, dir: 'received', type: type as SendType, headline: oneLine(text, undefined, me), at: nowMs() },
       }
       const hung = new Promise<void>(r => { const t = setTimeout(r, sendDeps.noteTimeoutMs); t.unref?.() })
       await Promise.race([sendDeps.note(landedIn.threadId, note), hung]).catch(err => log(`note in ${landedIn!.threadId} failed: ${err instanceof Error ? err.message : String(err)}`))

@@ -11,6 +11,7 @@ import {
   pendingPrivateProtocolChildren, privateProtocolChildren, runnerLifecycle, runs,
   sessionToRun, threadToRun, type ProtocolRun,
 } from './state.js'
+import { nowMs } from '../../shared/clock.js'
 
 export function describePhaseTools(run: ProtocolRun, sessionId: string): { descriptions: { advance: string; extend_phase: string }; schemas: { advance: object } } | null {
   const role = run.sessionToRole.get(sessionId)
@@ -247,7 +248,7 @@ export function advancePhase(run: ProtocolRun, to: string, from: string): boolea
   retireProtocolChildren(run, from)
   run.phase = to
   run._extensions = 0
-  run._phaseStartedAt = Date.now()
+  run._phaseStartedAt = nowMs()
   run._nudged = false
   run._escalated = false
   run._bridgeEscalated = false

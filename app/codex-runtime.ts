@@ -24,6 +24,7 @@ import { notifyParentOfEnd } from './parent-notice.js'
 import type { EngineAdapter } from '../engines/engine-adapter.js'
 import type { CodexEngineAdapter } from '../engines/codex-engine-adapter.js'
 import { markAttention } from '../infra/home-status.js'
+import { nowDate, nowMs } from '../shared/clock.js'
 
 // The reconnect attempts are Codex-internal: not on EngineAdapter, but on every Codex record's adapter.
 // A typed guard rather than instanceof: test fixtures stand in duck-typed adapters.
@@ -107,7 +108,7 @@ export function onTurnReconciled(sessionId: string, t: ReconciledTurn): void {
 const CONTEXT_USAGE_LOG = join(STATE_DIR, 'context-usage-samples.jsonl')
 function logContextUsageSample(sessionId: string, tmuxName: string, usage: { usedTokens: number; contextWindow: number; percent: number }): void {
   try {
-    appendFileSync(CONTEXT_USAGE_LOG, JSON.stringify({ ts: Date.now(), sessionId, tmuxName, ...usage }) + '\n')
+    appendFileSync(CONTEXT_USAGE_LOG, JSON.stringify({ ts: nowMs(), sessionId, tmuxName, ...usage }) + '\n')
   } catch (err) {
     process.stderr.write(`daemon: failed to log context usage sample: ${err}\n`)
   }
@@ -188,7 +189,7 @@ export function bindCodexRuntime(): void {
   codexEngine.on('message', (sessionId: string, text: string) => {
     const info = registry.get(sessionId)
     if (!info) return
-    info.lastActive = Date.now()
+    info.lastActive = nowMs()
     noteActivityForSession(info.tmuxName) // idempotent: sets a flag on this session's pending entries
     noteCodexMessage(sessionId, text)
     noteCodexTurnState(sessionId, false) // still producing — not the final answer yet
@@ -197,7 +198,7 @@ export function bindCodexRuntime(): void {
   codexEngine.on('autoApproved', (sessionId: string, method: string) => {
     const info = registry.get(sessionId)
     if (info?.spawnLogPath) {
-      try { appendFileSync(info.spawnLogPath, `[${new Date().toISOString()}] auto-approved: ${method}\n`) } catch {}
+      try { appendFileSync(info.spawnLogPath, `[${nowDate().toISOString()}] auto-approved: ${method}\n`) } catch {}
     }
   })
 
@@ -239,7 +240,7 @@ export function bindCodexRuntime(): void {
   codexEngine.on('contextUsage', (sessionId: string, usage: { usedTokens: number; contextWindow: number; percent: number }) => {
     const info = registry.get(sessionId)
     if (!info) return
-    info.contextUsage = { ...usage, updatedAt: Date.now() }
+    info.contextUsage = { ...usage, updatedAt: nowMs() }
     registry.persist()
     logContextUsageSample(sessionId, info.tmuxName, usage)
   })

@@ -19,6 +19,7 @@ import { listSpecialists } from '../sessions/specialists.js'
 import { ownsLineage } from '../sessions/lineage.js'
 import { occupancy, type ResolvedSessionId } from '../sessions/session-reachability.js'
 import { removeLaunchFiles } from '../infra/launch-files.js'
+import { nowMs } from '../shared/clock.js'
 
 export type DestroyOutcome =
   | { ok: true }
@@ -87,8 +88,8 @@ async function destroyIn(threadId: string, by: string, info: SessionInfo | undef
 
   // Delete thread BEFORE registry cleanup — if the API call fails, the registry
   // stays intact so the thread isn't orphaned from hydra's perspective.
-  forgetOldEchoes(Date.now())
-  destroyEchoes.set(threadId, Date.now())
+  forgetOldEchoes(nowMs())
+  destroyEchoes.set(threadId, nowMs())
   try {
     await gateway.deleteThread!(threadId) // destroyRefusal checked it
     // No creator check any more, so the log is the record of who did it.

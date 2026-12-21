@@ -9,6 +9,7 @@
 // busy loop. Periodic callbacks run under `timed(name, …)`, so a stall can name what held the loop.
 
 import { SLACK_SOCKET_SAFE_BLOCK_MS } from './constants.js'
+import { nowMs } from './clock.js'
 
 /** The probe's period. */
 export const LOOP_BEAT_MS = 500
@@ -73,7 +74,7 @@ export type LoopWatch = {
 }
 
 const realClock: LoopClock = {
-  now: Date.now,
+  now: nowMs,
   every: (beat, ms) => { const t = setInterval(beat, ms); t.unref(); return () => clearInterval(t) },
 }
 

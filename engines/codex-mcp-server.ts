@@ -100,8 +100,8 @@ function handleDaemonMessage(line: string): void {
 
 async function waitForDaemon(): Promise<void> {
   if (daemonSocket) return
-  const start = Date.now()
-  while (!daemonSocket && Date.now() - start < 15_000) {
+  const start = nowMs()
+  while (!daemonSocket && nowMs() - start < 15_000) {
     await new Promise(r => setTimeout(r, 500))
   }
   if (!daemonSocket) throw new Error('not connected to daemon after 15s')
@@ -133,6 +133,7 @@ const rl = createInterface({ input: process.stdin })
 // protocol tool statically. The daemon still authorizes each call against the
 // session's live capabilities before execution.
 import { codexStaticTools } from './bridge-tools.js'
+import { nowMs } from '../shared/clock.js'
 const TOOLS = codexStaticTools().map(t => ({
   name: t.name, description: t.description, inputSchema: t.inputSchema,
 }))

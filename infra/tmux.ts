@@ -7,6 +7,7 @@
 import { execFileSync, execFile } from 'child_process'
 import { tmuxNewSession } from './tmux-session.js'
 import type { SessionLiveness } from '../shared/host-protocol.js'
+import { nowMs } from '../shared/clock.js'
 
 /** How long a sync tmux call on the daemon's loop may take before it is killed. */
 export const TMUX_TIMEOUT_MS = 2_000
@@ -30,11 +31,11 @@ const hang: { since: number | undefined; timeouts: number; graceFrom: number } =
 
 // The test seam: what runs tmux, the clock the hold reads, and the default read timeout. With no argument, the real ones again.
 let tmuxExec: typeof execFileSync = execFileSync
-let tmuxNow: () => number = Date.now
+let tmuxNow: () => number = nowMs
 let tmuxTimeoutMs: number = TMUX_TIMEOUT_MS
 export function _setTmuxForTesting(seam: { exec?: typeof execFileSync; now?: () => number; timeoutMs?: number } = {}): void {
   tmuxExec = seam.exec ?? execFileSync
-  tmuxNow = seam.now ?? Date.now
+  tmuxNow = seam.now ?? nowMs
   tmuxTimeoutMs = seam.timeoutMs ?? TMUX_TIMEOUT_MS
   heldUntil = 0
   hang.since = undefined
@@ -207,7 +208,7 @@ async function windowActivity(name: string): Promise<number | null> {
   } catch { return null }
 }
 
-const ageS = (epoch: number) => Date.now() / 1000 - epoch
+const ageS = (epoch: number) => nowMs() / 1000 - epoch
 
 /** Active within the last `thresholdSeconds`; a failed lookup reads as not active. */
 export function isTmuxRecentlyActiveSync(name: string, thresholdSeconds = 60): boolean {

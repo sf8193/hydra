@@ -6,6 +6,7 @@ import { join } from 'path'
 import { resolveConfig } from './helpers.js'
 import { dayOf, dayOfFile, eventsDir, EVENT_KINDS, matches, parseEvent, type EventKind, type EventQuery, type RecordedEvent } from '../shared/events.js'
 import { parseDuration } from '../shared/constants.js'
+import { nowMs } from '../shared/clock.js'
 
 export const EVENTS_USAGE = 'hydra [--state-dir <dir>] events [--kind route|bind|unbind] [--since <duration, e.g. 90m, 12h, 7d>] [--conversation <id>] [--by <actor>] [--to <place>] [--limit <n>] [--json]'
 
@@ -35,7 +36,7 @@ export function eventsCommand(args: string[], stateDirOpt: string | undefined, j
     else if (a === '--since' && v) {
       const ms = parseDuration(v, 3650 * 86_400_000)
       if (ms === null) { console.error(`error: --since ${v}: use a number and m, h or d (90m, 12h, 7d)`); return 1 }
-      q.sinceMs = Date.now() - ms; i++
+      q.sinceMs = nowMs() - ms; i++
     }
     else if (a === '--conversation' && v) { q.conversation = v; i++ }
     else if (a === '--by' && v) { q.by = v; i++ }

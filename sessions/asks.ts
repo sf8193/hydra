@@ -9,12 +9,13 @@
 import { occupied } from './occupancy.js'
 import { registry } from './registry.js'
 import { occupancy } from './session-reachability.js'
+import { nowMs } from '../shared/clock.js'
 
 /** asker's session id → (target's session id → when it asked). */
 const asked = new Map<string, Map<string, number>>()
 
 /** A message `from` sent to `to` was taken: a question asks it something (and answers any question `to` had put to `from`); a result answers one; a progress does neither. */
-export function noteSend(from: string, to: string, type: string, now: number = Date.now()): void {
+export function noteSend(from: string, to: string, type: string, now: number = nowMs()): void {
   // send_to_thread does not refuse a session's own name, and a session cannot wait on itself.
   if (from === to || (type !== 'question' && type !== 'result')) return
   prune()

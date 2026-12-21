@@ -30,6 +30,7 @@ import { transcriptPathFor } from '../infra/usage.js'
 import { _resetLoginOutageForTesting, type ProbeSeams, isRenewing, noteLoginClear, noteLoginExpiring, noteLoginLost, noteLoginRenewedElsewhere, renewLogin } from './login-outage.js'
 import { claudeEngine } from '../sessions/engine-instances.js'
 import { mainSubject } from '../sessions/main.js'
+import { nowMs } from '../shared/clock.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -144,7 +145,7 @@ const defaultIO: PaneProbeIO = {
     } catch { return false }
   },
 
-  now: () => Date.now(),
+  now: () => nowMs(),
   safeSend: (channelId, text) => safeSend(channelId, text),
   react: (channelId, messageId, emoji) => gateway.react(channelId, messageId, emoji).catch(() => {}),
   getSessions: () => registry.values(),

@@ -1,5 +1,6 @@
 // GitHub's REST API through fetch, with the token `gh` is logged in with: non-blocking and rate-limit aware.
 import { execSync } from 'child_process'
+import { nowMs } from '../../shared/clock.js'
 
 let ghToken: string | null = null
 let rateLimitWarned = false
@@ -48,13 +49,13 @@ export async function ghApiFetch(endpoint: string): Promise<unknown> {
       }
       if (rem === 0) {
         const resetAt = resp.headers.get('X-RateLimit-Reset')
-        const resetIn = resetAt ? Math.max(0, parseInt(resetAt) - Math.floor(Date.now() / 1000)) : '?'
+        const resetIn = resetAt ? Math.max(0, parseInt(resetAt) - Math.floor(nowMs() / 1000)) : '?'
         process.stderr.write(`daemon: pr-watch: rate limited — resets in ${resetIn}s, skipping poll cycle\n`)
         return null
       }
     }
 
-    const now = Date.now()
+    const now = nowMs()
     if (resp.status === 304 && hit) {
       hit.usedAt = now
       return hit.body

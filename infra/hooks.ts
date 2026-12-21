@@ -7,6 +7,7 @@ import type { SessionInfo } from '../sessions/registry.js'
 import type { HookSubject, PreHandoffAnswer } from '../shared/host-protocol.js'
 export type { HookSubject, PreHandoffAnswer }
 import { isRestricted } from '../shared/policy-record.js'
+import { nowMs } from '../shared/clock.js'
 
 // Under STATE_DIR so the test preload's temp state dir keeps `bun test` from ever running the real hooks
 export const KILL_HOOK_PATH = join(STATE_DIR, 'hooks', 'on-kill')
@@ -91,7 +92,7 @@ export async function runPreHandoffHook(
   // Async, so a slow hook never stalls the daemon. Its own process group, so a timeout kills
   // whatever it started too. The verdict waits for the output streams, but never past a short grace.
   return new Promise(resolve => {
-    const started = Date.now()
+    const started = nowMs()
     let out = ''
     let settled = false
     let exitCode: number | null = null
@@ -101,7 +102,7 @@ export async function runPreHandoffHook(
     const settle = (r: PreHandoffVerdict, outcome: 'pass' | 'refused' | 'fail-open', why?: string) => {
       if (settled) return
       settled = true; clearTimeout(timer); clearTimeout(exitGrace)
-      process.stderr.write(`daemon: pre-handoff hook ${info.tmuxName}: ${outcome}, exit ${exitCode ?? 'none'}, ${Date.now() - started}ms${why ? ` (${why})` : ''}\n`)
+      process.stderr.write(`daemon: pre-handoff hook ${info.tmuxName}: ${outcome}, exit ${exitCode ?? 'none'}, ${nowMs() - started}ms${why ? ` (${why})` : ''}\n`)
       resolve(r)
     }
     // No verdict: hand off anyway.

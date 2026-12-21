@@ -1,6 +1,7 @@
 import { registry } from '../../sessions/registry.js'
 import { removeRunRecord, writeRunRecord, RUN_FILE_VERSION, type RunRecord } from '../../sessions/run-store.js'
 import { isTerminal, type ProtocolRun } from './state.js'
+import { nowMs } from '../../shared/clock.js'
 
 /** The run as a file holds it: what the next daemon needs to rebuild it, and nothing it can rederive (timers, maps, the protocol object). */
 export function snapshotRun(run: ProtocolRun): RunRecord {
@@ -38,7 +39,7 @@ export function snapshotRun(run: ProtocolRun): RunRecord {
     operatorReplies: run.operatorReplies,
     starterNotedAt: run._starterNotedAt,
     summary: run.summary,
-    savedAt: Date.now(),
+    savedAt: nowMs(),
   }
 }
 

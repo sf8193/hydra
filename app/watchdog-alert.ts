@@ -8,6 +8,7 @@ import { STATE_DIR } from '../infra/config.js'
 import { formatDuration } from '../infra/util.js'
 import { notifyOperator } from '../sessions/access.js'
 import { WATCHDOG_ALERT_FILE } from '../shared/constants.js'
+import { nowMs } from '../shared/clock.js'
 
 // The alert says "in the last hour"; one that waited longer than that for a daemon to post it says how long.
 const STALE_AFTER_S = 3600
@@ -18,7 +19,7 @@ export function alertText(text: string, at: number | undefined, now: number): st
   return `_This alert is from ${formatDuration((now - at) * 1000)} ago; no daemon could post it until now._\n${text}`
 }
 
-export async function deliverWatchdogAlert(notify: (text: string) => Promise<boolean> = notifyOperator, stateDir = STATE_DIR, now = Math.floor(Date.now() / 1000)): Promise<void> {
+export async function deliverWatchdogAlert(notify: (text: string) => Promise<boolean> = notifyOperator, stateDir = STATE_DIR, now = Math.floor(nowMs() / 1000)): Promise<void> {
   const path = join(stateDir, WATCHDOG_ALERT_FILE)
   if (!existsSync(path)) return
   let text: string | undefined

@@ -33,6 +33,7 @@ import { PolicyRefusal } from '../shared/launch-policy.js'
 import { contestedReason, heldElsewhere, reviveIdentity } from './revive-identity.js'
 import { isPlainWorker } from '../shared/policy-record.js'
 import type { InboundMessage } from '../gateways/gateway.js'
+import { nowMs } from '../shared/clock.js'
 
 // ---------------------------------------------------------------------------
 // reviveThread — the one cascade: resume → fork → respawn
@@ -707,7 +708,7 @@ export const bootRecoveryCandidate = (info: SessionInfo): boolean =>
 // live is skipped. A record tmux doesn't answer for waits for one more pass, after the hold, over
 // just those records (`only`), read again from the registry so a kill in between still counts.
 /** `stoppedAt`: the last heartbeat of the daemon before this one (idle is counted to then); now when it never wrote one. */
-export async function autoRecoverAfterBoot(gapMs?: number, only?: ReadonlySet<string>, stoppedAt = Date.now()): Promise<void> {
+export async function autoRecoverAfterBoot(gapMs?: number, only?: ReadonlySet<string>, stoppedAt = nowMs()): Promise<void> {
   if ((process.env.HYDRA_AUTO_RECOVER || '') !== '1') return
   if (recoveryInProgress) {
     if (only) process.stderr.write('daemon: auto-recover: deferred pass skipped, a recovery is in progress; its records wait for `recover` or the next boot\n')

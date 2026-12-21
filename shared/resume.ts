@@ -1,3 +1,4 @@
+import { nowMs } from './clock.js'
 // Time the daemon was not running. When the Mac sleeps, every timer is frozen and wall time runs on, so an alarm
 // that ages a timestamp by wall time (a socket down past 3 min, a bridge missing past its grace, a catch-up pass
 // overdue) fires on wake about something that could not have happened while asleep. The bridge and the jobs runner
@@ -62,7 +63,7 @@ export type ResumeDetectorDeps = {
 export const span = (ms: number) => ms < 120_000 ? `${Math.round(ms / 1000)}s` : `${Math.round(ms / 60_000)}m`
 
 export function createResumeDetector({
-  now = Date.now, lastSleep = async () => null, pendingGap = () => null, onStalled, log = line => { process.stderr.write(line) },
+  now = nowMs, lastSleep = async () => null, pendingGap = () => null, onStalled, log = line => { process.stderr.write(line) },
 }: ResumeDetectorDeps = {}): ResumeDetector {
   const kept: Suspension[] = []
 

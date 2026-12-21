@@ -14,6 +14,7 @@
 
 import { awakeSince, suspendedSince, describeCause, span, type ResumeDetector } from '../shared/resume.js'
 import { LOOP_RECENT_MS, recentWorstLagMs } from '../shared/loop-watch.js'
+import { nowMs } from '../shared/clock.js'
 
 export const HEALTH_CHECK_MS = 60_000
 export const HEALTH_CHECK_FAST_MS = 10_000
@@ -92,7 +93,7 @@ export class SocketSupervisor {
 
   constructor(opts: SocketSupervisorOpts) {
     this.o = opts
-    this.now = opts.now ?? Date.now
+    this.now = opts.now ?? nowMs
     this.resumes = opts.resumes ?? { awakeSince, suspendedSince }
     this.log = opts.log ?? (line => { process.stderr.write(line) })
     this.staleMs = opts.staleThresholdMs ?? STALE_THRESHOLD_MS

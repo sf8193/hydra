@@ -5,6 +5,7 @@ import { formatDuration, safeSend } from '../../infra/util.js'
 import { decisionsEnabled } from '../../infra/hydra-config.js'
 import { KINDS, WHYS, WHY_LABELS, decisionMeasures, openDecisions, readLog, type Asked, type DecisionMeasures, type Entry, type Held, type Kind } from '../../infra/decision-log.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
+import { nowMs } from '../../shared/clock.js'
 
 /** The case and topic a decision belongs to, before its question, so a case's decisions read together. */
 const caseLabel = (a: Asked) => a.case ? `[${a.case}${a.topic ? ` · ${a.topic}` : ''}] ` : ''
@@ -76,7 +77,7 @@ export function measuresFooter(log: Entry[], now: number): string[] {
 /** The footer as the `decisions` reply carries it: each line in italics, after the list. */
 export const footerText = (log: Entry[], now: number) => measuresFooter(log, now).map(l => `\n_${l}_`).join('')
 
-export async function handleDecisionsIntercept(msg: InboundMessage, now = Date.now()): Promise<void> {
+export async function handleDecisionsIntercept(msg: InboundMessage, now = nowMs()): Promise<void> {
   const log = readLog(STATE_DIR)
   const open = openDecisions(log, now)
   const footer = footerText(log, now)

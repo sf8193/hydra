@@ -32,6 +32,7 @@ import type { CodexPiggyback } from '../sessions/codex-piggyback.js'
 import { codexReconnecting } from './codex-reconnecting.js'
 import { replyContextLine } from '../shared/reply-context.js'
 import { shq } from '../infra/launch-files.js'
+import { nowMs } from '../shared/clock.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -161,11 +162,11 @@ export class CodexEngineAdapter implements EngineAdapter {
     this.engine.queueTurn(sessionId, prompt)
 
     // Connect to the app-server socket with retry
-    const start = Date.now()
+    const start = nowMs()
     let codexThreadId: string | null = null
     let resolvedModel = model
     let lastErr = ''
-    while (Date.now() - start < 15_000) {
+    while (nowMs() - start < 15_000) {
       try {
         if (resumeCodex) {
           const r = await this.engine.connectAndResume(sessionId, sockPath, resumeCodex.threadId)
@@ -342,13 +343,13 @@ export class CodexEngineAdapter implements EngineAdapter {
   }
 
   private async waitForComposer(target: string): Promise<void> {
-    const deadline = Date.now() + CodexEngineAdapter.COMPOSER_DEADLINE_MS
+    const deadline = nowMs() + CodexEngineAdapter.COMPOSER_DEADLINE_MS
     do {
       // A newly created window is not necessarily a ready TUI. Inspect the live
       // viewport at the visible cursor for Codex's composer before typing text.
       // Menus also use ›, but hide the cursor; a prompt elsewhere is not enough.
       // Raw keys deliberately bypass this check so dialogs remain controllable.
-      const remaining = deadline - Date.now()
+      const remaining = deadline - nowMs()
       if (remaining <= 0) break
       try {
         const { stdout } = await execFileAsync('tmux', ['display-message', '-p', '-t', target,
@@ -358,8 +359,8 @@ export class CodexEngineAdapter implements EngineAdapter {
         const match = cursor.match(/^1 (\d+) (\d+)$/)
         if (match && Number(match[1]) >= 2 && /^›(?: |$)/.test(lines[Number(match[2])] ?? '')) return
       } catch { /* Missing/cold panes may become ready within the deadline. */ }
-      await new Promise(resolve => setTimeout(resolve, Math.min(CodexEngineAdapter.COMPOSER_POLL_MS, Math.max(0, deadline - Date.now()))))
-    } while (Date.now() < deadline)
+      await new Promise(resolve => setTimeout(resolve, Math.min(CodexEngineAdapter.COMPOSER_POLL_MS, Math.max(0, deadline - nowMs()))))
+    } while (nowMs() < deadline)
     throw new Error(`Codex composer is not ready for ${target} after 5s; no text was sent`)
   }
 

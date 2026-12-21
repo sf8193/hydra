@@ -11,6 +11,7 @@ import { transcriptPathFor } from '../infra/usage.js'
 import { mainAlive, mainChannel, mainSubject, mainTmux } from '../sessions/main.js'
 import { reportError, safeSend } from '../infra/util.js'
 import type { InboundMessage } from '../gateways/gateway.js'
+import { nowDate, nowMs } from '../shared/clock.js'
 
 // Handoff for main: the claude process, its bridge and the 'main' id stay. Main writes a letter and
 // calls the handoff tool; the pre-handoff hook may refuse. Then, once main is idle, only `/clear` is typed
@@ -32,7 +33,7 @@ export async function handleMainHandoffIntercept(msg: InboundMessage, cmd: { mod
   if (cmd.model) return reportError(msg.channelId, msg.id, 'handoff', 'main hands off in place, on its own model', 'Use `handoff` or `handoff: <note>`.')
   if (!mainAlive()) return reportError(msg.channelId, msg.id, 'handoff', 'main is not running')
   if (running) return reportError(msg.channelId, msg.id, 'handoff', 'main is already handing off')
-  const artifact = join(STATE_DIR, 'handoffs', `main-${Date.now()}.md`)
+  const artifact = join(STATE_DIR, 'handoffs', `main-${nowMs()}.md`)
   mkdirSync(join(STATE_DIR, 'handoffs'), { recursive: true })
   requested = { artifact, note, channelId: msg.channelId }  // a new command replaces a pending one
   const requester = msg.authorUsername || 'the user'
@@ -41,7 +42,7 @@ export async function handleMainHandoffIntercept(msg: InboundMessage, cmd: { mod
     type: 'notification',
     content: readHandoffTemplate('departing', vars) ?? handoffRequest(artifact, requester, note),
     [DEPARTING_NOTICE]: true,
-    meta: { chat_id: msg.channelId, message_id: msg.id, user: 'system', user_id: 'system', ts: new Date().toISOString() },
+    meta: { chat_id: msg.channelId, message_id: msg.id, user: 'system', user_id: 'system', ts: nowDate().toISOString() },
   })
   void gateway.react(msg.channelId, msg.id, '🤝').catch(() => {})
   const notice = readHandoffTemplate('notice', vars)
@@ -88,7 +89,7 @@ async function finish(path: string, asked?: Request): Promise<void> {
     transport.sendOrQueue('main', {
       type: 'notification',
       content: successorPrompt(path, req?.note, before),
-      meta: { chat_id: channel, message_id: '', user: 'system', user_id: 'system', ts: new Date().toISOString() },
+      meta: { chat_id: channel, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() },
     })
     const noteLine = req?.note ? '\nYour note was passed on.'
       : asked?.note ? `\n⚠️ Your note was **not** passed on: main wrote \`${path}\`, not the letter that request asked for (\`${asked.artifact}\`). Tell main the note yourself.`
@@ -102,11 +103,11 @@ async function finish(path: string, asked?: Request): Promise<void> {
 
 /** Waits for main's turn (the one that called the tool) to end; returns Claude's session id at that moment. */
 async function waitIdle(): Promise<string> {
-  const start = Date.now()
+  const start = nowMs()
   for (;;) {
     const s = readClaudeStatus(mainTmux())
     if (s?.status === 'idle' || s?.status === 'shell') return s.sessionId
-    const waited = Date.now() - start
+    const waited = nowMs() - start
     if (!s && waited >= _timing.unreadableMs) throw new Error("main's Claude status file is unreadable, so its state is unknown and nothing was typed")
     if (waited >= _timing.idleMs) throw new Error(`main did not go idle within ${Math.round(_timing.idleMs / 1000)}s (status ${s?.status ?? 'unreadable'})`)
     await sleep(_timing.pollMs)
@@ -115,8 +116,8 @@ async function waitIdle(): Promise<string> {
 
 /** Waits for Claude's session id to change: the proof /clear ran (Claude rewrites it within a second). */
 async function waitCleared(before: string): Promise<void> {
-  const start = Date.now()
-  while (Date.now() - start < _timing.clearMs) {
+  const start = nowMs()
+  while (nowMs() - start < _timing.clearMs) {
     const now = readClaudeStatus(mainTmux())?.sessionId
     if (now && now !== before) return
     await sleep(_timing.pollMs)

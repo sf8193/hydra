@@ -2,6 +2,7 @@
 // decisions; app/config-proposals.ts and scripts/decision-misses.ts write `reviewed` lines. Kept apart from app/ so a schedule's check script can read it without a gateway.
 import { appendFileSync, readFileSync, statSync } from 'fs'
 import { join } from 'path'
+import { nowMs } from '../shared/clock.js'
 
 export const DECISIONS_LOG = 'decisions.jsonl'
 /** Options are lettered a-d: four buttons fit one row on every platform. */
@@ -155,7 +156,7 @@ function indexOf(stateDir: string): Index {
 }
 /** The decisions waiting on the operator now, oldest first: the same set `openDecisions` finds in the whole log, from the index. The cards are the
  *  index's own objects, not copies: a reader does not change one. */
-export const openCards = (stateDir: string, now = Date.now()): Asked[] => { const ix = indexOf(stateDir); return ix.asked.filter(a => !ix.closed.has(a.id) && !expiredBy(a, now)) }
+export const openCards = (stateDir: string, now = nowMs()): Asked[] => { const ix = indexOf(stateDir); return ix.asked.filter(a => !ix.closed.has(a.id) && !expiredBy(a, now)) }
 /** How many times the log was read to build an index: a test reads it to see that a build with nothing changed reads nothing. */
 export const _indexBuildsForTesting = (): number => indexBuilds
 export const _forgetIndexesForTesting = (): void => { indexes.clear() }
@@ -172,7 +173,7 @@ export const expiredBy = (a: Asked, at: number): boolean => a.expiresAt !== unde
 
 /** Decisions still waiting on the operator, oldest first: asked (an act is done already), not closed, not past its expiry. The log alone
  *  decides; whether a session is in the thread is a matter of delivery (a notice no session can take is held for the next one, app/decision-notices.ts), never of being open. */
-export function openDecisions(log: Entry[], now = Date.now()): Asked[] {
+export function openDecisions(log: Entry[], now = nowMs()): Asked[] {
   return log.filter((e): e is Asked => e.event === 'asked' && !closedLine(log, e.id) && !expiredBy(e, now))
 }
 

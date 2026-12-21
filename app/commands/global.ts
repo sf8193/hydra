@@ -17,6 +17,7 @@ import type { SpawnTemplate } from '../templates.js'
 import { buildTemplateSpawnOpts, runTemplateAction } from '../templates.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
 import type { ProviderId } from '../../engines/engine-adapter.js'
+import { nowDate, nowMs } from '../../shared/clock.js'
 
 const RESTART_PENDING_FILE = join(STATE_DIR, 'restart-pending.json')
 
@@ -124,7 +125,7 @@ async function spawnAndNotify(
       transport.sendToBridge(mainBridge, {
         type: 'notification',
         content: `[system] Spawned ${emojiOfName(result.name)} \`${result.name}\`${labelSuffix}${modelSuffix} for: ${topic}${result.url ? ` — ${result.url}` : ''}`,
-        meta: { chat_id: msg.channelId, message_id: msg.id, user: 'system', user_id: 'system', ts: new Date().toISOString() },
+        meta: { chat_id: msg.channelId, message_id: msg.id, user: 'system', user_id: 'system', ts: nowDate().toISOString() },
       })
     }
 
@@ -204,7 +205,7 @@ export async function handleRestartIntercept(msg: InboundMessage): Promise<void>
 
   try {
     const restartChatId = registry.resolveThreadId(msg)
-    writeFileSync(RESTART_PENDING_FILE, JSON.stringify({ chatId: restartChatId, messageId: msg.id, ts: Date.now() }) + '\n')
+    writeFileSync(RESTART_PENDING_FILE, JSON.stringify({ chatId: restartChatId, messageId: msg.id, ts: nowMs() }) + '\n')
   } catch {}
 
   let restartFailed = false
@@ -232,7 +233,7 @@ export async function announceRestartComplete(): Promise<void> {
     const raw = readFileSync(RESTART_PENDING_FILE, 'utf8')
     const { chatId, messageId, ts } = JSON.parse(raw) as { chatId: string; messageId: string; ts: number }
     unlinkSync(RESTART_PENDING_FILE)
-    const elapsedSec = Math.round((Date.now() - ts) / 1000)
+    const elapsedSec = Math.round((nowMs() - ts) / 1000)
     await safeSend(chatId, `✨ Back online — restart took ${elapsedSec}s.`, { replyTo: messageId })
   } catch {}
 }

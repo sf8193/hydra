@@ -30,6 +30,7 @@ import {
   afterTransition, beginRun, cancelRun, enterFallbackPhase, fireTransition, onRunDisconnect,
   resetTimeout, runHealthCheck, startHealthMonitor,
 } from './protocol/transitions.js'
+import { nowMs } from '../shared/clock.js'
 
 export type { ProtocolRun } from './protocol/state.js'
 export { formatAdvanceUsagePattern, getActiveRuns, getProtocolContext, getRunByThread, protocolEvents, runsInProgress } from './protocol/state.js'
@@ -60,14 +61,14 @@ export async function startProtocolRun(
     phase: prelude ?? (params.skipClarify && proto.roundPhase !== proto.initialPhase ? proto.roundPhase : proto.initialPhase),
     currentRound: 1,
     rounds,
-    startedAt: Date.now(),
+    startedAt: nowMs(),
     params,
     participants: new Map(),
     sessionToRole: new Map(),
     protocolChildren: new Map(),
     timeout: undefined,
     _extensions: 0,
-    _phaseStartedAt: Date.now(),
+    _phaseStartedAt: nowMs(),
     disconnectTimers: new Map(),
     decisions: [],
     messageIds: [],

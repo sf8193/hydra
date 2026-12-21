@@ -18,6 +18,7 @@ import { clearInterceptsForSession } from '../pane-probe.js'
 import { cleanScratchWorktrees, destroyWorktree, removeAdoptedWorktree, sessionScratchpads, staleReason } from '../../infra/worktree-manager.js'
 import { sessionsNaming, worktreeSuccession } from '../session-worktrees.js'
 import { runKillHook } from '../../infra/hooks.js'
+import { nowMs } from '../../shared/clock.js'
 
 // ---------------------------------------------------------------------------
 // Kill guard
@@ -30,9 +31,9 @@ export const killsInProgress = new Set<string>()
  * still reads as connected until its engine stops, so a caller that must not hand it anything new waits here first.
  */
 export async function untilKilled(sessionId: string, capMs = killTiming.untilKilledMs, pollMs = 100): Promise<boolean> {
-  const until = Date.now() + capMs
+  const until = nowMs() + capMs
   while (killsInProgress.has(sessionId)) {
-    if (Date.now() >= until) return false
+    if (nowMs() >= until) return false
     await new Promise(r => setTimeout(r, pollMs))
   }
   return true
@@ -64,7 +65,7 @@ export async function restoreIfNotStarted<T>(old: SessionInfo | undefined, start
     const holder = old && registry.getByThread(old.threadId)
     const claimed = holder !== undefined && holder !== old?.sessionId && registry.get(holder ?? '') !== undefined
     if (old && (started === undefined || started === null) && registry.get(old.sessionId) === undefined && !claimed) {
-      old.deadAt ??= Date.now()
+      old.deadAt ??= nowMs()
       registry.set(old.sessionId, old)
       registry.setThread(old.threadId, old.sessionId)
       // Its kill is over: a later kill of the restored record (a `respawn` replacing it) must run, not wait out the deferred kill's guard.
@@ -181,7 +182,7 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
 
     // Edit spawn announce to show completion
     if (info.spawnAnnounceId && info.sessionType === 'thread_guest' && !opts?.threadGone) {
-      const elapsed = Math.round((Date.now() - info.createdAt) / 60_000)
+      const elapsed = Math.round((nowMs() - info.createdAt) / 60_000)
       const spawnLine = formatSpawnLine({
         roleLabel: undefined,
         emoji: emojiOf(info),

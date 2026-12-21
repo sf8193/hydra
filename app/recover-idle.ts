@@ -10,6 +10,7 @@
 // per-conversation session is not exempt: the next message in its conversation fills it again.
 import { registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
 import { threadHeld } from '../sessions/thread-holders.js'
+import { nowMs } from '../shared/clock.js'
 
 export const RECOVER_IDLE_MAX_MS = 24 * 3_600_000
 
@@ -18,7 +19,7 @@ export type LeftIdle = { info: SessionInfo; idleH: number; threadUrl?: string }
 let persistTimer: ReturnType<typeof setTimeout> | undefined
 
 /** A message reached the session in `threadId` (none for main). Written within 2 s: a crash in between loses this one stamp. */
-export function noteHeard(threadId: string | undefined, at = Date.now()): void {
+export function noteHeard(threadId: string | undefined, at = nowMs()): void {
   const thread = threadId ? threadRegistry.get(threadId) : undefined
   if (!thread) return
   thread.lastHeard = at

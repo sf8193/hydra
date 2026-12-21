@@ -23,6 +23,7 @@ import { BRIDGE_MCP_SERVER_KEY, BRIDGE_PLUGIN_ID, BRIDGE_TOOLS_PERMISSION, UNLIS
 import { type RestrictedPolicy } from '../shared/launch-policy.js'
 import { HYDRA_MOD, serverToolRule } from './claude-names.js'
 import { claudeConfigDir } from '../shared/constants.js'
+import { nowMs } from '../shared/clock.js'
 
 /** What a launch's debug file says Claude Code loaded. Each field is read from the lines that say it, and nothing is inferred. */
 export type Loaded = {
@@ -254,7 +255,7 @@ export const mismatches = (p: Pick<RestrictedPolicy, 'servers'>, got: Loaded): s
 export const verifyDeps = {
   read: (path: string): string => readFileSync(path, 'utf8'),
   sleep: (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms)),
-  now: (): number => Date.now(),
+  now: (): number => nowMs(),
   /** The longest a launch may take to load: Claude Code's own limit for an MCP server to connect is 30 s. */
   deadlineMs: 45_000,
   pollMs: 250,

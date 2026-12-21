@@ -11,6 +11,7 @@ import { killSession } from './session-lifecycle.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { landsAsTurn } from './delivery-expectation.js'
 import type { Turn } from '../engines/engine-adapter.js'
+import { nowMs } from '../shared/clock.js'
 
 /** How often an ending session's turn is read. */
 export const DONE_POLL_MS = 1_000
@@ -54,14 +55,14 @@ export function _endingForTesting(): ReadonlyMap<string, Pick<Ending, 'doneAt' |
  * bridge re-register in the wait does not restart it. A nudge in the wait would be read as one more message to answer,
  * and a reap would end it under another reason.
  */
-export function endOnDone(sessionId: string, now = Date.now()): void {
+export function endOnDone(sessionId: string, now = nowMs()): void {
   if (ending.has(sessionId)) return
   holdIdleLimit(sessionId)
   const e: Ending = {
     doneAt: now, lastWrittenAt: 0, writtenSince: 0,
     timer: setInterval(() => checkDoneEnd(sessionId), DONE_POLL_MS),
     off: on('session:notification-written', ({ sessionId: to }) => {
-      if (to === sessionId) { e.lastWrittenAt = Date.now(); e.writtenSince++ }
+      if (to === sessionId) { e.lastWrittenAt = nowMs(); e.writtenSince++ }
     }, 'ephemeral-done: a message written after [done] is read before the session ends'),
   }
   e.timer.unref?.()
@@ -78,7 +79,7 @@ function stopWatching(sessionId: string): void {
 }
 
 /** One read of an ending session: kill it when decideDoneEnd says so; forget it if it ended some other way. */
-export function checkDoneEnd(sessionId: string, now = Date.now()): void {
+export function checkDoneEnd(sessionId: string, now = nowMs()): void {
   const e = ending.get(sessionId)
   if (!e) return
   const info = registry.get(sessionId)

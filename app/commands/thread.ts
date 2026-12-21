@@ -33,6 +33,7 @@ import { targetKeyForThread, threadLockHeld, withThreadLock } from '../../sessio
 import { isForMain, mainContext, mainStartedAt, mainSubject, mainTmux } from '../../sessions/main.js'
 import { ENGINE_PROFILES } from '../../shared/engines/index.js'
 import { engineProgramRefusal } from '../../engines/engine-program.js'
+import { nowDate, nowMs } from '../../shared/clock.js'
 
 function adapterFor(info: { engine?: ProviderId; adapter: EngineAdapter }): EngineAdapter {
   return info.adapter
@@ -159,7 +160,7 @@ export async function handleForkIntercept(msg: InboundMessage, description?: str
       transport.sendToBridge(mainBridge, {
         type: 'notification',
         content: `[system] ${pe} \`${parentName}\` forked → ${ce} \`${result.name}\`: ${forkTopic}${result.url ? ` — ${result.url}` : ''}`,
-        meta: { chat_id: msg.channelId, message_id: msg.id, user: 'system', user_id: 'system', ts: new Date().toISOString() },
+        meta: { chat_id: msg.channelId, message_id: msg.id, user: 'system', user_id: 'system', ts: nowDate().toISOString() },
       })
     }
 
@@ -207,7 +208,7 @@ export async function handleForksIntercept(msg: InboundMessage): Promise<void> {
     const url = t?.threadUrl ?? ''
     const desc = s.description ?? fallbackDescription(t?.topic ?? '')
     const ctx = formatContextPercent(adapterFor(s), s)
-    const duration = formatDuration(Date.now() - s.createdAt)
+    const duration = formatDuration(nowMs() - s.createdAt)
     const e = emojiOf(s)
     const title = url ? `[**${desc}**](${url})` : `**${desc}**`
     return `╰ ${e} \`${s.tmuxName}\` — ${title}\n    ◦ ${ctx} (${countsOf(s)} · ${duration})`
@@ -239,7 +240,7 @@ async function announceRecovery(
     transport.sendToBridge(mainBridge, {
       type: 'notification',
       content: `[system] ${emoji} ${e} \`${result.name}\` ${method} in thread (was ${lastTmuxName})`,
-      meta: { chat_id: msg.channelId, message_id: msg.id, user: 'system', user_id: 'system', ts: new Date().toISOString() },
+      meta: { chat_id: msg.channelId, message_id: msg.id, user: 'system', user_id: 'system', ts: nowDate().toISOString() },
     })
   }
   debouncedRefreshListDisplay()
@@ -413,7 +414,7 @@ async function respawnThread(msg: InboundMessage, topic?: string, templateName?:
       transport.sendToBridge(mainBridge, {
         type: 'notification',
         content: `[system] 🔁 ${e} \`${result.name}\` respawned in thread${resurrectFrom ? ` (was ${resurrectFrom})` : ''}`,
-        meta: { chat_id: msg.channelId, message_id: msg.id, user: 'system', user_id: 'system', ts: new Date().toISOString() },
+        meta: { chat_id: msg.channelId, message_id: msg.id, user: 'system', user_id: 'system', ts: nowDate().toISOString() },
       })
     }
     debouncedRefreshListDisplay()
@@ -466,7 +467,7 @@ export async function handlePeekIntercept(msg: InboundMessage, targetName?: stri
   const adapter = adapterFor(info)
   await sendPeek(msg, name, adapter.surface(info), () => {
     const model = info.sessionMetadata?.model ?? info.engine ?? '?'
-    return `📸 **${name}** · \`${model}\` · ${formatContextPercent(adapter, info)} · ${countsOf(info)} · ${formatDuration(Date.now() - info.createdAt)}`
+    return `📸 **${name}** · \`${model}\` · ${formatContextPercent(adapter, info)} · ${countsOf(info)} · ${formatDuration(nowMs() - info.createdAt)}`
   })
 }
 
@@ -474,7 +475,7 @@ export async function handlePeekIntercept(msg: InboundMessage, targetName?: stri
 async function peekMain(msg: InboundMessage): Promise<void> {
   const name = mainTmux()
   await sendPeek(msg, name, claudeEngine.surface(mainSubject()), () =>
-    `📸 **${name}** · main · ${mainContext() ?? '?'} · ${formatDuration(Date.now() - mainStartedAt())}`)
+    `📸 **${name}** · main · ${mainContext() ?? '?'} · ${formatDuration(nowMs() - mainStartedAt())}`)
 }
 
 /** The pane screenshot (or text) of a session, under a header. target is the tmux surface, or null when there is none. */
@@ -492,7 +493,7 @@ async function sendPeek(msg: InboundMessage, name: string, target: string | null
   const host = hosts.local
 
   if (hasFreeze()) {
-    const outPath = join(tmpdir(), `hydra-peek-${name}-${Date.now()}.png`)
+    const outPath = join(tmpdir(), `hydra-peek-${name}-${nowMs()}.png`)
     try {
       renderPaneScreenshot(await host.screen(pane, { ansi: true }), outPath)
       const ids = await safeSend(msg.channelId, head, { files: [outPath], replyTo: msg.id })

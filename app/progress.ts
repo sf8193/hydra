@@ -6,6 +6,7 @@ import { turnSeenOf } from '../infra/home-status.js'
 import { formatDuration } from '../infra/util.js'
 import { firstChars } from '../shared/text.js'
 import { decisionsEnabled } from '../infra/hydra-config.js'
+import { nowMs } from '../shared/clock.js'
 
 /**
  * What a reply's `progress` does to the session's: replaces it (`note`: what of its overview was dropped or cut, which the overview survives; `refused`: the
@@ -154,7 +155,7 @@ const sameTurn = (a: { holder?: OverviewHolder; next: string }, b: { holder?: Ov
 
 /** Store a progress on the session when it replaces the last one, from a posted reply or from set_progress: the one place a session's progress is written. The caller refreshes what shows it. */
 export function applyProgress(info: SessionInfo, progress: ReplyProgress | null | undefined, from?: ProgressFrom): ProgressResult {
-  const r = parseProgress(progress, Date.now(), info.progress, { decisions: decisionsEnabled(), ...from })
+  const r = parseProgress(progress, nowMs(), info.progress, { decisions: decisionsEnabled(), ...from })
   if (r.kind === 'set') { info.progress = r.progress; registry.debouncedPersist() }
   return r
 }

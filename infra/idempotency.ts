@@ -2,6 +2,7 @@ import { readFileSync, existsSync } from 'fs'
 import { join } from 'path'
 import { STATE_DIR } from './config.js'
 import { atomicWriteFileSync } from './util.js'
+import { nowMs } from '../shared/clock.js'
 
 export type IdempotencyEntry = {
   key: string
@@ -38,12 +39,12 @@ function load(): void {
 }
 
 function persist(): void {
-  olderPosts = olderPosts.filter(e => e.expiresAt >= Date.now())
+  olderPosts = olderPosts.filter(e => e.expiresAt >= nowMs())
   atomicWriteFileSync(REGISTRY_PATH, JSON.stringify([...entries.values(), ...olderPosts], null, 2))
 }
 
 function prune(): void {
-  const now = Date.now()
+  const now = nowMs()
   let changed = false
   for (const [key, entry] of entries) {
     if (entry.expiresAt < now) {
@@ -63,7 +64,7 @@ export function checkIdempotency(key: string): { blocked: true; entry: Idempoten
 }
 
 export function registerIdempotency(key: string, sessionId: string, ttlMs?: number, status?: IdempotencyEntry['status']): void {
-  const now = Date.now()
+  const now = nowMs()
   entries.set(key, {
     key,
     sessionId,

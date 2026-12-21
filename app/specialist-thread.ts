@@ -28,6 +28,7 @@ import { ensureSpecialist, SpecialistError } from './specialist-deliver.js'
 import { specialistForThread } from '../sessions/specialists.js'
 import { atomicWriteFileSync, safeSend } from '../infra/util.js'
 import { on } from '../infra/event-bus.js'
+import { nowMs } from '../shared/clock.js'
 
 export const RETRY_MS = 30_000
 export const MAX_HOLD_MS = 60 * 60_000
@@ -37,7 +38,7 @@ const file = () => join(STATE_DIR, 'held-for-specialist.json')
 /** Test seams: the start, the clock and the timer. */
 export const specialistThreadDeps = {
   ensure: (name: string, initiator: string): Promise<SessionInfo> => ensureSpecialist(name, initiator).then(r => r.info),
-  now: () => Date.now(),
+  now: () => nowMs(),
   after: (ms: number, fn: () => void): void => { setTimeout(fn, ms).unref?.() },
   say: (threadId: string, text: string, replyTo?: string): Promise<unknown> => safeSend(threadId, text, replyTo ? { replyTo } : undefined),
 }

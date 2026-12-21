@@ -72,6 +72,7 @@ import { afterGatewayUp } from './app/boot-after-gateway.js'
 import { startGoneCrashSweep, intervalClock } from './app/gone-crashes.js'
 import { resumeRuns } from './app/protocol/resume.js'
 import { bootDecisions } from './app/decisions.js'
+import { nowMs } from './shared/clock.js'
 
 const OUTAGE_THRESHOLD_MS = 10 * 60_000
 const GATEWAY_RETRY_INTERVAL_MS = 10_000
@@ -79,7 +80,7 @@ const GATEWAY_MAX_RETRIES = 30
 
 async function startGateway(startupGapMs: number | null, attempt = 0): Promise<void> {
   if (attempt > 0) {
-    try { writeFileSync(heartbeatPath, String(Date.now()) + '\n') } catch {}
+    try { writeFileSync(heartbeatPath, String(nowMs()) + '\n') } catch {}
   }
   try {
     await gateway.start(TOKEN!)
@@ -168,7 +169,7 @@ export async function boot(): Promise<void> {
     const marker = join(stateDirEarly, BOOT_REFUSED_FILE)
     if (refused) {
       process.stderr.write(`daemon: ${refused}\n`)
-      try { writeFileSync(marker, JSON.stringify({ reason: refused, at: Math.floor(Date.now() / 1000) }) + '\n') } catch {}
+      try { writeFileSync(marker, JSON.stringify({ reason: refused, at: Math.floor(nowMs() / 1000) }) + '\n') } catch {}
       process.exit(78) // EX_CONFIG
     }
     try { unlinkSync(marker) } catch {}
@@ -302,7 +303,7 @@ export async function boot(): Promise<void> {
   try {
     lastHeartbeat = parseInt(readFileSync(heartbeatPath, 'utf8').trim(), 10) || undefined
     if (lastHeartbeat) {
-      const gapMs = Date.now() - lastHeartbeat
+      const gapMs = nowMs() - lastHeartbeat
       if (gapMs > OUTAGE_THRESHOLD_MS) startupGapMs = gapMs
     }
   } catch {}
@@ -357,7 +358,7 @@ export async function boot(): Promise<void> {
   // typed-delivery messages held for an idle session (app/typed-delivery.ts): no timer of its own.
   setInterval(() => {
     timed('reply-guard', () => {
-      pollActivityOnce(Math.floor(Date.now() / 1000))
+      pollActivityOnce(Math.floor(nowMs() / 1000))
       void flushAllHeld()
     })
     timed('delivery-expectation', () => { try { checkExpectations() } catch (err) { process.stderr.write(`daemon: delivery-expectation error: ${err}\n`) } })

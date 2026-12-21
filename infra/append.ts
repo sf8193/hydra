@@ -5,6 +5,7 @@ import { closeSync, openSync, readFileSync, statSync, unlinkSync } from 'fs'
 import { join } from 'path'
 import { atomicWriteFileSync } from './atomic-write.js'
 import { HYDRA_TOML } from '../config/toml-doc.js'
+import { nowMs } from '../shared/clock.js'
 
 const LOCK = 'hydra.toml.lock'
 const STALE_LOCK_MS = 10_000
@@ -19,7 +20,7 @@ export function withHydraTomlLock<T>(stateDir: string, fn: () => T, busy: (error
   let fd: number
   try { fd = openSync(lock, 'wx') } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
-    try { if (Date.now() - statSync(lock).mtimeMs < STALE_LOCK_MS) return busy(BUSY) } catch {}
+    try { if (nowMs() - statSync(lock).mtimeMs < STALE_LOCK_MS) return busy(BUSY) } catch {}
     try { unlinkSync(lock) } catch {}
     try { fd = openSync(lock, 'wx') } catch { return busy(BUSY) }
   }

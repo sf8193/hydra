@@ -5,6 +5,7 @@
 import { transport } from '../sessions/bridge-transport.js'
 import { registry } from '../sessions/registry.js'
 import { hasProtocolContext } from '../sessions/protocol-registry.js'
+import { nowMs } from '../shared/clock.js'
 
 const SUBSTANTIAL_LENGTH = 200
 const NUDGE_COOLDOWN_MS = 60_000
@@ -14,7 +15,7 @@ export function maybeNudgeMissingAdvance(
   sessionId: string,
   text: string,
   chatId: string,
-  now: number = Date.now(),
+  now: number = nowMs(),
 ): boolean {
   if (text.length < SUBSTANTIAL_LENGTH) return false
   if (!hasProtocolContext(sessionId)) return false

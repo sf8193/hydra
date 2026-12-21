@@ -11,6 +11,7 @@ import { transcriptAnswer, type TranscriptSources } from './claude-transcript.js
 import { readClaudeStatus } from './claude-status.js'
 import { codexLastTurn, type CodexLastTurn } from './codex-rollout.js'
 import { codexHomeDir } from './codex-process.js'
+import { nowMs } from '../shared/clock.js'
 
 // Codex has no transcript file to read back (unlike Claude's JSONL) — its
 // protocol streams message text via an event instead, so we stash the latest
@@ -18,7 +19,7 @@ import { codexHomeDir } from './codex-process.js'
 // pane screenshot. Ephemeral, pruned alongside the vitals samples.
 const codexLastMessage = new Map<string, { text: string; at: number }>()
 
-export function noteCodexMessage(sessionId: string, text: string, at: number = Date.now()): void {
+export function noteCodexMessage(sessionId: string, text: string, at: number = nowMs()): void {
   if (text.trim()) codexLastMessage.set(sessionId, { text, at })
 }
 
@@ -33,7 +34,7 @@ const codexTurnComplete = new Map<string, boolean>()
 
 const codexTurnStateAt = new Map<string, number>()
 
-export function noteCodexTurnState(sessionId: string, complete: boolean, at: number = Date.now()): void {
+export function noteCodexTurnState(sessionId: string, complete: boolean, at: number = nowMs()): void {
   codexTurnComplete.set(sessionId, complete)
   codexTurnStateAt.set(sessionId, at)
 }
@@ -46,7 +47,7 @@ export function isCodexTurnComplete(sessionId: string): boolean {
 // event refreshes it). Older is a lost turnCompleted, not work: the claim lapses so tmux decides.
 // ponytail: a Codex turn silent (no message events) for longer than this reads unknown until its next message.
 export const CODEX_WORKING_STALE_MS = 10 * 60_000
-export function isCodexWorking(sessionId: string, now: number = Date.now()): boolean {
+export function isCodexWorking(sessionId: string, now: number = nowMs()): boolean {
   return codexTurnComplete.get(sessionId) === false && now - (codexTurnStateAt.get(sessionId) ?? 0) < CODEX_WORKING_STALE_MS
 }
 
@@ -109,7 +110,7 @@ export function codexTurnOutcome(info: TurnInfo, sinceMs: number, src: TurnSourc
       const x = r()
       if (!x) return memory
       const closed = x.boundary === 'closed'
-      const now = Date.now()
+      const now = nowMs()
       if (closed !== memory && now - (lastDisagreementAt.get(info.sessionId) ?? 0) >= DISAGREEMENT_LOG_EVERY_MS) {
         lastDisagreementAt.set(info.sessionId, now)
         process.stderr.write(`daemon: codex turn state: ${info.sessionId} rollout says ${x.boundary}, in-memory flag says ${memory ? 'complete' : 'not complete'}\n`)

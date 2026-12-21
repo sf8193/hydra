@@ -12,6 +12,7 @@ import { decisionsEnabled } from '../infra/hydra-config.js'
 import { on } from '../infra/event-bus.js'
 import { safeSend } from '../infra/util.js'
 import { toThread, type DeliverOutcome } from './targets.js'
+import { nowMs } from '../shared/clock.js'
 
 export const DECISION_NOTICES = 'decision-notices.json'
 /** A held notice older than this is dropped: it would reach a session with no memory of the question, days later. */
@@ -77,7 +78,7 @@ async function attempt(stateDir: string, thread: string, n: Notice): Promise<Tol
  *  in the thread, or the sweep, delivers it. The outcome is returned, so the caller says it was not delivered, and whether it is held. A failure
  *  to hold is returned, never thrown: a notice that could not be written down is a notice not told and not kept (logged), and the caller goes on
  *  with its own step, a card's buttons or the next expiry. */
-export async function tellThread(thread: string, text: string, stateDir = STATE_DIR, now = Date.now()): Promise<Told> {
+export async function tellThread(thread: string, text: string, stateDir = STATE_DIR, now = nowMs()): Promise<Told> {
   let notice: Notice
   try { notice = hold(stateDir, thread, text, now) } catch (e) {
     process.stderr.write(`daemon: decision notice for ${thread} could not be held: ${(e as Error).message}\n`)
@@ -88,7 +89,7 @@ export async function tellThread(thread: string, text: string, stateDir = STATE_
 
 /** Delivers what is held for `thread`: each is released when a session takes it, and stays held when none can. One older than a day is dropped; the log says so, and so does the thread,
  *  with the notice, so the operator knows its session was never told. */
-export async function deliverHeld(thread: string, stateDir = STATE_DIR, now = Date.now()): Promise<void> {
+export async function deliverHeld(thread: string, stateDir = STATE_DIR, now = nowMs()): Promise<void> {
   const notices = read(stateDir)[thread] ?? []
   const stale = notices.filter(n => now - n.at > NOTICE_MAX_AGE_MS)
   if (stale.length) {
@@ -100,7 +101,7 @@ export async function deliverHeld(thread: string, stateDir = STATE_DIR, now = Da
 }
 
 /** `deliverHeld` for every thread with a notice held: what a registration alone could not deliver (a session already registered, but stuck on a dialog). */
-export async function deliverAllHeld(stateDir = STATE_DIR, now = Date.now()): Promise<void> {
+export async function deliverAllHeld(stateDir = STATE_DIR, now = nowMs()): Promise<void> {
   for (const thread of Object.keys(read(stateDir))) await deliverHeld(thread, stateDir, now)
 }
 

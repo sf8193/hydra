@@ -13,6 +13,7 @@ import { registry, type SessionInfo } from './registry.js'
 import { occupancy } from './session-reachability.js'
 import { transport } from './bridge-transport.js'
 import { safeSend } from '../infra/util.js'
+import { nowDate, nowMs } from '../shared/clock.js'
 
 export const PHASE_BUDGET_GRACE_MS = 5 * 60 * 1000
 
@@ -29,7 +30,7 @@ export function startPhaseBudget(sessionId: string): void {
   if (!info?.budgetDeadline || occupancy(info) === 'dead') return
   clearPhaseBudget(sessionId)
 
-  const untilNudge = Math.max(0, info.budgetDeadline - Date.now())
+  const untilNudge = Math.max(0, info.budgetDeadline - nowMs())
   const entry: { nudge?: ReturnType<typeof setTimeout>; reap?: ReturnType<typeof setTimeout> } = {}
 
   entry.nudge = setTimeout(() => {
@@ -42,7 +43,7 @@ export function startPhaseBudget(sessionId: string): void {
         `[system] Your phase budget is up. You will be reaped in ${PHASE_BUDGET_GRACE_MS / 60000} minutes.`,
         `Write your checkpoint NOW: post your result/summary to your thread, including the path of any artifact you produced. Unposted work dies with you.`,
       ].join('\n'),
-      meta: { chat_id: live.threadId, message_id: '', user: 'system', user_id: 'system', ts: new Date().toISOString() },
+      meta: { chat_id: live.threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() },
     })
     void safeSend(live.threadId, `_⏳ ${live.tmuxName} hit its phase budget — checkpoint requested, reaping in ${PHASE_BUDGET_GRACE_MS / 60000}m._`)
 

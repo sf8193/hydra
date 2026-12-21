@@ -5,6 +5,7 @@
 
 import type { InboundOutcome } from './gateway.js'
 import { readFileSync, renameSync, statSync, writeFileSync } from 'fs'
+import { nowMs } from '../shared/clock.js'
 
 /** A gap longer than this is not replayed at all: a day-old message is no longer a live instruction. */
 export const BACKFILL_MAX_AGE_MS = 24 * 3_600_000
@@ -66,7 +67,7 @@ export class SeenLedger {
   readonly restored: boolean
 
   /** `beatPath`: the watchdog's heartbeat, which a build that wrote no ledger (before this one landed, or after a revert) still wrote. */
-  constructor(private readonly path: string | null, private readonly now: () => number = Date.now, beatPath: string | null = null) {
+  constructor(private readonly path: string | null, private readonly now: () => number = nowMs, beatPath: string | null = null) {
     const stored = path ? readStored(path) : null
     this.restored = stored !== null
     this.holding = stored !== null
@@ -239,7 +240,7 @@ export type BackfillDeps<M extends { id: string; author: { bot: boolean } }> = {
  */
 export async function backfillGap<M extends { id: string; author: { bot: boolean } }>(deps: BackfillDeps<M>): Promise<BackfillResult> {
   const out: BackfillResult = { replayed: 0, notRun: 0, lost: 0, overCap: 0, failed: 0, tooLong: false }
-  const now = deps.now ?? Date.now
+  const now = deps.now ?? nowMs
   const conversations = [...new Set(deps.channels)]
   if (now() - deps.gapFrom > BACKFILL_MAX_AGE_MS) {
     deps.ledger.skipAll(conversations)

@@ -44,6 +44,7 @@ import type { ClassicBoard } from '../shared/home-board-classic.js'
 import { slackClassicHomeBlocks } from './slack-home-classic.js'
 import { slackHomeBlocks, SLACK_HOME_DRAWING } from './slack-home.js'
 import type { HomeBoard } from '../shared/home-board.js'
+import { nowMs } from '../shared/clock.js'
 
 const RECENT_SENT_CAP = 200
 
@@ -501,9 +502,9 @@ export class SlackGateway implements ChatGateway {
   private throttledSend<T>(fn: () => Promise<T>): Promise<T> {
     const p = this._sendChain.then(async () => {
       const rateMs = (this as { _sendRateMs?: number })._sendRateMs ?? SlackGateway.SEND_RATE_MS
-      const wait = Math.max(0, this._lastSendAt + rateMs - Date.now())
+      const wait = Math.max(0, this._lastSendAt + rateMs - nowMs())
       if (wait > 0) await new Promise<void>(r => setTimeout(r, wait))
-      this._lastSendAt = Date.now()
+      this._lastSendAt = nowMs()
       return fn()
     })
     // Advance the chain regardless of outcome so subsequent calls always proceed.
@@ -876,7 +877,7 @@ export class SlackGateway implements ChatGateway {
   private writeHeartbeat(): void {
     if (!this.heartbeatPath) return
     try {
-      writeFileSync(this.heartbeatPath, String(Date.now()) + '\n')
+      writeFileSync(this.heartbeatPath, String(nowMs()) + '\n')
     } catch {}
   }
 
