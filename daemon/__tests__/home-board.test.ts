@@ -3,7 +3,7 @@ import { afterAll, beforeEach, expect, test } from 'bun:test'
 import { rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { __test as dashboardTest } from '../../app/dashboard.js'
-import { SESSIONS_LAYOUT } from '../../shared/home-layout.js'
+import { DEFAULT_LAYOUT, NEEDS_LAYOUT, SESSIONS_LAYOUT } from '../../shared/home-layout.js'
 import { registry } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { fakeAdapter } from './test-harness.js'
@@ -109,17 +109,20 @@ test('a session whose thread has cards waiting is read first and says Needs you;
   writeFileSync(join(STATE_DIR, DECISIONS_LOG), [ask('d1', last.threadId, 15 * H), ask('d2', last.threadId, H), ask('d3', 'no-session-thread', 20 * H), ask('d4', last.threadId, 30 * H)].map(l => '\n' + JSON.stringify(l)).join(''))
   try {
     const boardFor = dashboardTest!.homeBoards(async (_s, waits) => ({ status: waits ? 'needs_you' : 'idle', actionable: false, oauthUrl: null }))
-    const board = await boardFor('C-general', false, 40)
+    // The tree is drawn: a layout with none draws this session in On you alone, once, not as a row too.
+    const board = await boardFor('C-general', false, 40, DEFAULT_LAYOUT)
     expect(board.sessions[0]!.sessionId).toBe(ids.at(-1)!)
     expect(board.sessions[0]!.status.state).toBe('needs_you')
     expect(board.sessions.filter(s => s.status.state === 'needs_you')).toHaveLength(1)
+    // With no tree it waits on the operator only: On you lists it, and it is not also a row.
+    expect((await boardFor('C-general', false, 40, NEEDS_LAYOUT)).sessions.map(s => s.sessionId)).not.toContain(ids.at(-1)!)
     // Every card is listed, oldest first, in On you; a day-old one carries its wait mark, and none is drawn again in its row.
     expect(board.onYou!.needs.map(n => [n.session?.name, n.text, n.wait])).toEqual([[last.tmuxName, 'Q d4?', '⚠ 1d'], [last.tmuxName, 'Q d1?', undefined], [last.tmuxName, 'Q d2?', undefined]])
     expect([board.onYou!.more, board.onYou!.pastDay]).toEqual([0, 0])
     const youItems = (s: BoardSession) => (s.progress?.overview?.groups ?? []).filter(g => g.kind === 'you').flatMap(g => g.items.map(i => [i.move, i.wait]))
     expect(youItems(board.sessions[0]!)).toEqual([])
     last.progress = { inFlight: 'x', next: 'y', needsYou: [], at: now }
-    const withProgress = await boardFor('C-general', false, 40)
+    const withProgress = await boardFor('C-general', false, 40, DEFAULT_LAYOUT)
     expect(youItems(withProgress.sessions[0]!)).toEqual([])
     expect(withProgress.sessions[0]!.progress!.self?.move).toBe('x · next: y')
   } finally {
