@@ -825,6 +825,87 @@ describe('initPlatform end-to-end flow', () => {
     expect(flagVal.stderr.toString()).toContain('--cwd requires a value')
   })
 
+  test('init without a platform never consumes piped input as a platform', async () => {
+    await withTempHome(async home => {
+      for (const args of [[], ['--name', 'x']]) {
+        const r = Bun.spawnSync([process.execPath, join(import.meta.dir, '..', 'hydra.ts'), 'init', ...args], {
+          stdin: new TextEncoder().encode('slack\n'),
+          env: { ...process.env, HOME: home, TMUX_TMPDIR: home },
+          timeout: 10_000,
+        })
+        expect(r.exitCode).toBe(1)
+        expect(r.stdout.toString()).not.toContain('Chat platform')
+        expect(r.stderr.toString()).toContain('platform must be discord or slack')
+      }
+    })
+  })
+
+  // Drive readline on a real terminal. Stop at the first wizard question without supplying credentials.
+  async function initOnTerminal(home: string, args: readonly string[], answer = '\x04'): Promise<string> {
+    let output = ''
+    let stopped = false
+    const child = Bun.spawn([process.execPath, join(import.meta.dir, '..', 'hydra.ts'), 'init', ...args], {
+      env: { ...process.env, HOME: home, TMUX_TMPDIR: home },
+      timeout: 3000,
+      terminal: {
+        data(term, bytes) {
+          output += Buffer.from(bytes).toString()
+          if (answer && output.includes('Chat platform')) {
+            term.write(answer)
+            answer = ''
+          }
+          if (!stopped && (output.includes('App configuration token') || output.includes('Discord bot token'))) {
+            term.write('\x04')
+            stopped = true
+          }
+        },
+      },
+    })
+    try {
+      expect(await child.exited).toBe(1)
+      return output
+    } finally {
+      child.terminal?.close()
+    }
+  }
+
+  test('init prompts for a missing platform, preserves flags, and skips the prompt for an explicit platform', async () => {
+    await withTempHome(async home => {
+      expect(await initOnTerminal(home, [], '  DISCORD  \r')).toContain('Discord bot token')
+      const slack = await initOnTerminal(home, ['--name', 'x'], 'slack\r')
+      expect(slack).toContain('App configuration token')
+      expect(slack).not.toContain('Bot name')
+      const discord = await initOnTerminal(home, ['discord', '--name', 'x'])
+      expect(discord).not.toContain('Chat platform')
+      expect(discord).toContain('Discord bot token')
+    })
+  })
+
+  test('init rejects Ctrl-D and an invalid platform answer', async () => {
+    await withTempHome(async home => {
+      for (const answer of ['\x04', 'teams\r']) {
+        const output = await initOnTerminal(home, [], answer)
+        expect(output).toContain('Chat platform')
+        expect(output).toContain('platform must be discord or slack')
+      }
+    })
+  })
+
+  test('init rejects invalid arguments before asking for a platform', async () => {
+    await withTempHome(async home => {
+      for (const [args, message] of [
+        [['--operator', 'U1', 'slack'], 'unknown option "slack"'],
+        [['--name'], '--name requires a value'],
+        [['--state-dir', home], '--state-dir cannot apply'],
+        [['--daemon', 'foo'], '--daemon cannot apply'],
+      ] as const) {
+        const output = await initOnTerminal(home, args)
+        expect(output).not.toContain('Chat platform')
+        expect(output).toContain(message)
+      }
+    })
+  })
+
   test('exits non-zero without writing anything when stdin hits EOF (no TTY) and queues piped multi-line answers', async () => {
     await withTempHome(async home => {
       const cli = join(import.meta.dir, '..', 'hydra.ts')

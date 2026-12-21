@@ -55,9 +55,13 @@ Talk to many Claude Code/Codex/AGY sessions from Slack or Discord. Each session 
 
 ## Quick Start
 
+For a first install, run `make init` from the repo root to do steps 1 and 2 below, then continue at step 3. The wizard asks which platform to set up on a terminal. To skip that question, run `make init PLATFORM=discord` or `make init PLATFORM=slack`.
+
+If Bun is missing or `bun --version` differs from [`.tool-versions`](.tool-versions), `make init` uses [asdf](https://asdf-vm.com/) to install the pinned version. Without asdf, [install that exact Bun version](https://bun.com/docs/installation#installing-older-versions) first. `bun upgrade` installs the latest release, which can differ from the pin.
+
 ```bash
 # 1. Install dependencies
-bun install
+bun install --frozen-lockfile
 
 # 2. Run the guided setup (Slack: creates the app from a configuration token and installs it; or prints the manifest link.
 #    Discord: prints the invite link.
