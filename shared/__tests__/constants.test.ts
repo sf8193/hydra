@@ -364,7 +364,7 @@ describe('agy model aliases', () => {
   test('each alias is an agy model id (Google\'s id plus a thinking level), looked up case-insensitively', () => {
     expect(AGY_MODEL_ALIASES).toEqual({
       neon: 'gemini-4-neon-high', carbon: 'gemini-4-carbon-high', hydrogen: 'gemini-4-hydrogen-high',
-      argon: 'gemini-4-argon-high', flash: 'gemini-3.8-flash-high',
+      argon: 'gemini-4-argon-high', helium: 'gemini-helium-high', flash: 'gemini-3.8-flash-high',
     })
     expect(resolveAgyModelAlias('Neon')).toBe('gemini-4-neon-high')
   })
