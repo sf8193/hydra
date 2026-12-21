@@ -1,4 +1,4 @@
-// `hydra init <discord|slack> [--name <bot>] [--cwd <dir>] [--config-dir <dir>] [--operator <id>]`
+// `hydra init [discord|slack] [--name <bot>] [--cwd <dir>] [--config-dir <dir>] [--operator <id>]`
 // Guided first-time setup: validates tokens live, builds the Slack manifest URL or Discord invite link,
 // finds the operator (Slack: the config token's owner or a pasted member ID; Discord: pasted ID or a 6-digit DM code), writes .env + hydra.toml,
 // and runs `hydra install` (bridge plugin + watchdog + CLI link + preflight).
@@ -29,11 +29,14 @@ import { lifecycleInstall, plistPath, type InstallOpts } from './lifecycle.js'
 
 export type InitPlatform = 'discord' | 'slack'
 
-/** Ask which chat platform to set up. Returns the raw answer; the caller validates it. */
+/** Treat EOF like an empty answer so the caller reports the same platform error. */
 export async function promptPlatform(): Promise<string> {
   const rl = createInterface({ input: process.stdin, output: process.stdout })
   try {
-    return await new Promise<string>(res => rl.question('Chat platform (discord/slack): ', a => res(a.trim().toLowerCase())))
+    return await new Promise<string>(resolve => {
+      rl.once('close', () => resolve(''))
+      rl.question('Chat platform (discord/slack): ', answer => resolve(answer.trim().toLowerCase()))
+    })
   } finally {
     rl.close()
   }

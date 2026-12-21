@@ -340,11 +340,7 @@ async function main(): Promise<void> {
 
   if (command === 'init') {
     const named = filtered[1] && !filtered[1].startsWith('-') ? filtered[1] : undefined
-    const platform = named ?? (process.stdin.isTTY ? await promptPlatform() : undefined)
-    if (platform !== 'discord' && platform !== 'slack') {
-      console.error('error: platform must be discord or slack (e.g. hydra init discord)')
-      process.exit(1)
-    }
+    const platform = named ?? 'selected' // Label for the errors below, before we can ask which daemon.
     if (stateDirOpt) {
       console.error(`error: init acts on the ${platform} daemon's default state dir and launchd job, so --state-dir cannot apply to it`)
       process.exit(1)
@@ -368,7 +364,12 @@ async function main(): Promise<void> {
       seen.add(flag)
       initOpts[key] = val
     }
-    process.exit(await initPlatform(platform, initOpts))
+    const choice = named ?? (process.stdin.isTTY ? await promptPlatform() : undefined)
+    if (choice !== 'discord' && choice !== 'slack') {
+      console.error('error: platform must be discord or slack (e.g. hydra init discord)')
+      process.exit(1)
+    }
+    process.exit(await initPlatform(choice, initOpts))
   }
 
   if (command === 'migrate') {

@@ -49,30 +49,32 @@ Talk to many Claude Code/Codex/AGY sessions from Slack or Discord. Each session 
 
 ## Prerequisites
 
-- `make` and either [asdf](https://asdf-vm.com/) or the [Bun](https://bun.sh) version pinned in [`.tool-versions`](.tool-versions). The daemon prefers that version even if another Bun starts the CLI. If it's missing, the daemon warns and falls back to Bun on `PATH`.
+- [Bun](https://bun.sh), the version `.tool-versions` pins — `asdf install`, or any install of that version. The daemon runs it whatever bun starts the CLI, and falls back to the bun on PATH, with a warning, when it is missing.
 - [tmux](https://github.com/tmux/tmux) — `brew install tmux`
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code) — `npm install -g @anthropic-ai/claude-code`
 
 ## Quick Start
 
-Run `make init PLATFORM=discord` (or `PLATFORM=slack`) from the repo root. It does the whole setup: if `bun --version` doesn't match the pin or Bun is missing, it installs the pinned version through asdf (adding the Bun plugin if needed), runs `bun install --frozen-lockfile`, then starts the guided `hydra init` wizard. Without `PLATFORM` the wizard asks which platform.
+For a first install, run `make init` from the repo root to do steps 1 and 2 below, then continue at step 3. The wizard asks which platform to set up on a terminal. To skip that question, run `make init PLATFORM=discord` or `make init PLATFORM=slack`.
+
+If Bun is missing or `bun --version` differs from [`.tool-versions`](.tool-versions), `make init` uses [asdf](https://asdf-vm.com/) to install the pinned version. Without asdf, [install that exact Bun version](https://bun.com/docs/installation#installing-older-versions) first. `bun upgrade` installs the latest release, which can differ from the pin.
 
 ```bash
-# 1. Set up Bun, install dependencies without changing bun.lock, and run the guided setup
-#    (Slack: creates the app from a configuration token and installs it; or prints the manifest link.
+# 1. Install dependencies
+bun install --frozen-lockfile
+
+# 2. Run the guided setup (Slack: creates the app from a configuration token and installs it; or prints the manifest link.
 #    Discord: prints the invite link.
 #    verifies tokens live, finds you as operator (Slack: your member ID; Discord: DM code or ID), writes .env + hydra.toml,
 #    installs the bridge plugin + launchd watchdog, and runs preflight)
-make init PLATFORM=discord      # or: make init PLATFORM=slack
+bun cli/hydra.ts init discord   # or: bun cli/hydra.ts init slack
 
-# 2. If preflight flags Claude login or onboarding, run `claude` once in a terminal
+# 3. If preflight flags Claude login or onboarding, run `claude` once in a terminal
 #    (optional: a fallback token for when that login lapses, docs/claude-token.md)
 
-# 3. Start
+# 4. Start
 hydra up discord                # or: hydra up slack
 ```
-
-Already have dependencies and want only the wizard? `bun cli/hydra.ts init discord` (or `slack`) runs it alone.
 
 Manual setup without the wizard: see [Discord](docs/discord.md) or [Slack](docs/slack.md) (`install` → `migrate --operator` → `preflight` → `up`).
 
@@ -88,7 +90,6 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | Feature | Add it when | Until then |
 |---|---|---|
 | Gateway, operator and places (what `hydra init` writes) | always | — |
-| [`make init`](#quick-start) | you want one command for the whole setup: pinned Bun, dependencies, guided wizard | install the pinned Bun, run `bun install --frozen-lockfile`, then `bun cli/hydra.ts init <platform>` |
 | A teammate in a place's `allow` ([ACCESS.md](ACCESS.md)) | they should drive sessions in that channel | 👍 the bot's "Stranger danger" prompt: that one person, in that one thread (they may still need to tag the bot) |
 | A session bound to a thread ([ACCESS.md](ACCESS.md#binding-a-session-to-a-thread)) | a session started elsewhere should follow a channel thread | — |
 | Specialists ([specialists.md](docs/specialists.md)) | a standing job with a fixed name (an on-call watcher, a digest), or a bot other people may use with limited powers (they reach it through a connector app and a `[[rules]]` entry) | `spawn:` a session |
