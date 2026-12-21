@@ -10,6 +10,7 @@ import { handoffSpawnOpts } from '../../app/session-lifecycle.js'
 import { gateway } from '../../infra/config.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
 import type { SessionInfo, ThreadSessionEntry } from '../../sessions/registry.js'
+import { bornPolicy } from '../../app/restricted.js'
 import { setSpecialistThread } from '../../sessions/specialists.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import { fakeAdapter } from './test-harness.js'
@@ -34,20 +35,21 @@ function declare(extra: { model?: string; engine?: string } = { model: 'opus' })
     people: { op: { id: 'op', addresses: ['discord:100000000000000001'], roles: [], name: 'op' } },
     specialists: {
       ops: { id: 'ops', workdir, kickoff: 'be the helper', homePlace: '555', reachableBy: [], maxSessions: 20, renamedFrom: [], sessions: 'shared', restricted: false, ...extra },
+      crm: { id: 'crm', workdir, kickoff: 'be the helper', homePlace: '555', reachableBy: [], maxSessions: 20, renamedFrom: [], sessions: 'per-conversation', restricted: false, model: 'haiku' },
     } as any,
   })
   setSpecialistThread('ops', T)
 }
 
 /** A dead session in `threadId`, on `sonnet`: its history entry and its record. */
-function deadIn(threadId: string, tmuxName: string): SessionInfo {
+function deadIn(threadId: string, tmuxName: string, born: { policy?: unknown; conversation?: { specialist: string; id: string } } = {}): SessionInfo {
   const sessionId = `sess-${tmuxName}-${threadId}`
-  const entry = { sessionId, tmuxName, claudeSessionId: `C-${tmuxName}`, originType: 'spawn', engine: 'claude', startedAt: 1, endedAt: 2, messageCount: 3, model: 'sonnet' } as ThreadSessionEntry
+  const entry = { sessionId, tmuxName, claudeSessionId: `C-${tmuxName}`, originType: 'spawn', engine: 'claude', startedAt: 1, endedAt: 2, messageCount: 3, model: 'sonnet', ...born } as ThreadSessionEntry
   threadRegistry.threads.set(threadId, { threadId, topic: 'the topic', threadUrl: `https://x/${threadId}`, respawnCount: 0, resumeCount: 0,
     createdAt: 1, lastActive: 1, totalMessages: 0, sessionHistory: [entry] } as any)
   threads.add(threadId)
   const info = { sessionId, tmuxName, threadId, topic: 'the topic', engine: 'claude', createdAt: 1, lastActive: 1, deadAt: 2, claudeSessionId: entry.claudeSessionId,
-    sessionMetadata: { model: 'sonnet' }, sessionType: 'thread_owner', adapter: fakeAdapter({ liveness: () => 'dead' }) } as unknown as SessionInfo
+    sessionMetadata: { model: 'sonnet' }, sessionType: 'thread_owner', ...born, adapter: fakeAdapter({ liveness: () => 'dead' }) } as unknown as SessionInfo
   registry.set(sessionId, info)
   seeded.push(sessionId)
   return info

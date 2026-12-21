@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, realpathSync } from 'fs'
 import { join, resolve as resolvePath } from 'path'
 import { gateway, STATE_DIR } from '../../infra/config.js'
 import { safeSend } from '../../infra/util.js'
-import { actsFor, declaredEngineOf, getSpecialist, withThreadLock } from '../../sessions/specialists.js'
+import { declaredEngineOf, sessionSpecialist, withThreadLock } from '../../sessions/specialists.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
 import { repointChildren } from '../../sessions/lineage.js'
 import type { SessionInfo, SpawnOpts, SpawnResult } from '../../sessions/registry.js'
@@ -47,15 +47,15 @@ function withoutReadOnly(tools: string[] | undefined): string[] | undefined {
  * engine as hydra.toml gives them now, else the predecessor's own. The predecessor's model rides along only on the engine it was made for.
  * A running session is never touched by an edit: this is where the edit reaches it.
  */
-function successorSelection(info: SessionInfo): { model?: string; engine: ProviderId } {
+function successorSelection(info: SessionInfo): { model?: string; engine: ProviderId; configuredBy?: string } {
   const typed = info.handoffSelection
   if (typed) return typed
   const own = { model: info.sessionMetadata?.model, engine: info.engine }
-  const id = actsFor(info)
-  const declared = id !== undefined ? getSpecialist(id) : undefined
-  if (!declared?.model && !declared?.engine) return own
+  const found = sessionSpecialist(info)
+  const declared = found?.specialist
+  if (!found || (!declared?.model && !declared?.engine)) return own
   const engine = declaredEngineOf(declared) ?? own.engine
-  return { model: declared.model ?? (engine === own.engine ? own.model : undefined), engine }
+  return { model: declared.model ?? (engine === own.engine ? own.model : undefined), engine, configuredBy: found.id }
 }
 
 /** Spawn opts for the successor: same thread/label/worktree and carried deliverables; model+engine from `successorSelection`. */
@@ -106,7 +106,7 @@ export async function handOff(info: SessionInfo, artifact: string): Promise<Spaw
     const opts = handoffSpawnOpts(info, artifact)
     // Before the old session ends: a successor that cannot start would leave the thread with nothing.
     const missingProgram = engineProgramRefusal(opts.engine, opts.model)
-    if (missingProgram) throw new HandoffNotStarted(missingProgram)
+    if (missingProgram) throw new HandoffNotStarted(missingProgram, successorSelection(info).configuredBy)
     await handoffIO.killSession(info, 'handed off', { skipWorktreeDestroy: true, keepWatches: true, ended: 'handed off' })
     const r = await restoreIfNotStarted(info, () => handoffIO.doSpawnSession(info.topic, undefined, undefined, opts), 'handoff')
     repointChildren(info, r.sessionId)  // its children now answer to the successor
@@ -115,11 +115,14 @@ export async function handOff(info: SessionInfo, artifact: string): Promise<Spaw
 }
 
 /** The handoff was refused before anything was ended: the session is alive. Thrown only by handOff's check, ahead of the kill; a failure after it is never this. */
-export class HandoffNotStarted extends Error {}
+export class HandoffNotStarted extends Error {
+  /** The specialist whose `[specialists.<id>]` model or engine chose the successor, when the refusal is about what hydra.toml says (not a model typed with `handoff`). */
+  constructor(message: string, readonly configuredBy?: string) { super(message) }
+}
 
 /**
  * What a handoff that failed after the session was told it was handing off says, to the thread and the session. Not started (the successor's program is
- * missing): nothing was ended, the session is alive and is told to carry on, and the model that cannot start is forgotten. Any other failure
+ * missing): nothing was ended, the session is alive and is told to carry on, and a model typed with `handoff` that cannot start is forgotten (one from hydra.toml is not: the report says where it comes from). Any other failure
  * left the session ended or broken: the thread is told how to recover from the letter.
  */
 export function reportHandoffFailure(info: SessionInfo, letter: string, err: unknown): Promise<unknown> {
@@ -128,8 +131,10 @@ export function reportHandoffFailure(info: SessionInfo, letter: string, err: unk
   }
   info.handoffSelection = undefined
   info.handoffNote = undefined
-  transport.sendOrQueue(info.sessionId, { type: 'notification', content: `[system] The handoff did not happen, and you are still running: ${err.message} Carry on with your work.`, meta: { chat_id: info.threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() } })
-  return safeSend(info.threadId, `⚠️ handoff from \`${info.tmuxName}\` was refused, and nothing was ended: ${err.message}\n\`${info.tmuxName}\` is still running. Type \`handoff <another model>\`, or let it carry on.`)
+  // A typed model is forgotten, so the next plain handoff is not refused for it. A configured one is not: it is hydra.toml's, and says so.
+  const why = err.configuredBy ? `${err.message} That model comes from [specialists.${err.configuredBy}] in hydra.toml, so a plain handoff is refused the same way until it is fixed there.` : err.message
+  transport.sendOrQueue(info.sessionId, { type: 'notification', content: `[system] The handoff did not happen, and you are still running: ${why} Carry on with your work.`, meta: { chat_id: info.threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() } })
+  return safeSend(info.threadId, `⚠️ handoff from \`${info.tmuxName}\` was refused, and nothing was ended: ${why}\n\`${info.tmuxName}\` is still running. Type \`handoff <another model>\`, or let it carry on.`)
 }
 
 /**

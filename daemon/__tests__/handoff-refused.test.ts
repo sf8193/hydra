@@ -45,3 +45,13 @@ test('a PolicyRefusal after the kill is not "nothing was ended": that report is 
   await reportHandoffFailure(thread.info, letter, new HandoffNotStarted('sol needs `codex`'))
   expect(thread.sent.at(-1)).toContain('nothing was ended')
 })
+
+test('a handoff refused for the model hydra.toml gives says so, and that a plain handoff is refused again', async () => {
+  const { HandoffNotStarted, reportHandoffFailure } = await import('../../app/session-lifecycle.js')
+  await reportHandoffFailure(thread.info, letter, new HandoffNotStarted('sol needs `codex`', 'ops'))
+  expect(thread.sent.at(-1)).toContain('comes from [specialists.ops] in hydra.toml')
+  expect(thread.sent.at(-1)).toContain('refused the same way')
+  expect(thread.delivered.some(m => String(m.content).includes('[specialists.ops]'))).toBe(true)
+  await reportHandoffFailure(thread.info, letter, new HandoffNotStarted('sol needs `codex`'))
+  expect(thread.sent.at(-1)).not.toContain('hydra.toml')
+})

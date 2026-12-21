@@ -363,6 +363,13 @@ export function actsFor(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName
   return specialistOf(caller, h)
 }
 
+/** The declared specialist a session acts for (`actsFor`), as hydra.toml gives it now: where a restarted session takes its `model` and engine from, on a handoff and on a revive alike. */
+export function sessionSpecialist(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'policy' | 'conversation'>> | undefined, h: HydraConfig = currentHydraConfig()): { id: string; specialist: Specialist } | undefined {
+  const id = actsFor(caller, h)
+  const specialist = id !== undefined ? getSpecialist(id) : undefined
+  return id !== undefined && specialist ? { id, specialist } : undefined
+}
+
 /** The specialists a session's specialist may send to (its `sends_to`, read from the live hydra.toml config); none for a session that fills no specialist. */
 export function sendsToOf(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'conversation'>> | undefined, h: HydraConfig = currentHydraConfig()): readonly string[] {
   const id = specialistOf(caller, h)

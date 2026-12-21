@@ -27,7 +27,7 @@ import { engineOfModel, parseIdleTtl } from '../shared/constants.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import type { ProviderId } from '../engines/engine-adapter.js'
 import { activeBackoff, clearBackoff, recordFailure, type Backoff } from '../infra/recovery-backoff.js'
-import { conversationOf, isOwnSessionOf, currentKickoff, declaredEngineOf, declaredInToml, getSpecialist, kickoffHash, readKickoff, setSpecialistThread, specialistForThread, targetKeyForThread, withTargetLock, withThreadLock, type Specialist } from '../sessions/specialists.js'
+import { conversationOf, isOwnSessionOf, sessionSpecialist, currentKickoff, declaredEngineOf, declaredInToml, getSpecialist, kickoffHash, readKickoff, setSpecialistThread, specialistForThread, targetKeyForThread, withTargetLock, withThreadLock, type Specialist } from '../sessions/specialists.js'
 import { leftIdleLines, leftIdleNote, markListed, seedHeard, splitIdle, type LeftIdle } from './recover-idle.js'
 import { PolicyRefusal } from '../shared/launch-policy.js'
 import { contestedReason, heldElsewhere, reviveIdentity } from './revive-identity.js'
@@ -164,15 +164,6 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   }
 
   const engine = req.engine ?? recoveryEngine(entry, dead, req.declaredEngine)
-  // The model a revive asks for: one typed (`respawn <model>`), else the specialist's, as hydra.toml gives it now. A model edit reaches a
-  // running specialist's session here, at its revive; the session's own model is the last resort. A model another engine runs (a specialist's
-  // alias, while its history is on a different engine) is not sent to this one: the history's own is.
-  const wanted = req.model ?? declared?.model
-  const modelEngine = wanted && !req.engine ? engineOfModel(wanted) : undefined
-  const foreignModel = modelEngine !== undefined && modelEngine !== engine
-  if (foreignModel) process.stderr.write(`daemon: revive ${lastTmuxName}: model ${wanted} belongs to the ${modelEngine} engine and this conversation runs on ${engine}, so it was not sent\n`)
-  const askedModel = foreignModel ? undefined : wanted
-  const model = askedModel ?? recoveryModel(entry?.model ?? dead?.sessionMetadata?.model)
   const label = deadSessionLabel(entry, dead)
   const claudeSessionId = entry?.claudeSessionId ?? dead?.claudeSessionId
   // The `respawn` command is a fresh start: it carries no restrictions, parent or launch dir from the dead session.
@@ -182,6 +173,15 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   // What the launch policy is read from when no record is left (a kill deleted it): the history entry's. Carried even by `respawn`,
   // which carries no restrictions: a restricted or write-confined thread whose specialist can no longer be resolved refuses, whichever way it is revived.
   const carriedPolicy = dead?.policy ?? entry?.policy
+  // The model a revive asks for: one typed (`respawn <model>`), else the specialist's, as hydra.toml gives it now. A model edit reaches a
+  // running specialist's session here, at its revive; the session's own model is the last resort. A model another engine runs (a specialist's
+  // alias, while its history is on a different engine) is not sent to this one: the history's own is.
+  const wanted = req.model ?? sessionSpecialist({ threadId: thread.threadId, tmuxName: lastTmuxName, policy: carriedPolicy, conversation: ownOf })?.specialist.model
+  const modelEngine = wanted && !req.engine ? engineOfModel(wanted) : undefined
+  const foreignModel = modelEngine !== undefined && modelEngine !== engine
+  if (foreignModel) process.stderr.write(`daemon: revive ${lastTmuxName}: model ${wanted} belongs to the ${modelEngine} engine and this conversation runs on ${engine}, so it was not sent\n`)
+  const askedModel = foreignModel ? undefined : wanted
+  const model = askedModel ?? recoveryModel(entry?.model ?? dead?.sessionMetadata?.model)
   // The kickoff the conversation was born under, from its record or (a kill deleted that) its history entry. Carried by a resume or fork.
   const bornKickoff = dead?.kickoffHash ?? entry?.kickoffHash
   // A specialist's session answers to nobody and owes no report: it is the stable address a sender means, not a child of whoever opened its
