@@ -45,9 +45,11 @@ function itemLine(i: BoardItem, kind: OverviewGroup['kind']): string {
   return [`• ${parts.join(' · ')}`, ...(i.chip ? needLines(i.chip) : [])].join('\n')
 }
 
-/** A group's title over its items, then how many are listed in the top On you. */
-function groupLines(g: OverviewGroup): string[] {
+/** A group's title over its items, then how many are listed in the top On you (a row, `compact`, draws only its items). */
+function groupLines(g: OverviewGroup, compact: boolean): string[] {
   const items = g.items.map(i => itemLine(i, g.kind))
+  // In a session's row the holder groups are the board's outer level, not the row's: the row draws its items, one line each, under its headline, and no group title.
+  if (compact) return items
   return [`*${g.title}*`, ...(items.length ? items : g.empty ? [`_${g.empty}_`] : []), ...(g.above ? [`_+${g.above} listed above_`] : [])]
 }
 
@@ -56,7 +58,7 @@ function overviewLines(o: BoardOverview, hidden: number): string[] {
   return [
     ...(o.headline ? [`*${esc(o.headline)}*`] : []),
     ...(o.lead ? [esc(o.lead)] : []),
-    ...o.groups.flatMap(groupLines),
+    ...o.groups.flatMap(g => groupLines(g, o.compact)),
     ...(hidden ? [`_+${hidden} more_`] : []),
     ...(o.others ? [`+${o.others.length} other builder${o.others.length === 1 ? '' : 's'}: ${o.others.map(chipText).join(' · ')}`, ...o.others.flatMap(needLines)] : []),
   ]

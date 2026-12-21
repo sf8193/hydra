@@ -1,5 +1,6 @@
 import { HOLDER_GROUPS, HOME_MODULES, REFUSED_LAYOUT_KEYS, layoutProblem, type HolderGroup, type HomeLayout, type HomeModule } from '../shared/home-layout.js'
 import { has, join2, type Readers, type Table } from './readers.js'
+import { DEFAULT_TICKET_KEY, ticketKeyProblem, ticketUrlProblem, type TicketLinks } from '../shared/tickets.js'
 
 // Reads `[home.<surface>]`: the layout a surface draws Home in (shared/home-layout.ts). A layout picks and orders modules from a closed list; it
 // can never draw text, group by anything but holder, drop On you, or hide a need, a session in trouble, a wait past a day or the count of what was cut.
@@ -7,6 +8,8 @@ import { has, join2, type Readers, type Table } from './readers.js'
 /** The surfaces that draw Home: Discord's `/action_items` and Slack's Home tab. Each gateway names its own (`homeDrawing.surface`). Slack's tab is the classic board unless its table is set here. */
 export const HOME_SURFACES = ['discord', 'slack'] as const
 const SURFACE_KEYS = ['layout', 'tree_root']
+/** The keys of `[tickets]`: where a ticket key opens, and what a key looks like. */
+const TICKET_KEYS = ['url', 'key']
 
 /** One list of modules, read at `path`: the closed list it may name is `allowed`. Undefined when absent or refused (the refusal is reported). */
 export function readModules<T extends string>(t: Table, key: string, path: string, allowed: readonly T[], r: Readers): T[] | undefined {
@@ -44,3 +47,16 @@ export function readHome(doc: Table, r: Readers): Record<string, HomeLayout> {
 
 /** A specialist's `home_layout`: the order of the three holder groups its overview draws (all three, once each: readModules requires them). Undefined when absent or refused. */
 export const readSpecialistLayout = (t: Table, path: string, r: Readers): HolderGroup[] | undefined => readModules<HolderGroup>(t, 'home_layout', path, HOLDER_GROUPS, r)
+
+/** `[tickets]`: `url` (where a key such as NOCF-123 opens, `{key}` in its place) and `key` (what a key looks like; the default is capital letters, a dash and a number). Absent `url`: no key is linked. */
+export function readTickets(doc: Table, r: Readers): TicketLinks | undefined {
+  const t = r.table(doc.tickets, 'tickets')
+  if (!t) return undefined
+  r.unknownKeys(t, TICKET_KEYS, 'tickets')
+  const url = r.str(t, 'url', 'tickets')
+  const key = r.str(t, 'key', 'tickets')
+  const problem = (k: string, v: string | undefined, why: (s: string) => string | undefined): boolean => { const p = v === undefined ? undefined : why(v); if (p) r.error(join2('tickets', k), p); return !!p }
+  const bad = [problem('url', url, ticketUrlProblem), problem('key', key, ticketKeyProblem)].some(Boolean)
+  if (key !== undefined && url === undefined) r.error('tickets.key', 'says what a key looks like, and nothing links without "url"')
+  return url !== undefined && !bad ? { url, key: key ?? DEFAULT_TICKET_KEY } : undefined
+}

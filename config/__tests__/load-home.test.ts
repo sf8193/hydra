@@ -90,3 +90,24 @@ describe('what a layout may not do is a load error', () => {
     expect(errorsOf(`[defaults.specialist]\nhome_layout = ["on_you", "on_me", "on_others"]\n`)[0]).toContain('defaults.specialist.home_layout')
   })
 })
+
+describe('[tickets]: where a ticket key opens', () => {
+  test('absent: no key is linked', () => {
+    expect(ok('').tickets).toBeUndefined()
+  })
+  test('a url with {key} links keys of the default shape; key replaces the shape', () => {
+    expect(ok('[tickets]\nurl = "https://linear.app/acme/issue/{key}"\n').tickets).toEqual({ url: 'https://linear.app/acme/issue/{key}', key: '[A-Z][A-Z0-9]+-\\d+' })
+    expect(ok('[tickets]\nurl = "https://x.test/t/{key}"\nkey = "ENG-\\\\d+"\n').tickets).toEqual({ url: 'https://x.test/t/{key}', key: 'ENG-\\d+' })
+  })
+  test('a bad value is refused by its key, with the reason', () => {
+    expect(errorsOf('[tickets]\nurl = "linear.app/{key}"\n')[0]).toBe('tickets.url: must be an http(s) URL')
+    expect(errorsOf('[tickets]\nurl = "https://x.test/t"\n')[0]).toContain('tickets.url: must hold {key} exactly once')
+    expect(errorsOf('[tickets]\nurl = "https://x.test/{key}/{key}"\n')[0]).toContain('tickets.url')
+    expect(errorsOf('[tickets]\nurl = "https://x.test/{key}"\nkey = "(["\n')[0]).toContain('tickets.key: is not a regular expression')
+    expect(errorsOf('[tickets]\nurl = "https://x.test/{key}"\nkey = "A*"\n')[0]).toBe('tickets.key: must not match the empty string')
+  })
+  test('key alone links nothing, and an unknown key is refused', () => {
+    expect(errorsOf('[tickets]\nkey = "ENG-\\\\d+"\n')[0]).toContain('tickets.key')
+    expect(errorsOf('[tickets]\nurls = "https://x.test/{key}"\n')[0]).toContain('tickets.urls')
+  })
+})

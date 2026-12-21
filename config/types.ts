@@ -6,6 +6,7 @@
 // specialist may use, and `sends_to` names the specialists it may send to.
 import type { EngineName } from '../shared/engines/index.js'
 import type { HolderGroup, HomeLayout } from '../shared/home-layout.js'
+import type { TicketLinks } from '../shared/tickets.js'
 import type { SessionNotes } from '../shared/rolling-notes.js'
 import type { HostName } from '../shared/host-protocol.js'
 
@@ -587,6 +588,8 @@ export type HydraConfig = {
   decisions?: { enabled: boolean }
   /** `[home.<surface>]`: the layout a surface draws Home in, by surface (`discord`, `slack`). Absent: each surface draws its default (shared/home-layout.ts). */
   home?: Record<string, HomeLayout>
+  /** `[tickets]`: where a ticket key on the board opens (`url`) and what a key looks like (`key`). Absent: no key is linked. */
+  tickets?: TicketLinks
   /** `[agy] link_claude = true`: each agy launch links the operator's Claude skills and CLAUDE.md where agy reads them, in `~/.gemini`, and copies their Claude MCP servers into agy's `mcp_config.json`. Absent: it links and copies nothing. */
   agyLinkClaude?: boolean
   /** `[hosts.<name>]`, by name (no prototype). Absent when none is declared: every session runs on `local`. */

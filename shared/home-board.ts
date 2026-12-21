@@ -5,6 +5,7 @@
 
 import { cutAtWord } from './text.js'
 import type { HolderGroup, HomeModule } from './home-layout.js'
+import { ticketUrl, type TicketLinks } from './tickets.js'
 
 /**
  * What a session's status button says: connected or not, working, stuck on a dialog (one per blocking kind), waiting on the operator
@@ -55,6 +56,8 @@ export type HomeBoard = {
   nested: boolean
   /** What the layout draws nowhere, counted so a session or a finished thread is never gone uncounted: sessions not drawn as a row, named or rolled into one (idle over a day when the layout has no `idle`; working or idle when it has no `tree`), and finished threads when it has no `recent`. */
   notListed?: { sessions: number; /** Those sessions are idle (else working or idle). */ idle: boolean; recent: number }
+  /** Where a ticket key opens (`[tickets] url`), for a gateway to link the keys in a session's line; absent: none is linked. */
+  tickets?: TicketLinks
   /** When it was built, ms. */
   at: number
 }
@@ -121,7 +124,7 @@ export function turnsUnder(root: string, all: readonly TurnLender[]): ReadonlyMa
   return new Map(all.flatMap(l => l.sessionId !== root && under(l.sessionId) ? [[l.name.toLowerCase(), { ...l.turn, ...(l.lastNext ? { lastNext: l.lastNext } : {}), sessionId: l.sessionId }] as const] : []))
 }
 
-type OnYouRow = { sessionId: string; name: string; url: string; openLines: boolean; /** The turn of every live session by lowercase name: an item that names one as its `builder` takes its holder, next and next_url from it (itemsOf). */ turns?: ReadonlyMap<string, BuilderTurn>; /** An item takes this session's turn (itemsOf of some row): its own status and declared turn then count once, as that item (onYouOf), and not in its own row's headline. */ turnCarried?: true; /** The sessions folded into this row's overview, which its items' `builder` names. */ kids?: readonly BoardKid[]; /** Where each live session's thread is, by lowercase name, on a board that nests: an item's `builder` is then a link to it, never a chip. */ names?: ReadonlyMap<string, string>; /** Set (ms: its last activity) for a folded session whose status is Needs you with no line to say it: the top On you gives it one, so it counts there as in the headline. */ silentSince?: number; /** What its status holds it on the operator for (a dialog, a login, ...), when it does, and since when hydra first read it (ms): a need of its own, whatever its progress says or lacks. */ statusNeed?: { move: string; moveUrl?: string; since: number }; progress?: { inFlight?: string; next?: string; needsYou: string[]; at: number; needsSeen?: Record<string, number>; holder?: OverviewHolder; nextUrl?: string; /** The reply that asked each line or item held by "you" (SessionProgress.askUrls). */ askUrls?: Record<string, string>; /** Set when the turn is hydra's reading of a fact, not the session's word (effectiveTurn): the holder, next and nextUrl are then that fact's. */ by?: TurnFact; overview?: ProgressOverview }; /** Its thread's decision cards waiting on the operator, oldest first. */ decisions?: BoardDecision[] }
+type OnYouRow = { sessionId: string; name: string; url: string; openLines: boolean; /** Where a ticket key opens (`[tickets] url`): an item whose key is one and that has no page of its own takes it. */ tickets?: TicketLinks; /** The turn of every live session by lowercase name: an item that names one as its `builder` takes its holder, next and next_url from it (itemsOf). */ turns?: ReadonlyMap<string, BuilderTurn>; /** An item takes this session's turn (itemsOf of some row): its own status and declared turn then count once, as that item (onYouOf), and not in its own row's headline. */ turnCarried?: true; /** The sessions folded into this row's overview, which its items' `builder` names. */ kids?: readonly BoardKid[]; /** Where each live session's thread is, by lowercase name, on a board that nests: an item's `builder` is then a link to it, never a chip. */ names?: ReadonlyMap<string, string>; /** Set (ms: its last activity) for a folded session whose status is Needs you with no line to say it: the top On you gives it one, so it counts there as in the headline. */ silentSince?: number; /** What its status holds it on the operator for (a dialog, a login, ...), when it does, and since when hydra first read it (ms): a need of its own, whatever its progress says or lacks. */ statusNeed?: { move: string; moveUrl?: string; since: number }; progress?: { inFlight?: string; next?: string; needsYou: string[]; at: number; needsSeen?: Record<string, number>; holder?: OverviewHolder; nextUrl?: string; /** The reply that asked each line or item held by "you" (SessionProgress.askUrls). */ askUrls?: Record<string, string>; /** Set when the turn is hydra's reading of a fact, not the session's word (effectiveTurn): the holder, next and nextUrl are then that fact's. */ by?: TurnFact; overview?: ProgressOverview }; /** Its thread's decision cards waiting on the operator, oldest first. */ decisions?: BoardDecision[] }
 
 /** How a progress names the reply that asked a `needs_you` line (or the next step of a turn of "you"), and one that asked an overview item held by "you" (SessionProgress.askUrls): the one spelling both the store (app/progress.ts) and the board read by. */
 export const lineAskKey = (text: string): string => text.toLowerCase()
@@ -138,7 +141,7 @@ const OWN_FIELD_MAX = 140
  * session declared its turn (`holder`), or a fact hydra holds decided it (`by`: effectiveTurn), `self` is that turn: held by the holder, its move the `next`, linked to `nextUrl` (a turn of "you"
  * with none links the session's thread, where the operator answers) and `declared`, so a row names the holder.
  */
-export function itemsOf(r: Pick<OnYouRow, 'name' | 'url' | 'openLines' | 'progress' | 'decisions'> & Partial<Pick<OnYouRow, 'sessionId' | 'turns'>>): { stated?: ProgressOverview; items: OverviewItem[]; self?: OwnItem } {
+export function itemsOf(r: Pick<OnYouRow, 'name' | 'url' | 'openLines' | 'progress' | 'decisions' | 'tickets'> & Partial<Pick<OnYouRow, 'sessionId' | 'turns'>>): { stated?: ProgressOverview; items: OverviewItem[]; self?: OwnItem } {
   // A card is the session's whatever its progress says: only an answer, a void or its expiry closes it.
   const cards = (r.decisions ?? []).map((d): OverviewItem => ({ key: `${r.name}\n${d.question}`, move: d.question, holder: 'you', since: d.since, seen: d.since, derived: true, decision: d.id }))
   const p = r.progress
@@ -146,7 +149,7 @@ export function itemsOf(r: Pick<OnYouRow, 'name' | 'url' | 'openLines' | 'progre
   const needs = linesAreNeeds(p) && r.openLines ? p.needsYou.map((text): OverviewItem => { const since = p.needsSeen?.[text.toLowerCase()] ?? p.at; return { key: `${r.name}\n${text}`, move: text, holder: 'you', since, seen: since, derived: true, ...(p.askUrls?.[lineAskKey(text)] ? { moveUrl: p.askUrls[lineAskKey(text)] } : {}) } }) : []
   const work = [p.inFlight, p.next && `next: ${p.next}`].filter((x): x is string => !!x).map(t => cutAtWord(t, OWN_FIELD_MAX)).join(' · ')
   const named = p.overview?.items.some(i => i.key.toLowerCase() === r.name.toLowerCase())
-  return { ...(p.overview ? { stated: p.overview } : {}), items: [...itemsFollowing(p.overview?.items ?? [], r).map(f => askedIn(p, f)), ...needs, ...cards], ...(work && !named ? { self: ownItem(r, p, work) } : {}) }
+  return { ...(p.overview ? { stated: p.overview } : {}), items: [...itemsFollowing(p.overview?.items ?? [], r).map(f => withPage(askedIn(p, f), r.tickets)), ...needs, ...cards], ...(work && !named ? { self: ownItem(r, p, work) } : {}) }
 }
 
 /**
@@ -182,6 +185,9 @@ const askedIn = (p: NonNullable<OnYouRow['progress']>, f: { item: OverviewItem; 
   const url = f.took || f.item.holder !== 'you' || f.item.moveUrl ? undefined : p.askUrls?.[itemAskKey(f.item.key, f.item.move)]
   return url ? { ...f.item, moveUrl: url } : f.item
 }
+
+/** An item whose key is a ticket's and that has no page of its own, on that ticket's page. */
+const withPage = (i: OverviewItem, tickets: TicketLinks | undefined): OverviewItem => { const url = i.url ? undefined : ticketUrl(i.key, tickets); return url ? { ...i, url } : i }
 
 /** The session's own item (itemsOf's `self`). */
 function ownItem(r: Pick<OnYouRow, 'name' | 'url'>, p: NonNullable<OnYouRow['progress']>, work: string): OwnItem {

@@ -120,6 +120,11 @@ layout = ["on_you", "on_me", "on_others"]   # modules of `/action_items`, drawn 
 # layout = ["on_you", "on_me", "on_others", "tree", "idle", "recent"]
 # tree_root = "lead"                            # optional: draw the tree of this one session and the ones under it (needs "tree" in the layout); a session outside it that is in trouble or holds a need is still drawn
 
+# Ticket links. Off until `url` is set. An item whose key is a ticket key and that sends no url opens the ticket, and Discord links the keys in a session's own line.
+# [tickets]
+# url = "https://linear.app/acme/issue/{key}"   # {key} exactly once; http(s)
+# key = "[A-Z][A-Z0-9]+-\\d+"                     # what a key looks like (this is the default: capital letters, a dash, a number)
+
 # --- specialists: standing agents. hydra keeps each one alive; what it knows lives in its workdir, never here. ---
 
 # One shared session that the operator reaches from the CLI and a schedule.

@@ -18,7 +18,7 @@ const without = (rows: Row[], name: string) => rows.filter(r => r.name !== name)
 const edit = (rows: Row[], name: string, over: Partial<Row>) => rows.map(r => r.name === name ? { ...r, ...over } : r)
 const frogThread = thread('frog-thread')
 
-const caseLines = (t: string): number => lines(t).filter(l => /^- .*\[CASE-\d+\]\(<https:\/\/linear\.app\/x\/issue\/CASE-\d+>\)$/.test(l)).length
+const caseLines = (t: string): number => lines(t).filter(l => /^- \[CASE-\d+\]\(<https:\/\/linear\.app\/x\/issue\/CASE-\d+>\) /.test(l)).length
 
 describe('the sessions under an overview-sending one are rolled into its items', () => {
   test('their rows are gone: each is a chip on the item that names it, or in the line of the builders no item names', () => {
@@ -26,13 +26,13 @@ describe('the sessions under an overview-sending one are rolled into its items',
     expect(b.sessions.map(s => s.name)).toEqual(['pm'])
     const t = discord(pmRows())
     for (const kid of ['crab', 'frog']) expect(t).not.toContain(`**[${kid}]`)   // no row header for a kid
-    expect(t).toContain(`- **Wire cancellation** · confirm the wire is stopped · 🦀 [crab](<${thread('crab-thread')}>) · [PR #10229](<${pr(10229)}>) ✗ · [CASE-12](<https://linear.app/x/issue/CASE-12>)`)
+    expect(t).toContain(`- [CASE-12](<https://linear.app/x/issue/CASE-12>) **Wire cancellation** · confirm the wire is stopped · 🦀 [crab](<${thread('crab-thread')}>) · [PR #10229](<${pr(10229)}>) ✗`)
     expect(t).toContain(`+2 other builders: 🦑 [squid](<${thread('squid-thread')}>) ❗ · 🦉 [owl](<${thread('owl-thread')}>)`)
   })
 
-  test('the name follows the key as plain text; a builder\'s thread is its chip, not also a link; a PR carries its CI mark', () => {
+  test('the name follows the key; a builder\'s thread is its chip, not also a link; a PR carries its CI mark', () => {
     const t = discord(pmRows())
-    expect(t).toContain(`- **Refund approval** · approve the refund · 🐸 [frog](<${frogThread}>) ❗ · [PR #1949](<${pr(1949)}>) ✓ · [CASE-11](<https://linear.app/x/issue/CASE-11>)`)
+    expect(t).toContain(`- [CASE-11](<https://linear.app/x/issue/CASE-11>) **Refund approval** · approve the refund · 🐸 [frog](<${frogThread}>) ❗ · [PR #1949](<${pr(1949)}>) ✓`)
     expect(lines(t).find(l => l.includes('CASE-11'))!.match(/\[thread\]/g)).toBeNull()
     // The PR CI of a builder's own watch folds on too.
     expect(t).toContain(`[PR #2041](<${pr(2041)}>) ✓`)

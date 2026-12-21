@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test'
 import { discordHomePages, EMBED_LIMITS, onYouFits as discordFits } from '../discord-home.js'
 import { slackHomeBlocks, onYouFits as slackFits } from '../slack-home.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
-import { moreText, notListedText, boardOverview, HOME_STATUSES, inTrouble, LONG_IDLE_MS, type BoardNeed, type BoardSession } from '../../shared/home-board.js'
+import { moreText, notListedText, boardOverview, needsOf, HOME_STATUSES, inTrouble, LONG_IDLE_MS, type BoardNeed, type BoardSession } from '../../shared/home-board.js'
 import { DEFAULT_LAYOUT, type HomeLayout } from '../../shared/home-layout.js'
 import { foldable, foldDeepest, nest, rowCount } from '../../shared/home-tree.js'
 import { __test as classicTest } from '../../app/home-classic.js'
@@ -528,6 +528,8 @@ describe('fuzz: every layout the loader accepts loses no session, no held item a
         for (const surface of ['slack', 'discord'] as const) {
           const b = dashboardTest!.buildBoard(rows, 0, recent, { at: NOW, fits: surface === 'slack' ? slackFits : discordFits, layout, nests: surface === 'slack' })
           const blocks = checked(b)
+          // With no tree, a session that waits on the operator only is in On you, drawn there once and not as a row (counted in no other line), when every need it holds is listed there.
+          const waitsOnly = layout.modules.includes('tree') ? 0 : rows.filter(r => r.status === 'needs_you' && needsOf(r as never).length > 0 && (b.onYou?.needs.filter(x => x.session?.name === r.name).length ?? 0) >= needsOf(r as never).length).length
           const text = surface === 'slack' ? slackText(b) : discordText(b)
           // Every session in trouble is named, whatever the layout.
           for (const r of rows.filter(r => r.status !== 'working' && r.status !== 'idle')) expect(text, `${where} ${surface} ${r.name}`).toContain(surface === 'slack' ? `|${r.name}>` : `[${r.name}](`)
@@ -536,9 +538,9 @@ describe('fuzz: every layout the loader accepts loses no session, no held item a
             const { folded, named } = aside(blocks)
             const rowsDrawn = (text.match(/\*<[^|>]+\|s\d{3}[^>]*>\*( ←[^—\n]*)? — /g) ?? []).length
             const listed = layout.modules.includes('idle') ? b.longIdle.length : 0
-            expect(rowsDrawn + folded + named + listed + (b.notListed?.sessions ?? 0) + (b.outside?.count ?? 0) + b.more, `${where} sessions`).toBe(n)
+            expect(rowsDrawn + folded + named + listed + waitsOnly + (b.notListed?.sessions ?? 0) + (b.outside?.count ?? 0) + b.more, `${where} sessions`).toBe(n)
             // Exactly, from the board's own rows: nothing is folded into a row on this surface, so what is not listed is the total less the rows, the idle line and those outside the tree_root.
-            expect(b.notListed?.sessions ?? 0, `${where} not-listed count`).toBe(n - rowCount(b.sessions) - b.longIdle.length - (b.outside?.count ?? 0))
+            expect(b.notListed?.sessions ?? 0, `${where} not-listed count`).toBe(n - rowCount(b.sessions) - b.longIdle.length - waitsOnly - (b.outside?.count ?? 0))
           } else {
             expect(b.notListed?.sessions ?? 0, `${where} not-listed count is never negative`).toBeGreaterThanOrEqual(0)
             expect(text, `${where} no negative count`).not.toMatch(/\+-\d/)
