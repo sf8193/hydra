@@ -131,4 +131,15 @@ describe('[home.<surface>] line and the module tables', () => {
   test('a line that leaves out a field the board never hides is refused', () => {
     expect(errorsOf('[home.slack.tree]\nline = ["key", "name"]\n').join('\n')).toContain('home.slack.tree.line')
   })
+  test('a line with only the name is a line', () => {
+    expect(ok('[home.slack.tree]\nline = ["name", "holder", "move", "since", "builder"]\n').home!.slack!.lines!.tree![0]).toBe('name')
+  })
+  test('on Slack a line with no layout is warned about: the tab is the classic board and draws nothing from it', () => {
+    const r = loadHydraConfig(`${BASE}[home.slack]\nline = ${FIELDS}\n`, env)
+    expect(r.warnings.map(w => `${w.path}: ${w.message}`).join('\n')).toContain('home.slack: sets a `line` and no `layout`')
+    const withLayout = loadHydraConfig(`${BASE}[home.slack]\nlayout = ["on_you", "on_me", "on_others"]\nline = ${FIELDS}\n`, env)
+    expect(withLayout.warnings).toEqual([])
+    const discord = loadHydraConfig(`${BASE}[home.discord]\nline = ${FIELDS}\n`, env)
+    expect(discord.warnings).toEqual([])
+  })
 })

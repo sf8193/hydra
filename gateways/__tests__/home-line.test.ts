@@ -62,3 +62,17 @@ describe.each(SURFACES)('on %s, a row whose items its compact row does not draw 
     expect(t).toContain('building the thing')
   })
 })
+
+describe.each(SURFACES)('on %s, every trouble state is one ⚠ item', (_surface, draw) => {
+  test('an item that carries the turn of its builder takes the builder\'s trouble tag, in front of its own label', () => {
+    const parent = row('lead', '🧭', { status: 'working', progress: { inFlight: 'x', next: 'y', needsYou: [], at: NOW - 3_600_000, overview: { at: NOW - 3_600_000, items: [{ key: 'K-5', name: 'The case', label: 'in review', builder: 'kid', move: 'ship', seen: NOW - 3_600_000 }] } } as never })
+    const kid = row('kid', '🐾', { status: 'login_required', parentId: parent.sessionId, progress: { inFlight: 'z', next: 'log in', holder: 'you', needsYou: [], at: NOW - 3_600_000 } as never })
+    const t = draw([parent, kid], NEEDS_LAYOUT)
+    expect((t.match(/⚠ Login needed/g) ?? []).length).toBe(1)
+    expect(t).toContain('in review')
+  })
+  test('a Needs you with nothing to say is tagged ⚠ Needs you', () => {
+    const t = draw([row('silent', '🐾', { status: 'needs_you', progress: { inFlight: 'x', next: '', needsYou: [], at: NOW - 3_600_000 } as never })], NEEDS_LAYOUT)
+    expect(t).toContain('⚠ Needs you')
+  })
+})

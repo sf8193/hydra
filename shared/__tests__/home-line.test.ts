@@ -10,6 +10,11 @@ describe('lineProblem', () => {
     expect(lineProblem(['key', 'holder', 'move', 'since'])).toContain('"builder"')
     expect(lineProblem(['key', 'holder', 'since', 'builder'])).toContain('"move"')
   })
+  test('what names the item is its key or its name: either alone is a line, neither is not', () => {
+    expect(lineProblem(['name', 'holder', 'move', 'since', 'builder'])).toBeUndefined()
+    expect(lineProblem(['key', 'holder', 'move', 'since', 'builder'])).toBeUndefined()
+    expect(lineProblem(['label', 'holder', 'move', 'since', 'builder'])).toContain('"key" or "name"')
+  })
   test('refuses a word that is no field, a field listed twice, and a non-list, each by what is wrong', () => {
     expect(lineProblem([...DEFAULT_LINE, 'color'])).toContain('"color" is not a field')
     expect(lineProblem([...DEFAULT_LINE, 'key'])).toContain('"key" is listed twice')
@@ -30,6 +35,10 @@ describe('lineOf', () => {
 describe('fieldLine', () => {
   const parts = { key: 'K-1', name: 'Name', label: '`phase`', move: 'Do it', since: '⚠ 2d', builder: 'frog' }
   test('the default order draws the key and name as one, the rest after " · "', () => expect(fieldLine(DEFAULT_LINE, parts)).toBe('K-1 Name · `phase` · Do it · ⚠ 2d · frog'))
+  test('a line with the name and no key names an item that has no name by its key', () => {
+    expect(fieldLine(['name', 'move'], { key: 'K-1', move: 'Do it' })).toBe('K-1 · Do it')
+    expect(fieldLine(['name', 'move'], { key: 'K-1', name: 'Name', move: 'Do it' })).toBe('Name · Do it')
+  })
   test('a field with no text is skipped, never an empty slot', () => expect(fieldLine(DEFAULT_LINE, { move: 'Do it' })).toBe('Do it'))
   test('another order moves fields and adds no text', () => {
     const t = fieldLine(['move', 'since', 'key', 'name', 'label', 'holder', 'builder', 'links'], parts)

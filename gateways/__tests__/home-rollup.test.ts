@@ -277,7 +277,7 @@ describe('the sessions under an overview-sending one are rolled into its items',
       const rows = [...pmRows(), row('octo', '🐙', { parentId: 'pm', status: 'needs_you', progress })]
       const pages = discordHomePages(board(rows, false))
       const top = topModule(pages)
-      expect(top).toMatch(/octo[^\n]*\n- needs you/)
+      expect(top).toMatch(/octo[^\n]*\n- `⚠ Needs you` · needs you/)
       expect(caseLines(text(pages))).toBe(9)   // the items, octo being no item
     })
   }

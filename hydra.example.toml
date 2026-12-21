@@ -125,7 +125,7 @@ layout = ["on_you", "on_me", "on_others"]   # modules of `/action_items`, drawn 
 # url = "https://linear.app/acme/issue/{key}"   # {key} exactly once; http(s)
 # key = "[A-Z][A-Z0-9]+-\\d+"                     # what a key looks like (this is the default: capital letters, a dash, a number)
 
-# The order of an item's fields on a board line (the default is shown). `key`, `holder`, `move`, `since` and `builder` must stay; `name`, `label` and `links` may go. One surface, or one module of it (on_you, on_me, on_others, tree).
+# The order of an item's fields on a board line (the default is shown). `holder`, `move`, `since`, `builder` and one of `key` or `name` must stay; `label` and `links` may go. One surface, or one module of it (on_you, on_me, on_others, tree).
 # [home.discord]
 # line = ["key", "name", "label", "holder", "move", "since", "builder", "links"]
 # [home.discord.on_you]

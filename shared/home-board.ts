@@ -221,7 +221,7 @@ export function needsOf(r: OnYouRow): Omit<BoardNeed, 'session'>[] {
   })
   const turn = holderNeed(r.progress)
   const asked: Omit<BoardNeed, 'session'>[] = turn ? [{ text: turn, moveUrl: r.progress!.nextUrl ?? r.progress!.askUrls?.[lineAskKey(turn)] ?? r.url, since: r.progress!.needsSeen?.[turn.toLowerCase()] ?? r.progress!.at }] : []
-  return [...items, ...asked, ...status, ...(r.silentSince !== undefined && !items.length && !asked.length && !status.length ? [{ text: 'needs you', since: r.silentSince }] : [])]
+  return [...items, ...asked, ...status, ...(r.silentSince !== undefined && !items.length && !asked.length && !status.length ? [{ text: 'needs you', label: '⚠ Needs you', since: r.silentSince }] : [])]
 }
 
 /** How a row names one of its needs in `shown` and `listed`: an item by its key, a card by its id, a line by its text. */
@@ -282,7 +282,11 @@ export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: 
     const text = carriedText(r, n)
     if (text === undefined) continue
     const item = [...all.values()].find(a => a.key && a.chip?.name.toLowerCase() === r.name.toLowerCase() && a.text === text)
-    if (item) standsFor.set(`${r.sessionId}\n${n.text}`, item)
+    // The item stands for the session's need, so it carries its trouble tag too: every trouble yields one ⚠ item. The item's own label (where it stands) follows the tag.
+    if (item) {
+      if (n.label && !item.label?.startsWith(n.label)) item.label = item.label ? `${n.label} · ${item.label}` : n.label
+      standsFor.set(`${r.sessionId}\n${n.text}`, item)
+    }
     else if (!parentOf(r, n)) add(keyOf(r, n), entry(r, n))
   }
   const sorted = [...all.values()].sort((a, b) => a.since - b.since)

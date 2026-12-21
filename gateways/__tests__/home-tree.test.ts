@@ -4,6 +4,7 @@ import { describe, expect, test } from 'bun:test'
 import { discordHomePages, EMBED_LIMITS, onYouFits as discordFits } from '../discord-home.js'
 import { slackHomeBlocks, onYouFits as slackFits } from '../slack-home.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
+import { homeTroubleMove } from '../../infra/home-status.js'
 import { moreText, notListedText, boardOverview, needsOf, HOME_STATUSES, inTrouble, LONG_IDLE_MS, type BoardNeed, type BoardSession } from '../../shared/home-board.js'
 import { DEFAULT_LAYOUT, type HomeLayout } from '../../shared/home-layout.js'
 import { foldable, foldDeepest, nest, rowCount } from '../../shared/home-tree.js'
@@ -530,6 +531,13 @@ describe('fuzz: every layout the loader accepts loses no session, no held item a
           // With no tree, a session in trouble is an item in the group of whoever must act, drawn there and not as a row (counted in no other line).
           const waitsOnly = layout.modules.includes('tree') ? 0 : rows.filter(r => inTrouble(r.status)).length
           const text = surface === 'slack' ? slackText(b) : discordText(b)
+          // Where there is no tree, every session with a trouble move (a login, a limit, a plan, a resume, a dialog, Blocked, Disconnected) is exactly one ⚠ item in On you: tagged on the item that carries it, or counted in `+N more` where the group is cut.
+          if (!layout.modules.includes('tree') && layout.modules.includes('on_you')) {
+            const troubled = rows.filter(r => homeTroubleMove(r.status)).length
+            const tagged = (b.onYou?.needs ?? []).filter(n => /^⚠ (?!Needs you)/.test(n.label ?? '')).length
+            expect(tagged, `${where} ${surface} ⚠ items`).toBeLessThanOrEqual(troubled)
+            expect(tagged + (b.onYou?.more ?? 0), `${where} ${surface} ⚠ items or counted`).toBeGreaterThanOrEqual(troubled)
+          }
           // Every session in trouble is named, whatever the layout.
           // Where a group is cut to its room (these boards are: production Discord pages On you instead and cuts nothing) the rest is counted, so with no tree a trouble item may be counted in `+N more` and not named; every one unnamed is in such a count.
           const unnamed = rows.filter(r => r.status !== 'working' && r.status !== 'idle').filter(r => !text.includes(surface === 'slack' ? `|${r.name}>` : `[${r.name}](`))

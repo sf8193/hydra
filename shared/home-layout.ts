@@ -20,7 +20,8 @@ export type HomeModule = (typeof HOME_MODULES)[number]
  */
 export const ITEM_FIELDS = ['key', 'name', 'label', 'holder', 'move', 'since', 'builder', 'links'] as const
 export type ItemField = (typeof ITEM_FIELDS)[number]
-export const REQUIRED_ITEM_FIELDS: readonly ItemField[] = ['key', 'holder', 'move', 'since', 'builder']
+/** The fields every line draws. What names the item is `key` or `name` (one of them, since a line may draw the name alone). */
+export const REQUIRED_ITEM_FIELDS: readonly ItemField[] = ['holder', 'move', 'since', 'builder']
 /** Every item's line unless a layout says another: the one order both surfaces drew once Discord put the key first. */
 export const DEFAULT_LINE: readonly ItemField[] = ITEM_FIELDS
 
@@ -44,8 +45,8 @@ export function lineProblem(fields: unknown): string | undefined {
   if (unknown.length) return `${unknown.map(f => `"${f}"`).join(', ')} ${unknown.length === 1 ? 'is' : 'are'} not a field of an item: ${ITEM_FIELDS.join(', ')}`
   const twice = fields.find((f, i) => fields.indexOf(f) !== i)
   if (twice !== undefined) return `"${twice}" is listed twice: a field is drawn once`
-  const missing = REQUIRED_ITEM_FIELDS.filter(f => !fields.includes(f))
-  if (missing.length) return `must include ${missing.map(f => `"${f}"`).join(', ')}: a line orders its fields, and leaving ${missing.length === 1 ? 'it' : 'them'} out would hide what the board never hides (what names the item, who holds it, its move, its wait, the builder holding a need open)`
+  const missing = [...(fields.includes('key') || fields.includes('name') ? [] : ['"key" or "name"']), ...REQUIRED_ITEM_FIELDS.filter(f => !fields.includes(f)).map(f => `"${f}"`)]
+  if (missing.length) return `must include ${missing.join(', ')}: a line orders its fields, and leaving ${missing.length === 1 ? 'it' : 'them'} out would hide what the board never hides (what names the item, who holds it, its move, its wait, the builder holding a need open)`
   return undefined
 }
 
@@ -54,7 +55,8 @@ export function fieldLine(line: readonly ItemField[], parts: Readonly<Partial<Re
   let out = ''
   let prev: ItemField | undefined
   for (const f of line) {
-    const text = parts[f]
+    // A line that draws the name and not the key still names an item that has no name by its key.
+    const text = parts[f] ?? (f === 'name' && !line.includes('key') ? parts.key : undefined)
     if (!text) continue
     out += prev === undefined ? text : (prev === 'key' && f === 'name') || (prev === 'name' && f === 'key') ? ` ${text}` : ` · ${text}`
     prev = f

@@ -60,6 +60,7 @@ export function readHome(doc: Table, r: Readers): Record<string, HomeSetting> {
       const l = readLine(mt, join2(path, m), r)
       if (l) lines[m] = l
     }
+    if (surface === 'slack' && !modules && (line || Object.keys(lines).length)) r.warn(path, 'sets a `line` and no `layout`: the Slack Home tab is the classic board until `layout` is set, so the `line` draws nothing')
     const setting: HomeSetting = { ...(modules ? { modules } : {}), ...(modules && treeRoot !== undefined ? { treeRoot } : {}), ...(line ? { line } : {}), ...(Object.keys(lines).length ? { lines } : {}) }
     if (Object.keys(setting).length) out[surface] = setting
   }
