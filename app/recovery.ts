@@ -66,6 +66,7 @@ export type ReviveRequest = {
   respawnTopic?: string | (() => string)
   /** A specialist's name, claimed on every tier. Absent: worked out by reviveIdentity. */
   name?: string
+  /** A model a person typed (`respawn <model>`), with `engine`; or a specialist's fill, its own `model`. Absent: the specialist's now, else the dead session's. */
   model?: string
   /** Forces the engine (`handoff <model>`), over the thread's history. */
   engine?: ProviderId
@@ -163,11 +164,14 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   }
 
   const engine = req.engine ?? recoveryEngine(entry, dead, req.declaredEngine)
-  // A model another engine runs (a specialist's alias, while its history is on a different engine) is not sent to this one: the history's own is.
-  const modelEngine = req.model && !req.engine ? engineOfModel(req.model) : undefined
+  // The model a revive asks for: one typed (`respawn <model>`), else the specialist's, as hydra.toml gives it now. A model edit reaches a
+  // running specialist's session here, at its revive; the session's own model is the last resort. A model another engine runs (a specialist's
+  // alias, while its history is on a different engine) is not sent to this one: the history's own is.
+  const wanted = req.model ?? declared?.model
+  const modelEngine = wanted && !req.engine ? engineOfModel(wanted) : undefined
   const foreignModel = modelEngine !== undefined && modelEngine !== engine
-  if (foreignModel) process.stderr.write(`daemon: revive ${lastTmuxName}: model ${req.model} belongs to the ${modelEngine} engine and this conversation runs on ${engine}, so it was not sent\n`)
-  const askedModel = foreignModel ? undefined : req.model
+  if (foreignModel) process.stderr.write(`daemon: revive ${lastTmuxName}: model ${wanted} belongs to the ${modelEngine} engine and this conversation runs on ${engine}, so it was not sent\n`)
+  const askedModel = foreignModel ? undefined : wanted
   const model = askedModel ?? recoveryModel(entry?.model ?? dead?.sessionMetadata?.model)
   const label = deadSessionLabel(entry, dead)
   const claudeSessionId = entry?.claudeSessionId ?? dead?.claudeSessionId
@@ -477,7 +481,6 @@ function toRecoverInput(info: SessionInfo, promptPrefix?: string) {
     thread: threadRegistry.get(info.threadId)!,
     claudeSessionId: info.claudeSessionId,
     lastTmuxName: info.tmuxName,
-    model: info.sessionMetadata?.model,
     promptPrefix,
     description: info.description,
   }
@@ -489,8 +492,8 @@ const isFailed = (r: RecoverResult): r is Extract<RecoverResult, { method: 'fail
 const isLive = (r: RecoverResult): r is Extract<RecoverResult, { method: 'already-live' }> => r.method === 'already-live'
 const isRevived = (r: RecoverResult): r is Extract<RecoverResult, { newName: string }> => r.method === 'resumed' || r.method === 'forked' || r.method === 'resurrected'
 
-async function recoverOne(dead: { sessionId?: string; thread: ThreadMetadata; claudeSessionId?: string; lastTmuxName: string; model?: string; promptPrefix?: string; description?: string }): Promise<RecoverResult> {
-  const { thread, lastTmuxName, model } = dead
+async function recoverOne(dead: { sessionId?: string; thread: ThreadMetadata; claudeSessionId?: string; lastTmuxName: string; promptPrefix?: string; description?: string }): Promise<RecoverResult> {
+  const { thread, lastTmuxName } = dead
   const displayName = dead.description || thread.description || thread.topic
 
   // Resolve by the caller's exact sessionId when known (avoids a second, possibly-stale threadId→session map lookup);
@@ -498,7 +501,7 @@ async function recoverOne(dead: { sessionId?: string; thread: ThreadMetadata; cl
   const deadInfo = (dead.sessionId ? registry.get(dead.sessionId) : undefined)
     ?? registry.get(registry.getByThread(thread.threadId) ?? '')
   const outcome = await reviveThread({
-    thread, dead: deadInfo, model, promptPrefix: dead.promptPrefix ?? RECOVERY_REVERIFY_GUARD,
+    thread, dead: deadInfo, promptPrefix: dead.promptPrefix ?? RECOVERY_REVERIFY_GUARD,
     backoffKey: targetKeyForThread(thread.threadId), ignoreBackoff: true,
   })
   if (!outcome.ok && outcome.worktree === 'gone' && deadInfo) {

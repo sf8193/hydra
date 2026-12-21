@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, realpathSync } from 'fs'
 import { join, resolve as resolvePath } from 'path'
 import { gateway, STATE_DIR } from '../../infra/config.js'
 import { safeSend } from '../../infra/util.js'
-import { withThreadLock } from '../../sessions/specialists.js'
+import { actsFor, declaredEngineOf, getSpecialist, withThreadLock } from '../../sessions/specialists.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
 import { repointChildren } from '../../sessions/lineage.js'
 import type { SessionInfo, SpawnOpts, SpawnResult } from '../../sessions/registry.js'
@@ -42,9 +42,25 @@ function withoutReadOnly(tools: string[] | undefined): string[] | undefined {
   return rest?.length ? rest : undefined
 }
 
-/** Spawn opts for the successor: same thread/label/worktree and carried deliverables; model+engine from `handoff <model>` if given. */
+/**
+ * The model and engine of a session's successor: what `handoff <model>` typed, else (a specialist's session) the specialist's `model` and its
+ * engine as hydra.toml gives them now, else the predecessor's own. The predecessor's model rides along only on the engine it was made for.
+ * A running session is never touched by an edit: this is where the edit reaches it.
+ */
+function successorSelection(info: SessionInfo): { model?: string; engine: ProviderId } {
+  const typed = info.handoffSelection
+  if (typed) return typed
+  const own = { model: info.sessionMetadata?.model, engine: info.engine }
+  const id = actsFor(info)
+  const declared = id !== undefined ? getSpecialist(id) : undefined
+  if (!declared?.model && !declared?.engine) return own
+  const engine = declaredEngineOf(declared) ?? own.engine
+  return { model: declared.model ?? (engine === own.engine ? own.model : undefined), engine }
+}
+
+/** Spawn opts for the successor: same thread/label/worktree and carried deliverables; model+engine from `successorSelection`. */
 export function handoffSpawnOpts(info: SessionInfo, artifact: string): SpawnOpts {
-  const sel = info.handoffSelection
+  const { model, engine } = successorSelection(info)
   const predecessor = predecessorOf(info)
   const fate = handoffNoteFate(info, artifact)
   const reuseWorktree = info.worktree
@@ -57,8 +73,8 @@ export function handoffSpawnOpts(info: SessionInfo, artifact: string): SpawnOpts
     artifact,
     // Only for the letter that request asked for: an abandoned request's note must not reach a later handoff.
     ...(fate.kind === 'carried' && { handoffNote: fate.text }),
-    model: sel?.model ?? info.sessionMetadata?.model,
-    engine: sel?.engine ?? info.engine,
+    model,
+    engine,
     inheritedLabel: info.label,
     // An ephemeral session's successor ends the same way, and is told it may post [done] (withDoneNotice).
     ...(info.ephemeral && { ephemeral: true, idleTtlMs: info.idleTtlMs }),

@@ -2,6 +2,8 @@
 
 `handoff [model][: note]` in a session thread asks the live session to write a handoff file and call the `handoff` tool. A fresh session then continues in the same thread, worktree and label, optionally on another model. The note goes after a colon (`handoff opus: watch the open PRs`; a spaced dash works too). The outgoing session carries it into its Next action, and the successor's prompt quotes it word for word. Chat that merely starts with the word (`handoff-related bug`) is never a command.
 
+**Which model the successor runs.** For a session a specialist fills (a shared one, or one per conversation), the successor runs, in order: the model typed with `handoff <model>`; else the specialist's `model` (and its engine) as hydra.toml says now; else the model the outgoing session ran on. So editing a specialist's `model` reaches its sessions at their next handoff, and a session that is not a specialist's keeps its own. Nothing restarts when the file reloads: a live session keeps its model until it hands off or is revived.
+
 Four optional files in the state dir change what each side is told. They are re-read on every use, and a missing, empty or unreadable one uses the built-in text:
 
 - `actions/handoff/departing.md` replaces what the outgoing session is told. It must tell the session to write the file and call `handoff` with `path=` (usually `{{artifact}}`), or no handoff happens, and it should include `{{note}}`.
