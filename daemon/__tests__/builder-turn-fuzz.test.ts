@@ -18,7 +18,8 @@ import { registry } from '../../sessions/registry.js'
 import type { SessionInfo, SessionProgress } from '../../sessions/registry.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { effectiveTurnOf } from '../../app/turn.js'
-import { standingProgress } from '../../infra/home-status.js'
+import { homeTroubleMove, standingProgress } from '../../infra/home-status.js'
+import { NEEDS_LAYOUT } from '../../shared/home-layout.js'
 import { itemsOf, type HomeStatus, type OverviewHolder } from '../../shared/home-board.js'
 
 const NOW = 1_786_503_000_000
@@ -81,8 +82,10 @@ const MAIN: Pin = REGEN ? { none: {}, held: {} } : JSON.parse(readFileSync(FIXTU
 const fresh: Pin = { none: {}, held: {} }
 afterAll(() => { if (REGEN) writeFileSync(FIXTURE, '{\n"none": {\n' + Object.entries(fresh.none).map(([k, v]) => `"${k}": "${v}"`).join(',\n') + '\n},\n"held": {\n' + Object.entries(fresh.held).map(([k, v]) => `"${k}": "${v}"`).join(',\n') + '\n}\n}\n') })
 /** The fields a board has gained since the boards were pinned (the layout, whether it nests, what a layout with no tree draws, a row's last activity, whether it holds a need): the pin is of what the board says, not of how it is laid out. */
-const LAYOUT_KEYS = new Set(['layout', 'nested', 'troubleOnly', 'activeAt', 'holds'])
-const pinned = (v: unknown) => JSON.stringify(v, (k, x) => LAYOUT_KEYS.has(k) ? undefined : x)
+const LAYOUT_KEYS = new Set(['layout', 'nested', 'troubleOnly', 'line', 'activeAt', 'holds'])
+/** The tag a need of a status gained ("⚠ Login needed"): a need with no key, the board says it in its text and now also in this field. Left out so the pin still proves nothing else changed. */
+const isTrouble = (parent: unknown, k: string) => k === 'label' && typeof parent === 'object' && parent !== null && 'since' in parent && 'text' in parent && !('key' in parent)
+const pinned = (v: unknown) => JSON.stringify(v, function (k, x) { return LAYOUT_KEYS.has(k) || isTrouble(this, k) ? undefined : x })
 const hashOf = (v: string) => createHash('sha1').update(v).digest('hex')
 
 test('with no item naming a builder, the boards are the pinned ones, byte for byte', async () => {
@@ -99,7 +102,7 @@ test('with no item naming a builder, the boards are the pinned ones, byte for by
 })
 
 // A status's `since` is the clock of the run (hydra first read it just now), so it is left out with the headline.
-const withoutHeadline = (v: unknown) => JSON.stringify(v, (k, x) => k === 'headline' || k === 'since' || LAYOUT_KEYS.has(k) ? undefined : x)
+const withoutHeadline = (v: unknown) => JSON.stringify(v, function (k, x) { return k === 'headline' || k === 'since' || LAYOUT_KEYS.has(k) || isTrouble(this, k) ? undefined : x })
 
 test('with every item sending its holder, builders named, the board is the pinned one but for its headline, and each item is as sent', async () => {
   for (let seed = 10_001; seed <= 11_500; seed++) {
@@ -157,4 +160,19 @@ test('an item that sends no holder follows its builder\'s turn or waits on the b
   console.log(`builder-turn fuzz, items that follow: ${c.boards} boards, ${c.items} items; sent a holder ${c.sent}; followed a builder's turn ${c.followed}; waited on the builder ${c.waits}; header equal to items held by you in all, with ${c.chips} builder chips asking that it did not count`)
   expect(c.followed).toBeGreaterThan(500)
   expect(c.waits).toBeGreaterThan(300)
+})
+
+test('where a layout draws no tree, every trouble state of every session is exactly one ⚠ item in On you, even when an item of another session carries it', async () => {
+  let sessions = 0, tagged = 0
+  for (let seed = 20_001; seed <= 21_500; seed++) {
+    const g = generate(seed, true, true)
+    const { rows } = await dashboardTest!.rowsOf(g.sessions, 99, new Map(), probe(g), NOW)
+    const b = dashboardTest!.buildBoard(rows, 0, [], { at: NOW, layout: NEEDS_LAYOUT, fits: () => true, uncut: true })
+    const troubled = rows.filter(r => homeTroubleMove(r.status)).length
+    const tags = (b.onYou?.needs ?? []).filter(n => /^⚠ (?!Needs you)/.test(n.label ?? '')).length
+    expect(tags, `seed ${seed}`).toBe(troubled)
+    sessions += troubled; tagged += tags
+    for (const s of g.sessions) registry.delete(s.sessionId)
+  }
+  console.log(`builder-turn fuzz, trouble as an item: ${sessions} sessions in trouble, ${tagged} ⚠ items`)
 })

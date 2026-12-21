@@ -20,6 +20,8 @@ import { NEEDS_LAYOUT, SESSIONS_LAYOUT, type HomeLayout } from '../shared/home-l
 import { moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, inTrouble, holderTitle, runsOf, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
 import { homeStatusName } from '../infra/home-status.js'
 import { cutAtWord } from '../shared/text.js'
+import { ticketRuns, type TicketLinks } from '../shared/tickets.js'
+import { DEFAULT_LINE, fieldLine, type ItemField } from '../shared/home-layout.js'
 
 const SCOPE_OPTIONS = [{
   type: ApplicationCommandOptionType.String as const,
@@ -58,6 +60,8 @@ const link = (url: string, text: string): string => url ? `[${esc(text)}](${url.
  * not off a scan of the board's text. A row is drawn with its own `Ink`, which says each mark it lays down; the trial draws that fit an overview get a throwaway one.
  */
 type Ink = (mark: string) => string
+/** The order of an item's fields in each module that draws items as lines (HomeBoard.line). */
+type BoardLines = HomeBoard['line']
 const inkOf = (): { marks: Set<string>; ink: Ink } => { const marks = new Set<string>(); return { marks, ink: m => { if (m) marks.add(m); return m } } }
 
 /** A link as the line shows it: masked under a short name, never bare (Discord would draw a thread as a wrapping channel chip). A PR carries its CI mark. */
@@ -71,44 +75,54 @@ const needLines = (c: BoardChip): string[] => (c.lines ?? []).map(t => `  ↳ ${
 /** A move as the line shows it: escaped text on one line, masked under its `move_url` when the item has one. */
 const moveText = (move: string, moveUrl?: string, mark?: string): string => moveUrl ? `[${oneLine(move)}](<${moveUrl}>)${mark ? ` ${mark}` : ''}` : oneLine(move)
 
-/** What an item is called, in bold: its name, else its key. The act is the link (pattern 25: **name** · [act](move_url) · … · [KEY](url)). */
-const titleText = (key: string, name?: string): string => `**${esc(name || key)}**`
+/** The key of an item, as its line draws it: linked to its page when it has one; with no name beside it, the key is the item's name, in bold. */
+const keyPart = (key: string, url: string | undefined, name?: string): string => name ? (url ? `[${esc(key)}](<${url}>)` : esc(key)) : `**${esc(key)}**`
+const namePart = (name?: string): string | undefined => name ? `**${esc(name)}**` : undefined
 /** Where the act links: its `move_url`; with none, the item's own page when no name lets the key link there (the key stands in the name's place, so the act is the one tap). */
 const actUrl = (i: { moveUrl?: string; url?: string; name?: string }): string | undefined => i.moveUrl ?? (i.name ? undefined : i.url)
-/** The key of a named item, last on its line, linked to its page; an unnamed item has its key as its name, and a named one with no page has nothing to open. */
-const keyText = (key: string, url: string | undefined, name?: string): string[] => name && url ? [`[${esc(key)}](<${url}>)`] : []
+/** The phase an item is in, in code. */
+const phaseOf = (label?: string): { label?: string } => label ? { label: `\`${label.replaceAll('`', "'")}\`` } : {}
 
-/** An item on one line: "- **Name** · [the move](move_url) · ⚠ 2d · PR #12 ✓ · 🐸 frog · [KEY](url)", then under it what its builder holds open. */
-function itemLine(i: BoardItem, kind: OverviewGroup['kind'], ink: Ink): string {
-  const parts = [...(i.derived ? [] : [`${titleText(i.key, i.name)}${i.label ? ` \`${i.label.replaceAll('`', "'")}\`` : ''}`]), ...(kind === 'others' && typeof i.holder === 'object' ? [`**${esc(i.holder.external)}**`] : []), moveText(i.move, actUrl(i), i.moveMark ? ink(i.moveMark) : undefined),
-    ...(i.wait ? [i.wait] : []), ...(i.chip ? [chipText(i.chip)] : []), ...(i.links ?? []).map(l => linkText(l, ink)), ...(i.derived ? [] : keyText(i.key, i.url, i.name))]
-  return [`- ${parts.join(' · ')}`, ...(i.chip ? needLines(i.chip) : [])].join('\n')
+/** An item on one line, its fields in the order of the module's `line` (the default: "- [KEY](url) **Name** · `phase` · the bank · [the move](move_url) · ⚠ 2d · 🛠 worker-a · PR #12 ✓"), then under it what its builder holds open. */
+function itemLine(i: BoardItem, kind: OverviewGroup['kind'], ink: Ink, line: readonly ItemField[]): string {
+  const links = (i.links ?? []).map(l => linkText(l, ink)).join(' · ')
+  const text = fieldLine(line, {
+    ...(i.derived ? {} : { key: keyPart(i.key, i.url, i.name), name: namePart(i.name), ...phaseOf(i.label) }),
+    ...(kind === 'others' && typeof i.holder === 'object' ? { holder: `**${esc(i.holder.external)}**` } : {}),
+    move: moveText(i.move, actUrl(i), i.moveMark ? ink(i.moveMark) : undefined),
+    ...(i.wait ? { since: i.wait } : {}), ...(i.chip ? { builder: chipText(i.chip) } : {}), ...(links ? { links } : {}),
+  })
+  return [`- ${text}`, ...(i.chip ? needLines(i.chip) : [])].join('\n')
 }
 
-/** A group's title and its count, in the form every group has (`🫵 On you · 7`, `· nothing` when empty), over its items, then how many are listed in the top On you. */
-function groupLines(g: OverviewGroup, ink: Ink): string[] {
-  const items = g.items.map(i => itemLine(i, g.kind, ink))
+/** A group's title and its count, in the form every group has (`🫵 On you · 7`, `· nothing` when empty), over its items, then how many are listed in the top On you. In a session's row (`compact`) the holder groups are the board's outer level, not the row's: the row draws its items, one line each, and no title. */
+function groupLines(g: OverviewGroup, ink: Ink, compact: boolean, line: BoardLines): string[] {
+  const items = g.items.map(i => itemLine(i, g.kind, ink, compact ? line.tree : line[`on_${g.kind === 'you' ? 'you' : g.kind}`]))
+  if (compact) return items
   const count = g.items.length + (g.above ?? 0)
   // An empty group says so in its title (`· nothing`), once: no second line.
   return [`**${esc(g.title)} · ${count || 'nothing'}**`, ...items, ...(g.above ? [`_+${g.above} listed above_`] : [])]
 }
 
 /** An overview as lines: the lead, then each group's title over its items, then what was cut. Its counts are the groups' own (and `+N listed above` where the top block holds some), so no line repeats them. */
-function overviewLines(o: BoardOverview, hidden: number, ink: Ink): string[] {
+function overviewLines(o: BoardOverview, hidden: number, ink: Ink, line: BoardLines): string[] {
   return [
     ...(o.lead ? [oneLine(o.lead)] : []),
-    ...o.groups.flatMap(g => groupLines(g, ink)),
+    ...o.groups.flatMap(g => groupLines(g, ink, o.compact, line)),
     ...(hidden ? [`_+${hidden} more_`] : []),
     ...(o.others ? [`+${o.others.length} other builder${o.others.length === 1 ? '' : 's'}: ${o.others.map(chipText).join(' · ')}`, ...o.others.flatMap(needLines)] : []),
   ]
 }
 
+/** A session's description on one line, each ticket key in it linked to its page when `[tickets] url` is set. */
+const described = (text: string, tickets: TicketLinks | undefined): string => ticketRuns(text.replace(/\s*\n\s*/g, ' '), tickets).map(r => r.url ? link(r.url, r.text) : esc(r.text)).join('')
+
 /** A session's row: its text, and the CI marks it drew. */
-function rowText(s: BoardSession): Row {
+function rowText(s: BoardSession, tickets: TicketLinks | undefined, line: BoardLines): Row {
   const { marks, ink } = inkOf()
   const parent = s.parent ? ` ← ${link(s.parent.url, s.parent.name)}` : ''
   // The board's own session, with an overview, has no header: the title names it. A status that nothing else on the row says (blocked, disconnected) takes its place.
-  const lines = ownOverview(s) ? (ownStatusShown(s) ? [`**${homeStatusName(s.status.state)}**`] : []) : [`${s.emoji} **${link(s.url, s.name)}**${parent} — ${oneLine(s.description)} · _${s.age}_${inTrouble(s.status.state) ? ` · ${homeStatusName(s.status.state)}` : ''}`]
+  const lines = ownOverview(s) ? (ownStatusShown(s) ? [`**${homeStatusName(s.status.state)}**`] : []) : [`${s.emoji} **${link(s.url, s.name)}**${parent} — ${described(s.description, tickets)} · _${s.age}_${inTrouble(s.status.state) ? ` · ${homeStatusName(s.status.state)}` : ''}`]
   const p = s.progress
   if (p) {
     const linked = (text: string) => prMentions(text, p.prs).map(r => r.url ? link(r.url, r.text) : esc(r.text)).join('')
@@ -126,10 +140,10 @@ function rowText(s: BoardSession): Row {
     }
     // The overview comes first and takes what the rest of the row leaves: unpinned items cut from the end, then what a folded session said cut at a word (fitOverview).
     const trial = inkOf().ink   // the trial draws that fit the overview are not the row
-    const fitted = p.overview ? fitOverview(p.overview, (o, hidden, sl) => [...lines, ...selfLines(sl), ...overviewLines(o, hidden, trial), ...restOf(o, trial)].join('\n').length <= ROW_MAX) : undefined
+    const fitted = p.overview ? fitOverview(p.overview, (o, hidden, sl) => [...lines, ...selfLines(sl), ...overviewLines(o, hidden, trial, line), ...restOf(o, trial)].join('\n').length <= ROW_MAX) : undefined
     // What the session is on comes first: the counts and items under it are about the work it carries.
     lines.push(...selfLines(fitted?.selfLimit ?? Infinity))
-    if (fitted) lines.push(...overviewLines(fitted.overview, fitted.hidden, ink))
+    if (fitted) lines.push(...overviewLines(fitted.overview, fitted.hidden, ink, line))
     lines.push(...restOf(fitted?.overview, ink))
   } else {
     lines.push(...s.links.map(l => {
@@ -165,10 +179,14 @@ function longIdleRow(sessions: HomeBoard['longIdle']): string {
   return names.join(' · ')
 }
 
-const onYouLine = (n: BoardNeed): string => `- ${n.key ? `${titleText(n.key, n.name)}${n.label ? ` \`${n.label.replaceAll('`', "'")}\`` : ''}${n.holder ? ` · **${esc(n.holder)}**` : ''} · ${moveText(n.text, actUrl(n))}` : `${n.holder ? `**${esc(n.holder)}** · ` : ''}${moveText(n.text, n.moveUrl)}`}${n.wait ? ` · ${n.wait}` : ''}${n.chip ? ` · ${chipText(n.chip)}` : ''}${n.key ? keyText(n.key, n.url, n.name).map(k => ` · ${k}`).join('') : ''}`
+const onYouLine = (n: BoardNeed, line: readonly ItemField[]): string => `- ${fieldLine(line, {
+  ...(n.key ? { key: keyPart(n.key, n.url, n.name), name: namePart(n.name) } : {}), ...phaseOf(n.label),
+  ...(n.holder ? { holder: `**${esc(n.holder)}**` } : {}), move: moveText(n.text, n.key ? actUrl(n) : n.moveUrl),
+  ...(n.wait ? { since: n.wait } : {}), ...(n.chip ? { builder: chipText(n.chip) } : {}),
+})}`
 /** One line per need, a session's run under its name once. */
-const onYouText = (needs: BoardNeed[], more: number, pastDay: number): string =>
-  [...runsOf(needs).flatMap(r => [...(r.session ? [`**${link(r.session.url, r.session.name)}**`] : []), ...r.needs.map(onYouLine)]), ...(more ? [`_${moreText(more, pastDay)}_`] : [])].join('\n')
+const onYouText = (needs: BoardNeed[], more: number, pastDay: number, line: readonly ItemField[] = DEFAULT_LINE): string =>
+  [...runsOf(needs).flatMap(r => [...(r.session ? [`**${link(r.session.url, r.session.name)}**`] : []), ...r.needs.map(n => onYouLine(n, line))]), ...(more ? [`_${moreText(more, pastDay)}_`] : [])].join('\n')
 
 /** Whether one row has room for the On you with these `needs` listed, `more` counted past them (`pastDay` of those past a day). */
 export const onYouFits: OnYouFits = (needs, more, pastDay) => onYouText(needs, more, pastDay).length <= ROW_MAX
@@ -191,29 +209,29 @@ function chunked(text: string): Row[] {
 }
 
 /** The On you as one group (none when the board's own row draws it): its title says how many, and under it one line per thing waiting, oldest first, then the counts of the rest. */
-function onYouGroup(o: BoardOnYou | null): Group {
+function onYouGroup(o: BoardOnYou | null, line: readonly ItemField[]): Group {
   if (!o) return { title: '', rows: [] }
   const total = o.needs.length + o.more
-  return { title: `${holderTitle('you')} · ${total || 'nothing'}`, rows: total ? chunked(onYouText(o.needs, o.more, o.pastDay)) : [] }
+  return { title: `${holderTitle('you')} · ${total || 'nothing'}`, rows: total ? chunked(onYouText(o.needs, o.more, o.pastDay, line)) : [] }
 }
 
 /** On me or On others as one group (none when nothing is held, or the board's own row draws it): its title says how many, and under it one line per item, oldest first, then the count of the rest. */
-function heldGroup(kind: 'me' | 'others', h: BoardHeld | null, agent?: string): Group {
+function heldGroup(kind: 'me' | 'others', h: BoardHeld | null, line: readonly ItemField[], agent?: string): Group {
   if (!h || !(h.items.length + h.more)) return { title: '', rows: [] }
-  return { title: `${holderTitle(kind, agent)} · ${h.items.length + h.more}`, rows: chunked(onYouText(h.items, h.more, h.pastDay)) }
+  return { title: `${holderTitle(kind, agent)} · ${h.items.length + h.more}`, rows: chunked(onYouText(h.items, h.more, h.pastDay, line)) }
 }
 
 /** The board as titled groups of rows (its sessions, those idle over a day, then the finished ones), and the line that closes it. */
 function groupsOf(board: HomeBoard): { groups: Group[]; footer: string } {
   const count = board.sessions.length + board.more + board.longIdle.length
-  // The heading is left out when there is nothing under it; once drawn, discordHomePages counts the rows that fit under it. Where the layout has no tree, the sessions are only those in trouble.
-  const heading = board.sessions.length || board.more ? (board.troubleOnly ? '⚠ In trouble' : board.title).slice(0, EMBED_LIMITS.title) : !count && !board.troubleOnly ? board.title.slice(0, EMBED_LIMITS.title) : ''
+  // The heading is left out when there is nothing under it; once drawn, discordHomePages counts the rows that fit under it.
+  const heading = board.sessions.length || board.more || !count ? board.title.slice(0, EMBED_LIMITS.title) : ''
   const outside = board.outside ? [`_+${board.outside.count} more outside ${esc(board.outside.root)}_`] : []
-  const sessions: Group = { title: heading, rows: board.troubleOnly ? board.sessions.map(rowText) : count ? [...board.sessions.map(rowText), ...outside.map(plain)] : [board.outside ? '_Nothing in this tree is running._' : '_No sessions running._', ...outside].map(plain), sessions: true }
+  const sessions: Group = { title: heading, rows: count ? [...board.sessions.map(s => rowText(s, board.tickets, board.line)), ...outside.map(plain)] : [board.outside ? '_Nothing in this tree is running._' : '_No sessions running._', ...outside].map(plain), sessions: true }
   const of: Record<string, () => Group[]> = {
-    on_you: () => [onYouGroup(board.onYou)],
-    on_me: () => [heldGroup('me', board.onMe, board.agent)],
-    on_others: () => [heldGroup('others', board.onOthers)],
+    on_you: () => [onYouGroup(board.onYou, board.line.on_you)],
+    on_me: () => [heldGroup('me', board.onMe, board.line.on_me, board.agent)],
+    on_others: () => [heldGroup('others', board.onOthers, board.line.on_others)],
     tree: () => [sessions],
     idle: () => board.longIdle.length ? [{ title: `${LONG_IDLE_TITLE} (${board.longIdle.length})`, rows: [plain(longIdleRow(board.longIdle))], each: board.longIdle.length }] : [],
     recent: () => board.recent.length ? [{ title: `Recent (${board.recent.length})`, rows: board.recent.map(r => plain(`${link(r.url, r.name)} — ${oneLine(r.description)}${r.duration ? ` · _${r.duration}_` : ''}`)) }] : [],

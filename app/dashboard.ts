@@ -3,7 +3,7 @@
  */
 
 import { STATE_DIR, gateway, PLATFORM } from '../infra/config.js'
-import { boardOverview, type BuilderTurn, carriedText, itemMark, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, onYouOf, inTrouble, QUIET_STATUSES, rollUp, waitMark, type BoardDecision, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type TurnFact, type OnYouFits, type OverviewContext, type OverviewDraw } from '../shared/home-board.js'
+import { boardOverview, type BuilderTurn, carriedText, itemMark, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, needMark, onYouOf, inTrouble, QUIET_STATUSES, rollUp, waitMark, type BoardDecision, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type TurnFact, type OnYouFits, type OverviewContext, type OverviewDraw } from '../shared/home-board.js'
 import { authorityId, registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { actsFor } from '../sessions/specialists.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
@@ -13,7 +13,7 @@ import { operatorIds } from '../sessions/access.js'
 import { getWatchesBySession, type WatchEntry } from '../connectors/github/pr-watch.js'
 import { boardLinks } from '../infra/artifacts.js'
 import { sessionLiveAsync } from '../sessions/session-activity.js'
-import { cardsByThread, cardsOf, homeRecoverable, homeStatus, homeStatusName, homeStatusRank, needsOperator, openLines, standingProgress, withTurn, type CardsByThread } from '../infra/home-status.js'
+import { cardsByThread, cardsOf, homeRecoverable, homeStatus, homeStatusName, homeStatusRank, homeTroubleLabel, homeTroubleMove, needsOperator, openLines, standingProgress, withTurn, type CardsByThread } from '../infra/home-status.js'
 import { openCards, type Asked } from '../infra/decision-log.js'
 import { decisionsEnabled } from '../infra/hydra-config.js'
 import { effectiveTurnOf, lenderOf } from './turn.js'
@@ -26,11 +26,12 @@ import { ago } from './progress.js'
 import { cutAtWord } from '../shared/text.js'
 import { homeScope } from './home-scope.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
-import { DEFAULT_LAYOUT, type HolderGroup, type HomeLayout, type HomeModule } from '../shared/home-layout.js'
+import { DEFAULT_LAYOUT, LINE_MODULES, lineOf, type HolderGroup, type HomeLayout, type HomeModule, type HomeSetting } from '../shared/home-layout.js'
 import { nest, rowCount } from '../shared/home-tree.js'
 import { classicTab } from './home-classic.js'
 import type { ClassicBoard } from '../shared/home-board-classic.js'
 import { nowMs } from '../shared/clock.js'
+import type { TicketLinks } from '../shared/tickets.js'
 const DEBOUNCE_MS = 2000
 const PERIODIC_REFRESH_MS = 5 * 60 * 1000
 const STATUS_CHECK_MS = 20_000
@@ -61,7 +62,7 @@ type SessionRow = {
   oauthUrl: string | null
   progress?: SessionProgress & { by?: TurnFact }
   /** What its status holds it on the operator for, and since when hydra first read it (OnYouRow.statusNeed). */
-  statusNeed?: { move: string; moveUrl?: string; since: number }
+  statusNeed?: { move: string; moveUrl?: string; since: number; /** The trouble it is, as a tag ("⚠ Login needed"). */ label?: string }
   /** Its effective turn, when it has one: an overview item that names it as `builder` draws this (itemsOf). */
   /** What it lends an item that follows it (lenderOf), when its turn is read. */
   lender?: TurnLender
@@ -70,6 +71,8 @@ type SessionRow = {
   turnCarried?: true
   /** It owes its parent a report (the report guard's debt): a chip of it in the parent's overview says so. */
   owesReport?: true
+  /** Where a ticket key opens (`[tickets] url`), set by buildBoard. */
+  tickets?: TicketLinks
   /** Its Progress has `needs_you` lines the operator has not answered (openLines): only then are they shown. */
   openLines: boolean
   /** The decision cards in its thread waiting on the operator, oldest first: each a need of the session (itemsOf). */
@@ -182,7 +185,7 @@ async function rowsOf(live: SessionInfo[], limit: number, cards: CardsByThread, 
       sessionType: s.sessionType,
       progress: withTurn(standingProgress(s), turns[i]!),
       lender: lenderOf(s, turns[i]!),
-      ...(turns[i]!.fact === 'status' ? { statusNeed: { move: turns[i]!.next!, moveUrl: turns[i]!.nextUrl, since: turns[i]!.since! } } : {}),
+      ...(turns[i]!.fact === 'status' ? { statusNeed: { move: turns[i]!.next!, moveUrl: turns[i]!.nextUrl, since: turns[i]!.since!, label: homeTroubleLabel(statuses[i]!.status) } } : {}),
       ...(s.reportOwedSince !== undefined ? { owesReport: true as const } : {}),
       openLines: openLines(s),
       decisions: read[i]!.own.map(a => ({ id: a.id, question: a.question, since: Date.parse(a.at) })),
@@ -235,7 +238,7 @@ function getRecentCompleted(limit: number = MAX_RECENT_BLOCKS, include: (session
  */
 function unseenCrashes(include: (sessionId: string) => boolean = () => true, except?: string): OnYouEnded[] {
   const crashed = threadRegistry.unseenCrashes().filter(c => c.thread.threadId !== except && include(c.last.sessionId)).map(c => ({ last: c.last, url: c.thread.threadUrl ?? '' }))
-  const row = (sessionId: string, name: string, url: string, move: string, since: number): OnYouEnded => ({ sessionId, name, url, openLines: false, statusNeed: { move, ...(url ? { moveUrl: url } : {}), since } })
+  const row = (sessionId: string, name: string, url: string, move: string, since: number): OnYouEnded => ({ sessionId, name, url, openLines: false, statusNeed: { move, ...(url ? { moveUrl: url } : {}), since, label: '⚠ Crashed' } })
   // A host that went down ends every session at once: the ones a boot close recorded are one item, not a flood of them.
   const host = crashed.filter(c => c.last.hostDown)
   const alone = host.length > 1 ? crashed.filter(c => !c.last.hostDown) : crashed
@@ -282,7 +285,7 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
   const it = itemsOf(r)
   const stated = !!it.stated
   const overview = p || it.items.length ? boardOverview({ ...(it.stated?.lead ? { lead: it.stated.lead } : {}), items: it.items }, stated, !own, r.now, i => (i.derived ? shown : listed).has(itemMark(r.sessionId, i)), overviewContext(r, kids, shown, others), { ...draw, ...(r.holders ? { order: r.holders } : {}) }) : undefined
-  const board = { ...(overview && (overview.stated || overview.groups.length || overview.others) ? { overview } : {}), ...(it.self && (!own || !stated) && !listed.has(selfListedKey(r.sessionId)) ? { self: it.self } : {}) }
+  const board = { ...(overview && (overview.stated || overview.groups.length || overview.others) ? { overview } : {}), ...(it.self && (!own || !stated) && !(stated && overview?.groups.some(g => g.items.length)) && !listed.has(selfListedKey(r.sessionId)) ? { self: it.self } : {}) }
   return {
     sessionId: r.sessionId,
     ...(own ? { own: true as const } : {}),
@@ -310,9 +313,14 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
 
 /** How the active gateway draws Home, and the layout it draws: `[home.<surface>]` when set, else the gateway's default. A platform with no Home draws no board, and a missing measure lists nothing rather than everything. */
 /** `command`: the fixed layout of the command asked (`/sessions`); absent, the gateway's own default, which hydra.toml may set. */
+/** The layout drawn: the command's own modules (`/sessions`), else those `[home.<surface>]` sets, else the gateway's default; the `line` of items is `[home.<surface>]`'s whichever. */
+const layoutOf = (dflt: HomeLayout | undefined, command: HomeLayout | undefined, set: HomeSetting | undefined): HomeLayout => {
+  const base = command ?? (set?.modules ? { modules: set.modules, ...(set.treeRoot !== undefined ? { treeRoot: set.treeRoot } : {}) } : dflt ?? DEFAULT_LAYOUT)
+  return { ...base, ...(set?.line ? { line: set.line } : {}), ...(set?.lines ? { lines: set.lines } : {}) }
+}
 const homeDrawn = (command?: HomeLayout): DrawOpts => {
   const d = gateway.homeDrawing
-  return d ? { fits: d.fits, nests: d.nests, ...(d.uncut ? { uncut: true as const } : {}), layout: command ?? currentHydraConfig().home?.[d.surface] ?? d.layout, ...(gateway.botName ? { agent: gateway.botName } : {}) } : { fits: () => false }
+  return d ? { fits: d.fits, nests: d.nests, ...(d.uncut ? { uncut: true as const } : {}), layout: layoutOf(d.layout, command, currentHydraConfig().home?.[d.surface]), ...(gateway.botName ? { agent: gateway.botName } : {}), ...(currentHydraConfig().tickets ? { tickets: currentHydraConfig().tickets } : {}) } : { fits: () => false }
 }
 
 /** Whether the session holds a need on the operator: the one reading, carried on the BoardSession as `holds`. */
@@ -370,7 +378,7 @@ function foldRows(rows: SessionRow[], own?: string, tree?: { root: string; insid
  * that tree's): `own`, that session while it is live, stays ahead of the rest and keeps its row. A row idle past LONG_IDLE_MS is named
  * in `longIdle` instead.
  */
-type DrawOpts = { fits: OnYouFits; layout?: HomeLayout; /** The gateway nests a session's children under it (a tree module) instead of rolling them into its row. */ nests?: boolean; /** The agent the board belongs to, named in its On me group. */ agent?: string; /** Every item of On you, On me and On others is listed, none counted in `more` (HomeDrawing.uncut). */ uncut?: true }
+type DrawOpts = { fits: OnYouFits; layout?: HomeLayout; /** The gateway nests a session's children under it (a tree module) instead of rolling them into its row. */ nests?: boolean; /** The agent the board belongs to, named in its On me group. */ agent?: string; /** Every item of On you, On me and On others is listed, none counted in `more` (HomeDrawing.uncut). */ uncut?: true; /** Where a ticket key opens (`[tickets] url`); absent: none is linked. */ tickets?: TicketLinks }
 type OnYouEnded = Parameters<typeof onYouOf>[0][number]
 type BoardOpts = DrawOpts & { title?: string; at?: number; scope?: { own?: string }; /** Ended sessions whose crash is unseen (unseenCrashes): needs on the operator with no row. */ ended?: OnYouEnded[] }
 
@@ -381,12 +389,17 @@ const upOf = (r: SessionRow): string | undefined => r.parentId ?? r.hostId
 const namesOf = (rows: readonly BoardSession[]): { name: string; url: string }[] => rows.flatMap(r => [{ name: r.name, url: r.url }, ...namesOf(r.children ?? [])])
 
 function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], opts: BoardOpts): HomeBoard {
-  const rows = withBuilderTurns(listed0)
   const first = opts.scope?.own
   const at = opts.at ?? nowMs()
   const layout = opts.layout ?? DEFAULT_LAYOUT
   const has = (m: HomeModule) => layout.modules.includes(m)
   const tree = has('tree')
+  // Trouble is a mark on an item, not a section. Where the layout draws no tree there is no row to carry a session's status, so a session in trouble that holds no need yet is given one: a derived item, tagged with the trouble, in the holder group of whoever must act (the operator). A Needs you with no line to say what keeps the line `needs you`.
+  const withTrouble = (r: SessionRow): SessionRow => {
+    const move = homeTroubleMove(r.status)
+    return { ...r, ...(opts.tickets ? { tickets: opts.tickets } : {}), ...(!tree && move && !r.statusNeed ? { statusNeed: { move, moveUrl: r.url, since: r.lastActive, label: homeTroubleLabel(r.status) } } : {}) }
+  }
+  const rows = withBuilderTurns(listed0).map(withTrouble)
   const nested = tree && !!opts.nests
   // `tree_root`: the tree is of one session and the ones under it. A session outside it still shows when it is in trouble or holds a need. Which rows stay on the board is decided first, and only those are folded: a session never folds into a row that is not drawn, and the root always has its own row.
   const rootName = opts.layout?.treeRoot
@@ -397,14 +410,14 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   // Where a layout draws no tree, the board has no row to hold what a session says: only a session in trouble is drawn, and nothing is rolled up.
   const folded = tree && !nested ? foldRows(rows.filter(r => !gone.has(r.sessionId)), first, root && inside ? { root: root.sessionId, inside } : undefined) : new Map<string, SessionRow[]>()
   const foldedIds = new Set([...folded.values()].flat().map(k => k.sessionId))
-  const drawn = rows.filter(r => !foldedIds.has(r.sessionId) && !gone.has(r.sessionId) && (tree || inTrouble(r.status)))
+  const drawn = tree ? rows.filter(r => !foldedIds.has(r.sessionId) && !gone.has(r.sessionId)) : []
   // A session wants the operator as much as the most urgent one under it: the rank of a row is the lowest of its folded sessions' and its own (nested: of its subtree).
   const under = nested ? new Map(nest(drawn, upOf).children) : undefined
   const rankOf = (r: SessionRow): number => Math.min(homeStatusRank(r.status), ...(folded.get(r.sessionId) ?? []).map(k => homeStatusRank(k.status)), ...(under?.get(r.sessionId) ?? []).map(rankOf))
   const byWant = (a: SessionRow, b: SessionRow) => rankOf(a) - rankOf(b) || b.lastActive - a.lastActive
   // Every row's needs reach the On you, those of a folded session included (the row it was in is gone).
   const names = nested ? new Map(rows.map(r => [r.name.toLowerCase(), r.url] as const)) : undefined
-  const gather = rows.map(r => ({ ...r, ...(names ? { names } : {}), ...(folded.has(r.sessionId) ? { kids: folded.get(r.sessionId)!.map(boardKid) } : {}), ...(foldedIds.has(r.sessionId) && r.status === 'needs_you' && !holdsNeed(r) ? { silentSince: r.lastActive } : {}) }))
+  const gather = rows.map(r => ({ ...r, ...(names ? { names } : {}), ...(folded.has(r.sessionId) ? { kids: folded.get(r.sessionId)!.map(boardKid) } : {}), ...((foldedIds.has(r.sessionId) || !tree) && r.status === 'needs_you' && !holdsNeed(r) ? { silentSince: r.lastActive } : {}) }))
   // Where the layout draws no On you, no module lists a need: each row draws its own.
   const { onYou, shown, listed: youListed } = has('on_you') ? onYouOf([...gather, ...(opts.ended ?? [])], opts.fits, at, opts.scope, opts.uncut) : { onYou: null, shown: new Set<string>(), listed: new Set<string>() }
   const me = has('on_me') ? heldOf(gather, 'me', opts.fits, at, opts.scope, opts.uncut) : { held: null, listed: new Set<string>() }
@@ -437,7 +450,7 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   }
   // Every session is a row, rolled into one, on the idle line, outside the tree_root (counted), or counted here.
   // The two sets are disjoint: only rows that stay on the board are folded.
-  const undrawn = rows.length - gone.size - foldedIds.size - rowCount(sessions) - longIdle.length
+  const undrawn = rows.length - gone.size - foldedIds.size - rowCount(sessions) - longIdle.length - (tree ? 0 : rows.filter(r => inTrouble(r.status)).length)
   return {
     title: opts.title ?? 'Active Sessions',
     scoped: !!opts.scope,
@@ -445,10 +458,11 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
     sessions,
     more,
     longIdle,
-    layout: tree ? layout.modules : [...layout.modules.filter(m => m === 'on_you' || m === 'on_me' || m === 'on_others'), 'tree', ...layout.modules.filter(m => m === 'idle' || m === 'recent')],
+    layout: layout.modules,
+    line: Object.fromEntries(LINE_MODULES.map(m => [m, lineOf(layout, m)])) as HomeBoard['line'],
     nested,
     ...(undrawn || (!has('recent') && recent.length) ? { notListed: { sessions: undrawn, idle: tree, recent: has('recent') ? 0 : recent.length } } : {}),
-    troubleOnly: !tree,
+    ...(opts.tickets ? { tickets: opts.tickets } : {}),
     ...(outsideRows.length && root ? { outside: { root: root.name, count: outsideRows.length } } : {}),
     ...(rootName !== undefined && !root ? { rootMissing: rootName } : {}),
     onYou,
@@ -517,7 +531,7 @@ const boardKey = (board: HomeBoard): string => Bun.hash(JSON.stringify(board, (k
 async function tabBoard(): Promise<{ board: ClassicBoard | HomeBoard; key: string }> {
   // The Home tab is the classic board unless hydra.toml sets a layout for the surface this gateway draws.
   const d = gateway.homeDrawing
-  if (!d || !currentHydraConfig().home?.[d.surface]) return classicTab()
+  if (!d || !currentHydraConfig().home?.[d.surface]?.modules) return classicTab()
   const board = await homeBoardFor('', true, HOME_TAB_SESSIONS)
   return { board, key: boardKey(board) }
 }

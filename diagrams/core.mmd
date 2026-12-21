@@ -20,7 +20,7 @@ flowchart LR
   ST["<b>Status</b><br/>what hydra sees the session doing,<br/>a closed list"] -.-> TN
   TN --> ND["<b>Need</b><br/>one ask of the operator,<br/>open until answered"]
   TN --> IT["<b>Item</b><br/>one thing it carries (a name, a label of where it stands),<br/>held by you (the operator), me or others"]
-  IT --> LA["<b>Layout</b><br/>the modules a surface draws,<br/>in order, from a closed list"]
+  IT --> LA["<b>Layout</b><br/>the modules a surface draws,<br/>in order, and the order of an item's fields"]
   LA --> BD["<b>Home board</b><br/>every session's items,<br/>one renderer per platform"]
   GW -. "draws" .-> BD
   SP -. "asks or reports" .-> DC["<b>Decision</b><br/>a choice put to, or an act<br/>reported to, the operator"]

@@ -31,9 +31,9 @@ describe('the move is the link', () => {
     const plain = pm([item('K-1')])
     expect(line(discordText(plain, true), '- **K-1**')).toBe('- **K-1** · [approve the refund](<https://linear.app/x/issue/K-1>)')
   })
-  test('a named item without move_url draws its move as plain text and its key as the link', () => {
+  test('a named item without move_url draws its move as plain text and its key, first on the line, as the link', () => {
     const named = pm([item('K-1', { name: 'Refund' })])
-    expect(line(discordText(named, true), '- **Refund**')).toBe('- **Refund** · approve the refund · [K-1](<https://linear.app/x/issue/K-1>)')
+    expect(line(discordText(named, true), '- [K-1]')).toBe('- [K-1](<https://linear.app/x/issue/K-1>) **Refund** · approve the refund')
   })
   test('an unnamed item with no move_url and no url draws its move as plain text', () => {
     const bare = pm([item('K-1', { url: undefined })])

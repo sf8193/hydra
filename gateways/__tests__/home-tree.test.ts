@@ -4,7 +4,8 @@ import { describe, expect, test } from 'bun:test'
 import { discordHomePages, EMBED_LIMITS, onYouFits as discordFits } from '../discord-home.js'
 import { slackHomeBlocks, onYouFits as slackFits } from '../slack-home.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
-import { moreText, notListedText, boardOverview, HOME_STATUSES, inTrouble, LONG_IDLE_MS, type BoardNeed, type BoardSession } from '../../shared/home-board.js'
+import { homeTroubleMove } from '../../infra/home-status.js'
+import { moreText, notListedText, boardOverview, needsOf, HOME_STATUSES, inTrouble, LONG_IDLE_MS, type BoardNeed, type BoardSession } from '../../shared/home-board.js'
 import { DEFAULT_LAYOUT, type HomeLayout } from '../../shared/home-layout.js'
 import { foldable, foldDeepest, nest, rowCount } from '../../shared/home-tree.js'
 import { __test as classicTest } from '../../app/home-classic.js'
@@ -144,14 +145,13 @@ describe('the layout picks the modules; some guarantees are not the layout\'s to
     expect(b.onOthers!.items.map(n => n.key)).toEqual(['CASE-18', 'CASE-19'])
   })
 
-  test('a layout with no tree still names every session in trouble, and counts what it cuts', () => {
+  test('a layout with no tree still draws every session in trouble, as an item under the holder that must act', () => {
     const rows = [...pmRows(), kid('stuck', 'pm', { status: 'login_required' })]
     const b = command(rows, HOLDERS)
-    expect(b.troubleOnly).toBe(true)
-    expect(b.sessions.map(s => s.name)).toContain('stuck')
-    expect(b.sessions.every(s => s.status.state !== 'working' && s.status.state !== 'idle')).toBe(true)
+    expect(b.sessions).toEqual([])
+    expect(b.onYou!.needs.some(n => n.name === 'stuck' || n.text.length && n.chip?.name === 'stuck' || (n.label ?? '').startsWith('⚠'))).toBe(true)
     expect(discordText(b)).toContain('stuck')
-    expect(checked(tab(rows, HOLDERS)).some(x => x.type === 'header' && x.text.text.startsWith('⚠ In trouble'))).toBe(true)
+    expect(checked(tab(rows, HOLDERS)).some(x => x.type === 'header' && x.text.text.startsWith('⚠ In trouble'))).toBe(false)
   })
 
   test('tree_root draws one session\'s subtree, the others counted; a session in trouble outside it is still drawn', () => {
@@ -528,17 +528,29 @@ describe('fuzz: every layout the loader accepts loses no session, no held item a
         for (const surface of ['slack', 'discord'] as const) {
           const b = dashboardTest!.buildBoard(rows, 0, recent, { at: NOW, fits: surface === 'slack' ? slackFits : discordFits, layout, nests: surface === 'slack' })
           const blocks = checked(b)
+          // With no tree, a session in trouble is an item in the group of whoever must act, drawn there and not as a row (counted in no other line).
+          const waitsOnly = layout.modules.includes('tree') ? 0 : rows.filter(r => inTrouble(r.status)).length
           const text = surface === 'slack' ? slackText(b) : discordText(b)
+          // Where there is no tree, every session with a trouble move (a login, a limit, a plan, a resume, a dialog, Blocked, Disconnected) is exactly one ⚠ item in On you: tagged on the item that carries it, or counted in `+N more` where the group is cut.
+          if (!layout.modules.includes('tree') && layout.modules.includes('on_you')) {
+            const troubled = rows.filter(r => homeTroubleMove(r.status)).length
+            const tagged = (b.onYou?.needs ?? []).filter(n => /^⚠ (?!Needs you)/.test(n.label ?? '')).length
+            expect(tagged, `${where} ${surface} ⚠ items`).toBeLessThanOrEqual(troubled)
+            expect(tagged + (b.onYou?.more ?? 0), `${where} ${surface} ⚠ items or counted`).toBeGreaterThanOrEqual(troubled)
+          }
           // Every session in trouble is named, whatever the layout.
-          for (const r of rows.filter(r => r.status !== 'working' && r.status !== 'idle')) expect(text, `${where} ${surface} ${r.name}`).toContain(surface === 'slack' ? `|${r.name}>` : `[${r.name}](`)
+          // Where a group is cut to its room (these boards are: production Discord pages On you instead and cuts nothing) the rest is counted, so with no tree a trouble item may be counted in `+N more` and not named; every one unnamed is in such a count.
+          const unnamed = rows.filter(r => r.status !== 'working' && r.status !== 'idle').filter(r => !text.includes(surface === 'slack' ? `|${r.name}>` : `[${r.name}](`))
+          if (!layout.modules.includes('tree')) expect(unnamed.length, `${where} trouble items unnamed but counted`).toBeLessThanOrEqual((b.onYou?.more ?? 0) + (b.onMe?.more ?? 0) + (b.onOthers?.more ?? 0))
+          else expect(unnamed.map(r => r.name), `${where} ${surface} unnamed`).toEqual([])
           // Every session: a row, folded into a count, named, on the idle line, or counted in the layout's own line.
           if (surface === 'slack') {
             const { folded, named } = aside(blocks)
             const rowsDrawn = (text.match(/\*<[^|>]+\|s\d{3}[^>]*>\*( ←[^—\n]*)? — /g) ?? []).length
             const listed = layout.modules.includes('idle') ? b.longIdle.length : 0
-            expect(rowsDrawn + folded + named + listed + (b.notListed?.sessions ?? 0) + (b.outside?.count ?? 0) + b.more, `${where} sessions`).toBe(n)
+            expect(rowsDrawn + folded + named + listed + waitsOnly + (b.notListed?.sessions ?? 0) + (b.outside?.count ?? 0) + b.more, `${where} sessions`).toBe(n)
             // Exactly, from the board's own rows: nothing is folded into a row on this surface, so what is not listed is the total less the rows, the idle line and those outside the tree_root.
-            expect(b.notListed?.sessions ?? 0, `${where} not-listed count`).toBe(n - rowCount(b.sessions) - b.longIdle.length - (b.outside?.count ?? 0))
+            expect(b.notListed?.sessions ?? 0, `${where} not-listed count`).toBe(n - rowCount(b.sessions) - b.longIdle.length - waitsOnly - (b.outside?.count ?? 0))
           } else {
             expect(b.notListed?.sessions ?? 0, `${where} not-listed count is never negative`).toBeGreaterThanOrEqual(0)
             expect(text, `${where} no negative count`).not.toMatch(/\+-\d/)

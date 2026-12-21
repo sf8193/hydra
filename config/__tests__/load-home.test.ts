@@ -90,3 +90,56 @@ describe('what a layout may not do is a load error', () => {
     expect(errorsOf(`[defaults.specialist]\nhome_layout = ["on_you", "on_me", "on_others"]\n`)[0]).toContain('defaults.specialist.home_layout')
   })
 })
+
+describe('[tickets]: where a ticket key opens', () => {
+  test('absent: no key is linked', () => {
+    expect(ok('').tickets).toBeUndefined()
+  })
+  test('a url with {key} links keys of the default shape; key replaces the shape', () => {
+    expect(ok('[tickets]\nurl = "https://linear.app/acme/issue/{key}"\n').tickets).toEqual({ url: 'https://linear.app/acme/issue/{key}', key: '[A-Z][A-Z0-9]+-\\d+' })
+    expect(ok('[tickets]\nurl = "https://x.test/t/{key}"\nkey = "ENG-\\\\d+"\n').tickets).toEqual({ url: 'https://x.test/t/{key}', key: 'ENG-\\d+' })
+  })
+  test('a bad value is refused by its key, with the reason', () => {
+    expect(errorsOf('[tickets]\nurl = "linear.app/{key}"\n')[0]).toBe('tickets.url: must be an http(s) URL with no space, "<" or ">"')
+    expect(errorsOf('[tickets]\nurl = "https://x.test/t"\n')[0]).toContain('tickets.url: must hold {key} exactly once')
+    expect(errorsOf('[tickets]\nurl = "https://x.test/{key}/{key}"\n')[0]).toContain('tickets.url')
+    expect(errorsOf('[tickets]\nurl = "https://x.test/{key}"\nkey = "(["\n')[0]).toContain('tickets.key: is not a regular expression')
+    expect(errorsOf('[tickets]\nurl = "https://x.test/{key}"\nkey = "A*"\n')[0]).toBe('tickets.key: must not match the empty string')
+  })
+  test('key alone links nothing, and an unknown key is refused', () => {
+    expect(errorsOf('[tickets]\nkey = "ENG-\\\\d+"\n')[0]).toContain('tickets.key')
+    expect(errorsOf('[tickets]\nurls = "https://x.test/{key}"\n')[0]).toContain('tickets.urls')
+  })
+})
+
+describe('[home.<surface>] line and the module tables', () => {
+  const FIELDS = '["move", "since", "key", "name", "label", "holder", "builder", "links"]'
+  test('a surface line and a module line are read', () => {
+    const h = ok(`[home.discord]\nlayout = ["on_you", "on_me", "on_others", "tree"]\nline = ${FIELDS}\n[home.discord.on_you]\nline = ["key", "name", "label", "holder", "move", "since", "builder", "links"]\n`).home!.discord!
+    expect(h.line![0]).toBe('move')
+    expect(h.lines!.on_you![0]).toBe('key')
+  })
+  test('a line naming a field no item has is refused by key', () => {
+    const e = errorsOf('[home.discord]\nline = ["key", "colour"]\n').join('\n')
+    expect(e).toContain('home.discord.line')
+    expect(e).toContain('"colour"')
+  })
+  test('a module table refuses any key but line, and a module that draws no item lines', () => {
+    expect(errorsOf('[home.slack.on_you]\nlayout = []\n').join('\n')).toContain('home.slack.on_you')
+    expect(errorsOf(`[home.slack.recent]\nline = ${FIELDS}\n`).join('\n')).toContain('home.slack.recent')
+  })
+  test('a line that leaves out a field the board never hides is refused', () => {
+    expect(errorsOf('[home.slack.tree]\nline = ["key", "name"]\n').join('\n')).toContain('home.slack.tree.line')
+  })
+  test('a line with only the name is a line', () => {
+    expect(ok('[home.slack.tree]\nline = ["name", "holder", "move", "since", "builder"]\n').home!.slack!.lines!.tree![0]).toBe('name')
+  })
+  test('on Slack a line with no layout is warned about: the tab is the classic board and draws nothing from it', () => {
+    const r = loadHydraConfig(`${BASE}[home.slack]\nline = ${FIELDS}\n`, env)
+    expect(r.warnings.map(w => `${w.path}: ${w.message}`).join('\n')).toContain('home.slack: sets a `line` and no `layout`')
+    const withLayout = loadHydraConfig(`${BASE}[home.slack]\nlayout = ["on_you", "on_me", "on_others"]\nline = ${FIELDS}\n`, env)
+    expect(withLayout.warnings).toEqual([])
+    const discord = loadHydraConfig(`${BASE}[home.discord]\nline = ${FIELDS}\n`, env)
+    expect(discord.warnings).toEqual([])
+  })
+})

@@ -100,9 +100,14 @@ export type EffectiveTurn = { holder?: OverviewHolder; next?: string; nextUrl?: 
 /** The statuses in which the session cannot go on until the operator does something: a dialog, a login, a usage limit, a plan to approve, a resume prompt. Each has a button that does it (ACTIONS). */
 const OPERATOR_STATUSES: readonly HomeStatus[] = ['login_required', 'usage_limit', 'plan_mode', 'resume_prompt', 'unknown_dialog']
 
+/** The tag a trouble item carries: "⚠ Login needed", "⚠ Disconnected". */
+export const homeTroubleLabel = (status: HomeStatus): string => `⚠ ${BUTTONS[status].label}`
+
 /** What the operator does at a status that holds the session on them, in the words of its button (ACTIONS' title, without its question mark); undefined for any other status. */
 /** The move a held status puts on the operator: the words of its button, except a dialog hydra does not know, which the operator may need to answer, not cancel (its button only presses Esc). */
 export const homeStatusMove = (status: HomeStatus): string | undefined => status === 'unknown_dialog' ? 'Answer the dialog' : OPERATOR_STATUSES.includes(status) ? ACTIONS[status]?.title.replace(/\?$/, '') : undefined
+/** The move a session in trouble puts on whoever must act, so the trouble is an item and not only a status word: the operator's own button for a held status, else recover a disconnected session or unblock a blocked one; undefined for a status that is no trouble. */
+export const homeTroubleMove = (status: HomeStatus): string | undefined => homeStatusMove(status) ?? (status === 'disconnected' ? 'Recover the session' : status === 'blocked' ? 'Unblock the session' : undefined)
 
 /** What hydra holds that decides whose turn a session has. */
 export type TurnFacts = {
