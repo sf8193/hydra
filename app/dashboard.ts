@@ -418,10 +418,12 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   // Every row's needs reach the On you, those of a folded session included (the row it was in is gone).
   const names = nested ? new Map(rows.map(r => [r.name.toLowerCase(), r.url] as const)) : undefined
   const gather = rows.map(r => ({ ...r, ...(names ? { names } : {}), ...(folded.has(r.sessionId) ? { kids: folded.get(r.sessionId)!.map(boardKid) } : {}), ...((foldedIds.has(r.sessionId) || !tree) && r.status === 'needs_you' && !holdsNeed(r) ? { silentSince: r.lastActive } : {}) }))
+  // The board's own row draws its session's items only where the layout draws rows (a tree): with none, the groups list them like any session's.
+  const groupScope = tree ? opts.scope : undefined
   // Where the layout draws no On you, no module lists a need: each row draws its own.
-  const { onYou, shown, listed: youListed } = has('on_you') ? onYouOf([...gather, ...(opts.ended ?? [])], opts.fits, at, opts.scope, opts.uncut) : { onYou: null, shown: new Set<string>(), listed: new Set<string>() }
-  const me = has('on_me') ? heldOf(gather, 'me', opts.fits, at, opts.scope, opts.uncut) : { held: null, listed: new Set<string>() }
-  const others = has('on_others') ? heldOf(gather, 'others', opts.fits, at, opts.scope, opts.uncut) : { held: null, listed: new Set<string>() }
+  const { onYou, shown, listed: youListed } = has('on_you') ? onYouOf([...gather, ...(opts.ended ?? [])], opts.fits, at, groupScope, opts.uncut) : { onYou: null, shown: new Set<string>(), listed: new Set<string>() }
+  const me = has('on_me') ? heldOf(gather, 'me', opts.fits, at, groupScope, opts.uncut) : { held: null, listed: new Set<string>() }
+  const others = has('on_others') ? heldOf(gather, 'others', opts.fits, at, groupScope, opts.uncut) : { held: null, listed: new Set<string>() }
   const listed = new Set([...youListed, ...me.listed, ...others.listed])
   const session = (r: SessionRow, isOwn = false) => boardSession(r, shown, listed, isOwn, folded.get(r.sessionId), rows.filter(o => o !== r && !foldedIds.has(o.sessionId)), { ...(nested ? { plain: true as const } : {}), ...(opts.agent ? { agent: opts.agent } : {}) })
   // A subtree is on the idle line only when every session in it, at any depth, is idle over a day: one that is not (working, or in trouble) keeps its row.

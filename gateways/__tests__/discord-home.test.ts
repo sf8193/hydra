@@ -5,6 +5,7 @@ import { __test as dashboardTest } from '../../app/dashboard.js'
 import { DiscordGateway } from '../discord.js'
 import { UNIVERSAL_TOOLS } from '../../shared/tool-definitions.js'
 import { HOME_STATUSES, inTrouble, type HomeBoard } from '../../shared/home-board.js'
+import { NEEDS_LAYOUT } from '../../shared/home-layout.js'
 import { homeStatusName } from '../../infra/home-status.js'
 
 type Row = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[0][number]
@@ -447,6 +448,16 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
       '- **BANK-4** · **legal** · [sign off](<https://linear.app/x/issue/BANK-4>)',   // oldest first by since ?? seen: with no `since`, BANK-4 is as old as when it was first seen (1), before BANK-3 (360000)
       '- **BANK-3** · **Acme \\*Bank\\*** · wait for the bank \\[x\\](https://evil.test)',
     ].join('\n'))
+  })
+
+  // Guards: a board scoped to one session, drawn with no tree (the default of /action_items), going blank: its groups stepped aside for an own row the layout never draws.
+  test('a scoped board with no tree lists its own session\'s items in the groups', () => {
+    const pages = discordHomePages(dashboardTest!.buildBoard([own(overview)], 0, [], { at: 600_000, scope: { own: 's1' }, title: "builder's board", fits: onYouFits, layout: NEEDS_LAYOUT }))
+    const text = pages.flat().map(e => `${e.title ?? ''}\n${e.description ?? ''}`).join('\n')
+    expect(text).toContain('On you · 1')
+    expect(text).toContain('On me · 1')
+    expect(text).toContain('On others · 2')
+    expect(text).toContain('approve the refund')
   })
 
   // Guards: the all-sessions list carrying a session's whole overview.
