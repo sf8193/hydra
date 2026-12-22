@@ -3,7 +3,7 @@
  * between two progresses of one session, and which of those changes are hand-offs. A gateway draws a change as a line (HomeDrawing.change) in the
  * board's own fields (shared/home-layout.ts), and a hand-off as a nested list (HomeDrawing.handoff).
  */
-import { HOLDER_MARKS, type BoardChip, type OverviewHolder, type ProgressOverview, type SentItem } from './home-board.js'
+import { HOLDER_MARKS, itemAskKey, linkLabel, sameLink, type BoardChip, type OverviewHolder, type ProgressOverview, type SentItem } from './home-board.js'
 
 /** Where a feed's lines go: one channel or thread (`platform` when the place named one), or each covered session's own thread (`place = "own"`). */
 export type FeedPlace = { kind: 'channel'; channel: string; platform?: string } | { kind: 'own' }
@@ -43,7 +43,7 @@ export type FeedChange = {
 }
 
 /** What a feed reads of a session's progress. */
-export type FeedState = { holder?: OverviewHolder; next: string; nextUrl?: string; overview?: Pick<ProgressOverview, 'items'> }
+export type FeedState = { holder?: OverviewHolder; next: string; nextUrl?: string; overview?: Pick<ProgressOverview, 'items'>; /** The reply that first asked each item held by "you" (SessionProgress.askUrls). */ askUrls?: Readonly<Record<string, string>> }
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
 const delta = <T>(from: T | undefined, to: T | undefined): Delta<T> | undefined => same(from, to) ? undefined : { ...(from !== undefined ? { from } : {}), ...(to !== undefined ? { to } : {}) }
@@ -95,8 +95,11 @@ export const OLD_MOVE_MAX = 60
 
 /** Who holds a step, as a hand-off names them: the operator, a hydra session (by name, never "me"), or someone outside hydra. */
 export type StepHolder = 'you' | { session: string } | { outside: string }
-/** One step of a case: its move, and where it is done. */
-export type Step = { move: string; moveUrl?: string }
+/**
+ * One step of a case: its move, linked to `url`, and a second link (`tool`, named for what it opens) when there is one. A step the session asked of the
+ * operator in a reply links to that reply, where it is explained, and its `move_url` is the second link; any other step links to its `move_url`.
+ */
+export type Step = { move: string; url?: string; tool?: { url: string; label: string } }
 /** A holder and every step of the case it holds now. */
 export type HolderSteps = { holder: StepHolder; steps: Step[] }
 /** A case in a hand-off post: its key and page, then the holders whose steps changed hands (You, then sessions, then outsiders), or `done` when it closed. */
@@ -121,6 +124,12 @@ export const DONE_WORDS = '✅ done'
 /** The case a key is a step of: the key before any `·<n>` a session adds to give each step of one case its own key (INC-6001·2 is a step of INC-6001). */
 export const caseOf = (key: string): string => key.split('·')[0]!.trim()
 const kindRank = (h: StepHolder): number => h === 'you' ? 0 : 'session' in h ? 1 : 2
+
+/** An item as a step: linked to the reply that asked it (`asked`) with its move_url as the tool, else to its move_url. */
+function stepOf(i: SentItem, asked: string | undefined): Step {
+  if (!asked) return { move: i.move, ...(i.moveUrl ? { url: i.moveUrl } : {}) }
+  return { move: i.move, url: asked, ...(i.moveUrl && !sameLink(i.moveUrl, asked) ? { tool: { url: i.moveUrl, label: linkLabel(i.moveUrl) } } : {}) }
+}
 
 /** `items` by case, each in the order sent, the cases in the order of their first item. */
 function byCase(items: readonly SentItem[]): Map<string, SentItem[]> {
@@ -158,7 +167,7 @@ export function feedHandoffs(session: string, was: FeedState | undefined, now: F
     for (const i of items) {
       const h = holderOfStep(i)
       const row = rows.get(JSON.stringify(h)) ?? { holder: h, steps: [] }
-      row.steps.push({ move: i.move, ...(i.moveUrl ? { moveUrl: i.moveUrl } : {}) })
+      row.steps.push(stepOf(i, now.askUrls?.[itemAskKey(i.key, i.move)]))
       rows.set(JSON.stringify(h), row)
     }
     const took = new Set(items.filter(i => !had.has(held(i))).map(i => JSON.stringify(holderOfStep(i))))

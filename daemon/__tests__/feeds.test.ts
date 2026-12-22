@@ -221,6 +221,14 @@ describe('style = "handoffs": only steps that change hands, case → holder → 
     expect(sent[1]![1]).toBe(`- ${emojiOf(otter)} **INC-1** › ✅ done`)
   })
 
+  test('a step asked of the operator in a reply links to that reply, and its move_url follows as a second link', async () => {
+    feeds(handoffs)
+    const otter = session('otter')
+    applyProgress(otter, { in_flight: 'x', next: 'go', needs_you: [], holder: 'me', overview: { items: [step('INC-1', 'you', 'Run the task')] } } as any, { askUrl: 'https://x.test/reply' })
+    await _closeFeedWindowsForTesting()
+    expect(sent[0]![1]).toBe(`- ${emojiOf(otter)} **INC-1**\n  - 🫵 **You** › [Run the task](<https://x.test/reply>) · [x.test ↗](<https://x.test/INC-1>)`)
+  })
+
   test('with place = "own", in the session\'s own thread; a holder hydra runs is a session, any other is outside', async () => {
     const OWN = '200000000000000021'
     feeds({ ...handoffs, place: { kind: 'own' } })

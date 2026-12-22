@@ -290,7 +290,7 @@ A feed with `style = "handoffs"` posts only when a step changes hands, or a case
 |---|---|
 | The case | The session's emoji and the case's key, linked as the board links it (its item's `url`, else its ticket). |
 | A holder | 🫵 **You**; 🤖 and the name of a hydra session (a step held by `me` names the session it is on, never "me"; an item that follows its builder names the builder); 🌐 and the name of anyone else. You first, then sessions, then everyone else. |
-| Its steps | Each a link to its `move_url`. One step follows the holder after ›; two or more go on their own lines, numbered ❶ ❷ ❸ (`numbers = "keycaps"`: 1️⃣ 2️⃣ 3️⃣). |
+| Its steps | A step a session asked of you in a reply links to that reply, where it is explained, and its `move_url` follows as a second link named for what it opens (`· [PR #12 ↗](…)`); any other step links to its `move_url`. One step follows the holder after ›; two or more go on their own lines, numbered ❶ ❷ ❸ (`numbers = "keycaps"`: 1️⃣ 2️⃣ 3️⃣). |
 
 | What moved | What it posts |
 |---|---|

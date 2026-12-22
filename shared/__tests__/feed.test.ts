@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { caseOf, feedChanges, feedHandoffs, stepBullet, type FeedState } from '../feed.js'
-import type { SentItem } from '../home-board.js'
+import { itemAskKey, type SentItem } from '../home-board.js'
 
 const S = { name: 'otter', url: 'https://x.test/otter' }
 const item = (over: Partial<SentItem> = {}): SentItem => ({ key: 'A-1', move: 'fix it', holder: 'me', seen: 1, ...over })
@@ -51,20 +51,29 @@ describe('feedHandoffs', () => {
 
   test('a step changing hands: the holder that took it, with all its steps now; the one that gave it is not shown', () => {
     expect(handoffs([dry, sync, sorbet], [dry, { ...sync, holder: 'you' }, sorbet])).toEqual([{ key: 'INC-6001', url: 'https://x.test/inc', holders: [
-      { holder: 'you', steps: [{ move: 'Start the dry runs', moveUrl: dry.moveUrl }, { move: 'Start the sync', moveUrl: sync.moveUrl }] },
+      { holder: 'you', steps: [{ move: 'Start the dry runs', url: dry.moveUrl }, { move: 'Start the sync', url: sync.moveUrl }] },
     ] }])
   })
   test('a reworded step, or one relabelled, that stays with its holder posts nothing', () => {
     expect(handoffs([dry, sync], [{ ...dry, move: 'Start both dry runs', moveUrl: 'https://x.test/other' }, sync])).toEqual([])
     expect(handoffs([dry, sync], [{ ...dry, label: 'waiting' }, { ...sync, name: 'Sync' }])).toEqual([])
   })
+  test('a step asked in a reply links to that reply, its move_url the tool; with none, or a set_progress, to its move_url', () => {
+    const asked = { [itemAskKey('INC-6001', 'Start the dry runs')]: 'https://x.test/reply' }
+    const now = { ...state([dry]), askUrls: asked }
+    expect(feedHandoffs('plume', state([]), now, () => false)).toEqual([{ key: 'INC-6001', url: 'https://x.test/inc', holders: [
+      { holder: 'you', steps: [{ move: 'Start the dry runs', url: 'https://x.test/reply', tool: { url: dry.moveUrl!, label: 'x.test' } }] },
+    ] }])
+    expect(feedHandoffs('plume', state([]), { ...now, askUrls: { [itemAskKey('INC-6001', 'Start the dry runs')]: dry.moveUrl! } }, () => false)[0])
+      .toMatchObject({ holders: [{ steps: [{ move: 'Start the dry runs', url: dry.moveUrl }] }] })
+  })
   test('a step that ends while its case goes on posts nothing', () => {
     expect(handoffs([dry, sync], [dry])).toEqual([])
   })
   test('a case that opens: every holder; one that closes: done, keyed and linked as before', () => {
     expect(handoffs([], [dry, sync])).toEqual([{ key: 'INC-6001', url: 'https://x.test/inc', holders: [
-      { holder: 'you', steps: [{ move: 'Start the dry runs', moveUrl: dry.moveUrl }] },
-      { holder: { session: 'plume' }, steps: [{ move: 'Start the sync', moveUrl: sync.moveUrl }] },
+      { holder: 'you', steps: [{ move: 'Start the dry runs', url: dry.moveUrl }] },
+      { holder: { session: 'plume' }, steps: [{ move: 'Start the sync', url: sync.moveUrl }] },
     ] }])
     expect(handoffs([dry, sync], [])).toEqual([{ key: 'INC-6001', url: 'https://x.test/inc', done: true }])
   })

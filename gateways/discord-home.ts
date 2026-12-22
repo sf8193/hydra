@@ -117,7 +117,7 @@ export function handoffLines(h: Handoff, emoji: string, numbers: StepNumbers): s
   return [head, ...h.holders.flatMap(r => {
     const { mark, name } = stepHolderParts(r.holder)
     const who = `  - ${mark} **${esc(name)}**`
-    const steps = r.steps.map(s => moveText(s.move, s.moveUrl))
+    const steps = r.steps.map(s => `${moveText(s.move, s.url)}${s.tool ? ` · [${esc(s.tool.label)} ↗](<${s.tool.url}>)` : ''}`)
     return steps.length === 1 ? [`${who} › ${steps[0]}`] : [who, ...steps.map((s, n) => `    ${stepBullet(n, numbers)} ${s}`)]
   })].join('\n')
 }
