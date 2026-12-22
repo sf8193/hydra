@@ -146,7 +146,7 @@ function caseHead(items: readonly SentItem[]): { key: string; url?: string } {
 
 /**
  * The hand-offs from `was` to `now` of one session (`session`, its name): a case whose steps changed hands, with each holder that took a step it did not
- * hold before and all that holder's steps now; a case that opened, with every holder; a case that closed, `done`. A step is an item, its holder named:
+ * hold before (by key, or by its move in the case) and all that holder's steps now; a case that opened, with every holder; a case that closed, `done`. A step is an item, its holder named:
  * `me` is the session the step is on (`heldBy`, else `session`), an external that `isSession` knows is a session, and an item that follows its builder is
  * that builder. A step that stays with its holder (reworded, relabelled) and one that ends while its case goes on post nothing. Open and changed cases come
  * in the order sent, then closed ones. The session's own turn is not a case: it posts nothing here.
@@ -158,9 +158,10 @@ export function feedHandoffs(session: string, was: FeedState | undefined, now: F
     if (!i.holder) return { session: i.builder! }
     return isSession(i.holder.external) ? { session: i.holder.external } : { outside: i.holder.external }
   }
-  const held = (i: SentItem): string => JSON.stringify([i.key.toLowerCase(), holderOfStep(i)])
+  // A step was held before by the same holder under the same key, or with the same move in the same case (a session that renumbers its steps' keys).
+  const held = (i: SentItem): string[] => [JSON.stringify([i.key.toLowerCase(), holderOfStep(i)]), JSON.stringify([caseOf(i.key).toLowerCase(), holderOfStep(i), i.move.toLowerCase()])]
   const before = drawn(was?.overview)
-  const had = new Set(before.map(held))
+  const had = new Set(before.flatMap(held))
   const after = byCase(drawn(now.overview))
   const changed = [...after.values()].flatMap((items): Handoff[] => {
     const rows = new Map<string, HolderSteps>()
@@ -170,7 +171,7 @@ export function feedHandoffs(session: string, was: FeedState | undefined, now: F
       row.steps.push(stepOf(i, now.askUrls?.[itemAskKey(i.key, i.move)]))
       rows.set(JSON.stringify(h), row)
     }
-    const took = new Set(items.filter(i => !had.has(held(i))).map(i => JSON.stringify(holderOfStep(i))))
+    const took = new Set(items.filter(i => !held(i).some(k => had.has(k))).map(i => JSON.stringify(holderOfStep(i))))
     const holders = [...rows.entries()].filter(([k]) => took.has(k)).map(([, r]) => r).sort((a, b) => kindRank(a.holder) - kindRank(b.holder))
     return holders.length ? [{ ...caseHead(items), holders }] : []
   })

@@ -97,13 +97,14 @@ async function post(w: Window): Promise<void> {
   const feeds = Object.values(currentHydraConfig().feeds ?? {})
   const now = w.info.progress
   if (!now || !feeds.length) return
-  const changes = feedChanges({ name: w.info.tmuxName, url: sessionUrl(w.info) }, w.was, now)
-  // A holder hydra knows as a session is named as one; any other is outside hydra.
-  const handoffs = feedHandoffs(w.info.tmuxName, w.was, now, name => !!registry.findByName(name))
+  // Each is worked out once, and only when a feed of its style needs it. A holder hydra knows as a session is named as one; any other is outside hydra.
+  let changes: FeedChange[] | undefined, handoffs: Handoff[] | undefined
+  const changesNow = () => changes ??= feedChanges({ name: w.info.tmuxName, url: sessionUrl(w.info) }, w.was, now)
+  const handoffsNow = () => handoffs ??= feedHandoffs(w.info.tmuxName, w.was, now, name => !!registry.findByName(name))
   for (const feed of feeds) {
     const at = covers(feed, w.info) ? addressOf(feed, w.info) : undefined
     if (!at) continue
-    const text = feed.style.kind === 'handoffs' ? handoffText(w.info, handoffs, feed.style.numbers) : changes.length ? feedText(w.info, changes, feed.place.kind !== 'own') : undefined
+    const text = feed.style.kind === 'handoffs' ? handoffText(w.info, handoffsNow(), feed.style.numbers) : changesNow().length ? feedText(w.info, changesNow(), feed.place.kind !== 'own') : undefined
     if (text) await safeSend(at, text, { unfurl: false })
   }
 }

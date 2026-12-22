@@ -67,8 +67,9 @@ describe('feedHandoffs', () => {
     expect(feedHandoffs('plume', state([]), { ...now, askUrls: { [itemAskKey('INC-6001', 'Start the dry runs')]: dry.moveUrl! } }, () => false)[0])
       .toMatchObject({ holders: [{ steps: [{ move: 'Start the dry runs', url: dry.moveUrl }] }] })
   })
-  test('a step that ends while its case goes on posts nothing', () => {
+  test('a step that ends while its case goes on posts nothing, nor do the steps after it renumbered', () => {
     expect(handoffs([dry, sync], [dry])).toEqual([])
+    expect(handoffs([dry, sync, sorbet], [dry, { ...sorbet, key: 'INC-6001·2' }])).toEqual([])
   })
   test('a case that opens: every holder; one that closes: done, keyed and linked as before', () => {
     expect(handoffs([], [dry, sync])).toEqual([{ key: 'INC-6001', url: 'https://x.test/inc', holders: [
