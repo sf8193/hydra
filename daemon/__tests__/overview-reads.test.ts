@@ -68,3 +68,20 @@ describe('two items of one overview that share a key and a holder', () => {
   })
 })
 
+
+describe('a move that holds a link', () => {
+  // Guards: a session writing `[text](url)` into move, which the board then drew as literal brackets inside the linked move, with nothing said to the session.
+  const sent = (moves: string[]) => parseProgress({ in_flight: 'x', next: 'y', needs_you: [], holder: 'me', overview: { items: moves.map((move, i) => ({ key: `K-${i}`, move, holder: 'you' })) } } as never, 1_000)
+  test('a markdown link or an autolink in a move is told to go in move_url, and the overview is kept as sent', () => {
+    const r = sent(['approve [the refund](https://x.test/r)', 'open <https://x.test/t>', 'approve the refund'])
+    expect(r.kind).toBe('set')
+    if (r.kind !== 'set') return
+    expect(r.note).toContain('a link inside the move of K-0, K-1')
+    expect(r.note).toContain('put the URL in move_url')
+    expect(r.progress.overview!.items.map(i => i.move)).toEqual(['approve [the refund](https://x.test/r)', 'open <https://x.test/t>', 'approve the refund'])
+  })
+  test('plain words, brackets without a URL and a bare URL are not told', () => {
+    const r = sent(['approve the refund', 'check [the plan] first', 'see https://x.test/a'])
+    expect(r.kind === 'set' && r.note).not.toContain('link inside the move')
+  })
+})

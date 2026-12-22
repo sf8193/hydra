@@ -17,7 +17,7 @@ import {
 } from 'discord.js'
 import type { HomeDrawing, HomeRequest } from './gateway.js'
 import { NEEDS_LAYOUT, SESSIONS_LAYOUT, type HomeLayout } from '../shared/home-layout.js'
-import { moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, inTrouble, holderTitle, runsOf, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
+import { moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, inTrouble, holderTitle, chipOfNeed, oldestFirst, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
 import { homeStatusName } from '../infra/home-status.js'
 import { cutAtWord } from '../shared/text.js'
 import { ticketRuns, type TicketLinks } from '../shared/tickets.js'
@@ -182,11 +182,11 @@ function longIdleRow(sessions: HomeBoard['longIdle']): string {
 const onYouLine = (n: BoardNeed, line: readonly ItemField[]): string => `- ${fieldLine(line, {
   ...(n.key ? { key: keyPart(n.key, n.url, n.name), name: namePart(n.name) } : {}), ...phaseOf(n.label),
   ...(n.holder ? { holder: `**${esc(n.holder)}**` } : {}), move: moveText(n.text, n.key ? actUrl(n) : n.moveUrl),
-  ...(n.wait ? { since: n.wait } : {}), ...(n.chip ? { builder: chipText(n.chip) } : {}),
+  ...(n.wait ? { since: n.wait } : {}), ...(chipOfNeed(n) ? { builder: chipText(chipOfNeed(n)!) } : {}),
 })}`
-/** One line per need, a session's run under its name once. */
+/** One line per need, oldest first; the builder or the session that sent it is the chip at its end. */
 const onYouText = (needs: BoardNeed[], more: number, pastDay: number, line: readonly ItemField[] = DEFAULT_LINE): string =>
-  [...runsOf(needs).flatMap(r => [...(r.session ? [`**${link(r.session.url, r.session.name)}**`] : []), ...r.needs.map(n => onYouLine(n, line))]), ...(more ? [`_${moreText(more, pastDay)}_`] : [])].join('\n')
+  [...oldestFirst(needs).map(n => onYouLine(n, line)), ...(more ? [`_${moreText(more, pastDay)}_`] : [])].join('\n')
 
 /** Whether one row has room for the On you with these `needs` listed, `more` counted past them (`pastDay` of those past a day). */
 export const onYouFits: OnYouFits = (needs, more, pastDay) => onYouText(needs, more, pastDay).length <= ROW_MAX

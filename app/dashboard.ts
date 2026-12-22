@@ -68,6 +68,8 @@ type SessionRow = {
   lender?: TurnLender
   /** The turn of every live session on the board, and whether an item takes this session's (buildBoard). */
   turns?: ReadonlyMap<string, BuilderTurn>
+  /** The live sessions of the board by lowercase name and thread URL: a chip links to its thread, and a step held by one of them is "me" (itemsOf). */
+  names?: ReadonlyMap<string, string>
   turnCarried?: true
   /** It owes its parent a report (the report guard's debt): a chip of it in the parent's overview says so. */
   owesReport?: true
@@ -188,7 +190,7 @@ async function rowsOf(live: SessionInfo[], limit: number, cards: CardsByThread, 
       ...(turns[i]!.fact === 'status' ? { statusNeed: { move: turns[i]!.next!, moveUrl: turns[i]!.nextUrl, since: turns[i]!.since!, label: homeTroubleLabel(statuses[i]!.status) } } : {}),
       ...(s.reportOwedSince !== undefined ? { owesReport: true as const } : {}),
       openLines: openLines(s),
-      decisions: read[i]!.own.map(a => ({ id: a.id, question: a.question, since: Date.parse(a.at) })),
+      decisions: read[i]!.own.map(a => ({ id: a.id, question: a.question, since: Date.parse(a.at), ...(a.case ? { case: a.case } : {}) })),
       now,
       parent: parentInfo ? { name: parentInfo.tmuxName, url: sessionUrl(parentInfo) } : undefined,
       ...(authorityId(s) ? { parentId: authorityId(s)! } : {}),
@@ -395,9 +397,11 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   const has = (m: HomeModule) => layout.modules.includes(m)
   const tree = has('tree')
   // Trouble is a mark on an item, not a section. Where the layout draws no tree there is no row to carry a session's status, so a session in trouble that holds no need yet is given one: a derived item, tagged with the trouble, in the holder group of whoever must act (the operator). A Needs you with no line to say what keeps the line `needs you`.
+  // The live sessions by name: a builder chip links to its thread, and a step held by one of them is hydra's own (itemsOf), on every layout.
+  const names = new Map(listed0.map(r => [r.name.toLowerCase(), r.url] as const))
   const withTrouble = (r: SessionRow): SessionRow => {
     const move = homeTroubleMove(r.status)
-    return { ...r, ...(opts.tickets ? { tickets: opts.tickets } : {}), ...(!tree && move && !r.statusNeed ? { statusNeed: { move, moveUrl: r.url, since: r.lastActive, label: homeTroubleLabel(r.status) } } : {}) }
+    return { ...r, names, ...(opts.tickets ? { tickets: opts.tickets } : {}), ...(!tree && move && !r.statusNeed ? { statusNeed: { move, moveUrl: r.url, since: r.lastActive, label: homeTroubleLabel(r.status) } } : {}) }
   }
   const rows = withBuilderTurns(listed0).map(withTrouble)
   const nested = tree && !!opts.nests
@@ -416,8 +420,7 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   const rankOf = (r: SessionRow): number => Math.min(homeStatusRank(r.status), ...(folded.get(r.sessionId) ?? []).map(k => homeStatusRank(k.status)), ...(under?.get(r.sessionId) ?? []).map(rankOf))
   const byWant = (a: SessionRow, b: SessionRow) => rankOf(a) - rankOf(b) || b.lastActive - a.lastActive
   // Every row's needs reach the On you, those of a folded session included (the row it was in is gone).
-  const names = nested ? new Map(rows.map(r => [r.name.toLowerCase(), r.url] as const)) : undefined
-  const gather = rows.map(r => ({ ...r, ...(names ? { names } : {}), ...(folded.has(r.sessionId) ? { kids: folded.get(r.sessionId)!.map(boardKid) } : {}), ...((foldedIds.has(r.sessionId) || !tree) && r.status === 'needs_you' && !holdsNeed(r) ? { silentSince: r.lastActive } : {}) }))
+  const gather = rows.map(r => ({ ...r, ...(folded.has(r.sessionId) ? { kids: folded.get(r.sessionId)!.map(boardKid) } : {}), ...((foldedIds.has(r.sessionId) || !tree) && r.status === 'needs_you' && !holdsNeed(r) ? { silentSince: r.lastActive } : {}) }))
   // The board's own row can draw its session's items only where the layout draws rows (a tree): with none, the groups list them.
   const groupScope = opts.scope && { ...opts.scope, ownRow: tree }
   // Where the layout draws no On you, no module lists a need: each row draws its own.
@@ -456,7 +459,8 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   return {
     title: opts.title ?? 'Active Sessions',
     scoped: !!opts.scope,
-    ...(opts.agent ? { agent: opts.agent } : {}),
+    // On a board scoped to a session, "me" is that session; an unscoped board's is the agent (the bot).
+    ...((first ? rows.find(r => r.sessionId === first)?.name : undefined) ?? opts.agent ? { agent: (first ? rows.find(r => r.sessionId === first)?.name : undefined) ?? opts.agent! } : {}),
     sessions,
     more,
     longIdle,

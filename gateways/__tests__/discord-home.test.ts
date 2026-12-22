@@ -455,7 +455,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     const pages = discordHomePages(dashboardTest!.buildBoard([own(overview)], 0, [], { at: 600_000, scope: { own: 's1' }, title: "builder's board", fits: onYouFits, layout: NEEDS_LAYOUT }))
     const text = pages.flat().map(e => `${e.title ?? ''}\n${e.description ?? ''}`).join('\n')
     expect(text).toContain('On you · 1')
-    expect(text).toContain('On me · 1')
+    expect(text).toContain('On me (builder) · 1')
     expect(text).toContain('On others · 2')
     expect(text).toContain('approve the refund')
   })
@@ -518,10 +518,8 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     const pages = discordHomePages(dashboardTest!.buildBoard([a, b], 0, [], { at: 600_000, fits: onYouFits }))
     expect(modulesOf(pages)[0]!.title).toBe('🫵 On you · 2')
     expect(modulesOf(pages)[0]!.description.split('\n')).toEqual([
-      `**[beta](${url(1)})**`,   // a session's name once over its run, no name on each line
-      '- pick one',   // a wait under a day draws no age
-      `**[alpha](${url(1)})**`,
-      '- **K-1** · approve',
+      `- pick one · [beta](<${url(1)}>)`,   // one line per ask, the session the chip at its end; a wait under a day draws no age
+      `- **K-1** · approve · [alpha](<${url(1)}>)`,
     ])
     expect(textOf(pages)).not.toContain('**Needs you:**')
   })
@@ -533,7 +531,7 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
     const rows = [asking('builder', 's1', 200_000), asking('helper', 's2', 300_000, 'sign it')]
     const pages = discordHomePages(dashboardTest!.buildBoard(rows, 0, [], { at: 600_000, scope: { own: 's1' }, title: "builder's board", fits: onYouFits }))
     expect(modulesOf(pages)[0]!.title).toBe('🫵 On you · 2')
-    expect(modulesOf(pages)[0]!.description.split('\n')).toEqual(['- pick one', `**[helper](${url(1)})**`, '- sign it'])
+    expect(modulesOf(pages)[0]!.description.split('\n')).toEqual(['- pick one', `- sign it · [helper](<${url(1)}>)`])
   })
 
   // Guards: a need waiting for days heading the block of every session; the heading counting only the lines drawn.
@@ -616,27 +614,27 @@ describe('a session\'s overview, and the board-wide On you, on the Discord board
       expect(line(3 * DAY + 5 * 3_600_000)).toBe('- **K-1** · [m](<https://linear.app/x/issue/K-1>) · ⚠ 3d')
       const asked = (ago: number) => discordHomePages(dashboardTest!.buildBoard([asking('a', 'a', 600_000 - ago)], 0, [], { at: 600_000, fits: onYouFits }))
       expect(asked(3 * DAY + 1000).flat().map(e => e.description).join('\n')).toContain('pick one · ⚠ 3d')
-      expect(asked(DAY - 1000).flat().map(e => e.description).join('\n')).not.toMatch(/pick one ·/)
+      expect(asked(DAY - 1000).flat().map(e => e.description).join('\n')).not.toMatch(/pick one · ⚠/)
       expect(asked(3 * DAY + 1000).flat().flatMap(e => e.description!.split('\n')).filter(l => l.includes('pick one')).join('\n')).not.toMatch(/<t:|ago/)   // no relative-time chip, no "ago", for a need
     })
 
     // Guards: the top block (which an all-sessions board folds past a day, a scoped board does not) drawing a long wait in another style, or none.
     test('the top On you of a scoped board marks a long wait the same way, and a short one not at all', () => {
       const top = (ago: number) => topOf(discordHomePages(dashboardTest!.buildBoard([asking('a', 'a', 600_000 - 1000), asking('b', 'b', 600_000 - ago)], 0, [], { at: 600_000, scope: { own: 'a' }, title: "a's board", fits: onYouFits }))).split('\n')
-      expect(top(3 * DAY + 1000)).toEqual(['- pick one', `**[b](${url(1)})**`, '- pick one · ⚠ 3d'])   // the board's own lines first and unnamed, then each session's run under its name once
-      expect(top(DAY - 1000)).toEqual(['- pick one', `**[b](${url(1)})**`, '- pick one'])
+      expect(top(3 * DAY + 1000)).toEqual([`- pick one · ⚠ 3d · [b](<${url(1)}>)`, '- pick one'])   // oldest first; the board's own line carries no chip, a child's ends in its name
+      expect(top(DAY - 1000)).toEqual([`- pick one · [b](<${url(1)}>)`, '- pick one'])
     })
 
     // Guards: every need drawn as a run of its own (the name over every line), a session named twice because another's need falls between its own, or runs out of the order of their oldest need.
-    test('the top On you has one run per session, its name once, runs ordered by their oldest need', () => {
+    test('the top On you is one line per ask, oldest first, each ending in its session', () => {
       const two = (name: string, a: number, b: number): Row => ({ ...own(undefined, { name, sessionId: name }), progress: { inFlight: 'x', next: 'y', needsYou: [`${name} first`, `${name} second`], at: 600_000, needsSeen: { [`${name} first`]: 600_000 - a, [`${name} second`]: 600_000 - b } } as never })
       const top = (rows: Row[]) => topOf(discordHomePages(dashboardTest!.buildBoard(rows, 0, [], { at: 600_000, fits: onYouFits }))).split('\n')
-      const name = (n: string) => `**[${n}](${url(1)})**`
-      expect(top([two('x', 5000, 4000)])).toEqual([name('x'), '- x first', '- x second'])
+      const at = (n: string, t: string) => `- ${t} · [${n}](<${url(1)}>)`
+      expect(top([two('x', 5000, 4000)])).toEqual([at('x', 'x first'), at('x', 'x second')])
       const between = { ...asking('y', 'y', 600_000 - 4500, 'y only') }
-      expect(top([two('x', 5000, 3000), between])).toEqual([name('x'), '- x first', '- x second', name('y'), '- y only'])   // y's need sits between x's in age: still one run each
+      expect(top([two('x', 5000, 3000), between])).toEqual([at('x', 'x first'), at('y', 'y only'), at('x', 'x second')])   // oldest first across sessions: y's need falls between x's
       const older = { ...asking('y', 'y', 600_000 - 6000, 'y only') }
-      expect(top([two('x', 5000, 3000), older])).toEqual([name('y'), '- y only', name('x'), '- x first', '- x second'])   // the run with the oldest need first
+      expect(top([two('x', 5000, 3000), older])).toEqual([at('y', 'y only'), at('x', 'x first'), at('x', 'x second')])   // the run with the oldest need first
     })
 
     // Guards: the title naming a session and the row repeating its name, state and age; other sessions losing their header.

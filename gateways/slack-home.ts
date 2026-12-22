@@ -2,7 +2,7 @@
  * The Home board (shared/home-board.ts) as Slack's App Home tab: Block Kit, the board's plain text escaped here and nowhere else.
  */
 
-import { moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, inTrouble, runsOf, LONG_IDLE_TITLE, prMentions, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardHeld } from '../shared/home-board.js'
+import { moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, inTrouble, chipOfNeed, oldestFirst, LONG_IDLE_TITLE, prMentions, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardHeld } from '../shared/home-board.js'
 import { cutAtWord, firstChars } from '../shared/text.js'
 import { homeStatusAction, homeStatusLabel, homeStatusName, homeStatusTone } from '../infra/home-status.js'
 import { esc, link, statusButton, type HomeTabBlock, type HomeTabButton } from './slack-blocks.js'
@@ -125,10 +125,10 @@ function longIdleLine(sessions: HomeBoard['longIdle']): string {
 const onYouLine = (n: BoardNeed, line: readonly ItemField[]): string => `• ${fieldLine(line, {
   ...(n.key ? { key: n.url ? `<${url(n.url)}|${esc(n.key)}>` : esc(n.key), ...(n.name ? { name: esc(n.name) } : {}) } : {}), ...(n.label ? { label: `\`${esc(n.label)}\`` } : {}),
   ...(n.holder ? { holder: `*${esc(n.holder)}*` } : {}), move: moveText(n.text, n.moveUrl),
-  ...(n.wait ? { since: n.wait } : {}), ...(n.chip ? { builder: chipText(n.chip) } : {}),
+  ...(n.wait ? { since: n.wait } : {}), ...(chipOfNeed(n) ? { builder: chipText(chipOfNeed(n)!) } : {}),
 })}`
-/** One line per need, a session's run under its name once. */
-const onYouBody = (needs: BoardNeed[], more: number, pastDay: number, line: readonly ItemField[] = DEFAULT_LINE): string[] => [...runsOf(needs).flatMap(r => [...(r.session ? [`*${link(r.session.url, r.session.name)}*`] : []), ...r.needs.map(n => onYouLine(n, line))]), ...(more ? [`_${moreText(more, pastDay)}_`] : [])]
+/** One line per need, oldest first; the builder or the session that sent it is the chip at its end. */
+const onYouBody = (needs: BoardNeed[], more: number, pastDay: number, line: readonly ItemField[] = DEFAULT_LINE): string[] => [...oldestFirst(needs).map(n => onYouLine(n, line)), ...(more ? [`_${moreText(more, pastDay)}_`] : [])]
 
 /** Whether the On you section has room for the On you with these `needs` listed, `more` counted past them (`pastDay` of those past a day) (its head line is the longest, 'nothing on you'). */
 export const onYouFits: OnYouFits = (needs, more, pastDay) => ['*🫵 nothing on you*', ...onYouBody(needs, more, pastDay)].join('\n').length <= SECTION_TEXT_MAX

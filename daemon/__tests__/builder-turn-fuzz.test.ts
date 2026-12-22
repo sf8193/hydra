@@ -82,7 +82,7 @@ const MAIN: Pin = REGEN ? { none: {}, held: {} } : JSON.parse(readFileSync(FIXTU
 const fresh: Pin = { none: {}, held: {} }
 afterAll(() => { if (REGEN) writeFileSync(FIXTURE, '{\n"none": {\n' + Object.entries(fresh.none).map(([k, v]) => `"${k}": "${v}"`).join(',\n') + '\n},\n"held": {\n' + Object.entries(fresh.held).map(([k, v]) => `"${k}": "${v}"`).join(',\n') + '\n}\n}\n') })
 /** The fields a board has gained since the boards were pinned (the layout, whether it nests, what a layout with no tree draws, a row's last activity, whether it holds a need): the pin is of what the board says, not of how it is laid out. */
-const LAYOUT_KEYS = new Set(['layout', 'nested', 'troubleOnly', 'line', 'activeAt', 'holds'])
+const LAYOUT_KEYS = new Set(['layout', 'nested', 'troubleOnly', 'line', 'agent', 'activeAt', 'holds'])
 /** The tag a need of a status gained ("⚠ Login needed"): a need with no key, the board says it in its text and now also in this field. Left out so the pin still proves nothing else changed. */
 const isTrouble = (parent: unknown, k: string) => k === 'label' && typeof parent === 'object' && parent !== null && 'since' in parent && 'text' in parent && !('key' in parent)
 const pinned = (v: unknown) => JSON.stringify(v, function (k, x) { return LAYOUT_KEYS.has(k) || isTrouble(this, k) ? undefined : x })
