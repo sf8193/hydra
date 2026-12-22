@@ -9,6 +9,7 @@ import type { HolderGroup, HomeSetting } from '../shared/home-layout.js'
 import type { TicketLinks } from '../shared/tickets.js'
 import type { SessionNotes } from '../shared/rolling-notes.js'
 import type { HostName } from '../shared/host-protocol.js'
+import type { Feed } from '../shared/feed.js'
 
 /** A platform hydra can connect to. A person's address and most places start with one. */
 export const PLATFORMS = ['discord', 'slack', 'github'] as const
@@ -592,6 +593,8 @@ export type HydraConfig = {
   tickets?: TicketLinks
   /** `[agy] link_claude = true`: each agy launch links the operator's Claude skills and CLAUDE.md where agy reads them, in `~/.gemini`, and copies their Claude MCP servers into agy's `mcp_config.json`. Absent: it links and copies nothing. */
   agyLinkClaude?: boolean
+  /** `[feeds.<id>]`: where changes of sessions' state are posted, and whose, by id (no prototype). Absent when none is declared: nothing is posted. */
+  feeds?: Record<string, Feed>
   /** `[hosts.<name>]`, by name (no prototype). Absent when none is declared: every session runs on `local`. */
   hosts?: Record<HostName, HostConfig>
   guard?: Guard

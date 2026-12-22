@@ -235,6 +235,32 @@ key = "[A-Z][A-Z0-9]+-\\d+"                      # what a key looks like; this i
 
 It reaches two places: an item whose `key` is a ticket key and that sends no `url` takes the ticket's page (so its key is the link, first on its line, on both surfaces), and Discord links the ticket keys in a session's own line (its description). An item that sends a `url` keeps it. A key inside a longer word is not a key, and a bad `url` or `key` is a load error naming it (`hydra config check`). An older build refuses a `[tickets]` table as an unknown key; it does not ignore it.
 
+## Feeds
+
+`/action_items` says where things stand. A feed says what moved, as it moves, so you need not open each thread. It is off until you declare one:
+
+```toml
+[feeds.lead]
+place = "200000000000000001"      # a channel or thread id (or a channel as discord:<id>); its readers see every line
+scope = "specialist:lead"         # that specialist's sessions and the sessions under them; "all" for every session
+```
+
+A line is an item's line with what changed as old → new, and the session at its end:
+
+- [ENG-128](https://linear.app/acme/issue/ENG-128) **Refund export** · `investigating` → `fixing` · On me → On you · 🦦 otter
+- **otter** · On me → On you · merge the fix → approve the refund
+
+| Line | When |
+|---|---|
+| An item | It is `new`, it is `removed` (the session no longer sends it), or its holder, label or move changed. The same key with another holder is the item changing hands, one line. An item that follows its builder (it sends no holder) reads `On <builder>`; the builder's own turn is the builder's line. |
+| A session's turn | Its declared `holder` or `next` changed. The line is named by the session. A field that was cleared reads `none`. |
+
+Changes gather for a minute from a session's first one, then post together (a long report takes several messages): each line says the first and the last state, and what went back to where it was says nothing. The fields come in the order of the surface's `line` for `tree`, and a ticket key links as on the board.
+
+A feed says how turns and items change as sessions report them. It leaves out `needs_you` lines and decision cards, and what hydra sees for itself (a dialog, a login, a crash, your answer ending a need): those are on the board. A new session in a thread (a handoff, a respawn) is compared with what the thread's last session said, kept for a week: an item it still carries is not `new`, and one it has not spoken of yet is not `removed`. A session in a new thread (a fork, a spawn) has every item `new`. The minute is held in memory: a daemon restart inside it drops those lines.
+
+A place that is not a channel or thread of the platform the daemon runs on posts nothing, and the daemon log says so once; one that is gone or that the bot cannot post in fails each time, in the log. `hydra config check` refuses a malformed place and a specialist that is not declared, and warns about a place that is not a channel under `[places]` (a Discord thread always gets the warning: its id does not say its channel).
+
 ## What is never hidden
 
 One command answers one question, so the session tree is `/sessions`, not part of `/action_items`. Moving it hides no need: a layout without `tree` draws every session in trouble as one item under On you (see "Trouble is an item"), and a layout without `on_you` still lists what the operator holds, so a session in trouble or whose effective turn is the operator's is an item in `/action_items` and a row in `/sessions`. `gateways/__tests__/home-commands.test.ts` pins it. Discord goes further: it draws On you, On me and On others whole (`HomeDrawing.uncut`), a session's run of lines being one row, and the pages take as many embeds as that needs; only when the pages run out do rows come off the end of the board, On others and On me before On you, counted in the "Not shown" line.
