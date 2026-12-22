@@ -238,12 +238,16 @@ It reaches two places: an item whose `key` is a ticket key and that sends no `ur
 
 ## Feeds
 
-`/action_items` says where things stand. A feed says what moved, as it moves, so you need not open each thread. It is off until you declare one:
+`/action_items` says where things stand. A feed says what moved, as it moves, so you need not open each thread. It is off until you declare one. Its lines go to one channel, or each session's lines to that session's own thread; for both, declare two feeds with the same scope, each on or off on its own:
 
 ```toml
 [feeds.lead]
 place = "200000000000000001"      # a channel or thread id (or a channel as discord:<id>); its readers see every line
 scope = "specialist:lead"         # that specialist's sessions and the sessions under them; "all" for every session
+
+[feeds.lead-own]
+place = "own"                     # each session's lines in its own thread: open a session's thread and its changes are there
+scope = "specialist:lead"
 ```
 
 A line is an item's line with what changed as old → new, and the session at its end:
@@ -256,11 +260,13 @@ A line is an item's line with what changed as old → new, and the session at it
 | An item | It is `new`, it is `removed` (the session no longer sends it), or its holder, label or move changed. The same key with another holder is the item changing hands, one line. An item that follows its builder (it sends no holder) reads `On <builder>`; the builder's own turn is the builder's line. |
 | A session's turn | Its declared `holder` or `next` changed. The line is named by the session. A field that was cleared reads `none`. |
 
+In a session's own thread a line leaves out the session at its end, since the thread is that session's; the rest is the same. Only a session that owns its thread has one: main and a guest in another session's thread post nothing for an `own` feed. Nor does a restricted specialist: its thread is a conversation with other people, who are not to read whose move it is or your tracker's links. The daemon log says so once for each. A session that ends inside its minute still posts its last lines in every channel feed. Its own thread gets them only when a successor holds it (a handoff, a respawn): a kill that ends the thread archives it, and a post would open it again.
+
 Changes gather for a minute from a session's first one, then post together (a long report takes several messages): each line says the first and the last state, and what went back to where it was says nothing. The fields come in the order of the surface's `line` for `tree`, and a ticket key links as on the board.
 
 A feed says how turns and items change as sessions report them. It leaves out `needs_you` lines and decision cards, and what hydra sees for itself (a dialog, a login, a crash, your answer ending a need): those are on the board. A new session in a thread (a handoff, a respawn) is compared with what the thread's last session said, kept for a week: an item it still carries is not `new`, and one it has not spoken of yet is not `removed`. A session in a new thread (a fork, a spawn) has every item `new`. The minute is held in memory: a daemon restart inside it drops those lines.
 
-A place that is not a channel or thread of the platform the daemon runs on posts nothing, and the daemon log says so once; one that is gone or that the bot cannot post in fails each time, in the log. `hydra config check` refuses a malformed place and a specialist that is not declared, and warns about a place that is not a channel under `[places]` (a Discord thread always gets the warning: its id does not say its channel).
+A place that is not a channel or thread of the platform the daemon runs on posts nothing, and the daemon log says so once; one that is gone or that the bot cannot post in fails each time, in the log. `hydra config check` refuses a malformed place (`own` is the one word it takes) and a specialist that is not declared, and warns about a place that is not a channel under `[places]` (a Discord thread always gets the warning: its id does not say its channel; `own` never does).
 
 ## What is never hidden
 

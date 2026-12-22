@@ -20,7 +20,7 @@ const session = (id: string, over: object = {}): any => {
   registry.set(id, info as any)
   return info
 }
-const feeds = (...fs: Partial<Feed>[]) => _setHydraConfigForTesting({ ...EMPTY_CONFIG, feeds: Object.fromEntries(fs.map((f, n) => [`f${n}`, { id: `f${n}`, channel: PLACE, scope: 'all', ...f } as Feed])) })
+const feeds = (...fs: Partial<Feed>[]) => _setHydraConfigForTesting({ ...EMPTY_CONFIG, feeds: Object.fromEntries(fs.map((f, n) => [`f${n}`, { id: `f${n}`, place: { kind: 'channel', channel: PLACE }, scope: 'all', ...f } as Feed])) })
 const say = (info: any, holder: 'you' | 'me', items: object[] = []) => applyProgress(info, { in_flight: 'x', next: 'go', needs_you: [], holder, overview: { items } } as any)
 const item = (over: object = {}) => ({ key: 'A-1', move: 'fix it', holder: 'me', ...over })
 
@@ -68,7 +68,7 @@ test('a change that went back inside the window posts nothing', async () => {
 })
 
 test('a label-only change says nothing when the operator\'s line leaves labels out', async () => {
-  const f = { f: { id: 'f', channel: PLACE, scope: 'all' } as Feed }
+  const f = { f: { id: 'f', place: { kind: 'channel', channel: PLACE }, scope: 'all' } as Feed }
   _setHydraConfigForTesting({ ...EMPTY_CONFIG, feeds: f, home: { discord: { line: ['key', 'name', 'holder', 'move', 'since', 'builder'] } } })
   const otter = session('otter')
   say(otter, 'me', [item({ label: 'investigating' })])
@@ -99,10 +99,75 @@ test('a specialist\'s feed takes its sessions and those under them, and no other
 })
 
 test('a place of another platform posts nowhere', async () => {
-  feeds({ platform: 'slack' })
+  feeds({ place: { kind: 'channel', channel: PLACE, platform: 'slack' } })
   say(session('otter'), 'me')
   await _closeFeedWindowsForTesting()
   expect(sent).toEqual([])
+})
+
+describe('place = "own": each session\'s lines in its own thread', () => {
+  const OWN = '200000000000000011', KID = '200000000000000012'
+  const own = { place: { kind: 'own' } } as const
+  const told: string[] = []
+  beforeEach(() => { told.length = 0; process.stderr.write = ((l: string) => { told.push(l); return true }) as any })
+  afterEach(() => { registry.delete('guest'); registry.deleteThread(OWN) })
+
+  test("posts in the session's own thread, the same lines with the session's own chip left out", async () => {
+    feeds({}, own)
+    const otter = session('otter', { threadId: OWN })
+    say(otter, 'me', [item({ label: 'investigating' })])
+    await _closeFeedWindowsForTesting()
+    expect(sent.map(([c]) => c)).toEqual([PLACE, OWN])
+    // The session's own turn is named by the session, in both; an item's line ends with the session's chip only in the channel.
+    const [inChannel, inOwn] = sent.map(([, t]) => t.split('\n'))
+    expect(inOwn![0]).toBe(inChannel![0]!)
+    expect(inChannel![1]).toEndWith('[otter](<https://x.test/otter>)')
+    expect(inOwn![1]).toBe('- **A-1** · `investigating` · new → On me · fix it')
+    expect(inOwn).toHaveLength(2)
+  })
+
+  test('each covered session posts in its own thread, and one the scope leaves out posts nowhere', async () => {
+    feeds({ ...own, scope: { specialist: 'ops' } })
+    const otter = session('otter', { threadId: OWN, policy: { specialist: 'ops', restricted: false } })
+    const kid = session('kid', { threadId: KID, parentId: 'otter' })
+    const other = session('other', { threadId: '200000000000000013' })
+    for (const s of [otter, kid, other]) say(s, 'me')
+    await _closeFeedWindowsForTesting()
+    expect(sent.map(([c]) => c)).toEqual([OWN, KID])
+  })
+
+  test('a session that ended inside its window posts in its thread while a successor holds it, and not once the thread has ended', async () => {
+    feeds({}, own)
+    say(session('otter', { threadId: OWN }), 'you')
+    registry.delete('otter')
+    session('kid', { threadId: OWN }); registry.setThread(OWN, 'kid')
+    await _closeFeedWindowsForTesting()
+    expect(sent.map(([c]) => c)).toEqual([PLACE, OWN])
+    sent = []
+    registry.deleteThread(OWN); registry.delete('kid')
+    say(session('otter', { threadId: OWN }), 'me')
+    registry.delete('otter')
+    await _closeFeedWindowsForTesting()
+    expect(sent.map(([c]) => c)).toEqual([PLACE])
+  })
+
+  test("a restricted specialist's thread gets no lines, and the log says why once", async () => {
+    feeds(own)
+    const otter = session('otter', { threadId: OWN, policy: { specialist: 'ops' } })
+    for (const h of ['me', 'you'] as const) { say(otter, h); await _closeFeedWindowsForTesting() }
+    expect(sent).toEqual([])
+    expect(told.filter(l => l.includes('feeds.f0: otter is a restricted specialist'))).toHaveLength(1)
+  })
+
+  test('a session with no thread of its own posts nothing for the feed, and says why once', async () => {
+    feeds(own)
+    const guest = session('guest', { threadId: OWN, sessionType: 'thread_guest' })
+    const main = session('other', { threadId: KID, sessionType: 'master_orchestrator' })
+    for (let n = 0; n < 2; n++) { say(guest, n ? 'you' : 'me'); say(main, n ? 'you' : 'me'); await _closeFeedWindowsForTesting() }
+    expect(sent).toEqual([])
+    expect(told.filter(l => l.includes('feeds.f0: guest has no thread of its own'))).toHaveLength(1)
+    expect(told.filter(l => l.includes('feeds.f0: other has no thread of its own'))).toHaveLength(1)
+  })
 })
 
 test('a session that ended inside its window still has its last change posted', async () => {

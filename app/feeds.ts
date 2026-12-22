@@ -1,6 +1,6 @@
 /**
  * Feeds (`[feeds.<id>]`): when a session's progress moves on, each feed that covers the session posts what changed, a line per item or turn,
- * in the place the operator chose. Off until a feed is declared. What changed is shared/feed.ts; how a line looks is the gateway's (HomeDrawing.change).
+ * in the place the operator chose: one channel or thread, or the session's own thread. Off until a feed is declared. What changed is shared/feed.ts; how a line looks is the gateway's (HomeDrawing.change).
  */
 import { gateway, PLATFORM } from '../infra/config.js'
 import { on } from '../infra/event-bus.js'
@@ -9,6 +9,7 @@ import { safeSend, tellOnce } from '../infra/util.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
 import { authorityId, registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
 import { actsFor } from '../sessions/specialists.js'
+import { isRestricted } from '../shared/policy-record.js'
 import { feedChanges, type Feed, type FeedChange, type FeedState } from '../shared/feed.js'
 import { lineOf } from '../shared/home-layout.js'
 import { ticketUrl } from '../shared/tickets.js'
@@ -35,15 +36,32 @@ export function covers(feed: Feed, info: SessionInfo): boolean {
   return descendants(roots, parentOf, [info.sessionId]).size > 0
 }
 
-/** Where a feed posts on this platform; undefined, said once, when its place is not one here: nothing is then posted anywhere. */
-function channelOf(feed: Feed): string | undefined {
-  if ((feed.platform === undefined || feed.platform === PLATFORM) && gateway.isThreadId(feed.channel)) return feed.channel
-  tellOnce(`feed:${feed.id}:${feed.channel}`, `feeds.${feed.id}: ${feed.channel} is not a channel or thread of ${PLATFORM}; it posts nothing`)
+/** Where a feed posts a session's lines on this platform; undefined, said once, when there is no such place here: nothing is then posted for it. */
+function addressOf(feed: Feed, info: SessionInfo): string | undefined {
+  const { place } = feed
+  if (place.kind === 'own') {
+    // A session that ended inside its window posts in its thread only while the thread goes on (it, or a successor, is there):
+    // a kill that ends the thread archives it, and a post would open it again.
+    const holder = registry.getByThread(info.threadId)
+    if (!registry.get(info.sessionId) && !(holder && registry.get(holder))) return undefined
+    const not = (why: string): undefined => { tellOnce(`feed:${feed.id}:own:${info.sessionId}`, `feeds.${feed.id}: ${info.tmuxName} ${why}; its lines are not posted for this feed`); return undefined }
+    // The two refusals below are isPlainWorker (shared/policy-record.ts), split so the log says which.
+    // Only a thread's owner has a thread of its own: main has none, and a guest's is its host's.
+    if (info.sessionType !== 'thread_owner' || !gateway.isThreadId(info.threadId)) return not(`has no thread of its own on ${PLATFORM}`)
+    // A restricted specialist's thread is a conversation with other people: the operator's lines (whose move, the tracker's links) are not theirs to read.
+    if (isRestricted(info)) return not('is a restricted specialist, whose thread other people read')
+    return info.threadId
+  }
+  if ((place.platform === undefined || place.platform === PLATFORM) && gateway.isThreadId(place.channel)) return place.channel
+  tellOnce(`feed:${feed.id}:${place.channel}`, `feeds.${feed.id}: ${place.channel} is not a channel or thread of ${PLATFORM}; it posts nothing`)
   return undefined
 }
 
-/** The changes as the feed's message: a bullet each, the item's fields in the order the board's own line has on this surface. */
-function feedText(info: SessionInfo, changes: readonly FeedChange[]): string | undefined {
+/**
+ * The changes as the feed's message: a bullet each, the item's fields in the order the board's own line has on this surface.
+ * `withChip`: whether an item's line ends with the session's chip; in the session's own thread it says nothing, so it is left out.
+ */
+function feedText(info: SessionInfo, changes: readonly FeedChange[], withChip: boolean): string | undefined {
   const drawing = gateway.homeDrawing
   if (!drawing) return undefined
   const { home, tickets } = currentHydraConfig()
@@ -53,7 +71,7 @@ function feedText(info: SessionInfo, changes: readonly FeedChange[]): string | u
   const said = changes.filter(c => c.holder || c.move || line.includes('label'))
   return said.map(c => {
     const url = c.url ?? (c.turn ? undefined : ticketUrl(c.key, tickets))
-    return `- ${drawing.change({ ...c, ...(url ? { url } : {}), ...(c.turn ? {} : { chip }) }, line)}`
+    return `- ${drawing.change({ ...c, ...(url ? { url } : {}), ...(c.turn || !withChip ? {} : { chip }) }, line)}`
   }).join('\n')
 }
 
@@ -63,11 +81,11 @@ async function post(w: Window): Promise<void> {
   const feeds = Object.values(currentHydraConfig().feeds ?? {})
   if (!w.info.progress || !feeds.length) return
   const changes = feedChanges({ name: w.info.tmuxName, url: sessionUrl(w.info) }, w.was, w.info.progress)
-  const text = changes.length ? feedText(w.info, changes) : undefined
-  if (!text) return
+  if (!changes.length) return
   for (const feed of feeds) {
-    const channel = covers(feed, w.info) ? channelOf(feed) : undefined
-    if (channel) await safeSend(channel, text, { unfurl: false })
+    const at = covers(feed, w.info) ? addressOf(feed, w.info) : undefined
+    const text = at ? feedText(w.info, changes, feed.place.kind !== 'own') : undefined
+    if (at && text) await safeSend(at, text, { unfurl: false })
   }
 }
 

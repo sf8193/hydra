@@ -77,3 +77,17 @@ test('a person in the same open channel is heard as before', async () => {
   await fromApp(OPEN, 'from a person', { isBot: false, authorId: '100000000000000003' })
   expect(landed.filter(c => c.includes('from a person'))).toHaveLength(1)
 })
+
+test("this daemon's own post in a session's thread (a feed's line, say) is never delivered to the session, though its address is declared", async () => {
+  const { registry } = await import('../../sessions/registry.js')
+  const T = '300000000000000011'
+  registry.set('own-post', { sessionId: 'own-post', tmuxName: 'own-post', topic: '', threadId: T, threadUrl: '', createdAt: 1, lastActive: 1, listening: false, engine: 'claude', sessionType: 'thread_owner', parentId: null } as any)
+  registry.setThread(T, 'own-post')
+  Object.defineProperty(gateway, 'botId', { get: () => APP, configurable: true })
+  try {
+    await fromApp(T, '- **A-1** · On me → On you', { isThread: true, parentChannelId: OPEN, effectiveThreadId: T })
+    await fromApp(T, 'control: a declared app is heard here', { authorId: '100000000000000002', isThread: true, parentChannelId: OPEN, effectiveThreadId: T })
+  } finally { delete (gateway as any).botId; registry.deleteThread(T); registry.delete('own-post') }
+  expect(landed.filter(c => c.includes('A-1'))).toHaveLength(0)
+  expect(landed.filter(c => c.includes('control:'))).toHaveLength(1)
+})
