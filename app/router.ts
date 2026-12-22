@@ -8,6 +8,7 @@ import { flagStranger, notePrompt, decide } from './stranger.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { operatorIds, fromOperator, gate, channelAllowed, channelPolicy, admitTaggedChannel, ackReactionOf, mentionsUs, droppedApp } from '../sessions/access.js'
 import type { DownloadedFile } from '../gateways/gateway.js'
+import { deliverReaction } from './reaction-delivery.js'
 import type { InboundMessage, InboundOutcome } from '../gateways/gateway.js'
 import { COMMAND_RE, SPAWN_MOD_RE, TEMPLATES_RE, PROTOCOLS_RE, HISTORY_RE, RECOVER_RE, RESUME_RE, PEEK_RE, FORK_EPH_RE, DELEGATE_QUICK_RE, DELEGATE_RE, KILL_DELEGATE_RE, KILL_BUILD_RE, SPIKE_RE, KILL_SPIKE_RE, UNWATCH_RE, WATCHES_RE, PERM_REPLY_RE, withoutLeadingTag, SPAWN_MODEL_RE, SPAWN_CODEX_RE, ENGINE_ALIAS_FORMS, SPAWN_WT_MODEL_RE, FORK_MODEL_RE, BARE_ALIAS_RE, BARE_CODEX_RE, SPAWN_RE, SPAWN_WT_RE, KILL_RE, LIST_RE, RESTART_RE, HEALTH_RE, RECONNECT_RE, COMMANDS_RE, THREAD_KILL_RE, DESTROY_RE, KILL_REVIEW_RE, isProtocolProse, USAGE_RE, FORK_RE, FORKS_RE, REVIEW_RE, BUILD_RE, misplacedModelHint, LISTEN_RE, PAUSE_RE, KEYS_RE, TMUX_KEY_MAP, resolveTmuxKey, parseHandoffCommand, isHandoffNearMiss } from './command-patterns.js'
 import { transcribeDownloads, mergeTranscripts } from '../infra/transcription.js'
@@ -234,17 +235,16 @@ export function bindRouter(): void {
     }
   })
 
-  // Reaction-based message deletion (:hocho: on bot messages)
+  // A reaction answers a stranger prompt (👍/👎), deletes a message (🔪 by the operator), or else is a person's word to the thread's session.
   if (gateway.onReaction) {
     gateway.onReaction(async (event) => {
       const thumb = thumbOf(event.emoji)
       if (thumb !== undefined) {
         const who = operatorIds().includes(event.userId) && channelAllowed(event) ? decide(event.messageId, thumb) : undefined
         if (who && thumb) { threadRegistry.allowSenders(who.threadId, [who.senderId]); void onInbound(who.msg) }   // replay the dropped first message
-        if (who) void safeSend(who.threadId, `${thumb ? 'Listening to' : 'Ignoring'} <@${who.senderId}> in this thread.`)
-        return
+        if (who) { void safeSend(who.threadId, `${thumb ? 'Listening to' : 'Ignoring'} <@${who.senderId}> in this thread.`); return }
       }
-      if (!isDeleteReaction(event.emoji)) return
+      if (!isDeleteReaction(event.emoji)) return deliverReaction(event)
       if (!operatorIds().includes(event.userId)) return
       if (!channelAllowed(event)) return
       try {

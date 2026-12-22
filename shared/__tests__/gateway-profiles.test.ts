@@ -13,8 +13,8 @@ describe('the table', () => {
     expect([...GATEWAY_PLATFORMS].sort()).toEqual(['discord', 'slack'])
   })
   test.each([
-    ['discord', { label: 'Discord', channelNames: false, perAppDms: false, previewsWrappedLinks: false, postsReactions: true, accessSkill: '/hydra:access', maxButtonLabel: 80 }],
-    ['slack', { label: 'Slack', channelNames: true, perAppDms: true, previewsWrappedLinks: true, postsReactions: false, maxButtonLabel: 75 }],
+    ['discord', { label: 'Discord', channelNames: false, perAppDms: false, previewsWrappedLinks: false, postsReactions: true, reactionsInThreads: true, accessSkill: '/hydra:access', maxButtonLabel: 80 }],
+    ['slack', { label: 'Slack', channelNames: true, perAppDms: true, previewsWrappedLinks: true, postsReactions: false, reactionsInThreads: false, maxButtonLabel: 75 }],
   ] as const)('%s flags', (platform, flags) => {
     const { isDmId: _i, clockTime: _c, relativeTime: _r, ...rest } = GATEWAY_PROFILES[platform]
     expect(rest).toEqual(flags)

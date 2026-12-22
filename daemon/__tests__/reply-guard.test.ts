@@ -168,6 +168,13 @@ describe('notePendingReply', () => {
     expect(_pendingForTesting().size).toBe(0)
   })
 
+  // A person's reaction asks nothing, also when it waited in the queue and is armed from there once the session connects.
+  test('never arms for a reaction, the operator\'s included', () => {
+    notePendingReply('main', meta({ operator: 'true', reaction: '✅' }), T0)
+    notePendingFromQueue('main', [{ type: 'notification', meta: meta({ operator: 'true', reaction: '✅' }) }], T0)
+    expect(_pendingForTesting().size).toBe(0)
+  })
+
   test('ignores messages without chat_id or message_id', () => {
     notePendingReply('main', meta({ chat_id: '' }), T0)
     notePendingReply('main', meta({ message_id: '' }), T0)

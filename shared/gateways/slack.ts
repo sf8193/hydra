@@ -4,6 +4,7 @@ import { utcClock, type GatewayProfile } from './profile.js'
 export const slack: GatewayProfile = {
   label: 'Slack', channelNames: true, perAppDms: true, previewsWrappedLinks: true,
   postsReactions: false,
+  reactionsInThreads: false,
   maxButtonLabel: 75, // a button's plain_text limit
   isDmId: id => id.startsWith('D'),
   // Slack draws `<!date^…^{time}|…>` as a clock time; the text after `|` is its fallback.

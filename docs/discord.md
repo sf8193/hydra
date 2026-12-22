@@ -84,6 +84,14 @@ To let the bot into a channel, tag it there as the operator: it adds the channel
 ## Discord-specific behavior
 
 - **Threads:** Bot creates threads on messages when `thread_reply = true` is set on the channel's place in hydra.toml. Replies go to the thread, keeping the main channel clean.
+- **Reactions to a session:** with `reactions` on the channel's place, a person's emoji in a session thread reaches that session, so a ✅ on its message tells it that step is done without a typed reply:
+
+  ```toml
+  [places."discord:<channel id>"]
+  reactions = "bot-messages"   # or "all": on anyone's message in the thread. Default "off".
+  ```
+
+  The session reads `reacted ✅ to "<first line of the message>"`, with the message's id. Each reaction counts once (per message, emoji and person), from the people the channel hears (the operator, its `allow`, or a stranger you let into that thread), up to 30 a person in 10 minutes. It reaches the session even in a thread that otherwise hears only tags (a reaction cannot tag). It never starts or revives a session, and the session owes no reply to it. Your 👍 or 👎 that answers a waiting "Stranger danger" prompt, and any 🔪 (yours deletes the message), keep their own meaning and are not passed on; any other thumb is a reaction like the rest. A reaction made while hydra was disconnected is not recovered. Name the channel by id: `discord:#name` is refused.
 - **Typing indicator:** Automatic while Claude is processing.
 - **Gateway singleton:** Discord enforces one WebSocket per bot token. The daemon architecture prevents race conditions from multiple sessions.
 - **DM spawning:** Discord DMs don't support threads, so `spawn:` from a DM creates the session thread in `DEFAULT_SESSION_CHANNEL` instead.

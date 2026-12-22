@@ -419,9 +419,9 @@ export type PlaceOptions = {
   /** Which messages open a conversation: `addressed` (a DM or a tag of the app) or `all` (any top-level message). Default `addressed`. */
   messages: 'addressed' | 'all'
   /**
-   * A Slack channel or the bot's DM. Whether a person's emoji reaction is delivered to the session that owns the conversation it is in:
-   * `bot-messages` (only on a message the bot posted), `all` (on any message of a conversation hydra holds), or `off`. Default `off`.
-   * Who may be heard is the place's rules, as for a message.
+   * A Slack channel or the bot's DM, or a Discord channel given by id. Whether a person's emoji reaction is delivered to the session that owns
+   * the conversation it is in (on Discord, the session whose thread it is in): `bot-messages` (only on a message the bot posted), `all` (on any
+   * message there), or `off`. Default `off`. Who may be heard is the place's rules, as for a message.
    */
   reactions: 'off' | 'bot-messages' | 'all'
   /**
