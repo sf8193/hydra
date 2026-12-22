@@ -18,7 +18,7 @@ import { engines } from '../../sessions/engine-instances.js'
 import type { LaunchInput, ProviderId } from '../../engines/engine-adapter.js'
 import { _resetRecoveryDeps, reviveThread } from '../../app/recovery.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
-import { DEFAULT_MODEL, engineOfModel, resolveLaunchSelection, spawnDefaultProblem } from '../../shared/constants.js'
+import { DEFAULT_MODEL, engineOfModel, resolveLaunchSelection, reviewDefault, defaultModelProblems } from '../../shared/constants.js'
 import { buildResumedNotice } from '../../shared/prompts/session.js'
 
 process.stderr.write = (() => true) as any
@@ -129,19 +129,38 @@ describe('a spawn that names no model', () => {
   })
 })
 
-describe('spawnDefaultProblem', () => {
-  let saved: string | undefined
-  beforeEach(() => { saved = process.env.HYDRA_MODEL })
-  afterEach(() => { if (saved === undefined) delete process.env.HYDRA_MODEL; else process.env.HYDRA_MODEL = saved })
-  test('warns when no engine places HYDRA_MODEL, and only then', () => {
+describe('a review that names no model', () => {
+  const saved = { spawn: process.env.HYDRA_MODEL, review: process.env.HYDRA_REVIEW_MODEL }
+  afterEach(() => {
+    for (const [k, v] of [['HYDRA_MODEL', saved.spawn], ['HYDRA_REVIEW_MODEL', saved.review]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
+  })
+  // A reviewer is started with the run's params (spawnRole: model and engine), which the review's start takes from reviewDefault.
+  test('an agy spawn default with a Claude review model starts the reviewers on Claude; without one, on the spawn default', async () => {
+    process.env.HYDRA_MODEL = 'neon'
+    process.env.HYDRA_REVIEW_MODEL = 'opus'
+    await doSpawnSession('review reviewer', undefined, undefined, { ...reviewDefault() })
+    expect(lastLaunch()).toMatchObject({ provider: 'claude', model: 'claude-opus-5-6[1m]' })
+    delete process.env.HYDRA_REVIEW_MODEL
+    await doSpawnSession('review reviewer', undefined, undefined, { ...reviewDefault() })
+    expect(lastLaunch()).toMatchObject({ provider: 'agy' })
+  })
+})
+
+describe('defaultModelProblems', () => {
+  const saved = { spawn: process.env.HYDRA_MODEL, review: process.env.HYDRA_REVIEW_MODEL }
+  afterEach(() => {
+    for (const [k, v] of [['HYDRA_MODEL', saved.spawn], ['HYDRA_REVIEW_MODEL', saved.review]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
+  })
+  test('warns for each of HYDRA_MODEL and HYDRA_REVIEW_MODEL that no engine places, and only then', () => {
     for (const ok of [undefined, '', 'neon', 'gemini-4-neon-high', 'sonnet', 'claude-opus-5-6', 'opusplan', 'astra', 'gpt-6-astra']) {
-      if (ok === undefined) delete process.env.HYDRA_MODEL; else process.env.HYDRA_MODEL = ok
-      expect(spawnDefaultProblem()).toBeUndefined()
+      for (const k of ['HYDRA_MODEL', 'HYDRA_REVIEW_MODEL'] as const) { if (ok === undefined) delete process.env[k]; else process.env[k] = ok }
+      expect(defaultModelProblems()).toEqual([])
     }
-    for (const bad of ['nein', 'sonet-5-6']) {
-      process.env.HYDRA_MODEL = bad
-      expect(spawnDefaultProblem()).toStartWith(`HYDRA_MODEL is \`${bad}\`, which no engine runs`)
-    }
+    process.env.HYDRA_MODEL = 'nein'
+    process.env.HYDRA_REVIEW_MODEL = 'sonet-5-6'
+    const [spawn, review] = defaultModelProblems()
+    expect(spawn).toStartWith('HYDRA_MODEL is `nein`, which no engine runs: a spawn that names no model')
+    expect(review).toStartWith('HYDRA_REVIEW_MODEL is `sonet-5-6`, which no engine runs: a review that names no model')
   })
 })
 

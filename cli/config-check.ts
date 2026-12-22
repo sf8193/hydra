@@ -7,7 +7,7 @@ import { formatIssues, loadHydraConfig } from '../config/load.js'
 import { systemEnv } from '../infra/load-env.js'
 import { answersLines } from '../routing/route.js'
 import { RESERVED_SESSION_NAMES } from '../shared/session-catalog.js'
-import { isKnownModel, resolveLaunchModel, spawnDefaultProblem } from '../shared/constants.js'
+import { isKnownModel, resolveLaunchModel, defaultModelProblems } from '../shared/constants.js'
 
 export function configCheckCommand(platformArg: string | undefined, stateDirOpt: string | undefined): number {
   if (platformArg && platformArg !== 'discord' && platformArg !== 'slack') { console.error(`error: platform must be discord or slack, not "${platformArg}"`); return 1 }
@@ -16,9 +16,8 @@ export function configCheckCommand(platformArg: string | undefined, stateDirOpt:
   const platform = statePlatform(stateDir, platformArg, cfg.platform)
   const path = join(stateDir, 'hydra.toml')
   if (!existsSync(path)) { console.log(`${path}: none: no operator, so every DM is dropped (hydra migrate ${platform} --operator <your user id>)`); return 0 }
-  // HYDRA_MODEL lives in the state dir's .env, not hydra.toml, but a wrong one fails every spawn that names no model.
-  const spawnDefaultIssue = spawnDefaultProblem()
-  if (spawnDefaultIssue) console.log(`WARNING: ${spawnDefaultIssue}`)
+  // HYDRA_MODEL and HYDRA_REVIEW_MODEL live in the state dir's .env, not hydra.toml, but a wrong one fails every start that names no model.
+  for (const p of defaultModelProblems()) console.log(`WARNING: ${p}`)
   const r = loadHydraConfig(readFileSync(path, 'utf8'), systemEnv(RESERVED_SESSION_NAMES, stateDir, platform, cfg.configDir))
   if (!r.ok) {
     console.log(`${path}: doesn't load; a running daemon keeps its last good config\n${formatIssues(r.errors)}`)

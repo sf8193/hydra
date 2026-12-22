@@ -85,6 +85,30 @@ describe('review_session', () => {
     }
   })
 
+  // Guards: a review that names no model is decided once, at its start: HYDRA_REVIEW_MODEL on its own engine, else the spawn default.
+  test('a review that names no model runs on HYDRA_REVIEW_MODEL, else on the spawn default', async () => {
+    session('rv-m-parent', 'rv-m-parent')
+    session('rv-m-kid', 'rv-m-kid', 'rv-m-parent')
+    const saved = { spawn: process.env.HYDRA_MODEL, review: process.env.HYDRA_REVIEW_MODEL }
+    const restore = (k: 'HYDRA_MODEL' | 'HYDRA_REVIEW_MODEL', v: string | undefined) => { if (v === undefined) delete process.env[k]; else process.env[k] = v }
+    try {
+      process.env.HYDRA_MODEL = 'neon'
+      process.env.HYDRA_REVIEW_MODEL = 'sonnet'
+      started.length = 0
+      expect((await executeTool('review_session', { name: 'rv-m-kid' }, 'rv-m-parent')).isError).toBeFalsy()
+      expect(started.at(-1)![3]).toMatchObject({ model: 'claude-sonnet-5-6[1m]', engine: 'claude' })
+      delete process.env.HYDRA_REVIEW_MODEL
+      expect((await executeTool('review_session', { name: 'rv-m-kid' }, 'rv-m-parent')).isError).toBeFalsy()
+      expect(started.at(-1)![3]).toMatchObject({ engine: 'agy' })
+      process.env.HYDRA_REVIEW_MODEL = 'sonnet'
+      expect((await executeTool('review_session', { name: 'rv-m-kid', model: 'neon' }, 'rv-m-parent')).isError).toBeFalsy()
+      expect(started.at(-1)![3]).toMatchObject({ engine: 'agy' })
+    } finally {
+      restore('HYDRA_MODEL', saved.spawn); restore('HYDRA_REVIEW_MODEL', saved.review)
+      registry.delete('rv-m-parent'); registry.delete('rv-m-kid')
+    }
+  })
+
   // Guards: `op!` reaches the run as the one param `+op` sets, with the value the protocol reads; `op` is still true.
   test('`op!` starts the run approved in advance; `op` starts it checked', async () => {
     session('rv-b-parent', 'rv-b-parent')

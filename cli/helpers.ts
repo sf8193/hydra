@@ -588,7 +588,7 @@ export function printResponse(response: CLIResponseView, json: boolean): void {
         slack?: SlackHealthView
         permissionGaps?: PermissionGap[]
         runs?: RunInProgress[]
-        spawnDefaultProblem?: string
+        defaultModelProblems?: string[]
       }
       console.log(`sessions: ${data.sessions.total} (${data.sessions.connected} connected, ${data.sessions.disconnected} disconnected)`)
       console.log(`tmux: ${data.tmux}`)
@@ -602,7 +602,7 @@ export function printResponse(response: CLIResponseView, json: boolean): void {
       if (data.slack) for (const line of slackHealthLines(data.slack)) console.log(line)
       for (const gap of data.permissionGaps ?? []) console.log(permissionGapLine(gap))
       for (const r of data.runs ?? []) console.log(`run in progress: ${describeRunInProgress(r)}`)
-      if (data.spawnDefaultProblem) console.log(`WARNING: ${data.spawnDefaultProblem}`)
+      for (const p of data.defaultModelProblems ?? []) console.log(`WARNING: ${p}`)
       return
     }
     case 'status': {

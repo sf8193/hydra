@@ -17,7 +17,7 @@ import { UNVERIFIED_SESSION } from '../sessions/lineage.js'
 import { fallbackDescription, formatDuration, safeSend } from '../infra/util.js'
 import { tmuxServerState } from '../infra/tmux.js'
 import { hosts } from '../infra/host/pool.js'
-import { parseIdempotencyTtl, parseIdleTtl, modelRefusal, spawnDefaultProblem } from '../shared/constants.js'
+import { parseIdempotencyTtl, parseIdleTtl, modelRefusal, defaultModelProblems } from '../shared/constants.js'
 import { renderedNameProblem } from '../shared/session-name.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
@@ -311,7 +311,7 @@ function handleHealth(req: CLIRequestFor<'health'>): CLIResponse {
   const slack = slackConversationHealth()
   const runs = runsInProgress()
   const permissionGaps = gateway.permissionGaps?.() ?? []
-  const spawnDefaultIssue = spawnDefaultProblem()
+  const defaultModelIssues = defaultModelProblems()
   return respond(req, true, {
     sessions: { total: sessions.length, connected, disconnected },
     tmux: tmuxServerState(),
@@ -322,7 +322,7 @@ function handleHealth(req: CLIRequestFor<'health'>): CLIResponse {
     ...(macosGate ? { macosGate } : {}),
     ...(slack ? { slack } : {}),
     ...(permissionGaps.length ? { permissionGaps } : {}),
-    ...(spawnDefaultIssue ? { spawnDefaultProblem: spawnDefaultIssue } : {}),
+    ...(defaultModelIssues.length ? { defaultModelProblems: defaultModelIssues } : {}),
     runs,
     ...(jobsClock() ? { jobs: jobsClock()!.health() } : {}),
   })

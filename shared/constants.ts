@@ -203,11 +203,25 @@ export function claudeDefaultModel(): string {
   return d.engine === engineOfModel(DEFAULT_MODEL) ? d.model : DEFAULT_MODEL
 }
 
-/** Why HYDRA_MODEL is wrong, for `hydra config check` and `hydra health`: no engine places it, so a spawn that names no model starts Claude Code with it. Undefined when it is unset or placed. */
-export function spawnDefaultProblem(): string | undefined {
-  const raw = process.env.HYDRA_MODEL?.trim()
-  if (!raw || !modelRefusal(raw)) return undefined
-  return `HYDRA_MODEL is \`${raw}\`, which no engine runs: a spawn that names no model starts Claude Code on it, and Claude Code may refuse it. Use an alias (${ENGINE_ALIAS_KEYS.join(', ')}) or a full id starting ${MODEL_ID_PREFIXES.join(', ')}`
+/** What a review run's sessions start on when the review names no model: HYDRA_REVIEW_MODEL, read as `spawnDefault` reads HYDRA_MODEL, else the spawn default. */
+export function reviewDefault(): { model: string; engine: EngineName } {
+  const raw = process.env.HYDRA_REVIEW_MODEL?.trim()
+  return raw ? resolveLaunchSelection(raw) : spawnDefault()
+}
+
+/** What the default models in the daemon's `.env` start, and the sessions each is for: the text of a warning when no engine places one. */
+const DEFAULT_MODEL_VARS = [
+  { name: 'HYDRA_MODEL', starts: 'a spawn that names no model starts Claude Code on it' },
+  { name: 'HYDRA_REVIEW_MODEL', starts: 'a review that names no model starts its reviewers in Claude Code on it' },
+] as const
+
+/** Why a default model in the daemon's `.env` is wrong, one line each, for `hydra config check` and `hydra health`: no engine places it, so Claude Code is started on it. Empty when each is unset or placed. */
+export function defaultModelProblems(): string[] {
+  return DEFAULT_MODEL_VARS.flatMap(({ name, starts }) => {
+    const raw = process.env[name]?.trim()
+    if (!raw || !modelRefusal(raw)) return []
+    return [`${name} is \`${raw}\`, which no engine runs: ${starts}, and Claude Code may refuse it. Use an alias (${ENGINE_ALIAS_KEYS.join(', ')}) or a full id starting ${MODEL_ID_PREFIXES.join(', ')}`]
+  })
 }
 
 /** The model id an engine's alias names, or undefined. */
