@@ -125,10 +125,13 @@ layout = ["on_you", "on_me", "on_others"]   # modules of `/action_items`, drawn 
 # url = "https://linear.app/acme/issue/{key}"   # {key} exactly once; http(s)
 # key = "[A-Z][A-Z0-9]+-\\d+"                     # what a key looks like (this is the default: capital letters, a dash, a number)
 
-# --- feeds: post what changes in sessions' state (an item's or a turn's holder, label or next step, as old → new) in a place you choose. Off until one is declared (docs/home-board-language.md, Feeds). ---
+# --- feeds: post what changes in sessions' state (an item's or a turn's holder, label or next step, as old → new) in a channel you choose, or in each session's own thread. Off until one is declared (docs/home-board-language.md, Feeds). ---
 # [feeds.ops]
 # place = "discord:200000000000000001"          # required: a channel or thread id, bare or (a channel) as discord:<id>. Whoever reads it reads what the sessions say of their work
 # scope = "specialist:ops"                      # required: that specialist's sessions and the sessions under them, or "all"
+# [feeds.ops-own]                               # the same sessions' lines, each in that session's own thread; on or off apart from [feeds.ops]
+# place = "own"
+# scope = "specialist:ops"
 
 # The order of an item's fields on a board line (the default is shown). `holder`, `move`, `since`, `builder` and one of `key` or `name` must stay; `label` and `links` may go. One surface, or one module of it (on_you, on_me, on_others, tree).
 # [home.discord]

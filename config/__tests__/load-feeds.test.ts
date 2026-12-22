@@ -14,11 +14,17 @@ const ID = '200000000000000001'
 describe('[feeds.<id>]', () => {
   test('absent: no feed', () => expect(ok('').feeds).toBeUndefined())
   test('a bare id, a Slack thread, and a channel as a place, which names its platform', () => {
-    expect({ ...ok(feed(ID)).feeds }).toEqual({ f: { id: 'f', channel: ID, scope: 'all' } })
-    expect(ok(feed('C0ABC:1793732224.093059')).feeds!.f!.channel).toBe('C0ABC:1793732224.093059')
-    expect(ok(feed(`discord:${ID}`, 'specialist:ops')).feeds!.f).toEqual({ id: 'f', channel: ID, platform: 'discord', scope: { specialist: 'ops' } })
+    expect({ ...ok(feed(ID)).feeds }).toEqual({ f: { id: 'f', place: { kind: 'channel', channel: ID }, scope: 'all' } })
+    expect(ok(feed('C0ABC:1793732224.093059')).feeds!.f!.place).toEqual({ kind: 'channel', channel: 'C0ABC:1793732224.093059' })
+    expect(ok(feed(`discord:${ID}`, 'specialist:ops')).feeds!.f).toEqual({ id: 'f', place: { kind: 'channel', channel: ID, platform: 'discord' }, scope: { specialist: 'ops' } })
   })
-  test.each(['#ops', 'discord:#ops', 'discord:1', 'discord:app-dm:*', 'github:acme/app', 'nowhere'])('the place %s is refused', place => {
+  test('"own": each session\'s own thread, a place of its own kind, with no [places] warning', () => {
+    const r = load(feed('own', 'specialist:ops'))
+    if (!r.ok) throw new Error(JSON.stringify(r.errors))
+    expect(r.config.feeds!.f).toEqual({ id: 'f', place: { kind: 'own' }, scope: { specialist: 'ops' } })
+    expect(r.warnings.filter(w => w.path === 'feeds.f.place')).toEqual([])
+  })
+  test.each(['#ops', 'discord:#ops', 'discord:1', 'discord:app-dm:*', 'github:acme/app', 'nowhere', 'Own', 'discord:own'])('the place %s is refused', place => {
     expect(errorsOf(feed(place)).join()).toContain('feeds.f.place')
   })
   test('a scope that is neither all nor a declared specialist is refused', () => {
