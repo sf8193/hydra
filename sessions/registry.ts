@@ -296,7 +296,7 @@ export type SpawnOpts = {
   ephemeral?: boolean    // auto-kill on [done] sentinel, skip death visuals
   idleTtlMs?: number     // ephemeral only: idle limit before the nudge-then-reap (default DEFAULT_IDLE_TTL_MS, 30m)
   forceWorktreeCleanup?: boolean  // remove worktrees on kill even with uncommitted/unpushed work (caller opt-in, e.g. a review-only cron)
-  model?: string         // per-spawn model override (falls back to spawnModel() / HYDRA_MODEL)
+  model?: string         // per-spawn model override (falls back to the spawn default, HYDRA_MODEL, on its own engine: resolveSpawnTarget)
   phaseBudgetMs?: number // max lifetime: nudge at T (write checkpoint), reap at T+grace
   trigger?: string       // what caused this spawn, for the announce line (e.g. 'spawn:', 'review 2:', 'CLI'); falls back to originType
   engine?: ProviderId  // which backend to use (default: claude)

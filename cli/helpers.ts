@@ -4,7 +4,7 @@ import { existsSync, readdirSync, statSync, unlinkSync, readFileSync, writeFileS
 import { join, dirname, basename } from 'path'
 import { homedir } from 'os'
 import { execSync, execFileSync } from 'child_process'
-import { engineOfModel, resolveLaunchModel, spawnModel, TRANSCRIBE_TMUX, byteTmuxName, claudeConfigDir, platformStateDir } from '../shared/constants.js'
+import { DEFAULT_MODEL, engineOfModel, resolveLaunchModel, spawnDefault, TRANSCRIBE_TMUX, byteTmuxName, claudeConfigDir, platformStateDir } from '../shared/constants.js'
 import { captureSpawnVars, withRaisedFdLimit } from '../shared/spawn-env.js'
 import { tmuxNewSession } from '../infra/tmux-session.js'
 import { callerClaim } from '../shared/caller.js'
@@ -15,6 +15,7 @@ import { sourceEnvFiles, sourceFallbackToken } from '../infra/env-files.js'
 import { formatIssues, loadHydraConfig } from '../config/load.js'
 import { systemEnv } from '../infra/load-env.js'
 import { RESERVED_SESSION_NAMES } from '../shared/session-catalog.js'
+import { ENGINE_PROFILES } from '../shared/engines/index.js'
 import { permissionGapLine, type PermissionGap } from '../shared/permission-gaps.js'
 import { macosGateIssue } from '../config/server-sandbox.js'
 import { nowDate, nowMs } from '../shared/clock.js'
@@ -170,14 +171,21 @@ export type ByteModel = { model: string; from: '[main] model in hydra.toml' | 'H
 
 /**
  * The model main starts with: hydra.toml's `[main] model`, resolved as a specialist's `model` is; without one, the spawn default
- * (HYDRA_MODEL, else DEFAULT_MODEL), as before. Read at each start, so an edit applies at main's next start. A hydra.toml that does
+ * when it is Claude's (HYDRA_MODEL, else DEFAULT_MODEL). Read at each start, so an edit applies at main's next start. A hydra.toml that does
  * not load (a typo in an unrelated table, as the daemon keeps its last good config through) still gives its `[main] model`, read
  * on its own, if it is a Claude model; an unreadable `[main]`, or a model that is not Claude's, falls back to the spawn default and says why.
  * A byte that will not start is worse.
  */
 export function byteModel(cfg: Pick<HydraConfig, 'stateDir' | 'platform' | 'configDir'>): ByteModel {
-  const fallback = (problem?: string): ByteModel =>
-    ({ model: spawnModel(), from: process.env.HYDRA_MODEL?.trim() ? 'HYDRA_MODEL' : 'the default', ...(problem && { problem }) })
+  // Main runs Claude Code: a spawn default of another engine (HYDRA_MODEL=neon) is none it can run, so main starts on DEFAULT_MODEL and says why.
+  const fallback = (problem?: string): ByteModel => {
+    const raw = process.env.HYDRA_MODEL?.trim()
+    const spawns = spawnDefault()
+    if (raw && spawns.engine === 'claude') return { model: spawns.model, from: 'HYDRA_MODEL', ...(problem && { problem }) }
+    const foreign = raw ? `HYDRA_MODEL (${raw}) runs on ${ENGINE_PROFILES[spawns.engine].label}, and main runs on Claude, so main starts on the default` : undefined
+    const why = [problem, foreign].filter(Boolean).join('\n')
+    return { model: DEFAULT_MODEL, from: 'the default', ...(why && { problem: why }) }
+  }
   let text: string
   try { text = readFileSync(join(cfg.stateDir, 'hydra.toml'), 'utf8') } catch { return fallback() }
   const r = loadHydraConfig(text, systemEnv(RESERVED_SESSION_NAMES, cfg.stateDir, statePlatform(cfg.stateDir, undefined, cfg.platform), cfg.configDir))
@@ -580,6 +588,7 @@ export function printResponse(response: CLIResponseView, json: boolean): void {
         slack?: SlackHealthView
         permissionGaps?: PermissionGap[]
         runs?: RunInProgress[]
+        spawnDefaultProblem?: string
       }
       console.log(`sessions: ${data.sessions.total} (${data.sessions.connected} connected, ${data.sessions.disconnected} disconnected)`)
       console.log(`tmux: ${data.tmux}`)
@@ -593,6 +602,7 @@ export function printResponse(response: CLIResponseView, json: boolean): void {
       if (data.slack) for (const line of slackHealthLines(data.slack)) console.log(line)
       for (const gap of data.permissionGaps ?? []) console.log(permissionGapLine(gap))
       for (const r of data.runs ?? []) console.log(`run in progress: ${describeRunInProgress(r)}`)
+      if (data.spawnDefaultProblem) console.log(`WARNING: ${data.spawnDefaultProblem}`)
       return
     }
     case 'status': {

@@ -18,7 +18,7 @@ import { engines } from '../../sessions/engine-instances.js'
 import type { LaunchInput, ProviderId } from '../../engines/engine-adapter.js'
 import { _resetRecoveryDeps, reviveThread } from '../../app/recovery.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
-import { engineOfModel, resolveLaunchSelection } from '../../shared/constants.js'
+import { DEFAULT_MODEL, engineOfModel, resolveLaunchSelection, spawnDefaultProblem } from '../../shared/constants.js'
 import { buildResumedNotice } from '../../shared/prompts/session.js'
 
 process.stderr.write = (() => true) as any
@@ -89,6 +89,60 @@ afterEach(() => {
   fake.restore()
   _setHydraConfigForTesting(undefined)
   _resetRecoveryDeps()
+})
+
+// The spawn default (HYDRA_MODEL) starts the engine its model belongs to, through doSpawnSession: one place resolves it (resolveSpawnTarget).
+describe('a spawn that names no model', () => {
+  let saved: string | undefined
+  beforeEach(() => { saved = process.env.HYDRA_MODEL })
+  afterEach(() => { if (saved === undefined) delete process.env.HYDRA_MODEL; else process.env.HYDRA_MODEL = saved })
+  const spawnNoModel = async (opts: Parameters<typeof doSpawnSession>[3] = {}) => { await doSpawnSession('default-model', undefined, undefined, opts); return lastLaunch() }
+
+  test('an agy default starts agy on it, by full id or alias (read as `spawn neon:` reads it)', async () => {
+    process.env.HYDRA_MODEL = 'gemini-4-neon-high'
+    expect(await spawnNoModel()).toMatchObject({ provider: 'agy', model: 'gemini-4-neon-high' })
+    process.env.HYDRA_MODEL = 'neon'
+    expect(await spawnNoModel()).toMatchObject({ provider: 'agy', model: resolveLaunchSelection('neon').model })
+    expect(engineOfModel(resolveLaunchSelection('neon').model)).toBe('agy')
+  })
+
+  test('a Claude default starts Claude on it; an alias is its full id', async () => {
+    process.env.HYDRA_MODEL = 'opus'
+    expect(await spawnNoModel()).toMatchObject({ provider: 'claude', model: 'claude-opus-5-6[1m]' })
+    delete process.env.HYDRA_MODEL
+    expect(await spawnNoModel()).toMatchObject({ provider: 'claude', model: DEFAULT_MODEL })
+  })
+
+  test('an explicit model overrides the default, engine and all', async () => {
+    process.env.HYDRA_MODEL = 'neon'
+    expect(await spawnNoModel({ model: 'sonnet' })).toMatchObject({ provider: 'claude', model: 'claude-sonnet-5-6[1m]' })
+    process.env.HYDRA_MODEL = 'sonnet'
+    expect(await spawnNoModel({ model: 'neon' })).toMatchObject({ provider: 'agy' })
+  })
+
+  test('an engine named with no model (respawn, handoff, recovery) never takes a default of another engine', async () => {
+    process.env.HYDRA_MODEL = 'neon'
+    expect(await spawnNoModel({ engine: 'claude' })).toMatchObject({ provider: 'claude', model: DEFAULT_MODEL })
+    expect(await spawnNoModel({ engine: 'omp' })).toMatchObject({ provider: 'omp', model: DEFAULT_MODEL })
+    process.env.HYDRA_MODEL = 'opus'
+    expect(await spawnNoModel({ engine: 'claude' })).toMatchObject({ provider: 'claude', model: 'claude-opus-5-6[1m]' })
+  })
+})
+
+describe('spawnDefaultProblem', () => {
+  let saved: string | undefined
+  beforeEach(() => { saved = process.env.HYDRA_MODEL })
+  afterEach(() => { if (saved === undefined) delete process.env.HYDRA_MODEL; else process.env.HYDRA_MODEL = saved })
+  test('warns when no engine places HYDRA_MODEL, and only then', () => {
+    for (const ok of [undefined, '', 'neon', 'gemini-4-neon-high', 'sonnet', 'claude-opus-5-6', 'opusplan', 'astra', 'gpt-6-astra']) {
+      if (ok === undefined) delete process.env.HYDRA_MODEL; else process.env.HYDRA_MODEL = ok
+      expect(spawnDefaultProblem()).toBeUndefined()
+    }
+    for (const bad of ['nein', 'sonet-5-6']) {
+      process.env.HYDRA_MODEL = bad
+      expect(spawnDefaultProblem()).toStartWith(`HYDRA_MODEL is \`${bad}\`, which no engine runs`)
+    }
+  })
 })
 
 describe('resolveLaunchSelection', () => {

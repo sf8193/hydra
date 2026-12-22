@@ -179,18 +179,35 @@ export function resolveLaunchSelection(raw: string, engine?: EngineName): { mode
 }
 
 /**
- * What a spawn runs, given what its caller named (`model`, `engine`, either or neither): the engine, and the model id it launches with. With no
- * model named (Codex asks its own runtime; agy needs one of its own named, the Claude default is none it can run), the engine's own default (its profile's `defaultModel`): `undefined` for an engine that asks its own runtime (Codex). The one
- * answer for the launch (`doSpawnSession`) and for a post that says who a run's session is (`runHeader`).
+ * What a spawn runs, given what its caller named (`model`, `engine`, either or neither): the engine, and the model id it launches with.
+ * Neither named: the spawn default (`spawnDefault`), on the engine its model belongs to. An engine named with no model: that engine's own
+ * default (its profile's `defaultModel`): `undefined` for an engine that asks its own runtime (Codex), the Claude default (`claudeDefaultModel`)
+ * for one that runs Claude's models. The one answer for the launch (`doSpawnSession`) and for a post that says who a run's session is (`runHeader`).
  */
 export function resolveSpawnTarget(model: string | undefined, engine: EngineName | undefined): { model: string | undefined; engine: EngineName } {
-  const selected = model ? resolveLaunchSelection(model, engine) : undefined
-  const run = engine ?? selected?.engine ?? 'claude'
-  const { defaultModel, aliases } = ENGINE_PROFILES[run]
-  return {
-    engine: run,
-    model: selected?.model ?? (defaultModel === 'own' ? undefined : defaultModel === 'spawn' ? withContextSuffix(spawnModel()) : aliases[defaultModel.alias]),
-  }
+  if (model) return resolveLaunchSelection(model, engine)
+  if (!engine) return spawnDefault()
+  const { defaultModel, aliases } = ENGINE_PROFILES[engine]
+  return { engine, model: defaultModel === 'own' ? undefined : defaultModel === 'spawn' ? claudeDefaultModel() : aliases[defaultModel.alias] }
+}
+
+/** The spawn default, HYDRA_MODEL (else DEFAULT_MODEL), read the way `spawn <alias>:` reads a model: an alias is its full id, and its engine is the one the model belongs to. */
+export function spawnDefault(): { model: string; engine: EngineName } {
+  return resolveLaunchSelection(spawnModel())
+}
+
+/** The model a launch takes when it names none and its engine runs the Claude default (`defaultModel: 'spawn'`): the spawn default when it is
+ *  a model of DEFAULT_MODEL's engine, else DEFAULT_MODEL. A default of another engine (HYDRA_MODEL=neon) is never sent to Claude. */
+export function claudeDefaultModel(): string {
+  const d = spawnDefault()
+  return d.engine === engineOfModel(DEFAULT_MODEL) ? d.model : DEFAULT_MODEL
+}
+
+/** Why HYDRA_MODEL is wrong, for `hydra config check` and `hydra health`: no engine places it, so a spawn that names no model starts Claude Code with it. Undefined when it is unset or placed. */
+export function spawnDefaultProblem(): string | undefined {
+  const raw = process.env.HYDRA_MODEL?.trim()
+  if (!raw || !modelRefusal(raw)) return undefined
+  return `HYDRA_MODEL is \`${raw}\`, which no engine runs: a spawn that names no model starts Claude Code on it, and Claude Code may refuse it. Use an alias (${ENGINE_ALIAS_KEYS.join(', ')}) or a full id starting ${MODEL_ID_PREFIXES.join(', ')}`
 }
 
 /** The model id an engine's alias names, or undefined. */
@@ -240,13 +257,6 @@ export function extractModelPrefix(raw: string): { model?: string; rest?: string
   const resolved = resolveModelAlias(match[1])
   if (!resolved) return { rest: raw }
   return { model: resolved, rest: match[2]?.trim() || undefined }
-}
-export function reviewModel(): string {
-  return process.env.HYDRA_REVIEW_MODEL?.trim() || spawnModel()
-}
-
-export function buildModel(): string {
-  return process.env.HYDRA_BUILD_MODEL?.trim() || spawnModel()
 }
 
 // ---------------------------------------------------------------------------

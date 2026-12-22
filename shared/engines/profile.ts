@@ -1,7 +1,7 @@
 // What one engine is: its name for a person, what its sessions can be asked, and the aliases and id prefix that name its models. Each engine keeps its own profile in its own file (shared/engines/<engine>.ts);
 // the list in shared/engines/index.ts is the only place that names them all. A profile is plain data, so config and the CLI can read it without importing an adapter.
 
-/** Which model a spawn that names none runs: `own` the engine asks its own runtime, `spawn` the daemon's spawn default (a Claude id), `{ alias }` one of the engine's own aliases. */
+/** Which model a spawn that names an engine and no model runs: `own` the engine asks its own runtime, `spawn` the Claude default (`claudeDefaultModel`: HYDRA_MODEL when it is Claude's, else DEFAULT_MODEL), `{ alias }` one of the engine's own aliases. */
 export type DefaultModel = 'own' | 'spawn' | { alias: string }
 
 export type EngineProfile = {
