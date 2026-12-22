@@ -42,7 +42,7 @@ describe('cards folded into one item add one act and no repeated link', () => {
     const line = text(pages).split('\n').filter(l => l.includes('NOCF-127'))
     expect(line).toHaveLength(1)
     const urls = [...line[0]!.matchAll(/\(<([^>]+)>\)/g)].map(m => m[1]!)
-    expect(urls).toEqual([CARD(1), url(1), 'https://x.test/task/127'])   // the act: the oldest card; the chip; the item's page once
+    expect(urls).toEqual([CARD(1), 'https://x.test/task/127', url(1)])   // the act: the oldest card; the item's page once, as the act's direct link; the chip
     expect(new Set(urls).size).toBe(urls.length)
     expect(text(pages)).not.toContain('Cancel')
   })

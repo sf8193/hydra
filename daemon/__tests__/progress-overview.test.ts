@@ -165,12 +165,14 @@ test('cut: an On you group that says how many are listed above stays when every 
 })
 
 // Guards: a link named by something unreadable in a masked link.
-test('a link is named short: PR number, issue number, Linear key, thread, else its host', () => {
+test('a link is named for what it opens: PR number, issue number, Linear key, thread, Slack, task, else its host', () => {
   expect(linkLabel('https://github.com/o/r/pull/10216/files')).toBe('PR #10216')
   expect(linkLabel('https://github.com/o/r/issues/4')).toBe('Issue #4')
   expect(linkLabel('https://linear.app/ang/issue/BANK-12/the-title')).toBe('BANK-12')
   expect(linkLabel('https://discord.com/channels/1/2/3')).toBe('thread')
-  expect(linkLabel('https://acme.slack.com/archives/C1/p2')).toBe('thread')
+  expect(linkLabel('https://acme.slack.com/archives/C1/p2')).toBe('Slack')
+  expect(linkLabel('https://acme.slack.com/archives/C1/p2?thread_ts=1.2')).toBe('Slack')
+  expect(linkLabel('https://ops.example.com/maintenance_tasks/ui/tasks/Maintenance::CatchUpTask')).toBe('task')
   expect(linkLabel('https://www.example.com/a/b')).toBe('example.com')
 })
 

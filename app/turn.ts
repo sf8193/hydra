@@ -67,12 +67,12 @@ export type ListedItem = { key: string; name?: string; label?: string; holder: O
 
 /**
  * The items of a session's overview as the board reads them (itemsOf, not the raw store): an item that sends no holder has its builder's effective turn,
- * a step held by a live session is `me`, a move links the reply that asked it, and `since` is when it began waiting (the item's own, else when hydra first saw it).
+ * a step held by a live session is `me`, `move_url` is the session's own (where the move is done), else the reply that carried it, and `since` is when it began waiting (the item's own, else when hydra first saw it).
  * The session's own lines and cards are not items here. Absent for a session whose overview has none, so a script can tell "none" from "not asked".
  */
 export const itemsListed = (info: SessionInfo, lenders: readonly TurnLender[], names: ReadonlyMap<string, string>): { items?: ListedItem[] } => {
   const items = itemsOf({ sessionId: info.sessionId, name: info.tmuxName, url: sessionUrl(info), openLines: false, ...(info.progress ? { progress: info.progress } : {}), turns: turnsUnder(info.sessionId, lenders), names }).items.filter(i => !i.derived)
-  return items.length ? { items: items.map((i): ListedItem => ({ key: i.key, ...(i.name ? { name: i.name } : {}), ...(i.label ? { label: i.label } : {}), holder: i.holder, ...(i.heldBy ? { heldBy: i.heldBy } : {}), move: i.move, ...(i.moveUrl ? { move_url: i.moveUrl } : {}), since: i.since ?? i.seen, ...(i.links?.length ? { links: i.links } : {}), ...(i.builder ? { builder: i.builder } : {}) })) } : {}
+  return items.length ? { items: items.map((i): ListedItem => ({ key: i.key, ...(i.name ? { name: i.name } : {}), ...(i.label ? { label: i.label } : {}), holder: i.holder, ...(i.heldBy ? { heldBy: i.heldBy } : {}), move: i.move, ...(i.directUrl ?? i.moveUrl ? { move_url: i.directUrl ?? i.moveUrl } : {}), since: i.since ?? i.seen, ...(i.links?.length ? { links: i.links } : {}), ...(i.builder ? { builder: i.builder } : {}) })) } : {}
 }
 
 /** A session's turn as a script reads it (list_sessions, `hydra list --json`): whose it is (absent: it has not said), the next step and where it is done. Absent entirely for a session with no progress and no fact. */

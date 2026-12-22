@@ -72,7 +72,7 @@ export const notListedText = (n: HomeBoard['notListed']): string | undefined => 
 export const footnoteText = (b: Pick<HomeBoard, 'notListed' | 'rootMissing'>, escape: (s: string) => string = s => s): string | undefined => [...(b.rootMissing ? [`tree_root ${escape(b.rootMissing)} is not live: every session is drawn`] : []), ...(notListedText(b.notListed) ? [notListedText(b.notListed)!] : [])].join(' · ') || undefined
 
 /** One thing waiting on the operator: a `needs_you` line, an overview item held by "you" or a decision card, with the session it is in (absent on that session's own board, where every line is its). */
-export type BoardNeed = { session?: { name: string; url: string }; /** Who holds it, when it is someone else's (On others). */ holder?: string; text: string; /** Where the move is done, when the item has it: the text is drawn as a link. */ moveUrl?: string; /** The item's key, when it is one. */ key?: string; /** The decision card's id, when it is one. */ decision?: string; /** The card's case, read by onYouOf to fold the card into an item with that key; never drawn. */ case?: string; /** Links the line draws after its chip: the `move_url` an item gave up to the card it folded in. */ links?: BoardItemLink[]; url?: string; /** The item's short name, its label and the builder working on it, when it has them. */ name?: string; label?: string; chip?: BoardChip; /** When it began waiting, ms. */ since: number; /** How long it has waited, when that is long (waitMark). */ wait?: string }
+export type BoardNeed = { session?: { name: string; url: string }; /** Who holds it, when it is someone else's (On others). */ holder?: string; text: string; /** Where the move is done, when the item has it: the text is drawn as a link. */ moveUrl?: string; /** The item's key, when it is one. */ key?: string; /** The decision card's id, when it is one. */ decision?: string; /** The card's case, read by onYouOf to fold the card into an item with that key; never drawn. */ case?: string; /** Where the move is done, when `moveUrl` is the message that explains it (OverviewItem.direct), with its name and CI mark: drawn after the move. */ direct?: BoardItemLink; url?: string; /** The item's short name, its label and the builder working on it, when it has them. */ name?: string; label?: string; chip?: BoardChip; /** When it began waiting, ms. */ since: number; /** How long it has waited, when that is long (waitMark). */ wait?: string }
 export type BoardOnYou = { needs: BoardNeed[]; /** Past the lines kept: counted, not listed. */ more: number; /** Of those counted in `more`, how many have waited a day or more. */ pastDay: number }
 /** The board-wide On me or On others: the items held by me or by someone else, oldest first, as many as the gateway has room for; the rest counted in `more`. Each item names its holder (`holder`) when it is someone else. */
 export type BoardHeld = { items: BoardNeed[]; /** Past the lines kept: counted, not listed. */ more: number; /** Of those counted in `more`, how many have waited a day or more. */ pastDay: number }
@@ -124,9 +124,9 @@ export function turnsUnder(root: string, all: readonly TurnLender[]): ReadonlyMa
   return new Map(all.flatMap(l => l.sessionId !== root && under(l.sessionId) ? [[l.name.toLowerCase(), { ...l.turn, ...(l.lastNext ? { lastNext: l.lastNext } : {}), sessionId: l.sessionId }] as const] : []))
 }
 
-type OnYouRow = { sessionId: string; name: string; url: string; openLines: boolean; /** Where a ticket key opens (`[tickets] url`): an item whose key is one and that has no page of its own takes it. */ tickets?: TicketLinks; /** The turn of every live session by lowercase name: an item that names one as its `builder` takes its holder, next and next_url from it (itemsOf). */ turns?: ReadonlyMap<string, BuilderTurn>; /** An item takes this session's turn (itemsOf of some row): its own status and declared turn then count once, as that item (onYouOf), and not in its own row's headline. */ turnCarried?: true; /** The sessions folded into this row's overview, which its items' `builder` names. */ kids?: readonly BoardKid[]; /** Where each live session's thread is, by lowercase name, on a board that nests: an item's `builder` is then a link to it, never a chip. */ names?: ReadonlyMap<string, string>; /** Set (ms: its last activity) for a folded session whose status is Needs you with no line to say it: the top On you gives it one, so it counts there as in the headline. */ silentSince?: number; /** What its status holds it on the operator for (a dialog, a login, ...), when it does, and since when hydra first read it (ms): a need of its own, whatever its progress says or lacks. */ statusNeed?: { move: string; moveUrl?: string; since: number; label?: string }; progress?: { inFlight?: string; next?: string; needsYou: string[]; at: number; needsSeen?: Record<string, number>; holder?: OverviewHolder; nextUrl?: string; /** The reply that asked each line or item held by "you" (SessionProgress.askUrls). */ askUrls?: Record<string, string>; /** Set when the turn is hydra's reading of a fact, not the session's word (effectiveTurn): the holder, next and nextUrl are then that fact's. */ by?: TurnFact; overview?: ProgressOverview }; /** Its thread's decision cards waiting on the operator, oldest first. */ decisions?: BoardDecision[] }
+type OnYouRow = { sessionId: string; name: string; url: string; openLines: boolean; /** Where a ticket key opens (`[tickets] url`): an item whose key is one and that has no page of its own takes it. */ tickets?: TicketLinks; /** The turn of every live session by lowercase name: an item that names one as its `builder` takes its holder, next and next_url from it (itemsOf). */ turns?: ReadonlyMap<string, BuilderTurn>; /** An item takes this session's turn (itemsOf of some row): its own status and declared turn then count once, as that item (onYouOf), and not in its own row's headline. */ turnCarried?: true; /** The sessions folded into this row's overview, which its items' `builder` names. */ kids?: readonly BoardKid[]; /** Where each live session's thread is, by lowercase name, on a board that nests: an item's `builder` is then a link to it, never a chip. */ names?: ReadonlyMap<string, string>; /** Set (ms: its last activity) for a folded session whose status is Needs you with no line to say it: the top On you gives it one, so it counts there as in the headline. */ silentSince?: number; /** What its status holds it on the operator for (a dialog, a login, ...), when it does, and since when hydra first read it (ms): a need of its own, whatever its progress says or lacks. */ statusNeed?: { move: string; moveUrl?: string; since: number; label?: string }; progress?: { inFlight?: string; next?: string; needsYou: string[]; at: number; needsSeen?: Record<string, number>; holder?: OverviewHolder; nextUrl?: string; /** The reply that first carried each line or item (SessionProgress.askUrls). */ askUrls?: Record<string, string>; /** Set when the turn is hydra's reading of a fact, not the session's word (effectiveTurn): the holder, next and nextUrl are then that fact's. */ by?: TurnFact; overview?: ProgressOverview }; /** Its thread's decision cards waiting on the operator, oldest first. */ decisions?: BoardDecision[] }
 
-/** How a progress names the reply that asked a `needs_you` line (or the next step of a turn of "you"), and one that asked an overview item held by "you" (SessionProgress.askUrls): the one spelling both the store (app/progress.ts) and the board read by. */
+/** How a progress names the reply that asked a `needs_you` line (or the next step of a turn of "you"), and one that first carried an overview item (SessionProgress.askUrls): the one spelling both the store (app/progress.ts) and the board read by. */
 export const lineAskKey = (text: string): string => text.toLowerCase()
 export const itemAskKey = (key: string, move: string): string => `item\n${key}\n${move.toLowerCase()}`
 
@@ -182,10 +182,19 @@ export function itemsFollowing(items: readonly SentItem[], r: Partial<Pick<OnYou
 /** What an item that follows a builder says when it has no turn to follow and no next step known. */
 export const NO_TURN_YET = 'no turn yet'
 
-/** An overview item the session sent as held by "you" and gave no `move_url`, linked to the reply that asked it, when hydra has it. */
+/**
+ * An item whose act links to a message where it is explained: its move_url, if any, becomes its direct link, drawn after the move as a second link. The one
+ * rule for an item with both a message and a move_url (the decision card folded into an item takes it too, onYouOf).
+ */
+export const actAt = (i: OverviewItem, message: string): OverviewItem => {
+  const { moveUrl, ...rest } = i
+  const directUrl = i.directUrl ?? (moveUrl && !sameLink(moveUrl, message) ? moveUrl : undefined)
+  return { ...rest, moveUrl: message, ...(directUrl ? { directUrl } : {}) }
+}
+/** An overview item as the session sent it, its act linked to the reply that first carried it, when hydra has it. An item that takes a builder's turn is that builder's step: it keeps the builder's link. */
 const askedIn = (p: NonNullable<OnYouRow['progress']>, f: { item: OverviewItem; took?: BuilderTurn }): OverviewItem => {
-  const url = f.took || f.item.holder !== 'you' || f.item.moveUrl ? undefined : p.askUrls?.[itemAskKey(f.item.key, f.item.move)]
-  return url ? { ...f.item, moveUrl: url } : f.item
+  const url = f.took ? undefined : p.askUrls?.[itemAskKey(f.item.key, f.item.move)]
+  return url ? actAt(f.item, url) : f.item
 }
 
 /** An item whose key is a ticket's and that has no page of its own, on that ticket's page. */
@@ -213,7 +222,7 @@ function keyedNeed(r: Pick<OnYouRow, 'kids' | 'names'>, i: OverviewItem): Omit<B
   const kid = i.builder ? r.kids?.find(k => k.name.toLowerCase() === i.builder!.toLowerCase()) : undefined
   // The holding session is the one acting: its chip, unless it is the builder, whose chip says more.
   const holderChip = i.heldBy && i.heldBy.toLowerCase() !== i.builder?.toLowerCase() ? { chip: { name: i.heldBy, ...(r.names?.get(i.heldBy.toLowerCase()) ? { url: r.names.get(i.heldBy.toLowerCase())! } : {}) } } : undefined
-  return { text: i.move, ...(i.moveUrl ? { moveUrl: i.moveUrl } : {}), key: i.key, ...(i.url ? { url: i.url } : {}), ...(i.name ? { name: i.name } : {}), ...(i.label ? { label: i.label } : {}), ...(holderChip ?? (i.builder ? { chip: kid || !r.names ? chipOf(i.builder, kid) : { name: i.builder, ...(r.names.get(i.builder.toLowerCase()) ? { url: r.names.get(i.builder.toLowerCase())! } : {}) } } : {})), since: i.since ?? i.seen }
+  return { text: i.move, ...(i.moveUrl ? { moveUrl: i.moveUrl } : {}), ...(i.directUrl ? { direct: directLink(i.directUrl) } : {}), key: i.key, ...(i.url ? { url: i.url } : {}), ...(i.name ? { name: i.name } : {}), ...(i.label ? { label: i.label } : {}), ...(holderChip ?? (i.builder ? { chip: kid || !r.names ? chipOf(i.builder, kid) : { name: i.builder, ...(r.names.get(i.builder.toLowerCase()) ? { url: r.names.get(i.builder.toLowerCase())! } : {}) } } : {})), since: i.since ?? i.seen }
 }
 
 /** What one session puts on the operator: its items held by "you" (itemsOf), a derived one keyless (it is the session's line or card, not a keyed case). */
@@ -308,12 +317,13 @@ export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: 
     const item = [...all.values()].find(a => a.key?.toLowerCase() === n.case!.toLowerCase())
     if (!item) continue
     standsFor.set(`${r.sessionId}\n${n.text}`, item)
-    // The act links the oldest card folded in, where its buttons are; the item's own move_url is a link at the end of the line, once. A later card on the case adds nothing.
+    // The act links the oldest card folded in, where its buttons are; the item's own move_url is its direct link, after the move (actAt's rule). A later card on the case adds nothing.
     if (acted.has(item)) continue
     acted.add(item)
     const card = n.moveUrl ?? r.url
-    if (item.moveUrl && !sameLink(item.moveUrl, card)) item.links = [...(item.links ?? []), { url: item.moveUrl, label: linkLabel(item.moveUrl) }]
+    const direct = item.direct ?? (item.moveUrl && !sameLink(item.moveUrl, card) ? directLink(item.moveUrl) : undefined)
     item.moveUrl = card
+    if (direct) item.direct = direct
   }
   const sorted = [...all.values()].sort((a, b) => a.since - b.since)
   const { drawn, more, pastDay } = listOldest(sorted, uncut ? Infinity : ON_YOU_LINES, fits, now)
@@ -423,7 +433,7 @@ export type TurnFact = 'status' | 'reply' | 'ask'
 /** What a chip says of a folded session that owes its parent a report and holds no other turn. */
 export const OWES_REPORT = 'Owes a report'
 /** One thing the session is carrying: `key` names it (a case, a ticket), `url` is where it lives, `move` the next step in plain words, `since` (epoch ms) when it began waiting, `links` the threads and pages around it. */
-export type OverviewItem = { key: string; url?: string; /** Where the move is done: the board draws the move text as a link to it (the key keeps linking to `url`). */ moveUrl?: string; /** A short name for it (2–4 words, at most ITEM_NAME_MAX characters), drawn after the key. */ name?: string; /** Where it stands, in a few words (at most ITEM_LABEL_MAX characters), drawn as a tag after the name; the name says what it is, the label how it is going. */ label?: string; /** The session working on it, by name: drawn as a chip linking to its thread. */ builder?: string; move: string; holder: OverviewHolder; since?: number; /** When hydra first saw this key with this holder, ms: an item with no `since` is as old as this, however often the session sends it again. */ seen: number; links?: string[]; /** Written by hydra from the session's own fields (itemsOf), not sent: its key names the session and is not drawn, since the row or run already does. */ derived?: true; /** The decision card it is, when derived from one (itemsOf), and that card's case. */ decision?: string; case?: string; /** The live session that holds the step (rule: a step held by a live session is hydra's): its chip, being the one acting, ends the line (keyedNeed). */ heldBy?: string }
+export type OverviewItem = { key: string; url?: string; /** Where the act links: the board draws the move text as a link to it (the key keeps linking to `url`). The item's `move_url`, or the message that explains the move when hydra has one (actAt). */ moveUrl?: string; /** Where the move is done, when `moveUrl` is the message that explains it: the item's `move_url`, drawn after the move as a second link. Written by hydra (actAt), never sent. */ directUrl?: string; /** A short name for it (2–4 words, at most ITEM_NAME_MAX characters), drawn after the key. */ name?: string; /** Where it stands, in a few words (at most ITEM_LABEL_MAX characters), drawn as a tag after the name; the name says what it is, the label how it is going. */ label?: string; /** The session working on it, by name: drawn as a chip linking to its thread. */ builder?: string; move: string; holder: OverviewHolder; since?: number; /** When hydra first saw this key with this holder, ms: an item with no `since` is as old as this, however often the session sends it again. */ seen: number; links?: string[]; /** Written by hydra from the session's own fields (itemsOf), not sent: its key names the session and is not drawn, since the row or run already does. */ derived?: true; /** The decision card it is, when derived from one (itemsOf), and that card's case. */ decision?: string; case?: string; /** The live session that holds the step (rule: a step held by a live session is hydra's): its chip, being the one acting, ends the line (keyedNeed). */ heldBy?: string }
 /**
  * An item as the session sent it, and as it is stored: an item that names a `builder` may leave `holder` out, which follows that session's turn (itemsOf). Everything
  * that draws or counts reads the item as itemsOf gives it, an OverviewItem, which always has a holder.
@@ -448,7 +458,7 @@ export const chipOf = (name: string, kid?: BoardKid): BoardChip => kid ? { name:
 /** A link an item draws: `mark` is the CI state hydra knows of the PR it is (ciMark). */
 export type BoardItemLink = { url: string; label: string; mark?: string }
 /** An item as the board draws it: its `wait` is its waitMark, when long; its links carry their CI mark, with the builder's thread left to its chip. */
-export type BoardItem = Omit<OverviewItem, 'links' | 'builder'> & { wait?: string; /** The CI mark of the PR `moveUrl` is, when the session watches it (a link equal to `moveUrl` is not drawn, so the mark moves here). */ moveMark?: string; links?: BoardItemLink[]; chip?: BoardChip }
+export type BoardItem = Omit<OverviewItem, 'links' | 'builder' | 'directUrl'> & { wait?: string; /** Where the move is done, after the move (OverviewItem.directUrl), with its name and CI mark. */ direct?: BoardItemLink; /** The CI mark of the PR `moveUrl` is, when the session watches it (a link equal to `moveUrl` is not drawn, so the mark moves here). */ moveMark?: string; links?: BoardItemLink[]; chip?: BoardChip }
 export type OverviewGroup = { kind: 'you' | 'me' | 'others'; title: string; items: BoardItem[]; /** Shown when there are no items. */ empty?: string; /** Items held back because the board's top On you already lists them: counted, not drawn again. */ above?: number }
 
 /** A group as the session sent it, before the board draws its items. */
@@ -516,7 +526,6 @@ export const linkKey = (url: string): string => { try { return new URL(url).href
 /** The links of a line without a repeat: none equal to a URL the line already draws (`seen`: its key's, its move's, its chip's), none twice. The one filter every line drawer uses. */
 export const dropRepeats = (links: readonly string[], seen: readonly (string | undefined)[]): string[] => links.filter((l, n, all) => !seen.some(s => s && sameLink(l, s)) && all.findIndex(o => sameLink(o, l)) === n)
 /** A need's links as its line draws them (see dropRepeats). */
-export const needLinks = (n: BoardNeed): BoardItemLink[] => { const keep = new Set(dropRepeats((n.links ?? []).map(l => l.url), [n.url, n.moveUrl, chipOfNeed(n)?.url])); return (n.links ?? []).filter((l, i, all) => keep.has(l.url) && all.findIndex(o => o.url === l.url) === i) }
 /** Whether two URLs are one link: as linkKey, a trailing slash apart. */
 export const sameLink = (a: string, b: string): boolean => linkKey(a).replace(/\/+$/, '') === linkKey(b).replace(/\/+$/, '')
 
@@ -537,7 +546,7 @@ export function boardOverview(o: { lead?: string; items: OverviewItem[] }, state
   const placed = new Set<BoardKid>()
   // The item as drawn: its wait, its links with their CI mark, the builder as a chip. A builder's thread is its chip, not also a link; a folded session's open lines are drawn under the first chip that names it.
   const drawn = (i: OverviewItem): BoardItem => {
-    const { links, builder, ...rest } = i
+    const { links, builder, directUrl: direct, ...rest } = i
     const kid = builder ? kids.get(builder.toLowerCase()) : undefined
     const live = kid ?? (builder ? known.get(builder.toLowerCase()) : undefined)
     const chip = builder ? (draw.plain ? (live ? { name: live.name, url: live.url } : { name: builder }) : chipOf(builder, live)) : undefined
@@ -548,10 +557,11 @@ export function boardOverview(o: { lead?: string; items: OverviewItem[] }, state
       if (lines.length) chip.lines = lines
     }
     const w = waitMark(i.since ?? i.seen, now)
-    // A line draws each URL once: a link equal to the key's, the move's or the chip's (a thread the chip already opens) is not drawn again, nor is one sent twice.
-    const shownLinks = dropRepeats(links ?? [], [i.url, i.moveUrl, chip?.url, live?.url]).map((url): BoardItemLink => ({ url, label: linkLabel(url), ...(ciMark(ci.get(linkKey(url)) ?? '') ? { mark: ciMark(ci.get(linkKey(url))!) } : {}) }))
+    // A line draws each URL once: a link equal to the key's, the move's, the direct link's or the chip's (a thread the chip already opens) is not drawn again, nor is one sent twice.
+    const marked = (url: string): BoardItemLink => ({ url, label: linkLabel(url), ...(ciMark(ci.get(linkKey(url)) ?? '') ? { mark: ciMark(ci.get(linkKey(url))!) } : {}) })
+    const shownLinks = dropRepeats(links ?? [], [i.url, i.moveUrl, direct, chip?.url, live?.url]).map(marked)
     const moveMark = i.moveUrl ? ciMark(ci.get(linkKey(i.moveUrl)) ?? '') : ''
-    return { ...rest, ...(moveMark ? { moveMark } : {}), ...(w ? { wait: w } : {}), ...(shownLinks.length ? { links: shownLinks } : {}), ...(chip ? { chip } : {}) }
+    return { ...rest, ...(moveMark ? { moveMark } : {}), ...(direct ? { direct: marked(direct) } : {}), ...(w ? { wait: w } : {}), ...(shownLinks.length ? { links: shownLinks } : {}), ...(chip ? { chip } : {}) }
   }
   // The top On you lists an item held by you: its row says how many, and keeps only the ones the top could not list.
   const [you, ...held] = plain
@@ -685,10 +695,16 @@ export const looseCi = (ci: BoardProgress['ci'], groups: readonly OverviewGroup[
 }
 
 const THREAD_LINK = /^https:\/\/(?:(?:ptb\.|canary\.)?discord(?:app)?\.com\/channels\/|[\w-]+\.slack\.com\/archives\/)/
-/** A short name for a link: "PR #10216", "Issue #4", a Linear key, a chat "thread", else its host. */
+/** A Slack message, thread or draft: a link into the operator's Slack, not a hydra thread. */
+const SLACK_LINK = /^https:\/\/[\w-]+\.slack\.com\//
+/** A maintenance task's page (`/maintenance_tasks/`): a task to run. */
+const TASK_PATH = /\/maintenance_tasks\//
+/** A short name for a link, saying what it opens: "PR #10216", "Issue #4", a Linear key, "Slack" for anything in Slack, "thread" for a Discord thread, "task" for a maintenance task, else its host. */
 export function linkLabel(url: string): string {
+  if (SLACK_LINK.test(url)) return 'Slack'
   if (THREAD_LINK.test(url)) return 'thread'
   const u = new URL(url)
+  if (TASK_PATH.test(u.pathname)) return 'task'
   const path = u.pathname
   const gh = u.hostname === 'github.com' ? /^\/[^/]+\/[^/]+\/(pull|issues)\/(\d+)/.exec(path) : null
   if (gh) return `${gh[1] === 'pull' ? 'PR' : 'Issue'} #${gh[2]}`
@@ -696,6 +712,9 @@ export function linkLabel(url: string): string {
   if (lin) return lin[1]!
   return u.hostname.replace(/^www\./, '').slice(0, 30)
 }
+
+/** A direct link with its name. Its CI mark is the board's to add (drawn, in boardOverview); the On you's lines carry none. */
+const directLink = (url: string): BoardItemLink => ({ url, label: linkLabel(url) })
 
 export type BoardProgress = {
   /** What the session itself is on (itemsOf's `self`): one line under its overview, with the PRs it names linked. */

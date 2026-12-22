@@ -3,6 +3,7 @@ import type { APIEmbed } from 'discord.js'
 import { discordHomePages, onYouFits } from '../discord-home.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { NEEDS_LAYOUT } from '../../shared/home-layout.js'
+import { itemAskKey } from '../../shared/home-board.js'
 
 // The scoped /action_items board (no tree): every ask is one line, oldest first, the session or builder it came from the chip at its end.
 type Row = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[0][number]
@@ -137,8 +138,8 @@ describe('a decision card folds into the item it is about', () => {
   // Guards: the operator asked the same thing twice, once as the card and once as the child's item.
   test('a card whose case is the key of an item held by you, from any session, is not a line of its own', () => {
     const t = group(scoped([asked([card('d1', 'Cancel the workflows?', { case: 'nocf-127' })]), child], 'pm'), /On you/)
-    // The act links the card, where its buttons are; the item's own move_url is a link at the end.
-    expect(t).toEqual([`- **NOCF-127** · [approve the sweep](<${CARD}>) · [camel](<${url(1)}>) · [x.test](<https://x.test/task/127>)`])
+    // The act links the card, where its buttons are; the item's own move_url is its direct link, right after it.
+    expect(t).toEqual([`- **NOCF-127** · [approve the sweep](<${CARD}>) · [x.test ↗](<https://x.test/task/127>) · [camel](<${url(1)}>)`])
   })
   // Guards: the folded line losing its way to the card when the item sends no link.
   test('an item with no link of its own links the card too', () => {
@@ -157,5 +158,23 @@ describe('a decision card folds into the item it is about', () => {
   test('the row does not draw the folded card again', () => {
     const pages = scoped([asked([card('d1', 'Cancel the workflows?', { case: 'NOCF-127' })]), child], 'pm')
     expect(textOf(pages)).not.toContain('Cancel the workflows?')
+  })
+})
+
+// Guards: an item whose explaining reply is known still linking a bare page, or the direct link dropped.
+describe('an item with the reply that carried it and a move_url: the act opens the reply, the direct link follows it', () => {
+  const REPLY = 'https://discord.com/channels/1/2/101'
+  const TASK = 'https://ops.example.com/maintenance_tasks/ui/tasks/CatchUp'
+  const withReply = (items: Item[]) => {
+    const r = session('pm', items, {}, 0)
+    return { ...r, progress: { ...r.progress!, askUrls: Object.fromEntries(items.map(i => [itemAskKey(i.key, i.move), REPLY])) } } as Row
+  }
+  test('on you and on others alike, named for what the direct link opens', () => {
+    const pages = scoped([withReply([
+      { key: 'K-1', move: 'start the dry run', holder: 'you', since: 100_000, moveUrl: TASK },
+      { key: 'K-2', move: 'send the reply', holder: { external: 'ops' }, since: 120_000, moveUrl: 'https://acme.slack.com/archives/C1/p2' },
+    ])], 'pm')
+    expect(group(pages, /On you/)).toEqual([`- **K-1** · [start the dry run](<${REPLY}>) · [task ↗](<${TASK}>)`])
+    expect(group(pages, /On others/)).toEqual([`- **K-2** · **ops** · [send the reply](<${REPLY}>) · [Slack ↗](<https://acme.slack.com/archives/C1/p2>)`])
   })
 })
