@@ -4,7 +4,7 @@ import type { SessionInfo } from '../../sessions/registry.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { _resetReplyGuardForTesting, notePendingReply } from '../../app/reply-guard.js'
 import { _clearAsks, noteSend } from '../../sessions/asks.js'
-import { lendersOf, overviewOf } from '../../app/turn.js'
+import { itemsListed, lendersOf, liveNamesOf, overviewOf } from '../../app/turn.js'
 import { occupied } from '../../sessions/occupancy.js'
 import { occupancy } from '../../sessions/session-reachability.js'
 import type { HomeStatus } from '../../shared/home-board.js'
@@ -198,5 +198,34 @@ describe('hydra list --json says what the board says', () => {
     const b1 = mk('bt-b1', 'b1', { parentId: 'bt-o', progress: progress({ holder: { external: 'legal' }, next: 'legal reviews', nextUrl: 'https://l.test/r' }) })
     const lenders = lendersOf([owner, b1], ['working', 'working'])
     expect(overviewOf(owner, lenders).overview!.items.map(i => [i.key, i.holder, i.move, i.moveUrl])).toEqual([['T-1', { external: 'legal' }, 'legal reviews', 'https://l.test/r'], ['T-2', 'me', 'mine', undefined]])
+  })
+
+  // Guards: the on-call wake check reading a step that is stale on the board: the items a script gets are the board's, fields and holders resolved, none when none.
+  test('items: the overview as the board reads it, in the tool\'s field names; absent when a session has none', () => {
+    const owner = ownerOf([
+      { ...follow('T-1', 'b1', 'wait'), name: 'Wire', label: 'stuck', url: 'https://l.test/t1', links: ['https://l.test/a'] },
+      { ...item('T-2', 'b1', { external: 'b1' }, 'ask b1'), moveUrl: 'https://l.test/m', since: 123 },
+      item('T-3', undefined, { external: 'bank' }, 'wait for the bank'),
+    ])
+    const b1 = mk('bt-b1', 'b1', { parentId: 'bt-o', progress: progress({ holder: { external: 'legal' }, next: 'legal reviews', nextUrl: 'https://l.test/r' }) })
+    const lenders = lendersOf([owner, b1], ['working', 'working'])
+    const listed = itemsListed(owner, lenders, liveNamesOf([owner, b1])).items!
+    expect(listed[0]).toMatchObject({ key: 'T-1', name: 'Wire', label: 'stuck', holder: { external: 'legal' }, move: 'legal reviews', move_url: 'https://l.test/r', builder: 'b1', links: ['https://l.test/a'] })
+    expect(typeof listed[0]!.since).toBe('number')
+    expect(listed[1]).toMatchObject({ key: 'T-2', holder: 'me', heldBy: 'b1', move_url: 'https://l.test/m', since: 123 })   // held by a live session: hydra's own
+    expect(listed[2]).toMatchObject({ key: 'T-3', holder: { external: 'bank' } })
+    expect(listed[2]!.since).toBe(now - 1000)   // no `since` sent: when hydra first saw it (`seen`)
+    expect(Object.keys(listed[2]!).sort()).toEqual(['holder', 'key', 'move', 'since'])   // nothing absent is written as undefined
+    expect(itemsListed(b1, lenders, liveNamesOf([owner, b1]))).toEqual({})
+  })
+
+  // Guards: a step held by a session that is gone read as hydra's own, as if a live session were acting on it.
+  test('items: a step held by a dead session stays an outside holder; the board and the list name the same live sessions', () => {
+    const owner = ownerOf([item('T-1', undefined, { external: 'b1' }, 'ask b1')])
+    const b1 = mk('bt-b1', 'b1', { parentId: 'bt-o', progress: progress(), deadAt: now })
+    const lenders = lendersOf([owner, b1], ['working', 'working'])
+    expect(liveNamesOf([owner, b1]).has('b1')).toBe(false)
+    expect(itemsListed(owner, lenders, liveNamesOf([owner, b1])).items![0]).toMatchObject({ holder: { external: 'b1' } })
+    expect(itemsListed(owner, lenders, liveNamesOf([owner, b1])).items![0]).not.toHaveProperty('heldBy')
   })
 })

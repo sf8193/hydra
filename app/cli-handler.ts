@@ -1,5 +1,5 @@
 import { registry, threadRegistry } from '../sessions/registry.js'
-import { lendersOf, overviewOf, turnOf } from './turn.js'
+import { itemsListed, lendersOf, liveNamesOf, overviewOf, turnOf } from './turn.js'
 import { listedStatuses } from './dashboard.js'
 import { isToolAllowed, pushChangedToolSurfaces, refusalText } from '../sessions/tool-surface.js'
 import { transport } from '../sessions/bridge-transport.js'
@@ -179,6 +179,7 @@ async function handleList(req: CLIRequestFor<'list'>): Promise<CLIResponse> {
   const sorted = [...registry.values()].sort((a, b) => b.lastActive - a.lastActive)
   const statuses = await listedStatuses(sorted)
   const lenders = lendersOf(sorted, statuses)
+  const live = liveNamesOf(sorted)
   const list = sorted.map((s, i) => ({
     name: s.tmuxName,
     sessionId: s.sessionId,
@@ -192,6 +193,7 @@ async function handleList(req: CLIRequestFor<'list'>): Promise<CLIResponse> {
     ...(s.initiator && { initiator: s.initiator }),
     ...turnOf(s, statuses[i]),
     ...overviewOf(s, lenders),
+    ...itemsListed(s, lenders, live),
   }))
   // A dead record still in the registry is already listed above.
   return respond(req, true, [...list, ...ended.filter(e => !list.some(l => l.threadId === e.thread_id))])
