@@ -203,6 +203,19 @@ export function claudeDefaultModel(): string {
   return d.engine === engineOfModel(DEFAULT_MODEL) ? d.model : DEFAULT_MODEL
 }
 
+/** Why a `read_only` spawn is refused: the engine it runs, as `resolveSpawnTarget` resolves it (a named model's, a fork's source's, else the spawn default's), cannot enforce it. Undefined when it can. */
+export function readOnlyRefusal(model: string | undefined, engine: EngineName | undefined, modelNamed: boolean): string | undefined {
+  const runs = ENGINE_PROFILES[resolveSpawnTarget(model, engine).engine]
+  return runs.enforcesReadOnly ? undefined : `read_only is not enforced on ${runs.label} sessions${modelNamed ? '' : ` (the spawn default, HYDRA_MODEL, is ${runs.label}'s)`} — name a Claude model`
+}
+
+/** What main starts on without `[main] model`: Claude Code runs it, so the Claude default (`claudeDefaultModel`), and why HYDRA_MODEL was passed over when it is another engine's. */
+export function mainDefaultModel(): { model: string; from: 'HYDRA_MODEL' | 'the default'; passedOver?: string } {
+  const raw = process.env.HYDRA_MODEL?.trim(), spawns = spawnDefault(), model = claudeDefaultModel()
+  if (!raw || model === spawns.model) return { model, from: raw ? 'HYDRA_MODEL' : 'the default' }
+  return { model, from: 'the default', passedOver: `HYDRA_MODEL (${raw}) runs on ${ENGINE_PROFILES[spawns.engine].label}, and main runs on Claude, so main starts on the default` }
+}
+
 /** What a review run's sessions start on when the review names no model: HYDRA_REVIEW_MODEL, read as `spawnDefault` reads HYDRA_MODEL, else the spawn default. */
 export function reviewDefault(): { model: string; engine: EngineName } {
   const raw = process.env.HYDRA_REVIEW_MODEL?.trim()
