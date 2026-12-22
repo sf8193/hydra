@@ -2,7 +2,7 @@
  * The Home board (shared/home-board.ts) as Slack's App Home tab: Block Kit, the board's plain text escaped here and nowhere else.
  */
 
-import { moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, inTrouble, chipOfNeed, oldestFirst, LONG_IDLE_TITLE, prMentions, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardHeld } from '../shared/home-board.js'
+import { moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, inTrouble, chipOfNeed, needLinks, oldestFirst, LONG_IDLE_TITLE, prMentions, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardHeld } from '../shared/home-board.js'
 import { cutAtWord, firstChars } from '../shared/text.js'
 import { homeStatusAction, homeStatusLabel, homeStatusName, homeStatusTone } from '../infra/home-status.js'
 import { esc, link, statusButton, type HomeTabBlock, type HomeTabButton } from './slack-blocks.js'
@@ -127,7 +127,7 @@ const onYouLine = (n: BoardNeed, line: readonly ItemField[]): string => `• ${f
   ...(n.key ? { key: n.url ? `<${url(n.url)}|${esc(n.key)}>` : esc(n.key), ...(n.name ? { name: esc(n.name) } : {}) } : {}), ...(n.label ? { label: `\`${esc(n.label)}\`` } : {}),
   ...(n.holder ? { holder: `*${esc(n.holder)}*` } : {}), move: moveText(n.text, n.moveUrl),
   ...(n.wait ? { since: n.wait } : {}), ...(chipOfNeed(n) ? { builder: chipText(chipOfNeed(n)!) } : {}),
-  ...(n.links?.length ? { links: n.links.map(l => `<${url(l.url)}|${esc(l.label)}>`).join(' · ') } : {}),
+  ...(needLinks(n).length ? { links: needLinks(n).map(l => `<${url(l.url)}|${esc(l.label)}>`).join(' · ') } : {}),
 })}`
 /** One line per need, oldest first; the builder or the session that sent it is the chip at its end. */
 const onYouBody = (needs: BoardNeed[], more: number, pastDay: number, line: readonly ItemField[] = DEFAULT_LINE): string[] => [...oldestFirst(needs).map(n => onYouLine(n, line)), ...(more ? [`_${moreText(more, pastDay)}_`] : [])]

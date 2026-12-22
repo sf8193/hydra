@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { APIEmbed } from 'discord.js'
-import { discordHomePages } from '../discord-home.js'
+import { discordHomePages, onYouFits } from '../discord-home.js'
+import { NEEDS_LAYOUT } from '../../shared/home-layout.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 
 type Row = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[0][number]
@@ -27,5 +28,22 @@ describe('a line draws each URL once', () => {
     expect(line).not.toContain('t.test/move/')
     expect(line).not.toContain('t.test/k1/')
     expect(line.split(th).length - 1).toBe(1)   // the chip's own link only
+  })
+})
+
+describe('cards folded into one item add one act and no repeated link', () => {
+  const CARD = (n: number) => `https://discord.com/channels/1350000000000000000/1582166272206970952/15821664000000000${n}`
+  // Guards: "host · thread · thread" on a group line: each folded card pushed the item's previous move URL into its links, so card URLs piled up beside the item's page and the thread.
+  test('three cards with the item\'s case: the oldest is the act, the item\'s page is drawn once, no URL repeats', () => {
+    const child = session('camel', [{ key: 'NOCF-127', move: 'approve the sweep', holder: 'you', since: 200_000, moveUrl: 'https://x.test/task/127', links: [url(1), 'https://x.test/task/127'] }], { parentId: 'pm' }, 1)
+    const cards = [3, 1, 2].map(n => ({ id: `d${n}`, question: `Cancel ${n}?`, since: 10_000 * n, url: CARD(n), case: 'NOCF-127' }))
+    const pm = { ...session('pm', [], {}, 0), decisions: cards, status: 'needs_you' } as Row
+    const pages = discordHomePages(dashboardTest!.buildBoard([pm, child], 0, [], { at: NOW, scope: { own: 'pm' }, fits: onYouFits, layout: NEEDS_LAYOUT }))
+    const line = text(pages).split('\n').filter(l => l.includes('NOCF-127'))
+    expect(line).toHaveLength(1)
+    const urls = [...line[0]!.matchAll(/\(<([^>]+)>\)/g)].map(m => m[1]!)
+    expect(urls).toEqual([CARD(1), url(1), 'https://x.test/task/127'])   // the act: the oldest card; the chip; the item's page once
+    expect(new Set(urls).size).toBe(urls.length)
+    expect(text(pages)).not.toContain('Cancel')
   })
 })
