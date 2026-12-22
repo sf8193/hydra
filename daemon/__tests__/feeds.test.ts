@@ -226,7 +226,7 @@ describe('style = "handoffs": only steps that change hands, case → holder → 
     const otter = session('otter')
     applyProgress(otter, { in_flight: 'x', next: 'go', needs_you: [], holder: 'me', overview: { items: [step('INC-1', 'you', 'Run the task')] } } as any, { askUrl: 'https://x.test/reply' })
     await _closeFeedWindowsForTesting()
-    expect(sent[0]![1]).toBe(`-# ${emojiOf(otter)} **INC-1**\n-# ⠀⠀› 🫵 **You**\n-# ⠀⠀⠀⠀◦ ❶ [Run the task](<https://x.test/reply>) ➢ [x.test ↗](<https://x.test/INC-1>)`)
+    expect(sent[0]![1]).toBe(`-# ${emojiOf(otter)} **INC-1**\n-# ⠀⠀🫵 **You** ›\n-# ⠀⠀⠀⠀◦ ❶ [Run the task](<https://x.test/reply>) ➢ [x.test ↗](<https://x.test/INC-1>)`)
   })
 
   test('a step asked of the operator in a reply links to that reply, and its move_url follows as a second link', async () => {

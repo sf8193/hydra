@@ -6,7 +6,7 @@
 import { bindDeliveryNotice } from '../sessions/delivery-notice.js'
 import { bindSpecialistPointers } from '../sessions/specialists.js'
 import { bindToolSurface } from '../sessions/tool-surface.js'
-import { bindPreviewConfig } from '../infra/hydra-config.js'
+import { bindLinkIcons, bindPreviewConfig } from '../infra/hydra-config.js'
 import { bindRestrictedLog } from './restricted.js'
 import { bindPiggybackCleanup } from '../sessions/codex-piggyback.js'
 import { bindCodexRuntime } from './codex-runtime.js'
@@ -27,6 +27,7 @@ import { bindFeeds } from './feeds.js'
 
 export function bindDaemon(): void {
   bindPreviewConfig()
+  bindLinkIcons()
   bindSpecialistPointers()
   bindToolSurface()
   bindRestrictedLog()

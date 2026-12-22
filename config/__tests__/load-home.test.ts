@@ -143,3 +143,17 @@ describe('[home.<surface>] line and the module tables', () => {
     expect(discord.warnings).toEqual([])
   })
 })
+
+describe('[home] link_icons: the icon a kind of link draws with, on the board and in every feed', () => {
+  test('absent: no setting, so each kind draws its default; set: the kinds it names', () => {
+    expect(ok('').linkIcons).toBeUndefined()
+    expect(ok('[home]\nlink_icons = { slack = "💬" }\n').linkIcons).toEqual({ slack: '💬' })
+    expect(ok('[home]\nlink_icons = { slack = "💬", task = "🛠️" }\n').linkIcons).toEqual({ slack: '💬', task: '🛠️' })
+  })
+  test('a kind it does not know, markup, spaces or a custom emoji is refused', () => {
+    expect(errorsOf('[home]\nlink_icons = { github = "🐙" }\n')[0]).toContain('home.link_icons.github')
+    expect(errorsOf('[home]\nlink_icons = { slack = "<:slack:1573046423145152623>" }\n')[0]).toMatch(/home\.link_icons\.slack: .*custom emoji/)
+    expect(errorsOf('[home]\nlink_icons = { task = "[x](y)" }\n')[0]).toContain('home.link_icons.task')
+    expect(errorsOf('[home]\nlink_icons = { task = "a b" }\n')[0]).toContain('home.link_icons.task')
+  })
+})

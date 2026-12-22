@@ -52,27 +52,35 @@ describe.each([['Discord', discord], ['Slack', slack]] as const)('%s', (_, draw)
   })
 })
 
-describe('size = "small": no list; each holder after ›, every step on its own numbered ◦ line, its direct link after ➢, indented with braille blanks (U+2800), which no platform trims', () => {
+describe('size = "small": no list; each holder followed by › (anyone outside hydra tagged `External`), every step on its own numbered ◦ line, its direct link after ➢, indented with braille blanks (U+2800), which no platform trims', () => {
   const SMALL: HandoffStyle = { numbers: 'circles', size: 'small' }
   const NOCF: Handoff = { key: 'NOCF-142', url: 'https://x.test/case', holders: [
-    { holder: 'you', steps: [{ move: 'Send the Slack draft asking Thomas to check the 12/7 debit', url: 'https://x.test/msg1', direct: { url: 'https://x.test/slack', label: 'Slack' } }] },
+    { holder: 'you', steps: [{ move: 'Send the Slack draft asking Thomas to check the 12/7 debit', url: 'https://x.test/msg1', direct: { url: 'https://acme.slack.com/archives/C1/p2', label: 'Slack' } }] },
     { holder: { outside: 'Thomas' }, steps: [{ move: 'Confirm the 12/7 debit was not refunded', url: 'https://x.test/msg2' }, { move: 'Reply in the thread', url: 'https://x.test/msg3' }] },
   ] }
 
   test('Discord: every line is subtext; two holders, a lone step numbered, a direct link after its step', () => {
     expect(discord(NOCF, '🐺', SMALL)).toBe([
       '-# 🐺 [NOCF-142](<https://x.test/case>)',
-      '-# ⠀⠀› 🫵 **You**',
-      '-# ⠀⠀⠀⠀◦ ❶ [Send the Slack draft asking Thomas to check the 12/7 debit](<https://x.test/msg1>) ➢ [Slack ↗](<https://x.test/slack>)',
-      '-# ⠀⠀› 🌐 **Thomas**',
+      '-# ⠀⠀🫵 **You** ›',
+      '-# ⠀⠀⠀⠀◦ ❶ [Send the Slack draft asking Thomas to check the 12/7 debit](<https://x.test/msg1>) ➢ 🔗 [Slack](<https://acme.slack.com/archives/C1/p2>)',
+      '-# ⠀⠀🌐 `External` **Thomas** ›',
       '-# ⠀⠀⠀⠀◦ ❶ [Confirm the 12/7 debit was not refunded](<https://x.test/msg2>)',
       '-# ⠀⠀⠀⠀◦ ❷ [Reply in the thread](<https://x.test/msg3>)',
     ].join('\n'))
   })
   test('Discord: one holder with one step; the case\'s name after its key; keycaps when the feed says so', () => {
     const one: Handoff = { key: 'NOCF-142', name: 'Debit check', url: 'https://x.test/case', holders: [{ holder: { session: 'plume' }, steps: [{ move: 'Check it', url: 'https://x.test/m' }] }] }
-    expect(discord(one, '🐺', SMALL)).toBe('-# 🐺 [NOCF-142](<https://x.test/case>) **Debit check**\n-# ⠀⠀› 🤖 **plume**\n-# ⠀⠀⠀⠀◦ ❶ [Check it](<https://x.test/m>)')
+    expect(discord(one, '🐺', SMALL)).toBe('-# 🐺 [NOCF-142](<https://x.test/case>) **Debit check**\n-# ⠀⠀🤖 **plume** ›\n-# ⠀⠀⠀⠀◦ ❶ [Check it](<https://x.test/m>)')
     expect(discord(one, '🐺', { numbers: 'keycaps', size: 'small' })).toEndWith('◦ 1️⃣ [Check it](<https://x.test/m>)')
+  })
+  test('Discord: a maintenance task draws ⚙️ before its link, and a link of no icon kind keeps ↗', () => {
+    const TASK = 'https://ops.example.com/maintenance_tasks/ui/tasks/CatchUp'
+    const both: Handoff = { key: 'A-1', holders: [{ holder: 'you', steps: [{ move: 'Run it', url: 'https://x.test/m1', direct: { url: TASK, label: 'task' } }, { move: 'Merge it', url: 'https://x.test/m2', direct: { url: 'https://github.com/a/b/pull/7', label: 'PR #7' } }] }] }
+    expect(discord(both, '🦚', SMALL).split('\n').slice(2)).toEqual([
+      `-# ⠀⠀⠀⠀◦ ❶ [Run it](<https://x.test/m1>) ➢ ⚙️ [task](<${TASK}>)`,
+      '-# ⠀⠀⠀⠀◦ ❷ [Merge it](<https://x.test/m2>) ➢ [PR #7 ↗](<https://github.com/a/b/pull/7>)',
+    ])
   })
   test('Discord: a closed case is one line', () => {
     expect(discord({ key: 'NOCF-142', url: 'https://x.test/case', done: true }, '🐺', SMALL)).toBe('-# 🐺 [NOCF-142](<https://x.test/case>) › ✅ done')
@@ -80,9 +88,9 @@ describe('size = "small": no list; each holder after ›, every step on its own 
   test('Slack: the same tree at the usual size (its small text, a context block, reads mrkdwn, not this Markdown)', () => {
     expect(slack(NOCF, '🐺', SMALL)).toBe([
       '🐺 [NOCF-142](<https://x.test/case>)',
-      '⠀⠀› 🫵 **You**',
-      '⠀⠀⠀⠀◦ ❶ [Send the Slack draft asking Thomas to check the 12/7 debit](<https://x.test/msg1>) ➢ [Slack ↗](<https://x.test/slack>)',
-      '⠀⠀› 🌐 **Thomas**',
+      '⠀⠀🫵 **You** ›',
+      '⠀⠀⠀⠀◦ ❶ [Send the Slack draft asking Thomas to check the 12/7 debit](<https://x.test/msg1>) ➢ 🔗 [Slack](<https://acme.slack.com/archives/C1/p2>)',
+      '⠀⠀🌐 `External` **Thomas** ›',
       '⠀⠀⠀⠀◦ ❶ [Confirm the 12/7 debit was not refunded](<https://x.test/msg2>)',
       '⠀⠀⠀⠀◦ ❷ [Reply in the thread](<https://x.test/msg3>)',
     ].join('\n'))

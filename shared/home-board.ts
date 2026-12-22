@@ -699,12 +699,22 @@ const THREAD_LINK = /^https:\/\/(?:(?:ptb\.|canary\.)?discord(?:app)?\.com\/chan
 const SLACK_LINK = /^https:\/\/[\w-]+\.slack\.com\//
 /** A maintenance task's page (`/maintenance_tasks/`): a task to run. */
 const TASK_PATH = /\/maintenance_tasks\//
+/** The kinds of link that may draw with an icon (`[home] link_icons`, shared/link-icons.ts): anything in Slack, and a maintenance task. */
+export const LINK_KINDS = ['slack', 'task'] as const
+export type LinkKind = (typeof LINK_KINDS)[number]
+const KIND_WORDS: Readonly<Record<LinkKind, string>> = { slack: 'Slack', task: 'task' }
+/** What kind of link `url` is, when it is one of LINK_KINDS: the one place a link's kind is told. */
+export function linkKind(url: string): LinkKind | undefined {
+  if (SLACK_LINK.test(url)) return 'slack'
+  if (THREAD_LINK.test(url)) return undefined
+  return TASK_PATH.test(new URL(url).pathname) ? 'task' : undefined
+}
 /** A short name for a link, saying what it opens: "PR #10216", "Issue #4", a Linear key, "Slack" for anything in Slack, "thread" for a Discord thread, "task" for a maintenance task, else its host. */
 export function linkLabel(url: string): string {
-  if (SLACK_LINK.test(url)) return 'Slack'
+  const kind = linkKind(url)
+  if (kind) return KIND_WORDS[kind]
   if (THREAD_LINK.test(url)) return 'thread'
   const u = new URL(url)
-  if (TASK_PATH.test(u.pathname)) return 'task'
   const path = u.pathname
   const gh = u.hostname === 'github.com' ? /^\/[^/]+\/[^/]+\/(pull|issues)\/(\d+)/.exec(path) : null
   if (gh) return `${gh[1] === 'pull' ? 'PR' : 'Issue'} #${gh[2]}`

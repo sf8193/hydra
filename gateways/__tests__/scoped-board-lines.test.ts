@@ -169,12 +169,12 @@ describe('an item with the reply that carried it and a move_url: the act opens t
     const r = session('pm', items, {}, 0)
     return { ...r, progress: { ...r.progress!, askUrls: Object.fromEntries(items.map(i => [itemAskKey(i.key, i.move), REPLY])) } } as Row
   }
-  test('on you and on others alike, named for what the direct link opens', () => {
+  test('on you and on others alike, named for what the direct link opens; a Slack link and a task draw their icon before the link and no ↗', () => {
     const pages = scoped([withReply([
       { key: 'K-1', move: 'start the dry run', holder: 'you', since: 100_000, moveUrl: TASK },
       { key: 'K-2', move: 'send the reply', holder: { external: 'ops' }, since: 120_000, moveUrl: 'https://acme.slack.com/archives/C1/p2' },
     ])], 'pm')
-    expect(group(pages, /On you/)).toEqual([`- **K-1** · [start the dry run](<${REPLY}>) · [task ↗](<${TASK}>)`])
-    expect(group(pages, /On others/)).toEqual([`- **K-2** · **ops** · [send the reply](<${REPLY}>) · [Slack ↗](<https://acme.slack.com/archives/C1/p2>)`])
+    expect(group(pages, /On you/)).toEqual([`- **K-1** · [start the dry run](<${REPLY}>) · ⚙️ [task](<${TASK}>)`])
+    expect(group(pages, /On others/)).toEqual([`- **K-2** · **ops** · [send the reply](<${REPLY}>) · 🔗 [Slack](<https://acme.slack.com/archives/C1/p2>)`])
   })
 })

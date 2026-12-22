@@ -15,7 +15,7 @@ import { readPlaces } from './load-places.js'
 import { readSchedules } from './load-schedules.js'
 import { readRules } from './load-rules.js'
 import { VITALS_DEFAULTS, readHost } from './load-host.js'
-import { readHome, readTickets } from './load-home.js'
+import { readHome, readLinkIcons, readTickets } from './load-home.js'
 import { readHosts } from './load-hosts.js'
 import { readFeeds } from './load-feeds.js'
 import { wholeFileChecks } from './load-warnings.js'
@@ -134,6 +134,7 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
   const { rules } = readRules(doc, r, v, targetOf, specialists, slackApps, people, places, routerAt)
   const { guard, vitals, events } = readHost(doc, r, env)
   const home = readHome(doc, r)
+  const linkIcons = readLinkIcons(doc, r)
   const tickets = readTickets(doc, r)
   const hosts = readHosts(doc, r)
   const feeds = readFeeds(doc, r, specialists, new Set([...Object.keys(places), ...Object.keys(channels)]))
@@ -141,5 +142,5 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
   wholeFileChecks({ operator, people, specialists, slackApps, mcpServers, rules, schedules, places, connectors, gateways }, r, env)
 
   if (errors.length) return { ok: false, errors, warnings }
-  return { ok: true, config: { ...(operator && { operator }), ...(main && { main }), connectors, gateways, ...(Object.keys(gateSettings).length && { gateSettings }), ...(Object.keys(channels).length && { channels }), slackApps, ...(slackLineEmoji && { slackLineEmoji }), people, specialists, places, schedules, rules, ...(Object.keys(mcpServers).length && { mcpServers }), ...(offLimits.length && { offLimits }), ...(operatorRules.length && { operatorRules }), ...(Object.keys(operatorRuleCeilings).length && { operatorRuleCeilings }), ...(allowUnprovenMacos && { allowUnprovenMacos }), ...(Object.keys(home).length && { home }), ...(tickets && { tickets }), ...(Object.keys(hosts).length && { hosts }), ...(Object.keys(feeds).length && { feeds }), ...(allowThreadDestroy && { allowThreadDestroy }), ...(sessionNotes && sessionNotes !== DEFAULT_SESSION_NOTES && { sessionNotes }), ...(decisionsOn && { decisions: { enabled: true } }), ...(agyLinkClaude && { agyLinkClaude }), ...(guard && { guard }), ...(vitals && { vitals }), ...(events && { events }) }, warnings }
+  return { ok: true, config: { ...(operator && { operator }), ...(main && { main }), connectors, gateways, ...(Object.keys(gateSettings).length && { gateSettings }), ...(Object.keys(channels).length && { channels }), slackApps, ...(slackLineEmoji && { slackLineEmoji }), people, specialists, places, schedules, rules, ...(Object.keys(mcpServers).length && { mcpServers }), ...(offLimits.length && { offLimits }), ...(operatorRules.length && { operatorRules }), ...(Object.keys(operatorRuleCeilings).length && { operatorRuleCeilings }), ...(allowUnprovenMacos && { allowUnprovenMacos }), ...(Object.keys(home).length && { home }), ...(linkIcons && { linkIcons }), ...(tickets && { tickets }), ...(Object.keys(hosts).length && { hosts }), ...(Object.keys(feeds).length && { feeds }), ...(allowThreadDestroy && { allowThreadDestroy }), ...(sessionNotes && sessionNotes !== DEFAULT_SESSION_NOTES && { sessionNotes }), ...(decisionsOn && { decisions: { enabled: true } }), ...(agyLinkClaude && { agyLinkClaude }), ...(guard && { guard }), ...(vitals && { vitals }), ...(events && { events }) }, warnings }
 }

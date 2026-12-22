@@ -120,6 +120,8 @@ export type CaseHead = { key: string; name?: string; url?: string }
 export const STEP_HOLDER_MARKS = { you: HOLDER_MARKS.you, session: HOLDER_MARKS.me, outside: '🌐' } as const
 /** What the operator's holder row says. */
 export const YOU_WORD = 'You'
+/** The tag a small hand-off draws before the name of anyone outside hydra. */
+export const OUTSIDE_TAG = 'External'
 const NUMBER_GLYPHS: Readonly<Record<StepNumbers, readonly string[]>> = {
   circles: [...'❶❷❸❹❺❻❼❽❾❿⓫⓬⓭⓮⓯⓰⓱⓲⓳⓴'],
   keycaps: [...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(d => `${d}\uFE0F\u20E3`), '🔟'],
@@ -136,19 +138,21 @@ export const DONE_WORDS = '✅ done'
 const BLANK = '\u2800'
 /**
  * Each size's marks, the one place they are drawn. `normal`: a Markdown list, a lone step inline after its holder (`lone`). `small`: no list, so the indent is
- * blanks; a holder after ›, every step on its own numbered ◦ line, its direct link after ➢. `direct` goes between a step and its direct link.
+ * blanks; a holder's name followed by › (`after`), anyone outside hydra tagged (`tagOutside`), every step on its own numbered ◦ line, its direct link after ➢.
+ * `direct` goes between a step and its direct link.
  */
 const TREE = {
-  normal: { head: '- ', holder: '  - ', step: '    - ', direct: ' · ', lone: true },
-  small: { head: '', holder: `${BLANK.repeat(2)}› `, step: `${BLANK.repeat(4)}◦ `, direct: ' ➢ ', lone: false },
-} as const satisfies Record<HandoffSize, { head: string; holder: string; step: string; direct: string; lone: boolean }>
+  normal: { head: '- ', holder: '  - ', after: '', tagOutside: false, step: '    - ', direct: ' · ', lone: true },
+  small: { head: '', holder: BLANK.repeat(2), after: ' ›', tagOutside: true, step: `${BLANK.repeat(4)}◦ `, direct: ' ➢ ', lone: false },
+} as const satisfies Record<HandoffSize, { head: string; holder: string; after: string; tagOutside: boolean; step: string; direct: string; lone: boolean }>
 /**
- * A gateway's own markup for a case's parts, each inert in the gateway's own way: the case's key and name as its header, a name in bold, a step's move linked
- * to `url`, and its direct link named for what it opens, with ↗.
+ * A gateway's own markup for a case's parts, each inert in the gateway's own way: the case's key and name as its header, a name in bold, a tag in code,
+ * a step's move linked to `url`, and its direct link named for what it opens, with ↗.
  */
-export type HandoffInk = { head: (h: CaseHead) => string; bold: (text: string) => string; move: (s: Step) => string; direct: (d: NonNullable<Step['direct']>) => string }
+export type HandoffInk = { head: (h: CaseHead) => string; bold: (text: string) => string; code: (text: string) => string; move: (s: Step) => string; direct: (d: NonNullable<Step['direct']>) => string }
 /**
- * A case of a hand-off feed as lines, at the feed's size: the session's emoji and the case's header; under it each holder, its mark and its name in bold;
+ * A case of a hand-off feed as lines, at the feed's size: the session's emoji and the case's header; under it each holder, its mark and its name in bold
+ * (`small`: then ›, and anyone outside hydra tagged `External`);
  * under that its steps, numbered as `numbers` says (`normal` draws a lone step inline after › instead). A closed case is one line.
  */
 export function handoffTree(h: Handoff, emoji: string, style: HandoffStyle, ink: HandoffInk): string[] {
@@ -157,7 +161,8 @@ export function handoffTree(h: Handoff, emoji: string, style: HandoffStyle, ink:
   if ('done' in h) return [`${head} › ${DONE_WORDS}`]
   return [head, ...h.holders.flatMap(r => {
     const { mark, name } = stepHolderParts(r.holder)
-    const who = `${t.holder}${mark} ${ink.bold(name)}`
+    const tag = t.tagOutside && typeof r.holder === 'object' && 'outside' in r.holder ? `${ink.code(OUTSIDE_TAG)} ` : ''
+    const who = `${t.holder}${mark} ${tag}${ink.bold(name)}${t.after}`
     const steps = r.steps.map(s => `${ink.move(s)}${s.direct ? `${t.direct}${ink.direct(s.direct)}` : ''}`)
     return t.lone && steps.length === 1 ? [`${who} › ${steps[0]}`] : [who, ...steps.map((s, n) => `${t.step}${stepNumber(n, style.numbers)} ${s}`)]
   })]

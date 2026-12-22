@@ -24,6 +24,7 @@ import { ticketRuns, type TicketLinks } from '../shared/tickets.js'
 import { DEFAULT_LINE, fieldLine, type ItemField } from '../shared/home-layout.js'
 import { arrow, handoffTree, holderSideWords, OLD_MOVE_MAX, type FeedChange, type Handoff, type HandoffStyle } from '../shared/feed.js'
 import { discordSubtext } from './discord-subtext.js'
+import { linkFace } from '../shared/link-icons.js'
 
 const SCOPE_OPTIONS = [{
   type: ApplicationCommandOptionType.String as const,
@@ -67,7 +68,7 @@ type BoardLines = HomeBoard['line']
 const inkOf = (): { marks: Set<string>; ink: Ink } => { const marks = new Set<string>(); return { marks, ink: m => { if (m) marks.add(m); return m } } }
 
 /** A link as the line shows it: masked under a short name, never bare (Discord would draw a thread as a wrapping channel chip). A PR carries its CI mark. */
-const linkText = (l: BoardItemLink, ink: Ink): string => `[${esc(l.label)}](<${l.url}>)${l.mark ? ` ${ink(l.mark)}` : ''}`
+const linkText = (l: BoardItemLink, ink: Ink): string => `${linkFace(l, false, t => `[${esc(t)}](<${l.url}>)`)}${l.mark ? ` ${ink(l.mark)}` : ''}`
 
 /** A builder as a chip: its emoji and name linking to its thread, a ❗ after it when it holds a need open. A name no live session answers to is plain text. */
 const chipText = (c: BoardChip): string => `${c.emoji ? `${c.emoji} ` : ''}${c.url ? `[${esc(c.name)}](<${c.url}>)` : esc(c.name)}${c.holderWords ? ` · ${esc(c.holderWords)}` : ''}${c.trouble ? ` (${esc(c.trouble)})` : ''}${c.needs ? ' ❗' : ''}`
@@ -77,8 +78,10 @@ const needLines = (c: BoardChip): string[] => (c.lines ?? []).map(t => `  ↳ ${
 /** A move as the line shows it: escaped text on one line, masked under its `move_url` when the item has one. */
 const moveText = (move: string, moveUrl?: string, mark?: string): string => moveUrl ? `[${oneLine(move)}](<${moveUrl}>)${mark ? ` ${mark}` : ''}` : oneLine(move)
 
-/** Where the move is done, after a move that links to the message explaining it: ` · [PR #12 ↗](url) ✓`. */
-const directText = (l: BoardItemLink, ink: Ink): string => ` · [${esc(l.label)} ↗](<${l.url}>)${l.mark ? ` ${ink(l.mark)}` : ''}`
+/** Where the move is done, after a move that links to the message explaining it: ` · [PR #12 ↗](url) ✓`, or with its kind's icon ` · 🔗 [Slack](url)` (linkFace). */
+const directText = (l: BoardItemLink, ink: Ink): string => ` · ${directLinkText(l)}${l.mark ? ` ${ink(l.mark)}` : ''}`
+/** A direct link as linkFace draws it: the icon before the link, or ↗ after its name. */
+const directLinkText = (l: { url: string; label: string }): string => linkFace(l, true, t => `[${esc(t)}](<${l.url}>)`)
 
 /** The key of an item, as its line draws it: linked to its page when it has one; with no name beside it, the key is the item's name, in bold. */
 const keyPart = (key: string, url: string | undefined, name?: string): string => name ? (url ? `[${esc(key)}](<${url}>)` : esc(key)) : `**${esc(key)}**`
@@ -119,8 +122,9 @@ export function handoffLines(h: Handoff, emoji: string, style: HandoffStyle): st
   const lines = handoffTree(h, emoji, style, {
     head: c => fieldLine(['key', 'name'], { key: keyPart(c.key, c.url, c.name || c.url), name: namePart(c.name) }),
     bold: name => `**${esc(name)}**`,
+    code: text => `\`${text}\``,
     move: s => moveText(s.move, s.url),
-    direct: d => `[${esc(d.label)} ↗](<${d.url}>)`,
+    direct: directLinkText,
   }).join('\n')
   return style.size === 'small' ? discordSubtext(lines) : lines
 }

@@ -1,5 +1,7 @@
 import { HOLDER_GROUPS, HOME_MODULES, LINE_MODULES, REFUSED_LAYOUT_KEYS, layoutProblem, lineProblem, type HolderGroup, type HomeModule, type HomeSetting, type ItemField, type LineModule } from '../shared/home-layout.js'
-import { has, join2, type Readers, type Table } from './readers.js'
+import { has, isTable, join2, type Readers, type Table } from './readers.js'
+import { LINK_KINDS, type LinkKind } from '../shared/home-board.js'
+import type { LinkIcons } from '../shared/link-icons.js'
 import { DEFAULT_TICKET_KEY, ticketKeyProblem, ticketUrlProblem, type TicketLinks } from '../shared/tickets.js'
 
 // Reads `[home.<surface>]`: the layout a surface draws Home in (shared/home-layout.ts). A layout picks and orders modules from a closed list; it
@@ -8,6 +10,30 @@ import { DEFAULT_TICKET_KEY, ticketKeyProblem, ticketUrlProblem, type TicketLink
 /** The surfaces that draw Home: Discord's `/action_items` and Slack's Home tab. Each gateway names its own (`homeDrawing.surface`). Slack's tab is the classic board unless its table is set here. */
 export const HOME_SURFACES = ['discord', 'slack'] as const
 const SURFACE_KEYS = ['layout', 'tree_root', 'line']
+/** What an icon may not hold: whitespace, or a mark that would open markup or a link on either platform (a custom `<:emoji:id>` draws only on Discord). */
+const ICON_BAD = /[\s<>[\]()*_~`|\\@#]/
+const ICON_MAX = 32
+
+/**
+ * `[home] link_icons`: the icon a kind of link draws with on the board and in every feed, in place of the ↗ after its name (shared/link-icons.ts). A kind left out
+ * keeps its default. Absent: every kind its default.
+ */
+export function readLinkIcons(doc: Table, r: Readers): LinkIcons | undefined {
+  if (!isTable(doc.home)) return undefined
+  const path = 'home.link_icons'
+  const t = r.table(doc.home.link_icons, path)
+  if (!t) return undefined
+  r.unknownKeys(t, LINK_KINDS, path)
+  const out: Partial<Record<LinkKind, string>> = {}
+  for (const kind of LINK_KINDS) {
+    const icon = r.str(t, kind, path)
+    if (icon === undefined) continue
+    if (ICON_BAD.test(icon) || icon.length > ICON_MAX) r.error(join2(path, kind), `"${icon}" must be one emoji that every platform draws, like "🔗": no spaces or markup, and no custom emoji (<:name:id> draws only on Discord)`)
+    else out[kind] = icon
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
 /** The keys of `[tickets]`: where a ticket key opens, and what a key looks like. */
 const TICKET_KEYS = ['url', 'key']
 
@@ -40,7 +66,7 @@ export function readHome(doc: Table, r: Readers): Record<string, HomeSetting> {
   const out: Record<string, HomeSetting> = {}
   const home = r.table(doc.home, 'home')
   if (!home) return out
-  r.unknownKeys(home, HOME_SURFACES, 'home')
+  r.unknownKeys(home, [...HOME_SURFACES, 'link_icons'], 'home')
   for (const surface of HOME_SURFACES) {
     const t = r.table(home[surface], `home.${surface}`)
     if (!t) continue

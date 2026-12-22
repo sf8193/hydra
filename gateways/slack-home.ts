@@ -9,6 +9,7 @@ import { esc, link, statusButton, type HomeTabBlock, type HomeTabButton } from '
 import { foldDeepest, rowCount } from '../shared/home-tree.js'
 import { DEFAULT_LAYOUT, DEFAULT_LINE, fieldLine, type HomeModule, type ItemField, type LineModule } from '../shared/home-layout.js'
 import type { HomeDrawing } from './gateway.js'
+import { linkFace } from '../shared/link-icons.js'
 import { arrow, handoffTree, holderSideWords, OLD_MOVE_MAX, type FeedChange, type Handoff, type HandoffStyle } from '../shared/feed.js'
 
 /** A row's status as its button: pressing it confirms then acts (`actionable` and a status that acts), or else opens `url`. */
@@ -36,13 +37,13 @@ const chipText = (c: BoardChip): string => `${c.emoji ? `${c.emoji} ` : ''}${c.u
 const needLines = (c: BoardChip): string[] => (c.lines ?? []).map(t => `   ↳ ${esc(c.name)}: ${esc(t)}`)
 
 /** A move as the line shows it: escaped text, linked to its `move_url` when the item has one. */
-/** Where the move is done, after a move that links to the message explaining it: ` · <url|PR #12 ↗> ✓`. */
-const directText = (l: BoardItemLink): string => ` · <${url(l.url)}|${esc(l.label)} ↗>${l.mark ? ` ${l.mark}` : ''}`
+/** Where the move is done, after a move that links to the message explaining it: ` · <url|PR #12 ↗> ✓`, or with its kind's icon ` · 🔗 <url|Slack>` (linkFace). */
+const directText = (l: BoardItemLink): string => ` · ${linkFace(l, true, t => `<${url(l.url)}|${esc(t)}>`)}${l.mark ? ` ${l.mark}` : ''}`
 const moveText = (move: string, moveUrl?: string, mark?: string): string => moveUrl ? `<${url(moveUrl)}|${esc(move)}>${mark ? ` ${mark}` : ''}` : esc(move)
 
 /** An item on one line, its fields in the order of the module's `line` (the default: "• KEY Name `phase` · the move · ⚠ 2d · PR #12 ✓ · 🐸 frog"), then under it what its builder holds open. */
 function itemLine(i: BoardItem, kind: OverviewGroup['kind'], line: readonly ItemField[]): string {
-  const links = (i.links ?? []).map(l => `<${url(l.url)}|${esc(l.label)}>${l.mark ? ` ${l.mark}` : ''}`).join(' · ')
+  const links = (i.links ?? []).map(l => `${linkFace(l, false, t => `<${url(l.url)}|${esc(t)}>`)}${l.mark ? ` ${l.mark}` : ''}`).join(' · ')
   const text = fieldLine(line, {
     ...(i.derived ? {} : { key: i.url ? `<${url(i.url)}|${esc(i.key)}>` : `*${esc(i.key)}*`, ...(i.name ? { name: esc(i.name) } : {}), ...(i.label ? { label: `\`${esc(i.label)}\`` } : {}) }),
     ...(kind === 'others' && typeof i.holder === 'object' ? { holder: `*${esc(i.holder.external)}*` } : {}),
@@ -169,8 +170,9 @@ export function handoffLines(h: Handoff, emoji: string, style: HandoffStyle): st
   return handoffTree(h, emoji, style, {
     head: c => fieldLine(['key', 'name'], { key: keyPart(c.key, c.url, !!(c.name || c.url)), name: namePart(c.name) }),
     bold: name => `**${inert(name)}**`,
+    code: text => `\`${text}\``,
     move: s => mdLink(s.move, s.url),
-    direct: d => mdLink(`${d.label} ↗`, d.url),
+    direct: d => linkFace(d, true, t => mdLink(t, d.url)),
   }).join('\n')
 }
 
