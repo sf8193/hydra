@@ -102,8 +102,11 @@ export type StepHolder = 'you' | { session: string } | { outside: string }
 export type Step = { move: string; url?: string; direct?: { url: string; label: string } }
 /** A holder and every step of the case it holds now. */
 export type HolderSteps = { holder: StepHolder; steps: Step[] }
-/** A case in a hand-off post: its key and page, then the holders whose steps changed hands (You, then sessions, then outsiders), or `done` when it closed. */
-export type Handoff = { key: string; url?: string } & ({ holders: HolderSteps[] } | { done: true })
+/** A case in a hand-off post: its key, name and page, then the holders whose steps changed hands (You, then sessions, then outsiders), or `done` when it closed. */
+export type Handoff = CaseHead & ({ holders: HolderSteps[] } | { done: true })
+
+/** A case as its hand-off header names it: its key as its items write it, the short name the board draws beside the key, and its page. */
+export type CaseHead = { key: string; name?: string; url?: string }
 
 /** How a hand-off marks each kind of holder: the board's own marks for the operator and for a session, and 🌐 for anyone outside hydra. */
 export const STEP_HOLDER_MARKS = { you: HOLDER_MARKS.you, session: HOLDER_MARKS.me, outside: '🌐' } as const
@@ -137,11 +140,12 @@ function byCase(items: readonly SentItem[]): Map<string, SentItem[]> {
   for (const i of items) { const k = caseOf(i.key).toLowerCase(); out.set(k, [...out.get(k) ?? [], i]) }
   return out
 }
-/** A case's key as its items write it, and its page: the item whose key is the case's own, else the first that has one. */
-function caseHead(items: readonly SentItem[]): { key: string; url?: string } {
+/** A case's key as its items write it, and its name and page: each the case's own item's, else the first item's that has one. */
+function caseHead(items: readonly SentItem[]): CaseHead {
   const key = caseOf(items[0]!.key)
-  const url = (items.find(i => i.key.toLowerCase() === key.toLowerCase() && i.url) ?? items.find(i => i.url))?.url
-  return { key, ...(url ? { url } : {}) }
+  const own = (field: 'name' | 'url'): string | undefined => (items.find(i => i.key.toLowerCase() === key.toLowerCase() && i[field]) ?? items.find(i => i[field]))?.[field]
+  const name = own('name'), url = own('url')
+  return { key, ...(name ? { name } : {}), ...(url ? { url } : {}) }
 }
 
 /**

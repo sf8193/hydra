@@ -32,6 +32,16 @@ describe.each([['Discord', discord], ['Slack', slack]] as const)('%s', (_, draw)
     expect(draw({ key: 'INC-6001', url: 'https://x.test/inc', done: true }, '🦚', 'circles')).toBe('- 🦚 [INC-6001](<https://x.test/inc>) › ✅ done')
     expect(draw({ key: 'perm-pin', done: true }, '🦚', 'circles')).toBe('- 🦚 **perm-pin** › ✅ done')
   })
+  test('the header names the case as the board\'s line does: the key linked to its page, the name after it in bold; a bare key in bold', () => {
+    const head = (h: Partial<Handoff>) => draw({ key: 'tag-17979', done: true, ...h } as Handoff, '🦦', 'circles')
+    expect(head({ name: 'Ledger script review' })).toBe('- 🦦 tag-17979 **Ledger script review** › ✅ done')
+    expect(head({ url: 'https://x.test/t' })).toBe('- 🦦 [tag-17979](<https://x.test/t>) › ✅ done')
+    expect(head({ name: 'Ledger script review', url: 'https://x.test/t' })).toBe('- 🦦 [tag-17979](<https://x.test/t>) **Ledger script review** › ✅ done')
+    expect(head({})).toBe('- 🦦 **tag-17979** › ✅ done')
+  })
+  test('a case\'s name cannot open markup', () => {
+    expect(draw({ key: 'A-1', name: '*x* [y](z)', done: true }, '🦚', 'circles')).not.toContain('[y](z)')
+  })
   test('a session\'s words cannot open markup', () => {
     const out = draw({ key: 'A-1', holders: [{ holder: { outside: '*bank*' }, steps: [{ move: '[x](y) `z`' }] }] }, '🦚', 'circles')
     expect(out).not.toContain('***bank')
