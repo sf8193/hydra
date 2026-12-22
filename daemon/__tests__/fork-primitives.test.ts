@@ -787,6 +787,22 @@ describe('spawn_session fork_from and read_only', () => {
     expect(await errorOf({ model: 'neon', read_only: true })).toContain('read_only is not enforced on agy sessions')
   })
 
+  test('with an agy spawn default (HYDRA_MODEL=neon): read_only is refused, and a fork runs on its source\'s engine and model', async () => {
+    const saved = process.env.HYDRA_MODEL
+    process.env.HYDRA_MODEL = 'neon'
+    try {
+      mk('fs-caller', 'fscaller')
+      mk('fs-src', 'fssrc', { claudeSessionId: 'cl-src', worktree: { repo: '/repo', path: dir, branch: 'wt/x' }, sessionMetadata: { model: 'claude-src-model', cwd: dir } as any })
+      expect(await errorOf({ read_only: true })).toContain('read_only is not enforced on agy sessions (the spawn default, HYDRA_MODEL, is agy\'s) — name a Claude model')
+      expect(launches).toHaveLength(0)
+      expect((await spawn({ fork_from: 'fssrc' })).isError).toBeFalsy()
+      expect(launches).toHaveLength(1)
+      expect(launches[0].model).toBe('claude-src-model')
+    } finally {
+      if (saved === undefined) delete process.env.HYDRA_MODEL; else process.env.HYDRA_MODEL = saved
+    }
+  })
+
   test('fork_from and read_only are refused with a Codex model', async () => {
     mk('fc-caller', 'fccaller')
     mk('fc-src', 'fcsrc', { claudeSessionId: 'cl-src', worktree: { repo: '/repo', path: dir, branch: 'wt/x' }, sessionMetadata: { model: 'claude-src-model', cwd: dir } as any })

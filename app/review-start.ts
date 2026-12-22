@@ -1,7 +1,7 @@
 import { registry } from '../sessions/registry.js'
 import { isThreadOccupied } from '../sessions/protocol-registry.js'
 import { resolveModifiers, partitionFlagModifiers, listLensNames, isApprovedInAdvance, type FlagValue } from '../protocols/modifiers.js'
-import { DEFAULT_REVIEW_ROUNDS, normalizeReviewRounds, resolveAnyEngineAlias, unknownModelMessage } from '../shared/constants.js'
+import { DEFAULT_REVIEW_ROUNDS, normalizeReviewRounds, resolveAnyEngineAlias, reviewDefault, unknownModelMessage } from '../shared/constants.js'
 import type { ToolArgsMap } from '../shared/tool-args.js'
 import type { ProviderId } from '../engines/engine-adapter.js'
 import reviewProto from '../protocols/review.js'
@@ -56,9 +56,11 @@ export async function startReview(sessionId: string, req: ReviewRequest): Promis
     return `\`+no-ponytail\` contradicts \`+ponytail\`. Pick one.`
   }
 
+  // The review's model is decided once, here, and kept on the run: its reviewers' launch, a resumed reviewer and the run's header read it.
+  const { model, engine } = req.model ? { model: req.model, engine: req.engine } : reviewDefault()
   try {
     await startProtocolRun(reviewProto, threadId, sessionId, {
-      rounds: clampedRounds, topic: req.topic, model: req.model, engine: req.engine,
+      rounds: clampedRounds, topic: req.topic, model, engine,
       modifiers: resolvedMods,
       strike: true,
       autoReviewLenses: true,

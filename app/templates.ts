@@ -1,6 +1,6 @@
 import { readFileSync, existsSync, statSync } from 'fs'
 import { join } from 'path'
-import { engineOfModel, isSessionLabel, resolveModelAlias, DEFAULT_REVIEW_ROUNDS, type SessionLabel } from '../shared/constants.js'
+import { engineOfModel, isSessionLabel, resolveModelAlias, reviewDefault, DEFAULT_REVIEW_ROUNDS, type SessionLabel } from '../shared/constants.js'
 import reviewProto from '../protocols/review.js'
 import { startProtocolRun } from './protocol-runner.js'
 
@@ -154,7 +154,7 @@ export async function runTemplateAction(
 ): Promise<boolean> {
   switch (action) {
     case 'review': {
-      await startProtocolRun(reviewProto, threadId, sessionId, { rounds: DEFAULT_REVIEW_ROUNDS, topic, strike: true, autoReviewLenses: true })
+      await startProtocolRun(reviewProto, threadId, sessionId, { rounds: DEFAULT_REVIEW_ROUNDS, topic, ...reviewDefault(), strike: true, autoReviewLenses: true })
       return true
     }
     default:

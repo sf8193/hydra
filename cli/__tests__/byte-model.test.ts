@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { byteModel, type HydraConfig } from '../helpers.js'
 import { byteLaunch } from '../lifecycle.js'
+import { DEFAULT_MODEL } from '../../shared/constants.js'
 
 let stateDir: string
 let savedModel: string | undefined
@@ -72,4 +73,13 @@ test('start-byte.sh holds no model of its own: it starts main through the CLI\'s
   const script = readFileSync(join(import.meta.dir, '..', '..', 'start-byte.sh'), 'utf8')
   expect(script).not.toContain('--model')
   expect(script).toContain('startByte')
+})
+
+test('a spawn default of another engine is none main can run: main starts on the default and says why', () => {
+  process.env.HYDRA_MODEL = 'neon'
+  const r = byteModel(at())
+  expect(r).toMatchObject({ model: DEFAULT_MODEL, from: 'the default' })
+  expect(r.problem).toContain('HYDRA_MODEL (neon) runs on agy, and main runs on Claude')
+  process.env.HYDRA_MODEL = 'sonnet'
+  expect(byteModel(at())).toEqual({ model: 'claude-sonnet-5-6[1m]', from: 'HYDRA_MODEL' })
 })

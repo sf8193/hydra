@@ -48,7 +48,7 @@ import { extractArtifactLinks, mergeArtifacts, sanitizeArtifacts, cachePrTitle }
 import { SEND_TYPES, type SendType } from '../shared/tool-definitions.js'
 import { currentArgNames, parseToolCall } from '../shared/tool-args.js'
 import { onRunExtend } from './protocol-runner.js'
-import { ASK_PREDECESSOR_TIMEOUT_MS, normalizeReviewRounds, boundReport, engineOfModel, modelRefusal } from '../shared/constants.js'
+import { ASK_PREDECESSOR_TIMEOUT_MS, normalizeReviewRounds, boundReport, engineOfModel, modelRefusal, readOnlyRefusal } from '../shared/constants.js'
 import { ENGINE_PROFILES, type EngineName } from '../shared/engines/index.js'
 import { isRestrictedSession, isToolAllowed, isWriteConfinedSession, predecessorAsker, refusalText } from '../sessions/tool-surface.js'
 import { deliveryRefusal } from './restricted.js'
@@ -498,8 +498,8 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         if (modelArg && modelRefusal(modelArg)) throw new Error(modelRefusal(modelArg))
         const aliasEngine = modelArg ? ENGINE_PROFILES[engineOfModel(modelArg)!] : undefined
         if (aliasEngine && source && !aliasEngine.forkable) throw new Error(`fork_from cannot be combined with the ${aliasEngine.label} engine — ${aliasEngine.label} sessions cannot be forked`)
-        if (aliasEngine && readOnly && !aliasEngine.enforcesReadOnly) throw new Error(`read_only is not enforced on ${aliasEngine.label} sessions — use a Claude model`)
         const model = modelArg || source?.model
+        if (readOnly && readOnlyRefusal(model, source?.engine, !!modelArg)) throw new Error(readOnlyRefusal(model, source?.engine, !!modelArg))
         if (model) process.stderr.write(`daemon: spawn_session model override: ${model}\n`)
         const budgetRaw = call.args.phase_budget?.trim() || undefined
         const phaseBudgetMs = budgetRaw ? parseDuration(budgetRaw) ?? undefined : undefined
