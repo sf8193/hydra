@@ -111,11 +111,11 @@ export function changeLine(c: FeedChange, line: readonly ItemField[]): string {
 }
 
 /**
- * A case of a hand-off feed as a nested list: the session's emoji and the case's key, linked to its page; under it each holder, its one step after › or its
- * steps on their own numbered lines. A closed case is one line.
+ * A case of a hand-off feed as a nested list: the session's emoji and the case's key and name as the board's line draws them, the key linked to its page;
+ * under it each holder, its one step after › or its steps on their own numbered lines. A closed case is one line.
  */
 export function handoffLines(h: Handoff, emoji: string, numbers: StepNumbers): string {
-  const head = `- ${emoji} ${h.url ? `[${esc(h.key)}](<${h.url}>)` : `**${esc(h.key)}**`}`
+  const head = `- ${emoji} ${fieldLine(['key', 'name'], { key: keyPart(h.key, h.url, h.name || h.url), name: namePart(h.name) })}`
   if ('done' in h) return `${head} › ${DONE_WORDS}`
   return [head, ...h.holders.flatMap(r => {
     const { mark, name } = stepHolderParts(r.holder)

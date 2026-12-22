@@ -100,6 +100,13 @@ describe('feedHandoffs', () => {
     expect(handoffs([dry, sync, gone], [other, { ...sync, holder: 'you' }]).map(h => [h.key, h.url, 'done' in h]))
       .toEqual([['C-9', 'https://x.test/c9', false], ['INC-6001', undefined, false], ['D-2', 'https://x.test/d2', true]])
   })
+  test('a case\'s name is its own item\'s, else the first item\'s that has one, as its page is', () => {
+    const named = (now: SentItem[]) => handoffs([], now).map(h => [h.name, h.url])
+    expect(named([{ ...sync, name: 'Sync' }, { ...dry, name: 'Dry runs' }])).toEqual([['Dry runs', 'https://x.test/inc']])
+    expect(named([{ ...sync, name: 'Sync' }, dry])).toEqual([['Sync', 'https://x.test/inc']])
+    expect(named([sync])).toEqual([[undefined, undefined]])
+    expect(handoffs([{ ...dry, name: 'Dry runs' }], [])).toEqual([{ key: 'INC-6001', name: 'Dry runs', url: 'https://x.test/inc', done: true }])
+  })
 })
 
 describe('caseOf and stepBullet', () => {

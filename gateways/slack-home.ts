@@ -145,25 +145,27 @@ function onYouText(o: BoardOnYou, line: readonly ItemField[]): string {
 /** Plain text as the Markdown `send` takes (a post, not the tab's mrkdwn): the marks that would open markup dropped, and no `<` or `@` that Slack would read as a link or a mention. */
 const inert = (text: string): string => text.replace(/[*~`\\[\]]/g, '').replace(/\s*\n\s*/g, ' ').replace(/[<@]/g, '$&\u200b')
 const mdLink = (text: string, to?: string): string => to ? `[${inert(text)}](<${to}>)` : inert(text)
+/** An item's key as a feed draws it: linked to its page; with no name or page beside it, the key is the item's name, in bold. */
+const keyPart = (key: string, url: string | undefined, named: boolean): string => named ? mdLink(key, url) : `**${mdLink(key, url)}**`
+const namePart = (name?: string): string | undefined => name ? `**${inert(name)}**` : undefined
 
 /** A feed's line: an item's line with what changed as old → new, and the session at its end. A session's own turn is named by the session, in bold, linked to its thread. */
 export function changeLine(c: FeedChange, line: readonly ItemField[]): string {
   const holder = arrow(c.holder, h => inert(holderSideWords(h, holderWords)))
   const label = arrow(c.label, l => `\`${inert(l)}\``)
   const move = arrow(c.move, (m, side) => side === 'to' ? mdLink(m, c.moveUrl) : inert(cutAtWord(m, OLD_MOVE_MAX)))
-  const key = mdLink(c.key, c.url)
   return fieldLine(line, {
-    key: c.turn || !(c.name || c.url) ? `**${key}**` : key, ...(c.name ? { name: `**${inert(c.name)}**` } : {}),
+    key: keyPart(c.key, c.url, !c.turn && !!(c.name || c.url)), name: namePart(c.name),
     ...(label ? { label } : {}), ...(holder ? { holder } : {}), ...(move ? { move } : {}), ...(c.chip ? { builder: `${c.chip.emoji ? `${c.chip.emoji} ` : ''}${mdLink(c.chip.name, c.chip.url)}` } : {}),
   })
 }
 
 /**
- * A case of a hand-off feed as a nested Markdown list (a post's `markdown_text`): the session's emoji and the case's key, linked to its page; under it each
- * holder, its one step after › or its steps on their own lines, numbered as `numbers` says; a step's direct link follows it. A closed case is one line.
+ * A case of a hand-off feed as a nested Markdown list (a post's `markdown_text`): the session's emoji and the case's key and name as a feed's line draws
+ * them, the key linked to its page; under it each holder, its one step after › or its steps on their own lines, numbered as `numbers` says; a step's direct link follows it. A closed case is one line.
  */
 export function handoffLines(h: Handoff, emoji: string, numbers: StepNumbers): string {
-  const head = `- ${emoji} ${h.url ? mdLink(h.key, h.url) : `**${inert(h.key)}**`}`
+  const head = `- ${emoji} ${fieldLine(['key', 'name'], { key: keyPart(h.key, h.url, !!(h.name || h.url)), name: namePart(h.name) })}`
   if ('done' in h) return `${head} › ${DONE_WORDS}`
   return [head, ...h.holders.flatMap(r => {
     const { mark, name } = stepHolderParts(r.holder)

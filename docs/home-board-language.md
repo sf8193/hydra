@@ -282,7 +282,7 @@ A place that is not a channel or thread of the platform the daemon runs on posts
 
 A feed with `style = "handoffs"` posts only when a step changes hands, or a case opens or closes, and then says who holds the case's steps now. A case is an item's key before any `·<n>`: a session that gives each step of one case its own key (`INC-6001`, `INC-6001·2`) carries them as one case.
 
-- 🦦 [INC-6001](https://acme.slack.com/archives/C0D01P3S8E4)
+- 🦦 [INC-6001](https://acme.slack.com/archives/C0D01P3S8E4) **Payments catch-up**
   - 🫵 **You**
     - ❶ [Start the two catch-up dry runs](https://acme.example/tasks/catch-up)
     - ❷ [Start the incoming sync dry run](https://acme.example/tasks/sync)
@@ -290,7 +290,7 @@ A feed with `style = "handoffs"` posts only when a step changes hands, or a case
 
 | Part | What it is |
 |---|---|
-| The case | The session's emoji and the case's key, linked as the board links it (its item's `url`, else its ticket). |
+| The case | The session's emoji, then the case's key and name as the board's line draws them: the key linked as the board links it (its item's `url`, else its ticket), the name after it in bold. The name and the `url` are the case's own item's (the one whose key is the case's), else the first item's that has one. A key with neither is in bold alone. |
 | A holder | 🫵 **You**; 🤖 and the name of a hydra session (a step held by `me` names the session it is on, never "me"; an item that follows its builder names the builder); 🌐 and the name of anyone else. You first, then sessions, then everyone else. |
 | Its steps | A step a session asked of you in a reply links to that reply, where it is explained, and its `move_url` follows as a second link named for what it opens (`· [PR #12 ↗](…)`); any other step links to its `move_url`. One step follows the holder after ›; two or more go on their own lines, numbered ❶ ❷ ❸ (`numbers = "keycaps"`: 1️⃣ 2️⃣ 3️⃣). |
 
