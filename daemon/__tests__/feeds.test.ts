@@ -98,6 +98,19 @@ test('a specialist\'s feed takes its sessions and those under them, and no other
   expect(sent.map(([, t]) => /\[(\w+)\]/.exec(t)![1])).toEqual(['otter', 'kid'])
 })
 
+test('an under feed takes the sessions under the specialist, at any depth, and never its own', async () => {
+  feeds({ scope: { under: 'ops' } })
+  const otter = session('otter', { policy: { specialist: 'ops', restricted: false } })
+  const kid = session('kid', { parentId: 'otter' })
+  const grandkid = session('grandkid', { parentId: 'kid' })
+  const other = session('other')
+  try {
+    for (const s of [otter, kid, grandkid, other]) say(s, 'me')
+    await _closeFeedWindowsForTesting()
+    expect(sent.map(([, t]) => /\[(\w+)\]/.exec(t)![1])).toEqual(['kid', 'grandkid'])
+  } finally { registry.delete('grandkid') }
+})
+
 test('a place of another platform posts nowhere', async () => {
   feeds({ place: { kind: 'channel', channel: PLACE, platform: 'slack' } })
   say(session('otter'), 'me')

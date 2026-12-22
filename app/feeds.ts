@@ -22,10 +22,13 @@ export const FEED_WINDOW_MS = 60_000
 type Window = { info: SessionInfo; was: FeedState | undefined; timer: ReturnType<typeof setTimeout> }
 const open = new Map<string, Window>()
 
-/** Whether `feed` covers the session: every session, or one that acts for the feed's specialist or is under one that does (at any depth, through ended ones too). */
+/**
+ * Whether `feed` covers the session: every session; or one that acts for the feed's specialist or is under one that does (at any depth, through ended ones too);
+ * or, for `under`, only one under it that does not act for it itself.
+ */
 export function covers(feed: Feed, info: SessionInfo): boolean {
   if (feed.scope === 'all') return true
-  const { specialist } = feed.scope
+  const specialist = 'under' in feed.scope ? feed.scope.under : feed.scope.specialist
   // The session itself last: its window may close after its record is gone.
   const parentOf = parentsOf().set(info.sessionId, authorityId(info))
   const acts = (x: Parameters<typeof actsFor>[0]): boolean => actsFor(x) === specialist
@@ -33,6 +36,7 @@ export function covers(feed: Feed, info: SessionInfo): boolean {
     ...[...threadRegistry.values()].flatMap(t => t.sessionHistory.filter(h => h.endedAt !== undefined && acts({ ...h, threadId: t.threadId })).map(h => h.sessionId)),
     ...[...registry.values(), info].filter(acts).map(s => s.sessionId),
   ])
+  if ('under' in feed.scope && acts(info)) return false
   return descendants(roots, parentOf, [info.sessionId]).size > 0
 }
 

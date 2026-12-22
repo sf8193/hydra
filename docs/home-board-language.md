@@ -241,14 +241,20 @@ It reaches two places: an item whose `key` is a ticket key and that sends no `ur
 `/action_items` says where things stand. A feed says what moved, as it moves, so you need not open each thread. It is off until you declare one. Its lines go to one channel, or each session's lines to that session's own thread; for both, declare two feeds with the same scope, each on or off on its own:
 
 ```toml
-[feeds.lead]
+[feeds.oncall]
 place = "200000000000000001"      # a channel or thread id (or a channel as discord:<id>); its readers see every line
-scope = "specialist:lead"         # that specialist's sessions and the sessions under them; "all" for every session
+scope = "under:oncall-pm"         # only the sessions under that specialist, at any depth
 
-[feeds.lead-own]
+[feeds.oncall-own]
 place = "own"                     # each session's lines in its own thread: open a session's thread and its changes are there
-scope = "specialist:lead"
+scope = "under:oncall-pm"
 ```
+
+| Scope | Whose lines |
+|---|---|
+| `all` | Every session's. |
+| `specialist:<name>` | That specialist's own sessions, and every session under them. |
+| `under:<name>` | Only the sessions under that specialist, at any depth; never its own. For a specialist whose items follow its builders' steps, its own lines would repeat theirs: `/action_items` shows where it stands. |
 
 A line is an item's line with what changed as old → new, and the session at its end:
 

@@ -6,8 +6,10 @@ import type { BoardChip, OverviewHolder, ProgressOverview, SentItem } from './ho
 
 /** Where a feed's lines go: one channel or thread (`platform` when the place named one), or each covered session's own thread (`place = "own"`). */
 export type FeedPlace = { kind: 'channel'; channel: string; platform?: string } | { kind: 'own' }
-/** `[feeds.<id>]`: where its lines go, and whose changes they are: every session's, or those of one specialist's sessions and the sessions under them. */
-export type Feed = { id: string; place: FeedPlace; scope: 'all' | { specialist: string } }
+/** Whose changes a feed posts: every session's; one specialist's sessions and the sessions under them (`specialist:<name>`); or only the sessions under them (`under:<name>`), never its own. */
+export type FeedScope = 'all' | { specialist: string } | { under: string }
+/** `[feeds.<id>]`: where its lines go, and whose changes they are. */
+export type Feed = { id: string; place: FeedPlace; scope: FeedScope }
 
 /** One side of a change of holder: whose move it was or is, or that the item was not there (`new` before it, `removed` after it). */
 export type HolderSide = OverviewHolder | 'new' | 'removed'

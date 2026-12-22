@@ -29,7 +29,11 @@ describe('[feeds.<id>]', () => {
   })
   test('a scope that is neither all nor a declared specialist is refused', () => {
     expect(errorsOf(feed(ID, 'specialist:ghost'))[0]).toBe('feeds.f.scope: "ghost" is not a specialist: declare [specialists.ghost]')
-    for (const s of ['some', 'specialist:', 'ops']) expect(errorsOf(feed(ID, s))[0]).toContain('must be "all" or "specialist:<name>"')
+    expect(errorsOf(feed(ID, 'under:ghost'))[0]).toBe('feeds.f.scope: "ghost" is not a specialist: declare [specialists.ghost]')
+    for (const s of ['some', 'specialist:', 'under:', 'ops', 'Under:ops']) expect(errorsOf(feed(ID, s))[0]).toContain('must be "all", "specialist:<name>" or "under:<name>"')
+  })
+  test('"under:<name>": only the sessions under a specialist, a scope of its own kind', () => {
+    expect(ok(feed('own', 'under:ops')).feeds!.f).toEqual({ id: 'f', place: { kind: 'own' }, scope: { under: 'ops' } })
   })
   test('a place that is no channel under [places] loads with a warning; one that is, or a thread of one, has none', () => {
     const warned = (text: string) => { const r = load(text); if (!r.ok) throw new Error(JSON.stringify(r.errors)); return r.warnings.filter(w => w.path === 'feeds.f.place').length }
