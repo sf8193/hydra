@@ -9,7 +9,7 @@ import { esc, link, statusButton, type HomeTabBlock, type HomeTabButton } from '
 import { foldDeepest, rowCount } from '../shared/home-tree.js'
 import { DEFAULT_LAYOUT, DEFAULT_LINE, fieldLine, type HomeModule, type ItemField, type LineModule } from '../shared/home-layout.js'
 import type { HomeDrawing } from './gateway.js'
-import { arrow, DONE_WORDS, holderSideWords, OLD_MOVE_MAX, stepBullet, stepHolderParts, type FeedChange, type Handoff, type StepNumbers } from '../shared/feed.js'
+import { arrow, handoffTree, holderSideWords, OLD_MOVE_MAX, type FeedChange, type Handoff, type HandoffStyle } from '../shared/feed.js'
 
 /** A row's status as its button: pressing it confirms then acts (`actionable` and a status that acts), or else opens `url`. */
 export function homeStatusAccessory(status: HomeStatus, sessionId: string, url: string, actionable = true): HomeTabButton {
@@ -161,18 +161,17 @@ export function changeLine(c: FeedChange, line: readonly ItemField[]): string {
 }
 
 /**
- * A case of a hand-off feed as a nested Markdown list (a post's `markdown_text`): the session's emoji and the case's key and name as a feed's line draws
- * them, the key linked to its page; under it each holder, its one step after › or its steps on their own lines, numbered as `numbers` says; a step's direct link follows it. A closed case is one line.
+ * A case of a hand-off feed (shared/feed.ts handoffTree) as a post's `markdown_text`: the case's key linked to its page and its name as a feed's line draws them,
+ * a step linked to the message that carries it and then to where it is done. A small feed is the same tree at the usual size: Slack's only small text is a
+ * context block, which reads mrkdwn, not this Markdown, and holds 3,000 characters.
  */
-export function handoffLines(h: Handoff, emoji: string, numbers: StepNumbers): string {
-  const head = `- ${emoji} ${fieldLine(['key', 'name'], { key: keyPart(h.key, h.url, !!(h.name || h.url)), name: namePart(h.name) })}`
-  if ('done' in h) return `${head} › ${DONE_WORDS}`
-  return [head, ...h.holders.flatMap(r => {
-    const { mark, name } = stepHolderParts(r.holder)
-    const who = `  - ${mark} **${inert(name)}**`
-    const steps = r.steps.map(s => `${mdLink(s.move, s.url)}${s.direct ? ` · ${mdLink(`${s.direct.label} ↗`, s.direct.url)}` : ''}`)
-    return steps.length === 1 ? [`${who} › ${steps[0]}`] : [who, ...steps.map((s, n) => `    ${stepBullet(n, numbers)} ${s}`)]
-  })].join('\n')
+export function handoffLines(h: Handoff, emoji: string, style: HandoffStyle): string {
+  return handoffTree(h, emoji, style, {
+    head: c => fieldLine(['key', 'name'], { key: keyPart(c.key, c.url, !!(c.name || c.url)), name: namePart(c.name) }),
+    bold: name => `**${inert(name)}**`,
+    move: s => mdLink(s.move, s.url),
+    direct: d => mdLink(`${d.label} ↗`, d.url),
+  }).join('\n')
 }
 
 /** How the Slack gateway draws the board when `[home.slack]` sets a layout: sessions nested under their parent, each drawn once. It has no default layout: the tab is the classic board until `[home.slack]` sets one. */

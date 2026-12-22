@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { caseOf, feedChanges, feedHandoffs, stepBullet, type FeedState } from '../feed.js'
+import { caseOf, feedChanges, feedHandoffs, stepNumber, type FeedState } from '../feed.js'
 import { itemAskKey, type SentItem } from '../home-board.js'
 
 const S = { name: 'otter', url: 'https://x.test/otter' }
@@ -109,12 +109,12 @@ describe('feedHandoffs', () => {
   })
 })
 
-describe('caseOf and stepBullet', () => {
+describe('caseOf and stepNumber', () => {
   test('a step key\'s case is the key before its ·<n>', () => {
     expect(['INC-6001', 'INC-6001·2', 'INC-6001 · 3', 'perm-pin'].map(caseOf)).toEqual(['INC-6001', 'INC-6001', 'INC-6001', 'perm-pin'])
   })
   test('circles to ⓴ and keycaps to 🔟, then the number and a dot', () => {
-    expect([0, 1, 19, 20].map(n => stepBullet(n, 'circles'))).toEqual(['- ❶', '- ❷', '- ⓴', '- 21.'])
-    expect([0, 8, 9, 10].map(n => stepBullet(n, 'keycaps'))).toEqual(['- 1️⃣', '- 9️⃣', '- 🔟', '- 11.'])
+    expect([0, 1, 19, 20].map(n => stepNumber(n, 'circles'))).toEqual(['❶', '❷', '⓴', '21.'])
+    expect([0, 8, 9, 10].map(n => stepNumber(n, 'keycaps'))).toEqual(['1️⃣', '9️⃣', '🔟', '11.'])
   })
 })

@@ -301,7 +301,22 @@ A feed with `style = "handoffs"` posts only when a step changes hands, or a case
 | A case closed (its last item went) | One line: 🦦 [INC-6001](https://acme.slack.com/archives/C0D01P3S8E4) › ✅ done |
 | A step reworded or relabelled, a step that stays with its holder, a step that ends while its case goes on, a session's own turn | Nothing. |
 
-The window, the scope and the place are the same as for every feed; `numbers` is refused without `style = "handoffs"`. An older build refuses `style` and `numbers` as unknown keys; it does not ignore them.
+#### Small (`size = "small"`)
+
+`size = "small"` draws the same cases smaller and quieter: no list, each holder on a › line, and every step on its own ◦ line, numbered even when it is the only one. Its direct link follows after ➢. On Discord every line is subtext (`-# `); the indent is the braille blank (U+2800), since Discord trims leading spaces. The links, the holder order and what posts are as above.
+
+```
+-# 🐺 [NOCF-142](…)
+-# ⠀⠀› 🫵 **You**
+-# ⠀⠀⠀⠀◦ ❶ [Send the Slack draft asking Thomas to check the 12/7 debit](…) ➢ [Slack ↗](…)
+-# ⠀⠀› 🌐 **Thomas**
+-# ⠀⠀⠀⠀◦ ❶ [Confirm the 12/7 debit was not refunded](…)
+-# ⠀⠀⠀⠀◦ ❷ [Reply in the thread](…)
+```
+
+On Slack it is the same tree at the usual size: Slack's only small text is a context block, which reads Slack's older markup, not the Markdown a feed posts, and holds 3,000 characters. The default, `size = "normal"`, is the nested list above.
+
+The window, the scope and the place are the same as for every feed; `numbers` and `size` are refused without `style = "handoffs"`. An older build refuses `style`, `numbers` and `size` as unknown keys; it does not ignore them.
 
 ## What is never hidden
 

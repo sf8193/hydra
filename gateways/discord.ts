@@ -53,6 +53,7 @@ import type {
 } from './gateway.js'
 import { shapeDiscordOutbound } from './discord-format.js'
 import { buttonRow, dmPayload } from './discord-buttons.js'
+import { discordSubtext } from './discord-subtext.js'
 import { answerHomeCommand, HOME_COMMANDS, HOME_DRAWING, postHomePages, registerHomeCommand, registerHomeIn } from './discord-home.js'
 import { readDiscordLink } from './discord-link.js'
 import { readDiscordMessage, readDiscordPage, readDiscordRecent } from './discord-history.js'
@@ -81,11 +82,6 @@ export function reactionPlace(
 }
 
 export const DISCORD_ALLOWED_MENTIONS = { parse: ['users'], repliedUser: true } satisfies MessageMentionOptions
-
-/** Discord's subtext marker applies per line. */
-export function discordSubtext(text: string): string {
-  return text.split('\n').map(l => `-# ${l}`).join('\n')
-}
 
 /** A message with its byline as a subtext first line; a message that is only files is the byline alone. */
 const withByline = (content: string, byline?: string): string => byline ? [discordSubtext(byline), content].filter(Boolean).join('\n') : content
