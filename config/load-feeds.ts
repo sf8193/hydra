@@ -1,4 +1,4 @@
-import type { Feed, FeedPlace } from '../shared/feed.js'
+import type { Feed, FeedPlace, FeedScope } from '../shared/feed.js'
 import { ID_RE, has, join2, type Readers, type Table } from './readers.js'
 import { isChannelName, parsePlace, placeKey, type Place } from './types.js'
 
@@ -22,6 +22,14 @@ function placeOf(raw: string): FeedPlace | { why: string } {
 const isDeclared = (at: FeedPlace, declared: ReadonlySet<string>): boolean => at.kind === 'own' ||
   (['discord', 'slack'] as const).some(platform => (at.platform ?? platform) === platform && declared.has(placeKey({ kind: 'channel', platform, ref: at.channel.split(':')[0]! } satisfies Place)))
 
+/** A feed's `scope` as written: `all`, `specialist:<name>` or `under:<name>`; undefined when it is none of them (an empty name included). */
+function scopeOf(raw: string): FeedScope | undefined {
+  if (raw === 'all') return 'all'
+  const [, kind, name] = /^(specialist|under):(.+)$/.exec(raw) ?? []
+  return !name ? undefined : kind === 'under' ? { under: name } : { specialist: name }
+}
+const nameOf = (s: Exclude<FeedScope, 'all'>): string => 'under' in s ? s.under : s.specialist
+
 export function readFeeds(doc: Table, r: Readers, specialists: Readonly<Record<string, unknown>>, declared: ReadonlySet<string>): Record<string, Feed> {
   const { error, warn, unknownKeys, table, str } = r
   const out = Object.create(null) as Record<string, Feed>
@@ -33,14 +41,14 @@ export function readFeeds(doc: Table, r: Readers, specialists: Readonly<Record<s
     unknownKeys(t, FEED_KEYS, path)
     const [place, scope] = [str(t, 'place', path), str(t, 'scope', path)]
     if (!has(t, 'place')) error(join2(path, 'place'), 'is required: the channel or thread the lines are posted in, or "own" for each session\'s own thread')
-    if (!has(t, 'scope')) error(join2(path, 'scope'), 'is required: "all", or "specialist:<name>" for its sessions and the sessions under them')
+    if (!has(t, 'scope')) error(join2(path, 'scope'), 'is required: "all", "specialist:<name>" for its sessions and the sessions under them, or "under:<name>" for only the sessions under them')
     const at = place === undefined ? undefined : placeOf(place)
     if (at && 'why' in at) error(join2(path, 'place'), at.why)
     if (at && !('why' in at) && !isDeclared(at, declared)) warn(join2(path, 'place'), `"${place}" is not a channel under [places]: check it is where you mean, since whoever reads it reads what the sessions say. (A Discord thread always gets this warning: its id does not say its channel)`)
-    const specialist = scope?.startsWith('specialist:') ? scope.slice('specialist:'.length) : undefined
-    const scopeOk = scope === 'all' || (specialist !== undefined && has(specialists, specialist))
-    if (scope !== undefined && !scopeOk) error(join2(path, 'scope'), specialist ? `"${specialist}" is not a specialist: declare [specialists.${specialist}]` : `"${scope}" must be "all" or "specialist:<name>"`)
-    if (at && !('why' in at) && scopeOk) out[id] = { id, place: at, scope: specialist === undefined ? 'all' : { specialist } }
+    const parsed = scope === undefined ? undefined : scopeOf(scope)
+    const scopeOk = parsed === 'all' || (parsed !== undefined && has(specialists, nameOf(parsed)))
+    if (scope !== undefined && !scopeOk) error(join2(path, 'scope'), parsed ? `"${nameOf(parsed)}" is not a specialist: declare [specialists.${nameOf(parsed)}]` : `"${scope}" must be "all", "specialist:<name>" or "under:<name>"`)
+    if (at && !('why' in at) && parsed && scopeOk) out[id] = { id, place: at, scope: parsed }
   }
   return out
 }
