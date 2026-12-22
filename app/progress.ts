@@ -1,4 +1,4 @@
-import { registry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
+import { registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import type { ReplyProgress } from '../shared/tool-args.js'
 import { ITEM_LABEL_MAX, ITEM_NAME_MAX, itemAskKey, lineAskKey, linkKey, type OverviewHolder, type ProgressOverview, type SentItem } from '../shared/home-board.js'
 import { readNotes } from '../shared/overview-reads.js'
@@ -7,6 +7,8 @@ import { formatDuration } from '../infra/util.js'
 import { firstChars } from '../shared/text.js'
 import { decisionsEnabled } from '../infra/hydra-config.js'
 import { nowMs } from '../shared/clock.js'
+import { emit } from '../infra/event-bus.js'
+import { progressBefore } from '../sessions/ended-progress.js'
 
 /**
  * What a reply's `progress` does to the session's: replaces it (`note`: what of its overview was dropped or cut, which the overview survives; `refused`: the
@@ -166,7 +168,14 @@ const sameTurn = (a: { holder?: OverviewHolder; next: string }, b: { holder?: Ov
 /** Store a progress on the session when it replaces the last one, from a posted reply or from set_progress: the one place a session's progress is written. The caller refreshes what shows it. */
 export function applyProgress(info: SessionInfo, progress: ReplyProgress | null | undefined, from?: ProgressFrom): ProgressResult {
   const r = parseProgress(progress, nowMs(), info.progress, { decisions: decisionsEnabled(), ...from })
-  if (r.kind === 'set') { info.progress = r.progress; registry.debouncedPersist() }
+  if (r.kind === 'set') {
+    // A guest's thread is its host's: it neither goes on from what was said there nor uses it up.
+    const thread = info.sessionType === 'thread_guest' ? undefined : threadRegistry.get(info.threadId)
+    const before = progressBefore(thread, info.progress, progress?.overview !== undefined && !r.refused)
+    info.progress = r.progress
+    registry.debouncedPersist()
+    emit('session:progress-set', { info, ...before })
+  }
   return r
 }
 

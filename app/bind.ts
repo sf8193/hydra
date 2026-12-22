@@ -23,6 +23,7 @@ import { bindHomeCommand } from './home-command.js'
 import { bindDecisionNotices } from './decision-notices.js'
 import { bindDecisions } from './decisions.js'
 import { bindRollingNotes } from './rolling-notes.js'
+import { bindFeeds } from './feeds.js'
 
 export function bindDaemon(): void {
   bindPreviewConfig()
@@ -46,4 +47,5 @@ export function bindDaemon(): void {
   bindDecisionNotices()
   bindDecisions()
   bindRollingNotes()
+  bindFeeds()
 }

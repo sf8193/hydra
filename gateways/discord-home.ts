@@ -22,6 +22,7 @@ import { homeStatusName } from '../infra/home-status.js'
 import { cutAtWord } from '../shared/text.js'
 import { ticketRuns, type TicketLinks } from '../shared/tickets.js'
 import { DEFAULT_LINE, fieldLine, type ItemField } from '../shared/home-layout.js'
+import { arrow, holderSideWords, OLD_MOVE_MAX, type FeedChange } from '../shared/feed.js'
 
 const SCOPE_OPTIONS = [{
   type: ApplicationCommandOptionType.String as const,
@@ -93,6 +94,17 @@ function itemLine(i: BoardItem, kind: OverviewGroup['kind'], ink: Ink, line: rea
     ...(i.wait ? { since: i.wait } : {}), ...(i.chip ? { builder: chipText(i.chip) } : {}), ...(links ? { links } : {}),
   })
   return [`- ${text}`, ...(i.chip ? needLines(i.chip) : [])].join('\n')
+}
+
+/** A feed's line: an item's line with what changed as old → new, and the session at its end. A session's own turn is named by the session, in bold, linked to its thread. */
+export function changeLine(c: FeedChange, line: readonly ItemField[]): string {
+  const holder = arrow(c.holder, h => esc(holderSideWords(h, holderWords)))
+  const label = arrow(c.label, l => phaseOf(l).label!)
+  const move = arrow(c.move, (m, side) => side === 'to' ? moveText(m, c.moveUrl) : oneLine(cutAtWord(m, OLD_MOVE_MAX)))
+  return fieldLine(line, {
+    key: c.turn && c.url ? `**[${esc(c.key)}](<${c.url}>)**` : keyPart(c.key, c.url, c.name || c.url), name: namePart(c.name),
+    ...(label ? { label } : {}), ...(holder ? { holder } : {}), ...(move ? { move } : {}), ...(c.chip ? { builder: chipText(c.chip) } : {}),
+  })
 }
 
 /** A group's title and its count, in the form every group has (`🫵 On you · 7`, `· nothing` when empty), over its items, then how many are listed in the top On you. In a session's row (`compact`) the holder groups are the board's outer level, not the row's: the row draws its items, one line each, and no title. */
@@ -196,7 +208,7 @@ export const onYouFits: OnYouFits = (needs, more, pastDay) => onYouText(needs, m
 const never: OnYouFits = () => true
 
 /** How Discord draws the board: rows with their builders rolled into them (no nesting), the default layout of `/action_items`. */
-export const HOME_DRAWING: HomeDrawing = { fits: never, surface: 'discord', layout: NEEDS_LAYOUT, nests: false, uncut: true }
+export const HOME_DRAWING: HomeDrawing = { fits: never, surface: 'discord', layout: NEEDS_LAYOUT, nests: false, uncut: true, change: changeLine }
 
 /** A group's text as rows of at most ROW_MAX, cut between lines: one row when it fits (the common case), else as many as it takes, each carried to the next embed or page rather than cut. */
 function chunked(text: string): Row[] {

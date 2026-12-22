@@ -1,0 +1,41 @@
+// `[feeds.<id>]`: where changes of sessions' state are posted. Absent is off, and anything unclear refuses the file.
+import { describe, expect, test } from 'bun:test'
+import { loadHydraConfig } from '../load.js'
+import { testLoadEnv } from './load-env.js'
+
+const env = testLoadEnv({ home: '/home/op', isDir: p => ['/home/op', '/home/op/agents/ops'].includes(p) })
+const BASE = 'operator = "op"\n[people.op]\naddresses = ["discord:1"]\n[specialists.ops]\nworkdir = "/home/op/agents/ops"\n'
+const load = (text: string) => loadHydraConfig(BASE + text, env)
+const ok = (text: string) => { const r = load(text); if (!r.ok) throw new Error(JSON.stringify(r.errors)); return r.config }
+const errorsOf = (text: string) => { const r = load(text); if (r.ok) throw new Error('expected the load to fail'); return r.errors.map(e => `${e.path}: ${e.message}`) }
+const feed = (place: string, scope = 'all') => `[feeds.f]\nplace = "${place}"\nscope = "${scope}"\n`
+const ID = '200000000000000001'
+
+describe('[feeds.<id>]', () => {
+  test('absent: no feed', () => expect(ok('').feeds).toBeUndefined())
+  test('a bare id, a Slack thread, and a channel as a place, which names its platform', () => {
+    expect({ ...ok(feed(ID)).feeds }).toEqual({ f: { id: 'f', channel: ID, scope: 'all' } })
+    expect(ok(feed('C0ABC:1793732224.093059')).feeds!.f!.channel).toBe('C0ABC:1793732224.093059')
+    expect(ok(feed(`discord:${ID}`, 'specialist:ops')).feeds!.f).toEqual({ id: 'f', channel: ID, platform: 'discord', scope: { specialist: 'ops' } })
+  })
+  test.each(['#ops', 'discord:#ops', 'discord:1', 'discord:app-dm:*', 'github:acme/app', 'nowhere'])('the place %s is refused', place => {
+    expect(errorsOf(feed(place)).join()).toContain('feeds.f.place')
+  })
+  test('a scope that is neither all nor a declared specialist is refused', () => {
+    expect(errorsOf(feed(ID, 'specialist:ghost'))[0]).toBe('feeds.f.scope: "ghost" is not a specialist: declare [specialists.ghost]')
+    for (const s of ['some', 'specialist:', 'ops']) expect(errorsOf(feed(ID, s))[0]).toContain('must be "all" or "specialist:<name>"')
+  })
+  test('a place that is no channel under [places] loads with a warning; one that is, or a thread of one, has none', () => {
+    const warned = (text: string) => { const r = load(text); if (!r.ok) throw new Error(JSON.stringify(r.errors)); return r.warnings.filter(w => w.path === 'feeds.f.place').length }
+    const access = (id: string) => `[places."${id}".access]\nallow = ["anyone"]\n`
+    expect(warned(feed(ID))).toBe(1)
+    expect(warned(feed(`discord:${ID}`) + access('discord:200000000000000002'))).toBe(1)
+    expect(warned(feed(ID) + access(`discord:${ID}`))).toBe(0)
+    expect(warned(feed(`discord:${ID}`) + `[places."discord:${ID}"]\nfiles = true\n`)).toBe(0)
+    expect(warned(feed('C0ABC:1793732224.093059') + access('slack:C0ABC'))).toBe(0)
+  })
+  test('both keys are required, and no other is known', () => {
+    expect(errorsOf('[feeds.f]\n').join('\n')).toMatch(/feeds\.f\.place: is required[\s\S]*feeds\.f\.scope: is required/)
+    expect(errorsOf(`${feed(ID)}every = 1\n`)[0]).toContain('feeds.f.every')
+  })
+})

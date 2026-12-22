@@ -1,0 +1,223 @@
+// `[feeds.<id>]`: a session's stored progress moves on, and each feed that covers it posts one message of what changed.
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test'
+import { applyProgress } from '../../app/progress.js'
+import { _closeFeedWindowsForTesting, _resetFeedsForTesting, bindFeeds } from '../../app/feeds.js'
+import { EMPTY_CONFIG } from '../../config/load.js'
+import { gateway } from '../../infra/config.js'
+import { _resetForTesting as resetBus } from '../../infra/event-bus.js'
+import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
+import { killSession } from '../../app/session-lifecycle.js'
+import { ENDED_PROGRESS_MS } from '../../sessions/ended-progress.js'
+import { markDead, registry, threadRegistry, ThreadRegistry } from '../../sessions/registry.js'
+import type { Feed } from '../../shared/feed.js'
+import { fakeAdapter } from './test-harness.js'
+
+const PLACE = '200000000000000001'
+let sent: [string, string][] = []
+let spy: { mockRestore(): void }
+const session = (id: string, over: object = {}): any => {
+  const info = { sessionId: id, tmuxName: id, topic: '', threadId: `${id}-t`, threadUrl: `https://x.test/${id}`, createdAt: 1, lastActive: 1, listening: false, engine: 'claude', sessionType: 'thread_owner', parentId: null, ...over }
+  registry.set(id, info as any)
+  return info
+}
+const feeds = (...fs: Partial<Feed>[]) => _setHydraConfigForTesting({ ...EMPTY_CONFIG, feeds: Object.fromEntries(fs.map((f, n) => [`f${n}`, { id: `f${n}`, channel: PLACE, scope: 'all', ...f } as Feed])) })
+const say = (info: any, holder: 'you' | 'me', items: object[] = []) => applyProgress(info, { in_flight: 'x', next: 'go', needs_you: [], holder, overview: { items } } as any)
+const item = (over: object = {}) => ({ key: 'A-1', move: 'fix it', holder: 'me', ...over })
+
+beforeEach(() => {
+  process.stderr.write = (() => true) as any
+  sent = []
+  spy = spyOn(gateway, 'send').mockImplementation((async (c: string, t: string) => { sent.push([c, t]); return { id: 'm', channelId: c } }) as any)
+  resetBus(); _resetFeedsForTesting(); bindFeeds()
+})
+afterEach(() => { spy.mockRestore(); _resetFeedsForTesting(); resetBus(); _setHydraConfigForTesting(undefined); for (const id of ['otter', 'kid', 'other']) registry.delete(id) })
+
+test('no feed declared: nothing is posted', async () => {
+  _setHydraConfigForTesting({ ...EMPTY_CONFIG })
+  say(session('otter'), 'me')
+  await _closeFeedWindowsForTesting()
+  expect(sent).toEqual([])
+})
+
+test('changes inside the window are one message, one line an item, first to last', async () => {
+  feeds({})
+  const otter = session('otter')
+  say(otter, 'me', [item({ label: 'investigating' })])
+  await _closeFeedWindowsForTesting()
+  sent = []
+  say(otter, 'me', [item({ label: 'fixing' })])
+  say(otter, 'me', [item({ label: 'testing', holder: 'you' })])
+  await _closeFeedWindowsForTesting()
+  expect(sent).toHaveLength(1)
+  expect(sent[0]![0]).toBe(PLACE)
+  expect(sent[0]![1].split('\n')).toHaveLength(1)
+  expect(sent[0]![1]).toStartWith('- **A-1** · `investigating` → `testing` · On me → On you · ')
+  expect(sent[0]![1]).toContain('[otter](<')
+})
+
+test('a change that went back inside the window posts nothing', async () => {
+  feeds({})
+  const otter = session('otter')
+  say(otter, 'me', [item()])
+  await _closeFeedWindowsForTesting()
+  sent = []
+  say(otter, 'you', [item({ holder: 'you' })])
+  say(otter, 'me', [item()])
+  await _closeFeedWindowsForTesting()
+  expect(sent).toEqual([])
+})
+
+test('a label-only change says nothing when the operator\'s line leaves labels out', async () => {
+  const f = { f: { id: 'f', channel: PLACE, scope: 'all' } as Feed }
+  _setHydraConfigForTesting({ ...EMPTY_CONFIG, feeds: f, home: { discord: { line: ['key', 'name', 'holder', 'move', 'since', 'builder'] } } })
+  const otter = session('otter')
+  say(otter, 'me', [item({ label: 'investigating' })])
+  await _closeFeedWindowsForTesting()
+  sent = []
+  say(otter, 'me', [item({ label: 'fixing' })])
+  await _closeFeedWindowsForTesting()
+  expect(sent).toEqual([])
+})
+
+test('a refused or kept progress opens no window', async () => {
+  feeds({})
+  const otter = session('otter')
+  applyProgress(otter, null)
+  applyProgress(otter, { in_flight: '', next: '', needs_you: [] } as any)
+  await _closeFeedWindowsForTesting()
+  expect(sent).toEqual([])
+})
+
+test('a specialist\'s feed takes its sessions and those under them, and no other', async () => {
+  feeds({ scope: { specialist: 'ops' } })
+  const otter = session('otter', { policy: { specialist: 'ops' } })
+  const kid = session('kid', { parentId: 'otter' })
+  const other = session('other')
+  for (const s of [otter, kid, other]) say(s, 'me')
+  await _closeFeedWindowsForTesting()
+  expect(sent.map(([, t]) => /\[(\w+)\]/.exec(t)![1])).toEqual(['otter', 'kid'])
+})
+
+test('a place of another platform posts nowhere', async () => {
+  feeds({ platform: 'slack' })
+  say(session('otter'), 'me')
+  await _closeFeedWindowsForTesting()
+  expect(sent).toEqual([])
+})
+
+test('a session that ended inside its window still has its last change posted', async () => {
+  feeds({})
+  say(session('otter'), 'you')
+  registry.delete('otter')
+  await _closeFeedWindowsForTesting()
+  expect(sent).toHaveLength(1)
+})
+
+describe('the next session in a thread is compared with the last one', () => {
+  const T = 'feeds-thread'
+  let n = 0, ids: string[] = [], first: any
+  /** A session in the thread, with its history entry, as a spawn leaves it. */
+  const start = (threadId = T, over: object = {}) => {
+    const id = `feeds-s${++n}`   // its own: killSession refuses a second kill of an id for a few seconds
+    ids.push(id)
+    const info = session(id, { threadId, adapter: fakeAdapter({ stop: async () => {} } as any), ...over })
+    if (info.sessionType !== 'thread_guest') threadRegistry.recordSpawn(threadId, { topic: 't', respawnCount: 0, sessionId: id, tmuxName: id, originType: 'spawn', engine: 'claude', label: undefined })
+    return info
+  }
+  const end = (info: any, ended: 'handed off' | 'killed' = 'handed off') => killSession(info, ended, { skipWorktreeDestroy: true, ended })
+  /** Reports without the overview field: nothing is said of the items. */
+  const turnOnly = (info: any, over: object = {}) => applyProgress(info, { in_flight: 'x', next: 'go', needs_you: [], holder: 'me', ...over } as any)
+  const posted = async () => { sent = []; await _closeFeedWindowsForTesting(); return sent.flatMap(([, t]) => t.split('\n')).filter(l => l.startsWith('- ')) }
+  const two = [item(), item({ key: 'B-2' })]
+
+  beforeEach(async () => { feeds({}); first = start(); say(first, 'me', two); await posted() })
+  afterEach(() => { setSystemTime(); threadRegistry.delete(T); threadRegistry.delete('feeds-other'); for (const id of ids.splice(0)) registry.delete(id) })
+
+  test('a handoff that keeps the same items posts nothing, and one that moves an item posts that line', async () => {
+    await end(first)
+    const kid = start()
+    say(kid, 'me', two)
+    expect(await posted()).toEqual([])
+    await end(kid)
+    say(start(), 'me', [item({ holder: 'you' }), two[1]!])
+    const lines = await posted()
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('On me → On you')
+  })
+
+  test('a respawn after a crash is compared too, across a daemon restart', async () => {
+    markDead(first, 'died from crash')
+    const disk = new ThreadRegistry()
+    disk.boot({ values: () => [][Symbol.iterator]() } as any)
+    threadRegistry.threads.set(T, disk.get(T)!)
+    say(start(), 'me', two)
+    expect(await posted()).toEqual([])
+  })
+
+  test('an item the successor dropped is removed, one it added is new', async () => {
+    await end(first)
+    say(start(), 'me', [item(), item({ key: 'C-3' })])
+    const lines = await posted()
+    expect(lines).toHaveLength(2)
+    expect(lines[0]).toMatch(/C-3.*new → On me/)
+    expect(lines[1]).toMatch(/B-2.*On me → removed/)
+  })
+
+  test('a successor that has not said its items yet removes none, in one window or two, and a session between them that said nothing loses none', async () => {
+    await end(first)
+    const kid = start()
+    turnOnly(kid)
+    expect(await posted()).toEqual([])
+    say(kid, 'me', two)
+    expect(await posted()).toEqual([])
+    await end(kid)
+    const other = start()
+    turnOnly(other)
+    await end(other)
+    await end(start())
+    const last = start()
+    turnOnly(last)
+    say(last, 'me', two)
+    expect(await posted()).toEqual([])
+  })
+
+  test('a successor that clears its overview says the items are removed', async () => {
+    await end(first)
+    turnOnly(start(), { overview: null })
+    expect((await posted()).filter(l => l.includes('→ removed'))).toHaveLength(2)
+  })
+
+  test('the saved items are used once: cleared and sent again, they are new', async () => {
+    await end(first)
+    const kid = start()
+    say(kid, 'me', two); await posted()
+    turnOnly(kid, { overview: null }); await posted()
+    say(kid, 'me', two)
+    expect((await posted()).filter(l => l.includes('new →'))).toHaveLength(2)
+  })
+
+  test('a fresh session in a new thread says its items are new, and so does one a week later', async () => {
+    await end(first)
+    say(start('feeds-other'), 'me', two)
+    expect((await posted()).filter(l => l.includes('new →'))).toHaveLength(2)
+    setSystemTime(Date.now() + ENDED_PROGRESS_MS)
+    say(start(), 'me', two)
+    expect((await posted()).filter(l => l.includes('new →'))).toHaveLength(2)
+  })
+
+  test('a guest in the thread neither reads what was left there nor uses it up', async () => {
+    await end(first)
+    say(start(T, { sessionType: 'thread_guest' }), 'me', two)
+    expect((await posted()).filter(l => l.includes('new →'))).toHaveLength(2)
+    say(start(), 'me', two)
+    expect(await posted()).toEqual([])
+  })
+
+  test('what was left is gone after a week, on the next end anywhere, and with its thread', async () => {
+    await end(first)
+    expect(threadRegistry.get(T)!.endedProgress).toBeDefined()
+    setSystemTime(Date.now() + ENDED_PROGRESS_MS)
+    await end(start('feeds-other'))
+    expect(threadRegistry.get(T)!.endedProgress).toBeUndefined()
+  })
+})

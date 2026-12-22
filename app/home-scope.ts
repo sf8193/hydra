@@ -26,15 +26,21 @@ export function descendants(roots: ReadonlySet<string>, parentOf: ReadonlyMap<st
   return inside
 }
 
+/** Every session's parent by authority, ended ones (as their history entry closed) and live ones. */
+export function parentsOf(): Map<string, string | null> {
+  const parentOf = new Map<string, string | null>()
+  for (const t of threadRegistry.values()) for (const h of t.sessionHistory) if (h.endedAt !== undefined) parentOf.set(h.sessionId, h.parentId ?? null)
+  for (const s of registry.values()) parentOf.set(s.sessionId, authorityId(s))
+  return parentOf
+}
+
 /** The scope of a board asked for in `threadId`, or null when no session was ever in that thread (the board then shows every session). */
 export function homeScope(threadId: string): HomeScope | null {
   const thread = threadRegistry.get(threadId)
   const liveId = registry.getByThread(threadId)
   const roots = new Set([...(thread?.sessionHistory ?? []).map(h => h.sessionId), ...(liveId ? [liveId] : [])])
   if (roots.size === 0) return null
-  const parentOf = new Map<string, string | null>()
-  for (const t of threadRegistry.values()) for (const h of t.sessionHistory) if (h.endedAt !== undefined) parentOf.set(h.sessionId, h.parentId ?? null)
-  for (const s of registry.values()) parentOf.set(s.sessionId, authorityId(s))
+  const parentOf = parentsOf()
   const inside = descendants(roots, parentOf, parentOf.keys())
   // A root is the live session or a history entry, so one of the two names it.
   const rootName = (liveId ? registry.get(liveId)?.tmuxName : undefined) ?? thread!.sessionHistory.at(-1)!.tmuxName

@@ -22,6 +22,7 @@ flowchart LR
   TN --> IT["<b>Item</b><br/>one thing it carries (a name, a label of where it stands),<br/>held by you (the operator), me or others"]
   IT --> LA["<b>Layout</b><br/>the modules a surface draws,<br/>in order, and the order of an item's fields"]
   LA --> BD["<b>Home board</b><br/>every session's items,<br/>one renderer per platform"]
+  IT -. "changes" .-> FD["<b>Feed</b><br/>what moved, posted as lines<br/>in a place the operator chose"]
   GW -. "draws" .-> BD
   SP -. "asks or reports" .-> DC["<b>Decision</b><br/>a choice put to, or an act<br/>reported to, the operator"]
   classDef core fill:#ecfdf5,stroke:#10b981,color:#1f2937
@@ -30,5 +31,5 @@ flowchart LR
   classDef board fill:#fdf2f8,stroke:#ec4899,color:#1f2937
   class TG,SP,RS,WC,MN,DC core
   class GW,AP,CN,IN,PE,PL,TR,CV,EV step
-  class SL,SE,ST,TN,ND,IT,LA,BD board
+  class SL,SE,ST,TN,ND,IT,LA,BD,FD board
   class RU gate

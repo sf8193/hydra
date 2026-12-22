@@ -9,6 +9,7 @@ import { esc, link, statusButton, type HomeTabBlock, type HomeTabButton } from '
 import { foldDeepest, rowCount } from '../shared/home-tree.js'
 import { DEFAULT_LAYOUT, DEFAULT_LINE, fieldLine, type HomeModule, type ItemField, type LineModule } from '../shared/home-layout.js'
 import type { HomeDrawing } from './gateway.js'
+import { arrow, holderSideWords, OLD_MOVE_MAX, type FeedChange } from '../shared/feed.js'
 
 /** A row's status as its button: pressing it confirms then acts (`actionable` and a status that acts), or else opens `url`. */
 export function homeStatusAccessory(status: HomeStatus, sessionId: string, url: string, actionable = true): HomeTabButton {
@@ -140,8 +141,24 @@ function onYouText(o: BoardOnYou, line: readonly ItemField[]): string {
   return [`*🫵 ${total ? `${total} on you` : 'nothing on you'}*`, ...onYouBody(o.needs, o.more, o.pastDay, line)].join('\n')
 }
 
+/** Plain text as the Markdown `send` takes (a post, not the tab's mrkdwn): the marks that would open markup dropped, and no `<` or `@` that Slack would read as a link or a mention. */
+const inert = (text: string): string => text.replace(/[*~`\\[\]]/g, '').replace(/\s*\n\s*/g, ' ').replace(/[<@]/g, '$&\u200b')
+const mdLink = (text: string, to?: string): string => to ? `[${inert(text)}](<${to}>)` : inert(text)
+
+/** A feed's line: an item's line with what changed as old → new, and the session at its end. A session's own turn is named by the session, in bold, linked to its thread. */
+export function changeLine(c: FeedChange, line: readonly ItemField[]): string {
+  const holder = arrow(c.holder, h => inert(holderSideWords(h, holderWords)))
+  const label = arrow(c.label, l => `\`${inert(l)}\``)
+  const move = arrow(c.move, (m, side) => side === 'to' ? mdLink(m, c.moveUrl) : inert(cutAtWord(m, OLD_MOVE_MAX)))
+  const key = mdLink(c.key, c.url)
+  return fieldLine(line, {
+    key: c.turn || !(c.name || c.url) ? `**${key}**` : key, ...(c.name ? { name: `**${inert(c.name)}**` } : {}),
+    ...(label ? { label } : {}), ...(holder ? { holder } : {}), ...(move ? { move } : {}), ...(c.chip ? { builder: `${c.chip.emoji ? `${c.chip.emoji} ` : ''}${mdLink(c.chip.name, c.chip.url)}` } : {}),
+  })
+}
+
 /** How the Slack gateway draws the board when `[home.slack]` sets a layout: sessions nested under their parent, each drawn once. It has no default layout: the tab is the classic board until `[home.slack]` sets one. */
-export const SLACK_HOME_DRAWING: HomeDrawing = { fits: onYouFits, surface: 'slack', nests: true }
+export const SLACK_HOME_DRAWING: HomeDrawing = { fits: onYouFits, surface: 'slack', nests: true, change: changeLine }
 
 /** Slack's block cap, less the one block of the spawn input's section kept apart. */
 const BLOCK_BUDGET = 99

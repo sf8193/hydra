@@ -1,4 +1,5 @@
 import { endIsTrouble, seeEnd, type SessionEnd, type SessionEndRecord } from './session-end.js'
+import { keepEndedProgress, type EndedProgress } from './ended-progress.js'
 import { randomBytes } from 'crypto'
 import { readFileSync } from 'fs'
 import { join } from 'path'
@@ -251,6 +252,7 @@ export type ThreadMetadata = {
   lastHeard?: number // a message last reached this thread's session, or the thread was made; a start does not move it (app/recover-idle.ts)
   totalMessages: number
   sessionHistory: ThreadSessionEntry[]
+  endedProgress?: EndedProgress  // what its last session had said of its work when it ended, for the next one to be compared with
   listenOverride?: boolean
   /** Non-operators the operator has acknowledged in this thread: their messages reach the session here and nowhere else. */
   allowedSenders?: string[]
@@ -771,7 +773,7 @@ export class ThreadRegistry {
 
   private closeEntry(entry: ThreadSessionEntry, info: SessionInfo, at: number, ended?: SessionEnd): void {
     entry.endedAt = at; if (ended) entry.endedAs = ended; else delete entry.endedAs; delete entry.endSeen; delete entry.hostDown
-    const thread = this.threads.get(info.threadId); if (thread && info.description) thread.description = info.description   // what it said it did outlives it: Recent and the ended-session list read it
+    const thread = this.threads.get(info.threadId); if (thread) keepEndedProgress(this.threads.values(), thread, info, at); if (thread && info.description) thread.description = info.description   // what it said it did outlives it: Recent and the ended-session list read it
     entry.messageCount = info.messageCount ?? 0
     if (info.messageTally) entry.messageTally = { ...info.messageTally }   // a copy: a revive reopens the record, which goes on counting
     if (info.claudeSessionId) entry.claudeSessionId = info.claudeSessionId

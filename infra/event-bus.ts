@@ -10,7 +10,8 @@
 //   declare module './event-bus' { interface EventMap { 'my:event': { ... } } }
 
 import type { Resume } from '../shared/resume.js'
-import type { SessionConversation } from '../sessions/registry.js'
+import type { FeedState } from '../shared/feed.js'
+import type { SessionConversation, SessionInfo } from '../sessions/registry.js'
 
 export interface EventMap {
   'delivery:failed': { sessionId: string; status: 'rejected' | 'unknown'; reason: string; messageId?: string; standing?: true }
@@ -18,6 +19,9 @@ export interface EventMap {
   'session:marked-dead': { sessionId: string; tmuxName: string; conversation?: SessionConversation }
   // `deliberate`: ended on purpose (a kill), not by a crash, a handoff, a respawn or a resumable idle end.
   'session:death': { deliberate?: boolean; sessionId: string; threadId: string; wasOwner: boolean; tmuxName: string; conversation?: SessionConversation }
+  // A session's stored progress was replaced (app/progress.ts applyProgress, its one writer). `was` is the one before: its own, else the turn the thread's last
+  // session ended on; absent when there is neither. `items`: those that session left, on the report where this one first speaks of its items (sessions/ended-progress.ts).
+  'session:progress-set': { info: SessionInfo; was?: FeedState; items?: FeedState['overview'] }
   // A thread was deleted (by `destroy`, or in the chat app with no session left in it), whether or not a session was ever in it: what hangs on the thread (bindings, open decisions, held notices) lets go. `parentChannelId` is known to `destroy`, and to a deletion in the chat app whose thread record or session names its parent.
   'thread:destroyed': { threadId: string; parentChannelId?: string }
   // A session took ownership of its thread (a restricted session's bridge can register before this: its start is verified first).
