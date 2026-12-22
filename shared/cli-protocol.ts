@@ -169,7 +169,12 @@ export type CLIConfigProposeParams = {
   file?: string
   /** Comma-separated ids of the decision misses the edit answers; only with `file`. */
   cites?: string
+  /** One of the caller's own waiting proposals, voided once this one reaches the operator. */
+  replaces?: string
 }
+
+/** `hydra config void`: the id of a proposal the calling session made and the operator has not yet decided. */
+export type CLIConfigVoidParams = { id?: string }
 
 /** `hydra progress`: the caller session's own progress, as set_progress takes it. `sessionId` is the HYDRA_SESSION_ID the caller's environment holds: it must be the session its token proves, so no flag can name another. */
 export type CLIProgressParams = {
@@ -196,6 +201,7 @@ export type CLICommandMap = {
   'jobs-mark-done': CLIJobsMarkDoneParams
   'jobs-sync': CLIJobsSyncParams
   'config-propose': CLIConfigProposeParams
+  'config-void': CLIConfigVoidParams
   progress: CLIProgressParams
 }
 
@@ -363,7 +369,8 @@ const COMMAND_SPECS: CommandSpecs = {
   'jobs-run': { name: 'string' },
   'jobs-mark-done': { name: 'string' },
   'jobs-sync': {},
-  'config-propose': { text: 'string', why: 'string', file: 'string', cites: 'string' },
+  'config-propose': { text: 'string', why: 'string', file: 'string', cites: 'string', replaces: 'string' },
+  'config-void': { id: 'string' },
   progress: { sessionId: 'string', progress: 'unknown' },
 }
 

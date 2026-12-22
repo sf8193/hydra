@@ -255,7 +255,7 @@ describe('the start check', () => {
     const savedDM = (gateway as any).sendDM, savedNow = verifyBackoff.now
     let now = 1_000_000
     const fresh = () => { for (const s of [...registry.values()]) if (s.threadId === THREAD) registry.delete(s.sessionId); registry.deleteThread(THREAD); threadRegistry.threads.delete(THREAD); launches.length = 0; seedDead(); now += verifyBackoff.ms + 1 }   // (a launched session's bridge reads as up in this file)
-    ;(gateway as any).sendDM = async (_user: string, text: string) => { dms.push(text) }
+    ;(gateway as any).sendDM = async (_user: string, text: string) => { dms.push(text); return { id: 'm', channelId: 'dm' } }
     verifyBackoff.now = () => now
     try {
       debugText = p => applied(p) + '2026-11-13T04:34:18.000Z [DEBUG] MCP server "easel": Starting connection with timeout of 30000ms\n'

@@ -56,7 +56,7 @@ beforeAll(() => {
   busyStartedAt = Date.now()
   busy = spawn(process.execPath, ['-e', BUSY], { stdio: 'ignore' })
   origSendDM = gateway.sendDM
-  ;(gateway as any).sendDM = async (_u: string, text: string) => { dms.push(text) }
+  ;(gateway as any).sendDM = async (_u: string, text: string) => { dms.push(text); return { id: 'm', channelId: 'dm' } }
   setHydra({ operators: ['U-op'] })
 })
 

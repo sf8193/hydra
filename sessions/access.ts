@@ -5,7 +5,7 @@ import { BUSY } from '../infra/append.js'
 import { chunk, safeSend } from '../infra/util.js'
 import { hearsApp } from '../config/hears.js'
 import type { GateSettings } from '../config/types.js'
-import type { ButtonDef, InboundMessage, OutboundFile } from '../gateways/gateway.js'
+import type { ButtonDef, InboundMessage, OutboundFile, SentMessage } from '../gateways/gateway.js'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -83,33 +83,41 @@ export function ackReactionOf(): string | undefined {
 // first checks there is an operator address (app/config-proposals.ts), since the default channel, which anyone there can click in, gets none.
 // `file` goes on that same last part, under the same check; nothing is sent where the platform cannot put it there.
 export async function notifyOperator(text: string, buttons?: ButtonDef[], file?: OutboundFile): Promise<boolean> {
-  if (file && !gateway.sendDMWithFile) return false
+  return (await postToOperator(text, buttons, file)) !== undefined
+}
+
+/** `notifyOperator`, saying where it went: the last message of each whole delivery (the one that holds any buttons), so a caller can edit
+ *  it later; undefined when it reached nobody. */
+export async function postToOperator(text: string, buttons?: ButtonDef[], file?: OutboundFile): Promise<SentMessage[] | undefined> {
+  if (file && !gateway.sendDMWithFile) return undefined
   const parts = chunk(text, gateway.maxMessageLength, 'markdown')
   const operator = operatorIds()
   if (operator.length > 0) {
     const delivered = await Promise.all(operator.map(async userId => {
       try {
+        let sent: SentMessage | undefined
         for (const [k, part] of parts.entries()) {
           const last = k === parts.length - 1
-          if (last && file) await gateway.sendDMWithFile!(userId, part, file, buttons)
-          else await gateway.sendDM(userId, part, last ? buttons : undefined)
+          sent = last && file ? await gateway.sendDMWithFile!(userId, part, file, buttons) : await gateway.sendDM(userId, part, last ? buttons : undefined)
         }
-        return true
+        return sent
       } catch (e) {
         process.stderr.write(`daemon: operator notify DM failed: ${e}\n`)
-        return false
+        return undefined
       }
     }))
-    return delivered.includes(true)
+    const cards = delivered.filter((m): m is SentMessage => m !== undefined)
+    return cards.length ? cards : undefined
   }
   if (DEFAULT_SESSION_CHANNEL) {
+    let sent: string[] = []
     for (const part of parts) {
-      const sent = await safeSend(DEFAULT_SESSION_CHANNEL, part)
-      if (sent.length === 0) return false
+      sent = await safeSend(DEFAULT_SESSION_CHANNEL, part)
+      if (sent.length === 0) return undefined
     }
-    return true
+    return [{ id: sent[sent.length - 1]!, channelId: DEFAULT_SESSION_CHANNEL }]
   }
-  return false
+  return undefined
 }
 
 // ---------------------------------------------------------------------------

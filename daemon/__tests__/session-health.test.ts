@@ -282,6 +282,7 @@ describe('orphan detection', () => {
         if (userId.startsWith('U-closed')) throw new Error('DMs closed')
         if (userId === 'U-slow') return new Promise<void>((_, reject) => { failSlowDM = () => reject(new Error('timed out')) })
         dms.push({ userId, text })
+        return { id: 'm', channelId: 'dm' }
       }
     })
 

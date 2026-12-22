@@ -19,7 +19,7 @@ import { initPlatform, promptPlatform, type InitOptions } from './init.js'
 import { browserMain } from './browser.js'
 import { peopleCommand } from './people.js'
 import { configAddCommand } from './config-add.js'
-import { configProposeCommand } from './config-propose.js'
+import { configProposeCommand, configVoidCommand } from './config-propose.js'
 import { progressCommand } from './progress.js'
 import { configCheckCommand } from './config-check.js'
 import { slackCommand } from './slack.js'
@@ -156,10 +156,13 @@ Config:
                                        nothing and answers no one. Exit 0 set · 1 refused (reason on stderr, old progress kept; also an overview refused whole: the rest stored, the last overview kept; a restricted or
                                        write-confined session cannot reach the daemon) · 75 the daemon did not answer: not confirmed, send it again on the next write
   hydra config check [<platform>]      load hydra.toml as the daemon would; print errors and warnings
-  hydra config propose --why "<reason>" [--file <rules file> [--cites <id,...>]] <file | ->
+  hydra config propose --why "<reason>" [--file <rules file> [--cites <id,...>]] [--replaces <id>] <file | ->
                                        propose a whole new hydra.toml, or with --file one of its [operator_rules] files (--cites:
                                        the decision misses it answers): the operator gets its diff with Approve/Reject buttons,
-                                       and only an operator's click writes it (a backup is kept)
+                                       and only an operator's click writes it (a backup is kept). --replaces: void your own
+                                       waiting proposal once this one reaches the operator
+  hydra config void <id>               a session takes back a proposal it made that still waits: the operator's card loses its
+                                       buttons and says so; nothing is written. Needs the session's token (run from its shell)
   hydra config add <fragment.toml> [--dry-run]
                                        add a fragment's [specialists.<id>], [schedules.<id>] and [[rules]] to hydra.toml while the daemon runs:
                                        new tables are appended, identical ones are already there, a changed one is refused
@@ -310,7 +313,8 @@ async function main(): Promise<void> {
       process.exit(configAddCommand(filtered.slice(2), stateDirOpt))
     }
     if (sub === 'propose') process.exit(await configProposeCommand(filtered.slice(2), () => stateDirOpt ? join(stateDirOpt, 'daemon.sock') : resolveSocket(daemonName)))
-    if (sub !== 'check') { console.error('usage: hydra [--state-dir <dir>] config check [<platform>] | config add <fragment.toml> [--dry-run] | config propose --why "<reason>" [--file <rules file> [--cites <id,...>]] <file | ->'); process.exit(1) }
+    if (sub === 'void') process.exit(await configVoidCommand(filtered.slice(2), () => stateDirOpt ? join(stateDirOpt, 'daemon.sock') : resolveSocket(daemonName)))
+    if (sub !== 'check') { console.error('usage: hydra [--state-dir <dir>] config check [<platform>] | config add <fragment.toml> [--dry-run] | config propose --why "<reason>" [--file <rules file> [--cites <id,...>]] [--replaces <id>] <file | -> | config void <id>'); process.exit(1) }
     process.exit(configCheckCommand(platform, stateDirOpt))
   }
 
