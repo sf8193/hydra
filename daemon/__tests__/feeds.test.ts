@@ -185,7 +185,7 @@ describe('place = "own": each session\'s lines in its own thread', () => {
 })
 
 describe('style = "handoffs": only steps that change hands, case → holder → steps', () => {
-  const handoffs = { style: { kind: 'handoffs', numbers: 'circles' } } as const
+  const handoffs = { style: { kind: 'handoffs', numbers: 'circles', size: 'normal' } } as const
   const step = (key: string, holder: unknown, move: string) => item({ key, holder, move, move_url: `https://x.test/${key.replace('·', '-')}` })
 
   test('a hand-offs feed and a default feed on the same session each post their own text', async () => {
@@ -219,6 +219,14 @@ describe('style = "handoffs": only steps that change hands, case → holder → 
     say(otter, 'me', [])
     await _closeFeedWindowsForTesting()
     expect(sent[1]![1]).toBe(`- ${emojiOf(otter)} **INC-1** › ✅ done`)
+  })
+
+  test('size = "small" posts the same case as the gateway\'s small drawing', async () => {
+    feeds({ style: { kind: 'handoffs', numbers: 'circles', size: 'small' } })
+    const otter = session('otter')
+    applyProgress(otter, { in_flight: 'x', next: 'go', needs_you: [], holder: 'me', overview: { items: [step('INC-1', 'you', 'Run the task')] } } as any, { askUrl: 'https://x.test/reply' })
+    await _closeFeedWindowsForTesting()
+    expect(sent[0]![1]).toBe(`-# ${emojiOf(otter)} **INC-1**\n-# ⠀⠀🫵 **You** ›\n-# ⠀⠀⠀⠀◦ ❶ [Run the task](<https://x.test/reply>) ➢ [x.test ↗](<https://x.test/INC-1>)`)
   })
 
   test('a step asked of the operator in a reply links to that reply, and its move_url follows as a second link', async () => {

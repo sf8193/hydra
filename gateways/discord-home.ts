@@ -22,7 +22,8 @@ import { homeStatusName } from '../infra/home-status.js'
 import { cutAtWord } from '../shared/text.js'
 import { ticketRuns, type TicketLinks } from '../shared/tickets.js'
 import { DEFAULT_LINE, fieldLine, type ItemField } from '../shared/home-layout.js'
-import { arrow, DONE_WORDS, holderSideWords, OLD_MOVE_MAX, stepBullet, stepHolderParts, type FeedChange, type Handoff, type StepNumbers } from '../shared/feed.js'
+import { arrow, handoffTree, holderSideWords, OLD_MOVE_MAX, type FeedChange, type Handoff, type HandoffStyle } from '../shared/feed.js'
+import { discordSubtext } from './discord-subtext.js'
 
 const SCOPE_OPTIONS = [{
   type: ApplicationCommandOptionType.String as const,
@@ -111,18 +112,18 @@ export function changeLine(c: FeedChange, line: readonly ItemField[]): string {
 }
 
 /**
- * A case of a hand-off feed as a nested list: the session's emoji and the case's key and name as the board's line draws them, the key linked to its page;
- * under it each holder, its one step after › or its steps on their own numbered lines. A closed case is one line.
+ * A case of a hand-off feed (shared/feed.ts handoffTree): the case's key linked to its page and its name as the board's line draws them, a step linked to the
+ * message that carries it and then to where it is done. A small feed is Discord's subtext, every line.
  */
-export function handoffLines(h: Handoff, emoji: string, numbers: StepNumbers): string {
-  const head = `- ${emoji} ${fieldLine(['key', 'name'], { key: keyPart(h.key, h.url, h.name || h.url), name: namePart(h.name) })}`
-  if ('done' in h) return `${head} › ${DONE_WORDS}`
-  return [head, ...h.holders.flatMap(r => {
-    const { mark, name } = stepHolderParts(r.holder)
-    const who = `  - ${mark} **${esc(name)}**`
-    const steps = r.steps.map(s => `${moveText(s.move, s.url)}${s.direct ? ` · [${esc(s.direct.label)} ↗](<${s.direct.url}>)` : ''}`)
-    return steps.length === 1 ? [`${who} › ${steps[0]}`] : [who, ...steps.map((s, n) => `    ${stepBullet(n, numbers)} ${s}`)]
-  })].join('\n')
+export function handoffLines(h: Handoff, emoji: string, style: HandoffStyle): string {
+  const lines = handoffTree(h, emoji, style, {
+    head: c => fieldLine(['key', 'name'], { key: keyPart(c.key, c.url, c.name || c.url), name: namePart(c.name) }),
+    bold: name => `**${esc(name)}**`,
+    code: text => `\`${text}\``,
+    move: s => moveText(s.move, s.url),
+    direct: d => `[${esc(d.label)} ↗](<${d.url}>)`,
+  }).join('\n')
+  return style.size === 'small' ? discordSubtext(lines) : lines
 }
 
 /** A group's title and its count, in the form every group has (`🫵 On you · 7`, `· nothing` when empty), over its items, then how many are listed in the top On you. In a session's row (`compact`) the holder groups are the board's outer level, not the row's: the row draws its items, one line each, and no title. */

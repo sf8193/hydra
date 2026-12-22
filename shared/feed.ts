@@ -17,8 +17,16 @@ export const FEED_STYLES = ['changes', 'handoffs'] as const
 /** How a holder's steps are numbered when it holds two or more (`numbers`): ❶ to ⓴, or 1️⃣ to 🔟; past those, the number and a dot. The first is the default. */
 export const STEP_NUMBERS = ['circles', 'keycaps'] as const
 export type StepNumbers = (typeof STEP_NUMBERS)[number]
+/**
+ * How big a hand-off feed draws its cases (`size`): `normal`, a nested list; `small`, the same tree in the platform's small text where it has one,
+ * each holder after › and every step on its own numbered ◦ line (handoffTree). The first is the default.
+ */
+export const HANDOFF_SIZES = ['normal', 'small'] as const
+export type HandoffSize = (typeof HANDOFF_SIZES)[number]
+/** What only a hand-off feed takes: how its steps are numbered, and how big it draws. */
+export type HandoffStyle = { numbers: StepNumbers; size: HandoffSize }
 /** A feed's style, with what only hand-offs take. */
-export type FeedStyle = { kind: 'changes' } | { kind: 'handoffs'; numbers: StepNumbers }
+export type FeedStyle = { kind: 'changes' } | ({ kind: 'handoffs' } & HandoffStyle)
 /** `[feeds.<id>]`: where its lines go, whose changes they are, and what it posts of them. */
 export type Feed = { id: string; place: FeedPlace; scope: FeedScope; style: FeedStyle }
 
@@ -112,17 +120,53 @@ export type CaseHead = { key: string; name?: string; url?: string }
 export const STEP_HOLDER_MARKS = { you: HOLDER_MARKS.you, session: HOLDER_MARKS.me, outside: '🌐' } as const
 /** What the operator's holder row says. */
 export const YOU_WORD = 'You'
+/** The tag a small hand-off draws before the name of anyone outside hydra. */
+export const OUTSIDE_TAG = 'External'
 const NUMBER_GLYPHS: Readonly<Record<StepNumbers, readonly string[]>> = {
   circles: [...'❶❷❸❹❺❻❼❽❾❿⓫⓬⓭⓮⓯⓰⓱⓲⓳⓴'],
   keycaps: [...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(d => `${d}\uFE0F\u20E3`), '🔟'],
 }
-/** The bullet of a holder's `n`th step (from 0) when it holds two or more, numbered as the feed says: the one place the numbering is drawn. */
-export const stepBullet = (n: number, numbers: StepNumbers): string => `- ${NUMBER_GLYPHS[numbers][n] ?? `${n + 1}.`}`
+/** The number of a holder's `n`th step (from 0), as the feed says: the one place the numbering is drawn. */
+export const stepNumber = (n: number, numbers: StepNumbers): string => NUMBER_GLYPHS[numbers][n] ?? `${n + 1}.`
 /** A holder row's mark and name: the operator is You, a session and an outsider by their name. */
 export const stepHolderParts = (h: StepHolder): { mark: string; name: string } =>
   h === 'you' ? { mark: STEP_HOLDER_MARKS.you, name: YOU_WORD } : 'session' in h ? { mark: STEP_HOLDER_MARKS.session, name: h.session } : { mark: STEP_HOLDER_MARKS.outside, name: h.outside }
 /** What a closed case says after its key. */
 export const DONE_WORDS = '✅ done'
+
+/** A blank a platform does not trim from the start of a line (Discord drops leading spaces): the braille blank, U+2800. */
+const BLANK = '\u2800'
+/**
+ * Each size's marks, the one place they are drawn. `normal`: a Markdown list, a lone step inline after its holder (`lone`). `small`: no list, so the indent is
+ * blanks; a holder's name followed by › (`after`), anyone outside hydra tagged (`tagOutside`), every step on its own numbered ◦ line, its direct link after ➢.
+ * `direct` goes between a step and its direct link.
+ */
+const TREE = {
+  normal: { head: '- ', holder: '  - ', after: '', tagOutside: false, step: '    - ', direct: ' · ', lone: true },
+  small: { head: '', holder: BLANK.repeat(2), after: ' ›', tagOutside: true, step: `${BLANK.repeat(4)}◦ `, direct: ' ➢ ', lone: false },
+} as const satisfies Record<HandoffSize, { head: string; holder: string; after: string; tagOutside: boolean; step: string; direct: string; lone: boolean }>
+/**
+ * A gateway's own markup for a case's parts, each inert in the gateway's own way: the case's key and name as its header, a name in bold, a tag in code,
+ * a step's move linked to `url`, and its direct link named for what it opens, with ↗.
+ */
+export type HandoffInk = { head: (h: CaseHead) => string; bold: (text: string) => string; code: (text: string) => string; move: (s: Step) => string; direct: (d: NonNullable<Step['direct']>) => string }
+/**
+ * A case of a hand-off feed as lines, at the feed's size: the session's emoji and the case's header; under it each holder, its mark and its name in bold
+ * (`small`: then ›, and anyone outside hydra tagged `External`);
+ * under that its steps, numbered as `numbers` says (`normal` draws a lone step inline after › instead). A closed case is one line.
+ */
+export function handoffTree(h: Handoff, emoji: string, style: HandoffStyle, ink: HandoffInk): string[] {
+  const t = TREE[style.size]
+  const head = `${t.head}${emoji} ${ink.head(h)}`
+  if ('done' in h) return [`${head} › ${DONE_WORDS}`]
+  return [head, ...h.holders.flatMap(r => {
+    const { mark, name } = stepHolderParts(r.holder)
+    const tag = t.tagOutside && typeof r.holder === 'object' && 'outside' in r.holder ? `${ink.code(OUTSIDE_TAG)} ` : ''
+    const who = `${t.holder}${mark} ${tag}${ink.bold(name)}${t.after}`
+    const steps = r.steps.map(s => `${ink.move(s)}${s.direct ? `${t.direct}${ink.direct(s.direct)}` : ''}`)
+    return t.lone && steps.length === 1 ? [`${who} › ${steps[0]}`] : [who, ...steps.map((s, n) => `${t.step}${stepNumber(n, style.numbers)} ${s}`)]
+  })]
+}
 
 /** The case a key is a step of: the key before any `·<n>` a session adds to give each step of one case its own key (INC-6001·2 is a step of INC-6001). */
 export const caseOf = (key: string): string => key.split('·')[0]!.trim()

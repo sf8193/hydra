@@ -11,7 +11,7 @@ import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
 import { authorityId, registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
 import { actsFor } from '../sessions/specialists.js'
 import { isRestricted } from '../shared/policy-record.js'
-import { feedChanges, feedHandoffs, type Feed, type FeedChange, type FeedState, type Handoff, type StepNumbers } from '../shared/feed.js'
+import { feedChanges, feedHandoffs, type Feed, type FeedChange, type FeedState, type Handoff, type HandoffStyle } from '../shared/feed.js'
 import { lineOf } from '../shared/home-layout.js'
 import { ticketUrl } from '../shared/tickets.js'
 import { descendants, parentsOf } from './home-scope.js'
@@ -81,13 +81,13 @@ function feedText(info: SessionInfo, changes: readonly FeedChange[], withChip: b
 }
 
 /** The hand-offs as the feed's message: each case a nested list under the session's emoji, its key linking as on the board. */
-function handoffText(info: SessionInfo, handoffs: readonly Handoff[], numbers: StepNumbers): string | undefined {
+function handoffText(info: SessionInfo, handoffs: readonly Handoff[], style: HandoffStyle): string | undefined {
   const drawing = gateway.homeDrawing
   if (!drawing || !handoffs.length) return undefined
   const { tickets } = currentHydraConfig()
   return handoffs.map(h => {
     const url = h.url ?? ticketUrl(h.key, tickets)
-    return drawing.handoff({ ...h, ...(url ? { url } : {}) }, emojiOf(info), numbers)
+    return drawing.handoff({ ...h, ...(url ? { url } : {}) }, emojiOf(info), style)
   }).join('\n')
 }
 
@@ -104,7 +104,7 @@ async function post(w: Window): Promise<void> {
   for (const feed of feeds) {
     const at = covers(feed, w.info) ? addressOf(feed, w.info) : undefined
     if (!at) continue
-    const text = feed.style.kind === 'handoffs' ? handoffText(w.info, handoffsNow(), feed.style.numbers) : changesNow().length ? feedText(w.info, changesNow(), feed.place.kind !== 'own') : undefined
+    const text = feed.style.kind === 'handoffs' ? handoffText(w.info, handoffsNow(), feed.style) : changesNow().length ? feedText(w.info, changesNow(), feed.place.kind !== 'own') : undefined
     if (text) await safeSend(at, text, { unfurl: false })
   }
 }

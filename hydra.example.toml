@@ -131,6 +131,7 @@ layout = ["on_you", "on_me", "on_others"]   # modules of `/action_items`, drawn 
 # scope = "under:oncall-pm"                     # required: "under:<name>" only the sessions under that specialist; "specialist:<name>" its own sessions too; or "all"
 # style = "handoffs"                            # only when a step changes hands or a case opens or closes: each case, who holds its steps now, and those steps. The default, "changes", is a line per change, old → new
 # numbers = "circles"                           # with "handoffs": a holder's two or more steps as ❶ ❷ ❸ (the default) or "keycaps", 1️⃣ 2️⃣ 3️⃣
+# size = "small"                                # with "handoffs": smaller and quieter, each holder followed by ›, every step on its own numbered ◦ line (Discord subtext; Slack the same tree at the usual size). The default is "normal", a nested list
 # [feeds.oncall-own]                            # the same sessions' lines, each in that session's own thread; on or off apart from [feeds.oncall]
 # place = "own"
 # scope = "under:oncall-pm"

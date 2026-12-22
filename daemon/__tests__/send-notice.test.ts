@@ -5,7 +5,7 @@ import { registry } from '../../sessions/registry.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { executeTool } from '../../app/bridge-dispatch.js'
-import { discordSubtext } from '../../gateways/discord.js'
+import { discordSubtext } from '../../gateways/discord-subtext.js'
 import { slackSubtextBlocks } from '../../gateways/slack-subtext.js'
 
 process.stderr.write = (() => true) as any
