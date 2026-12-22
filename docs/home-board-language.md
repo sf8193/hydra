@@ -98,6 +98,7 @@ The owner chooses, and nothing is guessed. An overview item that sends a `holder
 - **The builder's own needs are its own.** Its `needs_you` lines and its status are listed in 🫵 On you under the builder's name, as for any session; nothing an item does hides them. Where an item following the builder says the same need (its status move, or its declared turn of "you" with the same words as a `needs_you` line, case apart), that need is counted and listed once, under the item.
 - **The owner's row status** is what `needsOperator` says of its items as stored: an item that follows a builder is not read there, so an idle owner whose only need is a followed turn is Idle in the row and in `hydra list`, while its headline and the top 🫵 On you count that turn.
 - `hydra list --json` gives such an item the builder's effective turn in the listed overview, so the list agrees with the board.
+- `hydra list --json` also gives each session `items`: its overview items as the board reads them (the same function, `itemsOf`), for a script that checks them. Each is `{ key, name?, label?, holder, move, move_url?, since, links?, builder? }`: `holder` is `"you"`, `"me"` or `{ "external": name }` after the builder's turn is followed and a step held by a live session is `me`; `since` is epoch ms (when it began waiting, else when hydra first saw it); `move_url` links the reply that asked it when the session gave none. The field is left out when the session has no items, and a session's own lines and decision cards are not in it.
 
 ## How a session states it
 
