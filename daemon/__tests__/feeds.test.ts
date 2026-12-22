@@ -11,6 +11,7 @@ import { ENDED_PROGRESS_MS } from '../../sessions/ended-progress.js'
 import { markDead, registry, threadRegistry, ThreadRegistry } from '../../sessions/registry.js'
 import type { Feed } from '../../shared/feed.js'
 import { fakeAdapter } from './test-harness.js'
+import { emojiOf } from '../../sessions/anchor-state.js'
 
 const PLACE = '200000000000000001'
 let sent: [string, string][] = []
@@ -20,7 +21,7 @@ const session = (id: string, over: object = {}): any => {
   registry.set(id, info as any)
   return info
 }
-const feeds = (...fs: Partial<Feed>[]) => _setHydraConfigForTesting({ ...EMPTY_CONFIG, feeds: Object.fromEntries(fs.map((f, n) => [`f${n}`, { id: `f${n}`, place: { kind: 'channel', channel: PLACE }, scope: 'all', ...f } as Feed])) })
+const feeds = (...fs: Partial<Feed>[]) => _setHydraConfigForTesting({ ...EMPTY_CONFIG, feeds: Object.fromEntries(fs.map((f, n) => [`f${n}`, { id: `f${n}`, place: { kind: 'channel', channel: PLACE }, scope: 'all', style: { kind: 'changes' }, ...f } as Feed])) })
 const say = (info: any, holder: 'you' | 'me', items: object[] = []) => applyProgress(info, { in_flight: 'x', next: 'go', needs_you: [], holder, overview: { items } } as any)
 const item = (over: object = {}) => ({ key: 'A-1', move: 'fix it', holder: 'me', ...over })
 
@@ -68,7 +69,7 @@ test('a change that went back inside the window posts nothing', async () => {
 })
 
 test('a label-only change says nothing when the operator\'s line leaves labels out', async () => {
-  const f = { f: { id: 'f', place: { kind: 'channel', channel: PLACE }, scope: 'all' } as Feed }
+  const f = { f: { id: 'f', place: { kind: 'channel', channel: PLACE }, scope: 'all', style: { kind: 'changes' } } as Feed }
   _setHydraConfigForTesting({ ...EMPTY_CONFIG, feeds: f, home: { discord: { line: ['key', 'name', 'holder', 'move', 'since', 'builder'] } } })
   const otter = session('otter')
   say(otter, 'me', [item({ label: 'investigating' })])
@@ -180,6 +181,69 @@ describe('place = "own": each session\'s lines in its own thread', () => {
     expect(sent).toEqual([])
     expect(told.filter(l => l.includes('feeds.f0: guest has no thread of its own'))).toHaveLength(1)
     expect(told.filter(l => l.includes('feeds.f0: other has no thread of its own'))).toHaveLength(1)
+  })
+})
+
+describe('style = "handoffs": only steps that change hands, case → holder → steps', () => {
+  const handoffs = { style: { kind: 'handoffs', numbers: 'circles' } } as const
+  const step = (key: string, holder: unknown, move: string) => item({ key, holder, move, move_url: `https://x.test/${key.replace('·', '-')}` })
+
+  test('a hand-offs feed and a default feed on the same session each post their own text', async () => {
+    feeds({}, handoffs)
+    const otter = session('otter')
+    say(otter, 'me', [step('INC-1', 'you', 'Start the dry runs'), step('INC-1·2', 'me', 'Start the sync')])
+    await _closeFeedWindowsForTesting()
+    sent = []
+    say(otter, 'me', [step('INC-1', 'you', 'Start the dry runs'), step('INC-1·2', 'you', 'Start the sync')])
+    await _closeFeedWindowsForTesting()
+    expect(sent.map(([c]) => c)).toEqual([PLACE, PLACE])
+    expect(sent[0]![1]).toStartWith('- **INC-1·2** · On me → On you')
+    expect(sent[1]![1]).toBe([
+      `- ${emojiOf(otter)} **INC-1**`,
+      '  - 🫵 **You**',
+      '    - ❶ [Start the dry runs](<https://x.test/INC-1>)',
+      '    - ❷ [Start the sync](<https://x.test/INC-1-2>)',
+    ].join('\n'))
+  })
+
+  test('a reworded step posts only in the default feed; a closed case is one line', async () => {
+    feeds({}, handoffs)
+    const otter = session('otter')
+    say(otter, 'me', [step('INC-1', 'you', 'Start the dry runs')])
+    await _closeFeedWindowsForTesting()
+    sent = []
+    say(otter, 'me', [step('INC-1', 'you', 'Start both dry runs')])
+    await _closeFeedWindowsForTesting()
+    expect(sent).toHaveLength(1)
+    sent = []
+    say(otter, 'me', [])
+    await _closeFeedWindowsForTesting()
+    expect(sent[1]![1]).toBe(`- ${emojiOf(otter)} **INC-1** › ✅ done`)
+  })
+
+  test('a step asked of the operator in a reply links to that reply, and its move_url follows as a second link', async () => {
+    feeds(handoffs)
+    const otter = session('otter')
+    applyProgress(otter, { in_flight: 'x', next: 'go', needs_you: [], holder: 'me', overview: { items: [step('INC-1', 'you', 'Run the task')] } } as any, { askUrl: 'https://x.test/reply' })
+    await _closeFeedWindowsForTesting()
+    expect(sent[0]![1]).toBe(`- ${emojiOf(otter)} **INC-1**\n  - 🫵 **You** › [Run the task](<https://x.test/reply>) · [x.test ↗](<https://x.test/INC-1>)`)
+  })
+
+  test('with place = "own", in the session\'s own thread; a holder hydra runs is a session, any other is outside', async () => {
+    const OWN = '200000000000000021'
+    feeds({ ...handoffs, place: { kind: 'own' } })
+    const otter = session('otter', { threadId: OWN })
+    session('kid')
+    try {
+      say(otter, 'me', [step('A-1', { external: 'kid' }, 'Fix it'), step('A-1·2', { external: 'the bank' }, 'Release the hold'), step('A-1·3', 'me', 'Check it')])
+      await _closeFeedWindowsForTesting()
+      expect(sent).toEqual([[OWN, [
+        `- ${emojiOf(otter)} **A-1**`,
+        '  - 🤖 **kid** › [Fix it](<https://x.test/A-1>)',
+        '  - 🤖 **otter** › [Check it](<https://x.test/A-1-3>)',
+        '  - 🌐 **the bank** › [Release the hold](<https://x.test/A-1-2>)',
+      ].join('\n')]])
+    } finally { registry.deleteThread(OWN) }
   })
 })
 

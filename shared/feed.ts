@@ -1,15 +1,26 @@
 /**
  * A feed: the changes of sessions' state, posted as lines in one place (`[feeds.<id>]`). This is its pure half: what a feed is, and what changed
- * between two progresses of one session. A gateway draws a change as a line (HomeDrawing.change) in the board's own fields (shared/home-layout.ts).
+ * between two progresses of one session, and which of those changes are hand-offs. A gateway draws a change as a line (HomeDrawing.change) in the
+ * board's own fields (shared/home-layout.ts), and a hand-off as a nested list (HomeDrawing.handoff).
  */
-import type { BoardChip, OverviewHolder, ProgressOverview, SentItem } from './home-board.js'
+import { HOLDER_MARKS, itemAskKey, linkLabel, sameLink, type BoardChip, type OverviewHolder, type ProgressOverview, type SentItem } from './home-board.js'
 
 /** Where a feed's lines go: one channel or thread (`platform` when the place named one), or each covered session's own thread (`place = "own"`). */
 export type FeedPlace = { kind: 'channel'; channel: string; platform?: string } | { kind: 'own' }
 /** Whose changes a feed posts: every session's; one specialist's sessions and the sessions under them (`specialist:<name>`); or only the sessions under them (`under:<name>`), never its own. */
 export type FeedScope = 'all' | { specialist: string } | { under: string }
-/** `[feeds.<id>]`: where its lines go, and whose changes they are. */
-export type Feed = { id: string; place: FeedPlace; scope: FeedScope }
+/**
+ * What a feed posts (`style`): `changes`, a line per item or turn that changed, old → new (feedChanges); `handoffs`, only the steps that changed hands
+ * and the cases that opened or closed, as case → holder → steps (feedHandoffs). The first is the default.
+ */
+export const FEED_STYLES = ['changes', 'handoffs'] as const
+/** How a holder's steps are numbered when it holds two or more (`numbers`): ❶ to ⓴, or 1️⃣ to 🔟; past those, the number and a dot. The first is the default. */
+export const STEP_NUMBERS = ['circles', 'keycaps'] as const
+export type StepNumbers = (typeof STEP_NUMBERS)[number]
+/** A feed's style, with what only hand-offs take. */
+export type FeedStyle = { kind: 'changes' } | { kind: 'handoffs'; numbers: StepNumbers }
+/** `[feeds.<id>]`: where its lines go, whose changes they are, and what it posts of them. */
+export type Feed = { id: string; place: FeedPlace; scope: FeedScope; style: FeedStyle }
 
 /** One side of a change of holder: whose move it was or is, or that the item was not there (`new` before it, `removed` after it). */
 export type HolderSide = OverviewHolder | 'new' | 'removed'
@@ -32,7 +43,7 @@ export type FeedChange = {
 }
 
 /** What a feed reads of a session's progress. */
-export type FeedState = { holder?: OverviewHolder; next: string; nextUrl?: string; overview?: Pick<ProgressOverview, 'items'> }
+export type FeedState = { holder?: OverviewHolder; next: string; nextUrl?: string; overview?: Pick<ProgressOverview, 'items'>; /** The reply that first asked each item held by "you" (SessionProgress.askUrls). */ askUrls?: Readonly<Record<string, string>> }
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
 const delta = <T>(from: T | undefined, to: T | undefined): Delta<T> | undefined => same(from, to) ? undefined : { ...(from !== undefined ? { from } : {}), ...(to !== undefined ? { to } : {}) }
@@ -81,3 +92,89 @@ export const arrow = <T>(m: Delta<T> | undefined, show: (v: T, side: 'from' | 't
 
 /** The longest an old move is drawn: enough to know it by, since the new one is what is read. */
 export const OLD_MOVE_MAX = 60
+
+/** Who holds a step, as a hand-off names them: the operator, a hydra session (by name, never "me"), or someone outside hydra. */
+export type StepHolder = 'you' | { session: string } | { outside: string }
+/**
+ * One step of a case: its move, linked to `url`, and a second link (`direct`, where the move is done, named for what it opens) when there is one. A step the session asked of the
+ * operator in a reply links to that reply, where it is explained, and its `move_url` is the second link; any other step links to its `move_url`.
+ */
+export type Step = { move: string; url?: string; direct?: { url: string; label: string } }
+/** A holder and every step of the case it holds now. */
+export type HolderSteps = { holder: StepHolder; steps: Step[] }
+/** A case in a hand-off post: its key and page, then the holders whose steps changed hands (You, then sessions, then outsiders), or `done` when it closed. */
+export type Handoff = { key: string; url?: string } & ({ holders: HolderSteps[] } | { done: true })
+
+/** How a hand-off marks each kind of holder: the board's own marks for the operator and for a session, and 🌐 for anyone outside hydra. */
+export const STEP_HOLDER_MARKS = { you: HOLDER_MARKS.you, session: HOLDER_MARKS.me, outside: '🌐' } as const
+/** What the operator's holder row says. */
+export const YOU_WORD = 'You'
+const NUMBER_GLYPHS: Readonly<Record<StepNumbers, readonly string[]>> = {
+  circles: [...'❶❷❸❹❺❻❼❽❾❿⓫⓬⓭⓮⓯⓰⓱⓲⓳⓴'],
+  keycaps: [...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(d => `${d}\uFE0F\u20E3`), '🔟'],
+}
+/** The bullet of a holder's `n`th step (from 0) when it holds two or more, numbered as the feed says: the one place the numbering is drawn. */
+export const stepBullet = (n: number, numbers: StepNumbers): string => `- ${NUMBER_GLYPHS[numbers][n] ?? `${n + 1}.`}`
+/** A holder row's mark and name: the operator is You, a session and an outsider by their name. */
+export const stepHolderParts = (h: StepHolder): { mark: string; name: string } =>
+  h === 'you' ? { mark: STEP_HOLDER_MARKS.you, name: YOU_WORD } : 'session' in h ? { mark: STEP_HOLDER_MARKS.session, name: h.session } : { mark: STEP_HOLDER_MARKS.outside, name: h.outside }
+/** What a closed case says after its key. */
+export const DONE_WORDS = '✅ done'
+
+/** The case a key is a step of: the key before any `·<n>` a session adds to give each step of one case its own key (INC-6001·2 is a step of INC-6001). */
+export const caseOf = (key: string): string => key.split('·')[0]!.trim()
+const kindRank = (h: StepHolder): number => h === 'you' ? 0 : 'session' in h ? 1 : 2
+
+/** An item as a step: linked to the reply that asked it (`asked`) with its move_url as the direct link, else to its move_url. */
+function stepOf(i: SentItem, asked: string | undefined): Step {
+  if (!asked) return { move: i.move, ...(i.moveUrl ? { url: i.moveUrl } : {}) }
+  return { move: i.move, url: asked, ...(i.moveUrl && !sameLink(i.moveUrl, asked) ? { direct: { url: i.moveUrl, label: linkLabel(i.moveUrl) } } : {}) }
+}
+
+/** `items` by case, each in the order sent, the cases in the order of their first item. */
+function byCase(items: readonly SentItem[]): Map<string, SentItem[]> {
+  const out = new Map<string, SentItem[]>()
+  for (const i of items) { const k = caseOf(i.key).toLowerCase(); out.set(k, [...out.get(k) ?? [], i]) }
+  return out
+}
+/** A case's key as its items write it, and its page: the item whose key is the case's own, else the first that has one. */
+function caseHead(items: readonly SentItem[]): { key: string; url?: string } {
+  const key = caseOf(items[0]!.key)
+  const url = (items.find(i => i.key.toLowerCase() === key.toLowerCase() && i.url) ?? items.find(i => i.url))?.url
+  return { key, ...(url ? { url } : {}) }
+}
+
+/**
+ * The hand-offs from `was` to `now` of one session (`session`, its name): a case whose steps changed hands, with each holder that took a step it did not
+ * hold before (by key, or by its move in the case) and all that holder's steps now; a case that opened, with every holder; a case that closed, `done`. A step is an item, its holder named:
+ * `me` is the session the step is on (`heldBy`, else `session`), an external that `isSession` knows is a session, and an item that follows its builder is
+ * that builder. A step that stays with its holder (reworded, relabelled) and one that ends while its case goes on post nothing. Open and changed cases come
+ * in the order sent, then closed ones. The session's own turn is not a case: it posts nothing here.
+ */
+export function feedHandoffs(session: string, was: FeedState | undefined, now: FeedState, isSession: (name: string) => boolean): Handoff[] {
+  const holderOfStep = (i: SentItem): StepHolder => {
+    if (i.holder === 'you') return 'you'
+    if (i.holder === 'me') return { session: i.heldBy ?? session }
+    if (!i.holder) return { session: i.builder! }
+    return isSession(i.holder.external) ? { session: i.holder.external } : { outside: i.holder.external }
+  }
+  // A step was held before by the same holder under the same key, or with the same move in the same case (a session that renumbers its steps' keys).
+  const held = (i: SentItem): string[] => [JSON.stringify([i.key.toLowerCase(), holderOfStep(i)]), JSON.stringify([caseOf(i.key).toLowerCase(), holderOfStep(i), i.move.toLowerCase()])]
+  const before = drawn(was?.overview)
+  const had = new Set(before.flatMap(held))
+  const after = byCase(drawn(now.overview))
+  const changed = [...after.values()].flatMap((items): Handoff[] => {
+    const rows = new Map<string, HolderSteps>()
+    for (const i of items) {
+      const h = holderOfStep(i)
+      const row = rows.get(JSON.stringify(h)) ?? { holder: h, steps: [] }
+      row.steps.push(stepOf(i, now.askUrls?.[itemAskKey(i.key, i.move)]))
+      rows.set(JSON.stringify(h), row)
+    }
+    const took = new Set(items.filter(i => !held(i).some(k => had.has(k))).map(i => JSON.stringify(holderOfStep(i))))
+    const holders = [...rows.entries()].filter(([k]) => took.has(k)).map(([, r]) => r).sort((a, b) => kindRank(a.holder) - kindRank(b.holder))
+    return holders.length ? [{ ...caseHead(items), holders }] : []
+  })
+  const closed = [...byCase(before).entries()].filter(([k]) => !after.has(k)).map(([, items]): Handoff => ({ ...caseHead(items), done: true }))
+  return [...changed, ...closed]
+}

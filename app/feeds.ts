@@ -1,6 +1,7 @@
 /**
  * Feeds (`[feeds.<id>]`): when a session's progress moves on, each feed that covers the session posts what changed, a line per item or turn,
- * in the place the operator chose: one channel or thread, or the session's own thread. Off until a feed is declared. What changed is shared/feed.ts; how a line looks is the gateway's (HomeDrawing.change).
+ * in the place the operator chose: one channel or thread, or the session's own thread, in the feed's style: every change, or only hand-offs. Off until a feed is declared.
+ * What changed is shared/feed.ts; how a line looks is the gateway's (HomeDrawing.change, HomeDrawing.handoff).
  */
 import { gateway, PLATFORM } from '../infra/config.js'
 import { on } from '../infra/event-bus.js'
@@ -10,7 +11,7 @@ import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
 import { authorityId, registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
 import { actsFor } from '../sessions/specialists.js'
 import { isRestricted } from '../shared/policy-record.js'
-import { feedChanges, type Feed, type FeedChange, type FeedState } from '../shared/feed.js'
+import { feedChanges, feedHandoffs, type Feed, type FeedChange, type FeedState, type Handoff, type StepNumbers } from '../shared/feed.js'
 import { lineOf } from '../shared/home-layout.js'
 import { ticketUrl } from '../shared/tickets.js'
 import { descendants, parentsOf } from './home-scope.js'
@@ -79,17 +80,32 @@ function feedText(info: SessionInfo, changes: readonly FeedChange[], withChip: b
   }).join('\n')
 }
 
-/** Closes a session's window: what changed since it opened goes to each feed that covers it, as the config is now. */
+/** The hand-offs as the feed's message: each case a nested list under the session's emoji, its key linking as on the board. */
+function handoffText(info: SessionInfo, handoffs: readonly Handoff[], numbers: StepNumbers): string | undefined {
+  const drawing = gateway.homeDrawing
+  if (!drawing || !handoffs.length) return undefined
+  const { tickets } = currentHydraConfig()
+  return handoffs.map(h => {
+    const url = h.url ?? ticketUrl(h.key, tickets)
+    return drawing.handoff({ ...h, ...(url ? { url } : {}) }, emojiOf(info), numbers)
+  }).join('\n')
+}
+
+/** Closes a session's window: what changed since it opened goes to each feed that covers it, as the config is now, in the feed's style. */
 async function post(w: Window): Promise<void> {
   open.delete(w.info.sessionId)
   const feeds = Object.values(currentHydraConfig().feeds ?? {})
-  if (!w.info.progress || !feeds.length) return
-  const changes = feedChanges({ name: w.info.tmuxName, url: sessionUrl(w.info) }, w.was, w.info.progress)
-  if (!changes.length) return
+  const now = w.info.progress
+  if (!now || !feeds.length) return
+  // Each is worked out once, and only when a feed of its style needs it. A holder hydra knows as a session is named as one; any other is outside hydra.
+  let changes: FeedChange[] | undefined, handoffs: Handoff[] | undefined
+  const changesNow = () => changes ??= feedChanges({ name: w.info.tmuxName, url: sessionUrl(w.info) }, w.was, now)
+  const handoffsNow = () => handoffs ??= feedHandoffs(w.info.tmuxName, w.was, now, name => !!registry.findByName(name))
   for (const feed of feeds) {
     const at = covers(feed, w.info) ? addressOf(feed, w.info) : undefined
-    const text = at ? feedText(w.info, changes, feed.place.kind !== 'own') : undefined
-    if (at && text) await safeSend(at, text, { unfurl: false })
+    if (!at) continue
+    const text = feed.style.kind === 'handoffs' ? handoffText(w.info, handoffsNow(), feed.style.numbers) : changesNow().length ? feedText(w.info, changesNow(), feed.place.kind !== 'own') : undefined
+    if (text) await safeSend(at, text, { unfurl: false })
   }
 }
 
