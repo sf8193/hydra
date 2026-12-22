@@ -44,7 +44,7 @@ describe('the move is the link', () => {
   test('the top On you links the move too', () => {
     const [pmRow, other] = [pm([item('K-1', { moveUrl: TASK })])[0]!, row('other', '🐾')]
     const d = discordText([pmRow, other], false)
-    expect(line(d, '- **K-1**')).toBe(`- **K-1** · [approve the refund](<${TASK}>)`)
+    expect(line(d, '- **K-1**')).toMatch(new RegExp(`^- \\*\\*K-1\\*\\* · \\[approve the refund\\]\\(<${TASK.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}>\\) · \\[pm\\]\\(<[^>]+>\\)$`))
   })
 
   // Guards: the link markup not counting toward a row's length: the same items, with a long move_url each, must lose more of them to "+N more".

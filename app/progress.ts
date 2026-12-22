@@ -46,6 +46,9 @@ function holderOf(h: unknown): OverviewHolder | undefined {
 
 const record = (v: unknown): Record<string, unknown> | undefined => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : undefined
 
+/** A markdown link or an autolink inside a move: `[text](url)` or `<https://…>`. */
+const MOVE_LINK = /\[[^\]]*\]\([^)]*\)|<https?:\/\/[^>\s]+>/
+
 /** The overview a reply carries: cut to the bounds and its bad links and times dropped (both said in `note`), or refused whole (`why`). */
 function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { overview: ProgressOverview; note: string } | { why: string } {
   const o = record(raw)
@@ -83,9 +86,12 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { ov
   // Key and holder are an item's identity (the board keeps the first of two that share them), so a second one is an ask that never shows: the session is told, and the overview is kept as sent.
   const twice = items.filter((it, i) => items.findIndex(p => p.key.toLowerCase() === it.key.toLowerCase() && JSON.stringify(p.holder) === JSON.stringify(it.holder)) !== i)
   const twiceKeys = [...new Set(twice.map(it => it.key))]
+  // A link written into a move is shown as text on a line that already links the move: the URL belongs in move_url, so the session is told and the overview is kept as sent.
+  const linkedMoves = [...new Set(items.filter(it => MOVE_LINK.test(it.move)).map(it => it.key))]
   const lead = clean(o.lead)
   const notes = [
     ...(twiceKeys.length ? [`overview has two items with the same key and holder (${twiceKeys.slice(0, 3).join(', ')}${twiceKeys.length > 3 ? ` and ${twiceKeys.length - 3} more` : ''}): only the first of each is drawn, so give each item its own key`] : []),
+    ...(linkedMoves.length ? [`overview has a link inside the move of ${linkedMoves.slice(0, 3).join(', ')}${linkedMoves.length > 3 ? ` and ${linkedMoves.length - 3} more` : ''}: put the URL in move_url and keep move plain words`] : []),
     ...(o.items.length > OVERVIEW_ITEMS ? [`overview cut: ${o.items.length} items, kept ${OVERVIEW_ITEMS}`] : []),
     ...(cutLinks ? [`overview cut: ${cutLinks} items had more than ${OVERVIEW_LINKS} links, kept ${OVERVIEW_LINKS}`] : []),
     ...(badLists ? [`overview dropped the links of ${badLists} items: links must be a list`] : []),

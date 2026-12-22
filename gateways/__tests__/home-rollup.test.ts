@@ -57,7 +57,7 @@ describe('the sessions under an overview-sending one are rolled into its items',
   test('on the all-sessions board the need reaches the top On you under the session\'s name and is not drawn again in the root\'s section', () => {
     const pages = discordHomePages(board(pmRows(), false))
     const top = topModule(pages)
-    expect(top).toContain(`**[frog](${frogThread})**\n- pick the vendor tier`)
+    expect(top).toContain(`- pick the vendor tier · [frog](<${frogThread}>)`)
     expect(top).toContain('approve the schema change')
     expect(text(pages).match(/pick the vendor tier/g)).toHaveLength(1)
     expect(text(pages).match(/approve the schema change/g)).toHaveLength(1)
@@ -277,7 +277,7 @@ describe('the sessions under an overview-sending one are rolled into its items',
       const rows = [...pmRows(), row('octo', '🐙', { parentId: 'pm', status: 'needs_you', progress })]
       const pages = discordHomePages(board(rows, false))
       const top = topModule(pages)
-      expect(top).toMatch(/octo[^\n]*\n- `⚠ Needs you` · needs you/)
+      expect(top).toMatch(/- `⚠ Needs you` · needs you · \[octo\]\(</)
       expect(caseLines(text(pages))).toBe(9)   // the items, octo being no item
     })
   }

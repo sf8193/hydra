@@ -35,11 +35,11 @@ describe('the board-wide On you, On me and On others on /action_items', () => {
     { key: 'K-5', move: 'write the test', holder: 'me', since: 400_000 },
   ], {}, 2)
 
-  test('three groups, each across sessions, oldest first, the holder of others\' items named, the session named once above its run', () => {
+  test('three groups, each across sessions, oldest first, the holder of others\' items named, each line ending in its session', () => {
     const g = groups(board([a, b]))
     expect(g.map(e => e.title)).toEqual(['🫵 On you · 1', '🤖 On me · 2', '🤼 On others · 2'])
-    expect(lines(g[1]!)).toEqual([expect.stringContaining('**[alpha]'), '- **K-2** · reconcile', expect.stringContaining('**[beta]'), '- **K-5** · write the test'])
-    expect(lines(g[2]!).filter(l => l.startsWith('- '))).toEqual(['- **K-4** · **bank** · wait for the bank', '- **K-3** · **legal** · sign off'])
+    expect(lines(g[1]!)).toEqual([expect.stringMatching(/^- \*\*K-2\*\* · reconcile · \[alpha\]\(</), expect.stringMatching(/^- \*\*K-5\*\* · write the test · \[beta\]\(</)])
+    expect(lines(g[2]!).filter(l => l.startsWith('- '))).toEqual([expect.stringMatching(/^- \*\*K-4\*\* · \*\*bank\*\* · wait for the bank · \[beta\]\(</), expect.stringMatching(/^- \*\*K-3\*\* · \*\*legal\*\* · sign off · \[alpha\]\(</)])
   })
 
   test('an item listed at the top is not drawn again in its session\'s row', () => {
@@ -79,7 +79,7 @@ describe('the board-wide On you, On me and On others on /action_items', () => {
     const working = session('worker', [], {}, 4)
     const b2 = board([waiting, { ...working, progress: { ...working.progress!, holder: 'me' } as never }])
     expect(groups(b2).map(e => e.title)).toEqual(['🫵 On you · nothing', '🤼 On others · 1'])
-    expect(lines(groups(b2)[1]!).filter(l => l.startsWith('- '))).toEqual(['- **vendor** · wait for the vendor'])
+    expect(lines(groups(b2)[1]!).filter(l => l.startsWith('- '))).toEqual([expect.stringMatching(/^- \*\*vendor\*\* · wait for the vendor · \[waiter\]\(</)])
     expect(rowsText(b2)).not.toContain('wait for the vendor')   // its row does not say it again
   })
 
@@ -101,7 +101,7 @@ describe('the board-wide On you, On me and On others on /action_items', () => {
     expect(e.title).toBe('🤼 On others · 30')
     expect(lines(e).filter(l => l.startsWith('- '))).toHaveLength(HELD_LINES)
     expect(lines(e).at(-1)).toBe(`_+${30 - HELD_LINES} more_`)
-    expect(lines(e)).toContain('- **M-0** · **ops** · go')   // the oldest kept
+    expect(lines(e).some(l => l.startsWith('- **M-0** · **ops** · go · [busy]('))).toBe(true)   // the oldest kept
   })
 
   test('the blocks leave the rows their room: 40 sessions each holding an item per holder are all drawn, inside the pages', () => {

@@ -117,7 +117,8 @@ describe('an item that sends no holder follows its builder\'s effective turn', (
     const stray = mk('bt-stray', 'stray', { parentId: 'bt-x', progress: progress({ holder: 'you', next: 'elsewhere' }) })
     const items = flat(await ownBoard([owner, b1, root, stray], () => 'working'))
     expect(items.map(i => [i.key, i.holder, i.move])).toEqual([
-      ['T-1', { external: 'b1' }, 'read the logs'], ['T-2', { external: 'b2' }, 'no turn yet'], ['T-3', { external: 'ghost' }, 'no turn yet'], ['T-4', { external: 'stray' }, 'no turn yet'],
+      // A builder on the board is a live session, so the step it holds is hydra's (me, listed first); one that is ended or not on the board is an outside holder.
+      ['T-1', 'me', 'read the logs'], ['T-4', 'me', 'no turn yet'], ['T-2', { external: 'b2' }, 'no turn yet'], ['T-3', { external: 'ghost' }, 'no turn yet'],
     ].map(([k, h, m]) => [k, h, m]) as never)
   })
 
@@ -147,7 +148,7 @@ describe('an item that sends no holder follows its builder\'s effective turn', (
     const board = await boardOf([owner, b1], st)
     expect(headline(board)).toMatch(/^1 on you/)
     expect(board.onYou!.needs.map(n => [n.key, n.text])).toEqual([['T-1', 'Send /login']])
-    expect(flat(await ownBoard([owner, b1], st)).find(i => i.key === 'T-2')).toMatchObject({ holder: { external: 'b1' }, move: 'with T-1' })
+    expect(flat(await ownBoard([owner, b1], st)).find(i => i.key === 'T-2')).toMatchObject({ holder: 'me', move: 'with T-1' })
   })
 
   test('a builder with its own row (it states its own overview) is followed too: its status is listed once', async () => {
