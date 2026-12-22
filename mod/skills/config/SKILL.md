@@ -33,6 +33,8 @@ hydra.toml lives in the daemon's state directory: `<state>/hydra.toml`. The daem
 - A proposal expires after 24 hours, or when the daemon restarts.
 - `--why` holds at most 300 characters. The file may not pass 256 KB.
 - One proposer may have 3 waiting; 10 may wait in all.
+- **Void a proposal you no longer stand behind:** `hydra config void <id>`. Its card loses its buttons and says you voided it, and the operator has one less card to clear. Only the session that proposed it can, from its own shell.
+- **Replace one in a step:** `hydra config propose --replaces <id> --why "<reason>" <file>` voids `<id>` once the new proposal reaches the operator. If the new one is refused, the old one still waits.
 
 A restricted or write-confined session cannot reach the daemon socket, so it cannot propose. It asks the operator to make the change.
 

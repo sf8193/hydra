@@ -539,12 +539,13 @@ export class DiscordGateway implements ChatGateway {
     }))
   }
 
-  async sendDM(userId: string, text: string, buttons?: ButtonDef[], file?: OutboundFile): Promise<void> {
+  async sendDM(userId: string, text: string, buttons?: ButtonDef[], file?: OutboundFile): Promise<SentMessage> {
     const user = await this.client.users.fetch(userId)
-    await user.send(this.previewPolicy(dmPayload(text, buttons, file), [DISCORD_DM_ID], text))
+    const sent = await user.send(this.previewPolicy(dmPayload(text, buttons, file), [DISCORD_DM_ID], text))
+    return { id: sent.id, channelId: sent.channelId }
   }
 
-  sendDMWithFile(userId: string, text: string, file: OutboundFile, buttons?: ButtonDef[]): Promise<void> {
+  sendDMWithFile(userId: string, text: string, file: OutboundFile, buttons?: ButtonDef[]): Promise<SentMessage> {
     return this.sendDM(userId, text, buttons, file)
   }
 

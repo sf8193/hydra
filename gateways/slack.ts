@@ -697,7 +697,7 @@ export class SlackGateway implements ChatGateway {
     })
   }
 
-  async sendDM(userId: string, text: string, buttons?: ButtonDef[]): Promise<void> {
+  async sendDM(userId: string, text: string, buttons?: ButtonDef[]): Promise<SentMessage> {
     if (!this.app) throw new Error('not connected')
 
     // Open a DM channel
@@ -708,7 +708,7 @@ export class SlackGateway implements ChatGateway {
     if (buttons?.length) Object.assign(payload, slackButtonMessage(text, buttons))
     else applyMessageBody(payload, text, false)
 
-    await this.postMessage(payload)
+    return { id: (await this.postMessage(payload)).ts!, channelId }
   }
 
   async isMentioned(msg: InboundMessage, extraPatterns?: string[]): Promise<boolean> {

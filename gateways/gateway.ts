@@ -309,12 +309,13 @@ export interface ChatGateway {
   downloadAttachments(channelId: string, messageId: string, store: InboxStore): Promise<DownloadedFile[]>
 
   // Users
-  sendDM(userId: string, text: string, buttons?: ButtonDef[]): Promise<void>
+  /** Returns the message sent, so hydra can edit it later (a proposal's card loses its buttons when its proposer voids it). */
+  sendDM(userId: string, text: string, buttons?: ButtonDef[]): Promise<SentMessage>
   /**
    * Optional: `sendDM` with a file on the same message as its text and buttons, all or nothing, so a button can approve what the file holds: they
    * cannot come apart. A platform that posts a file as a message of its own leaves it out.
    */
-  sendDMWithFile?(userId: string, text: string, file: OutboundFile, buttons?: ButtonDef[]): Promise<void>
+  sendDMWithFile?(userId: string, text: string, file: OutboundFile, buttons?: ButtonDef[]): Promise<SentMessage>
 
   /**
    * Whether a message this gateway sends shows `emoji` as a picture: a unicode emoji always; a custom one (`<:name:id>`) only where this platform

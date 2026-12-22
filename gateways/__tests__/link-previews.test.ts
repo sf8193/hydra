@@ -183,7 +183,7 @@ describe('every way a gateway posts goes through its one seam', () => {
     const thread = { id: '555', guildId: 'g', send: async (p: any) => { sent.push(p); return { id: 'm1' } } }
     const ch = { id: '100', isTextBased: () => true, isThread: () => false, threads: { create: async () => thread } }
     const gw = Object.create(DiscordGateway.prototype) as DiscordGateway
-    ;(gw as any).client = { channels: { fetch: async () => ch }, users: { fetch: async () => ({ send: async (p: any) => { sent.push(p) } }) } }
+    ;(gw as any).client = { channels: { fetch: async () => ch }, users: { fetch: async () => ({ send: async (p: any) => { sent.push(p); return { id: 'm2', channelId: 'dm7' } } }) } }
     ;(gw as any).noteSent = () => {}
     await gw.createThread('100', 'Topic', { text: 'first https://example.com' })
     await gw.sendDM('7', 'dm https://example.com')

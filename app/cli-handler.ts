@@ -45,7 +45,7 @@ import { formatCpuSummary } from '../infra/cpu-spin.js'
 import { jobsClock } from '../connectors/clock/jobs-clock.js'
 import { loopHealth } from '../shared/loop-watch.js'
 import { formatWorktrees, worktreeRows } from './session-worktrees.js'
-import { proposeConfigChange } from './config-proposals.js'
+import { proposeConfigChange, voidProposal } from './config-proposals.js'
 import { runsInProgress } from './protocol/state.js'
 import { setProgress } from './own-record.js'
 import { nowMs } from '../shared/clock.js'
@@ -353,8 +353,23 @@ async function handleConfigPropose(req: CLIRequestFor<'config-propose'>): Promis
   const caller = cliCaller(req)
   if (caller.kind === 'unverified') return respond(req, false, `nothing was proposed: hydra can't tell which session is asking (${caller.why})`)
   const session = caller.kind === 'session' ? registry.get(caller.sessionId)! : undefined
-  const r = await proposeConfigChange({ by: session?.tmuxName ?? NO_TOKEN_PROPOSER, ...(session && { thread: session.threadId }), why: req.params.why ?? '', text: req.params.text ?? '', ...(req.params.file && { file: req.params.file }), cites: (req.params.cites ?? '').split(',').map(c => c.trim()).filter(Boolean) })
-  return r.ok ? respond(req, true, { id: r.id, attached: r.attached }) : respond(req, false, r.error)
+  // Voiding needs a proven proposer: a caller with no token shares one label with every other, so it cannot replace (the operator rejects instead).
+  if (req.params.replaces !== undefined && !session) return respond(req, false, `nothing was proposed: ${VOID_NEEDS_SESSION}`)
+  const r = await proposeConfigChange({ by: session?.tmuxName ?? NO_TOKEN_PROPOSER, ...(session && { session: session.sessionId, thread: session.threadId }), why: req.params.why ?? '', text: req.params.text ?? '', ...(req.params.file && { file: req.params.file }), cites: (req.params.cites ?? '').split(',').map(c => c.trim()).filter(Boolean), ...(req.params.replaces !== undefined && { replaces: req.params.replaces }) })
+  return r.ok ? respond(req, true, { id: r.id, attached: r.attached, ...(r.replaced && { replaced: r.replaced }), ...(r.notReplaced && { notReplaced: r.notReplaced }) }) : respond(req, false, r.error)
+}
+
+const VOID_NEEDS_SESSION = "only the session that proposed a change can void it, and hydra can tell which session is asking only by its token (HYDRA_SESSION_TOKEN); without one, only the operator can end a proposal, with Reject"
+
+// `hydra config void <id>`: the session hydra verified by its token takes back a proposal it made (fail closed: no token, no void).
+async function handleConfigVoid(req: CLIRequestFor<'config-void'>): Promise<CLIResponse> {
+  const caller = cliCaller(req)
+  if (caller.kind === 'unverified') return respond(req, false, `nothing was voided: hydra can't tell which session is asking (${caller.why})`)
+  if (caller.kind !== 'session') return respond(req, false, `nothing was voided: ${VOID_NEEDS_SESSION}`)
+  const id = req.params.id?.trim()
+  if (!id) return respond(req, false, 'nothing was voided: name the proposal (hydra config void <id>)')
+  const r = await voidProposal({ session: caller.sessionId, by: caller.record.tmuxName, id })
+  return r.ok ? respond(req, true, { id, closed: r.closed, cards: r.cards }) : respond(req, false, `nothing was voided: ${r.error}`)
 }
 
 // `hydra progress`: the calling session's own progress, with nothing posted and no reply bookkeeping touched (setProgress, the one writer
@@ -723,6 +738,7 @@ export async function handleCLIRequest(raw: unknown): Promise<CLIResponse> {
       case 'jobs-mark-done': response = handleJobsMarkDone(req); break
       case 'jobs-sync': response = await handleJobsSync(req); break
       case 'config-propose': response = await handleConfigPropose(req); break
+      case 'config-void': response = await handleConfigVoid(req); break
       case 'progress': response = handleProgress(req); break
     }
     if (!response.ok) {

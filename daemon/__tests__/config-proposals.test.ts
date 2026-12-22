@@ -6,9 +6,9 @@ import { join } from 'path'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { _setHydraConfigForTesting, hydraConfigPath, startHydraConfig, stopHydraConfig } from '../../infra/hydra-config.js'
 import { testLoadEnv } from '../../config/__tests__/load-env.js'
-import { _clearProposalsForTesting, CITES_MAX, CONFIG_CHANGES_LOG, MAX_DIFF_BYTES, MAX_PENDING, MAX_PENDING_PER_PROPOSER, onConfigClick, PROPOSAL_TTL_MS, proposeConfigChange, summaryFiles, type ProposeDeps } from '../../app/config-proposals.js'
+import { _clearProposalsForTesting, CITES_MAX, CONFIG_CHANGES_LOG, MAX_DIFF_BYTES, MAX_PENDING, MAX_PENDING_PER_PROPOSER, onConfigClick, PROPOSAL_TTL_MS, proposeConfigChange, summaryFiles, voidProposal, type ProposeDeps } from '../../app/config-proposals.js'
 import { handleCLIRequest, NO_TOKEN_PROPOSER } from '../../app/cli-handler.js'
-import type { ButtonClick, ButtonDef } from '../../gateways/gateway.js'
+import type { ButtonClick, ButtonDef, SentMessage } from '../../gateways/gateway.js'
 import { registry, type SessionInfo } from '../../sessions/registry.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { sessionTokenHash } from '../../sessions/cli-caller.js'
@@ -29,7 +29,14 @@ const NOW = 1_800_000_000_000
 const posts: Array<{ text: string; buttons: ButtonDef[]; file?: { name: string; data: Buffer } }> = []
 const told: Array<[string, string]> = []
 const tell = async (thread: string, text: string) => { told.push([thread, text]); return undefined }
-const deps = (over: Partial<ProposeDeps> = {}): ProposeDeps => ({ notify: async (text, buttons, file) => { posts.push({ text, buttons, ...(file && { file }) }); return true }, attaches: true, now: NOW, maxMessage: 2000, stateDir: STATE_DIR, ...over })
+/** Each card closed outside a click: the message and the text it was given. */
+const closed: Array<{ m: SentMessage; text: string }> = []
+// A proposal reaches both operator addresses: one card each.
+const deps = (over: Partial<ProposeDeps> = {}): ProposeDeps => ({
+  notify: async (text, buttons, file) => { posts.push({ text, buttons, ...(file && { file }) }); return [{ id: `card-${posts.length}`, channelId: 'dm-100' }, { id: `card-${posts.length}`, channelId: 'dm-200' }] },
+  close: async (m, text) => { closed.push({ m, text }) },
+  attaches: true, now: NOW, maxMessage: 2000, stateDir: STATE_DIR, ...over,
+})
 const click = (userId: string, customId: string) => {
   const out = { responded: [] as string[], cleared: [] as string[] }
   const c: ButtonClick = { userId, customId, messageContent: posts.at(-1)?.text ?? '', edited: async () => false, respond: async t => { out.responded.push(t) }, clearButtons: async t => { out.cleared.push(t) } }
@@ -43,6 +50,7 @@ const backups = () => readdirSync(STATE_DIR).filter(f => f.startsWith('hydra.tom
 
 beforeEach(() => {
   posts.length = 0
+  closed.length = 0
   told.length = 0
   _clearProposalsForTesting()
   writeFileSync(hydraConfigPath(), BASE)
@@ -54,7 +62,7 @@ afterEach(() => {
 })
 
 const propose = async (text = WITH_GUEST, why = 'let the guest in', d = deps()) => {
-  const r = await proposeConfigChange({ by: 'wren', thread: 'th-wren', why, text }, d)
+  const r = await proposeConfigChange({ by: 'wren', session: 'sess-wren', thread: 'th-wren', why, text }, d)
   if (!r.ok) throw new Error(r.error)
   return r.id
 }
@@ -96,7 +104,7 @@ describe('a proposal', () => {
     expect(await no(BASE, 'x')).toStartWith('the proposed file is the same')
     const long = BASE + Array.from({ length: 60 }, (_, i) => `[people.p${i}]\naddresses = ["discord:${1000 + i}"]`).join('\n') + '\n'
     expect(await no(long, 'x')).toContain('the operator must see all of it before approving')
-    expect(await no(WITH_GUEST, 'x', deps({ notify: async () => false }))).toStartWith('the proposal could not be sent')
+    expect(await no(WITH_GUEST, 'x', deps({ notify: async () => undefined }))).toStartWith('the proposal could not be sent')
     for (let i = 0; i < MAX_PENDING; i++) expect((await proposeConfigChange({ by: `s${i}`, why: 'x', text: WITH_GUEST + `# ${i}\n` }, deps())).ok).toBe(true)
     expect(await no(WITH_GUEST, 'x')).toContain(`${MAX_PENDING} proposals are already waiting`)
     expect(posts).toHaveLength(MAX_PENDING)
@@ -110,7 +118,7 @@ describe('a proposal', () => {
     // No hydra session variables: the operator's shell, or a session that cleared them (`env -i`). It goes to each operator address
     // with the buttons, labelled as neither, and every such caller counts as one proposer.
     const dms: Array<[string, string, ButtonDef[] | undefined]> = []
-    const spy = spyOn(gateway, 'sendDM').mockImplementation((async (u: string, t: string, b?: ButtonDef[]) => { dms.push([u, t, b]) }) as any)
+    const spy = spyOn(gateway, 'sendDM').mockImplementation((async (u: string, t: string, b?: ButtonDef[]) => { dms.push([u, t, b]); return { id: 'm', channelId: `dm-${u}` } }) as any)
     try {
       const shell = await handleCLIRequest({ type: 'cli', command: 'config-propose', id: 'r2', params: { text: WITH_GUEST, why: 'x' } })
       expect(shell.ok).toBe(true)
@@ -131,7 +139,7 @@ test("a session's proposal names it, and the session's thread hears the outcome"
   info.sessionTokenHash = sessionTokenHash('tok-cfgprop')
   registry.set(info.sessionId, info); registry.setThread(info.threadId, info.sessionId); tmux.alive('pine')
   const dms: string[] = []
-  const spy = spyOn(gateway, 'sendDM').mockImplementation((async (_u: string, t: string) => { dms.push(t) }) as any)
+  const spy = spyOn(gateway, 'sendDM').mockImplementation((async (_u: string, t: string) => { dms.push(t); return { id: 'm', channelId: 'dm' } }) as any)
   try {
     const r = await handleCLIRequest({ type: 'cli', command: 'config-propose', id: 'r3', params: { text: WITH_GUEST, why: 'x' }, caller: { token: 'tok-cfgprop' } })
     expect(r.ok).toBe(true)
@@ -149,6 +157,169 @@ test(`one proposer may have ${MAX_PENDING_PER_PROPOSER} waiting at once; another
   const more = await proposeConfigChange({ by: 'wren', why: 'x', text: WITH_GUEST + '# more\n' }, deps())
   expect(more.ok ? 'ok' : more.error).toStartWith(`${MAX_PENDING_PER_PROPOSER} of your proposals are already waiting`)
   expect((await proposeConfigChange({ by: 'pine', why: 'x', text: WITH_GUEST + '# pine\n' }, deps())).ok).toBe(true)
+})
+
+describe('a void', () => {
+  test('by its proposer takes the buttons off every card, says so, logs it and writes nothing; it frees a place in its limit', async () => {
+    const id = await propose()
+    expect(await voidProposal({ session: 'sess-wren', by: 'wren', id }, deps())).toEqual({ ok: true, closed: 2, cards: 2 })
+    expect(closed.map(c => c.m)).toEqual([{ id: 'card-1', channelId: 'dm-100' }, { id: 'card-1', channelId: 'dm-200' }])
+    for (const c of closed) expect(c.text).toBe(`${posts[0].text}\n🚫 Voided by its proposer. Nothing was written.`)
+    expect(records().map(r => [r.event, r.id, r.by])).toEqual([['proposed', id, 'wren'], ['voided', id, 'wren']])
+    expect(toml()).toBe(BASE)
+    expect(told).toEqual([])
+    // A click on a card whose edit did not land finds nothing waiting.
+    const { c, out } = click('100', approve(id))
+    await onConfigClick(c, NOW, STATE_DIR, tell)
+    expect(out.responded[0]).toContain('its proposer voided it')
+    expect(toml()).toBe(BASE)
+    for (let i = 0; i < MAX_PENDING_PER_PROPOSER; i++) await propose(WITH_GUEST + `# ${i}\n`)
+  })
+
+  test('by another session is refused, and the proposal still waits for the operator', async () => {
+    const id = await propose()
+    expect(await voidProposal({ session: 'sess-pine', by: 'pine', id }, deps())).toEqual({ ok: false, error: `proposal ${id} is wren's; only the session that proposed it can void it` })
+    expect(closed).toEqual([])
+    expect(records().map(r => r.event)).toEqual(['proposed'])
+    await onConfigClick(click('100', approve(id)).c, NOW, STATE_DIR, tell)
+    expect(toml()).toBe(WITH_GUEST)
+  })
+
+  test('of an id never proposed, or one already decided or voided, is refused with how it ended', async () => {
+    expect(await voidProposal({ session: 'sess-wren', by: 'wren', id: '0123456789' }, deps())).toMatchObject({ ok: false, error: expect.stringMatching(/^no proposal 0123456789 was made/) })
+    const rejected = await propose()
+    await onConfigClick(click('100', reject(rejected)).c, NOW, STATE_DIR, tell)
+    expect(await voidProposal({ session: 'sess-wren', by: 'wren', id: rejected }, deps())).toEqual({ ok: false, error: `proposal ${rejected} is no longer waiting: the operator rejected it` })
+    const applied = await propose()
+    await onConfigClick(click('100', approve(applied)).c, NOW, STATE_DIR, tell)
+    expect(await voidProposal({ session: 'sess-wren', by: 'wren', id: applied }, deps())).toEqual({ ok: false, error: `proposal ${applied} is no longer waiting: the operator approved it and it was applied` })
+    const twice = await propose(WITH_GUEST + '# again\n')
+    await voidProposal({ session: 'sess-wren', by: 'wren', id: twice }, deps())
+    expect(await voidProposal({ session: 'sess-wren', by: 'wren', id: twice }, deps())).toEqual({ ok: false, error: `proposal ${twice} is no longer waiting: its proposer voided it` })
+    const expired = await propose(WITH_GUEST + '# late\n')
+    expect(await voidProposal({ session: 'sess-wren', by: 'wren', id: expired }, deps({ now: NOW + PROPOSAL_TTL_MS + 1 }))).toEqual({ ok: false, error: `proposal ${expired} is no longer waiting: it expired, or hydra restarted since (a restart drops every proposal)` })
+    expect(closed).toHaveLength(2)   // only the one void that took
+  })
+
+  test('--replaces voids the old one once the new one has reached the operator, and does not count it against the limit', async () => {
+    const ids: string[] = []
+    for (let i = 0; i < MAX_PENDING_PER_PROPOSER; i++) ids.push(await propose(WITH_GUEST + `# ${i}\n`))
+    const r = await proposeConfigChange({ by: 'wren', session: 'sess-wren', why: 'better', text: WITH_GUEST + '# better\n', replaces: ids[0] }, deps())
+    if (!r.ok) throw new Error(r.error)
+    expect(r.replaced).toBe(ids[0])
+    expect(closed.map(c => c.m.id)).toEqual([`card-1`, `card-1`])
+    expect(closed[0].text).toEndWith(`\n🚫 Voided by its proposer, replaced by \`${r.id}\`. Nothing was written.`)
+    expect(records().slice(-2).map(e => [e.event, e.id, e.replaces ?? e.replacedBy])).toEqual([['proposed', r.id, ids[0]], ['voided', ids[0], r.id]])
+  })
+
+  test('--replaces naming another session\'s proposal, or one not waiting, sends nothing; a new one that is refused leaves the old one waiting', async () => {
+    const pines = (await proposeConfigChange({ by: 'pine', session: 'sess-pine', why: 'x', text: WITH_GUEST + '# pine\n' }, deps()))
+    if (!pines.ok) throw new Error(pines.error)
+    const before = posts.length
+    expect(await proposeConfigChange({ by: 'wren', session: 'sess-wren', why: 'x', text: WITH_GUEST, replaces: pines.id }, deps())).toEqual({ ok: false, error: `--replaces: proposal ${pines.id} is pine's; only the session that proposed it can void it` })
+    expect(await proposeConfigChange({ by: 'wren', session: 'sess-wren', why: 'x', text: WITH_GUEST, replaces: '0123456789' }, deps())).toMatchObject({ ok: false, error: expect.stringMatching(/^--replaces: no proposal 0123456789 was made/) })
+    expect(posts.length).toBe(before)
+    const old = await propose()
+    expect(await proposeConfigChange({ by: 'wren', session: 'sess-wren', why: 'x', text: 'not = [toml', replaces: old }, deps())).toMatchObject({ ok: false })
+    expect(await proposeConfigChange({ by: 'wren', session: 'sess-wren', why: 'x', text: WITH_GUEST + '# b\n', replaces: old }, deps({ notify: async () => undefined }))).toEqual({ ok: false, error: `the proposal could not be sent to the operator; nothing is waiting, and ${old} still is` })
+    expect(closed).toEqual([])
+    await onConfigClick(click('100', approve(old)).c, NOW, STATE_DIR, tell)
+    expect(toml()).toBe(WITH_GUEST)
+  })
+})
+
+describe('a void, at its edges', () => {
+  test('a later session that took the same name is not the proposer: ownership is the session, not its name', async () => {
+    const id = await propose()
+    expect(await voidProposal({ session: 'sess-wren-next', by: 'wren', id }, deps())).toEqual({ ok: false, error: `proposal ${id} was made by an earlier session named wren, not this one; only the session that made a proposal can void it, so only the operator can end this one, with Reject` })
+    expect(closed).toEqual([])
+  })
+
+  test('a proposal made with no session token can be ended only by the operator', async () => {
+    const r = await proposeConfigChange({ by: 'unverified: no session token', why: 'x', text: WITH_GUEST }, deps())
+    if (!r.ok) throw new Error(r.error)
+    expect(await voidProposal({ session: 'sess-wren', by: 'wren', id: r.id }, deps())).toEqual({ ok: false, error: `proposal ${r.id} was made with no session token, so no session can void it; only the operator can end it, with Reject` })
+  })
+
+  test('one the operator decided before its last card was sent is refused as decided, though its proposed line comes after', async () => {
+    let id = ''
+    const early = deps({ notify: async (text, buttons) => {
+      posts.push({ text, buttons }); id = buttons[1].id.split(':')[2]
+      await onConfigClick(click('100', reject(id)).c, NOW, STATE_DIR, tell)
+      return [{ id: 'card', channelId: 'dm-100' }]
+    } })
+    await propose(WITH_GUEST, 'x', early)
+    expect(records().map(e => e.event)).toEqual(['rejected', 'proposed'])
+    expect(await voidProposal({ session: 'sess-wren', by: 'wren', id }, deps())).toEqual({ ok: false, error: `proposal ${id} is no longer waiting: the operator rejected it` })
+  })
+
+  test('a card whose edit fails is counted, and the void still stands', async () => {
+    const id = await propose()
+    const r = await voidProposal({ session: 'sess-wren', by: 'wren', id }, deps({ close: async m => { if (m.channelId === 'dm-200') throw new Error('gone'); closed.push({ m, text: '' }) } }))
+    expect(r).toEqual({ ok: true, closed: 1, cards: 2 })
+    expect(records().map(e => e.event)).toEqual(['proposed', 'voided'])
+  })
+
+  test('two --replaces of one proposal at once: the second is refused while the first is sent', async () => {
+    const old = await propose()
+    let release!: () => void
+    const slow = deps({ notify: async (text, buttons) => { posts.push({ text, buttons }); await new Promise<void>(r => { release = r }); return [{ id: 'slow', channelId: 'dm-100' }] } })
+    const first = proposeConfigChange({ by: 'wren', session: 'sess-wren', why: 'a', text: WITH_GUEST + '# a\n', replaces: old }, slow)
+    await Promise.resolve()
+    expect(await proposeConfigChange({ by: 'wren', session: 'sess-wren', why: 'b', text: WITH_GUEST + '# b\n', replaces: old }, deps())).toEqual({ ok: false, error: `--replaces: proposal ${old} is already being replaced by another proposal of yours` })
+    release()
+    expect(await first).toMatchObject({ ok: true, replaced: old })
+    // Released once the first is done: the old one is gone, so a third is told how it ended.
+    expect(await proposeConfigChange({ by: 'wren', session: 'sess-wren', why: 'c', text: WITH_GUEST + '# c\n', replaces: old }, deps())).toEqual({ ok: false, error: `--replaces: proposal ${old} is no longer waiting: its proposer voided it` })
+  })
+
+  test('an old proposal the operator decides while its replacement is sent stays decided, and the proposer is told', async () => {
+    const old = await propose()
+    const racing = deps({ notify: async (text, buttons) => { posts.push({ text, buttons }); await onConfigClick(click('100', reject(old)).c, NOW, STATE_DIR, tell); return [{ id: 'new', channelId: 'dm-100' }] } })
+    const r = await proposeConfigChange({ by: 'wren', session: 'sess-wren', why: 'b', text: WITH_GUEST + '# b\n', replaces: old }, racing)
+    expect(r).toMatchObject({ ok: true, notReplaced: `proposal ${old} is no longer waiting: the operator rejected it` })
+    expect('replaced' in r).toBe(false)
+    expect(closed).toEqual([])
+    expect(records().map(e => [e.event, e.replaces])).toEqual([['proposed', undefined], ['rejected', undefined], ['proposed', undefined]])
+  })
+})
+
+describe('hydra config void, through the CLI handler', () => {
+  test('a session voids its own proposal by its token; the shell with no token, and another session, are refused', async () => {
+    const tmux = withFakeTmux()
+    const mk = (name: string) => {
+      const info = { sessionId: `sess-${name}`, topic: 't', threadId: `th-${name}`, createdAt: Date.now(), lastActive: Date.now(), tmuxName: name, listening: false, engine: 'claude', adapter: engines.claude, sessionType: 'thread_owner' } as SessionInfo
+      info.sessionTokenHash = sessionTokenHash(`tok-${name}`)
+      registry.set(info.sessionId, info); registry.setThread(info.threadId, info.sessionId); tmux.alive(name)
+      return info
+    }
+    const a = mk('pine'), b = mk('fern')
+    const edits: Array<[string, string, string]> = []
+    const dm = spyOn(gateway, 'sendDM').mockImplementation((async (u: string) => ({ id: `card-${u}`, channelId: `dm-${u}` })) as any)
+    const ed = spyOn(gateway, 'edit').mockImplementation((async (ch: string, id: string, text: string) => { edits.push([ch, id, text]); return id }) as any)
+    try {
+      const r = await handleCLIRequest({ type: 'cli', command: 'config-propose', id: 'p1', params: { text: WITH_GUEST, why: 'x' }, caller: { token: 'tok-pine' } })
+      const id = (r.data as { id: string }).id
+      const no = async (caller?: { token: string }) => {
+        const w = await handleCLIRequest({ type: 'cli', command: 'config-void', id: 'w', params: { id }, ...(caller && { caller }) })
+        return w.ok ? 'ok' : w.error
+      }
+      expect(await no()).toStartWith('nothing was voided: only the session that proposed a change can void it')
+      expect(await no({ token: 'tok-fern' })).toBe(`nothing was voided: proposal ${id} is pine's; only the session that proposed it can void it`)
+      expect(edits).toEqual([])
+      expect(await no({ token: 'tok-pine' })).toBe('ok')
+      expect(edits.map(([ch, mid]) => [ch, mid])).toEqual([['dm-100', 'card-100'], ['dm-200', 'card-200']])
+      expect(edits[0][2]).toEndWith('🚫 Voided by its proposer. Nothing was written.')
+      expect(ed.mock.calls[0][3]).toEqual({ clearButtons: true })
+      // --replaces needs a proven proposer too.
+      const shell = await handleCLIRequest({ type: 'cli', command: 'config-propose', id: 'p2', params: { text: WITH_GUEST, why: 'x', replaces: id } })
+      expect(shell.ok ? 'ok' : shell.error).toStartWith('nothing was proposed: only the session that proposed a change can void it')
+    } finally {
+      dm.mockRestore(); ed.mockRestore()
+      for (const s of [a, b]) { registry.delete(s.sessionId); registry.deleteThread(s.threadId) }
+      tmux.restore()
+    }
+  })
 })
 
 describe('the click', () => {
@@ -700,20 +871,20 @@ describe('a change too long for one message', () => {
   test('Discord sends text, buttons and file as one message; Slack posts a file as its own message, so it has no such call; the operator notice sends nothing without one', async () => {
     const sent: any[] = []
     const gw = Object.create(DiscordGateway.prototype) as DiscordGateway
-    ;(gw as any).client = { users: { fetch: async () => ({ send: async (p: any) => { sent.push(p) } }) } }
+    ;(gw as any).client = { users: { fetch: async () => ({ send: async (p: any) => { sent.push(p); return { id: 'm1', channelId: 'dm7' } } }) } }
     const file = { name: 'rules.md.diff', data: Buffer.from('+x\n') }
     const buttons: ButtonDef[] = [{ id: 'a', label: 'Approve', style: 'success' }]
-    await gw.sendDMWithFile('7', 'read it', file, buttons)
+    expect(await gw.sendDMWithFile('7', 'read it', file, buttons)).toEqual({ id: 'm1', channelId: 'dm7' })
     expect(sent).toHaveLength(1)
     expect(sent[0]).toMatchObject({ content: 'read it', files: [{ name: 'rules.md.diff', attachment: file.data }] })
     expect(sent[0].components).toHaveLength(1)
     expect('sendDMWithFile' in SlackGateway.prototype).toBe(false)
 
     const withFile: unknown[] = [], plain: unknown[] = []
-    const dm = spyOn(gateway, 'sendDM').mockImplementation((async (...a: unknown[]) => { plain.push(a) }) as any)
+    const dm = spyOn(gateway, 'sendDM').mockImplementation((async (...a: unknown[]) => { plain.push(a); return { id: 'm', channelId: 'dm' } }) as any)
     const had = gateway.sendDMWithFile
     try {
-      gateway.sendDMWithFile = async (...a) => { withFile.push(a) }
+      gateway.sendDMWithFile = async (...a) => { withFile.push(a); return { id: 'm', channelId: 'dm' } }
       expect(await notifyOperator('read it', buttons, file)).toBe(true)
       expect(withFile).toEqual([['100', 'read it', file, buttons], ['200', 'read it', file, buttons]])
       gateway.sendDMWithFile = undefined
