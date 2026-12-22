@@ -508,6 +508,8 @@ const NO_CONTEXT: OverviewContext = { kids: [], shown: new Set(), ci: new Map() 
 
 /** A URL as one key, so the same page spelled two ways is one link. */
 export const linkKey = (url: string): string => { try { return new URL(url).href } catch { return url } }
+/** Whether two URLs are one link: as linkKey, a trailing slash apart. */
+export const sameLink = (a: string, b: string): boolean => linkKey(a).replace(/\/+$/, '') === linkKey(b).replace(/\/+$/, '')
 
 /** The overview as a board row shows it, `now` being the board's time: in full on a session's own board, compact elsewhere. */
 /**
@@ -537,7 +539,8 @@ export function boardOverview(o: { lead?: string; items: OverviewItem[] }, state
       if (lines.length) chip.lines = lines
     }
     const w = waitMark(i.since ?? i.seen, now)
-    const shownLinks = (links ?? []).filter(l => !(i.url && linkKey(l) === linkKey(i.url)) && !(i.moveUrl && linkKey(l) === linkKey(i.moveUrl)) && !(live && linkKey(l) === linkKey(live.url))).map((url): BoardItemLink => ({ url, label: linkLabel(url), ...(ciMark(ci.get(linkKey(url)) ?? '') ? { mark: ciMark(ci.get(linkKey(url))!) } : {}) }))
+    // A line draws each URL once: a link equal to the key's, the move's or the chip's (a thread the chip already opens) is not drawn again, nor is one sent twice.
+    const shownLinks = (links ?? []).filter((l, n, all) => !(i.url && sameLink(l, i.url)) && !(i.moveUrl && sameLink(l, i.moveUrl)) && !(chip?.url && sameLink(l, chip.url)) && !(live && sameLink(l, live.url)) && all.findIndex(o => sameLink(o, l)) === n).map((url): BoardItemLink => ({ url, label: linkLabel(url), ...(ciMark(ci.get(linkKey(url)) ?? '') ? { mark: ciMark(ci.get(linkKey(url))!) } : {}) }))
     const moveMark = i.moveUrl ? ciMark(ci.get(linkKey(i.moveUrl)) ?? '') : ''
     return { ...rest, ...(moveMark ? { moveMark } : {}), ...(w ? { wait: w } : {}), ...(shownLinks.length ? { links: shownLinks } : {}), ...(chip ? { chip } : {}) }
   }
