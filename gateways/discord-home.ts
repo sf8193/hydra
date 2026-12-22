@@ -183,6 +183,7 @@ const onYouLine = (n: BoardNeed, line: readonly ItemField[]): string => `- ${fie
   ...(n.key ? { key: keyPart(n.key, n.url, n.name), name: namePart(n.name) } : {}), ...phaseOf(n.label),
   ...(n.holder ? { holder: `**${esc(n.holder)}**` } : {}), move: moveText(n.text, n.key ? actUrl(n) : n.moveUrl),
   ...(n.wait ? { since: n.wait } : {}), ...(chipOfNeed(n) ? { builder: chipText(chipOfNeed(n)!) } : {}),
+  ...(n.links?.length ? { links: n.links.map(l => linkText(l, m => m)).join(' · ') } : {}),
 })}`
 /** One line per need, oldest first; the builder or the session that sent it is the chip at its end. */
 const onYouText = (needs: BoardNeed[], more: number, pastDay: number, line: readonly ItemField[] = DEFAULT_LINE): string =>

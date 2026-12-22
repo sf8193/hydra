@@ -126,6 +126,7 @@ const onYouLine = (n: BoardNeed, line: readonly ItemField[]): string => `• ${f
   ...(n.key ? { key: n.url ? `<${url(n.url)}|${esc(n.key)}>` : esc(n.key), ...(n.name ? { name: esc(n.name) } : {}) } : {}), ...(n.label ? { label: `\`${esc(n.label)}\`` } : {}),
   ...(n.holder ? { holder: `*${esc(n.holder)}*` } : {}), move: moveText(n.text, n.moveUrl),
   ...(n.wait ? { since: n.wait } : {}), ...(chipOfNeed(n) ? { builder: chipText(chipOfNeed(n)!) } : {}),
+  ...(n.links?.length ? { links: n.links.map(l => `<${url(l.url)}|${esc(l.label)}>`).join(' · ') } : {}),
 })}`
 /** One line per need, oldest first; the builder or the session that sent it is the chip at its end. */
 const onYouBody = (needs: BoardNeed[], more: number, pastDay: number, line: readonly ItemField[] = DEFAULT_LINE): string[] => [...oldestFirst(needs).map(n => onYouLine(n, line)), ...(more ? [`_${moreText(more, pastDay)}_`] : [])]

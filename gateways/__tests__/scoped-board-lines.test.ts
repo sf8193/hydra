@@ -39,7 +39,7 @@ describe('the scoped board with no tree reads as one line per ask', () => {
       `- **K-5** · pick the tier · [camel](<${url(1)}>)`,
       '',
       '## 🤖 On me (pm) · 3',
-      '- **K-4** · review the diff',
+      `- **K-4** · review the diff · [owl](<${url(2)}>)`,
       `- **K-2** · merge the fix · [camel](<${url(1)}>)`,
       `- **K-6** · send the report · [owl](<${url(2)}>)`,
       '',
@@ -75,6 +75,17 @@ describe('the scoped board with no tree reads as one line per ask', () => {
     const chips = [...text.matchAll(/ · \[(camel|owl)\]\(<([^>]*)>\)/g)]
     expect(chips.length).toBeGreaterThan(0)
     for (const [, name, href] of chips) expect(href).toBe(name === 'camel' ? url(1) : url(2))
+  })
+
+  // Guards: a step moved to On me by rule 4 losing the name of the session that holds it.
+  test('a step held by a live session ends in the holder\'s chip, even when the item names another builder; the builder\'s own chip when it is the holder', () => {
+    const p = session('pm', [
+      { key: 'K-7', move: 'check the logs', holder: { external: 'owl' }, since: 100_000, builder: 'camel' },
+      { key: 'K-8', move: 'wait on camel', holder: { external: 'camel' }, since: 110_000, builder: 'camel' },
+    ], {}, 0)
+    const t = group(scoped([p, camel, owl], 'pm'), /On me/)
+    expect(t).toContain(`- **K-7** · check the logs · [owl](<${url(2)}>)`)
+    expect(t).toContain(`- **K-8** · wait on camel · [camel](<${url(1)}>)`)
   })
 
   // Guards: a step a live sibling holds drawn in On others, as if a person or a system outside hydra had it.
@@ -119,19 +130,21 @@ describe('a parent\'s item and its builder\'s same-key item are one line', () =>
 })
 
 describe('a decision card folds into the item it is about', () => {
-  const card = (id: string, question: string, over: { case?: string } = {}) => ({ id, question, since: 50_000, ...over })
+  const CARD = 'https://discord.com/channels/1350000000000000000/1582166272206970952/1582166399999999999'
+  const card = (id: string, question: string, over: { case?: string } = {}) => ({ id, question, since: 50_000, url: CARD, ...over })
   const asked = (cards: ReturnType<typeof card>[]) => session('pm', [], { decisions: cards, status: 'needs_you' }, 0)
   const child = session('camel', [{ key: 'NOCF-127', move: 'approve the sweep', holder: 'you', since: 200_000, moveUrl: 'https://x.test/task/127' }], { parentId: 'pm' }, 1)
   // Guards: the operator asked the same thing twice, once as the card and once as the child's item.
   test('a card whose case is the key of an item held by you, from any session, is not a line of its own', () => {
     const t = group(scoped([asked([card('d1', 'Cancel the workflows?', { case: 'nocf-127' })]), child], 'pm'), /On you/)
-    expect(t).toEqual([`- **NOCF-127** · [approve the sweep](<https://x.test/task/127>) · [camel](<${url(1)}>)`])
+    // The act links the card, where its buttons are; the item's own move_url is a link at the end.
+    expect(t).toEqual([`- **NOCF-127** · [approve the sweep](<${CARD}>) · [camel](<${url(1)}>) · [x.test](<https://x.test/task/127>)`])
   })
   // Guards: the folded line losing its way to the card when the item sends no link.
-  test('an item with no link of its own links the thread the card is in', () => {
+  test('an item with no link of its own links the card too', () => {
     const bare = session('camel', [{ key: 'NOCF-127', move: 'approve the sweep', holder: 'you', since: 200_000 }], { parentId: 'pm' }, 1)
     const t = group(scoped([asked([card('d1', 'Cancel the workflows?', { case: 'NOCF-127' })]), bare], 'pm'), /On you/)
-    expect(t).toEqual([`- **NOCF-127** · [approve the sweep](<${url(0)}>) · [camel](<${url(1)}>)`])
+    expect(t).toEqual([`- **NOCF-127** · [approve the sweep](<${CARD}>) · [camel](<${url(1)}>)`])
   })
   // Guards: a card with no matching key vanishing.
   test('a card with no matching key stays a line', () => {
