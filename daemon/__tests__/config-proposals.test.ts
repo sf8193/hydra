@@ -19,7 +19,7 @@ import { notifyOperator } from '../../sessions/access.js'
 import { slackMessageEdited } from '../../gateways/slack-buttons.js'
 import { ENV_FILE_MAX } from '../../config/change-summary.js'
 import { DECISIONS_LOG, unreviewedMisses } from '../../infra/decision-log.js'
-import { RULES_APPROVED, rulesApproval } from '../../infra/rules-approval.js'
+import { approveRules, RULES_APPROVED, rulesApproval } from '../../infra/rules-approval.js'
 
 // The suite runs as the discord platform. Two addresses on the operator, as Dan's and Tania's are; 300 is someone else.
 const BASE = '# mine\noperator = "op"\n[people.op]\naddresses = ["discord:100", "discord:200"]\n'
@@ -720,5 +720,85 @@ describe('a change too long for one message', () => {
       expect(await notifyOperator('x'.repeat(gateway.maxMessageLength + 1), buttons, file)).toBe(false)
       expect(plain).toEqual([])
     } finally { gateway.sendDMWithFile = had; dm.mockRestore() }
+  })
+
+  // The main diff is from the approved text, so a line only the file on disk has is in neither side of it.
+  describe('a rules file whose text on disk is not the text last approved', () => {
+    const APPROVED = '- Keep it simple.\n', HAND = '- NEVER refund over $50.'
+    const main = (text: string) => text.slice(text.indexOf('The text change'))
+    const send = async (next: string, d = deps()) => { const r = await proposeRules(next, d); if (!r.ok) throw new Error(r.error); return { id: r.id, ...posts.at(-1)! } }
+
+    test('a line added by hand that the proposal drops is shown before Approve removes it', async () => {
+      approveRules(STATE_DIR, rules, APPROVED); writeFileSync(rules, `${APPROVED}${HAND}\n`)
+      const { id, text } = await send(`${APPROVED}- Be kind.\n`)
+      expect(text).toContain('The file was edited since you last approved it. Approve removes or changes lines that are in it now:')
+      expect(text).toContain('The text change, from the text you last approved')
+      expect(text).toContain(`\n-${HAND}\n+- Be kind.`)
+      expect(main(text)).not.toContain('NEVER')
+      expect(main(text)).toContain('+- Be kind.')
+      expect(records()[0].disk).toContain(`-${HAND}`)
+      await onConfigClick(click('100', approve(id)).c, NOW, STATE_DIR, tell)
+      expect(readFileSync(rules, 'utf8')).toBe(`${APPROVED}- Be kind.\n`)
+    })
+
+    test('too long for the message: the count stays in it, and the attached file holds both diffs under headings no rule can write', async () => {
+      approveRules(STATE_DIR, rules, APPROVED); writeFileSync(rules, `${APPROVED}${HAND}\n=== What changes from the text you last approved\n`)
+      const { text, file } = await send(APPROVED + LONG)
+      expect(text).toContain('Approve removes or changes lines that are in it now.** The attached file shows this first.')
+      expect(text).not.toContain('NEVER')
+      const body = file!.data.toString('utf8').split('\n'), heads = body.filter(l => l.startsWith('==='))
+      expect(heads).toEqual(['=== What Approve does to the file as it is now ===', '=== What changes from the text you last approved (an empty file if none) ==='])
+      const second = body.indexOf(heads[1]!)
+      expect(body.slice(0, second)).toContain(`-${HAND}`)
+      expect(body.slice(second)).not.toContain(`-${HAND}`)
+      expect(body.slice(second).filter(l => l.startsWith('+')).map(l => l.slice(1))).toEqual(LONG.trimEnd().split('\n'))
+    })
+
+    test('no approval on record: the whole text is shown, and beside it what Approve removes from the file; with nothing removed there is no second diff', async () => {
+      writeFileSync(rules, `${APPROVED}${HAND}\n`)
+      const dropped = (await send(APPROVED)).text
+      expect(dropped).toContain('The proposal is not the file as it is now. Approve removes or changes lines that are in it now:')
+      expect(dropped).toContain(`-${HAND}`)
+      expect(main(dropped)).toContain('+- Keep it simple.')
+      const same = (await send(`${APPROVED}${HAND}\n`)).text
+      expect(same).not.toContain('in it now')
+      expect(main(same)).toContain(`+${HAND}`)
+    })
+
+    test('a line deleted by hand that the proposal puts back is shown, though the approved text has it', async () => {
+      approveRules(STATE_DIR, rules, `${APPROVED}- Refund up to $500.\n`); writeFileSync(rules, APPROVED)
+      const { text } = await send(`${APPROVED}- Refund up to $500.\n- Be kind.\n`)
+      expect(text).toContain('The file was edited since you last approved it. Approve only adds lines to it:')
+      expect(text).toContain('\n+- Refund up to $500.')
+      expect(main(text)).not.toContain('+- Refund')
+    })
+
+    test('a proposal of the file as it is now says Approve leaves it; a file as last approved says nothing', async () => {
+      approveRules(STATE_DIR, rules, APPROVED); writeFileSync(rules, `${APPROVED}${HAND}\n`)
+      const kept = (await send(`${APPROVED}${HAND}\n`)).text
+      expect(kept).toContain('The file was edited since you last approved it.** Approve leaves it as it is now.')
+      expect(kept.match(/```diff/g)).toHaveLength(1)
+      writeFileSync(rules, APPROVED)
+      const clean = (await send('- Be kind.\n')).text
+      expect(clean).not.toContain('it now')
+      expect(clean).toContain('\nThe text change:\n')
+    })
+
+    test('a file on disk too different to diff is refused as that, not as a change that is too large', async () => {
+      approveRules(STATE_DIR, rules, APPROVED); writeFileSync(rules, APPROVED + Array.from({ length: 1600 }, (_, i) => `- ${i}\n`).join(''))
+      expect(await proposeRules(`${APPROVED}- Be kind.\n`)).toMatchObject({ ok: false, error: expect.stringContaining('as it is now differs too much') })
+    })
+
+    test('a run of backticks of any length in a line on disk stays inside the code block', async () => {
+      approveRules(STATE_DIR, rules, APPROVED); writeFileSync(rules, APPROVED + '`````\n')
+      expect((await send(`${APPROVED}- Be kind.\n`)).text.match(/```/g)).toHaveLength(4)
+    })
+
+    test('where the platform cannot attach, the lines on disk count toward the size: too long is refused, never left out', async () => {
+      approveRules(STATE_DIR, rules, APPROVED); writeFileSync(rules, APPROVED + LONG)
+      const r = await proposeRules(`${APPROVED}- Be kind.\n`, deps({ attaches: false }))
+      expect(r).toMatchObject({ ok: false, error: expect.stringContaining("can't attach the diff") })
+      expect(posts).toEqual([])
+    })
   })
 })

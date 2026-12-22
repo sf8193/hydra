@@ -51,9 +51,9 @@ export const CONFIG_CHANGES_LOG = 'config-changes.jsonl'
 const CLICK_RE = /^cfgprop:(approve|reject):([0-9a-f]{10})$/
 
 /** `thread`: the proposing session's thread, told the outcome; absent for a caller with no session token. `file`: a rules file the
- *  text replaces, with `target`, where it really is when proposed (a rules file may be kept as a link), and `cites`, the decision misses it answers (`missLines`: each in one line, for the operator, who sees what Approve marks as seen); absent: hydra.toml, with `summary`, what the change means. */
+ *  text replaces, with `target`, where it really is when proposed (a rules file may be kept as a link), and `cites`, the decision misses it answers (`missLines`: each in one line, for the operator, who sees what Approve marks as seen), and `disk`, only when the file as it is now is not the text last approved: the diff from it, since `diff` is from the approved text (`onRecord`: there is one; with none, `diff` is the whole text, so `disk` is there only if lines go); absent: hydra.toml, with `summary`, what the change means. */
 export type Proposal = { id: string; by: string; thread?: string; why: string; base: string; text: string; at: number; diff: string[] } &
-  ({ file?: undefined; summary: ChangeSummary } | { file: string; target: string; cites: string[]; missLines: string[] })
+  ({ file?: undefined; summary: ChangeSummary } | { file: string; target: string; cites: string[]; missLines: string[]; disk?: { onRecord: boolean; diff: string[] } })
 /** The file a proposal changes, as messages name it. */
 const target = (p: { file?: string }) => p.file ?? 'hydra.toml'
 const pending = new Map<string, Proposal>()
@@ -61,8 +61,8 @@ const pending = new Map<string, Proposal>()
 /** Tests: forget every proposal. */
 export function _clearProposalsForTesting(): void { pending.clear() }
 
-/** A diff line that holds ``` would end the message's code block early: a zero-width space between the backticks keeps it inside, and looks the same. */
-const fenceSafe = (line: string) => line.replace(/```/g, '`​`​`')
+/** A diff line that holds ``` would end the message's code block early: a zero-width space between the backticks of any run of three or more keeps it inside, and looks the same. */
+const fenceSafe = (line: string) => line.replace(/`{3,}/g, run => [...run].join('\u200B'))
 
 /**
  * Characters that change what a line shows without showing themselves (format characters such as right-to-left overrides and
@@ -75,25 +75,38 @@ const showHidden = (line: string) => line.replace(HIDDEN, c => `\\u{${c.codePoin
 /** The proposal as the operator reads it. `attached`: the name of the file on this message that holds the diff; absent, the diff is in the text. */
 export function proposalMessage(p: Proposal, attached?: string): string {
   // Only what came from the file or the proposer is written out: hydra's own lines (a ⚠️ is an emoji and its variation selector) are not.
-  const fromProposer = [p.why, ...(p.file === undefined ? [...p.summary.loud, ...p.summary.newWarnings, ...p.summary.plain] : p.target === p.file ? [] : [p.target]), ...p.diff]
+  const fromProposer = [p.why, ...(p.file === undefined ? [...p.summary.loud, ...p.summary.newWarnings, ...p.summary.plain] : [...(p.target === p.file ? [] : [p.target]), ...(p.disk?.diff ?? [])]), ...p.diff]
   return [
     `📝 **${p.file === undefined ? 'hydra.toml' : `\`${p.file}\``} change proposed** by \`${p.by}\` (\`${p.id}\`)`,
     // The proposer's own words, shown as words: one line in a code span, which no markdown, fence or mention inside can leave.
     `Why, in the proposer's words: \`${showHidden(p.why.replace(/[`\r\n]+/g, ' '))}\``,
-    ...(p.file === undefined ? meaning(p.summary) : [...(p.target === p.file ? [] : [`⚠️ The path resolves elsewhere: Approve writes \`${showHidden(p.target.replace(/[`\r\n]+/g, ' '))}\`, where it points now.`]), ...citedMisses(p.missLines)]),
+    ...(p.file === undefined ? meaning(p.summary) : [...(p.target === p.file ? [] : [`⚠️ The path resolves elsewhere: Approve writes \`${showHidden(p.target.replace(/[`\r\n]+/g, ' '))}\`, where it points now.`]), ...citedMisses(p.missLines), ...onDisk(p.disk, attached)]),
     ...(attached === undefined
-      ? ['The text change:', '```diff', ...p.diff.map(l => fenceSafe(showHidden(l))), '```']
+      ? [p.file !== undefined && p.disk ? 'The text change, from the text you last approved (an empty file if none):' : 'The text change:', ...fenced(p.diff)]
       : [`📎 **The text change is attached whole, too long to show here:** \`${attached}\`, ${lineCounts(p.diff)}${p.file === undefined ? '' : ' against the text you last approved (an empty file if none)'}. Read it before you approve.`]),
     ...(fromProposer.some(l => new RegExp(HIDDEN.source, 'u').test(l)) ? [`⚠️ The lines above${attached === undefined ? '' : ' or in the attached file'} hold characters that do not show; each is written as \`\\u{…}\`, and Approve writes the characters themselves.`] : []),
     `Approve writes exactly this change (a backup of the file is kept first). It expires in ${PROPOSAL_TTL_MS / 3_600_000} h.`,
   ].join('\n')
 }
 
-const lineCounts = (diff: string[]): string => {
-  const n = (sign: string) => diff.filter(l => l.startsWith(sign)).length
-  const lines = (k: number) => `${k} line${k === 1 ? '' : 's'}`
-  return `${lines(n('+'))} added and ${lines(n('-'))} removed`
+const fenced = (diff: string[]): string[] => ['```diff', ...diff.map(l => fenceSafe(showHidden(l))), '```']
+const marked = (diff: string[], sign: '+' | '-'): number => diff.filter(l => l.startsWith(sign)).length
+const lines = (k: number): string => `${k} line${k === 1 ? '' : 's'}`
+const lineCounts = (diff: string[]): string => `${lines(marked(diff, '+'))} added and ${lines(marked(diff, '-'))} removed`
+
+/** What Approve does to a rules file edited outside a proposal: a line it would remove, or put back, that the diff from the approved text cannot show. */
+function onDisk(disk: { onRecord: boolean; diff: string[] } | undefined, attached?: string): string[] {
+  if (!disk) return []
+  const edited = disk.onRecord ? 'The file was edited since you last approved it.' : 'The proposal is not the file as it is now.'
+  if (!disk.diff.length) return [`⚠️ **${edited}** Approve leaves it as it is now.`]
+  const says = `⚠️ **${edited} Approve ${marked(disk.diff, '-') ? 'removes or changes lines that are in it now' : 'only adds lines to it'}`
+  return attached === undefined ? [`${says}:**`, ...fenced(disk.diff)] : [`${says}.** The attached file shows this first.`]
 }
+
+/** The attached file. A diff line starts with a space, `+`, `-` or `@@`, so no text in either file can pass for one of these headings. */
+const attachedLines = (p: Proposal): string[] => p.file !== undefined && p.disk?.diff.length
+  ? ['=== What Approve does to the file as it is now ===', ...p.disk.diff, '', '=== What changes from the text you last approved (an empty file if none) ===', ...p.diff]
+  : p.diff
 
 /** How the operator is shown all of a proposal: in one message, else in one message with the whole diff attached, else not at all, with why. */
 function presentation(p: Proposal, d: Pick<ProposeDeps, 'maxMessage' | 'attaches'>): { text: string; file?: OutboundFile } | { error: string } {
@@ -101,7 +114,7 @@ function presentation(p: Proposal, d: Pick<ProposeDeps, 'maxMessage' | 'attaches
   const inline = proposalMessage(p)
   if (inline.length <= room) return { text: inline }
   if (!d.attaches) return { error: `the change takes ${inline.length} characters to show, and one approval message holds ${room}; the operator must see all of it before approving, and ${PLATFORM} can't attach the diff to that message, so propose it in smaller steps` }
-  const file = { name: `${basename(target(p)).replace(/[^\w.-]/g, '_')}.diff`, data: Buffer.from(p.diff.map(l => showHidden(l) + '\n').join('')) }
+  const file = { name: `${basename(target(p)).replace(/[^\w.-]/g, '_')}.diff`, data: Buffer.from(attachedLines(p).map(l => showHidden(l) + '\n').join('')) }
   if (file.data.length > MAX_DIFF_BYTES) return { error: `the diff is over ${MAX_DIFF_BYTES / 1024} KB, too large to attach for the operator; propose it in smaller steps` }
   const text = proposalMessage(p, file.name)
   if (text.length > room) return { error: `what the change means takes ${text.length} characters to say, even with the diff attached, and one approval message holds ${room}; the operator must see all of it before approving, so propose it in smaller steps` }
@@ -184,7 +197,7 @@ export async function proposeConfigChange(input: { by: string; thread?: string; 
     pending.delete(p.id)
     return { ok: false, error: 'the proposal could not be sent to the operator; nothing is waiting' }
   }
-  record(d.stateDir, { event: 'proposed', id: p.id, by: p.by, why, at: new Date(d.now).toISOString(), ...(p.file === undefined ? { summary: p.summary } : { file: p.file, cites: p.cites }), ...(shown.file && { attached: shown.file.name }), diff: p.diff })
+  record(d.stateDir, { event: 'proposed', id: p.id, by: p.by, why, at: new Date(d.now).toISOString(), ...(p.file === undefined ? { summary: p.summary } : { file: p.file, cites: p.cites, ...(p.disk && { disk: p.disk.diff }) }), ...(shown.file && { attached: shown.file.name }), diff: p.diff })
   return { ok: true, id: p.id, attached: !!shown.file }
 }
 
@@ -223,11 +236,16 @@ function rulesProposal(input: { by: string; thread?: string; why: string; text: 
   try { base = readFileSync(input.file, 'utf8') } catch (e) { return { ok: false, error: `can't read ${input.file}: ${(e as Error).message}` } }
   // The diff is against what the operator last approved, not the file as it is: a line a session added straight to the file is then part of
   // what they are asked to approve. With none on record the whole file is shown. `base` stays the file as it is, for the check at the write.
+  // A line added to the file by hand and not proposed is in neither text, and one deleted by hand and proposed is in both: `disk` shows what Approve does to them.
   const target = realpathSync(input.file)   // read above, so it exists
-  const diff = lineDiff(approvedRules(d.stateDir, input.file) ?? '', input.text)
+  const approved = approvedRules(d.stateDir, input.file)
+  const diff = lineDiff(approved ?? '', input.text), fromDisk = approved === base ? [] : lineDiff(base, input.text)
+  if (!fromDisk) return { ok: false, error: `${input.file} as it is now differs too much from the proposed text to show the operator what Approve would do to it: the size is in the file, not only in your change, so smaller steps may not help; ask the operator to look at the file` }
   if (!diff) return { ok: false, error: 'the change is too large to show as a diff; propose it in smaller steps' }
   if (!diff.length) return { ok: false, error: `the proposed file is what the operator last approved for ${input.file}; nothing new to approve` }
-  return { ok: true, p: { ...head(input, d), base, diff, file: input.file, target, cites: input.cites, missLines: input.cites.map(id => missLine(open.find(m => m.decision.id === id)!)) } }
+  const onRecord = approved !== undefined
+  const disk = approved !== base && (onRecord || marked(fromDisk, '-')) ? { onRecord, diff: fromDisk } : undefined
+  return { ok: true, p: { ...head(input, d), base, diff, ...(disk && { disk }), file: input.file, target, cites: input.cites, missLines: input.cites.map(id => missLine(open.find(m => m.decision.id === id)!)) } }
 }
 
 export type ClickDecision =
