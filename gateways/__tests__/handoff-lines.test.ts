@@ -21,8 +21,8 @@ describe.each([['Discord', discord], ['Slack', slack]] as const)('%s', (_, draw)
       '  - 🌐 **Treasury Prime** › Reply on resends',
     ].join('\n'))
   })
-  test('a step asked in a reply links to it, and its tool follows as a second link named for what it opens', () => {
-    const asked: Handoff = { key: 'A-1', holders: [{ holder: 'you', steps: [{ move: 'Run the task', url: 'https://x.test/reply', tool: { url: 'https://x.test/task', label: 'x.test' } }] }] }
+  test('a step asked in a reply links to it, and its direct link follows, named for what it opens', () => {
+    const asked: Handoff = { key: 'A-1', holders: [{ holder: 'you', steps: [{ move: 'Run the task', url: 'https://x.test/reply', direct: { url: 'https://x.test/task', label: 'x.test' } }] }] }
     expect(draw(asked, '🦚', 'circles')).toEndWith('  - 🫵 **You** › [Run the task](<https://x.test/reply>) · [x.test ↗](<https://x.test/task>)')
   })
   test('keycaps when the feed says so', () => {

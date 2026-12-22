@@ -96,10 +96,10 @@ export const OLD_MOVE_MAX = 60
 /** Who holds a step, as a hand-off names them: the operator, a hydra session (by name, never "me"), or someone outside hydra. */
 export type StepHolder = 'you' | { session: string } | { outside: string }
 /**
- * One step of a case: its move, linked to `url`, and a second link (`tool`, named for what it opens) when there is one. A step the session asked of the
+ * One step of a case: its move, linked to `url`, and a second link (`direct`, where the move is done, named for what it opens) when there is one. A step the session asked of the
  * operator in a reply links to that reply, where it is explained, and its `move_url` is the second link; any other step links to its `move_url`.
  */
-export type Step = { move: string; url?: string; tool?: { url: string; label: string } }
+export type Step = { move: string; url?: string; direct?: { url: string; label: string } }
 /** A holder and every step of the case it holds now. */
 export type HolderSteps = { holder: StepHolder; steps: Step[] }
 /** A case in a hand-off post: its key and page, then the holders whose steps changed hands (You, then sessions, then outsiders), or `done` when it closed. */
@@ -125,10 +125,10 @@ export const DONE_WORDS = '✅ done'
 export const caseOf = (key: string): string => key.split('·')[0]!.trim()
 const kindRank = (h: StepHolder): number => h === 'you' ? 0 : 'session' in h ? 1 : 2
 
-/** An item as a step: linked to the reply that asked it (`asked`) with its move_url as the tool, else to its move_url. */
+/** An item as a step: linked to the reply that asked it (`asked`) with its move_url as the direct link, else to its move_url. */
 function stepOf(i: SentItem, asked: string | undefined): Step {
   if (!asked) return { move: i.move, ...(i.moveUrl ? { url: i.moveUrl } : {}) }
-  return { move: i.move, url: asked, ...(i.moveUrl && !sameLink(i.moveUrl, asked) ? { tool: { url: i.moveUrl, label: linkLabel(i.moveUrl) } } : {}) }
+  return { move: i.move, url: asked, ...(i.moveUrl && !sameLink(i.moveUrl, asked) ? { direct: { url: i.moveUrl, label: linkLabel(i.moveUrl) } } : {}) }
 }
 
 /** `items` by case, each in the order sent, the cases in the order of their first item. */

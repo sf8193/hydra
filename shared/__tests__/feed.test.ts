@@ -58,11 +58,11 @@ describe('feedHandoffs', () => {
     expect(handoffs([dry, sync], [{ ...dry, move: 'Start both dry runs', moveUrl: 'https://x.test/other' }, sync])).toEqual([])
     expect(handoffs([dry, sync], [{ ...dry, label: 'waiting' }, { ...sync, name: 'Sync' }])).toEqual([])
   })
-  test('a step asked in a reply links to that reply, its move_url the tool; with none, or a set_progress, to its move_url', () => {
+  test('a step asked in a reply links to that reply, its move_url the direct link; with none, or a set_progress, to its move_url', () => {
     const asked = { [itemAskKey('INC-6001', 'Start the dry runs')]: 'https://x.test/reply' }
     const now = { ...state([dry]), askUrls: asked }
     expect(feedHandoffs('plume', state([]), now, () => false)).toEqual([{ key: 'INC-6001', url: 'https://x.test/inc', holders: [
-      { holder: 'you', steps: [{ move: 'Start the dry runs', url: 'https://x.test/reply', tool: { url: dry.moveUrl!, label: 'x.test' } }] },
+      { holder: 'you', steps: [{ move: 'Start the dry runs', url: 'https://x.test/reply', direct: { url: dry.moveUrl!, label: 'x.test' } }] },
     ] }])
     expect(feedHandoffs('plume', state([]), { ...now, askUrls: { [itemAskKey('INC-6001', 'Start the dry runs')]: dry.moveUrl! } }, () => false)[0])
       .toMatchObject({ holders: [{ steps: [{ move: 'Start the dry runs', url: dry.moveUrl }] }] })

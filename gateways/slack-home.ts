@@ -159,7 +159,7 @@ export function changeLine(c: FeedChange, line: readonly ItemField[]): string {
 
 /**
  * A case of a hand-off feed as a nested Markdown list (a post's `markdown_text`): the session's emoji and the case's key, linked to its page; under it each
- * holder, its one step after › or its steps on their own lines, numbered as `numbers` says; a step's tool follows it as a second link. A closed case is one line.
+ * holder, its one step after › or its steps on their own lines, numbered as `numbers` says; a step's direct link follows it. A closed case is one line.
  */
 export function handoffLines(h: Handoff, emoji: string, numbers: StepNumbers): string {
   const head = `- ${emoji} ${h.url ? mdLink(h.key, h.url) : `**${inert(h.key)}**`}`
@@ -167,7 +167,7 @@ export function handoffLines(h: Handoff, emoji: string, numbers: StepNumbers): s
   return [head, ...h.holders.flatMap(r => {
     const { mark, name } = stepHolderParts(r.holder)
     const who = `  - ${mark} **${inert(name)}**`
-    const steps = r.steps.map(s => `${mdLink(s.move, s.url)}${s.tool ? ` · ${mdLink(`${s.tool.label} ↗`, s.tool.url)}` : ''}`)
+    const steps = r.steps.map(s => `${mdLink(s.move, s.url)}${s.direct ? ` · ${mdLink(`${s.direct.label} ↗`, s.direct.url)}` : ''}`)
     return steps.length === 1 ? [`${who} › ${steps[0]}`] : [who, ...steps.map((s, n) => `    ${stepBullet(n, numbers)} ${s}`)]
   })].join('\n')
 }
