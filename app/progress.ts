@@ -109,7 +109,7 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { ov
  * The progress a reply carries, stamped `at`. Its overview: absent keeps `prior` (the session's last), null clears, an object replaces;
  * one that cannot be read leaves `prior` and the note says why. The schema asks for this shape; the model may still send another, so it is checked here.
  */
-/** What a progress arrives with besides its words: `askUrl`, the link of the reply message that carries it (a reply that posts has one; `set_progress` has none); `decisions`, whether the decision tool is on (a session is only pointed to a tool that is). */
+/** What a progress arrives with besides its words: `askUrl`, the link of the reply message that carries it (and so each line and item it first carries) (a reply that posts has one; `set_progress` has none); `decisions`, whether the decision tool is on (a session is only pointed to a tool that is). */
 export type ProgressFrom = { askUrl?: string; decisions?: boolean }
 
 /** Whether a line to the operator reads as a choice put to them (its links apart: a "?" in a query string is no question): a question, a "whether", a "default:" or an "or". A choice belongs on a decision card, where the operator taps the answer. */
@@ -142,13 +142,13 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
   const asked = (x: { holder?: OverviewHolder; next: string; needsYou: string[] }) => x.holder === 'you' && !x.needsYou.length && x.next ? [x.next] : []
   const [lines, priorLines] = [[...needsYou, ...asked({ holder, next, needsYou })], prior ? [...prior.needsYou, ...asked(prior)] : []]
   const needsSeen = Object.fromEntries(lines.map(t => [t.toLowerCase(), prior?.needsSeen?.[t.toLowerCase()] ?? (priorLines.some(p => p.toLowerCase() === t.toLowerCase()) ? prior!.at : at)]))
-  // The reply that first asks a line or an item held by "you" is where the board links it; one asked before keeps its link, and one set without a message (set_progress) has none.
-  const heldBy = (ov: ProgressOverview | undefined) => (ov?.items ?? []).filter(i => i.holder === 'you')
-  const asks = (lines: string[], ov: ProgressOverview | undefined) => [...lines.map(t => ({ k: lineAskKey(t), text: t })), ...heldBy(ov).map(i => ({ k: itemAskKey(i.key, i.move), text: i.move }))]
+  // The reply that first carries a line or an overview item (whoever holds it) is where the board links it; one carried before keeps its link, and one set without a message (set_progress) has none.
+  // Only a line or an item held by "you" is an ask: those are the ones read for a choice.
+  const asks = (lines: string[], ov: ProgressOverview | undefined) => [...lines.map(t => ({ k: lineAskKey(t), text: t, ask: true })), ...(ov?.items ?? []).map(i => ({ k: itemAskKey(i.key, i.move), text: i.move, ask: i.holder === 'you' }))]
   const [now, before] = [asks(lines, overview), new Set(asks(priorLines, prior?.overview).map(a => a.k))]
   const fresh = now.filter(a => !before.has(a.k))
   const askUrls = Object.fromEntries(now.flatMap(a => { const url = prior?.askUrls?.[a.k] ?? (before.has(a.k) ? undefined : from.askUrl); return url ? [[a.k, url]] : [] }))
-  const choices = from.decisions ? fresh.filter(a => readsAsChoice(a.text)) : []
+  const choices = from.decisions ? fresh.filter(a => a.ask && readsAsChoice(a.text)) : []
   if (choices.length) note = [note, `${choices.map(c => `"${firstChars(c.text, 40).trimEnd()}"`).slice(0, 2).join(', ')}${choices.length > 2 ? ` and ${choices.length - 2} more` : ''} read${choices.length === 1 ? 's' : ''} as a choice: put a choice to the operator with the decision tool (one call per question), not as a line`].filter(Boolean).join('; ')
   // The turn moved and the overview was not sent again: the board still draws the steps the session last sent, which may ask the operator for what is done.
   if (prior?.overview && holder && progress.overview === undefined && !sameTurn(prior, { holder, next }) && !prior.overview.items.some(i => JSON.stringify(i.holder) === JSON.stringify(holder) && plain(i.move) === plain(next)))

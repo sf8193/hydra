@@ -29,16 +29,29 @@ test('a line first set with no message is not linked to a later reply that only 
   expect(asked(b)).toEqual([['sign it', undefined]])
 })
 
-test('an overview item held by you with no move_url is linked to the reply that asked it; with a move_url, to that; others are not', () => {
+// Guards: an item's link dropping the direct link where it is done, or an item held by someone else left linking a bare page when its explaining reply is known.
+test('every overview item is linked to the reply that first carried it, whoever holds it; its move_url, if any, follows as its direct link', () => {
   const ov = { items: [
     { key: 'PR-1', move: 'merge it', holder: 'you' }, { key: 'PR-2', move: 'merge it', holder: 'you', move_url: 'https://github.com/x/y/pull/2' }, { key: 'PR-3', move: 'wait for CI', holder: { external: 'ci' } },
   ] }
   const p = set(parseProgress({ ...base, overview: ov as never }, 10, undefined, { askUrl: M1 }))
-  expect(Object.keys(p.askUrls!)).toEqual([itemAskKey('PR-1', 'merge it'), itemAskKey('PR-2', 'merge it')])
+  expect(Object.keys(p.askUrls!)).toEqual([itemAskKey('PR-1', 'merge it'), itemAskKey('PR-2', 'merge it'), itemAskKey('PR-3', 'wait for CI')])
   const items = itemsOf(row(p)).items
-  expect(items.find(i => i.key === 'PR-1')!.moveUrl).toBe(M1)
-  expect(items.find(i => i.key === 'PR-2')!.moveUrl).toBe('https://github.com/x/y/pull/2')
-  expect(items.find(i => i.key === 'PR-3')!.moveUrl).toBeUndefined()
+  const links = (key: string) => { const i = items.find(x => x.key === key)!; return [i.moveUrl, i.directUrl] }
+  expect(links('PR-1')).toEqual([M1, undefined])
+  expect(links('PR-2')).toEqual([M1, 'https://github.com/x/y/pull/2'])
+  expect(links('PR-3')).toEqual([M1, undefined])
+})
+
+test('an item set with no message keeps its move_url as its link, and has no direct link', () => {
+  const p = set(parseProgress({ ...base, overview: { items: [{ key: 'T-1', move: 'run it', holder: { external: 'ops' }, move_url: 'https://x.test/maintenance_tasks/ui/tasks/X' }] } as never }, 10))
+  const [i] = itemsOf(row(p)).items
+  expect([i!.moveUrl, i!.directUrl]).toEqual(['https://x.test/maintenance_tasks/ui/tasks/X', undefined])
+})
+
+test('a step someone else holds is not read for a choice: only an ask of the operator is', () => {
+  const r = parseProgress({ ...base, overview: { items: [{ key: 'K', move: 'merge or close?', holder: { external: 'ops' } }] } as never }, 10, undefined, { askUrl: M1, decisions: true })
+  expect(r.kind === 'set' && (r.note ?? '')).not.toContain('choice')
 })
 
 // Guards: an item that keeps its key and changes its ask keeping the old reply's link, and its new ask going unwarned.

@@ -17,7 +17,7 @@ import {
 } from 'discord.js'
 import type { HomeDrawing, HomeRequest } from './gateway.js'
 import { NEEDS_LAYOUT, SESSIONS_LAYOUT, type HomeLayout } from '../shared/home-layout.js'
-import { moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, inTrouble, holderTitle, chipOfNeed, needLinks, oldestFirst, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
+import { moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, inTrouble, holderTitle, chipOfNeed, oldestFirst, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
 import { homeStatusName } from '../infra/home-status.js'
 import { cutAtWord } from '../shared/text.js'
 import { ticketRuns, type TicketLinks } from '../shared/tickets.js'
@@ -76,6 +76,9 @@ const needLines = (c: BoardChip): string[] => (c.lines ?? []).map(t => `  ↳ ${
 /** A move as the line shows it: escaped text on one line, masked under its `move_url` when the item has one. */
 const moveText = (move: string, moveUrl?: string, mark?: string): string => moveUrl ? `[${oneLine(move)}](<${moveUrl}>)${mark ? ` ${mark}` : ''}` : oneLine(move)
 
+/** Where the move is done, after a move that links to the message explaining it: ` · [PR #12 ↗](url) ✓`. */
+const directText = (l: BoardItemLink, ink: Ink): string => ` · [${esc(l.label)} ↗](<${l.url}>)${l.mark ? ` ${ink(l.mark)}` : ''}`
+
 /** The key of an item, as its line draws it: linked to its page when it has one; with no name beside it, the key is the item's name, in bold. */
 const keyPart = (key: string, url: string | undefined, name?: string): string => name ? (url ? `[${esc(key)}](<${url}>)` : esc(key)) : `**${esc(key)}**`
 const namePart = (name?: string): string | undefined => name ? `**${esc(name)}**` : undefined
@@ -90,7 +93,7 @@ function itemLine(i: BoardItem, kind: OverviewGroup['kind'], ink: Ink, line: rea
   const text = fieldLine(line, {
     ...(i.derived ? {} : { key: keyPart(i.key, i.url, i.name), name: namePart(i.name), ...phaseOf(i.label) }),
     ...(kind === 'others' && typeof i.holder === 'object' ? { holder: `**${esc(i.holder.external)}**` } : {}),
-    move: moveText(i.move, actUrl(i), i.moveMark ? ink(i.moveMark) : undefined),
+    move: `${moveText(i.move, actUrl(i), i.moveMark ? ink(i.moveMark) : undefined)}${i.direct ? directText(i.direct, ink) : ''}`,
     ...(i.wait ? { since: i.wait } : {}), ...(i.chip ? { builder: chipText(i.chip) } : {}), ...(links ? { links } : {}),
   })
   return [`- ${text}`, ...(i.chip ? needLines(i.chip) : [])].join('\n')
@@ -193,9 +196,8 @@ function longIdleRow(sessions: HomeBoard['longIdle']): string {
 
 const onYouLine = (n: BoardNeed, line: readonly ItemField[]): string => `- ${fieldLine(line, {
   ...(n.key ? { key: keyPart(n.key, n.url, n.name), name: namePart(n.name) } : {}), ...phaseOf(n.label),
-  ...(n.holder ? { holder: `**${esc(n.holder)}**` } : {}), move: moveText(n.text, n.key ? actUrl(n) : n.moveUrl),
+  ...(n.holder ? { holder: `**${esc(n.holder)}**` } : {}), move: `${moveText(n.text, n.key ? actUrl(n) : n.moveUrl)}${n.direct ? directText(n.direct, m => m) : ''}`,
   ...(n.wait ? { since: n.wait } : {}), ...(chipOfNeed(n) ? { builder: chipText(chipOfNeed(n)!) } : {}),
-  ...(needLinks(n).length ? { links: needLinks(n).map(l => linkText(l, m => m)).join(' · ') } : {}),
 })}`
 /** One line per need, oldest first; the builder or the session that sent it is the chip at its end. */
 const onYouText = (needs: BoardNeed[], more: number, pastDay: number, line: readonly ItemField[] = DEFAULT_LINE): string =>

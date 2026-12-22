@@ -2,7 +2,7 @@
  * The Home board (shared/home-board.ts) as Slack's App Home tab: Block Kit, the board's plain text escaped here and nowhere else.
  */
 
-import { moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, inTrouble, chipOfNeed, needLinks, oldestFirst, LONG_IDLE_TITLE, prMentions, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardHeld } from '../shared/home-board.js'
+import { moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, inTrouble, chipOfNeed, oldestFirst, LONG_IDLE_TITLE, prMentions, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardHeld, type BoardItemLink } from '../shared/home-board.js'
 import { cutAtWord, firstChars } from '../shared/text.js'
 import { homeStatusAction, homeStatusLabel, homeStatusName, homeStatusTone } from '../infra/home-status.js'
 import { esc, link, statusButton, type HomeTabBlock, type HomeTabButton } from './slack-blocks.js'
@@ -36,6 +36,8 @@ const chipText = (c: BoardChip): string => `${c.emoji ? `${c.emoji} ` : ''}${c.u
 const needLines = (c: BoardChip): string[] => (c.lines ?? []).map(t => `   ↳ ${esc(c.name)}: ${esc(t)}`)
 
 /** A move as the line shows it: escaped text, linked to its `move_url` when the item has one. */
+/** Where the move is done, after a move that links to the message explaining it: ` · <url|PR #12 ↗> ✓`. */
+const directText = (l: BoardItemLink): string => ` · <${url(l.url)}|${esc(l.label)} ↗>${l.mark ? ` ${l.mark}` : ''}`
 const moveText = (move: string, moveUrl?: string, mark?: string): string => moveUrl ? `<${url(moveUrl)}|${esc(move)}>${mark ? ` ${mark}` : ''}` : esc(move)
 
 /** An item on one line, its fields in the order of the module's `line` (the default: "• KEY Name `phase` · the move · ⚠ 2d · PR #12 ✓ · 🐸 frog"), then under it what its builder holds open. */
@@ -44,7 +46,7 @@ function itemLine(i: BoardItem, kind: OverviewGroup['kind'], line: readonly Item
   const text = fieldLine(line, {
     ...(i.derived ? {} : { key: i.url ? `<${url(i.url)}|${esc(i.key)}>` : `*${esc(i.key)}*`, ...(i.name ? { name: esc(i.name) } : {}), ...(i.label ? { label: `\`${esc(i.label)}\`` } : {}) }),
     ...(kind === 'others' && typeof i.holder === 'object' ? { holder: `*${esc(i.holder.external)}*` } : {}),
-    move: moveText(i.move, i.moveUrl, i.moveMark),
+    move: `${moveText(i.move, i.moveUrl, i.moveMark)}${i.direct ? directText(i.direct) : ''}`,
     ...(i.wait ? { since: i.wait } : {}), ...(i.chip ? { builder: chipText(i.chip) } : {}), ...(links ? { links } : {}),
   })
   return [`• ${text}`, ...(i.chip ? needLines(i.chip) : [])].join('\n')
@@ -125,9 +127,8 @@ function longIdleLine(sessions: HomeBoard['longIdle']): string {
 
 const onYouLine = (n: BoardNeed, line: readonly ItemField[]): string => `• ${fieldLine(line, {
   ...(n.key ? { key: n.url ? `<${url(n.url)}|${esc(n.key)}>` : esc(n.key), ...(n.name ? { name: esc(n.name) } : {}) } : {}), ...(n.label ? { label: `\`${esc(n.label)}\`` } : {}),
-  ...(n.holder ? { holder: `*${esc(n.holder)}*` } : {}), move: moveText(n.text, n.moveUrl),
+  ...(n.holder ? { holder: `*${esc(n.holder)}*` } : {}), move: `${moveText(n.text, n.moveUrl)}${n.direct ? directText(n.direct) : ''}`,
   ...(n.wait ? { since: n.wait } : {}), ...(chipOfNeed(n) ? { builder: chipText(chipOfNeed(n)!) } : {}),
-  ...(needLinks(n).length ? { links: needLinks(n).map(l => `<${url(l.url)}|${esc(l.label)}>`).join(' · ') } : {}),
 })}`
 /** One line per need, oldest first; the builder or the session that sent it is the chip at its end. */
 const onYouBody = (needs: BoardNeed[], more: number, pastDay: number, line: readonly ItemField[] = DEFAULT_LINE): string[] => [...oldestFirst(needs).map(n => onYouLine(n, line)), ...(more ? [`_${moreText(more, pastDay)}_`] : [])]

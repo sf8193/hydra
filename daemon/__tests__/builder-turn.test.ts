@@ -5,6 +5,7 @@ import { __test as dashboardTest } from '../../app/dashboard.js'
 import { _resetReplyGuardForTesting, notePendingReply } from '../../app/reply-guard.js'
 import { _clearAsks, noteSend } from '../../sessions/asks.js'
 import { itemsListed, lendersOf, liveNamesOf, overviewOf } from '../../app/turn.js'
+import { itemAskKey } from '../../shared/home-board.js'
 import { occupied } from '../../sessions/occupancy.js'
 import { occupancy } from '../../sessions/session-reachability.js'
 import type { HomeStatus } from '../../shared/home-board.js'
@@ -217,6 +218,14 @@ describe('hydra list --json says what the board says', () => {
     expect(listed[2]!.since).toBe(now - 1000)   // no `since` sent: when hydra first saw it (`seen`)
     expect(Object.keys(listed[2]!).sort()).toEqual(['holder', 'key', 'move', 'since'])   // nothing absent is written as undefined
     expect(itemsListed(b1, lenders, liveNamesOf([owner, b1]))).toEqual({})
+  })
+
+  // Guards: a script reading the reply's link as where the move is done, once the board links an item's act to the reply that carried it.
+  test('move_url is the session\'s own, even when the board links the act to the reply that carried the item', () => {
+    const owner = ownerOf([{ ...item('T-9', undefined, { external: 'ops' }, 'run it'), moveUrl: 'https://l.test/task' }])
+    owner.progress = { ...owner.progress!, askUrls: { [itemAskKey('T-9', 'run it')]: 'https://discord.com/channels/1/2/3' } }
+    const lenders = lendersOf([owner], ['working'])
+    expect(itemsListed(owner, lenders, liveNamesOf([owner])).items![0]!.move_url).toBe('https://l.test/task')
   })
 
   // Guards: a step held by a session that is gone read as hydra's own, as if a live session were acting on it.
