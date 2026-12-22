@@ -17,7 +17,7 @@ import {
 } from 'discord.js'
 import type { HomeDrawing, HomeRequest } from './gateway.js'
 import { NEEDS_LAYOUT, SESSIONS_LAYOUT, type HomeLayout } from '../shared/home-layout.js'
-import { moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, inTrouble, holderTitle, chipOfNeed, oldestFirst, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
+import { moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, inTrouble, holderTitle, chipOfNeed, needLinks, oldestFirst, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
 import { homeStatusName } from '../infra/home-status.js'
 import { cutAtWord } from '../shared/text.js'
 import { ticketRuns, type TicketLinks } from '../shared/tickets.js'
@@ -195,7 +195,7 @@ const onYouLine = (n: BoardNeed, line: readonly ItemField[]): string => `- ${fie
   ...(n.key ? { key: keyPart(n.key, n.url, n.name), name: namePart(n.name) } : {}), ...phaseOf(n.label),
   ...(n.holder ? { holder: `**${esc(n.holder)}**` } : {}), move: moveText(n.text, n.key ? actUrl(n) : n.moveUrl),
   ...(n.wait ? { since: n.wait } : {}), ...(chipOfNeed(n) ? { builder: chipText(chipOfNeed(n)!) } : {}),
-  ...(n.links?.length ? { links: n.links.map(l => linkText(l, m => m)).join(' · ') } : {}),
+  ...(needLinks(n).length ? { links: needLinks(n).map(l => linkText(l, m => m)).join(' · ') } : {}),
 })}`
 /** One line per need, oldest first; the builder or the session that sent it is the chip at its end. */
 const onYouText = (needs: BoardNeed[], more: number, pastDay: number, line: readonly ItemField[] = DEFAULT_LINE): string =>

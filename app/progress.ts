@@ -150,6 +150,9 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
   const askUrls = Object.fromEntries(now.flatMap(a => { const url = prior?.askUrls?.[a.k] ?? (before.has(a.k) ? undefined : from.askUrl); return url ? [[a.k, url]] : [] }))
   const choices = from.decisions ? fresh.filter(a => readsAsChoice(a.text)) : []
   if (choices.length) note = [note, `${choices.map(c => `"${firstChars(c.text, 40).trimEnd()}"`).slice(0, 2).join(', ')}${choices.length > 2 ? ` and ${choices.length - 2} more` : ''} read${choices.length === 1 ? 's' : ''} as a choice: put a choice to the operator with the decision tool (one call per question), not as a line`].filter(Boolean).join('; ')
+  // The turn moved and the overview was not sent again: the board still draws the steps the session last sent, which may ask the operator for what is done.
+  if (prior?.overview && holder && progress.overview === undefined && !sameTurn(prior, { holder, next }) && !prior.overview.items.some(i => JSON.stringify(i.holder) === JSON.stringify(holder) && plain(i.move) === plain(next)))
+    note = [note, 'your turn changed but your overview did not: re-send the overview so the board\'s steps match'].filter(Boolean).join('; ')
   // The same holder with the same next step (wording and case apart: for someone else's turn the holder alone), sent again, is the same turn: it keeps the time hydra first saw it (an item that follows this session counts its wait from it).
   const turnSeen = prior && sameTurn(prior, { holder, next }) ? turnSeenOf(prior) : at
   return { kind: 'set', progress: { inFlight, next, needsYou, at, needsSeen, turnSeen, ...(Object.keys(askUrls).length ? { askUrls } : {}), ...(holder ? { holder } : {}), ...(nextUrl ? { nextUrl } : {}), ...(overview ? { overview } : {}) }, ...(note ? { note } : {}), ...(refused ? { refused } : {}) }
@@ -160,6 +163,9 @@ export const storedParts = (p: SessionProgress): string => ['in_flight', 'next',
 
 /** The refusal, leading, then what was stored anyway: one wording for a script's stderr, set_progress's error and a reply's first line. */
 export const refusalLead = (r: Extract<ProgressResult, { kind: 'set' }>): string => `${r.refused}\nstored anyway: ${storedParts(r.progress)}`
+
+/** A move as compared: case and spacing apart. */
+const plain = (s: string): string => s.toLowerCase().replace(/\s+/g, ' ').trim()
 
 /** Whether two declared turns are one: the same holder and, unless it is someone else's (a wait the operator tracks by who), the same next step, case apart (needsSeen). */
 const sameTurn = (a: { holder?: OverviewHolder; next: string }, b: { holder?: OverviewHolder; next: string }): boolean =>

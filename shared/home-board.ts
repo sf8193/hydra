@@ -303,13 +303,16 @@ export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: 
     else if (!parentOf(r, n)) add(keyOf(r, n), entry(r, n))
   }
   // The item stands for the card (so the card's row does not draw it again) and links where the card is when it has no link of its own.
-  for (const { r, n } of folded) {
+  const acted = new Set<BoardNeed>()
+  for (const { r, n } of folded.sort((a, b) => a.n.since - b.n.since)) {
     const item = [...all.values()].find(a => a.key?.toLowerCase() === n.case!.toLowerCase())
     if (!item) continue
     standsFor.set(`${r.sessionId}\n${n.text}`, item)
-    // The act links the card, where its buttons are; the item's own move_url stays a link at the end of the line.
+    // The act links the oldest card folded in, where its buttons are; the item's own move_url is a link at the end of the line, once. A later card on the case adds nothing.
+    if (acted.has(item)) continue
+    acted.add(item)
     const card = n.moveUrl ?? r.url
-    if (item.moveUrl && item.moveUrl !== card) item.links = [...(item.links ?? []), { url: item.moveUrl, label: linkLabel(item.moveUrl) }]
+    if (item.moveUrl && !sameLink(item.moveUrl, card)) item.links = [...(item.links ?? []), { url: item.moveUrl, label: linkLabel(item.moveUrl) }]
     item.moveUrl = card
   }
   const sorted = [...all.values()].sort((a, b) => a.since - b.since)
@@ -508,6 +511,12 @@ const NO_CONTEXT: OverviewContext = { kids: [], shown: new Set(), ci: new Map() 
 
 /** A URL as one key, so the same page spelled two ways is one link. */
 export const linkKey = (url: string): string => { try { return new URL(url).href } catch { return url } }
+/** The links of a line without a repeat: none equal to a URL the line already draws (`seen`: its key's, its move's, its chip's), none twice. The one filter every line drawer uses. */
+export const dropRepeats = (links: readonly string[], seen: readonly (string | undefined)[]): string[] => links.filter((l, n, all) => !seen.some(s => s && sameLink(l, s)) && all.findIndex(o => sameLink(o, l)) === n)
+/** A need's links as its line draws them (see dropRepeats). */
+export const needLinks = (n: BoardNeed): BoardItemLink[] => { const keep = new Set(dropRepeats((n.links ?? []).map(l => l.url), [n.url, n.moveUrl, chipOfNeed(n)?.url])); return (n.links ?? []).filter((l, i, all) => keep.has(l.url) && all.findIndex(o => o.url === l.url) === i) }
+/** Whether two URLs are one link: as linkKey, a trailing slash apart. */
+export const sameLink = (a: string, b: string): boolean => linkKey(a).replace(/\/+$/, '') === linkKey(b).replace(/\/+$/, '')
 
 /** The overview as a board row shows it, `now` being the board's time: in full on a session's own board, compact elsewhere. */
 /**
@@ -537,7 +546,8 @@ export function boardOverview(o: { lead?: string; items: OverviewItem[] }, state
       if (lines.length) chip.lines = lines
     }
     const w = waitMark(i.since ?? i.seen, now)
-    const shownLinks = (links ?? []).filter(l => !(i.url && linkKey(l) === linkKey(i.url)) && !(i.moveUrl && linkKey(l) === linkKey(i.moveUrl)) && !(live && linkKey(l) === linkKey(live.url))).map((url): BoardItemLink => ({ url, label: linkLabel(url), ...(ciMark(ci.get(linkKey(url)) ?? '') ? { mark: ciMark(ci.get(linkKey(url))!) } : {}) }))
+    // A line draws each URL once: a link equal to the key's, the move's or the chip's (a thread the chip already opens) is not drawn again, nor is one sent twice.
+    const shownLinks = dropRepeats(links ?? [], [i.url, i.moveUrl, chip?.url, live?.url]).map((url): BoardItemLink => ({ url, label: linkLabel(url), ...(ciMark(ci.get(linkKey(url)) ?? '') ? { mark: ciMark(ci.get(linkKey(url))!) } : {}) }))
     const moveMark = i.moveUrl ? ciMark(ci.get(linkKey(i.moveUrl)) ?? '') : ''
     return { ...rest, ...(moveMark ? { moveMark } : {}), ...(w ? { wait: w } : {}), ...(shownLinks.length ? { links: shownLinks } : {}), ...(chip ? { chip } : {}) }
   }

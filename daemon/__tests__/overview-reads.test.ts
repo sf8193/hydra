@@ -85,3 +85,23 @@ describe('a move that holds a link', () => {
     expect(r.kind === 'set' && r.note).not.toContain('link inside the move')
   })
 })
+
+describe('a turn that moved while the overview stayed', () => {
+  // Guards: a session whose next step moved on, its overview of hours ago still asking the operator for what is done, with nothing said to the session.
+  const prior = parseProgress({ in_flight: 'x', next: 'run the dry runs', needs_you: [], holder: 'you', overview: { items: [{ key: 'K-1', move: 'Run the dry runs', holder: 'you' }] } } as never, 1_000)
+  const stored = prior.kind === 'set' ? prior.progress : undefined
+  const reply = (p: Record<string, unknown>) => parseProgress({ in_flight: 'x', needs_you: [], ...p } as never, 2_000, stored)
+  test('a new turn that no stored item holds, sent with no overview, is told to re-send it, and is stored', () => {
+    const r = reply({ next: 'wait for the merge', holder: 'me' })
+    expect(r.kind === 'set' && r.note).toContain('your turn changed but your overview did not: re-send the overview')
+    expect(r.kind).toBe('set')
+  })
+  test('a new turn that a stored item has (case and spacing apart), the same turn, or an overview sent, is not told', () => {
+    const has = reply({ next: '  run THE   dry runs', holder: 'you' })
+    expect(has.kind === 'set' && has.note).toBeUndefined()
+    const same = reply({ next: 'run the dry runs', holder: 'you' })
+    expect(same.kind === 'set' && same.note).toBeUndefined()
+    const sent = reply({ next: 'wait', holder: 'me', overview: { items: [{ key: 'K-2', move: 'wait', holder: 'me' }] } })
+    expect(sent.kind === 'set' && sent.note).toBeUndefined()
+  })
+})
