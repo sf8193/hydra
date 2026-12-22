@@ -129,9 +129,12 @@ layout = ["on_you", "on_me", "on_others"]   # modules of `/action_items`, drawn 
 # [feeds.oncall]
 # place = "discord:200000000000000001"          # required: a channel or thread id, bare or (a channel) as discord:<id>. Whoever reads it reads what the sessions say of their work
 # scope = "under:oncall-pm"                     # required: "under:<name>" only the sessions under that specialist; "specialist:<name>" its own sessions too; or "all"
+# style = "handoffs"                            # only when a step changes hands or a case opens or closes: each case, who holds its steps now, and those steps. The default, "changes", is a line per change, old → new
+# numbers = "circles"                           # with "handoffs": a holder's two or more steps as ❶ ❷ ❸ (the default) or "keycaps", 1️⃣ 2️⃣ 3️⃣
 # [feeds.oncall-own]                            # the same sessions' lines, each in that session's own thread; on or off apart from [feeds.oncall]
 # place = "own"
 # scope = "under:oncall-pm"
+# style = "handoffs"
 
 # The order of an item's fields on a board line (the default is shown). `holder`, `move`, `since`, `builder` and one of `key` or `name` must stay; `label` and `links` may go. One surface, or one module of it (on_you, on_me, on_others, tree).
 # [home.discord]

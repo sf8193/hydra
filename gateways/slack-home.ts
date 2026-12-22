@@ -9,7 +9,7 @@ import { esc, link, statusButton, type HomeTabBlock, type HomeTabButton } from '
 import { foldDeepest, rowCount } from '../shared/home-tree.js'
 import { DEFAULT_LAYOUT, DEFAULT_LINE, fieldLine, type HomeModule, type ItemField, type LineModule } from '../shared/home-layout.js'
 import type { HomeDrawing } from './gateway.js'
-import { arrow, holderSideWords, OLD_MOVE_MAX, type FeedChange } from '../shared/feed.js'
+import { arrow, DONE_WORDS, holderSideWords, OLD_MOVE_MAX, stepBullet, stepHolderParts, type FeedChange, type Handoff, type StepNumbers } from '../shared/feed.js'
 
 /** A row's status as its button: pressing it confirms then acts (`actionable` and a status that acts), or else opens `url`. */
 export function homeStatusAccessory(status: HomeStatus, sessionId: string, url: string, actionable = true): HomeTabButton {
@@ -157,8 +157,23 @@ export function changeLine(c: FeedChange, line: readonly ItemField[]): string {
   })
 }
 
+/**
+ * A case of a hand-off feed as a nested Markdown list (a post's `markdown_text`): the session's emoji and the case's key, linked to its page; under it each
+ * holder, its one step after › or its steps on their own lines, numbered as `numbers` says. A closed case is one line.
+ */
+export function handoffLines(h: Handoff, emoji: string, numbers: StepNumbers): string {
+  const head = `- ${emoji} ${h.url ? mdLink(h.key, h.url) : `**${inert(h.key)}**`}`
+  if ('done' in h) return `${head} › ${DONE_WORDS}`
+  return [head, ...h.holders.flatMap(r => {
+    const { mark, name } = stepHolderParts(r.holder)
+    const who = `  - ${mark} **${inert(name)}**`
+    const steps = r.steps.map(s => mdLink(s.move, s.moveUrl))
+    return steps.length === 1 ? [`${who} › ${steps[0]}`] : [who, ...steps.map((s, n) => `    ${stepBullet(n, numbers)} ${s}`)]
+  })].join('\n')
+}
+
 /** How the Slack gateway draws the board when `[home.slack]` sets a layout: sessions nested under their parent, each drawn once. It has no default layout: the tab is the classic board until `[home.slack]` sets one. */
-export const SLACK_HOME_DRAWING: HomeDrawing = { fits: onYouFits, surface: 'slack', nests: true, change: changeLine }
+export const SLACK_HOME_DRAWING: HomeDrawing = { fits: onYouFits, surface: 'slack', nests: true, change: changeLine, handoff: handoffLines }
 
 /** Slack's block cap, less the one block of the spawn input's section kept apart. */
 const BLOCK_BUDGET = 99

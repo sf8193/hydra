@@ -244,10 +244,12 @@ It reaches two places: an item whose `key` is a ticket key and that sends no `ur
 [feeds.oncall]
 place = "200000000000000001"      # a channel or thread id (or a channel as discord:<id>); its readers see every line
 scope = "under:oncall-pm"         # only the sessions under that specialist, at any depth
+style = "handoffs"                # only when a step changes hands (below); leave it out for every change, old → new
 
 [feeds.oncall-own]
 place = "own"                     # each session's lines in its own thread: open a session's thread and its changes are there
 scope = "under:oncall-pm"
+style = "handoffs"
 ```
 
 | Scope | Whose lines |
@@ -273,6 +275,31 @@ Changes gather for a minute from a session's first one, then post together (a lo
 A feed says how turns and items change as sessions report them. It leaves out `needs_you` lines and decision cards, and what hydra sees for itself (a dialog, a login, a crash, your answer ending a need): those are on the board. A new session in a thread (a handoff, a respawn) is compared with what the thread's last session said, kept for a week: an item it still carries is not `new`, and one it has not spoken of yet is not `removed`. A session in a new thread (a fork, a spawn) has every item `new`. The minute is held in memory: a daemon restart inside it drops those lines.
 
 A place that is not a channel or thread of the platform the daemon runs on posts nothing, and the daemon log says so once; one that is gone or that the bot cannot post in fails each time, in the log. `hydra config check` refuses a malformed place (`own` is the one word it takes) and a specialist that is not declared, and warns about a place that is not a channel under `[places]` (a Discord thread always gets the warning: its id does not say its channel; `own` never does).
+
+### Hand-offs (`style = "handoffs"`)
+
+A feed with `style = "handoffs"` posts only when a step changes hands, or a case opens or closes, and then says who holds the case's steps now. A case is an item's key before any `·<n>`: a session that gives each step of one case its own key (`INC-6001`, `INC-6001·2`) carries them as one case.
+
+- 🦦 [INC-6001](https://acme.slack.com/archives/C0D01P3S8E4)
+  - 🫵 **You**
+    - ❶ [Start the two catch-up dry runs](https://acme.example/tasks/catch-up)
+    - ❷ [Start the incoming sync dry run](https://acme.example/tasks/sync)
+  - 🤖 **otter** › [Check the first new error](https://github.com/acme/app/pull/12)
+
+| Part | What it is |
+|---|---|
+| The case | The session's emoji and the case's key, linked as the board links it (its item's `url`, else its ticket). |
+| A holder | 🫵 **You**; 🤖 and the name of a hydra session (a step held by `me` names the session it is on, never "me"; an item that follows its builder names the builder); 🌐 and the name of anyone else. You first, then sessions, then everyone else. |
+| Its steps | Each a link to its `move_url`. One step follows the holder after ›; two or more go on their own lines, numbered ❶ ❷ ❸ (`numbers = "keycaps"`: 1️⃣ 2️⃣ 3️⃣). |
+
+| What moved | What it posts |
+|---|---|
+| A step went to another holder | The case, and each holder that took a step, with every step it holds now. The holder that gave it is not shown. |
+| A case opened (its first item) | The case with every holder. |
+| A case closed (its last item went) | One line: 🦦 [INC-6001](https://acme.slack.com/archives/C0D01P3S8E4) › ✅ done |
+| A step reworded or relabelled, a step that stays with its holder, a step that ends while its case goes on, a session's own turn | Nothing. |
+
+The window, the scope and the place are the same as for every feed; `numbers` is refused without `style = "handoffs"`. An older build refuses `style` and `numbers` as unknown keys; it does not ignore them.
 
 ## What is never hidden
 

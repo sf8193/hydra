@@ -454,7 +454,9 @@ export type OverviewGroup = { kind: 'you' | 'me' | 'others'; title: string; item
 /** A group as the session sent it, before the board draws its items. */
 type PlainGroup = Omit<OverviewGroup, 'items'> & { items: OverviewItem[] }
 
-const GROUP_TITLES = { you: '🫵 On you', me: '🤖 On me', others: '🤼 On others' } as const
+/** The mark of each holder group, on every surface: the operator, the agent the board belongs to (a hydra session), anyone else. */
+export const HOLDER_MARKS = { you: '🫵', me: '🤖', others: '🤼' } as const
+const GROUP_TITLES = { you: `${HOLDER_MARKS.you} On you`, me: `${HOLDER_MARKS.me} On me`, others: `${HOLDER_MARKS.others} On others` } as const
 /** A holder group's title, the one word on every surface; On me names the agent the board belongs to, so "me" is never read as the operator. */
 export const holderTitle = (kind: keyof typeof GROUP_TITLES, agent?: string): string => kind === 'me' && agent ? `${GROUP_TITLES.me} (${agent})` : GROUP_TITLES[kind]
 

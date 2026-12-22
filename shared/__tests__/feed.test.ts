@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { feedChanges, type FeedState } from '../feed.js'
+import { caseOf, feedChanges, feedHandoffs, stepBullet, type FeedState } from '../feed.js'
 import type { SentItem } from '../home-board.js'
 
 const S = { name: 'otter', url: 'https://x.test/otter' }
@@ -38,5 +38,66 @@ describe('feedChanges', () => {
   })
   test('a first progress is all new', () => {
     expect(feedChanges(S, undefined, state([item()])).map(c => [c.key, c.holder])).toEqual([['otter', { to: 'me' }], ['A-1', { from: 'new', to: 'me' }]])
+  })
+})
+
+describe('feedHandoffs', () => {
+  const SESSIONS = new Set(['plume', 'otter'])
+  const handoffs = (was: SentItem[] | undefined, now: SentItem[]) => feedHandoffs('plume', was && state(was), state(now), n => SESSIONS.has(n))
+  const step = (key: string, holder: SentItem['holder'], move: string, over: Partial<SentItem> = {}) => item({ key, holder, move, moveUrl: `https://x.test/${move.replace(/ /g, '-')}`, ...over })
+  const dry = step('INC-6001', 'you', 'Start the dry runs', { url: 'https://x.test/inc' })
+  const sync = step('INC-6001·2', 'me', 'Start the sync')
+  const sorbet = step('INC-6001·3', 'me', 'Check the Sorbet error')
+
+  test('a step changing hands: the holder that took it, with all its steps now; the one that gave it is not shown', () => {
+    expect(handoffs([dry, sync, sorbet], [dry, { ...sync, holder: 'you' }, sorbet])).toEqual([{ key: 'INC-6001', url: 'https://x.test/inc', holders: [
+      { holder: 'you', steps: [{ move: 'Start the dry runs', moveUrl: dry.moveUrl }, { move: 'Start the sync', moveUrl: sync.moveUrl }] },
+    ] }])
+  })
+  test('a reworded step, or one relabelled, that stays with its holder posts nothing', () => {
+    expect(handoffs([dry, sync], [{ ...dry, move: 'Start both dry runs', moveUrl: 'https://x.test/other' }, sync])).toEqual([])
+    expect(handoffs([dry, sync], [{ ...dry, label: 'waiting' }, { ...sync, name: 'Sync' }])).toEqual([])
+  })
+  test('a step that ends while its case goes on posts nothing', () => {
+    expect(handoffs([dry, sync], [dry])).toEqual([])
+  })
+  test('a case that opens: every holder; one that closes: done, keyed and linked as before', () => {
+    expect(handoffs([], [dry, sync])).toEqual([{ key: 'INC-6001', url: 'https://x.test/inc', holders: [
+      { holder: 'you', steps: [{ move: 'Start the dry runs', moveUrl: dry.moveUrl }] },
+      { holder: { session: 'plume' }, steps: [{ move: 'Start the sync', moveUrl: sync.moveUrl }] },
+    ] }])
+    expect(handoffs([dry, sync], [])).toEqual([{ key: 'INC-6001', url: 'https://x.test/inc', done: true }])
+  })
+  test('a session that had said nothing: all it carries opens', () => {
+    expect(handoffs(undefined, [sync]).map(h => h.key)).toEqual(['INC-6001'])
+  })
+  test('holders sort You, then sessions, then outsiders, whatever order they were sent', () => {
+    const now = [step('A-1', { external: 'the bank' }, 'Release the hold'), step('A-1·2', { external: 'otter' }, 'Merge the fix'), step('A-1·3', 'you', 'Approve')]
+    expect(handoffs([], now)[0]).toMatchObject({ holders: [{ holder: 'you' }, { holder: { session: 'otter' } }, { holder: { outside: 'the bank' } }] })
+  })
+  test('"me" is the session the step is on, never "me"; an item that follows its builder is that builder', () => {
+    expect(handoffs([], [step('B-1', 'me', 'x', { heldBy: 'otter' }), step('B-1·2', undefined, 'y', { builder: 'kid' })])[0])
+      .toMatchObject({ holders: [{ holder: { session: 'otter' } }, { holder: { session: 'kid' } }] })
+  })
+  test('only the holders that took a step are shown, each with its full list', () => {
+    const was = [dry, sync, step('INC-6001·4', { external: 'Ops' }, 'Send the note')]
+    const now = [dry, sync, step('INC-6001·4', 'you', 'Send the note')]
+    expect(handoffs(was, now)[0]).toMatchObject({ holders: [{ holder: 'you', steps: [{ move: 'Start the dry runs' }, { move: 'Send the note' }] }] })
+  })
+  test('cases come in the order sent, closed ones last; a case\'s key is its own, linked to the first page its items have', () => {
+    const gone = step('D-2', 'you', 'Close it', { url: 'https://x.test/d2' })
+    const other = step('C-9·2', 'you', 'Look', { url: 'https://x.test/c9' })
+    expect(handoffs([dry, sync, gone], [other, { ...sync, holder: 'you' }]).map(h => [h.key, h.url, 'done' in h]))
+      .toEqual([['C-9', 'https://x.test/c9', false], ['INC-6001', undefined, false], ['D-2', 'https://x.test/d2', true]])
+  })
+})
+
+describe('caseOf and stepBullet', () => {
+  test('a step key\'s case is the key before its ·<n>', () => {
+    expect(['INC-6001', 'INC-6001·2', 'INC-6001 · 3', 'perm-pin'].map(caseOf)).toEqual(['INC-6001', 'INC-6001', 'INC-6001', 'perm-pin'])
+  })
+  test('circles to ⓴ and keycaps to 🔟, then the number and a dot', () => {
+    expect([0, 1, 19, 20].map(n => stepBullet(n, 'circles'))).toEqual(['- ❶', '- ❷', '- ⓴', '- 21.'])
+    expect([0, 8, 9, 10].map(n => stepBullet(n, 'keycaps'))).toEqual(['- 1️⃣', '- 9️⃣', '- 🔟', '- 11.'])
   })
 })
