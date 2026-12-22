@@ -52,6 +52,7 @@ import { isParentOf, parentSessionOf } from '../sessions/registry.js'
 import { confinedToWorkdir } from '../sessions/tool-surface.js'
 import { routeThreadId } from '../sessions/thread-route.js'
 import { BOT_TAGGED, boundReport } from '../shared/constants.js'
+import { REACTION_META } from './reactions.js'
 import { isSessionWorking } from '../sessions/session-activity.js'
 import { nowMs } from '../shared/clock.js'
 
@@ -144,6 +145,8 @@ export function notePendingReply(sessionId: string, meta: Record<string, string>
   if (meta.user === 'system' || meta.user_id === 'system') return
   // Heard in a chat it is only bound to, without a tag: nobody asked it anything (bind_session).
   if (meta[BOT_TAGGED.key] === BOT_TAGGED.no) return
+  // A person's reaction (app/reaction-delivery.ts) asks nothing either, also when it waited in the queue for the session to connect.
+  if (meta[REACTION_META]) return
   // Deliveries interleave (attachment downloads await before arming) — never
   // let an older message overwrite a newer expectation. ISO ts orders lexically.
   const ts = meta.ts ?? ''

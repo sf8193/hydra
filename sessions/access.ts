@@ -195,16 +195,19 @@ export async function droppedApp(msg: InboundMessage): Promise<boolean> {
   return true
 }
 
+/**
+ * Whether this daemon hears `senderId` in a place at all, before any mention rule: in a DM only the operator, in a channel the people its
+ * policy allows (everyone when it names none). The gate asks it of a message, and a reaction (app/reactions.ts) asks it as it is.
+ */
+export function heardIn(place: Place, senderId: string): boolean {
+  if (gateSettings()?.off) return false
+  if (place.isDM) return operatorIds().includes(senderId)
+  const policy = channelPolicy(place)
+  return !!policy && (policy.allowFrom.length === 0 || policy.allowFrom.includes(senderId))
+}
+
 export async function gate(msg: InboundMessage): Promise<GateResult> {
-  if (gateSettings()?.off) return { action: 'drop' }
-
-  const senderId = msg.authorId
-
-  if (msg.isDM) return fromOperator(msg) ? { action: 'deliver' } : { action: 'drop' }
-
-  const policy = channelPolicy(msg)
-  if (!policy) return { action: 'drop' }
-  if (policy.allowFrom.length > 0 && !policy.allowFrom.includes(senderId)) return { action: 'drop' }
-  if (policy.requireMention && !(await mentionsUs(msg))) return { action: 'drop' }
+  if (!heardIn(msg, msg.authorId)) return { action: 'drop' }
+  if (!msg.isDM && channelPolicy(msg)!.requireMention && !(await mentionsUs(msg))) return { action: 'drop' }
   return { action: 'deliver' }
 }

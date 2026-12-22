@@ -15,6 +15,11 @@ export type GatewayProfile = {
   previewsWrappedLinks: boolean
   /** Whether the `react` tool posts a real reaction (Discord) vs. a no-op (Slack). */
   postsReactions: boolean
+  /**
+   * Whether a person's reaction names the session thread it is in, so `[places]` `reactions` can deliver it to that thread's session (app/reaction-delivery.ts).
+   * Discord: a thread is a channel. Slack's reaction event names the channel, never the thread; there the connector hears reactions, by conversation.
+   */
+  reactionsInThreads: boolean
   /** Slash-command skill that edits hydra.toml for this platform, if one exists. */
   accessSkill?: string
   /** The longest button label, in characters, the platform shows whole. */

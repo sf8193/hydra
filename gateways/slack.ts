@@ -297,6 +297,7 @@ export class SlackGateway implements ChatGateway {
         channelId: event.item.channel,
         messageId: event.item.ts,
         userId: event.user,
+        userName: event.user,
         emoji: event.reaction,
         // A Slack thread reply lives in its parent's channel.
         isDM: gatewayProfile('slack').isDmId(event.item.channel),

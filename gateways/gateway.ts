@@ -129,6 +129,8 @@ export type ReactionEvent = {
   channelId: string
   messageId: string
   userId: string
+  /** The person's name as the platform shows it, for the session that hears the reaction. */
+  userName: string
   emoji: string
   // Where it happened, as on InboundMessage, so the daemon can tell whether it is allowed there.
   isDM: boolean

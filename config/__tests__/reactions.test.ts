@@ -1,4 +1,4 @@
-// `[places]` `reactions`: which of a person's emoji reactions a Slack place delivers to its session.
+// `[places]` `reactions`: which of a person's emoji reactions a Slack or Discord place delivers to its session.
 import { describe, expect, test } from 'bun:test'
 import { loadHydraConfig } from '../load.js'
 import { testLoadEnv } from './load-env.js'
@@ -36,8 +36,10 @@ describe('[places] reactions', () => {
     expect(errors('[places."slack:#ops"]\nreactions = true\n')[0]).toContain('places."slack:#ops".reactions')
   })
 
-  test('it applies to Slack only, and not to a DM with a person or a group DM', () => {
-    expect(errors('[places."discord:1234"]\nreactions = "all"\n')).toEqual(['places."discord:1234".reactions: discord:1234 is not a Slack place: `reactions` is heard only from Slack'])
+  test('it applies to Slack and to a Discord channel by id, and not to GitHub, a DM with a person or a group DM', () => {
+    expect(ok('[places."discord:1234"]\nreactions = "bot-messages"\n').places['discord:1234'].reactions).toBe('bot-messages')
+    expect(errors('[places."discord:#ops"]\nreactions = "all"\n')).toEqual(['places."discord:#ops".reactions: cannot be set on a Discord channel by name: hydra reads a Discord channel by id, so name it discord:<channel id>'])
+    expect(errors('[places."github:acme/widget"]\nreactions = "all"\n')).toEqual(['places."github:acme/widget".reactions: github:acme/widget is not a Slack or Discord place: `reactions` is heard only from Slack and Discord'])
     expect(errors('[places."slack:group-dm:*"]\nreactions = "all"\n')).toEqual(['places."slack:group-dm:*".reactions: reactions does not apply to slack:group-dm:*: only ack and files do. Remove it.'])
   })
 })

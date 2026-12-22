@@ -199,6 +199,7 @@ export class DiscordGateway implements ChatGateway {
         channelId: msg.channelId,
         messageId: msg.id,
         userId: user.id,
+        userName: user.username ?? user.id,
         emoji: reaction.emoji.name ?? '',
         ...place,
       }).catch(e => process.stderr.write(`discord gateway: reaction handler error: ${e}\n`))
