@@ -1,5 +1,5 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js'
-import type { ButtonDef } from './gateway.js'
+import type { ButtonDef, OutboundFile } from './gateway.js'
 
 /** One row of Discord buttons: every message, DM and click answer that carries buttons builds them here. */
 export function buttonRow(buttons: ButtonDef[]): ActionRowBuilder<ButtonBuilder> {
@@ -14,3 +14,10 @@ export function buttonRow(buttons: ButtonDef[]): ActionRowBuilder<ButtonBuilder>
     }),
   )
 }
+
+/** One DM as discord.js sends it: its text, with the buttons and the file on that same message. */
+export const dmPayload = (text: string, buttons?: ButtonDef[], file?: OutboundFile): Record<string, unknown> => ({
+  content: text,
+  ...(buttons?.length && { components: [buttonRow(buttons)] }),
+  ...(file && { files: [{ name: file.name, attachment: file.data }] }),
+})

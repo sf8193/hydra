@@ -352,7 +352,7 @@ async function handleConfigPropose(req: CLIRequestFor<'config-propose'>): Promis
   if (caller.kind === 'unverified') return respond(req, false, `nothing was proposed: hydra can't tell which session is asking (${caller.why})`)
   const session = caller.kind === 'session' ? registry.get(caller.sessionId)! : undefined
   const r = await proposeConfigChange({ by: session?.tmuxName ?? NO_TOKEN_PROPOSER, ...(session && { thread: session.threadId }), why: req.params.why ?? '', text: req.params.text ?? '', ...(req.params.file && { file: req.params.file }), cites: (req.params.cites ?? '').split(',').map(c => c.trim()).filter(Boolean) })
-  return r.ok ? respond(req, true, { id: r.id }) : respond(req, false, r.error)
+  return r.ok ? respond(req, true, { id: r.id, attached: r.attached }) : respond(req, false, r.error)
 }
 
 // `hydra progress`: the calling session's own progress, with nothing posted and no reply bookkeeping touched (setProgress, the one writer

@@ -212,6 +212,9 @@ export type SendOptions = {
 /** What an edit may ask beyond the new text: a byline, the card drawing, and what becomes of the message's buttons (`edit`). */
 export type EditOptions = Pick<SendOptions, 'byline' | 'card' | 'subtext'> & { clearButtons?: boolean; buttons?: ButtonDef[] }
 
+/** A file made in memory to send, not one on disk. */
+export type OutboundFile = { name: string; data: Buffer }
+
 export interface ChatGateway {
   readonly platform: 'discord' | 'slack'
   readonly botId: string | null
@@ -307,6 +310,11 @@ export interface ChatGateway {
 
   // Users
   sendDM(userId: string, text: string, buttons?: ButtonDef[]): Promise<void>
+  /**
+   * Optional: `sendDM` with a file on the same message as its text and buttons, all or nothing, so a button can approve what the file holds: they
+   * cannot come apart. A platform that posts a file as a message of its own leaves it out.
+   */
+  sendDMWithFile?(userId: string, text: string, file: OutboundFile, buttons?: ButtonDef[]): Promise<void>
 
   /**
    * Whether a message this gateway sends shows `emoji` as a picture: a unicode emoji always; a custom one (`<:name:id>`) only where this platform
