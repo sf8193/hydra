@@ -7,12 +7,12 @@
  */
 import type { HomeBoard, OnYouFits } from '../shared/home-board.js'
 import type { HomeLayout, ItemField } from '../shared/home-layout.js'
-import type { FeedChange, Handoff, StepNumbers } from '../shared/feed.js'
+import type { FeedChange, Handoff, HandoffStyle } from '../shared/feed.js'
 import type { PermissionGap } from '../shared/permission-gaps.js'
 import type { ClassicBoard } from '../shared/home-board-classic.js'
 
 /** How a platform draws the Home board (ChatGateway.homeDrawing). */
-export type HomeDrawing = { fits: OnYouFits; surface: string; /** The layout it draws when `[home.<surface>]` sets none; absent when the surface draws a board only when one is set (the Slack gateway's Home tab). */ layout?: HomeLayout; nests: boolean; /** The platform draws every item a group holds, however many (as many messages as it takes), not the first few and a count. */ uncut?: true; /** One line of a feed (`[feeds.<id>]`) as text `send` takes: the item's fields in the order `line` gives, what changed as old → new, the session's own words inert. */ change: (c: FeedChange, line: readonly ItemField[]) => string; /** One case of a hand-off feed (`style = "handoffs"`) as text `send` takes: a nested list, the case under `emoji` (the session's), then each holder, then its steps (numbered as `numbers` says, when two or more); the session's own words inert. */ handoff: (h: Handoff, emoji: string, numbers: StepNumbers) => string }
+export type HomeDrawing = { fits: OnYouFits; surface: string; /** The layout it draws when `[home.<surface>]` sets none; absent when the surface draws a board only when one is set (the Slack gateway's Home tab). */ layout?: HomeLayout; nests: boolean; /** The platform draws every item a group holds, however many (as many messages as it takes), not the first few and a count. */ uncut?: true; /** One line of a feed (`[feeds.<id>]`) as text `send` takes: the item's fields in the order `line` gives, what changed as old → new, the session's own words inert. */ change: (c: FeedChange, line: readonly ItemField[]) => string; /** One case of a hand-off feed (`style = "handoffs"`) as text `send` takes: the tree shared/feed.ts handoffTree lays out, at the feed's `size` (`small` in the platform's small text where it has one), in the gateway's own markup; the session's own words inert. */ handoff: (h: Handoff, emoji: string, style: HandoffStyle) => string }
 
 export type AttachmentInfo = {
   id: string

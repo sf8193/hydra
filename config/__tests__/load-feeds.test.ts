@@ -45,16 +45,20 @@ describe('[feeds.<id>]', () => {
     expect(warned(feed(`discord:${ID}`) + `[places."discord:${ID}"]\nfiles = true\n`)).toBe(0)
     expect(warned(feed('C0ABC:1793732224.093059') + access('slack:C0ABC'))).toBe(0)
   })
-  test('style: "changes" when absent; "handoffs" numbers steps with circles unless numbers says keycaps', () => {
+  test('style: "changes" when absent; "handoffs" numbers steps with circles unless numbers says keycaps, and is normal size unless size says small', () => {
     expect(ok(feed(ID)).feeds!.f!.style).toEqual(CHANGES)
     expect(ok(`${feed(ID)}style = "changes"\n`).feeds!.f!.style).toEqual(CHANGES)
-    expect(ok(`${feed('own', 'under:ops')}style = "handoffs"\n`).feeds!.f!.style).toEqual({ kind: 'handoffs', numbers: 'circles' })
-    expect(ok(`${feed(ID)}style = "handoffs"\nnumbers = "keycaps"\n`).feeds!.f!.style).toEqual({ kind: 'handoffs', numbers: 'keycaps' })
+    expect(ok(`${feed('own', 'under:ops')}style = "handoffs"\n`).feeds!.f!.style).toEqual({ kind: 'handoffs', numbers: 'circles', size: 'normal' })
+    expect(ok(`${feed(ID)}style = "handoffs"\nnumbers = "keycaps"\n`).feeds!.f!.style).toEqual({ kind: 'handoffs', numbers: 'keycaps', size: 'normal' })
+    expect(ok(`${feed(ID)}style = "handoffs"\nsize = "small"\n`).feeds!.f!.style).toEqual({ kind: 'handoffs', numbers: 'circles', size: 'small' })
   })
-  test('a style or numbers it does not know is refused, naming those it does; numbers without hand-offs is refused', () => {
+  test('a style, numbers or size it does not know is refused, naming those it does; numbers or size without hand-offs is refused', () => {
     expect(errorsOf(`${feed(ID)}style = "tree"\n`)).toEqual(['feeds.f.style: must be one of "changes", "handoffs"'])
     expect(errorsOf(`${feed(ID)}style = "handoffs"\nnumbers = "roman"\n`)).toEqual(['feeds.f.numbers: must be one of "circles", "keycaps"'])
     expect(errorsOf(`${feed(ID)}numbers = "keycaps"\n`)).toEqual(['feeds.f.numbers: numbers a holder\'s steps, which only style = "handoffs" draws'])
+    expect(errorsOf(`${feed(ID)}style = "handoffs"\nsize = "tiny"\n`)).toEqual(['feeds.f.size: must be one of "normal", "small"'])
+    expect(errorsOf(`${feed(ID)}size = "small"\n`)).toEqual(['feeds.f.size: says how big a hand-off\'s cases are drawn, which only style = "handoffs" draws'])
+    expect(errorsOf(`${feed(ID)}style = "changes"\nsize = "small"\n`)).toHaveLength(1)
   })
   test('place and scope are required, and no other key is known', () => {
     expect(errorsOf('[feeds.f]\n').join('\n')).toMatch(/feeds\.f\.place: is required[\s\S]*feeds\.f\.scope: is required/)
