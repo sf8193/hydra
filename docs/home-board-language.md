@@ -226,6 +226,22 @@ line = ["since", "key", "name", "label", "holder", "move", "builder", "links"]
 
 The fields are `key`, `name`, `label`, `holder`, `move`, `since`, `builder` and `links`, each once. `holder`, `move`, `since` and `builder`, and one of `key` or `name`, are what the board never hides, so a line that leaves any out is a load error naming it (`hydra config check`); `label` and `links` may be left out, and so may whichever of `key` and `name` the line does not need (a line with only `name` names an item that has none by its key). On Slack a `line` with no `layout` draws nothing, since the Home tab is the classic board until `layout` is set: `hydra config check` warns. A `key` beside a `name` reads as one (`NOCF-123 Jwt upgrade ipseity`); every other field is set off by ` · `. A module table takes only `line`. An older build refuses these keys as unknown rather than ignoring them.
 
+### Link icons
+
+A link names what it opens (`PR #12`, a Linear key, `thread`, the host). Two kinds also draw an icon before the link, outside its text, and then no ↗: anything in Slack (🔗) and a maintenance task (⚙️). This holds on the board and in every feed, on both surfaces:
+
+- **K-2** · [send the reply](…) · 🔗 [Slack](…)
+- ⠀⠀⠀⠀◦ ❶ [Run the catch-up](…) ➢ ⚙️ [task](…)
+
+Every other link keeps its name and, as a direct link, ↗ (`· [PR #12 ↗](…)`). `[home] link_icons` changes a kind's icon:
+
+```toml
+[home]
+link_icons = { slack = "🔗", task = "⚙️" }   # the defaults; a kind left out keeps its default
+```
+
+An icon is one plain emoji, which both platforms draw. A kind hydra does not know, spaces or markup, and a custom emoji (`<:name:id>` draws only on Discord) are a load error naming it (`hydra config check`). An older build refuses `link_icons` as an unknown key; it does not ignore it.
+
 ### Ticket links
 
 `[tickets]` says where a ticket key opens. It is off until `url` is set; nothing else about the board changes.
@@ -303,13 +319,13 @@ A feed with `style = "handoffs"` posts only when a step changes hands, or a case
 
 #### Small (`size = "small"`)
 
-`size = "small"` draws the same cases smaller and quieter: no list, each holder on a › line, and every step on its own ◦ line, numbered even when it is the only one. Its direct link follows after ➢. On Discord every line is subtext (`-# `); the indent is the braille blank (U+2800), since Discord trims leading spaces. The links, the holder order and what posts are as above.
+`size = "small"` draws the same cases smaller and quieter: no list, each holder's name followed by ›, with `External` before the name of anyone outside hydra, and every step on its own ◦ line, numbered even when it is the only one. Its direct link follows after ➢. On Discord every line is subtext (`-# `); the indent is the braille blank (U+2800), since Discord trims leading spaces. The links, the holder order and what posts are as above.
 
 ```
 -# 🐺 [NOCF-142](…)
--# ⠀⠀› 🫵 **You**
--# ⠀⠀⠀⠀◦ ❶ [Send the Slack draft asking Thomas to check the 12/7 debit](…) ➢ [Slack ↗](…)
--# ⠀⠀› 🌐 **Thomas**
+-# ⠀⠀🫵 **You** ›
+-# ⠀⠀⠀⠀◦ ❶ [Send the Slack draft asking Thomas to check the 12/7 debit](…) ➢ 🔗 [Slack](…)
+-# ⠀⠀🌐 `External` **Thomas** ›
 -# ⠀⠀⠀⠀◦ ❶ [Confirm the 12/7 debit was not refunded](…)
 -# ⠀⠀⠀⠀◦ ❷ [Reply in the thread](…)
 ```

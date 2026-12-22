@@ -10,6 +10,7 @@ import { systemEnv } from './load-env.js'
 import { scrubTokenVarsNamedIn, tokenEnvNames } from '../config/token-vars.js'
 import { registerSpawnVars, type SpawnVarRefusal } from '../shared/spawn-env.js'
 import { registerPreviewConfig } from '../shared/link-previews.js'
+import { registerLinkIcons } from '../shared/link-icons.js'
 import { DEFAULT_SESSION_NOTES, type SessionNotes } from '../shared/rolling-notes.js'
 import { watchHydraConfig, type HydraConfigWatch } from './hydra-config-watch.js'
 import type { HydraConfig, LoadEnv, LoadResult } from '../config/types.js'
@@ -169,6 +170,10 @@ export function currentHydraConfig(): HydraConfig {
 // The gateways read `[places]` `link_previews` through this on every send (shared/link-previews.ts).
 export function bindPreviewConfig(): void {
   registerPreviewConfig(currentHydraConfig)
+}
+// The board and the feeds draw a link's icon from `[home] link_icons` through this, read at each draw (shared/link-icons.ts).
+export function bindLinkIcons(): void {
+  registerLinkIcons(() => currentHydraConfig().linkIcons)
 }
 
 /** Tests: stand in for the file. Set, it is current and subscribers hear it; undefined goes back to the file's. */
