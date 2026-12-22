@@ -3,10 +3,14 @@
 flowchart TD
   P["hydra config propose --why R FILE"] --> C{"cliCaller: who is asking?"}
   C -->|"a session's environment without a valid token"| X1["refused: nothing proposed"]
-  C -->|"a session by its token, or no hydra variables<br/>(shown as unverified: no session token)"| V{"proposeConfigChange:<br/>why given, loads, changes something,<br/>diff fits one message, under 10 waiting,<br/>under 3 from this proposer?"}
+  C -->|"a session by its token, or no hydra variables<br/>(shown as unverified: no session token)"| V{"proposeConfigChange:<br/>why given, loads, changes something,<br/>under 10 waiting,<br/>under 3 from this proposer?"}
   V -->|no| X2["refused, with why"]
-  V -->|yes| N["notifyOperator: DM each operator address<br/>who + why + what it means (⚠️ access, confinement)<br/>+ diff + Approve / Reject"]
-  N --> W["waits in memory, 24 h at most"]
+  V -->|yes| F{"does the message hold the diff?"}
+  F -->|yes| N["diff in the message"]
+  F -->|"no, and the platform can put<br/>a file on that message"| AT["whole diff attached as a file,<br/>its lines counted in the message"]
+  F -->|"no, and it can't, or what the change<br/>means doesn't fit, or over 256 KB"| X2
+  N & AT --> D["notifyOperator: DM each operator address<br/>who + why + what it means (⚠️ access, confinement)<br/>+ Approve / Reject"]
+  D --> W["waits in memory, 24 h at most"]
   W --> K{"decideConfigClick:<br/>clicker an operator address?"}
   K -->|no| X3["Not authorized; still waiting"]
   K -->|"yes: Reject"| R["nothing written; recorded"]

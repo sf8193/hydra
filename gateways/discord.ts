@@ -40,7 +40,7 @@ import type {
   ThreadInfo,
   DownloadedFile,
   InboxStore,
-  ButtonDef,
+  ButtonDef, OutboundFile,
   ButtonClick,
   AttachmentInfo,
   ReactionEvent,
@@ -52,7 +52,7 @@ import type {
   InboundOutcome,
 } from './gateway.js'
 import { shapeDiscordOutbound } from './discord-format.js'
-import { buttonRow } from './discord-buttons.js'
+import { buttonRow, dmPayload } from './discord-buttons.js'
 import { answerHomeCommand, HOME_COMMANDS, HOME_DRAWING, postHomePages, registerHomeCommand, registerHomeIn } from './discord-home.js'
 import { readDiscordLink } from './discord-link.js'
 import { readDiscordMessage, readDiscordPage, readDiscordRecent } from './discord-history.js'
@@ -539,14 +539,13 @@ export class DiscordGateway implements ChatGateway {
     }))
   }
 
-  async sendDM(userId: string, text: string, buttons?: ButtonDef[]): Promise<void> {
+  async sendDM(userId: string, text: string, buttons?: ButtonDef[], file?: OutboundFile): Promise<void> {
     const user = await this.client.users.fetch(userId)
-    const payload: Record<string, unknown> = { content: text }
-    if (buttons?.length) {
-      const row = buttonRow(buttons)
-      payload.components = [row]
-    }
-    await user.send(this.previewPolicy(payload, [DISCORD_DM_ID], text))
+    await user.send(this.previewPolicy(dmPayload(text, buttons, file), [DISCORD_DM_ID], text))
+  }
+
+  sendDMWithFile(userId: string, text: string, file: OutboundFile, buttons?: ButtonDef[]): Promise<void> {
+    return this.sendDM(userId, text, buttons, file)
   }
 
   async isMentioned(msg: InboundMessage, extraPatterns?: string[]): Promise<boolean> {

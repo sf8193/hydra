@@ -13,6 +13,9 @@
 // told or runs marked ⚠️, and any loader warning the change adds), then shows hydra's own diff of the file as it is now against the proposed file. Approving writes
 // exactly the proposed file, only if hydra.toml is still what the diff was taken from (else nothing is written). Proposals are kept
 // in memory: a daemon restart drops them, and a click on one then says so.
+//
+// The operator sees every line of the change they approve. A diff too long for the message goes whole on the same message as an attached file, with the
+// lines it adds and removes counted in the text; where the platform cannot attach one there, the proposal is refused, never cut.
 
 import { randomBytes } from 'crypto'
 import { appendFileSync, closeSync, constants, copyFileSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'fs'
@@ -30,7 +33,7 @@ import { notifyOperator, operatorIds } from '../sessions/access.js'
 import { OUTCOME_ROOM } from '../shared/constants.js'
 import { lineDiff } from '../shared/line-diff.js'
 import { ENV_FILE_MAX, summarizeChange, type ChangeSummary, type SummaryFiles } from '../config/change-summary.js'
-import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
+import type { ButtonClick, ButtonDef, OutboundFile } from '../gateways/gateway.js'
 import { nowMs } from '../shared/clock.js'
 
 export const PROPOSAL_TTL_MS = 24 * 3_600_000
@@ -40,6 +43,8 @@ export const MAX_PENDING = 10
 export const MAX_PENDING_PER_PROPOSER = 3
 export const MAX_WHY_CHARS = 300
 export const MAX_TOML_BYTES = 256 * 1024
+/** The largest diff attached: as large as the file it is of may be. */
+export const MAX_DIFF_BYTES = MAX_TOML_BYTES
 /** Each decision, one JSON line: who proposed, why, who decided, the diff, the backup. */
 export const CONFIG_CHANGES_LOG = 'config-changes.jsonl'
 
@@ -67,20 +72,40 @@ const fenceSafe = (line: string) => line.replace(/```/g, '`​`​`')
 const HIDDEN = /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Zl}\p{Zp}\x00-\x08\x0b-\x1f\x7f-\x9f]/gu
 const showHidden = (line: string) => line.replace(HIDDEN, c => `\\u{${c.codePointAt(0)!.toString(16).toUpperCase()}}`)
 
-export function proposalMessage(p: Proposal): string {
+/** The proposal as the operator reads it. `attached`: the name of the file on this message that holds the diff; absent, the diff is in the text. */
+export function proposalMessage(p: Proposal, attached?: string): string {
   // Only what came from the file or the proposer is written out: hydra's own lines (a ⚠️ is an emoji and its variation selector) are not.
   const fromProposer = [p.why, ...(p.file === undefined ? [...p.summary.loud, ...p.summary.newWarnings, ...p.summary.plain] : p.target === p.file ? [] : [p.target]), ...p.diff]
   return [
     `📝 **${p.file === undefined ? 'hydra.toml' : `\`${p.file}\``} change proposed** by \`${p.by}\` (\`${p.id}\`)`,
     // The proposer's own words, shown as words: one line in a code span, which no markdown, fence or mention inside can leave.
     `Why, in the proposer's words: \`${showHidden(p.why.replace(/[`\r\n]+/g, ' '))}\``,
-    ...(p.file === undefined ? meaning(p.summary) : [...(p.target === p.file ? [] : [`⚠️ The path resolves elsewhere: Approve writes \`${showHidden(p.target.replace(/[`\r\n]+/g, ' '))}\`, where it points now.`]), ...citedMisses(p.missLines), 'The text change:']),
-    '```diff',
-    ...p.diff.map(l => fenceSafe(showHidden(l))),
-    '```',
-    ...(fromProposer.some(l => new RegExp(HIDDEN.source, 'u').test(l)) ? ['⚠️ The lines above hold characters that do not show; each is written as `\\u{…}`, and Approve writes the characters themselves.'] : []),
+    ...(p.file === undefined ? meaning(p.summary) : [...(p.target === p.file ? [] : [`⚠️ The path resolves elsewhere: Approve writes \`${showHidden(p.target.replace(/[`\r\n]+/g, ' '))}\`, where it points now.`]), ...citedMisses(p.missLines)]),
+    ...(attached === undefined
+      ? ['The text change:', '```diff', ...p.diff.map(l => fenceSafe(showHidden(l))), '```']
+      : [`📎 **The text change is attached whole, too long to show here:** \`${attached}\`, ${lineCounts(p.diff)}${p.file === undefined ? '' : ' against the text you last approved (an empty file if none)'}. Read it before you approve.`]),
+    ...(fromProposer.some(l => new RegExp(HIDDEN.source, 'u').test(l)) ? [`⚠️ The lines above${attached === undefined ? '' : ' or in the attached file'} hold characters that do not show; each is written as \`\\u{…}\`, and Approve writes the characters themselves.`] : []),
     `Approve writes exactly this change (a backup of the file is kept first). It expires in ${PROPOSAL_TTL_MS / 3_600_000} h.`,
   ].join('\n')
+}
+
+const lineCounts = (diff: string[]): string => {
+  const n = (sign: string) => diff.filter(l => l.startsWith(sign)).length
+  const lines = (k: number) => `${k} line${k === 1 ? '' : 's'}`
+  return `${lines(n('+'))} added and ${lines(n('-'))} removed`
+}
+
+/** How the operator is shown all of a proposal: in one message, else in one message with the whole diff attached, else not at all, with why. */
+function presentation(p: Proposal, d: Pick<ProposeDeps, 'maxMessage' | 'attaches'>): { text: string; file?: OutboundFile } | { error: string } {
+  const room = d.maxMessage - OUTCOME_ROOM
+  const inline = proposalMessage(p)
+  if (inline.length <= room) return { text: inline }
+  if (!d.attaches) return { error: `the change takes ${inline.length} characters to show, and one approval message holds ${room}; the operator must see all of it before approving, and ${PLATFORM} can't attach the diff to that message, so propose it in smaller steps` }
+  const file = { name: `${basename(target(p)).replace(/[^\w.-]/g, '_')}.diff`, data: Buffer.from(p.diff.map(l => showHidden(l) + '\n').join('')) }
+  if (file.data.length > MAX_DIFF_BYTES) return { error: `the diff is over ${MAX_DIFF_BYTES / 1024} KB, too large to attach for the operator; propose it in smaller steps` }
+  const text = proposalMessage(p, file.name)
+  if (text.length > room) return { error: `what the change means takes ${text.length} characters to say, even with the diff attached, and one approval message holds ${room}; the operator must see all of it before approving, so propose it in smaller steps` }
+  return { text, file }
 }
 
 /** The most misses one rules edit may cite: the operator is shown every one Approve marks, so they must fit the message. */
@@ -100,7 +125,6 @@ function meaning(s: ChangeSummary): string[] {
     ...(s.newWarnings.length ? ['⚠️ **hydra.toml would load with new warnings:**', ...bullets(s.newWarnings)] : []),
     ...(s.plain.length ? ['What else it changes:', ...bullets(s.plain)] : []),
     ...(!s.loud.length && !s.plain.length ? ['No change in what hydra does: comments or formatting only.'] : []),
-    'The text change:',
   ]
 }
 
@@ -128,11 +152,12 @@ function envFileLines(path: string): number | { refused: string } | undefined {
   } catch { return undefined } finally { closeSync(fd) }
 }
 
-export type ProposeDeps = { notify(text: string, buttons: ButtonDef[]): Promise<boolean>; now: number; maxMessage: number; stateDir: string }
-const liveDeps = (): ProposeDeps => ({ notify: notifyOperator, now: nowMs(), maxMessage: gateway.maxMessageLength, stateDir: STATE_DIR })
+/** `attaches`: whether the platform can put a file on the approval message itself. */
+export type ProposeDeps = { notify(text: string, buttons: ButtonDef[], file?: OutboundFile): Promise<boolean>; attaches: boolean; now: number; maxMessage: number; stateDir: string }
+const liveDeps = (): ProposeDeps => ({ notify: notifyOperator, attaches: !!gateway.sendDMWithFile, now: nowMs(), maxMessage: gateway.maxMessageLength, stateDir: STATE_DIR })
 
-/** Checks a proposal, posts it to the operator with Approve and Reject, and keeps it until one is clicked or it expires. */
-export async function proposeConfigChange(input: { by: string; thread?: string; why: string; text: string; file?: string; cites?: string[] }, d: ProposeDeps = liveDeps()): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+/** Checks a proposal, posts it to the operator with Approve and Reject, and keeps it until one is clicked or it expires. `attached`: its diff went as a file on that message. */
+export async function proposeConfigChange(input: { by: string; thread?: string; why: string; text: string; file?: string; cites?: string[] }, d: ProposeDeps = liveDeps()): Promise<{ ok: true; id: string; attached: boolean } | { ok: false; error: string }> {
   const why = input.why.trim()
   if (!why) return { ok: false, error: '--why is required: say what the change is for; the operator reads it beside the diff' }
   if (why.length > MAX_WHY_CHARS) return { ok: false, error: `--why is ${why.length} characters; at most ${MAX_WHY_CHARS}` }
@@ -148,19 +173,19 @@ export async function proposeConfigChange(input: { by: string; thread?: string; 
   const made = input.file === undefined ? tomlProposal(input, d) : rulesProposal({ ...input, file: input.file, cites }, d)
   if (!made.ok) return made
   const p = made.p
-  const message = proposalMessage(p)
-  if (message.length > d.maxMessage - OUTCOME_ROOM) return { ok: false, error: `the change takes ${message.length} characters to show, and one approval message holds ${d.maxMessage - OUTCOME_ROOM}; the operator must see all of it before approving, so propose it in smaller steps` }
+  const shown = presentation(p, d)
+  if ('error' in shown) return { ok: false, error: shown.error }
   pending.set(p.id, p)
   const buttons: ButtonDef[] = [
     { id: `cfgprop:approve:${p.id}`, label: 'Approve', style: 'success', emoji: '✅' },
     { id: `cfgprop:reject:${p.id}`, label: 'Reject', style: 'danger', emoji: '❌' },
   ]
-  if (!await d.notify(message, buttons)) {
+  if (!await d.notify(shown.text, buttons, shown.file)) {
     pending.delete(p.id)
     return { ok: false, error: 'the proposal could not be sent to the operator; nothing is waiting' }
   }
-  record(d.stateDir, { event: 'proposed', id: p.id, by: p.by, why, at: new Date(d.now).toISOString(), ...(p.file === undefined ? { summary: p.summary } : { file: p.file, cites: p.cites }), diff: p.diff })
-  return { ok: true, id: p.id }
+  record(d.stateDir, { event: 'proposed', id: p.id, by: p.by, why, at: new Date(d.now).toISOString(), ...(p.file === undefined ? { summary: p.summary } : { file: p.file, cites: p.cites }), ...(shown.file && { attached: shown.file.name }), diff: p.diff })
+  return { ok: true, id: p.id, attached: !!shown.file }
 }
 
 type Made = { ok: true; p: Proposal } | { ok: false; error: string }

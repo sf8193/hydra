@@ -17,7 +17,7 @@ hydra.toml lives in the daemon's state directory: `<state>/hydra.toml`. The daem
 |---|---|---|
 | A **new** `[schedules.<id>]`, `[specialists.<id>]` or `[[rules]]` entry | `hydra config add <fragment.toml>` (try `--dry-run` first) | the operator, or a session with the operator's explicit word |
 | **Change** an existing table, or anything `add` refuses | `hydra config propose --why "<reason>" <file>` | the operator, or a session that is not restricted or write-confined; the operator approves |
-| A change too big to propose, or a key that says what a specialist may reach | hand edit, after a backup | the operator, or a session with their explicit word for that edit |
+| A change refused as too big, or a key that says what a specialist may reach | hand edit, after a backup | the operator, or a session with their explicit word for that edit |
 | A person | `hydra people add` | the operator |
 
 **`config add` only appends.** It keeps the file's text as it is and adds the new tables after it.
@@ -40,7 +40,11 @@ A restricted or write-confined session cannot reach the daemon socket, so it can
 
 ## The size limit on a proposal
 
-The whole approval message must fit in one chat message, less 300 characters kept for the decision. That message holds a header line, your `--why`, the summary of what the change means, the diff and a footer, so the room for the diff is a little under the limit. The operator must see all of it before approving. The limit is 1,700 characters on Discord and 3,700 on Slack. A longer proposal is refused with "propose it in smaller steps". So is a change too large to show as a diff.
+The operator must see all of a change before approving it. The approval is one chat message: 1,700 characters on Discord, 3,700 on Slack (300 are kept for the decision). It holds a header line, your `--why`, the summary of what the change means, the diff and a footer.
+
+- **On Discord, a longer diff is attached whole** to that message as a `.diff` file, and the message counts the lines added and removed. `config propose` says so when it does. The diff may not pass 256 KB.
+- **On Slack, a longer proposal is refused** ("propose it in smaller steps"): Slack posts a file as a message of its own, apart from the buttons.
+- **Refused on both:** a summary that does not fit the message by itself, and a change whose first and last changed lines are more than 1,500 lines apart, however few lines change.
 
 Ways around it:
 - **Smaller steps.** Propose one table at a time.

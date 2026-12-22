@@ -6,7 +6,7 @@ import { join } from 'path'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { _setHydraConfigForTesting, hydraConfigPath, startHydraConfig, stopHydraConfig } from '../../infra/hydra-config.js'
 import { testLoadEnv } from '../../config/__tests__/load-env.js'
-import { _clearProposalsForTesting, CITES_MAX, CONFIG_CHANGES_LOG, MAX_PENDING, MAX_PENDING_PER_PROPOSER, onConfigClick, PROPOSAL_TTL_MS, proposeConfigChange, summaryFiles, type ProposeDeps } from '../../app/config-proposals.js'
+import { _clearProposalsForTesting, CITES_MAX, CONFIG_CHANGES_LOG, MAX_DIFF_BYTES, MAX_PENDING, MAX_PENDING_PER_PROPOSER, onConfigClick, PROPOSAL_TTL_MS, proposeConfigChange, summaryFiles, type ProposeDeps } from '../../app/config-proposals.js'
 import { handleCLIRequest, NO_TOKEN_PROPOSER } from '../../app/cli-handler.js'
 import type { ButtonClick, ButtonDef } from '../../gateways/gateway.js'
 import { registry, type SessionInfo } from '../../sessions/registry.js'
@@ -14,6 +14,8 @@ import { engines } from '../../sessions/engine-instances.js'
 import { sessionTokenHash } from '../../sessions/cli-caller.js'
 import { withFakeTmux } from './fake-tmux.js'
 import { DiscordGateway } from '../../gateways/discord.js'
+import { SlackGateway } from '../../gateways/slack.js'
+import { notifyOperator } from '../../sessions/access.js'
 import { slackMessageEdited } from '../../gateways/slack-buttons.js'
 import { ENV_FILE_MAX } from '../../config/change-summary.js'
 import { DECISIONS_LOG, unreviewedMisses } from '../../infra/decision-log.js'
@@ -24,10 +26,10 @@ const BASE = '# mine\noperator = "op"\n[people.op]\naddresses = ["discord:100", 
 const WITH_GUEST = BASE + '\n[people.guest]\naddresses = ["discord:300"]\n'
 const NOW = 1_800_000_000_000
 
-const posts: Array<{ text: string; buttons: ButtonDef[] }> = []
+const posts: Array<{ text: string; buttons: ButtonDef[]; file?: { name: string; data: Buffer } }> = []
 const told: Array<[string, string]> = []
 const tell = async (thread: string, text: string) => { told.push([thread, text]); return undefined }
-const deps = (over: Partial<ProposeDeps> = {}): ProposeDeps => ({ notify: async (text, buttons) => { posts.push({ text, buttons }); return true }, now: NOW, maxMessage: 2000, stateDir: STATE_DIR, ...over })
+const deps = (over: Partial<ProposeDeps> = {}): ProposeDeps => ({ notify: async (text, buttons, file) => { posts.push({ text, buttons, ...(file && { file }) }); return true }, attaches: true, now: NOW, maxMessage: 2000, stateDir: STATE_DIR, ...over })
 const click = (userId: string, customId: string) => {
   const out = { responded: [] as string[], cleared: [] as string[] }
   const c: ButtonClick = { userId, customId, messageContent: posts.at(-1)?.text ?? '', edited: async () => false, respond: async t => { out.responded.push(t) }, clearButtons: async t => { out.cleared.push(t) } }
@@ -606,4 +608,117 @@ test('a rules file that is a link from before the config loaded: the proposal sh
   expect(readFileSync(other, 'utf8')).toBe('- Keep it simple.\n')
   expect(readFileSync(victim, 'utf8')).toBe('- Keep it simple.\n')
   rmSync(dir, { recursive: true })
+})
+
+// The operator sees every line they approve: a diff the message cannot hold goes whole on that same message as a file, or the proposal is refused.
+describe('a change too long for one message', () => {
+  const ROOM = 1700   // a Discord message less the room kept for the outcome
+  const LONG = Array.from({ length: 150 }, (_, i) => `- Rule ${i}: tell the customer what happens next, and when.`).join('\n') + '\n'
+  const COMMENTS = Array.from({ length: 80 }, (_, i) => `# note ${i}: why this table is the way it is`).join('\n') + '\n'
+  let dir: string, rules: string
+  beforeEach(() => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'rules-'))); rules = join(dir, 'rotation.md')
+    writeFileSync(rules, LONG)
+    writeFileSync(hydraConfigPath(), `${BASE}\n[decisions]\nenabled = true\n[operator_rules]\nfiles = ["${rules}"]\n`); stopHydraConfig(); startHydraConfig({ env: { ...testLoadEnv({ home: '/h', sessionNames: [], realpath: realpathSync }), isDir: () => true } })
+  })
+  afterEach(() => {
+    for (const f of [RULES_APPROVED, ...readdirSync(STATE_DIR).filter(f => f.startsWith('rotation.md.bak-'))]) rmSync(join(STATE_DIR, f), { force: true })
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const proposeRules = (text: string, d = deps()) => proposeConfigChange({ by: 'review', thread: 'tp', why: 'first approval', text, file: rules }, d)
+
+  test("a rules file's first approval: the message counts the lines, the file on it holds every one, and Approve writes the whole text and records the approval", async () => {
+    const next = LONG + '- Ask over $50.\n'
+    const r = await proposeRules(next)
+    if (!r.ok) throw new Error(r.error)
+    expect(r.attached).toBe(true)
+    expect(posts).toHaveLength(1)
+    const { text, buttons, file } = posts[0]!
+    expect(text.length).toBeLessThanOrEqual(ROOM)
+    for (const says of [rules, 'first approval', '`rotation.md.diff`, 151 lines added and 0 lines removed against the text you last approved', 'Read it before you approve']) expect(text).toContain(says)
+    expect(text).not.toContain('```')
+    expect(buttons.map(b => b.id)).toEqual([approve(r.id), reject(r.id)])
+    expect(file!.name).toBe('rotation.md.diff')
+    expect(file!.data.toString('utf8').split('\n').filter(l => l.startsWith('+')).map(l => l.slice(1))).toEqual(next.trimEnd().split('\n'))
+    expect(readFileSync(rules, 'utf8')).toBe(LONG)
+    const { c, out } = click('100', approve(r.id))
+    await onConfigClick(c, NOW, STATE_DIR, tell)
+    expect(readFileSync(rules, 'utf8')).toBe(next)
+    expect(rulesApproval(STATE_DIR, rules, next)).toBe('approved')
+    expect(readdirSync(STATE_DIR).filter(f => f.startsWith('rotation.md.bak-'))).toHaveLength(1)
+    expect(out.cleared[0]).toStartWith(text)
+    expect(records().map(e => [e.event, e.attached])).toEqual([['proposed', 'rotation.md.diff'], ['applied', undefined]])
+  })
+
+  test('the checks at the tap stand: a file changed since, or a message the platform says was edited, writes nothing', async () => {
+    const r = await proposeRules(LONG + '- Ask over $50.\n')
+    if (!r.ok) throw new Error(r.error)
+    const edited = click('100', approve(r.id))
+    await onConfigClick({ ...edited.c, edited: async () => true }, NOW, STATE_DIR, tell)
+    expect(edited.out.responded[0]).toContain('edited after hydra posted it')
+    writeFileSync(rules, LONG + '- By hand.\n')
+    await onConfigClick(click('100', approve(r.id)).c, NOW, STATE_DIR, tell)
+    expect(readFileSync(rules, 'utf8')).toBe(LONG + '- By hand.\n')
+    expect(rulesApproval(STATE_DIR, rules, LONG + '- Ask over $50.\n')).toBe('unrecorded')
+  })
+
+  test('a hydra.toml change keeps what it means in the message and attaches its text; characters that do not show are written out in the file', async () => {
+    const now = toml(), next = now + '\n[people.guest]\naddresses = ["discord:300"]\n' + COMMENTS + '# leaves on \u202E003\n'
+    const r = await proposeConfigChange({ by: 'wren', why: 'let the guest in', text: next }, deps())
+    if (!r.ok) throw new Error(r.error)
+    const { text, file } = posts[0]!
+    expect(text.length).toBeLessThanOrEqual(ROOM)
+    expect(text).toContain('This changes who hydra obeys or hears')
+    expect(text).toContain('discord:300')
+    expect(text).toContain('`hydra.toml.diff`')
+    expect(text).toContain('or in the attached file hold characters that do not show')
+    expect(file!.data.toString('utf8')).toContain('+# leaves on \\u{202E}003')
+    await onConfigClick(click('100', approve(r.id)).c, NOW, STATE_DIR, tell)
+    expect(toml()).toBe(next)
+  })
+
+  test('a change that fits is shown in the message, with no file', async () => {
+    const r = await proposeConfigChange({ by: 'wren', why: 'x', text: toml() + '# one line\n' }, deps())
+    expect(r).toMatchObject({ ok: true, attached: false })
+    expect(posts[0]!.file).toBeUndefined()
+    expect(posts[0]!.text).toContain('```diff')
+  })
+
+  test('refused, with nothing sent or waiting: where the platform cannot attach it, when the diff is over the file cap, and when what it means does not fit even so', async () => {
+    const refused = async (p: ReturnType<typeof proposeConfigChange>) => { const r = await p; return r.ok ? 'ok' : r.error }
+    expect(await refused(proposeRules(LONG + 'x\n', deps({ attaches: false })))).toContain("can't attach the diff to that message, so propose it in smaller steps")
+    // Written out, each hidden character is longer than itself, so a file under the cap can have a diff over it.
+    const hidden = '\u200B'.repeat(MAX_DIFF_BYTES / 6) + '\n'
+    expect(Buffer.byteLength(hidden)).toBeLessThan(MAX_DIFF_BYTES)
+    expect(await refused(proposeRules(hidden))).toContain('too large to attach')
+    const people = Array.from({ length: 60 }, (_, i) => `[people.p${i}]\naddresses = ["discord:${1000 + i}"]`).join('\n') + '\n'
+    expect(await refused(proposeConfigChange({ by: 'wren', why: 'x', text: toml() + people }, deps()))).toContain('even with the diff attached')
+    expect(posts).toEqual([])
+    expect(records()).toEqual([])
+  })
+
+  test('Discord sends text, buttons and file as one message; Slack posts a file as its own message, so it has no such call; the operator notice sends nothing without one', async () => {
+    const sent: any[] = []
+    const gw = Object.create(DiscordGateway.prototype) as DiscordGateway
+    ;(gw as any).client = { users: { fetch: async () => ({ send: async (p: any) => { sent.push(p) } }) } }
+    const file = { name: 'rules.md.diff', data: Buffer.from('+x\n') }
+    const buttons: ButtonDef[] = [{ id: 'a', label: 'Approve', style: 'success' }]
+    await gw.sendDMWithFile('7', 'read it', file, buttons)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({ content: 'read it', files: [{ name: 'rules.md.diff', attachment: file.data }] })
+    expect(sent[0].components).toHaveLength(1)
+    expect('sendDMWithFile' in SlackGateway.prototype).toBe(false)
+
+    const withFile: unknown[] = [], plain: unknown[] = []
+    const dm = spyOn(gateway, 'sendDM').mockImplementation((async (...a: unknown[]) => { plain.push(a) }) as any)
+    const had = gateway.sendDMWithFile
+    try {
+      gateway.sendDMWithFile = async (...a) => { withFile.push(a) }
+      expect(await notifyOperator('read it', buttons, file)).toBe(true)
+      expect(withFile).toEqual([['100', 'read it', file, buttons], ['200', 'read it', file, buttons]])
+      gateway.sendDMWithFile = undefined
+      expect(await notifyOperator('x'.repeat(gateway.maxMessageLength + 1), buttons, file)).toBe(false)
+      expect(plain).toEqual([])
+    } finally { gateway.sendDMWithFile = had; dm.mockRestore() }
+  })
 })

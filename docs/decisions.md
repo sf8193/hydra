@@ -44,7 +44,7 @@ A rules file's ceiling caps the kind its rules may back: `ask_only` files back a
 
 **Reviewing misses.** `scripts/decision-misses.ts <state dir>` prints the misses no review has seen, for a schedule's check (the commented `[schedules.rules-review]` in `hydra.example.toml`); `--reviewed <id>…` marks some seen without an edit.
 
-**A first rules file.** `hydra init` writes none: write the file, list it under `[operator_rules] files`, and approve it with a config proposal naming it (`hydra config propose --file <path>`): it is shown whole, and its rules back confirm-first and act only once you approve it. With decisions off, `--file` is refused.
+**A first rules file.** `hydra init` writes none: write the file, list it under `[operator_rules] files`, and approve it with a config proposal naming it (`hydra config propose --file <path>`): it is shown whole (attached as a file when it is too long for the message; on Slack, which can't attach it there, a file that long is refused), and its rules back confirm-first and act only once you approve it. With decisions off, `--file` is refused.
 
 ## Kills and destroys
 

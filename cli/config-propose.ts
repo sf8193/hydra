@@ -22,6 +22,10 @@ export function parseProposeArgs(args: string[]): { why: string; file: string; t
   return { why, file: rest[0], ...(flags['--file'] && { target: resolve(flags['--file'].replace(/^~(?=\/|$)/, homedir())) }), ...(flags['--cites'] && { cites: flags['--cites'] }) }
 }
 
+/** What the proposer is told. `attached`: the diff was too long for the message, so it is a file on it (absent from a daemon older than that). */
+export const proposedLine = ({ id, attached }: { id: string; attached?: boolean }, target = 'hydra.toml'): string =>
+  `proposed as ${id}: the operator has the ${attached ? 'whole diff as an attached file (it is too long for the message)' : 'diff'} with Approve and Reject buttons; ${target} changes only if they approve (it expires in 24 h); a session hears the outcome in its thread`
+
 export async function configProposeCommand(args: string[], socket: () => string): Promise<number> {
   const parsed = parseProposeArgs(args)
   if ('error' in parsed) { console.error(parsed.error); console.error('  the file is the whole hydra.toml (or, with --file, the whole rules file) as it should be after the change: copy it, edit the copy, propose the copy'); return 1 }
@@ -29,6 +33,6 @@ export async function configProposeCommand(args: string[], socket: () => string)
   try { text = readFileSync(parsed.file === '-' ? 0 : resolve(parsed.file), 'utf8') } catch (e) { console.error(`error: can't read ${parsed.file}: ${(e as Error).message}`); return 1 }
   const r = await sendRequest(socket(), { type: 'cli', command: 'config-propose', id: randomUUID(), params: { text, why: parsed.why, ...(parsed.target && { file: parsed.target }), ...(parsed.cites && { cites: parsed.cites }) } })
   if (!r.ok) { console.error(`error: ${r.error}`); return 1 }
-  console.log(`proposed as ${(r.data as { id: string }).id}: the operator has the diff with Approve and Reject buttons; ${parsed.target ?? 'hydra.toml'} changes only if they approve (it expires in 24 h); a session hears the outcome in its thread`)
+  console.log(proposedLine(r.data as { id: string; attached?: boolean }, parsed.target))
   return 0
 }
