@@ -6,6 +6,7 @@ import { transport } from '../sessions/bridge-transport.js'
 import { doSpawnSession, killSession, refusedLaunches } from './session-lifecycle.js'
 import { macosGateHealth } from './restricted.js'
 import { callerRefusal, endedDestroyRefusal, destroyDeclinedText, destroyThreadById, killedBy, killThenDestroy } from './destroy.js'
+import { askRelaunch, relaunchInThread } from './relaunch.js'
 import { cliCaller, type CLICaller } from '../sessions/cli-caller.js'
 import { destroyEndedWithDecisions, killWithDecisions } from './decisions.js'
 import { cancelHeldPost, heldPosts, holdInConversation, namesConversation, operatorPost } from '../connectors/slack/operator-post.js'
@@ -287,6 +288,29 @@ async function handleKill(req: CLIRequestFor<'kill'>): Promise<CLIResponse> {
   // The kill happened and withdrew the thread's decisions even where the destroy was declined: the reply says so.
   if (res && !res.out.ok) return respond(req, false, kill.reply(destroyDeclinedText(info.tmuxName, res)))
   return respond(req, true, { killed: info.tmuxName, ...(res && { destroyed: info.threadId }), ...(kill.withdrew && { withdrew: kill.withdrew }) })
+}
+
+/**
+ * `hydra relaunch <name>`: end the session and start it again in its thread by resume, so it loads its tools afresh and keeps its conversation,
+ * worktree and thread. Never in a turn or owing a reply: a busy session is relaunched at its next quiet moment (app/relaunch.ts).
+ * Who may relaunch whom is who may kill whom: the operator's shell any session, a session only those it spawned.
+ */
+async function handleRelaunch(req: CLIRequestFor<'relaunch'>): Promise<CLIResponse> {
+  const { name } = req.params
+  if (!name) return respond(req, false, 'name is required')
+  const caller = cliCaller(req)
+  if (caller.kind === 'unverified') return respond(req, false, `cannot relaunch ${name} — ${caller.why}. Nothing was relaunched. Run it from the operator's shell, or ask the session that spawned it.`)
+  const info = sessionByName(name)
+  if (!info) return respond(req, false, `session "${name}" not found`)
+  const asker = caller.kind === 'session' ? registry.get(caller.sessionId) : undefined
+  if (caller.kind === 'session') {
+    const refusal = callerRefusal(asker, info, 'relaunch')
+    if (refusal) return respond(req, false, refusal)
+  }
+  const reason = `relaunched by ${asker?.tmuxName ?? 'the operator'} (hydra relaunch)`
+  const r = await relaunchInThread({ tmuxName: info.tmuxName, sessionId: info.sessionId, threadId: info.threadId }, reason, true)
+  if (!r.ok && r.busy) { askRelaunch(info, reason); return respond(req, true, { waiting: info.tmuxName }) }
+  return r.ok ? respond(req, true, { relaunched: info.tmuxName, as: r.tmuxName, method: r.method }) : respond(req, false, `${info.tmuxName} not relaunched: ${r.reason}`)
 }
 
 /** `hydra disown <name>`: the operator's shell may disown any session; from a session, only the one that spawned it (decideDisown). */
@@ -727,6 +751,7 @@ export async function handleCLIRequest(raw: unknown): Promise<CLIResponse> {
       case 'status': response = handleStatus(req); break
       case 'kill': response = await handleKill(req); break
       case 'disown': response = await handleDisown(req); break
+      case 'relaunch': response = await handleRelaunch(req); break
       case 'health': response = handleHealth(req); break
       case 'clear-key': response = handleClearKey(req); break
       case 'check-key': response = handleCheckKey(req); break

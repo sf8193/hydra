@@ -315,6 +315,8 @@ export interface EngineAdapter {
   loginFailedTurn?(info: SessionInfo): LoginFailedTurn | null
   /** How a lapsed login is renewed from inside a session. Absent: hydra does not renew this engine's login. */
   readonly login?: LoginRenewal
+  /** Its sessions keep the tool definitions they loaded until they are relaunched (Claude: a deferred tool's schema stays as first loaded), so a change of hydra's tools reaches a running one only by a relaunch (app/relaunch.ts). Absent: its sessions read the tools afresh. */
+  readonly toolsFixedAtLaunch?: true
   /** The second sign-in this session's launches take when its login is gone (Claude: the fallback token); null when it has none. */
   loginFallback?(info: SessionInfo): LoginFallback | null
 
