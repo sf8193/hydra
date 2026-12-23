@@ -7,7 +7,6 @@ export type GatedTool =
   | 'reply'
   | 'edit_message'
   | 'decision'
-  | 'send_to_thread'
   | 'slack_send_message'
   | 'slack_send_message_draft'
   | 'slack_schedule_message'
@@ -17,8 +16,6 @@ export type Audience = 'operator' | 'others'
 export type RuleSeverity = 'hard' | 'soft'
 
 export type SkipRule =
-  | 'send_to_thread_progress'
-  | 'send_to_thread_private'
   | 'progress_only'
   | 'empty_text'
   | 'short_message'
@@ -26,8 +23,6 @@ export type SkipRule =
 export type Layer1RuleId =
   | 'first_line_bold'
   | 'first_line_words'
-  | 'paragraph_sentences'
-  | 'bullet_words'
   | 'no_filler'
   | 'bare_url'
   | 'id_before_word'
@@ -55,9 +50,11 @@ export type LegibilityReportArgs = {
   soft_rules_fired: Layer1RuleId[]
   len_before: number
   first_line_before: string
+  text_before?: string
   passed: boolean
   len_after?: number
   first_line_after?: string
+  text_after?: string
   changed?: boolean
 }
 
@@ -72,16 +69,14 @@ export type LegibilityDecision =
 export const LEGIBILITY_RULES = {
   shortMessageMaxChars: 200,
   firstLineMaxWords: 25,
-  paragraphMaxSentences: 2,
-  bulletMaxWords: 18,
-  layer2MinChars: 800,
+  layer2MinChars: 1200,
   passWindowMs: 10 * 60 * 1000,
   firstLineLogMaxChars: 200,
   quoteSnippetMaxChars: 120,
   audiences: {
     operator: {
       hardRules: ['no_filler', 'bare_url', 'id_before_word'],
-      softRules: ['first_line_bold', 'first_line_words', 'paragraph_sentences', 'bullet_words'],
+      softRules: ['first_line_bold', 'first_line_words'],
       layer2Questions: [
         "Did you answer what was asked, in the reader's words, first?",
         'Is every term and number explained (a number with something to compare it to), or cut?',
@@ -130,8 +125,9 @@ export const LEGIBILITY_RULES = {
 } as const
 
 // Hydra tools are pinned to Hydra's MCP servers (or bare names in unit tests); Slack tools match by
-// suffix across Slack MCP plugins and Runlayer (`__<hex>` suffix) forms.
-const HYDRA_GATED_TOOL_RE = /^(?:mcp__(?:plugin_discord_discord|hydra)__)?(reply|edit_message|decision|send_to_thread)$/
+// suffix across Slack MCP plugins and Runlayer (`__<hex>` suffix) forms. Session-to-session sends
+// (`send_to_thread`) are intentionally excluded.
+const HYDRA_GATED_TOOL_RE = /^(?:mcp__(?:plugin_discord_discord|hydra)__)?(reply|edit_message|decision)$/
 const SLACK_GATED_TOOL_RE = /(?:^|__)(slack_send_message|slack_send_message_draft|slack_schedule_message)(?:__[0-9a-f]{4,})?$/
 
 export const LEGIBILITY_REPORTER_RE = /(?:^|__)report_legibility_gate$/
@@ -162,19 +158,20 @@ export function targetKeyOf(tool: GatedTool, args: Record<string, unknown>): str
       return `edit_message:${strArg(args.chat_id) || strArg(args.link)}:${strArg(args.message_id)}`
     case 'decision':
       return `decision:${strArg(args.case)}:${strArg(args.topic)}`
-    case 'send_to_thread':
-      return `send_to_thread:${strArg(args.target)}`
-    case 'slack_send_message':
     case 'slack_send_message_draft':
+      // Slack holds at most one attached draft per channel; omit thread_ts so retrying or switching
+      // between a thread draft and a channel draft in the same channel shares the target key.
+      return `${tool}:${strArg(args.channel_id) || strArg(args.channel)}`
+    case 'slack_send_message':
     case 'slack_schedule_message':
-      return `${tool}:${strArg(args.channel_id)}:${strArg(args.thread_ts)}`
+      return `${tool}:${strArg(args.channel_id) || strArg(args.channel)}:${strArg(args.thread_ts)}`
   }
 }
 
 /**
  * Who reads this outgoing message:
  * - `others`: Slack sends, drafts, schedules, and connector-conversation replies/edits (`chat_id` starting with `slack:` or Slack archive link).
- * - `operator`: replies/edits in an operator thread, decision cards, and public question/result `send_to_thread` calls.
+ * - `operator`: replies/edits in an operator thread and decision cards.
  */
 export function audienceOf(tool: GatedTool, args: Record<string, unknown>): Audience {
   if (tool === 'slack_send_message' || tool === 'slack_send_message_draft' || tool === 'slack_schedule_message') {
@@ -219,11 +216,6 @@ export function checkSkipRules(
   args: Record<string, unknown>,
   opts: { hasPendingDeny?: boolean } = {},
 ): GatedCallTarget {
-  if (tool === 'send_to_thread') {
-    const type = typeof args.type === 'string' ? args.type.trim() : ''
-    if (type !== 'question' && type !== 'result') return { skip: true, rule: 'send_to_thread_progress' }
-    if (args.visibility === 'private') return { skip: true, rule: 'send_to_thread_private' }
-  }
   const text = extractGatedText(tool, args)
   const trimmed = text.trim()
   if (!trimmed) {
@@ -358,51 +350,6 @@ export function countWords(text: string): number {
   return plain.split(/\s+/).filter(tok => /[\p{L}\p{N}]/u.test(tok)).length
 }
 
-const ABBREVIATIONS = new Set([
-  'e.g', 'i.e', 'etc', 'vs', 'mr', 'mrs', 'ms', 'dr', 'jr', 'sr', 'st',
-  'no', 'fig', 'approx', 'dept', 'est', 'min', 'max', 'vol', 'pp', 'cf', 'inc', 'ltd',
-])
-
-/** Counts sentences in a prose paragraph without splitting on file names, decimals, versions or abbreviations. */
-export function countSentences(paragraph: string): number {
-  const prepared = paragraph
-    .replace(INLINE_CODE_RE, 'CODE')
-    .replace(MASKED_LINK_RE, '$1')
-    .replace(SLACK_MRKDWN_LINK_RE, '$1')
-    .replace(ANGLE_URL_RE, 'LINK')
-    .replace(/\*\*|__|~~/g, '')
-    .trim()
-  if (!prepared) return 0
-
-  let sentences = 0
-  const re = /([.!?]+)(?=\s|$|["')\]])/g
-  let lastEnd = 0
-  let m: RegExpExecArray | null
-  while ((m = re.exec(prepared)) !== null) {
-    const punct = m[1] ?? ''
-    const idx = m.index
-    // Require whitespace or end-of-string right after optional closing quote/bracket so `hydra.toml` or `3.14` never splits.
-    const afterPunct = prepared.slice(idx + punct.length)
-    const afterClose = afterPunct.replace(/^["')\]]+/, '')
-    if (afterClose.length > 0 && !/^\s/.test(afterClose)) continue
-    if (punct === '.') {
-      const before = prepared.slice(0, idx)
-      const wordMatch = /([A-Za-z](?:\.[A-Za-z])*)$/.exec(before)
-      const matchedWord = wordMatch?.[1]
-      if (matchedWord) {
-        const w = matchedWord.toLowerCase()
-        if (ABBREVIATIONS.has(w) || (matchedWord.length === 1 && /^[A-Z]$/.test(matchedWord))) continue
-      }
-    }
-    const seg = prepared.slice(lastEnd, idx).trim()
-    if (/[\p{L}\p{N}]/u.test(seg)) sentences++
-    lastEnd = idx + punct.length
-  }
-  const tail = prepared.slice(lastEnd).trim()
-  if (/[\p{L}\p{N}]/u.test(tail)) sentences++
-  return sentences
-}
-
 // ---------------------------------------------------------------------------
 // Layer 1 rule checks (driven by audience profile severity)
 // ---------------------------------------------------------------------------
@@ -466,46 +413,9 @@ function checkFirstLine(first: ParsedLine, profile: AudienceProfile, out: Layer1
   }
 }
 
-function checkParagraphs(lines: ParsedLine[], rawLines: string[], profile: AudienceProfile, out: Layer1Violation[]): void {
-  if (!severityOf(profile, 'paragraph_sentences')) return
-  let i = 0
-  while (i < lines.length) {
-    const first = lines[i]
-    if (!first || first.kind !== 'prose') { i++; continue }
-    const group: ParsedLine[] = [first]
-    let j = i + 1
-    while (j < lines.length) {
-      const curr = lines[j]
-      const prev = lines[j - 1]
-      if (!curr || !prev || curr.kind !== 'prose' || curr.quoted || prev.quoted) break
-      let blankBetween = false
-      for (let ln = prev.lineNo; ln < curr.lineNo - 1; ln++) {
-        if (rawLines[ln]?.trim() === '') { blankBetween = true; break }
-      }
-      if (blankBetween) break
-      group.push(curr)
-      j++
-    }
-    const text = group.map(l => l.content).join(' ')
-    const sentences = countSentences(text)
-    if (sentences > LEGIBILITY_RULES.paragraphMaxSentences) {
-      addIfEnabled(profile, out, 'paragraph_sentences', first.lineNo, `(${sentences} sentences): a paragraph is at most ${LEGIBILITY_RULES.paragraphMaxSentences} sentences`, clipSnippet(first.content))
-    }
-    i = j
-  }
-}
-
 function checkLineRules(lines: ParsedLine[], profile: AudienceProfile, out: Layer1Violation[]): void {
   for (const line of lines) {
     if (line.kind === 'separator') continue
-
-    if (line.kind === 'bullet') {
-      const body = line.content.replace(BULLET_RE, '$1')
-      const words = countWords(body)
-      if (words > LEGIBILITY_RULES.bulletMaxWords) {
-        addIfEnabled(profile, out, 'bullet_words', line.lineNo, `(${words} words): a bullet is at most ${LEGIBILITY_RULES.bulletMaxWords} words`, clipSnippet(line.content))
-      }
-    }
 
     // Bare URL check: inline code, `[label](url)`, `<url>`, and `<url|label>` are all valid wrapped/masked forms.
     if (line.kind !== 'source') {
@@ -528,7 +438,14 @@ function checkLineRules(lines: ParsedLine[], profile: AudienceProfile, out: Laye
       const plain = renderedPlainText(body).replace(LEADING_EMOJI_RE, '').replace(/^[([{"'`]+/, '').trim()
       const id = LEADING_ID_RE.exec(plain)
       if (id && !(id[1] && NON_ID_PREFIXES.has(id[1]))) {
-        addIfEnabled(profile, out, 'id_before_word', line.lineNo, `put a plain word before id "${id[0]}"`, clipSnippet(line.content))
+        addIfEnabled(
+          profile,
+          out,
+          'id_before_word',
+          line.lineNo,
+          `say what "${id[0]}" is in plain words (prepending a person's name is not enough — e.g. "the payout-fix PR (${id[0]})", not "Alec's ${id[0]}")`,
+          clipSnippet(line.content),
+        )
       }
     }
   }
@@ -546,13 +463,11 @@ function checkLineRules(lines: ParsedLine[], profile: AudienceProfile, out: Laye
 
 export function checkLayer1(text: string, audience: Audience = 'operator'): Layer1Violation[] {
   const profile = LEGIBILITY_RULES.audiences[audience]
-  const rawLines = text.replace(/\r\n?/g, '\n').split('\n')
   const lines = parseRenderedLines(text)
   const first = lines[0]
   if (!first) return []
   const out: Layer1Violation[] = []
   checkFirstLine(first, profile, out)
-  checkParagraphs(lines, rawLines, profile, out)
   checkLineRules(lines, profile, out)
   return out
 }
@@ -610,13 +525,18 @@ type PendingDeny = {
   softRulesFired: Layer1RuleId[]
   len: number
   firstLine: string
+  text: string
 }
+
+// Tools that revise the same message/draft in place: once Layer 2 clears for a target within the
+// pass window, subsequent revisions to that same target skip Layer 2 rather than alternating block/pass.
+const LAYER2_REUSABLE_TOOLS: ReadonlySet<GatedTool> = new Set(['edit_message', 'slack_send_message_draft'])
 
 export type LegibilityState = {
   pendingDenies: Map<string, PendingDeny>
   deniedHashes: Map<string, number>
   passedHashes: Set<string>
-  layer2PassedEdits: Map<string, number>
+  layer2PassedTargets: Map<string, number>
   reset: () => void
 }
 
@@ -625,12 +545,12 @@ export function createLegibilityState(): LegibilityState {
     pendingDenies: new Map(),
     deniedHashes: new Map(),
     passedHashes: new Set(),
-    layer2PassedEdits: new Map(),
+    layer2PassedTargets: new Map(),
     reset() {
       state.pendingDenies.clear()
       state.deniedHashes.clear()
       state.passedHashes.clear()
-      state.layer2PassedEdits.clear()
+      state.layer2PassedTargets.clear()
     },
   }
   return state
@@ -668,9 +588,11 @@ export function evaluateLegibility(
       soft_rules_fired: prev.softRulesFired,
       len_before: prev.len,
       first_line_before: prev.firstLine,
+      text_before: prev.text,
       passed: true,
       len_after: len,
       first_line_after: firstLine,
+      text_after: text,
       changed: hash !== prev.hash,
     }
     return {
@@ -679,7 +601,7 @@ export function evaluateLegibility(
       commit: () => {
         state.pendingDenies.delete(targetKey)
         state.passedHashes.add(hash)
-        if (tool === 'edit_message' && prev.layer === 2) state.layer2PassedEdits.set(targetKey, now)
+        if (LAYER2_REUSABLE_TOOLS.has(tool) && prev.layer === 2) state.layer2PassedTargets.set(targetKey, now)
       },
     }
   }
@@ -726,6 +648,7 @@ export function evaluateLegibility(
       soft_rules_fired: softRulesFired,
       len_before: len,
       first_line_before: firstLine,
+      text_before: text,
       passed: false,
     }
     return {
@@ -734,17 +657,17 @@ export function evaluateLegibility(
       denyReason: formatLayer1Deny(hard, soft),
       logEntry,
       commit: () => {
-        state.pendingDenies.set(targetKey, { hash, at: now, audience, layer: 1, hardRulesFired, softRulesFired, len, firstLine })
+        state.pendingDenies.set(targetKey, { hash, at: now, audience, layer: 1, hardRulesFired, softRulesFired, len, firstLine, text })
         state.deniedHashes.set(hash, now)
       },
     }
   }
 
-  // Layer 2 (hard): judgment questions once for messages over 800 characters.
-  // For edit_message on the same message id, do not re-trigger Layer 2 within 10 minutes after an edit already cleared it.
-  const editLayer2At = tool === 'edit_message' ? state.layer2PassedEdits.get(targetKey) : undefined
-  const editClearedLayer2 = editLayer2At !== undefined && now - editLayer2At <= LEGIBILITY_RULES.passWindowMs
-  if (len > LEGIBILITY_RULES.layer2MinChars && !editClearedLayer2) {
+  // Layer 2 (hard): judgment questions once for messages over 1,200 characters.
+  // For edit_message and slack_send_message_draft on the same target, do not re-trigger Layer 2 within 10 minutes after clearing it.
+  const targetLayer2At = LAYER2_REUSABLE_TOOLS.has(tool) ? state.layer2PassedTargets.get(targetKey) : undefined
+  const targetClearedLayer2 = targetLayer2At !== undefined && now - targetLayer2At <= LEGIBILITY_RULES.passWindowMs
+  if (len > LEGIBILITY_RULES.layer2MinChars && !targetClearedLayer2) {
     const logEntry: LegibilityReportArgs = {
       tool,
       audience,
@@ -754,6 +677,7 @@ export function evaluateLegibility(
       soft_rules_fired: softRulesFired,
       len_before: len,
       first_line_before: firstLine,
+      text_before: text,
       passed: false,
     }
     return {
@@ -762,7 +686,7 @@ export function evaluateLegibility(
       denyReason: formatLayer2Deny(len, audience, soft),
       logEntry,
       commit: () => {
-        state.pendingDenies.set(targetKey, { hash, at: now, audience, layer: 2, hardRulesFired: [], softRulesFired, len, firstLine })
+        state.pendingDenies.set(targetKey, { hash, at: now, audience, layer: 2, hardRulesFired: [], softRulesFired, len, firstLine, text })
         state.deniedHashes.set(hash, now)
       },
     }

@@ -31,6 +31,9 @@ afterEach(() => {
   cleanLog()
 })
 
+const SAMPLE_TEXT_BEFORE = `Sure, checking now.\n${'detail '.repeat(40)}`
+const SAMPLE_TEXT_AFTER = `**Bold answer.**\n${'detail '.repeat(35)}`
+
 const SAMPLE_ARGS = {
   tool: 'reply',
   audience: 'operator',
@@ -38,8 +41,9 @@ const SAMPLE_ARGS = {
   rules_fired: ['no_filler', 'first_line_bold'],
   hard_rules_fired: ['no_filler'],
   soft_rules_fired: ['first_line_bold'],
-  len_before: 230,
+  len_before: SAMPLE_TEXT_BEFORE.length,
   first_line_before: 'Sure, checking now.',
+  text_before: SAMPLE_TEXT_BEFORE,
   passed: false,
 }
 
@@ -53,7 +57,7 @@ describe('report_legibility_gate', () => {
     expect(existsSync(legibilityLogPath(STATE_DIR))).toBe(false)
   })
 
-  test('when enabled: records deny and pass-after-deny entries with audience, hard/soft rules, session name and daemon timestamp', async () => {
+  test('when enabled: records deny and pass-after-deny entries with full text_before/text_after, audience, hard/soft rules, session name and daemon timestamp', async () => {
     cleanLog()
     _setHydraConfigForTesting({ ...EMPTY_CONFIG, experiments: { legibilityGate: true } })
     mk('lg-on', 'otter')
@@ -66,8 +70,9 @@ describe('report_legibility_gate', () => {
     const r2 = await executeTool('report_legibility_gate', {
       ...SAMPLE_ARGS,
       passed: true,
-      len_after: 215,
+      len_after: SAMPLE_TEXT_AFTER.length,
       first_line_after: '**Bold answer.**',
+      text_after: SAMPLE_TEXT_AFTER,
       changed: true,
     }, 'lg-on')
     expect(r2.isError).toBeFalsy()
@@ -83,8 +88,9 @@ describe('report_legibility_gate', () => {
         rules_fired: ['no_filler', 'first_line_bold'],
         hard_rules_fired: ['no_filler'],
         soft_rules_fired: ['first_line_bold'],
-        len_before: 230,
+        len_before: SAMPLE_TEXT_BEFORE.length,
         first_line_before: 'Sure, checking now.',
+        text_before: SAMPLE_TEXT_BEFORE,
         passed: false,
       },
       {
@@ -96,11 +102,13 @@ describe('report_legibility_gate', () => {
         rules_fired: ['no_filler', 'first_line_bold'],
         hard_rules_fired: ['no_filler'],
         soft_rules_fired: ['first_line_bold'],
-        len_before: 230,
+        len_before: SAMPLE_TEXT_BEFORE.length,
         first_line_before: 'Sure, checking now.',
+        text_before: SAMPLE_TEXT_BEFORE,
         passed: true,
-        len_after: 215,
+        len_after: SAMPLE_TEXT_AFTER.length,
         first_line_after: '**Bold answer.**',
+        text_after: SAMPLE_TEXT_AFTER,
         changed: true,
       },
     ])
@@ -116,13 +124,13 @@ describe('report_legibility_gate', () => {
     for (const id of ['main', 'lg-restricted', 'lg-confined']) {
       const r = await executeTool('report_legibility_gate', {
         tool: 'reply', audience: 'operator', rules_fired: [], hard_rules_fired: [], soft_rules_fired: [],
-        len_before: 210, first_line_before: '**Done.**', passed: true,
+        len_before: 210, first_line_before: '**Done.**', text_before: 'must not be written for plain passes', passed: true,
       }, id)
       expect(r.isError, id).toBeFalsy()
     }
 
     const lines = readFileSync(legibilityLogPath(STATE_DIR), 'utf8').trim().split('\n').map(l => JSON.parse(l))
     expect(lines.map(l => l.session)).toEqual(['main', 'helpdesk', 'assistant'])
-    expect(lines.every(l => l.layer === null && l.passed === true && l.audience === 'operator')).toBe(true)
+    expect(lines.every(l => l.layer === null && l.passed === true && l.audience === 'operator' && l.text_before === undefined && l.text_after === undefined)).toBe(true)
   })
 })

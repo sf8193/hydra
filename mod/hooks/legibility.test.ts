@@ -4,7 +4,6 @@ import {
   audienceOf,
   checkLayer1,
   checkSkipRules,
-  countSentences,
   countWords,
   createLegibilityState,
   evaluateLegibility,
@@ -39,17 +38,19 @@ test('matches Hydra outgoing tools (pinned to Hydra servers) and Slack tools by 
   expect(matchGatedTool('reply')).toBe('reply')
   expect(matchGatedTool('mcp__plugin_discord_discord__edit_message')).toBe('edit_message')
   expect(matchGatedTool('mcp__plugin_discord_discord__decision')).toBe('decision')
-  expect(matchGatedTool('mcp__plugin_discord_discord__send_to_thread')).toBe('send_to_thread')
   expect(matchGatedTool('mcp__claude_ai_Acme_-_Slack__slack_send_message')).toBe('slack_send_message')
   expect(matchGatedTool('mcp__runlayer-plugin__slack_send_message__c0f0')).toBe('slack_send_message')
   expect(matchGatedTool('mcp__runlayer-plugin__slack_send_message_draft__a1b2')).toBe('slack_send_message_draft')
   expect(matchGatedTool('mcp__slack__slack_schedule_message')).toBe('slack_schedule_message')
 })
 
-test('does not match non-outgoing tools, unrelated MCP servers, decision follow-ups or progress-only tools', () => {
+test('does not match send_to_thread, non-outgoing tools, unrelated MCP servers, decision follow-ups or progress-only tools', () => {
   for (const name of [
     'Bash',
     'Read',
+    'mcp__plugin_discord_discord__send_to_thread',
+    'mcp__hydra__send_to_thread',
+    'send_to_thread',
     'mcp__plugin_discord_discord__set_progress',
     'mcp__plugin_discord_discord__react',
     'mcp__plugin_discord_discord__answer_decision',
@@ -64,11 +65,10 @@ test('does not match non-outgoing tools, unrelated MCP servers, decision follow-
   }
 })
 
-test('audienceOf routes operator threads, decisions and public send_to_thread to operator; Slack tools and connector replies to others', () => {
+test('audienceOf routes operator threads and decisions to operator; Slack tools and connector replies to others', () => {
   expect(audienceOf('reply', { chat_id: '1585350920160411759' })).toBe('operator')
   expect(audienceOf('edit_message', { chat_id: '1585350920160411759', message_id: '1' })).toBe('operator')
   expect(audienceOf('decision', { question: 'Ship now?' })).toBe('operator')
-  expect(audienceOf('send_to_thread', { target: 'pm', type: 'result' })).toBe('operator')
   expect(audienceOf('slack_send_message', { channel_id: 'C1' })).toBe('others')
   expect(audienceOf('slack_send_message_draft', { channel_id: 'C1' })).toBe('others')
   expect(audienceOf('slack_schedule_message', { channel_id: 'C1' })).toBe('others')
@@ -79,23 +79,6 @@ test('audienceOf routes operator threads, decisions and public send_to_thread to
 // ---------------------------------------------------------------------------
 // 2. Named skip rules (including short messages < 200 chars)
 // ---------------------------------------------------------------------------
-
-test('skip rule send_to_thread_progress skips progress sends and gates question/result sends', () => {
-  const longOk = padClean('**Need a choice on rollout timing.**')
-  expect(checkSkipRules('send_to_thread', { target: 'pm', type: 'progress', text: longOk }))
-    .toEqual({ skip: true, rule: 'send_to_thread_progress' })
-  expect(checkSkipRules('send_to_thread', { target: 'pm', text: longOk }))
-    .toEqual({ skip: true, rule: 'send_to_thread_progress' })
-  expect(checkSkipRules('send_to_thread', { target: 'pm', type: 'question', text: longOk }))
-    .toEqual({ skip: false, text: longOk, audience: 'operator', targetKey: 'send_to_thread:pm' })
-  expect(checkSkipRules('send_to_thread', { target: 'pm', type: 'result', text: longOk }))
-    .toEqual({ skip: false, text: longOk, audience: 'operator', targetKey: 'send_to_thread:pm' })
-})
-
-test('skip rule send_to_thread_private skips private session-to-session sends', () => {
-  expect(checkSkipRules('send_to_thread', { target: 'parent', type: 'result', visibility: 'private', text: padClean('**Internal.**') }))
-    .toEqual({ skip: true, rule: 'send_to_thread_private' })
-})
 
 test('skip rule progress_only skips a reply carrying progress with empty text', () => {
   expect(checkSkipRules('reply', { chat_id: '1', text: '   ', progress: { in_flight: 'x', next: 'y', needs_you: [], holder: 'me' } }))
@@ -131,7 +114,7 @@ test('decision text renders question as bold separated from context by a blank l
 // 3. Layer 1 rules: hard vs soft, audience profiles, false-positive regressions
 // ---------------------------------------------------------------------------
 
-test('Layer 1 soft rules (operator): first line bold/25w, paragraphs <= 2 sentences, bullets <= 18w', () => {
+test('Layer 1 soft rules (operator): first line bold/25w only; multi-sentence paragraphs and long bullets pass', () => {
   expect(checkLayer1('**Tests pass across all 12 files.**', 'operator')).toEqual([])
   expect(checkLayer1('✅ **Deploy complete.**', 'operator')).toEqual([])
   expect(checkLayer1('## Deploy complete', 'operator')).toEqual([])
@@ -144,20 +127,12 @@ test('Layer 1 soft rules (operator): first line bold/25w, paragraphs <= 2 senten
   expect(tooLong).toMatchObject([{ rule: 'first_line_words', severity: 'soft', line: 1 }])
   expect(tooLong[0]?.detail).toContain('26 words')
 
-  expect(countSentences('Updated config/load.ts and hydra.toml. All 54 tests pass in 0.67s.')).toBe(2)
-  expect(countSentences('Use e.g. legibility_gate = true. It defaults to false.')).toBe(2)
-  expect(countSentences('First. Second. Third.')).toBe(3)
-
-  const badPara = checkLayer1('**Done.**\n\nFirst sentence. Second sentence. Third sentence.', 'operator')
-  expect(badPara).toMatchObject([{ rule: 'paragraph_sentences', severity: 'soft', line: 3 }])
-
+  // Paragraph sentence counts and bullet word counts are no longer flagged.
+  expect(checkLayer1('**Done.**\n\nFirst sentence. Second sentence. Third sentence. Fourth sentence.', 'operator')).toEqual([])
   const words17 = Array.from({ length: 17 }, (_, i) => `w${i + 1}`).join(' ')
   expect(countWords(`${words17} [docs](https://example.com/long/path)`)).toBe(18)
-  expect(checkLayer1(`**Done.**\n- ${words17} [docs](https://example.com/long/path)`, 'operator')).toEqual([])
-
-  const words19 = Array.from({ length: 19 }, (_, i) => `w${i + 1}`).join(' ')
-  const badBullet = checkLayer1(`**Done.**\n\n- ${words19}`, 'operator')
-  expect(badBullet).toMatchObject([{ rule: 'bullet_words', severity: 'soft', line: 3 }])
+  const words24 = Array.from({ length: 24 }, (_, i) => `w${i + 1}`).join(' ')
+  expect(checkLayer1(`**Done.**\n\n- ${words24}`, 'operator')).toEqual([])
 })
 
 test('Layer 1 filler rule: rejects narration openers and closing sign-offs; allows status "Now live:" and mid-message asks', () => {
@@ -210,14 +185,17 @@ test('Layer 1 leading-id rule: blocks raw ids; allows UTF-8, SHA-256, GPT-4, 7-d
 
   for (const badLine of ['#1295 is ready', 'NOCF-143 failed', '3c62fa3c broke boot', 'C08ABC12345 dropped it', '1585350920160411759 timed out']) {
     const hits = checkLayer1(`**Summary.**\n- ${badLine}`, 'operator')
-    expect(hits.some(v => v.rule === 'id_before_word' && v.severity === 'hard'), badLine).toBe(true)
+    const idHit = hits.find(v => v.rule === 'id_before_word' && v.severity === 'hard')
+    expect(idHit, badLine).toBeDefined()
+    expect(idHit?.detail).toContain('say what')
+    expect(idHit?.detail).toContain("prepending a person's name is not enough")
   }
 })
 
-test('others audience skips bold first line, paragraph caps, and bullet caps, but enforces hard rules (3, 4, 5)', () => {
+test('others audience skips soft rules, but enforces hard rules (no_filler, bare_url, id_before_word)', () => {
   const words22 = Array.from({ length: 22 }, (_, i) => `word${i + 1}`).join(' ')
   const colleagueMsg = `Hey team, quick update on the rollout. First sentence. Second sentence. Third sentence.\n- ${words22}`
-  expect(checkLayer1(colleagueMsg, 'operator').map(v => v.rule)).toEqual(['first_line_bold', 'paragraph_sentences', 'bullet_words'])
+  expect(checkLayer1(colleagueMsg, 'operator').map(v => v.rule)).toEqual(['first_line_bold'])
   expect(checkLayer1(colleagueMsg, 'others')).toEqual([])
 
   // Both <url> and <url|label> pass on Slack.
@@ -280,16 +258,26 @@ test('soft-only operator violations do not block: allow with softNote and log so
     soft_rules_fired: ['first_line_bold'],
     rules_fired: ['first_line_bold'],
   })
+  expect(d.logEntry.text_before).toBeUndefined()
+  expect(d.logEntry.text_after).toBeUndefined()
   d.commit()
   expect(state.pendingDenies.size).toBe(0)
   const hardNext = evaluateLegibility(state, 'reply', 'operator', 'reply:1', padClean('Sure, see https://example.com'), 2000)
   expect(hardNext.action).toBe('deny')
 })
 
-test('Layer 2 asks four questions for operator and one question for others; resend (changed or not) passes', () => {
+test('Layer 2 triggers above 1,200 chars (not at 900-1,200): four questions for operator, one for others; resend passes with full text_before/text_after', () => {
   const bullet = '- Clear short fact about the release check.'
-  const longClean = ['**Release checks finished.**', ...Array.from({ length: 22 }, () => bullet)].join('\n')
-  expect(longClean.length).toBeGreaterThan(800)
+  const midClean = ['**Release checks finished.**', ...Array.from({ length: 22 }, () => bullet)].join('\n')
+  expect(midClean.length).toBeGreaterThan(800)
+  expect(midClean.length).toBeLessThanOrEqual(1200)
+  const midDecision = evaluateLegibility(createLegibilityState(), 'reply', 'operator', 'reply:1', midClean, 1000)
+  expect(midDecision.action).toBe('allow')
+  expect(midDecision.logEntry.text_before).toBeUndefined()
+  expect(midDecision.logEntry.text_after).toBeUndefined()
+
+  const longClean = ['**Release checks finished.**', ...Array.from({ length: 30 }, () => bullet)].join('\n')
+  expect(longClean.length).toBeGreaterThan(1200)
 
   const opState = createLegibilityState()
   const dOp = evaluateLegibility(opState, 'reply', 'operator', 'reply:1', longClean, 1000)
@@ -298,19 +286,23 @@ test('Layer 2 asks four questions for operator and one question for others; rese
     expect(dOp.layer).toBe(2)
     for (const q of LEGIBILITY_RULES.audiences.operator.layer2Questions) expect(dOp.denyReason).toContain(q)
   }
+  expect(dOp.logEntry.text_before).toBe(longClean)
+  expect(dOp.logEntry.text_after).toBeUndefined()
   dOp.commit()
 
-  // Identical resend within 10 minutes passes with changed: false.
+  // Identical resend within 10 minutes passes with changed: false and full text_before/text_after.
   const dOp2 = evaluateLegibility(opState, 'reply', 'operator', 'reply:1', longClean, 2000)
   expect(dOp2.action).toBe('allow')
   expect(dOp2.logEntry).toMatchObject({
     tool: 'reply', audience: 'operator', layer: 2, passed: true, changed: false,
     len_before: longClean.length, len_after: longClean.length,
+    text_before: longClean, text_after: longClean,
   })
 
   // Others audience gets the single colleague question, not the 4 operator questions.
   const othersState = createLegibilityState()
   const longColleague = Array.from({ length: 22 }, () => 'The bank reconciliation check passed after the retry window settled.').join(' ')
+  expect(longColleague.length).toBeGreaterThan(1200)
   const dOthers = evaluateLegibility(othersState, 'slack_send_message', 'others', 'slack_send_message:C1:', longColleague, 1000)
   expect(dOthers.action).toBe('deny')
   if (dOthers.action === 'deny') {
@@ -362,12 +354,12 @@ test('never block twice is keyed by (tool, target): unrelated sends do not steal
   expect(r2.action).toBe('allow')
 })
 
-test('edit_message over 800 chars does not alternate block/pass/block on subsequent edits to the same message', () => {
+test('edit_message over 1,200 chars does not alternate block/pass/block on subsequent edits to the same message', () => {
   const state = createLegibilityState()
   const key = targetKeyOf('edit_message', { chat_id: '111', message_id: 'msg-1' })
-  const makeLong = (n: number) => ['**Live progress board.**', ...Array.from({ length: 22 }, (_, i) => `- Step ${n}.${i}: reconciliation batch checked.`)].join('\n')
+  const makeLong = (n: number) => ['**Live progress board.**', ...Array.from({ length: 30 }, (_, i) => `- Step ${n}.${i}: reconciliation batch checked.`)].join('\n')
 
-  // Edit 1 (>800 chars): Layer 2 blocks once.
+  // Edit 1 (>1,200 chars): Layer 2 blocks once.
   const e1 = evaluateLegibility(state, 'edit_message', 'operator', key, makeLong(1), 10_000)
   expect(e1.action).toBe('deny')
   if (e1.action === 'deny') expect(e1.layer).toBe(2)
@@ -378,10 +370,39 @@ test('edit_message over 800 chars does not alternate block/pass/block on subsequ
   expect(e2.action).toBe('allow')
   e2.commit()
 
-  // Edit 3 (another >800-char update to the same message within 10 min): passes without re-triggering Layer 2.
+  // Edit 3 (another >1,200-char update to the same message within 10 min): passes without re-triggering Layer 2.
   const e3 = evaluateLegibility(state, 'edit_message', 'operator', key, makeLong(3), 30_000)
   expect(e3.action).toBe('allow')
   e3.commit()
+})
+
+test('slack_send_message_draft keys by channel_id (ignoring thread_ts) and does not re-trigger Layer 2 on redrafts within 10 min', () => {
+  const state = createLegibilityState()
+  const makeDraft = (lead: string) => `${lead} ${Array.from({ length: 22 }, () => 'The bank reconciliation check passed after the retry window settled.').join(' ')}`
+  const kThread = targetKeyOf('slack_send_message_draft', { channel_id: 'C1', thread_ts: '1797977060.423119' })
+  const kChannel = targetKeyOf('slack_send_message_draft', { channel_id: 'C1' })
+  expect(kThread).toBe(kChannel)
+
+  // Draft 1 (>1,200 chars, with thread_ts): Layer 2 blocks once.
+  const d1 = evaluateLegibility(state, 'slack_send_message_draft', 'others', kThread, makeDraft('Teddy, first draft.'), 10_000)
+  expect(d1.action).toBe('deny')
+  if (d1.action === 'deny') expect(d1.layer).toBe(2)
+  d1.commit()
+
+  // Draft 2 (rewrite, without thread_ts in same channel): hits the free pass and clears Layer 2 for this channel.
+  const d2 = evaluateLegibility(state, 'slack_send_message_draft', 'others', kChannel, 'Teddy, shorter rewrite that passes easily. '.repeat(6), 14_000)
+  expect(d2.action).toBe('allow')
+  d2.commit()
+
+  // Draft 3 (revised >1,200-char draft in same channel 6s later): does NOT re-trigger Layer 2.
+  const d3 = evaluateLegibility(state, 'slack_send_message_draft', 'others', kChannel, makeDraft('Hi Teddy, revised draft with link.'), 20_000)
+  expect(d3.action).toBe('allow')
+  d3.commit()
+
+  // Draft in a different channel still gets its own Layer 2 check.
+  const kOther = targetKeyOf('slack_send_message_draft', { channel_id: 'C2' })
+  const dOther = evaluateLegibility(state, 'slack_send_message_draft', 'others', kOther, makeDraft('Mike, different channel draft.'), 25_000)
+  expect(dOther.action).toBe('deny')
 })
 
 test('deniedHashes respects the 10-minute window while passedHashes keeps passing', () => {
@@ -473,7 +494,7 @@ test('hook enabled: hard violation denies, unrelated short/long send does not st
   expect(unrelatedShort.deny).toBeUndefined()
   expect(s.reports).toHaveLength(1)
 
-  // Resend to chat 111 passes and logs before/after.
+  // Resend to chat 111 passes and logs full before/after text.
   const fixed = padClean('**Checking PR #1295.**')
   const r2 = await $.tool.call({ tool: 'mcp__plugin_discord_discord__reply', chat_id: '111', text: fixed })
   expect(r2.deny).toBeUndefined()
@@ -481,14 +502,23 @@ test('hook enabled: hard violation denies, unrelated short/long send does not st
   expect(s.reports[1]).toMatchObject({
     tool: 'reply', audience: 'operator', layer: 1, passed: true, changed: true,
     first_line_before: 'Sure, checking PR #1295 now.',
+    text_before: bad,
     first_line_after: '**Checking PR #1295.**',
+    text_after: fixed,
   })
 })
 
-test('hook gates Runlayer Slack sends with others audience (no soft bold check; hard bare URL blocks)', async ($, on) => {
+test('hook skips send_to_thread completely and gates Runlayer Slack sends with others audience', async ($, on) => {
   const s = wireMod(on, { enabled: true })
-  const skipped = await $.tool.call({ tool: 'mcp__plugin_discord_discord__send_to_thread', target: 'pm', type: 'progress', text: padClean('Sure, still running.') })
-  expect(skipped.deny).toBeUndefined()
+  for (const type of ['progress', 'question', 'result']) {
+    const skipped = await $.tool.call({
+      tool: 'mcp__plugin_discord_discord__send_to_thread',
+      target: 'pm',
+      type,
+      text: padClean('Sure, bare https://example.com and #1295'),
+    })
+    expect(skipped.deny).toBeUndefined()
+  }
   expect(s.reports).toEqual([])
 
   const okSlack = await $.tool.call({
