@@ -82,6 +82,18 @@ describe('size = "small": no list; each holder followed by › (anyone outside h
       '-# ⠀⠀⠀⠀◦ ❷ [Merge it](<https://x.test/m2>) ➢ [PR #7 ↗](<https://github.com/a/b/pull/7>)',
     ])
   })
+  test('Discord: a step with an act draws its label in bold before the move, and its icon and word on the direct link', () => {
+    const acted: Handoff = { key: 'A-1', holders: [{ holder: 'you', steps: [
+      { move: 'to Ops: the wire cancel answer', url: 'https://x.test/m1', direct: { url: 'https://acme.slack.com/archives/C1/p2', label: 'Slack' }, act: { verb: 'send', via: 'slack' } },
+      { move: 'the real $500 return', url: 'https://x.test/m2', direct: { url: 'https://ops.example.com/maintenance_tasks/ui/tasks/Return', label: 'task' }, act: { verb: 'run', via: 'task' } },
+      { move: 'cancel fix', url: 'https://x.test/m3', direct: { url: 'https://github.com/a/b/pull/10371', label: 'PR #10371' }, act: { verb: 'merge', via: 'pr' } },
+    ] }] }
+    expect(discord(acted, '🦚', SMALL).split('\n').slice(2)).toEqual([
+      '-# ⠀⠀⠀⠀◦ ❶ **Send Slack** [to Ops: the wire cancel answer](<https://x.test/m1>) ➢ 🔗 [draft](<https://acme.slack.com/archives/C1/p2>)',
+      '-# ⠀⠀⠀⠀◦ ❷ **Run task** [the real $500 return](<https://x.test/m2>) ➢ ⚙️ [task](<https://ops.example.com/maintenance_tasks/ui/tasks/Return>)',
+      '-# ⠀⠀⠀⠀◦ ❸ **Merge PR** [cancel fix](<https://x.test/m3>) ➢ 🔀 [#10371](<https://github.com/a/b/pull/10371>)',
+    ])
+  })
   test('Discord: a closed case is one line', () => {
     expect(discord({ key: 'NOCF-142', url: 'https://x.test/case', done: true }, '🐺', SMALL)).toBe('-# 🐺 [NOCF-142](<https://x.test/case>) › ✅ done')
   })

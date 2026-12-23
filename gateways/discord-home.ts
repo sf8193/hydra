@@ -25,6 +25,7 @@ import { DEFAULT_LINE, fieldLine, type ItemField } from '../shared/home-layout.j
 import { arrow, handoffTree, holderSideWords, OLD_MOVE_MAX, type FeedChange, type Handoff, type HandoffStyle } from '../shared/feed.js'
 import { discordSubtext } from './discord-subtext.js'
 import { linkFace } from '../shared/link-icons.js'
+import { actFace, type Act } from '../shared/acts.js'
 
 const SCOPE_OPTIONS = [{
   type: ApplicationCommandOptionType.String as const,
@@ -79,9 +80,11 @@ const needLines = (c: BoardChip): string[] => (c.lines ?? []).map(t => `  ↳ ${
 const moveText = (move: string, moveUrl?: string, mark?: string): string => moveUrl ? `[${oneLine(move)}](<${moveUrl}>)${mark ? ` ${mark}` : ''}` : oneLine(move)
 
 /** Where the move is done, after a move that links to the message explaining it: ` · [PR #12 ↗](url) ✓`, or with its kind's icon ` · 🔗 [Slack](url)` (linkFace). */
-const directText = (l: BoardItemLink, ink: Ink): string => ` · ${directLinkText(l)}${l.mark ? ` ${ink(l.mark)}` : ''}`
+const directText = (l: BoardItemLink, ink: Ink, act?: Act): string => ` · ${directLinkText(l, act)}${l.mark ? ` ${ink(l.mark)}` : ''}`
 /** A direct link as linkFace draws it: the icon before the link, or ↗ after its name. */
-const directLinkText = (l: { url: string; label: string }): string => linkFace(l, true, t => `[${esc(t)}](<${l.url}>)`)
+const directLinkText = (l: { url: string; label: string }, act?: Act): string => linkFace(l, true, t => `[${esc(t)}](<${l.url}>)`, act)
+/** An act's bold label before its move (shared/acts.ts): `**Send Slack** `; nothing without one. */
+const actLabel = (act?: Act): string => { const f = actFace(act, ''); return f ? `**${f.label}** ` : '' }
 
 /** The key of an item, as its line draws it: linked to its page when it has one; with no name beside it, the key is the item's name, in bold. */
 const keyPart = (key: string, url: string | undefined, name?: string): string => name ? (url ? `[${esc(key)}](<${url}>)` : esc(key)) : `**${esc(key)}**`
@@ -97,7 +100,7 @@ function itemLine(i: BoardItem, kind: OverviewGroup['kind'], ink: Ink, line: rea
   const text = fieldLine(line, {
     ...(i.derived ? {} : { key: keyPart(i.key, i.url, i.name), name: namePart(i.name), ...phaseOf(i.label) }),
     ...(kind === 'others' && typeof i.holder === 'object' ? { holder: `**${esc(i.holder.external)}**` } : {}),
-    move: `${moveText(i.move, actUrl(i), i.moveMark ? ink(i.moveMark) : undefined)}${i.direct ? directText(i.direct, ink) : ''}`,
+    move: `${actLabel(i.act)}${moveText(i.move, actUrl(i), i.moveMark ? ink(i.moveMark) : undefined)}${i.direct ? directText(i.direct, ink, i.act) : ''}`,
     ...(i.wait ? { since: i.wait } : {}), ...(i.chip ? { builder: chipText(i.chip) } : {}), ...(links ? { links } : {}),
   })
   return [`- ${text}`, ...(i.chip ? needLines(i.chip) : [])].join('\n')
@@ -215,7 +218,7 @@ function longIdleRow(sessions: HomeBoard['longIdle']): string {
 
 const onYouLine = (n: BoardNeed, line: readonly ItemField[]): string => `- ${fieldLine(line, {
   ...(n.key ? { key: keyPart(n.key, n.url, n.name), name: namePart(n.name) } : {}), ...phaseOf(n.label),
-  ...(n.holder ? { holder: `**${esc(n.holder)}**` } : {}), move: `${moveText(n.text, n.key ? actUrl(n) : n.moveUrl)}${n.direct ? directText(n.direct, m => m) : ''}`,
+  ...(n.holder ? { holder: `**${esc(n.holder)}**` } : {}), move: `${actLabel(n.act)}${moveText(n.text, n.key ? actUrl(n) : n.moveUrl)}${n.direct ? directText(n.direct, m => m, n.act) : ''}`,
   ...(n.wait ? { since: n.wait } : {}), ...(chipOfNeed(n) ? { builder: chipText(chipOfNeed(n)!) } : {}),
 })}`
 /** One line per need, oldest first; the builder or the session that sent it is the chip at its end. */

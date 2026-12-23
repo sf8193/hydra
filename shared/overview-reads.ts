@@ -7,6 +7,7 @@
  * another language, would misfire).
  */
 import type { SentItem } from './home-board.js'
+import { ACT_PAIRS } from './acts.js'
 
 /** A move that starts with a word that plainly is not an act: a wait, a possessive, an article, a conjunction. */
 const NOT_AN_ACT = /^(?:waiting|wait\s+(?:for|on)|pending|your|my|the|a|an|if|when|once|after|still|then|and|or)\b/i
@@ -27,6 +28,7 @@ function problems(i: SentItem): string[] {
     if (twoAsks(move)) out.push('the move holds two asks: one item per ask')
     if (!i.moveUrl && !i.links?.length) out.push('no move_url: link where the operator does it (the PR to merge, the form, your thread)')
     if (!i.name) out.push('no name: add 2 to 4 words that say what it is')
+    if (!i.act) out.push(`no act: say what kind of act it is, act: { verb, via }, one of ${ACT_PAIRS}`)
   }
   if (AGENT_ONLY.test(`${i.name ?? ''} ${move}`)) out.push('it says what only you know ("I\'m", "my", or a condition on someone\'s answer): write it so a reader who was not there understands it')
   const text = `${i.name ?? ''} ${move}`
