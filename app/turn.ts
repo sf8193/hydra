@@ -75,8 +75,8 @@ export const itemsListed = (info: SessionInfo, lenders: readonly TurnLender[], n
   return items.length ? { items: items.map((i): ListedItem => ({ key: i.key, ...(i.name ? { name: i.name } : {}), ...(i.label ? { label: i.label } : {}), holder: i.holder, ...(i.heldBy ? { heldBy: i.heldBy } : {}), move: i.move, ...(i.directUrl ?? i.moveUrl ? { move_url: i.directUrl ?? i.moveUrl } : {}), since: i.since ?? i.seen, ...(i.links?.length ? { links: i.links } : {}), ...(i.builder ? { builder: i.builder } : {}) })) } : {}
 }
 
-/** A session's turn as a script reads it (list_sessions, `hydra list --json`): whose it is (absent: it has not said), the next step and where it is done. Absent entirely for a session with no progress and no fact. */
-export const turnOf = (info: SessionInfo, status?: HomeStatus): { holder?: EffectiveTurn['holder']; next?: string; next_url?: string } => {
-  const { holder, next, nextUrl } = effectiveTurnOf(info, status)
-  return { ...(holder ? { holder } : {}), ...(next !== undefined ? { next } : {}), ...(nextUrl ? { next_url: nextUrl } : {}) }
+/** A session's turn as a script reads it (list_sessions, `hydra list --json`): whose it is (absent: it has not said), the next step, where it is done and what kind of act it is (absent: none sent, or a fact decided the turn). Absent entirely for a session with no progress and no fact. */
+export const turnOf = (info: SessionInfo, status?: HomeStatus): { holder?: EffectiveTurn['holder']; next?: string; next_url?: string; act?: EffectiveTurn['act'] } => {
+  const { holder, next, nextUrl, act } = effectiveTurnOf(info, status)
+  return { ...(holder ? { holder } : {}), ...(next !== undefined ? { next } : {}), ...(nextUrl ? { next_url: nextUrl } : {}), ...(act ? { act } : {}) }
 }
