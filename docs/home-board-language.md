@@ -61,7 +61,7 @@ A case on two tracks sends both phases: the tag reads ``🟠 `fixed · deciding`
 
 ### Acts
 
-An item's `act` says what kind of thing its holder does, and where: a verb paired with the place it is done. The pair decides the bold label before the move and the icon and word of its direct link (`shared/acts.ts`). There are eight verbs and nine pairs; `send` has two places.
+An item's `act` says what kind of thing its holder does, and where: a verb paired with the place it is done. The pair decides the bold label before the move and the icon and word of its direct link (`shared/acts.ts`). There are nine verbs and ten pairs; `send` has two places.
 
 | `verb` / `via` | Label | Icon | Its direct link reads |
 |---|---|---|---|
@@ -74,6 +74,9 @@ An item's `act` says what kind of thing its holder does, and where: a verb paire
 | `approve` / `thread` | **Approve prod** | ✍️ | `thread` |
 | `login` / `page` | **Log in** | 🔑 | `page` |
 | `check` / `page` | **Check** | 👁️ | `page` |
+| `click` / `website` | **Click on website** | 🖱️ | `site` |
+
+`click` / `website` is hand work on a bank's or vendor's website: an upload, a setting flipped, a button pressed.
 
 Drawn, in a hand-off feed and on the board alike:
 
@@ -83,6 +86,14 @@ Drawn, in a hand-off feed and on the board alike:
 ```
 
 The act's icon takes the place of the link kind's (`[home] link_icons`) on that step. An item with no act draws as before. An older build ignores `act`: a thread file that stores it still loads, and its items draw as before.
+
+A session's own turn takes an act too: `act` beside `next` in `reply`'s `progress` and in `set_progress`, from the same pairs, refused the same way. With it, `next` starts after the verb, as an item's move does. The turn's act is drawn wherever its `next` is:
+
+- on the session's row: `- You · **Send Slack** to Ops: the wire cancel answer`;
+- on an item that follows the session as its builder: the item's move is replaced by the builder's `next`, so the item's own act is dropped and the turn's takes its place;
+- on On you, when the turn is the session's line to the operator.
+
+A turn that a fact hydra holds decides (a status, an owed reply, an unanswered question) has its own next and no act. A turn of "you" with no act draws a warning in the result, as an item does, and one with an act draws no warning that `next` does not start with a verb. A stored turn from before has no act and draws as before; a pair this build does not know draws as no act.
 
 ## The overview
 

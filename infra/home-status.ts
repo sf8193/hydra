@@ -1,6 +1,7 @@
 import type { LiveState } from '../engines/engine-adapter.js'
 import type { BlockingKind, BlockingState } from '../engines/engine-adapter.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
+import type { Act } from '../shared/acts.js'
 import { holderNeed, linesAreNeeds, youKeys, type HomeStatus, type OverviewHolder, type ProgressOverview, type TurnFact } from '../shared/home-board.js'
 import { openDecisions, type Asked, type Entry } from './decision-log.js'
 import type { SessionInfo } from '../sessions/registry.js'
@@ -95,7 +96,7 @@ export function standingProgress<P extends { at: number; holder?: OverviewHolder
 }
 
 /** The turn a session has: whose it is, the next step and where it is done. `fact`: set when hydra's reading of a fact decided it (effectiveTurn), absent when it is the session's own word (or nothing). `since`: when hydra first saw the turn (ms): the status's first read, the question's ask, or the declared turn's first send; absent for an owed reply. */
-export type EffectiveTurn = { holder?: OverviewHolder; next?: string; nextUrl?: string; fact?: TurnFact; since?: number }
+export type EffectiveTurn = { holder?: OverviewHolder; next?: string; nextUrl?: string; /** What kind of act `next` is: the session's own word only, never a fact's. */ act?: Act; fact?: TurnFact; since?: number }
 
 /** The statuses in which the session cannot go on until the operator does something: a dialog, a login, a usage limit, a plan to approve, a resume prompt. Each has a button that does it (ACTIONS). */
 const OPERATOR_STATUSES: readonly HomeStatus[] = ['login_required', 'usage_limit', 'plan_mode', 'resume_prompt', 'unknown_dialog']
@@ -112,7 +113,7 @@ export const homeTroubleMove = (status: HomeStatus): string | undefined => homeS
 /** What hydra holds that decides whose turn a session has. */
 export type TurnFacts = {
   /** The session's own word, as the board reads it (standingProgress), and when it said it (ms). */
-  declared: { holder?: OverviewHolder; next?: string; nextUrl?: string; at?: number; /** When hydra first saw this turn (turnSeenOf), ms. */ since?: number }
+  declared: { holder?: OverviewHolder; next?: string; nextUrl?: string; act?: Act; at?: number; /** When hydra first saw this turn (turnSeenOf), ms. */ since?: number }
   /** The session's thread: where the operator does a move at its status, since nothing else says where. */
   threadUrl: string
   /** Its status, when it has been read. `statusSince`: when hydra first read it. */
@@ -140,7 +141,7 @@ export function effectiveTurn(f: TurnFacts): EffectiveTurn {
   if (f.owesReply && !mine) return { holder: 'me', next: 'answer the operator', fact: 'reply' }
   const asked = mine ? undefined : f.asked?.find(a => !f.declared.holder || a.since >= (f.declared.at ?? 0))
   if (asked) return { holder: { external: asked.name }, next: 'answer to my question', nextUrl: asked.url, fact: 'ask', since: asked.since }
-  return { ...(f.declared.holder ? { holder: f.declared.holder } : {}), ...(f.declared.next !== undefined ? { next: f.declared.next } : {}), ...(f.declared.nextUrl ? { nextUrl: f.declared.nextUrl } : {}), ...(f.declared.holder && f.declared.since !== undefined ? { since: f.declared.since } : {}) }
+  return { ...(f.declared.holder ? { holder: f.declared.holder } : {}), ...(f.declared.next !== undefined ? { next: f.declared.next } : {}), ...(f.declared.nextUrl ? { nextUrl: f.declared.nextUrl } : {}), ...(f.declared.act ? { act: f.declared.act } : {}), ...(f.declared.holder && f.declared.since !== undefined ? { since: f.declared.since } : {}) }
 }
 
 /**
@@ -148,9 +149,10 @@ export function effectiveTurn(f: TurnFacts): EffectiveTurn {
  * made for a session with none: its progress is its own word and nothing else, so folding, which reads whether a row has one, does not
  * move with a fact (a status that holds a session on the operator is the row's \`turn\`, a need of its own).
  */
-export function withTurn<P extends { next: string; holder?: OverviewHolder; nextUrl?: string }>(p: P | undefined, t: EffectiveTurn): (P & { by?: TurnFact }) | undefined {
+export function withTurn<P extends { next: string; holder?: OverviewHolder; nextUrl?: string; act?: Act }>(p: P | undefined, t: EffectiveTurn): (P & { by?: TurnFact }) | undefined {
   if (!t.fact || !p) return p
-  const { nextUrl: _own, ...rest } = p
+  // The fact's next replaces the session's: its act, which said what that next was, goes with it.
+  const { nextUrl: _own, act: _act, ...rest } = p
   return { ...rest, next: t.next!, holder: t.holder!, ...(t.nextUrl ? { nextUrl: t.nextUrl } : {}), by: t.fact } as unknown as P & { by: TurnFact }
 }
 

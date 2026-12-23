@@ -15,7 +15,7 @@ import { classifyPersisted } from '../engines/boot.js'
 import { keepGuest } from './run-store.js'
 import type { EngineAdapter, ProviderId, SignInVia } from '../engines/engine-adapter.js'
 import type { MessageTally } from './message-tally.js'
-import type { OverviewHolder, ProgressOverview } from '../shared/home-board.js'
+import type { OverviewHolder, OverviewItem, ProgressOverview } from '../shared/home-board.js'
 import type { ReplyMarks } from '../infra/home-status.js'
 import type { AdoptedWorktree, HostName, SessionWorktree } from '../shared/host-protocol.js'
 import { hosts } from '../infra/host/pool.js'
@@ -35,7 +35,7 @@ export type SessionMetadata = {
 }
 
 /** What a session last said is in flight and next, and what it needs from the operator; `at` epoch ms. */
-export type SessionProgress = { inFlight: string; next: string; needsYou: string[]; at: number; /** When each `needsYou` line was first seen by hydra (ms), by its lowercased text: a line sent again keeps its age. Absent on a record from before; `at` stands then. */ needsSeen?: Record<string, number>; /** When hydra first saw this turn (the holder with this next step), ms: sent again unchanged it keeps its age. Absent on a record from before; `needsSeen` or `at` stands then. */ turnSeen?: number; /** Whose turn the session's own next step is, in its own word; absent on a record from before the field (unknown). */ holder?: OverviewHolder; /** Where `next` is done, when the session said (http(s)): the board links `next` to it. */ nextUrl?: string; /** The reply that first carried each line, and each overview item whoever holds it: its message link, by `lineAskKey` or `itemAskKey` (shared/home-board.ts). Only a reply that posts has one; a line or item set by `set_progress` has none. The board links the act to it (the item's `move_url` then follows as its tool), and an ask with none to the thread. */ askUrls?: Record<string, string>; overview?: ProgressOverview }
+export type SessionProgress = { inFlight: string; next: string; needsYou: string[]; at: number; /** When each `needsYou` line was first seen by hydra (ms), by its lowercased text: a line sent again keeps its age. Absent on a record from before; `at` stands then. */ needsSeen?: Record<string, number>; /** When hydra first saw this turn (the holder with this next step), ms: sent again unchanged it keeps its age. Absent on a record from before; `needsSeen` or `at` stands then. */ turnSeen?: number; /** Whose turn the session's own next step is, in its own word; absent on a record from before the field (unknown). */ holder?: OverviewHolder; /** Where `next` is done, when the session said (http(s)): the board links `next` to it. */ nextUrl?: string; /** What kind of act `next` is, when the session said (one of ACTS' pairs): drawn as its bold label before `next`, which then starts after the verb. Absent on a record from before the field. */ act?: OverviewItem['act']; /** The reply that first carried each line, and each overview item whoever holds it: its message link, by `lineAskKey` or `itemAskKey` (shared/home-board.ts). Only a reply that posts has one; a line or item set by `set_progress` has none. The board links the act to it (the item's `move_url` then follows as its tool), and an ask with none to the thread. */ askUrls?: Record<string, string>; overview?: ProgressOverview }
 
 export type SessionInfo = ReplyMarks & {
   sessionId: string

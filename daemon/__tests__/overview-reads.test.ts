@@ -1,6 +1,7 @@
 // Pattern 25 (docs/session-state-language.md): an item the operator holds reads as an act: a name, a verb-first move of one ask, a link. The check warns, never refuses.
 import { describe, expect, test } from 'bun:test'
 import { readNotes } from '../../shared/overview-reads.js'
+import { effectiveTurn, withTurn } from '../../infra/home-status.js'
 import { parseProgress } from '../../app/progress.js'
 import { itemsFollowing, NO_TURN_YET, type SentItem } from '../../shared/home-board.js'
 import { actFace } from '../../shared/acts.js'
@@ -106,9 +107,9 @@ describe('a turn that moved while the overview stayed', () => {
     expect(r.kind).toBe('set')
   })
   test('a new turn that a stored item has (case and spacing apart), the same turn, or an overview sent, is not told', () => {
-    const has = reply({ next: '  run THE   dry runs', holder: 'you' })
+    const has = reply({ next: '  run THE   dry runs', holder: 'you', act: { verb: 'run', via: 'task' } })
     expect(has.kind === 'set' && has.note).toBeUndefined()
-    const same = reply({ next: 'run the dry runs', holder: 'you' })
+    const same = reply({ next: 'run the dry runs', holder: 'you', act: { verb: 'run', via: 'task' } })
     expect(same.kind === 'set' && same.note).toBeUndefined()
     const sent = reply({ next: 'wait', holder: 'me', overview: { items: [{ key: 'K-2', move: 'wait', holder: 'me' }] } })
     expect(sent.kind === 'set' && sent.note).toBeUndefined()
@@ -124,7 +125,7 @@ describe('act: { verb, via }, a closed set of pairs', () => {
   test('a pair outside the set refuses the overview, naming the pairs', () => {
     for (const act of [{ verb: 'send', via: 'pr' }, { verb: 'ship', via: 'pr' }, 'send/slack']) {
       const r = sent(act)
-      expect(r.kind === 'set' && r.refused).toMatch(/item K-1: act must be \{ verb, via \}, one of send\/slack, send\/email, run\/task, merge\/pr, review\/pr, decide\/card, approve\/thread, login\/page, check\/page/)
+      expect(r.kind === 'set' && r.refused).toMatch(/item K-1: act must be \{ verb, via \}, one of send\/slack, send\/email, run\/task, merge\/pr, review\/pr, decide\/card, approve\/thread, login\/page, check\/page, click\/website/)
     }
   })
   test('an item held by "you" with no act is warned about, the way a missing move_url is; one held by others is not', () => {
@@ -152,5 +153,51 @@ describe('an act is of the move that was sent', () => {
     expect(actFace(unknown, 'PR #1')).toBeUndefined()
     const url = 'https://github.com/o/r/pull/1'
     expect(linkFace({ url, label: 'PR #1' }, true, t => `[${t}](${url})`, unknown)).toBe(`[PR #1 ↗](${url})`)
+  })
+})
+
+describe("a session's turn takes an act beside next", () => {
+  const SLACK = { verb: 'send', via: 'slack' } as const
+  const sent = (over: object) => parseProgress({ in_flight: 'x', next: 'to Ops: the wire cancel answer', needs_you: [], holder: 'you', ...over } as never, 5)
+  // Guards: "to Denis: …" on the board with no verb: a turn had no way to say what kind of act its next is.
+  test('a pair from the set is stored with the turn; outside the set it refuses the progress, as an item\'s refuses its overview', () => {
+    const r = sent({ act: SLACK })
+    expect(r.kind === 'set' && r.progress.act).toEqual(SLACK)
+    expect(r.kind === 'set' && r.note).toBeUndefined()
+    for (const act of [{ verb: 'send', via: 'pr' }, 'send/slack']) expect(sent({ act })).toEqual({ kind: 'invalid', why: expect.stringContaining('act must be { verb, via }, one of send/slack') })
+    // An act with no next describes nothing: it is not kept.
+    const empty = parseProgress({ in_flight: 'x', next: '', needs_you: [], holder: 'me', act: SLACK } as never, 5)
+    expect(empty.kind === 'set' && empty.progress.act).toBeUndefined()
+  })
+  test('a turn of "you" with no act is warned about, and with none a next that is no verb; with an act, next is its object and draws no verb-first warning', () => {
+    const bare = sent({ next: 'the wire cancel answer to Ops' })
+    expect(bare.kind === 'set' && bare.note).toContain('your turn reads badly: next is not an act for the operator')
+    expect(bare.kind === 'set' && bare.note).toContain('no act: say what kind of act next is')
+    const mine = parseProgress({ in_flight: 'x', next: 'the tests', needs_you: [], holder: 'me' } as never, 5)
+    expect(mine.kind === 'set' && mine.note).toBeUndefined()
+  })
+  // Guards: #1294's rule, extended: an item whose move becomes its builder's next draws the act of that next, not its own.
+  test("an item that follows a builder draws the turn's act with the turn's next; its own act only while its move is its own", () => {
+    const own = { verb: 'merge', via: 'pr' } as const
+    const item = { key: 'K-1', move: 'merge the fix', builder: 'camel', seen: 1, act: own } as SentItem
+    const turn = (t: object) => new Map([['camel', { holder: 'you' as const, since: 2, ...t }]]) as never
+    const [took] = itemsFollowing([item], { name: 'pm', turns: turn({ next: 'to Denis: who builds the login move', act: SLACK }) })
+    expect([took!.item.move, took!.item.act]).toEqual(['to Denis: who builds the login move', SLACK])
+    const [old] = itemsFollowing([item], { name: 'pm', turns: turn({ next: 'pick the tier' }) })
+    expect(old!.item.act).toBeUndefined()
+    const [kept] = itemsFollowing([item], { name: 'pm', turns: turn({ next: '', act: SLACK }) })
+    expect([kept!.item.move, kept!.item.act]).toEqual(['merge the fix', own])
+  })
+  test("a fact's turn has its own next and no act; the session's own word keeps its act", () => {
+    const declared = { holder: 'you' as const, next: 'to Ops: the answer', act: SLACK, at: 1 }
+    expect(effectiveTurn({ declared, threadUrl: 'https://t' }).act).toEqual(SLACK)
+    const held = effectiveTurn({ declared, threadUrl: 'https://t', status: 'login_required' })
+    expect([held.fact, held.act]).toEqual(['status', undefined])
+    const p = { inFlight: 'x', next: 'to Ops: the answer', needsYou: [], at: 1, holder: 'you' as const, act: SLACK }
+    expect(withTurn(p, held)!.act).toBeUndefined()
+    expect(withTurn(p, effectiveTurn({ declared, threadUrl: 'https://t' }))!.act).toEqual(SLACK)
+  })
+  test('click/website is a pair: hand work on a website, drawn **Click on website** with 🖱️ and its link reading site', () => {
+    expect(actFace({ verb: 'click', via: 'website' }, 'x')).toEqual({ label: 'Click on website', icon: '🖱️', word: 'site' })
   })
 })

@@ -175,7 +175,7 @@ function rowText(s: BoardSession, tickets: TicketLinks | undefined, line: BoardL
       const own = p.self
       if (!own) return []
       const move = cutAtWord(own.move, limit)
-      return [`- ${own.declared ? `${esc(holderWords(own.holder, s.name))} · ` : ''}${own.moveUrl ? moveText(move, own.moveUrl) : linked(move)}`]
+      return [`- ${own.declared ? `${esc(holderWords(own.holder, s.name))} · ` : ''}${actLabel(own.act)}${own.moveUrl ? moveText(move, own.moveUrl) : linked(move)}`]
     }
     // The watched PRs no drawn item holds, on one line (labelled when an overview is drawn above it); then the flag when the progress is stale, which stays last.
     const restOf = (o: BoardOverview | undefined, at: Ink): string[] => {
