@@ -139,14 +139,14 @@ export async function createWorktree(config: WorktreeConfig): Promise<WorktreeRe
       const suffix = n === 1 ? '' : `-${n}`
       wtDir = resolve(repoDir, '..', '.worktrees', dirSuffix + suffix)
       branch = branchName + suffix
-      const risk = config.inUse?.(wtDir) ?? await workAtRisk(repoDir, wtDir, branch)
+      const risk = config.inUse?.(wtDir) ?? await lockedReason(repoDir, wtDir) ?? await workAtRisk(repoDir, wtDir, branch)
       if (risk) process.stderr.write(`daemon: worktree: ${wtDir} (${branch}) kept from an earlier session (${risk}); trying the next name\n`)
       free = !risk
     }
     if (!free) throw new Error(`worktree ${dirSuffix}: it and -2…-5 all hold kept work — remove some`)
     // A folder left at this path still holds its repo's resources (and the hook's lock): the hook frees both.
     if (existsSync(wtDir)) await runCleanupHook(wtDir)
-    try { await execAsync('git', ['-C', repoDir, 'worktree', 'remove', wtDir, '--force'], { timeout: 10_000 }) } catch {}
+    try { await execAsync('git', ['-C', repoDir, 'worktree', 'remove', wtDir, '--force', '--force'], { timeout: 10_000 }) } catch {}
     try { await execAsync('git', ['-C', repoDir, 'worktree', 'prune'], { timeout: 5_000 }) } catch {}
     try { await execAsync('git', ['-C', repoDir, 'branch', '-D', branch], { timeout: 5_000 }) } catch {}
 
@@ -251,7 +251,7 @@ async function runCleanupHook(worktreePath: string): Promise<void> {
 /**
  * Destroy a worktree: run cleanup hook, remove worktree, prune, delete branch.
  * Best-effort — logs failures but doesn't throw. Safe to call if already gone.
- * Work at risk (see workAtRisk) is kept, not destroyed: returns why, else null.
+ * Work at risk (see workAtRisk), and a lock other than the cleanup hook's, keep it: returns why, else null.
  * keepBranch: the folder goes and the branch stays (a worktree the session made itself, whose branch is not hydra's to delete).
  */
 export async function destroyWorktree(repoDir: string, worktreePath: string, branch: string, force?: boolean, keepBranch?: boolean): Promise<string | null> {
@@ -270,6 +270,13 @@ export async function destroyWorktree(repoDir: string, worktreePath: string, bra
       try { await execAsync('git', ['-C', repoDir, 'worktree', 'prune'], { timeout: 5_000 }) } catch {}
       if (!keepBranch) try { await execAsync('git', ['-C', repoDir, 'branch', '-D', branch], { timeout: 5_000 }) } catch {}
       return null
+    }
+
+    // A person's lock keeps it even when forced; only the cleanup hook's own lock is lifted below.
+    const locked = await lockedReason(repoDir, worktreePath)
+    if (locked) {
+      process.stderr.write(`daemon: worktree: kept ${worktreePath} (${branch}): ${locked}\n`)
+      return locked
     }
 
     await runCleanupHook(worktreePath)
@@ -508,15 +515,15 @@ export function staleReason(wt: AdoptedWorktree): string | null {
 }
 
 /** Why git will not let the folder go: `git worktree lock` (a person's or tool's "keep this"). */
-async function lockedReason(wt: AdoptedWorktree): Promise<string | null> {
+async function lockedReason(repoDir: string, worktreePath: string): Promise<string | null> {
   try {
-    const { stdout } = await execAsync('git', ['-C', wt.repo, 'worktree', 'list', '--porcelain'], { timeout: 10_000 })
-    const mine = stdout.split('\n\n').find(b => real(b.split('\n')[0]?.replace(/^worktree /, '') ?? '') === real(wt.path))
+    const { stdout } = await execAsync('git', ['-C', repoDir, 'worktree', 'list', '--porcelain'], { timeout: 10_000 })
+    const mine = stdout.split('\n\n').find(b => real(b.split('\n')[0]?.replace(/^worktree /, '') ?? '') === real(worktreePath))
     const lock = mine?.split('\n').find(l => l === 'locked' || l.startsWith('locked '))
     if (lock === undefined) return null
     const reason = lock.slice(7)
     // The repo's cleanup hook locked it and lifts the lock when it runs, which destroyWorktree does first.
-    if (reason.includes(CLEANUP_HOOK) && existsSync(join(wt.path, CLEANUP_HOOK))) return null
+    if (reason.includes(CLEANUP_HOOK) && existsSync(join(worktreePath, CLEANUP_HOOK))) return null
     return `the worktree is locked${reason ? ` (${reason})` : ''}`
   } catch (err) {
     return `could not read git's worktree list (${err instanceof Error ? err.message.split('\n')[0] : err})`
@@ -528,7 +535,7 @@ async function lockedReason(wt: AdoptedWorktree): Promise<string | null> {
  * (with a `wait`) and `hydra worktrees` (reading lsof once for all rows, through `cwdsOf`) both ask it. Work at risk is destroyWorktree's own check, run again under the repo lock there.
  */
 export async function adoptedKeepReason(wt: AdoptedWorktree, usedBy: readonly string[], wait?: Wait, cwdsOf: () => Promise<string[] | undefined> = processCwds, force?: boolean): Promise<string | null> {
-  return staleReason(wt) ?? await lockedReason(wt) ?? await inUseNow(wt, usedBy, wait, cwdsOf) ?? (force ? null : await workAtRisk(wt.repo, wt.path))
+  return staleReason(wt) ?? await lockedReason(wt.repo, wt.path) ?? await inUseNow(wt, usedBy, wait, cwdsOf) ?? (force ? null : await workAtRisk(wt.repo, wt.path))
 }
 
 /** Kill's step for a worktree the session made itself: removed when adoptedKeepReason says nothing keeps it; the branch always stays. `force` (the session's forceWorktreeCleanup) skips only the work-at-risk check: a locked, replaced or used folder is still kept. Returns why it was kept, else null. */

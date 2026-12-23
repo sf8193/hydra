@@ -172,6 +172,30 @@ describe('Hydra worktrees: kept work is never destroyed later', () => {
     expect(existsSync(first.worktreePath)).toBe(true)
   })
 
+  test('a person\'s lock keeps a hydra worktree even from a forced destroy, and a new spawn steps aside', async () => {
+    const { base, repo } = workspace()
+    const cfg = { repoName: 'app', spawnCwd: base, branchName: 'wt/pl', dirSuffix: 'app-pl' }
+    const first = await createWorktree(cfg)
+    git(repo, 'worktree', 'lock', '--reason', 'keep me', first.worktreePath)
+    expect(await destroyWorktree(repo, first.worktreePath, cfg.branchName, true)).toContain('locked (keep me)')
+    expect(existsSync(first.worktreePath)).toBe(true)
+    expect((await createWorktree(cfg)).worktreePath).toBe(first.worktreePath + '-2')
+  })
+
+  // A leftover folder's databases (treasury) are freed only by its hook; reusing the name must run it.
+  test('a spawn that reuses a leftover folder runs its cleanup hook first', async () => {
+    const { base, repo } = workspace()
+    const marker = join(base, 'hook-ran')
+    mkdirSync(join(repo, 'bin', 'dev'), { recursive: true })
+    writeFileSync(join(repo, 'bin', 'dev', 'on-worktree-remove.sh'), `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o755 })
+    git(repo, 'add', '.'); gitCommit(repo, 'hook'); git(repo, 'push', '-q', 'origin', 'main')
+    const cfg = { repoName: 'app', spawnCwd: base, branchName: 'wt/ro', dirSuffix: 'app-ro' }
+    const first = await createWorktree(cfg)
+    git(repo, 'worktree', 'lock', '--reason', 'bin/dev/on-worktree-remove.sh unlocks', first.worktreePath)
+    expect((await createWorktree(cfg)).worktreePath).toBe(first.worktreePath)
+    expect(existsSync(marker)).toBe(true)
+  })
+
   test('all five names hold kept work → createWorktree throws, touching none of them', async () => {
     const { base, repo } = workspace()
     const cfg = { repoName: 'app', spawnCwd: base, branchName: 'wt/full', dirSuffix: 'app-full' }
