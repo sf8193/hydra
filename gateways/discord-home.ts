@@ -3,6 +3,7 @@
  * text escaped here and nowhere else. The command is registered per guild an operator is in: a guild command is live at once.
  */
 
+import { tagOf, type Phase } from '../shared/phases.js'
 import {
   ApplicationCommand,
   ApplicationCommandOptionType,
@@ -91,14 +92,16 @@ const keyPart = (key: string, url: string | undefined, name?: string): string =>
 const namePart = (name?: string): string | undefined => name ? `**${esc(name)}**` : undefined
 /** Where the act links: its `move_url`; with none, the item's own page when no name lets the key link there (the key stands in the name's place, so the act is the one tap). */
 const actUrl = (i: { moveUrl?: string; url?: string; name?: string }): string | undefined => i.moveUrl ?? (i.name ? undefined : i.url)
-/** The phase an item is in, in code. */
-const phaseOf = (label?: string): { label?: string } => label ? { label: `\`${label.replaceAll('`', "'")}\`` } : {}
+/** A tag in code. */
+const codeTag = (text: string): string => `\`${text.replaceAll('`', "'")}\``
+/** Where an item stands, as its line's label field: its phase's dot, then its tag in code (shared/phases.ts tagOf). */
+const tagPart = (i: { label?: string; phase?: Phase[] }): { label?: string } => { const t = tagOf(i); return t.text ? { label: `${t.dot ? `${t.dot} ` : ''}${codeTag(t.text)}` } : {} }
 
 /** An item on one line, its fields in the order of the module's `line` (the default: "- [KEY](url) **Name** · `phase` · the bank · [the move](move_url) · ⚠ 2d · 🛠 worker-a · PR #12 ✓"), then under it what its builder holds open. */
 function itemLine(i: BoardItem, kind: OverviewGroup['kind'], ink: Ink, line: readonly ItemField[]): string {
   const links = (i.links ?? []).map(l => linkText(l, ink)).join(' · ')
   const text = fieldLine(line, {
-    ...(i.derived ? {} : { key: keyPart(i.key, i.url, i.name), name: namePart(i.name), ...phaseOf(i.label) }),
+    ...(i.derived ? {} : { key: keyPart(i.key, i.url, i.name), name: namePart(i.name), ...tagPart(i) }),
     ...(kind === 'others' && typeof i.holder === 'object' ? { holder: `**${esc(i.holder.external)}**` } : {}),
     move: `${actLabel(i.act)}${moveText(i.move, actUrl(i), i.moveMark ? ink(i.moveMark) : undefined)}${i.direct ? directText(i.direct, ink, i.act) : ''}`,
     ...(i.wait ? { since: i.wait } : {}), ...(i.chip ? { builder: chipText(i.chip) } : {}), ...(links ? { links } : {}),
@@ -109,7 +112,7 @@ function itemLine(i: BoardItem, kind: OverviewGroup['kind'], ink: Ink, line: rea
 /** A feed's line: an item's line with what changed as old → new, and the session at its end. A session's own turn is named by the session, in bold, linked to its thread. */
 export function changeLine(c: FeedChange, line: readonly ItemField[]): string {
   const holder = arrow(c.holder, h => esc(holderSideWords(h, holderWords)))
-  const label = arrow(c.label, l => phaseOf(l).label!)
+  const label = arrow(c.label, codeTag)
   const move = arrow(c.move, (m, side) => side === 'to' ? moveText(m, c.moveUrl) : oneLine(cutAtWord(m, OLD_MOVE_MAX)))
   return fieldLine(line, {
     key: c.turn && c.url ? `**[${esc(c.key)}](<${c.url}>)**` : keyPart(c.key, c.url, c.name || c.url), name: namePart(c.name),
@@ -217,7 +220,7 @@ function longIdleRow(sessions: HomeBoard['longIdle']): string {
 }
 
 const onYouLine = (n: BoardNeed, line: readonly ItemField[]): string => `- ${fieldLine(line, {
-  ...(n.key ? { key: keyPart(n.key, n.url, n.name), name: namePart(n.name) } : {}), ...phaseOf(n.label),
+  ...(n.key ? { key: keyPart(n.key, n.url, n.name), name: namePart(n.name) } : {}), ...tagPart(n),
   ...(n.holder ? { holder: `**${esc(n.holder)}**` } : {}), move: `${actLabel(n.act)}${moveText(n.text, n.key ? actUrl(n) : n.moveUrl)}${n.direct ? directText(n.direct, m => m, n.act) : ''}`,
   ...(n.wait ? { since: n.wait } : {}), ...(chipOfNeed(n) ? { builder: chipText(chipOfNeed(n)!) } : {}),
 })}`

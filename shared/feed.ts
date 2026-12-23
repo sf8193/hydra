@@ -3,6 +3,7 @@
  * between two progresses of one session, and which of those changes are hand-offs. A gateway draws a change as a line (HomeDrawing.change) in the
  * board's own fields (shared/home-layout.ts), and a hand-off as a nested list (HomeDrawing.handoff).
  */
+import { tagOf } from './phases.js'
 import { actFace, type Act } from './acts.js'
 import { HOLDER_MARKS, itemAskKey, linkLabel, sameLink, type BoardChip, type OverviewHolder, type ProgressOverview, type SentItem } from './home-board.js'
 
@@ -68,7 +69,7 @@ function itemChange(was: SentItem | undefined, now: SentItem | undefined): FeedC
   const i = (now ?? was)!
   const holder = delta<HolderSide>(was ? holderOf(was) : 'new', now ? holderOf(now) : 'removed')
   // An item that is gone says only that: its last label and move are no longer true.
-  const label = now && delta(was?.label, now.label)
+  const label = now && delta(was && tagOf(was).text, tagOf(now).text)
   const move = now && delta(was?.move, now.move)
   if (!holder && !label && !move) return undefined
   return { key: i.key, ...(i.url ? { url: i.url } : {}), ...(i.name ? { name: i.name } : {}), ...(holder ? { holder } : {}), ...(label ? { label } : {}), ...(move ? { move } : {}), ...(move && now?.moveUrl ? { moveUrl: now.moveUrl } : {}) }

@@ -7,7 +7,7 @@ import { itemAskKey } from '../../shared/home-board.js'
 
 // The scoped /action_items board (no tree): every ask is one line, oldest first, the session or builder it came from the chip at its end.
 type Row = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[0][number]
-type Item = { key: string; move: string; holder?: 'you' | 'me' | { external: string }; since: number; builder?: string; moveUrl?: string; act?: { verb: string; via: string } }
+type Item = { key: string; move: string; holder?: 'you' | 'me' | { external: string }; since: number; builder?: string; moveUrl?: string; act?: { verb: string; via: string }; phase?: string[]; label?: string }
 const NOW = 600_000
 const url = (i: number) => `https://discord.com/channels/1350000000000000000/${1582166272206970952n + BigInt(i)}/${1582166310195036234n + BigInt(i)}`
 const session = (id: string, items: Item[], over: Partial<Row> = {}, i = 0): Row => ({
@@ -192,5 +192,19 @@ describe('an item with an act: its label in bold before the move, its icon and w
       `- **K-1** · **Send Slack** [the wire cancel answer to Ops](<${REPLY}>) · 🔗 [draft](<${SLACK}>)`,
       `- **K-2** · [send the reply](<${REPLY}>) · 🔗 [Slack](<${SLACK}>)`,
     ])
+  })
+})
+
+describe('an item with a phase: its dot, then its tag', () => {
+  test('one phase, two tracks (the dot of the one behind), and a label with no phase as before', () => {
+    const r = session('pm', [
+      { key: 'INC-1', move: 'pick the fix', holder: 'you', since: 100_000, phase: ['fixed', 'deciding'] },
+      { key: 'INC-2', move: 'check the login', holder: 'you', since: 110_000, phase: ['investigating'] },
+      { key: 'INC-3', move: 'merge it', holder: 'you', since: 120_000, label: 'cause found' },
+    ], {}, 0)
+    const lines = group(scoped([r], 'pm'), /On you/)
+    expect(lines[0]).toStartWith('- **INC-1** · 🟠 `fixed · deciding` · ')
+    expect(lines[1]).toStartWith('- **INC-2** · 🔴 `investigating` · ')
+    expect(lines[2]).toStartWith('- **INC-3** · `cause found` · ')
   })
 })

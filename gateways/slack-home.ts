@@ -2,6 +2,7 @@
  * The Home board (shared/home-board.ts) as Slack's App Home tab: Block Kit, the board's plain text escaped here and nowhere else.
  */
 
+import { tagOf, type Phase } from '../shared/phases.js'
 import { moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, inTrouble, chipOfNeed, oldestFirst, LONG_IDLE_TITLE, prMentions, type BoardLink, type BoardProgress, type BoardSession, type HomeBoard, type HomeStatus, type BoardNeed, type BoardOnYou, type BoardOverview, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardHeld, type BoardItemLink } from '../shared/home-board.js'
 import { cutAtWord, firstChars } from '../shared/text.js'
 import { homeStatusAction, homeStatusLabel, homeStatusName, homeStatusTone } from '../infra/home-status.js'
@@ -48,7 +49,7 @@ const moveText = (move: string, moveUrl?: string, mark?: string): string => move
 function itemLine(i: BoardItem, kind: OverviewGroup['kind'], line: readonly ItemField[]): string {
   const links = (i.links ?? []).map(l => `${linkFace(l, false, t => `<${url(l.url)}|${esc(t)}>`)}${l.mark ? ` ${l.mark}` : ''}`).join(' · ')
   const text = fieldLine(line, {
-    ...(i.derived ? {} : { key: i.url ? `<${url(i.url)}|${esc(i.key)}>` : `*${esc(i.key)}*`, ...(i.name ? { name: esc(i.name) } : {}), ...(i.label ? { label: `\`${esc(i.label)}\`` } : {}) }),
+    ...(i.derived ? {} : { key: i.url ? `<${url(i.url)}|${esc(i.key)}>` : `*${esc(i.key)}*`, ...(i.name ? { name: esc(i.name) } : {}), ...tagPart(i) }),
     ...(kind === 'others' && typeof i.holder === 'object' ? { holder: `*${esc(i.holder.external)}*` } : {}),
     move: `${actLabel(i.act)}${moveText(i.move, i.moveUrl, i.moveMark)}${i.direct ? directText(i.direct, i.act) : ''}`,
     ...(i.wait ? { since: i.wait } : {}), ...(i.chip ? { builder: chipText(i.chip) } : {}), ...(links ? { links } : {}),
@@ -129,8 +130,10 @@ function longIdleLine(sessions: HomeBoard['longIdle']): string {
   return head + names.join(', ')
 }
 
+/** Where an item stands, as its line's label field: its phase's dot, then its tag in code (shared/phases.ts tagOf). */
+const tagPart = (i: { label?: string; phase?: Phase[] }): { label?: string } => { const t = tagOf(i); return t.text ? { label: `${t.dot ? `${t.dot} ` : ''}\`${esc(t.text)}\`` } : {} }
 const onYouLine = (n: BoardNeed, line: readonly ItemField[]): string => `• ${fieldLine(line, {
-  ...(n.key ? { key: n.url ? `<${url(n.url)}|${esc(n.key)}>` : esc(n.key), ...(n.name ? { name: esc(n.name) } : {}) } : {}), ...(n.label ? { label: `\`${esc(n.label)}\`` } : {}),
+  ...(n.key ? { key: n.url ? `<${url(n.url)}|${esc(n.key)}>` : esc(n.key), ...(n.name ? { name: esc(n.name) } : {}) } : {}), ...tagPart(n),
   ...(n.holder ? { holder: `*${esc(n.holder)}*` } : {}), move: `${actLabel(n.act)}${moveText(n.text, n.moveUrl)}${n.direct ? directText(n.direct, n.act) : ''}`,
   ...(n.wait ? { since: n.wait } : {}), ...(chipOfNeed(n) ? { builder: chipText(chipOfNeed(n)!) } : {}),
 })}`
