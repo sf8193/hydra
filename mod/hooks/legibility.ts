@@ -1,7 +1,9 @@
 // Two-layer legibility gate for outgoing chat messages (experimental).
-// Pure decision logic: no I/O, no work at import. `register.ts` calls this before a gated
-// tool call runs, asks the daemon (`report_legibility_gate`) whether `[experiments] legibility_gate`
-// is on and logs the event, and enforces hard blocks / attaches soft notes only when on.
+// Pure decision logic: no I/O, no clock reads, no work at import. One owner shared by:
+// - `mod/hooks/register.ts` directly for engines that run hydra's mod hooks (`runsHydraMod: true`), and
+// - `app/legibility-gate.ts` (re-exported via `shared/legibility.ts`, invoked from `app/bridge-dispatch.ts`)
+//   for engines without mod hooks (`runsHydraMod: false`).
+// The file lives inside `mod/` because `claude plugin validate mod` refuses symlinks escaping the plugin root.
 
 export type GatedTool =
   | 'reply'

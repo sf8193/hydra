@@ -3,7 +3,7 @@ import type { EngineProfile } from './profile.js'
 export const claude: EngineProfile = {
   label: 'Claude', limitsAccess: true, forkable: true, enforcesReadOnly: true, takesTemplates: true,
   defaultModel: 'spawn', recordsClaudeSessionId: true, dropsNotificationsAtStart: true, reportsTurnEnd: true, judgesOwnDeath: false,
-  hasHourPromptCache: true, losesFirstTurnToExpiredLogin: true, waitsOutLongTools: true, runsOnOtherHost: true, distrustsMidTurnChannel: true,
+  hasHourPromptCache: true, losesFirstTurnToExpiredLogin: true, waitsOutLongTools: true, runsOnOtherHost: true, runsHydraMod: true, distrustsMidTurnChannel: true,
   aliases: {
     'sonnet': 'claude-sonnet-5-6[1m]',
     'sonnet-5-6': 'claude-sonnet-5-6[1m]',

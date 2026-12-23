@@ -63,7 +63,7 @@ import { assertMayPeek } from './child-access.js'
 import { pinOrUnpin } from './pin-message.js'
 import { decisionCardRefusal, isDecisionTool, runDecisionTool } from './decisions.js'
 import { killSessionTool } from './kill-session-tool.js'
-import { recordLegibilityGate } from './legibility-gate.js'
+import { recordLegibilityGate, withDaemonLegibilityGate } from './legibility-gate.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 
 const PRIVATE_HELPER_ALLOWED_TOOLS = new Set([
@@ -298,14 +298,13 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
     }
     const parsedCall = parseToolCall(name, args)
     if (!parsedCall.ok) {
-      if (parsedCall.unknownTool) {
-        return { content: [{ type: 'text', text: parsedCall.error }], isError: true }
-      }
+      if (parsedCall.unknownTool) return { content: [{ type: 'text', text: parsedCall.error }], isError: true }
       throw new Error(parsedCall.error)
     }
     const call = parsedCall.call
-    if (isDecisionTool(call)) return { content: [{ type: 'text', text: await runDecisionTool(call, callerSessionId) }] }
-    switch (call.name) {
+    return await withDaemonLegibilityGate(callerSessionId, call.name, call.args as Record<string, unknown>, async () => {
+      if (isDecisionTool(call)) return { content: [{ type: 'text', text: await runDecisionTool(call, callerSessionId) }] }
+      switch (call.name) {
       case 'reply': {
         const { chat_id, text = '', reply_to, files = [], idempotency_key, broadcast, progress } = call.args
         const said = { note: '', lead: '' }   // what of a posted reply's progress was ignored, cut or refused, for its result (a refusal leads it)
@@ -895,6 +894,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         throw new Error('unreachable')
       }
     }
+    })
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     return {

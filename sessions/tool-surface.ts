@@ -77,11 +77,15 @@ export const isWriteConfinedSession = (sessionId: string): boolean => sessionId 
 
 const LEGIBILITY_TOOLS: readonly SessionTool[] = UNIVERSAL_TOOLS.filter(t => LEGIBILITY_TOOL_NAMES.has(t.name))
 
-/** The tool list a session is offered: what its kind and capabilities give, less the decision tools while `[decisions] enabled` is off, plus the legibility-gate reporter while `[experiments] legibility_gate` is on. */
+/** Whether this session reports legibility checks from hydra's mod (`runsHydraMod: true`); other engines are gated daemon-side. */
+const usesModLegibilityReporter = (sessionId: string): boolean =>
+  legibilityGateEnabled() && engineProfile(registry.get(sessionId)?.engine)?.runsHydraMod === true
+
+/** The tool list a session is offered: what its kind and capabilities give, less the decision tools while `[decisions] enabled` is off, plus the legibility-gate reporter while `[experiments] legibility_gate` is on for mod-enabled engines. */
 export function getToolsForSession(sessionId: string): SessionTool[] {
   const tools = toolsOf(sessionId)
   const base = decisionsEnabled() ? tools : tools.filter(t => !DECISION_TOOL_NAMES.has(t.name)).map(withoutDecisions)
-  return legibilityGateEnabled() ? [...base, ...LEGIBILITY_TOOLS] : base
+  return usesModLegibilityReporter(sessionId) ? [...base, ...LEGIBILITY_TOOLS] : base
 }
 
 /** A tool as it was before decisions, for the one that says something of them: `kill_session`, less its note and its `drop_decisions`. */
@@ -119,7 +123,7 @@ function toolsOf(sessionId: string): SessionTool[] {
 
 /** O(1) name-only check — avoids rebuilding the full tool list on every tool_call. */
 export function isToolAllowed(sessionId: string, toolName: string): boolean {
-  if (LEGIBILITY_TOOL_NAMES.has(toolName)) return legibilityGateEnabled()
+  if (LEGIBILITY_TOOL_NAMES.has(toolName)) return usesModLegibilityReporter(sessionId)
   if (DECISION_TOOL_NAMES.has(toolName) && !decisionsEnabled()) return false
   if (sessionId === 'main') {
     return BASE_TOOLS.master_orchestrator.has(toolName) || ALL_CAPABILITY_TOOLS.main_handoff.has(toolName)
