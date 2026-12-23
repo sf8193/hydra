@@ -13,7 +13,7 @@ const PR = 'https://github.com/o/r/pull/1949'
 describe('rows from a real board, with the builder named generically', () => {
   // Guards: "Your yes on the 4 names + 2 picks; review the builder's PR" on the operator's board: no verb first and two asks, with nothing to tap.
   test('"Your yes on the 4 names + 2 picks; review the builder\'s PR" draws two warnings, and its fix reads clean', () => {
-    const bad = item({ key: 'NAMES-1', name: 'Name picks', move: "Your yes on the 4 names + 2 picks; review the builder's PR" })
+    const bad = item({ key: 'NAMES-1', name: 'Name picks', act: undefined, move: "Your yes on the 4 names + 2 picks; review the builder's PR" })
     const notes = readNotes([bad])[0]!
     expect(notes).toContain('not an act')
     expect(notes).toContain('two asks')
@@ -22,12 +22,18 @@ describe('rows from a real board, with the builder named generically', () => {
     expect(readNotes(fixed)).toEqual([])
   })
   test('a wait is not an act for the operator; a PR or ticket named without its link is flagged; "I", "my" and a condition on an answer are flagged', () => {
-    expect(readNotes([item({ key: 'A', name: 'Bank call', move: 'waiting for the bank', moveUrl: PR })])[0]).toContain('not an act')
+    expect(readNotes([item({ key: 'A', name: 'Bank call', act: undefined, move: 'waiting for the bank', moveUrl: PR })])[0]).toContain('not an act')
     expect(readNotes([item({ key: 'B', name: 'Merge fix', move: 'merge PR 2041', moveUrl: PR })])[0]).toContain('PR 2041 is named but not linked')
     expect(readNotes([item({ key: 'C', name: 'Merge fix', move: 'merge PR 1949', moveUrl: PR })])).toEqual([])
     expect(readNotes([item({ key: 'CASE-1', name: 'Wire', move: 'approve the wire in CASE-9', moveUrl: PR })])[0]).toContain('CASE-9 is named but not linked')
     expect(readNotes([item({ key: 'E', name: 'Pick tier', move: 'pick my favourite tier', moveUrl: PR })])[0]).toContain('only you know')
     expect(readNotes([item({ key: 'F', name: 'Ship it', move: 'ship it if the lead says yes', moveUrl: PR })])[0]).toContain('only you know')
+  })
+  // Guards: the warning asking for a verb first on an item whose act is the verb: the board draws "**Send Slack** the wire cancel answer to Ops", the move its object.
+  test('with an act, the move is its object: no warning that it does not start with a verb', () => {
+    const sent = item({ key: 'INC-1', name: 'Wire cancel', act: { verb: 'send', via: 'slack' }, move: 'the wire cancel answer to Ops', moveUrl: PR })
+    expect(readNotes([sent])).toEqual([])
+    expect(readNotes([{ ...sent, act: undefined }])[0]).toContain('not an act')
   })
   // Guards: a false warning (a verb the check did not know, another language, a version or hash read as a ticket) teaching agents to ignore the true ones. Each of these reads well and draws none.
   test('moves that read well draw no warning: any verb, another language, one ask joined by "and", a number that is no ticket or PR', () => {

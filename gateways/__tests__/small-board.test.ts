@@ -45,19 +45,19 @@ describe('a small /action_items', () => {
   test('golden render', () => {
     expect(textOf(board([pm, camel], 'small')).split('\n\n').slice(0, 3).join('\n\n')).toBe([
       '## 🫵 On you · 2 cases',
-      `[INC-6001](<${PAGE}>) **Wire cancel** · 🟠 \`fixed · deciding\``,
+      `🧭 [INC-6001](<${PAGE}>) **Wire cancel** · 🟠 \`fixed · deciding\``,
       `⠀⠀◦ ❶ **Decide** [pick the refund path](${R(0)}) ➢ 🗳️ [card](<${url(9)}>) · ⚠ 2d`,
       `⠀⠀◦ ❷ **Send Slack** [send the cancel answer to Ops](${R(1)}) ➢ 🔗 [draft](<${SLACK}>)`,
-      'Slack ask **Fee question**',
+      '🧭 Slack ask **Fee question**',
       `⠀⠀◦ ❶ [answer the fee question](${R(2)}) ➢ [link ↗](<${TOOL}>)`,
       '',
       '## 🤖 On me (pm) · 1 case',
-      `INC-6003 **Ledger fix** · \`cause found\` · [camel](<${url(1)}>)`,
+      `🧭 INC-6003 **Ledger fix** · \`cause found\` · [camel](<${url(1)}>)`,
       '⠀⠀◦ ❶ review the ledger fix',
       '',
       '## 🤼 On others · 1 case',
       '🌐 `External` **Thomas** ›',
-      '⠀⠀INC-6002 **Bank file** · 🔴 `investigating`',
+      '⠀⠀🧭 INC-6002 **Bank file** · 🔴 `investigating`',
       '⠀⠀⠀⠀◦ ❶ confirm the file was sent',
     ].join('\n'))
   })
@@ -79,12 +79,12 @@ describe('a small /action_items', () => {
     const asker = session('owl', [], { parentId: 'pm', progress: { inFlight: 'on it', next: 'say which bank', needsYou: [], at: NOW - 2 * DAY, holder: 'you' } as never }, 3)
     const text = lines(board([pm, camel, asker], 'small'))
     expect(text).toContain('## 🫵 On you · 3 cases')
-    expect(text.find(l => l.includes('say which bank'))).toMatch(/^\[say which bank\]\(<.+>\) · ⚠ 2d · \[owl\]\(<.+>\)$/)
+    expect(text.find(l => l.includes('say which bank'))).toMatch(/^🧭 \[say which bank\]\(<.+>\) · ⚠ 2d · \[owl\]\(<.+>\)$/)
   })
 
   // Guards: a needs_you line drawn at the left edge with no emoji before it, read by Discord as a heading, subtext or a list.
   test('a line that starts with session text draws as written, never as a heading, subtext or list', () => {
-    const own = session('pm', [], { progress: { inFlight: 'on it', next: 'go on', needsYou: ['# Approve the wire', '-# tiny', '1. pick the tier', '- the bank'], at: 0 } as never }, 0)
+    const own = session('pm', [], { emoji: undefined, progress: { inFlight: 'on it', next: 'go on', needsYou: ['# Approve the wire', '-# tiny', '1. pick the tier', '- the bank'], at: 0 } as never }, 0)
     const text = lines(board([own], 'small'))
     for (const raw of ['# Approve the wire', '-# tiny', '1. pick the tier', '- the bank']) {
       const line = text.find(l => l.includes(raw.replace(/^\W+|^\d+\.\s/, '').slice(0, 6)))!
@@ -99,7 +99,7 @@ describe('a small /action_items', () => {
     const b = session('owl', [{ key: 'K-1', name: 'Fee', move: 'pick the fee', holder: 'you', since: NOW - 4_000 }], { parentId: 'pm' }, 3)
     const text = lines(board([a, b], 'small'))
     expect(text).toContain('## 🫵 On you · 2 cases')
-    expect(text.filter(l => /^K-1 /.test(l))).toEqual(['K-1 **Wire**', `K-1 **Fee** · [owl](<${url(3)}>)`])
+    expect(text.filter(l => /^🧭 K-1 /.test(l))).toEqual(['🧭 K-1 **Wire**', `🧭 K-1 **Fee** · [owl](<${url(3)}>)`])
   })
 
   // Guards: a case whose steps two people hold counted once per person in On others' title.
@@ -111,5 +111,52 @@ describe('a small /action_items', () => {
     const text = lines(board([own], 'small'))
     expect(text).toContain('## 🤼 On others · 1 case')
     expect(text.filter(l => l.includes('INC-7'))).toHaveLength(2)
+  })
+  // Guards: a block head with no emoji, where the feed's starts with its builder's (🐺 [NOCF-142]).
+  test("a case's head starts with the emoji of the session it rolls up to", () => {
+    const a = session('pm', [{ key: 'NOCF-9', name: 'Reply', move: 'send the reply', holder: { external: 'wolf' }, since: NOW - 5_000, builder: 'wolf' }], { emoji: '🧭' }, 0)
+    const w = session('wolf', [], { parentId: 'pm', emoji: '🐺' }, 4)
+    expect(lines(board([a, w], 'small'))).toContain(`🐺 NOCF-9 **Reply** · [wolf](<${url(4)}>)`)
+  })
+
+  // Guards: one case drawn as two blocks, as the operator saw: the PM's item on a builder and the builder's own steps of that case.
+  test("a PM's item on a builder and the builder's own steps are one case; the PM's restatement gives way to the builder's own words", () => {
+    const pmOf = (move: string) => session('pm', [{ key: 'NOCF-143', name: 'Reply', move, holder: 'you', since: NOW - 9_000, builder: 'deer', act: { verb: 'send', via: 'slack' } }], {}, 0)
+    const deer = (items: Item[]) => session('deer', items, { parentId: 'pm', emoji: '🦌' }, 5)
+    // The builder says the ask under a step key, in its own words: the PM's restatement is dropped.
+    const said = lines(board([pmOf('to Michael: the drafted reply'), deer([{ key: 'NOCF-143·2', move: 'Send the drafted reply to Michael', holder: 'you', since: NOW - 5_000, moveUrl: SLACK }])], 'small'))
+    expect(said).toContain('## 🫵 On you · 1 case')
+    expect(said.filter(l => l.includes('NOCF-143'))).toHaveLength(1)
+    expect(said.filter(l => /drafted reply/.test(l))).toEqual([`⠀⠀◦ ❶ [Send the drafted reply to Michael](<${SLACK}>)`])
+    // The builder's item of the PM's own key, which the PM's stood for, is drawn in its place beside the builder's other step.
+    const folded = lines(board([pmOf('to Michael: the drafted reply'), deer([
+      { key: 'NOCF-143', name: 'Reply', move: 'Send the drafted reply to Michael', holder: 'you', since: NOW - 5_000 },
+      { key: 'NOCF-143·2', move: 'close the ticket', holder: 'you', since: NOW - 4_000 },
+    ])], 'small'))
+    expect(folded.filter(l => l.includes('NOCF-143'))).toHaveLength(1)
+    expect(folded.filter(l => l.startsWith('⠀⠀◦'))).toEqual(['⠀⠀◦ ❶ Send the drafted reply to Michael', '⠀⠀◦ ❷ close the ticket'])
+  })
+
+  // Guards: a decision card loose on the board, far from its case, or drawn as a bare question with no way to answer it.
+  test("a card is a Decide step under its case; a card with no case is in a last block, Decisions", () => {
+    const card = (id: string, question: string, extra: object = {}) => ({ id, question, since: NOW - 5_000, url: url(30), ...extra })
+    const own = session('pm', [{ key: 'INC-9', name: 'Wire', move: 'review the ledger fix', holder: { external: 'Thomas' }, since: NOW - 9_000 }], {}, 0)
+    const owl = session('owl', [], { parentId: 'pm', emoji: '🦉', decisions: [card('d1', 'Refund the fee?', { case: 'NOCF-1' }), card('d2', 'Chase the bank?')] } as never, 3)
+    const text = lines(board([own, owl], 'small'))
+    const from = text.indexOf('## 🫵 On you · 2 cases')
+    expect(text.slice(from + 1, from + 5)).toEqual([
+      `🦉 **NOCF-1** · [owl](<${url(3)}>)`,
+      `⠀⠀◦ ❶ **Decide** Refund the fee? ➢ 🗳️ [card](<${url(30)}>)`,
+      '🗳️ **Decisions**',
+      `⠀⠀◦ ❶ **Decide** Chase the bank? ➢ 🗳️ [card](<${url(30)}>) · [owl](<${url(3)}>)`,
+    ])
+  })
+
+  // Guards: Discord drawing the escape of an underscore inside a word as a literal "\_" (DRY\_RUN=1).
+  test('an underscore inside a word is drawn as written, not escaped', () => {
+    const own = session('pm', [{ key: 'K-2', name: 'Dry run', move: 'run it with DRY_RUN=1 and dry_run on', holder: 'you', since: NOW - 5_000, moveUrl: TOOL }], {}, 0)
+    const text = textOf(board([own], 'small'))
+    expect(text).toContain('DRY_RUN=1 and dry_run on')
+    expect(text).not.toContain('\\_')
   })
 })

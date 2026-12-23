@@ -167,7 +167,7 @@ describe('the board order', () => {
     expect(ov.groups[0]!.items.map(i => i.key)).toEqual(['K-1'])
     expect(ov.groups[0]!.above).toBeUndefined()
     const plain = build([{ ...row('root', 'needs_you', 0), openLines: true, progress: { inFlight: 'a', next: 'b', needsYou: ['pick one'], at: NOW - 1000 } }], 'root')
-    expect(plain.onYou!.needs).toEqual([{ text: 'pick one', since: NOW - 1000 }])
+    expect(plain.onYou!.needs).toEqual([{ text: 'pick one', since: NOW - 1000, emoji: plain.sessions[0]!.emoji }])
   })
 
   // Guards: a need waiting for days heading the block of every session; and a need folded out of the block vanishing from the board.
