@@ -588,6 +588,8 @@ export type HydraConfig = {
   sessionNotes?: SessionNotes
   /** `[decisions] enabled = true`: sessions may put a choice to the operator as a card (`decision`), and everything that serves one is on. Absent: off, and hydra is as it was without decisions. */
   decisions?: { enabled: boolean }
+  /** `[experiments]`: opt-in experimental switches, each off by default. `legibilityGate`: runs the hydra mod's two-layer legibility gate on outgoing chat messages. */
+  experiments?: { legibilityGate: boolean }
   /** `[home.<surface>]`: the layout a surface draws Home in, by surface (`discord`, `slack`). Absent: each surface draws its default (shared/home-layout.ts). */
   home?: Record<string, HomeSetting>
   /** `[home] link_icons`: the icon a kind of link draws with on the board and in every feed (shared/link-icons.ts). Absent: each kind its default. */

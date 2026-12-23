@@ -26,9 +26,9 @@ export { RESTRICTION_KEYS, VITALS_DEFAULTS, normalizeAddress }
 
 export const EMPTY_CONFIG: HydraConfig = Object.freeze({ connectors: {}, gateways: {}, slackApps: {}, people: {}, specialists: {}, places: {}, schedules: {}, rules: [] }) as HydraConfig
 
-const TOP_KEYS = ['operator', 'main', 'gateways', 'connectors', 'slack', 'people', 'specialists', 'defaults', 'places', 'schedules', 'rules', 'guard', 'vitals', 'events', 'mcp_servers', 'restricted', 'threads', 'agy', 'home', 'tickets', 'decisions', 'operator_rules', 'hosts', 'feeds']
+const TOP_KEYS = ['operator', 'main', 'gateways', 'connectors', 'slack', 'people', 'specialists', 'defaults', 'places', 'schedules', 'rules', 'guard', 'vitals', 'events', 'mcp_servers', 'restricted', 'threads', 'agy', 'home', 'tickets', 'decisions', 'experiments', 'operator_rules', 'hosts', 'feeds']
 /** Keys a file may set without an operator: the operator itself, `[main]`, which says how main runs, `[threads]`, which says what the operator's CLI may do to a thread, not who reaches what, and `[agy]`, which says what an agy launch may write. */
-const OPERATOR_FREE_KEYS = ['operator', 'main', 'threads', 'agy', 'home', 'tickets', 'decisions']
+const OPERATOR_FREE_KEYS = ['operator', 'main', 'threads', 'agy', 'home', 'tickets', 'decisions', 'experiments']
 /** `[main]`: the operator's harness, as `[specialists.<id>]` is a specialist. */
 const MAIN_KEYS = ['model']
 
@@ -91,6 +91,10 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
   const decisionsTable = table(doc.decisions, 'decisions') ?? {}
   unknownKeys(decisionsTable, ['enabled'], 'decisions')
   const decisionsOn = bool(decisionsTable, 'enabled', 'decisions') ?? false
+  // [experiments]: opt-in experimental features, all off by default.
+  const experimentsTable = table(doc.experiments, 'experiments') ?? {}
+  unknownKeys(experimentsTable, ['legibility_gate'], 'experiments')
+  const legibilityGateOn = bool(experimentsTable, 'legibility_gate', 'experiments') ?? false
   const agyTable = table(doc.agy, 'agy') ?? {}
   unknownKeys(agyTable, ['link_claude'], 'agy')
   const agyLinkClaude = bool(agyTable, 'link_claude', 'agy') ?? false
@@ -142,5 +146,5 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
   wholeFileChecks({ operator, people, specialists, slackApps, mcpServers, rules, schedules, places, connectors, gateways }, r, env)
 
   if (errors.length) return { ok: false, errors, warnings }
-  return { ok: true, config: { ...(operator && { operator }), ...(main && { main }), connectors, gateways, ...(Object.keys(gateSettings).length && { gateSettings }), ...(Object.keys(channels).length && { channels }), slackApps, ...(slackLineEmoji && { slackLineEmoji }), people, specialists, places, schedules, rules, ...(Object.keys(mcpServers).length && { mcpServers }), ...(offLimits.length && { offLimits }), ...(operatorRules.length && { operatorRules }), ...(Object.keys(operatorRuleCeilings).length && { operatorRuleCeilings }), ...(allowUnprovenMacos && { allowUnprovenMacos }), ...(Object.keys(home).length && { home }), ...(linkIcons && { linkIcons }), ...(tickets && { tickets }), ...(Object.keys(hosts).length && { hosts }), ...(Object.keys(feeds).length && { feeds }), ...(allowThreadDestroy && { allowThreadDestroy }), ...(sessionNotes && sessionNotes !== DEFAULT_SESSION_NOTES && { sessionNotes }), ...(decisionsOn && { decisions: { enabled: true } }), ...(agyLinkClaude && { agyLinkClaude }), ...(guard && { guard }), ...(vitals && { vitals }), ...(events && { events }) }, warnings }
+  return { ok: true, config: { ...(operator && { operator }), ...(main && { main }), connectors, gateways, ...(Object.keys(gateSettings).length && { gateSettings }), ...(Object.keys(channels).length && { channels }), slackApps, ...(slackLineEmoji && { slackLineEmoji }), people, specialists, places, schedules, rules, ...(Object.keys(mcpServers).length && { mcpServers }), ...(offLimits.length && { offLimits }), ...(operatorRules.length && { operatorRules }), ...(Object.keys(operatorRuleCeilings).length && { operatorRuleCeilings }), ...(allowUnprovenMacos && { allowUnprovenMacos }), ...(Object.keys(home).length && { home }), ...(linkIcons && { linkIcons }), ...(tickets && { tickets }), ...(Object.keys(hosts).length && { hosts }), ...(Object.keys(feeds).length && { feeds }), ...(allowThreadDestroy && { allowThreadDestroy }), ...(sessionNotes && sessionNotes !== DEFAULT_SESSION_NOTES && { sessionNotes }), ...(decisionsOn && { decisions: { enabled: true } }), ...(legibilityGateOn && { experiments: { legibilityGate: true } }), ...(agyLinkClaude && { agyLinkClaude }), ...(guard && { guard }), ...(vitals && { vitals }), ...(events && { events }) }, warnings }
 }

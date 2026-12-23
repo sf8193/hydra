@@ -98,6 +98,8 @@ export const TOP: Record<keyof HydraConfig, Class> = {
   main: 'plain', sessionNotes: 'plain', slackLineEmoji: 'plain', vitals: 'plain', events: 'plain', home: 'plain', linkIcons: 'plain', tickets: 'plain',
   // Whether sessions may put choices to the operator, and what hydra writes and draws for them.
   decisions: 'loud',
+  // Opt-in experiments that change how sessions interact with the operator.
+  experiments: 'loud',
   // Which machines run sessions, and how many each takes.
   hosts: 'loud',
   // Who can read what sessions say of their work.

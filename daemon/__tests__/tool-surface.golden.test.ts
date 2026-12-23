@@ -1,10 +1,11 @@
 // Golden: which tools every non-restricted session may call, over every tool the daemon defines. Written against the
 // code before the restricted tool set and kept green through it: adding a type must not move any other type.
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, spyOn, test } from 'bun:test'
 import { registry } from '../../sessions/registry.js'
-import { getToolsForSession, isToolAllowed } from '../../sessions/tool-surface.js'
+import { transport } from '../../sessions/bridge-transport.js'
+import { advertiseTools, getToolsForSession, isToolAllowed, pushChangedToolSurfaces } from '../../sessions/tool-surface.js'
 import { UNIVERSAL_TOOLS } from '../../shared/tool-definitions.js'
-import { DECISION_TOOL_NAMES } from '../../shared/constants.js'
+import { DECISION_TOOL_NAMES, LEGIBILITY_TOOL_NAMES } from '../../shared/constants.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import { EMPTY_CONFIG } from '../../config/load.js'
 
@@ -48,5 +49,45 @@ test('turning decisions on adds the decision tools to the sessions that have the
     for (const id of ['g-orch', 'g-guest', 'main']) expect(gained(id)).toEqual([[], []])
   } finally {
     for (const id of ['g-owner', 'g-guest', 'g-orch']) registry.delete(id)
+  }
+})
+
+// With [experiments] legibility_gate on, every session kind gains report_legibility_gate (and nothing else); off, none has it.
+test('turning [experiments] legibility_gate on adds report_legibility_gate to every session kind', () => {
+  mk('g-owner', 'thread_owner'); mk('g-guest', 'thread_guest'); mk('g-orch', 'master_orchestrator')
+  mk('g-restricted', 'thread_owner', { policy: { specialist: 'ops', restricted: true, id: 'r' } })
+  mk('g-confined', 'thread_owner', { policy: { specialist: 'ops', restricted: false, canOnlyWriteTo: { workdir: '/w', denyCommands: [], cannotRead: [], servers: [] }, id: 'c' } })
+  try {
+    const ids = ['g-owner', 'g-guest', 'g-orch', 'g-restricted', 'g-confined', 'main']
+    const names = (id: string): string[][] => [allowed(id), getToolsForSession(id).map(t => t.name).sort()]
+    const off = Object.fromEntries(ids.map(id => [id, names(id)]))
+    _setHydraConfigForTesting({ ...EMPTY_CONFIG, experiments: { legibilityGate: true } })
+    const gained = (id: string) => names(id).map((on, i) => on.filter(n => !off[id][i].includes(n)))
+    const expected = [[...LEGIBILITY_TOOL_NAMES].sort(), [...LEGIBILITY_TOOL_NAMES].sort()]
+    for (const id of ids) expect(gained(id)).toEqual(expected)
+  } finally {
+    for (const id of ['g-owner', 'g-guest', 'g-orch', 'g-restricted', 'g-confined']) registry.delete(id)
+  }
+})
+
+// Regression: main has no registry entry, so pushChangedToolSurfaces must still push tools_update to main on config reload.
+test('pushChangedToolSurfaces pushes tools_update to main when legibility_gate toggles on and off', () => {
+  const pushed: Array<{ id: string; hasReporter: boolean }> = []
+  const spy = spyOn(transport, 'sendOrQueue').mockImplementation(((id: string, msg: { type: string; tools?: Array<{ name: string }> }) => {
+    if (msg.type === 'tools_update') pushed.push({ id, hasReporter: !!msg.tools?.some(t => t.name === 'report_legibility_gate') })
+  }) as any)
+  try {
+    _setHydraConfigForTesting(EMPTY_CONFIG)
+    advertiseTools('main')
+    _setHydraConfigForTesting({ ...EMPTY_CONFIG, experiments: { legibilityGate: true } })
+    pushChangedToolSurfaces()
+    _setHydraConfigForTesting(EMPTY_CONFIG)
+    pushChangedToolSurfaces()
+    expect(pushed).toEqual([
+      { id: 'main', hasReporter: true },
+      { id: 'main', hasReporter: false },
+    ])
+  } finally {
+    spy.mockRestore()
   }
 })

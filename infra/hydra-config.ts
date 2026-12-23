@@ -160,6 +160,9 @@ export function reloadHydraConfig(): void {
 /** `[decisions] enabled`: whether the decision cards are on. Read at each use, so an edit applies at once; off when absent. */
 export const decisionsEnabled = (): boolean => currentHydraConfig().decisions?.enabled === true
 
+/** `[experiments] legibility_gate`: whether the mod's outgoing-message legibility gate is on. Read at each use; off when absent. */
+export const legibilityGateEnabled = (): boolean => currentHydraConfig().experiments?.legibilityGate === true
+
 /** `[threads] session_notes`: what a thread shows of the sends between sessions. Read at each use, so an edit applies at once. */
 export const sessionNotesMode = (): SessionNotes => currentHydraConfig().sessionNotes ?? DEFAULT_SESSION_NOTES
 

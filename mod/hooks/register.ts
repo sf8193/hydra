@@ -5,6 +5,7 @@ import type { On } from 'claude-code'
 import { channelChats } from './reply.ts'
 import { addedWorktrees, githubMcpPost, githubPost, postedLinks, submittedPrUrls } from './watch.ts'
 import { usageReport } from './usage.ts'
+import { checkSkipRules, createLegibilityState, evaluateLegibility, hasActiveDeny, isLegibilityReporterTool, matchGatedTool, targetKeyOf } from './legibility.ts'
 
 const BRIDGE = 'plugin:discord:discord'
 // Chats with a Discord message this session hasn't answered (reply) or acknowledged (react) yet.
@@ -13,6 +14,8 @@ const unanswered = new Set<string>()
 let ambiguous = false
 // Rate-limit windows moved (or none reported yet) and the daemon has not been told.
 let usageUnsent = true
+// Per-session state for the experimental legibility gate (cleared on session.end).
+const legibility = createLegibilityState()
 
 export function register(on: On) {
   // A PR this session opened or pushed gets watched, so review comments reach its thread.
@@ -62,9 +65,10 @@ export function register(on: On) {
     return r
   })
 
-  // A session that ends (exit, /clear, resume) takes its context line with it: the next conversation starts empty.
+  // A session that ends (exit, /clear, resume) takes its context line and legibility cache with it: the next conversation starts empty.
   on('session.end', ($, e, next) => {
     $.ui.status(undefined)
+    legibility.reset()
     return next(e)
   })
 
@@ -74,18 +78,45 @@ export function register(on: On) {
     if (unanswered.size > 1) ambiguous = true
     return next(e)
   })
-  // Every tool call's observers (an event takes one hook without a matcher, and a GitHub MCP tool's name has no fixed spelling to match):
+  // Every tool call's observers and pre-call gates (an event takes one hook without a matcher):
+  // - the experimental legibility gate: while `[experiments] legibility_gate` is on, checks outgoing chat messages
+  //   before sending, logs to <state dir>/legibility-gate.jsonl through the daemon, and fails open on any error.
   // - the reply guard: a reply or react answers its chat.
   // - a call that posts on GitHub is reported as it starts and as it ends, with what its output says it posted, so the
   //   daemon's watch that delivers to this session skips it (connectors/github/own-posts.ts). A failed report only
   //   means the post may come back, as before.
   on('tool.call', async ($, e, next) => {
+    const gated = matchGatedTool(e.tool)
+    let softNote: string | undefined
+    if (gated) {
+      try {
+        const now = Date.now()
+        const args = e as Record<string, unknown>
+        const targetKey = targetKeyOf(gated, args)
+        const target = checkSkipRules(gated, args, { hasPendingDeny: hasActiveDeny(legibility, targetKey, now) })
+        // The daemon advertises `report_legibility_gate` only while `[experiments] legibility_gate = true` in hydra.toml.
+        if (!target.skip && (await $.tool.list()).some(t => isLegibilityReporterTool(t.name))) {
+          const decision = evaluateLegibility(legibility, gated, target.audience, target.targetKey, target.text, now)
+          const reported = await $.mcp.call(BRIDGE, 'report_legibility_gate', decision.logEntry)
+          // Only enforce and update per-session state when the daemon accepted the report (gate is on in hydra.toml).
+          if (!reported.isError) {
+            decision.commit()
+            if (decision.action === 'deny') return { deny: decision.denyReason }
+            softNote = decision.softNote
+          }
+        }
+      } catch (err) {
+        // Fail open: a message must never be lost to a hook error.
+        $.ui.log(`legibility-gate error (allowed): ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
     const post = e.tool === 'Bash' ? githubPost(e.command) : githubMcpPost(e.tool, e)
     const since = new Date().toISOString()
     if (post) await $.mcp.call(BRIDGE, 'report_github_post', { since, urls: post.prs, pr_numbers: post.numbers, unlinked: post.unlinked }).catch(() => undefined)
     const r = await next(e)
     if ((e.tool === 'mcp__plugin_discord_discord__reply' || e.tool === 'mcp__plugin_discord_discord__react') && !r.deny && !r.isError) unanswered.delete(String(e.chat_id))
     if (post) await $.mcp.call(BRIDGE, 'report_github_post', { since, done: true, urls: [...post.prs, ...postedLinks(r.text ?? '')], pr_numbers: post.numbers, unlinked: post.unlinked }).catch(() => undefined)
+    if (softNote && !r.deny && !r.isError) return { ...r, context: [...(r.context ?? []), softNote] } as typeof r
     return r
   })
   // Stop is the main loop ending a turn (an API error raises StopFailure, a subagent SubagentStop). A session that is

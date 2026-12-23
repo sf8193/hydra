@@ -206,6 +206,20 @@ export type ToolArgsMap = {
     /** Observer payload: malformed entries are dropped by parseRateLimits, never rejected. */
     rate_limits?: unknown
   }
+  report_legibility_gate: {
+    tool: string
+    audience: string
+    layer?: number
+    rules_fired: string[]
+    hard_rules_fired: string[]
+    soft_rules_fired: string[]
+    len_before: number
+    first_line_before: string
+    passed: boolean
+    len_after?: number
+    first_line_after?: string
+    changed?: boolean
+  }
 }
 
 // Compile-time guard: ToolArgsMap keys must exactly match ToolName.
@@ -422,6 +436,20 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
   },
   report_usage: {
     rate_limits: 'unknown',
+  },
+  report_legibility_gate: {
+    tool: { kind: 'string', required: true },
+    audience: { kind: 'string', required: true },
+    layer: 'number',
+    rules_fired: { kind: 'string[]', required: true },
+    hard_rules_fired: { kind: 'string[]', required: true },
+    soft_rules_fired: { kind: 'string[]', required: true },
+    len_before: { kind: 'number', required: true },
+    first_line_before: { kind: 'string', required: true },
+    passed: { kind: 'boolean', required: true },
+    len_after: 'number',
+    first_line_after: 'string',
+    changed: 'boolean',
   },
 }
 

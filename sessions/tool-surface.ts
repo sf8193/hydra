@@ -1,15 +1,14 @@
 import { registry } from './registry.js'
 import { transport } from './bridge-transport.js'
 import { computeToolsForSession, type SessionTool } from '../engines/bridge-tools.js'
-import { CONFINED_TOOLS as TYPED_CONFINED_TOOLS, BASE_TOOLS as TYPED_BASE_TOOLS, ALL_CAPABILITY_TOOLS as TYPED_ALL_CAPABILITY_TOOLS } from '../shared/constants.js'
-import { DECISION_TOOL_NAMES } from '../shared/constants.js'
-import { KILL_DECISIONS_NOTE, KILL_DROP_DECISIONS } from '../shared/tool-definitions.js'
+import { CONFINED_TOOLS as TYPED_CONFINED_TOOLS, BASE_TOOLS as TYPED_BASE_TOOLS, ALL_CAPABILITY_TOOLS as TYPED_ALL_CAPABILITY_TOOLS, DECISION_TOOL_NAMES, LEGIBILITY_TOOL_NAMES } from '../shared/constants.js'
+import { KILL_DECISIONS_NOTE, KILL_DROP_DECISIONS, UNIVERSAL_TOOLS } from '../shared/tool-definitions.js'
 import type { ToolBase, ToolName, Capability, DerivedCapability } from '../shared/constants.js'
 import { isRestricted } from '../shared/policy-record.js'
 import type { SessionInfo } from './registry.js'
 import { resolveEngine } from './engine-instances.js'
 import { specialistOf, boundAs, sendsToOf } from './specialists.js'
-import { currentHydraConfig, decisionsEnabled, onHydraConfigLoad } from '../infra/hydra-config.js'
+import { currentHydraConfig, decisionsEnabled, legibilityGateEnabled, onHydraConfigLoad } from '../infra/hydra-config.js'
 import { slackConfigured } from '../config/types.js'
 import { engineProfile } from '../shared/engines/index.js'
 
@@ -76,10 +75,13 @@ export const confinedToWorkdir = (info: SessionInfo): boolean =>
 /** Whether this session's record says its writes are confined (`can_only_write_to`), or its bridge declared it: it holds CONFINED_TOOLS and nothing a capability would add. */
 export const isWriteConfinedSession = (sessionId: string): boolean => sessionId !== 'main' && (declaredConfined.has(sessionId) || !!registry.get(sessionId)?.policy?.canOnlyWriteTo)
 
-/** The tool list a session is offered: what its kind and capabilities give, less the decision tools while `[decisions] enabled` is off. */
+const LEGIBILITY_TOOLS: readonly SessionTool[] = UNIVERSAL_TOOLS.filter(t => LEGIBILITY_TOOL_NAMES.has(t.name))
+
+/** The tool list a session is offered: what its kind and capabilities give, less the decision tools while `[decisions] enabled` is off, plus the legibility-gate reporter while `[experiments] legibility_gate` is on. */
 export function getToolsForSession(sessionId: string): SessionTool[] {
   const tools = toolsOf(sessionId)
-  return decisionsEnabled() ? tools : tools.filter(t => !DECISION_TOOL_NAMES.has(t.name)).map(withoutDecisions)
+  const base = decisionsEnabled() ? tools : tools.filter(t => !DECISION_TOOL_NAMES.has(t.name)).map(withoutDecisions)
+  return legibilityGateEnabled() ? [...base, ...LEGIBILITY_TOOLS] : base
 }
 
 /** A tool as it was before decisions, for the one that says something of them: `kill_session`, less its note and its `drop_decisions`. */
@@ -117,6 +119,7 @@ function toolsOf(sessionId: string): SessionTool[] {
 
 /** O(1) name-only check — avoids rebuilding the full tool list on every tool_call. */
 export function isToolAllowed(sessionId: string, toolName: string): boolean {
+  if (LEGIBILITY_TOOL_NAMES.has(toolName)) return legibilityGateEnabled()
   if (DECISION_TOOL_NAMES.has(toolName) && !decisionsEnabled()) return false
   if (sessionId === 'main') {
     return BASE_TOOLS.master_orchestrator.has(toolName) || ALL_CAPABILITY_TOOLS.main_handoff.has(toolName)
@@ -166,7 +169,8 @@ export function pushToolSurface(sessionId: string): void {
  */
 export function pushChangedToolSurfaces(): void {
   for (const [sessionId, sent] of advertised) {
-    if (!registry.has(sessionId)) { advertised.delete(sessionId); continue }
+    // `main` has no registry entry (bridge-transport keys it directly), so keep pushing to it on config reload.
+    if (sessionId !== 'main' && !registry.has(sessionId)) { advertised.delete(sessionId); continue }
     if (listKey(getToolsForSession(sessionId)) !== sent) pushToolSurface(sessionId)
   }
 }

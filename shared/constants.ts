@@ -494,5 +494,8 @@ export const boundReport = (text: string, what: string): string =>
 /** The tools that exist only while `[decisions] enabled` is on: the tool surface leaves them out and refuses them otherwise (sessions/tool-surface.ts). */
 export const DECISION_TOOL_NAMES: ReadonlySet<string> = new Set(['decision', 'answer_decision', 'void_decision', 'act_and_report'])
 
+/** The tools that exist only while `[experiments] legibility_gate` is on: the tool surface adds them to every session while on and leaves them out otherwise (sessions/tool-surface.ts). */
+export const LEGIBILITY_TOOL_NAMES: ReadonlySet<string> = new Set(['report_legibility_gate'])
+
 /** Room kept on a message that carries buttons for the line its close adds, so the edit that adds it still fits: a decision card's outcome, a config proposal's Approve or Reject line. */
 export const OUTCOME_ROOM = 300
