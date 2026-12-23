@@ -114,6 +114,7 @@ idle = "8h"                          # a session quiet this long is ended and re
 # A layout can't draw text of its own, group by anything but holder, leave out on_you, on_me or on_others (every held item stays in a board-wide group), or hide a need, a session in trouble, a wait past a day or the count of what was cut: hydra.toml is refused.
 [home.discord]
 layout = ["on_you", "on_me", "on_others"]   # modules of `/action_items`, drawn in this order: on_you, on_me, on_others (the holder groups, board-wide; each draws every item it holds), tree (every session: a row each, its builders on the items they work), idle (sessions idle over a day, named in one line), recent (finished sessions). `/sessions` is its own command with a fixed layout: tree, idle, recent.
+# size = "small"                              # Discord only: each case a block, its steps numbered under it, as a small hand-off feed draws it. The default is "normal", a line per item
 
 # Opt Slack's Home tab into the layout instead of the classic board: every session once, children nested under their parent, each with its overview.
 # [home.slack]

@@ -157,3 +157,14 @@ describe('[home] link_icons: the icon a kind of link draws with, on the board an
     expect(errorsOf('[home]\nlink_icons = { task = "a b" }\n')[0]).toContain('home.link_icons.task')
   })
 })
+
+describe('size: how big /action_items draws its holder groups', () => {
+  test('[home.discord] size = "small" is read; "normal" is the default, so it sets nothing', () => {
+    expect(ok('[home.discord]\nsize = "small"\n').home).toEqual({ discord: { size: 'small' } })
+    expect(ok('[home.discord]\nsize = "normal"\n').home).toBeUndefined()
+  })
+  test('a size the feeds do not have is refused, and so is a size on Slack, whose Home tab keeps its own layout', () => {
+    expect(errorsOf('[home.discord]\nsize = "tiny"\n').join('\n')).toMatch(/home\.discord\.size/)
+    expect(errorsOf('[home.slack]\nsize = "small"\n')).toEqual(['home.slack.size: draws only on [home.discord]: this surface keeps its own layout'])
+  })
+})

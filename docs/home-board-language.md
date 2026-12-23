@@ -267,9 +267,42 @@ line = ["since", "key", "name", "label", "holder", "move", "builder", "links"]
 
 The fields are `key`, `name`, `label`, `holder`, `move`, `since`, `builder` and `links`, each once. `holder`, `move`, `since` and `builder`, and one of `key` or `name`, are what the board never hides, so a line that leaves any out is a load error naming it (`hydra config check`); `label` and `links` may be left out, and so may whichever of `key` and `name` the line does not need (a line with only `name` names an item that has none by its key). On Slack a `line` with no `layout` draws nothing, since the Home tab is the classic board until `layout` is set: `hydra config check` warns. A `key` beside a `name` reads as one (`NOCF-123 Jwt upgrade ipseity`); every other field is set off by ` · `. A module table takes only `line`. An older build refuses these keys as unknown rather than ignoring them.
 
+### A small board (`size = "small"`)
+
+`[home.discord] size = "small"` draws `/action_items`'s holder groups the way a small hand-off feed draws a case (see "Small" under Hand-offs): each case is a block, and its steps are numbered under it. Discord only: Slack's Home tab keeps its own layout, and `size` there is a load error.
+
+```toml
+[home.discord]
+size = "small"   # the default, "normal", is a line per item
+```
+
+- A group's title counts cases, not items: `🫵 On you · 2 cases`.
+- A block's head is the builder's emoji, the case's key (linked to its page), its name, its phase's dot and tag, and the builder: everything a line would say once, said once for the case. Steps of one case (`INC-6001`, `INC-6001·2`) from one session are one block; two sessions that use the same key are two cases. The head takes the case's own item, else the first. A case whose steps two people hold is drawn under each and counted once.
+- Each step is on its own numbered ◦ line, a level in: its act, its move, then ➢ and where it is done. That link draws the act's icon, else its kind's icon (link icons, below), else a short word and ↗ (`link ↗`). A small board never names a link by its host.
+- `⚠ 2d` follows a step that has waited a day or more, and nothing follows one that has not.
+- A case a Slack tag opened, keyed `TAG-<message ts>`, is headed "Slack ask" and its name, not the timestamp.
+- A need with no key (a session's line, a card) is a block of its own, one line.
+- On others heads each person with their own line, as the feed does (``🌐 `External` **Thomas** ›``, or 🤖 and the name for a live session), with their cases a level in.
+
+```
+## 🫵 On you · 2 cases
+INC-6001 **Wire cancel** · 🟠 `fixed · deciding`
+⠀⠀◦ ❶ **Decide** pick the refund path ➢ 🗳️ card · ⚠ 2d
+⠀⠀◦ ❷ **Send Slack** send the cancel answer to Ops ➢ 🔗 draft
+Slack ask **Fee question**
+⠀⠀◦ ❶ answer the fee question ➢ link ↗
+
+## 🤼 On others · 1 case
+🌐 `External` **Thomas** ›
+⠀⠀INC-6002 **Bank file** · 🔴 `investigating`
+⠀⠀⠀⠀◦ ❶ confirm the file was sent
+```
+
+`/sessions` and the items in a session's row keep their lines. An older build refuses `size` in `[home.discord]` as an unknown key; it does not ignore it.
+
 ### Link icons
 
-A link names what it opens (`PR #12`, a Linear key, `thread`, the host). Two kinds also draw an icon before the link, outside its text, and then no ↗: anything in Slack (🔗) and a maintenance task (⚙️). This holds on the board and in every feed, on both surfaces:
+A link names what it opens (`PR #12`, a Linear key, `thread`, the host; `Slack` for any Slack host, an Enterprise Grid one such as `acme.enterprise.slack.com` too). Two kinds also draw an icon before the link, outside its text, and then no ↗: anything in Slack (🔗) and a maintenance task (⚙️). This holds on the board and in every feed, on both surfaces:
 
 - **K-2** · [send the reply](…) · 🔗 [Slack](…)
 - ⠀⠀⠀⠀◦ ❶ [Run the catch-up](…) ➢ ⚙️ [task](…)

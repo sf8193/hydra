@@ -15,6 +15,15 @@ describe('linkFace', () => {
   test('the kinds: Slack and a maintenance task; a Discord thread or a PR is neither', () => {
     expect([SLACK, TASK, 'https://discord.com/channels/1/2/3', PR].map(linkKind)).toEqual(['slack', 'task', undefined, undefined])
   })
+  // Guards: an Enterprise Grid link (a host of more than one part) read as an unknown host and drawn as "grid-acme.enterprise.slac ↗".
+  test('an Enterprise Grid Slack link is Slack', () => {
+    const GRID = 'https://grid-acme.enterprise.slack.com/archives/C1/p2'
+    expect([linkKind(GRID), linkLabel(GRID)]).toEqual(['slack', 'Slack'])
+    expect(face(GRID)).toBe(`🔗 [Slack](<${GRID}>)`)
+  })
+  test('a link nothing names is its host, or the short word when no host is to be drawn', () => {
+    expect([linkLabel('https://www.tools.example.com/x'), linkLabel('https://tools.example.com/x', false), linkLabel(PR, false)]).toEqual(['tools.example.com', 'link', 'PR #12'])
+  })
   test('defaults: 🔗 Slack and ⚙️ task, before the link and no ↗; any other keeps ↗ as a direct link and nothing in a list', () => {
     expect(face(SLACK)).toBe(`🔗 [Slack](<${SLACK}>)`)
     expect(face(TASK)).toBe(`⚙️ [task](<${TASK}>)`)

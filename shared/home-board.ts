@@ -45,6 +45,8 @@ export type HomeBoard = {
   onYou: BoardOnYou | null
   /** The modules the board draws, in order: the surface's layout (shared/home-layout.ts), A gateway draws these and no others. */
   layout: readonly HomeModule[]
+  /** The holder groups draw small (the layout's `size`): each case a block, its steps numbered under it, as a small hand-off feed draws it. A gateway that cannot draws its lines. */
+  size?: 'small'
   /** The order of the fields of an item's line, for each module whose items are lines (the layout's `line`, else the default): what a gateway draws them in. */
   line: Readonly<Record<LineModule, readonly ItemField[]>>
   /** The tree is rooted at one session (`tree_root`): how many live sessions are outside it and not drawn (those in trouble or holding a need are drawn anyway). */
@@ -74,7 +76,7 @@ export const notListedText = (n: HomeBoard['notListed']): string | undefined => 
 export const footnoteText = (b: Pick<HomeBoard, 'notListed' | 'rootMissing'>, escape: (s: string) => string = s => s): string | undefined => [...(b.rootMissing ? [`tree_root ${escape(b.rootMissing)} is not live: every session is drawn`] : []), ...(notListedText(b.notListed) ? [notListedText(b.notListed)!] : [])].join(' · ') || undefined
 
 /** One thing waiting on the operator: a `needs_you` line, an overview item held by "you" or a decision card, with the session it is in (absent on that session's own board, where every line is its). */
-export type BoardNeed = { session?: { name: string; url: string }; /** Who holds it, when it is someone else's (On others). */ holder?: string; text: string; /** The item's act, when it has one (OverviewItem.act). */ act?: Act; /** Where the move is done, when the item has it: the text is drawn as a link. */ moveUrl?: string; /** The item's key, when it is one. */ key?: string; /** The decision card's id, when it is one. */ decision?: string; /** The card's case, read by onYouOf to fold the card into an item with that key; never drawn. */ case?: string; /** Where the move is done, when `moveUrl` is the message that explains it (OverviewItem.direct), with its name and CI mark: drawn after the move. */ direct?: BoardItemLink; url?: string; /** The item's short name, its label, its phase and the builder working on it, when it has them. */ name?: string; label?: string; phase?: Phase[]; chip?: BoardChip; /** When it began waiting, ms. */ since: number; /** How long it has waited, when that is long (waitMark). */ wait?: string }
+export type BoardNeed = { session?: { name: string; url: string }; /** Who holds it, when it is someone else's (On others). */ holder?: string; /** That holder is a live session, not someone outside hydra. */ holderSession?: true; text: string; /** The item's act, when it has one (OverviewItem.act). */ act?: Act; /** Where the move is done, when the item has it: the text is drawn as a link. */ moveUrl?: string; /** The item's key, when it is one. */ key?: string; /** The decision card's id, when it is one. */ decision?: string; /** The card's case, read by onYouOf to fold the card into an item with that key; never drawn. */ case?: string; /** Where the move is done, when `moveUrl` is the message that explains it (OverviewItem.direct), with its name and CI mark: drawn after the move. */ direct?: BoardItemLink; url?: string; /** The item's short name, its label, its phase and the builder working on it, when it has them. */ name?: string; label?: string; phase?: Phase[]; chip?: BoardChip; /** When it began waiting, ms. */ since: number; /** How long it has waited, when that is long (waitMark). */ wait?: string }
 export type BoardOnYou = { needs: BoardNeed[]; /** Past the lines kept: counted, not listed. */ more: number; /** Of those counted in `more`, how many have waited a day or more. */ pastDay: number }
 /** The board-wide On me or On others: the items held by me or by someone else, oldest first, as many as the gateway has room for; the rest counted in `more`. Each item names its holder (`holder`) when it is someone else. */
 export type BoardHeld = { items: BoardNeed[]; /** Past the lines kept: counted, not listed. */ more: number; /** Of those counted in `more`, how many have waited a day or more. */ pastDay: number }
@@ -355,14 +357,14 @@ export function heldOf(rows: OnYouRow[], kind: 'me' | 'others', fits: OnYouFits,
   if (ownStates(rows, scope)) return { held: null, listed: new Set() }
   const heldBy = (i: OverviewItem) => !i.derived && (kind === 'me' ? i.holder === 'me' : typeof i.holder === 'object')
   const id = (r: Pick<OnYouRow, 'sessionId'>, key: string) => `${r.sessionId}\n${key.toLowerCase()}`
+  const byName = new Map(rows.map(r => [r.name.toLowerCase(), r]))
   const entryOf = (r: OnYouRow, n: Omit<BoardNeed, 'session'>, holder: OverviewHolder): BoardNeed => {
     const w = waitMark(n.since, now)
-    return { ...n, ...(typeof holder === 'object' ? { holder: holder.external } : {}), ...(w ? { wait: w } : {}), ...(r.sessionId === scope?.own ? {} : { session: { name: r.name, url: r.url } }) }
+    return { ...n, ...(typeof holder === 'object' ? { holder: holder.external, ...(byName.has(holder.external.toLowerCase()) ? { holderSession: true as const } : {}) } : {}), ...(w ? { wait: w } : {}), ...(r.sessionId === scope?.own ? {} : { session: { name: r.name, url: r.url } }) }
   }
   const all = new Map<string, BoardNeed>()
   for (const r of rows) for (const i of itemsOf(r).items.filter(heldBy)) all.set(id(r, i.key), entryOf(r, keyedNeed(r, i), i.holder))
   // A parent's item that follows a builder, and the same key on that builder's own overview: the parent's is the one.
-  const byName = new Map(rows.map(r => [r.name.toLowerCase(), r]))
   const collapsed = new Map<string, string>()
   for (const r of rows) for (const i of itemsOf(r).items.filter(heldBy)) {
     const child = i.builder ? byName.get(i.builder.toLowerCase()) : undefined
@@ -697,9 +699,9 @@ export const looseCi = (ci: BoardProgress['ci'], groups: readonly OverviewGroup[
   return ci.filter(c => !held.has(linkKey(c.url)))
 }
 
-const THREAD_LINK = /^https:\/\/(?:(?:ptb\.|canary\.)?discord(?:app)?\.com\/channels\/|[\w-]+\.slack\.com\/archives\/)/
-/** A Slack message, thread or draft: a link into the operator's Slack, not a hydra thread. */
-const SLACK_LINK = /^https:\/\/[\w-]+\.slack\.com\//
+const THREAD_LINK = /^https:\/\/(?:(?:ptb\.|canary\.)?discord(?:app)?\.com\/channels\/|(?:[\w-]+\.)+slack\.com\/archives\/)/
+/** A Slack message, thread or draft: a link into the operator's Slack, not a hydra thread. An Enterprise Grid workspace's host has more than one part (`org.enterprise.slack.com`). */
+const SLACK_LINK = /^https:\/\/(?:[\w-]+\.)+slack\.com\//
 /** A maintenance task's page (`/maintenance_tasks/`): a task to run. */
 const TASK_PATH = /\/maintenance_tasks\//
 /** The kinds of link that may draw with an icon (`[home] link_icons`, shared/link-icons.ts): anything in Slack, and a maintenance task. */
@@ -712,8 +714,10 @@ export function linkKind(url: string): LinkKind | undefined {
   if (THREAD_LINK.test(url)) return undefined
   return TASK_PATH.test(new URL(url).pathname) ? 'task' : undefined
 }
-/** A short name for a link, saying what it opens: "PR #10216", "Issue #4", a Linear key, "Slack" for anything in Slack, "thread" for a Discord thread, "task" for a maintenance task, else its host. */
-export function linkLabel(url: string): string {
+/** The word a link is named by when nothing names what it opens and its host is not to be drawn (linkLabel's `host` false). */
+export const LINK_WORD = 'link'
+/** A short name for a link, saying what it opens: "PR #10216", "Issue #4", a Linear key, "Slack" for anything in Slack, "thread" for a Discord thread, "task" for a maintenance task, else its host (`host` false: LINK_WORD). */
+export function linkLabel(url: string, host = true): string {
   const kind = linkKind(url)
   if (kind) return KIND_WORDS[kind]
   if (THREAD_LINK.test(url)) return 'thread'
@@ -723,7 +727,7 @@ export function linkLabel(url: string): string {
   if (gh) return `${gh[1] === 'pull' ? 'PR' : 'Issue'} #${gh[2]}`
   const lin = u.hostname === 'linear.app' ? /\/issue\/([A-Za-z]+-\d+)/.exec(path) : null
   if (lin) return lin[1]!
-  return u.hostname.replace(/^www\./, '').slice(0, 30)
+  return host ? u.hostname.replace(/^www\./, '').slice(0, 30) : LINK_WORD
 }
 
 /** A direct link with its name. Its CI mark is the board's to add (drawn, in boardOverview); the On you's lines carry none. */
