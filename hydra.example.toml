@@ -36,7 +36,7 @@ enabled = false                       # true: sessions get the decision tool, ea
 # --- experiments: opt-in experimental switches, each off by default. Read at each use, so an edit applies at once. ---
 
 [experiments]
-legibility_gate = false               # true: runs the hydra mod's two-layer legibility gate on outgoing Discord/Slack messages of 200+ chars (audience-aware: hard blocks on filler, bare URLs, leading ids, and Layer 2 over 800 chars; soft nudges on bold first line and paragraph/bullet caps for the operator; never blocks twice; fails open) and logs each check to <state dir>/legibility-gate.jsonl (docs/reference.md)
+legibility_gate = false               # true: runs the hydra mod's two-layer legibility gate on outgoing human-facing Discord/Slack messages of 200+ chars (skips session-to-session send_to_thread; audience-aware: hard blocks on filler, bare URLs, leading ids, and Layer 2 over 1,200 chars; soft nudges on bold first line / 25-word lead for the operator; never blocks twice; fails open) and logs each check (with full text_before/text_after on blocked messages and their resends only) to <state dir>/legibility-gate.jsonl (docs/reference.md)
 
 # --- agy: what an agy launch may write. Read at each launch, so an edit applies at the next one. ---
 

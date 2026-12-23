@@ -20,6 +20,7 @@ export function recordLegibilityGate(
   const session = (callerSessionId && registry.get(callerSessionId)?.tmuxName) || callerSessionId || 'main'
   const audience: LegibilityAudience = args.audience === 'others' ? 'others' : 'operator'
   const layer: 1 | 2 | null = args.layer === 1 || args.layer === 2 ? args.layer : null
+  const logFullText = !args.passed || args.changed !== undefined
   const entry: LegibilityLogEntry = {
     ts: nowDate().toISOString(),
     session,
@@ -31,9 +32,11 @@ export function recordLegibilityGate(
     soft_rules_fired: args.soft_rules_fired,
     len_before: args.len_before,
     first_line_before: clip(args.first_line_before),
+    ...(logFullText && args.text_before !== undefined ? { text_before: args.text_before } : {}),
     passed: args.passed,
     ...(args.len_after !== undefined ? { len_after: args.len_after } : {}),
     ...(args.first_line_after !== undefined ? { first_line_after: clip(args.first_line_after) } : {}),
+    ...(logFullText && args.text_after !== undefined ? { text_after: args.text_after } : {}),
     ...(args.changed !== undefined ? { changed: args.changed } : {}),
   }
   appendLegibilityLog(entry, stateDir)

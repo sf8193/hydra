@@ -215,9 +215,11 @@ export type ToolArgsMap = {
     soft_rules_fired: string[]
     len_before: number
     first_line_before: string
+    text_before?: string
     passed: boolean
     len_after?: number
     first_line_after?: string
+    text_after?: string
     changed?: boolean
   }
 }
@@ -446,9 +448,11 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
     soft_rules_fired: { kind: 'string[]', required: true },
     len_before: { kind: 'number', required: true },
     first_line_before: { kind: 'string', required: true },
+    text_before: 'string',
     passed: { kind: 'boolean', required: true },
     len_after: 'number',
     first_line_after: 'string',
+    text_after: 'string',
     changed: 'boolean',
   },
 }

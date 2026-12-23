@@ -19,6 +19,7 @@ describe('legibility-log', () => {
         soft_rules_fired: ['first_line_bold'],
         len_before: 245,
         first_line_before: 'Sure, checking now.',
+        text_before: 'Sure, checking now.\nFull body of denied message.',
         passed: false,
       }
       const pass: LegibilityLogEntry = {
@@ -32,9 +33,11 @@ describe('legibility-log', () => {
         soft_rules_fired: ['first_line_bold'],
         len_before: 245,
         first_line_before: 'Sure, checking now.',
+        text_before: 'Sure, checking now.\nFull body of denied message.',
         passed: true,
         len_after: 210,
         first_line_after: '**PR #1295 passes all checks.**',
+        text_after: '**PR #1295 passes all checks.**\nFull body of rewritten message.',
         changed: true,
       }
       appendLegibilityLog(deny, dir)

@@ -23,9 +23,11 @@ export type LegibilityLogEntry = {
   soft_rules_fired: string[]
   len_before: number
   first_line_before: string
+  text_before?: string
   passed: boolean
   len_after?: number
   first_line_after?: string
+  text_after?: string
   changed?: boolean
 }
 
