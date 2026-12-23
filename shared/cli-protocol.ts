@@ -43,6 +43,12 @@ export type CLIKillParams = {
   callerSessionId?: unknown
 }
 
+export type CLIRelaunchParams = {
+  name?: string
+  /** Legacy self-reported caller id from older CLIs; preserved so cliCaller fails closed as unverified. */
+  callerSessionId?: unknown
+}
+
 export type CLIDisownParams = {
   name?: string
   /** Legacy self-reported caller id from older CLIs; preserved so cliCaller fails closed as unverified. */
@@ -188,6 +194,7 @@ export type CLICommandMap = {
   status: CLIStatusParams
   kill: CLIKillParams
   disown: CLIDisownParams
+  relaunch: CLIRelaunchParams
   health: CLIHealthParams
   'clear-key': CLIClearKeyParams
   'check-key': CLICheckKeyParams
@@ -309,6 +316,10 @@ const COMMAND_SPECS: CommandSpecs = {
     callerSessionId: 'unknown',
   },
   disown: {
+    name: 'string',
+    callerSessionId: 'unknown',
+  },
+  relaunch: {
     name: 'string',
     callerSessionId: 'unknown',
   },

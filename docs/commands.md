@@ -40,6 +40,18 @@ A session that spawns another owns it: it can kill it and peek at it, it hears w
 
 Its spawner then loses all of that at once, and its thread says so. It lasts through a handoff, a revive and a recovery. Nothing is killed and the session is not woken: its next send to its parent says it has none. After it ends, its spawner can no longer spawn into or destroy its thread; you and main still can. Only its spawner, main or you may disown it, never the session itself.
 
+## Relaunch a session to load hydra's new tools
+
+A Claude session keeps the tool schemas it loaded: after a hydra restart that changes `reply` or `set_progress` (a new field such as `act` or `phase`), a running session still writes to the old ones, even after a ToolSearch. **Relaunch** it: hydra ends it and starts it again in its thread by resume, so it loads the tools afresh and keeps its conversation, worktree and thread.
+
+| You want to | Type |
+|---|---|
+| Reload one session's tools | `hydra relaunch <name>` in a terminal |
+
+A session in a turn or owing a reply is not cut off: it is relaunched at its next quiet moment (checked once a minute), and the command says so. From inside a session, `hydra relaunch` answers to the gates of a kill: only a session it spawned. Its parent hears `killed by hydra`, with the reason.
+
+You rarely need it by hand: when the daemon boots serving other tool definitions than its last boot (their hash is in the state dir, `tools-served.json`), it relaunches every live Claude session the same way, each at its next quiet moment. A restart before they are all done picks up the rest. A boot with no stored hash (the first of a build that keeps it) cannot tell what its sessions loaded, so it relaunches them all.
+
 ## Two agents on one task
 
 Each runs in the session's thread; `kill build`, `kill review`, `kill spike` or `kill delegate` stops it.

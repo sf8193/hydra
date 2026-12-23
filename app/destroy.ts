@@ -211,7 +211,7 @@ export const isSelf = (callerId: string | undefined, info: SessionInfo): boolean
  * anchored on someone's message) that no other session answers in (the caller, its parent,
  * a sibling). Every refusal precedes any kill.
  */
-export function callerRefusal(caller: SessionInfo | undefined, info: SessionInfo, verb: 'kill' | 'destroy' | 'review'): string | undefined {
+export function callerRefusal(caller: SessionInfo | undefined, info: SessionInfo, verb: 'kill' | 'destroy' | 'review' | 'relaunch'): string | undefined {
   // A review is the one act a session may take on itself: it asks for a critic, nothing is killed or deleted.
   const reviewingSelf = verb === 'review' && isSelf(caller?.sessionId, info)
   if (!caller || !(reviewingSelf || isParentOf(caller, info))) return `cannot ${verb} ${info.tmuxName} — you can only ${verb} sessions you spawned${verb === 'review' ? ' or yourself' : ''}`

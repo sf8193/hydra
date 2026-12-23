@@ -565,6 +565,11 @@ export function printResponse(response: CLIResponseView, json: boolean): void {
       if (data.withdrew) console.log(data.withdrew)
       return
     }
+    case 'relaunch': {
+      const data = rawData as { relaunched?: string; as?: string; method?: string; waiting?: string }
+      console.log(data.waiting ? `${data.waiting} is in a turn or owes a reply: it will be relaunched at its next quiet moment` : `relaunched: ${data.relaunched} as ${data.as} (${data.method})`)
+      return
+    }
     case 'disown': {
       const data = rawData as { disowned?: string; from?: string }
       console.log(`disowned: ${data.disowned}${data.from ? ` (was ${data.from}'s)` : ''}; it answers to the operator alone now`)

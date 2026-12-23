@@ -80,6 +80,7 @@ Session management:
                                        newest first, within 14 days or --within 1-90 days, at most 50: name, thread id, description, when)
   hydra status <name>                  Session details
   hydra kill <name|thread id> [--destroy] [--drop-decisions]  Kill a session; --destroy (or +d) then deletes its Discord thread, permanently; with [threads] allow_destroy it also deletes the thread of a session that has ended. Run from a session, it may kill only what kill_session would let it; with --destroy it also waits while the thread has decisions waiting on the operator, unless --drop-decisions (which needs --destroy)
+  hydra relaunch <name>                Relaunch a session by resume, so it loads hydra's tools afresh; its conversation, worktree and thread stay. A session in a turn or owing a reply is relaunched at its next quiet moment. Run from a session, only the spawner may
   hydra disown <name>                  Disown a session: it then answers to the operator alone (no kill, peek or report for the old spawner), through handoffs and revives. Run from a session, only the spawner may
   hydra worktrees                      Each session's worktrees (its own, and ones it made with git worktree add) and whether a kill would remove it: safe, or why it is kept
   hydra peek [name]                    Read-only view of live sessions
@@ -582,6 +583,19 @@ async function main(): Promise<void> {
       const { name, destroy, dropDecisions } = parsed
       const response = await sendRequest(socketPath(), {
         type: 'cli', command: 'kill', id: randomUUID(), params: { name, ...(destroy && { destroy }), ...(dropDecisions && { dropDecisions }) },
+      })
+      printResponse(response, json)
+      break
+    }
+
+    case 'relaunch': {
+      const name = filtered[1]
+      if (!name) {
+        console.error('error: session name required')
+        process.exit(1)
+      }
+      const response = await sendRequest(socketPath(), {
+        type: 'cli', command: 'relaunch', id: randomUUID(), params: { name },
       })
       printResponse(response, json)
       break

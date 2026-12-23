@@ -267,6 +267,7 @@ export class ClaudeEngine implements EngineAdapter {
   readonly provider = 'claude' as const
   readonly channel = 'bridge' as const
   readonly login = CLAUDE_LOGIN
+  readonly toolsFixedAtLaunch = true as const
   loginFallback(info: SessionInfo): LoginFallback | null { return fallbackToken() && takesFallback(info.policy) ? CLAUDE_FALLBACK : null }
   constructor(private readonly transport: BridgeTransport) {}
 

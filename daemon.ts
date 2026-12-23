@@ -65,6 +65,7 @@ import { probeAllSessions, mainStuckCause, paneProbeSeams } from './app/pane-pro
 import { currentStuckState } from './app/stuck-reading.js'
 import { bindProbeSeams, bindReplyGuard, bindSignInRelaunch, returnToLogin } from './app/login-outage.js'
 import { relaunchForSignIn } from './app/login-fallback.js'
+import { relaunchOnToolsChange, relaunchWaiting } from './app/relaunch.js'
 import { safeSend } from './infra/util.js'
 import { startSessionHealthPoll } from './app/session-health.js'
 import { markBootStep } from './infra/boot-step.js'
@@ -369,7 +370,10 @@ export async function boot(): Promise<void> {
   bindProbeSeams(paneProbeSeams)
   bindReplyGuard({ notePendingReply, clearPendingReply })
   bindSignInRelaunch(relaunchForSignIn)
-  setInterval(() => timed('pane-probe', () => { probeAllSessions().then(returnToLogin).catch(err => process.stderr.write(`daemon: pane-probe error: ${err}\n`)) }), 60_000)
+  // A session keeps the tools it loaded (toolsFixedAtLaunch): when this build serves other tool definitions than the last boot's, each live one is relaunched by resume at its next quiet moment.
+  const toolsRelaunch = relaunchOnToolsChange([...registry.values()])
+  if (toolsRelaunch.length) process.stderr.write(`daemon: tools changed since the last boot: relaunching ${toolsRelaunch.join(', ')} at their next quiet moment\n`)
+  setInterval(() => timed('pane-probe', () => { probeAllSessions().then(returnToLogin).then(relaunchWaiting).catch(err => process.stderr.write(`daemon: pane-probe error: ${err}\n`)) }), 60_000)
 
   // Jobs clock: runs jobs.toml's jobs, or once migrate has moved them, hydra.toml's [schedules], as detached attempts and
   // applies their results (connectors/clock/jobs-clock.ts). A job's failure goes to its `to` target, then main; a schedule's to its `target`, then main;
