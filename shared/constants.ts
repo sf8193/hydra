@@ -140,6 +140,13 @@ export function resolveLaunchModel(raw: string): string {
   return resolveModelAlias(raw) ?? withContextSuffix(raw)
 }
 
+export function modelAliasOf(model: string | undefined): string | undefined {
+  const id = model?.trim()
+  if (!id || id === 'unknown') return undefined
+  const named = ENGINE_ALIAS_ENTRIES.filter(e => e.model === id || e.model === withContextSuffix(id)).map(e => e.alias).sort((a, b) => a.length - b.length)[0]
+  return named ?? id.replace(/\[1m\]$/i, '').replace(/^claude-/, '')
+}
+
 /**
  * The engine a model belongs to, read from ENGINE_PROFILES: an alias (an `omp-` alias is omp, an agy alias (`neon`) is agy, Codex's four are codex, the Claude
  * table is claude; a Claude alias with Claude Code's `[1m]` too), a full id with an engine's id prefix (`claude-*`, with or without `[1m]`; `gpt-*` is Codex's;

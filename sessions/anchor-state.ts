@@ -2,6 +2,7 @@ import { gateway, DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { registry, sessionEmoji, type SessionInfo } from './registry.js'
 import { specialistEmoji, specialistOf } from './specialists.js'
 import { occupancy } from './session-reachability.js'
+import { modelAliasOf } from '../shared/constants.js'
 import { COUNT_EMOJI, SUPERSCRIPT, SUBSCRIPT, ANCHOR_STATES, type AnchorState } from '../gateways/gateway.js'
 export { COUNT_EMOJI, SUPERSCRIPT, ANCHOR_STATES, type AnchorState }
 
@@ -122,6 +123,7 @@ export function refreshSessionVisual(threadId: string, opts?: { state?: AnchorSt
     state,
     emoji,
     sessionName: info.tmuxName,
+    model: modelAliasOf(info.sessionMetadata?.model),
     description: info.description,
     topic: info.topic,
     badge,
