@@ -31,7 +31,7 @@ One thing a session carries. A line on the board.
 | `name` | What the operator reads it as: 2 to 4 words, drawn after the key, in bold. With none, the key is drawn in its place. | string | optional, 28 chars | `Stuck wire` |
 | `label` | Where it stands, in a few words, drawn as a code tag after the name; the name says what it is, the label how it is going. | string | optional, 40 chars | `cause fixed · impact restoring` |
 | `phase` | Where the case stands, from a closed set: `investigating`, `deciding`, `fixing`, `remediating`, `fixed`, `complete`; or two, one per track, for a case whose cause and impact move apart (`["fixed", "deciding"]`). Drawn as a coloured dot and then the tag (below). Sent in place of a `label` that says the same; anything else refuses the whole overview. | a phase, or a list of two | optional | `["fixed", "deciding"]` |
-| `move` | The next act, verb first, in plain words. | string | required, 200 chars | `Call the bank to release it` |
+| `move` | The next act, verb first, in plain words. With an `act`, its bold label is the verb and the move is what follows it (`**Send Slack** to Ops: the wire cancel answer`). | string | required, 200 chars | `Call the bank to release it` |
 | `act` | What kind of act the move is, and where it is done: a verb/via pair from a closed set (below). Drawn as a bold label before the move (**Send Slack**), its icon and word on the direct link (`🔗 draft`). An item held by `"you"` with none is warned about, as one with no `move_url` is; a pair outside the set refuses the whole overview. | `{ verb, via }` | optional | `{ "verb": "send", "via": "slack" }` |
 | `move_url` | Where the move is done (an admin page, a form, a PR to merge). The board draws the `move` text as the link, so the act is the tap; the text stays escaped, only the URL is wrapped. Keep `move` plain words: a markdown link (`[text](url)`) or `<url>` inside it is shown as text, and the reply that sends one says to put the URL here (`overview has a link inside the move of …`; the overview is kept as sent). A `links` entry equal to it is not drawn again. When hydra has the reply that first carried the item (below, "Where an item links"), the act links that reply instead and the `move_url` follows the move as a second link, named for what it opens: `[start the dry run](reply) · [task ↗](move_url)`. Stored as `moveUrl`. | http(s) URL | optional, 500 chars | `https://admin.example.com/tasks/9` |
 | `holder` | Who the move waits on: `"you"` (the operator, never a session: a move waiting on the spawning session or another session is `{ external: "<session name>" }`), `"me"` (this session), or `{ external: "<who>" }`. | enum or object | required, except on an item that names a `builder`: left out, it follows that session's turn (see below); `external` 40 chars | `{ external: "the bank" }` |
@@ -277,24 +277,27 @@ size = "small"   # the default, "normal", is a line per item
 ```
 
 - A group's title counts cases, not items: `🫵 On you · 2 cases`.
-- A block's head is the builder's emoji, the case's key (linked to its page), its name, its phase's dot and tag, and the builder: everything a line would say once, said once for the case. Steps of one case (`INC-6001`, `INC-6001·2`) from one session are one block; two sessions that use the same key are two cases. The head takes the case's own item, else the first. A case whose steps two people hold is drawn under each and counted once.
+- A block's head starts with the emoji of the session the case rolls up to (its builder, else the session that sent it), as the feed's does (`🐺 [NOCF-142]`), then the case's key (linked to its page), its name, its phase's dot and tag, and the builder: everything a line would say once, said once for the case. The head takes the case's own item, else the first. A case whose steps two people hold is drawn under each and counted once.
+- A case is keyed by the session it rolls up to. Steps of one case (`INC-6001`, `INC-6001·2`) are one block, the PM's item that names a builder and the builder's own steps included; two unrelated sessions that use the same key are two cases. Where the builder's own steps are in the block, the PM's restatement of its ask is not drawn again, and a move said twice is drawn once.
 - Each step is on its own numbered ◦ line, a level in: its act, its move, then ➢ and where it is done. That link draws the act's icon, else its kind's icon (link icons, below), else a short word and ↗ (`link ↗`). A small board never names a link by its host.
 - `⚠ 2d` follows a step that has waited a day or more, and nothing follows one that has not.
 - A case a Slack tag opened, keyed `TAG-<message ts>`, is headed "Slack ask" and its name, not the timestamp.
-- A need with no key (a session's line, a card) is a block of its own, one line.
+- A need with no key (a session's line) is a block of its own, one line.
+- A decision card is a step under its case (the card's `case`): `**Decide** <question> ➢ 🗳️ card`. Cards with no case are the last block, headed `🗳️ **Decisions**`.
+- An underscore inside a word (`DRY_RUN=1`) is drawn as written: Discord would draw its escape as a literal `\_` inside a link.
 - On others heads each person with their own line, as the feed does (``🌐 `External` **Thomas** ›``, or 🤖 and the name for a live session), with their cases a level in.
 
 ```
 ## 🫵 On you · 2 cases
-INC-6001 **Wire cancel** · 🟠 `fixed · deciding`
+🧭 INC-6001 **Wire cancel** · 🟠 `fixed · deciding`
 ⠀⠀◦ ❶ **Decide** pick the refund path ➢ 🗳️ card · ⚠ 2d
 ⠀⠀◦ ❷ **Send Slack** send the cancel answer to Ops ➢ 🔗 draft
-Slack ask **Fee question**
+🧭 Slack ask **Fee question**
 ⠀⠀◦ ❶ answer the fee question ➢ link ↗
 
 ## 🤼 On others · 1 case
 🌐 `External` **Thomas** ›
-⠀⠀INC-6002 **Bank file** · 🔴 `investigating`
+⠀⠀🧭 INC-6002 **Bank file** · 🔴 `investigating`
 ⠀⠀⠀⠀◦ ❶ confirm the file was sent
 ```
 

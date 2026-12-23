@@ -55,8 +55,11 @@ export const HOME_ROWS = 40
 const COLOR = 0x5865f2
 const NO_MENTIONS = { parse: [] } satisfies MessageMentionOptions
 
-/** Plain text as Discord markdown: every character that opens markup, a link or a mention escaped, @everyone and @here unpinged. */
-const esc = (text: string): string => text.replace(/[\\*_~`|[\]<>]/g, '\\$&').replace(/@(everyone|here)/g, '@\u200b$1')
+/**
+ * Plain text as Discord markdown: every character that opens markup, a link or a mention escaped, @everyone and @here unpinged. An underscore between two letters
+ * or digits (`DRY_RUN`, `dry_run`) is left as it is: it cannot open italics or underline, and a masked link's text draws its escape as a literal `\_`.
+ */
+const esc = (text: string): string => text.replace(/[\\*~`|[\]<>]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, '\\$&').replace(/@(everyone|here)/g, '@\u200b$1')
 /** Free text on one line: a heading, list or quote marker it starts a line with would be read as markup. */
 const oneLine = (text: string): string => esc(text.replace(/\s*\n\s*/g, ' '))
 const link = (url: string, text: string): string => url ? `[${esc(text)}](${url.replace(/\)/g, '%29')})` : esc(text)
@@ -272,25 +275,37 @@ const lineSafe = (line: string): string => line.replace(BLOCK_START, m => /^\d/.
 const indent = (depth: number): string => BLANK.repeat(2 * depth)
 /** A chip without its emoji, for the end of a block's head (its emoji starts the head). */
 const chipName = ({ emoji: _, ...c }: BoardChip): string => chipText(c)
-/** A step's act, move and where it is done: the act's icon, else its kind's (linkFace), else a short word with ↗, never a raw host. Then its wait, and its builder when not the block's. */
+/** A decision card's act: the operator decides, on the card. */
+const CARD_ACT = { verb: 'decide', via: 'card' } as const
+/**
+ * A step's act, move and where it is done: the act's icon, else its kind's (linkFace), else a short word with ↗, never a raw host. Then its wait, and its builder
+ * when not the block's. A decision card is the act Decide on its question, ➢ 🗳️ the card.
+ */
 function smallStep(n: BoardNeed, chip?: BoardChip): string {
+  if (n.decision && !n.key) return smallStep({ ...n, decision: undefined, act: CARD_ACT, moveUrl: undefined, ...(n.moveUrl ? { direct: { url: n.moveUrl, label: 'card' } } : {}) } as BoardNeed, chip)
   const direct = n.direct ? `${SMALL.direct}${directLinkText({ url: n.direct.url, label: linkLabel(n.direct.url, false) }, n.act)}${n.direct.mark ? ` ${n.direct.mark}` : ''}` : ''
   const own = chipOfNeed(n)
   const other = own && own.name.toLowerCase() !== chip?.name.toLowerCase() ? ` · ${chipText(own)}` : ''
   return `${actLabel(n.act)}${moveText(n.text, n.key ? actUrl(n) : n.moveUrl)}${direct}${n.wait ? ` · ${n.wait}` : ''}${other}`
 }
+/** What heads the block of decision cards with no case. */
+const DECISIONS_HEAD = `${actFace(CARD_ACT, '')!.icon} **Decisions**`
 /**
- * A case as a block of the small board, its head at `depth` and its steps a level in: the head is the builder's emoji, the key linked to the case's page
- * (a Slack tag's key is "Slack ask"), the name, the phase's dot and tag, and the builder; each step on its numbered ◦ line. A need with no key is its head alone.
+ * A case as a block of the small board, its head at `depth` and its steps a level in: the head is the emoji of the session whose case it is (as a hand-off
+ * feed heads a case), the key linked to the case's page (a Slack tag's key is "Slack ask"), the name, the phase's dot and tag, and the builder; each step on its
+ * numbered ◦ line, a decision card among them. A need with no key is its head alone; the cards with no case are one block headed Decisions.
  */
 function blockLines(b: CaseBlock, depth: number): string[] {
   const c = b.head.chip
-  const start = `${indent(depth)}${c?.emoji ? `${c.emoji} ` : ''}`
+  const emoji = b.head.emoji ?? c?.emoji
+  const start = `${indent(depth)}${emoji ? `${emoji} ` : ''}`
+  const steps = (chip?: BoardChip) => b.steps.map((n, i) => `${indent(depth + 1)}◦ ${stepNumber(i, 'circles')} ${smallStep(n, chip)}`)
+  if (b.head.decisions) return [`${indent(depth)}${DECISIONS_HEAD}`, ...steps()]
   const tail = [tagPart(b.head).label, ...(c ? [chipName(c)] : [])].filter(Boolean)
   // A head at the left edge with no emoji before it starts with session text: made inert.
   if (!b.head.key) return [lineSafe([`${start}${smallStep(b.steps[0]!, c)}`, ...tail].join(' · '))]
   const head = fieldLine(['key', 'name'], { key: keyPart(caseWords(b.head.key), b.head.url, b.head.name), name: namePart(b.head.name) })
-  return [lineSafe([`${start}${head}`, ...tail].join(' · ')), ...b.steps.map((n, i) => `${indent(depth + 1)}◦ ${stepNumber(i, 'circles')} ${smallStep(n, c)}`)]
+  return [lineSafe([`${start}${head}`, ...tail].join(' · ')), ...steps(c)]
 }
 /** A unit of a small group: lines that stay together in one row, and how many cases they hold. */
 type Unit = { text: string; cases: number }
@@ -306,15 +321,15 @@ function packed(units: Unit[]): Row[] {
 /** A holder group's title counting its cases: `🫵 On you · 3 cases`, `· nothing` when empty. */
 const casesTitle = (title: string, cases: number, more: number): string => `${title} · ${cases + more ? `${cases + more} case${cases + more === 1 ? '' : 's'}` : 'nothing'}`
 const moreUnit = (more: number, pastDay: number): Unit[] => more ? [{ text: `_${moreText(more, pastDay)}_`, cases: 0 }] : []
-/** On you or On me drawn small: one block per case, oldest first. */
-function smallCasesGroup(title: string, needs: BoardNeed[], more: number, pastDay: number): Group {
-  const blocks = caseBlocks(needs)
+/** On you or On me drawn small: one block per case, oldest first, a card under its case and those with no case last. `elsewhere`: the board's other groups, where a case only a card names here finds its name. */
+function smallCasesGroup(title: string, needs: BoardNeed[], more: number, pastDay: number, elsewhere: readonly BoardNeed[]): Group {
+  const blocks = caseBlocks(needs, elsewhere)
   return { title: casesTitle(title, blocks.length, more), rows: blocks.length + more ? packed([...blocks.map(b => ({ text: blockLines(b, 0).join('\n'), cases: 1 })), ...moreUnit(more, pastDay)]) : [] }
 }
 /** On others drawn small: each person on a line of their own (a session by name, anyone outside hydra tagged `External`, then ›), their cases a level in. */
-function smallOthersGroup(h: BoardHeld | null): Group {
+function smallOthersGroup(h: BoardHeld | null, elsewhere: readonly BoardNeed[]): Group {
   if (!h || !(h.items.length + h.more)) return { title: '', rows: [] }
-  const people = byHolder(h.items)
+  const people = byHolder(h.items, elsewhere)
   const units = people.flatMap(p => p.blocks.map((b, i) => ({ text: [...(i === 0 ? [holderHead(p.holder, 'small', { bold: t => `**${esc(t)}**`, code: codeTag })] : []), ...blockLines(b, 1)].join('\n'), cases: 1 })))
   return { title: casesTitle(holderTitle('others'), caseCount(people.flatMap(p => p.blocks)), h.more), rows: packed([...units, ...moreUnit(h.more, h.pastDay)]) }
 }
@@ -328,9 +343,9 @@ function groupsOf(board: HomeBoard): { groups: Group[]; footer: string } {
   const sessions: Group = { title: heading, rows: count ? [...board.sessions.map(s => rowText(s, board.tickets, board.line)), ...outside.map(plain)] : [board.outside ? '_Nothing in this tree is running._' : '_No sessions running._', ...outside].map(plain), sessions: true }
   const of: Record<string, () => Group[]> = {
     // A small board draws each case as a block of numbered steps, as a small hand-off feed draws it.
-    on_you: () => [board.size !== 'small' ? onYouGroup(board.onYou, board.line.on_you) : board.onYou ? smallCasesGroup(holderTitle('you'), board.onYou.needs, board.onYou.more, board.onYou.pastDay) : { title: '', rows: [] }],
-    on_me: () => [board.size !== 'small' ? heldGroup('me', board.onMe, board.line.on_me, board.agent) : board.onMe && board.onMe.items.length + board.onMe.more ? smallCasesGroup(holderTitle('me', board.agent), board.onMe.items, board.onMe.more, board.onMe.pastDay) : { title: '', rows: [] }],
-    on_others: () => [board.size !== 'small' ? heldGroup('others', board.onOthers, board.line.on_others) : smallOthersGroup(board.onOthers)],
+    on_you: () => [board.size !== 'small' ? onYouGroup(board.onYou, board.line.on_you) : board.onYou ? smallCasesGroup(holderTitle('you'), board.onYou.needs, board.onYou.more, board.onYou.pastDay, [...board.onMe?.items ?? [], ...board.onOthers?.items ?? []]) : { title: '', rows: [] }],
+    on_me: () => [board.size !== 'small' ? heldGroup('me', board.onMe, board.line.on_me, board.agent) : board.onMe && board.onMe.items.length + board.onMe.more ? smallCasesGroup(holderTitle('me', board.agent), board.onMe.items, board.onMe.more, board.onMe.pastDay, [...board.onYou?.needs ?? [], ...board.onOthers?.items ?? []]) : { title: '', rows: [] }],
+    on_others: () => [board.size !== 'small' ? heldGroup('others', board.onOthers, board.line.on_others) : smallOthersGroup(board.onOthers, [...board.onYou?.needs ?? [], ...board.onMe?.items ?? []])],
     tree: () => [sessions],
     idle: () => board.longIdle.length ? [{ title: `${LONG_IDLE_TITLE} (${board.longIdle.length})`, rows: [plain(longIdleRow(board.longIdle))], each: board.longIdle.length }] : [],
     recent: () => board.recent.length ? [{ title: `Recent (${board.recent.length})`, rows: board.recent.map(r => plain(`${link(r.url, r.name)} — ${oneLine(r.description)}${r.duration ? ` · _${r.duration}_` : ''}`)) }] : [],

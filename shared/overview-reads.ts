@@ -24,7 +24,8 @@ function problems(i: SentItem): string[] {
   const move = i.move.trim()
   const linked = [i.url, i.moveUrl, ...(i.links ?? [])].filter((x): x is string => !!x)
   if (i.holder === 'you') {
-    if (NOT_AN_ACT.test(move)) out.push('the move is not an act for the operator: start it with the verb the operator does ("approve the refund")')
+    // With an act its bold label is the verb ("**Send Slack** to Ops: the wire cancel answer"): the move is the act's object.
+    if (!i.act && NOT_AN_ACT.test(move)) out.push('the move is not an act for the operator: start it with the verb the operator does ("approve the refund")')
     if (twoAsks(move)) out.push('the move holds two asks: one item per ask')
     if (!i.moveUrl && !i.links?.length) out.push('no move_url: link where the operator does it (the PR to merge, the form, your thread)')
     if (!i.name) out.push('no name: add 2 to 4 words that say what it is')
