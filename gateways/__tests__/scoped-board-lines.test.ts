@@ -7,7 +7,7 @@ import { itemAskKey } from '../../shared/home-board.js'
 
 // The scoped /action_items board (no tree): every ask is one line, oldest first, the session or builder it came from the chip at its end.
 type Row = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[0][number]
-type Item = { key: string; move: string; holder?: 'you' | 'me' | { external: string }; since: number; builder?: string; moveUrl?: string }
+type Item = { key: string; move: string; holder?: 'you' | 'me' | { external: string }; since: number; builder?: string; moveUrl?: string; act?: { verb: string; via: string } }
 const NOW = 600_000
 const url = (i: number) => `https://discord.com/channels/1350000000000000000/${1582166272206970952n + BigInt(i)}/${1582166310195036234n + BigInt(i)}`
 const session = (id: string, items: Item[], over: Partial<Row> = {}, i = 0): Row => ({
@@ -176,5 +176,21 @@ describe('an item with the reply that carried it and a move_url: the act opens t
     ])], 'pm')
     expect(group(pages, /On you/)).toEqual([`- **K-1** · [start the dry run](<${REPLY}>) · ⚙️ [task](<${TASK}>)`])
     expect(group(pages, /On others/)).toEqual([`- **K-2** · **ops** · [send the reply](<${REPLY}>) · 🔗 [Slack](<https://acme.slack.com/archives/C1/p2>)`])
+  })
+})
+
+describe('an item with an act: its label in bold before the move, its icon and word on the direct link', () => {
+  const REPLY = 'https://discord.com/channels/1/2/101'
+  const SLACK = 'https://acme.slack.com/archives/C1/p2'
+  test('Send Slack: the act opens the reply, then 🔗 draft where it is sent; with no act, the line is as before', () => {
+    const r = session('pm', [
+      { key: 'K-1', move: 'the wire cancel answer to Ops', holder: 'you', since: 100_000, moveUrl: SLACK, act: { verb: 'send', via: 'slack' } },
+      { key: 'K-2', move: 'send the reply', holder: 'you', since: 120_000, moveUrl: SLACK },
+    ], {}, 0)
+    const withReply = { ...r, progress: { ...r.progress!, askUrls: { [itemAskKey('K-1', 'the wire cancel answer to Ops')]: REPLY, [itemAskKey('K-2', 'send the reply')]: REPLY } } } as Row
+    expect(group(scoped([withReply], 'pm'), /On you/)).toEqual([
+      `- **K-1** · **Send Slack** [the wire cancel answer to Ops](<${REPLY}>) · 🔗 [draft](<${SLACK}>)`,
+      `- **K-2** · [send the reply](<${REPLY}>) · 🔗 [Slack](<${SLACK}>)`,
+    ])
   })
 })

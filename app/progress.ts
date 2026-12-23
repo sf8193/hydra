@@ -1,5 +1,6 @@
 import { registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import type { ReplyProgress } from '../shared/tool-args.js'
+import { readAct } from '../shared/acts.js'
 import { ITEM_LABEL_MAX, ITEM_NAME_MAX, itemAskKey, lineAskKey, linkKey, type OverviewHolder, type ProgressOverview, type SentItem } from '../shared/home-board.js'
 import { readNotes } from '../shared/overview-reads.js'
 import { turnSeenOf } from '../infra/home-status.js'
@@ -54,7 +55,7 @@ const MOVE_LINK = /\[[^\]]*\]\([^)]*\)|<https?:\/\/[^>\s]+>/
 /** The overview a reply carries: cut to the bounds and its bad links and times dropped (both said in `note`), or refused whole (`why`). */
 function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { overview: ProgressOverview; note: string } | { why: string } {
   const o = record(raw)
-  if (!o || !Array.isArray(o.items)) return { why: 'overview needs { lead?, items: [{ key, name?, label?, builder?, url?, move, move_url?, holder, since?, links? }] }; holder may be left out only on an item that names a builder (it then follows that session\'s turn)' }
+  if (!o || !Array.isArray(o.items)) return { why: 'overview needs { lead?, items: [{ key, name?, label?, builder?, url?, move, act?, move_url?, holder, since?, links? }] }; holder may be left out only on an item that names a builder (it then follows that session\'s turn)' }
   const dropped = { n: 0 }, badMoveUrls = { n: 0 }
   let badTimes = 0, cutLinks = 0, badLists = 0
   const items: SentItem[] = []
@@ -81,9 +82,12 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { ov
     if (short && [...short].length > ITEM_NAME_MAX) return { why: `item ${itemKey} has a name of more than ${ITEM_NAME_MAX} characters: a name is 2 to 4 words` }
     const label = clean(it.label)
     if (label && [...label].length > ITEM_LABEL_MAX) return { why: `item ${itemKey} has a label of more than ${ITEM_LABEL_MAX} characters: a label is a few words` }
+    // An act outside the closed set refuses the overview, like a long name: the board would have no label or icon to draw for it.
+    const read = readAct(it.act)
+    if ('why' in read) return { why: `item ${itemKey}: ${read.why}` }
     // The same key with the same holder, sent again, is the same item: it keeps the time hydra first saw it.
     const before = prior?.items.find(p => p.key.toLowerCase() === itemKey.toLowerCase() && JSON.stringify(p.holder) === JSON.stringify(holder))
-    items.push({ key: itemKey, seen: before?.seen ?? at, ...(short ? { name: short } : {}), ...(label ? { label } : {}), ...(builder ? { builder } : {}), ...(url ? { url } : {}), move, ...(moveUrl ? { moveUrl } : {}), ...(holder ? { holder } : {}), ...(Number.isNaN(since) ? {} : { since }), ...(links.length ? { links } : {}) })
+    items.push({ key: itemKey, seen: before?.seen ?? at, ...(short ? { name: short } : {}), ...(label ? { label } : {}), ...(builder ? { builder } : {}), ...(url ? { url } : {}), move, ...(read.act ? { act: read.act } : {}), ...(moveUrl ? { moveUrl } : {}), ...(holder ? { holder } : {}), ...(Number.isNaN(since) ? {} : { since }), ...(links.length ? { links } : {}) })
   }
   // Key and holder are an item's identity (the board keeps the first of two that share them), so a second one is an ask that never shows: the session is told, and the overview is kept as sent.
   const twice = items.filter((it, i) => items.findIndex(p => p.key.toLowerCase() === it.key.toLowerCase() && JSON.stringify(p.holder) === JSON.stringify(it.holder)) !== i)

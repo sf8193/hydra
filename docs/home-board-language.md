@@ -31,6 +31,7 @@ One thing a session carries. A line on the board.
 | `name` | What the operator reads it as: 2 to 4 words, drawn after the key, in bold. With none, the key is drawn in its place. | string | optional, 28 chars | `Stuck wire` |
 | `label` | Where it stands, in a few words, drawn as a code tag after the name; the name says what it is, the label how it is going. | string | optional, 40 chars | `cause fixed · impact restoring` |
 | `move` | The next act, verb first, in plain words. | string | required, 200 chars | `Call the bank to release it` |
+| `act` | What kind of act the move is, and where it is done: a verb/via pair from a closed set (below). Drawn as a bold label before the move (**Send Slack**), its icon and word on the direct link (`🔗 draft`). An item held by `"you"` with none is warned about, as one with no `move_url` is; a pair outside the set refuses the whole overview. | `{ verb, via }` | optional | `{ "verb": "send", "via": "slack" }` |
 | `move_url` | Where the move is done (an admin page, a form, a PR to merge). The board draws the `move` text as the link, so the act is the tap; the text stays escaped, only the URL is wrapped. Keep `move` plain words: a markdown link (`[text](url)`) or `<url>` inside it is shown as text, and the reply that sends one says to put the URL here (`overview has a link inside the move of …`; the overview is kept as sent). A `links` entry equal to it is not drawn again. When hydra has the reply that first carried the item (below, "Where an item links"), the act links that reply instead and the `move_url` follows the move as a second link, named for what it opens: `[start the dry run](reply) · [task ↗](move_url)`. Stored as `moveUrl`. | http(s) URL | optional, 500 chars | `https://admin.example.com/tasks/9` |
 | `holder` | Who the move waits on: `"you"` (the operator, never a session: a move waiting on the spawning session or another session is `{ external: "<session name>" }`), `"me"` (this session), or `{ external: "<who>" }`. | enum or object | required, except on an item that names a `builder`: left out, it follows that session's turn (see below); `external` 40 chars | `{ external: "the bank" }` |
 | `since` | When it began waiting. Drawn only past a day, as `⚠ 2d`. Absent: hydra uses when it first saw this key with this holder (`seen`). | ISO 8601 string | optional | `2026-12-15T09:00:00Z` |
@@ -42,6 +43,31 @@ A line reads: ``- INC-2041 **Stuck wire** · `cause fixed` · the bank · Call t
 The order is fixed: key (a link to `url`, or plain), name (bold; the key alone, in bold, when there is none), label (a code tag), who (the name, when others hold it), move (linked to the reply that carried it, else to `move_url`, else to `url` on an item with no name; with both a reply and a `move_url`, the `move_url` follows as `· [kind ↗]`), wait, builder, links.
 
 Text past its bound is cut, except `name` and `label`: a `name` over 28 characters or a `label` over 40 refuses the whole overview, like a missing key, and the reply is told why (`why`), so neither is cut mid-word. A bad link, `move_url` or time is dropped (the item stays, its move drawn plain) and the reply says so. An item without a key, a move or a holder (an item that names no builder), or with a holder that is none of the three, refuses the whole overview (`parseOverview`, `app/progress.ts`). A refusal is never a note: the rest of the progress is stored and the last overview stays, and the caller is told first, as an error where it can be (`set_progress`, and `hydra progress`, which exits 1), as the reply result's first lines where the reply has posted (`overview refused, the last one stays: <why>`, then `stored anyway: in_flight, next, ...`). At most 24 items. A reply that moves the turn (`holder` or `next`) and sends no overview, while the stored overview has no item with that holder and move (case and spacing apart), is told `your turn changed but your overview did not: re-send the overview so the board's steps match`; it is stored as sent.
+
+### Acts
+
+An item's `act` says what kind of thing its holder does, and where: a verb paired with the place it is done. The pair decides the bold label before the move and the icon and word of its direct link (`shared/acts.ts`). There are eight verbs and nine pairs; `send` has two places.
+
+| `verb` / `via` | Label | Icon | Its direct link reads |
+|---|---|---|---|
+| `send` / `slack` | **Send Slack** | 🔗 | `draft` |
+| `send` / `email` | **Send email** | ✉️ | `draft` |
+| `run` / `task` | **Run task** | ⚙️ | `task` |
+| `merge` / `pr` | **Merge PR** | 🔀 | the PR's number (`#10371`) |
+| `review` / `pr` | **Review PR** | 👀 | the PR's number |
+| `decide` / `card` | **Decide** | 🗳️ | `card` |
+| `approve` / `thread` | **Approve prod** | ✍️ | `thread` |
+| `login` / `page` | **Log in** | 🔑 | `page` |
+| `check` / `page` | **Check** | 👁️ | `page` |
+
+Drawn, in a hand-off feed and on the board alike:
+
+```
+-# ⠀⠀⠀⠀◦ ❶ **Send Slack** to Ops: the wire cancel answer ➢ 🔗 draft
+- **K-1** · **Send Slack** the wire cancel answer to Ops · 🔗 draft
+```
+
+The act's icon takes the place of the link kind's (`[home] link_icons`) on that step. An item with no act draws as before. An older build ignores `act`: a thread file that stores it still loads, and its items draw as before.
 
 ## The overview
 

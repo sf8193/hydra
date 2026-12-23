@@ -2,9 +2,12 @@
 import { describe, expect, test } from 'bun:test'
 import { readNotes } from '../../shared/overview-reads.js'
 import { parseProgress } from '../../app/progress.js'
-import type { SentItem } from '../../shared/home-board.js'
+import { itemsFollowing, NO_TURN_YET, type SentItem } from '../../shared/home-board.js'
+import { actFace } from '../../shared/acts.js'
+import { linkFace } from '../../shared/link-icons.js'
 
-const item = (over: Partial<SentItem> & { key: string; move: string }): SentItem => ({ seen: 1, holder: 'you', ...over }) as SentItem
+// Each carries an act unless the test is about one: its absence is a warning of its own.
+const item = (over: Partial<SentItem> & { key: string; move: string }): SentItem => ({ seen: 1, holder: 'you', act: { verb: 'check', via: 'page' }, ...over }) as SentItem
 const PR = 'https://github.com/o/r/pull/1949'
 
 describe('rows from a real board, with the builder named generically', () => {
@@ -103,5 +106,45 @@ describe('a turn that moved while the overview stayed', () => {
     expect(same.kind === 'set' && same.note).toBeUndefined()
     const sent = reply({ next: 'wait', holder: 'me', overview: { items: [{ key: 'K-2', move: 'wait', holder: 'me' }] } })
     expect(sent.kind === 'set' && sent.note).toBeUndefined()
+  })
+})
+
+describe('act: { verb, via }, a closed set of pairs', () => {
+  const sent = (act: unknown) => parseProgress({ in_flight: 'x', next: 'y', needs_you: [], holder: 'me', overview: { items: [{ key: 'K-1', name: 'Wire cancel', move: 'send the answer to Ops', move_url: 'https://acme.slack.com/archives/C1/p2', holder: 'you', act }] } } as never, 5)
+  test('a pair from the set is kept on the item', () => {
+    const r = sent({ verb: 'send', via: 'slack' })
+    expect(r.kind === 'set' && r.progress.overview!.items[0]!.act).toEqual({ verb: 'send', via: 'slack' })
+  })
+  test('a pair outside the set refuses the overview, naming the pairs', () => {
+    for (const act of [{ verb: 'send', via: 'pr' }, { verb: 'ship', via: 'pr' }, 'send/slack']) {
+      const r = sent(act)
+      expect(r.kind === 'set' && r.refused).toMatch(/item K-1: act must be \{ verb, via \}, one of send\/slack, send\/email, run\/task, merge\/pr, review\/pr, decide\/card, approve\/thread, login\/page, check\/page/)
+    }
+  })
+  test('an item held by "you" with no act is warned about, the way a missing move_url is; one held by others is not', () => {
+    expect(readNotes([item({ key: 'A', name: 'Wire cancel', move: 'send the answer', moveUrl: PR, act: undefined })])[0]).toContain('no act: say what kind of act it is, act: { verb, via }, one of send/slack')
+    expect(readNotes([item({ key: 'B', holder: { external: 'ops' }, move: 'send the answer', act: undefined })])).toEqual([])
+  })
+})
+
+describe('an act is of the move that was sent', () => {
+  // Guards: "**Merge PR** no turn yet": an item that follows a builder kept its act when its move became the builder's next, `with <key>` or no turn yet.
+  test('an item that follows a builder keeps its act only while its move is the one it sent', () => {
+    const act = { verb: 'merge', via: 'pr' } as const
+    const sent = (key: string): SentItem => ({ key, move: 'merge the fix', builder: 'camel', seen: 1, act }) as SentItem
+    const turn = (next: string) => new Map([['camel', { holder: 'you' as const, next, since: 2 }]]) as never
+    const [took, second] = itemsFollowing([sent('K-1'), sent('K-2')], { name: 'pm', turns: turn('pick the tier') })
+    expect([took!.item.move, took!.item.act, second!.item.move, second!.item.act]).toEqual(['pick the tier', undefined, 'with K-1', undefined])
+    const [none] = itemsFollowing([sent('K-1')], { name: 'pm' })
+    expect([none!.item.move, none!.item.act]).toEqual([NO_TURN_YET, undefined])
+    const [kept] = itemsFollowing([sent('K-1')], { name: 'pm', turns: turn('') })
+    expect([kept!.item.move, kept!.item.act]).toEqual(['merge the fix', act])
+  })
+  // Guards: a sessions file a later build wrote, read after a rollback, throwing on a pair this build does not know and taking /action_items down.
+  test('a stored pair this build does not know draws as no act', () => {
+    const unknown = { verb: 'ship', via: 'rocket' } as never
+    expect(actFace(unknown, 'PR #1')).toBeUndefined()
+    const url = 'https://github.com/o/r/pull/1'
+    expect(linkFace({ url, label: 'PR #1' }, true, t => `[${t}](${url})`, unknown)).toBe(`[PR #1 ↗](${url})`)
   })
 })

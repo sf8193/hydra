@@ -3,6 +3,7 @@
  * between two progresses of one session, and which of those changes are hand-offs. A gateway draws a change as a line (HomeDrawing.change) in the
  * board's own fields (shared/home-layout.ts), and a hand-off as a nested list (HomeDrawing.handoff).
  */
+import { actFace, type Act } from './acts.js'
 import { HOLDER_MARKS, itemAskKey, linkLabel, sameLink, type BoardChip, type OverviewHolder, type ProgressOverview, type SentItem } from './home-board.js'
 
 /** Where a feed's lines go: one channel or thread (`platform` when the place named one), or each covered session's own thread (`place = "own"`). */
@@ -107,7 +108,7 @@ export type StepHolder = 'you' | { session: string } | { outside: string }
  * One step of a case: its move, linked to `url`, and a second link (`direct`, where the move is done, named for what it opens) when there is one. A step the session asked of the
  * operator in a reply links to that reply, where it is explained, and its `move_url` is the second link; any other step links to its `move_url`.
  */
-export type Step = { move: string; url?: string; direct?: { url: string; label: string } }
+export type Step = { move: string; url?: string; direct?: { url: string; label: string }; /** The item's act (shared/acts.ts): its bold label before the move, its icon on the direct link. */ act?: Act }
 /** A holder and every step of the case it holds now. */
 export type HolderSteps = { holder: StepHolder; steps: Step[] }
 /** A case in a hand-off post: its key, name and page, then the holders whose steps changed hands (You, then sessions, then outsiders), or `done` when it closed. */
@@ -149,7 +150,7 @@ const TREE = {
  * A gateway's own markup for a case's parts, each inert in the gateway's own way: the case's key and name as its header, a name in bold, a tag in code,
  * a step's move linked to `url`, and its direct link named for what it opens, with ↗.
  */
-export type HandoffInk = { head: (h: CaseHead) => string; bold: (text: string) => string; code: (text: string) => string; move: (s: Step) => string; direct: (d: NonNullable<Step['direct']>) => string }
+export type HandoffInk = { head: (h: CaseHead) => string; bold: (text: string) => string; code: (text: string) => string; move: (s: Step) => string; direct: (d: NonNullable<Step['direct']>, act?: Act) => string }
 /**
  * A case of a hand-off feed as lines, at the feed's size: the session's emoji and the case's header; under it each holder, its mark and its name in bold
  * (`small`: then ›, and anyone outside hydra tagged `External`);
@@ -163,7 +164,7 @@ export function handoffTree(h: Handoff, emoji: string, style: HandoffStyle, ink:
     const { mark, name } = stepHolderParts(r.holder)
     const tag = t.tagOutside && typeof r.holder === 'object' && 'outside' in r.holder ? `${ink.code(OUTSIDE_TAG)} ` : ''
     const who = `${t.holder}${mark} ${tag}${ink.bold(name)}${t.after}`
-    const steps = r.steps.map(s => `${ink.move(s)}${s.direct ? `${t.direct}${ink.direct(s.direct)}` : ''}`)
+    const steps = r.steps.map(s => { const f = actFace(s.act, ''); return `${f ? `${ink.bold(f.label)} ` : ''}${ink.move(s)}${s.direct ? `${t.direct}${ink.direct(s.direct, s.act)}` : ''}` })
     return t.lone && steps.length === 1 ? [`${who} › ${steps[0]}`] : [who, ...steps.map((s, n) => `${t.step}${stepNumber(n, style.numbers)} ${s}`)]
   })]
 }
@@ -174,8 +175,9 @@ const kindRank = (h: StepHolder): number => h === 'you' ? 0 : 'session' in h ? 1
 
 /** An item as a step: linked to the reply that asked it (`asked`) with its move_url as the direct link, else to its move_url. */
 function stepOf(i: SentItem, asked: string | undefined): Step {
-  if (!asked) return { move: i.move, ...(i.moveUrl ? { url: i.moveUrl } : {}) }
-  return { move: i.move, url: asked, ...(i.moveUrl && !sameLink(i.moveUrl, asked) ? { direct: { url: i.moveUrl, label: linkLabel(i.moveUrl) } } : {}) }
+  const act = i.act ? { act: i.act } : {}
+  if (!asked) return { move: i.move, ...(i.moveUrl ? { url: i.moveUrl } : {}), ...act }
+  return { move: i.move, url: asked, ...act, ...(i.moveUrl && !sameLink(i.moveUrl, asked) ? { direct: { url: i.moveUrl, label: linkLabel(i.moveUrl) } } : {}) }
 }
 
 /** `items` by case, each in the order sent, the cases in the order of their first item. */

@@ -10,6 +10,7 @@ import { foldDeepest, rowCount } from '../shared/home-tree.js'
 import { DEFAULT_LAYOUT, DEFAULT_LINE, fieldLine, type HomeModule, type ItemField, type LineModule } from '../shared/home-layout.js'
 import type { HomeDrawing } from './gateway.js'
 import { linkFace } from '../shared/link-icons.js'
+import { actFace, type Act } from '../shared/acts.js'
 import { arrow, handoffTree, holderSideWords, OLD_MOVE_MAX, type FeedChange, type Handoff, type HandoffStyle } from '../shared/feed.js'
 
 /** A row's status as its button: pressing it confirms then acts (`actionable` and a status that acts), or else opens `url`. */
@@ -38,7 +39,9 @@ const needLines = (c: BoardChip): string[] => (c.lines ?? []).map(t => `   ↳ $
 
 /** A move as the line shows it: escaped text, linked to its `move_url` when the item has one. */
 /** Where the move is done, after a move that links to the message explaining it: ` · <url|PR #12 ↗> ✓`, or with its kind's icon ` · 🔗 <url|Slack>` (linkFace). */
-const directText = (l: BoardItemLink): string => ` · ${linkFace(l, true, t => `<${url(l.url)}|${esc(t)}>`)}${l.mark ? ` ${l.mark}` : ''}`
+const directText = (l: BoardItemLink, act?: Act): string => ` · ${linkFace(l, true, t => `<${url(l.url)}|${esc(t)}>`, act)}${l.mark ? ` ${l.mark}` : ''}`
+/** An act's bold label before its move (shared/acts.ts), in the tab's mrkdwn: `*Send Slack* `; nothing without one. */
+const actLabel = (act?: Act): string => { const f = actFace(act, ''); return f ? `*${f.label}* ` : '' }
 const moveText = (move: string, moveUrl?: string, mark?: string): string => moveUrl ? `<${url(moveUrl)}|${esc(move)}>${mark ? ` ${mark}` : ''}` : esc(move)
 
 /** An item on one line, its fields in the order of the module's `line` (the default: "• KEY Name `phase` · the move · ⚠ 2d · PR #12 ✓ · 🐸 frog"), then under it what its builder holds open. */
@@ -47,7 +50,7 @@ function itemLine(i: BoardItem, kind: OverviewGroup['kind'], line: readonly Item
   const text = fieldLine(line, {
     ...(i.derived ? {} : { key: i.url ? `<${url(i.url)}|${esc(i.key)}>` : `*${esc(i.key)}*`, ...(i.name ? { name: esc(i.name) } : {}), ...(i.label ? { label: `\`${esc(i.label)}\`` } : {}) }),
     ...(kind === 'others' && typeof i.holder === 'object' ? { holder: `*${esc(i.holder.external)}*` } : {}),
-    move: `${moveText(i.move, i.moveUrl, i.moveMark)}${i.direct ? directText(i.direct) : ''}`,
+    move: `${actLabel(i.act)}${moveText(i.move, i.moveUrl, i.moveMark)}${i.direct ? directText(i.direct, i.act) : ''}`,
     ...(i.wait ? { since: i.wait } : {}), ...(i.chip ? { builder: chipText(i.chip) } : {}), ...(links ? { links } : {}),
   })
   return [`• ${text}`, ...(i.chip ? needLines(i.chip) : [])].join('\n')
@@ -128,7 +131,7 @@ function longIdleLine(sessions: HomeBoard['longIdle']): string {
 
 const onYouLine = (n: BoardNeed, line: readonly ItemField[]): string => `• ${fieldLine(line, {
   ...(n.key ? { key: n.url ? `<${url(n.url)}|${esc(n.key)}>` : esc(n.key), ...(n.name ? { name: esc(n.name) } : {}) } : {}), ...(n.label ? { label: `\`${esc(n.label)}\`` } : {}),
-  ...(n.holder ? { holder: `*${esc(n.holder)}*` } : {}), move: `${moveText(n.text, n.moveUrl)}${n.direct ? directText(n.direct) : ''}`,
+  ...(n.holder ? { holder: `*${esc(n.holder)}*` } : {}), move: `${actLabel(n.act)}${moveText(n.text, n.moveUrl)}${n.direct ? directText(n.direct, n.act) : ''}`,
   ...(n.wait ? { since: n.wait } : {}), ...(chipOfNeed(n) ? { builder: chipText(chipOfNeed(n)!) } : {}),
 })}`
 /** One line per need, oldest first; the builder or the session that sent it is the chip at its end. */
@@ -172,7 +175,7 @@ export function handoffLines(h: Handoff, emoji: string, style: HandoffStyle): st
     bold: name => `**${inert(name)}**`,
     code: text => `\`${text}\``,
     move: s => mdLink(s.move, s.url),
-    direct: d => linkFace(d, true, t => mdLink(t, d.url)),
+    direct: (d, act) => linkFace(d, true, t => mdLink(t, d.url), act),
   }).join('\n')
 }
 
