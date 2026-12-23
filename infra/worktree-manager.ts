@@ -266,13 +266,14 @@ export async function destroyWorktree(repoDir: string, worktreePath: string, bra
     // Skip if worktree dir is already gone
     if (!existsSync(worktreePath)) {
       process.stderr.write(`daemon: worktree: ${worktreePath} already gone, skipping destroy\n`)
-      // Still try to prune + delete branch (may be orphaned)
+      // Still try to prune + delete branch (may be orphaned). Prune skips a locked entry: drop it when the hook's lock is all that holds it.
+      if ((await lockedReason(repoDir, worktreePath))?.includes(CLEANUP_HOOK)) try { await execAsync('git', ['-C', repoDir, 'worktree', 'remove', worktreePath, '--force', '--force'], { timeout: 10_000 }) } catch {}
       try { await execAsync('git', ['-C', repoDir, 'worktree', 'prune'], { timeout: 5_000 }) } catch {}
       if (!keepBranch) try { await execAsync('git', ['-C', repoDir, 'branch', '-D', branch], { timeout: 5_000 }) } catch {}
       return null
     }
 
-    // A person's lock keeps it even when forced; only the cleanup hook's own lock is lifted below.
+    // The deciding lock check: under the repo lock, and even when forced.
     const locked = await lockedReason(repoDir, worktreePath)
     if (locked) {
       process.stderr.write(`daemon: worktree: kept ${worktreePath} (${branch}): ${locked}\n`)
@@ -283,7 +284,7 @@ export async function destroyWorktree(repoDir: string, worktreePath: string, bra
 
     // Remove worktree
     try {
-      // Twice: a lock the hook did not lift (an older branch's hook that does not unlock) must not leave git's entry behind the rm -rf below.
+      // Twice: lifts a hook lock the hook left (an older branch's hook), so no git entry outlives the folder.
       await execAsync('git', ['-C', repoDir, 'worktree', 'remove', worktreePath, '--force', '--force'], { timeout: 10_000 })
       process.stderr.write(`daemon: worktree: removed ${worktreePath}\n`)
     } catch {
@@ -436,6 +437,8 @@ export async function cleanScratchWorktrees(dirs: string[], force?: boolean, ski
       if (risk) { if (existsSync(wt)) kept.push({ path: wt, reason: risk }); continue } // gone meanwhile: another kill got it
       const commonDir = (await execAsync('git', ['-C', wt, 'rev-parse', '--git-common-dir'], { timeout: 10_000 })).stdout.trim()
       const repo = dirname(resolve(wt, commonDir))
+      const locked = await lockedReason(repo, wt)
+      if (locked) { kept.push({ path: wt, reason: locked }); continue }
       await runCleanupHook(wt)
       await withRepoLock(repo, () => execAsync('git', ['-C', repo, 'worktree', 'remove', ...(force ? ['--force'] : []), wt], { timeout: 10_000 }))
       removed.push(wt)
@@ -514,7 +517,7 @@ export function staleReason(wt: AdoptedWorktree): string | null {
   return existsSync(wt.path) && statSync(wt.path).birthtimeMs !== wt.birthtimeMs ? 'is a different folder than the one recorded (removed and created again)' : null
 }
 
-/** Why git will not let the folder go: `git worktree lock` (a person's or tool's "keep this"). */
+/** Why git will not let the folder go: a `git worktree lock` other than the cleanup hook's (see CLEANUP_HOOK). */
 async function lockedReason(repoDir: string, worktreePath: string): Promise<string | null> {
   try {
     const { stdout } = await execAsync('git', ['-C', repoDir, 'worktree', 'list', '--porcelain'], { timeout: 10_000 })
@@ -522,7 +525,6 @@ async function lockedReason(repoDir: string, worktreePath: string): Promise<stri
     const lock = mine?.split('\n').find(l => l === 'locked' || l.startsWith('locked '))
     if (lock === undefined) return null
     const reason = lock.slice(7)
-    // The repo's cleanup hook locked it and lifts the lock when it runs, which destroyWorktree does first.
     if (reason.includes(CLEANUP_HOOK) && existsSync(join(worktreePath, CLEANUP_HOOK))) return null
     return `the worktree is locked${reason ? ` (${reason})` : ''}`
   } catch (err) {

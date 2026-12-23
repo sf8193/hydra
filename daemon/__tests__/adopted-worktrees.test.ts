@@ -291,8 +291,8 @@ describe('removeAdoptedWorktree', () => {
     expect(existsSync(path)).toBe(true)
   })
 
-  // Regression: treasury locks each worktree until its cleanup hook has dropped the worktree's databases; kill kept such a
-  // worktree as "locked" and never ran the hook. The hook here does not unlock (an older branch's), so git's double --force must.
+  // Guards: a lock naming the cleanup hook (treasury's, held until its databases are dropped) is cleaned and removed at kill,
+  // not kept as a person's lock; with a hook that does not unlock (an older branch's), git's double --force lifts it.
   test('a lock that names the cleanup hook is removed after the hook runs, leaving no git entry', async () => {
     const repo = repoWithOrigin()
     const wt = sessionWorktree(repo, 'hooklocked')
