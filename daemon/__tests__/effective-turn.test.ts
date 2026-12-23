@@ -123,6 +123,15 @@ describe('the operator is needed, as the status says (rule 1)', () => {
     expect(turnOf(s, 'idle')).toMatchObject({ holder: 'me', next: 'open the PR' })
   })
 
+  // Guards: a step on the operator with no act unseen by a script: `hydra list --json` and list_sessions read the turn here (each row spreads turnOf).
+  test("a session's turn act is in the turn a script reads; a turn a fact decides has none", () => {
+    const act = { verb: 'send', via: 'slack' } as const
+    const s = mk('et-act', 'etact', { progress: progress({ holder: 'you', next: 'to Ops: the answer', act }) })
+    expect(turnOf(s, 'idle')).toEqual({ holder: 'you', next: 'to Ops: the answer', act })
+    expect(turnOf(s, 'login_required')).not.toHaveProperty('act')
+    expect(turnOf(mk('et-noact', 'etnoact', { progress: progress({ holder: 'you', next: 'approve the wire' }) }), 'idle')).not.toHaveProperty('act')
+  })
+
   test('it counts beside the session\'s own lines, and for a session that never sent a progress, whose progress and so whose folding it leaves alone', async () => {
     const lined = mk('et-b', 'etb', { progress: progress({ at: Date.now() - 5000, overview: { at: Date.now(), items: [{ key: 'T-9', move: 'sign it', holder: 'you', seen: Date.now() - 1000 }] } as never }) })
     expect((await boardOf([lined], 'plan_mode')).board.onYou!.needs.map(n => n.text).sort()).toEqual(['Approve plan', 'sign it'])
