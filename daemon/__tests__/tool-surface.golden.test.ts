@@ -52,21 +52,24 @@ test('turning decisions on adds the decision tools to the sessions that have the
   }
 })
 
-// With [experiments] legibility_gate on, every session kind gains report_legibility_gate (and nothing else); off, none has it.
-test('turning [experiments] legibility_gate on adds report_legibility_gate to every session kind', () => {
+// With [experiments] legibility_gate on, every mod-enabled session kind gains report_legibility_gate (and nothing else); non-mod engines (e.g. agy) are gated daemon-side and do not gain it.
+test('turning [experiments] legibility_gate on adds report_legibility_gate only to mod-enabled engines', () => {
   mk('g-owner', 'thread_owner'); mk('g-guest', 'thread_guest'); mk('g-orch', 'master_orchestrator')
   mk('g-restricted', 'thread_owner', { policy: { specialist: 'ops', restricted: true, id: 'r' } })
   mk('g-confined', 'thread_owner', { policy: { specialist: 'ops', restricted: false, canOnlyWriteTo: { workdir: '/w', denyCommands: [], cannotRead: [], servers: [] }, id: 'c' } })
+  mk('g-agy', 'thread_owner', { engine: 'agy' })
   try {
-    const ids = ['g-owner', 'g-guest', 'g-orch', 'g-restricted', 'g-confined', 'main']
+    const modIds = ['g-owner', 'g-guest', 'g-orch', 'g-restricted', 'g-confined', 'main']
+    const allIds = [...modIds, 'g-agy']
     const names = (id: string): string[][] => [allowed(id), getToolsForSession(id).map(t => t.name).sort()]
-    const off = Object.fromEntries(ids.map(id => [id, names(id)]))
+    const off = Object.fromEntries(allIds.map(id => [id, names(id)]))
     _setHydraConfigForTesting({ ...EMPTY_CONFIG, experiments: { legibilityGate: true } })
     const gained = (id: string) => names(id).map((on, i) => on.filter(n => !off[id][i].includes(n)))
     const expected = [[...LEGIBILITY_TOOL_NAMES].sort(), [...LEGIBILITY_TOOL_NAMES].sort()]
-    for (const id of ids) expect(gained(id)).toEqual(expected)
+    for (const id of modIds) expect(gained(id)).toEqual(expected)
+    expect(gained('g-agy')).toEqual([[], []])
   } finally {
-    for (const id of ['g-owner', 'g-guest', 'g-orch', 'g-restricted', 'g-confined']) registry.delete(id)
+    for (const id of ['g-owner', 'g-guest', 'g-orch', 'g-restricted', 'g-confined', 'g-agy']) registry.delete(id)
   }
 })
 
