@@ -18,6 +18,9 @@ describe('feedChanges', () => {
     expect(diff([item({ label: 'investigating' })], [item({ label: 'fixing', move: 'merge', moveUrl: 'https://x.test/pr' })]))
       .toEqual([{ key: 'A-1', label: { from: 'investigating', to: 'fixing' }, move: { from: 'fix it', to: 'merge' }, moveUrl: 'https://x.test/pr' }])
   })
+  test('a phase is the tag a feed compares: a phase moving posts as the label does', () => {
+    expect(diff([item({ phase: ['investigating'] })], [item({ phase: ['fixed', 'deciding'] })])).toEqual([{ key: 'A-1', label: { from: 'investigating', to: 'fixed · deciding' } }])
+  })
   test('new, and removed, which repeats nothing no longer true', () => {
     expect(diff([], [item()])).toEqual([{ key: 'A-1', holder: { from: 'new', to: 'me' }, move: { to: 'fix it' } }])
     expect(diff([item({ label: 'x' })], [])).toEqual([{ key: 'A-1', holder: { from: 'me', to: 'removed' } }])

@@ -30,6 +30,7 @@ One thing a session carries. A line on the board.
 | `key` | What names it: the case or ticket. Its identity: the same key with the same holder, sent again, is the same item, so two items of one overview that share both are one and only the first is drawn; the reply that sends them says so (`overview has two items with the same key and holder`), and the overview is kept as sent. Give each step or case its own key. Drawn first on the line, as a link to `url` when the item has one, then the `name` in bold; with no `name` it is drawn alone, in bold. An item with no `url` whose key is a ticket key (`[tickets]`, below) links to its ticket. | string | required, 40 chars | `INC-2041` |
 | `name` | What the operator reads it as: 2 to 4 words, drawn after the key, in bold. With none, the key is drawn in its place. | string | optional, 28 chars | `Stuck wire` |
 | `label` | Where it stands, in a few words, drawn as a code tag after the name; the name says what it is, the label how it is going. | string | optional, 40 chars | `cause fixed · impact restoring` |
+| `phase` | Where the case stands, from a closed set: `investigating`, `deciding`, `fixing`, `remediating`, `fixed`, `complete`; or two, one per track, for a case whose cause and impact move apart (`["fixed", "deciding"]`). Drawn as a coloured dot and then the tag (below). Sent in place of a `label` that says the same; anything else refuses the whole overview. | a phase, or a list of two | optional | `["fixed", "deciding"]` |
 | `move` | The next act, verb first, in plain words. | string | required, 200 chars | `Call the bank to release it` |
 | `act` | What kind of act the move is, and where it is done: a verb/via pair from a closed set (below). Drawn as a bold label before the move (**Send Slack**), its icon and word on the direct link (`🔗 draft`). An item held by `"you"` with none is warned about, as one with no `move_url` is; a pair outside the set refuses the whole overview. | `{ verb, via }` | optional | `{ "verb": "send", "via": "slack" }` |
 | `move_url` | Where the move is done (an admin page, a form, a PR to merge). The board draws the `move` text as the link, so the act is the tap; the text stays escaped, only the URL is wrapped. Keep `move` plain words: a markdown link (`[text](url)`) or `<url>` inside it is shown as text, and the reply that sends one says to put the URL here (`overview has a link inside the move of …`; the overview is kept as sent). A `links` entry equal to it is not drawn again. When hydra has the reply that first carried the item (below, "Where an item links"), the act links that reply instead and the `move_url` follows the move as a second link, named for what it opens: `[start the dry run](reply) · [task ↗](move_url)`. Stored as `moveUrl`. | http(s) URL | optional, 500 chars | `https://admin.example.com/tasks/9` |
@@ -43,6 +44,20 @@ A line reads: ``- INC-2041 **Stuck wire** · `cause fixed` · the bank · Call t
 The order is fixed: key (a link to `url`, or plain), name (bold; the key alone, in bold, when there is none), label (a code tag), who (the name, when others hold it), move (linked to the reply that carried it, else to `move_url`, else to `url` on an item with no name; with both a reply and a `move_url`, the `move_url` follows as `· [kind ↗]`), wait, builder, links.
 
 Text past its bound is cut, except `name` and `label`: a `name` over 28 characters or a `label` over 40 refuses the whole overview, like a missing key, and the reply is told why (`why`), so neither is cut mid-word. A bad link, `move_url` or time is dropped (the item stays, its move drawn plain) and the reply says so. An item without a key, a move or a holder (an item that names no builder), or with a holder that is none of the three, refuses the whole overview (`parseOverview`, `app/progress.ts`). A refusal is never a note: the rest of the progress is stored and the last overview stays, and the caller is told first, as an error where it can be (`set_progress`, and `hydra progress`, which exits 1), as the reply result's first lines where the reply has posted (`overview refused, the last one stays: <why>`, then `stored anyway: in_flight, next, ...`). At most 24 items. A reply that moves the turn (`holder` or `next`) and sends no overview, while the stored overview has no item with that holder and move (case and spacing apart), is told `your turn changed but your overview did not: re-send the overview so the board's steps match`; it is stored as sent.
+
+### Phases
+
+An item's `phase` says where its case stands, and the board draws one dot for it before the tag:
+
+| Phase | Dot |
+|---|---|
+| `investigating` | 🔴 |
+| `deciding` | 🟠 |
+| `fixing` | 🟡 |
+| `remediating` | 🔵 |
+| `fixed`, `complete` | 🟢 |
+
+A case on two tracks sends both phases: the tag reads ``🟠 `fixed · deciding` ``, and the dot is the one of the phase further behind, since the case is as far along as its slower track. A feed compares the same tag, so a phase that moves posts as a label does. A `label` stays as it was: an item that sends no phase draws its label with no dot, and a trouble hydra adds to an item's tag comes before its phase (``🟡 `⚠ Needs you · fixing` ``). An older build ignores `phase`, and the item draws its label as before.
 
 ### Acts
 
