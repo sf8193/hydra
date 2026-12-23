@@ -291,6 +291,35 @@ describe('removeAdoptedWorktree', () => {
     expect(existsSync(path)).toBe(true)
   })
 
+  // Regression: treasury locks each worktree until its cleanup hook has dropped the worktree's databases; kill kept such a
+  // worktree as "locked" and never ran the hook. The hook here does not unlock (an older branch's), so git's double --force must.
+  test('a lock that names the cleanup hook is removed after the hook runs, leaving no git entry', async () => {
+    const repo = repoWithOrigin()
+    const wt = sessionWorktree(repo, 'hooklocked')
+    const marker = join(root, 'hooklocked-ran')
+    mkdirSync(join(wt.path, 'bin', 'dev'), { recursive: true })
+    writeFileSync(join(wt.path, 'bin', 'dev', 'on-worktree-remove.sh'), `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o755 })
+    git(wt.path, 'add', '.'); gitCommit(wt.path, 'hook'); git(wt.path, 'push', '-q', 'origin', 'HEAD:sf/hooklocked')
+    git(repo, 'worktree', 'lock', '--reason', 'run make remove-worktree; bin/dev/on-worktree-remove.sh unlocks', wt.path)
+
+    expect(await removeAdoptedWorktree(wt, [])).toBeNull()
+    expect(existsSync(marker)).toBe(true)
+    expect(existsSync(wt.path)).toBe(false)
+    expect(git(repo, 'worktree', 'list')).not.toContain('hooklocked')
+  })
+
+  test('a person\'s lock on a worktree that has a cleanup hook still keeps it', async () => {
+    const repo = repoWithOrigin()
+    const wt = sessionWorktree(repo, 'personlocked')
+    mkdirSync(join(wt.path, 'bin', 'dev'), { recursive: true })
+    writeFileSync(join(wt.path, 'bin', 'dev', 'on-worktree-remove.sh'), '#!/bin/sh\n', { mode: 0o755 })
+    git(wt.path, 'add', '.'); gitCommit(wt.path, 'hook'); git(wt.path, 'push', '-q', 'origin', 'HEAD:sf/personlocked')
+    git(repo, 'worktree', 'lock', '--reason', 'keep me', wt.path)
+
+    expect(await removeAdoptedWorktree(wt, [])).toContain('locked (keep me)')
+    expect(existsSync(wt.path)).toBe(true)
+  })
+
   // Regression: git could not remove the folder, destroyWorktree answered null, and kill reported it gone.
   test('a removal that leaves the folder in place is reported', async () => {
     const repo = repoWithOrigin()

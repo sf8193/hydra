@@ -144,6 +144,8 @@ export async function createWorktree(config: WorktreeConfig): Promise<WorktreeRe
       free = !risk
     }
     if (!free) throw new Error(`worktree ${dirSuffix}: it and -2…-5 all hold kept work — remove some`)
+    // A folder left at this path still holds its repo's resources (and the hook's lock): the hook frees both.
+    if (existsSync(wtDir)) await runCleanupHook(wtDir)
     try { await execAsync('git', ['-C', repoDir, 'worktree', 'remove', wtDir, '--force'], { timeout: 10_000 }) } catch {}
     try { await execAsync('git', ['-C', repoDir, 'worktree', 'prune'], { timeout: 5_000 }) } catch {}
     try { await execAsync('git', ['-C', repoDir, 'branch', '-D', branch], { timeout: 5_000 }) } catch {}
@@ -225,6 +227,8 @@ export async function reattachWorktree(repoDir: string, worktreePath: string, br
 // A hook stops and removes a docker database stack, which takes seconds; destroyWorktree holds the
 // repo lock meanwhile, so this bounds how long one kill can stall other spawns on the same repo.
 const CLEANUP_HOOK_TIMEOUT_MS = 60_000
+/** A repo's own teardown script, run before its worktree is removed. A lock whose reason names it is that script's, not a "keep this": the script lifts it, or destroyWorktree's `--force --force` does. */
+const CLEANUP_HOOK = 'bin/dev/on-worktree-remove.sh'
 
 /**
  * Run the repo's own `bin/dev/on-worktree-remove.sh` (drops the worktree's databases, removes its
@@ -234,7 +238,7 @@ const CLEANUP_HOOK_TIMEOUT_MS = 60_000
  * removed, so a hook that dirties the tree gets it kept and cleaned again on the next kill.
  */
 async function runCleanupHook(worktreePath: string): Promise<void> {
-  const script = `${worktreePath}/bin/dev/on-worktree-remove.sh`
+  const script = `${worktreePath}/${CLEANUP_HOOK}`
   if (!existsSync(script)) return
   try {
     await execAsync(script, [], { timeout: CLEANUP_HOOK_TIMEOUT_MS })
@@ -272,7 +276,8 @@ export async function destroyWorktree(repoDir: string, worktreePath: string, bra
 
     // Remove worktree
     try {
-      await execAsync('git', ['-C', repoDir, 'worktree', 'remove', worktreePath, '--force'], { timeout: 10_000 })
+      // Twice: a lock the hook did not lift (an older branch's hook that does not unlock) must not leave git's entry behind the rm -rf below.
+      await execAsync('git', ['-C', repoDir, 'worktree', 'remove', worktreePath, '--force', '--force'], { timeout: 10_000 })
       process.stderr.write(`daemon: worktree: removed ${worktreePath}\n`)
     } catch {
       // Fallback: rm -rf if git remove fails (only for paths inside .worktrees/)
@@ -508,7 +513,11 @@ async function lockedReason(wt: AdoptedWorktree): Promise<string | null> {
     const { stdout } = await execAsync('git', ['-C', wt.repo, 'worktree', 'list', '--porcelain'], { timeout: 10_000 })
     const mine = stdout.split('\n\n').find(b => real(b.split('\n')[0]?.replace(/^worktree /, '') ?? '') === real(wt.path))
     const lock = mine?.split('\n').find(l => l === 'locked' || l.startsWith('locked '))
-    return lock === undefined ? null : `the worktree is locked${lock.length > 6 ? ` (${lock.slice(7)})` : ''}`
+    if (lock === undefined) return null
+    const reason = lock.slice(7)
+    // The repo's cleanup hook locked it and lifts the lock when it runs, which destroyWorktree does first.
+    if (reason.includes(CLEANUP_HOOK) && existsSync(join(wt.path, CLEANUP_HOOK))) return null
+    return `the worktree is locked${reason ? ` (${reason})` : ''}`
   } catch (err) {
     return `could not read git's worktree list (${err instanceof Error ? err.message.split('\n')[0] : err})`
   }
@@ -531,6 +540,6 @@ export async function removeAdoptedWorktree(wt: AdoptedWorktree, usedBy: readonl
     return why
   }
   const kept = await destroyWorktree(wt.repo, wt.path, wt.branch, force, true)
-  // destroyWorktree answers null when git could not remove the folder (a locked worktree): say so rather than report it gone.
+  // destroyWorktree answers null when git could not remove the folder (e.g. a read-only parent): say so rather than report it gone.
   return kept ?? (existsSync(wt.path) ? 'removal failed: the folder is still there' : null)
 }
