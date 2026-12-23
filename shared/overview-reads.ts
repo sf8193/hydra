@@ -43,6 +43,15 @@ function problems(i: SentItem): string[] {
   return [...new Set(out)]
 }
 
+/** What reads badly in a session's own turn of "you", each with how to fix it: as for an item, an act, and with none, a next that starts with its verb. */
+export function turnNotes(t: { holder?: unknown; next: string; act?: unknown }): string[] {
+  if (t.holder !== 'you' || !t.next.trim()) return []
+  const out: string[] = []
+  if (!t.act && NOT_AN_ACT.test(t.next.trim())) out.push('next is not an act for the operator: start it with the verb the operator does ("approve the refund"), or send an act')
+  if (!t.act) out.push(`no act: say what kind of act next is, act: { verb, via }, one of ${ACT_PAIRS}`)
+  return out.length ? [`your turn reads badly: ${out.join(' · ')}`] : []
+}
+
 /** One note per item that reads badly, in the order sent: "item K reads badly: <problem> · <problem>". Empty when every item reads well. */
 export function readNotes(items: readonly SentItem[]): string[] {
   return items.flatMap(i => { const p = problems(i); return p.length ? [`item ${i.key} reads badly: ${p.join(' · ')}`] : [] })

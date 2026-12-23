@@ -118,7 +118,7 @@ export const linesAreNeeds = (p: { at: number; overview?: ProgressOverview }): b
  * What a session lends the overview item that names it as `builder` and sends no holder (itemsOf): its effective turn (`holder`, absent when it has none), its
  * where that is done and when hydra first saw the turn (`since`, ms), and its own last next step (`lastNext`).
  */
-export type BuilderTurn = { sessionId: string; holder?: OverviewHolder; next?: string; nextUrl?: string; since?: number; /** Its own last next step, as it said it, whatever a fact makes the turn. */ lastNext?: string }
+export type BuilderTurn = { sessionId: string; holder?: OverviewHolder; next?: string; nextUrl?: string; /** What kind of act `next` is (the session's own word). */ act?: Act; since?: number; /** Its own last next step, as it said it, whatever a fact makes the turn. */ lastNext?: string }
 /** A session as a lender of its turn: what turnsUnder reads (the board's rows, and the list's sessions). */
 export type TurnLender = { sessionId: string; name: string; parentId?: string; turn?: Omit<BuilderTurn, 'sessionId' | 'lastNext'>; /** Its own last next step, as it said it. */ lastNext?: string }
 /** The turns `root` is lent: those of the sessions under it by authority (parentId, at any depth), by lowercase name. A session lends only upward, so an item is the same on every board it is on; one that is not in `all` (ended, not on the board, disowned) lends nothing. */
@@ -128,7 +128,7 @@ export function turnsUnder(root: string, all: readonly TurnLender[]): ReadonlyMa
   return new Map(all.flatMap(l => l.sessionId !== root && under(l.sessionId) ? [[l.name.toLowerCase(), { ...l.turn, ...(l.lastNext ? { lastNext: l.lastNext } : {}), sessionId: l.sessionId }] as const] : []))
 }
 
-type OnYouRow = { sessionId: string; name: string; url: string; /** Its emoji: what a need whose chip names it is headed by on a small board. */ emoji?: string; openLines: boolean; /** Where a ticket key opens (`[tickets] url`): an item whose key is one and that has no page of its own takes it. */ tickets?: TicketLinks; /** The turn of every live session by lowercase name: an item that names one as its `builder` takes its holder, next and next_url from it (itemsOf). */ turns?: ReadonlyMap<string, BuilderTurn>; /** An item takes this session's turn (itemsOf of some row): its own status and declared turn then count once, as that item (onYouOf), and not in its own row's headline. */ turnCarried?: true; /** The sessions folded into this row's overview, which its items' `builder` names. */ kids?: readonly BoardKid[]; /** Where each live session's thread is, by lowercase name, on a board that nests: an item's `builder` is then a link to it, never a chip. */ names?: ReadonlyMap<string, string>; /** Set (ms: its last activity) for a folded session whose status is Needs you with no line to say it: the top On you gives it one, so it counts there as in the headline. */ silentSince?: number; /** What its status holds it on the operator for (a dialog, a login, ...), when it does, and since when hydra first read it (ms): a need of its own, whatever its progress says or lacks. */ statusNeed?: { move: string; moveUrl?: string; since: number; label?: string }; progress?: { inFlight?: string; next?: string; needsYou: string[]; at: number; needsSeen?: Record<string, number>; holder?: OverviewHolder; nextUrl?: string; /** The reply that first carried each line or item (SessionProgress.askUrls). */ askUrls?: Record<string, string>; /** Set when the turn is hydra's reading of a fact, not the session's word (effectiveTurn): the holder, next and nextUrl are then that fact's. */ by?: TurnFact; overview?: ProgressOverview }; /** Its thread's decision cards waiting on the operator, oldest first. */ decisions?: BoardDecision[] }
+type OnYouRow = { sessionId: string; name: string; url: string; /** Its emoji: what a need whose chip names it is headed by on a small board. */ emoji?: string; openLines: boolean; /** Where a ticket key opens (`[tickets] url`): an item whose key is one and that has no page of its own takes it. */ tickets?: TicketLinks; /** The turn of every live session by lowercase name: an item that names one as its `builder` takes its holder, next and next_url from it (itemsOf). */ turns?: ReadonlyMap<string, BuilderTurn>; /** An item takes this session's turn (itemsOf of some row): its own status and declared turn then count once, as that item (onYouOf), and not in its own row's headline. */ turnCarried?: true; /** The sessions folded into this row's overview, which its items' `builder` names. */ kids?: readonly BoardKid[]; /** Where each live session's thread is, by lowercase name, on a board that nests: an item's `builder` is then a link to it, never a chip. */ names?: ReadonlyMap<string, string>; /** Set (ms: its last activity) for a folded session whose status is Needs you with no line to say it: the top On you gives it one, so it counts there as in the headline. */ silentSince?: number; /** What its status holds it on the operator for (a dialog, a login, ...), when it does, and since when hydra first read it (ms): a need of its own, whatever its progress says or lacks. */ statusNeed?: { move: string; moveUrl?: string; since: number; label?: string }; progress?: { inFlight?: string; next?: string; needsYou: string[]; at: number; needsSeen?: Record<string, number>; holder?: OverviewHolder; nextUrl?: string; /** What kind of act `next` is (SessionProgress.act). */ act?: Act; /** The reply that first carried each line or item (SessionProgress.askUrls). */ askUrls?: Record<string, string>; /** Set when the turn is hydra's reading of a fact, not the session's word (effectiveTurn): the holder, next and nextUrl are then that fact's. */ by?: TurnFact; overview?: ProgressOverview }; /** Its thread's decision cards waiting on the operator, oldest first. */ decisions?: BoardDecision[] }
 
 /** How a progress names the reply that asked a `needs_you` line (or the next step of a turn of "you"), and one that first carried an overview item (SessionProgress.askUrls): the one spelling both the store (app/progress.ts) and the board read by. */
 export const lineAskKey = (text: string): string => text.toLowerCase()
@@ -173,12 +173,12 @@ export function itemsFollowing(items: readonly SentItem[], r: Partial<Pick<OnYou
     if (i.holder) return { item: i as OverviewItem }
     const k = i.builder!.toLowerCase()
     const t = r.turns?.get(k)
-    // The act is of the move that was sent: an item whose move becomes the builder's next, `with <key>` or "no turn yet" does not keep it.
+    // The act is of the move it describes: an item whose move becomes the builder's next takes the turn's act in place of its own; `with <key>` or "no turn yet" has none.
     const { moveUrl: _own, act, ...rest } = i
     const first = followed.get(k)
     if (t?.holder && first === undefined) {
       followed.set(k, i.key)
-      return { item: { ...rest, ...(!t.next && act ? { act } : {}), holder: holderOf(t.holder), move: t.next || i.move, ...(t.nextUrl ? { moveUrl: t.nextUrl } : {}), since: t.since ?? i.seen } as OverviewItem, took: t }
+      return { item: { ...rest, ...(t.next ? (t.act ? { act: t.act } : {}) : act ? { act } : {}), holder: holderOf(t.holder), move: t.next || i.move, ...(t.nextUrl ? { moveUrl: t.nextUrl } : {}), since: t.since ?? i.seen } as OverviewItem, took: t }
     }
     // A second item on a builder says it is with the first, not the ask again: one ask is one item's.
     return { item: { ...rest, holder: { external: i.builder! }, move: first !== undefined ? `with ${first}` : t?.lastNext || NO_TURN_YET, since: i.seen } as OverviewItem }
@@ -211,7 +211,7 @@ function ownItem(r: Pick<OnYouRow, 'name' | 'url'>, p: NonNullable<OnYouRow['pro
   // A turn is of a next step: with none to name, the row says the work as it did, not that work as the holder's turn.
   if (!p.holder || !p.next) return { ...base, move: work, holder: 'me' }
   const moveUrl = p.nextUrl ?? (p.holder === 'you' ? p.askUrls?.[lineAskKey(p.next)] ?? r.url : undefined)
-  return { ...base, move: cutAtWord(p.next, OWN_FIELD_MAX), holder: p.holder, ...(moveUrl ? { moveUrl } : {}), declared: true }
+  return { ...base, move: cutAtWord(p.next, OWN_FIELD_MAX), holder: p.holder, ...(p.act ? { act: p.act } : {}), ...(moveUrl ? { moveUrl } : {}), declared: true }
 }
 
 /**
@@ -238,7 +238,7 @@ export function needsOf(r: OnYouRow): Omit<BoardNeed, 'session'>[] {
     return keyedNeed(r, i)
   })
   const turn = holderNeed(r.progress)
-  const asked: Omit<BoardNeed, 'session'>[] = turn ? [{ text: turn, moveUrl: r.progress!.nextUrl ?? r.progress!.askUrls?.[lineAskKey(turn)] ?? r.url, since: r.progress!.needsSeen?.[turn.toLowerCase()] ?? r.progress!.at }] : []
+  const asked: Omit<BoardNeed, 'session'>[] = turn ? [{ text: turn, ...(r.progress!.act ? { act: r.progress!.act } : {}), moveUrl: r.progress!.nextUrl ?? r.progress!.askUrls?.[lineAskKey(turn)] ?? r.url, since: r.progress!.needsSeen?.[turn.toLowerCase()] ?? r.progress!.at }] : []
   return [...items, ...asked, ...status, ...(r.silentSince !== undefined && !items.length && !asked.length && !status.length ? [{ text: 'needs you', label: '⚠ Needs you', since: r.silentSince }] : [])]
 }
 

@@ -3,7 +3,7 @@ import { registry, threadRegistry, type SessionInfo, type SessionProgress } from
 import type { ReplyProgress } from '../shared/tool-args.js'
 import { readAct } from '../shared/acts.js'
 import { ITEM_LABEL_MAX, ITEM_NAME_MAX, itemAskKey, lineAskKey, linkKey, type OverviewHolder, type ProgressOverview, type SentItem } from '../shared/home-board.js'
-import { readNotes } from '../shared/overview-reads.js'
+import { readNotes, turnNotes } from '../shared/overview-reads.js'
 import { turnSeenOf } from '../infra/home-status.js'
 import { formatDuration } from '../infra/util.js'
 import { firstChars } from '../shared/text.js'
@@ -133,6 +133,10 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
   // The session's own turn. Absent is unknown, not an error: a session launched before the field sends the old shape. Present and unreadable is refused, with the reason.
   const holder = holderOf(progress.holder)
   if (progress.holder !== undefined && progress.holder !== null && !holder) return { kind: 'invalid', why: 'holder must be "you", "me" or { external: name }: whose turn your next step is' }
+  // What kind of act next is: one of the pairs, like an item's, and anything else refuses, as an item's refuses its overview.
+  const turnAct = readAct(progress.act)
+  if ('why' in turnAct) return { kind: 'invalid', why: turnAct.why }
+  const act = next ? turnAct.act : undefined
   const nextDropped = { n: 0 }
   const nextUrl = link(progress.next_url, nextDropped)
   let overview = prior?.overview, note = nextDropped.n ? `next_url dropped: only ${URL_RULE} are kept` : '', refused: string | undefined
@@ -162,11 +166,12 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
     note = [note, 'your turn changed but your overview did not: re-send the overview so the board\'s steps match'].filter(Boolean).join('; ')
   // The same holder with the same next step (wording and case apart: for someone else's turn the holder alone), sent again, is the same turn: it keeps the time hydra first saw it (an item that follows this session counts its wait from it).
   const turnSeen = prior && sameTurn(prior, { holder, next }) ? turnSeenOf(prior) : at
-  return { kind: 'set', progress: { inFlight, next, needsYou, at, needsSeen, turnSeen, ...(Object.keys(askUrls).length ? { askUrls } : {}), ...(holder ? { holder } : {}), ...(nextUrl ? { nextUrl } : {}), ...(overview ? { overview } : {}) }, ...(note ? { note } : {}), ...(refused ? { refused } : {}) }
+  note = [note, ...turnNotes({ holder, next, act })].filter(Boolean).join('; ')
+  return { kind: 'set', progress: { inFlight, next, needsYou, at, needsSeen, turnSeen, ...(Object.keys(askUrls).length ? { askUrls } : {}), ...(holder ? { holder } : {}), ...(nextUrl ? { nextUrl } : {}), ...(act ? { act } : {}), ...(overview ? { overview } : {}) }, ...(note ? { note } : {}), ...(refused ? { refused } : {}) }
 }
 
 /** What of a progress was stored, by the names the session sent it under (a refused overview is not among them): the second half of a refusal's answer. */
-export const storedParts = (p: SessionProgress): string => ['in_flight', 'next', 'needs_you', ...(p.holder ? ['holder'] : []), ...(p.nextUrl ? ['next_url'] : [])].join(', ')
+export const storedParts = (p: SessionProgress): string => ['in_flight', 'next', 'needs_you', ...(p.holder ? ['holder'] : []), ...(p.nextUrl ? ['next_url'] : []), ...(p.act ? ['act'] : [])].join(', ')
 
 /** The refusal, leading, then what was stored anyway: one wording for a script's stderr, set_progress's error and a reply's first line. */
 export const refusalLead = (r: Extract<ProgressResult, { kind: 'set' }>): string => `${r.refused}\nstored anyway: ${storedParts(r.progress)}`

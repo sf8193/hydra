@@ -87,7 +87,7 @@ function progressLines(p: BoardProgress, line: Readonly<Record<LineModule, reado
     const s = p.self
     if (!s) return []
     const move = cutAtWord(s.move, limit)
-    return [`• ${s.declared ? `${esc(holderWords(s.holder))} · ` : ''}${s.moveUrl ? moveText(move, s.moveUrl) : linked(move)}`]
+    return [`• ${s.declared ? `${esc(holderWords(s.holder))} · ` : ''}${actLabel(s.act)}${s.moveUrl ? moveText(move, s.moveUrl) : linked(move)}`]
   }
   // The watched PRs no drawn item holds, on one line.
   const restOf = (o: BoardOverview | undefined, sl: number): string[] => {

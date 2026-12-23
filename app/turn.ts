@@ -31,7 +31,7 @@ export function effectiveTurnOf(info: SessionInfo, status?: HomeStatus, now: num
   const p = standingProgress(info)
   const since = status ? statusSince(info.sessionId, status, now) : undefined
   return effectiveTurn({
-    declared: p ? { holder: p.holder, next: p.next, nextUrl: p.nextUrl, at: p.at, since: turnSeenOf(p) } : {},
+    declared: p ? { holder: p.holder, next: p.next, nextUrl: p.nextUrl, ...(p.act ? { act: p.act } : {}), at: p.at, since: turnSeenOf(p) } : {},
     threadUrl: sessionUrl(info),
     ...(status ? { status } : {}),
     ...(since !== undefined ? { statusSince: since } : {}),
@@ -45,7 +45,7 @@ export const lenderOf = (info: SessionInfo, t: EffectiveTurn): TurnLender => ({
   sessionId: info.sessionId,
   name: info.tmuxName,
   ...(authorityId(info) ? { parentId: authorityId(info)! } : {}),
-  ...(t.holder ? { turn: { holder: t.holder, ...(t.next !== undefined ? { next: t.next } : {}), ...(t.nextUrl ? { nextUrl: t.nextUrl } : {}), ...(t.since !== undefined ? { since: t.since } : {}) } } : {}),
+  ...(t.holder ? { turn: { holder: t.holder, ...(t.next !== undefined ? { next: t.next } : {}), ...(t.nextUrl ? { nextUrl: t.nextUrl } : {}), ...(t.act ? { act: t.act } : {}), ...(t.since !== undefined ? { since: t.since } : {}) } } : {}),
   ...(standingProgress(info)?.next ? { lastNext: standingProgress(info)!.next } : {}),
 })
 

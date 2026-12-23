@@ -14,6 +14,8 @@ export const ACTS = [
   { verb: 'approve', via: 'thread', label: 'Approve prod', icon: '✍️', word: 'thread' },
   { verb: 'login', via: 'page', label: 'Log in', icon: '🔑', word: 'page' },
   { verb: 'check', via: 'page', label: 'Check', icon: '👁️', word: 'page' },
+  // Hand work on a bank's or vendor's website: an upload, a setting flipped, a button pressed.
+  { verb: 'click', via: 'website', label: 'Click on website', icon: '🖱️', word: 'site' },
 ] as const satisfies readonly { verb: string; via: string; label: string; icon: string; word?: string }[]
 
 type ActRow = (typeof ACTS)[number]

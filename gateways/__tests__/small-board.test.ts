@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import type { APIEmbed } from 'discord.js'
 import { discordHomePages, onYouFits } from '../discord-home.js'
+import { slackHomeBlocks } from '../slack-home.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
-import { NEEDS_LAYOUT } from '../../shared/home-layout.js'
+import { NEEDS_LAYOUT, SESSIONS_LAYOUT } from '../../shared/home-layout.js'
 import { itemAskKey } from '../../shared/home-board.js'
 
 // `[home.discord] size = "small"`: /action_items draws each case as a block of numbered steps, as a small hand-off feed draws it.
@@ -158,5 +159,22 @@ describe('a small /action_items', () => {
     const text = textOf(board([own], 'small'))
     expect(text).toContain('DRY_RUN=1 and dry_run on')
     expect(text).not.toContain('\\_')
+  })
+  // Guards: a session's turn drawn with no verb ("to Denis: …"), on its row and on the item that follows it.
+  test("a turn's act is drawn on the session's row and on the item that follows it", () => {
+    const act = { verb: 'send', via: 'slack' } as const
+    const next = 'to Denis: who builds the login move'
+    const lead = session('pm', [{ key: 'NOCF-95', name: 'Watchlist call', move: 'ask Denis', since: NOW - 5_000, builder: 'reef', act: { verb: 'merge', via: 'pr' } }], {}, 0)
+    const reef = session('reef', [], { parentId: 'pm', emoji: '🪸', lender: { sessionId: 'reef', name: 'reef', parentId: 'pm', turn: { holder: 'you', next, act, since: NOW - 5_000 } }, progress: { inFlight: 'on it', next, needsYou: [], at: NOW - 5_000, holder: 'you', act } as never }, 6)
+    const rows = [lead, reef]
+    const small = lines(board(rows, 'small'))
+    expect(small.filter(l => l.includes(next))).toEqual([`⠀⠀◦ ❶ **Send Slack** ${next}`])
+    const own = { ...reef, progress: { ...reef.progress!, holder: 'you' } } as Row
+    const row = dashboardTest!.buildBoard([own], 0, [], { at: NOW, fits: onYouFits, layout: SESSIONS_LAYOUT })
+    expect(textOf(discordHomePages(row))).toMatch(/- On you · \*\*Send Slack\*\* \[?to Denis: who builds the login move/)
+    expect(JSON.stringify(slackHomeBlocks(row))).toMatch(/• On you · \*Send Slack\* <?[^"]*to Denis: who builds the login move/)
+    // A stored turn from a later build, with a pair this build does not know, draws as no act.
+    const later = { ...own, progress: { ...own.progress!, act: { verb: 'ship', via: 'rocket' } } } as unknown as Row
+    expect(textOf(discordHomePages(dashboardTest!.buildBoard([later], 0, [], { at: NOW, fits: onYouFits, layout: SESSIONS_LAYOUT })))).toContain('- On you · [to Denis')
   })
 })

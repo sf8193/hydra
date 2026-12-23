@@ -157,7 +157,7 @@ test('an unreadable holder is refused with the reason and the last progress stay
     expect(res.content[0]!.text).toMatch(/progress ignored: holder must be "you", "me" or \{ external: name \}/)
   }
   expect(registry.get(SID)!.progress).toBe(KEPT)
-  const res = await executeTool('reply', { chat_id: THREAD, text: 'y', progress: { in_flight: 'f', next: 'n', needs_you: [], holder: 'you', next_url: 'javascript:alert(1)' } }, SID)
+  const res = await executeTool('reply', { chat_id: THREAD, text: 'y', progress: { in_flight: 'f', next: 'n', needs_you: [], holder: 'you', act: { verb: 'check', via: 'page' }, next_url: 'javascript:alert(1)' } }, SID)
   expect(res.content[0]!.text).toMatch(/\nnext_url dropped: only http\(s\) URLs of at most 500 characters once encoded are kept$/)
   expect(registry.get(SID)!.progress).toMatchObject({ holder: 'you', next: 'n' })
   expect(registry.get(SID)!.progress).not.toHaveProperty('nextUrl')
