@@ -40,6 +40,20 @@ describe('parseToolCall', () => {
       disown_session: { name: 'cedar' },
       extend_phase: { reason: 'more time', minutes: 10 },
       report_usage: { rate_limits: [{ kind: 'five_hour', percent_used: 50 }] },
+      report_legibility_gate: {
+        tool: 'reply',
+        audience: 'operator',
+        layer: 1,
+        rules_fired: ['no_filler', 'first_line_bold'],
+        hard_rules_fired: ['no_filler'],
+        soft_rules_fired: ['first_line_bold'],
+        len_before: 242,
+        first_line_before: 'Sure, checking now.',
+        passed: false,
+        len_after: 210,
+        first_line_after: '**Checking PR #1295.**',
+        changed: true,
+      },
     }
 
     expect(Object.keys(validByTool).sort()).toEqual(UNIVERSAL_TOOLS.map(t => t.name).sort())

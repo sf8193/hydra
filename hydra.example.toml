@@ -33,6 +33,11 @@ allow_destroy = false                 # true: `hydra kill <name or thread id> --
 [decisions]
 enabled = false                       # true: sessions get the decision tool, each question is a card in its thread, your answer is recorded, `decisions` lists what waits on you (default false: none of it is offered, drawn, swept or written; turning it off again withdraws the cards still open)
 
+# --- experiments: opt-in experimental switches, each off by default. Read at each use, so an edit applies at once. ---
+
+[experiments]
+legibility_gate = false               # true: runs the hydra mod's two-layer legibility gate on outgoing Discord/Slack messages of 200+ chars (audience-aware: hard blocks on filler, bare URLs, leading ids, and Layer 2 over 800 chars; soft nudges on bold first line and paragraph/bullet caps for the operator; never blocks twice; fails open) and logs each check to <state dir>/legibility-gate.jsonl (docs/reference.md)
+
 # --- agy: what an agy launch may write. Read at each launch, so an edit applies at the next one. ---
 
 [agy]

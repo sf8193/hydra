@@ -63,11 +63,12 @@ import { assertMayPeek } from './child-access.js'
 import { pinOrUnpin } from './pin-message.js'
 import { decisionCardRefusal, isDecisionTool, runDecisionTool } from './decisions.js'
 import { killSessionTool } from './kill-session-tool.js'
+import { recordLegibilityGate } from './legibility-gate.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 
 const PRIVATE_HELPER_ALLOWED_TOOLS = new Set([
   'fetch_messages', 'list_sessions', 'peek_session', 'download_attachment',
-  'set_description', 'set_progress', 'send_to_thread',
+  'set_description', 'set_progress', 'send_to_thread', 'report_legibility_gate',
 ])
 
 /** Whether a reply into `chatId` is in the session's own conversation: its thread, or a chat it is bound to (bind_session). A reply into another session's thread is that session's, and no ask of this one is made there. */
@@ -224,7 +225,7 @@ export function restrictedRefusal(callerSessionId: string, name: string, args: R
 /** The place rule a restricted and a write-confined session share: it describes only itself and acts only in its own conversation (or a Slack one bound to its specialist). */
 export function ownPlaceRefusal(callerSessionId: string, name: string, args: Record<string, unknown>, who: string): string | undefined {
   if (name === 'set_description') return args.session_id === callerSessionId ? undefined : `set_description: ${who} describes only itself; session_id must be this session's own`
-  if (name === 'set_progress') return undefined   // it names no place: it sets only the caller's own progress
+  if (name === 'set_progress' || name === 'report_legibility_gate') return undefined   // names no chat place: sets only the caller's progress or logs a legibility-gate check
   const arg = PLACE_ARG[name]
   const target = arg ? args[arg] : undefined
   const own = registry.get(callerSessionId)
@@ -881,14 +882,13 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
 
         return { content: [{ type: 'text', text: `phase extended by ${minutes}m: ${reason}` }] }
       }
-
       case 'report_usage': {
         // An observer's report: malformed or unknown entries are dropped, never an error to the caller.
         const readings = parseRateLimits(call.args)
         for (const r of readings) reportUsage(r)
         return { content: [{ type: 'text', text: `recorded ${readings.length} window(s)` }] }
       }
-
+      case 'report_legibility_gate': return { content: [{ type: 'text', text: recordLegibilityGate(callerSessionId, call.args) }] }
       default: {
         const _exhaustive: never = call
         void _exhaustive
