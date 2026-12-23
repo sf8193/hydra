@@ -137,13 +137,13 @@ export const stepHolderParts = (h: StepHolder): { mark: string; name: string } =
 export const DONE_WORDS = '✅ done'
 
 /** A blank a platform does not trim from the start of a line (Discord drops leading spaces): the braille blank, U+2800. */
-const BLANK = '\u2800'
+export const BLANK = '\u2800'
 /**
  * Each size's marks, the one place they are drawn. `normal`: a Markdown list, a lone step inline after its holder (`lone`). `small`: no list, so the indent is
  * blanks; a holder's name followed by › (`after`), anyone outside hydra tagged (`tagOutside`), every step on its own numbered ◦ line, its direct link after ➢.
  * `direct` goes between a step and its direct link.
  */
-const TREE = {
+export const TREE = {
   normal: { head: '- ', holder: '  - ', after: '', tagOutside: false, step: '    - ', direct: ' · ', lone: true },
   small: { head: '', holder: BLANK.repeat(2), after: ' ›', tagOutside: true, step: `${BLANK.repeat(4)}◦ `, direct: ' ➢ ', lone: false },
 } as const satisfies Record<HandoffSize, { head: string; holder: string; after: string; tagOutside: boolean; step: string; direct: string; lone: boolean }>
@@ -152,6 +152,14 @@ const TREE = {
  * a step's move linked to `url`, and its direct link named for what it opens, with ↗.
  */
 export type HandoffInk = { head: (h: CaseHead) => string; bold: (text: string) => string; code: (text: string) => string; move: (s: Step) => string; direct: (d: NonNullable<Step['direct']>, act?: Act) => string }
+/** A holder as its row heads it, unindented: its mark and its name in bold (`small`: anyone outside hydra tagged `External` before it, and › after it). The board's small On others heads each person the same way. */
+export function holderHead(h: StepHolder, size: HandoffSize, ink: Pick<HandoffInk, 'bold' | 'code'>): string {
+  const t = TREE[size]
+  const { mark, name } = stepHolderParts(h)
+  const tag = t.tagOutside && typeof h === 'object' && 'outside' in h ? `${ink.code(OUTSIDE_TAG)} ` : ''
+  return `${mark} ${tag}${ink.bold(name)}${t.after}`
+}
+
 /**
  * A case of a hand-off feed as lines, at the feed's size: the session's emoji and the case's header; under it each holder, its mark and its name in bold
  * (`small`: then ›, and anyone outside hydra tagged `External`);
@@ -162,9 +170,7 @@ export function handoffTree(h: Handoff, emoji: string, style: HandoffStyle, ink:
   const head = `${t.head}${emoji} ${ink.head(h)}`
   if ('done' in h) return [`${head} › ${DONE_WORDS}`]
   return [head, ...h.holders.flatMap(r => {
-    const { mark, name } = stepHolderParts(r.holder)
-    const tag = t.tagOutside && typeof r.holder === 'object' && 'outside' in r.holder ? `${ink.code(OUTSIDE_TAG)} ` : ''
-    const who = `${t.holder}${mark} ${tag}${ink.bold(name)}${t.after}`
+    const who = `${t.holder}${holderHead(r.holder, style.size, ink)}`
     const steps = r.steps.map(s => { const f = actFace(s.act, ''); return `${f ? `${ink.bold(f.label)} ` : ''}${ink.move(s)}${s.direct ? `${t.direct}${ink.direct(s.direct, s.act)}` : ''}` })
     return t.lone && steps.length === 1 ? [`${who} › ${steps[0]}`] : [who, ...steps.map((s, n) => `${t.step}${stepNumber(n, style.numbers)} ${s}`)]
   })]

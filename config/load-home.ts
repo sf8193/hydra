@@ -1,6 +1,7 @@
 import { HOLDER_GROUPS, HOME_MODULES, LINE_MODULES, REFUSED_LAYOUT_KEYS, layoutProblem, lineProblem, type HolderGroup, type HomeModule, type HomeSetting, type ItemField, type LineModule } from '../shared/home-layout.js'
 import { has, isTable, join2, type Readers, type Table } from './readers.js'
 import { LINK_KINDS, type LinkKind } from '../shared/home-board.js'
+import { HANDOFF_SIZES } from '../shared/feed.js'
 import type { LinkIcons } from '../shared/link-icons.js'
 import { DEFAULT_TICKET_KEY, ticketKeyProblem, ticketUrlProblem, type TicketLinks } from '../shared/tickets.js'
 
@@ -9,7 +10,9 @@ import { DEFAULT_TICKET_KEY, ticketKeyProblem, ticketUrlProblem, type TicketLink
 
 /** The surfaces that draw Home: Discord's `/action_items` and Slack's Home tab. Each gateway names its own (`homeDrawing.surface`). Slack's tab is the classic board unless its table is set here. */
 export const HOME_SURFACES = ['discord', 'slack'] as const
-const SURFACE_KEYS = ['layout', 'tree_root', 'line']
+const SURFACE_KEYS = ['layout', 'tree_root', 'line', 'size']
+/** The surfaces whose holder groups may draw `small` (each case a block of numbered steps): Discord's `/action_items`. Slack's Home tab keeps its own. */
+const SIZED_SURFACES: readonly string[] = ['discord']
 /** What an icon may not hold: whitespace, or a mark that would open markup or a link on either platform (a custom `<:emoji:id>` draws only on Discord). */
 const ICON_BAD = /[\s<>[\]()*_~`|\\@#]/
 const ICON_MAX = 32
@@ -59,7 +62,8 @@ function readLine(t: Table, path: string, r: Readers): ItemField[] | undefined {
 }
 
 /**
- * `[home.discord]`, `[home.slack]`: each an optional `layout` (modules, in order), `tree_root` (the one session the tree is rooted at) and `line` (the order of an item's fields),
+ * `[home.discord]`, `[home.slack]`: each an optional `layout` (modules, in order), `tree_root` (the one session the tree is rooted at), `line` (the order of an item's fields)
+ * and, on Discord only, `size` (`small`: each case a block of numbered steps, as a small hand-off feed draws it),
  * and a table per module whose items are lines (`[home.discord.on_you]`, `.on_me`, `.on_others`, `.tree`) with its own `line`. Absent: the surface draws its default.
  */
 export function readHome(doc: Table, r: Readers): Record<string, HomeSetting> {
@@ -78,6 +82,8 @@ export function readHome(doc: Table, r: Readers): Record<string, HomeSetting> {
     if (treeRoot !== undefined && modules && !modules.includes('tree')) r.error(join2(path, 'tree_root'), 'roots the tree, and this layout draws no "tree"')
     else if (treeRoot !== undefined && !has(t, 'layout')) r.error(join2(path, 'tree_root'), 'needs a "layout" that draws the "tree"')
     const line = readLine(t, path, r)
+    const size = r.oneOf(t, 'size', path, HANDOFF_SIZES)
+    if (size !== undefined && !SIZED_SURFACES.includes(surface)) r.error(join2(path, 'size'), `draws only on ${SIZED_SURFACES.map(s => `[home.${s}]`).join(', ')}: this surface keeps its own layout`)
     const lines: Partial<Record<LineModule, ItemField[]>> = {}
     for (const m of LINE_MODULES) {
       const mt = r.table(t[m], join2(path, m))
@@ -87,7 +93,7 @@ export function readHome(doc: Table, r: Readers): Record<string, HomeSetting> {
       if (l) lines[m] = l
     }
     if (surface === 'slack' && !modules && (line || Object.keys(lines).length)) r.warn(path, 'sets a `line` and no `layout`: the Slack Home tab is the classic board until `layout` is set, so the `line` draws nothing')
-    const setting: HomeSetting = { ...(modules ? { modules } : {}), ...(modules && treeRoot !== undefined ? { treeRoot } : {}), ...(line ? { line } : {}), ...(Object.keys(lines).length ? { lines } : {}) }
+    const setting: HomeSetting = { ...(modules ? { modules } : {}), ...(modules && treeRoot !== undefined ? { treeRoot } : {}), ...(line ? { line } : {}), ...(Object.keys(lines).length ? { lines } : {}), ...(size === 'small' && SIZED_SURFACES.includes(surface) ? { size } : {}) }
     if (Object.keys(setting).length) out[surface] = setting
   }
   return out

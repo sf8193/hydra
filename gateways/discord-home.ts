@@ -18,12 +18,13 @@ import {
 } from 'discord.js'
 import type { HomeDrawing, HomeRequest } from './gateway.js'
 import { NEEDS_LAYOUT, SESSIONS_LAYOUT, type HomeLayout } from '../shared/home-layout.js'
-import { moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, inTrouble, holderTitle, chipOfNeed, oldestFirst, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
+import { linkLabel, moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, inTrouble, holderTitle, chipOfNeed, oldestFirst, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
 import { homeStatusName } from '../infra/home-status.js'
 import { cutAtWord } from '../shared/text.js'
 import { ticketRuns, type TicketLinks } from '../shared/tickets.js'
 import { DEFAULT_LINE, fieldLine, type ItemField } from '../shared/home-layout.js'
-import { arrow, handoffTree, holderSideWords, OLD_MOVE_MAX, type FeedChange, type Handoff, type HandoffStyle } from '../shared/feed.js'
+import { arrow, BLANK, handoffTree, holderHead, holderSideWords, OLD_MOVE_MAX, stepNumber, TREE, type FeedChange, type Handoff, type HandoffStyle } from '../shared/feed.js'
+import { byHolder, caseBlocks, caseCount, caseWords, type CaseBlock } from '../shared/case-blocks.js'
 import { discordSubtext } from './discord-subtext.js'
 import { linkFace } from '../shared/link-icons.js'
 import { actFace, type Act } from '../shared/acts.js'
@@ -261,6 +262,63 @@ function heldGroup(kind: 'me' | 'others', h: BoardHeld | null, line: readonly It
   return { title: `${holderTitle(kind, agent)} · ${h.items.length + h.more}`, rows: chunked(onYouText(h.items, h.more, h.pastDay, line)) }
 }
 
+/** The small board's marks: the small hand-off feed's (shared/feed.ts TREE), so a case reads the same on the board and in the feed. */
+const SMALL = TREE.small
+/** A block marker Discord reads at the start of a line: a heading, subtext, a list item or a quote. */
+const BLOCK_START = /^(?:#{1,3} |-# |[-+] |\d+[.)] )/
+/** A line that starts with session text, made inert: its leading block marker escaped, so `# Approve` or `1. pick` draws as written. */
+const lineSafe = (line: string): string => line.replace(BLOCK_START, m => /^\d/.test(m) ? m.replace(/[.)]/, '\\$&') : `\\${m}`)
+/** How far in a line of the small board sits: two blanks a level. */
+const indent = (depth: number): string => BLANK.repeat(2 * depth)
+/** A chip without its emoji, for the end of a block's head (its emoji starts the head). */
+const chipName = ({ emoji: _, ...c }: BoardChip): string => chipText(c)
+/** A step's act, move and where it is done: the act's icon, else its kind's (linkFace), else a short word with ↗, never a raw host. Then its wait, and its builder when not the block's. */
+function smallStep(n: BoardNeed, chip?: BoardChip): string {
+  const direct = n.direct ? `${SMALL.direct}${directLinkText({ url: n.direct.url, label: linkLabel(n.direct.url, false) }, n.act)}${n.direct.mark ? ` ${n.direct.mark}` : ''}` : ''
+  const own = chipOfNeed(n)
+  const other = own && own.name.toLowerCase() !== chip?.name.toLowerCase() ? ` · ${chipText(own)}` : ''
+  return `${actLabel(n.act)}${moveText(n.text, n.key ? actUrl(n) : n.moveUrl)}${direct}${n.wait ? ` · ${n.wait}` : ''}${other}`
+}
+/**
+ * A case as a block of the small board, its head at `depth` and its steps a level in: the head is the builder's emoji, the key linked to the case's page
+ * (a Slack tag's key is "Slack ask"), the name, the phase's dot and tag, and the builder; each step on its numbered ◦ line. A need with no key is its head alone.
+ */
+function blockLines(b: CaseBlock, depth: number): string[] {
+  const c = b.head.chip
+  const start = `${indent(depth)}${c?.emoji ? `${c.emoji} ` : ''}`
+  const tail = [tagPart(b.head).label, ...(c ? [chipName(c)] : [])].filter(Boolean)
+  // A head at the left edge with no emoji before it starts with session text: made inert.
+  if (!b.head.key) return [lineSafe([`${start}${smallStep(b.steps[0]!, c)}`, ...tail].join(' · '))]
+  const head = fieldLine(['key', 'name'], { key: keyPart(caseWords(b.head.key), b.head.url, b.head.name), name: namePart(b.head.name) })
+  return [lineSafe([`${start}${head}`, ...tail].join(' · ')), ...b.steps.map((n, i) => `${indent(depth + 1)}◦ ${stepNumber(i, 'circles')} ${smallStep(n, c)}`)]
+}
+/** A unit of a small group: lines that stay together in one row, and how many cases they hold. */
+type Unit = { text: string; cases: number }
+/** Units as rows of at most ROW_MAX, cut between units: one row when it fits, else each row counting the cases it holds. */
+function packed(units: Unit[]): Row[] {
+  const rows: Row[] = []
+  let cur: Unit[] = []
+  const flush = () => { if (cur.length) rows.push({ text: cur.map(u => u.text).join('\n'), count: cur.reduce((n, u) => n + u.cases, 0) }); cur = [] }
+  for (const u of units) { if (cur.length && [...cur, u].map(x => x.text).join('\n').length > ROW_MAX) flush(); cur.push(u) }
+  flush()
+  return rows.length === 1 ? [plain(rows[0]!.text)] : rows
+}
+/** A holder group's title counting its cases: `🫵 On you · 3 cases`, `· nothing` when empty. */
+const casesTitle = (title: string, cases: number, more: number): string => `${title} · ${cases + more ? `${cases + more} case${cases + more === 1 ? '' : 's'}` : 'nothing'}`
+const moreUnit = (more: number, pastDay: number): Unit[] => more ? [{ text: `_${moreText(more, pastDay)}_`, cases: 0 }] : []
+/** On you or On me drawn small: one block per case, oldest first. */
+function smallCasesGroup(title: string, needs: BoardNeed[], more: number, pastDay: number): Group {
+  const blocks = caseBlocks(needs)
+  return { title: casesTitle(title, blocks.length, more), rows: blocks.length + more ? packed([...blocks.map(b => ({ text: blockLines(b, 0).join('\n'), cases: 1 })), ...moreUnit(more, pastDay)]) : [] }
+}
+/** On others drawn small: each person on a line of their own (a session by name, anyone outside hydra tagged `External`, then ›), their cases a level in. */
+function smallOthersGroup(h: BoardHeld | null): Group {
+  if (!h || !(h.items.length + h.more)) return { title: '', rows: [] }
+  const people = byHolder(h.items)
+  const units = people.flatMap(p => p.blocks.map((b, i) => ({ text: [...(i === 0 ? [holderHead(p.holder, 'small', { bold: t => `**${esc(t)}**`, code: codeTag })] : []), ...blockLines(b, 1)].join('\n'), cases: 1 })))
+  return { title: casesTitle(holderTitle('others'), caseCount(people.flatMap(p => p.blocks)), h.more), rows: packed([...units, ...moreUnit(h.more, h.pastDay)]) }
+}
+
 /** The board as titled groups of rows (its sessions, those idle over a day, then the finished ones), and the line that closes it. */
 function groupsOf(board: HomeBoard): { groups: Group[]; footer: string } {
   const count = board.sessions.length + board.more + board.longIdle.length
@@ -269,9 +327,10 @@ function groupsOf(board: HomeBoard): { groups: Group[]; footer: string } {
   const outside = board.outside ? [`_+${board.outside.count} more outside ${esc(board.outside.root)}_`] : []
   const sessions: Group = { title: heading, rows: count ? [...board.sessions.map(s => rowText(s, board.tickets, board.line)), ...outside.map(plain)] : [board.outside ? '_Nothing in this tree is running._' : '_No sessions running._', ...outside].map(plain), sessions: true }
   const of: Record<string, () => Group[]> = {
-    on_you: () => [onYouGroup(board.onYou, board.line.on_you)],
-    on_me: () => [heldGroup('me', board.onMe, board.line.on_me, board.agent)],
-    on_others: () => [heldGroup('others', board.onOthers, board.line.on_others)],
+    // A small board draws each case as a block of numbered steps, as a small hand-off feed draws it.
+    on_you: () => [board.size !== 'small' ? onYouGroup(board.onYou, board.line.on_you) : board.onYou ? smallCasesGroup(holderTitle('you'), board.onYou.needs, board.onYou.more, board.onYou.pastDay) : { title: '', rows: [] }],
+    on_me: () => [board.size !== 'small' ? heldGroup('me', board.onMe, board.line.on_me, board.agent) : board.onMe && board.onMe.items.length + board.onMe.more ? smallCasesGroup(holderTitle('me', board.agent), board.onMe.items, board.onMe.more, board.onMe.pastDay) : { title: '', rows: [] }],
+    on_others: () => [board.size !== 'small' ? heldGroup('others', board.onOthers, board.line.on_others) : smallOthersGroup(board.onOthers)],
     tree: () => [sessions],
     idle: () => board.longIdle.length ? [{ title: `${LONG_IDLE_TITLE} (${board.longIdle.length})`, rows: [plain(longIdleRow(board.longIdle))], each: board.longIdle.length }] : [],
     recent: () => board.recent.length ? [{ title: `Recent (${board.recent.length})`, rows: board.recent.map(r => plain(`${link(r.url, r.name)} — ${oneLine(r.description)}${r.duration ? ` · _${r.duration}_` : ''}`)) }] : [],
@@ -302,7 +361,7 @@ const COUNT_ROOM = ' (000)'
 
 /** What did not fit, by group: "Not shown: 152 more in Active Sessions, 5 in Recent". */
 function notShown(groups: Group[], hidden: number[]): string | undefined {
-  const parts = groups.flatMap((g, i) => hidden[i] ? [`${hidden[i]} ${i === hidden.findIndex(Boolean) ? 'more ' : ''}in ${oneLine(g.title.replace(/ (\(\d+\)| · \d+)$/, ''))}${g.title.startsWith(holderTitle('you')) ? ' (all on /sessions)' : ''}`] : [])
+  const parts = groups.flatMap((g, i) => hidden[i] ? [`${hidden[i]} ${i === hidden.findIndex(Boolean) ? 'more ' : ''}in ${oneLine(g.title.replace(/ (\(\d+\)| · \d+(?: cases?)?)$/, ''))}${g.title.startsWith(holderTitle('you')) ? ' (all on /sessions)' : ''}`] : [])
   return parts.length ? `_Not shown: ${parts.join(', ')}_` : undefined
 }
 
@@ -347,7 +406,7 @@ export function discordHomePages(board: HomeBoard, maxPages = MAX_PAGES): APIEmb
     const each = g.each ?? 1
     // The heading goes over the module's first row; a module that goes on into the next embed says "(cont.)" in a heading there.
     let started = false
-    const headed = (row: Row, goesOn = false): Piece => ({ group: gi, text: row.text, ...(row.count ? { count: row.count } : {}), ...(row.marks ? { marks: row.marks } : {}), ...(g.title ? (!started ? { head: g.title } : goesOn ? { head: g.title.replace(/ (\(\d+\)| · \d+)$/, ''), cont: true as const } : {}) : {}) })
+    const headed = (row: Row, goesOn = false): Piece => ({ group: gi, text: row.text, ...(row.count ? { count: row.count } : {}), ...(row.marks ? { marks: row.marks } : {}), ...(g.title ? (!started ? { head: g.title } : goesOn ? { head: g.title.replace(/ (\(\d+\)| · \d+(?: cases?)?)$/, ''), cont: true as const } : {}) : {}) })
     const whole = (rows.length ? rows : [plain('')]).map((row, k): Piece => ({ group: gi, text: row.text, ...(row.count ? { count: row.count } : {}), ...(row.marks ? { marks: row.marks } : {}), ...(k === 0 && g.title ? { head: g.title } : {}) }))
     // A module that fits an embed and a page whole is never split: it starts the next embed (or page) when what is left does not hold it. Only a module longer than that goes on over embeds.
     if (!full && here().length && !room(here(), page(), whole) && room([], [[]], whole)) next(whole[0]!, descOf(whole).length)

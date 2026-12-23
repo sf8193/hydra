@@ -315,10 +315,10 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
 
 /** How the active gateway draws Home, and the layout it draws: `[home.<surface>]` when set, else the gateway's default. A platform with no Home draws no board, and a missing measure lists nothing rather than everything. */
 /** `command`: the fixed layout of the command asked (`/sessions`); absent, the gateway's own default, which hydra.toml may set. */
-/** The layout drawn: the command's own modules (`/sessions`), else those `[home.<surface>]` sets, else the gateway's default; the `line` of items is `[home.<surface>]`'s whichever. */
+/** The layout drawn: the command's own modules (`/sessions`), else those `[home.<surface>]` sets, else the gateway's default; the `line` of items and their `size` are `[home.<surface>]`'s whichever. */
 const layoutOf = (dflt: HomeLayout | undefined, command: HomeLayout | undefined, set: HomeSetting | undefined): HomeLayout => {
   const base = command ?? (set?.modules ? { modules: set.modules, ...(set.treeRoot !== undefined ? { treeRoot: set.treeRoot } : {}) } : dflt ?? DEFAULT_LAYOUT)
-  return { ...base, ...(set?.line ? { line: set.line } : {}), ...(set?.lines ? { lines: set.lines } : {}) }
+  return { ...base, ...(set?.line ? { line: set.line } : {}), ...(set?.lines ? { lines: set.lines } : {}), ...(set?.size ? { size: set.size } : {}) }
 }
 const homeDrawn = (command?: HomeLayout): DrawOpts => {
   const d = gateway.homeDrawing
@@ -465,6 +465,7 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
     more,
     longIdle,
     layout: layout.modules,
+    ...(layout.size === 'small' ? { size: 'small' as const } : {}),
     line: Object.fromEntries(LINE_MODULES.map(m => [m, lineOf(layout, m)])) as HomeBoard['line'],
     nested,
     ...(undrawn || (!has('recent') && recent.length) ? { notListed: { sessions: undrawn, idle: tree, recent: has('recent') ? 0 : recent.length } } : {}),

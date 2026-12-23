@@ -6,6 +6,8 @@
  * renderers read one rule.
  */
 
+import type { HandoffSize } from './feed.js'
+
 /** A holder group, as a module: whose turn its items wait on. The order of this list is the order a session's overview draws them in. */
 export const HOLDER_GROUPS = ['on_you', 'on_me', 'on_others'] as const
 export type HolderGroup = (typeof HOLDER_GROUPS)[number]
@@ -29,8 +31,12 @@ export const DEFAULT_LINE: readonly ItemField[] = ITEM_FIELDS
 export const LINE_MODULES = [...HOLDER_GROUPS, 'tree'] as const
 export type LineModule = (typeof LINE_MODULES)[number]
 
-/** A surface's layout: its modules in the order they are drawn, the one session its tree is rooted at when it is not every session, and the order of an item's fields (`line`: for every module, `lines`: for one module, which wins). */
-export type HomeLayout = { modules: readonly HomeModule[]; treeRoot?: string; line?: readonly ItemField[]; lines?: Readonly<Partial<Record<LineModule, readonly ItemField[]>>> }
+/**
+ * A surface's layout: its modules in the order they are drawn, the one session its tree is rooted at when it is not every session, the order of an item's fields
+ * (`line`: for every module, `lines`: for one module, which wins), and how big its holder groups draw (`size`: `small`, each case a block of numbered steps,
+ * as a small hand-off feed draws it; absent, a line per item).
+ */
+export type HomeLayout = { modules: readonly HomeModule[]; treeRoot?: string; line?: readonly ItemField[]; lines?: Readonly<Partial<Record<LineModule, readonly ItemField[]>>>; size?: HandoffSize }
 
 /** What `[home.<surface>]` sets: a layout whose modules may be left to the surface's default, with the `line` of its items. */
 export type HomeSetting = Omit<HomeLayout, 'modules'> & { modules?: readonly HomeModule[] }
