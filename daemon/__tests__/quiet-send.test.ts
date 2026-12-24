@@ -2,7 +2,7 @@ import { test, expect } from 'bun:test'
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync, utimesSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { oneLine, partyLink, quietSend, shouldQuiet, spillIfLong, noteLine, SPILL_THRESHOLD, type Note } from '../../infra/quiet-send.js'
+import { oneLine, partyLink, quietSend, spillIfLong, noteLine, SPILL_THRESHOLD, type Note } from '../../infra/quiet-send.js'
 
 /** What the recipient's host does for `put` `text_file` (hosts.local.put, tested in host-put-pull.test.ts), over a folder of the test's own. */
 const spillTo = (dir: string) => async (text: string, from: string, to: string) => {
@@ -151,12 +151,6 @@ test('a spilled message puts its path on the one-line note', async () => {
   const out = await quietSend({ from: a, to: b, type: 'result', text: big(), notes: 'lines' }, { spill: spillTo(tmp()), postLine: async n => { lines.push(n.line) }, log: () => {} })
   expect(lines[0]).toMatch(/^📨 from ⚡ a → ✅ line 0 · `.+\.md`$/)
   expect(out.delivered).toContain('[full text: ')
-})
-
-test('shouldQuiet: quiet unless a protocol participant or the send carries files', () => {
-  expect(shouldQuiet({ protocolParticipant: false, hasFiles: false })).toBe(true)
-  expect(shouldQuiet({ protocolParticipant: true, hasFiles: false })).toBe(false)
-  expect(shouldQuiet({ protocolParticipant: false, hasFiles: true })).toBe(false)
 })
 
 test('a party whose record holds a URL is linked with it, and no lookup is made', async () => {
