@@ -156,9 +156,8 @@ const send = (target: string, from: string, extra: Record<string, unknown> = {})
 
 describe('a refused message is neither shown nor recorded', () => {
   for (const [label, extra, from] of [
-    ['a plain send', {}, () => sender('r1')],
     ['a send with a file (posted in full)', { files: [file] }, () => sender('r2')],
-    ['a send from a protocol participant (posted in full)', {}, () => sender('pp-sender')],
+    ['a send from a protocol participant', {}, () => sender('pp-sender')],
   ] as [string, Record<string, unknown>, () => string][]) {
     test(`${label}: no text in the target's thread, no note in the sender's, no protocol result`, async () => {
       configure(); watch(); results.length = 0
@@ -178,7 +177,6 @@ describe('a refused message is neither shown nor recorded', () => {
 describe('a message the gate let through but the session did not take', () => {
   const adapterOf = (deliver: (...a: any[]) => Promise<unknown>) => claudeWith(deliver)
   for (const [label, extra, from] of [
-    ['plain', {}, () => sender('u1')],
     ['with a file', { files: [file] }, () => sender('u2')],
     ['from a protocol participant', {}, () => sender('pp-sender')],
   ] as [string, Record<string, unknown>, () => string][]) {
@@ -188,8 +186,8 @@ describe('a message the gate let through but the session did not take', () => {
       const r = await send(target.tmuxName, from(), extra)
       expect(r.isError).toBe(true)
       const t = textOf(r)
-      // The quiet route (a plain send) leaves one line in the thread; a file or a protocol participant posts the text in full.
-      expect(t).toContain(label === 'plain'
+      // With no file the thread gets one line; a file posts the text in full.
+      expect(t).toContain(label !== 'with a file'
         ? `A one-line note of it is in ${target.tmuxName}'s thread, but the session did not take the message: the session is busy`
         : `The message is posted in ${target.tmuxName}'s thread, but the session did not take it: the session is busy`)
       expect(t).toContain('Retrying may succeed')

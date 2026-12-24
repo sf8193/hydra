@@ -6,7 +6,7 @@ import { oweReport, reportSent } from './reply-guard.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { disownByTool } from './disown.js'
 import { maxChunkLimit } from '../sessions/access.js'
-import { linesNote, quietSend, shouldQuiet, threadHolds, type Note } from '../infra/quiet-send.js'
+import { linesNote, quietSend, threadHolds, type Note } from '../infra/quiet-send.js'
 import { postNote } from './rolling-notes.js'
 import { sessionNotesMode } from '../infra/hydra-config.js'
 import { bylineFor, bylineRoom, partyOf } from './party.js'
@@ -25,7 +25,7 @@ import { occupied, senderRefusal } from '../sessions/occupancy.js'
 import { endedSessions, endedWithinDays } from '../sessions/ended-sessions.js'
 import { formatContextPercent, type DeliveryResult } from '../engines/engine-adapter.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
-import { dispatchAdvance, finishPrivateProtocolChildLaunch, isProtocolParticipant, markPrivateProtocolChildLaunching, protocolChildRequiresPrivate, protocolSpawnRequiresPrivate, registerProtocolChild, registerProtocolChildResult } from '../sessions/protocol-registry.js'
+import { dispatchAdvance, finishPrivateProtocolChildLaunch, markPrivateProtocolChildLaunching, protocolChildRequiresPrivate, protocolSpawnRequiresPrivate, registerProtocolChild, registerProtocolChildResult } from '../sessions/protocol-registry.js'
 import { watchPr, unwatchPr, reportGithubPost, listWatches, getWatchesBySession, formatWatchEntry, fetchPrTitle } from '../connectors/github/pr-watch.js'
 import { parsePrUrl } from '../shared/pr-url.js'
 import { resolvePrUrl } from '../connectors/github/detect-pr.js'
@@ -766,11 +766,9 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
 
         const sendLimit = maxChunkLimit()
         const senderName = callerSessionId ? registry.get(callerSessionId)?.tmuxName ?? callerSessionId : 'unknown'
-        // The recipient session gets the text in full; what each thread shows is quiet-send.ts's (`noteWhere`). A protocol
-        // child's result must be posted in full to count as complete, and attachments need a real post, so both stay loud.
-        const wantsQuiet = shouldQuiet({ protocolParticipant: !!callerSessionId && isProtocolParticipant(callerSessionId), hasFiles: files.length > 0 })
+        // The recipient session gets the text in full; what each thread shows is quiet-send.ts's (`noteWhere`). Attachments need a real post.
         const echoThread = caller?.threadId && caller.threadId !== threadId ? caller.threadId : undefined
-        const quietOutcome = wantsQuiet
+        const quietOutcome = files.length === 0
           ? await Promise.all([caller ? partyOf(caller, id => gateway.getThreadUrl(id)) : { name: senderName, emoji: emojiOfName(senderName) }, partyOf(targetSession, id => gateway.getThreadUrl(id))])
             .then(([from, to]) => quietSend(
               { from, to, type: msgType as SendType, text, summary, notes: sessionNotesMode() },
@@ -782,9 +780,8 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
               },
             ))
           : undefined
-        const quiet = wantsQuiet
         const sentIds: string[] = []
-        if (!quiet) await withOutbound(text, gateway.maxAttachments - files.length, async out => {
+        if (files.length > 0) await withOutbound(text, gateway.maxAttachments - files.length, async out => {
           if (!postThread) throw new Error(`send failed: ${targetSession.tmuxName} has no thread the gateway can address, and reports to none`)
           const all = [...files, ...out.files]
           const chunks = chunk(out.text, sendLimit, 'markdown')
@@ -823,7 +820,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
             ts: nowDate().toISOString(),
           },
         }), quietOutcome ? threadHolds(quietOutcome.lines) : 'text',
-          // A reviewer result counts as complete only once it was posted to the parent thread and the parent's session took it:
+          // A reviewer result counts as complete only once the parent's session took it:
           // a failed, refused or late-rejected send must not unlock step_passed.
           // Only a message the session took moves its idle clock (app/recover-idle.ts).
           () => { noteHeard(targetSession.threadId); oweReport(caller, targetSession, msgType); if (callerSessionId) noteSend(callerSessionId, targetSession.sessionId, msgType); if (msgType === 'result' && callerSessionId) registerProtocolChildResult(callerSessionId, targetSession.sessionId, text) }))

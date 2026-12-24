@@ -56,7 +56,7 @@ export function noteLine(dir: 'from' | 'to', party: Party, type: SendType, text:
 }
 
 /**
- * A thread's rolling message: one line per session it talks with, the name linking that session's thread (where the sends are in full).
+ * A thread's rolling message: one line per session it talks with, the name linking that session's thread.
  * The oldest line is first, the most recently active last. `time` words a moment (the gateway's own clock text); a gateway with none leaves the time out.
  */
 export function rollingText(peers: readonly Peer[], time: (at: number) => string | undefined): string {
@@ -98,11 +98,6 @@ export function spillIfLong(text: string, dir: string, from: string, to: string,
   writeFileSync(path, text, { mode: 0o600, flag: 'wx' })
   const head = text.split('\n').slice(0, HEAD_LINES).join('\n').slice(0, HEAD_MAX_CHARS)
   return { text: `${head}\n[full text: ${path}]`, path }
-}
-
-/** Whether a send is shown as a one-line note. A protocol child's result must be posted in full to count, so it stays loud. */
-export function shouldQuiet(o: { protocolParticipant: boolean; hasFiles: boolean }): boolean {
-  return !o.protocolParticipant && !o.hasFiles
 }
 
 /** What a send adds to a thread: where it shows (`noteWhere`), the line of its own, and its share of the rolling message. */
