@@ -3,6 +3,8 @@ export type RunInProgress = {
   /** The protocol's display name, lower case (`adversarial review`). */
   what: string
   thread: string
+  /** The thread's link; absent when the platform gave none, or from an older daemon. */
+  url?: string
   owner: string
   /** `round 2 of 3`, or the prelude's `the check before round 1`. */
   where: string
@@ -12,7 +14,8 @@ export type RunInProgress = {
 }
 
 export function describeRunInProgress(r: RunInProgress): string {
-  return `${r.what} in thread ${r.thread}: ${r.owner}'s, ${r.where}, ${r.turn} has the turn, ${r.minutes}m in`
+  const owner = r.url ? `[${r.owner}](${r.url})` : `${r.owner} (thread ${r.thread})`
+  return `${r.what}: ${owner}'s, ${r.where}, ${r.turn} has the turn, ${r.minutes}m in`
 }
 
 /** What `hydra restart` says when runs are in progress and `--force` was not given. */

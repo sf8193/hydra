@@ -272,10 +272,12 @@ export function runsInProgress(now = nowMs()): RunInProgress[] {
   return getActiveRuns().map(run => {
     const phase = run.protocol.phases[run.phase]
     const actor = phase?.awaitsOperator ? undefined : phase?.actor ? run.participants.get(phase.actor) : undefined
+    const owner = registry.get(run.ownerSessionId)
     return {
       what: run.protocol.display.toLowerCase(),
       thread: run.threadId,
-      owner: registry.get(run.ownerSessionId)?.tmuxName ?? run.ownerSessionId,
+      url: owner?.threadUrl,
+      owner: owner?.tmuxName ?? run.ownerSessionId,
       where: whereRunStood(run),
       turn: actor ? registry.get(actor)?.tmuxName ?? actor : 'the operator',
       minutes: Math.round((now - run.startedAt) / 60_000),

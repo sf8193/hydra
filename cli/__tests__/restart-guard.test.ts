@@ -30,6 +30,7 @@ describe('hydra restart asks the live daemon what is running', () => {
     const sock = await daemonAnswering({ type: 'cli-response', ok: true, data: { runs: [run] } })
     const refusal = await restartRefusedBy('discord', sock, dir!)
     expect(refusal).toContain('a run is in progress')
+    expect(refusal).toContain('own (thread t1)')
     expect(refusal).toContain('hydra restart discord --force')
   })
 
