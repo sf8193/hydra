@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { PICTURE_WAITS_MS } from '../../../shared/constants.js'
-import { postOnce, onceSlack, textBlocks, fallbackText, checkKey, idemMetadata, NotConfirmed, NOT_CONFIRMED_HOLD_MS, READ_PAGES, READ_PAGE_LIMIT, READ_PAGE_MS, BLOCKS_MAX, MARKDOWN_BLOCK_CHARS, type OnceSlack, type OneMessage } from '../post-once.js'
+import { postOnce, onceSlack, textBlocks, fallbackText, checkKey, idemMetadata, NotConfirmed, NOT_CONFIRMED_HOLD_MS, READ_PAGES, READ_PAGE_MS, BLOCKS_MAX, MARKDOWN_BLOCK_CHARS, type OnceSlack, type OneMessage } from '../post-once.js'
 import type { Page, RawMessage } from '../catchup.js'
 import type { UploadResult } from '../files.js'
 
@@ -410,8 +410,7 @@ describe("one app's Slack, for a keyed post", () => {
   test('reads as the bot only, from the root, Slack\'s most messages a page, with its metadata; its bot is known by user or bot id; refused while not connected or with no workspace address', async () => {
     const s = onceSlack(d({ botUserId: 'UBOT', botId: 'BBOT', workspaceUrl: 'https://x.slack.com' }), 'default')
     await s.replies('C1', ROOT, 'c2')
-    expect(calls).toEqual([{ channel: 'C1', ts: ROOT, oldest: ROOT, inclusive: true, limit: READ_PAGE_LIMIT, botOnly: true, cursor: 'c2' }])
-    expect(READ_PAGE_LIMIT).toBe(1000)
+    expect(calls).toEqual([{ channel: 'C1', ts: ROOT, oldest: ROOT, inclusive: true, limit: 1000, botOnly: true, cursor: 'c2' }])
     expect([s.mine({ user: 'UBOT' }), s.mine({ bot_id: 'BBOT' }), s.mine({ user: 'UOTHER', bot_id: 'BOTHER' }), s.mine({})]).toEqual([true, true, false, false])
     // With no bot id known, a message with no bot id is not taken for its bot's.
     expect(onceSlack(d({ botUserId: 'UBOT', workspaceUrl: 'https://x.slack.com' }), 'default').mine({ user: 'UPERSON' })).toBe(false)

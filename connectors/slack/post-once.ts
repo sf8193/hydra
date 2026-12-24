@@ -24,10 +24,7 @@ export const IDEM_EVENT = 'hydra_idem'
 const KEY_MAX = 200
 /** Pages of a thread read for a key, READ_PAGE_LIMIT messages each. A longer thread is refused, never taken as "not there". */
 export const READ_PAGES = 5
-/**
- * Messages asked for in one page: Slack's most for conversations.replies (fewer where Slack limits an app). A person's thread that hydra posts
- * into every day passes a thousand messages within weeks (one reached 1,008 in a month), and at 200 a page that was past READ_PAGES.
- */
+/** Messages asked for in one page: Slack's most for conversations.replies (fewer where Slack limits an app). Large pages keep long, busy threads within READ_PAGES. */
 export const READ_PAGE_LIMIT = 1000
 /** How long one page may take (the reading client waits out rate limits): past it the read is refused, so nothing waits on it to post. */
 export const READ_PAGE_MS = 20_000
