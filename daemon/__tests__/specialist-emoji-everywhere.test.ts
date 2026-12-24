@@ -42,6 +42,7 @@ const configure = (...specialists: ReturnType<typeof decl>[]) => _setHydraConfig
   operator: 'op', connectors: {}, gateways: {}, slackApps: {}, places: {}, schedules: {}, rules: [],
   people: { op: { id: 'op', addresses: ['discord:100000000000000001'], roles: [], name: 'op' } },
   specialists: Object.fromEntries(specialists.map(s => [s.id, s])),
+  sessionNotes: 'rolling',
 } as any)
 
 /** The four sessions every site is shown: what each wears, and for whom. 'prism' is a catalog name (🌈); the last is outside it (🔹). */
@@ -481,7 +482,7 @@ describe('bridge-dispatch.ts: the line a session-to-session send posts in each t
     }
   })
 
-  test('by default one rolling message per thread: the first result posts it, the next edits it in place', async () => {
+  test('under "rolling" one message per thread: the first result posts it, the next edits it in place', async () => {
     const a = mk('plume'); const b = mk('kid-x')
     const gap = noteDeps.gapMs, time = noteDeps.time, path = noteDeps.path; noteDeps.gapMs = 0; noteDeps.time = () => undefined; noteDeps.path = join(STATE_DIR, 'rolling-notes-emoji-test.json')
     _setHydraConfigForTesting(before)

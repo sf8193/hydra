@@ -584,7 +584,7 @@ export type HydraConfig = {
   allowUnprovenMacos?: boolean
   /** `[threads] allow_destroy = true`: `hydra kill <name or thread id> --destroy` and main's `kill_session` may delete a thread whose session record is gone (a killed session, or none ever). Absent: they refuse and name the key. */
   allowThreadDestroy?: boolean
-  /** `[threads] session_notes`: what a thread shows of the sends between sessions. Absent is "rolling" (`DEFAULT_SESSION_NOTES`). */
+  /** `[threads] session_notes`: what a thread shows of the sends between sessions. Absent is "off" (`DEFAULT_SESSION_NOTES`). */
   sessionNotes?: SessionNotes
   /** `[decisions] enabled = true`: sessions may put a choice to the operator as a card (`decision`), and everything that serves one is on. Absent: off, and hydra is as it was without decisions. */
   decisions?: { enabled: boolean }

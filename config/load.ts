@@ -85,7 +85,7 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
   const threadsTable = table(doc.threads, 'threads') ?? {}
   unknownKeys(threadsTable, ['allow_destroy', 'session_notes'], 'threads')
   const allowThreadDestroy = bool(threadsTable, 'allow_destroy', 'threads') ?? false
-  // `session_notes`: what a thread shows of the sends between sessions (shared/rolling-notes.ts). Absent: "rolling".
+  // `session_notes`: what a thread shows of the sends between sessions (shared/rolling-notes.ts). Absent: "off".
   const sessionNotes = oneOf(threadsTable, 'session_notes', 'threads', SESSION_NOTES)
   // [decisions]: `enabled` turns on the decision cards (docs/decisions.md). Absent or false: nothing of them is offered, drawn, swept or written.
   const decisionsTable = table(doc.decisions, 'decisions') ?? {}

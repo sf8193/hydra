@@ -30,6 +30,7 @@ const configure = (over: Partial<Specialist> = {}): void => _setHydraConfigForTe
   operator: 'op', connectors: {}, gateways: {}, slackApps: {}, places: {}, schedules: {}, rules: [],
   people: { op: { id: 'op', addresses: ['discord:100000000000000001'], roles: [], name: 'op' } },
   specialists: { ops: spec(over) },
+  sessionNotes: 'rolling',   // the refusal wording for a plain send names its note
 } as HydraConfig)
 const operatorPolicy: LaunchPolicy = { specialist: 'ops', restricted: false, id: 'operator' }
 // The session was born as the operator's; hydra.toml now restricts the specialist.

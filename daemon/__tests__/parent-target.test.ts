@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { _setHydraConfigForTesting, currentHydraConfig } from '../../infra/hydra-config.js'
 import { gateway } from '../../infra/config.js'
 import { registry } from '../../sessions/registry.js'
 import type { SessionInfo } from '../../sessions/registry.js'
@@ -36,6 +37,9 @@ afterEach(() => {
 const send = (from: string, target: string, type = 'result', extra: Record<string, unknown> = {}) =>
   executeTool('send_to_thread', { target, type, text: 'answer', ...extra }, from)
 const errText = (r: any) => (r.content[0] as { text: string }).text
+
+// These tests read the notes a send posts.
+beforeEach(() => { _setHydraConfigForTesting({ ...currentHydraConfig(), sessionNotes: 'rolling' }) })
 
 test('target="parent" resolves the caller\'s parent by id; errors with no parent or an ended one', async () => {
   mk('hd-parent', 'hdparent')

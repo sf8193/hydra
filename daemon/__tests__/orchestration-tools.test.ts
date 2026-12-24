@@ -1,4 +1,5 @@
-import { describe, test, expect } from 'bun:test'
+import { describe, test, expect, beforeEach } from 'bun:test'
+import { _setHydraConfigForTesting, currentHydraConfig } from '../../infra/hydra-config.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { executeTool } from '../../app/bridge-dispatch.js'
 import { registry } from '../../sessions/registry.js'
@@ -8,6 +9,9 @@ import './arm-gate.js'
 
 // Suppress stderr
 process.stderr.write = (() => true) as any
+
+// These tests read the notes a send posts.
+beforeEach(() => { _setHydraConfigForTesting({ ...currentHydraConfig(), sessionNotes: 'rolling' }) })
 
 test('dispatcher rejects a phase-scoped tool for a session without the capability', async () => {
   const sessionId = 'scope-enforcement-session'
