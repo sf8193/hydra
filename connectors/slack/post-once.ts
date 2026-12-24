@@ -22,8 +22,13 @@ import type { ConversationConfig } from './conversation-types.js'
 /** The metadata event a keyed post carries: `{ key }` in its payload. Anyone reading the thread with include_all_metadata sees it. */
 export const IDEM_EVENT = 'hydra_idem'
 const KEY_MAX = 200
-/** Pages of a thread read for a key (up to 200 messages each). A longer thread is refused, never taken as "not there". */
+/** Pages of a thread read for a key, READ_PAGE_LIMIT messages each. A longer thread is refused, never taken as "not there". */
 export const READ_PAGES = 5
+/**
+ * Messages asked for in one page: Slack's most for conversations.replies (fewer where Slack limits an app). A person's thread that hydra posts
+ * into every day passes a thousand messages within weeks (one reached 1,008 in a month), and at 200 a page that was past READ_PAGES.
+ */
+export const READ_PAGE_LIMIT = 1000
 /** How long one page may take (the reading client waits out rate limits): past it the read is refused, so nothing waits on it to post. */
 export const READ_PAGE_MS = 20_000
 /** The notification's fallback: the text's start. */
@@ -100,7 +105,7 @@ export function onceSlack(d: SlackCalls, app: string): OnceSlack {
   if (!v.workspaceUrl) throw refuse(`Slack gave app ${app} no workspace address, so there is no link to give back`)
   return {
     workspaceUrl: v.workspaceUrl,
-    replies: (channel, ts, cursor) => api.replies({ channel, ts, oldest: ts, inclusive: true, botOnly: true, ...(cursor && { cursor }) }),
+    replies: (channel, ts, cursor) => api.replies({ channel, ts, oldest: ts, inclusive: true, limit: READ_PAGE_LIMIT, botOnly: true, ...(cursor && { cursor }) }),
     mine: m => (!!v.botUserId && m.user === v.botUserId) || (!!v.botId && m.bot_id === v.botId),
     upload: images => d.upload(undefined, undefined, images, app),   // no channel: shared nowhere
     share: (channel, root, files) => d.upload(channel, root, files, app),
