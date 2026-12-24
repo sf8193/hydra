@@ -14,6 +14,7 @@ import { persistRun } from '../../app/protocol/persist.js'
 import * as protocolTools from '../../app/protocol/tools.js'
 import { resumeRuns, planResume } from '../../app/protocol/resume.js'
 import { runsInProgress } from '../../app/protocol/state.js'
+import { describeRunInProgress } from '../../shared/run-in-progress.js'
 import { registry, SessionRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { RUN_FILE_VERSION, readRunRecords, guestsClaimedByRuns, hasUnreadableRunFiles, type RunRecord } from '../../sessions/run-store.js'
 import { transport } from '../../sessions/bridge-transport.js'
@@ -229,7 +230,9 @@ describe('a restart in the middle of the critic\'s turn', () => {
 
   test('hydra health and restart name the run in progress', async () => {
     h = await createStartedHarness(review, { rounds: 3 })
+    registry.get(h.run.ownerSessionId)!.threadUrl = 'https://chat.example/t'
     const [r] = runsInProgress()
+    expect(describeRunInProgress(r!)).toStartWith("adversarial review: [owner](https://chat.example/t)'s,")
     expect(r).toMatchObject({ what: 'adversarial review', thread: h.run.threadId, owner: 'owner', turn: 'resumed-' + registry.get(h.run.participants.get('critic')!)!.tmuxName.slice(8), where: 'round 1 of 3' })
   })
 })
