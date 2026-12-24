@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test'
+import { _setHydraConfigForTesting, currentHydraConfig } from '../../infra/hydra-config.js'
 import { executeTool, __test as dispatchTest } from '../../app/bridge-dispatch.js'
 import { onRunAdvance, onRunDisconnect, __test } from '../../app/protocol-runner.js'
 import { transport } from '../../sessions/bridge-transport.js'
@@ -61,6 +62,9 @@ afterEach(() => {
   ;(transport.deliver as any).mockRestore?.()
   ;(gateway.send as any).mockRestore?.()
 })
+
+// These tests read the notes a send posts.
+beforeEach(() => { _setHydraConfigForTesting({ ...currentHydraConfig(), sessionNotes: 'rolling' }) })
 
 describe('review critic helper capability', () => {
   test('private phase forces a quiet spawn while ordinary spawn options stay unchanged', () => {
@@ -198,7 +202,7 @@ describe('private delivery', () => {
     expect(res.isError).toBe(true)
   })
 
-  test('public default: one line in each thread, the full text to the session', async () => {
+  test('public, notes on: one line in each thread, the full text to the session', async () => {
     const res = await executeTool('send_to_thread', { target: 'rh-stranger', type: 'result', text: 'hi' }, 'rh-owner')
     expect(res.isError).toBeUndefined()
     expect(gwSends).toHaveLength(2)
