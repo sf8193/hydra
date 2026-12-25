@@ -5,12 +5,14 @@ import { join } from 'path'
 import { executeTool } from '../../app/bridge-dispatch.js'
 import { chatOf } from '../../app/web-chat.js'
 import type { SessionChat } from '../../engines/engine-adapter.js'
-import { sessionsOf, startWebServer } from '../../app/web-server.js'
+import { startWebServer } from '../../app/web-server.js'
+import { sessionsOf, taskOf } from '../../app/web-sessions.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
 import { WebGateway } from '../../gateways/web.js'
 import { gateway } from '../../infra/config.js'
 import { projectsRoot } from '../../infra/usage.js'
 import * as access from '../../sessions/access.js'
+import { threadRegistry } from '../../sessions/registry.js'
 import { resolveEngine } from '../../sessions/engine-instances.js'
 import type { PageEvent } from '../../shared/web-api.js'
 
@@ -18,13 +20,13 @@ const thread = 'web-00000000-0000-4000-8000-000000000001'
 const stops: (() => void)[] = []
 afterEach(() => { for (const stop of stops.splice(0)) stop() })
 
-function serve(spawned: { threadId: string } | { error: string } = { threadId: thread }, off = false) {
+function serve(spawned: { threadId: string } | { error: string } = { threadId: thread }, off = false, onSpawn = () => {}) {
   const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
   const heard: InboundMessage[] = []
   web.onMessage(async msg => { heard.push(msg) })
   const server = startWebServer(web.page, 0, '<!doctype html>the page', {
     board: async () => { throw new Error('not asked') },
-    spawn: async () => spawned,
+    spawn: async () => { onSpawn(); return spawned },
     isThreadId: id => web.isThreadId(id),
     chat: () => ({ messages: [], notices: [] }),
     takes: (_thread, user) => user === 'sam' && !off,
@@ -73,7 +75,7 @@ test('a chat merges its sessions: each message once, oldest first, with later ed
     first: { messages: [said('2', 2), said('3', 3)], edits: [], deletes: [] },
     second: { messages: [said('2', 2, 'repeated'), said('1', 1)], edits: [{ id: '2', text: 'fixed' }], deletes: ['3'] },
   }
-  const chat = chatOf(thread, [record('first'), record('second')], () => ({ chat: r => chats[r.claudeSessionId!]! }))
+  const chat = chatOf(thread, [record('first'), record('second')], () => ({ chat: (r: { claudeSessionId?: string }) => chats[r.claudeSessionId!]! }))
   expect(chat.messages.map(x => [x.id, x.text, x.edited])).toEqual([['1', '1', undefined], ['2', 'fixed', true]])
 })
 
@@ -100,8 +102,23 @@ test('a Claude session\'s chat is read from its log: what was asked, the reply, 
     ['operator', 'first question', undefined], ['session', 'the reply', undefined], ['operator', 'second question', undefined], ['session', 'said but never posted', true],
   ])
 })
-test('a thread\'s chat also asks main, which gets the messages no session is there for', () => {
-  expect(sessionsOf(thread).map(r => [r.sessionId, r.visitor])).toEqual([['main', true]])
+test('a thread\'s chat reads every conversation of its sessions and main, and opens with the task', () => {
+  const thread = 'web-00000000-0000-4000-8000-000000000009'
+  const operators = spyOn(access, 'operatorIds').mockImplementation(() => ['sam'])
+  const record = { topic: 'tidy the notes', respawnCount: 0, sessionId: 'hist-1', tmuxName: 'acorn', originType: 'spawn' as const, engine: 'claude' as const, label: undefined, initiator: 'sam' }
+  try {
+    threadRegistry.recordSpawn(thread, { ...record, claudeSessionId: 'first-conversation' })
+    sessionsOf(thread)
+    // A /clear: the record now holds the new id only.
+    threadRegistry.get(thread)!.sessionHistory[0]!.claudeSessionId = 'second-conversation'
+    expect(sessionsOf(thread).map(r => [r.sessionId, r.claudeSessionId, r.visitor])).toEqual([['hist-1', 'first-conversation', undefined], ['hist-1', 'second-conversation', undefined], ['main', undefined, true]])
+    expect(taskOf(thread)).toMatchObject({ id: 'task-hist-1', from: { who: 'operator' }, text: 'tidy the notes' })
+    threadRegistry.get(thread)!.sessionHistory[0]!.initiator = 'birch'
+    expect(taskOf(thread)!.from).toEqual({ who: 'other', name: 'birch' })
+  } finally {
+    operators.mockRestore()
+    threadRegistry.delete(thread)
+  }
 })
 
 test('main answers in more than one chat, and each chat shows only its own', () => {
@@ -135,7 +152,7 @@ test('main answers in more than one chat, and each chat shows only its own', () 
 
 
 test('a chat says which history it cannot show, and how its sessions ended', () => {
-  const chat = chatOf(thread, [{ ...record('acorn'), endedAt: at(2), endedAs: 'handed off' }, record('birch', 'codex'), { ...record('main'), visitor: true }], engine => engine === 'codex' ? {} : { chat: () => null })
+  const chat = chatOf(thread, [{ ...record('acorn'), endedAt: at(2), endedAs: 'handed off' }, record('new'), record('birch', 'codex'), { ...record('main'), visitor: true }], engine => engine === 'codex' ? {} : { chat: () => null })
   expect(chat.notices.map(n => n.text)).toEqual(['the history of acorn is gone', 'acorn handed off', "the history of birch can't be shown: hydra can't read codex chats"])
 })
 
@@ -144,14 +161,38 @@ test('the operator\'s DM alert and a relayed answer show up live', async () => {
   const events: PageEvent[] = []
   web.page.listen(e => events.push(e))
   await web.sendDM('sam', 'look')
-  await web.send(thread, 'the answer again', { inLog: true })
+  await web.send(thread, 'the answer again', { author: 'in-log' })
   expect(events).toMatchObject([{ type: 'notice', thread: await web.openDMChannel('sam'), text: 'look' }, { type: 'reread', thread }])
   expect(events[1]).not.toHaveProperty('text')
 })
 
+test('a key belongs to its chat, and a session starts once for one key, never while hydra is not listening', async () => {
+  const { heard, post } = serve()
+  const other = 'web-00000000-0000-4000-8000-000000000002'
+  await post(`/api/chats/${thread}/messages`, { key: 'k', text: 'here' })
+  await post(`/api/chats/${other}/messages`, { key: 'k', text: 'there' })
+  expect(heard.map(m => m.content)).toEqual(['here', 'there'])
+  let started = 0
+  const counted = serve({ threadId: thread }, false, () => { started++ })
+  await Promise.all([counted.post('/api/sessions', { key: 's', topic: 'x' }), counted.post('/api/sessions', { key: 's', topic: 'x' })])
+  expect(started).toBe(1)
+  expect((await serve(undefined, true).post('/api/sessions', { key: 's', topic: 'x' })).status).toBe(409)
+})
+
+test('the page hears its key back, deletes, and that main got a message', async () => {
+  const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
+  web.onMessage(async () => {})
+  const events: PageEvent[] = []
+  web.page.listen(e => events.push(e))
+  web.page.post(thread, 'hi', 'my-key')
+  await web.delete(thread, '7')
+  web.noSessionFor(thread)
+  expect(events).toMatchObject([{ type: 'message', key: 'my-key' }, { type: 'delete', thread, id: '7' }, { type: 'notice', thread }])
+})
+
 test('a session that could not start says why', async () => {
   const { post } = serve({ error: 'no claude on PATH' })
-  const r = await post('/api/sessions', { topic: 'x' })
+  const r = await post('/api/sessions', { key: 's', topic: 'x' })
   expect([r.status, await r.json()]).toEqual([422, { error: 'no claude on PATH' }])
 })
 

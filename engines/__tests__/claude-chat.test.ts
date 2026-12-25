@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'bun:test'
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { chatFrom, readChat } from '../claude-chat.js'
@@ -13,7 +13,7 @@ const midTurn = (attrs: string, body: string) => JSON.stringify({ type: 'attachm
 const operator = 'message_id="1" user="ann" user_id="77" operator="true"'
 const call = (id: string, tool: string, input: object, type = 'assistant') => JSON.stringify({ type, timestamp: AT, message: { content: [{ type: 'tool_use', id, name: `mcp__plugin_discord_discord__${tool}`, input: { chat_id: '9', ...input } }] } })
 const result = (id: string, content: string, is_error?: true) => JSON.stringify({ type: 'user', timestamp: AT, message: { content: [{ type: 'tool_result', tool_use_id: id, content, is_error }] } })
-const read = (...lines: string[]) => chatFrom(lines, {}, '9').delta
+const read = (...lines: string[]) => chatFrom(lines, '9')
 
 const dir = mkdtempSync(join(tmpdir(), 'hydra-chat-'))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
@@ -42,18 +42,17 @@ describe('claude chat', () => {
     expect(got.messages).toEqual([{ id: 'u1', at: AT, from: { who: 'other', name: 'otter' }, text: 'hi', files: [] }])
   })
 
-  // Guards: a failed or unfinished reply shown as sent; a reply lost when its result lands in the next read.
-  it('counts a reply, edit or delete only once it succeeded, across reads', () => {
-    const first = chatFrom([call('a', 'reply', { text: 'sent' }), call('b', 'reply', { text: 'refused' })], {}, '9')
-    expect(first.delta.messages).toEqual([])
-    const then = chatFrom([result('a', 'sent 2 parts (ids: 5, 6)'), result('b', 'reply failed: no', true),
+  // Guards: a failed or unfinished reply shown as sent.
+  it('counts a reply, edit or delete only once it succeeded', () => {
+    expect(read(call('a', 'reply', { text: 'sent' }), call('b', 'reply', { text: 'refused' })).messages).toEqual([])
+    expect(read(call('a', 'reply', { text: 'sent' }), call('b', 'reply', { text: 'refused' }),
+      result('a', 'sent 2 parts (ids: 5, 6)'), result('b', 'reply failed: no', true),
       call('c', 'edit_message', { message_id: '5', text: 'fixed' }), result('c', 'edited (id: 5)'),
       call('d', 'delete_message', { message_id: '4' }), result('d', 'deleted'),
-      call('e', 'delete_message', { message_id: '5' }), result('e', 'delete_message failed: no', true)], first.state, '9')
-    expect(then).toEqual({ state: { calls: {} }, delta: {
+      call('e', 'delete_message', { message_id: '5' }), result('e', 'delete_message failed: no', true))).toEqual({
       messages: [{ id: '5', at: AT, from: { who: 'session' }, text: 'sent', files: [] }],
       edits: [{ id: '5', text: 'fixed' }], deletes: ['4'],
-    } })
+    })
   })
 
   // Guards: every reply shown twice, since a request dump repeats earlier turns' calls under the same ids.
@@ -66,27 +65,36 @@ describe('claude chat', () => {
   it('shows the last words of a turn that sent no reply, once, under its line id', () => {
     const say = (uuid: string, text: string, stop_reason = 'end_turn') => JSON.stringify({ type: 'assistant', uuid, timestamp: AT, message: { stop_reason, content: [{ type: 'text', text }] } })
     const stop = JSON.stringify({ type: 'user', message: { content: [{ type: 'text', text: '[Request interrupted by user]' }] } })
-    const asked = chatFrom([idle(operator, 'q'), say('n', 'let me look', 'tool_use')], {}, '9')
-    expect(asked.delta.messages).toHaveLength(1)
-    expect(chatFrom([say('a', 'the answer'), say('b', 'afterthought')], asked.state, '9').delta.messages)
+    expect(read(idle(operator, 'q'), say('n', 'let me look', 'tool_use'), say('a', 'the answer'), say('b', 'afterthought')).messages.slice(1))
       .toEqual([{ id: 'a', at: AT, from: { who: 'session' }, text: 'the answer', files: [], unsent: true }])
-    expect(read(idle(operator, 'q'), call('r', 'reply', { text: 'x' }), result('r', 'sent (id: 5)'), say('c', 'done')).messages.map(m => m.id)).toEqual(['1', '5'])
     expect(read(idle(operator, 'q'), stop, say('d', 'later turn')).messages).toHaveLength(1)
     expect(read(idle('message_id="2" user="bob" user_id="88"', 'q'), say('e', 'to a person')).messages).toHaveLength(2)
     expect(read(idle('message_id="" user="otter" user_id="session"', 'q'), say('f', 'to a session')).messages).toHaveLength(1)
     expect(read(idle(operator, 'q'), JSON.stringify({ ...JSON.parse(say('g', 'Login expired')), isApiErrorMessage: true })).messages).toHaveLength(1)
   })
 
-  // Guards: a half-written line lost, or the offset drifting on text that is not one byte a character.
-  it('reads whole lines from a byte offset', () => {
+  // Guards: what a turn says after its reply shown as an answer, or old status lines piling up; only a person's turn has one.
+  it('keeps only the newest words said after a reply, as the latest status', () => {
+    const say = (uuid: string) => JSON.stringify({ type: 'assistant', uuid, timestamp: AT, message: { stop_reason: 'end_turn', content: [{ type: 'text', text: uuid }] } })
+    const answered = (id: string, sent: string) => [idle(operator, 'q'), call(id, 'reply', { text: 'x' }), result(id, `sent (id: ${sent})`), say(`after-${sent}`)]
+    expect(read(...answered('a', '5'), ...answered('b', '6')).messages.filter(m => m.latest).map(m => m.text)).toEqual(['after-6'])
+    expect(read(...answered('a', '5'), idle(operator, 'next'), call('c', 'reply', { text: 'y' }), result('c', 'sent (id: 7)')).messages.filter(m => m.latest)).toEqual([])
+    expect(read(call('d', 'reply', { text: 'x' }), result('d', 'sent (id: 8)'), say('unasked')).messages.filter(m => m.latest)).toEqual([])
+  })
+
+  // Guards: a later turn's text shown as the answer to a message an earlier turn left alone.
+  it('stops owing an answer once a new turn starts', () => {
+    const quiet = JSON.stringify({ type: 'assistant', uuid: 'q1', timestamp: AT, message: { stop_reason: 'end_turn', content: [{ type: 'thinking' }] } })
+    const nudge = JSON.stringify({ type: 'user', message: { content: 'a timer fired' } })
+    const say = JSON.stringify({ type: 'assistant', uuid: 'q2', timestamp: AT, message: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'timer report' }] } })
+    expect(read(idle(operator, 'q'), quiet, nudge, say).messages.map(m => m.id)).toEqual(['1'])
+  })
+
+  // Guards: a half-written line read as a message, or the whole log dropped for it.
+  it('reads the whole lines of a log', () => {
     const path = join(dir, 'log.jsonl')
-    const second = idle(operator, 'später')
-    writeFileSync(path, idle(operator, 'é ☕') + '\n' + second.slice(0, 40))
-    const one = readChat(path, { offset: 0, state: {} }, '9')!
-    expect(one.delta.messages.map(m => m.text)).toEqual(['é ☕'])
-    expect(one.offset).toBe(Buffer.byteLength(idle(operator, 'é ☕') + '\n'))
-    appendFileSync(path, second.slice(40) + '\n')
-    expect(readChat(path, one, '9')!.delta.messages.map(m => m.text)).toEqual(['später'])
-    expect(readChat(join(dir, 'gone.jsonl'), one, '9')).toBeNull()
+    writeFileSync(path, idle(operator, 'é ☕') + '\n' + idle(operator, 'später').slice(0, 40))
+    expect(readChat(path, '9')!.messages.map(m => m.text)).toEqual(['é ☕'])
+    expect(readChat(join(dir, 'gone.jsonl'), '9')).toBeNull()
   })
 })

@@ -223,10 +223,11 @@ export type SendOptions = {
   byline?: string
   /** The text is a decision card, hydra's own markdown: Slack draws its `**bold**` and clock time. Any other text, a tool's input among it, is shown exactly as written. */
   card?: boolean
-  /** Set when the text is a session's own words, saying which; absent, it is hydra's notice. A platform that shows the two apart reads it. */
-  author?: ChatAuthor
-  /** The text is one the session's own log already holds, so a platform that reads chats from the logs need not show this post. */
-  inLog?: boolean
+  /**
+   * Whose words the post holds, for a platform that shows them apart: a session's, saying which, or ones the session's log already
+   * holds (`in-log`), so a platform that reads chats from the logs need not show them. Absent: hydra's notice.
+   */
+  author?: ChatAuthor | 'in-log'
 }
 
 /** What an edit may ask beyond the new text: a byline, the card drawing, and what becomes of the message's buttons (`edit`). */
@@ -241,8 +242,8 @@ export type PageLink = {
   listen(fn: (event: PageEvent) => void): () => void
   /** The operator's user id. */
   operator(): string
-  /** The operator writes `text` in `thread`: it goes the way any inbound message does. Returns its id. */
-  post(thread: string, text: string): string
+  /** The operator writes `text` in `thread`: it goes the way any inbound message does. Returns its id. `key` goes out on the event. */
+  post(thread: string, text: string, key: string): string
 }
 
 export interface ChatGateway {

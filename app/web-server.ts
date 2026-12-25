@@ -3,31 +3,24 @@
 
 import type { PageLink } from '../gateways/gateway.js'
 import { gateway, DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
-import { readClaudeStatus } from '../engines/claude-status.js'
 import { heardIn } from '../sessions/access.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
-import { mainTmux } from '../sessions/main.js'
 import { registry, threadRegistry } from '../sessions/registry.js'
 import { routeThreadId } from '../sessions/thread-route.js'
 import type { BoardResponse, ChatResponse, PageEvent } from '../shared/web-api.js'
 import { homeBoardFor } from './dashboard.js'
 import { runHomeSpawnAction } from './home-actions.js'
-import { chatOf, type ChatRecord } from './web-chat.js'
+import { chatOf } from './web-chat.js'
+import { noteConversations, sessionsOf, taskOf } from './web-sessions.js'
 
 /** The most sessions the board reads; the rest are counted. */
 const BOARD_SESSIONS = 60
-
-/**
- * The sessions that may have spoken in a thread: its own, oldest first, and main, which is in no thread's history but gets a message
- * no session is there for, and answers it there. Main's own chat is main alone.
- */
-export function sessionsOf(thread: string): ChatRecord[] {
-  // ponytail: main's current session only, so what an earlier main said elsewhere is lost on a main restart.
-  const main: ChatRecord = { sessionId: 'main', tmuxName: 'main', engine: 'claude', claudeSessionId: readClaudeStatus(mainTmux())?.sessionId, startedAt: 0 }
-  if (thread === DEFAULT_SESSION_CHANNEL) return [main]
-  const own = (threadRegistry.get(thread)?.sessionHistory ?? []).map(h => ({ ...h, claudeSessionId: h.claudeSessionId ?? registry.get(h.sessionId)?.claudeSessionId }))
-  return [...own, { ...main, visitor: true }]
-}
+/** How often each running session's conversation id is noted. */
+const NOTE_CONVERSATIONS_MS = 10_000
+/** Far above any message a person types. */
+const MAX_BODY_BYTES = 1024 * 1024
+/** A page this many events behind is dropped: it reconnects and reads again. */
+const MAX_UNREAD_EVENTS = 500
 
 const liveDeps = {
   board: async (): Promise<BoardResponse> => ({
@@ -37,7 +30,7 @@ const liveDeps = {
   }),
   spawn: runHomeSpawnAction,
   isThreadId: (id: string): boolean => gateway.isThreadId(id),
-  chat: (thread: string): ChatResponse => chatOf(thread, sessionsOf(thread), resolveEngine),
+  chat: (thread: string): ChatResponse => chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread)),
   /** Whether a message from this user would be heard at all: false with no operator, or with `[gateways.web] off`. */
   takes: (thread: string, user: string): boolean => heardIn({ isDM: true, channelId: thread, parentChannelId: null }, user),
 }
@@ -68,16 +61,24 @@ async function fields<K extends string>(req: Request, ...names: K[]): Promise<Re
 /** `html` is the page (web/build.ts), built before the server starts so that a page that does not build stops the boot. */
 export function startWebServer(page: PageLink, port: number, html: string, deps: typeof liveDeps = liveDeps): { port: number; stop(): void } {
   const streams = new Set<ReadableStreamDefaultController<string>>()
-  const unlisten = page.listen((event: PageEvent) => { for (const s of streams) s.enqueue(`data: ${JSON.stringify(event)}\n\n`) })
+  const unlisten = page.listen((event: PageEvent) => {
+    for (const s of streams) {
+      s.enqueue(`data: ${JSON.stringify(event)}\n\n`)
+      if (s.desiredSize! <= 0) { streams.delete(s); s.close() }
+    }
+  })
+  const noting = setInterval(noteConversations, NOTE_CONVERSATIONS_MS)
   // ponytail: in memory and never pruned; a restart forgets, so a send retried across one is sent twice.
   const sent = new Map<string, string>()
+  const spawns = new Map<string, ReturnType<typeof deps.spawn>>()
+  const unheard = 'hydra is not taking messages: no web operator, or [gateways.web] is off'
 
   const events = (): Response => {
     let stream: ReadableStreamDefaultController<string>
     return new Response(new ReadableStream<string>({
       start(c) { stream = c; streams.add(c); c.enqueue(': connected\n\n') },
       cancel() { streams.delete(stream) },
-    }), { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' } })
+    }, new CountQueuingStrategy({ highWaterMark: MAX_UNREAD_EVENTS })), { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' } })
   }
 
   async function answer(req: Request): Promise<Response> {
@@ -88,10 +89,16 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (route === 'GET /api/board') return Response.json(await deps.board())
     if (route === 'GET /api/events') return events()
     if (route === 'POST /api/sessions') {
-      const body = await fields(req, 'topic')
-      if (!body) return refuse(400, 'send {"topic": "..."}')
-      const started = await deps.spawn(body.topic, page.operator())
-      return 'error' in started ? refuse(422, started.error) : Response.json(started)
+      const body = await fields(req, 'key', 'topic')
+      if (!body) return refuse(400, 'send {"key": "...", "topic": "..."}')
+      if (!spawns.has(body.key)) {
+        if (!deps.takes(DEFAULT_SESSION_CHANNEL, page.operator())) return refuse(409, unheard)
+        spawns.set(body.key, deps.spawn(body.topic, page.operator()))
+      }
+      const started = await spawns.get(body.key)!
+      if (!('error' in started)) return Response.json(started)
+      spawns.delete(body.key)   // nothing started, so the same key may try again
+      return refuse(422, started.error)
     }
     const chat = /^(GET|POST) \/api\/chats\/([^/]+)(\/messages)?$/.exec(route)
     if (!chat || (chat[1] === 'POST') !== !!chat[3]) return refuse(404, 'no such path')
@@ -100,10 +107,11 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (chat[1] === 'GET') return Response.json(deps.chat(thread))
     const body = await fields(req, 'key', 'text')
     if (!body) return refuse(400, 'send {"key": "...", "text": "..."}')
-    if (!sent.has(body.key) && !deps.takes(thread, page.operator())) return refuse(409, 'hydra is not taking messages: no web operator, or [gateways.web] is off')
+    const key = `${thread} ${body.key}`
+    if (!sent.has(key) && !deps.takes(thread, page.operator())) return refuse(409, unheard)
     // Nothing is awaited between the read and the write, so two sends of one key cannot both pass.
-    const id = sent.get(body.key) ?? page.post(thread, body.text)
-    sent.set(body.key, id)
+    const id = sent.get(key) ?? page.post(thread, body.text, body.key)
+    sent.set(key, id)
     return Response.json({ id })
   }
 
@@ -112,11 +120,12 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     port,
     // Off, so an error never answers with a page that shows source code.
     development: false,
+    maxRequestBodySize: MAX_BODY_BYTES,
     fetch(req, server) {
       // An event stream is quiet for as long as nothing happens.
       server.timeout(req, 0)
       return answer(req)
     },
   })
-  return { port: server.port!, stop: () => { unlisten(); void server.stop(true) } }
+  return { port: server.port!, stop: () => { clearInterval(noting); unlisten(); void server.stop(true) } }
 }

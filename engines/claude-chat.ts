@@ -1,23 +1,14 @@
 // The chat, read from a Claude session's own log: hydra stores no copy of a message.
 // In comes each channel delivery hydra made; out goes each reply, edit_message and delete_message that succeeded, and the last words
-// of a turn that took a person's message in and sent no reply, which hydra posts for the session on Discord and Slack.
+// of a turn a person started: one that sent no reply is the answer (`unsent`), and more said after a reply is the `latest` status.
 
-import { closeSync, fstatSync, openSync, readSync } from 'fs'
+import { readFileSync } from 'fs'
 import type { ChatAuthor, ChatMessage } from '../shared/chat-entry.js'
 import { endsTurn } from './conversation-forensics.js'
-
-/** What new log lines say about the chat. `edits` and `deletes` name messages that may have been read earlier. */
-export type ChatDelta = { messages: ChatMessage[]; edits: { id: string; text: string }[]; deletes: string[] }
+import type { SessionChat } from './engine-adapter.js'
 
 type ToolInput = { chat_id?: string; text?: string; files?: string[]; message_id?: string }
 type Call = { tool: 'reply' | 'edit_message' | 'delete_message'; input: ToolInput }
-export type ChatReadState = Readonly<{
-  /** The calls whose result is not in the log yet, by tool_use id: a call counts only once it succeeded. */
-  calls?: Readonly<Record<string, Call>>
-  /** A person wrote in the chat and no reply has gone to it since. */
-  unanswered?: true
-}>
-
 /** The channel hydra delivers on. Only its own mark on a delivery makes a message the operator's. */
 const CHANNEL = 'plugin:discord:discord'
 const TOOL = /^mcp__plugin_discord_discord__(reply|edit_message|delete_message)$/
@@ -70,31 +61,38 @@ const textOf = (content: unknown): string =>
 
 /**
  * Pure. One log can talk in several chats (main answers wherever it was asked), so only the messages of `chat` come out, by the chat a
- * delivery or a reply names. A delivery that names none of them (the Home spawn note to main names `home`) is in no chat. `state` is
- * `chat`'s own. Edits and deletes are not sorted: an id names one message.
+ * delivery or a reply names. A delivery that names none of them (the Home spawn note to main names `home`) is in no chat. Edits and
+ * deletes are not sorted: an id names one message.
  */
-export function chatFrom(lines: readonly string[], state: ChatReadState, chat: string): { delta: ChatDelta; state: ChatReadState } {
-  const delta: ChatDelta = { messages: [], edits: [], deletes: [] }
-  const pending: Record<string, Call> = { ...state.calls }
-  let unanswered = state.unanswered === true
+export function chatFrom(lines: readonly string[], chat: string): SessionChat {
+  const out: SessionChat = { messages: [], edits: [], deletes: [] }
+  const pending: Record<string, Call> = {}
+  // The turn so far, as this chat sees it.
+  let person = false, unanswered = false, replied = false, ended = false
+  let latest: ChatMessage | undefined
+  const newTurn = () => { person = unanswered = replied = ended = false }
   for (const raw of lines) {
     let line: Line
     try { line = JSON.parse(raw) as Line } catch { continue }
     if (!line || line.isSidechain) continue
+    // A prompt after a turn ended starts the next one; a tool's result does not.
+    if (ended && line.type === 'user' && !(Array.isArray(line.message?.content) && line.message.content.some((b: Block) => b?.type === 'tool_result'))) newTurn()
     const got = received(line)
     if (got) {
-      if (got.chat === chat) { delta.messages.push(got.message); unanswered ||= got.person }
+      if (got.chat === chat) { out.messages.push(got.message); if (got.person) person = unanswered = true }
       continue
     }
-    if (line.type === 'user' && textOf(line.message?.content).startsWith('[Request interrupted')) { unanswered = false; continue }
+    if (line.type === 'user' && textOf(line.message?.content).startsWith('[Request interrupted')) { newTurn(); continue }
     // Only these two types: an api-request-blob line repeats the calls of the turns before it.
     if ((line.type !== 'assistant' && line.type !== 'user') || !Array.isArray(line.message?.content)) continue
     const blocks = line.message.content as Block[]
-    if (unanswered && line.type === 'assistant' && !line.isApiErrorMessage && line.uuid && line.timestamp && endsTurn(line.message.stop_reason, blocks.filter(b => b?.type === 'tool_use').length)) {
+    if (line.type === 'assistant' && !line.isApiErrorMessage && endsTurn(line.message.stop_reason, blocks.filter(b => b?.type === 'tool_use').length)) {
+      ended = true
       const text = textOf(blocks.filter(b => b?.type === 'text')).trim()
-      if (text) {
-        delta.messages.push({ id: line.uuid, at: line.timestamp, from: { who: 'session' }, text, files: [], unsent: true })
-        unanswered = false
+      if (text && line.uuid && line.timestamp) {
+        const said: ChatMessage = { id: line.uuid, at: line.timestamp, from: { who: 'session' }, text, files: [] }
+        latest = person && replied ? { ...said, latest: true } : undefined
+        if (unanswered) { out.messages.push({ ...said, unsent: true }); unanswered = false }
       }
     }
     for (const block of blocks) {
@@ -112,28 +110,23 @@ export function chatFrom(lines: readonly string[], state: ChatReadState, chat: s
           const id = /\(ids?: ([^,)\s]+)/.exec(textOf(block.content))?.[1]
           if (input.chat_id !== chat) continue
           unanswered = false
-          if (id && line.timestamp) delta.messages.push({ id, at: line.timestamp, from: { who: 'session' }, text: input.text ?? '', files: Array.isArray(input.files) ? input.files : [] })
+          replied = true
+          latest = undefined
+          if (id && line.timestamp) out.messages.push({ id, at: line.timestamp, from: { who: 'session' }, text: input.text ?? '', files: Array.isArray(input.files) ? input.files : [] })
         } else if (input.message_id) {
-          if (tool === 'delete_message') delta.deletes.push(input.message_id)
-          else delta.edits.push({ id: input.message_id, text: input.text ?? '' })
+          if (tool === 'delete_message') out.deletes.push(input.message_id)
+          else out.edits.push({ id: input.message_id, text: input.text ?? '' })
         }
       }
     }
   }
-  return { delta, state: { calls: pending, ...(unanswered && { unanswered }) } }
+  if (latest) out.messages.push(latest)
+  return out
 }
 
-/**
- * Reads on from `offset` (bytes), whole lines only: a half-written last line waits for the next read.
- * Null when the file cannot be opened: Claude deletes old logs.
- */
-export function readChat(path: string, from: { offset: number; state: ChatReadState }, chat: string): { delta: ChatDelta; offset: number; state: ChatReadState } | null {
-  let fd: number
-  try { fd = openSync(path, 'r') } catch { return null }
-  try {
-    const buf = Buffer.alloc(Math.max(0, fstatSync(fd).size - from.offset))
-    const got = readSync(fd, buf, 0, buf.length, from.offset)
-    const whole = buf.subarray(0, got).lastIndexOf(10) + 1
-    return { ...chatFrom(buf.toString('utf8', 0, whole).split('\n'), from.state, chat), offset: from.offset + whole }
-  } finally { closeSync(fd) }
+/** Whole lines only: a half-written last line waits for the next read. Null when the file cannot be opened: Claude deletes old logs. */
+export function readChat(path: string, chat: string): SessionChat | null {
+  let text: string
+  try { text = readFileSync(path, 'utf8') } catch { return null }
+  return chatFrom(text.slice(0, text.lastIndexOf('\n') + 1).split('\n'), chat)
 }

@@ -428,7 +428,7 @@ async function escalateWithCapture(
   const lastText = outcome?.answer() ?? null
   if (lastText && lastText.trim()) {
     try {
-      await deps.safeSend(chatId, `⚠️ **${tmuxName}** has been silent for ~${mins}m on a message from ${user}. It answered in-transcript only — relaying its last response:\n\n${lastText}`, { inLog: true })
+      await deps.safeSend(chatId, `⚠️ **${tmuxName}** has been silent for ~${mins}m on a message from ${user}. It answered in-transcript only — relaying its last response:\n\n${lastText}`, { author: 'in-log' })
       return
     } catch (err) {
       process.stderr.write(`daemon: reply guard escalation transcript-text send failed: ${err}\n`)

@@ -1,5 +1,5 @@
 // The web app's gateway: no outside service and no message store, since a web chat is read from the agents' own logs.
-// A send only mints an id, and a history read finds nothing.
+// A send mints an id and tells the page; the platform's own history reads find nothing.
 
 import { createHash, randomUUID } from 'crypto'
 import { writeFileSync } from 'fs'
@@ -76,7 +76,7 @@ export class WebGateway implements ChatGateway {
   async send(channelId: string, text: string, opts?: SendOptions): Promise<SentMessage> {
     const sent = this.mint(channelId)
     const at = nowDate().toISOString()
-    this.hear(opts?.inLog
+    this.hear(opts?.author === 'in-log'
       ? { type: 'reread', thread: channelId }
       : opts?.author
       ? { type: 'message', thread: channelId, message: { id: sent.id, at, from: opts.author, text, files: opts.files ?? [] } }
@@ -117,8 +117,7 @@ export class WebGateway implements ChatGateway {
   async getThreadStarterInfo(): Promise<null> { return null }
   async downloadAttachments(): Promise<[]> { return [] }
 
-  private notice(thread: string, text: string): void { void this.send(thread, text) }
-  noSessionFor(threadId: string): void { this.notice(threadId, 'No session is running in this chat, so main got your message.') }
+  noSessionFor(threadId: string): void { void this.send(threadId, 'No session is running in this chat, so main got your message.') }
   /** A change to the board: the page reads it again, so nothing of it is sent. */
   async publishHomeTab(): Promise<void> { this.hear({ type: 'board' }) }
 
@@ -128,7 +127,7 @@ export class WebGateway implements ChatGateway {
       return () => { this.hear = () => {} }
     },
     operator: () => this.operators()[0] ?? '',
-    post: (thread, text) => {
+    post: (thread, text, key) => {
       const operator = this.page.operator()
       const { id } = this.mint(thread)
       const at = nowDate()
@@ -138,11 +137,8 @@ export class WebGateway implements ChatGateway {
         id, channelId: thread, authorId: operator, authorUsername: operator, content: text, isDM: true, isThread, isBot: false,
         parentChannelId: isThread ? dmId(operator) : null, hasExistingThread: false, existingThreadId: null, referenceMessageId: null,
         effectiveThreadId: isThread ? thread : null, attachments: [], createdAt: at,
-      }).catch(err => {
-        process.stderr.write(`web gateway: message ${id} in ${thread} was not delivered: ${err}\n`)
-        this.notice(thread, `Your message was not delivered: ${err}`)
-      })
-      this.hear({ type: 'message', thread, message: { id, at: at.toISOString(), from: { who: 'operator' }, text, files: [] } })
+      }).catch(err => process.stderr.write(`web gateway: message ${id} in ${thread} was not delivered: ${err}\n`))
+      this.hear({ type: 'message', thread, message: { id, at: at.toISOString(), from: { who: 'operator' }, text, files: [] }, key })
       return id
     },
   }
@@ -152,7 +148,7 @@ export class WebGateway implements ChatGateway {
 
   canRenderEmoji(emoji: string): boolean { return !emoji.startsWith('<') }
   async isMentioned(): Promise<boolean> { return false }
-  // Nothing is received on web yet, so no message can answer one of ours.
+  // A web message points at none it answers.
   noteSent(): void {}
   wasSentByUs(): boolean { return false }
   isReplyToUs(): boolean { return false }
