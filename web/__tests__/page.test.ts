@@ -5,12 +5,12 @@ import type { VNode } from 'preact'
 import type { BoardSession, HomeBoard, HomeStatus } from '../../shared/home-board.js'
 import { buildPage } from '../build.js'
 import { markdown } from '../markdown.js'
-import { apply, finishLoad, startLoad, unshown } from '../store.js'
+import { apply, finishLoad, kept, startLoad, unshown } from '../store.js'
 import { rows, waiting } from '../tree.js'
 // @ts-expect-error the two checks are plain scripts that also run under node
 import { check } from '../style/check-theme.mjs'
 // @ts-expect-error as above
-import { lint } from '../style/lint-raw.mjs'
+import { lint, sides } from '../style/lint-raw.mjs'
 
 /** Every element drawn, as `tag` or `a href`. */
 const elements = (node: unknown): string[] => {
@@ -29,13 +29,20 @@ describe('page', () => {
     expect(elements(markdown(hostile))).toEqual(['p', 'a https://x.test/p.png', 'a https://x.test'])
   })
 
+  // Guards: one pasted message freezing the box a reader types in.
+  it('draws a long run of openers with no closer quickly', () => {
+    const start = performance.now()
+    for (const run of ['[', '**', '|-', 'http://a.', '| ']) markdown(run.repeat(100_000))
+    expect(performance.now() - start).toBeLessThan(2000)
+  })
+
   // Guards: a slow read wiping what arrived while it was out, losing hydra's notices, or showing a late delivery out of order.
   it('keeps events that arrived during a read, and notices, in the order sent', () => {
     let chat = apply(startLoad(undefined), { type: 'notice', thread: 't', id: 'n', at: '2', text: 'handed off' })
     chat = apply(chat, { type: 'message', thread: 't', message: msg('c', '3') })
     chat = apply(chat, { type: 'edit', thread: 't', id: 'a', text: 'fixed' })
-    chat = finishLoad(chat, { messages: [msg('a', '1'), msg('d', '4')], notices: [] })
-    expect(chat.entries.map(e => [e.id, e.text])).toEqual([['a', 'fixed'], ['n', 'handed off'], ['c', 'c'], ['d', 'd']])
+    chat = finishLoad(chat, { messages: [msg('a', '1'), msg('d', '4')], notices: [{ id: 'ended', at: '0', text: 'handed off before' }] })
+    expect(chat.entries.map(e => [e.id, e.text])).toEqual([['ended', 'handed off before'], ['a', 'fixed'], ['n', 'handed off'], ['c', 'c'], ['d', 'd']])
   })
 
   // Guards: a sent message showing twice, once as sent by the page and once as hydra echoes it.
@@ -44,15 +51,50 @@ describe('page', () => {
     expect([unshown(out, 't', []).length, unshown(out, 't', [msg('7', '1')]).length, unshown(out, 'u', []).length]).toEqual([1, 0, 0])
   })
 
+  // Guards: an old status line staying under the session's newer words.
+  it('drops the latest-status line when the session says something later', () => {
+    let chat = apply(startLoad(undefined), { type: 'message', thread: 't', message: { ...msg('1', '1'), latest: true } })
+    chat = apply(chat, { type: 'message', thread: 't', message: { ...msg('2', '2'), from: { who: 'operator' } } })
+    expect(chat.entries.map(e => e.id)).toEqual(['1', '2'])
+    expect(apply(chat, { type: 'message', thread: 't', message: msg('3', '3') }).entries.map(e => e.id)).toEqual(['2', '3'])
+  })
+
+  // Guards: a reload forgetting what hydra may not have, or calling an unanswered send refused.
+  it('keeps over a reload what is not known to be sent', () => {
+    const out = (key: string, state: 'sending' | 'sent' | 'failed') => ({ key, thread: 't', text: key, state })
+    expect(kept([out('a', 'sending'), out('b', 'sent'), out('c', 'failed')]).map(o => [o.key, o.state])).toEqual([['a', 'unsure'], ['c', 'failed']])
+  })
+
   // Guards: a child drawn away from its parent, what needs the operator sinking below what does not, or a stuck session looking fine.
-  it('nests sessions under their parent, what needs the operator first', () => {
-    const s = (name: string, state: HomeStatus, parent?: string) => ({ sessionId: name, name, status: { state }, holds: state === 'needs_you', ...(parent && { parent: { name: parent } }) }) as BoardSession
-    const board = { sessions: [s('quiet', 'working'), s('lead', 'working'), s('kid', 'idle', 'lead'), s('asks', 'needs_you', 'lead'), s('stuck', 'login_required')], onYou: null } as HomeBoard
-    expect(rows(board, new Set()).map(r => [r.s.name, r.depth, r.mark])).toEqual(
+  const s = (name: string, state: HomeStatus, children?: BoardSession[], id = name) =>
+    ({ sessionId: id, name, url: `u/${id}`, status: { state }, holds: state === 'needs_you', ...(children && { children }) }) as BoardSession
+  const board = (sessions: BoardSession[], needs: HomeBoard['onYou'] = null) => ({ sessions, onYou: needs }) as HomeBoard
+  const tree = board([s('quiet', 'working'), s('lead', 'working', [s('kid', 'idle'), s('asks', 'needs_you')]), s('stuck', 'login_required')])
+
+  it('draws the server\'s tree, what needs the operator first', () => {
+    expect(rows(tree, new Set()).map(r => [r.s.name, r.depth, r.mark])).toEqual(
       [['lead', 0, 'working'], ['asks', 1, 'you'], ['kid', 1, 'others'], ['stuck', 0, 'stuck'], ['quiet', 0, 'working']])
-    // Folded, it still says what is under it, and the count of who needs the operator does not change.
-    expect(waiting(board).map(r => r.s.name)).toEqual(['asks', 'stuck'])
-    expect(rows(board, new Set(['lead']))[0]!.hiddenNeeds).toBe(1)
+  })
+
+  // Guards: two sessions of one name hiding or looping each other, since names are not ids.
+  it('keeps sessions that share a name apart', () => {
+    const twins = board([s('otter', 'working', [s('otter', 'needs_you', undefined, 'second')], 'first')])
+    expect(rows(twins, new Set()).map(r => [r.s.sessionId, r.depth])).toEqual([['first', 0], ['second', 1]])
+  })
+
+  // Guards: folding a parent hiding that something under it needs the operator.
+  it('says on a folded parent what is under it, and counts it still', () => {
+    const asking = board([s('lead', 'needs_you', [s('asks', 'needs_you')]), s('calm', 'working', [s('stuck', 'blocked')])])
+    expect(rows(asking, new Set(['lead', 'calm'])).map(r => [r.s.name, r.mark, r.need, r.hiddenNeeds])).toEqual(
+      [['lead', 'you', 'Needs you', 1], ['calm', 'you', undefined, 1]])
+    expect(waiting(asking).rows.map(r => r.s.name)).toEqual(['lead', 'asks', 'stuck'])
+  })
+
+  // Guards: a question with no session row (an ended session's crash, one past the board's limit) never showing.
+  it('lists the needs no row holds, and puts the others on their rows', () => {
+    const need = (name: string, url: string, text: string) => ({ session: { name, url }, text, since: 0 })
+    const got = waiting(board([s('otter', 'working')], { needs: [need('otter', 'u/otter', 'Merge?'), need('otter', 'u/ended', 'it crashed'), need('otter', 'u/otter', 'Also?')], more: 0, pastDay: 0 }))
+    expect([got.rows.map(r => r.need), got.rowless.map(n => n.text)]).toEqual([['Merge? (+1 more)'], ['it crashed']])
   })
 
   // Guards: the page reaching another origin, or its own script being refused by the policy it ships with.
@@ -70,6 +112,10 @@ describe('page', () => {
     const style = join(import.meta.dir, '../style')
     for (const theme of readdirSync(join(style, 'themes'))) expect([theme, check(readFileSync(join(style, 'themes', theme), 'utf8')).errs]).toEqual([theme, []])
     const files = ['components.css', 'layout.css', 'page.css', '../main.tsx', '../home.tsx', '../chat.tsx', '../frame.tsx', '../markdown.tsx']
-    expect(files.flatMap(f => lint(f, readFileSync(join(style, f), 'utf8')))).toEqual([])
+    const read = (f: string) => readFileSync(join(style, f), 'utf8')
+    expect(files.flatMap(f => lint(f, read(f)))).toEqual([])
+    // A look in the layout file, or a width rule in the look file, means a change has two files.
+    expect(sides(read('layout.css'), read('components.css'))).toEqual([])
+    expect(check(read('themes/tuned.css') + '</style>').errs).toContain('a theme may not hold "<"')
   })
 })

@@ -7,17 +7,22 @@ import { ChatView } from './chat.js'
 import { Sidebar, SessionHeader, Tabs, TABS } from './frame.js'
 import { Home } from './home.js'
 import { watchKeyboard } from './keyboard.js'
-import { apply, finishLoad, startLoad, type Chats, type Outgoing } from './store.js'
+import { apply, finishLoad, kept, startLoad, type Chats, type Outgoing } from './store.js'
+import { useStored } from './stored.js'
 import { everyRow, rows, waiting, type Row } from './tree.js'
 
 /** How long before asking again after the event stream is refused (the browser retries a dropped one itself). */
 const RECONNECT_MS = 2000
 
+/** Hydra answered that it will not. Any other failure says nothing about whether it did. */
+class Refused extends Error {}
+
 async function call<T>(path: string, body?: object): Promise<T> {
   const res = await fetch(path, body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     .catch(() => { throw new Error('hydra is not reachable') })
   const out = await res.json().catch(() => undefined)
-  if (!res.ok || out === undefined) throw new Error(out?.error ?? `hydra answered ${res.status}`)
+  if (!res.ok && out?.error) throw new Refused(out.error)
+  if (!res.ok || out === undefined) throw new Error(`hydra answered ${res.status}`)
   return out as T
 }
 
@@ -33,7 +38,10 @@ const useRoute = () => {
     return () => removeEventListener('hashchange', on)
   }, [])
   const [, first = '', second] = hash.split('/')
-  return first === 's' && second ? { thread: decodeURIComponent(second) } : { tab: TABS.find(t => t[0] === first)?.[0] ?? 'home' }
+  let thread = second
+  // A mangled address is shown as it is rather than not at all.
+  try { thread = second && decodeURIComponent(second) } catch {}
+  return first === 's' && thread ? { thread } : { tab: TABS.find(t => t[0] === first)?.[0] ?? 'home' }
 }
 const go = (to: string) => { location.hash = to }
 
@@ -43,17 +51,24 @@ function App() {
   const [data, setData] = useState<BoardResponse>()
   const [chats, setChats] = useState<Chats>({})
   const [unread, setUnread] = useState<string>()
-  const [outbox, setOutbox] = useState<Outgoing[]>([])
-  const [drafts, setDrafts] = useState<Record<string, string>>({})
+  const [outbox, setOutbox] = useStored<Outgoing[]>('hydra.outbox', [], kept)
+  const [drafts, setDrafts] = useStored<Record<string, string>>('hydra.drafts', {})
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set())
   const [slim, setSlim] = useState(false)
   const [lost, setLost] = useState(false)
+  const [boardFailed, setBoardFailed] = useState(false)
   const open = useRef(thread)
   open.current = thread
   // Only the newest read of a chat counts: an older one can answer last.
   const reads = useRef<Record<string, number>>({})
 
-  const loadBoard = () => call<BoardResponse>('/api/board').then(setData, () => {})
+  const boardReads = useRef(0)
+  const loadBoard = () => {
+    const read = ++boardReads.current
+    return call<BoardResponse>('/api/board').then(
+      res => { if (boardReads.current === read) { setData(res); setBoardFailed(false) } },
+      () => { if (boardReads.current === read) setBoardFailed(true) })
+  }
   const loadChat = (id: string) => {
     setUnread(undefined)
     setChats(all => ({ ...all, [id]: startLoad(all[id]) }))
@@ -66,27 +81,33 @@ function App() {
   useEffect(() => { if (thread) loadChat(thread) }, [thread])
 
   useEffect(() => {
-    let source: EventSource, retry: ReturnType<typeof setTimeout> | undefined
+    let source: EventSource | undefined, retry: ReturnType<typeof setTimeout> | undefined
     const connect = () => {
-      source = new EventSource('/api/events')
+      const stream = source = new EventSource('/api/events')
       // Nothing is kept for a page that was away: on every (re)connect it reads again.
       source.onopen = () => { setLost(false); void loadBoard(); if (open.current) loadChat(open.current) }
       source.onerror = () => {
         setLost(true)
-        if (source.readyState === EventSource.CLOSED) retry = setTimeout(connect, RECONNECT_MS)
+        if (stream.readyState === EventSource.CLOSED) retry = setTimeout(connect, RECONNECT_MS)
       }
       source.onmessage = ({ data }) => {
         const event = JSON.parse(data) as PageEvent
         if (event.type === 'board') return void loadBoard()
         // A chat not on screen is read again when it is opened.
         if (event.type === 'reread') return void (event.thread === open.current && loadChat(event.thread))
+        // Hydra has it, whether or not the answer to the send ever arrives.
+        if (event.type === 'message' && event.key) setOutbox(all => all.map(o => o.key === event.key ? { ...o, state: 'sent', id: event.message.id } : o))
         // A chat never opened is read whole when it is.
         setChats(all => all[event.thread] ? { ...all, [event.thread]: apply(all[event.thread]!, event) } : all)
       }
     }
+    const disconnect = () => { clearTimeout(retry); source?.close() }
+    // A browser holds only a few connections to one address, so a hidden tab gives its stream up; showing it again reads anew.
+    const shown = () => { disconnect(); if (!document.hidden) connect() }
+    document.addEventListener('visibilitychange', shown)
     void loadBoard()
-    connect()
-    return () => { clearTimeout(retry); source.close() }
+    if (!document.hidden) connect()
+    return () => { document.removeEventListener('visibilitychange', shown); disconnect() }
   }, [])
 
   const post = (out: Outgoing) => {
@@ -94,19 +115,28 @@ function App() {
     set({ state: 'sending' })
     call<PostResponse>(`/api/chats/${encodeURIComponent(out.thread)}/messages`, { key: out.key, text: out.text }).then(
       ({ id }) => set({ state: 'sent', id }),
-      (err: Error) => set({ state: 'failed', error: err.message }))
+      (err: Error) => set({ state: err instanceof Refused ? 'failed' : 'unsure', error: err.message }))
   }
   const send = (to: string, text: string) => {
     const out: Outgoing = { key: newKey(), thread: to, text, state: 'sending' }
     setOutbox(all => [...all, out])
     post(out)
   }
+  /** The key of each topic whose start got no answer: trying it again must not start a second session. */
+  const spawning = useRef(new Map<string, string>())
   const start = async (topic: string) => {
+    const key = spawning.current.get(topic) ?? newKey()
+    spawning.current.set(topic, key)
     try {
-      const { threadId } = await call<SpawnResponse>('/api/sessions', { topic })
+      const { threadId } = await call<SpawnResponse>('/api/sessions', { topic, key })
+      spawning.current.delete(topic)
       void loadBoard()
       go(`/s/${encodeURIComponent(threadId)}`)
-    } catch (err) { return (err as Error).message }
+    } catch (err) {
+      // A refusal is the key's answer for good, so the next try takes a new one.
+      if (err instanceof Refused) spawning.current.delete(topic)
+      return err instanceof Refused ? err.message : "Couldn't confirm it started. Press Enter to try again."
+    }
   }
 
   const tree = data ? rows(data.board, folded) : []
@@ -118,10 +148,11 @@ function App() {
   const cur = all.find(r => threadOf(r) === thread)
   const main = data?.mainThread
   const name = cur?.s.name ?? (thread === main ? 'main' : 'session')
-  const asks = data ? waiting(data.board).length : 0
+  const owed = data ? waiting(data.board) : { rows: [], rowless: [] }
+  const asks = owed.rows.length + owed.rowless.length
   const kin = cur ? [
-    ...all.filter(r => r.s.name === cur.s.parent?.name).map(r => ['Parent', r] as const),
-    ...all.filter(r => r.s.parent?.name === cur.s.name).map((r, i) => [i ? '' : cur.kids > 1 ? 'Children' : 'Child', r] as const),
+    ...all.filter(r => r.s === cur.parent).map(r => ['Parent', r] as const),
+    ...all.filter(r => r.parent === cur.s).map((r, i) => [i ? '' : cur.kids > 1 ? 'Children' : 'Child', r] as const),
   ] : []
 
   const tab = 'tab' in route ? route.tab : undefined
@@ -132,6 +163,7 @@ function App() {
     <main class="main">
       <Tabs current={tab} asks={asks} open={id => go(`/${id}`)} />
       <p class="lost" role="status">{lost ? 'Connection lost. Reconnecting…' : ''}</p>
+      {boardFailed && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={() => void loadBoard()}>Try again</button></p>}
       {thread ? <div class="sess">
         <SessionHeader name={name} cur={cur} kin={kin} others={asks - (cur?.need ? 1 : 0)} open={openRow} back={() => go('/home')} />
         <div class="cols">
@@ -140,7 +172,7 @@ function App() {
         </div>
       </div>
       : tab !== 'home' ? <div class="page"><p class="mute">{TABS.find(t => t[0] === tab)![1]} comes in a later step.</p></div>
-      : <Home rows={tree} folded={folded} open={openRow} fold={fold} start={start} />}
+      : <Home rows={tree} rowless={owed.rowless} unread={data?.board} folded={folded} open={openRow} fold={fold} start={start} />}
     </main>
   </div>
 }

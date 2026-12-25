@@ -55,6 +55,8 @@ const lum=c=>.2126*c[0]+.7152*c[1]+.0722*c[2],ratio=(a,b)=>{const [x,y]=[lum(a),
 
 export function check(src){
   const C=readContract(),{errs,vals,modes}=parse(src),low={};
+  /* A theme is pasted into the page's style element, which a closing tag would end. */
+  if(src.includes('<'))errs.push('a theme may not hold "<"');
   for(const n in C)if(C[n].need==='required'&&!(n in vals))errs.push(`missing required value ${n} (${C[n].what})`);
   for(const n in vals){
     const c=C[n],v=vals[n];

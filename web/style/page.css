@@ -8,6 +8,5 @@
 .scrolls{overflow-x:auto;max-width:100%}.tx table{border-collapse:collapse}.tx th,.tx td{border:1px solid var(--border);padding:4px 8px;text-align:left;overflow-wrap:normal}
 .failed{color:var(--text)}.sm.failed{background:var(--status-stuck-fill);color:var(--status-stuck-text);border-radius:var(--radius);padding:6px 8px}
 .lost:empty{display:none}.lost{background:var(--status-stuck-fill);color:var(--status-stuck-text);padding:6px 16px}
-.app .btn.newer{align-self:center;margin-bottom:6px}
 .home [role=status]:empty{display:none}
 .shut{transform:rotate(-90deg)}.none{padding:18px 6px}

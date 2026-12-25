@@ -1,13 +1,18 @@
 // Home: the box that finds or starts a session, and the tree of sessions.
 
 import { useState } from 'preact/hooks'
+import type { BoardNeed, HomeBoard } from '../shared/home-board.js'
 import { doing, type Row } from './tree.js'
 
 const FOLD = <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 const GUIDE = { pass: 'g', tee: 'g tee', last: 'g last' }
 
-export function Home({ rows, open, fold, folded, start }: {
+export function Home({ rows, rowless, unread, open, fold, folded, start }: {
   rows: Row[]; folded: ReadonlySet<string>
+  /** Needs no row holds. */
+  rowless: BoardNeed[]
+  /** The board's sessions that got no row: idle over a day, and past its limit. */
+  unread: Pick<HomeBoard, 'longIdle' | 'more'> | undefined
   open: (row: Row) => void; fold: (row: Row) => void
   /** Resolves to why the session did not start, or nothing. */
   start: (topic: string) => Promise<string | undefined>
@@ -39,7 +44,7 @@ export function Home({ rows, open, fold, folded, start }: {
       {shown.map(r => {
         const { s } = r
         const under = r.hiddenNeeds ? `${r.hiddenNeeds} under it need${r.hiddenNeeds === 1 ? 's' : ''} you` : ''
-        const need = r.need ?? (under || undefined)
+        const need = [r.need, under].filter(Boolean).join(' · ')
         return <div class="item" key={s.sessionId} style={`--_depth:${query ? 0 : r.depth}`}>
           {!query && r.guides.map(g => <i class={GUIDE[g.kind]} style={`--_col:${g.col}`} />)}
           <div class="line">
@@ -55,7 +60,7 @@ export function Home({ rows, open, fold, folded, start }: {
               </span>
               <span class="job"><span>{s.description}</span><span class="mute sm">{doing(s) !== r.need && doing(s)}</span></span>
               <span class="need" data-s={need ? (r.mark === 'stuck' ? 'stuck' : 'you') : undefined}>
-                {need && <><i class="dot" data-s={r.mark === 'stuck' ? 'stuck' : 'you'} /><span>{need}</span></>}
+                {need && <><i class="dot" data-s={r.mark === 'stuck' ? 'stuck' : 'you'} /><span><span class="vh">Needs you: </span>{need}</span></>}
               </span>
               <span class="mute age sm">{s.age.replace(/ ago$/, '')}</span>
             </button>
@@ -65,6 +70,15 @@ export function Home({ rows, open, fold, folded, start }: {
         </div>
       })}
     </div>
+    {rowless.map(n => <div class="item" key={`${n.session?.name} ${n.text}`}>
+      <div class="line"><span class="tog" /><div class="open">
+        <span class="nm"><b>{n.session?.name ?? 'hydra'}</b></span>
+        <span class="job mute sm">no session row</span>
+        <span class="need" data-s="you"><i class="dot" data-s="you" /><span><span class="vh">Needs you: </span>{n.text}</span></span>
+      </div></div>
+    </div>)}
+    {!!unread?.longIdle.length && <p class="mute sm none">Idle over a day: {unread.longIdle.map(s => s.name).join(', ')}</p>}
+    {!!unread?.more && <p class="mute sm none">{unread.more} more sessions are not shown.</p>}
     {query && !shown.length && <p class="mute none">No session matches. Press Enter to start this as a new one.</p>}
   </div>
 }

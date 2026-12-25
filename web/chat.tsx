@@ -1,19 +1,25 @@
 // One chat: the messages, oldest first, and the box to write in.
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { markdown } from './markdown.js'
 import { unshown, type Chat, type Entry, type Outgoing } from './store.js'
 
 /** How far from the end still counts as reading the end. */
 const AT_END_PX = 40
 
+/** Parsed once per text, not on every keystroke in the box below. */
+function Text({ text }: { text: string }) {
+  return <div class="tx">{useMemo(() => markdown(text), [text])}</div>
+}
+
 function Message({ e }: { e: Entry }) {
   if ('notice' in e) return <div class="m quiet">{e.text}</div>
+  if (e.latest) return <div class="m quiet"><Text text={e.text} /></div>
   const who = e.from.who
   return <div class={who === 'operator' ? 'm mine' : who === 'other' ? 'm peer' : 'm'}>
     <span class="vh">{who === 'operator' ? 'You: ' : who === 'session' ? 'Session: ' : ''}</span>
     {e.from.who === 'other' && <div class="mute sm">from {e.from.name}</div>}
-    <div class="tx">{markdown(e.text)}</div>
+    {e.text ? <Text text={e.text} /> : e.files.map(f => <div class="tx mute">File: {f.slice(f.lastIndexOf('/') + 1)}</div>)}
     {e.edited && <div class="mute sm">edited</div>}
   </div>
 }
@@ -27,7 +33,6 @@ export function ChatView({ name, thread, chat, outbox, failed, reload, draft, se
 }) {
   const entries = chat?.entries ?? []
   const sending = unshown(outbox, thread, entries)
-  const count = entries.length + sending.length
   const log = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
   const [behind, setBehind] = useState(false)
@@ -36,10 +41,18 @@ export function ChatView({ name, thread, chat, outbox, failed, reload, draft, se
     setBehind(false)
     log.current!.scrollTop = log.current!.scrollHeight
   }
+  const seen = useRef(new Set<string>())
+  // Any change can move the end (an edit can grow the last message); only a new entry is news to someone reading further up.
   useLayoutEffect(() => {
+    const ids = [...entries.map(e => e.id), ...sending.map(o => o.key)]
+    const news = ids.some(id => !seen.current.has(id))
+    seen.current = new Set(ids)
     if (atEnd.current) toEnd()
-    else setBehind(true)
-  }, [count])
+    else if (news) setBehind(true)
+  }, [chat?.entries, outbox])
+  const focus = () => log.current!.focus({ preventScroll: true })
+  // Whatever opened the chat (a row, a new session) is gone or behind it: the keyboard starts at the messages.
+  useEffect(focus, [])
 
   useEffect(() => {
     // A phone's keyboard shrinks the log: a reader at the end stays there.
@@ -65,13 +78,15 @@ export function ChatView({ name, thread, chat, outbox, failed, reload, draft, se
       {failed && <p role="alert" class="failed">Couldn't load this chat. <button class="btn" onClick={reload}>Try again</button></p>}
       {entries.map(e => <Message key={e.id} e={e} />)}
       {sending.map(o => <div key={o.key} class="m mine">
-        <div class="tx">{markdown(o.text)}</div>
-        {o.state === 'failed'
-          ? <div class="sm failed" role="alert">Not sent: {o.error} <button class="btn" onClick={() => retry(o)}>Try again</button></div>
+        <Text text={o.text} />
+        {o.state === 'failed' || o.state === 'unsure'
+          ? <div class="sm failed" role="alert">
+            {o.state === 'failed' ? `Not sent: ${o.error}` : "Couldn't confirm it was sent."} <button class="btn" onClick={() => { retry(o); focus() }}>Try again</button>
+          </div>
           : <div class="mute sm">{o.state === 'sending' ? 'Sending…' : 'Sent'}</div>}
       </div>)}
     </div>
-    {behind && <button class="btn newer" onClick={toEnd}>New messages ↓</button>}
+    {behind && <button class="btn newer" onClick={() => { toEnd(); focus() }}>New messages ↓</button>}
     <div class="send">
       <textarea rows={Math.min(6, draft.split('\n').length)} aria-label={`Message ${name}`} placeholder={`Message ${name}`} value={draft}
         onInput={e => setDraft(e.currentTarget.value)}

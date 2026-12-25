@@ -31,7 +31,7 @@ export const ALLOWED: Readonly<Record<string, number>> = {
 }
 
 const skip = (p: string) =>
-  !p.endsWith('.ts')
+  !/\.tsx?$/.test(p)
   || p.endsWith('.d.ts')
   || p.endsWith('.test.ts')
   || /(^|\/)(__tests__|node_modules|docs|scripts|mods\.local|mod)\//.test(p)
@@ -81,7 +81,7 @@ if (import.meta.main) {
   const env = { ...process.env }
   for (const k of Object.keys(env)) if (k.startsWith('GIT_')) delete env[k]
   const cwd = fileURLToPath(new URL('../', import.meta.url))
-  const paths = execFileSync('git', ['ls-files', '*.ts'], { cwd, env, encoding: 'utf8' }).split('\n').filter(Boolean)
+  const paths = execFileSync('git', ['ls-files', '*.ts', '*.tsx'], { cwd, env, encoding: 'utf8' }).split('\n').filter(Boolean)
   const files = paths.map(path => ({ path, text: readFileSync(join(cwd, path), 'utf8') }))
   if (process.argv.includes('--list')) {
     const oversized = files

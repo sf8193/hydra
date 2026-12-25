@@ -4,8 +4,8 @@
 import type { ComponentChildren } from 'preact'
 
 const SAFE_URL = /^(https?:|mailto:)/i
-/** In order: code, bold, italic, a link or image, a bare address. */
-const INLINE = /`([^`\n]+)`|\*\*([^\n]+?)\*\*|(?<![\w*])\*(?!\s)([^*\n]+?)\*(?![\w*])|(?<![\w_])_(?!\s)([^_\n]+?)_(?![\w_])|!?\[([^\]\n]*)\]\(<?([^)\s>]+)>?\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g
+/** In order: code, bold, italic, a link or image, a bare address. The lengths are bounded so that a run of openers with no closer stays fast. */
+const INLINE = /`([^`\n]+)`|\*\*([^\n]{1,2000}?)\*\*|(?<![\w*])\*(?!\s)([^*\n]+?)\*(?![\w*])|(?<![\w_])_(?!\s)([^_\n]+?)_(?![\w_])|!?\[([^\]\n]{0,500})\]\(<?([^)\s>]{1,2000})>?\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g
 
 const link = (url: string, label: ComponentChildren) => <a href={url} target="_blank" rel="noreferrer noopener">{label}</a>
 
@@ -27,7 +27,8 @@ function inline(text: string): ComponentChildren[] {
 }
 
 const ITEM = /^\s*([-*+]|\d+[.)])\s+/
-const RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/
+/** The line under a table's head. */
+const isRule = (line: string) => /^[\s|:-]+$/.test(line) && line.includes('-') && line.includes('|')
 const cells = (line: string) => line.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim())
 
 export function markdown(source: string): ComponentChildren[] {
@@ -42,7 +43,7 @@ export function markdown(source: string): ComponentChildren[] {
       const code: string[] = []
       while (++i < lines.length && !lines[i]!.startsWith('```')) code.push(lines[i]!)
       out.push(<pre><code>{code.join('\n')}</code></pre>)
-    } else if (line.includes('|') && RULE.test(lines[i + 1] ?? '') && lines[i + 1]!.includes('|')) {
+    } else if (line.includes('|') && isRule(lines[i + 1] ?? '')) {
       flush()
       const head = cells(line), body: string[][] = []
       for (i += 2; i < lines.length && lines[i]!.includes('|'); i++) body.push(cells(lines[i]!))

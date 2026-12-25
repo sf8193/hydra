@@ -79,7 +79,7 @@ export const RULES: readonly Rule[] = [
   },
 ]
 
-const inScope = (path: string) => path.endsWith('.ts') && !path.endsWith('.d.ts') && !path.endsWith('.test.ts')
+const inScope = (path: string) => /\.tsx?$/.test(path) && !path.endsWith('.d.ts') && !path.endsWith('.test.ts')
   && !/(^|\/)(__tests__|node_modules|scripts|mods\.local|mod)\//.test(path) && path !== 'test-setup.ts'
 
 /** Comments blanked to spaces, so offsets (and line numbers) still match the source. */
@@ -128,7 +128,7 @@ export function violations(files: Array<{ path: string; text: string }>, rules: 
 
 if (import.meta.main) {
   const cwd = join(fileURLToPath(import.meta.url), '..', '..')
-  const paths = execFileSync('git', ['ls-files', '*.ts'], { cwd, encoding: 'utf8' }).split('\n').filter(Boolean)
+  const paths = execFileSync('git', ['ls-files', '*.ts', '*.tsx'], { cwd, encoding: 'utf8' }).split('\n').filter(Boolean)
   const files = paths.map(path => ({ path, text: readFileSync(join(cwd, path), 'utf8') }))
   if (process.argv.includes('--list')) {
     const found = hits(files)

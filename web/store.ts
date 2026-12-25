@@ -8,8 +8,11 @@ export type Entry = ChatMessage | Notice
 /** `pending` holds the events that arrived while a read was out, so the read cannot undo them; null when none is out. */
 export type Chat = { entries: Entry[]; pending: PageEvent[] | null; loaded: boolean }
 export type Chats = Record<string, Chat>
-/** A message this page sent. `key` goes with every try, so the server sends it once; `id` is known once it has. */
-export type Outgoing = { key: string; thread: string; text: string; state: 'sending' | 'sent' | 'failed'; id?: string; error?: string }
+/** A message this page sent. `key` goes with every try, so the server sends it once; `id` is known once it has. `failed`: hydra refused it. `unsure`: no answer came, so it may have arrived. */
+export type Outgoing = { key: string; thread: string; text: string; state: 'sending' | 'sent' | 'failed' | 'unsure'; id?: string; error?: string }
+
+/** What a reload keeps: what hydra does not yet have for certain. A send still out when the page went is one with no answer. */
+export const kept = (outbox: Outgoing[]): Outgoing[] => outbox.filter(o => o.state !== 'sent').map(o => o.state === 'sending' ? { ...o, state: 'unsure' } : o)
 
 /** By when it was sent: a message can be delivered after a later one. */
 function place(entries: Entry[], entry: Entry): Entry[] {
@@ -21,7 +24,8 @@ function place(entries: Entry[], entry: Entry): Entry[] {
 
 function change(entries: Entry[], event: PageEvent): Entry[] {
   switch (event.type) {
-    case 'message': return place(entries, event.message)
+    // A status is old news once the session says something later: the server's history keeps only the newest.
+    case 'message': return place(event.message.from.who === 'session' ? entries.filter(e => !('latest' in e && e.latest)) : entries, event.message)
     case 'notice': return place(entries, { notice: true, id: event.id, at: event.at, text: event.text })
     case 'edit': return entries.map(e => e.id === event.id ? { ...e, text: event.text, edited: true } : e)
     case 'delete': return entries.filter(e => e.id !== event.id)

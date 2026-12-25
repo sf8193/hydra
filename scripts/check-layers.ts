@@ -34,22 +34,22 @@ export function tierOf(path: string): number | undefined {
 export const ALLOWED: readonly string[] = [
 ]
 
-const skip = (p: string) => !p.endsWith('.ts') || p.endsWith('.d.ts') || p.endsWith('.test.ts') || /(^|\/)(__tests__|node_modules|docs|scripts|mods\.local|mod)\//.test(p) || p === 'test-setup.ts'
+const skip = (p: string) => !/\.tsx?$/.test(p) || p.endsWith('.d.ts') || p.endsWith('.test.ts') || /(^|\/)(__tests__|node_modules|docs|scripts|mods\.local|mod)\//.test(p) || p === 'test-setup.ts'
 
 function resolveLocal(from: string, spec: string, files: Set<string>): string | undefined {
   if (!spec.startsWith('.')) return undefined
-  const base = join(dirname(from), spec.replace(/\.(js|ts)$/, ''))
-  return [base + '.ts', join(base, 'index.ts')].map(p => resolve('/', p).slice(1)).find(p => files.has(p))
+  const base = join(dirname(from), spec.replace(/\.(js|tsx?)$/, ''))
+  return [base + '.ts', base + '.tsx', join(base, 'index.ts')].map(p => resolve('/', p).slice(1)).find(p => files.has(p))
 }
 
 /** Every runtime local import as `from -> to` (type-only imports are erased). Edges to files outside the scanned set are ignored. */
 export function edges(files: Array<{ path: string; text: string }>): string[] {
   const paths = new Set(files.filter(f => !skip(f.path)).map(f => f.path))
-  const transpiler = new Bun.Transpiler({ loader: 'ts' })
+  const read = { ts: new Bun.Transpiler({ loader: 'ts' }), tsx: new Bun.Transpiler({ loader: 'tsx' }) }
   const out: string[] = []
   for (const { path, text } of files) {
     if (!paths.has(path)) continue
-    const code = transpiler.transformSync(text)
+    const code = read[path.endsWith('.tsx') ? 'tsx' : 'ts'].transformSync(text)
     for (const m of code.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|^\s*import\s*)["']([^"']+)["']/gm)) {
       const to = resolveLocal(path, m[1], paths)
       if (to && to !== path) out.push(`${path} -> ${to}`)
@@ -80,7 +80,7 @@ export function violations(files: Array<{ path: string; text: string }>, allowed
 
 if (import.meta.main) {
   const cwd = join(fileURLToPath(import.meta.url), '..', '..')
-  const paths = execFileSync('git', ['ls-files', '*.ts'], { cwd, encoding: 'utf8' }).split('\n').filter(Boolean)
+  const paths = execFileSync('git', ['ls-files', '*.ts', '*.tsx'], { cwd, encoding: 'utf8' }).split('\n').filter(Boolean)
   const files = paths.map(path => ({ path, text: readFileSync(join(cwd, path), 'utf8') }))
   if (process.argv.includes('--list')) {
     const up = edges(files).filter(e => { const [f, t] = e.split(' -> '); const a = tierOf(f), b = tierOf(t); return a !== undefined && b !== undefined && a < b })

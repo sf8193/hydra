@@ -1,8 +1,5 @@
 /* Where everything sits: which parts show, in what place, how wide, and how far apart. Desktop first, phone last.
-   To move or hide a part, edit this file only. components.css says how parts look, themes/ which colours and fonts.
-   The page asks this file two things, so phone and desktop can differ without a width written in the script:
-   --_start  the first screen: home, or turn (one question at a time)
-   --_panel  whether a session opens with its Summary and Terminal panel: open, or shut */
+   To move or hide a part, edit this file only. components.css says how parts look, themes/ which colours and fonts. */
 :root{--_start:home;--_panel:open}
 
 /* The frame: sidebar, tabs, page */
@@ -64,6 +61,7 @@
 .tile.big{grid-column:1/-1}
 .app .mate{display:grid;grid-template-columns:22px 70px minmax(0,1fr) 116px;gap:2px 12px;align-items:center;width:100%;min-height:48px;padding:6px 0}
 .kin{display:flex;flex-wrap:wrap;gap:0 10px;align-items:center}
+.app .btn.newer{align-self:center;margin-bottom:6px}
 .msgs{flex:1;overflow-y:auto;padding:22px 28px;display:flex;flex-direction:column;gap:22px}
 
 /* One question at a time */
