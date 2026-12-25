@@ -19,7 +19,7 @@ const on = () => _setHydraConfigForTesting({
 } as never)
 afterEach(() => { _resetReplyGuardForTesting(); Object.assign(gateway, real); _setHydraConfigForTesting(undefined); for (const id of ['ls-own', 'ls-guest', 'ls-shut', 'ls-open', 'ls-owe']) { registry.delete(id); threadRegistry.delete(`${id}-thread`) } })
 
-describe('latest status', () => {
+describe('[threads] latest_status', () => {
   // Guards: a spawned session that owes its spawner a report showed nothing in its own thread.
   test('a report owed still shows; a chat reply owed does not', async () => {
     session('ls-owe'); on()
@@ -39,7 +39,7 @@ describe('latest status', () => {
     expect(['ls-own', 'ls-guest', 'ls-shut', 'ls-open'].map(offered)).toEqual([true, false, false, false])
     _setHydraConfigForTesting({ ...currentHydraConfig(), latestStatus: false })
     expect(offered('ls-own')).toBe(false)
-    on(); _setHydraConfigForTesting({ ...currentHydraConfig(), latestStatus: undefined })
+    _setHydraConfigForTesting({ ...currentHydraConfig(), latestStatus: undefined })
     threadRegistry.get('ls-own-thread')!.allowedSenders = ['2']   // someone 👍-admitted into this thread
     expect(offered('ls-own')).toBe(false)
   })

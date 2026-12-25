@@ -30,6 +30,8 @@ describe('[threads] session_notes', () => {
   // Guards: the off switch dropped on the way from the file, leaving terminal text posted by a setup that turned it off.
   test('latest_status = false loads; absent is on', () => {
     const off = load('[threads]\nlatest_status = false\n'), absent = load('')
+    expect([off.ok, absent.ok]).toEqual([true, true])
     expect([off.ok && off.config.latestStatus, absent.ok && absent.config.latestStatus]).toEqual([false, undefined])
+    expect(load('[threads]\nlatest_status = "false"\n').ok).toBe(false)   // a word for off is refused, never read as on
   })
 })
