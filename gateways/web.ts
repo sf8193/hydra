@@ -40,6 +40,8 @@ export class WebGateway implements ChatGateway {
   private heartbeat: ReturnType<typeof setInterval> | undefined
   private lastMessage = 0
   private hear: (event: PageEvent) => void = () => {}
+  /** What the operator wrote: nobody else edits or deletes it. */
+  private readonly theirs = new Set<string>()
   /** The page lists every item and nests sessions; a feed's line is plain text. */
   readonly homeDrawing: HomeDrawing = {
     fits: () => true, surface: 'web', nests: true, uncut: true, layout: DEFAULT_LAYOUT,
@@ -83,11 +85,18 @@ export class WebGateway implements ChatGateway {
       : { type: 'notice', thread: channelId, id: sent.id, at, text })
     return sent
   }
+  private ours(messageId: string): void {
+    if (this.theirs.has(messageId)) throw new Error(`message ${messageId} is the operator's: only its writer changes it`)
+  }
   async edit(channelId: string, messageId: string, text: string): Promise<string> {
+    this.ours(messageId)
     this.hear({ type: 'edit', thread: channelId, id: messageId, text })
     return messageId
   }
-  async delete(channelId: string, messageId: string): Promise<void> { this.hear({ type: 'delete', thread: channelId, id: messageId }) }
+  async delete(channelId: string, messageId: string): Promise<void> {
+    this.ours(messageId)
+    this.hear({ type: 'delete', thread: channelId, id: messageId })
+  }
   async react(): Promise<void> {}
   async unreact(): Promise<void> {}
   async typing(): Promise<void> {}
@@ -130,6 +139,7 @@ export class WebGateway implements ChatGateway {
     post: (thread, text, key) => {
       const operator = this.page.operator()
       const { id } = this.mint(thread)
+      this.theirs.add(id)
       const at = nowDate()
       const isThread = !gatewayProfile('web').isDmId(thread)
       // The same message the other gateways hand the router, so it is gated, queued and delivered by the same rules.
@@ -154,7 +164,7 @@ export class WebGateway implements ChatGateway {
   isReplyToUs(): boolean { return false }
 
   getThreadAnchor(): null { return null }
-  // There is no page to link to yet.
+  // No link: nothing on the page is addressed by a thread's URL.
   async getThreadUrl(_threadId: string): Promise<string> { return '' }
   getMessageUrl(): string { return '' }
 }

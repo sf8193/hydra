@@ -6,32 +6,35 @@ import type { PageLink } from '../gateways/gateway.js'
 import { gateway, DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { heardIn } from '../sessions/access.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
-import { registry, threadRegistry } from '../sessions/registry.js'
-import { routeThreadId } from '../sessions/thread-route.js'
+import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardResponse, ChatResponse, PageEvent } from '../shared/web-api.js'
 import { homeBoardFor } from './dashboard.js'
 import { runHomeSpawnAction } from './home-actions.js'
+import { nowDate } from '../shared/clock.js'
 import { chatOf } from './web-chat.js'
-import { noteConversations, sessionsOf, taskOf } from './web-sessions.js'
+import { boardThreads, endedTurns, noteConversations, sessionsOf, taskOf } from './web-sessions.js'
 
 /** The most sessions the board reads; the rest are counted. */
 const BOARD_SESSIONS = 60
 /** How often each running session's conversation id is noted. */
 const NOTE_CONVERSATIONS_MS = 10_000
+/** How soon an open page hears that a turn ended. Only looked for while a page is open. */
+const TURN_END_MS = 2_000
 /** Far above any message a person types. */
 const MAX_BODY_BYTES = 1024 * 1024
 /** A page this many events behind is dropped: it reconnects and reads again. */
 const MAX_UNREAD_EVENTS = 500
 
 const liveDeps = {
+  endedTurns,
   board: async (): Promise<BoardResponse> => ({
     board: await homeBoardFor('', true, BOARD_SESSIONS),
-    threads: Object.fromEntries([...registry.values()].map(s => [s.sessionId, routeThreadId(s) ?? s.threadId])),
+    threads: boardThreads(),
     mainThread: DEFAULT_SESSION_CHANNEL,
   }),
   spawn: runHomeSpawnAction,
   isThreadId: (id: string): boolean => gateway.isThreadId(id),
-  chat: (thread: string): ChatResponse => chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread)),
+  chat: (thread: string, pending: Map<string, ChatMessage>): ChatResponse => chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread), pending),
   /** Whether a message from this user would be heard at all: false with no operator, or with `[gateways.web] off`. */
   takes: (thread: string, user: string): boolean => heardIn({ isDM: true, channelId: thread, parentChannelId: null }, user),
 }
@@ -61,15 +64,27 @@ async function fields<K extends string>(req: Request, ...names: K[]): Promise<Re
 
 export function startWebServer(page: PageLink, port: number, deps: typeof liveDeps = liveDeps): { port: number; stop(): void } {
   const streams = new Set<ReadableStreamDefaultController<string>>()
-  const unlisten = page.listen((event: PageEvent) => {
+  const tell = (event: PageEvent): void => {
     for (const s of streams) {
       s.enqueue(`data: ${JSON.stringify(event)}\n\n`)
       if (s.desiredSize! <= 0) { streams.delete(s); s.close() }
     }
-  })
+  }
+  const unlisten = page.listen(tell)
   const noting = setInterval(noteConversations, NOTE_CONVERSATIONS_MS)
+  const turns = new Map<string, number>()
+  const watching = setInterval(() => {
+    if (!streams.size) return turns.clear()
+    for (const thread of deps.endedTurns(turns)) tell({ type: 'reread', thread })
+  }, TURN_END_MS)
   // ponytail: in memory and never pruned; a restart forgets, so a send retried across one is sent twice.
   const sent = new Map<string, string>()
+  // What the page sent, until a log holds it: a message waiting for a session, or taken by hydra as a command, is in none.
+  // ponytail: in memory, so a restart shows a queued one only once it is delivered.
+  const posted = new Map<string, Map<string, ChatMessage>>()
+  const pendingIn = (thread: string) => posted.get(thread) ?? posted.set(thread, new Map()).get(thread)!
+  /** The page's key for each message it sent, by the message's id. */
+  const keys = new Map<string, string>()
   const spawns = new Map<string, ReturnType<typeof deps.spawn>>()
   const unheard = 'hydra is not taking messages: no web operator, or [gateways.web] is off'
 
@@ -85,7 +100,7 @@ export function startWebServer(page: PageLink, port: number, deps: typeof liveDe
     const why = crossSite(req)
     if (why) return refuse(403, why)
     const route = `${req.method} ${new URL(req.url).pathname}`
-    if (route === 'GET /') return new Response(Bun.file(join(import.meta.dir, 'web-page.html')))
+    if (route === 'GET /') return new Response(Bun.file(join(import.meta.dir, 'web-page.html')), { headers: { 'content-security-policy': "frame-ancestors 'none'" } })   // no other site may frame it and steal clicks
     if (route === 'GET /api/board') return Response.json(await deps.board())
     if (route === 'GET /api/events') return events()
     if (route === 'POST /api/sessions') {
@@ -104,14 +119,22 @@ export function startWebServer(page: PageLink, port: number, deps: typeof liveDe
     if (!chat || (chat[1] === 'POST') !== !!chat[3]) return refuse(404, 'no such path')
     const thread = chat[2]!
     if (!deps.isThreadId(thread)) return refuse(404, `${thread} is not a chat`)
-    if (chat[1] === 'GET') return Response.json(deps.chat(thread))
+    if (chat[1] === 'GET') {
+      const read = deps.chat(thread, pendingIn(thread))
+      return Response.json({ ...read, messages: read.messages.map(m => keys.has(m.id) ? { ...m, key: keys.get(m.id) } : m) })
+    }
     const body = await fields(req, 'key', 'text')
     if (!body) return refuse(400, 'send {"key": "...", "text": "..."}')
     const key = `${thread} ${body.key}`
-    if (!sent.has(key) && !deps.takes(thread, page.operator())) return refuse(409, unheard)
     // Nothing is awaited between the read and the write, so two sends of one key cannot both pass.
-    const id = sent.get(key) ?? page.post(thread, body.text, body.key)
-    sent.set(key, id)
+    let id = sent.get(key)
+    if (id === undefined) {
+      if (!deps.takes(thread, page.operator())) return refuse(409, unheard)
+      id = page.post(thread, body.text, body.key)
+      sent.set(key, id)
+      keys.set(id, body.key)
+      pendingIn(thread).set(id, { id, at: nowDate().toISOString(), from: { who: 'operator' }, text: body.text, files: [] })
+    }
     return Response.json({ id })
   }
 
@@ -127,5 +150,5 @@ export function startWebServer(page: PageLink, port: number, deps: typeof liveDe
       return answer(req)
     },
   })
-  return { port: server.port!, stop: () => { clearInterval(noting); unlisten(); void server.stop(true) } }
+  return { port: server.port!, stop: () => { clearInterval(noting); clearInterval(watching); unlisten(); void server.stop(true) } }
 }

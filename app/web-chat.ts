@@ -7,20 +7,20 @@ import type { ChatMessage } from '../shared/chat-entry.js'
 import type { ChatResponse } from '../shared/web-api.js'
 
 export type ChatRecord = Pick<ThreadSessionEntry, 'sessionId' | 'tmuxName' | 'engine' | 'claudeSessionId' | 'startedAt' | 'endedAt' | 'endedAs'> & {
-  /** Asked for what it says in this chat, but not one of the chat's own sessions: nothing is noted when it can't be read. */
+  /** Not one of the chat's own sessions: what it said is shown under its name, and nothing is noted when it can't be read. */
   visitor?: true
+  /** A conversation the session has left (/clear): if its log is gone, that is said, whether or not the session runs. */
+  past?: true
 }
 
 /** The sessions' messages as one chat, oldest first. A resumed session repeats earlier deliveries, so a message counts once, by id. */
 function merge(chats: readonly SessionChat[]): ChatMessage[] {
   const byId = new Map<string, ChatMessage>()
   for (const chat of chats) for (const m of chat.messages) if (!byId.has(m.id)) byId.set(m.id, m)
-  // After every message is in: a later session may have edited or deleted an earlier one's.
-  for (const { id, text } of chats.flatMap(c => c.edits)) {
-    const m = byId.get(id)
-    if (m) byId.set(id, { ...m, text, edited: true })
-  }
-  for (const id of chats.flatMap(c => c.deletes)) byId.delete(id)
+  // After every message is in: a later session may have edited or deleted an earlier one's. A session's words only: nobody rewrites a person's.
+  const own = (id: string) => byId.get(id)?.from.who === 'session'
+  for (const { id, text } of chats.flatMap(c => c.edits)) if (own(id)) byId.set(id, { ...byId.get(id)!, text, edited: true })
+  for (const id of chats.flatMap(c => c.deletes)) if (own(id)) byId.delete(id)
   const all = [...byId.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
   // A status is old news once any conversation of the chat has said something later.
   const last = all.findLast(m => m.from.who === 'session')
@@ -28,8 +28,10 @@ function merge(chats: readonly SessionChat[]): ChatMessage[] {
 }
 
 /** `records`: the thread's sessions, oldest first, and any visitor. A session whose history can't be shown says so, so it never looks like an empty chat. */
-export function chatOf(thread: string, records: readonly ChatRecord[], engineOf: (engine: ChatRecord['engine']) => Pick<EngineAdapter, 'chat'>, task?: ChatMessage): ChatResponse {
-  const chats: SessionChat[] = task ? [{ messages: [task], edits: [], deletes: [] }] : []
+export function chatOf(thread: string, records: readonly ChatRecord[], engineOf: (engine: ChatRecord['engine']) => Pick<EngineAdapter, 'chat'>, task?: ChatMessage, pending = new Map<string, ChatMessage>()): ChatResponse {
+  const chats: SessionChat[] = []
+  const visiting = new Map<string, string>()   // message id to the visitor who said it
+  const supplied = new Set<string>()   // ids an earlier record already holds: a fork repeats its parent's
   const notices: ChatResponse['notices'] = []
   const notice = (id: string, at: number, text: string) => notices.push({ id, at: new Date(at).toISOString(), text })
   // A resumed session is listed again under the same conversation, which is read once.
@@ -40,10 +42,17 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
       const chat = engine.chat?.(r, thread)
       if (chat) chats.push(chat)
       // A session still running with no log yet has said nothing.
-      else if (!r.visitor && (!engine.chat || r.endedAt != null)) notice(`unread-${r.sessionId}`, r.startedAt, engine.chat ? `the history of ${r.tmuxName} is gone` : `the history of ${r.tmuxName} can't be shown: hydra can't read ${r.engine} chats`)
+      else if (!r.visitor && (!engine.chat || r.endedAt != null || r.past)) notice(`unread-${r.sessionId}-${r.claudeSessionId}`, r.startedAt, engine.chat ? `${r.past ? 'part of ' : ''}the history of ${r.tmuxName} is gone` : `the history of ${r.tmuxName} can't be shown: hydra can't read ${r.engine} chats`)
+      for (const m of chat?.messages ?? []) {
+        if (r.visitor && m.from.who === 'session' && !supplied.has(m.id)) visiting.set(m.id, r.tmuxName)
+        supplied.add(m.id)
+      }
     }
     if (r.claudeSessionId) read.add(r.claudeSessionId)
     if (r.endedAt != null) notice(`end-${r.sessionId}`, r.endedAt, `${r.tmuxName} ${r.endedAs ?? 'ended'}`)
   }
-  return { messages: merge(chats), notices }
+  // A sent message is kept only until a log holds it.
+  for (const id of supplied) pending.delete(id)
+  const messages = merge([...chats, { messages: [...task ? [task] : [], ...pending.values()], edits: [], deletes: [] }])
+  return { messages: messages.map(m => visiting.has(m.id) ? { ...m, from: { who: 'other', name: visiting.get(m.id)! } } : m), notices }
 }

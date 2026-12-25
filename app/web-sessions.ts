@@ -1,12 +1,13 @@
 // Who has spoken in a web thread: the sessions its history names, each under every conversation it has had, and main. Also the task the
 // thread was started with, which no session's log holds as a message.
 
-import { conversationsOf } from '../infra/conversations.js'
+import { conversationsOf, visitorsOf } from '../infra/conversations.js'
 import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { operatorIds } from '../sessions/access.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import { mainTmux } from '../sessions/main.js'
 import { registry, threadRegistry } from '../sessions/registry.js'
+import { routeThreadId } from '../sessions/thread-route.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { ChatRecord } from './web-chat.js'
 
@@ -17,27 +18,54 @@ function conversations(key: string, engine: ChatRecord['engine'], recorded: stri
 
 const mainConversations = (): string[] => conversations('main', 'claude', undefined, mainTmux())
 
+/** The chat of each session the board can name, by session id: the running ones, and the crashed ones it still asks about. */
+export const boardThreads = (): Record<string, string> => Object.fromEntries([
+  ...threadRegistry.unseenCrashes().map(c => [c.last.sessionId, c.thread.threadId]),
+  ...[...registry.values()].map(s => [s.sessionId, routeThreadId(s) ?? s.threadId]),
+])
+
 /** Notes what each running session's conversation is now. Run on a timer, so a /clear between two reads of a chat is not missed. */
 export function noteConversations(): void {
   mainConversations()
   for (const s of registry.values()) conversations(s.sessionId, s.engine, s.claudeSessionId, s.tmuxName)
 }
 
+/**
+ * The chats whose session has ended a turn since the last call with this `seen`. The first sight of a session only notes it. A turn's
+ * last words are in its log and in no send, so a page has to read again to have them.
+ */
+export function endedTurns(seen: Map<string, number>): string[] {
+  const running = [
+    { key: 'main', engine: 'claude' as const, tmuxName: mainTmux(), thread: DEFAULT_SESSION_CHANNEL },
+    ...[...registry.values()].map(s => ({ key: s.sessionId, engine: s.engine, tmuxName: s.tmuxName, thread: routeThreadId(s) ?? s.threadId })),
+  ]
+  return running.flatMap(({ key, engine, tmuxName, thread }) => {
+    const at = resolveEngine(engine).turnEndedAt?.({ tmuxName })
+    if (at === undefined) return []
+    const before = seen.get(key)
+    seen.set(key, at)
+    return before === undefined || before === at ? [] : [thread]
+  })
+}
+
 /** One record per conversation: only the last carries how the session ended. */
 function expand(record: ChatRecord, ids: string[]): ChatRecord[] {
-  return ids.length ? ids.map((claudeSessionId, i) => ({ ...record, claudeSessionId, ...(i < ids.length - 1 && { endedAt: undefined }) })) : [record]
+  return ids.length ? ids.map((claudeSessionId, i) => ({ ...record, claudeSessionId, ...(i < ids.length - 1 && { endedAt: undefined, past: true as const }) })) : [record]
 }
 
 /**
- * The sessions that may have spoken in a thread: its own, oldest first, and main, which is in no thread's history but gets a message
- * no session is there for, and answers it there. Main's own chat is main alone.
+ * The sessions that may have spoken in a thread: its own, oldest first, then the visitors: main, which gets a message no session is
+ * there for and answers it there, and any session that replied in it. Main's own chat is main and its visitors.
  */
 export function sessionsOf(thread: string): ChatRecord[] {
   const main = expand({ sessionId: 'main', tmuxName: 'main', engine: 'claude', startedAt: 0 }, mainConversations())
-  if (thread === DEFAULT_SESSION_CHANNEL) return main
+  const others = visitorsOf(thread).flatMap(v => expand(
+    { sessionId: v.sessionId, tmuxName: v.tmuxName, engine: v.engine, startedAt: 0, visitor: true },
+    conversations(v.sessionId, v.engine, undefined, registry.get(v.sessionId)?.tmuxName)))
+  if (thread === DEFAULT_SESSION_CHANNEL) return [...main, ...others]
   const own = (threadRegistry.get(thread)?.sessionHistory ?? []).flatMap(h =>
     expand(h, conversations(h.sessionId, h.engine, h.claudeSessionId, h.endedAt == null ? registry.get(h.sessionId)?.tmuxName : undefined)))
-  return [...own, ...main.map(r => ({ ...r, visitor: true as const }))]
+  return [...own, ...main.map(r => ({ ...r, visitor: true as const })), ...others]
 }
 
 /** What the thread's first session was asked to do, as a message from whoever asked. A specialist's kickoff is nobody's words. */

@@ -3,6 +3,7 @@
 // of a turn a person started: one that sent no reply is the answer (`unsent`), and more said after a reply is the `latest` status.
 
 import { readFileSync } from 'fs'
+import { BRIDGE_MCP_SERVER_KEY } from '../infra/plugin-manifest.js'
 import type { ChatAuthor, ChatMessage } from '../shared/chat-entry.js'
 import { endsTurn } from './conversation-forensics.js'
 import type { SessionChat } from './engine-adapter.js'
@@ -10,8 +11,8 @@ import type { SessionChat } from './engine-adapter.js'
 type ToolInput = { chat_id?: string; text?: string; files?: string[]; message_id?: string }
 type Call = { tool: 'reply' | 'edit_message' | 'delete_message'; input: ToolInput }
 /** The channel hydra delivers on. Only its own mark on a delivery makes a message the operator's. */
-const CHANNEL = 'plugin:discord:discord'
-const TOOL = /^mcp__plugin_discord_discord__(reply|edit_message|delete_message)$/
+const CHANNEL = BRIDGE_MCP_SERVER_KEY
+const TOOL = new RegExp(`^mcp__${BRIDGE_MCP_SERVER_KEY.replaceAll(':', '_')}__(reply|edit_message|delete_message)$`)
 const HEADER = /^<channel ((?:[\w-]+="[^"]*"\s*)*)>\n/
 
 type Block = { type?: string; id?: string; name?: string; input?: ToolInput; tool_use_id?: string; is_error?: boolean; content?: unknown; text?: string }
@@ -50,9 +51,9 @@ function received(line: Line): { message: ChatMessage; chat: string | undefined;
   if (!from || !id || !at) return null
   const body = raw.slice(head[0].length).replace(/\n<\/channel>\s*$/, '')
   const files = meta.downloaded_files?.split('; ') ?? []
-  // '(attachment)' is what hydra writes for a message that is only files.
   // As the mod's channelChats has it: only a person is owed an answer.
   const person = from.who === 'operator' || (!!meta.user_id && meta.user_id !== 'session')
+  // '(attachment)' is what hydra writes for a message that is only files.
   return { message: { id, at, from, text: files.length && body === '(attachment)' ? '' : body, files }, chat: meta.chat_id, person }
 }
 

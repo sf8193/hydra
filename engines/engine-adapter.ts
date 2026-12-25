@@ -330,6 +330,8 @@ export interface EngineAdapter {
   chat?(record: Pick<SessionInfo, 'claudeSessionId'>, chatId: string): SessionChat | null
   /** The id of the conversation a running session is in now, which a /clear changes. */
   conversationNow?(info: Pick<SessionInfo, 'tmuxName'>): string | undefined
+  /** When a running session's last turn ended, while it is not in another; a change means a turn ended. */
+  turnEndedAt?(info: Pick<SessionInfo, 'tmuxName'>): number | undefined
   /** The second sign-in this session's launches take when its login is gone (Claude: the fallback token); null when it has none. */
   loginFallback?(info: SessionInfo): LoginFallback | null
 
