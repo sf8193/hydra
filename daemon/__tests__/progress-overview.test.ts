@@ -1,7 +1,7 @@
 // A reply's `progress.overview` (a lead and items, each held by you, me or someone else): parsed, bounded, kept, cleared, derived.
 import { expect, test } from 'bun:test'
 import { parseProgress, recordProgress } from '../../app/progress.js'
-import { moreText, boardOverview, cutGroups, fitOverview, linesAreNeeds, heldOf, linkLabel, needMark, OLD_NEED_MS, onYouOf as onYouAt, overviewGroups, waitMark, type ProgressOverview } from '../../shared/home-board.js'
+import { moreText, boardOverview, cutGroups, fitOverview, itemsFollowing, linesAreNeeds, heldOf, linkLabel, needMark, OLD_NEED_MS, onYouOf as onYouAt, overviewGroups, waitMark, type ProgressOverview } from '../../shared/home-board.js'
 import { homeStatus, needsOperator, openLines, openNeed } from '../../infra/home-status.js'
 import type { SessionInfo, SessionProgress } from '../../sessions/registry.js'
 
@@ -519,4 +519,10 @@ test('On you: decision cards past the lines that fit are counted, not listed', (
   const { onYou } = onYouOf([{ sessionId: 'a', name: 'a', url: 'u', openLines: false, decisions }], () => true)
   expect(onYou.needs.map(n => n.text)).toEqual(decisions.slice(0, 10).map(d => d.question))
   expect(onYou.more).toBe(2)
+})
+
+// Guards: a persisted holderless item with no builder (e.g. from a newer build after a revert) crashing itemsFollowing.
+test('itemsFollowing skips an item that has neither holder nor builder', () => {
+  const bare = { key: 'K-1', move: 'queued', seen: 5 }
+  expect(itemsFollowing([bare], { sessionId: 'a', name: 'a' })).toEqual([{ item: bare as any }])
 })
