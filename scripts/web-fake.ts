@@ -76,6 +76,9 @@ export async function startFake(port: number) {
         sessions.unshift(session('wasp', '🐝', 'Visit', 'working'))
         threads.set('wasp', 'web-pixel')
         threads.set('quiet', 'web-quiet')
+        // And a guest of the row-less one, with a question and no row of its own.
+        threads.set('moth', 'web-quiet')
+        asked.push({ session: { sessionId: 'moth', name: 'moth', url: '' }, text: 'May I?', since: 10 })
         emit({ type: 'board' })
         return Response.json({})
       }
@@ -104,7 +107,7 @@ export async function startFake(port: number) {
       }
       if (Date.now() < downUntil) return new Response('down', { status: 503 })
       if (route === 'GET /api/board' && boardDelayMs) { const wait = boardDelayMs; boardDelayMs = 0; await Bun.sleep(wait) }
-      if (route === 'GET /api/board') return Response.json({ board: board(), threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: ['birch'], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp') })
+      if (route === 'GET /api/board') return Response.json({ board: board(), threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: ['birch'], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
       const fix = /^\/api\/sessions\/([^/]+)\/fix$/.exec(url.pathname)
       if (fix) {
         const { shown } = await req.json() as FixRequest

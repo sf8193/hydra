@@ -450,6 +450,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(await js(`document.querySelector('.kin span').textContent`)).toContain('pixel')
     await js(`location.hash = '#/s/web-quiet'`)
     await until(`!!document.querySelector('[aria-label="Session menu"]')`)
+    await until(`document.querySelector('.side') && document.querySelector('.bar h1').textContent === 'session'`)
   }, 20_000)
 
   // Guards: hydra's notices showing their Markdown as written.
@@ -519,6 +520,17 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await click('.more button', 'Hand off')
     await until(`[...document.querySelectorAll('.msgs .m.mine')].at(-1)?.textContent.includes('handoff')`)
     expect(fake.keys.length).toBe(sends + 2)
+  }, 20_000)
+
+  // Guards: "Try again" on a failed Stop stopping whoever holds the chat by then, unasked.
+  test('offers no second try of a command that failed', async () => {
+    await make('fail')
+    await click('[aria-label="Session menu"]')
+    await click('.more button', 'Fork')
+    await until(`!!document.querySelector('.msgs .failed')`)
+    expect(await js(`document.querySelector('.msgs .failed button').textContent`)).toBe('Dismiss')
+    await click('.msgs .failed button')
+    await until(`!document.querySelector('.msgs .failed')`)
   }, 20_000)
 
   // Guards: a phone opening on the panel instead of the chat, keeping it over the next chat, or losing the reader's place under it.

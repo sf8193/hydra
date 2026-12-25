@@ -9,7 +9,7 @@ export type Entry = ChatMessage | Notice
 export type Chat = { entries: Entry[]; pending: PageEvent[] | null; loaded: boolean; /** No session runs here: writing brings it back. */ ended?: true }
 export type Chats = Record<string, Chat>
 /** A message this page sent. `key` goes with every try, so the server sends it once; `id` is known once it has. `failed`: hydra refused it. `unsure`: no answer came, so it may have arrived. */
-export type Outgoing = { key: string; thread: string; text: string; state: 'sending' | 'sent' | 'failed' | 'unsure'; id?: string; error?: string; /** The questions it answered, when it was sent beside them. */ on?: string }
+export type Outgoing = { key: string; thread: string; text: string; state: 'sending' | 'sent' | 'failed' | 'unsure'; id?: string; error?: string; /** The questions it answered, when it was sent beside them. */ on?: string; /** From the menu: never sent again by itself, since by then the chat may hold another session. */ command?: true }
 
 /** What a reload keeps: what hydra does not yet have for certain. A send still out when the page went is one with no answer. */
 export const kept = (outbox: Outgoing[]): Outgoing[] => outbox.filter(o => o.state !== 'sent').map(o => o.state === 'sending' ? { ...o, state: 'unsure' } : o)

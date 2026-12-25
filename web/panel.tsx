@@ -5,6 +5,7 @@ import { parsePrUrl } from '../shared/pr-url.js'
 import type { PanelResponse, ScreenResponse } from '../shared/web-api.js'
 import { ago } from './age.js'
 import { ansiRuns } from './ansi.js'
+import { call, noSession } from './call.js'
 import { AT_END_PX } from './chat.js'
 import type { Row } from './tree.js'
 
@@ -18,33 +19,29 @@ const GONE = 'No running session.'
 const VIEWS = [['sum', 'Summary'], ['term', 'Terminal']] as const
 export type View = typeof VIEWS[number][0]
 
-/** `noSession`: hydra answered that none runs here. */
-type Read = <T>(path: string, body?: undefined, signal?: AbortSignal) => Promise<T>
-type NoSession = (err: unknown) => boolean
-
 /** Its caller keys it by thread, so nothing read for one chat is ever drawn in another. */
-export function Panel({ thread, name, view, setView, board, kids, open, read, noSession }: {
+export function Panel({ thread, name, view, setView, board, kids, open }: {
   thread: string; name: string; view: View; setView: (view: View) => void
   /** The board as last read: a new one reads the summary again. */
   board: unknown
-  kids: Row[]; open: (row: Row) => void; read: Read; noSession: NoSession
+  kids: Row[]; open: (row: Row) => void
 }) {
   const path = `/api/chats/${encodeURIComponent(thread)}`
   return <aside class="work" aria-label="Panel">
     <div class="ptabs">{VIEWS.map(([id, label]) => <button key={id} class={view === id ? 'on' : ''} aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}</div>
     {view === 'term'
-      ? <Terminal path={`${path}/screen`} name={name} read={read} noSession={noSession} />
-      : <Summary path={`${path}/panel`} board={board} kids={kids} open={open} read={read} noSession={noSession} />}
+      ? <Terminal path={`${path}/screen`} name={name} />
+      : <Summary path={`${path}/panel`} board={board} kids={kids} open={open} />}
   </aside>
 }
 
-function Summary({ path, board, kids, open, read, noSession }: { path: string; board: unknown; kids: Row[]; open: (row: Row) => void; read: Read; noSession: NoSession }) {
+function Summary({ path, board, kids, open }: { path: string; board: unknown; kids: Row[]; open: (row: Row) => void }) {
   const [panel, setPanel] = useState<PanelResponse>()
   const [problem, setProblem] = useState<string>()
   useEffect(() => {
     // Only the newest read counts: an older one can answer last.
     let old = false, timer: ReturnType<typeof setTimeout> | undefined
-    const ask = () => void read<PanelResponse>(path).then(
+    const ask = () => void call<PanelResponse>(path).then(
       res => { if (!old) { setPanel(res); setProblem(undefined) } },
       (err: Error) => {
         if (old) return
@@ -82,29 +79,32 @@ function Summary({ path, board, kids, open, read, noSession }: { path: string; b
 }
 
 /** Asks only while it is on screen and the page is visible, and never again before the last answer. */
-function Terminal({ path, name, read, noSession }: { path: string; name: string; read: Read; noSession: NoSession }) {
+function Terminal({ path, name }: { path: string; name: string }) {
   const [text, setText] = useState<string>()
   const [problem, setProblem] = useState<string>()
   const pre = useRef<HTMLPreElement>(null)
   const atEnd = useRef(true)
   useEffect(() => {
     let closed = false, asking = false, timer: ReturnType<typeof setTimeout> | undefined
-    const gone = new AbortController()
+    let asked: AbortController | undefined
     const ask = () => {
       clearTimeout(timer)
       if (closed || asking || document.hidden) return
       asking = true
-      read<ScreenResponse>(path, undefined, AbortSignal.any([gone.signal, AbortSignal.timeout(SCREEN_TIMEOUT_MS)]))
+      // Not AbortSignal.any: an iPhone before iOS 17.4 has none.
+      const ctl = asked = new AbortController()
+      const late = setTimeout(() => ctl.abort(), SCREEN_TIMEOUT_MS)
+      call<ScreenResponse>(path, undefined, ctl.signal)
         .then(
           res => { if (!closed) { setText(res.text); setProblem(undefined) } },
           // A session handed off has none for a moment, so it is asked for still.
           // Any other failure keeps the last screen.
-          (err: Error) => { if (closed) return; if (noSession(err)) setText(undefined); setProblem(noSession(err) ? GONE : `Not updating: ${err.message}`) })
-        .finally(() => { asking = false; if (!closed) timer = setTimeout(ask, SCREEN_MS) })
+          (err: Error) => { if (closed) return; if (noSession(err)) { setText(undefined); atEnd.current = true }; setProblem(noSession(err) ? GONE : `Not updating: ${err.message}`) })
+        .finally(() => { clearTimeout(late); asking = false; if (!closed) timer = setTimeout(ask, SCREEN_MS) })
     }
     document.addEventListener('visibilitychange', ask)
     ask()
-    return () => { closed = true; gone.abort(); clearTimeout(timer); document.removeEventListener('visibilitychange', ask) }
+    return () => { closed = true; asked?.abort(); clearTimeout(timer); document.removeEventListener('visibilitychange', ask) }
   }, [path])
   const toEnd = () => { if (atEnd.current && pre.current) pre.current.scrollTop = pre.current.scrollHeight }
   useLayoutEffect(toEnd, [text])

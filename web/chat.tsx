@@ -13,8 +13,7 @@ function Text({ text }: { text: string }) {
 }
 
 function Message({ e }: { e: Entry }) {
-  if ('notice' in e) return <div class="m quiet"><Text text={e.text} /></div>
-  if (e.latest) return <div class="m quiet"><Text text={e.text} /></div>
+  if ('notice' in e || e.latest) return <div class="m quiet"><Text text={e.text} /></div>
   const who = e.from.who
   return <div class={who === 'operator' ? 'm mine' : who === 'other' ? 'm peer' : 'm'}>
     <span class="vh">{who === 'operator' ? 'You: ' : who === 'session' ? 'Session: ' : ''}</span>
@@ -24,14 +23,14 @@ function Message({ e }: { e: Entry }) {
   </div>
 }
 
-export function ChatView({ solo, name, thread, chat, outbox, failed, reload, draft, setDraft, send, retry }: {
+export function ChatView({ solo, name, thread, chat, outbox, failed, reload, draft, setDraft, send, retry, dismiss }: {
   /** No panel beside it. */
   solo: boolean
   name: string; thread: string; chat: Chat | undefined; outbox: Outgoing[]
   /** The read of this chat failed. */
   failed: boolean; reload: () => void
   draft: string; setDraft: (text: string) => void
-  send: (text: string) => void; retry: (out: Outgoing) => void
+  send: (text: string) => void; retry: (out: Outgoing) => void; dismiss: (out: Outgoing) => void
 }) {
   const entries = chat?.entries ?? []
   const sending = unshown(outbox, thread, entries)
@@ -83,7 +82,7 @@ export function ChatView({ solo, name, thread, chat, outbox, failed, reload, dra
         <Text text={o.text} />
         {o.state === 'failed' || o.state === 'unsure'
           ? <div class="sm failed" role="alert">
-            {o.state === 'failed' ? `Not sent: ${o.error}` : "Couldn't confirm it was sent."} <button class="btn" onClick={() => { retry(o); focus() }}>Try again</button>
+            {o.state === 'failed' ? `Not sent: ${o.error}` : "Couldn't confirm it was sent."} <button class="btn" onClick={() => { (o.command ? dismiss : retry)(o); focus() }}>{o.command ? 'Dismiss' : 'Try again'}</button>
           </div>
           : <div class="mute sm">{o.state === 'sending' ? 'Sending…' : 'Sent'}</div>}
       </div>)}
