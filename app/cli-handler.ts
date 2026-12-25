@@ -546,7 +546,8 @@ async function deliverToConversation(req: CLIRequestFor<'deliver'>, to: string):
   let posted: CLIConversationPost
   try { posted = await operatorPost(to, key, message!, files, broadcast === true) } catch (err) { return respond(req, false, errText(err), undefined, err instanceof NotConfirmed ? EX_TEMPFAIL : undefined) }
   if (bind !== undefined) {
-    try { posted = { ...posted, bound: await operatorBind(to, bind) } } catch (err) {
+    // operatorPost already verified via conversations.replies that `to` is the thread's root.
+    try { posted = { ...posted, bound: await operatorBind(to, bind, undefined, 'operator', 'cli', true) } } catch (err) {
       return respond(req, false, `${posted.reused ? 'already delivered' : 'posted'}: ${posted.permalink}, but not bound to ${bind}: ${errText(err)}; a retry with the same key finds the post and binds it`, posted)
     }
   }
