@@ -75,14 +75,25 @@ afterEach(() => {
 
 describe('a watch that ends by itself', () => {
   test('a merged PR is dropped and the daemon is told through the port; pr-watch does not touch session artifacts itself', async () => {
-    seed()
+    setSpecialist('reviewer', { channel: 'c', threadId: 'thread-moved', kickoff: 'k', updatedAt: 1 } as any)
+    seed({ to: 'reviewer' })   // a specialist's watch: the note goes to the thread it lives in now, so none is started
     const removed: string[] = []
     const api = prWatchDeps.api
-    _setPortsForTesting({ deliver: async () => answer, onWatchRemoved: e => { removed.push(e.prUrl) } })
+    const told: Array<{ t: unknown; text: string }> = []
+    _setPortsForTesting({ deliver: async (t, text) => { told.push({ t, text }); return answer }, onWatchRemoved: e => { removed.push(e.prUrl) } })
     prWatchDeps.api = async (endpoint: string) => endpoint.endsWith('pulls/11') ? { state: 'closed', merged: true, head: { sha: 'h1' } } : api(endpoint)
     const owner = record('w-owner', 'thread-w', { artifacts: [URL] })
     try {
+      // Guards: a merge ended the watch in silence, and the session went on asking for it.
+      for (const exit of [4, 5] as const) {
+        answer = { ok: false, exit, reason: 'not connected' }
+        await _pollForTesting(entry()!)
+        expect(entry()).toBeDefined()   // not told yet: tried again
+      }
+      answer = landed()
       await _pollForTesting(entry()!)
+      expect(told.at(-1)).toMatchObject({ t: { to: 'thread-moved' }, text: expect.stringContaining('#11 was merged') })
+      expect(told.at(-1)!.t).not.toHaveProperty('revive')
       expect(removed).toEqual([URL])
       expect(entry()).toBeUndefined()
       expect(owner.artifacts).toEqual([URL])   // the registry's to change (daemon.ts's port), not the connector's
