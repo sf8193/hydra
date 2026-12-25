@@ -180,6 +180,16 @@ export function settlePendingOnReact(sessionId: string, chatId: string, messageI
   }
 }
 
+/** A relaunch put `newId` in the place of `oldId`: the replies the old launch owed are the new one's (its queue moved with them). */
+export function movePendingReplies(oldId: string, newId: string): void {
+  for (const [key, p] of [...pending]) {
+    if (p.sessionId !== oldId) continue
+    pending.delete(key); silenceFirstSeenAt.delete(key)
+    const moved = keyOf(newId, p.chatId)
+    if (!pending.has(moved)) pending.set(moved, { ...p, sessionId: newId })
+  }
+}
+
 /** Re-arm from queued notifications at flush time (bridge register).
  *  Queues persist across daemon restarts; this map does not. */
 export function notePendingFromQueue(sessionId: string, queued: Array<Record<string, unknown>> | undefined, now: number = nowMs()): void {

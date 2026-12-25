@@ -83,6 +83,10 @@ export class BridgeTransport {
   private readonly maxQueueSize = 50
   private readonly queueFile: string
   private readonly queueFullLogged = new Set<string>()
+  /** A relaunched session's old id, and the id of the launch that took its place: a delivery picked for the old id goes there. */
+  private readonly movedTo = new Map<string, string>()
+  /** Sessions about to be ended for a relaunch: what comes for them waits in their queue, to go to the new launch (moveQueue). */
+  private readonly retiring = new Set<string>()
   /** Sessions that registered a bridge shortly after their start and whose Claude Code has not yet gone idle: their notifications wait in the queue. */
   private readonly settling = new Map<string, ReturnType<typeof setInterval>>()
   constructor() {
@@ -181,6 +185,33 @@ export class BridgeTransport {
     }
   }
 
+  /** The id a delivery for `sessionId` goes to: the launch a relaunch put in its place, if any (followed through each relaunch since). */
+  current(sessionId: string): string {
+    let id = sessionId
+    for (let next = this.movedTo.get(id); next !== undefined; next = this.movedTo.get(id)) id = next
+    return id
+  }
+
+  /** The session is about to be ended for a relaunch: from now, what comes for it is queued, not handed to the launch being ended. */
+  retire(sessionId: string): void { this.retiring.add(sessionId) }
+
+  /**
+   * A relaunch of `oldId` ended. Started as `newId`: what was queued for the old id goes ahead of anything queued for the new one, and every
+   * later delivery for the old id goes to the new one (the same id: it was not ended, and gets its queue). Not started (undefined): the queue
+   * is dropped and returned, so the caller can say so.
+   */
+  moveQueue(oldId: string, newId: string | undefined): Array<Record<string, unknown>> {
+    this.retiring.delete(oldId)
+    const queue = this.messageQueues.get(oldId) ?? []
+    this.messageQueues.delete(oldId)
+    if (newId === undefined) { this.persistQueues(); return queue }
+    if (newId !== oldId) this.movedTo.set(oldId, newId)
+    if (queue.length) this.messageQueues.set(newId, [...queue, ...(this.messageQueues.get(newId) ?? [])])
+    this.persistQueues()
+    this.flushQueue(newId)
+    return []
+  }
+
   sendOrQueue(sessionId: string, msg: Record<string, unknown>): void {
     void this.deliver(sessionId, msg)
   }
@@ -190,8 +221,11 @@ export class BridgeTransport {
    * A refusal or an uncertain delivery is still reported to the session's chat (delivery:failed), as for every sender.
    * Nothing awaits before the write, so it has happened by the time this returns a promise.
    */
-  deliver(sessionId: string, msg: Record<string, unknown>): Promise<DeliveryResult> {
+  deliver(picked: string, msg: Record<string, unknown>): Promise<DeliveryResult> {
     const accepted = (via: string): Promise<DeliveryResult> => Promise.resolve({ status: 'accepted', via })
+    // Picked before a relaunch took its place, or while it runs: it goes to the new launch.
+    const sessionId = this.current(picked)
+    if (this.retiring.has(sessionId)) { this.enqueue(sessionId, msg); return accepted('queued') }
     // Codex's MCP sidecar owns tool discovery. Capability changes must reach it
     // even though ordinary user messages route through the app-server.
     if (msg.type === 'tools_update') {

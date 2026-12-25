@@ -53,12 +53,13 @@ A session in a turn or owing a reply is not cut off: it is relaunched at its nex
 You rarely need it by hand. When the daemon boots serving other tool definitions than its last boot (their hash is in the state dir, `tools-served.json`), it relaunches nothing then: it marks every live Claude session due. Messages go to the running session as always. A due session is relaunched once it has finished a turn since the boot and then been idle 3 minutes (checked once a minute), so a session nobody uses is never touched:
 
 - **Silent.** Nothing is posted in its thread, its title stays, its parent hears nothing, and the session is not told it restarted. Its new `session_id` comes on the next message it gets. The daemon log has one line.
-- **Not while it holds something.** A session working, blocked, running background work, owing a reply, in a protocol run, with messages queued, mid-handoff, near the end of its phase budget, refused by the delivery gate, or with a `/loop` wakeup pending (a relaunch loses that wakeup) stays due. This is checked again right before the session is stopped.
-- **A message during the relaunch** waits and lands on the new launch, whether a person, a session or `hydra deliver` sent it. After 3 minutes, a message still waiting is refused with why.
-- **A failed relaunch** is said in the thread (⚠️, the thread marked crashed) and to the parent, and a message that waited is refused with why. `resume` in the thread brings the session back.
+- **Not while it holds something.** A session working, blocked, running background work, owing a reply, in a protocol run, with messages queued, mid-handoff, near the end of its phase budget, refused by the delivery gate, being killed, or with a `/loop` wakeup pending or due in the last 2 minutes (a relaunch loses that wakeup) stays due. This is checked again right before the session is stopped.
+- **A session in an endless `/loop`** always has a wakeup pending, so it keeps its old tools until the loop ends, or until you run `hydra relaunch <name>`.
+- **A message during the relaunch** waits and lands on the new launch, whether a person sent it (in the session's thread or in a chat it hears through `bind_session`), a session sent it, it is a reaction, or `hydra deliver` sent it. A message sent to the old session just before the relaunch goes to the new launch too. After 3 minutes, a message still waiting is refused: it says it was not delivered and to send it again.
+- **A failed relaunch** is said in the thread (⚠️, the thread marked crashed) and to the parent, with how many messages sent to it meanwhile were not delivered, and a message that waited is refused with why. A new launch that never connects to hydra counts as failed. `resume` in the thread brings the session back.
 - **A restart** keeps the marks (in `tools-served.json`), and each waits for a turn after it. A boot with no stored hash (the first of a build that keeps it) cannot tell what its sessions loaded, so it marks them all.
 
-A relaunch keeps the session's crons, its phase budget's time left and a quiet-ending session's idle limit. A one-shot cron whose time passes while the session is down is dropped, not run late; a relaunch is down for seconds.
+A relaunch keeps the session's crons, its phase budget's time left, and an ephemeral session's idle limit (its own or the default). A one-shot cron whose time passes while the session is down is dropped, not run late; a relaunch is down for seconds.
 
 ## Two agents on one task
 

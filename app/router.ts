@@ -17,7 +17,7 @@ import { transcribeDownloads, mergeTranscripts } from '../infra/transcription.js
 import { handleSpawnIntercept, handleTemplateSpawn, handleKillIntercept, handleRestartIntercept, handleReconnectIntercept, handleCommandsIntercept } from './commands/global.js'
 import { handleRecoverIntercept } from './recovery.js'
 import { resolveModelAlias, resolveEngineAlias, resolveAnyEngineAlias, isDeleteReaction, thumbOf, unknownModelMessage, DEFAULT_REVIEW_ROUNDS } from '../shared/constants.js'
-import { hearerOf, heardMeta, isForMain, noteMainChannel } from '../sessions/main.js'
+import { hearerOf, hearerThread, heardMeta, isForMain, noteMainChannel } from '../sessions/main.js'
 import { handleMainHandoffIntercept } from './main-handoff.js'
 import { handleThreadKillIntercept, handleHandoffIntercept, handleDestroyIntercept, handleForkIntercept, handleForksIntercept, handleResumeIntercept, handleRespawnIntercept, handlePeekIntercept } from './commands/thread.js'
 import { onThreadDeleted } from './destroy.js'
@@ -265,9 +265,12 @@ export function bindRouter(): void {
     return info ? occupied(occupancy(info)) : false
   }
 
-  /** A message to a thread held for a relaunch (sessions/relaunch-hold.ts): once it settles, routed again, or refused in the thread with why. */
+  /** A message held for a relaunch (sessions/relaunch-hold.ts), in the session's thread or in a chat it hears (bind_session, a thread before its
+   *  channel): once it settles, routed again, or refused in the chat with why. */
   function relaunchHeld(m: InboundMessage): Promise<InboundOutcome> | undefined {
-    const held = m.isThread ? heldFor({ threadId: registry.resolveThreadId(m) }) : undefined
+    const thread = registry.resolveThreadId(m)
+    const home = registry.getByThread(thread) ? undefined : hearerThread([thread, m.parentChannelId])?.threadId
+    const held = (m.isThread ? heldFor({ threadId: thread }) : undefined) ?? (home ? heldFor({ threadId: home }) : undefined)
     return held?.then(refused => {
       if (!refused) return onInbound(m)
       void safeSend(m.channelId, `_${refused}._`, { replyTo: m.id })
@@ -995,6 +998,8 @@ export function bindRouter(): void {
         return
       }
     }
+    const heldHearer = targetSessionId === 'main' ? relaunchHeld(inbound) : undefined   // a chat its relaunched hearer hears: waits, not main
+    if (heldHearer) return heldHearer
     if (targetSessionId === 'main') targetSessionId = hearerOf(msg)?.sessionId ?? 'main'   // a session bound to this chat (bind_session) hears it before main
     if (targetSessionId === 'main' && !msg.isThread) noteMainChannel(msg.channelId)
     await enqueueUserMessage(msg, targetSessionId, effectiveChatId)

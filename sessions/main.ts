@@ -48,4 +48,4 @@ export const isForMain = (msg: Pick<InboundMessage, 'isThread'>): boolean => !ms
 let lastChannel = ''
 export const noteMainChannel = (channelId: string): void => { lastChannel = channelId }
 export const mainChannel = (): string => lastChannel
-export { hearerOf, heardMeta } from './hears.js'
+export { hearerOf, hearerThread, heardMeta } from './hears.js'

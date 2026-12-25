@@ -8,7 +8,7 @@ import { gateway, STATE_DIR } from '../../infra/config.js'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { fakeAdapter } from './test-harness.js'
 import { _resetRecoveryDeps, _setRecoveryDeps } from '../../app/recovery.js'
-import { _setRelaunchLimitForTesting, markToolsDue, relaunchDue, relaunchInThread, relaunchWaiting, toolsHash, toolsRelaunchDue, toolsRelaunchWait, TOOLS_QUIET_MS, RELAUNCH_LIMIT_MS, type ToolsFacts } from '../../app/relaunch.js'
+import { _setRelaunchLimitForTesting, markToolsDue, relaunchDue, relaunchInThread, relaunchWaiting, toolsHash, toolsRelaunchDue, toolsRelaunchWait, TOOLS_QUIET_MS, RELAUNCH_LIMIT_MS, WAKEUP_GRACE_MS, type ToolsFacts } from '../../app/relaunch.js'
 import { callerRefusal } from '../../app/destroy.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { setDeliveryGate, transport } from '../../sessions/bridge-transport.js'
@@ -128,7 +128,7 @@ describe('when a due session is relaunched for the tools', () => {
   const quiet: ToolsFacts = { now: NOW, markedAt: MARKED_AT, live: 'idle', liveSince: NOW - TOOLS_QUIET_MS, busy: false, owes: false, participant: false, queued: 0, handoff: false, refused: false, wakeup: 'none' }
   test('a turn finished since the mark, then the quiet time, and nothing held: now', () => {
     expect(toolsRelaunchWait(quiet)).toBeUndefined()
-    expect(toolsRelaunchWait({ ...quiet, wakeup: NOW - 1, budgetDeadline: NOW + RELAUNCH_LIMIT_MS })).toBeUndefined()
+    expect(toolsRelaunchWait({ ...quiet, wakeup: NOW - WAKEUP_GRACE_MS, budgetDeadline: NOW + RELAUNCH_LIMIT_MS })).toBeUndefined()
   })
   // Guards: a session nobody uses relaunched anyway; one relaunched mid-turn, or the moment its turn ends.
   test('no turn since the mark, a turn in progress, or not yet the quiet time: it waits', () => {
@@ -148,6 +148,8 @@ describe('when a due session is relaunched for the tools', () => {
     expect(toolsRelaunchWait({ ...quiet, budgetDeadline: NOW + RELAUNCH_LIMIT_MS - 1 })).toBe('its phase budget is up or nearly')
     expect(toolsRelaunchWait({ ...quiet, refused: true })).toBe('the delivery gate would refuse a message to it')
     expect(toolsRelaunchWait({ ...quiet, wakeup: NOW + 1 })).toBe('a wakeup it scheduled is pending')
+    // Guards: a /loop wakeup lost because it fires a little late (of 125 real ones, a few fired 14 s to minutes after their time).
+    expect(toolsRelaunchWait({ ...quiet, wakeup: NOW - WAKEUP_GRACE_MS + 1 })).toBe('a wakeup it scheduled is pending')
     expect(toolsRelaunchWait({ ...quiet, wakeup: 'unknown' })).toBe('whether it has a pending wakeup cannot be read')
   })
 })
@@ -233,6 +235,92 @@ describe('a relaunch for the tools', () => {
     expect(await held).toContain("rl-fail-held was stopped to load hydra's new tools and did not start again")
     await pass
   })
+  // Guards: a send_to_thread that picked the session before the relaunch and delivered after it, queued for a dead session and reported delivered.
+  test('a send_to_thread held open across the relaunch lands on the new launch, once', async () => {
+    const { executeTool } = await import('../../app/bridge-dispatch.js')
+    const s = mk('rl-sent'); inThread(s)
+    const from = mk('rl-sender')
+    let open!: () => void
+    const gate = new Promise<void>(r => { open = r })
+    // Held between picking the session and handing it the message: the id it picked is the old launch's.
+    let posting = false
+    const deliver = transport.deliver.bind(transport)
+    const { spyOn } = await import('bun:test')
+    const spy = spyOn(transport, 'deliver').mockImplementation((async (id: string, msg: Record<string, unknown>) => {
+      if (id === s.sessionId && !posting) { posting = true; await gate }
+      return deliver(id, msg)
+    }) as any)
+    _setRecoveryDeps({ tryResume: resumeAs('rl-sent-2', []) })
+    markDue(s)
+    const send = executeTool('send_to_thread', { target: s.tmuxName, type: 'progress', text: 'across the relaunch' }, from.sessionId)
+    await until(() => posting)
+    await relaunchWaiting()
+    await until(() => !heldFor({ threadId: s.threadId }) && !!registry.get('rl-rl-sent-2'))
+    open()
+    expect((await send).isError).toBeFalsy()
+    await until(() => landed.length > 0)
+    await new Promise(r => setTimeout(r, 10))
+    spy.mockRestore()
+    expect(landed.filter(l => l.text.includes('across the relaunch')).map(l => l.on)).toEqual(['rl-rl-sent-2'])
+  })
+  // Guards: a target send (a PR watch's merged-or-closed note, #1313, goes this way) during the relaunch, refused or sent to main.
+  test("a target send to its thread during the relaunch, as a PR watch's merged note is, waits and lands on the new launch", async () => {
+    const { deliverToTarget } = await import('../../app/targets.js')
+    const s = mk('rl-watch', { threadId: '910000000000000001' }); inThread(s)   // a real thread id: anything else names a specialist
+    let open!: () => void
+    const gate = new Promise<void>(r => { open = r })
+    _setRecoveryDeps({ tryResume: resumeAs('rl-watch-2', [], gate) })
+    markDue(s)
+    const pass = relaunchWaiting()
+    await until(() => !registry.get(s.sessionId) && !!heldFor({ threadId: s.threadId }))
+    const told = deliverToTarget({ to: s.threadId }, '[PR Watch] merged', { initiator: 'pr-watch', source: 'pr-watch', queue: true })
+    await new Promise(r => setTimeout(r, 10))
+    expect(landed).toEqual([])
+    open()
+    await pass
+    expect(await told).toMatchObject({ ok: true })
+    await until(() => landed.length > 0)
+    expect(landed.map(l => l.on)).toEqual(['rl-rl-watch-2'])
+  })
+  // Guards: a relaunch that starts again a session the operator or its parent is ending.
+  test('a session being killed is not relaunched: checked at the start, and again right before the kill', async () => {
+    const { killsInProgress } = await import('../../app/lifecycle/kill.js')
+    const s = mk('rl-killed'); inThread(s)
+    const seen: Record<string, unknown>[] = []
+    _setRecoveryDeps({ tryResume: resumeAs('rl-killed-2', seen) })
+    markDue(s)
+    const ref = { tmuxName: s.tmuxName, sessionId: s.sessionId, threadId: s.threadId }
+    killsInProgress.add(s.sessionId)
+    try { expect(await relaunchInThread(ref, 't', 'tools')).toEqual({ ok: false, reason: 'it is being killed' }) } finally { killsInProgress.delete(s.sessionId) }
+    // A kill that starts while the worktree is settled: the second read of its facts is right before the kill.
+    let reads = 0
+    wakeups.set(s.sessionId, () => { if (++reads === 2) killsInProgress.add(s.sessionId); return 'none' })
+    try { expect(await relaunchInThread(ref, 't', 'tools')).toEqual({ ok: false, reason: 'it is being killed' }) } finally { killsInProgress.delete(s.sessionId) }
+    expect(seen).toEqual([])
+    expect(registry.get(s.sessionId)).toBe(s)
+  })
+  // Guards: an ephemeral session on the default idle limit that a relaunch made a lasting one.
+  test('an ephemeral session on the default idle limit stays ephemeral', async () => {
+    const { DEFAULT_IDLE_TTL_MS } = await import('../../shared/constants.js')
+    const s = mk('rl-eph', { ephemeral: true }); inThread(s)
+    const seen: Record<string, unknown>[] = []
+    _setRecoveryDeps({ tryResume: resumeAs('rl-eph-2', seen) })
+    markDue(s)
+    await relaunchWaiting()
+    expect(seen[0]).toMatchObject({ ephemeral: true, idleTtlMs: DEFAULT_IDLE_TTL_MS })
+  })
+  // Guards: a silent relaunch whose new launch never connected, which nobody heard of.
+  test('whose new launch never connects is a failure, said in the thread and to the parent', async () => {
+    const parent = mk('rl-op')
+    const s = mk('rl-orphan', { parentId: parent.sessionId, originType: 'spawn' }); inThread(s)
+    const resume = resumeAs('rl-orphan-2', [])
+    _setRecoveryDeps({ tryResume: (async (dead: Record<string, unknown>) => ({ ...(await resume(dead)), bridgeOrphan: true })) as any })
+    markDue(s)
+    await relaunchWaiting()
+    await until(() => sent.length >= 2)
+    expect(sent.find(m => m.to === s.threadId)!.text).toContain('its new launch never connected to hydra')
+    expect(sent.find(m => m.to === parent.threadId)!.text).toContain('`rl-orphan` killed by hydra')
+  })
   // Guards: one hung await in a relaunch holding every message to its thread for ever.
   test('past its time limit, the messages that wait, and those that come while it runs on, are refused with why', async () => {
     const s = mk('rl-slow'); inThread(s)
@@ -244,6 +332,7 @@ describe('a relaunch for the tools', () => {
     const pass = relaunchWaiting()
     await until(() => !!heldFor({ threadId: s.threadId }))
     expect(await heldFor({ threadId: s.threadId })!).toContain('took longer than')
+    expect(await heldFor({ threadId: s.threadId })!).toContain('This message was not delivered: send it again')
     await pass
     expect(await heldFor({ threadId: s.threadId })!).toContain('took longer than')
     open()

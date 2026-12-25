@@ -12,6 +12,7 @@ import { _resetRecoveryDeps, _setRecoveryDeps } from '../../app/recovery.js'
 import { markToolsDue, relaunchWaiting } from '../../app/relaunch.js'
 import { setDeliveryGate, transport } from '../../sessions/bridge-transport.js'
 import { heldFor } from '../../sessions/relaunch-hold.js'
+import { setHears } from '../../sessions/hears.js'
 
 process.stderr.write = (() => true) as any
 
@@ -63,6 +64,19 @@ afterEach(() => {
   if (existsSync(TOOLS_FILE)) unlinkSync(TOOLS_FILE)
 })
 
+/** Start `name` in thread `T` and mark it due; its resume waits for the returned `open`. */
+function relaunching(name: string, T: string): { s: SessionInfo; open: () => void } {
+  const s = mk(name, T)
+  threadRegistry.set(T, { threadId: T, topic: 't', respawnCount: 0, createdAt: 1, lastActive: 1, totalMessages: 0,
+    sessionHistory: [{ sessionId: s.sessionId, tmuxName: s.tmuxName, originType: 'spawn', engine: 'claude', startedAt: 1, messageCount: 0, claudeSessionId: `cs-${name}` }] } as any)
+  let open!: () => void
+  const gate = new Promise<void>(r => { open = r })
+  _setRecoveryDeps({ tryResume: (async (dead: { threadId: string }) => { await gate; const n = mk(`${name}-2`, dead.threadId); return { name: n.tmuxName, sessionId: n.sessionId, threadId: T, url: '' } }) as any })
+  writeFileSync(TOOLS_FILE, JSON.stringify({ hash: 'an-older-build', relaunch: [] }))
+  markToolsDue([s], 'this-build', 1_000)
+  return { s, open }
+}
+
 const say = (threadId: string, id: string, content: string) => onMessage({
   id, channelId: threadId, authorId: 'op', authorUsername: 'op', content, isBot: false, attachments: [], createdAt: new Date(),
   isDM: false, isThread: true, parentChannelId: 'ch', effectiveThreadId: threadId, referenceMessageId: null, hasExistingThread: false, existingThreadId: null,
@@ -95,5 +109,23 @@ test('a message that arrives during the relaunch waits, then lands on the new la
   await until(() => landed.length === 2)
   expect(landed.map(l => l.on)).toEqual(['rr-rr-one-2', 'rr-rr-one-2'])
   expect(landed.map(l => l.text.includes('first') ? 'first' : 'second')).toEqual(['first', 'second'])
+  expect(toMain).toEqual([])
+})
+
+// Guards: the review of 72401f15 (ran): a message in a chat the session hears through bind_session went to main during the relaunch.
+test('a message in a chat the session hears (bind_session) waits, then lands on the new launch, not main', async () => {
+  const T = 'rr-T2', B = 'rr-B2'
+  const { s, open } = relaunching('rr-hear', T)
+  setHears(T, B, true)
+  const pass = relaunchWaiting()
+  await until(() => !registry.get(s.sessionId) && !!heldFor({ threadId: T }))
+  const heard = say(B, 'm3', 'in the bound chat')
+  await new Promise(r => setTimeout(r, 10))
+  expect(landed).toEqual([])
+  open()
+  await pass
+  await heard
+  await until(() => landed.length === 1)
+  expect(landed[0]!.on).toBe('rr-rr-hear-2')
   expect(toMain).toEqual([])
 })
