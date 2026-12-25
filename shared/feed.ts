@@ -56,18 +56,32 @@ export type FeedChange = {
 export type FeedState = { holder?: OverviewHolder; next: string; nextUrl?: string; phase?: Phase[]; overview?: Pick<ProgressOverview, 'items'>; /** The reply that first asked each item held by "you" (SessionProgress.askUrls). */ askUrls?: Readonly<Record<string, string>> }
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
-const delta = <T>(from: T | undefined, to: T | undefined): Delta<T> | undefined => same(from, to) ? undefined : { ...(from !== undefined ? { from } : {}), ...(to !== undefined ? { to } : {}) }
+export const delta = <T>(from: T | undefined, to: T | undefined): Delta<T> | undefined => same(from, to) ? undefined : { ...(from !== undefined ? { from } : {}), ...(to !== undefined ? { to } : {}) }
 /** Whose an item is. One that names a builder and no holder follows that session, whose own changes are that session's lines; a not_started item has none. */
-const holderOf = (i: SentItem): OverviewHolder | 'not_started' => i.notStarted ? 'not_started' : i.holder ?? { external: i.builder! }
+export const itemHolder = (i: SentItem): OverviewHolder | 'not_started' => i.notStarted ? 'not_started' : i.holder ?? { external: i.builder! }
 /** The board's identity of an item, its key and holder (or not_started). */
 const identity = (i: SentItem): string => JSON.stringify([i.key.toLowerCase(), i.notStarted ? 'not_started' : (i.holder ?? null)])
 /** The items the board draws: the first of any that share an identity. */
 const drawn = (o: FeedState['overview']): SentItem[] => (o?.items ?? []).filter((i, n, all) => all.findIndex(x => identity(x) === identity(i)) === n)
 
+/**
+ * Pairs items from `was` and `now` in the order the board draws them: exact (key, holder) matches first, then leftovers with the same key
+ * changing hands, then removed items. One matcher shared by feeds and the progress log.
+ */
+export function matchItems(was: FeedState['overview'], now: FeedState['overview']): { was?: SentItem; now?: SentItem }[] {
+  const after = drawn(now)
+  const left = drawn(was)
+  const take = (match: (i: SentItem) => boolean): SentItem | undefined => { const n = left.findIndex(match); return n < 0 ? undefined : left.splice(n, 1)[0] }
+  // Exact matches first, so an item that stayed is never read as the one that changed hands.
+  const before = new Map(after.flatMap(i => { const w = take(x => identity(x) === identity(i)); return w ? [[i, w] as const] : [] }))
+  for (const i of after) if (!before.has(i)) { const w = take(x => x.key.toLowerCase() === i.key.toLowerCase()); if (w) before.set(i, w) }
+  return [...after.map(i => ({ ...(before.get(i) ? { was: before.get(i) } : {}), now: i })), ...left.map(i => ({ was: i }))]
+}
+
 /** Two items as one line, or undefined when nothing a feed shows changed. */
 function itemChange(was: SentItem | undefined, now: SentItem | undefined): FeedChange | undefined {
   const i = (now ?? was)!
-  const holder = delta<HolderSide>(was ? holderOf(was) : 'new', now ? holderOf(now) : 'removed')
+  const holder = delta<HolderSide>(was ? itemHolder(was) : 'new', now ? itemHolder(now) : 'removed')
   // An item that is gone says only that: its last label and move are no longer true.
   const label = now && delta(was && tagOf(was).text, tagOf(now).text)
   const move = now && delta(was?.move, now.move)
@@ -85,13 +99,7 @@ export function feedChanges(session: { name: string; url: string }, was: FeedSta
   const label = delta(was && tagOf(was).text, tagOf(now).text)
   const next = delta(was?.next || undefined, now.next || undefined)
   const turn: FeedChange[] = holder || label || next ? [{ key: session.name, url: session.url, turn: true, ...(holder ? { holder } : {}), ...(label ? { label } : {}), ...(next ? { move: next } : {}), ...(next && now.nextUrl ? { moveUrl: now.nextUrl } : {}) }] : []
-  const after = drawn(now.overview)
-  const left = drawn(was?.overview)
-  const take = (match: (i: SentItem) => boolean): SentItem | undefined => { const n = left.findIndex(match); return n < 0 ? undefined : left.splice(n, 1)[0] }
-  // Exact matches first, so an item that stayed is never read as the one that changed hands.
-  const before = new Map(after.flatMap(i => { const w = take(x => identity(x) === identity(i)); return w ? [[i, w] as const] : [] }))
-  for (const i of after) if (!before.has(i)) { const w = take(x => x.key.toLowerCase() === i.key.toLowerCase()); if (w) before.set(i, w) }
-  return [...turn, ...[...after.map(i => itemChange(before.get(i), i)), ...left.map(i => itemChange(i, undefined))].filter((c): c is FeedChange => !!c)]
+  return [...turn, ...matchItems(was?.overview, now.overview).map(({ was: w, now: n }) => itemChange(w, n)).filter((c): c is FeedChange => !!c)]
 }
 
 /** A side of a holder change in words: the board's, or that the item is not started, new or removed. */

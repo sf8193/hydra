@@ -1,25 +1,17 @@
 // `hydra events [--kind route|bind|unbind] [--since <dur>] [--conversation <id>] [--by <actor>] [--to <place>] [--limit <n>] [--json]`: what the daemon decided, from the event
 // stream it writes (infra/events.ts). Reads the day files directly, so it works with the daemon down. One line each, oldest first.
 
-import { existsSync, readFileSync, readdirSync } from 'fs'
-import { join } from 'path'
 import { resolveConfig } from './helpers.js'
-import { dayOf, dayOfFile, eventsDir, EVENT_KINDS, matches, parseEvent, type EventKind, type EventQuery, type RecordedEvent } from '../shared/events.js'
+import { readDayFiles } from './day-files.js'
+import { eventsDir, EVENT_KINDS, matches, parseEvent, type EventKind, type EventQuery, type RecordedEvent } from '../shared/events.js'
 import { parseDuration } from '../shared/constants.js'
 import { nowMs } from '../shared/clock.js'
 
 export const EVENTS_USAGE = 'hydra [--state-dir <dir>] events [--kind route|bind|unbind] [--since <duration, e.g. 90m, 12h, 7d>] [--conversation <id>] [--by <actor>] [--to <place>] [--limit <n>] [--json]'
 
 /** The events that answer `q`, oldest first; with `q.limit`, the newest that many. Only the day files that can hold a match are read. */
-export function readEvents(stateDir: string, q: EventQuery): RecordedEvent[] {
-  const dir = eventsDir(stateDir)
-  if (!existsSync(dir)) return []
-  const from = q.sinceMs === undefined ? '' : dayOf(q.sinceMs)
-  const all = readdirSync(dir).flatMap(f => ({ f, day: dayOfFile(f) })).filter(x => x.day !== undefined && x.day >= from)
-    .sort((a, b) => a.day! < b.day! ? -1 : 1)
-    .flatMap(x => readFileSync(join(dir, x.f), 'utf8').split('\n').flatMap(l => parseEvent(l) ?? []).filter(e => matches(e, q)))
-  return q.limit === undefined ? all : all.slice(-q.limit)
-}
+export const readEvents = (stateDir: string, q: EventQuery): RecordedEvent[] =>
+  readDayFiles(eventsDir(stateDir), q.sinceMs, parseEvent, e => matches(e, q), q.limit)
 
 const detail = (e: RecordedEvent): string => {
   if (e.kind === 'route') return `${e.via}${e.to ? ` → ${e.to}` : ''} · ${e.app}${e.by ? ` · by ${e.by}` : ''}${e.tagged ? ' · tagged' : ''}`

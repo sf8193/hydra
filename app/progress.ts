@@ -4,7 +4,7 @@ import type { ReplyProgress } from '../shared/tool-args.js'
 import { readAct } from '../shared/acts.js'
 import { ITEM_LABEL_MAX, ITEM_NAME_MAX, itemAskKey, lineAskKey, linkKey, type OverviewHolder, type ProgressOverview, type SentItem } from '../shared/home-board.js'
 import { readNotes, turnNotes } from '../shared/overview-reads.js'
-import { turnSeenOf } from '../infra/home-status.js'
+import { answeredAt, turnSeenOf } from '../infra/home-status.js'
 import { formatDuration } from '../infra/util.js'
 import { firstChars } from '../shared/text.js'
 import { decisionsEnabled } from '../infra/hydra-config.js'
@@ -262,10 +262,12 @@ export function applyProgress(info: SessionInfo, progress: ReplyProgress | null 
   if (r.kind === 'set') {
     // A guest's thread is its host's: it neither goes on from what was said there nor uses it up.
     const thread = info.sessionType === 'thread_guest' ? undefined : threadRegistry.get(info.threadId)
-    const before = progressBefore(thread, info.progress, progress?.overview !== undefined && !r.refused)
+    const prev = info.progress
+    const before = progressBefore(thread, prev, progress?.overview !== undefined && !r.refused)
+    const wasAnswered = Boolean(prev?.holder === 'you' && prev.at <= answeredAt(info))
     info.progress = r.progress
     registry.debouncedPersist()
-    emit('session:progress-set', { info, ...before })
+    emit('session:progress-set', { info, ...before, ...(wasAnswered ? { wasAnswered: true as const } : {}) })
   }
   return r
 }

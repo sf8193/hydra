@@ -53,7 +53,7 @@ export function readHost(doc: Table, r: Readers, env: LoadEnv) {
       memoryCooldownMs: duration(vt, 'memory_cooldown', 'vitals', 7 * MAX_DAY_MS) ?? d.memoryCooldownMs,
     }
   }
-  // --- events: how long the event stream is kept ---------------------------------------------------------------------------
+  // --- events: how long the event stream and progress log are kept --------------------------------------------------------
 
   let events: { keepDays: number } | undefined
   const ev = table(doc.events, 'events')

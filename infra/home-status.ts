@@ -7,6 +7,7 @@ import { holderNeed, linesAreNeeds, youKeys, type HomeStatus, type OverviewHolde
 import { openDecisions, type Asked, type Entry } from './decision-log.js'
 import type { SessionInfo } from '../sessions/registry.js'
 import { nowMs } from '../shared/clock.js'
+import { emit } from './event-bus.js'
 
 export type HomeStatusInputs = {
   connected: boolean
@@ -61,9 +62,17 @@ export function markUserMessaged(info: ReplyFields, fromOperator: boolean, now =
   if (fromOperator) markOperatorWrote(info, now)
 }
 
-/** The operator's message reached the session, by any path: it answers what waits on them (needsOperator). */
-export function markOperatorWrote(info: ReplyMarks, now = nowMs()): void {
-  info.lastOperatorMessageAt = now
+type OperatorMarkTarget = ReplyMarks & WaitFields & Partial<Pick<SessionInfo, 'sessionId' | 'tmuxName' | 'threadId'>>
+
+/** The operator's message reached the session, by any path: it answers what waits on them (needsOperator) and ends a standing "you" turn once per turn. */
+export function markOperatorWrote(info: OperatorMarkTarget, now = nowMs()): void {
+  const p = info.progress
+  const wasOnYou = !!p && p.holder === 'you' && p.at > answeredAt(info)
+  // Monotonic: a clock step-back must not move the answer mark earlier than an already-recorded answer and re-open a closed "you" turn.
+  info.lastOperatorMessageAt = Math.max(info.lastOperatorMessageAt ?? 0, now)
+  if (wasOnYou && p.at <= answeredAt(info) && info.sessionId && info.tmuxName && info.threadId) {
+    emit('session:operator-answered', { sessionId: info.sessionId, tmuxName: info.tmuxName, threadId: info.threadId, at: now })
+  }
 }
 
 /**
