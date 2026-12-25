@@ -35,8 +35,9 @@ describe('feedChanges', () => {
   test('an item that follows its builder is held by it', () => {
     expect(diff([item()], [item({ holder: undefined, builder: 'frog' })])[0]!.holder).toEqual({ from: 'me', to: { external: 'frog' } })
   })
-  test('the turn: holder or next; in_flight alone is no change', () => {
+  test('the turn: holder, next or phase; in_flight alone is no change', () => {
     expect(feedChanges(S, state([]), state([], { holder: 'you', next: 'approve' }))).toEqual([{ key: 'otter', url: S.url, turn: true, holder: { from: 'me', to: 'you' }, move: { from: 'go', to: 'approve' } }])
+    expect(feedChanges(S, state([], { phase: ['investigating'] }), state([], { phase: ['fixed', 'deciding'] }))).toEqual([{ key: 'otter', url: S.url, turn: true, label: { from: 'investigating', to: 'fixed · deciding' } }])
     expect(feedChanges(S, state([]), state([]))).toEqual([])
   })
   test('a first progress is all new', () => {

@@ -90,8 +90,9 @@ function progressLines(p: BoardProgress, line: Readonly<Record<LineModule, reado
     const s = p.self
     if (!s) return []
     const move = cutAtWord(s.move, limit)
+    const tag = tagPart(s).label
     return [
-      `• ${s.declared ? `${esc(holderWords(s.holder))} · ` : ''}${actLabel(s.act)}${s.moveUrl ? moveText(move, s.moveUrl) : linked(move)}`,
+      `• ${tag ? `${tag} · ` : ''}${s.declared ? `${esc(holderWords(s.holder))} · ` : ''}${actLabel(s.act)}${s.moveUrl ? moveText(move, s.moveUrl) : linked(move)}`,
       ...(s.waitLine ? [`   ${esc(s.waitLine)}`] : []),
       ...(s.meanwhile ? [`   Meanwhile: ${esc(cutAtWord(s.meanwhile, limit))}`] : []),
     ]

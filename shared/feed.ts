@@ -3,7 +3,7 @@
  * between two progresses of one session, and which of those changes are hand-offs. A gateway draws a change as a line (HomeDrawing.change) in the
  * board's own fields (shared/home-layout.ts), and a hand-off as a nested list (HomeDrawing.handoff).
  */
-import { tagOf } from './phases.js'
+import { tagOf, type Phase } from './phases.js'
 import { actFace, type Act } from './acts.js'
 import { HOLDER_MARKS, itemAskKey, linkLabel, sameLink, type BoardChip, type OverviewHolder, type ProgressOverview, type SentItem } from './home-board.js'
 
@@ -53,7 +53,7 @@ export type FeedChange = {
 }
 
 /** What a feed reads of a session's progress. */
-export type FeedState = { holder?: OverviewHolder; next: string; nextUrl?: string; overview?: Pick<ProgressOverview, 'items'>; /** The reply that first asked each item held by "you" (SessionProgress.askUrls). */ askUrls?: Readonly<Record<string, string>> }
+export type FeedState = { holder?: OverviewHolder; next: string; nextUrl?: string; phase?: Phase[]; overview?: Pick<ProgressOverview, 'items'>; /** The reply that first asked each item held by "you" (SessionProgress.askUrls). */ askUrls?: Readonly<Record<string, string>> }
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
 const delta = <T>(from: T | undefined, to: T | undefined): Delta<T> | undefined => same(from, to) ? undefined : { ...(from !== undefined ? { from } : {}), ...(to !== undefined ? { to } : {}) }
@@ -82,8 +82,9 @@ function itemChange(was: SentItem | undefined, now: SentItem | undefined): FeedC
  */
 export function feedChanges(session: { name: string; url: string }, was: FeedState | undefined, now: FeedState): FeedChange[] {
   const holder = delta<HolderSide>(was?.holder, now.holder)
+  const label = delta(was && tagOf(was).text, tagOf(now).text)
   const next = delta(was?.next || undefined, now.next || undefined)
-  const turn: FeedChange[] = holder || next ? [{ key: session.name, url: session.url, turn: true, ...(holder ? { holder } : {}), ...(next ? { move: next } : {}), ...(next && now.nextUrl ? { moveUrl: now.nextUrl } : {}) }] : []
+  const turn: FeedChange[] = holder || label || next ? [{ key: session.name, url: session.url, turn: true, ...(holder ? { holder } : {}), ...(label ? { label } : {}), ...(next ? { move: next } : {}), ...(next && now.nextUrl ? { moveUrl: now.nextUrl } : {}) }] : []
   const after = drawn(now.overview)
   const left = drawn(was?.overview)
   const take = (match: (i: SentItem) => boolean): SentItem | undefined => { const n = left.findIndex(match); return n < 0 ? undefined : left.splice(n, 1)[0] }

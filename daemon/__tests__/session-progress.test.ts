@@ -164,9 +164,10 @@ test('an unreadable holder is refused with the reason and the last progress stay
 })
 
 test('progress null keeps the holder with the rest', async () => {
-  registry.get(SID)!.progress = { ...KEPT, holder: 'you' }
+  registry.get(SID)!.progress = { ...KEPT, holder: 'you', phase: ['fixing'] }
   await executeTool('reply', { chat_id: THREAD, text: 'z', progress: null }, SID)
   expect(registry.get(SID)!.progress!.holder).toBe('you')
+  expect(registry.get(SID)!.progress!.phase).toEqual(['fixing'])
 })
 
 // Guards: a parent's script having to parse a child's text for whose turn it is: the tool row and `hydra list --json` carry it.

@@ -188,8 +188,9 @@ function rowText(s: BoardSession, tickets: TicketLinks | undefined, line: BoardL
       const own = p.self
       if (!own) return []
       const move = cutAtWord(own.move, limit)
+      const tag = tagPart(own).label
       return [
-        `- ${own.declared ? `${esc(holderWords(own.holder, s.name))} · ` : ''}${actLabel(own.act)}${own.moveUrl ? moveText(move, own.moveUrl) : linked(move)}`,
+        `- ${tag ? `${tag} · ` : ''}${own.declared ? `${esc(holderWords(own.holder, s.name))} · ` : ''}${actLabel(own.act)}${own.moveUrl ? moveText(move, own.moveUrl) : linked(move)}`,
         ...(own.waitLine ? [`  ${own.waitLine}`] : []),
         ...(own.meanwhile ? [`  Meanwhile: ${oneLine(cutAtWord(own.meanwhile, limit))}`] : []),
       ]
