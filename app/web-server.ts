@@ -9,10 +9,11 @@ import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardResponse, ChatResponse, EndedResponse, PageEvent } from '../shared/web-api.js'
 import { homeBoardFor } from './dashboard.js'
 import { homeStatusAction } from '../infra/home-status.js'
+import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
 import type { BoardSession, HomeBoard } from '../shared/home-board.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
 import { endedSessions } from '../sessions/ended-sessions.js'
-import { DESTROY_RE, HEALTH_RE, LIST_RE, PEEK_RE, RESTART_RE, RESUME_RE, THREAD_KILL_RE } from './command-patterns.js'
+import { DESTROY_RE, HEALTH_RE, LIST_RE, PEEK_RE, USAGE_RE, COMMANDS_RE, KILL_RE, RESTART_RE, RESUME_RE, THREAD_KILL_RE } from './command-patterns.js'
 import { RESPAWN_RE } from '../infra/recovery-selection.js'
 import { untilKilled } from './lifecycle/kill.js'
 import { reviveThreadForDelivery } from './recovery.js'
@@ -41,7 +42,7 @@ const MAX_UNREAD_EVENTS = 500
  * Commands that need no session brought back: they act on the ended one, which they would then find running, or ask hydra itself. No
  * pattern that ordinary words match ("review my changes", "recover the file") is here: those are for the session.
  */
-const NO_SESSION_COMMANDS = [RESPAWN_RE, RESUME_RE, THREAD_KILL_RE, DESTROY_RE, PEEK_RE, LIST_RE, HEALTH_RE, RESTART_RE]
+const NO_SESSION_COMMANDS = [RESPAWN_RE, RESUME_RE, THREAD_KILL_RE, DESTROY_RE, PEEK_RE, LIST_RE, HEALTH_RE, RESTART_RE, USAGE_RE, COMMANDS_RE, KILL_RE]
 
 /** A button only where it does something: the board calls a Blocked row actionable, and it has no action (as Slack's Home reads it). */
 export const withRealButtons = (board: HomeBoard): HomeBoard => {
@@ -52,7 +53,7 @@ export const withRealButtons = (board: HomeBoard): HomeBoard => {
 export const liveDeps = {
   endedTurns,
   board: async (): Promise<BoardResponse> => ({
-    board: withRealButtons(await homeBoardFor('', true, BOARD_SESSIONS)),
+    board: withRealButtons(await homeBoardFor('', true, BOARD_SESSIONS, DEFAULT_LAYOUT)),
     own: ownThreads(),
     crashed: crashedSessions(),
     threads: boardThreads(),
@@ -120,8 +121,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const watching = setInterval(() => {
     if (!streams.size) return turns.clear()
     // A session that never connects stops being "starting" by the clock alone, which changes no board and so tells nobody.
-    const still = deps.starting().join()
-    if (still !== starting) { starting = still; tell({ type: 'board' }) }
+    const now = deps.starting().join()
+    if (now !== starting) { starting = now; tell({ type: 'board' }) }
     for (const thread of deps.endedTurns(turns)) tell({ type: 'reread', thread })
   }, TURN_END_MS)
   // A session that came or went changes what its chat says of itself.

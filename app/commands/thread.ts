@@ -265,9 +265,10 @@ async function oneRecoveryPerThread<T>(msg: RecoveryAnchor, run: () => Promise<T
   return withThreadLock(threadId, run)
 }
 
-/** Resolves to why the session was not resumed, or nothing: what the thread is told, for a caller that is not reading it. */
-// `resume <claudeSessionId>` reattaches an earlier conversation from this thread's
-// history instead of the latest one (e.g. after an unwanted handoff).
+/**
+ * `resume <claudeSessionId>` reattaches an earlier conversation from this thread's history instead of the latest one (e.g. after an
+ * unwanted handoff). Resolves to why nothing was resumed, or nothing, for a caller that is not reading the thread.
+ */
 export async function handleResumeIntercept(msg: RecoveryAnchor, claudeSessionIdArg?: string): Promise<string | undefined> {
   return oneRecoveryPerThread(msg, () => resumeThread(msg, claudeSessionIdArg))
 }

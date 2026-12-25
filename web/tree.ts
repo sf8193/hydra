@@ -32,6 +32,8 @@ const isOf = (need: BoardNeed, s: BoardSession) => need.session?.sessionId === s
 function asksOf(board: HomeBoard, s: BoardSession): string[] {
   const listed = board.onYou?.needs.filter(n => isOf(n, s)).map(n => n.text) ?? []
   if (listed.length) return listed
+  // Listed under another session's line (it is that one's builder): that line asks it, once.
+  if (board.onYou?.needs.some(n => n.folded?.some(f => isOf(f, s)))) return []
   const own = s.progress?.self
   const said = s.progress?.overview?.groups.find(g => g.kind === 'you')?.items[0]?.move ?? (own?.holder === 'you' ? own.move : undefined)
   return said ? [said] : s.holds || s.status.state === 'needs_you' ? ['Needs you'] : []
@@ -86,8 +88,8 @@ export type Waiting = {
   /** Since when it has waited, ms, where the board says. */
   since?: number
   row?: Row
-  /** With no row: what the session was on, as far as the board says. */
-  work?: string
+  /** What the session was on, as far as the board says. */
+  work: string
 }
 
 /** Everything that needs the operator, the longest wait first. Home's count, its rows without a session and the question screen are all this list. */
@@ -101,7 +103,7 @@ export function waiting(board: HomeBoard, starting = NONE, crashed = NONE): Wait
   for (const n of needs) if (!all.some(r => isOf(n, r.s))) rowless.set(n.session?.sessionId ?? n.text, [...rowless.get(n.session?.sessionId ?? n.text) ?? [], n])
 
   return [
-    ...all.filter(r => r.need).map((r): Waiting => ({ id: r.s.sessionId, name: r.s.name, mark: r.mark === 'stuck' ? 'stuck' : 'you', asks: r.asks, since: oldest(needs.filter(n => isOf(n, r.s))), row: r })),
+    ...all.filter(r => r.need).map((r): Waiting => ({ id: r.s.sessionId, name: r.s.name, mark: r.mark === 'stuck' ? 'stuck' : 'you', asks: r.asks, since: oldest(needs.filter(n => isOf(n, r.s))), row: r, work: r.s.description })),
     ...[...rowless].map(([id, mine]): Waiting => ({ id, name: mine[0]!.session?.name ?? 'hydra', mark: crashed.has(id) ? 'stuck' : 'you', asks: mine.map(n => n.text), since: oldest(mine), work: work(id, mine[0]!) })),
   ].sort((a, b) => (a.since ?? Infinity) - (b.since ?? Infinity))
 }

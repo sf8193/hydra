@@ -52,6 +52,11 @@ export function Home({ unsent, rows, every, rowless, unread, open, fold, folded,
     return () => { live = false; clearTimeout(wait) }
   }, [query])
 
+  /** A row's fold-out button. */
+  const chevron = (id: string, name: string) => <button class="chev" aria-expanded={peek === id} aria-label={`${peek === id ? 'Hide' : 'Show'} details for ${name}`} onClick={() => setPeek(peek === id ? undefined : id)}>
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" class={peek === id ? 'up' : ''}>{FOLD}</svg>
+  </button>
+
   const submit = async () => {
     if (!query || starting) return
     setStarting(true)
@@ -94,14 +99,12 @@ export function Home({ unsent, rows, every, rowless, unread, open, fold, folded,
               </span>
               <span class="mute age sm">{s.age.replace(/ ago$/, '')}</span>
             </button>
-            <button class="chev" aria-expanded={peek === s.sessionId} aria-label={`${peek === s.sessionId ? 'Hide' : 'Show'} details for ${s.name}`} onClick={() => setPeek(peek === s.sessionId ? undefined : s.sessionId)}>
-              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" class={peek === s.sessionId ? 'up' : ''}>{FOLD}</svg>
-            </button>
+            {chevron(s.sessionId, s.name)}
           </div>
           {peek === s.sessionId && <div class="peek"><div class="pk">
             {r.asks.map(a => <p>{a}</p>)}
             <dl><PrLinks s={s} /></dl>
-            {controls({ id: s.sessionId, name: s.name, mark: 'you', asks: r.asks, row: r })}
+            {controls({ id: s.sessionId, name: s.name, mark: 'you', asks: r.asks, row: r, work: s.description })}
           </div></div>}
         </div>
       })}
@@ -114,9 +117,7 @@ export function Home({ unsent, rows, every, rowless, unread, open, fold, folded,
           <span class="nm"><b>{w.name}</b></span>
           <span class="job"><span>{w.work}</span></span>
           <span class="need" data-s={w.mark}><i class="dot" data-s={w.mark} /><span><span class="vh">Needs you: </span>{w.asks.join(' · ')}</span></span>
-        </Line><button class="chev" aria-expanded={peek === w.id} aria-label={`${peek === w.id ? 'Hide' : 'Show'} details for ${w.name}`} onClick={() => setPeek(peek === w.id ? undefined : w.id)}>
-          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" class={peek === w.id ? 'up' : ''}>{FOLD}</svg>
-        </button></div>
+        </Line>{chevron(w.id, w.name)}</div>
         {peek === w.id && <div class="peek"><div class="pk">{w.asks.map(a => <p>{a}</p>)}{controls(w)}</div></div>}
       </div>
     })}

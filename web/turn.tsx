@@ -6,7 +6,7 @@ import { PrLinks } from './links.js'
 import { doing, type Waiting } from './tree.js'
 
 /** A skip holds only for the questions it was made on: a new one brings the session back. */
-const mark = (w: Waiting) => `${w.id} ${w.asks.join(' ')}`
+const skipKey = (w: Waiting) => `${w.id} ${w.asks.join(' ')}`
 
 export function Turn({ queue, stale, unsent, home, open, controls }: {
   /** Undefined until the board has been read. */
@@ -23,7 +23,7 @@ export function Turn({ queue, stale, unsent, home, open, controls }: {
   const [skipped, setSkipped] = useState<ReadonlySet<string>>(new Set())
   // The session on screen stays until it is skipped or needs nothing: one that has waited longer must not replace it under the typing.
   const [held, setHeld] = useState<string>()
-  const left = queue?.filter(w => !skipped.has(mark(w)))
+  const left = queue?.filter(w => !skipped.has(skipKey(w)))
   const q = left?.find(w => w.id === held) ?? left?.[0]
   useLayoutEffect(() => setHeld(q?.id), [q?.id])
   const chat = q && open(q)
@@ -35,18 +35,18 @@ export function Turn({ queue, stale, unsent, home, open, controls }: {
     </header>
     {unsent}
     {!queue || (stale && !q) ? <div class="clear"><p class="mute" role="status">{stale ? "Couldn't read the sessions." : 'Reading the sessions…'}</p></div> : q ? <>
-      <div class="qa" key={mark(q)}>
+      <div class="qa" key={skipKey(q)}>
         <div class="who"><span class="em" aria-hidden="true">{q.row?.s.emoji}</span><span>{q.name}</span><span class="mute sm">{q.row?.s.age}</span></div>
         <section class="ask" data-s={q.mark}>{q.asks.map(a => <h2>{a}</h2>)}</section>
         <dl class="ctx">
-          <div><dt>Working on</dt><dd>{q.row?.s.description ?? q.work}</dd></div>
+          <div><dt>Working on</dt><dd>{q.work}</dd></div>
           {q.row && doing(q.row.s) && <div><dt>So far</dt><dd>{doing(q.row.s)}</dd></div>}
           {q.row && <PrLinks s={q.row.s} />}
         </dl>
       </div>
       <div class="ans" key={q.id}>
         {controls(q)}
-        <div class="rest"><button onClick={() => setSkipped(was => new Set(was).add(mark(q)))}>Skip for now</button>{chat && <button onClick={chat}>Open chat</button>}</div>
+        <div class="rest"><button onClick={() => setSkipped(was => new Set(was).add(skipKey(q)))}>Skip for now</button>{chat && <button onClick={chat}>Open chat</button>}</div>
       </div>
     </> : <div class="clear">
       <h2>{queue.length ? `You skipped ${queue.length}` : 'Nothing needs you'}</h2>

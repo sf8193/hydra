@@ -107,6 +107,13 @@ describe('page', () => {
     expect(waiting(b, starting).map(w => w.name)).toEqual(['asking', 'signin', 'lost'])
   })
 
+  // Guards: one question counted and asked twice, under the session that lists it and under the builder that owns it.
+  it('counts a need listed under another\'s line once', () => {
+    const at = (sessionId: string) => ({ session: { name: sessionId, url: '', sessionId }, text: 'approve the refund', since: 0 })
+    const got = waiting(board([s('lead', 'working'), { ...s('builder', 'working'), holds: true }], { needs: [{ ...at('lead'), folded: [at('builder')] }], more: 0, pastDay: 0 }))
+    expect(got.map(w => w.id)).toEqual(['lead'])
+  })
+
   it('draws the server\'s tree, what needs the operator first', () => {
     expect(rows(tree, new Set()).map(r => [r.s.name, r.depth, r.mark])).toEqual(
       [['lead', 0, 'working'], ['asks', 1, 'you'], ['kid', 1, 'others'], ['stuck', 0, 'stuck'], ['quiet', 0, 'working']])

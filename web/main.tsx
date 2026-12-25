@@ -65,7 +65,7 @@ function App() {
   const [lost, setLost] = useState(false)
   const [boardFailed, setBoardFailed] = useState(false)
   /** Each restart asked for, with the status it was asked from: once that changes, what became of it is old news. */
-  const [fixes, setFixes] = useState<Record<string, { from: string; state: 'starting' | { error: string } }>>({})
+  const [fixes, setFixes] = useState<Record<string, { from: string; state: 'restarting' | { error: string } }>>({})
   /** The ended sessions opened from a search, by thread: no board row says who they were. */
   const found = useRef<Record<string, { name: string; description: string }>>({})
   const open = useRef(thread)
@@ -165,17 +165,16 @@ function App() {
   const tree = data ? rows(data.board, folded, starting) : []
   // A folded parent hides rows from the lists, not from the counts or an open chat.
   const all = data ? everyRow(data.board, starting) : []
-  const threadOf = (r: Row) => data!.threads[r.s.sessionId]
+  const threadOf = (id: string) => data!.threads[id]
   const openThread = (id: string) => go(`/s/${encodeURIComponent(id)}`)
-  const openRow = (r: Row) => { const id = threadOf(r); if (id) openThread(id) }
+  const openRow = (r: Row) => { const id = threadOf(r.s.sessionId); if (id) openThread(id) }
   const fold = (r: Row) => setFolded(was => { const next = new Set(was); if (!next.delete(r.s.sessionId)) next.add(r.s.sessionId); return next })
-  const cur = all.find(r => threadOf(r) === thread)
+  const cur = all.find(r => threadOf(r.s.sessionId) === thread)
   const main = data?.mainThread
   const crashed = new Set(data?.crashed)
   const owed = data ? waiting(data.board, starting, crashed) : []
   const asks = owed.length
-  const threadFor = (w: Waiting) => data!.threads[w.id]
-  const chatFor = (w: Waiting) => { const id = threadFor(w); return id ? () => openThread(id) : undefined }
+  const chatFor = (w: Waiting) => { const id = threadOf(w.id); return id ? () => openThread(id) : undefined }
 
   const restart = (w: Waiting): Fix | undefined => {
     const status = w.row?.s.status
@@ -183,12 +182,12 @@ function App() {
     const shown = status ? (w.row!.mark === 'stuck' && status.actionable ? status.state : undefined)
       : crashed.has(w.id) ? 'crashed' : undefined
     if (!shown) return undefined
-    const set = (state: 'starting' | { error: string } | undefined) => setFixes(({ [w.id]: _, ...rest }) => state ? { ...rest, [w.id]: { from: shown, state } } : rest)
+    const set = (state: 'restarting' | { error: string } | undefined) => setFixes(({ [w.id]: _, ...rest }) => state ? { ...rest, [w.id]: { from: shown, state } } : rest)
     return {
       label: shown === 'crashed' || shown === 'disconnected' ? 'Restart' : 'Unstick',
       state: fixes[w.id]?.state,
       run: () => {
-        set('starting')
+        set('restarting')
         // Answered once the session has started, which can take tens of seconds.
         const late = setTimeout(() => set({ error: "Couldn't confirm it restarted." }), RESTART_MS)
         call(`/api/sessions/${encodeURIComponent(w.id)}/fix`, { shown })
@@ -198,7 +197,7 @@ function App() {
     }
   }
   const controls = (w: Waiting) => {
-    const to = threadFor(w), fix = restart(w), on = w.asks.join('\n')
+    const to = threadOf(w.id), fix = restart(w), on = w.asks.join('\n')
     return <>
       {fix && <Restart fix={fix} />}
       {to && data!.own.includes(w.id) && <Reply key={to} name={w.name} draft={drafts[to] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [to]: text }))}
@@ -206,9 +205,9 @@ function App() {
     </>
   }
 
-  // A session with no row (it crashed, or ended) is still called by its name.
-  const offBoard = thread ? owed.find(w => !w.row && threadFor(w) === thread) : undefined
-  const gone = offBoard ? { name: offBoard.name, description: offBoard.work! } : thread ? found.current[thread] : undefined
+  // A session with no row (crashed, ended, or off the board) is still called by its name.
+  const offBoard = thread ? owed.find(w => !w.row && threadOf(w.id) === thread) : undefined
+  const gone = offBoard ? { name: offBoard.name, description: offBoard.work } : thread ? found.current[thread] : undefined
   const name = cur?.s.name ?? (thread === main ? 'main' : gone?.name ?? 'session')
   const kin = cur ? [
     ...all.filter(r => r.s === cur.parent).map(r => ['Parent', r] as const),
@@ -217,7 +216,7 @@ function App() {
 
   const tab = 'tab' in route ? route.tab : undefined
   const unsent = <Unsent outbox={outbox} retry={post} dismiss={o => setOutbox(all => all.filter(x => x.key !== o.key))}
-    nameOf={id => all.find(r => threadOf(r) === id)?.s.name ?? (id === main ? 'main' : found.current[id]?.name ?? 'a session')} />
+    nameOf={id => all.find(r => threadOf(r.s.sessionId) === id)?.s.name ?? (id === main ? 'main' : found.current[id]?.name ?? 'a session')} />
 
   return <div class={thread || 'turn' in route ? 'app insession' : 'app'}>
     <Sidebar rows={tree} slim={slim} toggle={() => setSlim(!slim)} current={thread === undefined ? undefined : thread === main ? 'main' : cur?.s.sessionId}
@@ -228,7 +227,7 @@ function App() {
       {boardFailed && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={() => void loadBoard()}>Try again</button></p>}
       {'turn' in route ? <Turn queue={data && owed} stale={boardFailed} unsent={unsent} home={() => go('/home')} open={chatFor} controls={controls} />
       : thread ? <div class="sess">
-        <SessionHeader name={name} title={cur?.s.description ?? gone?.description ?? name} cur={cur} kin={kin} others={owed.filter(w => threadFor(w) !== thread).length} open={openRow} back={() => go('/home')} />
+        <SessionHeader name={name} title={cur?.s.description ?? gone?.description ?? name} cur={cur} kin={kin} others={owed.filter(w => threadOf(w.id) !== thread).length} open={openRow} back={() => go('/home')} />
         <div class="cols">
           <ChatView key={thread} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread} reload={() => loadChat(thread)}
             draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={text => send(thread, text)} retry={post} />

@@ -3,12 +3,12 @@
 import type { Outgoing } from './store.js'
 
 /** A session's restart: whether one can be asked for, and how the last one went. */
-export type Fix = { label: string; run: () => void; state?: 'starting' | { error: string } }
+export type Fix = { label: string; run: () => void; state?: 'restarting' | { error: string } }
 
 export function Restart({ fix }: { fix: Fix }) {
   return <div class="acts">
-    <button class="btn" disabled={fix.state === 'starting'} onClick={fix.run}>{fix.label}</button>
-    <span role="status" class="sm">{fix.state === 'starting' ? 'Restarting…' : fix.state?.error}</span>
+    <button class="btn" disabled={fix.state === 'restarting'} onClick={fix.run}>{fix.label}</button>
+    <span role="status" class="sm">{fix.state === 'restarting' ? 'Restarting…' : fix.state?.error}</span>
   </div>
 }
 
