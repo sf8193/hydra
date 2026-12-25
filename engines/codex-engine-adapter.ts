@@ -70,6 +70,7 @@ export class CodexEngineAdapter implements EngineAdapter {
   static COMPOSER_POLL_MS = 100
   readonly provider = 'codex' as const
   readonly channel = 'engine' as const
+  readonly window = 'hydra-chat'
   constructor(
     private readonly engine: CodexEngine,
     private readonly proc: typeof codexLaunchProcess,

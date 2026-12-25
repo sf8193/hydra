@@ -1,0 +1,60 @@
+// The two reads of the panel beside a web chat.
+import { afterAll, afterEach, expect, spyOn, test } from 'bun:test'
+import { panelOf, screenOf } from '../../app/web-panel.js'
+import { liveDeps, startWebServer } from '../../app/web-server.js'
+import { _setWatchForTesting, unwatchBySession } from '../../connectors/github/pr-watch.js'
+import { WebGateway } from '../../gateways/web.js'
+import { hosts } from '../../infra/host/pool.js'
+import { _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
+import { registry, type SessionInfo } from '../../sessions/registry.js'
+import { fakeAdapter } from './test-harness.js'
+import './arm-gate.js'
+
+const THREAD = 'web-00000000-0000-4000-8000-0000000000aa'
+const screen = spyOn(hosts.local, 'screen')
+afterAll(() => screen.mockRestore())
+
+function seed(liveness: 'alive' | 'dead', over: Record<string, unknown> = {}) {
+  _setDaemonStartedAtForTesting(0)
+  const s = { sessionId: 'wp', tmuxName: 'wp', topic: 't', threadId: THREAD, createdAt: 5, lastActive: 1, listening: false, engine: 'claude', sessionType: 'thread_owner',
+    adapter: fakeAdapter({ liveness: () => liveness }), ...over } as unknown as SessionInfo
+  registry.set('wp', s)
+  registry.setThread(THREAD, 'wp')
+  return s
+}
+afterEach(() => {
+  const s = registry.get('wp')
+  if (s) unwatchBySession(s)
+  registry.delete('wp'); registry.deleteThread(THREAD); _setDaemonStartedAtForTesting(undefined); screen.mockReset()
+})
+
+// Guards: a link past the board's 5 vanished from the panel; a state hydra does not know was made up.
+test('the panel lists every link with an address, and a state only where hydra has one', () => {
+  const artifacts = [1, 2, 3, 4, 5, 6].map(n => `https://github.com/o/repo/pull/${n}`)
+  const s = seed('alive', { artifacts, contextLinks: ['slack:channel:C0ABC123:ops'] })
+  _setWatchForTesting({ prUrl: artifacts[0]!, owner: 'o', repo: 'repo', prNumber: 1, title: 'Fix it', to: s.threadId, revive: true, threadId: s.threadId, lastCheckedAt: '2026-11-08T00:00:00Z',
+    lastReviewCommentId: 0, lastIssueCommentId: 0, lastReviewId: 0, lastHeadSha: 'h', lastCheckStatus: 'success', createdAt: 1 })
+  const panel = panelOf(THREAD)!
+  expect(panel.startedAt).toBe(5)
+  expect(panel.links).toHaveLength(6)
+  expect(panel.links[0]).toEqual({ title: 'Fix it', url: artifacts[0]!, repo: 'repo', state: 'checks passed' })
+  expect(panel.links[1]).toEqual({ title: 'repo#2', url: artifacts[1]!, repo: 'repo' })
+})
+
+// Guards: the page said a session had ended when only its terminal could not be read; an ended one showed a screen.
+test('the screen is the running session\'s pane with its colours: 404 with none running, 503 when it cannot be read', async () => {
+  const server = startWebServer(new WebGateway('/unused').page, 0, '', { ...liveDeps, isThreadId: () => true })
+  const get = async (path: string) => { const r = await fetch(`http://127.0.0.1:${server.port}/api/chats/${THREAD}/${path}`); return [r.status, await r.json()] }
+  try {
+    seed('dead', { deadAt: 1 })
+    expect([(await get('screen'))[0], (await get('panel'))[0]]).toEqual([404, 404])
+    expect(screen).not.toHaveBeenCalled()
+    seed('alive')   // running, never connected: starting or stuck, the terminal is what says why
+    screen.mockResolvedValue('\x1b[31mred')
+    expect(await get('screen')).toEqual([200, { text: '\x1b[31mred' }])
+    expect(screen.mock.calls[0]).toEqual([{ tmuxName: 'wp', window: undefined }, { ansi: true }])
+    screen.mockRejectedValue(new Error('tmux timed out'))
+    expect(await get('screen')).toEqual([503, { error: 'the terminal could not be read: tmux timed out' }])
+  } finally { server.stop() }
+  expect(await screenOf('web-nobody')).toBeUndefined()
+})
