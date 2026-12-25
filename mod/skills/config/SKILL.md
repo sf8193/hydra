@@ -30,7 +30,7 @@ hydra.toml lives in the daemon's state directory: `<state>/hydra.toml`. The daem
 **`config propose` sends the whole file as it should be after the change.** Copy hydra.toml, edit the copy, and propose the copy.
 - The daemon checks that the copy loads, then shows the operator the diff and what it means, with Approve and Reject buttons.
 - It writes only on Approve. It keeps a backup first, and refuses if hydra.toml changed since the proposal.
-- A proposal expires after 24 hours, or when the daemon restarts.
+- A proposal expires after 24 hours. Waiting proposals survive a daemon restart.
 - `--why` holds at most 300 characters. The file may not pass 256 KB.
 - One proposer may have 3 waiting; 10 may wait in all.
 - **Void a proposal you no longer stand behind:** `hydra config void <id>`. Its card loses its buttons and says you voided it, and the operator has one less card to clear. Only the session that proposed it can, from its own shell.

@@ -73,6 +73,7 @@ import { afterGatewayUp } from './app/boot-after-gateway.js'
 import { startGoneCrashSweep, intervalClock } from './app/gone-crashes.js'
 import { resumeRuns } from './app/protocol/resume.js'
 import { bootDecisions } from './app/decisions.js'
+import { loadConfigProposals } from './app/config-proposals.js'
 import { nowMs } from './shared/clock.js'
 
 const OUTAGE_THRESHOLD_MS = 10 * 60_000
@@ -212,6 +213,8 @@ export async function boot(): Promise<void> {
   // What was queued for a session is held to the same rule when it is flushed (bridge-transport.ts).
   setDeliveryGate(deliveryRefusal)
   transport.restorePersistedQueues()
+  const proposalsRestored = loadConfigProposals()
+  if (proposalsRestored) process.stderr.write(`daemon: restored ${proposalsRestored} waiting config proposal(s)\n`)
   startBridgeServer()
 
   bindDaemon()

@@ -11,8 +11,10 @@
 // The message the operator approves says first what the change means (config/change-summary.ts: the loaded config before against
 // the loaded config after, with every change to access, the operator, people's addresses, rules, confinement and what a session is
 // told or runs marked ⚠️, and any loader warning the change adds), then shows hydra's own diff of the file as it is now against the proposed file. Approving writes
-// exactly the proposed file, only if hydra.toml is still what the diff was taken from (else nothing is written). Proposals are kept
-// in memory: a daemon restart drops them, and a click on one then says so.
+// exactly the proposed file, only if hydra.toml is still what the diff was taken from (else nothing is written). Waiting proposals
+// are saved to `config-proposals.json` in the state dir (`0600`, atomic rename) so their cards survive a daemon restart;
+// `loadConfigProposals()` reads them back at boot, checking each against its `sha256` in `config-changes.jsonl` and dropping any
+// that expired, already ended, or do not match.
 //
 // The proposer, and only it, may void a proposal still waiting (`hydra config void <id>`, or `config propose --replaces <id>`,
 // which voids it once the new one has reached the operator): its cards lose their buttons and say so, and nothing is written.
@@ -20,8 +22,8 @@
 // The operator sees every line of the change they approve. A diff too long for the message goes whole on the same message as an attached file, with the
 // lines it adds and removes counted in the text; where the platform cannot attach one there, the proposal is refused, never cut.
 
-import { randomBytes } from 'crypto'
-import { appendFileSync, closeSync, constants, copyFileSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'fs'
+import { createHash, randomBytes } from 'crypto'
+import { appendFileSync, closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync } from 'fs'
 import { basename, join } from 'path'
 import { STATE_DIR, gateway, PLATFORM } from '../infra/config.js'
 import { BUSY, withHydraTomlLock, writeKeepingMode } from '../infra/append.js'
@@ -50,8 +52,12 @@ export const MAX_TOML_BYTES = 256 * 1024
 export const MAX_DIFF_BYTES = MAX_TOML_BYTES
 /** Each decision, one JSON line: who proposed, why, who decided (or that its proposer voided it), the diff, the backup. */
 export const CONFIG_CHANGES_LOG = 'config-changes.jsonl'
+/** Proposals still waiting for the operator, kept across a daemon restart (0600, atomic rename). */
+export const CONFIG_PROPOSALS_FILE = 'config-proposals.json'
 
-const CLICK_RE = /^cfgprop:(approve|reject):([0-9a-f]{10})$/
+const ID_HEX = '[0-9a-f]{10}'
+const ID_RE = new RegExp(`^${ID_HEX}$`)
+const CLICK_RE = new RegExp(`^cfgprop:(approve|reject):(${ID_HEX})$`)
 
 /** `by`: who proposed, as messages name it. `session`: the proposing session's id, which alone may void it (a name is reused, an id is not);
  *  absent, with `thread`, for a caller with no session token. `thread`: the proposing session's thread, told the outcome. `file`: a rules file the
@@ -65,8 +71,118 @@ type Card = { messages: SentMessage[]; text: string }
 const target = (p: { file?: string }) => p.file ?? 'hydra.toml'
 const pending = new Map<string, Proposal>()
 
-/** Tests: forget every proposal. */
-export function _clearProposalsForTesting(): void { pending.clear() }
+/** Tests: forget every proposal in memory, and remove the saved file unless `keepFile` is set (as a restart does). */
+export function _clearProposalsForTesting(keepFile = false, stateDir = STATE_DIR): void {
+  pending.clear()
+  replacing.clear()
+  if (!keepFile) rmSync(join(stateDir, CONFIG_PROPOSALS_FILE), { force: true })
+}
+
+const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every(x => typeof x === 'string')
+const isCard = (v: unknown): v is Card => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  const c = v as Record<string, unknown>
+  return typeof c.text === 'string' && Array.isArray(c.messages) && c.messages.every(m =>
+    !!m && typeof m === 'object' && !Array.isArray(m) && typeof (m as SentMessage).id === 'string' && typeof (m as SentMessage).channelId === 'string')
+}
+const isSummary = (v: unknown): v is ChangeSummary => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  const s = v as Record<string, unknown>
+  return isStrings(s.loud) && isStrings(s.plain) && isStrings(s.newWarnings)
+}
+const isDisk = (v: unknown): v is { onRecord: boolean; diff: string[] } => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  const d = v as Record<string, unknown>
+  return typeof d.onRecord === 'boolean' && isStrings(d.diff)
+}
+
+/** SHA-256 of the proposal as posted to the operator, recorded on its `proposed` line in `config-changes.jsonl` and checked at boot
+ *  so a tampered `config-proposals.json` cannot slip unshown text or a forged proposer/target into Approve or Void. */
+function proposalHash(p: Proposal & { card: Card }): string {
+  return createHash('sha256').update(JSON.stringify([
+    p.id, p.by, p.session ?? null, p.thread ?? null, p.why, p.base, p.text, p.at, p.diff,
+    p.card.text, p.card.messages.map(m => [m.id, m.channelId]),
+    p.file === undefined
+      ? ['toml', p.summary.loud, p.summary.plain, p.summary.newWarnings]
+      : ['rules', p.file, p.target, p.cites, p.missLines, p.disk ? [p.disk.onRecord, p.disk.diff] : null],
+  ])).digest('hex')
+}
+
+function parseProposal(v: unknown): (Proposal & { card: Card }) | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined
+  const o = v as Record<string, unknown>
+  if (typeof o.id !== 'string' || !ID_RE.test(o.id) || typeof o.by !== 'string' || !o.by) return undefined
+  if (o.session !== undefined && typeof o.session !== 'string') return undefined
+  if (o.thread !== undefined && typeof o.thread !== 'string') return undefined
+  if (typeof o.why !== 'string' || typeof o.base !== 'string' || typeof o.text !== 'string') return undefined
+  if (typeof o.at !== 'number' || !Number.isFinite(o.at) || !isStrings(o.diff)) return undefined
+  if (!isCard(o.card)) return undefined
+  const common = {
+    id: o.id, by: o.by,
+    ...(o.session !== undefined && { session: o.session }),
+    ...(o.thread !== undefined && { thread: o.thread }),
+    why: o.why, base: o.base, text: o.text, at: o.at, diff: o.diff,
+    card: { text: o.card.text, messages: o.card.messages.map(m => ({ id: m.id, channelId: m.channelId })) },
+  }
+  if (o.file === undefined) {
+    if (!isSummary(o.summary)) return undefined
+    return { ...common, summary: { loud: o.summary.loud, plain: o.summary.plain, newWarnings: o.summary.newWarnings } }
+  }
+  if (typeof o.file !== 'string' || typeof o.target !== 'string' || !isStrings(o.cites) || !isStrings(o.missLines)) return undefined
+  if (o.disk !== undefined && !isDisk(o.disk)) return undefined
+  return { ...common, file: o.file, target: o.target, cites: o.cites, missLines: o.missLines, ...(o.disk !== undefined && { disk: { onRecord: o.disk.onRecord, diff: o.disk.diff } }) }
+}
+
+/** Writes every sent waiting proposal to `config-proposals.json` (0600, atomic rename); a write error is logged and memory stands. */
+function savePending(stateDir: string): void {
+  const path = join(stateDir, CONFIG_PROPOSALS_FILE)
+  const sent = [...pending.values()].filter((p): p is Proposal & { card: Card } => p.card !== undefined)
+  try { atomicWriteFileSync(path, JSON.stringify({ proposals: sent }, null, 1) + '\n', 0o600) } catch (e) {
+    process.stderr.write(`daemon: config proposals: could not save ${path}: ${(e as Error).message}\n`)
+  }
+}
+
+/** Boot, before the CLI socket and gateway start: restores waiting proposals from `config-proposals.json`, dropping any that expired,
+ *  already have a decision in `config-changes.jsonl`, fail schema checks, or do not match their recorded `sha256`. Returns how many were restored. */
+export function loadConfigProposals(stateDir = STATE_DIR, now = nowMs()): number {
+  const path = join(stateDir, CONFIG_PROPOSALS_FILE)
+  if (!existsSync(path)) return 0
+  let raw: unknown
+  try { raw = JSON.parse(readFileSync(path, 'utf8')) } catch (e) {
+    process.stderr.write(`daemon: config proposals: could not read ${path}: ${(e as Error).message}\n`)
+    return 0
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !Array.isArray((raw as { proposals?: unknown }).proposals)) {
+    process.stderr.write(`daemon: config proposals: could not read ${path}: expected { proposals: [...] }\n`)
+    return 0
+  }
+  const { events, hashes } = logState(stateDir)
+  let pruned = false
+  let restored = 0
+  for (const entry of (raw as { proposals: unknown[] }).proposals) {
+    const p = parseProposal(entry)
+    if (!p) {
+      pruned = true
+      process.stderr.write(`daemon: config proposals: skipped invalid saved entry in ${path}\n`)
+      continue
+    }
+    if (now - p.at > PROPOSAL_TTL_MS || events.get(p.id) !== 'proposed') {
+      pruned = true
+      continue
+    }
+    const expected = hashes.get(p.id)
+    if (!expected || expected !== proposalHash(p)) {
+      pruned = true
+      process.stderr.write(`daemon: config proposals: refused saved proposal ${p.id}: content does not match ${CONFIG_CHANGES_LOG}\n`)
+      continue
+    }
+    if (pending.has(p.id)) { pruned = true; continue }
+    pending.set(p.id, p)
+    restored++
+  }
+  if (pruned) savePending(stateDir)
+  return restored
+}
 
 /** A diff line that holds ``` would end the message's code block early: a zero-width space between the backticks of any run of three or more keeps it inside, and looks the same. */
 const fenceSafe = (line: string) => line.replace(/`{3,}/g, run => [...run].join('\u200B'))
@@ -193,7 +309,7 @@ export async function proposeConfigChange(input: { by: string; session?: string;
   if (input.file !== undefined && !decisionsEnabled()) return { ok: false, error: '--file names a rules file, which belongs to decisions; they are turned off ([decisions] enabled in hydra.toml)' }
   const cites = input.cites ?? []
   if (cites.length && input.file === undefined) return { ok: false, error: '--cites goes with --file: it names the decision misses a rules edit answers' }
-  dropExpired(d.now)
+  dropExpired(d.now, d.stateDir)
   const replaced = input.replaces === undefined ? undefined : ownWaiting(input.replaces, input.session, input.by, d.stateDir)
   if (replaced && 'error' in replaced) return { ok: false, error: `--replaces: ${replaced.error}` }
   // Held while this one is made and sent, so a second --replaces of it is refused instead of both leaving it out of the limits.
@@ -220,42 +336,51 @@ async function sendProposal(input: { by: string; session?: string; thread?: stri
     pending.delete(p.id)
     return { ok: false, error: `the proposal could not be sent to the operator; nothing is waiting${replaced ? `, and ${replaced.id} still is` : ''}` }
   }
-  p.card = { messages, text: shown.text }
+  const card: Card = { messages: messages.map(m => ({ id: m.id, channelId: m.channelId })), text: shown.text }
+  p.card = card
   // Voided only now, so the operator always has one of the two to decide. A click on it while this one was sent took it first, and
   // stands: the proposer is told how it ended. Nothing awaits between this check and the void taking it.
   const voids = !!replaced && pending.get(replaced.id) === replaced
-  record(d.stateDir, { event: 'proposed', id: p.id, by: p.by, why: p.why, at: new Date(d.now).toISOString(), ...(p.file === undefined ? { summary: p.summary } : { file: p.file, cites: p.cites, ...(p.disk && { disk: p.disk.diff }) }), ...(shown.file && { attached: shown.file.name }), ...(voids && { replaces: replaced.id }), diff: p.diff })
+  record(d.stateDir, { event: 'proposed', id: p.id, by: p.by, why: p.why, at: new Date(d.now).toISOString(), sha256: proposalHash({ ...p, card }), ...(p.file === undefined ? { summary: p.summary } : { file: p.file, cites: p.cites, ...(p.disk && { disk: p.disk.diff }) }), ...(shown.file && { attached: shown.file.name }), ...(voids && { replaces: replaced.id }), diff: p.diff })
   if (voids) await closeVoided(replaced, d, p.id)
+  else if (pending.get(p.id) === p) savePending(d.stateDir)
   return { ok: true, id: p.id, attached: !!shown.file, ...(replaced && (voids ? { replaced: replaced.id } : { notReplaced: notWaiting(d.stateDir, replaced.id) })) }
 }
 
-const dropExpired = (now: number): void => { for (const [id, p] of pending) if (now - p.at > PROPOSAL_TTL_MS) pending.delete(id) }
-
-/** How the config-changes log says a proposal ended, for one no longer waiting: the event that ended it, whatever its place in the log (an
- *  operator can decide one before the last DM of it is sent, and so before its `proposed` line); `proposed` when none did; undefined when the log never had it. */
-function endedBy(stateDir: string, id: string): string | undefined {
-  let text: string
-  try { text = readFileSync(join(stateDir, CONFIG_CHANGES_LOG), 'utf8') } catch { return undefined }
-  let ended: string | undefined
-  for (const line of text.split('\n')) {
-    if (!line.includes(id)) continue
-    try {
-      const e = JSON.parse(line) as { id?: unknown; event?: unknown }
-      if (e.id === id && typeof e.event === 'string' && (e.event !== 'proposed' || ended === undefined)) ended = e.event
-    } catch { /* a torn line says nothing */ }
-  }
-  return ended
+function dropExpired(now: number, stateDir: string): void {
+  let dropped = false
+  for (const [id, p] of pending) if (now - p.at > PROPOSAL_TTL_MS) { pending.delete(id); dropped = true }
+  if (dropped) savePending(stateDir)
 }
 
-/** Why a proposal no longer waits, in words, from its last logged event: a proposal is kept in memory, so after a restart only the log knows it. */
+/** What `config-changes.jsonl` says of each proposal id: the event that ended it (or `proposed` when none did; an operator can decide
+ *  one before the last DM is sent, so a terminal event can appear before `proposed`), and the `sha256` from its `proposed` line. */
+function logState(stateDir: string): { events: Map<string, string>; hashes: Map<string, string> } {
+  const events = new Map<string, string>()
+  const hashes = new Map<string, string>()
+  let text: string
+  try { text = readFileSync(join(stateDir, CONFIG_CHANGES_LOG), 'utf8') } catch { return { events, hashes } }
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue
+    try {
+      const e = JSON.parse(line) as { id?: unknown; event?: unknown; sha256?: unknown }
+      if (typeof e.id !== 'string' || typeof e.event !== 'string') continue
+      if (e.event !== 'proposed' || !events.has(e.id)) events.set(e.id, e.event)
+      if (e.event === 'proposed' && typeof e.sha256 === 'string') hashes.set(e.id, e.sha256)
+    } catch { /* a torn line says nothing */ }
+  }
+  return { events, hashes }
+}
+
+/** Why a proposal no longer waits, in words, from its last logged event. */
 const ENDED: Record<string, string> = {
   applied: 'the operator approved it and it was applied', 'not-applied': 'the operator approved it, and it could not be applied',
   rejected: 'the operator rejected it', voided: 'its proposer voided it',
 }
 function notWaiting(stateDir: string, id: string): string {
-  const event = endedBy(stateDir, id)
+  const event = logState(stateDir).events.get(id)
   if (event === undefined) return `no proposal ${id} was made (check the id: \`hydra config propose\` printed it)`
-  return `proposal ${id} is no longer waiting: ${ENDED[event] ?? 'it expired, or hydra restarted since (a restart drops every proposal)'}`
+  return `proposal ${id} is no longer waiting: ${(Object.hasOwn(ENDED, event) ? ENDED[event] : undefined) ?? 'it expired'}`
 }
 
 /** Proposals a `--replaces` holds while its new proposal is made and sent. */
@@ -272,7 +397,7 @@ function ownWaiting(id: string, session: string | undefined, by: string, stateDi
     ? `proposal ${id} was made by an earlier session named ${p.by}, not this one; only the session that made a proposal can void it, so only the operator can end this one, with Reject`
     : `proposal ${id} is ${p.by}'s; only the session that proposed it can void it` }
   if (replacing.has(id)) return { error: `proposal ${id} is already being replaced by another proposal of yours` }
-  // Set before its id is returned to anyone, so a proposer can only name one that has it.
+  // Set before its id is returned to anyone (and before it is persisted), so a proposer can only name one that has it.
   if (!p.card) return { error: `proposal ${id} is still being sent to the operator; try again in a moment` }
   return p
 }
@@ -282,6 +407,7 @@ function ownWaiting(id: string, session: string | undefined, by: string, stateDi
 async function closeVoided(p: Proposal, d: Pick<ProposeDeps, 'close' | 'now' | 'stateDir'>, replacedBy?: string): Promise<number> {
   pending.delete(p.id)
   record(d.stateDir, { event: 'voided', id: p.id, by: p.by, ...(p.file !== undefined && { file: p.file }), why: p.why, at: new Date(d.now).toISOString(), ...(replacedBy && { replacedBy }), diff: p.diff })
+  savePending(d.stateDir)
   process.stderr.write(`daemon: config proposal ${p.id} voided by its proposer ${p.by}${replacedBy ? `, replaced by ${replacedBy}` : ''}\n`)
   const line = `\n🚫 Voided by its proposer${replacedBy ? `, replaced by \`${replacedBy}\`` : ''}. Nothing was written.`
   // An edit that fails leaves a card with buttons: a click on it then says the proposal is no longer waiting.
@@ -295,7 +421,7 @@ async function closeVoided(p: Proposal, d: Pick<ProposeDeps, 'close' | 'now' | '
 /** `hydra config void <id>`: the session that proposed it takes it back while it waits. Nothing is written; its cited misses stay
  *  unreviewed. `closed` of `cards`: the operator's cards that now say so (one whose edit failed keeps its buttons, and a click on it is refused). */
 export async function voidProposal(input: { session: string; by: string; id: string }, d: Pick<ProposeDeps, 'close' | 'now' | 'stateDir'> = liveDeps()): Promise<{ ok: true; closed: number; cards: number } | { ok: false; error: string }> {
-  dropExpired(d.now)
+  dropExpired(d.now, d.stateDir)
   const p = ownWaiting(input.id, input.session, input.by, d.stateDir)
   if ('error' in p) return { ok: false, error: p.error }
   return { ok: true, closed: await closeVoided(p, d), cards: p.card!.messages.length }
@@ -359,7 +485,7 @@ export function decideConfigClick(customId: string, userId: string, now: number)
   if (!m) return { kind: 'not-ours' }
   if (!operatorIds().includes(userId)) return { kind: 'refuse', text: "Not authorized: only hydra.toml's operator can approve or reject a change to it." }
   const p = pending.get(m[2])
-  if (!p) return { kind: 'refuse', text: 'This proposal is no longer waiting: it was decided, its proposer voided it, it expired, or hydra restarted since. Ask for a fresh one.' }
+  if (!p) return { kind: 'refuse', text: 'This proposal is no longer waiting: it was decided, its proposer voided it, or it expired. Ask for a fresh one.' }
   if (now - p.at > PROPOSAL_TTL_MS) return { kind: 'refuse', text: 'This proposal expired. Ask for a fresh one.' }
   return { kind: m[1] as 'approve' | 'reject', p }
 }
@@ -381,6 +507,9 @@ function applyRules(p: Proposal & { file: string }, stateDir: string, now: numbe
   const real = realpathSync(p.file)
   if (real !== p.target || lstatSync(p.target).isSymbolicLink()) return { ok: false, error: `${p.file} now resolves to ${real}, not ${p.target}, where it was when this was proposed; it may have been replaced by a link. Nothing was written. Ask for a fresh proposal.` }
   if (readFileSync(p.file, 'utf8') !== p.base) return { ok: false, error: `${p.file} changed after this was proposed, so the diff above no longer says what approving would do. Nothing was written; ask for a fresh proposal.` }
+  // A proposal accepting a hand edit (`p.text === p.base`) leaves the file equal to `p.base`: check the recorded approval so a crash
+  // between `approveRules` and removing the proposal cannot apply it a second time.
+  if (p.text === p.base && approvedRules(stateDir, p.file) === p.text) return { ok: false, error: `${p.file} already holds this approved text. Nothing was written.` }
   const backup = backupName(stateDir, basename(p.file), now, p.id)
   copyFileSync(p.file, backup)
   // To the approved place, not through the path: a rules file kept as a symlink stays one, and its target takes the edit.
@@ -452,6 +581,7 @@ export async function onConfigClick(click: ButtonClick, now: number, stateDir: s
   if (d.kind === 'reject') {
     pending.delete(d.p.id)
     record(stateDir, { event: 'rejected', ...base })   // the cited misses stay unreviewed: no edit answered them
+    savePending(stateDir)
     process.stderr.write(`daemon: config proposal ${d.p.id} from ${d.p.by} rejected by ${click.userId}\n`)
     // The message first: the platform gives a click's update a few seconds, and telling the proposer can take longer.
     await onMessage(d.p.id, () => click.clearButtons(`${click.messageContent}\n❌ Rejected by ${who}. Nothing was written.`))
@@ -464,13 +594,15 @@ export async function onConfigClick(click: ButtonClick, now: number, stateDir: s
   pending.delete(d.p.id)
   if (!r.ok) {
     record(stateDir, { event: 'not-applied', ...base, error: r.error })
+    savePending(stateDir)
     process.stderr.write(`daemon: config proposal ${d.p.id} from ${d.p.by} approved by ${click.userId} but not applied: ${r.error}\n`)
     const line = `\n⚠️ Approved by ${who}, not applied: ${r.error}`
     await onMessage(d.p.id, () => click.clearButtons(click.messageContent + (line.length > OUTCOME_ROOM ? `${line.slice(0, OUTCOME_ROOM - 40)}… (in full: ${CONFIG_CHANGES_LOG})` : line)))
     return tellProposer(d.p, `approved, but not applied: ${r.error}`, tell)
   }
-  if (d.p.file === undefined) reloadHydraConfig()
   record(stateDir, { event: 'applied', ...base, backup: r.backup })
+  savePending(stateDir)
+  if (d.p.file === undefined) reloadHydraConfig()
   markReviewed(d.p, stateDir, now)
   process.stderr.write(`daemon: config proposal ${d.p.id} from ${d.p.by} applied, approved by ${click.userId}; backup ${r.backup}\n`)
   await onMessage(d.p.id, () => click.clearButtons(`${click.messageContent}\n✅ Applied, approved by ${who}. Backup: \`${r.backup}\``))
