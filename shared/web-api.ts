@@ -24,7 +24,10 @@ export type ChatResponse = {
   messages: (ChatMessage & { key?: string })[]
   /** How the thread's sessions ended, to be shown among the messages by `at`. */
   notices: { id: string; at: string; text: string }[]
-  /** No session is running here, and writing brings it back, which can take tens of seconds. A `reread` says when this changes. */
+  /**
+   * No session is running here, and writing tries to bring it back, which can take tens of seconds; when it can't, the send is refused with
+   * the reason. A `reread` says when a session comes or goes, not when a wait after failed starts begins or ends.
+   */
   ended?: true
 }
 /** POST /api/chats/:thread/messages. `key` is the page's own: the same key again to that chat sends nothing and returns the first id. */

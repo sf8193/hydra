@@ -245,7 +245,7 @@ export type PageLink = {
   /** The operator writes `text` in `thread`: it goes the way any inbound message does. Returns its id. `key` goes out on the event. */
   post(thread: string, text: string, key: string): string
   /** The server hands over how it puts a chat together, so the gateway's history reads answer with the chat the page shows. */
-  reads(chat: (thread: string) => ChatResponse): void
+  setChatReader(chat: (thread: string) => ChatResponse): void
 }
 
 export interface ChatGateway {

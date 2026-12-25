@@ -287,7 +287,7 @@ test('a crashed session on the board still has its chat', () => {
 test('fetch_messages on web reads the chat the page shows: the newest, oldest first, sessions as the bot, notices among them', async () => {
   const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
   const by = (id: string, day: number, from: ChatMessage['from']) => ({ ...said(id, day), from })
-  web.page.reads(() => ({
+  web.page.setChatReader(() => ({
     messages: [by('1', 1, { who: 'operator' }), by('2', 2, { who: 'session' }), by('4', 4, { who: 'other', name: 'birch' })],
     notices: [{ id: 'unread-x', at: new Date(at(3)).toISOString(), text: 'the history of acorn is gone' }],
   }))

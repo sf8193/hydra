@@ -119,13 +119,13 @@ export class WebGateway implements ChatGateway {
   async fetchMessages(channelId: string, limit: number): Promise<FetchedMessage[]> {
     if (!this.isThreadId(channelId)) throw new Error(`${channelId} is not a web thread id`)
     const { messages, notices } = this.chat(channelId)
-    const line = (id: string, at: string, authorId: string, authorUsername: string, content: string, attachmentCount = 0): FetchedMessage =>
-      ({ id, createdAt: new Date(at), authorId, authorUsername, content, attachmentCount })
+    const line = (id: string, at: string, author: string, content: string, attachmentCount = 0): FetchedMessage =>
+      ({ id, createdAt: new Date(at), authorId: author, authorUsername: author, content, attachmentCount })
     const said = messages.map(m => {
       const who = m.from.who === 'operator' ? this.page.operator() : m.from.who === 'session' ? this.botId : m.from.name
-      return line(m.id, m.at, who, who, m.text, m.files.length)
+      return line(m.id, m.at, who, m.text, m.files.length)
     })
-    return [...said, ...notices.map(n => line(n.id, n.at, 'hydra', 'hydra', n.text))].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).slice(-limit)
+    return [...said, ...notices.map(n => line(n.id, n.at, 'hydra', n.text))].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).slice(-limit)
   }
   async readLinkedMessage(): Promise<undefined> { return undefined }
   // Empty on purpose: a page is what a transcript save deletes after writing it out, and the logs would bring those messages back.
@@ -149,7 +149,7 @@ export class WebGateway implements ChatGateway {
       this.hear = fn
       return () => { this.hear = () => {} }
     },
-    reads: chat => { this.chat = chat },
+    setChatReader: chat => { this.chat = chat },
     operator: () => this.operators()[0] ?? '',
     post: (thread, text, key) => {
       const operator = this.page.operator()
