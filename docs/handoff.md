@@ -28,7 +28,7 @@ The lines live in `shared/context-lines.ts`.
 
 ## Automatic handoff
 
-Off by default. Set in the state dir's `.env` (a change takes a restart); a percent is a whole number 1 to 99. Only a session owner with a connected bridge, no protocol run and no pending permission is asked, and a request unanswered after 3 minutes is repeated once.
+Off by default. Set in the state dir's `.env` (a change takes a restart; `.env` wins over stale values inherited from a session or tmux's global environment, and a one-off like `AUTO_X=1 hydra restart` has no effect because the variable is dropped on launch — edit `.env` instead); a percent is a whole number 1 to 99. Only a session owner with a connected bridge, no protocol run and no pending permission is asked, and a request unanswered after 3 minutes is repeated once.
 
 A session whose own progress is complete (every phase track is `complete`, `needs_you` is empty, and it owes no report) is skipped by the converge nudge and automatic letter handoffs so hydra does not spawn an idle successor; once its phase moves off `complete`, all three apply again on the next poll. Automatic handoff asks and converge nudges also tell a finished session to set `phase` `"complete"` and stop rather than write a letter, and the 3-minute retry skips a session that does. Specialists on `handoff_protocol = "kill_and_respawn"` still restart fresh at their line (they are standing roles with no letter ceremony), and an operator-typed `handoff` always goes ahead.
 
