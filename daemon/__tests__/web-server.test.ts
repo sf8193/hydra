@@ -36,7 +36,7 @@ function serve(spawned: { threadId: string } | { error: string } = { threadId: t
     board: async () => { throw new Error('not asked') },
     spawn: async () => { onSpawn(); return spawned },
     isThreadId: id => web.isThreadId(id),
-    chat: (_thread, pending) => ({ messages: [...pending.values()], notices: [] }),
+    chat: (_thread, pending) => ({ messages: [...pending.values()], notices: [], activity: [] }),
     takes: (_thread, user) => user === 'sam' && !off,
     endedTurns: () => [],
     starting: () => [...stillStarting],
@@ -293,6 +293,7 @@ test('fetch_messages on web reads the chat the page shows: the newest, oldest fi
   web.page.setChatReader(() => ({
     messages: [by('1', 1, { who: 'operator' }), by('2', 2, { who: 'session' }), by('4', 4, { who: 'other', name: 'birch' })],
     notices: [{ id: 'unread-x', at: new Date(at(3)).toISOString(), text: 'the history of acorn is gone' }],
+    activity: [],
   }))
   const read = await web.fetchMessages(thread, 3)
   expect(read.map(m => [m.authorId, m.content])).toEqual([[web.botId, '2'], ['hydra', 'the history of acorn is gone'], ['birch', '4']])

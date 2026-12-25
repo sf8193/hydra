@@ -24,6 +24,7 @@ import { fixSession, runHomeSpawnAction } from './home-actions.js'
 import { nowDate } from '../shared/clock.js'
 import { chatOf } from './web-chat.js'
 import { panelOf, screenOf } from './web-panel.js'
+import { keysRequest, typeKeys } from './session-keys.js'
 import { boardThreads, chatState, crashedSessions, endedTurns, noteConversations, ownThreads, sessionsOf, startingSessions, taskOf } from './web-sessions.js'
 
 /** How far back the search for ended sessions goes: as long as chat history is kept. */
@@ -185,6 +186,14 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       const read = beside[2] === 'panel' ? panelOf(beside[1]!) : await screenOf(beside[1]!)
       if (!read) return refuse(404, 'no running session')
       return 'unread' in read ? refuse(503, read.unread) : Response.json(read)
+    }
+    const typing = /^POST \/api\/chats\/([^/]+)\/keys$/.exec(route)
+    if (typing) {
+      const body = keysRequest(await req.json().catch(() => undefined))
+      if (!body) return refuse(400, 'send {"session": "..."} with "text" or "key"')
+      if (!deps.takes(DEFAULT_SESSION_CHANNEL, page.operator())) return refuse(409, unheard)
+      const why = await typeKeys(typing[1]!, body)
+      return why === undefined ? Response.json({}) : refuse(409, why)
     }
     const chat = /^(GET|POST) \/api\/chats\/([^/]+)(\/messages)?$/.exec(route)
     if (!chat || (chat[1] === 'POST') !== !!chat[3]) return refuse(404, 'no such path')

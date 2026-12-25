@@ -89,7 +89,7 @@ function expand(record: ChatRecord, ids: string[]): ChatRecord[] {
  * there for and answers it there, and any session that replied in it. Main's own chat is main and its visitors.
  */
 export function sessionsOf(thread: string): ChatRecord[] {
-  const main = expand({ sessionId: 'main', tmuxName: 'main', engine: 'claude', startedAt: 0 }, mainConversations())
+  const main = expand({ sessionId: 'main', tmuxName: 'main', engine: 'claude', startedAt: 0, main: true }, mainConversations())
   const others = visitorsOf(thread).flatMap(v => expand(
     { sessionId: v.sessionId, tmuxName: v.tmuxName, engine: v.engine, startedAt: 0, visitor: true },
     conversations(v.sessionId, v.engine, undefined, registry.get(v.sessionId)?.tmuxName)))

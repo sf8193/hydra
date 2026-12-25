@@ -1,0 +1,83 @@
+// The web page's keys into a session's terminal. The tmux here is scripts/test.sh's private server.
+import { afterAll, afterEach, expect, spyOn, test } from 'bun:test'
+import { execFileSync } from 'child_process'
+import { mkdtempSync, readFileSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { keysRequest, typeKeys } from '../../app/session-keys.js'
+import { hosts } from '../../infra/host/pool.js'
+import { _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
+import { registry, type SessionInfo } from '../../sessions/registry.js'
+import { fakeAdapter } from './test-harness.js'
+import './arm-gate.js'
+
+process.stderr.write = (() => true) as any
+
+const THREAD = 'web-00000000-0000-4000-8000-0000000000bb'
+const dir = mkdtempSync(join(tmpdir(), 'web-keys-')), tmux = (...args: string[]) => execFileSync('tmux', args, { encoding: 'utf8' })
+const made: string[] = []
+afterAll(() => { for (const name of made) tmux('kill-session', '-t', `=${name}`); rmSync(dir, { recursive: true, force: true }) })
+
+function seed(name: string, over: Record<string, unknown> = {}) {
+  _setDaemonStartedAtForTesting(0)
+  registry.set(name, { sessionId: name, tmuxName: name, topic: 't', threadId: THREAD, createdAt: 1, lastActive: 1, listening: false, engine: 'claude', sessionType: 'thread_owner',
+    adapter: fakeAdapter({ liveness: () => 'alive' }), ...over } as unknown as SessionInfo)
+  registry.setThread(THREAD, name)
+}
+afterEach(() => { for (const s of [...registry.values()]) if (s.threadId === THREAD) registry.delete(s.sessionId); registry.deleteThread(THREAD); _setDaemonStartedAtForTesting(undefined) })
+
+/** A tmux session that writes what is typed into it to a file. */
+function terminal(name: string): () => string {
+  const file = join(dir, name)
+  made.push(name)
+  tmux('new-session', '-d', '-s', name, `stty -echo -ixon; printf '\\033[?2004h'; cat > ${file}`)   // asks for bracketed paste, as the TUIs do
+  Bun.sleepSync(300)
+  return () => { Bun.sleepSync(300); return readFileSync(file, 'utf8') }
+}
+
+// Guards: keys reaching a session the page was not showing, a paused one, or as control codes that quit or escape a paste.
+test('keys are refused for another session, a paused one, control characters and oversize text', async () => {
+  const interact = spyOn(hosts.local, 'interact')
+  try {
+    seed('wk-shown')
+    const no = async (session: string, text: string) => expect(await typeKeys(THREAD, { session, text })).toBeString()
+    await no('wk-replaced', 'y')
+    for (const text of ['\x03', 'a\x04', 'x\n\x1b[201~y', 'a\rb', 'x'.repeat(9000)]) await no('wk-shown', text)
+    registry.get('wk-shown')!.paused = true
+    await no('wk-shown', 'y')
+    expect(interact).not.toHaveBeenCalled()
+  } finally { interact.mockRestore() }
+  expect([{ session: 's', key: 'C-c' }, { session: 's', key: 'Up', text: 'a' }, { session: 's', text: '' }, { text: 'a' }, null].map(keysRequest)).toEqual([undefined, undefined, undefined, undefined, undefined])
+})
+
+// Guards: text read as a key name or tmux command, an Enter added, or keys sent close together landing out of order.
+test('text is typed as is, with no Enter, in the order sent; a paste keeps its lines', async () => {
+  const read = terminal('wk-real')
+  seed('wk-real')
+  const texts = ['Enter', ' ', '; kill-session', 'ls;', 'a\\;', '-t x', ';']
+  const sent = [...texts.map(text => typeKeys(THREAD, { session: 'wk-real', text })),
+    typeKeys(THREAD, { session: 'wk-real', key: 'Enter' }),
+    typeKeys(THREAD, { session: 'wk-real', text: 'one\r\ntwo' }),
+    typeKeys(THREAD, { session: 'wk-real', key: 'Enter' })]
+  expect(await Promise.all(sent)).toEqual(sent.map(() => undefined))
+  expect(read()).toBe(`${texts.join('')}\n\x1b[200~one\ntwo\x1b[201~\n`)
+})
+
+// Guards: with the pane scrolled back, tmux ran the typed text as its own commands and the page was told it went in.
+test('keys typed into a scrolled-back pane reach the program', async () => {
+  const read = terminal('wk-copy')
+  seed('wk-copy')
+  tmux('copy-mode', '-t', '=wk-copy:')
+  await typeKeys(THREAD, { session: 'wk-copy', text: 'hello' })
+  await typeKeys(THREAD, { session: 'wk-copy', key: 'Enter' })
+  expect(read()).toBe('hello\n')
+})
+
+// Guards: with `wk-pre-2` running and `wk-pre` gone, its keys went to wk-pre-2.
+test('keys never reach a session whose name only starts with the one shown', async () => {
+  const read = terminal('wk-pre-2')
+  seed('wk-pre')
+  expect(await typeKeys(THREAD, { session: 'wk-pre', text: 'rm' })).toContain('nothing was typed')
+  await typeKeys(THREAD, { session: 'wk-pre', key: 'Enter' })
+  expect(read()).toBe('')
+})

@@ -11,7 +11,7 @@ import { operatorIds, fromOperator, gate, channelAllowed, channelPolicy, admitTa
 import type { DownloadedFile } from '../gateways/gateway.js'
 import { deliverReaction } from './reaction-delivery.js'
 import type { InboundMessage, InboundOutcome } from '../gateways/gateway.js'
-import { COMMAND_RE, SPAWN_MOD_RE, TEMPLATES_RE, PROTOCOLS_RE, HISTORY_RE, RECOVER_RE, RESUME_RE, PEEK_RE, FORK_EPH_RE, DELEGATE_QUICK_RE, DELEGATE_RE, KILL_DELEGATE_RE, KILL_BUILD_RE, SPIKE_RE, KILL_SPIKE_RE, UNWATCH_RE, WATCHES_RE, PERM_REPLY_RE, withoutLeadingTag, SPAWN_MODEL_RE, SPAWN_CODEX_RE, ENGINE_ALIAS_FORMS, SPAWN_WT_MODEL_RE, FORK_MODEL_RE, BARE_ALIAS_RE, BARE_CODEX_RE, SPAWN_RE, SPAWN_WT_RE, KILL_RE, LIST_RE, RESTART_RE, HEALTH_RE, RECONNECT_RE, COMMANDS_RE, THREAD_KILL_RE, DESTROY_RE, KILL_REVIEW_RE, isProtocolProse, USAGE_RE, FORK_RE, FORKS_RE, REVIEW_RE, BUILD_RE, misplacedModelHint, LISTEN_RE, PAUSE_RE, KEYS_RE, TMUX_KEY_MAP, resolveTmuxKey, parseHandoffCommand, isHandoffNearMiss } from './command-patterns.js'
+import { COMMAND_RE, SPAWN_MOD_RE, TEMPLATES_RE, PROTOCOLS_RE, HISTORY_RE, RECOVER_RE, RESUME_RE, PEEK_RE, FORK_EPH_RE, DELEGATE_QUICK_RE, DELEGATE_RE, KILL_DELEGATE_RE, KILL_BUILD_RE, SPIKE_RE, KILL_SPIKE_RE, UNWATCH_RE, WATCHES_RE, PERM_REPLY_RE, withoutLeadingTag, SPAWN_MODEL_RE, SPAWN_CODEX_RE, ENGINE_ALIAS_FORMS, SPAWN_WT_MODEL_RE, FORK_MODEL_RE, BARE_ALIAS_RE, BARE_CODEX_RE, SPAWN_RE, SPAWN_WT_RE, KILL_RE, LIST_RE, RESTART_RE, HEALTH_RE, RECONNECT_RE, COMMANDS_RE, THREAD_KILL_RE, DESTROY_RE, KILL_REVIEW_RE, isProtocolProse, USAGE_RE, FORK_RE, FORKS_RE, REVIEW_RE, BUILD_RE, misplacedModelHint, LISTEN_RE, PAUSE_RE, KEYS_RE, parseHandoffCommand, isHandoffNearMiss } from './command-patterns.js'
 import { transcribeDownloads, mergeTranscripts } from '../infra/transcription.js'
 
 import { handleSpawnIntercept, handleTemplateSpawn, handleKillIntercept, handleRestartIntercept, handleReconnectIntercept, handleCommandsIntercept } from './commands/global.js'
@@ -19,6 +19,7 @@ import { handleRecoverIntercept } from './recovery.js'
 import { resolveModelAlias, resolveEngineAlias, resolveAnyEngineAlias, isDeleteReaction, thumbOf, unknownModelMessage, DEFAULT_REVIEW_ROUNDS } from '../shared/constants.js'
 import { hearerOf, hearerThread, heardMeta, isForMain, noteMainChannel } from '../sessions/main.js'
 import { handleMainHandoffIntercept } from './main-handoff.js'
+import { keysCommand } from './session-keys.js'
 import { handleThreadKillIntercept, handleHandoffIntercept, handleDestroyIntercept, handleForkIntercept, handleForksIntercept, handleResumeIntercept, handleRespawnIntercept, handlePeekIntercept } from './commands/thread.js'
 import { onThreadDeleted } from './destroy.js'
 import { handleReviewIntercept, handleCancelReviewIntercept } from './commands/review.js'
@@ -44,7 +45,7 @@ import { isPreludeWord, isTypedCommand, refuseLateCommand } from './typed-comman
 import { reportError, safeSend } from '../infra/util.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
-import type { ProviderId, TmuxKeyAction } from '../engines/engine-adapter.js'
+import type { ProviderId } from '../engines/engine-adapter.js'
 import { RESPAWN_RE } from '../infra/recovery-selection.js'
 import { listTemplates, getTemplate, parseTemplateCommand } from './templates.js'
 import { markUserMessaged } from '../infra/home-status.js'
@@ -816,53 +817,10 @@ export function bindRouter(): void {
             }
 
             const keysMatch = msg.content.match(KEYS_RE)
-            if (keysMatch) {
-              if (info.paused) {
-                void gateway.react(msg.channelId, msg.id, '⏸').catch(() => {})
-                return
-              }
-              // Collapse multiline to single line — CC slash commands are single-line
-              const text = keysMatch[1].replace(/\n/g, ' ').trim()
-              if (text) {
-                try {
-                  const adapter = info.adapter
-                  const target = adapter.surface(info)
-                  if (target === null) throw new Error(`interactive surface is unavailable`)
-                  const tokens = text.split(/\s+/)
-                  const resolved = tokens.map(resolveTmuxKey)
-                  const allKeyNames = resolved.every((r): r is string => r !== null)
-                  let action: TmuxKeyAction = allKeyNames
-                    ? { target, mode: 'raw', keys: resolved }
-                    : { target, mode: 'literal', text }
-                  // Trailing key detection: if the last token is a recognized key
-                  // name (e.g. "enter", "escape"), split it off so it's sent as a
-                  // key press rather than typed literally.
-                  if (!allKeyNames && tokens.length > 1) {
-                    const lastToken = tokens[tokens.length - 1]
-                    const trailingKey = TMUX_KEY_MAP.get(lastToken.toLowerCase())
-                    if (trailingKey) {
-                      action = { target, mode: 'literal', text: tokens.slice(0, -1).join(' '), trailingKey }
-                    }
-                  }
-                  const keyOpts = allKeyNames
-                    ? { raw: true }
-                    : action.mode === 'literal' && 'trailingKey' in action ? { trailingKey: action.trailingKey } : undefined
-                  const keyText = allKeyNames ? resolved.join(' ') : (action.mode === 'literal' ? action.text ?? text : text)
-                  const result = await adapter.sendKeys(info, keyText, keyOpts)
-                  if (result.queued) {
-                    void gateway.react(msg.channelId, msg.id, '⏳').catch(() => {})
-                    process.stderr.write(`daemon: queued keys for ${info.tmuxName}: ${text.slice(0, 100)}\n`)
-                  } else {
-                    void gateway.react(msg.channelId, msg.id, '⌨️').catch(() => {})
-                    process.stderr.write(`daemon: sent keys to ${info.tmuxName}: ${text.slice(0, 100)}\n`)
-                    setTimeout(() => { void handlePeekIntercept(msg) }, 1000)
-                  }
-                } catch (err) {
-                  void gateway.react(msg.channelId, msg.id, '❌').catch(() => {})
-                  process.stderr.write(`daemon: sending keys failed for ${info.tmuxName}: ${err instanceof Error ? err.message : err}\n`)
-                }
-                return
-              }
+            const typed = keysMatch && keysCommand(msg, info, keysMatch[1])
+            if (typed) {
+              await typed
+              return
             }
 
             if (msg.content.startsWith('!') && msg.content.length > 1) {

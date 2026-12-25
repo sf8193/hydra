@@ -612,9 +612,9 @@ export class ClaudeEngine implements EngineAdapter {
     return path ? readPendingWakeup(path, readTail) : 'unknown'
   }
 
-  chat(record: Pick<SessionInfo, 'claudeSessionId'>, chatId: string): SessionChat | null {
+  chat(record: Pick<SessionInfo, 'claudeSessionId'> & { main?: true }, chatId: string): SessionChat | null {
     const path = transcriptPathFor(record.claudeSessionId)
-    return path ? readChat(path, chatId) : null
+    return path ? readChat(path, chatId, !record.main) : null
   }
 
   turnEndedAt(info: Pick<SessionInfo, 'tmuxName'>): number | undefined {

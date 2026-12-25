@@ -1,5 +1,6 @@
 // The two reads of the panel beside a web chat.
 import { afterAll, afterEach, expect, spyOn, test } from 'bun:test'
+import { typeKeys } from '../../app/session-keys.js'
 import { panelOf, screenOf } from '../../app/web-panel.js'
 import { liveDeps, startWebServer } from '../../app/web-server.js'
 import { _setWatchForTesting, unwatchBySession } from '../../connectors/github/pr-watch.js'
@@ -57,8 +58,8 @@ test('the screen is the running session\'s pane with its colours: 404 with none 
     expect(screen).not.toHaveBeenCalled()
     seed('alive')   // running, never connected: starting or stuck, the terminal is what says why
     screen.mockResolvedValue('\x1b[31mred')
-    expect(await get('screen')).toEqual([200, { text: '\x1b[31mred' }])
-    expect(screen.mock.calls[0]).toEqual([{ tmuxName: 'wp', window: undefined }, { ansi: true, exact: true }])
+    expect(await get('screen')).toEqual([200, { text: '\x1b[31mred', session: 'wp' }])
+    expect(screen.mock.calls[0]).toEqual([{ tmuxName: 'wp', window: undefined, exact: true }, { ansi: true }])
     screen.mockRejectedValue(new Error('tmux timed out'))
     expect(await get('screen')).toEqual([503, { error: 'the terminal could not be read: tmux timed out' }])
   } finally { server.stop() }
@@ -73,10 +74,21 @@ test('a Codex session is read from its chat window, and main\'s chat reads main'
   const alive = spyOn(claudeEngine, 'liveness').mockReturnValue('alive'), tmux = withFakeTmux()
   tmux.activity('-t', 7)   // main's session_created, in seconds: the fake keys display-message by its third argument
   try {
-    await screenOf(DEFAULT_SESSION_CHANNEL)
+    // main's id changes when its tmux session is made again, so keys aimed at the old one are refused
+    expect(await screenOf(DEFAULT_SESSION_CHANNEL)).toEqual({ text: 'x', session: 'main-7000' })
     expect(panelOf(DEFAULT_SESSION_CHANNEL)).toMatchObject({ startedAt: 7000, links: [] })
   } finally { alive.mockRestore(); tmux.restore() }
-  expect(screen.mock.calls.map(c => c[0])).toEqual([{ tmuxName: 'wp', window: 'hydra-chat' }, { tmuxName: mainTmux() }])
+  expect(screen.mock.calls.map(c => c[0])).toEqual([{ tmuxName: 'wp', window: 'hydra-chat', exact: true }, { tmuxName: mainTmux(), exact: true }])
+})
+
+// Guards: a slow tmux made main's id `main-undefined`, which refused its keys as a replaced session and could match the next main.
+test('while tmux won\'t say when main started, its screen is unread and its keys are refused for that reason', async () => {
+  const alive = spyOn(claudeEngine, 'liveness').mockReturnValue('alive'), tmux = withFakeTmux()
+  tmux.fail('display-message')
+  try {
+    expect(await screenOf(DEFAULT_SESSION_CHANNEL)).toEqual({ unread: 'tmux did not say when main started' })
+    expect(await typeKeys(DEFAULT_SESSION_CHANNEL, { session: 'main-undefined', text: 'y' })).toBe('tmux did not say when main started, so nothing was typed')
+  } finally { alive.mockRestore(); tmux.restore() }
 })
 
 // Guards: with only `goat-2` running, the screen of `goat` showed goat-2's terminal.
@@ -84,8 +96,8 @@ test('an exact screen read never matches a session by the start of its name', as
   const host = new LocalHost()   // not the spied one
   const tmux = withFakeTmux()
   try {
-    await host.screen({ tmuxName: 'goat' }, { exact: true }).catch(() => {})
-    await host.screen({ tmuxName: 'goat', window: 'w' }, { exact: true }).catch(() => {})
+    await host.screen({ tmuxName: 'goat', exact: true }).catch(() => {})
+    await host.screen({ tmuxName: 'goat', window: 'w', exact: true }).catch(() => {})
     expect(tmux.calls().filter(c => c.includes('capture-pane')).map(String)).toEqual([expect.stringContaining('=goat:'), expect.stringContaining('=goat:w')])
   } finally { tmux.restore() }
 })

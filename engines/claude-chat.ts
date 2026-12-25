@@ -5,10 +5,11 @@
 import { readFileSync } from 'fs'
 import { BRIDGE_MCP_SERVER_KEY } from '../infra/plugin-manifest.js'
 import type { ChatAuthor, ChatMessage } from '../shared/chat-entry.js'
+import { activityOf, finished, stepOf, type Step } from './claude-activity.js'
 import { endsTurn } from './conversation-forensics.js'
 import type { SessionChat } from './engine-adapter.js'
 
-type ToolInput = { chat_id?: string; text?: string; files?: string[]; message_id?: string }
+type ToolInput = Record<string, unknown> & { chat_id?: string; text?: string; files?: string[]; message_id?: string }
 type Call = { tool: 'reply' | 'edit_message' | 'delete_message'; input: ToolInput }
 /** The channel hydra delivers on. Only its own mark on a delivery makes a message the operator's. */
 const CHANNEL = BRIDGE_MCP_SERVER_KEY
@@ -17,7 +18,7 @@ const HEADER = /^<channel ((?:[\w-]+="[^"]*"\s*)*)>\n/
 
 type Block = { type?: string; id?: string; name?: string; input?: ToolInput; tool_use_id?: string; is_error?: boolean; content?: unknown; text?: string }
 type Line = {
-  type?: string; isSidechain?: boolean; uuid?: string; timestamp?: string
+  type?: string; isSidechain?: boolean; isMeta?: boolean; isCompactSummary?: boolean; uuid?: string; timestamp?: string
   origin?: { kind?: string; server?: string }
   attachment?: { type?: string; prompt?: unknown; origin?: { kind?: string; server?: string } }
   message?: { content?: unknown; stop_reason?: unknown }
@@ -36,20 +37,27 @@ function authorOf(meta: Record<string, string>): ChatAuthor | null {
   return { who: 'other', name: meta.user }
 }
 
-/** A message delivered to the session: a user line between turns, a queued_command attachment mid-turn. `person`: no session wrote it. */
-function received(line: Line): { message: ChatMessage; chat: string | undefined; person: boolean } | null {
+const attributes = (head: string): Record<string, string> => Object.fromEntries([...head.matchAll(/([\w-]+)="([^"]*)"/g)].map(m => [m[1]!, unescape(m[2]!)]))
+
+/** hydra's delivery on this line, parsed; null for any other line. */
+function delivery(line: Line): { meta: Record<string, string>; raw: string; head: string } | null {
   const attached = line.type === 'attachment' && line.attachment?.type === 'queued_command'
   const origin = attached ? line.attachment!.origin : line.type === 'user' ? line.origin : undefined
   const raw = attached ? line.attachment!.prompt : line.message?.content
   if (origin?.kind !== 'channel' || origin.server !== CHANNEL || typeof raw !== 'string') return null
   const head = HEADER.exec(raw)
-  if (!head) return null
-  const meta: Record<string, string> = Object.fromEntries([...head[1]!.matchAll(/([\w-]+)="([^"]*)"/g)].map(m => [m[1]!, unescape(m[2]!)]))
+  return head && { meta: attributes(head[1]!), raw, head: head[0] }
+}
+
+/** A message delivered to the session: a user line between turns, a queued_command attachment mid-turn. `person`: no session wrote it. */
+function received(line: Line, got: ReturnType<typeof delivery>): { message: ChatMessage; chat: string | undefined; person: boolean } | null {
+  if (!got) return null
+  const { meta, raw } = got
   const from = authorOf(meta)
   const id = meta.message_id || line.uuid
   const at = meta.ts || line.timestamp
   if (!from || !id || !at) return null
-  const body = raw.slice(head[0].length).replace(/\n<\/channel>\s*$/, '')
+  const body = raw.slice(got.head.length).replace(/\n<\/channel>\s*$/, '')
   const files = meta.downloaded_files?.split('; ') ?? []
   // As the mod's channelChats has it: only a person is owed an answer.
   const person = from.who === 'operator' || (!!meta.user_id && meta.user_id !== 'session')
@@ -63,10 +71,12 @@ const textOf = (content: unknown): string =>
 /**
  * Pure. One log can talk in several chats (main answers wherever it was asked), so only the messages of `chat` come out, by the chat a
  * delivery or a reply names. A delivery that names none of them (the Home spawn note to main names `home`) is in no chat. Edits and
- * deletes are not sorted: an id names one message.
+ * deletes are not sorted: an id names one message. `own`: the log is of a session whose own chat this is, not main's (claude-activity.ts).
  */
-export function chatFrom(lines: readonly string[], chat: string): SessionChat {
+export function chatFrom(lines: readonly string[], chat: string, own = true): SessionChat {
   const out: SessionChat = { messages: [], edits: [], deletes: [] }
+  const work = activityOf(chat, own)
+  const steps = new Map<string, Step>()
   const pending: Record<string, Call> = {}
   // The turn so far, as this chat sees it.
   let person = false, unanswered = false, replied = false, ended = false
@@ -77,42 +87,69 @@ export function chatFrom(lines: readonly string[], chat: string): SessionChat {
     try { line = JSON.parse(raw) as Line } catch { continue }
     if (!line || line.isSidechain) continue
     // A prompt after a turn ended starts the next one; a tool's result does not.
-    if (ended && line.type === 'user' && !(Array.isArray(line.message?.content) && line.message.content.some((b: Block) => b?.type === 'tool_result'))) newTurn()
-    const got = received(line)
+    const prompt = line.type === 'user' && !(Array.isArray(line.message?.content) && line.message.content.some((b: Block) => b?.type === 'tool_result'))
+    if (ended && prompt) newTurn()
+    const sent = delivery(line)
+    const got = received(line, sent)
+    const at = line.timestamp ?? ''
+    if (got?.chat === chat) work.cut(at)
+    if (line.type === 'user' && textOf(line.message?.content).startsWith('[Request interrupted')) { work.end(); newTurn(); continue }
+    // A delivery or a typed prompt starts a turn. Every other prompt line (a wake-up, a nudge, a task's notice, a compaction) goes on
+    // with the turn before it, in its chat. Either way the wait before the line is not work, though the log never ended a turn.
+    const chatId = sent?.meta.chat_id
+    const typed = !line.isMeta && !line.isCompactSummary && (line.origin?.kind ?? 'human') === 'human'
+    if (prompt && at) {
+      if (chatId !== undefined || typed) work.start(at, chatId)
+      else work.resume(at)
+    } else if (chatId !== undefined) {
+      // Arrived while queued: between turns it starts one; within one only a message, not a reaction or a notice, moves the work.
+      if (!work.running()) work.start(at, chatId)
+      else if (got?.chat) work.moved(at, got.chat)
+    }
     if (got) {
       if (got.chat === chat) { out.messages.push(got.message); if (got.person) person = unanswered = true }
       continue
     }
-    if (line.type === 'user' && textOf(line.message?.content).startsWith('[Request interrupted')) { newTurn(); continue }
     // Only these two types: an api-request-blob line repeats the calls of the turns before it.
     if ((line.type !== 'assistant' && line.type !== 'user') || !Array.isArray(line.message?.content)) continue
     const blocks = line.message.content as Block[]
+    work.line(at)
+    if (line.type === 'assistant' && line.isApiErrorMessage) work.end()
     if (line.type === 'assistant' && !line.isApiErrorMessage && endsTurn(line.message.stop_reason, blocks.filter(b => b?.type === 'tool_use').length)) {
       ended = true
+      work.end()
       const text = textOf(blocks.filter(b => b?.type === 'text')).trim()
       if (text && line.uuid && line.timestamp) {
         const said: ChatMessage = { id: line.uuid, at: line.timestamp, from: { who: 'session' }, text, files: [] }
         latest = person && replied ? { ...said, latest: true } : undefined
-        if (unanswered) { out.messages.push({ ...said, unsent: true }); unanswered = false }
+        if (unanswered) { work.cut(at); out.messages.push({ ...said, unsent: true }); unanswered = false }
       }
     }
     for (const block of blocks) {
       if (line.type === 'assistant' && block?.type === 'tool_use' && block.id) {
         const tool = TOOL.exec(block.name ?? '')?.[1] as Call['tool'] | undefined
         if (tool && block.input) pending[block.id] = { tool, input: block.input }
+        const step = stepOf(block.name ?? '', block.input ?? {})
+        if (step && !steps.has(block.id)) { steps.set(block.id, step); work.step(block.id, step, at) }
+        if (block.name === 'AskUserQuestion' || block.name === 'ExitPlanMode') work.asked(block.id, at)
       } else if (line.type === 'user' && block?.type === 'tool_result' && block.tool_use_id) {
+        work.answered(block.tool_use_id, at)
+        const step = steps.get(block.tool_use_id)
+        if (step) finished(step, !!block.is_error, textOf(block.content))
         const call = pending[block.tool_use_id]
         if (!call) continue
         delete pending[block.tool_use_id]
         if (block.is_error) continue
         const { tool, input } = call
         if (tool === 'reply') {
+          if (input.chat_id) work.replied(input.chat_id)
           // "sent (id: 1)" or "sent 2 parts (ids: 1, 2)": one message, under its first part's id.
           const id = /\(ids?: ([^,)\s]+)/.exec(textOf(block.content))?.[1]
           if (input.chat_id !== chat) continue
           unanswered = false
           replied = true
           latest = undefined
+          work.cut(at)
           if (id && line.timestamp) out.messages.push({ id, at: line.timestamp, from: { who: 'session' }, text: input.text ?? '', files: Array.isArray(input.files) ? input.files : [] })
         } else if (input.message_id) {
           if (tool === 'delete_message') out.deletes.push(input.message_id)
@@ -122,12 +159,14 @@ export function chatFrom(lines: readonly string[], chat: string): SessionChat {
     }
   }
   if (latest) out.messages.push(latest)
+  const activity = work.result(latest?.at)
+  if (activity.length) out.activity = activity
   return out
 }
 
 /** Whole lines only: a half-written last line waits for the next read. Null when the file cannot be opened: Claude deletes old logs. */
-export function readChat(path: string, chat: string): SessionChat | null {
+export function readChat(path: string, chat: string, own = true): SessionChat | null {
   let text: string
   try { text = readFileSync(path, 'utf8') } catch { return null }
-  return chatFrom(text.slice(0, text.lastIndexOf('\n') + 1).split('\n'), chat)
+  return chatFrom(text.slice(0, text.lastIndexOf('\n') + 1).split('\n'), chat, own)
 }
