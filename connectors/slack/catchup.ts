@@ -36,6 +36,8 @@ function ownCursor(e: { delivered?: string[]; createdAt: number }): string {
  * past a gap that is still open.
  */
 
+export type RawEdited = { user?: string; ts?: string }
+
 export type RawMessage = {
   ts?: string
   thread_ts?: string
@@ -44,6 +46,10 @@ export type RawMessage = {
   subtype?: string
   text?: string
   reply_count?: number
+  edited?: RawEdited
+  /** On a live `message_changed` event: the updated inner message and the previous version. */
+  message?: RawMessage
+  previous_message?: RawMessage
   files?: { id?: string; name?: string; size?: number; mimetype?: string; url_private_download?: string; transcription?: { status?: string; preview?: { content?: string; has_more?: boolean } } }[]
   /** An app's message metadata (read with include_all_metadata): a keyed post's `hydra_idem` (post-once.ts). */
   metadata?: { event_type?: string; event_payload?: Record<string, unknown> }
@@ -55,7 +61,7 @@ export type RawMessage = {
 export type Page = { messages: RawMessage[]; next?: string; via?: 'user' }
 
 export type SlackApi = {
-  history(a: { channel: string; oldest: string; cursor?: string }): Promise<Page>
+  history(a: { channel: string; oldest: string; latest?: string; inclusive?: boolean; limit?: number; cursor?: string }): Promise<Page>
   /**
    * `inclusive`: the message at `oldest` itself is wanted too (an owed message starts a thread read exactly there).
    * A page read as the operator (`via: 'user'`) cost two calls: the bot's refusal, then the operator's read. `botOnly`: never as the operator.
@@ -84,8 +90,25 @@ export type CatchUpOpts = {
   log: (line: string) => void
 }
 
-/** A Slack API message as the watcher's event; null when it has no usable timestamp. */
+/** A Slack API message (or live `message_changed` event) as the watcher's event; null when it has no usable timestamp. */
 export function toEvent(channel: string, m: RawMessage): SlackMessageEvent | null {
+  if (m.subtype === 'message_changed') {
+    const inner = m.message
+    if (!inner?.ts) return m.ts ? { channel, ts: m.ts, subtype: 'message_changed' } : null
+    const edited = inner.edited?.user && inner.edited?.ts ? { user: inner.edited.user, ts: inner.edited.ts } : undefined
+    const previousText = m.previous_message ? (m.previous_message.text ?? '') : undefined
+    return {
+      channel, ts: inner.ts,
+      ...(inner.thread_ts && { threadTs: inner.thread_ts }),
+      ...(inner.user && { user: inner.user }),
+      ...(inner.bot_id && { botId: inner.bot_id }),
+      subtype: 'message_changed',
+      ...(inner.subtype && { innerSubtype: inner.subtype }),
+      ...(inner.text !== undefined && { text: inner.text }),
+      ...(edited && { edited }),
+      ...(previousText !== undefined && { previousText }),
+    }
+  }
   if (!m.ts) return null
   return {
     channel, ts: m.ts,
@@ -330,6 +353,35 @@ export async function catchUp(watcher: CatchUpConversations, api: SlackApi, cfg:
 
   // A skipped DM stays held: a live event must not move its cursor past the gap no pass has read yet.
   for (const channel of scanned) if (!skipped.has(channel)) watcher.endCatchUp(channel, unreadable.has(channel) ? undefined : newest.get(channel))
+
+  // 5. Retry failed or interrupted live edits by reading ONLY that single message `ts` (never moves cursors, never replays other messages,
+  //    never enters the fresh path). Runs after channel cursors are released: a budget limit or rate limit ends only this step, never the pass.
+  const editLimit = Math.min(20, Math.max(0, maxCalls - calls))
+  let editCalls = 0
+  for (const h of watcher.owedEditHints()) {
+    if (editCalls >= editLimit) break
+    editCalls++; calls++
+    let res: Page
+    try {
+      res = h.threadTs === TOP_LEVEL
+        ? await api.history({ channel: h.channel, oldest: justBefore(h.ts), latest: h.ts, inclusive: true, limit: 2 })
+        : await api.replies({ channel: h.channel, ts: h.threadTs, oldest: h.ts, inclusive: true, limit: 2 })
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err)
+      if (why.startsWith(OPERATOR_TOKEN_REFUSED)) { watcher.operatorTokenRefused(why); break }
+      if (GONE_THREAD.test(why)) { watcher.dropOwedEdit(h.channel, h.threadTs, h.ts, h.editedTs, why); continue }
+      opts.log(`daemon: slack connector: catch-up: owed edit retry stopped (${why}); remaining edits wait for the next pass\n`)
+      break
+    }
+    if (res.via === 'user') { editCalls++; calls++ }
+    const m = res.messages.find(x => x.ts === h.ts)
+    if (!m || m.subtype === 'tombstone' || m.subtype === 'message_deleted' || !m.edited?.user || !m.edited?.ts) {
+      watcher.dropOwedEdit(h.channel, h.threadTs, h.ts, h.editedTs, 'the edited message is gone or no longer has an edit')
+      continue
+    }
+    const ev = toEvent(h.channel, m)
+    if (ev) watcher.retryOwedEdit(h.channel, h.threadTs, { ...ev, edited: { user: m.edited.user, ts: m.edited.ts } })
+  }
   return { complete: true, calls, handled, accepted: acceptedTs.length, acceptedTs }
 }
 
