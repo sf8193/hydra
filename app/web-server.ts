@@ -6,15 +6,19 @@ import { gateway, DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { heardIn } from '../sessions/access.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
-import type { BoardResponse, ChatResponse, PageEvent } from '../shared/web-api.js'
+import type { BoardResponse, ChatResponse, EndedResponse, PageEvent } from '../shared/web-api.js'
 import { homeBoardFor } from './dashboard.js'
+import { emojiOfName } from '../sessions/anchor-state.js'
+import { endedSessions } from '../sessions/ended-sessions.js'
 import { reviveThreadForDelivery } from './recovery.js'
 import { on } from '../infra/event-bus.js'
-import { runHomeSpawnAction } from './home-actions.js'
+import { fixSession, runHomeSpawnAction } from './home-actions.js'
 import { nowDate } from '../shared/clock.js'
 import { chatOf } from './web-chat.js'
 import { boardThreads, chatState, endedTurns, noteConversations, sessionsOf, taskOf } from './web-sessions.js'
 
+/** How far back the search for ended sessions goes: as long as chat history is kept. */
+const ENDED_DAYS = 30
 /** The most sessions the board reads; the rest are counted. */
 const BOARD_SESSIONS = 60
 /** How often each running session's conversation id is noted. */
@@ -34,6 +38,11 @@ export const liveDeps = {
     mainThread: DEFAULT_SESSION_CHANNEL,
   }),
   spawn: runHomeSpawnAction,
+  fix: fixSession,
+  ended: (q: string): EndedResponse => ({
+    sessions: endedSessions(ENDED_DAYS, undefined, undefined, s => `${s.name} ${s.description}`.toLowerCase().includes(q.toLowerCase()))
+      .map(s => ({ name: s.name, emoji: emojiOfName(s.name), description: s.description, thread: s.thread_id, endedAt: s.ended_at })),
+  }),
   isThreadId: (id: string): boolean => gateway.isThreadId(id),
   chat: (thread: string, pending: Map<string, ChatMessage>): ChatResponse => ({ ...chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread), pending), ...(chatState(thread) === 'ended' && { ended: true as const }) }),
   /** Brings the chat's session back where it has to be before a message can reach it; a string says why it can't be. */
@@ -119,6 +128,15 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (route === 'GET /') return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "frame-ancestors 'none'" } })
     if (route === 'GET /api/board') return Response.json(await deps.board())
     if (route === 'GET /api/events') return events()
+    if (route === 'GET /api/ended') return Response.json(deps.ended(new URL(req.url).searchParams.get('q') ?? ''))
+    const fix = /^POST \/api\/sessions\/([^/]+)\/fix$/.exec(route)
+    if (fix) {
+      const body = await fields(req, 'shown')
+      if (!body) return refuse(400, 'send {"shown": "..."}')
+      if (!deps.takes(DEFAULT_SESSION_CHANNEL, page.operator())) return refuse(409, unheard)
+      const why = await deps.fix(fix[1]!, body.shown, page.operator())
+      return why === undefined ? Response.json({}) : refuse(409, why)
+    }
     if (route === 'POST /api/sessions') {
       const body = await fields(req, 'key', 'topic')
       if (!body) return refuse(400, 'send {"key": "...", "topic": "..."}')

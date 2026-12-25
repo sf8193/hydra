@@ -405,7 +405,7 @@ export interface ChatGateway {
   operators?: () => string[]
   homeTabHandler?: ((userId: string) => Promise<void>) | null
   homeSpawnHandler?: ((topic: string, userId: string) => Promise<unknown>) | null
-  homeStatusHandler?: ((sessionId: string, shown: string) => Promise<void>) | null
+  homeStatusHandler?: ((sessionId: string, shown: string) => Promise<unknown>) | null
   /** The Home tab: the classic board, or the new one when its `[home.<surface>]` table is set. */
   publishHomeTab?(userId: string, board: ClassicBoard | HomeBoard): Promise<void>
   /**

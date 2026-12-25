@@ -1,6 +1,7 @@
 // Writing to a web chat whose session has ended: the session comes back first, then the message is sent. The spawn is stubbed
 // through recovery.ts's seam.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { fixSession } from '../../app/home-actions.js'
 import { reviveDeps, _resetRecoveryDeps, _setRecoveryDeps } from '../../app/recovery.js'
 import { liveDeps, startWebServer } from '../../app/web-server.js'
 import { chatState } from '../../app/web-sessions.js'
@@ -106,6 +107,22 @@ test('a refused revive says why, delivers nothing, and the same key may try agai
   reviveDeps.threadExists = async () => true
   expect((await send(thread, 'a', 'one')).status).toBe(200)
   expect(heard).toHaveLength(1)
+})
+
+test('fixing a crashed session brings its thread back once and takes its crash off Home', async () => {
+  const thread = seed()
+  const last = threadRegistry.threads.get(thread)!.sessionHistory[0]!
+  Object.assign(last, { endedAs: 'died from crash', endedAt: Date.now() })
+  registry.delete(last.sessionId)
+  const crashed = () => threadRegistry.unseenCrashes().some(c => c.thread.threadId === thread)
+  expect(crashed()).toBe(true)
+  expect(await fixSession(last.sessionId, 'disconnected', 'sam')).toBe('it has crashed since')
+  expect(await fixSession(last.sessionId, 'crashed', 'sam')).toBeUndefined()
+  expect(spawns).toBe(1)
+  // The real spawn records the new session in the thread's history, which is what takes the crash line off.
+  threadRegistry.recordSpawn(thread, { topic: 'notes', respawnCount: 1, sessionId: registry.getByThread(thread)!, tmuxName: 'x', originType: 'resurrect', engine: 'claude', label: undefined })
+  expect(crashed()).toBe(false)
+  expect(await fixSession('nobody', 'crashed', 'sam')).toBe('that session is gone')
 })
 
 test('only an ended chat is revived: not main\'s, a live session\'s, or one no session ran in', async () => {

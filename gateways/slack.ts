@@ -160,7 +160,7 @@ export class SlackGateway implements ChatGateway {
   operators: () => string[] = () => []
   homeTabHandler: ((userId: string) => Promise<void>) | null = null
   homeSpawnHandler: ((topic: string, userId: string) => Promise<unknown>) | null = null
-  homeStatusHandler: ((sessionId: string, shown: string) => Promise<void>) | null = null
+  homeStatusHandler: ((sessionId: string, shown: string) => Promise<unknown>) | null = null
 
   async forceReconnect(): Promise<{ ok: boolean; message: string }> {
     return this.sup.forceReconnect()

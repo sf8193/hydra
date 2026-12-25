@@ -1,4 +1,4 @@
-import { registry } from '../sessions/registry.js'
+import { registry, threadRegistry } from '../sessions/registry.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { safeSend } from '../infra/util.js'
 import { gateway } from '../infra/config.js'
@@ -11,6 +11,7 @@ import { debouncedRefreshListDisplay } from './commands/status.js'
 import { confirmedStuckState, isBlockingKind, resolveStuckFromHome } from './pane-probe.js'
 import { handleResumeIntercept } from './commands/thread.js'
 import { refreshDashboardNow } from './dashboard.js'
+import { reviveThreadForDelivery } from './recovery.js'
 import { daemonPastOrphanGrace } from '../sessions/occupancy.js'
 import { homeRecoverable } from '../infra/home-status.js'
 import { nowDate } from '../shared/clock.js'
@@ -26,24 +27,39 @@ const liveDeps = {
   refresh: refreshDashboardNow,
 }
 
-export async function runHomeStatusAction(sessionId: string, shown: string, deps: typeof liveDeps = liveDeps): Promise<void> {
+/** Does what the status button of a row showing `shown` does, or returns why it did nothing. */
+export async function runHomeStatusAction(sessionId: string, shown: string, deps: typeof liveDeps = liveDeps): Promise<string | undefined> {
   try {
     const info = deps.session(sessionId)
-    if (!info) return
+    if (!info) return 'that session is gone'
     if (shown === 'disconnected') {
-      if (deps.connected(sessionId) || !homeRecoverable(info.sessionType, deps.stuck(info.tmuxName), deps.daemonWarm())) return
+      if (deps.connected(sessionId)) return 'it is connected again'
+      if (!homeRecoverable(info.sessionType, deps.stuck(info.tmuxName), deps.daemonWarm())) return 'hydra cannot recover it yet: it is starting, waiting on a dialog, or a guest in its thread'
       const [anchorId] = await deps.send(info.threadId, `> ⏯️ Recover requested for **${info.tmuxName}** from the Home tab.`)
       if (!anchorId) {
         process.stderr.write(`daemon: home recover ${info.tmuxName}: thread post failed, recover not started\n`)
-        return
+        return 'the post to its thread failed, so recovery was not started'
       }
       await deps.resume({ id: anchorId, channelId: info.threadId, isThread: true, effectiveThreadId: info.threadId })
     } else if (isBlockingKind(shown)) {
-      await deps.resolveStuck(info.tmuxName, shown)
-    }
+      return await deps.resolveStuck(info.tmuxName, shown)
+    } else return `there is nothing to restart while it shows ${shown}`
   } finally {
     deps.refresh()
   }
+}
+
+/**
+ * The web page's fix for a row, or why it did nothing. A crashed session is known by its thread's history, not by a record, so its
+ * thread is revived; any other is the Home tab's own action.
+ */
+export async function fixSession(sessionId: string, shown: string, user: string): Promise<string | undefined> {
+  const crash = threadRegistry.unseenCrashes().find(c => c.last.sessionId === sessionId)
+  if (!crash) return runHomeStatusAction(sessionId, shown)
+  if (shown !== 'crashed') return 'it has crashed since'
+  const revived = await reviveThreadForDelivery(crash.thread.threadId, user)
+  refreshDashboardNow()
+  return revived.ok ? undefined : revived.reason
 }
 
 /** The Home tab's "spawn" box: a topic, optionally `template [model]:` prefixed and `--codex` flagged, becomes a session. */
