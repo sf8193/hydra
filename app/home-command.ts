@@ -5,16 +5,26 @@
 
 import { gateway } from '../infra/config.js'
 import { operatorIds } from '../sessions/access.js'
-import { homeBoardFor } from './dashboard.js'
-import type { HomeRequest } from '../gateways/gateway.js'
+import { homeBoardFor, homeHoldersFor } from './dashboard.js'
+import type { HomeAutocompleteRequest, HomeRequest } from '../gateways/gateway.js'
 
 export const HOME_REFUSAL = "Not authorized: only hydra.toml's operator can open the Home board."
 
 export async function answerHomeRequest(req: HomeRequest): Promise<void> {
   if (!operatorIds().includes(req.userId)) return req.refuse(HOME_REFUSAL)
-  await req.answer(await homeBoardFor(req.channelId, req.all, req.rows, req.layout))
+  await req.answer(await homeBoardFor(req.channelId, req.all, req.rows, req.layout, req.who))
+}
+
+export async function answerHomeAutocomplete(req: HomeAutocompleteRequest): Promise<string[]> {
+  if (!operatorIds().includes(req.userId)) return []
+  const holders = await homeHoldersFor(req.channelId, req.all)
+  const q = req.query.trim().toLowerCase()
+  const matches = q
+    ? [...holders.filter(h => h.toLowerCase().startsWith(q)), ...holders.filter(h => !h.toLowerCase().startsWith(q) && h.toLowerCase().includes(q))]
+    : holders
+  return matches.slice(0, 25)
 }
 
 export function bindHomeCommand(): void {
-  gateway.onHomeRequest?.(operatorIds, answerHomeRequest)
+  gateway.onHomeRequest?.(operatorIds, answerHomeRequest, answerHomeAutocomplete)
 }

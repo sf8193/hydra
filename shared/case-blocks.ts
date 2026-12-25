@@ -113,7 +113,7 @@ function headOf(steps: readonly BoardNeed[], elsewhere: readonly BoardNeed[]): C
   const notStarted = steps.some(s => s.notStarted) ? true as const : undefined
   const key = caseKey(first)
   if (!key) return { ...(emoji ? { emoji } : {}), ...(chip ? { chip } : {}), ...(notStarted ? { notStarted } : {}) }
-  const all = [...steps.filter(s => s.key), ...elsewhere]
+  const all = [...steps, ...elsewhere].filter(s => s.key)
   const own = all.find(s => s.key!.toLowerCase() === key.toLowerCase())
   const pick = <K extends 'name' | 'url' | 'label' | 'phase'>(f: K): BoardNeed[K] => (own?.[f] !== undefined ? own : all.find(s => s[f] !== undefined))?.[f]
   const [name, url, label, phase] = [pick('name'), pick('url'), pick('label'), pick('phase')]

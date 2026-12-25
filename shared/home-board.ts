@@ -5,6 +5,7 @@
 
 import type { Phase } from './phases.js'
 import type { Act } from './acts.js'
+import type { BoardWho } from './home-who.js'
 import { cutAtWord } from './text.js'
 import type { HolderGroup, HomeModule, ItemField, LineModule } from './home-layout.js'
 import { ticketUrl, type TicketLinks } from './tickets.js'
@@ -65,6 +66,8 @@ export type HomeBoard = {
   notListed?: { sessions: number; /** Those sessions are idle (else working or idle). */ idle: boolean; recent: number }
   /** Where a ticket key opens (`[tickets] url`), for a gateway to link the keys in a session's line; absent: none is linked. */
   tickets?: TicketLinks
+  /** Set when `/action_items` was filtered by a holder (`who` option): the gateway draws only this match (or no-match line). */
+  who?: BoardWho
   /** When it was built, ms. */
   at: number
 }

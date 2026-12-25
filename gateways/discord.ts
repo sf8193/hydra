@@ -48,13 +48,14 @@ import type {
   Outbound,
   ReplyContext,
   SendOptions, MessageLoss,
+  HomeAutocompleteRequest,
   HomeRequest,
   InboundOutcome,
 } from './gateway.js'
 import { shapeDiscordOutbound } from './discord-format.js'
 import { buttonRow, dmPayload } from './discord-buttons.js'
 import { discordSubtext } from './discord-subtext.js'
-import { answerHomeCommand, HOME_COMMANDS, HOME_DRAWING, postHomePages, registerHomeCommand, registerHomeIn } from './discord-home.js'
+import { dispatchHomeInteraction, HOME_DRAWING, postHomePages, registerHomeCommand, registerHomeIn } from './discord-home.js'
 import { readDiscordLink } from './discord-link.js'
 import { readDiscordMessage, readDiscordPage, readDiscordRecent } from './discord-history.js'
 import { ThrottledQueue } from '../throttled-queue.js'
@@ -109,7 +110,7 @@ export class DiscordGateway implements ChatGateway {
   private messageDeleteHandler: ((messageId: string, threadId: string | null) => void) | null = null
   private buttonClickHandler: ((click: ButtonClick) => void) | null = null
   private reactionHandler: ((event: ReactionEvent) => Promise<void>) | null = null
-  private home: { operators: () => string[]; handler: (req: HomeRequest) => Promise<void> } | null = null
+  private home: { operators: () => string[]; handler: (req: HomeRequest) => Promise<void>; autocomplete?: (req: HomeAutocompleteRequest) => Promise<string[]> } | null = null
   private recentSentIds = new Set<string>()
   private readonly health: GatewayHealth
   private token: string | null = null
@@ -268,8 +269,8 @@ export class DiscordGateway implements ChatGateway {
   homeDrawing = HOME_DRAWING
   postHome: NonNullable<ChatGateway['postHome']> = async (channelId, board, replyTo) => { await postHomePages(await this.fetchTextChannel(channelId), board, replyTo) }
 
-  onHomeRequest(operators: () => string[], handler: (req: HomeRequest) => Promise<void>): void {
-    this.home = { operators, handler }
+  onHomeRequest(operators: () => string[], handler: (req: HomeRequest) => Promise<void>, autocomplete?: (req: HomeAutocompleteRequest) => Promise<string[]>): void {
+    this.home = { operators, handler, autocomplete }
   }
 
   // Connectivity-aware heartbeat: only refresh while the socket is actually Ready,
@@ -763,8 +764,7 @@ export class DiscordGateway implements ChatGateway {
   /** A button click: hands it to the registered handler, whose respond and clearButtons edit or answer the message it was on. `/action_items` goes to discord-home.ts. */
   private handleInteraction(interaction: import('discord.js').Interaction): void {
     if (!interaction.isButton()) {
-      const home = interaction.isChatInputCommand() ? HOME_COMMANDS.find(h => h.command.name === interaction.commandName) : undefined
-      if (home && interaction.isChatInputCommand() && this.home) answerHomeCommand(interaction, this.home.handler, home.layout).catch(e => process.stderr.write(`discord gateway: /${home.command.name} failed: ${e}\n`))
+      if (this.home) dispatchHomeInteraction(interaction, this.home)
       return
     }
     if (!this.buttonClickHandler) return

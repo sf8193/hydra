@@ -321,6 +321,16 @@ size = "small"   # the default, "normal", is a line per item
 
 `/sessions` and the items in a session's row keep their lines. An older build refuses `size` in `[home.discord]` as an unknown key; it does not ignore it.
 
+### Filtering `/action_items` by holder (`who`)
+
+Discord's `/action_items` takes an optional `who` text option (with autocomplete for the holders currently holding items) to show everything one holder owes in full, oldest first, without the 10- and 5-line caps and reading every live session (past the 40-session cap and sessions idle over a day alike). Without `who`, `/action_items` behaves exactly as before.
+
+- `you`: everything waiting on the operator (On you items, `needs_you` lines, open decision cards, and sessions in trouble).
+- `me`: everything hydra's live sessions hold.
+- Any other text: matches external holder names (case ignored). An exact case-insensitive match wins; if none matches exactly, every partial substring match is shown, each under its own heading (`## 🤼 <Holder> · N`, or `N cases` when `size = "small"`).
+- No match: one line saying nothing matched and listing the holders that currently have items. If the text names a live session, the line notes that items waiting on a live session are under `me`.
+- Works with `scope`: inside a session's thread (without `scope: all`), `who` covers only that session's tree and says so in the heading or no-match line. Discord's own page limits still apply; past them, the footer counts how many items or cases did not fit. Access is unchanged: the operator only (including autocomplete), shown to them alone.
+
 ### Link icons
 
 A link names what it opens (`PR #12`, a Linear key, `thread`, the host; `Slack` for any Slack host, an Enterprise Grid one such as `acme.enterprise.slack.com` too). Two kinds also draw an icon before the link, outside its text, and then no ↗: anything in Slack (🔗) and a maintenance task (⚙️). This holds on the board and in every feed, on both surfaces:

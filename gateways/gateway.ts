@@ -182,6 +182,8 @@ export type HomeRequest = {
   channelId: string
   /** Asked for every session, even from a session's thread. */
   all: boolean
+  /** Optional holder filter (`who` option on `/action_items`): `you`, `me`, or an external holder name. */
+  who?: string
   /** The most sessions the answer can show: past them, sessions are counted and their status is not read. */
   rows: number
   /** The fixed layout of the command typed (`/sessions`); absent, the gateway's default layout, which hydra.toml may set. */
@@ -189,6 +191,14 @@ export type HomeRequest = {
   /** Shows them the board, as much of it as the platform's message limits hold. */
   answer(board: HomeBoard): Promise<void>
   refuse(text: string): Promise<void>
+}
+
+/** One autocomplete request for `/action_items`'s `who` option: who is typing, where, and what they typed so far. */
+export type HomeAutocompleteRequest = {
+  userId: string
+  channelId: string
+  all: boolean
+  query: string
 }
 
 /** How one message is sent. */
@@ -381,8 +391,9 @@ export interface ChatGateway {
   /**
    * Optional: the Home board on demand, where the platform has a command for it (Discord's `/action_items`). The gateway offers the command
    * where `operators()` can reach it and hands every use of it to `handler`, whoever typed it; the handler decides.
+   * `autocomplete`, when given, answers option autocomplete requests (such as `who`).
    */
-  onHomeRequest?(operators: () => string[], handler: (req: HomeRequest) => Promise<void>): void
+  onHomeRequest?(operators: () => string[], handler: (req: HomeRequest) => Promise<void>, autocomplete?: (req: HomeAutocompleteRequest) => Promise<string[]>): void
   /** Optional: post a Home board into a conversation as messages (replying to `replyTo`), for the typed `sessions` command: the same board the slash command shows, left in the channel. */
   postHome?(channelId: string, board: HomeBoard, replyTo?: string): Promise<void>
   openDMChannel?(userId: string): Promise<string | null>
