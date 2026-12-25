@@ -669,7 +669,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         const prUrl = found.url
         const threadId = call.args.chat_id ?? info?.threadId ?? ''
         if (!threadId) throw new Error('could not determine thread — pass chat_id')
-        return { content: [{ type: 'text', text: await watchPr(prUrl, sessionId, threadId, { notifyGreen: call.args.notify_green === true }) }] }
+        return { content: [{ type: 'text', text: await watchPr(prUrl, sessionId, threadId, { notifyGreen: call.args.notify_green === true, ...(call.args.wake_on !== undefined && { wakeOn: call.args.wake_on }) }) }] }
       }
 
       case 'report_github_post': return { content: [{ type: 'text', text: reportGithubPost(callerSessionId ?? 'main', call.args.since, call.args) }] }

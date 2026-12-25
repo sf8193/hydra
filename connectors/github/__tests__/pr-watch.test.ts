@@ -1,7 +1,9 @@
 import { describe, test, expect, afterEach, beforeEach } from 'bun:test'
 import { gateway } from '../../../infra/config.js'
 import { parsePrUrl } from '../../../shared/pr-url.js'
-import { maxId, watchPr, unwatchPr, listWatches, parsePersistedWatches, applyCheckResult, formatWatchEntry, selectNewReviews, _setWatchForTesting, type WatchEntry, type CheckResult } from '../pr-watch.js'
+import { maxId, watchPr, unwatchPr, listWatches, parsePersistedWatches, applyCheckResult, formatWatchEntry, selectNewReviews, _setPortsForTesting, _setWatchForTesting, type WatchEntry, type CheckResult } from '../pr-watch.js'
+import type { DeliverOutcome } from '../../../app/targets.js'
+import { setSpecialist, removeSpecialist } from '../../../sessions/specialists.js'
 import { WATCH_ERRORS } from '../../../infra/detect-pr.js'
 import { parseWatchCommand } from '../../../app/commands/watch.js'
 import { UNIVERSAL_TOOLS } from '../../../shared/tool-definitions.js'
@@ -184,24 +186,44 @@ describe('notify-green: persistence', () => {
     expect(e.lastCheckStatus).toBe('unknown')
   })
 
-  test('new fields round-trip', () => {
-    const entry = { ...base, lastHeadSha: 'abc', lastCheckStatus: 'success', notifyGreen: true, greenAnnouncedSha: 'abc' }
-    const [e] = parsePersistedWatches(JSON.stringify([entry], null, 2))
+  test('new fields round-trip (notifyGreen, wakeOn, greenWokenSha) and stay revert-safe for older builds', () => {
+    const entry = { ...base, lastHeadSha: 'abc', lastCheckStatus: 'success', notifyGreen: true, greenAnnouncedSha: 'abc', wakeOn: ['feedback', 'green', 'close'], greenWokenSha: 'abc' }
+    const json = JSON.stringify([entry], null, 2)
+    const [e] = parsePersistedWatches(json)
     expect(e.notifyGreen).toBe(true)
     expect(e.greenAnnouncedSha).toBe('abc')
+    expect(e.wakeOn).toEqual(['feedback', 'green', 'close'])
+    expect(e.greenWokenSha).toBe('abc')
+
+    // Default wakeOn ['feedback', 'close'] normalizes back to omitted on load, matching older persisted watches.
+    const [def] = parsePersistedWatches(JSON.stringify([{ ...base, wakeOn: ['feedback', 'close'] }]))
+    expect(def.wakeOn).toBeUndefined()
+
+    // Revert walk: old build's loader ignores wakeOn/greenWokenSha and preserves notifyGreen/greenAnnouncedSha without error.
+    const oldLoaded = JSON.parse(json) as Array<Record<string, unknown>>
+    expect(oldLoaded[0].to).toBe('t')
+    expect(oldLoaded[0].notifyGreen).toBe(true)
+    expect(oldLoaded[0].greenAnnouncedSha).toBe('abc')
   })
 })
 
-describe('notify-green: watch_pr schema + upgrade path', () => {
+describe('notify-green & wake_on: watch_pr schema + rewatch rules', () => {
   const URL7 = 'https://github.com/o/r/pull/7'
   const entry = () => listWatches().find(w => w.prUrl === URL7)!
   const seed = (extra: Partial<WatchEntry> = {}) => seedWatch(URL7, { prNumber: 7, ...extra })
   afterEach(() => { unwatchPr(URL7) })
 
-  test('watch_pr declares an optional boolean notify_green', () => {
+  test('watch_pr keeps notify_green as boolean and adds optional wake_on array', () => {
     const def = UNIVERSAL_TOOLS.find(t => t.name === 'watch_pr')! as any
     expect(def.inputSchema.properties.notify_green.type).toBe('boolean')
+    expect(def.inputSchema.properties.wake_on).toMatchObject({ type: 'array', items: { type: 'string', enum: ['feedback', 'green', 'close'] } })
     expect(def.inputSchema.required ?? []).not.toContain('notify_green')
+    expect(def.inputSchema.required ?? []).not.toContain('wake_on')
+  })
+
+  test('watchPr refuses empty or unknown wake_on', async () => {
+    await expect(watchPr(URL7, 'sess-1', 'thread-1', { wakeOn: [] })).rejects.toThrow('non-empty list')
+    await expect(watchPr(URL7, 'sess-1', 'thread-1', { wakeOn: ['merge'] })).rejects.toThrow('invalid wake_on value')
   })
 
   test('notify_green on an already-watched PR upgrades in place (owner + thread kept)', async () => {
@@ -211,6 +233,35 @@ describe('notify-green: watch_pr schema + upgrade path', () => {
     expect(entry().notifyGreen).toBe(true)
     expect(entry().to).toBe('thread-1')
     expect(entry().threadId).toBe('thread-1')
+  })
+
+  test('same-session rewatch with wake_on replaces the list and says what will/will not wake; omitting wake_on keeps it', async () => {
+    seed()
+    const r1 = await watchPr(URL7, 'sess-1', 'thread-1', { wakeOn: ['green'] })
+    expect(r1).toContain('wakes you on: green. Not on: review feedback, merge or close.')
+    expect(entry().wakeOn).toEqual(['green'])
+
+    // Omitting wake_on keeps existing list.
+    expect(await watchPr(URL7, 'sess-1', 'thread-1')).toBe(`already watching ${URL7} (→ thread thread-1)`)
+    expect(entry().wakeOn).toEqual(['green'])
+
+    // Replacing with all three updates the list and clears nothing while green stays on.
+    entry().greenWokenSha = 'abc'
+    const r2 = await watchPr(URL7, 'sess-1', 'thread-1', { wakeOn: ['feedback', 'green', 'close'] })
+    expect(r2).toContain('wakes you on: review feedback, green, merge or close.')
+    expect(entry().wakeOn).toEqual(['feedback', 'green', 'close'])
+    expect(entry().greenWokenSha).toBe('abc')
+
+    // Replacing back to default ['feedback', 'close'] drops stored wakeOn and clears greenWokenSha.
+    const r3 = await watchPr(URL7, 'sess-1', 'thread-1', { wakeOn: ['feedback', 'close'] })
+    expect(r3).toContain('wakes you on: review feedback, merge or close. Not on: green.')
+    expect(entry().wakeOn).toBeUndefined()
+    expect(entry().greenWokenSha).toBeUndefined()
+
+    // Another session calling watchPr does not overwrite the owner's wakeOn.
+    entry().wakeOn = ['feedback', 'green', 'close']
+    expect(await watchPr(URL7, 'sess-2', 'thread-2', { wakeOn: ['close'] })).toBe(`already watching ${URL7} (→ thread thread-1)`)
+    expect(entry().wakeOn).toEqual(['feedback', 'green', 'close'])
   })
 
   test('plain duplicate watch keeps the existing message and never downgrades', async () => {
@@ -225,9 +276,12 @@ describe('notify-green: watch_pr schema + upgrade path', () => {
     expect(entry().greenAnnouncedSha).toBe('abc')
   })
 
-  test('watches listing marks notify-green entries', () => {
+  test('watches listing marks notify-green and non-default wake_on entries', () => {
     seed({ notifyGreen: true })
     expect(formatWatchEntry(entry())).toContain('🟢')
+    expect(formatWatchEntry(entry())).not.toContain('[wake:')
+    seed({ wakeOn: ['feedback', 'green', 'close'] })
+    expect(formatWatchEntry(entry())).toContain('[wake: feedback,green,close]')
     seed({ notifyGreen: false })
     expect(formatWatchEntry(entry())).not.toContain('🟢')
   })
@@ -338,6 +392,109 @@ describe('notify-green: delivery is a thread post, never a session turn', () => 
     mock()
     await applyCheckResult(mkEntry({ notifyGreen: undefined }), ok('abc'))
     expect(sends).toHaveLength(0)
+  })
+})
+
+describe('wake_on "green": wakes the watching session via the merged/closed delivery path', () => {
+  let delivered: Array<{ t: { to: string; revive?: true }; text: string; opts: any }>
+  let posted: string[]
+  let answer: DeliverOutcome
+  let origSend: any
+  const ok = (headSha: string, total = 4): CheckResult => ({ headSha, status: 'success', failed: [], total })
+  const landed = (): DeliverOutcome => ({ ok: true, status: 'queued', sessionId: 's', sessionName: 's', threadId: 'thread-g', revived: false })
+
+  function mkEntry(extra: Partial<WatchEntry> = {}): WatchEntry {
+    return {
+      prUrl: 'https://github.com/o/r/pull/9', owner: 'o', repo: 'r', prNumber: 9, title: 'Add feature',
+      to: 'thread-g', revive: true, threadId: 'thread-g', lastCheckedAt: '', lastReviewCommentId: 0,
+      lastIssueCommentId: 0, lastReviewId: 0, lastHeadSha: '', lastCheckStatus: 'pending', createdAt: 1,
+      wakeOn: ['feedback', 'green', 'close'], ...extra,
+    }
+  }
+
+  beforeEach(() => {
+    delivered = []; posted = []; answer = landed()
+    origSend ??= gateway.send
+    ;(gateway as any).send = async (_ch: string, text: string) => { posted.push(text); return { id: 'm' } }
+    _setPortsForTesting({ deliver: async (t, text, opts) => { delivered.push({ t, text, opts }); return answer }, onWatchRemoved: () => {} })
+  })
+  afterEach(() => {
+    if (origSend) (gateway as any).send = origSend
+    removeSpecialist('reviewer')
+  })
+
+  test('wakes once per green head with no revive and no lowPriority; re-poll and restart stay silent; new push wakes again', async () => {
+    const e = mkEntry()
+    expect(await applyCheckResult(e, ok('abcdef1234', 3))).toBe(false)
+    expect(posted).toEqual([])
+    expect(delivered).toHaveLength(1)
+    expect(delivered[0].t).toEqual({ to: 'thread-g' })
+    expect(delivered[0].t).not.toHaveProperty('revive')
+    expect(delivered[0].opts).toEqual({
+      initiator: 'pr-watch', source: 'pr-watch',
+      idempotencyKey: 'prwatch:https://github.com/o/r/pull/9:green:abcdef1234:thread-g', queue: true,
+    })
+    expect(delivered[0].text).toBe('[PR Watch] CI is green on o/r#9 (Add feature) at `abcdef1` (3 checks passed, https://github.com/o/r/pull/9).')
+    expect(e.greenWokenSha).toBe('abcdef1234')
+
+    // Re-poll on the same head: silent.
+    await applyCheckResult(e, ok('abcdef1234', 3))
+    expect(delivered).toHaveLength(1)
+
+    // Simulated daemon restart via persisted JSON: silent for same head, wakes on new head.
+    const [reloaded] = parsePersistedWatches(JSON.stringify([e]))
+    await applyCheckResult(reloaded, ok('abcdef1234', 3))
+    expect(delivered).toHaveLength(1)
+
+    await applyCheckResult(reloaded, ok('9999999abc', 5))
+    expect(delivered).toHaveLength(2)
+    expect(delivered[1].opts.idempotencyKey).toBe('prwatch:https://github.com/o/r/pull/9:green:9999999abc:thread-g')
+    expect(reloaded.greenWokenSha).toBe('9999999abc')
+  })
+
+  test('notifyGreen and wake_on green work independently and can both be enabled on one watch', async () => {
+    const e = mkEntry({ notifyGreen: true })
+    await applyCheckResult(e, ok('abcdef1234', 2))
+    expect(posted).toHaveLength(1)
+    expect(delivered).toHaveLength(1)
+    expect(e.greenAnnouncedSha).toBe('abcdef1234')
+    expect(e.greenWokenSha).toBe('abcdef1234')
+  })
+
+  test('specialist target delivers to the specialist thread without starting a stopped specialist', async () => {
+    setSpecialist('reviewer', { channel: 'c', threadId: 'thread-spec', kickoff: 'k', updatedAt: 1 } as any)
+    const e = mkEntry({ to: 'reviewer', revive: undefined })
+    await applyCheckResult(e, ok('abc1234'))
+    expect(delivered[0].t).toEqual({ to: 'thread-spec' })
+    expect(delivered[0].opts.idempotencyKey).toBe('prwatch:https://github.com/o/r/pull/9:green:abc1234:thread-spec')
+  })
+
+  test('transient delivery failure (exits 4-7) retries next poll with the same key; dead session (exit 3) does not loop', async () => {
+    const e = mkEntry()
+    for (const exit of [4, 5, 6, 7] as const) {
+      answer = { ok: false, exit, reason: 'busy' }
+      await applyCheckResult(e, ok('abc1234'))
+      expect(e.greenWokenSha).toBeUndefined()
+    }
+    answer = landed()
+    await applyCheckResult(e, ok('abc1234'))
+    expect(e.greenWokenSha).toBe('abc1234')
+    expect(new Set(delivered.map(d => d.opts.idempotencyKey)).size).toBe(1)
+
+    // Permanent exit 3 (dead/ended session) records the SHA so polls don't hammer a dead thread.
+    const dead = mkEntry()
+    answer = { ok: false, exit: 3, reason: 'session not running' }
+    await applyCheckResult(dead, ok('def5678'))
+    expect(dead.greenWokenSha).toBe('def5678')
+    await applyCheckResult(dead, ok('def5678'))
+    expect(delivered.filter(d => d.opts.idempotencyKey.includes('def5678'))).toHaveLength(1)
+  })
+
+  test('overlapping poll cycles wake only once, even when both notifyGreen and wake_on green are enabled', async () => {
+    const e = mkEntry({ notifyGreen: true })
+    await Promise.all([applyCheckResult(e, ok('abc1234')), applyCheckResult(e, ok('abc1234'))])
+    expect(posted).toHaveLength(1)
+    expect(delivered).toHaveLength(1)
   })
 })
 

@@ -500,5 +500,10 @@ export const LEGIBILITY_TOOL_NAMES: ReadonlySet<string> = new Set(['report_legib
 /** The tool that exists only while `[threads] latest_status` is on, for a thread's own unrestricted session on an engine that runs hydra's mod. */
 export const LATEST_STATUS_TOOL = 'report_unposted'
 
+/** Events a PR watch (`watch_pr`) can wake its session on; omitted defaults to `['feedback', 'close']`. */
+export const WAKE_ON_VALUES = ['feedback', 'green', 'close'] as const
+export type WakeEvent = typeof WAKE_ON_VALUES[number]
+export const DEFAULT_WAKE_ON: readonly WakeEvent[] = ['feedback', 'close']
+
 /** Room kept on a message that carries buttons for the line its close adds, so the edit that adds it still fits: a decision card's outcome, a config proposal's Approve or Reject line. */
 export const OUTCOME_ROOM = 300

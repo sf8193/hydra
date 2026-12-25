@@ -73,8 +73,8 @@ graph TD
   end
 
   subgraph T0["T0 core"]
-    shared_constants["constants.ts"]
     shared_tool-definitions["tool-definitions.ts"]
+    shared_constants["constants.ts"]
     shared_state-machine["state-machine.ts"]
   end
 
@@ -96,6 +96,7 @@ graph TD
   daemon --> app_session-health
   bridge --> shared_constants
   cli_hydra --> shared_constants
+  shared_tool-definitions --> shared_constants
   infra_config --> shared_constants
   sessions_registry --> infra_config
   sessions_registry --> infra_util
