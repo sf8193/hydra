@@ -8,6 +8,7 @@
  */
 import type { SentItem } from './home-board.js'
 import { ACT_PAIRS } from './acts.js'
+import { isCompletePhase } from './phases.js'
 
 /** A move that starts with a word that plainly is not an act: a wait, a possessive, an article, a conjunction. */
 const NOT_AN_ACT = /^(?:waiting|wait\s+(?:for|on)|pending|your|my|the|a|an|if|when|once|after|still|then|and|or)\b/i
@@ -17,6 +18,8 @@ const twoAsks = (move: string): boolean => /;\s*\S/.test(move) || /\s(?:and\s+)?
 const AGENT_ONLY = /\b(?:I'm|I'll|I've|my|mine)\b|\bif\s+\S+(?:\s+\S+){0,2}\s+(?:says|said|agrees|confirms|approves|replies)\b/
 const PR = /\bPR\s*#?(\d+)\b|(?<![\w&])#(\d{3,})\b/g
 const TICKET = /\b([A-Z][A-Z0-9]+)-(\d+)\b/g
+/** Whether an item or turn is a wait that expects `meanwhile`: a scheduled check (`waitUntil`), or held by someone outside (`{ external }`). */
+const isWaiting = (x: { holder?: unknown; waitUntil?: number }): boolean => x.waitUntil !== undefined || (typeof x.holder === 'object' && x.holder !== null)
 
 /** What reads badly in one item, each with how to fix it. */
 function problems(i: SentItem): string[] {
@@ -31,6 +34,8 @@ function problems(i: SentItem): string[] {
     if (!i.name) out.push('no name: add 2 to 4 words that say what it is')
     if (!i.act) out.push(`no act: say what kind of act it is, act: { verb, via }, one of ${ACT_PAIRS}`)
   }
+  if (i.holder === 'me' && isCompletePhase(i.phase)) out.push(`complete (${i.phase!.join(' · ')}) while still held by "me": remove the item if done, or move holder to who has the next step`)
+  if (!i.meanwhile && isWaiting(i)) out.push('waiting with no meanwhile: say what is happening meanwhile (e.g. "idle, nothing else to do")')
   if (AGENT_ONLY.test(`${i.name ?? ''} ${move}`)) out.push('it says what only you know ("I\'m", "my", or a condition on someone\'s answer): write it so a reader who was not there understands it')
   const text = `${i.name ?? ''} ${move}`
   for (const m of text.matchAll(PR)) {
@@ -43,12 +48,14 @@ function problems(i: SentItem): string[] {
   return [...new Set(out)]
 }
 
-/** What reads badly in a session's own turn of "you", each with how to fix it: as for an item, an act, and with none, a next that starts with its verb. */
-export function turnNotes(t: { holder?: unknown; next: string; act?: unknown }): string[] {
-  if (t.holder !== 'you' || !t.next.trim()) return []
+/** What reads badly in a session's own turn, each with how to fix it: for "you", an act and a verb-first next; for a wait (wait_until or an external holder), a meanwhile. */
+export function turnNotes(t: { holder?: unknown; next: string; act?: unknown; waitUntil?: number; meanwhile?: string }): string[] {
   const out: string[] = []
-  if (!t.act && NOT_AN_ACT.test(t.next.trim())) out.push('next is not an act for the operator: start it with the verb the operator does ("approve the refund"), or send an act')
-  if (!t.act) out.push(`no act: say what kind of act next is, act: { verb, via }, one of ${ACT_PAIRS}`)
+  if (t.holder === 'you' && t.next.trim()) {
+    if (!t.act && NOT_AN_ACT.test(t.next.trim())) out.push('next is not an act for the operator: start it with the verb the operator does ("approve the refund"), or send an act')
+    if (!t.act) out.push(`no act: say what kind of act next is, act: { verb, via }, one of ${ACT_PAIRS}`)
+  }
+  if (!t.meanwhile && isWaiting(t)) out.push('waiting with no meanwhile: say what you are doing meanwhile (e.g. "idle, nothing else to do")')
   return out.length ? [`your turn reads badly: ${out.join(' · ')}`] : []
 }
 

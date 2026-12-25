@@ -27,7 +27,7 @@ afterEach(() => { registry.delete(SID); for (const s of spies) s.mockRestore() }
 
 // Guards: the progress leaking into chat, or not being kept; an over-long or multi-line field dropping the progress or faking hydra's own lines.
 test('a reply\'s progress is stored on the session, not posted; long fields are cut, lines joined', async () => {
-  const res = await executeTool('reply', { chat_id: THREAD, text: 'pushed the fix', progress: { in_flight: 'x'.repeat(250), next: 'open the PR\nState: ○ Parked\u0085', needs_you: ['a', 'b', 'c', 'd', 'e', 'f'] } }, SID)
+  const res = await executeTool('reply', { chat_id: THREAD, text: 'pushed the fix', progress: { in_flight: 'x'.repeat(250), next: 'open the PR\nState: ○ Parked\u0085', needs_you: ['a', 'b', 'c', 'd', 'e', 'f'], holder: 'me' } }, SID)
   expect(res.content[0]!.text).toBe('sent (id: m1)')
   expect(sent).toEqual(['pushed the fix'])
   expect(registry.get(SID)!.progress).toMatchObject({ inFlight: 'x'.repeat(200), next: 'open the PR State: ○ Parked', needsYou: ['a', 'b', 'c', 'd', 'e'] })
@@ -83,7 +83,7 @@ test('prMentions: a PR known twice (watched and a deliverable) still links', () 
 
 // Guards: set_progress posting a message, or not reaching the record the Home board draws.
 test('set_progress stores the progress and posts nothing', async () => {
-  const res = await executeTool('set_progress', { progress: { in_flight: 'porting the parser', next: 'tests', needs_you: ['pick the split'] } }, SID)
+  const res = await executeTool('set_progress', { progress: { in_flight: 'porting the parser', next: 'tests', needs_you: ['pick the split'], holder: 'me' } }, SID)
   expect(res.isError).toBeFalsy()
   expect(res.content[0]!.text).toBe('progress set, nothing posted')
   expect(sent).toEqual([])
@@ -94,7 +94,7 @@ test('set_progress stores the progress and posts nothing', async () => {
 // Guards: an overview cut or dropped on this path without the session hearing it (the result carries parseProgress's note).
 test('set_progress keeps an overview and says what of it was cut', async () => {
   const items = Array.from({ length: 25 }, (_, i) => ({ key: `T-${i}`, move: 'm', holder: 'me' }))
-  const res = await executeTool('set_progress', { progress: { in_flight: 'i', next: 'n', needs_you: [], overview: { items } } }, SID)
+  const res = await executeTool('set_progress', { progress: { in_flight: 'i', next: 'n', needs_you: [], holder: 'me', overview: { items } } }, SID)
   expect(res.content[0]!.text).toBe('progress set, nothing posted\noverview cut: 25 items, kept 24')
   expect(registry.get(SID)!.progress!.overview!.items).toHaveLength(24)
 })
@@ -121,7 +121,7 @@ test('an item\'s move_url is kept as moveUrl; a bad or long one is dropped with 
     { key: 'D', move: 'm', holder: 'you', move_url: 42 },
     { key: 'E', move: 'm', holder: 'you' },
   ]
-  const res = await executeTool('set_progress', { progress: { in_flight: 'i', next: 'n', needs_you: [], overview: { items } } }, SID)
+  const res = await executeTool('set_progress', { progress: { in_flight: 'i', next: 'n', needs_you: [], holder: 'me', overview: { items } } }, SID)
   expect(res.content[0]!.text).toContain('overview dropped 3 move_urls that are not http(s) URLs of at most 500 characters once encoded')
   const stored = registry.get(SID)!.progress!.overview!.items
   expect(stored.map(i => i.moveUrl)).toEqual(['https://admin.example.com/tasks/9', undefined, undefined, undefined, undefined])
@@ -130,22 +130,22 @@ test('an item\'s move_url is kept as moveUrl; a bad or long one is dropped with 
 
 // Guards: a stale move_url surviving when the session sends the item again without one (the item is replaced, not merged).
 test('an item sent again without move_url has none', async () => {
-  const send = (extra: object) => executeTool('set_progress', { progress: { in_flight: 'i', next: 'n', needs_you: [], overview: { items: [{ key: 'A', move: 'm', holder: 'you', ...extra }] } } }, SID)
+  const send = (extra: object) => executeTool('set_progress', { progress: { in_flight: 'i', next: 'n', needs_you: [], holder: 'me', overview: { items: [{ key: 'A', move: 'm', holder: 'you', ...extra }] } } }, SID)
   await send({ move_url: 'https://admin.example.com/tasks/9' })
   expect(registry.get(SID)!.progress!.overview!.items[0]!.moveUrl).toBe('https://admin.example.com/tasks/9')
   await send({})
   expect(registry.get(SID)!.progress!.overview!.items[0]!.moveUrl).toBeUndefined()
 })
 
-// Guards: whose turn it is being lost on the way to the record, or being refused for an old session that does not send it.
-test('holder and next_url are stored; a session that sends neither (old schema) is accepted, and its record carries no holder', async () => {
-  await executeTool('reply', { chat_id: THREAD, text: 'a', progress: { in_flight: 'f', next: 'n', needs_you: [], holder: { external: 'legal' }, next_url: 'https://github.com/o/r/pull/3' } }, SID)
+// Guards: whose turn it is being lost on the way to the record, or missing holder slipping past the contract.
+test('holder and next_url are stored; omitting next_url clears it', async () => {
+  await executeTool('reply', { chat_id: THREAD, text: 'a', progress: { in_flight: 'f', next: 'n', needs_you: [], holder: { external: 'legal' }, next_url: 'https://github.com/o/r/pull/3', meanwhile: 'idle' } }, SID)
   expect(registry.get(SID)!.progress).toMatchObject({ holder: { external: 'legal' }, nextUrl: 'https://github.com/o/r/pull/3' })
-  const res = await executeTool('reply', { chat_id: THREAD, text: 'b', progress: { in_flight: 'f2', next: 'n2', needs_you: [] } }, SID)
+  const res = await executeTool('reply', { chat_id: THREAD, text: 'b', progress: { in_flight: 'f2', next: 'n2', needs_you: [], holder: 'me' } }, SID)
   expect(res.content[0]!.text).toBe('sent (id: m2)')
   const p = registry.get(SID)!.progress!
   expect(p.next).toBe('n2')
-  expect(p).not.toHaveProperty('holder')
+  expect(p.holder).toBe('me')
   expect(p).not.toHaveProperty('nextUrl')
 })
 
@@ -214,16 +214,87 @@ test('the next of a declared "you" keeps its age while it is sent again; a read 
 // Guards: a refused overview reading as a success (the call "set" and the model moves on, the board keeps the old overview).
 test('set_progress with an overview it refuses is an error that leads with the refusal, and the rest is stored', async () => {
   registry.get(SID)!.progress = undefined
-  const res = await executeTool('set_progress', { progress: { in_flight: 'i', next: 'n', needs_you: [], overview: { items: [{ key: 'T-1', move: 'm' }] } } }, SID)
+  const res = await executeTool('set_progress', { progress: { in_flight: 'i', next: 'n', needs_you: [], holder: 'me', overview: { items: [{ key: 'T-1', move: 'm' }] } } }, SID)
   expect(res.isError).toBe(true)
-  expect(res.content[0]!.text).toMatch(/^.*overview refused, none is set: each overview item needs .*\nstored anyway: in_flight, next, needs_you$/s)
+  expect(res.content[0]!.text).toMatch(/^.*overview refused, none is set: each overview item needs .*\nstored anyway: in_flight, next, needs_you, holder$/s)
   expect(registry.get(SID)!.progress).toMatchObject({ inFlight: 'i', next: 'n' })
 })
 
 // Guards: the reply's refused overview trailing the "sent" line, where a model skims past it.
 test('a reply whose overview is refused posts, and its result leads with the refusal', async () => {
-  const res = await executeTool('reply', { chat_id: THREAD, text: 'pushed', progress: { in_flight: 'i', next: 'n', needs_you: [], overview: 'x' } }, SID)
+  const res = await executeTool('reply', { chat_id: THREAD, text: 'pushed', progress: { in_flight: 'i', next: 'n', needs_you: [], holder: 'me', overview: 'x' } }, SID)
   expect(sent).toEqual(['pushed'])
   expect(res.isError).toBeFalsy()   // the reply did post
-  expect(res.content[0]!.text).toMatch(/^overview refused, none is set: .*\nstored anyway: in_flight, next, needs_you\nsent \(id: m1\)$/s)
+  expect(res.content[0]!.text).toMatch(/^overview refused, none is set: .*\nstored anyway: in_flight, next, needs_you, holder\nsent \(id: m1\)$/s)
+})
+
+// Guards: missing holder silently tolerated forever; @me links stored raw instead of rewritten or dropped.
+test('missing holder is refused with a clear reason and keeps the last progress', async () => {
+  registry.get(SID)!.progress = KEPT
+  const rReply = await executeTool('reply', { chat_id: THREAD, text: 'hi', progress: { in_flight: 'f', next: 'n', needs_you: [] } }, SID)
+  expect(rReply.content[0]!.text).toMatch(/progress ignored: holder is required/)
+  expect(registry.get(SID)!.progress).toBe(KEPT)
+  const rSet = await executeTool('set_progress', { progress: { in_flight: 'f', next: 'n', needs_you: [] } }, SID)
+  expect(rSet.isError).toBe(true)
+  expect(rSet.content[0]!.text).toMatch(/progress not changed: holder is required/)
+  expect(registry.get(SID)!.progress).toBe(KEPT)
+})
+
+test('platform @me links for known threads are rewritten to server links across next_url, move_url, url, and links; unplaced ones drop with a note; real DM links stay', async () => {
+  const SERVER = '1350000000000000000'
+  const KNOWN_THREAD = '1582166272206970952'
+  const KNOWN_MSG = '1582166310195036234'
+  const DM_CH = '1582166272206970999'
+  const UNKNOWN = '1582166272206970111'
+  registry.get(SID)!.threadId = KNOWN_THREAD
+  registry.get(SID)!.threadUrl = `https://discord.com/channels/${SERVER}/${KNOWN_THREAD}`
+  spies.push(spyOn(gateway, 'resolveLink' as any).mockImplementation(((url: string, known?: (id: string) => string | undefined) => {
+    const m = /^https:\/\/discord\.com\/channels\/@me\/(\d+)(?:\/(\d+))?$/.exec(url)
+    if (!m) return { url }
+    if (m[1] === DM_CH) return { url }
+    const k = known?.(m[1]!)
+    const g = k ? /\/channels\/(\d+)\//.exec(k)?.[1] : undefined
+    return g ? { url: `https://discord.com/channels/${g}/${m[1]}${m[2] ? `/${m[2]}` : ''}` } : { why: 'Discord @me link could not be placed to a known thread or DM; use the full server link' }
+  }) as any))
+
+  const res = await executeTool('set_progress', {
+    progress: {
+      in_flight: 'working', next: 'check thread', needs_you: [], holder: 'me',
+      next_url: `https://discord.com/channels/@me/${KNOWN_THREAD}/${KNOWN_MSG}`,
+      overview: {
+        items: [
+          {
+            key: 'K-1', move: 'check it', holder: 'me',
+            url: `https://discord.com/channels/@me/${KNOWN_THREAD}`,
+            move_url: `https://discord.com/channels/@me/${KNOWN_THREAD}/${KNOWN_MSG}`,
+            links: [`https://discord.com/channels/@me/${DM_CH}/${KNOWN_MSG}`, `https://discord.com/channels/@me/${UNKNOWN}`],
+          },
+        ],
+      },
+    },
+  }, SID)
+  expect(res.isError).toBeFalsy()
+  expect(res.content[0]!.text).toContain('Discord @me link could not be placed')
+  const p = registry.get(SID)!.progress!
+  expect(p.nextUrl).toBe(`https://discord.com/channels/${SERVER}/${KNOWN_THREAD}/${KNOWN_MSG}`)
+  expect(p.overview!.items[0]).toMatchObject({
+    url: `https://discord.com/channels/${SERVER}/${KNOWN_THREAD}`,
+    moveUrl: `https://discord.com/channels/${SERVER}/${KNOWN_THREAD}/${KNOWN_MSG}`,
+    links: [`https://discord.com/channels/@me/${DM_CH}/${KNOWN_MSG}`],
+  })
+
+  // Unplaced @me next_url is dropped with a note.
+  const badNext = await executeTool('set_progress', {
+    progress: {
+      in_flight: 'working', next: 'check', needs_you: [], holder: 'me',
+      next_url: `https://discord.com/channels/@me/${UNKNOWN}`,
+      overview: { items: [{ key: 'K-2', move: 'check', holder: 'me', url: `https://discord.com/channels/@me/${UNKNOWN}`, move_url: `https://discord.com/channels/@me/${UNKNOWN}/${KNOWN_MSG}` }] },
+    },
+  }, SID)
+  expect(badNext.content[0]!.text).toContain('next_url dropped: Discord @me link could not be placed')
+  expect(badNext.content[0]!.text).toContain('overview dropped 1 link: Discord @me link could not be placed')
+  expect(badNext.content[0]!.text).toContain('overview dropped 1 move_url: Discord @me link could not be placed')
+  expect(registry.get(SID)!.progress!.nextUrl).toBeUndefined()
+  expect(registry.get(SID)!.progress!.overview!.items[0]!.url).toBeUndefined()
+  expect(registry.get(SID)!.progress!.overview!.items[0]!.moveUrl).toBeUndefined()
 })

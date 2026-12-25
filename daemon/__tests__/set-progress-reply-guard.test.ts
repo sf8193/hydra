@@ -39,7 +39,7 @@ const waiting = () => [..._pendingForTesting().values()].some(p => p.sessionId =
 // Guards: a progress-only update counting as an answer, so the guard stops asking for the reply the person is owed.
 test('set_progress leaves the message waiting; a reply settles it', async () => {
   expect(waiting()).toBe(true)
-  await call('set_progress', { progress: { in_flight: 'reading the logs', next: 'answer', needs_you: [] } })
+  await call('set_progress', { progress: { in_flight: 'reading the logs', next: 'answer', needs_you: [], holder: 'me' } })
   expect(registry.get(SID)!.progress?.inFlight).toBe('reading the logs')
   expect(sent).toEqual([])
   expect(waiting()).toBe(true)

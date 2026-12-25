@@ -14,7 +14,7 @@ import './arm-gate.js'
 
 process.stderr.write = (() => true) as any
 
-const GOOD = { in_flight: 'merging', next: 'confirm the merge', needs_you: [] }
+const GOOD = { in_flight: 'merging', next: 'confirm the merge', needs_you: [], holder: 'me' }
 let n = 0
 const ids: string[] = []
 

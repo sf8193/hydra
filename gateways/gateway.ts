@@ -406,6 +406,12 @@ export interface ChatGateway {
   // URL building
   getThreadUrl(threadId: string): Promise<string>
   getMessageUrl(threadId: string, messageTs: string): string
+  /**
+   * Optional: resolve a platform link a session sent before hydra stores it (for example, rewrite a placeholder link for a known thread to its server link).
+   * Returns `{ url }` to store (unchanged for any URL this platform does not rewrite), or `{ why }` when the link cannot be placed and should be dropped.
+   * `knownThreadUrl`: a persisted thread URL hydra already holds for a channel/thread id, when the gateway's cache has none.
+   */
+  resolveLink?(url: string, knownThreadUrl?: (channelId: string) => string | undefined): { url: string } | { why: string }
   /** How a message in this chat points at a thread so the chat renders it as a live link to that thread, where the platform has such a form (Discord: `<#id>`). Absent: the thread's URL is the pointer. */
   threadMention?(threadId: string): string
   getLastReplyId?(threadId: string): Promise<string | null>

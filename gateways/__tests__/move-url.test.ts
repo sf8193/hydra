@@ -102,7 +102,7 @@ describe('the move is the link', () => {
   // Guards: the key and the move linking to one page twice.
   test('a move_url equal to the item\'s url is not kept: the key keeps the link', async () => {
     const { parseProgress } = await import('../../app/progress.js')
-    const r = parseProgress({ in_flight: 'i', next: 'n', needs_you: [], overview: { items: [{ key: 'K', url: 'https://linear.app/x/issue/K', move: 'm', holder: 'you', move_url: 'HTTPS://LINEAR.APP/x/issue/K' }] } } as never, 1)
+    const r = parseProgress({ in_flight: 'i', next: 'n', needs_you: [], holder: 'me', overview: { items: [{ key: 'K', url: 'https://linear.app/x/issue/K', move: 'm', holder: 'you', move_url: 'HTTPS://LINEAR.APP/x/issue/K' }] } } as never, 1)
     expect(r.kind === 'set' && r.progress.overview!.items[0]!.moveUrl).toBeFalsy()
   })
 })

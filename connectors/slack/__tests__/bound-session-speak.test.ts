@@ -76,7 +76,7 @@ describe("reply in a thread bound to a session's own thread", () => {
   test('so does reply through the dispatcher, the path a session\'s tool call takes', async () => {
     session('sw-mine', MINE)
     getConversationTable().bind(ELSEWHERE, TS, MINE, 'cli')
-    const out = await executeTool('reply', { chat_id: CONV, text: 'looking', progress: { in_flight: 'reading the thread', next: 'answer', needs_you: [] } }, 'sw-mine')
+    const out = await executeTool('reply', { chat_id: CONV, text: 'looking', progress: { in_flight: 'reading the thread', next: 'answer', needs_you: [], holder: 'me' } }, 'sw-mine')
     expect(out.content[0].text).toBe(`posted 1 message to ${CONV}; its link: https://x.slack.com/archives/C0ELSE/p1000001?thread_ts=1000.000001`)
     expect(posts).toEqual([`default|${ELSEWHERE}|${TS}|looking`])
     // The progress is stored on the session once the reply has posted, and never in the posted text.

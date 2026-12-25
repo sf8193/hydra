@@ -43,7 +43,7 @@ describe('rows from a real board, with the builder named generically', () => {
     for (const move of ok) expect(readNotes([item({ key: 'CASE-1', name: 'Wire check', move, moveUrl: PR })]), move).toEqual([])
   })
   test('what others or I hold is not held to the operator\'s act rules', () => {
-    expect(readNotes([item({ key: 'G', holder: { external: 'legal' }, move: 'waiting for legal to review' }), item({ key: 'H', holder: 'me', move: 'finish the script' })])).toEqual([])
+    expect(readNotes([item({ key: 'G', holder: { external: 'legal' }, meanwhile: 'idle', move: 'waiting for legal to review' }), item({ key: 'H', holder: 'me', move: 'finish the script' })])).toEqual([])
   })
 })
 
@@ -130,7 +130,7 @@ describe('act: { verb, via }, a closed set of pairs', () => {
   })
   test('an item held by "you" with no act is warned about, the way a missing move_url is; one held by others is not', () => {
     expect(readNotes([item({ key: 'A', name: 'Wire cancel', move: 'send the answer', moveUrl: PR, act: undefined })])[0]).toContain('no act: say what kind of act it is, act: { verb, via }, one of send/slack')
-    expect(readNotes([item({ key: 'B', holder: { external: 'ops' }, move: 'send the answer', act: undefined })])).toEqual([])
+    expect(readNotes([item({ key: 'B', holder: { external: 'ops' }, meanwhile: 'idle', move: 'send the answer', act: undefined })])).toEqual([])
   })
 })
 
@@ -199,5 +199,41 @@ describe("a session's turn takes an act beside next", () => {
   })
   test('click/website is a pair: hand work on a website, drawn **Click on website** with 🖱️ and its link reading site', () => {
     expect(actFace({ verb: 'click', via: 'website' }, 'x')).toEqual({ label: 'Click on website', icon: '🖱️', word: 'site' })
+  })
+})
+
+describe('complete items held by me and waits without meanwhile draw notes, not refusals', () => {
+  test('an item with phase complete on all tracks still held by "me" draws a note; fixed, partial two-track, or another holder does not', () => {
+    expect(readNotes([item({ key: 'K-1', holder: 'me', phase: ['complete'], move: 'done' })])[0]).toContain('complete (complete) while still held by "me"')
+    expect(readNotes([item({ key: 'K-2', holder: 'me', phase: ['complete', 'complete'], move: 'done' })])[0]).toContain('complete (complete · complete) while still held by "me"')
+    expect(readNotes([item({ key: 'K-3', holder: 'me', phase: ['fixed'], move: 'verify fix in prod' })])).toEqual([])
+    expect(readNotes([item({ key: 'K-4', holder: 'me', phase: ['fixed', 'complete'], move: 'verify fix in prod' })])).toEqual([])
+    expect(readNotes([item({ key: 'K-5', holder: 'me', phase: ['complete', 'deciding'], move: 'restore impact' })])).toEqual([])
+    expect(readNotes([item({ key: 'K-6', holder: 'you', name: 'Wire', phase: ['complete'], move: 'confirm close', moveUrl: PR })])).toEqual([])
+  })
+
+  test('a wait (wait_until or an external holder) with no meanwhile draws a note on items and on the session turn; holder "you" without wait_until does not', () => {
+    // Overview items
+    expect(readNotes([item({ key: 'W-1', holder: 'me', waitUntil: 1000, move: 'recheck job' })])[0]).toContain('waiting with no meanwhile')
+    expect(readNotes([item({ key: 'W-2', holder: { external: 'ops' }, move: 'wait on ops' })])[0]).toContain('waiting with no meanwhile')
+    expect(readNotes([item({ key: 'W-3', holder: 'you', name: 'Wire', move: 'approve it', moveUrl: PR, waitUntil: 1000 })])[0]).toContain('waiting with no meanwhile')
+    expect(readNotes([item({ key: 'W-3b', holder: 'you', name: 'Wire', move: 'approve it', moveUrl: PR })])).toEqual([])
+    expect(readNotes([item({ key: 'W-4', holder: 'me', waitUntil: 1000, meanwhile: 'idle, nothing else to do', move: 'recheck job' })])).toEqual([])
+    expect(readNotes([item({ key: 'W-5', holder: { external: 'ops' }, meanwhile: 'watching the queue', move: 'wait on ops' })])).toEqual([])
+    // Builder-following and not_started items are not waits declared on the item itself.
+    expect(readNotes([{ key: 'W-6', move: 'fallback', builder: 'worker', seen: 1 }])).toEqual([])
+    expect(readNotes([{ key: 'W-7', move: 'queued', notStarted: true, seen: 1 }])).toEqual([])
+
+    // Session's own turn
+    const waitMe = parseProgress({ in_flight: 'waiting', next: 'check job', needs_you: [], holder: 'me', wait_until: '2026-12-25T17:45:00Z' }, 5)
+    expect(waitMe.kind === 'set' && waitMe.note).toContain('waiting with no meanwhile')
+    const ext = parseProgress({ in_flight: 'waiting', next: 'wait on legal', needs_you: [], holder: { external: 'legal' } }, 5)
+    expect(ext.kind === 'set' && ext.note).toContain('waiting with no meanwhile')
+    const youWait = parseProgress({ in_flight: 'waiting', next: 'approve it', needs_you: [], holder: 'you', act: { verb: 'approve', via: 'thread' }, wait_until: '2026-12-25T17:45:00Z' }, 5)
+    expect(youWait.kind === 'set' && youWait.note).toContain('waiting with no meanwhile')
+    const youPlain = parseProgress({ in_flight: 'waiting', next: 'approve it', needs_you: [], holder: 'you', act: { verb: 'approve', via: 'thread' } }, 5)
+    expect(youPlain.kind === 'set' && youPlain.note).toBeUndefined()
+    const ok = parseProgress({ in_flight: 'waiting', next: 'check job', needs_you: [], holder: 'me', wait_until: '2026-12-25T17:45:00Z', meanwhile: 'idle, nothing else to do' }, 5)
+    expect(ok.kind === 'set' && ok.note).toBeUndefined()
   })
 })
