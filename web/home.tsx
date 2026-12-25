@@ -75,7 +75,7 @@ export function Home({ rows, rowless, unread, open, fold, folded, start }: {
         <span class="nm"><b>{n.session?.name ?? 'hydra'}</b></span>
         <span class="job mute sm">no session row</span>
         <span class="need" data-s="you"><i class="dot" data-s="you" /><span><span class="vh">Needs you: </span>{n.text}</span></span>
-      </div></div>
+      </div><span class="chev" aria-hidden="true" /></div>
     </div>)}
     {!!unread?.longIdle.length && <p class="mute sm none">Idle over a day: {unread.longIdle.map(s => s.name).join(', ')}</p>}
     {!!unread?.more && <p class="mute sm none">{unread.more} more sessions are not shown.</p>}
