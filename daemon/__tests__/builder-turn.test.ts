@@ -69,6 +69,13 @@ describe('an item that sends a holder is exactly as sent', () => {
     }
   })
 
+  // Guards: a PM typed "worker: finish the review" and the row kept saying it after the worker had finished.
+  test('a holder that is the builder itself follows the builder\'s turn; with no turn to follow it stays as sent', async () => {
+    const owner = ownerOf([{ ...item('PR-84', 'b1', { external: 'b1' }, 'finish the review'), meanwhile: 'mine' }, item('PR-84b', 'b1', { external: 'b1' }, 'second row'), item('PR-85', 'gone', { external: 'gone' }, 'typed words')])
+    const b1 = mk('bt-b1', 'b1', { parentId: 'bt-o', progress: progress({ holder: { external: 'legal' }, next: 'ask for the merge' }) })
+    expect(flat(await ownBoard([owner, b1], () => 'working')).map((i: any) => [i.key, i.move, i.meanwhile]).sort()).toEqual([['PR-84', 'ask for the merge', 'mine'], ['PR-84b', 'with PR-84', undefined], ['PR-85', 'typed words', undefined]])
+  })
+
   test('a builder\'s own needs are listed as the builder\'s, as they are on main: its status, and its needs_you lines beside an item that follows it', async () => {
     const owner = ownerOf([follow('INC-6', 'inv6')])
     const inv6 = mk('bt-inv6', 'inv6', { parentId: 'bt-o', progress: progress({ holder: 'you', next: 'choose A or B', needsYou: ['choose A or B for INC-6'] }) })
@@ -213,7 +220,7 @@ describe('hydra list --json says what the board says', () => {
     const listed = itemsListed(owner, lenders, liveNamesOf([owner, b1])).items!
     expect(listed[0]).toMatchObject({ key: 'T-1', name: 'Wire', label: 'stuck', holder: { external: 'legal' }, move: 'legal reviews', move_url: 'https://l.test/r', builder: 'b1', links: ['https://l.test/a'] })
     expect(typeof listed[0]!.since).toBe('number')
-    expect(listed[1]).toMatchObject({ key: 'T-2', holder: 'me', heldBy: 'b1', move_url: 'https://l.test/m', since: 123 })   // held by a live session: hydra's own
+    expect(listed[1]).toMatchObject({ key: 'T-2', holder: 'me', heldBy: 'b1', move: 'with T-1' })   // b1's turn is T-1's; this one says so
     expect(listed[2]).toMatchObject({ key: 'T-3', holder: { external: 'bank' } })
     expect(listed[2]!.since).toBe(now - 1000)   // no `since` sent: when hydra first saw it (`seen`)
     expect(Object.keys(listed[2]!).sort()).toEqual(['holder', 'key', 'move', 'since'])   // nothing absent is written as undefined
