@@ -18,7 +18,7 @@ const HEADER = /^<channel ((?:[\w-]+="[^"]*"\s*)*)>\n/
 
 type Block = { type?: string; id?: string; name?: string; input?: ToolInput; tool_use_id?: string; is_error?: boolean; content?: unknown; text?: string }
 type Line = {
-  type?: string; isSidechain?: boolean; isMeta?: boolean; uuid?: string; timestamp?: string
+  type?: string; isSidechain?: boolean; isMeta?: boolean; isCompactSummary?: boolean; uuid?: string; timestamp?: string
   origin?: { kind?: string; server?: string }
   attachment?: { type?: string; prompt?: unknown; origin?: { kind?: string; server?: string } }
   message?: { content?: unknown; stop_reason?: unknown }
@@ -39,20 +39,26 @@ function authorOf(meta: Record<string, string>): ChatAuthor | null {
 
 const attributes = (head: string): Record<string, string> => Object.fromEntries([...head.matchAll(/([\w-]+)="([^"]*)"/g)].map(m => [m[1]!, unescape(m[2]!)]))
 
-/** A message delivered to the session: a user line between turns, a queued_command attachment mid-turn. `person`: no session wrote it. */
-function received(line: Line): { message: ChatMessage; chat: string | undefined; person: boolean } | null {
+/** hydra's delivery on this line, parsed; null for any other line. */
+function delivery(line: Line): { meta: Record<string, string>; raw: string; head: string } | null {
   const attached = line.type === 'attachment' && line.attachment?.type === 'queued_command'
   const origin = attached ? line.attachment!.origin : line.type === 'user' ? line.origin : undefined
   const raw = attached ? line.attachment!.prompt : line.message?.content
   if (origin?.kind !== 'channel' || origin.server !== CHANNEL || typeof raw !== 'string') return null
   const head = HEADER.exec(raw)
-  if (!head) return null
-  const meta = attributes(head[1]!)
+  return head && { meta: attributes(head[1]!), raw, head: head[0] }
+}
+
+/** A message delivered to the session: a user line between turns, a queued_command attachment mid-turn. `person`: no session wrote it. */
+function received(line: Line): { message: ChatMessage; chat: string | undefined; person: boolean } | null {
+  const got = delivery(line)
+  if (!got) return null
+  const { meta, raw } = got
   const from = authorOf(meta)
   const id = meta.message_id || line.uuid
   const at = meta.ts || line.timestamp
   if (!from || !id || !at) return null
-  const body = raw.slice(head[0].length).replace(/\n<\/channel>\s*$/, '')
+  const body = raw.slice(got.head.length).replace(/\n<\/channel>\s*$/, '')
   const files = meta.downloaded_files?.split('; ') ?? []
   // As the mod's channelChats has it: only a person is owed an answer.
   const person = from.who === 'operator' || (!!meta.user_id && meta.user_id !== 'session')
@@ -72,7 +78,7 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
   const out: SessionChat = { messages: [], edits: [], deletes: [] }
   const work = activityOf(chat, own)
   const steps = new Map<string, Step>()
-  let latestAt = 0
+  const asked = new Set<string>()   // questions the operator is waited on for: not work
   const pending: Record<string, Call> = {}
   // The turn so far, as this chat sees it.
   let person = false, unanswered = false, replied = false, ended = false
@@ -89,12 +95,13 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
     const at = line.timestamp ?? ''
     if (got?.chat === chat) work.cut(at)
     if (line.type === 'user' && textOf(line.message?.content).startsWith('[Request interrupted')) { work.end(); newTurn(); continue }
-    // A delivery between turns starts one, even after a turn the log never ended: the wait in between is not work.
-    const delivered = line.type === 'user' && line.origin?.kind === 'channel'
-    if (prompt && at && (delivered || (!line.isMeta && !work.running()))) {
-      const head = delivered && typeof line.message?.content === 'string' ? HEADER.exec(line.message.content) : null
-      work.start(at, head ? attributes(head[1]!).chat_id : undefined)
-    }
+    // A delivery or a typed prompt starts a turn, even after one the log never ended: the wait in between is not work. hydra's own
+    // wake-ups and nudges (meta lines) go on with the turn before them, in its chat.
+    const chatId = delivery(line)?.meta.chat_id
+    if (prompt && at) {
+      if (chatId !== undefined || !(line.isMeta || line.isCompactSummary)) work.start(at, chatId)
+      else if (!work.running()) work.resume(at)
+    } else if (chatId !== undefined) work.moved(at, chatId)
     if (got) {
       if (got.chat === chat) { out.messages.push(got.message); if (got.person) person = unanswered = true }
       continue
@@ -103,6 +110,7 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
     if ((line.type !== 'assistant' && line.type !== 'user') || !Array.isArray(line.message?.content)) continue
     const blocks = line.message.content as Block[]
     work.line(at)
+    if (line.type === 'assistant' && line.isApiErrorMessage) work.end()
     if (line.type === 'assistant' && !line.isApiErrorMessage && endsTurn(line.message.stop_reason, blocks.filter(b => b?.type === 'tool_use').length)) {
       ended = true
       work.end()
@@ -110,7 +118,6 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
       if (text && line.uuid && line.timestamp) {
         const said: ChatMessage = { id: line.uuid, at: line.timestamp, from: { who: 'session' }, text, files: [] }
         latest = person && replied ? { ...said, latest: true } : undefined
-        latestAt = work.mark()
         if (unanswered) { work.cut(at); out.messages.push({ ...said, unsent: true }); unanswered = false }
       }
     }
@@ -119,8 +126,10 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
         const tool = TOOL.exec(block.name ?? '')?.[1] as Call['tool'] | undefined
         if (tool && block.input) pending[block.id] = { tool, input: block.input }
         const step = stepOf(block.name ?? '', block.input ?? {})
-        if (step && !steps.has(block.id)) { steps.set(block.id, step); work.step(block.id, step) }
+        if (step && !steps.has(block.id)) { steps.set(block.id, step); work.step(block.id, step, at) }
+        if (block.name === 'AskUserQuestion') { asked.add(block.id); work.end() }
       } else if (line.type === 'user' && block?.type === 'tool_result' && block.tool_use_id) {
+        if (asked.delete(block.tool_use_id)) work.resume(at)
         const step = steps.get(block.tool_use_id)
         if (step) finished(step, !!block.is_error, textOf(block.content))
         const call = pending[block.tool_use_id]
@@ -145,8 +154,8 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
       }
     }
   }
-  if (latest) { out.messages.push(latest); work.split(latestAt) }
-  const activity = work.result()
+  if (latest) out.messages.push(latest)
+  const activity = work.result(latest?.at)
   if (activity.length) out.activity = activity
   return out
 }

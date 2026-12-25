@@ -28,7 +28,7 @@ describe('claude activity', () => {
   // Guards: steps worded from unsafe fields, runs not folded, a failure unmarked, or the chat's own tools listed as work.
   it('words and folds the steps', () => {
     const file = (id: string, tool: string, path: string) => use(1, id, tool, { file_path: path, content: 'not this' })
-    const lines = [said(0), file('1', 'Read', '/a/x.ts'), file('2', 'Read', '/a/y.ts'), bash(1, '3', 'bun test', 'Ran the test'), bash(1, '4', 'bun test', 'Ran the test'), file('5', 'Edit', '/a/x.ts'), done(1, '5', 'no', true),
+    const lines = [said(0), file('1', 'Read', '/a/x.ts'), file('2', 'Read', '/b/x.ts'), bash(1, '3', 'bun test', 'Ran the test'), bash(1, '4', 'bun test', 'Ran the test'), file('5', 'Edit', '/a/x.ts'), done(1, '5', 'no', true),
       use(1, '6', 'mcp__plugin_discord_discord__send_to_thread', { type: 'question', target: 'birch', text: 'not this' }),
       use(1, '7', 'mcp__plugin_discord_discord__spawn_session', { topic: 'not this' }), done(1, '7', 'session spawned (name: otter, session_id: s1)'),
       use(1, '8', 'mcp__claude_ai_Gmail__reply', { body: 'not this' }), use(1, '9', 'ToolSearch', {}), use(1, '10', 'mcp__plugin_discord_discord__set_progress', {}), ...reply(2)]
@@ -40,6 +40,8 @@ describe('claude activity', () => {
   it('hides what looks like a secret, and keeps its name', () => {
     const lines = [said(0), bash(1, '1', 'API_TOKEN=abc123 gh x\nsecond line'), bash(1, '2', 'curl -H "Authorization: Bearer sk-9" u'),
       bash(1, '3', 'x --password hunter2 --token=t0p'), bash(1, '4', 'x', 'Set secret="two words" for the run'), bash(1, '5', `echo ${'a'.repeat(66)} KEY=abcdefghij`)]
+    const bare = ['curl -H "x-api-key: abc" -u me:pw postgres://u:pw@host', 'gh auth login --with-token <<< ghp_abcdefgh1', 'echo sk-abcdefgh123 github_pat_1 xoxb-1 AKIAABCDEFGHIJKL', '# the key\n\ncurl u \\\n  -s']
+    expect(read([said(0), ...bare.map((c, i) => bash(1, `b${i}`, c))])[0]!.did).toEqual(['curl -H "x-api-key: …" -u … postgres://…@host', 'gh auth login --with-token <<< …', 'echo … … … …', 'curl u'])
     const did = read(lines)[0]!.did
     expect(did.slice(0, 4)).toEqual(['API_TOKEN=… gh x', 'curl -H "Authorization: Bearer …" u', 'x --password … --token=…', 'Set secret=… for the run'])
     expect(did[4]).not.toContain('abc')
@@ -52,6 +54,15 @@ describe('claude activity', () => {
     expect(read([...lines, ...reply(4)]).map(a => [a.id, a.running])).toEqual([['a', undefined]])
   })
 
+  // Guards: work after a wake-up or a retried API error dropped; the wait after an error or on a question counted as work.
+  it('goes on after a wake-up or a retry, and counts no wait on an error or a question', () => {
+    const wake = JSON.stringify({ type: 'user', timestamp: at(10), isMeta: true, message: { content: 'wake' } })
+    const error = JSON.stringify({ type: 'assistant', timestamp: at(12), isApiErrorMessage: true, message: { content: [{ type: 'text', text: 'overloaded' }] } })
+    const lines = [said(0), bash(1, 'a', 'x', 'Ran a'), over(2), wake, bash(11, 'b', 'y', 'Ran b'), error]
+    expect(read(lines, false)).toEqual([{ id: 'a', from: at(0), to: at(12), ms: 4 * 60_000, did: ['Ran a', 'Ran b'] }])
+    expect(read([...lines, bash(40, 'c', 'z', 'Ran c'), done(41, 'c'), use(42, 'q', 'AskUserQuestion', {}), done(90, 'q'), over(91)])[0]).toMatchObject({ ms: (4 + 2) * 60_000, did: ['Ran a', 'Ran b', 'Ran c', 'Used AskUserQuestion'] })
+  })
+
   // Guards: main's work for another chat shown under this one; a session's first turn, which names no chat, hidden.
   it('gives a turn to the chat its delivery names, and one that names none to the session\'s own unless it replies elsewhere', () => {
     const other = [said(0, '5'), bash(1, 'a', 'x', 'Theirs'), over(2)]
@@ -60,6 +71,14 @@ describe('claude activity', () => {
     expect(read([...other, ...unnamed], false)).toEqual([])
     expect(read([prompt(3), bash(4, 'b', 'y', 'Unnamed'), ...reply(5)], false).map(a => a.did)).toEqual([['Unnamed']])
     expect(read([prompt(3), bash(4, 'b', 'y', 'Unnamed'), ...reply(5, '5')])).toEqual([])
+  })
+
+  // Guards: work for a message from another chat, arriving mid-turn, shown under the chat the turn started in.
+  it('moves the rest of a turn away when a message from another chat arrives in it', () => {
+    const queued = JSON.stringify({ type: 'attachment', timestamp: at(2), uuid: 'q', attachment: { type: 'queued_command', origin, prompt: '<channel source="x" chat_id="5" message_id="q" user="ann" user_id="77">\nand this\n</channel>' } })
+    const lines = [said(0), bash(1, 'a', 'x', 'Mine'), queued, bash(3, 'b', 'y', 'Theirs')]
+    expect(read(lines).map(a => a.did)).toEqual([['Mine']])
+    expect(chatFrom([...lines, ...reply(4, '5')], '5').activity!.map(a => a.did)).toEqual([['Theirs']])
   })
 
   // Guards: a crashed or left conversation shown as still working for good, or a visitor's work read as the session's.

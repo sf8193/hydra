@@ -43,7 +43,7 @@ export type Activity = {
   /** Stable: the same stretch read again has the same id. */
   id: string
   from: string; to: string     // ISO 8601: its first and last log line
-  /** Time worked, the waits between turns left out, so it can be less than `to - from`. For a running one, so far. */
+  /** Time worked, the waits between turns left out, so it can be less than `to - from`. For a running one, as of `to`: the page adds `now - to`. */
   ms: number
   /** Oldest first, at most 40. `more`: how many were left out. */
   did: string[]

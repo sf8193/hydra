@@ -11,11 +11,15 @@ const HYDRA = `mcp__${BRIDGE_MCP_SERVER_KEY.replaceAll(':', '_')}__`
 const NOT_WORK = new Set(['reply', 'edit_message', 'delete_message', 'react', 'set_description', 'set_progress', 'fetch_messages'])
 
 // What follows one of these names looks like a secret. The name stays, so the line still says what was done.
-const SECRET = /((?:TOKEN|KEY|SECRET|PASSWORD)=|--[\w-]*(?:token|password|secret|key)(?:=|\s+)|Authorization:\s*(?:(?:Bearer|Basic|token)\s+)?|Bearer\s+)("[^"]*"|'[^']*'|[^\s"']+)/gi
-const hide = (text: string): string => text.replace(SECRET, '$1…')
+const NAMED = /((?:TOKEN|KEY|SECRET|PASSWORD)=|--[\w-]*(?:token|password|secret|key)(?:=|\s+)(?:<<<\s*)?|[\w-]*(?:api-key|token):\s*|Authorization:\s*(?:(?:Bearer|Basic|token)\s+)?|Bearer\s+|(?:-u|--user)\s+(?=[^\s:]+:))("[^"]*"|'[^']*'|[^\s"']+)/gi
+/** A password in an address, and tokens known by how they start. */
+const BARE = /(?<=:\/\/)[^/\s"'@]+:[^/\s"'@]+(?=@)|\b(?:sk-[\w-]{8,}|gh[pousr]_\w{8,}|github_pat_\w+|xox[a-z]-[\w-]+|AKIA[0-9A-Z]{12,})/g
+const hide = (text: string): string => text.replace(NAMED, '$1…').replace(BARE, '…')
+/** A command's first line that says something: not a comment, and without the backslash that carries it on. */
+const firstLine = (command: string): string => (command.split('\n').find(l => !/^\s*(#|$)/.test(l)) ?? '').replace(/\s*\\$/, '')
 
 type Input = Record<string, unknown>
-/** Steps with one `key` in a row are one line; `file` is what a read or a change counts. */
+/** Steps with one `key` in a row are one line; `file` is the path a read or a change counts. */
 export type Step = { key: string; line: string; file?: string; failed?: true }
 
 const word = (value: unknown): string => (typeof value === 'string' ? hide(value) : '')
@@ -24,12 +28,12 @@ const word = (value: unknown): string => (typeof value === 'string' ? hide(value
 export function stepOf(name: string, input: Input): Step | null {
   const said = (line: string): Step => ({ key: line, line })
   const fileStep = (verb: 'Read' | 'Changed'): Step => {
-    const file = word(input.file_path) && basename(word(input.file_path))
-    return { key: verb, line: `${verb} ${file}`, file }
+    const file = word(input.file_path)
+    return { key: verb, line: `${verb} ${basename(file)}`, file }
   }
   if (name === 'ToolSearch') return null
   // Hidden before it is cut, so a cut cannot leave a part of a secret with nothing to know it by.
-  if (name === 'Bash') return said(word(input.description) || word(input.command).split('\n')[0]!.slice(0, MAX_COMMAND))
+  if (name === 'Bash') return said(word(input.description) || firstLine(word(input.command)).slice(0, MAX_COMMAND))
   if (name === 'Read') return fileStep('Read')
   if (name === 'Edit' || name === 'Write') return fileStep('Changed')
   if (name === 'Agent') return said(`Started a helper: ${word(input.description)}`)
@@ -66,7 +70,7 @@ function fold(steps: readonly Step[]): string[] {
 }
 
 /** `named`: the chat the delivery that started the turn names. */
-type Turn = { named?: string; replied: Set<string> }
+type Turn = { named?: string; replied: Set<string>; /** Only a reply says whose it is. */ byReply?: true }
 type Span = { turn: Turn; since: string; until: string; steps: Map<string, Step> }
 
 /**
@@ -77,21 +81,27 @@ export function activityOf(chat: string, own: boolean) {
   const items: (Span | 'cut')[] = []
   let span: Span | undefined
   let turn: Turn | undefined   // absent between turns
+  let last: Turn | undefined
   const close = () => { if (span?.steps.size) items.push(span); span = undefined }
   const open = (at: string) => { span = { turn: turn!, since: at, until: at, steps: new Map() } }
-  const mine = (t: Turn) => (t.named !== undefined ? t.named === chat : t.replied.has(chat) || (own && t.replied.size === 0))
+  const mine = (t: Turn) => (t.named !== undefined ? t.named === chat : t.replied.has(chat) || (own && !t.byReply && t.replied.size === 0))
+  const begin = (at: string, next: Turn) => { close(); turn = last = next; open(at) }
+  /** The turn before goes on: the same chat. */
+  const resume = (at: string) => begin(at, { ...last, replied: new Set(last?.replied) })
   return {
+    resume,
     running: (): boolean => turn !== undefined,
-    start(at: string, named: string | undefined): void { close(); turn = { named, replied: new Set() }; open(at) },
+    start(at: string, named: string | undefined): void { begin(at, { named, replied: new Set() }) },
+    /** A message from another chat reached the turn: what it does next is that chat's, or whichever it replies to. */
+    moved(at: string, to: string): void { if (turn && to !== (turn.named ?? (own ? chat : undefined))) begin(at, { replied: new Set(), byReply: true }) },
     end(): void { close(); turn = undefined },
     line(at: string): void { if (span) span.until = at },
-    step(id: string, step: Step): void { span?.steps.set(id, step) },
+    // A call after a turn ended on an API error, and was retried, goes on with it.
+    step(id: string, step: Step, at: string): void { if (!turn) resume(at); span!.steps.set(id, step) },
     replied(to: string): void { turn?.replied.add(to) },
     cut(at: string): void { close(); items.push('cut'); if (turn) open(at) },
-    /** Where a message that may yet be dropped stands; `split` cuts there once it is known to stay. */
-    mark: (): number => items.length,
-    split(mark: number): void { items.splice(mark, 0, 'cut') },
-    result(): Activity[] {
+    /** `shown`: when the status kept as the chat's newest message was said, which cuts there too. */
+    result(shown?: string): Activity[] {
       const running = turn && span?.steps.size ? span : undefined
       const out: Activity[] = []
       let spans: Span[] = []
@@ -110,7 +120,10 @@ export function activityOf(chat: string, own: boolean) {
       }
       for (const item of running ? [...items, running] : items) {
         if (item === 'cut') flush()
-        else if (mine(item.turn)) spans.push(item)
+        else if (mine(item.turn)) {
+          if (shown && item.since > shown && spans.length && spans.at(-1)!.since <= shown) flush()
+          spans.push(item)
+        }
       }
       flush()
       return out
