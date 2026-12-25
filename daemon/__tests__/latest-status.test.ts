@@ -20,7 +20,7 @@ const place = (allow: 'anyone' | string[]) => ({ access: { allow, mention: false
 const offered = (id: string) => getToolsForSession(id).some(t => t.name === 'report_unposted')
 const on = () => _setHydraConfigForTesting({
   ...currentHydraConfig(), latestStatus: true, operator: 'op',
-  people: { op: { id: 'op', name: 'op', roles: [], addresses: ['discord:1'] } }, channels: { 'discord:mine': place(['op']), 'discord:shared': place('anyone') },
+  people: { op: { id: 'op', name: 'op', roles: [], addresses: ['discord:1'] } }, channels: { 'discord:mine': place(['op']), 'discord:shared': place('anyone'), 'discord:other': place('anyone') },
 } as never)
 afterEach(() => { _resetReplyGuardForTesting(); _resetLatestStatusForTesting(); Object.assign(gateway, real); _setHydraConfigForTesting(undefined); for (const id of ['ls-own', 'ls-guest', 'ls-shut', 'ls-open', 'ls-owe', 'ls-timer']) { registry.delete(id); threadRegistry.delete(`${id}-thread`) } })
 
@@ -79,11 +79,11 @@ describe('[threads] latest_status', () => {
 
   // Guards: the opt-in ignored, or one channel's opt-in opening every shared channel.
   test('a shared channel that opts in shows it; the others still do not', () => {
-    session('ls-open', {}, 'shared'); on()
+    session('ls-open', {}, 'shared'); session('ls-guest', {}, 'other'); on()
     expect(offered('ls-open')).toBe(false)
     const channels = currentHydraConfig().channels!
     _setHydraConfigForTesting({ ...currentHydraConfig(), channels: { ...channels, 'discord:shared': { ...channels['discord:shared']!, latestStatus: true } } })
-    expect(offered('ls-open')).toBe(true)
+    expect([offered('ls-open'), offered('ls-guest')]).toEqual([true, false])
   })
 
   // Guards: a thread filling with status messages, or one that pings.

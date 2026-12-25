@@ -17,6 +17,7 @@ export type GroupPolicy = {
   /** Empty: anyone who tags. */
   allowFrom: string[]
   threadReply?: boolean
+  latestStatus?: true
   defaultListen?: boolean
 }
 
@@ -61,6 +62,7 @@ function policyOf(channelId: string): GroupPolicy | undefined {
     requireMention: place.access.mention,
     allowFrom: ids,
     ...(place.threadReply !== undefined && { threadReply: place.threadReply }),
+    ...(place.latestStatus && { latestStatus: place.latestStatus }),
     ...(place.access.listen !== undefined && { defaultListen: place.access.listen }),
   }
 }
@@ -145,7 +147,7 @@ export function operatorAloneIn(thread: { parentChannelId?: string; allowedSende
 
 /** Whether hydra.toml lets latest status show in this thread's channel whoever else is heard there. */
 export function latestStatusAllowedIn(thread: { parentChannelId?: string } | undefined): boolean {
-  return currentHydraConfig().channels?.[`${PLATFORM}:${thread?.parentChannelId}`]?.latestStatus === true
+  return !!thread?.parentChannelId && policyOf(thread.parentChannelId)?.latestStatus === true
 }
 
 /**

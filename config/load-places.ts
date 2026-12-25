@@ -71,9 +71,9 @@ export function readPlaces(doc: Table, r: Readers, v: Values, people: Record<str
     const access = placeAccess(p, t, path)
     const threadReply = bool(t, 'thread_reply', path)
     if (threadReply !== undefined && !Object.hasOwn(t, 'access')) error(join2(path, 'thread_reply'), 'needs an access table: it applies only to a channel hydra admits')
-    const latestStatus = bool(t, 'latest_status', path) === true
-    if (latestStatus && p.platform !== 'discord') error(join2(path, 'latest_status'), `${placeKey(p)} is not a Discord channel: latest status is shown only on Discord`)
-    if (latestStatus && !Object.hasOwn(t, 'access')) error(join2(path, 'latest_status'), 'needs an access table: it applies only to a channel hydra admits')
+    const latestStatus = bool(t, 'latest_status', path)
+    if (latestStatus !== undefined && p.platform !== 'discord') error(join2(path, 'latest_status'), `${placeKey(p)} is not a Discord channel: latest status is shown only on Discord`)
+    if (latestStatus !== undefined && !Object.hasOwn(t, 'access')) error(join2(path, 'latest_status'), 'needs an access table: it applies only to a channel hydra admits')
     if (access) channels[placeKey(p)] = { access, ...(threadReply !== undefined && { threadReply }), ...(latestStatus && { latestStatus: true as const }) }
     // A place that only says who the daemon hears is not named for the connectors: it has no [places] entry.
     if (access && !CONNECTOR_KEYS.some(k => Object.hasOwn(t, k))) continue
