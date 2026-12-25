@@ -9,6 +9,7 @@ import { gatewayProfile } from '../shared/gateways/index.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
 import { reserveUserIngress } from './user-ingress.js'
+import { heldFor } from '../sessions/relaunch-hold.js'
 import { noteHeard } from './recover-idle.js'
 import { nowMs, nowDate } from '../shared/clock.js'
 import { REACTION_META, ReactionLedger, messageFate, reactionFate, reactionsAt, reactionText, type ReadMessage } from './reactions.js'
@@ -30,6 +31,9 @@ export async function deliverReaction(event: ReactionEvent): Promise<void> {
   if (!gatewayProfile(gateway.platform).reactionsInThreads || !channelAllowed(event)) return
   const mode = reactionsAt(currentHydraConfig().places, gateway.platform, [event.channelId, event.parentChannelId])
   if (mode === 'off') return
+  // Its session is being relaunched: the reaction waits for the new launch (or is dropped, with why, if none starts).
+  const held = await heldFor({ threadId: event.channelId })
+  if (held) return refused(event, held)
   const sessionId = registry.getByThread(event.channelId)
   const info = sessionId ? registry.get(sessionId) : undefined
   const mark = ReactionLedger.mark(event.messageId, event.emoji, event.userId)

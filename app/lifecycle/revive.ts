@@ -61,6 +61,9 @@ export async function tryResume(dead: {
   /** The resumed session ends when quiet (a specialist's `idle`): told it may post `[done]`, and recorded so. */
   ephemeral?: boolean
   idleTtlMs?: number
+  phaseBudgetMs?: number
+  /** A relaunch for the tools: no spawn line or title change, and no restart notice (it is told its new id on its next message). */
+  quiet?: boolean
 }): Promise<(SpawnResult & { bridgeOrphan?: boolean }) | null> {
   if (!dead.claudeSessionId) return null
   try {
@@ -77,13 +80,15 @@ export async function tryResume(dead: {
       reuseWorktree: dead.preserveWorktree ? dead.worktree : undefined,
       ...(dead.carryOver && { carryOver: dead.carryOver }),
       ...(dead.ephemeral && { ephemeral: true, idleTtlMs: dead.idleTtlMs }),
+      ...(dead.phaseBudgetMs && { phaseBudgetMs: dead.phaseBudgetMs }),
+      ...(dead.quiet && { quiet: true }),
     })
 
     // Queue the recovery notification before checking bridge health — sendOrQueue
     // delivers immediately if connected, queues for later if not. The orphan path
     // needs it most: when the bridge eventually connects, the session learns it
     // was recovered.
-    transport.sendOrQueue(result.sessionId, {
+    if (!dead.quiet) transport.sendOrQueue(result.sessionId, {
       type: 'notification',
       content: withDoneNotice(buildResumedNotice({ sessionId: result.sessionId, threadId: dead.threadId }), dead.ephemeral),
       meta: { chat_id: dead.threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() },

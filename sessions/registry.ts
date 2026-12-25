@@ -75,7 +75,7 @@ export type SessionInfo = ReplyMarks & {
   reportOwedSince?: number
   sessionMetadata?: SessionMetadata
   respawnCount?: number
-  resumeCount?: number
+  resumeCount?: number; idUntold?: true  // idUntold: a silent relaunch's new session_id, not yet on a delivered message (bridge-transport deliverToAdapter puts it there)
   threadUrl?: string
   lastReplyId?: string
   progress?: SessionProgress  // the latest `progress` it set, on a posted reply or with set_progress (app/progress.ts), shown on the Home tab
@@ -312,7 +312,7 @@ export type SpawnOpts = {
   worktreeBranchSuffix?: string // appended to `wt/<name>` to avoid branch collisions between same-named builders
   preserveWorktree?: boolean  // recovery: reuse the dead session's on-disk worktree instead of destroying+recreating it (keeps unpushed work + lets --resume find the transcript)
   reuseWorktree?: SessionWorktree  // recovery: explicit worktree to adopt in place — survives even after the dead record it came from is deleted (resume-fail fallback tiers)
-  carryOver?: { artifacts?: string[]; contextLinks?: string[]; description?: string; predecessor?: Predecessor; launchCwd?: string; disallowedTools?: string[]; parentId?: string | null; reportOwedSince?: number; initiator?: string; policy?: LaunchPolicy; kickoffHash?: string; conversation?: SessionConversation; sessionName?: string; adoptedWorktrees?: AdoptedWorktree[]; progress?: SessionProgress; lastOperatorMessageAt?: number; attentionAt?: number; host?: HostName }  // recovery: deliverables/description (and a handoff successor's predecessor, a fork's launch dir and blocked tools) to re-apply — carried explicitly so fallback tiers keep them after the dead record is gone
+  carryOver?: { artifacts?: string[]; contextLinks?: string[]; description?: string; predecessor?: Predecessor; launchCwd?: string; disallowedTools?: string[]; parentId?: string | null; reportOwedSince?: number; initiator?: string; policy?: LaunchPolicy; kickoffHash?: string; conversation?: SessionConversation; sessionName?: string; adoptedWorktrees?: AdoptedWorktree[]; progress?: SessionProgress; lastOperatorMessageAt?: number; attentionAt?: number; host?: HostName; respawnCount?: number }  // recovery: deliverables/description (and a handoff successor's predecessor, a fork's launch dir and blocked tools) to re-apply — carried explicitly so fallback tiers keep them after the dead record is gone
 }
 
 // ---------------------------------------------------------------------------

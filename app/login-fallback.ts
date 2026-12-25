@@ -12,4 +12,4 @@ const REASON = {
 
 // Onto the fallback at once: the session has already stopped. Back to the login only between turns: a session working, blocked on a
 // person, or owing a reply is left for a later try.
-export const relaunchForSignIn = (p: SessionRef, onto: 'fallback' | 'login'): Promise<SignInRelaunch> => relaunchInThread(p, REASON[onto], onto === 'login')
+export const relaunchForSignIn = (p: SessionRef, onto: 'fallback' | 'login'): Promise<SignInRelaunch> => relaunchInThread(p, REASON[onto], onto === 'login' ? 'quiet' : 'now')

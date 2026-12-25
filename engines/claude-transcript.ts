@@ -164,3 +164,49 @@ export function answeredSince(sinceIso: string, paths: readonly string[], readTa
     return e?.type === 'assistant' && !e.isApiErrorMessage && !!e.timestamp && Date.parse(e.timestamp) > since
   }))
 }
+
+const WAKEUP_TAIL_BYTES = 256 * 1024
+const WAKEUP_TAIL_MAX_BYTES = 8 * 1024 * 1024
+/** Slack for a call with no result yet (in its turn): the scheduler rounds a wakeup up to the next minute. */
+const WAKEUP_ROUNDING_MS = 60_000
+
+/**
+ * When the session's pending ScheduleWakeup fires (epoch ms), from the last ScheduleWakeup call in its transcript: its result
+ * says "Next wakeup scheduled for HH:MM:SS (in Ns)", counted from the result's time; a call with `stop`, or an error, leaves none.
+ * A call whose result is not written yet is pending at its delay. 'none': no call in the transcript (or in its last
+ * WAKEUP_TAIL_MAX_BYTES). 'unknown': the transcript cannot be read. A wakeup that vanished without firing still reads as pending
+ * until its time passes. The caller compares the time with now.
+ */
+export function readPendingWakeup(transcriptPath: string, readTail: (path: string, bytes: number) => string | null): number | 'none' | 'unknown' {
+  for (let bytes = WAKEUP_TAIL_BYTES; ; bytes *= 2) {
+    const text = readTail(transcriptPath, bytes)
+    if (text === null) return 'unknown'
+    const found = scanWakeup(text.split('\n'))
+    if (found !== undefined) return found
+    if (Buffer.byteLength(text) < bytes || bytes >= WAKEUP_TAIL_MAX_BYTES) return 'none'
+  }
+}
+
+/** The last ScheduleWakeup call's fire time in these lines, 'none' for a stop, or undefined when there is no call. */
+export function scanWakeup(lines: readonly string[]): number | 'none' | undefined {
+  let call: { id: string; at: number; delayMs: number; stop: boolean } | undefined
+  let fires: number | 'none' | undefined
+  for (const line of lines) {
+    if (!line.includes('ScheduleWakeup') && !(call && line.includes(call.id))) continue
+    let e: Entry
+    try { e = JSON.parse(line) } catch { continue }
+    const at = Date.parse(e.timestamp ?? '')
+    if (e.isSidechain || Number.isNaN(at)) continue
+    for (const b of blocks(e) as Array<{ type?: string; name?: string; id?: string; input?: { delaySeconds?: number; stop?: boolean }; tool_use_id?: string; content?: unknown; is_error?: boolean }>) {
+      if (b.type === 'tool_use' && b.name === 'ScheduleWakeup' && b.id) {
+        call = { id: b.id, at, delayMs: (b.input?.delaySeconds ?? 0) * 1000, stop: b.input?.stop === true }
+        fires = call.stop ? 'none' : at + call.delayMs + WAKEUP_ROUNDING_MS
+      } else if (b.type === 'tool_result' && call && b.tool_use_id === call.id) {
+        const said = typeof b.content === 'string' ? b.content : JSON.stringify(b.content ?? '')
+        const inS = /\(in (\d+)s\)/.exec(said)
+        fires = call.stop || b.is_error ? 'none' : inS ? at + Number(inS[1]) * 1000 : fires
+      }
+    }
+  }
+  return fires
+}

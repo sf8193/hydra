@@ -180,6 +180,31 @@ export function settlePendingOnReact(sessionId: string, chatId: string, messageI
   }
 }
 
+/** The replies a session owes, taken off it: a relaunch for the tools takes them before the kill (which clears them) to restore them on the new launch. */
+export function takePendingReplies(sessionId: string): PendingReply[] {
+  const taken = [...pending].filter(([, p]) => p.sessionId === sessionId)
+  for (const [key] of taken) { pending.delete(key); silenceFirstSeenAt.delete(key) }
+  return taken.map(([, p]) => p)
+}
+
+/** Owed replies taken off a session (takePendingReplies), owed now by `sessionId`; a newer one it already owes in the same chat stays. */
+export function restorePendingReplies(taken: readonly PendingReply[], sessionId: string): void {
+  for (const p of taken) {
+    const key = keyOf(sessionId, p.chatId)
+    if (!pending.has(key)) pending.set(key, { ...p, sessionId })
+  }
+}
+
+/** A relaunch put `newId` in the place of `oldId`: the replies the old launch owed are the new one's (its queue moved with them). */
+export function movePendingReplies(oldId: string, newId: string): void {
+  for (const [key, p] of [...pending]) {
+    if (p.sessionId !== oldId) continue
+    pending.delete(key); silenceFirstSeenAt.delete(key)
+    const moved = keyOf(newId, p.chatId)
+    if (!pending.has(moved)) pending.set(moved, { ...p, sessionId: newId })
+  }
+}
+
 /** Re-arm from queued notifications at flush time (bridge register).
  *  Queues persist across daemon restarts; this map does not. */
 export function notePendingFromQueue(sessionId: string, queued: Array<Record<string, unknown>> | undefined, now: number = nowMs()): void {

@@ -84,7 +84,7 @@ const ALLOWED: Record<string, { why: string; lines: string[] }> = {
     why: 'restoring a replaced record (keeps its first stamp), and skipping a second parent notice for an already-dead record',
     lines: [
       "old.deadAt ??= nowMs()",
-      "if (!info.deadAt) notifyParentOfEnd(info, opts?.ended, reason)",
+      "if (!info.deadAt && !opts?.silent) notifyParentOfEnd(info, opts?.ended, reason)",
     ],
   },
   'app/lifecycle/revive.ts': {

@@ -4,6 +4,7 @@ import { reserveUserIngress } from './user-ingress.js'
 import { extractContextLinks, warmContextLink, MAX_CONTEXT_LINKS } from './context-links.js'
 import { refreshDashboard } from './dashboard.js'
 import { registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
+import { heldFor } from '../sessions/relaunch-hold.js'
 import { flagStranger, notePrompt, decide } from './stranger.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { operatorIds, fromOperator, gate, channelAllowed, channelPolicy, admitTaggedChannel, ackReactionOf, mentionsUs, droppedApp } from '../sessions/access.js'
@@ -16,7 +17,7 @@ import { transcribeDownloads, mergeTranscripts } from '../infra/transcription.js
 import { handleSpawnIntercept, handleTemplateSpawn, handleKillIntercept, handleRestartIntercept, handleReconnectIntercept, handleCommandsIntercept } from './commands/global.js'
 import { handleRecoverIntercept } from './recovery.js'
 import { resolveModelAlias, resolveEngineAlias, resolveAnyEngineAlias, isDeleteReaction, thumbOf, unknownModelMessage, DEFAULT_REVIEW_ROUNDS } from '../shared/constants.js'
-import { hearerOf, heardMeta, isForMain, noteMainChannel } from '../sessions/main.js'
+import { hearerOf, hearerThread, heardMeta, isForMain, noteMainChannel } from '../sessions/main.js'
 import { handleMainHandoffIntercept } from './main-handoff.js'
 import { handleThreadKillIntercept, handleHandoffIntercept, handleDestroyIntercept, handleForkIntercept, handleForksIntercept, handleResumeIntercept, handleRespawnIntercept, handlePeekIntercept } from './commands/thread.js'
 import { onThreadDeleted } from './destroy.js'
@@ -198,7 +199,7 @@ function enqueueUserMessage(msg: InboundMessage, targetSessionId: string, chatId
       type: 'notification', content, allowPiggyback: true,
       deferUntilTurnComplete: true, meta,
     }))
-    notePendingReply(targetSessionId, meta)
+    notePendingReply(transport.current(targetSessionId), meta)   // relaunched for the tools since it was picked: the new launch owes it
   }, { before })
 }
 
@@ -264,11 +265,26 @@ export function bindRouter(): void {
     return info ? occupied(occupancy(info)) : false
   }
 
+  /** A message held for a relaunch (sessions/relaunch-hold.ts), in the session's thread or, past the gate (`heard`), in a chat it hears
+   *  (bind_session, a thread before its channel): once it settles, routed again, or refused in the chat with why. */
+  function relaunchHeld(m: InboundMessage, heard = false): Promise<InboundOutcome> | undefined {
+    const thread = registry.resolveThreadId(m)
+    const home = !heard || registry.getByThread(thread) ? undefined : hearerThread([thread, m.parentChannelId])?.threadId
+    const held = (m.isThread ? heldFor({ threadId: thread }) : undefined) ?? (home ? heldFor({ threadId: home }) : undefined)
+    return held?.then(refused => {
+      if (!refused) return onInbound(m)
+      void safeSend(m.channelId, `_${refused}._`, { replyTo: m.id })
+    })
+  }
+
   async function onInbound(inbound: InboundMessage): Promise<InboundOutcome> {
     if (inbound.isBot && await droppedApp(inbound)) return   // another app is heard only when hydra.toml declares it as a person
 
     // The one chokepoint: nothing below, operator command or not, acts in a place this daemon is not allowed in.
     if (!channelAllowed(inbound) && !(await admitTaggedChannel(inbound))) return
+    // A thread whose session is being relaunched has none for a while: the message waits, then is routed again (or refused with why).
+    const held = relaunchHeld(inbound)
+    if (held) return held
     const senderId = inbound.authorId
     const isAllowed = fromOperator(inbound)
     // The operator's tagged command is the command: the command handlers see it without the tag. Everything after them
@@ -970,6 +986,9 @@ export function bindRouter(): void {
           effectiveChatId = info.threadId
         }
       }
+      // Its session ended for a relaunch while this message was on its way here: it waits for the new launch, not main.
+      const heldNow = targetSessionId === 'main' ? relaunchHeld(inbound) : undefined
+      if (heldNow) return heldNow
       // A specialist's own thread with nobody home (its declared thread, or a thread its conversation's session last held): the
       // operator's answer is the specialist's, never main's. It is held and the session is started by the rule; the message then
       // lands in its thread like any other.
@@ -979,6 +998,8 @@ export function bindRouter(): void {
         return
       }
     }
+    const heldHearer = targetSessionId === 'main' ? relaunchHeld(inbound, true) : undefined   // a chat its relaunched hearer hears: waits, not main
+    if (heldHearer) return heldHearer
     if (targetSessionId === 'main') targetSessionId = hearerOf(msg)?.sessionId ?? 'main'   // a session bound to this chat (bind_session) hears it before main
     if (targetSessionId === 'main' && !msg.isThread) noteMainChannel(msg.channelId)
     await enqueueUserMessage(msg, targetSessionId, effectiveChatId)

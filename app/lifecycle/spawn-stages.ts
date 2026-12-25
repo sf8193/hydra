@@ -356,6 +356,8 @@ export async function resolveOrCreateThread(
     }
   }
 
+  // A quiet relaunch is the same session going on: its count, and so its thread's title, stay as they were.
+  if (opts?.quiet && opts.carryOver?.respawnCount !== undefined) respawnCount = opts.carryOver.respawnCount
   return {
     threadId: threadId!, anchorMessageId, anchorChannelId, parentChannelId,
     hydraMadeThread, ownerSpawnsInto, rehomedFrom, respawnCount, resumeCount, chatId,
@@ -736,6 +738,9 @@ export function recordAndAnnounceSpawn(params: {
       continuesThread: (!!opts?.existingThreadId && !rehomedFrom) || ownerSpawnsInto,
     })
   }
+
+  // A quiet start (a private protocol helper, a relaunch for the tools) announces nothing: no spawn line, no change to the thread's title.
+  if (opts?.quiet) return
 
   const spawnLine = formatSpawnLine({
     roleLabel: opts?.memberLabel,

@@ -65,7 +65,7 @@ import { probeAllSessions, mainStuckCause, paneProbeSeams } from './app/pane-pro
 import { currentStuckState } from './app/stuck-reading.js'
 import { bindProbeSeams, bindReplyGuard, bindSignInRelaunch, returnToLogin } from './app/login-outage.js'
 import { relaunchForSignIn } from './app/login-fallback.js'
-import { relaunchOnToolsChange, relaunchWaiting } from './app/relaunch.js'
+import { markToolsDue, relaunchWaiting } from './app/relaunch.js'
 import { safeSend } from './infra/util.js'
 import { startSessionHealthPoll } from './app/session-health.js'
 import { markBootStep } from './infra/boot-step.js'
@@ -370,9 +370,10 @@ export async function boot(): Promise<void> {
   bindProbeSeams(paneProbeSeams)
   bindReplyGuard({ notePendingReply, clearPendingReply })
   bindSignInRelaunch(relaunchForSignIn)
-  // A session keeps the tools it loaded (toolsFixedAtLaunch): when this build serves other tool definitions than the last boot's, each live one is relaunched by resume at its next quiet moment.
-  const toolsRelaunch = relaunchOnToolsChange([...registry.values()])
-  if (toolsRelaunch.length) process.stderr.write(`daemon: tools changed since the last boot: relaunching ${toolsRelaunch.join(', ')} at their next quiet moment\n`)
+  // A session keeps the tools it loaded (toolsFixedAtLaunch): when this build serves other tool definitions than the last boot's, each live one is
+  // marked due, and relaunched by resume, silently, once it has finished a turn since and been quiet a while (relaunchWaiting, below).
+  const toolsDue = markToolsDue([...registry.values()])
+  if (toolsDue.length) process.stderr.write(`daemon: tools changed since these sessions launched: ${toolsDue.join(', ')} relaunch after their next turn\n`)
   setInterval(() => timed('pane-probe', () => { probeAllSessions().then(returnToLogin).then(relaunchWaiting).catch(err => process.stderr.write(`daemon: pane-probe error: ${err}\n`)) }), 60_000)
 
   // Jobs clock: runs jobs.toml's jobs, or once migrate has moved them, hydra.toml's [schedules], as detached attempts and

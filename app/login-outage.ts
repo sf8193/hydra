@@ -64,7 +64,7 @@ export type SessionRef = { tmuxName: string; sessionId: string; threadId: string
 export type FallbackSession = SessionRef & { login: LoginRenewal; fallback: LoginFallback }
 
 /** What a relaunch for the sign-in did: which tier ran and the session it started, or why it could not (busy: not now, later). */
-export type SignInRelaunch = { ok: true; method: 'resumed' | 'forked' | 'respawned'; sessionId: string; tmuxName: string } | { ok: false; reason: string; busy?: true }
+export type SignInRelaunch = { ok: true; method: 'resumed' | 'forked' | 'respawned'; sessionId: string; tmuxName: string } | { ok: false; reason: string; busy?: true; tornDown?: true; dropped?: number; unconnected?: true }
 
 /** A user message as the router delivered it, kept so a turn lost to the login can be delivered again. */
 export type Delivery = { content: string; meta: Record<string, string> }

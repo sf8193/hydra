@@ -23,7 +23,7 @@ import { tmuxSync, tmuxWindowActivity } from '../infra/tmux.js'
 import { claudeConfigDir, contextWindowOf, isKnownModel } from '../shared/constants.js'
 import { claudeSignIn, describeSignIn, fallbackToken, noteLoginLapsed, signInSteps as signInStepsFor } from '../infra/claude-signin.js'
 import { projectDirName, projectsRoot, readTail, transcriptContext, transcriptPathFor, transcriptsModifiedSince } from '../infra/usage.js'
-import { answeredSince, claudeTurnOutcome, readLoginFailedTurn, type LoginFailedTurn } from './claude-transcript.js'
+import { answeredSince, claudeTurnOutcome, readLoginFailedTurn, readPendingWakeup, type LoginFailedTurn } from './claude-transcript.js'
 import { readClaudeStatus } from './claude-status.js'
 import { defaultTurnSources } from './codex-observation.js'
 import { CLAUDE_CONFIG, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR } from '../infra/config.js'
@@ -604,6 +604,11 @@ export class ClaudeEngine implements EngineAdapter {
   detectBlockingState(info: ClaudeSubject, tailText: string): BlockingState | null {
     const path = this.transcriptOf(info)
     return detectBlockingStateFn(tailText, { turnFailedOnLogin: path ? stillFailedOnLogin(readLoginFailedTurn(path, readTail)) : null })
+  }
+
+  pendingWakeup(info: ClaudeSubject): number | 'none' | 'unknown' {
+    const path = this.transcriptOf(info)
+    return path ? readPendingWakeup(path, readTail) : 'unknown'
   }
 
   loginFailedTurn(info: ClaudeSubject): LoginFailedTurn | null {
