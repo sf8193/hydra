@@ -24,7 +24,7 @@ export function postLatestStatus(sessionId: string | undefined, text: string): s
   if (info.adapter.lastTurnWasTimer?.(info) === true) return 'not shown: timer turn'
   // The text was never written for a chat: a mention in it must not ping.
   const safe = defuseAt(text.trim())
-  const body = `Latest from ${info.tmuxName} (not sent as a message):\n${safe.length > MAX_CHARS ? `${safe.slice(0, MAX_CHARS)}…` : safe}`
+  const body = `Latest from ${info.tmuxName}:\n${safe.length > MAX_CHARS ? `${safe.slice(0, MAX_CHARS)}…` : safe}`
   const show = async () => {
     const prev = posted.get(info.threadId)
     if (prev?.body === body) return
