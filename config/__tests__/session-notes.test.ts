@@ -1,4 +1,4 @@
-// `[threads] session_notes`: what a thread shows of the sends between sessions. Off unless it says otherwise.
+// `[threads] session_notes`: what a thread shows of the sends between sessions. Lines unless it says otherwise.
 import { describe, test, expect } from 'bun:test'
 import { loadHydraConfig } from '../load.js'
 import { testLoadEnv } from './load-env.js'
@@ -6,14 +6,14 @@ import { testLoadEnv } from './load-env.js'
 const load = (text: string) => loadHydraConfig(text, testLoadEnv())
 
 describe('[threads] session_notes', () => {
-  test('"lines" and "rolling" load', () => {
-    for (const m of ['lines', 'rolling']) {
+  test('"off" and "rolling" load', () => {
+    for (const m of ['off', 'rolling']) {
       const r = load(`[threads]\nsession_notes = "${m}"\n`)
-      expect(r.ok && r.config.sessionNotes).toBe(m as 'lines' | 'rolling')
+      expect(r.ok && r.config.sessionNotes).toBe(m as 'off' | 'rolling')
     }
   })
-  test('absent, or "off", is the default and is not stored', () => {
-    for (const text of ['', '[threads]\n', '[threads]\nsession_notes = "off"\n']) {
+  test('absent, or "lines", is the default and is not stored', () => {
+    for (const text of ['', '[threads]\n', '[threads]\nsession_notes = "lines"\n']) {
       const r = load(text)
       expect(r.ok && r.config.sessionNotes).toBeUndefined()
     }
@@ -24,8 +24,8 @@ describe('[threads] session_notes', () => {
     if (!r.ok) expect(r.errors.map(e => `${e.path}: ${e.message}`).join('\n')).toMatch(/threads\.session_notes.*rolling.*lines.*off/s)
   })
   test('it sits beside allow_destroy without disturbing it', () => {
-    const r = load('[threads]\nallow_destroy = true\nsession_notes = "lines"\n')
-    expect(r.ok && [r.config.allowThreadDestroy, r.config.sessionNotes]).toEqual([true, 'lines'])
+    const r = load('[threads]\nallow_destroy = true\nsession_notes = "rolling"\n')
+    expect(r.ok && [r.config.allowThreadDestroy, r.config.sessionNotes]).toEqual([true, 'rolling'])
   })
   // Guards: the off switch dropped on the way from the file, leaving terminal text posted by a setup that turned it off.
   test('latest_status = false loads; absent is on', () => {
