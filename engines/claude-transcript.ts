@@ -83,9 +83,15 @@ export function claudeTurnOutcome(info: TurnInfo, sinceMs: number, src: Transcri
 
 export type { LoginFailedTurn }
 
+type QueuedCommandAttachment = {
+  type?: string; commandMode?: string; isMeta?: boolean; origin?: { kind?: string }
+}
+
 type Entry = {
   type?: string; isSidechain?: boolean; uuid?: string; timestamp?: string
   isApiErrorMessage?: boolean; error?: string
+  wakeupSource?: string; turnCompanion?: boolean; isCompactSummary?: boolean
+  attachment?: QueuedCommandAttachment
   message?: { content?: unknown }
 }
 
@@ -209,4 +215,57 @@ export function scanWakeup(lines: readonly string[]): number | 'none' | undefine
     }
   }
   return fires
+}
+
+const TIMER_WAKEUP_SOURCES = new Set(['schedule_wakeup', 'loop_wakeup'])
+const TIMER_TAIL_BYTES = 64 * 1024
+const TIMER_TAIL_MAX_BYTES = 4 * 1024 * 1024
+
+/**
+ * A mid-turn message delivered as an attachment (`queued_command`), excluding Claude Code's own
+ * hook notices (`commandMode: "task-notification"`, `isMeta: true`, no `origin`).
+ */
+function isQueuedPrompt(e: Entry): boolean {
+  const a = e.type === 'attachment' ? e.attachment : undefined
+  if (!a || a.type !== 'queued_command') return false
+  if (a.commandMode === 'task-notification' && a.isMeta === true && !a.origin) return false
+  return true
+}
+
+/**
+ * Whether the last prompt in these transcript lines (oldest first) was a session timer fire
+ * (`schedule_wakeup` from CronCreate / static /loop, or `loop_wakeup` from ScheduleWakeup / dynamic /loop).
+ * Mid-turn `queued_command` attachments (channel, human, peer, task-notification) count as non-timer prompts;
+ * Claude Code's own hook notices, tool results, synthetic turn companions (skill bodies, post-compaction
+ * tool reminders), compaction summaries and sidechain rows are skipped. Returns 'unknown' when the slice
+ * holds no prompt.
+ */
+export function scanTimerTurn(lines: readonly string[]): boolean | 'unknown' {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]
+    if (!line.includes('"user"') && !line.includes('"queued_command"')) continue
+    let e: Entry
+    try { e = JSON.parse(line) as Entry } catch { continue }
+    if (!e || e.isSidechain) continue
+    if (isQueuedPrompt(e)) return false
+    if (e.turnCompanion || e.isCompactSummary) continue
+    if (promptText(e) === null) continue
+    return typeof e.wakeupSource === 'string' && TIMER_WAKEUP_SOURCES.has(e.wakeupSource)
+  }
+  return 'unknown'
+}
+
+/**
+ * Whether the transcript's last turn was started by a session timer with no later non-timer prompt,
+ * or 'unknown' when the file cannot be read or no prompt lies within the tail cap.
+ */
+export function readLastTurnWasTimer(transcriptPath: string, readTail: (path: string, bytes: number) => string | null): boolean | 'unknown' {
+  for (let bytes = TIMER_TAIL_BYTES; ; bytes *= 2) {
+    const text = readTail(transcriptPath, bytes)
+    if (text === null) return 'unknown'
+    const verdict = scanTimerTurn(text.split('\n'))
+    if (verdict !== 'unknown') return verdict
+    // A read shorter than asked for is the whole file: nothing further back to find.
+    if (Buffer.byteLength(text) < bytes || bytes >= TIMER_TAIL_MAX_BYTES) return 'unknown'
+  }
 }
