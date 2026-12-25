@@ -7,7 +7,7 @@ description: Use when you are a session that works with other hydra sessions (a 
 
 ## Two ways to talk
 
-- **`send_to_thread`** is session to session. The recipient gets your full text. For a question or a result, their thread and yours each show one line of it, never the text (`[threads] session_notes = "off"` hides it); a progress send shows nothing in either.
+- **`send_to_thread`** is session to session. The recipient gets your full text. For a question or a result, their thread and yours each show one line of it, never the full text (`[threads] session_notes = "off"` hides it); a progress send shows nothing in either.
 - **`reply`** is you to the human, in your own thread. It is the only way to reach them. You never reach the human through another session's thread.
 
 ## Writing the one line
@@ -27,7 +27,7 @@ The human is a participant, not an audience for logs. Bring them into the conver
 - Say what you need from them first, then the context they need to answer it.
 - Quote a peer's words, briefly and with attribution, when the exact words matter.
 - Prefer a short digest to a relay: what the sessions found, what is decided, what is open.
-- By default they saw at most a send’s headline (one with files is still posted in full), so tell them what matters. A message that says `your thread shows: …` means they saw that headline.
+- By default they saw at most a send's headline (one with files is still posted in full), so tell them what matters. A message that says `your thread shows: …` means they saw that headline.
 
 A coordinator's own thread holds decisions, blockers and results. It does not hold the specialists' working notes.
 
