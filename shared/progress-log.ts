@@ -7,6 +7,7 @@ import { parseDuration } from './constants.js'
 import { dayFileIn, KEEP_DAYS_MAX, DAY_MS } from './day-files.js'
 import { arrow, caseOf, delta, holderSideWords, itemHolder, matchItems, OLD_MOVE_MAX, type Delta, type FeedState, type HolderSide } from './feed.js'
 import { itemsFollowing, turnsUnder, type OverviewHolder, type SentItem, type TurnLender } from './home-board.js'
+import type { HoldEvent } from './holds.js'
 import type { Phase } from './phases.js'
 import { cutAtWord } from './text.js'
 import { oneLine } from './untrusted-text.js'
@@ -27,6 +28,7 @@ export type ProgressChange = {
   label?: Delta<string>
   move?: Delta<string>
   move_url?: string
+  hold?: HoldEvent
 }
 
 /** Identity of the session whose progress changed. */
@@ -120,6 +122,14 @@ export const answeredChange = (sessionName: string): ProgressChange => ({
   holder: { from: 'you' },
 })
 
+/** A hold set or lift recorded in the progress log. */
+export const holdChange = (key: string, turn: boolean, hold: HoldEvent, forRefs?: FollowedRef[]): ProgressChange => ({
+  key,
+  ...(turn ? { turn: true as const } : {}),
+  ...(forRefs?.length ? { for: forRefs } : {}),
+  hold,
+})
+
 /** Serializes one change as a single valid JSON line (also escaping U+2028/U+2029 so every tool reads one line). */
 export function progressEntryLine(meta: ProgressSessionMeta, change: ProgressChange, now: number): string {
   const entry: ProgressEntry = {
@@ -178,11 +188,18 @@ export const matchesProgress = (e: ProgressEntry, q: ProgressLogQuery): boolean 
   (q.sinceMs === undefined || Date.parse(e.ts) >= q.sinceMs)
   && (!q.session || e.session.toLowerCase() === q.session.toLowerCase())
   && (!q.key || keyMatches(e.key, q.key) || !!e.for?.some(f => keyMatches(f.key, q.key!)))
-  && (!q.holder || (!!e.holder && (holderSideMatches(e.holder.from, q.holder) || holderSideMatches(e.holder.to, q.holder))))
+  && (!q.holder || (!!e.holder && (holderSideMatches(e.holder.from, q.holder) || holderSideMatches(e.holder.to, q.holder))) || (!!e.hold && holderSideMatches(e.hold.by, q.holder)))
 
 const holderText = (h: OverviewHolder): string => typeof h === 'string' ? h : h.external
 
 function entryDetail(e: ProgressEntry): string {
+  if (e.hold) {
+    const h = e.hold
+    const ofTag = h.of_session ? ` [of ${h.of_session}]` : ''
+    return h.action === 'set'
+      ? `hold set [${h.id}]: ${oneLine(h.dont, 200)} · until ${oneLine(h.until, 200)} (${holderText(h.by)})${ofTag}`
+      : `hold lifted [${h.id}]: ${oneLine(h.dont, 200)} (reason: ${oneLine(h.reason, 200)})${ofTag}`
+  }
   if (e.answered) return 'holder: you (answered)'
   const parts: string[] = []
   if (e.holder) parts.push(`holder: ${arrow(e.holder, h => holderSideWords(h, holderText))}`)

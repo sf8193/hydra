@@ -2,7 +2,7 @@ import { existsSync } from 'fs'
 import { safeSend } from '../../infra/util.js'
 import { hasSession } from '../../infra/host/session-presence.js'
 import { occupancy } from '../../sessions/session-reachability.js'
-import { markDead, registry } from '../../sessions/registry.js'
+import { markDead, ownerHoldsOf, registry } from '../../sessions/registry.js'
 import { notifyParentOfEnd } from '../parent-notice.js'
 import type { SessionConversation, SessionWorktree, SpawnOpts, SpawnResult } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
@@ -12,6 +12,7 @@ import { classifyResumeFailure } from '../../sessions/resume-health.js'
 import { killSession } from './kill.js'
 import { doSpawnSession } from './spawn.js'
 import { buildResumedNotice, withDoneNotice } from '../../shared/prompts/session.js'
+import { withHoldsNotice } from '../../shared/holds.js'
 import { nowDate } from '../../shared/clock.js'
 export { RECOVERY_REVERIFY_GUARD } from '../../shared/prompts/session.js'
 
@@ -88,11 +89,14 @@ export async function tryResume(dead: {
     // delivers immediately if connected, queues for later if not. The orphan path
     // needs it most: when the bridge eventually connects, the session learns it
     // was recovered.
+    const resumed = registry.get(result.sessionId)
+    const resumedHolds = resumed ? ownerHoldsOf(resumed) : undefined
     if (!dead.quiet) transport.sendOrQueue(result.sessionId, {
       type: 'notification',
-      content: withDoneNotice(buildResumedNotice({ sessionId: result.sessionId, threadId: dead.threadId }), dead.ephemeral),
+      content: withHoldsNotice(withDoneNotice(buildResumedNotice({ sessionId: result.sessionId, threadId: dead.threadId }), dead.ephemeral), resumedHolds),
       meta: { chat_id: dead.threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() },
     })
+    else if (resumed && resumedHolds?.length) { resumed.holdsUntold = true; registry.persist() }
 
     const ok = await waitForBridge(result.sessionId, HEALTH_TIMEOUT_MS)
     if (!ok) {

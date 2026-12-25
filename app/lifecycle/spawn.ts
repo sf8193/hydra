@@ -159,9 +159,10 @@ async function spawnOnHost(host: HostName, args: { topic: string; chatId?: strin
   })
 
   // Stage 4: build initial prompt and resolve model.
+  const spawnType: SessionType = restrictedPolicy ? 'thread_owner' : opts?.sessionType ?? (isJoin ? 'thread_guest' : 'thread_owner')
   const { prompt, armFirstReply } = buildInitialPrompt({
     sessionId, tmuxName, threadId: thread.threadId, topic, engine, effectiveCwd, worktree,
-    originFrom, carriedPredecessor: carry.predecessor, isHandoff, isFork, isResurrect, isResume: !!resume, opts,
+    originFrom, carriedPredecessor: carry.predecessor, isHandoff, isFork, isResurrect, isResume: !!resume, sessionType: spawnType, opts,
   })
   // --- Launch via engine adapter ---
   // Private protocol children use this hook to install their fail-closed policy
@@ -178,7 +179,6 @@ async function spawnOnHost(host: HostName, args: { topic: string; chatId?: strin
     }
   }
   const adapter = resolveEngine(engine)
-  const spawnType: SessionType = restrictedPolicy ? 'thread_owner' : opts?.sessionType ?? (isJoin ? 'thread_guest' : 'thread_owner')
   // Its token for the hydra CLI and bridge registration (cli-caller.ts): the session gets the token, its record only the hash.
   const issued = issueSessionToken()
   // Note the hash before launch so a bridge connecting before registry.set() is authenticated against it.
@@ -225,6 +225,7 @@ async function spawnOnHost(host: HostName, args: { topic: string; chatId?: strin
       threadUrl: url || undefined,
       engine,
       ...launched.identity,
+      ...(launched.identity.claudeSessionId ? { holdsToldConvId: launched.identity.claudeSessionId } : {}),
       ...(launched.signInVia ? { signInVia: launched.signInVia } : {}),
       ...(thread.respawnCount > 0 ? { respawnCount: thread.respawnCount } : {}),
       ...(thread.resumeCount > 0 ? { resumeCount: thread.resumeCount } : {}),

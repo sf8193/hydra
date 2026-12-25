@@ -15,8 +15,9 @@ import { currentHydraConfig, hydraLoadEnv } from '../../infra/hydra-config.js'
 import { answeredAt } from '../../infra/home-status.js'
 import { workdirRestrictionIssues } from '../../config/restricted-workdir.js'
 import { capturedSpawnVars } from '../../shared/spawn-env.js'
-import { authorityId, registry, threadRegistry } from '../../sessions/registry.js'
+import { authorityId, ownerHoldsOf, registry, threadRegistry } from '../../sessions/registry.js'
 import type { AdoptedWorktree, Predecessor, SessionConversation, SessionInfo, SessionWorktree, SpawnOpts } from '../../sessions/registry.js'
+import type { SessionType } from '../../shared/constants.js'
 import { ownsLineage, spawnIntoRefusal } from '../../sessions/lineage.js'
 import { notePendingReply, noteReportOwed } from '../reply-guard.js'
 import { transport } from '../../sessions/bridge-transport.js'
@@ -29,6 +30,7 @@ import { engineLimitsAccess, engineProfile } from '../../shared/engines/index.js
 import type { EngineAdapter, LaunchResult, ProviderId, ResumeContinuation } from '../../engines/engine-adapter.js'
 import { resumeHomeOwner } from '../../engines/codex-engine-adapter.js'
 import { buildForkPrompt, buildHandoffPrompt, buildResurrectPrompt, buildSpawnPrompt, buildResumedNotice, withDoneNotice } from '../../shared/prompts/session.js'
+import { withHoldsNotice } from '../../shared/holds.js'
 import { hydraPrompt } from '../../shared/prompts/request.js'
 import { emojiOf, emojiOfName, refreshSessionVisual } from '../../sessions/anchor-state.js'
 import { createWorktree, real } from '../../infra/worktree-manager.js'
@@ -551,9 +553,10 @@ export function buildInitialPrompt(params: {
   isFork: boolean
   isResurrect: boolean
   isResume: boolean
+  sessionType?: SessionType
   opts: SpawnOpts | undefined
 }): { prompt: string; armFirstReply: boolean } {
-  const { sessionId, tmuxName, threadId, topic, engine, effectiveCwd, worktree, originFrom, carriedPredecessor, isHandoff, isFork, isResurrect, isResume, opts } = params
+  const { sessionId, tmuxName, threadId, topic, engine, effectiveCwd, worktree, originFrom, carriedPredecessor, isHandoff, isFork, isResurrect, isResume, sessionType, opts } = params
   const promptParams = { sessionId, tmuxName, threadId, topic, topicIsRequest: opts?.topicIsRequest }
   let prompt: string
   let armFirstReply = false
@@ -580,7 +583,7 @@ export function buildInitialPrompt(params: {
   if (opts?.promptPrefix) {
     prompt = `${opts.promptPrefix}\n\n${prompt}`
   }
-  return { prompt: hydraPrompt(withDoneNotice(prompt, opts?.ephemeral)), armFirstReply }
+  return { prompt: hydraPrompt(withHoldsNotice(withDoneNotice(prompt, opts?.ephemeral), ownerHoldsOf({ sessionType: sessionType ?? 'thread_owner', threadId }))), armFirstReply }
 }
 
 /** Stage 5 of doSpawnSession: verify a restricted or write-confined launch from its debug log before routing messages to it. */

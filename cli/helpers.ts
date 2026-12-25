@@ -560,9 +560,9 @@ export function printResponse(response: CLIResponseView, json: boolean): void {
       return
     }
     case 'kill': {
-      const data = rawData as { killed?: string; destroyed?: string; withdrew?: string }
+      const data = rawData as { killed?: string; destroyed?: string; withdrew?: string; active_holds?: string }
       console.log(data.destroyed ? `destroyed: ${data.destroyed}` : `killed: ${data.killed}`)
-      if (data.withdrew) console.log(data.withdrew)
+      if (data.withdrew) console.log(data.withdrew); if (data.active_holds) console.log(data.active_holds)
       return
     }
     case 'relaunch': {

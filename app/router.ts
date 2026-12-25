@@ -848,7 +848,7 @@ export function bindRouter(): void {
                     ? { raw: true }
                     : action.mode === 'literal' && 'trailingKey' in action ? { trailingKey: action.trailingKey } : undefined
                   const keyText = allKeyNames ? resolved.join(' ') : (action.mode === 'literal' ? action.text ?? text : text)
-                  const result = await adapter.sendKeys(info, keyText, keyOpts)
+                  const result = await adapter.sendKeys(info, keyText, keyOpts); if (!allKeyNames && /^\/clear(?:\s|$)/.test(keyText.trim()) && threadRegistry.get(info.threadId)?.holds?.length) { info.holdsUntold = true; registry.debouncedPersist() }
                   if (result.queued) {
                     void gateway.react(msg.channelId, msg.id, '⏳').catch(() => {})
                     process.stderr.write(`daemon: queued keys for ${info.tmuxName}: ${text.slice(0, 100)}\n`)
