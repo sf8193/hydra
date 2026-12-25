@@ -51,7 +51,7 @@ export async function startFake(port: number) {
   const reads: string[] = []
   /** What the running session shows and uses, by thread; `hold` leaves the next screen ask unanswered until /_fake/let. */
   const screens = new Map<string, { text: string; memory: number }>()
-  let held: (() => void) | undefined, holdNext = false
+  let held: (() => void) | undefined, holdNext = false, busy = false
   const running = (thread: string) => screens.get(thread) ?? { text: `\x1b[1;32m$\x1b[0m bun run test\n\x1b[2m${thread}\x1b[0m <img src=x onerror=alert(1)>`, memory: 42 }
   /** Every restart asked for. */
   const fixed: string[] = []
@@ -73,6 +73,8 @@ export async function startFake(port: number) {
       }
       // A hand off: a new session in the same chat.
       if (route === 'POST /_fake/handoff') { screens.set(thread, { text: 'a fresh session', memory: 3 }); emit({ type: 'board' }); return Response.json({}) }
+      // The terminal can't be read for now: slow, or its machine down.
+      if (route === 'POST /_fake/busy') { busy = !busy; return Response.json({}) }
       if (route === 'POST /_fake/hold') { holdNext = true; return Response.json({}) }
       if (route === 'POST /_fake/let') { held?.(); held = undefined; return Response.json({}) }
       if (route === 'POST /_fake/board') { emit({ type: 'board' }); return Response.json({}) }
@@ -133,6 +135,7 @@ export async function startFake(port: number) {
         reads.push(url.pathname)
         if (what === 'screen' && holdNext) { holdNext = false; await new Promise<void>(done => { held = done }) }
         if (thread === 'web-cedar') return Response.json({ error: 'no running session' }, { status: 404 })
+        if (busy) return Response.json({ error: 'the other machine is down' }, { status: 503 })
         if (what === 'screen') return Response.json({ text: running(thread).text })
         return Response.json({ startedAt: Date.now() - 3 * 3_600_000, memory: running(thread).memory, links: thread === 'web-otter'
           ? [{ title: 'Fix the relaunch test', url: 'https://github.com/o/r/pull/212', repo: 'r', state: 'checks passed' }, { title: 'Notes', url: 'javascript:alert(1)' }]

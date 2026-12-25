@@ -392,9 +392,13 @@ describe.skipIf(!chrome)('the page in a browser', () => {
   // Guards: a closed or hidden page asking for the screen for ever, or asks piling up on a slow host.
   test('asks for the screen only while it is shown, one at a time', async () => {
     const quiet = async () => { await Bun.sleep(300); const n = asked('/screen'); await Bun.sleep(1500); return asked('/screen') - n }
+    // Counted in the page: the browser itself holds back a second request for one address.
+    await js(`window.asks = 0; const real = window.fetch; window.fetch = (url, init) => { if (String(url).endsWith('/screen')) window.asks++; return real(url, init) }`)
     await make('hold')
     await Bun.sleep(2500)
-    expect(await quiet()).toBe(0)
+    const held = await js(`window.asks`)
+    await Bun.sleep(1500)
+    expect(await js(`window.asks`)).toBe(held)
     await make('let')
     const n = asked('/screen')
     await Bun.sleep(1500)
@@ -409,16 +413,33 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await until(`!!${term}`)
   }, 30_000)
 
+  // Guards: a terminal that can't be read for a moment being blanked, called ended, or never asked for again.
+  test('keeps the last screen while it cannot be read', async () => {
+    await until(`!!${term}`)
+    await make('busy')
+    await until(`${panel}.textContent.includes('Not updating: the other machine is down')`)
+    expect(await js(`${term}.textContent.includes('web-otter') && !${panel}.textContent.includes('No running session')`)).toBe(true)
+    await click('.ptabs button', 'Summary')
+    await until(`${panel}.textContent.includes('Not updating: the other machine is down')`)
+    // Nothing on the board changes: the summary has to ask again by itself.
+    await make('busy')
+    await until(`${panel}.textContent.includes('42% used') && !${panel}.textContent.includes('Not updating')`)
+    await click('.ptabs button', 'Terminal')
+  }, 20_000)
+
   // Guards: one session's screen or summary drawn in another's chat, and a handed-off session's left on screen.
   test('never shows the last session in another chat, and follows a hand off', async () => {
     await until(`${term}?.textContent.includes('web-otter')`)
+    // Just after an answer, so the ask that is held is the next chat's first.
     const before = asked('web-otter/screen')
-    await make('hold')
     while (asked('web-otter/screen') === before) await Bun.sleep(50)
+    await Bun.sleep(200)
+    await make('hold')
+    const held = asked('web-pixel/screen')
     await chat('pixel')
-    await make('let')
-    await Bun.sleep(300)
+    while (asked('web-pixel/screen') === held) await Bun.sleep(50)
     expect(await js(`${panel}.textContent.includes('web-otter')`)).toBe(false)
+    await make('let')
     await until(`${term}?.textContent.includes('web-pixel')`)
     await click('.ptabs button', 'Summary')
     await until(`${panel}.textContent.includes('42% used')`)
@@ -458,6 +479,8 @@ describe.skipIf(!chrome)('the page in a browser', () => {
   // Guards: a phone opening on the panel instead of the chat, keeping it over the next chat, or losing the reader's place under it.
   test('starts shut on a phone, and closes on Escape and on another chat', async () => {
     await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 700, deviceScaleFactor: 1, mobile: false })
+    // A fresh page, as a phone would load it.
+    await cdp('Page.navigate', { url: 'about:blank' })
     await open()
     expect(await js(`!!${panel}`)).toBe(false)
     await js(`${log}.scrollTop = 0`)

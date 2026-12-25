@@ -20,15 +20,17 @@ const RESTART_MS = 120_000
 const RECONNECT_MS = 2000
 
 /** Hydra answered that it will not. Any other failure says nothing about whether it did. */
-class Refused extends Error {}
+class Refused extends Error {
+  constructor(message: string, readonly status: number) { super(message) }
+}
 
 async function call<T>(path: string, body?: object): Promise<T> {
   const res = await fetch(path, body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     .catch(() => { throw new Error('hydra is not reachable') })
   const out = await res.json().catch(() => undefined)
   // A body past the limit is turned away before anything reads it, so it has no words of its own.
-  if (res.status === 413) throw new Refused('it is too long')
-  if (!res.ok && out?.error) throw new Refused(out.error)
+  if (res.status === 413) throw new Refused('it is too long', res.status)
+  if (!res.ok && out?.error) throw new Refused(out.error, res.status)
   if (!res.ok || out === undefined) throw new Error(`hydra answered ${res.status}`)
   return out as T
 }
@@ -54,7 +56,8 @@ const useRoute = () => {
 const go = (to: string) => { location.hash = to }
 /** layout.css says whether a session opens with its panel. Where it does not, the panel lies over the chat. */
 const panelStartsShut = () => getComputedStyle(document.documentElement).getPropertyValue('--_panel').trim() === 'shut'
-const refused = (err: unknown) => err instanceof Refused
+/** What the panel's reads answer when no session runs; any other failure may pass. */
+const noSession = (err: unknown) => err instanceof Refused && err.status === 404
 
 function App() {
   const route = useRoute()
@@ -114,7 +117,8 @@ function App() {
   const togglePanel = () => covers ? setOver(panelOpen ? undefined : thread) : setPanel(p => ({ ...p, shut: panelOpen }))
   // Before the next click can land, or it would be undone by this.
   useLayoutEffect(() => setOver(undefined), [thread])
-  useEffect(() => {
+  // Listening as soon as it shows: a key pressed right after opening it counts.
+  useLayoutEffect(() => {
     if (!covers || !over) return
     const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') setOver(undefined) }
     document.addEventListener('keydown', escape)
@@ -254,7 +258,7 @@ function App() {
           <ChatView key={thread} solo={!panelOpen} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread} reload={() => loadChat(thread)}
             draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={text => send(thread, text)} retry={post} />
           {panelOpen && <Panel key={thread} thread={thread} name={name} view={panel.view} setView={view => setPanel(p => ({ ...p, view }))}
-            board={data} kids={all.filter(r => cur && r.parent === cur.s)} open={openRow} read={call} refused={refused} />}
+            board={data} kids={all.filter(r => cur && r.parent === cur.s)} open={openRow} read={call} noSession={noSession} />}
         </div>
       </div>
       : tab !== 'home' ? <div class="page"><p class="mute">{TABS.find(t => t[0] === tab)![1]} comes in a later step.</p></div>

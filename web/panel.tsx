@@ -8,40 +8,48 @@ import type { Row } from './tree.js'
 
 /** Between one answer and the next ask for the screen. */
 const SCREEN_MS = 1000
+/** Before the summary is asked for again after it could not be read. */
+const RETRY_MS = 3000
 const GONE = 'No running session.'
 const VIEWS = [['sum', 'Summary'], ['term', 'Terminal']] as const
 export type View = typeof VIEWS[number][0]
 
-/** `refused`: hydra answered that it will not, which here means no session runs. */
+/** `noSession`: hydra answered that none runs here. */
 type Read = <T>(path: string) => Promise<T>
-type Refusal = (err: unknown) => boolean
+type NoSession = (err: unknown) => boolean
 
 /** Its caller keys it by thread, so nothing read for one chat is ever drawn in another. */
-export function Panel({ thread, name, view, setView, board, kids, open, read, refused }: {
+export function Panel({ thread, name, view, setView, board, kids, open, read, noSession }: {
   thread: string; name: string; view: View; setView: (view: View) => void
   /** The board as last read: a new one reads the summary again. */
   board: unknown
-  kids: Row[]; open: (row: Row) => void; read: Read; refused: Refusal
+  kids: Row[]; open: (row: Row) => void; read: Read; noSession: NoSession
 }) {
   const path = `/api/chats/${encodeURIComponent(thread)}`
   return <aside class="work" aria-label="Panel">
     <div class="ptabs">{VIEWS.map(([id, label]) => <button key={id} class={view === id ? 'on' : ''} aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}</div>
     {view === 'term'
-      ? <Terminal path={`${path}/screen`} name={name} read={read} refused={refused} />
-      : <Summary path={`${path}/panel`} board={board} kids={kids} open={open} read={read} refused={refused} />}
+      ? <Terminal path={`${path}/screen`} name={name} read={read} noSession={noSession} />
+      : <Summary path={`${path}/panel`} board={board} kids={kids} open={open} read={read} noSession={noSession} />}
   </aside>
 }
 
-function Summary({ path, board, kids, open, read, refused }: { path: string; board: unknown; kids: Row[]; open: (row: Row) => void; read: Read; refused: Refusal }) {
+function Summary({ path, board, kids, open, read, noSession }: { path: string; board: unknown; kids: Row[]; open: (row: Row) => void; read: Read; noSession: NoSession }) {
   const [panel, setPanel] = useState<PanelResponse>()
   const [problem, setProblem] = useState<string>()
   useEffect(() => {
     // Only the newest read counts: an older one can answer last.
-    let old = false
-    read<PanelResponse>(path).then(
+    let old = false, timer: ReturnType<typeof setTimeout> | undefined
+    const ask = () => void read<PanelResponse>(path).then(
       res => { if (!old) { setPanel(res); setProblem(undefined) } },
-      err => { if (old) return; if (refused(err)) setPanel(undefined); setProblem(refused(err) ? GONE : "Couldn't read the summary.") })
-    return () => { old = true }
+      (err: Error) => {
+        if (old) return
+        if (noSession(err)) setPanel(undefined)
+        else timer = setTimeout(ask, RETRY_MS)
+        setProblem(noSession(err) ? GONE : `Not updating: ${err.message}`)
+      })
+    ask()
+    return () => { old = true; clearTimeout(timer) }
   }, [path, board])
   return <div class="wgrid">
     {problem && <p class="sum mute" role="status">{problem}</p>}
@@ -70,7 +78,7 @@ function Summary({ path, board, kids, open, read, refused }: { path: string; boa
 }
 
 /** Asks only while it is on screen and the page is visible, and never again before the last answer. */
-function Terminal({ path, name, read, refused }: { path: string; name: string; read: Read; refused: Refusal }) {
+function Terminal({ path, name, read, noSession }: { path: string; name: string; read: Read; noSession: NoSession }) {
   const [text, setText] = useState<string>()
   const [problem, setProblem] = useState<string>()
   const pre = useRef<HTMLPreElement>(null)
@@ -85,7 +93,8 @@ function Terminal({ path, name, read, refused }: { path: string; name: string; r
         .then(
           res => { if (!closed) { setText(res.text); setProblem(undefined) } },
           // A session handed off has none for a moment, so it is asked for still.
-          err => { if (closed) return; if (refused(err)) setText(undefined); setProblem(refused(err) ? GONE : "Couldn't read the screen.") })
+          // Any other failure keeps the last screen.
+          (err: Error) => { if (closed) return; if (noSession(err)) setText(undefined); setProblem(noSession(err) ? GONE : `Not updating: ${err.message}`) })
         .finally(() => { asking = false; if (!closed) timer = setTimeout(ask, SCREEN_MS) })
     }
     document.addEventListener('visibilitychange', ask)
