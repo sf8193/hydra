@@ -1,6 +1,7 @@
-%% PR watch (PR 11): a watch stores a target, not a session id. Delivery resolves it each time through
-%% targets.ts, so a dead owner heals (a specialist refills, a thread revives) instead of freezing the watch.
-%% The read position (lastCheckedAt, comment/review ids, CI status) moves only when the update lands.
+%% PR watch: a watch belongs to one target and one PR, keyed by (prUrl, to), so several sessions can watch
+%% the same PR with their own wake_on list (feedback, green, close). Delivery resolves the target each time
+%% through targets.ts, so a dead owner heals instead of freezing the watch. One GitHub fetch per PR per poll
+%% fans out independently to each watcher; each watcher's read position moves only when its update lands.
 sequenceDiagram
     autonumber
     participant D as bridge-dispatch.ts / bridge-server.ts
@@ -12,19 +13,22 @@ sequenceDiagram
     participant L as session-lifecycle.ts
     participant S as session (bridge)
 
-    Note over D,W: A. Watch: the target is derived once, from the watcher
-    D->>W: watchPr(url, watcher)
+    Note over D,W: A. Watch: keyed by (prUrl, to), with per-watch wake_on (default feedback + close)
+    D->>W: watchPr(url, watcher, opts)
     W->>W: to = "main" | specialistForThread(thread) | thread id + revive
-    W->>W: store prUrl, to, revive, threadId for the pin, read position
+    W->>W: store under (prUrl, to): wakeOn, notifyGreen, threadId for pin, read position
+    W->>W: explicit feedback claims stray auto-watch, non-feedback leaves auto-watches intact
 
-    Note over W,S: B. Poll (3 min): nothing is seen until it lands
-    W->>GH: PR, comments, reviews, checks since the read position
-    GH-->>W: new items, or none: persist and stop
-    alt merged or closed
-        W->>W: unwatch, unpin
-    else new items
-        W->>W: hold the current read position aside, build the update
-        W->>T: deliverToTarget(to + revive, update), keyed by the next read position, queued, low priority
+    Note over W,S: B. Poll (3 min): one GitHub fetch per PR, isolated fan-out per watcher
+    W->>GH: PR, comments (from earliest cursor), reviews, checks — once per PR
+    GH-->>W: PR state + items
+    alt merged or closed (per watcher, isolated)
+        W->>T: if wake_on has close → deliverToTarget(live thread, no revive), keyed per target
+        W->>W: once delivered (or no close wake): remove (prUrl, to), unpin (transient exit 4–7 retries next poll)
+    else open (per watcher, isolated)
+        W->>W: if notifyGreen or wake_on has green → post line / deliverToTarget(live thread) once per head SHA
+        W->>W: if wake_on has feedback and new items → compute next read position aside
+        W->>T: deliverToTarget(to + revive, update), keyed by (prUrl, to, content hash), queued, low priority
         alt to = specialist
             T->>SD: ensureSpecialist: dead → refill under the target lock
         else to = thread id, revive
@@ -35,17 +39,17 @@ sequenceDiagram
         T->>S: deliverToSession (queue while it boots)
         alt ok (delivered, queued, or duplicate key)
             T-->>W: ok
-            W->>W: persist the new read position
+            W->>W: commit and persist next read position
         else 3, 4, 5, 6, 7: not landed
             T-->>W: exit + reason
-            W->>W: restore the held read position: owed, fetched and sent again next poll
+            W->>W: keep prior read position untouched: owed, fetched and sent again next poll
         else 8 or permanent
             T-->>W: no such specialist / too large
-            W->>W: drop the watch, say why in its thread
+            W->>W: drop only this watcher's entry, say why in its thread
         end
     end
 
-    Note over W,L: C. Lifecycle: the target outlives its sessions
+    Note over W,L: C. Lifecycle: each watcher owns its own watch
     L->>L: killSession with keepWatches (handoff, replacement, revive teardown) or keepRecord (reap): watches stay
-    L->>W: any other kill (hydra kill, kill_session, done, a deleted thread): unwatchBySession (not for a guest)
-    R->>W: recovery dedup: retargetWatches, a skipped sibling's watches to the winner's thread
+    L->>W: any other kill (hydra kill, kill_session, done, deleted thread): unwatchBySession (leaves sibling watchers)
+    R->>W: recovery dedup: retargetWatches moves skipped sibling's watches to winner, merging wakeOn on collision

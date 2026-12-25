@@ -22,7 +22,7 @@ export const ALLOWED: Readonly<Record<string, number>> = {
   'engines/codex-engine.ts': 980,
   'gateways/slack.ts': 979,
   'app/bridge-dispatch.ts': 908,
-  'connectors/github/pr-watch.ts': 960,
+  'connectors/github/pr-watch.ts': 900,
   'app/pane-probe.ts': 939,
   'sessions/registry.ts': 917,
   'connectors/clock/jobs-clock.ts': 923,

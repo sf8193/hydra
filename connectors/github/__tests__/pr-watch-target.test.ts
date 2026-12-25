@@ -185,14 +185,14 @@ describe('a watch that ends by itself', () => {
       const stale = entry()!
       prWatchDeps.api = async (e: string) => {
         if (e.endsWith('pulls/11')) {
-          seed({ to: 'thread-replacement', threadId: 'thread-replacement', wakeOn: ['close'] })
+          seed({ to: 'thread-w', threadId: 'thread-w', wakeOn: ['close'] })
           return { state: 'closed', merged: true, head: { sha: 'h1' } }
         }
         return api(e)
       }
       await _pollForTesting(stale)
       expect(calls).toEqual([])
-      expect(entry()?.to).toBe('thread-replacement')
+      expect(entry()?.wakeOn).toEqual(['close'])
     } finally { prWatchDeps.api = api }
   })
 })

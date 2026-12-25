@@ -52,7 +52,11 @@ export async function handleUnwatchIntercept(msg: InboundMessage, url: string): 
   const sessionId = registry.getByThread(resolvedThreadId)
 
   try {
-    const result = unwatchPr(url, sessionId)
+    const result = sessionId
+      ? unwatchPr(url, sessionId)
+      : msg.isThread
+        ? unwatchPr(url, undefined, resolvedThreadId)
+        : unwatchPr(url, 'main', resolvedThreadId)
     await safeSend(msg.channelId, result, { replyTo: msg.id })
   } catch (err) {
     await reportError(msg.channelId, msg.id, 'unwatch', err instanceof Error ? err.message : String(err))
