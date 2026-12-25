@@ -57,8 +57,8 @@ test('the screen is the running session\'s pane with its colours: 404 with none 
     expect(screen).not.toHaveBeenCalled()
     seed('alive')   // running, never connected: starting or stuck, the terminal is what says why
     screen.mockResolvedValue('\x1b[31mred')
-    expect(await get('screen')).toEqual([200, { text: '\x1b[31mred' }])
-    expect(screen.mock.calls[0]).toEqual([{ tmuxName: 'wp', window: undefined }, { ansi: true, exact: true }])
+    expect(await get('screen')).toEqual([200, { text: '\x1b[31mred', session: 'wp' }])
+    expect(screen.mock.calls[0]).toEqual([{ tmuxName: 'wp', window: undefined, exact: true }, { ansi: true }])
     screen.mockRejectedValue(new Error('tmux timed out'))
     expect(await get('screen')).toEqual([503, { error: 'the terminal could not be read: tmux timed out' }])
   } finally { server.stop() }
@@ -76,7 +76,7 @@ test('a Codex session is read from its chat window, and main\'s chat reads main'
     await screenOf(DEFAULT_SESSION_CHANNEL)
     expect(panelOf(DEFAULT_SESSION_CHANNEL)).toMatchObject({ startedAt: 7000, links: [] })
   } finally { alive.mockRestore(); tmux.restore() }
-  expect(screen.mock.calls.map(c => c[0])).toEqual([{ tmuxName: 'wp', window: 'hydra-chat' }, { tmuxName: mainTmux() }])
+  expect(screen.mock.calls.map(c => c[0])).toEqual([{ tmuxName: 'wp', window: 'hydra-chat', exact: true }, { tmuxName: mainTmux(), exact: true }])
 })
 
 // Guards: with only `goat-2` running, the screen of `goat` showed goat-2's terminal.
@@ -84,8 +84,8 @@ test('an exact screen read never matches a session by the start of its name', as
   const host = new LocalHost()   // not the spied one
   const tmux = withFakeTmux()
   try {
-    await host.screen({ tmuxName: 'goat' }, { exact: true }).catch(() => {})
-    await host.screen({ tmuxName: 'goat', window: 'w' }, { exact: true }).catch(() => {})
+    await host.screen({ tmuxName: 'goat', exact: true }).catch(() => {})
+    await host.screen({ tmuxName: 'goat', window: 'w', exact: true }).catch(() => {})
     expect(tmux.calls().filter(c => c.includes('capture-pane')).map(String)).toEqual([expect.stringContaining('=goat:'), expect.stringContaining('=goat:w')])
   } finally { tmux.restore() }
 })

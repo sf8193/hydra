@@ -53,7 +53,11 @@ export type PanelResponse = {
   links: { title: string; url: string; repo?: string; state?: string }[]
 }
 /** GET /api/chats/:thread/screen: the terminal as it is now, ANSI colour codes included. 404 { error } with no running session, 503 { error } when its terminal cannot be read. */
-export type ScreenResponse = { text: string }
+/** `session`: the one whose terminal this is. */
+export type ScreenResponse = { text: string; session: string }
+/** POST /api/chats/:thread/keys: text typed as is, or one named key, into the session whose screen the page showed. 200 {} or 409 { error }. */
+export type KeyName = 'Up' | 'Down' | 'Left' | 'Right' | 'Enter' | 'Escape' | 'Tab' | 'Backspace'
+export type KeysRequest = { session: string } & ({ text: string } | { key: KeyName })
 export type ErrorResponse = { error: string }
 
 /** GET /api/events, one per `data:` line. A message's id is the same here and in the chat, so the page keeps one of each. Nothing is kept: after a lost connection, read the board and the open chat again. */

@@ -97,6 +97,8 @@ function answered(): void {
 // Only tmux exiting with a status is an answer. A timeout, the hold, or a tmux that never ran or was killed
 // (ENOENT, EAGAIN, a signal) says nothing about the session or the server.
 const exitedWithStatus = (err: unknown): boolean => typeof (err as { status?: unknown }).status === 'number'
+/** tmux answered and said no, whether it ran synchronously (`status`) or not (`code`). */
+export const tmuxExitedWithStatus = (err: unknown): boolean => exitedWithStatus(err) || typeof (err as { code?: unknown }).code === 'number'
 
 // A session named exactly this: a bare `-t name` also matches a session whose name only starts with it.
 // display-message needs the trailing colon; `-t =name` there prints nothing, even for no such session.
