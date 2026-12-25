@@ -139,6 +139,21 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(await js(ring)).toBe(true)
   }, 20_000)
 
+  // Guards: the box not finding a session because its parent is folded, and a send too long reading as maybe sent.
+  test('searches under folded parents, and says a send past the limit was refused', async () => {
+    await click('.tab .t', 'Home')
+    await until(`!!document.querySelector('[aria-label="Hide sessions under lead"]')`)
+    await js(`document.querySelector('[aria-label="Hide sessions under lead"]').click(); document.querySelector('input.box').focus()`)
+    await cdp('Input.insertText', { text: 'maple' })
+    await until(`[...document.querySelectorAll('.list .nm b')].some(b => b.textContent === 'maple')`)
+    await open()
+    // The chat takes focus just after it draws; type once it has.
+    await until(`document.activeElement === ${log}`)
+    await make('toolong')
+    await send('far too long')
+    await until(`${log}.textContent.includes('Not sent: it is too long')`)
+  }, 20_000)
+
   // Guards: hidden tabs holding every connection the browser has to hydra.
   test('gives the stream up while hidden and takes it again when shown', async () => {
     const hide = (hidden: boolean) => js(`Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${hidden} }); document.dispatchEvent(new Event('visibilitychange'))`)

@@ -42,20 +42,21 @@ export async function startFake(port: number) {
   const say = (thread: string, m: ChatMessage, key?: string) => { chats.set(thread, [...chats.get(thread) ?? [], m]); emit({ type: 'message', thread, message: m, ...(key && { key }) }) }
   const sent = new Map<string, string>()
   const started = new Map<string, string>()
-  let failNext = false, loseNext = false, downUntil = 0
+  let failNext = false, loseNext = false, tooLong = false, downUntil = 0
   /** The key of every send that arrived, in order. */
   const keys: string[] = []
   const html = await buildPage()
 
   const server = Bun.serve({
     hostname: '127.0.0.1',
-    port: Number(process.env.FAKE_PORT ?? 7641),
+    port,
     async fetch(req, server) {
       server.timeout(req, 0)
       const url = new URL(req.url), route = `${req.method} ${url.pathname}`, thread = url.searchParams.get('thread') ?? 'web-otter'
       if (route === 'GET /') return new Response(html, { headers: { 'content-type': 'text/html' } })
       if (route === 'POST /_fake/fail') { failNext = true; return Response.json({}) }
       if (route === 'POST /_fake/lose') { loseNext = true; return Response.json({}) }
+      if (route === 'POST /_fake/toolong') { tooLong = true; return Response.json({}) }
       if (route === 'POST /_fake/reply') { say(thread, message({ who: 'session' }, 'A reply that arrives while you read.')); return Response.json({}) }
       if (route === 'POST /_fake/evil') { say(thread, message({ who: 'session' }, '<img src=x onerror="document.title=\'pwned\'"> <script>document.title="pwned"</script> [click me](javascript:document.title="pwned") ![remote](https://example.com/x.png)')); return Response.json({}) }
       if (route === 'POST /_fake/reread') { chats.get(thread)!.push(message({ who: 'session' }, 'Only the log had this.')); emit({ type: 'reread', thread }); return Response.json({}) }
@@ -92,6 +93,7 @@ export async function startFake(port: number) {
         const { key, text } = await req.json() as PostRequest
         keys.push(key)
         await Bun.sleep(300)
+        if (tooLong) { tooLong = false; return new Response(null, { status: 413 }) }
         if (failNext) { failNext = false; return Response.json({ error: 'the session could not be reached' }, { status: 409 }) }
         let id = sent.get(key)
         if (!id) { const m = message({ who: 'operator' }, text); id = m.id; sent.set(key, id); say(chat[1]!, m, key) }

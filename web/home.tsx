@@ -7,8 +7,10 @@ import { doing, type Row, type Rowless } from './tree.js'
 const FOLD = <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 const GUIDE = { pass: 'g', tee: 'g tee', last: 'g last' }
 
-export function Home({ rows, rowless, unread, open, fold, folded, start }: {
+export function Home({ rows, every, rowless, unread, open, fold, folded, start }: {
   rows: Row[]; folded: ReadonlySet<string>
+  /** Folded or not: what the box searches. */
+  every: Row[]
   /** Needs no row holds. */
   rowless: Rowless[]
   /** The board's sessions that got no row: idle over a day, and past its limit. */
@@ -21,7 +23,7 @@ export function Home({ rows, rowless, unread, open, fold, folded, start }: {
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string>()
   const query = task.trim().toLowerCase()
-  const shown = query ? rows.filter(r => `${r.s.name} ${r.s.description} ${doing(r.s)} ${r.status}`.toLowerCase().includes(query)) : rows
+  const shown = query ? every.filter(r => `${r.s.name} ${r.s.description} ${doing(r.s)} ${r.status}`.toLowerCase().includes(query)) : rows
 
   const submit = async () => {
     if (!query || starting) return

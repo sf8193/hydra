@@ -20,9 +20,9 @@ const WORDS: Record<HomeStatus, string> = {
   usage_limit: 'Usage limit', plan_mode: 'Plan mode', resume_prompt: 'Resume prompt', unknown_dialog: 'Stuck on a dialog',
 }
 
-// ponytail: a need carries no session id, and on the web every address is empty, so an ended session's need lands on a live
-// session that took its name. It still shows. An id on the board's needs would settle it.
-const isOf = (need: BoardNeed, s: BoardSession) => need.session?.name === s.name && need.session.url === s.url
+/** The session a need is of. By id: names are reused, and on the web every address is empty. */
+export const needSession = (need: BoardNeed): string | undefined => (need.session as { sessionId?: string } | undefined)?.sessionId
+const isOf = (need: BoardNeed, s: BoardSession) => needSession(need) === s.sessionId
 
 function needOf(board: HomeBoard, s: BoardSession): string | undefined {
   const own = s.progress?.self
@@ -57,7 +57,8 @@ export function rows(board: HomeBoard, folded: ReadonlySet<string>): Row[] {
       const row: Row = {
         s, depth, parent, guides, status: WORDS[s.status.state],
         mark: hiddenNeeds && own !== 'stuck' ? 'you' : own,
-        need: need ?? (own === 'stuck' ? WORDS[s.status.state] : undefined),
+        // A stuck session that also asks says both: the question can't be answered until it is unstuck.
+        need: own === 'stuck' ? [WORDS[s.status.state], need].filter(Boolean).join(' · ') : need,
         kids: s.children?.length ?? 0, hiddenNeeds,
       }
       return [row, ...(shut ? [] : walk(s.children ?? [], [...trail, !last], s))]

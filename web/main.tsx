@@ -7,7 +7,7 @@ import { ChatView } from './chat.js'
 import { Sidebar, SessionHeader, Tabs, TABS } from './frame.js'
 import { Home } from './home.js'
 import { watchKeyboard } from './keyboard.js'
-import { apply, finishLoad, kept, startLoad, type Chats, type Outgoing } from './store.js'
+import { apply, finishLoad, kept, settle, startLoad, type Chats, type Outgoing } from './store.js'
 import { useStored } from './stored.js'
 import { everyRow, rows, waiting, type Row } from './tree.js'
 
@@ -21,6 +21,8 @@ async function call<T>(path: string, body?: object): Promise<T> {
   const res = await fetch(path, body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     .catch(() => { throw new Error('hydra is not reachable') })
   const out = await res.json().catch(() => undefined)
+  // A body past the limit is turned away before anything reads it, so it has no words of its own.
+  if (res.status === 413) throw new Refused('it is too long')
   if (!res.ok && out?.error) throw new Refused(out.error)
   if (!res.ok || out === undefined) throw new Error(`hydra answered ${res.status}`)
   return out as T
@@ -74,7 +76,12 @@ function App() {
     setChats(all => ({ ...all, [id]: startLoad(all[id]) }))
     const read = reads.current[id] = (reads.current[id] ?? 0) + 1
     call<ChatResponse>(`/api/chats/${encodeURIComponent(id)}`).then(
-      res => { if (reads.current[id] === read) setChats(all => ({ ...all, [id]: finishLoad(all[id]!, res) })) },
+      res => {
+        if (reads.current[id] !== read) return
+        setChats(all => ({ ...all, [id]: finishLoad(all[id]!, res) }))
+        // Hydra's history names the sends it holds, which settles any whose answer never came.
+        setOutbox(all => settle(all, res.messages))
+      },
       () => { if (reads.current[id] === read) setUnread(id) })
   }
 
@@ -172,7 +179,7 @@ function App() {
         </div>
       </div>
       : tab !== 'home' ? <div class="page"><p class="mute">{TABS.find(t => t[0] === tab)![1]} comes in a later step.</p></div>
-      : <Home rows={tree} rowless={owed.rowless} unread={data?.board} folded={folded} open={openRow} fold={fold} start={start} />}
+      : <Home rows={tree} every={all} rowless={owed.rowless} unread={data?.board} folded={folded} open={openRow} fold={fold} start={start} />}
     </main>
   </div>
 }

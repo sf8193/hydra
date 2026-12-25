@@ -43,6 +43,12 @@ export function finishLoad(chat: Chat, { messages, notices }: ChatResponse): Cha
   return { entries: (chat.pending ?? []).reduce(change, kept), pending: null, loaded: true }
 }
 
+/** The outbox after a read: a message carrying a send's key is that send, arrived. */
+export const settle = (outbox: Outgoing[], messages: (ChatMessage & { key?: string })[]): Outgoing[] => outbox.map(o => {
+  const held = messages.find(m => m.key === o.key)
+  return held ? { ...o, state: 'sent', id: held.id } : o
+})
+
 /** The sends the chat does not show yet. */
 export const unshown = (outbox: Outgoing[], thread: string, entries: Entry[]): Outgoing[] =>
   outbox.filter(o => o.thread === thread && !entries.some(e => e.id === o.id))

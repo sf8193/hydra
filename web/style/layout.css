@@ -1,6 +1,5 @@
 /* Where everything sits: which parts show, in what place, how wide, and how far apart. Desktop first, phone last.
    To move or hide a part, edit this file only. components.css says how parts look, themes/ which colours and fonts. */
-:root{--_start:home;--_panel:open}
 
 /* The frame: sidebar, tabs, page */
 .app{display:flex;height:100vh;overflow:hidden}
@@ -102,7 +101,6 @@
 
 /* ---------- Phone ---------- */
 @media(max-width:800px){
-:root{--_start:turn;--_panel:shut}
 .app{flex-direction:column;height:auto;min-height:100vh;overflow:visible}
 .side{flex:none;flex-direction:row;overflow-x:auto;padding:8px}
 .brand{display:none}
